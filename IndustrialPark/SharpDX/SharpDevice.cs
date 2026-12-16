@@ -1,4 +1,4 @@
-﻿using SharpDX;
+using SharpDX;
 using SharpDX.Direct3D;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;
@@ -634,7 +634,7 @@ public class SharpDevice : IDisposable
         _depthState = _readOnlyDepthState;
     }
 
-    internal void DrawDualPass(BlendOption source, BlendOption destination, Action draw)
+    internal void DrawDualPass(BlendOption source, BlendOption destination, SharpMesh mesh, int subsetIndex)
     {
         var savedBlend = _blendState;
         var savedDepth = _depthState;
@@ -643,7 +643,7 @@ public class SharpDevice : IDisposable
             SetBlend(BlendOperation.Add, source, destination, blendAlpha: true);
             _depthState = _dualPassDepthState;
             UpdateAllStates();
-            draw();
+            mesh.Draw(this, subsetIndex);
         }
         finally
         {

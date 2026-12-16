@@ -1,4 +1,4 @@
-﻿using IndustrialPark.Assets.Colors;
+using IndustrialPark.Assets.Colors;
 using IndustrialPark.Assets;
 using IndustrialPark.RenderData;
 using RenderWareFile;
@@ -652,7 +652,7 @@ public class RenderWareModelFile
             // PIPT and MatFX serialize the same RenderWare blend-function values.
             var source = PipeInfo.GetSharpBlendMode((BlendFactorType)(int)dual.SourceBlendMode, true);
             var destination = PipeInfo.GetSharpBlendMode((BlendFactorType)(int)dual.DestBlendMode, false);
-            renderer.device.DrawDualPass(source, destination, () => mesh.Draw(renderer.device, subsetIndex));
+            renderer.device.DrawDualPass(source, destination, mesh, subsetIndex);
         }
         finally
         {
@@ -667,37 +667,9 @@ public class RenderWareModelFile
         renderData.world = world;
         renderData.ColorMultiplier = color;
         renderData.UvAnimOffset = (Vector4)uvAnimOffset;
-        renderData.FogColor = renderer.Fog?.FogColor.ToVector4() ?? Vector4.Zero;
-        renderData.FogStart = renderer.Fog?.StartDistance ?? 0f;
-        renderData.FogEnd = renderer.Fog?.EndDistance ?? 0f;
-        renderData.FogEnable = renderer.Fog != null && !AssetFOG.DontRender;
+        renderer.frameLighting.ApplyTo(ref renderData);
         renderData.VertexColorEnable = false;
         renderData.AlphaDiscard = 0;
-        renderData.DirectionalLights = new DirectionalLight[8];
-
-        Vector4 ambientColor = new Vector4(0f, 0f, 0f, 1f);
-        int directionalLightCount = 0;
-        if (AssetLKIT.SceneLightKit?.Lights != null)
-        {
-            foreach (var light in AssetLKIT.SceneLightKit.Lights)
-            {
-                if (light.Type == 2)
-                {
-                    if (directionalLightCount < AssetLKIT.MAX_DIRECTIONAL_LIGHTS)
-                    {
-                        renderData.DirectionalLights[directionalLightCount] = new DirectionalLight() { Direction = (Vector4)(light.DirectionVector), Color = light.ColorRGBA.ToVector4() };
-                    }
-                    directionalLightCount++;
-                }
-                else
-                {
-                    ambientColor.X += light.ColorRed * light.ColorAlpha;
-                    ambientColor.Y += light.ColorGreen * light.ColorAlpha;
-                    ambientColor.Z += light.ColorBlue * light.ColorAlpha;
-                }
-            }
-        }
-        renderData.AmbientColor = ambientColor;
 
         renderer.device.SetBlendStateAlphaBlend();
         renderer.device.SetCullModeNone();
@@ -720,7 +692,7 @@ public class RenderWareModelFile
             {
                 renderData.SelectedObjectColor = (isSelected || highlightAtomic == i || Program.TextureManager.IsSelected(meshList[i].SubSets[j].DiffuseMapName)) ? renderer.selectedObjectColor : Vector4.Zero;
 
-                renderData.LightingEnable = !AssetLKIT.DontRender && AssetLKIT.SceneLightKit != null && meshList[i].SubSets[j].EnableLights;
+                renderData.LightingEnable = renderer.frameLighting.LightingAllowed && meshList[i].SubSets[j].EnableLights;
                 renderData.DiffuseMult = meshList[i].SubSets[j].DiffuseMult;
                 renderData.AmbientMult = meshList[i].SubSets[j].AmbientMult;
 
@@ -753,10 +725,10 @@ public class RenderWareModelFile
         int? atomicIndex = null)
     {
         jspRenderData.worldViewProjection = world * renderer.viewProjection;
-        jspRenderData.FogColor = renderer.Fog?.FogColor.ToVector4() ?? Vector4.Zero;
-        jspRenderData.FogStart = renderer.Fog?.StartDistance ?? 0f;
-        jspRenderData.FogEnd = renderer.Fog?.EndDistance ?? 0f;
-        jspRenderData.FogEnable = renderer.Fog != null && !AssetFOG.DontRender;
+        jspRenderData.FogColor = renderer.frameLighting.FogColor;
+        jspRenderData.FogStart = renderer.frameLighting.FogStart;
+        jspRenderData.FogEnd = renderer.frameLighting.FogEnd;
+        jspRenderData.FogEnable = renderer.frameLighting.FogEnable;
 
         renderer.device.SetBlendStateAlphaBlend();
 
@@ -829,35 +801,7 @@ public class RenderWareModelFile
         renderData.world = world;
         renderData.ColorMultiplier = color;
         renderData.UvAnimOffset = (Vector4)uvAnimOffset;
-        renderData.FogColor = renderer.Fog?.FogColor.ToVector4() ?? Vector4.Zero;
-        renderData.FogStart = renderer.Fog?.StartDistance ?? 0f;
-        renderData.FogEnd = renderer.Fog?.EndDistance ?? 0f;
-        renderData.FogEnable = renderer.Fog != null && !AssetFOG.DontRender;
-
-        renderData.DirectionalLights = new DirectionalLight[8];
-        Vector4 ambientColor = new Vector4(0f, 0f, 0f, 1f);
-        int directionalLightCount = 0;
-        if (AssetLKIT.SceneLightKit?.Lights != null)
-        {
-            foreach (var light in AssetLKIT.SceneLightKit.Lights)
-            {
-                if (light.Type == 2)
-                {
-                    if (directionalLightCount < AssetLKIT.MAX_DIRECTIONAL_LIGHTS)
-                    {
-                        renderData.DirectionalLights[directionalLightCount] = new DirectionalLight() { Direction = (Vector4)(light.DirectionVector), Color = light.ColorRGBA.ToVector4() };
-                    }
-                    directionalLightCount++;
-                }
-                else
-                {
-                    ambientColor.X += light.ColorRed * light.ColorAlpha;
-                    ambientColor.Y += light.ColorGreen * light.ColorAlpha;
-                    ambientColor.Z += light.ColorBlue * light.ColorAlpha;
-                }
-            }
-        }
-        renderData.AmbientColor = ambientColor;
+        renderer.frameLighting.ApplyTo(ref renderData);
 
 #if DEBUG
         SharpRenderer.TotalObjectsDrawn++;
@@ -872,7 +816,7 @@ public class RenderWareModelFile
             renderer.device.DeviceContext.PixelShader.SetConstantBuffer(0, renderer.fogLightBuffer.Buffer);
 
             renderData.AlphaDiscard = 0;
-            renderData.FogEnable = renderer.Fog != null && !AssetFOG.DontRender;
+            renderData.FogEnable = renderer.frameLighting.FogEnable;
             renderer.device.SetDefaultDepthState();
             renderer.device.SetCullModeNone();
 
@@ -919,9 +863,9 @@ public class RenderWareModelFile
                 renderData.VertexColorEnable = renderer.RenderVertexColors &&
                     meshList[i].SubSets[j].EnablePrelight &&
                     ((pipe?.LightingMode == LightingMode.Prelight || pipe?.LightingMode == LightingMode.Both) ||
-                    (pipe?.LightingMode == LightingMode.LightKit && AssetLKIT.SceneLightKit == null));
+                    (pipe?.LightingMode == LightingMode.LightKit && !renderer.frameLighting.HasSceneLightKit));
 
-                renderData.LightingEnable = !AssetLKIT.DontRender && AssetLKIT.SceneLightKit != null && meshList[i].SubSets[j].EnableLights && pipe?.LightingMode != LightingMode.Prelight;
+                renderData.LightingEnable = renderer.frameLighting.LightingAllowed && meshList[i].SubSets[j].EnableLights && pipe?.LightingMode != LightingMode.Prelight;
                 renderData.DiffuseMult = meshList[i].SubSets[j].DiffuseMult;
                 renderData.AmbientMult = meshList[i].SubSets[j].AmbientMult;
 

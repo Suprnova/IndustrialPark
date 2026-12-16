@@ -1,12 +1,12 @@
-﻿using SharpDX.Direct3D11;
+using SharpDX.Direct3D11;
 using SharpDX;
 using System;
-using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 
 namespace IndustrialPark;
 
 using Buffer = SharpDX.Direct3D11.Buffer;
-public class ConstantBuffer<T> : IDisposable where T : struct
+public class ConstantBuffer<T> : IDisposable where T : unmanaged
 {
     private readonly Device _device;
     private Buffer _buffer;
@@ -22,9 +22,7 @@ public class ConstantBuffer<T> : IDisposable where T : struct
     {
         _device = device;
 
-        // If no specific marshalling is needed, can use
-        // SharpDX.Utilities.SizeOf<T>() for better performance.
-        _dataSize = Marshal.SizeOf(typeof(T));
+        _dataSize = Unsafe.SizeOf<T>();
         int bufferSize = (_dataSize + 15) & ~15;
 
         _buffer = new Buffer(device, new BufferDescription
@@ -40,13 +38,11 @@ public class ConstantBuffer<T> : IDisposable where T : struct
         _dataStream = new DataStream(bufferSize, true, true);
     }
 
-    public void UpdateValue(T value)
+    public void UpdateValue(in T value)
     {
         ObjectDisposedException.ThrowIf(_buffer == null || _dataStream == null, this);
 
-        // If no specific marshalling is needed, can use 
-        // dataStream.Write(value) for better performance.
-        Marshal.StructureToPtr(value, _dataStream.DataPointer, false);
+        Utilities.Write(_dataStream.DataPointer, ref Unsafe.AsRef(in value));
 
         var dataBox = new DataBox(_dataStream.DataPointer, 0, 0);
         _device.ImmediateContext.UpdateSubresource(dataBox, _buffer, 0);

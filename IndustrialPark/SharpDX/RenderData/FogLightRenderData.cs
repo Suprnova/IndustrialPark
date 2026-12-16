@@ -1,5 +1,7 @@
-﻿using IndustrialPark.Assets;
+using IndustrialPark.Assets;
 using SharpDX;
+using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace IndustrialPark.RenderData;
@@ -32,19 +34,37 @@ public struct FogLightRenderData
     public float FogEnd;
 
     [FieldOffset(0xC8)]
-    public bool FogEnable;
+    private int _fogEnable;
+
+    public bool FogEnable
+    {
+        readonly get => _fogEnable != 0;
+        set => _fogEnable = value ? 1 : 0;
+    }
 
     [FieldOffset(0xCC)]
-    public bool VertexColorEnable;
+    private int _vertexColorEnable;
 
-    [FieldOffset(0xD0), MarshalAs(UnmanagedType.ByValArray, SizeConst = AssetLKIT.MAX_DIRECTIONAL_LIGHTS)]
-    public DirectionalLight[] DirectionalLights;
+    public bool VertexColorEnable
+    {
+        readonly get => _vertexColorEnable != 0;
+        set => _vertexColorEnable = value ? 1 : 0;
+    }
+
+    [FieldOffset(0xD0)]
+    public DirectionalLightArray DirectionalLights;
 
     [FieldOffset(0x1D0)]
     public Vector4 AmbientColor;
 
     [FieldOffset(0x1E0)]
-    public bool LightingEnable;
+    private int _lightingEnable;
+
+    public bool LightingEnable
+    {
+        readonly get => _lightingEnable != 0;
+        set => _lightingEnable = value ? 1 : 0;
+    }
 
     [FieldOffset(0x1E4)]
     public float DiffuseMult;
@@ -52,12 +72,20 @@ public struct FogLightRenderData
     [FieldOffset(0x1E8)]
     public float AmbientMult;
 
+    [FieldOffset(0x1EC)]
+    public int DirectionalLightCount;
+
     [FieldOffset(0x1F0)]
     public Vector4 SelectedObjectColor;
 
     [FieldOffset(0x200)]
     public float AlphaDiscard;
+}
 
+[InlineArray(AssetLKIT.MAX_DIRECTIONAL_LIGHTS)]
+public struct DirectionalLightArray
+{
+    private DirectionalLight _element0;
 }
 
 [StructLayout(LayoutKind.Sequential, Size = 0x20)]
@@ -65,4 +93,80 @@ public struct DirectionalLight
 {
     public Vector4 Direction;
     public Vector4 Color;
+}
+
+public struct FrameLightingData
+{
+    public Vector4 FogColor;
+    public float FogStart;
+    public float FogEnd;
+    public bool FogEnable;
+    public DirectionalLightArray DirectionalLights;
+    public int DirectionalLightCount;
+    public Vector4 AmbientColor;
+    public bool HasSceneLightKit;
+    public bool LightingAllowed;
+
+    public static FrameLightingData Create(AssetFOG fog, bool fogDontRender, AssetLKIT sceneLightKit, bool lightKitDontRender)
+    {
+        var snapshot = new FrameLightingData
+        {
+            FogColor = fog?.FogColor.ToVector4() ?? Vector4.Zero,
+            FogStart = fog?.StartDistance ?? 0f,
+            FogEnd = fog?.EndDistance ?? 0f,
+            FogEnable = fog != null && !fogDontRender,
+            AmbientColor = new Vector4(0f, 0f, 0f, 1f),
+            HasSceneLightKit = sceneLightKit != null,
+            LightingAllowed = !lightKitDontRender && sceneLightKit != null
+        };
+
+        int directionalLightCount = 0;
+        if (sceneLightKit?.Lights != null)
+        {
+            foreach (var light in sceneLightKit.Lights)
+            {
+                if (light == null)
+                    continue;
+
+                if (light.Type == 2)
+                {
+                    if (directionalLightCount < AssetLKIT.MAX_DIRECTIONAL_LIGHTS)
+                    {
+                        Vector3 dir = light.DirectionVector;
+                        float lengthSquared = dir.LengthSquared();
+                        if (lengthSquared > 0f && float.IsFinite(lengthSquared))
+                        {
+                            dir /= MathF.Sqrt(lengthSquared);
+                            snapshot.DirectionalLights[directionalLightCount] = new DirectionalLight
+                            {
+                                Direction = new Vector4(dir, 0f),
+                                Color = light.ColorRGBA.ToVector4()
+                            };
+                            directionalLightCount++;
+                        }
+                    }
+                }
+                else
+                {
+                    snapshot.AmbientColor.X += light.ColorRed * light.ColorAlpha;
+                    snapshot.AmbientColor.Y += light.ColorGreen * light.ColorAlpha;
+                    snapshot.AmbientColor.Z += light.ColorBlue * light.ColorAlpha;
+                }
+            }
+        }
+
+        snapshot.DirectionalLightCount = directionalLightCount;
+        return snapshot;
+    }
+
+    public readonly void ApplyTo(ref FogLightRenderData renderData)
+    {
+        renderData.FogColor = FogColor;
+        renderData.FogStart = FogStart;
+        renderData.FogEnd = FogEnd;
+        renderData.FogEnable = FogEnable;
+        renderData.DirectionalLights = DirectionalLights;
+        renderData.DirectionalLightCount = DirectionalLightCount;
+        renderData.AmbientColor = AmbientColor;
+    }
 }

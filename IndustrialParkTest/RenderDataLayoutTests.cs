@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System;
 using System.IO;
@@ -7,27 +8,139 @@ using IndustrialPark.Assets;
 using IndustrialPark.RenderData;
 using RenderWareFile;
 using RenderWareFile.Sections;
+using SharpDX;
 using Xunit;
 
 namespace IndustrialParkTest
 {
     public class RenderDataLayoutTests
     {
+        private static int ByteOffset<TStruct, TField>(ref TStruct container, ref TField field)
+            where TStruct : unmanaged
+            where TField : unmanaged =>
+            (int)Unsafe.ByteOffset(ref Unsafe.As<TStruct, byte>(ref container), ref Unsafe.As<TField, byte>(ref field));
+
+        private static int ReadInt32At<TStruct>(ref TStruct value, int offset) where TStruct : unmanaged =>
+            MemoryMarshal.Read<int>(MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref value, 1)).Slice(offset, sizeof(int)));
+
         [Fact]
         public void ConstantBufferRenderDataSizes_AreMultiplesOfSixteen()
         {
-            Assert.Equal(0, Marshal.SizeOf<SharpDX.Matrix>() % 16);
-            Assert.Equal(0, Marshal.SizeOf<JspRenderData>() % 16);
-            Assert.Equal(0, Marshal.SizeOf<FogLightRenderData>() % 16);
+            Assert.Equal(0, Unsafe.SizeOf<Matrix>() % 16);
+            Assert.Equal(0, Unsafe.SizeOf<DefaultRenderData>() % 16);
+            Assert.Equal(0, Unsafe.SizeOf<UvAnimRenderData>() % 16);
+            Assert.Equal(0, Unsafe.SizeOf<OutlineRenderData>() % 16);
+            Assert.Equal(0, Unsafe.SizeOf<JspRenderData>() % 16);
+            Assert.Equal(0, Unsafe.SizeOf<FogLightRenderData>() % 16);
         }
 
         [Fact]
         public void ExplicitRenderDataLayouts_MatchExpectedShaderSizes()
         {
-            Assert.Equal(0x90, Marshal.SizeOf<JspRenderData>());
-            Assert.Equal(0x210, Marshal.SizeOf<FogLightRenderData>());
-            Assert.Equal(0x80, Marshal.OffsetOf<JspRenderData>(nameof(JspRenderData.AlphaDiscard)).ToInt32());
-            Assert.Equal(0x84, Marshal.OffsetOf<JspRenderData>(nameof(JspRenderData.LightmapEnable)).ToInt32());
+            Assert.Equal(0x90, Unsafe.SizeOf<JspRenderData>());
+            Assert.Equal(0x210, Unsafe.SizeOf<FogLightRenderData>());
+            Assert.Equal(0x20, Unsafe.SizeOf<DirectionalLight>());
+            Assert.Equal(0x100, Unsafe.SizeOf<DirectionalLightArray>());
+
+            JspRenderData jsp = default;
+            Assert.Equal(0x00, ByteOffset(ref jsp, ref jsp.worldViewProjection));
+            Assert.Equal(0x40, ByteOffset(ref jsp, ref jsp.MaterialColor));
+            Assert.Equal(0x50, ByteOffset(ref jsp, ref jsp.FogColor));
+            Assert.Equal(0x60, ByteOffset(ref jsp, ref jsp.FogStart));
+            Assert.Equal(0x64, ByteOffset(ref jsp, ref jsp.FogEnd));
+            Assert.Equal(0x70, ByteOffset(ref jsp, ref jsp.SelectedObjectColor));
+            Assert.Equal(0x80, ByteOffset(ref jsp, ref jsp.AlphaDiscard));
+
+            jsp.FogEnable = true;
+            jsp.VertexColorEnable = true;
+            jsp.LightmapEnable = true;
+            Assert.Equal(1, ReadInt32At(ref jsp, 0x68));
+            Assert.Equal(1, ReadInt32At(ref jsp, 0x6C));
+            Assert.Equal(1, ReadInt32At(ref jsp, 0x84));
+            jsp.LightmapEnable = false;
+            Assert.Equal(0, ReadInt32At(ref jsp, 0x84));
+
+            FogLightRenderData fogLight = default;
+            Assert.Equal(0x00, ByteOffset(ref fogLight, ref fogLight.worldViewProjection));
+            Assert.Equal(0x40, ByteOffset(ref fogLight, ref fogLight.world));
+            Assert.Equal(0x80, ByteOffset(ref fogLight, ref fogLight.ColorMultiplier));
+            Assert.Equal(0x90, ByteOffset(ref fogLight, ref fogLight.MaterialColor));
+            Assert.Equal(0xA0, ByteOffset(ref fogLight, ref fogLight.UvAnimOffset));
+            Assert.Equal(0xB0, ByteOffset(ref fogLight, ref fogLight.FogColor));
+            Assert.Equal(0xC0, ByteOffset(ref fogLight, ref fogLight.FogStart));
+            Assert.Equal(0xC4, ByteOffset(ref fogLight, ref fogLight.FogEnd));
+            Assert.Equal(0xD0, ByteOffset(ref fogLight, ref fogLight.DirectionalLights));
+            Assert.Equal(0x1D0, ByteOffset(ref fogLight, ref fogLight.AmbientColor));
+            Assert.Equal(0x1E4, ByteOffset(ref fogLight, ref fogLight.DiffuseMult));
+            Assert.Equal(0x1E8, ByteOffset(ref fogLight, ref fogLight.AmbientMult));
+            Assert.Equal(0x1EC, ByteOffset(ref fogLight, ref fogLight.DirectionalLightCount));
+            Assert.Equal(0x1F0, ByteOffset(ref fogLight, ref fogLight.SelectedObjectColor));
+            Assert.Equal(0x200, ByteOffset(ref fogLight, ref fogLight.AlphaDiscard));
+
+            fogLight.FogEnable = true;
+            fogLight.VertexColorEnable = true;
+            fogLight.LightingEnable = true;
+            fogLight.DirectionalLightCount = 3;
+            Assert.Equal(1, ReadInt32At(ref fogLight, 0xC8));
+            Assert.Equal(1, ReadInt32At(ref fogLight, 0xCC));
+            Assert.Equal(1, ReadInt32At(ref fogLight, 0x1E0));
+            Assert.Equal(3, ReadInt32At(ref fogLight, 0x1EC));
+            fogLight.LightingEnable = false;
+            Assert.Equal(0, ReadInt32At(ref fogLight, 0x1E0));
+        }
+
+        [Fact]
+        public void FrameLightingData_NormalizesDirectionalLightsAndSkipsZeroVectors()
+        {
+            var lkit = new AssetLKIT("test_lkit", new byte[20], HipHopFile.Endianness.Little)
+            {
+                Lights =
+                [
+                    new LightKitLight { Type = 1, ColorRed = 0.2f, ColorGreen = 0.4f, ColorBlue = 0.6f, ColorAlpha = 0.5f },
+                    new LightKitLight { Type = 2, Direction_X = 0f, Direction_Y = 0f, Direction_Z = 0f, ColorRed = 1f, ColorGreen = 1f, ColorBlue = 1f, ColorAlpha = 1f },
+                    new LightKitLight { Type = 2, Direction_X = 3f, Direction_Y = 4f, Direction_Z = 0f, ColorRed = 0.5f, ColorGreen = 0.25f, ColorBlue = 0.75f, ColorAlpha = 1f }
+                ]
+            };
+
+            var snapshot = FrameLightingData.Create(null, false, lkit, false);
+
+            Assert.False(snapshot.FogEnable);
+            Assert.True(snapshot.HasSceneLightKit);
+            Assert.True(snapshot.LightingAllowed);
+            Assert.Equal(1, snapshot.DirectionalLightCount);
+            Assert.Equal(0.6f, snapshot.DirectionalLights[0].Direction.X, 4);
+            Assert.Equal(0.8f, snapshot.DirectionalLights[0].Direction.Y, 4);
+            Assert.Equal(0f, snapshot.DirectionalLights[0].Direction.Z, 4);
+            Assert.Equal(0.1f, snapshot.AmbientColor.X, 4);
+            Assert.Equal(0.2f, snapshot.AmbientColor.Y, 4);
+            Assert.Equal(0.3f, snapshot.AmbientColor.Z, 4);
+            Assert.Equal(1f, snapshot.AmbientColor.W, 4);
+
+            FogLightRenderData renderData = default;
+            snapshot.ApplyTo(ref renderData);
+            Assert.Equal(1, renderData.DirectionalLightCount);
+            Assert.Equal(snapshot.DirectionalLights[0].Direction, renderData.DirectionalLights[0].Direction);
+            Assert.Equal(snapshot.AmbientColor, renderData.AmbientColor);
+
+            var disabledSnapshot = FrameLightingData.Create(null, true, lkit, true);
+            Assert.False(disabledSnapshot.FogEnable);
+            Assert.True(disabledSnapshot.HasSceneLightKit);
+            Assert.False(disabledSnapshot.LightingAllowed);
+        }
+
+        [Fact]
+        public void FrameLightingData_CapsDirectionalLightsAtMax()
+        {
+            var lights = Enumerable.Range(0, AssetLKIT.MAX_DIRECTIONAL_LIGHTS + 3)
+                .Select(i => new LightKitLight { Type = 2, Direction_X = 0f, Direction_Y = 0f, Direction_Z = i + 1f, ColorRed = 1f, ColorGreen = 1f, ColorBlue = 1f, ColorAlpha = 1f })
+                .ToArray();
+            var lkit = new AssetLKIT("test_lkit_max", new byte[20], HipHopFile.Endianness.Little) { Lights = lights };
+
+            var snapshot = FrameLightingData.Create(null, false, lkit, false);
+
+            Assert.Equal(AssetLKIT.MAX_DIRECTIONAL_LIGHTS, snapshot.DirectionalLightCount);
+            for (int i = 0; i < AssetLKIT.MAX_DIRECTIONAL_LIGHTS; i++)
+                Assert.Equal(1f, snapshot.DirectionalLights[i].Direction.Z, 4);
         }
 
         [Fact]
