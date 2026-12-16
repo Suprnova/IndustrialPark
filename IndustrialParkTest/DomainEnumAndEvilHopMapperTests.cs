@@ -17,6 +17,7 @@ using EvilHopPlatform = EvilHop.Common.Platform;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class DomainEnumAndEvilHopMapperTests
 {
     #region AC1: EvilHopEnumMapper Lossless Round-Trips
@@ -227,9 +228,10 @@ public class DomainEnumAndEvilHopMapperTests
             "Villain",
             "NPC",
             "TeleportBox",
-            "TextBox",
-            "WaterHose",
+            "FlameEmitter",
+            "Springboard",
             "Track",
+            "TextBox",
             "NonExistentTypeName"
         ];
 
@@ -244,8 +246,8 @@ public class DomainEnumAndEvilHopMapperTests
                 AssetType.Villain,
                 AssetType.NPC,
                 AssetType.TeleportBox,
-                AssetType.TextBox,
-                AssetType.WaterHose,
+                AssetType.FlameEmitter,
+                AssetType.Springboard,
                 AssetType.Track
             ],
             parsed);
@@ -393,22 +395,35 @@ public class DomainEnumAndEvilHopMapperTests
     [Fact]
     public void LinkToStringTreatsTssmSameAsIncredibles()
     {
-        var linkInc = new Link(Game.Incredibles)
+        var previousNames = Program.NameRepository;
+        bool previousLegacy = HexUIntTypeConverter.Legacy;
+        try
         {
-            EventReceiveID = (ushort)EventTSSM.EnterPlayer,
-            EventSendID = (ushort)EventTSSM.Run,
-            TargetAsset = 0x12345678
-        };
-        var linkTssm = new Link(Game.TSSM)
-        {
-            EventReceiveID = (ushort)EventTSSM.EnterPlayer,
-            EventSendID = (ushort)EventTSSM.Run,
-            TargetAsset = 0x12345678
-        };
+            Program.NameRepository = new NameRepository();
+            HexUIntTypeConverter.Legacy = false;
 
-        Assert.Equal(linkInc.ToString(), linkTssm.ToString());
-        Assert.Contains("EnterPlayer", linkTssm.ToString());
-        Assert.Contains("Run", linkTssm.ToString());
+            var linkInc = new Link(Game.Incredibles)
+            {
+                EventReceiveID = (ushort)EventTSSM.EnterPlayer,
+                EventSendID = (ushort)EventTSSM.Run,
+                TargetAsset = 0x12345678
+            };
+            var linkTssm = new Link(Game.TSSM)
+            {
+                EventReceiveID = (ushort)EventTSSM.EnterPlayer,
+                EventSendID = (ushort)EventTSSM.Run,
+                TargetAsset = 0x12345678
+            };
+
+            Assert.Equal(linkInc.ToString(), linkTssm.ToString());
+            Assert.Contains("EnterPlayer", linkTssm.ToString());
+            Assert.Contains("Run", linkTssm.ToString());
+        }
+        finally
+        {
+            Program.NameRepository = previousNames;
+            HexUIntTypeConverter.Legacy = previousLegacy;
+        }
     }
 
     [Fact]
