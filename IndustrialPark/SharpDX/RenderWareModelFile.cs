@@ -12,7 +12,7 @@ using BlendFactorType = IndustrialPark.Assets.BlendFactorType;
 
 namespace IndustrialPark;
 
-public class RenderWareModelFile
+public class RenderWareModelFile : IDisposable
 {
     private const string DefaultTexture = "default";
     public bool isNativeData = false;
@@ -20,10 +20,11 @@ public class RenderWareModelFile
     public static bool dontDrawInvisible = false;
 
     public List<SharpMesh> meshList;
-    private void AddToMeshList(SharpMesh mesh)
+    internal void AddToMeshList(SharpMesh mesh)
     {
         meshList.Add(mesh);
-        completeMeshList.Add(mesh);
+        if (mesh != null)
+            completeMeshList.Add(mesh);
     }
     public static HashSet<SharpMesh> completeMeshList = new HashSet<SharpMesh>();
 
@@ -933,9 +934,11 @@ public class RenderWareModelFile
 
         foreach (SharpMesh m in meshList)
         {
-            completeMeshList.Remove(m);
             if (m != null)
+            {
+                completeMeshList.Remove(m);
                 m.Dispose();
+            }
         }
         meshList.Clear();
     }

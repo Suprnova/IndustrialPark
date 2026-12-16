@@ -415,7 +415,7 @@ public class SharpDevice : IDisposable
 
         InvalidatePipelineStateCache();
 
-        Utilities.Dispose(ref _samplerState);
+        _samplerState = null;
         Utilities.Dispose(ref _backbufferView);
         Utilities.Dispose(ref _zbufferView);
         Utilities.Dispose(ref _selectionMaskView);

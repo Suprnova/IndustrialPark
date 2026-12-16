@@ -95,47 +95,54 @@ public class SharpShader : IDisposable
     public SharpShader(SharpDevice device, string filename, SharpShaderDescription description, InputElement[] elements)
     {
         Device = device;
-        // Compile Vertex and Pixel shaders
-        using var vertexShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.VertexShaderFunction, "vs_5_0");
-        VertexShader = new VertexShader(Device.Device, vertexShaderByteCode);
-
-        //create pixel shader
-        if (!string.IsNullOrEmpty(description.PixelShaderFunction))
+        try
         {
-            using var pixelShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.PixelShaderFunction, "ps_5_0");
-            PixelShader = new PixelShader(Device.Device, pixelShaderByteCode);
-        }
+            // Compile Vertex and Pixel shaders
+            using var vertexShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.VertexShaderFunction, "vs_5_0");
+            VertexShader = new VertexShader(Device.Device, vertexShaderByteCode);
 
-        if (!string.IsNullOrEmpty(description.GeometryShaderFunction))
-        {
-            using var geometryShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.GeometryShaderFunction, "gs_5_0");
-
-            if (description.GeometrySO == null)
-                GeometryShader = new GeometryShader(Device.Device, geometryShaderByteCode);
-            else
+            //create pixel shader
+            if (!string.IsNullOrEmpty(description.PixelShaderFunction))
             {
-                int[] size = new int[] { description.GeometrySO.Select(e => e.ComponentCount * 4).Sum() };
-
-                GeometryShader = new GeometryShader(Device.Device, geometryShaderByteCode, description.GeometrySO, size, -1);
+                using var pixelShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.PixelShaderFunction, "ps_5_0");
+                PixelShader = new PixelShader(Device.Device, pixelShaderByteCode);
             }
-        }
 
-        if (!string.IsNullOrEmpty(description.DomainShaderFunction))
+            if (!string.IsNullOrEmpty(description.GeometryShaderFunction))
+            {
+                using var geometryShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.GeometryShaderFunction, "gs_5_0");
+
+                if (description.GeometrySO == null)
+                    GeometryShader = new GeometryShader(Device.Device, geometryShaderByteCode);
+                else
+                {
+                    int[] size = new int[] { description.GeometrySO.Select(e => e.ComponentCount * 4).Sum() };
+
+                    GeometryShader = new GeometryShader(Device.Device, geometryShaderByteCode, description.GeometrySO, size, -1);
+                }
+            }
+
+            if (!string.IsNullOrEmpty(description.DomainShaderFunction))
+            {
+                using var domainShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.DomainShaderFunction, "ds_5_0");
+                DomainShader = new DomainShader(Device.Device, domainShaderByteCode);
+            }
+
+            if (!string.IsNullOrEmpty(description.HullShaderFunction))
+            {
+                using var hullShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.HullShaderFunction, "hs_5_0");
+                HullShader = new HullShader(Device.Device, hullShaderByteCode);
+            }
+
+            using var signature = ShaderSignature.GetInputSignature(vertexShaderByteCode);
+            // Layout from VertexShader input signature
+            Layout = new InputLayout(Device.Device, signature, elements);
+        }
+        catch
         {
-            using var domainShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.DomainShaderFunction, "ds_5_0");
-            DomainShader = new DomainShader(Device.Device, domainShaderByteCode);
+            Dispose();
+            throw;
         }
-
-        if (!string.IsNullOrEmpty(description.HullShaderFunction))
-        {
-            using var hullShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.HullShaderFunction, "hs_5_0");
-            HullShader = new HullShader(Device.Device, hullShaderByteCode);
-        }
-
-        using var signature = ShaderSignature.GetInputSignature(vertexShaderByteCode);
-        // Layout from VertexShader input signature
-        Layout = new InputLayout(Device.Device, signature, elements);
-
     }
 
     /// <summary>
@@ -170,22 +177,22 @@ public class SharpShader : IDisposable
     /// </summary>
     public void Dispose()
     {
-        if (VertexShader != null)
-            VertexShader.Dispose();
+        VertexShader?.Dispose();
+        VertexShader = null;
 
-        if (PixelShader != null)
-            PixelShader.Dispose();
+        PixelShader?.Dispose();
+        PixelShader = null;
 
-        if (GeometryShader != null)
-            GeometryShader.Dispose();
+        GeometryShader?.Dispose();
+        GeometryShader = null;
 
-        if (DomainShader != null)
-            DomainShader.Dispose();
+        DomainShader?.Dispose();
+        DomainShader = null;
 
-        if (HullShader != null)
-            HullShader.Dispose();
+        HullShader?.Dispose();
+        HullShader = null;
 
-        if (Layout != null)
-            Layout.Dispose();
+        Layout?.Dispose();
+        Layout = null;
     }
 }
