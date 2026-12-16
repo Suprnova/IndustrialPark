@@ -725,11 +725,7 @@ public class RenderWareModelFile
                 renderData.DiffuseMult = meshList[i].SubSets[j].DiffuseMult;
                 renderData.AmbientMult = meshList[i].SubSets[j].AmbientMult;
 
-                renderData.MaterialColor = meshList[i].SubSets[j].DiffuseColor;
-                renderData.MaterialColor.X *= color.Y;
-                renderData.MaterialColor.Y *= color.Y;
-                renderData.MaterialColor.Z *= color.Z;
-                renderData.MaterialColor.W = color.W;
+                renderData.MaterialColor = ApplyMaterialTint(meshList[i].SubSets[j].DiffuseColor, color);
 
                 renderer.fogLightBuffer.UpdateValue(renderData);
                 renderer.fogLightShader.Apply();
@@ -898,11 +894,7 @@ public class RenderWareModelFile
                 renderData.DiffuseMult = meshList[i].SubSets[j].DiffuseMult;
                 renderData.AmbientMult = meshList[i].SubSets[j].AmbientMult;
 
-                renderData.MaterialColor = meshList[i].SubSets[j].DiffuseColor;
-                renderData.MaterialColor.X *= color.X;
-                renderData.MaterialColor.Y *= color.Y;
-                renderData.MaterialColor.Z *= color.Z;
-                renderData.MaterialColor.W = color.W;
+                renderData.MaterialColor = ApplyMaterialTint(meshList[i].SubSets[j].DiffuseColor, color);
 
                 renderer.fogLightBuffer.UpdateValue(renderData);
                 renderer.fogLightShader.Apply();
@@ -947,6 +939,13 @@ public class RenderWareModelFile
         }
         meshList.Clear();
     }
+
+    public static Vector4 ApplyMaterialTint(Vector4 diffuseColor, Vector4 tintColor) =>
+        new Vector4(
+            diffuseColor.X * tintColor.X,
+            diffuseColor.Y * tintColor.Y,
+            diffuseColor.Z * tintColor.Z,
+            tintColor.W);
 
     public static bool IsDegenerate(int i1, int i2, int i3)
     {

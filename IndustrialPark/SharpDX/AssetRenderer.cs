@@ -181,6 +181,12 @@ public class AssetRenderer
             jspInfoNodeInfo[id] = info;
     }
 
+    public void RemoveFromJspNodeInfos(uint id)
+    {
+        lock (jspInfoNodeInfo)
+            jspInfoNodeInfo.Remove(id);
+    }
+
     public xJSPNodeInfo[] GetFromJspNodeInfos(uint id)
     {
         lock (jspInfoNodeInfo)
@@ -283,7 +289,7 @@ public class AssetRenderer
                     RemoveFromRenderingDictionary(iawm);
                     break;
                 case AssetJSP_INFO jspinfo:
-                    jspInfoNodeInfo.Remove(jspinfo.assetID);
+                    RemoveFromJspNodeInfos(jspinfo.assetID);
                     break;
                 case AssetFOG fog:
                     RemoveFromRenderableFOGs(fog);
@@ -320,7 +326,7 @@ public class AssetRenderer
 
     public IClickableAsset GetClickedAsset(SharpRenderer renderer, SharpDX.Ray ray, bool? selectionFilter)
     {
-        var assets = renderableAssets.OfType<IClickableAsset>();
+        var assets = GetRenderableAssets().OfType<IClickableAsset>();
         if (renderer.isDrawingUI)
             assets = assets.Where(a => ((Asset)a).assetType is AssetType.UserInterface or AssetType.UserInterfaceFont);
         if (selectionFilter.HasValue)
@@ -337,87 +343,126 @@ public class AssetRenderer
         return resultAsset;
     }
 
+    internal bool TryResolveExportableModel(IRenderableAsset v, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName)
+    {
+        modl = null;
+        assetName = null;
+        world = Matrix.Identity;
+        skippedAssetName = null;
+
+        Asset modelAsset;
+
+        if (v is EntityAsset entity)
+        {
+            if (entity.isInvisible || entity.DontRender || entity is AssetTRIG)
+                return false;
+
+            if (entity is AssetPKUP pkup)
+            {
+                if (AssetPICK.pickEntries.ContainsKey(pkup.PickReferenceID))
+                    modelAsset = (Asset)GetFromRenderingDictionary(pkup.PickReferenceID);
+                else
+                    return false;
+            }
+            else
+                modelAsset = (Asset)GetFromRenderingDictionary(entity.Model);
+
+            assetName = entity.assetName;
+            world = entity.world;
+        }
+        else if (v is DynaGObjectRing ring)
+        {
+            if (ring.isInvisible || DynaGObjectRing.dontRender)
+                return false;
+
+            modelAsset = (Asset)GetFromRenderingDictionary(DynaGObjectRingControl.RingModelAssetID);
+            world = ring.world;
+            assetName = ring.assetName;
+        }
+        else if (v is DynaEnemy enemySb)
+        {
+            if (enemySb.isInvisible || enemySb.DontRender)
+                return false;
+
+            modelAsset = (Asset)GetFromRenderingDictionary(enemySb.Model);
+            world = enemySb.world;
+            assetName = enemySb.assetName;
+        }
+        else
+            return false;
+
+        if (modelAsset == null)
+        {
+            skippedAssetName = string.IsNullOrEmpty(assetName) ? v.ToString() : assetName;
+            return false;
+        }
+
+        if (modelAsset is AssetMINF minf)
+        {
+            if (minf.References == null || minf.References.Length == 0)
+            {
+                skippedAssetName = string.IsNullOrEmpty(assetName) ? v.ToString() : assetName;
+                return false;
+            }
+
+            modelAsset = (Asset)GetFromRenderingDictionary(minf.References[0].Model);
+            if (modelAsset == null)
+            {
+                skippedAssetName = string.IsNullOrEmpty(assetName) ? v.ToString() : assetName;
+                return false;
+            }
+        }
+
+        if (modelAsset is AssetMODL resolvedModel)
+        {
+            modl = resolvedModel;
+            return true;
+        }
+
+        return false;
+    }
+
     public void ExportScene(string folderName, ExportFormatDescription format, string textureExtension, out string[] textureNames)
     {
         List<string> textureNamesList = new List<string>();
+        List<string> skippedAssets = new List<string>();
 
-        lock (renderableJSPs)
-            foreach (var v in renderableJSPs)
-                try
-                {
-                    textureNamesList.AddRange(v.Textures);
-                    Assimp_IO.ExportAssimp(
+        foreach (var v in GetRenderableJSPs())
+            try
+            {
+                textureNamesList.AddRange(v.Textures);
+                Assimp_IO.ExportAssimp(
                     Path.Combine(folderName, v.assetName + "." + format.FileExtension),
                     ReadFileMethods.ReadRenderWareFile(v.Data), true, format, textureExtension, Matrix.Identity);
-                }
-                catch (Exception e)
+            }
+            catch (Exception e)
+            {
+                MessageBox.Show($"Unable to export asset {v}: {e.Message}");
+            }
+
+        foreach (var v in GetRenderableAssets())
+            try
+            {
+                if (!TryResolveExportableModel(v, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName))
                 {
-                    MessageBox.Show($"Unable to export asset {v}: {e.Message}");
+                    if (skippedAssetName != null)
+                        skippedAssets.Add(skippedAssetName);
+                    continue;
                 }
 
-        lock (renderableAssets)
-            foreach (var v in renderableAssets)
-                try
-                {
-                    Asset modelAsset;
-                    string assetName;
-                    Matrix world;
+                textureNamesList.AddRange(modl.Textures);
 
-                    if (v is EntityAsset entity)
-                    {
-                        if (entity.isInvisible || entity.DontRender || entity is AssetTRIG)
-                            continue;
+                Assimp_IO.ExportAssimp(
+                    Path.Combine(folderName, assetName + "." + format.FileExtension),
+                    ReadFileMethods.ReadRenderWareFile(modl.Data), true, format, textureExtension, world);
+            }
+            catch (Exception e)
+            {
+                MessageBox.Show($"Unable to export asset {v}: {e.Message}");
+            }
 
-                        if (entity is AssetPKUP pkup)
-                        {
-                            if (AssetPICK.pickEntries.ContainsKey(pkup.PickReferenceID))
-                                modelAsset = (Asset)renderingDictionary[pkup.PickReferenceID];
-                            else
-                                continue;
-                        }
-                        else
-                            modelAsset = (Asset)renderingDictionary[entity.Model];
-
-                        assetName = entity.assetName;
-                        world = entity.world;
-                    }
-                    else if (v is DynaGObjectRing ring)
-                    {
-                        if (ring.isInvisible || DynaGObjectRing.dontRender)
-                            continue;
-
-                        modelAsset = (Asset)renderingDictionary[DynaGObjectRingControl.RingModelAssetID];
-                        world = ring.world;
-                        assetName = ring.assetName;
-                    }
-                    else if (v is DynaEnemy enemySb)
-                    {
-                        if (enemySb.isInvisible || enemySb.DontRender)
-                            continue;
-
-                        modelAsset = (Asset)renderingDictionary[enemySb.Model];
-                        world = enemySb.world;
-                        assetName = enemySb.assetName;
-                    }
-                    else
-                        continue;
-
-                    if (modelAsset is AssetMINF minf)
-                        modelAsset = (Asset)renderingDictionary[minf.References[0].Model];
-
-                    if (modelAsset is AssetMODL modl)
-                        textureNamesList.AddRange(modl.Textures);
-                    else
-                        continue;
-
-                    Assimp_IO.ExportAssimp(
-                        Path.Combine(folderName, assetName + "." + format.FileExtension),
-                        ReadFileMethods.ReadRenderWareFile(modl.Data), true, format, textureExtension, world);
-                }
-                catch (Exception e)
-                {
-                    MessageBox.Show($"Unable to export asset {v}: {e.Message}");
-                }
+        if (skippedAssets.Count > 0)
+            MessageBox.Show("Unable to export the following assets due to missing models:\n" + string.Join("\n", skippedAssets));
 
         textureNames = textureNamesList.ToArray();
     }
