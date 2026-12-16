@@ -259,7 +259,7 @@ public partial class ArchiveEditor : OwnerFocusForm
     {
         PressedKeys.Clear();
         SetCopyButtonText();
-        if (Program.MainForm.TranslucentWhenOutOfFocus && CanFocus && !OwnedForms.Any())
+        if (Program.MainForm?.TranslucentWhenOutOfFocus == true && CanFocus && !OwnedForms.Any())
             Opacity = 0.5f;
     }
 
