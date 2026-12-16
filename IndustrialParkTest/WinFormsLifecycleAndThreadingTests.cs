@@ -105,9 +105,11 @@ public class WinFormsLifecycleAndThreadingTests
         RunOnSta(() =>
         {
             var previousMainForm = Program.MainForm;
+            var previousArchiveManager = Program.ArchiveManager;
             try
             {
                 Program.MainForm = null;
+                Program.ArchiveManager = new ArchiveEditorManager();
                 var manager = new AssetEditorManager();
                 var multiEditorsField = typeof(AssetEditorManager).GetField("multiInternalEditors", BindingFlags.Instance | BindingFlags.NonPublic);
                 Assert.NotNull(multiEditorsField);
@@ -141,6 +143,7 @@ public class WinFormsLifecycleAndThreadingTests
             finally
             {
                 Program.MainForm = previousMainForm;
+                Program.ArchiveManager = previousArchiveManager;
             }
         });
     }
