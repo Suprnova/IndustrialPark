@@ -1,9 +1,9 @@
 using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Archives;
+using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using System;
-using System.Collections.Generic;
 using System.IO;
 using Xunit;
 
@@ -91,6 +91,12 @@ public class ArchiveSaveTests : IDisposable
         Assert.Null(JsonConvert.DeserializeObject<IPSettings>("{}").CreateBackupWhenSaving);
     }
 
+    private sealed class FailingSerializeAsset(string assetName) : Asset(assetName, AssetType.Text)
+    {
+        public override void Serialize(EndianBinaryWriter writer) =>
+            throw new InvalidOperationException("Simulated serialization failure");
+    }
+
     [Fact]
     public void SerializationFailureLeavesOriginalAndBackupUntouched()
     {
@@ -99,9 +105,9 @@ public class ArchiveSaveTests : IDisposable
         File.WriteAllText(path + ".bak", "previous backup");
         var archive = CreateArchive();
         int layer = archive.AddLayer();
-        ((List<uint>)archive.GetLayerAssetIDs(layer)).Add(123);
+        archive.AddNewAsset(new FailingSerializeAsset("FAILING_ASSET"), layer);
 
-        Assert.Throws<KeyNotFoundException>(() => archive.Save(path, true));
+        Assert.Throws<InvalidOperationException>(() => archive.Save(path, true));
         Assert.Equal("original", File.ReadAllText(path));
         Assert.Equal("previous backup", File.ReadAllText(path + ".bak"));
         Assert.Empty(Directory.GetFiles(directory, "*.tmp"));
