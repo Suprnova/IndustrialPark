@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.SoundUtility;
@@ -203,16 +203,16 @@ namespace IndustrialPark.ArchiveEditors
 
         private void ApplyJawData(byte[] jawData)
         {
-            archiveEditor.BeginTransaction();
-            AssetJAW JAW;
             try
             {
-                JAW = archiveEditor.archive.TableManager.GetJAW(true);
-                JAW.AddEntry(jawData, asset.assetID);
+                using (archiveEditor.BeginTransactionScope())
+                {
+                    AssetJAW JAW = archiveEditor.archive.TableManager.GetJAW(true);
+                    JAW.AddEntry(jawData, asset.assetID);
 
-                asset.InvokePropertyChanged(false);
-                JAW.InvokePropertyChanged(false);
-                archiveEditor.EndTransaction();
+                    asset.InvokePropertyChanged(false);
+                    JAW.InvokePropertyChanged(false);
+                }
             }
             catch (Exception ex)
             {
@@ -252,14 +252,14 @@ namespace IndustrialPark.ArchiveEditors
                 {
                     try
                     {
-                        archiveEditor.BeginTransaction();
+                        using (archiveEditor.BeginTransactionScope())
+                        {
+                            asset.Data = data;
+                            archiveEditor.archive.SoundManager.AddToSoundInfo(asset);
 
-                        asset.Data = data;
-                        archiveEditor.archive.SoundManager.AddToSoundInfo(asset);
-
-                        asset.InvokePropertyChanged(false);
-                        archiveEditor.archive.TableManager.GetSNDI().InvokePropertyChanged(false);
-                        archiveEditor.EndTransaction();
+                            asset.InvokePropertyChanged(false);
+                            archiveEditor.archive.TableManager.GetSNDI().InvokePropertyChanged(false);
+                        }
                         SoundUtility_vgmstream.ClearSound();
                     }
                     catch (Exception ex)
