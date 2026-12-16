@@ -5,6 +5,7 @@ using IndustrialPark.Assets;
 using IndustrialPark.Undo;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using Xunit;
@@ -137,8 +138,58 @@ public class ArchiveFacadeTests : IDisposable
         Assert.True(Archive.IsSupportedArchiveImportExtension("test.HOP"));
         Assert.True(Archive.IsSupportedArchiveImportExtension("test.ini"));
         Assert.False(Archive.IsSupportedArchiveImportExtension("test.txt"));
+        Assert.False(Archive.IsSupportedArchiveImportExtension(null));
+        Assert.False(Archive.IsSupportedArchiveImportExtension(string.Empty));
 
         Assert.Throws<InvalidDataException>(() => Archive.InspectManifest(Path.Combine(directory, "bad.txt")));
+        Assert.Throws<InvalidDataException>(() => Archive.InspectManifest(null));
+    }
+
+    [Fact]
+    public void ArchiveImportAndManifestHandleUppercaseExtensionsUnderTurkishCulture()
+    {
+        var counter = new AssetCNTR("TURKISH_CNTR") { Count = 3 };
+        string upperHipPath = SaveSampleArchive("HB01.HIP", Platform.GameCube, Game.BFBB, counter);
+
+        string iniDir = Path.Combine(directory, "ini_export");
+        Directory.CreateDirectory(iniDir);
+        var sourceArchive = Archive.Open(upperHipPath).Archive;
+        sourceArchive.ExportToIni(iniDir);
+        string settingsIni = Path.Combine(iniDir, "Settings.ini");
+        string upperIniPath = Path.Combine(iniDir, "HB01.INI");
+        File.Move(settingsIni, upperIniPath);
+
+        var previousCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo("tr-TR");
+
+            Assert.True(Archive.IsSupportedArchiveImportExtension(upperHipPath));
+            Assert.True(Archive.IsSupportedArchiveImportExtension("HB01.HOP"));
+            Assert.True(Archive.IsSupportedArchiveImportExtension(upperIniPath));
+
+            var hipManifest = Archive.InspectManifest(upperHipPath);
+            Assert.Contains(hipManifest, entry => entry.AssetID == counter.assetID && entry.AssetType == AssetType.Counter);
+
+            var iniManifest = Archive.InspectManifest(upperIniPath);
+            Assert.Contains(iniManifest, entry => entry.AssetID == counter.assetID && entry.AssetType == AssetType.Counter);
+
+            var targetFromHip = new Archive(Platform.GameCube, Game.BFBB, DateTime.UtcNow, "test", false, false, false);
+            var importedFromHip = targetFromHip.Transformer.ImportHip(upperHipPath, forceOverwrite: true);
+            Assert.NotNull(importedFromHip);
+            Assert.Contains(counter.assetID, importedFromHip);
+            Assert.True(targetFromHip.ContainsAsset(counter.assetID));
+
+            var targetFromIni = new Archive(Platform.GameCube, Game.BFBB, DateTime.UtcNow, "test", false, false, false);
+            var importedFromIni = targetFromIni.Transformer.ImportHip(upperIniPath, forceOverwrite: true);
+            Assert.NotNull(importedFromIni);
+            Assert.Contains(counter.assetID, importedFromIni);
+            Assert.True(targetFromIni.ContainsAsset(counter.assetID));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previousCulture;
+        }
     }
 
     [Fact]

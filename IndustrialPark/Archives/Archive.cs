@@ -125,18 +125,19 @@ public class Archive
     public static bool IsSupportedArchiveImportExtension(string path)
     {
         var extension = Path.GetExtension(path);
-        return extension.Equals(".hip", StringComparison.OrdinalIgnoreCase) ||
-            extension.Equals(".hop", StringComparison.OrdinalIgnoreCase) ||
-            extension.Equals(".ini", StringComparison.OrdinalIgnoreCase);
+        return string.Equals(extension, ".hip", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(extension, ".hop", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(extension, ".ini", StringComparison.OrdinalIgnoreCase);
     }
 
     public static IReadOnlyList<AssetManifestEntry> InspectManifest(string path)
     {
         var extension = Path.GetExtension(path);
         HipFile hipFile;
-        if (extension.Equals(".hip", StringComparison.OrdinalIgnoreCase) || extension.Equals(".hop", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(extension, ".hip", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(extension, ".hop", StringComparison.OrdinalIgnoreCase))
             hipFile = HipFile.FromPath(path);
-        else if (extension.Equals(".ini", StringComparison.OrdinalIgnoreCase))
+        else if (string.Equals(extension, ".ini", StringComparison.OrdinalIgnoreCase))
             hipFile = HipFile.FromINI(path);
         else
             throw new InvalidDataException("Invalid file: " + path);

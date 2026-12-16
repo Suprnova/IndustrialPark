@@ -85,11 +85,12 @@ public class ArchiveTransformer
 
     public IEnumerable<uint> ImportHip(string fileName, bool forceOverwrite)
     {
-        if (Path.GetExtension(fileName).Equals(".hip", StringComparison.CurrentCultureIgnoreCase) ||
-            Path.GetExtension(fileName).Equals(".hop", StringComparison.CurrentCultureIgnoreCase))
+        var extension = Path.GetExtension(fileName);
+        if (string.Equals(extension, ".hip", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(extension, ".hop", StringComparison.OrdinalIgnoreCase))
             return ImportHip(HipFile.FromPath(fileName), forceOverwrite);
 
-        if (Path.GetExtension(fileName).Equals(".ini", StringComparison.CurrentCultureIgnoreCase))
+        if (string.Equals(extension, ".ini", StringComparison.OrdinalIgnoreCase))
             return ImportHip(HipFile.FromINI(fileName), forceOverwrite);
 
         MessageBox.Show("Invalid file: " + fileName);
