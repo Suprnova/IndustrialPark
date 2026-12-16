@@ -3698,7 +3698,14 @@ namespace IndustrialPark.Randomizer
             }
         }
 
-        public bool RandomizePowerupLevels(HashSet<PickupReference> powerupsFrom, List<uint> powerupsTo, bool createBossHints, Dictionary<uint, List<Asset>> tokens)
+        public void GetPickEntries(Dictionary<uint, uint> pickEntries)
+        {
+            foreach (var pick in assetRepository.Assets.OfType<AssetPICK>())
+                foreach (EntryPICK entry in pick.Entries)
+                    pickEntries[entry.PickupHash] = entry.Model;
+        }
+
+        public bool RandomizePowerupLevels(HashSet<PickupReference> powerupsFrom, List<uint> powerupsTo, bool createBossHints, Dictionary<uint, List<Asset>> tokens, Dictionary<uint, uint> pickEntries)
         {
             if (LevelName == "s005") // mastermind 2
                 return false;
@@ -3789,7 +3796,7 @@ namespace IndustrialPark.Randomizer
                         var pkupRef = (PickupReference)(uint)pkup.PickReferenceID;
                         if (pkupRef.ToString().StartsWith("Token"))
                         {
-                            modelAssetId = AssetPICK.pickEntries[pkup.PickReferenceID];
+                            modelAssetId = pickEntries[pkup.PickReferenceID];
                             var assets = tokens[modelAssetId];
                             foreach (var asset in assets)
                                 AddNewAsset(asset, -1);
