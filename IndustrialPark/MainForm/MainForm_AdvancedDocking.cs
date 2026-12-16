@@ -163,6 +163,7 @@ public partial class MainForm
 
         page.Controls.Remove(editor);
         tabControlRight.TabPages.RemoveAt(index);
+        page.Dispose();
 
         editor.FormBorderStyle = FormBorderStyle.Sizable;
         editor.Dock = DockStyle.None;
@@ -187,6 +188,7 @@ public partial class MainForm
             {
                 page.Controls.Remove(editor);
                 tabControlRight.TabPages.Remove(page);
+                page.Dispose();
                 if (collapse)
                     CloseDockPanelIfEmpty();
                 return;

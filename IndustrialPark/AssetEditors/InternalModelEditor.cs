@@ -1,4 +1,4 @@
-﻿using Assimp;
+using Assimp;
 using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
@@ -75,9 +75,21 @@ namespace IndustrialPark.ArchiveEditors
             buttonExport.Enabled = !(asset.IsNativeData && archiveEditor.archive.Platform == Platform.PlayStation2);
         }
 
+        private static void ClearAndDisposeControls(Control.ControlCollection controls)
+        {
+            if (controls.Count == 0)
+                return;
+
+            Control[] existing = new Control[controls.Count];
+            controls.CopyTo(existing, 0);
+            controls.Clear();
+            foreach (Control control in existing)
+                control.Dispose();
+        }
+
         private void SetupTexturesBox()
         {
-            flowLayoutPanelTextures.Controls.Clear();
+            ClearAndDisposeControls(flowLayoutPanelTextures.Controls);
             foreach (var s in asset.Textures.OrderBy(s => s))
                 flowLayoutPanelTextures.Controls.Add(new Label() { Text = $"- {s}", Height = 16, AutoSize = true });
         }
@@ -90,7 +102,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void SetupAtomicsBox()
         {
-            tableLayoutPanelAtomics.Controls.Clear();
+            ClearAndDisposeControls(tableLayoutPanelAtomics.Controls);
             var atomics = asset.AtomicFlags;
             tableLayoutPanelAtomics.RowCount = atomics.Length;
             for (int i = 0; i < atomics.Length; i++)

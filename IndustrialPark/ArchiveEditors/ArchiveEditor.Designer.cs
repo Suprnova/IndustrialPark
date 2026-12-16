@@ -1,4 +1,4 @@
-﻿namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.ArchiveEditors
 {
     partial class ArchiveEditor
     {
@@ -13,9 +13,11 @@
         /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
         protected override void Dispose(bool disposing)
         {
-            if (disposing && (components != null))
+            if (disposing)
             {
-                components.Dispose();
+                historyManager?.Dispose();
+                historyManager = null;
+                components?.Dispose();
             }
             base.Dispose(disposing);
         }

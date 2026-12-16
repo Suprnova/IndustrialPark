@@ -22,6 +22,7 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     private readonly System.Drawing.Color defaultColor;
     private bool programIsChangingStuff = false;
+    private bool isClosingEditor = false;
     public bool Targeted => checkBoxTemplateFocus.Checked;
 
     public Archive archive;
@@ -114,10 +115,13 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (e.CloseReason == CloseReason.WindowsShutDown)
+        if (isClosingEditor ||
+            e.CloseReason == CloseReason.WindowsShutDown ||
+            e.CloseReason == CloseReason.FormOwnerClosing)
+        {
+            base.OnFormClosing(e);
             return;
-        if (e.CloseReason == CloseReason.FormOwnerClosing)
-            return;
+        }
 
         e.Cancel = true;
         Hide();
@@ -1451,6 +1455,9 @@ public partial class ArchiveEditor : OwnerFocusForm
     public void SubscribeToSelectedAssetsCollectionChanged(Action action) =>
         SubscribeToSelectionChanged(action);
 
+    public void UnsubscribeFromSelectedAssetsCollectionChanged(Action action) =>
+        UnsubscribeFromSelectionChanged(action);
+
     private static readonly HashSet<ErrorReason> errorsToIgnore = [ErrorReason.NoError, ErrorReason.NoData, ErrorReason.SkipBuildTesting];
 
     /// <summary>
@@ -1599,6 +1606,9 @@ public partial class ArchiveEditor : OwnerFocusForm
         findAssetDebounceTimer.Stop();
         CancelPendingSelectionUpdate();
 
+        historyManager?.Dispose();
+        historyManager = null;
+
         if (archive == null)
             return;
         ProgressBar progressBar = null;
@@ -1634,9 +1644,17 @@ public partial class ArchiveEditor : OwnerFocusForm
 
         DisposeArchive(true);
 
-        Program.MainForm.CloseArchiveEditor(this);
-        Program.MainForm.UpdateTitleBar();
-        Close();
+        Program.MainForm?.CloseArchiveEditor(this);
+        Program.MainForm?.UpdateTitleBar();
+        isClosingEditor = true;
+        try
+        {
+            Close();
+        }
+        finally
+        {
+            isClosingEditor = false;
+        }
         OnEditorUpdate();
     }
 
@@ -2001,6 +2019,7 @@ public partial class ArchiveEditor : OwnerFocusForm
         if (!Directory.Exists(path))
             return;
 
+        assetImageList?.Dispose();
         assetImageList = new ImageList
         {
             ImageSize = new Size(20, 20),
@@ -2010,11 +2029,16 @@ public partial class ArchiveEditor : OwnerFocusForm
         foreach (string file in Directory.GetFiles(path, "*.png"))
         {
             string key = Path.GetFileNameWithoutExtension(file);
-            var image = Image.FromFile(file);
+            using var image = Image.FromFile(file);
             if (Program.IsDarkMode)
-                assetImageList.Images.Add(key, InvertImage(image));
+            {
+                using var inverted = InvertImage(image);
+                assetImageList.Images.Add(key, inverted);
+            }
             else
+            {
                 assetImageList.Images.Add(key, image);
+            }
         }
 
         var keysConfig = Path.Combine(path, "Config.ini");
