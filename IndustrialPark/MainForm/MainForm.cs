@@ -36,6 +36,7 @@ public partial class MainForm : Form
     private bool isCheckingForUpdates;
     private ScrollableMessageBox undoBox;
     private string currentProjectPath;
+    private int lastProjectStatusLabelWidth = -1;
     public SharpRenderer renderer => Program.Renderer;
     public readonly GizmoManager gizmoManager;
     private List<ArchiveEditor> ArchiveEditors => Program.ArchiveManager.ArchiveEditors;
@@ -59,7 +60,11 @@ public partial class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         this.settings = settings;
         InitializeComponent();
-        statusStrip1.SizeChanged += (sender, e) => SetProjectToolStripStatusLabel();
+        statusStrip1.LayoutCompleted += (sender, e) =>
+        {
+            if (toolStripStatusLabelProject.Width != lastProjectStatusLabelWidth)
+                SetProjectToolStripStatusLabel();
+        };
         SetProjectToolStripStatusLabel();
         statusBarTimer = new System.Windows.Forms.Timer(components) { Interval = 100 };
         statusBarTimer.Tick += StatusBarTimer_Tick;
@@ -1474,6 +1479,7 @@ public partial class MainForm : Form
 
     private void SetProjectToolStripStatusLabel()
     {
+        lastProjectStatusLabelWidth = toolStripStatusLabelProject.Width;
         StatusPathText.Set(toolStripStatusLabelProject, "Project: ", currentProjectPath);
     }
 

@@ -1,3 +1,4 @@
+using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Assets;
 using SharpDX;
@@ -139,6 +140,104 @@ public class RenderLoopOptimizationTests
         {
             if (Directory.Exists(tempDir))
                 Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public void AssetLODT_UnsubscribedLoadDoesNotMutateGlobalDistances()
+    {
+        const uint existingModelId = 0x11111111u;
+        const uint soakModelId = 0x22222222u;
+
+        var activeLodt = new AssetLODT("ACTIVE_LODT")
+        {
+            Entries = [new EntryLODT(Game.BFBB) { BaseModel = existingModelId, MaxDistance = 123f }]
+        };
+        activeLodt.RegisterGlobalEntries();
+        try
+        {
+            Assert.Equal(123f, AssetLODT.MaxDistanceTo(existingModelId));
+
+            var soakLodt = new AssetLODT("SOAK_LODT")
+            {
+                Entries =
+                [
+                    new EntryLODT(Game.BFBB) { BaseModel = existingModelId, MaxDistance = 999f },
+                    new EntryLODT(Game.BFBB) { BaseModel = soakModelId, MaxDistance = 456f }
+                ]
+            };
+
+            Assert.Equal(123f, AssetLODT.MaxDistanceTo(existingModelId));
+            Assert.Equal(SharpRenderer.DefaultLODTDistance, AssetLODT.MaxDistanceTo(soakModelId));
+
+            soakLodt.Dispose();
+            Assert.Equal(123f, AssetLODT.MaxDistanceTo(existingModelId));
+        }
+        finally
+        {
+            activeLodt.Dispose();
+        }
+
+        Assert.Equal(SharpRenderer.DefaultLODTDistance, AssetLODT.MaxDistanceTo(existingModelId));
+    }
+
+    [Fact]
+    public void AssetPICKAndTPIK_UnsubscribedLoadDoesNotMutateGlobalDictionaries()
+    {
+        const uint existingHash = 0x33333333u;
+        const uint existingModel = 0x44444444u;
+        const uint soakHash = 0x55555555u;
+
+        AssetPICK.pickEntries.Clear();
+        AssetTPIK.tpikEntries.Clear();
+
+        var activeTpik = new AssetTPIK("ACTIVE_TPIK")
+        {
+            Entries = [new EntryTPIK { PickupHash = existingHash, Model = existingModel }]
+        };
+        activeTpik.RegisterGlobalEntries();
+
+        var pickHeader = new Section_AHDR(0x100, AssetType.PickupTable, default, new Section_ADBG(0, "SOAK_PICK", "", 0), [], Game.BFBB, Platform.GameCube);
+        using var pickStream = new MemoryStream();
+        using (var writer = new EndianBinaryWriter(Endianness.Big))
+        {
+            writer.WriteMagic("PICK");
+            writer.Write(1);
+            new EntryPICK { PickupHash = soakHash, Model = 0x66666666u }.Serialize(writer);
+            pickStream.Write(writer.ToArray());
+        }
+
+        try
+        {
+            AssetPICK.pickEntries[existingHash] = existingModel;
+
+            using var pickReader = new EndianBinaryReader(pickStream.ToArray(), Platform.GameCube);
+            var soakPick = new AssetPICK(pickHeader, pickReader);
+
+            Assert.True(AssetPICK.pickEntries.TryGetValue(existingHash, out uint pickModel));
+            Assert.Equal(existingModel, pickModel);
+            Assert.False(AssetPICK.pickEntries.ContainsKey(soakHash));
+
+            soakPick.Dispose();
+            Assert.True(AssetPICK.pickEntries.ContainsKey(existingHash));
+
+            var soakTpik = new AssetTPIK("SOAK_TPIK")
+            {
+                Entries = [new EntryTPIK { PickupHash = soakHash, Model = 0x77777777u }]
+            };
+
+            Assert.True(AssetTPIK.tpikEntries.TryGetValue(existingHash, out EntryTPIK tpikEntry));
+            Assert.Equal(existingModel, (uint)tpikEntry.Model);
+            Assert.False(AssetTPIK.tpikEntries.ContainsKey(soakHash));
+
+            soakTpik.Dispose();
+            Assert.True(AssetTPIK.tpikEntries.ContainsKey(existingHash));
+        }
+        finally
+        {
+            activeTpik.Dispose();
+            AssetPICK.pickEntries.Clear();
+            AssetTPIK.tpikEntries.Clear();
         }
     }
 

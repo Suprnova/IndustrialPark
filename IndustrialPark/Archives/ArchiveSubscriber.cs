@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Assets;
 using IndustrialPark.Undo;
@@ -54,6 +54,15 @@ public class ArchiveSubscriber
                     break;
                 case DynaGObjectTeleport teleport:
                     teleport.GetMRKR = mrkr => archive.TryGetAsset(mrkr, out AssetMRKR MRKR) ? MRKR : null;
+                    break;
+                case AssetPICK pick:
+                    pick.RegisterGlobalEntries();
+                    break;
+                case AssetTPIK tpik:
+                    tpik.RegisterGlobalEntries();
+                    break;
+                case AssetLODT lodt:
+                    lodt.RegisterGlobalEntries();
                     break;
             }
         });

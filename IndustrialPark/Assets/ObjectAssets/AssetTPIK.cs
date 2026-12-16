@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -91,6 +91,7 @@ namespace IndustrialPark.Assets
 
         [Category(categoryName)]
         public int Version { get; set; }
+        private bool _isRegistered;
         private EntryTPIK[] _entries;
         [Category(categoryName), Editor(typeof(AssetPropertyCollectionEditor), typeof(UITypeEditor))]
         public EntryTPIK[] Entries
@@ -99,7 +100,8 @@ namespace IndustrialPark.Assets
             set
             {
                 _entries = value;
-                UpdateDictionary();
+                if (_isRegistered)
+                    UpdateDictionary();
             }
         }
 
@@ -116,8 +118,6 @@ namespace IndustrialPark.Assets
             _entries = new EntryTPIK[count];
             for (int i = 0; i < _entries.Length; i++)
                 _entries[i] = new EntryTPIK(reader);
-
-            UpdateDictionary();
         }
 
         public override void Serialize(EndianBinaryWriter writer)
@@ -131,6 +131,12 @@ namespace IndustrialPark.Assets
 
         public static Dictionary<uint, EntryTPIK> tpikEntries = new Dictionary<uint, EntryTPIK>();
 
+        internal void RegisterGlobalEntries()
+        {
+            _isRegistered = true;
+            UpdateDictionary();
+        }
+
         private void UpdateDictionary()
         {
             tpikEntries.Clear();
@@ -141,6 +147,10 @@ namespace IndustrialPark.Assets
 
         public void Dispose()
         {
+            if (!_isRegistered)
+                return;
+            _isRegistered = false;
+
             foreach (EntryTPIK entry in Entries)
                 tpikEntries.Remove(entry.PickupHash);
         }
