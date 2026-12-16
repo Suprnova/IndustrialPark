@@ -397,6 +397,15 @@ public class EvilHopDirectUsageTests
         restored.JSP_AssetIDs = [];
         var layers = LayerService.BuildLayers([restored], GameVersion.BFBB);
         Assert.Contains(layers, l => l.Type == LayerType.JSPInfo && l.AssetIDs.Contains(restored.assetID));
+
+        var clipboard = AssetService.AssetsToClipboard([restored], Platform.GameCube, (_, d) => d);
+        Assert.Single(clipboard);
+        Assert.Null(clipboard[0].rwVersion);
+        Assert.True(clipboard[0].AHDR.isJspInfo);
+
+        var pasted = AssetService.ClipboardToAssets(Platform.GameCube, GameVersion.BFBB, false, true, _ => false, false, clipboard);
+        Assert.Single(pasted);
+        Assert.IsType<AssetJSP_INFO>(pasted[0]);
     }
 
     [Fact]

@@ -546,8 +546,8 @@ public static class AssetService
         {
             Section_AHDR AHDR = clipboard[i].AHDR.ToAHDR();
 
-            var ahdrType = Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.assetType);
-            if (IsRenderWareStream(ahdrType) && ChangeRWVersion.IsVersionMismatch(sessionPlatform, sessionGame, ahdrType, clipboard[i].rwVersion))
+            var ahdrKind = Mappers.HipHopFileEnumMapper.KindFromAHDR(AHDR);
+            if (IsRenderWareStream(ahdrKind) && ChangeRWVersion.IsVersionMismatch(sessionPlatform, sessionGame, ahdrKind.AssetType, clipboard[i].rwVersion))
             {
                 AHDR.data = ChangeRWVersion.ChangeVersion(AHDR.ADBG.assetName, AHDR.data, ref targetVersion, ref rememberForAll);
             }
@@ -639,12 +639,16 @@ public static class AssetService
         Program.ArchiveEditors.Any(ae => ae.archive != null && ae.archive.HasWhoTargets(assetID));
 
     /// <summary>
-    /// Returns boolean if <see cref="AssetType"/> is a RenderWare binary
+    /// Returns boolean if <see cref="AssetKind"/> is a RenderWare binary
     /// </summary>
-    /// <param name="type"></param>
+    /// <param name="kind"></param>
     /// <returns></returns>
-    private static bool IsRenderWareStream(AssetType type)
+    private static bool IsRenderWareStream(AssetKind kind)
     {
+        if (kind.IsJspInfo)
+            return false;
+
+        var type = kind.AssetType;
         if (type == AssetType.Model || type == AssetType.Texture || type == AssetType.StreamingTexture ||
             type == AssetType.BSP || type == AssetType.JSP)
             return true;
@@ -658,7 +662,7 @@ public static class AssetService
     /// <returns>RenderWare version if successful. Undefined if no data or invalid version. null if not a renderware asset</returns>
     private static RWVersion? GetRWVersion(Section_AHDR ahdr)
     {
-        if (IsRenderWareStream(Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.assetType, ahdr.customAssetTypeCode)))
+        if (IsRenderWareStream(Mappers.HipHopFileEnumMapper.KindFromAHDR(ahdr)))
         {
             if (ahdr.data.Length > 12)
             {
