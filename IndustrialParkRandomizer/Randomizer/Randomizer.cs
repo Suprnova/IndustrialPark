@@ -109,6 +109,7 @@ namespace IndustrialPark.Randomizer
             bool platformVerified = false; // Not all game/plaftorm combinations support all methods
 
             Dictionary<uint, List<Asset>> tokens = null;
+            var pickEntries = new Dictionary<uint, uint>();
 
             RandomizableArchive OpenHipFile(string hipPath) =>
                 RandomizableArchive.Open(hipPath, new ArchiveOpenOptions
@@ -177,6 +178,7 @@ namespace IndustrialPark.Randomizer
             if (File.Exists(bootPath))
             {
                 var boot = OpenHipFile(bootPath);
+                boot.GetPickEntries(pickEntries);
 
                 bool shouldSave = false;
 
@@ -370,7 +372,7 @@ namespace IndustrialPark.Randomizer
                     if (settings.Pickups) // scooby pickup positions should be before power ups
                         hip.RandomizePickupPositions(settings.Skip_Springs);
                     if (settings.Power_Up_Levels_Scooby)
-                        hip.RandomizePowerupLevels(powerupsFrom, powerupsTo, settings.Power_Up_Levels_Scooby_Hints, tokens);
+                        hip.RandomizePowerupLevels(powerupsFrom, powerupsTo, settings.Power_Up_Levels_Scooby_Hints, tokens, pickEntries);
 
                     if (settings.DontLookDown_Softlock)
                         hip.AddWarpGateToDontLookDown2();

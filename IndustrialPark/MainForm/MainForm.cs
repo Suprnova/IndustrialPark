@@ -14,6 +14,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace IndustrialPark;
@@ -25,8 +26,17 @@ public partial class MainForm : Form
     public static string PathToDefaultProject => Path.Combine(PathToUserFolder, "default_project.json");
 
     private readonly IPSettings settings;
+    private readonly System.Windows.Forms.Timer statusBarTimer;
+    private readonly CancellationTokenSource formClosingCts = new();
+    private StatusBarSnapshot? lastStatusBarSnapshot;
+    private float uiCursorX;
+    private float uiCursorY;
+    private bool hasUiCursorPosition;
+    private bool rendererStarted;
+    private bool isCheckingForUpdates;
     private ScrollableMessageBox undoBox;
     private string currentProjectPath;
+    private int lastProjectStatusLabelWidth = -1;
     public SharpRenderer renderer => Program.Renderer;
     public readonly GizmoManager gizmoManager;
     private List<ArchiveEditor> ArchiveEditors => Program.ArchiveManager.ArchiveEditors;
@@ -35,13 +45,30 @@ public partial class MainForm : Form
     public string CurrentUserTemplate = "";
     public ConnectMarkers markerConnector;
 
+    private readonly record struct StatusBarSnapshot(
+        bool IsUiMode,
+        float X,
+        float Y,
+        float Z,
+        float Yaw,
+        float Pitch,
+        float Roll,
+        int Fps);
+
     public MainForm(IPSettings settings)
     {
         StartPosition = FormStartPosition.CenterScreen;
         this.settings = settings;
         InitializeComponent();
-        statusStrip1.LayoutCompleted += (sender, e) => SetProjectToolStripStatusLabel();
+        statusStrip1.LayoutCompleted += (sender, e) =>
+        {
+            if (toolStripStatusLabelProject.Width != lastProjectStatusLabelWidth)
+                SetProjectToolStripStatusLabel();
+        };
         SetProjectToolStripStatusLabel();
+        statusBarTimer = new System.Windows.Forms.Timer(components) { Interval = 100 };
+        statusBarTimer.Tick += StatusBarTimer_Tick;
+        statusBarTimer.Start();
         InitAdvancedDocking();
 
         SetUiAssetsVisibility(false);
@@ -78,13 +105,6 @@ public partial class MainForm : Form
 
     private void MainForm_Load(object sender, EventArgs e)
     {
-        if (settings.CheckForUpdatesOnStartup && AutomaticUpdater.CheckForUpdates(true) == UpdateStatus.Downloaded)
-        {
-            AutomaticUpdater.CloseForUpdate(this);
-            if (IsDisposed)
-                return;
-        }
-
         UpdateUserTemplateComboBox();
 
         ApplyIPSettings(settings);
@@ -98,6 +118,30 @@ public partial class MainForm : Form
         UpdateTitleBar();
         ResetMouseCenter(null, null);
         UpdateInitialDockingArea();
+
+        if (settings.CheckForUpdatesOnStartup)
+            _ = CheckForUpdatesOnStartupAsync();
+    }
+
+    private async Task CheckForUpdatesOnStartupAsync()
+    {
+        if (isCheckingForUpdates)
+            return;
+
+        isCheckingForUpdates = true;
+        try
+        {
+            var status = await AutomaticUpdater.CheckForUpdatesAsync(true, formClosingCts.Token);
+            if (IsDisposed || Disposing || formClosingCts.IsCancellationRequested)
+                return;
+
+            if (status == UpdateStatus.Downloaded)
+                AutomaticUpdater.CloseForUpdate(this);
+        }
+        finally
+        {
+            isCheckingForUpdates = false;
+        }
     }
 
     private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
@@ -121,6 +165,9 @@ public partial class MainForm : Form
                 return;
             }
         }
+
+        formClosingCts.Cancel();
+        statusBarTimer?.Stop();
 
         TextureIOHelper.closeConverter();
 
@@ -754,22 +801,47 @@ public partial class MainForm : Form
         comparer.ShowDialog();
     }
 
-    private void CheckForUpdatesNowToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void CheckForUpdatesNowToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        AutomaticUpdater.CheckForUpdatesNow(this);
+        if (isCheckingForUpdates)
+            return;
+
+        isCheckingForUpdates = true;
+        try
+        {
+            await AutomaticUpdater.CheckForUpdatesNowAsync(this, formClosingCts.Token);
+        }
+        finally
+        {
+            isCheckingForUpdates = false;
+        }
     }
 
-    private void downloadOrUpdateEditorFilesToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void downloadOrUpdateEditorFilesToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        var result = AutomaticUpdater.CheckForUpdatesOnEditorFiles(true);
-        switch (result)
+        if (isCheckingForUpdates)
+            return;
+
+        isCheckingForUpdates = true;
+        try
         {
-            case UpdateStatus.AlreadyUpToDate:
-                MessageBox.Show("Editor files are already up to date.", "Info", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                break;
-            case UpdateStatus.Error:
-                MessageBox.Show("Failed to download or update editor files.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                break;
+            var result = await AutomaticUpdater.CheckForUpdatesOnEditorFilesAsync(true, formClosingCts.Token);
+            if (IsDisposed || Disposing || formClosingCts.IsCancellationRequested)
+                return;
+
+            switch (result)
+            {
+                case UpdateStatus.AlreadyUpToDate:
+                    MessageBox.Show("Editor files are already up to date.", "Info", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    break;
+                case UpdateStatus.Error:
+                    MessageBox.Show("Failed to download or update editor files.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    break;
+            }
+        }
+        finally
+        {
+            isCheckingForUpdates = false;
         }
     }
 
@@ -847,13 +919,50 @@ public partial class MainForm : Form
             Program.AssetIDGenerator.Show(this);
     }
 
-    private void soakToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void soakToolStripMenuItem_Click(object sender, EventArgs e)
     {
         using var openFolder = new FolderBrowserDialog() { Multiselect = true };
-        if (openFolder.ShowDialog() == DialogResult.OK)
+        if (openFolder.ShowDialog() != DialogResult.OK)
+            return;
+
+        string[] selectedPaths = openFolder.SelectedPaths;
+        soakToolStripMenuItem.Enabled = false;
+        using var progressBar = new ProgressBar("Soaking archives...");
+        progressBar.Show(this);
+
+        var progress = new Progress<ArchiveSoakProgress>(report =>
         {
-            var result = ArchiveSoak.Run(true, openFolder.SelectedPaths);
-            new ScrollableMessageBox("Soak Results", result).Show(this);
+            if (progressBar.IsDisposed)
+                return;
+
+            if (report.Completed == 0)
+            {
+                if (report.Total > 0)
+                    progressBar.SetProgressBar(0, report.Total, 1);
+            }
+            else if (report.Total > 0)
+            {
+                progressBar.PerformStep(report.Message);
+            }
+        });
+
+        Func<GameVersion?> selectGame = () => (GameVersion?)Invoke(ChooseGame.GetGame);
+        Func<Platform?> selectPlatform = () => (Platform?)Invoke(ChoosePlatformDialog.GetPlatform);
+
+        try
+        {
+            string result = await Task.Run(() => ArchiveSoak.Run(progress, selectedPaths, selectGame, selectPlatform, formClosingCts.Token));
+            if (!progressBar.IsDisposed)
+                progressBar.Close();
+            if (!IsDisposed && !Disposing && !formClosingCts.IsCancellationRequested)
+                new ScrollableMessageBox("Soak Results", result).Show(this);
+        }
+        finally
+        {
+            if (!progressBar.IsDisposed)
+                progressBar.Close();
+            if (!IsDisposed && !Disposing)
+                soakToolStripMenuItem.Enabled = true;
         }
     }
 
@@ -1004,20 +1113,52 @@ public partial class MainForm : Form
         }
     }
 
+    private void StatusBarTimer_Tick(object sender, EventArgs e)
+    {
+        if (IsDisposed || Disposing || WindowState == FormWindowState.Minimized || renderer == null || renderer.sharpFPS == null)
+            return;
+
+        if (renderer.isDrawingUI)
+        {
+            if (!hasUiCursorPosition)
+                return;
+
+            var snapshot = new StatusBarSnapshot(true, uiCursorX, uiCursorY, 0f, 0f, 0f, 0f, renderer.sharpFPS.FPS);
+            if (lastStatusBarSnapshot == snapshot)
+                return;
+
+            lastStatusBarSnapshot = snapshot;
+            SetToolStripStatusLabel(string.Format("Position: [{0:0.0000}, {1:0.0000}] FPS: {2:0.0000}", uiCursorX, uiCursorY, renderer.sharpFPS.FPS));
+        }
+        else
+        {
+            var pos = renderer.Camera.Position;
+            var snapshot = new StatusBarSnapshot(false, pos.X, pos.Y, pos.Z, renderer.Camera.Yaw, renderer.Camera.Pitch, renderer.Camera.Roll, renderer.sharpFPS.FPS);
+            if (lastStatusBarSnapshot == snapshot)
+                return;
+
+            lastStatusBarSnapshot = snapshot;
+            SetToolStripStatusLabel($"{renderer.Camera} | FPS: {renderer.sharpFPS.FPS}");
+        }
+    }
+
     public void SetToolStripStatusLabel(string Text)
     {
-        toolStripStatusLabelMain.Text = Text;
+        if (toolStripStatusLabelMain.Text != Text)
+            toolStripStatusLabelMain.Text = Text;
     }
 
     private void StartRenderer()
     {
-        new Thread(() =>
+        if (rendererStarted || IsDisposed)
+            return;
+
+        rendererStarted = true;
+        BeginInvoke(new Action(() =>
         {
-            if (InvokeRequired)
-                Invoke(renderer.RunMainLoop, renderPanel);
-            else
+            if (!IsDisposed && !renderPanel.IsDisposed)
                 renderer.RunMainLoop(renderPanel);
-        }).Start();
+        }));
     }
 
     private void ApplyIPSettings(IPSettings settings)
@@ -1341,6 +1482,7 @@ public partial class MainForm : Form
 
     private void SetProjectToolStripStatusLabel()
     {
+        lastProjectStatusLabelWidth = toolStripStatusLabelProject.Width;
         StatusPathText.Set(toolStripStatusLabelProject, "Project: ", currentProjectPath);
     }
 

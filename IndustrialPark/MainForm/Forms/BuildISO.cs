@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Diagnostics;
@@ -18,6 +18,8 @@ namespace IndustrialPark
         private FileSystemWatcher fileSystemWatcher;
         private string[] lastCheckedNodes = [];
         private DirectoryInfo currentDirectory;
+        private bool isBuildingIso;
+        private int statusClearVersion;
 
         public BuildISO()
         {
@@ -170,9 +172,9 @@ namespace IndustrialPark
             toolStripStatusLabel2.Text = $"{ArchiveEditors.ArchiveEditor.ConvertSize((int)totalISOSizeChecked)}/{ArchiveEditors.ArchiveEditor.ConvertSize((int)totalISOSize)}";
         }
 
-        private void buttonRunButton_Click(object sender, EventArgs e)
+        private async void buttonRunButton_Click(object sender, EventArgs e)
         {
-            if (!BuildPS2ISO(outputIsoPath.Text))
+            if (!await BuildPS2ISOAsync(outputIsoPath.Text) || IsDisposed || Disposing)
                 return;
             if (!File.Exists(pcsx2PathTextBox.Text))
             {
@@ -222,53 +224,105 @@ namespace IndustrialPark
             return checkedNodes;
         }
 
-        private bool BuildPS2ISO(string outputDir)
+        private void SetBuildControlsEnabled(bool enabled)
         {
-            if (string.IsNullOrEmpty(outputIsoPath.Text) || !Directory.Exists(Path.GetDirectoryName(outputIsoPath.Text)) || string.IsNullOrEmpty(gameDirBox.Text) || !Directory.Exists(gameDirBox.Text))
+            buildButton.Enabled = enabled;
+            buildRunButton.Enabled = enabled;
+            button2.Enabled = enabled;
+            button3.Enabled = enabled;
+            button4.Enabled = enabled;
+            gameDirBox.Enabled = enabled;
+            outputIsoPath.Enabled = enabled;
+            treeView1.Enabled = enabled;
+        }
+
+        private async void ClearStatusLaterAsync(int expectedVersion)
+        {
+            await Task.Delay(5000);
+            if (!IsDisposed && !Disposing && statusClearVersion == expectedVersion)
+                toolStripStatusLabel1.Text = "";
+        }
+
+        private async Task<bool> BuildPS2ISOAsync(string outputDir)
+        {
+            if (isBuildingIso)
+                return false;
+
+            string outputPath = outputDir;
+            string gameDir = gameDirBox.Text;
+
+            if (string.IsNullOrEmpty(outputPath) || !Directory.Exists(Path.GetDirectoryName(outputPath)) || string.IsNullOrEmpty(gameDir) || !Directory.Exists(gameDir))
             {
                 MessageBox.Show($"\"{label4.Text}\" and/or \"{label3.Text}\" not specified or not a valid directory path", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return false;
             }
 
+            var entries = new List<(string FullPath, string RelativePath)>();
+            foreach (TreeNode node in GetCheckedNodes(treeView1.Nodes))
+            {
+                if (node.Parent == null)
+                    continue;
+
+                string fullpath = GetAbsoluteFilePathFromNode(node);
+                string relativePath = Path.GetRelativePath(gameDir, fullpath);
+                entries.Add((fullpath, relativePath));
+            }
+            string volumeIdentifier = new DirectoryInfo(gameDir).Name;
+
+            isBuildingIso = true;
+            int currentClearVersion = ++statusClearVersion;
+            SetBuildControlsEnabled(false);
             toolStripStatusLabel1.Text = "Build in progress...";
             statusStrip1.Update();
 
             try
             {
-                UdfBuilder builder = new UdfBuilder();
-                builder.VolumeIdentifier = new DirectoryInfo(gameDirBox.Text).Name;
-
-                foreach (TreeNode node in GetCheckedNodes(treeView1.Nodes))
+                await Task.Run(() =>
                 {
-                    if (node.Parent == null)
-                        continue;
+                    UdfBuilder builder = new UdfBuilder
+                    {
+                        VolumeIdentifier = volumeIdentifier
+                    };
 
-                    string fullpath = GetAbsoluteFilePathFromNode(node);
-                    string relativePath = Path.GetRelativePath(gameDirBox.Text, fullpath);
+                    foreach (var (fullpath, relativePath) in entries)
+                    {
+                        FileAttributes attr = File.GetAttributes(fullpath);
+                        if ((attr & FileAttributes.Directory) != 0)
+                            builder.AddDirectory(relativePath);
+                        else
+                            builder.AddFile(relativePath, fullpath);
+                    }
 
-                    FileAttributes attr = File.GetAttributes(fullpath);
-                    if ((attr & FileAttributes.Directory) != 0)
-                        builder.AddDirectory(relativePath);
-                    else
-                        builder.AddFile(relativePath, fullpath);
-                }
-                builder.Build(outputDir);
+                    builder.Build(outputPath);
+                });
+
+                if (IsDisposed || Disposing)
+                    return false;
+
                 toolStripStatusLabel1.Text = "ISO successfully built";
+                ClearStatusLaterAsync(currentClearVersion);
+                return true;
             }
             catch (Exception e)
             {
-                toolStripStatusLabel1.Text = "ISO building failed!";
-                MessageBox.Show(e.Message, "Exception", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!IsDisposed && !Disposing)
+                {
+                    toolStripStatusLabel1.Text = "ISO building failed!";
+                    MessageBox.Show(e.Message, "Exception", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
                 return false;
             }
-
-            Task.Delay(5000).ContinueWith(i => { toolStripStatusLabel1.Text = ""; });
-            return true;
+            finally
+            {
+                isBuildingIso = false;
+                if (!IsDisposed && !Disposing)
+                    SetBuildControlsEnabled(true);
+            }
         }
 
-        private void button5_Click(object sender, EventArgs e)
+        private async void button5_Click(object sender, EventArgs e)
         {
-            BuildPS2ISO(outputIsoPath.Text);
+            await BuildPS2ISOAsync(outputIsoPath.Text);
         }
 
         private void pcsx2PathTextBox_TextChanged(object sender, EventArgs e)

@@ -55,6 +55,15 @@ public class ArchiveSubscriber
                 case DynaGObjectTeleport teleport:
                     teleport.GetMRKR = mrkr => archive.TryGetAsset(mrkr, out AssetMRKR MRKR) ? MRKR : null;
                     break;
+                case AssetPICK pick:
+                    pick.RegisterGlobalEntries();
+                    break;
+                case AssetTPIK tpik:
+                    tpik.RegisterGlobalEntries();
+                    break;
+                case AssetLODT lodt:
+                    lodt.RegisterGlobalEntries();
+                    break;
             }
         });
 

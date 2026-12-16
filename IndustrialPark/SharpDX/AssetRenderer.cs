@@ -1,4 +1,4 @@
-﻿using Assimp;
+using Assimp;
 using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
@@ -7,8 +7,10 @@ using RenderWareFile;
 using SharpDX;
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 
 namespace IndustrialPark;
 
@@ -17,6 +19,8 @@ public class AssetRenderer
     private Dictionary<uint, IAssetWithModel> renderingDictionary;
     private HashSet<IRenderableAsset> renderableAssets;
     private List<AssetJSP> renderableJSPs;
+    private volatile IRenderableAsset[] renderableAssetsSnapshot;
+    private volatile AssetJSP[] renderableJSPsSnapshot;
     private HashSet<AssetLKIT> renderableLightKits;
     private HashSet<AssetFOG> renderableFOGs;
     private Dictionary<uint, xJSPNodeInfo[]> jspInfoNodeInfo;
@@ -26,6 +30,8 @@ public class AssetRenderer
         renderingDictionary = new Dictionary<uint, IAssetWithModel>();
         renderableAssets = new HashSet<IRenderableAsset>();
         renderableJSPs = new List<AssetJSP>();
+        renderableAssetsSnapshot = Array.Empty<IRenderableAsset>();
+        renderableJSPsSnapshot = Array.Empty<AssetJSP>();
         renderableLightKits = new HashSet<AssetLKIT>();
         renderableFOGs = new HashSet<AssetFOG>();
         jspInfoNodeInfo = new Dictionary<uint, xJSPNodeInfo[]>();
@@ -41,35 +47,39 @@ public class AssetRenderer
             {
                 renderableJSPs.Remove(jsp);
                 renderableJSPs.Insert(0, jsp);
+                renderableJSPsSnapshot = renderableJSPs.ToArray();
             }
         else
             lock (renderableAssets)
             {
                 renderableAssets.Remove(renderable);
                 renderableAssets.Add(renderable);
+                renderableAssetsSnapshot = renderableAssets.ToArray();
             }
     }
 
     public void RemoveFromRenderableAssets(IRenderableAsset ra)
     {
         lock (renderableAssets)
-            renderableAssets.Remove(ra);
+            if (renderableAssets.Remove(ra))
+                renderableAssetsSnapshot = renderableAssets.ToArray();
         if (ra is AssetJSP jsp)
             lock (renderableJSPs)
-                renderableJSPs.Remove(jsp);
+                if (renderableJSPs.Remove(jsp))
+                    renderableJSPsSnapshot = renderableJSPs.ToArray();
     }
 
-    public List<IRenderableAsset> GetRenderableAssets()
-    {
-        lock (renderableAssets)
-            return renderableAssets.ToList();
-    }
+    public ImmutableArray<IRenderableAsset> GetRenderableAssetsSnapshot() =>
+        ImmutableCollectionsMarshal.AsImmutableArray(renderableAssetsSnapshot);
 
-    public List<AssetJSP> GetRenderableJSPs()
-    {
-        lock (renderableJSPs)
-            return renderableJSPs.ToList();
-    }
+    public ImmutableArray<AssetJSP> GetRenderableJSPsSnapshot() =>
+        ImmutableCollectionsMarshal.AsImmutableArray(renderableJSPsSnapshot);
+
+    public List<IRenderableAsset> GetRenderableAssets() =>
+        new List<IRenderableAsset>(renderableAssetsSnapshot);
+
+    public List<AssetJSP> GetRenderableJSPs() =>
+        new List<AssetJSP>(renderableJSPsSnapshot);
 
     public bool PauseMatrixRecalculation = false;
 
