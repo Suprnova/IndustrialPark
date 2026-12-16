@@ -181,7 +181,7 @@ namespace IndustrialPark.Assets
             TypeFlag = reader.ReadByte();
             Flag0A.FlagValueByte = reader.ReadByte();
             SolidityFlags.FlagValueByte = reader.ReadByte();
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
                 reader.ReadInt32();
             Surface = reader.ReadUInt32();
             _yaw = reader.ReadSingle();
@@ -196,13 +196,13 @@ namespace IndustrialPark.Assets
         }
 
         // meant for use with DUPC VIL only
-        protected EntityAsset(EndianBinaryReader reader, Game game) : base(reader, game)
+        protected EntityAsset(EndianBinaryReader reader, GameVersion game) : base(reader, game)
         {
             VisibilityFlags.FlagValueByte = reader.ReadByte();
             TypeFlag = reader.ReadByte();
             Flag0A.FlagValueByte = reader.ReadByte();
             SolidityFlags.FlagValueByte = reader.ReadByte();
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
                 reader.ReadInt32();
             Surface = reader.ReadUInt32();
             _yaw = reader.ReadSingle();
@@ -223,7 +223,7 @@ namespace IndustrialPark.Assets
             writer.Write(TypeFlag);
             writer.Write(Flag0A.FlagValueByte);
             writer.Write(SolidityFlags.FlagValueByte);
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
                 writer.Write(0);
             writer.Write(Surface);
             writer.Write(_yaw);

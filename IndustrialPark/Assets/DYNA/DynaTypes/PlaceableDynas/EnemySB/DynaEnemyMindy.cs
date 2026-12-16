@@ -37,7 +37,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID SecondaryTaskBoxID { get; set; }
 
-        public DynaEnemyMindy(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Enemy__SB__Mindy, reader)
+        public DynaEnemyMindy(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemySBMindy, reader)
         {
             TaskBoxID = reader.ReadUInt32();
             ClamOpenDistance = reader.ReadSingle();

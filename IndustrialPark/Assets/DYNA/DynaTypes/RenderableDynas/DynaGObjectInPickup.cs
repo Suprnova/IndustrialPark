@@ -28,7 +28,7 @@ namespace IndustrialPark.Assets
         public static bool dontRender = false;
         protected override bool DontRender => dontRender;
 
-        public DynaGObjectInPickup(string assetName, Vector3 position, AssetTemplate template) : base(assetName, DynaType.game_object__IN_Pickup, position)
+        public DynaGObjectInPickup(string assetName, Vector3 position, AssetTemplate template) : base(assetName, DynamicKind.INPickup, position)
         {
             switch (template)
             {
@@ -53,7 +53,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public DynaGObjectInPickup(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__IN_Pickup, reader)
+        public DynaGObjectInPickup(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.INPickup, reader)
         {
             PickupHash = reader.ReadUInt32();
             _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());

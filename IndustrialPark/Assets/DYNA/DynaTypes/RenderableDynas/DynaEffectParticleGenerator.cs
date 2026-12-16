@@ -159,7 +159,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryNameParSystem)]
         public ParticleSystem_Generic ParticleSystem { get; set; }
 
-        public DynaEffectParticleGenerator(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Effect__particle_generator, reader)
+        public DynaEffectParticleGenerator(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectParticleGenerator, reader)
         {
             ParticleGeneratorFlags.FlagValueByte = reader.ReadByte();
             AttachFlags.FlagValueByte = reader.ReadByte();
@@ -167,7 +167,7 @@ namespace IndustrialPark.Assets
             VolumeFlags.FlagValueByte = reader.ReadByte();
             Rate = reader.ReadSingle();
             Texture = reader.ReadUInt32();
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
                 EmitDistance = reader.ReadSingle();
             AttachType = (DynaEffectParticleGeneratorAttachType)reader.ReadByte();
             MotionType = (DynaEffectParticleGeneratorMotionType)reader.ReadByte();
@@ -207,7 +207,7 @@ namespace IndustrialPark.Assets
             {
                 Radius = reader.ReadSingle();
                 CircleArcLength = reader.ReadSingle();
-                if (game >= Game.ROTU)
+                if (game >= GameVersion.ROTU)
                     Height = reader.ReadSingle();
                 else
                     reader.BaseStream.Position += 4;
@@ -276,7 +276,7 @@ namespace IndustrialPark.Assets
             writer.Write(VolumeFlags.FlagValueByte);
             writer.Write(Rate);
             writer.Write(Texture);
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
                 writer.Write(EmitDistance);
             writer.Write((byte)AttachType);
             writer.Write((byte)MotionType);
@@ -318,7 +318,7 @@ namespace IndustrialPark.Assets
             {
                 writer.Write(Radius);
                 writer.Write(CircleArcLength);
-                if (game >= Game.ROTU)
+                if (game >= GameVersion.ROTU)
                     writer.Write(Height);
                 else
                     writer.Write(0);
@@ -350,7 +350,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game < Game.ROTU)
+            if (game < GameVersion.ROTU)
             {
                 dt.RemoveProperty("EmitDistance");
                 dt.RemoveProperty("Height");

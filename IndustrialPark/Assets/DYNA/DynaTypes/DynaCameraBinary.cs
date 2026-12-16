@@ -31,7 +31,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle mFarWallScale { get; set; }
 
-        public DynaCameraBinary(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.camera__binary_poi, reader)
+        public DynaCameraBinary(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CameraBinaryPOI, reader)
         {
             mVersion = reader.ReadUInt16();
             mFlags.FlagValueShort = reader.ReadUInt16();

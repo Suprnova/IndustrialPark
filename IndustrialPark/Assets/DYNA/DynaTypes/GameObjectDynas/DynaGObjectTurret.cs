@@ -73,7 +73,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle TargetTextureSizeY { get; set; }
 
-        public DynaGObjectTurret(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__Turret, reader)
+        public DynaGObjectTurret(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Turret, reader)
         {
             BaseObject = reader.ReadUInt32();
             GunObject = reader.ReadUInt32();

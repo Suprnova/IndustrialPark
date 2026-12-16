@@ -48,7 +48,7 @@ public class DynaInteractionSwitchLever : RenderableRotatableDynaBase
     private readonly byte[] onPadding;
 
     public DynaInteractionSwitchLever(Section_AHDR AHDR, EndianBinaryReader reader)
-        : base(AHDR, DynaType.interaction__SwitchLever, reader)
+        : base(AHDR, DynamicKind.InteractionSwitchLever, reader)
     {
         Trigger = reader.ReadUInt32();
         initiallyActive = reader.ReadByte();

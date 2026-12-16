@@ -64,7 +64,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID Unknown68 { get; set; }
 
-        public DynaEnemyStandard(string assetName, AssetTemplate template, Vector3 position, uint mvptAssetID) : base(assetName, DynaType.Enemy__SB__Standard, position)
+        public DynaEnemyStandard(string assetName, AssetTemplate template, Vector3 position, uint mvptAssetID) : base(assetName, DynamicKind.EnemySBStandard, position)
         {
             switch (template)
             {
@@ -140,7 +140,7 @@ namespace IndustrialPark.Assets
             EnemyFlags.FlagValueByte = 8 | 4; 
         }
 
-        public DynaEnemyStandard(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Enemy__SB__Standard, reader)
+        public DynaEnemyStandard(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemySBStandard, reader)
         {
             MovePoint = reader.ReadUInt32();
             MovePointGroup = reader.ReadUInt32();

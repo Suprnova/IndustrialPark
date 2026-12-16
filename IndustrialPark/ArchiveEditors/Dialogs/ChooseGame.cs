@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System;
 using System.Windows.Forms;
 
@@ -21,24 +21,24 @@ namespace IndustrialPark.ArchiveEditors
         private void comboBoxAssetTypes_SelectedIndexChanged(object sender, EventArgs e)
         {
             if (comboBoxAssetTypes.SelectedIndex == 0)
-                game = Game.Incredibles;
+                game = GameVersion.Incredibles;
             else if (comboBoxAssetTypes.SelectedIndex == 1)
-                game = Game.ROTU;
+                game = GameVersion.ROTU;
             else if (comboBoxAssetTypes.SelectedIndex == 2)
-                game = Game.RatProto;
+                game = GameVersion.Ratatouille;
 
             buttonOK.Enabled = true;
         }
 
-        private Game game = Game.Incredibles;
+        private GameVersion game = GameVersion.Incredibles;
 
-        public static Game GetGame()
+        public static GameVersion? GetGame()
         {
             using (var dialog = new ChooseGame())
             {
                 if (dialog.ShowDialog() == DialogResult.OK)
                     return dialog.game;
-                return Game.Unknown;
+                return null;
             }
         }
     }

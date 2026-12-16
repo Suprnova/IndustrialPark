@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -7,12 +7,12 @@ namespace IndustrialPark.Scripting;
 
 public static class Archives
 {
-    public static ArchiveInterface New(Game game, Platform platform)
+    public static ArchiveInterface New(GameVersion game, Platform platform)
     {
         return new ArchiveInterface(game, platform);
     }
 
-    public static ArchiveInterface FromPath(string filePath, Platform platform = Platform.Unknown)
+    public static ArchiveInterface FromPath(string filePath, Platform? platform = null)
     {
         return new ArchiveInterface(filePath, platform);
     }

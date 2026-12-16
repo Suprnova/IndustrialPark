@@ -13,7 +13,7 @@ namespace IndustrialPark.Assets
 
         public static LinkType LinkType { get; set; }
         public static uint ThisAssetID { get; set; }
-        public static Game Game { get; set; }
+        public static GameVersion Game { get; set; }
 
         public override UITypeEditorEditStyle GetEditStyle(ITypeDescriptorContext context)
         {

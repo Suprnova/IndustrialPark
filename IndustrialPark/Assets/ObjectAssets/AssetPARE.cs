@@ -178,7 +178,7 @@ namespace IndustrialPark.Assets
             EmitterFlags.FlagValueByte = reader.ReadByte();
             _emitterType = (EmitterType)reader.ReadByte();
 
-            if (game == Game.Scooby)
+            if (game == GameVersion.N100F)
             {
                 Count = reader.ReadByte();
                 CountVariation = reader.ReadByte();
@@ -209,7 +209,7 @@ namespace IndustrialPark.Assets
             // 0x1C in size
             reader.BaseStream.Position = beforePare + 0x1C;
             Emitter = reader.ReadUInt32();
-            if (game == Game.Scooby)
+            if (game == GameVersion.N100F)
                 ParticleSystem = reader.ReadUInt32();
             Emitter_PosX = reader.ReadSingle();
             Emitter_PosY = reader.ReadSingle();
@@ -218,7 +218,7 @@ namespace IndustrialPark.Assets
             Velocity_Y = reader.ReadSingle();
             Velocity_Z = reader.ReadSingle();
             Velocity_AngleVariation_Rad = reader.ReadSingle();
-            if (game == Game.Scooby)
+            if (game == GameVersion.N100F)
             {
                 StartColor = reader.ReadColor();
                 EndColor = reader.ReadColor();
@@ -247,7 +247,7 @@ namespace IndustrialPark.Assets
             writer.Write(EmitterFlags.FlagValueByte);
             writer.Write((byte)_emitterType);
 
-            if (game == Game.Scooby)
+            if (game == GameVersion.N100F)
             {
                 writer.Write(Count);
                 writer.Write(CountVariation);
@@ -264,7 +264,7 @@ namespace IndustrialPark.Assets
             while (writer.BaseStream.Position < beforePare + 0x1C)
                 writer.Write((byte)0);
             writer.Write(Emitter);
-            if (game == Game.Scooby)
+            if (game == GameVersion.N100F)
                 writer.Write(ParticleSystem);
             writer.Write(Emitter_PosX);
             writer.Write(Emitter_PosY);
@@ -273,7 +273,7 @@ namespace IndustrialPark.Assets
             writer.Write(Velocity_Y);
             writer.Write(Velocity_Z);
             writer.Write(Velocity_AngleVariation_Rad);
-            if (game == Game.Scooby)
+            if (game == GameVersion.N100F)
             {
                 writer.Write(StartColor);
                 writer.Write(EndColor);
@@ -304,7 +304,7 @@ namespace IndustrialPark.Assets
         {
             base.Verify(ref result);
 
-            if (game == Game.Scooby)
+            if (game == GameVersion.N100F)
                 Verify(ParticleSystem, "ParticleSystem", true, ref result);
             else
                 Verify(ParticleProperties, "ParticleProperties", true, ref result);
@@ -312,7 +312,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game == Game.Scooby)
+            if (game == GameVersion.N100F)
             {
                 dt.RemoveProperty("ParticleProperties");
             }

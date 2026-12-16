@@ -1,4 +1,4 @@
-﻿using IndustrialPark.Assets;
+using IndustrialPark.Assets;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -9,9 +9,18 @@ namespace IndustrialPark
 {
     public partial class ConnectMarkers : OwnerFocusForm
     {
+        private readonly record struct MarkerCacheKey(
+            Vector3 StartPos,
+            Vector3 EndPos,
+            decimal Number,
+            decimal Angle,
+            decimal Arc,
+            int Mode);
+
         private AssetMRKR ConnectingMarkerA;
         private AssetMRKR ConnectingMarkerB;
         private List<Vector3> Positions = new List<Vector3>();
+        private MarkerCacheKey? lastCacheKey;
         public Func<IEnumerable<AssetMRKR>> getMarkers { get; }
 
         public ConnectMarkers(Func<IEnumerable<AssetMRKR>> getMarkers)
@@ -38,6 +47,7 @@ namespace IndustrialPark
             Positions.Clear();
             ConnectingMarkerA = null;
             ConnectingMarkerB = null;
+            lastCacheKey = null;
             Hide();
         }
 
@@ -74,6 +84,7 @@ namespace IndustrialPark
             Positions.Clear();
             ConnectingMarkerA = null;
             ConnectingMarkerB = null;
+            lastCacheKey = null;
 
             var markers = getMarkers();
 
@@ -169,11 +180,33 @@ namespace IndustrialPark
             }
         }
 
+        private MarkerCacheKey GetCurrentCacheKey()
+        {
+            int mode = radioLine.Checked ? 0 : radioCircle.Checked ? 1 : radioArc.Checked ? 2 : -1;
+            return new MarkerCacheKey(
+                new Vector3(ConnectingMarkerA.PositionX, ConnectingMarkerA.PositionY, ConnectingMarkerA.PositionZ),
+                new Vector3(ConnectingMarkerB.PositionX, ConnectingMarkerB.PositionY, ConnectingMarkerB.PositionZ),
+                numericNumber.Value,
+                numericAngle.Value,
+                numericArc.Value,
+                mode);
+        }
+
         public void Draw(SharpRenderer renderer)
         {
-            CreateTransformMatrix();
-            foreach (var pos in Positions)
+            if (ConnectingMarkerA == null || ConnectingMarkerB == null)
+                return;
+
+            var currentKey = GetCurrentCacheKey();
+            if (lastCacheKey != currentKey)
             {
+                CreateTransformMatrix();
+                lastCacheKey = currentKey;
+            }
+
+            for (int i = 0; i < Positions.Count; i++)
+            {
+                var pos = Positions[i];
                 var world = Matrix.RotationX(MathUtil.PiOverTwo) * Matrix.Translation(pos + new Vector3(0f, 0.5f, 0f));
                 renderer.DrawPyramid(world, false, 1f, color: renderer.colors.camColor);
             }
@@ -189,6 +222,7 @@ namespace IndustrialPark
                 Positions.Clear();
                 ConnectingMarkerA = null;
                 ConnectingMarkerB = null;
+                lastCacheKey = null;
                 Hide();
             }
         }
@@ -196,6 +230,7 @@ namespace IndustrialPark
         private void button1_Click(object sender, EventArgs e)
         {
             (ConnectingMarkerA, ConnectingMarkerB) = (ConnectingMarkerB, ConnectingMarkerA);
+            lastCacheKey = null;
         }
     }
 }

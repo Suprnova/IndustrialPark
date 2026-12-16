@@ -30,7 +30,7 @@ public class DynaEffectBossBrain : RenderableDynaBase
     public AssetID Dome { get; set; }
 
     public DynaEffectBossBrain(Section_AHDR AHDR, EndianBinaryReader reader)
-        : base(AHDR, DynaType.effect__BossBrain, reader)
+        : base(AHDR, DynamicKind.Unknown5, reader)
     {
         Flags.FlagValueInt = reader.ReadUInt32();
         PositionX = reader.ReadSingle();

@@ -15,8 +15,8 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle Length { get; set; }
 
-        public DynaCObjectPoleSwing(string assetName) : base(assetName, DynaType.ContextObject_PoleSwing) { }
-        public DynaCObjectPoleSwing(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.ContextObject_PoleSwing, reader)
+        public DynaCObjectPoleSwing(string assetName) : base(assetName, DynamicKind.ContextObjectPoleSwing) { }
+        public DynaCObjectPoleSwing(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.ContextObjectPoleSwing, reader)
         {
             PoleID = reader.ReadUInt32();
             Length = reader.ReadSingle();

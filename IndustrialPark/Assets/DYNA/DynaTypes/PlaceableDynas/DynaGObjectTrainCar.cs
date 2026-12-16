@@ -35,7 +35,7 @@ public class DynaGObjectTrainCar : DynaEnemy
     [Category(dynaCategoryName)]
     public AssetByte NavMeshGroupIndex { get; set; }
 
-    public DynaGObjectTrainCar(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__train_car, reader)
+    public DynaGObjectTrainCar(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.TrainCar, reader)
     {
         ParentCar = reader.ReadUInt32();
         StartSpline = reader.ReadUInt32();

@@ -61,7 +61,7 @@ namespace IndustrialPark.ArchiveEditors
             Close();
         }
 
-        public static (List<AssetRecord> Records, bool overwrite) GetAssets(Game game, Platform platform)
+        public static (List<AssetRecord> Records, bool overwrite) GetAssets(GameVersion game, Platform platform)
         {
             ImportTextures a = new ImportTextures();
             if (a.ShowDialog() == DialogResult.OK)
@@ -89,7 +89,7 @@ namespace IndustrialPark.ArchiveEditors
                 records.AddRange(CreateRWTXsFromBitmaps(game, platform, forBitmap, a.checkBoxRW3.Checked, a.checkBoxFlipTextures.Checked,
                     a.checkBoxMipmaps.Checked, a.checkBoxCompress.Checked, a.checkBoxTransFix.Checked));
 
-                if (game == Game.Scooby)
+                if (game == GameVersion.N100F)
                     for (int i = 0; i < records.Count; i++)
                     {
                         byte[] data = records[i].Data;

@@ -21,7 +21,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID SoundGroup { get; set; }
 
-        public DynaEffectSplash(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.effect__Splash, reader)
+        public DynaEffectSplash(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectSplash, reader)
         {
             PositionX = reader.ReadSingle();
             PositionY = reader.ReadSingle();

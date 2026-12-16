@@ -11,8 +11,8 @@ public static class ArchiveModelTransformer
 {
     public static IEnumerable<AssetType> ScalableAssetTypesOnArchive(Archive archive) => archive.Assets.Where(asset =>
         asset is IClickableAsset ||
-        (archive.Game == Game.BFBB && asset is AssetJSP) ||
-        (archive.Game == Game.BFBB && asset is AssetJSP_INFO) ||
+        (archive.Game == GameVersion.BFBB && asset is AssetJSP) ||
+        (archive.Game == GameVersion.BFBB && asset is AssetJSP_INFO) ||
         asset is AssetLODT ||
         asset is AssetFLY).Select(asset => asset.assetType).Distinct();
 

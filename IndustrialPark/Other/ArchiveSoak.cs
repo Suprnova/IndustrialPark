@@ -8,8 +8,11 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 
 namespace IndustrialPark;
+
+public readonly record struct ArchiveSoakProgress(int Completed, int Total, string Message);
 
 /// <summary>
 /// Opens every HIP/HOP file found in a set of paths and produces a text report with load statistics and asset errors.
@@ -21,21 +24,21 @@ public static class ArchiveSoak
     private class SoakAssetError
     {
         public AssetError Error;
-        public AssetType AssetType;
+        public AssetKind? AssetType;
     }
 
     private class SoakFileResult
     {
         public string Path;
         public long FileSize;
-        public Game Game = Game.Unknown;
-        public Platform Platform = Platform.Unknown;
+        public GameVersion? Game = null;
+        public Platform? Platform = null;
         public bool Opened;
         public string Exception;
         public int AssetCount;
         public int LayerCount;
         public TimeSpan LoadTime;
-        public Dictionary<AssetType, int> AssetsPerType = [];
+        public Dictionary<AssetKind, int> AssetsPerType = [];
         public List<SoakAssetError> Errors = [];
         public List<SoakAssetError> NoDataAssets = [];
     }
@@ -47,6 +50,47 @@ public static class ArchiveSoak
     /// <returns>The text report</returns>
     public static string Run(bool showProgressBar = false, params IEnumerable<string> paths)
     {
+        ProgressBar progressBar = null;
+        IProgress<ArchiveSoakProgress> progress = null;
+        if (showProgressBar)
+        {
+            progressBar = new ProgressBar("Soaking archives...");
+            progressBar.Show();
+            progress = new SynchronousProgress(report =>
+            {
+                if (progressBar.IsDisposed)
+                    return;
+
+                if (report.Completed == 0)
+                {
+                    if (report.Total > 0)
+                        progressBar.SetProgressBar(0, report.Total, 1);
+                }
+                else if (report.Total > 0)
+                {
+                    progressBar.PerformStep(report.Message);
+                }
+            });
+        }
+
+        try
+        {
+            return Run(progress, paths);
+        }
+        finally
+        {
+            if (progressBar != null && !progressBar.IsDisposed)
+                progressBar.Close();
+        }
+    }
+
+    public static string Run(
+        IProgress<ArchiveSoakProgress> progress,
+        IEnumerable<string> paths,
+        Func<GameVersion?> selectGame = null,
+        Func<Platform?> selectPlatform = null,
+        CancellationToken cancellationToken = default)
+    {
         var totalStopwatch = Stopwatch.StartNew();
         var startTime = DateTime.Now;
 
@@ -54,21 +98,22 @@ public static class ArchiveSoak
         var files = CollectFiles(inputs, out var invalidInputs);
         var results = new List<SoakFileResult>(files.Count);
 
-        ProgressBar progressBar = null;
-        if (showProgressBar)
-        {
-            progressBar = new ProgressBar("Soaking archives...");
-            progressBar.SetProgressBar(0, files.Count, 1);
-            progressBar.Show();
-        }
+        selectGame ??= ChooseGame.GetGame;
+        selectPlatform ??= ChoosePlatformDialog.GetPlatform;
 
-        Platform knownPlatform = Platform.Unknown;
+        progress?.Report(new ArchiveSoakProgress(0, files.Count, "Starting..."));
 
-        foreach (var fileName in files)
+        Platform? knownPlatform = null;
+
+        for (int i = 0; i < files.Count; i++)
         {
+            if (cancellationToken.IsCancellationRequested)
+                break;
+
+            string fileName = files[i];
             var result = new SoakFileResult { Path = fileName };
             results.Add(result);
-            progressBar?.PerformStep($"Opening {Path.GetFileName(fileName)}");
+            progress?.Report(new ArchiveSoakProgress(i + 1, files.Count, $"Opening {Path.GetFileName(fileName)}"));
 
             Archive archive = null;
             var stopwatch = Stopwatch.StartNew();
@@ -79,10 +124,19 @@ public static class ArchiveSoak
                 var openResult = Archive.Open(fileName, new ArchiveOpenOptions
                 {
                     KnownPlatform = knownPlatform,
-                    ResolveUnknownGame = ChooseGame.GetGame,
-                    ResolveUnknownPlatform = () => knownPlatform = ChoosePlatformDialog.GetPlatform(),
+                    ResolveUnknownGame = () =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return selectGame();
+                    },
+                    ResolveUnknownPlatform = () =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return knownPlatform = selectPlatform();
+                    },
                     ValidateMetadata = (game, platform) =>
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         result.Game = game;
                         result.Platform = platform;
                     }
@@ -98,7 +152,7 @@ public static class ArchiveSoak
                 foreach (var asset in archive.Assets)
                 {
                     result.AssetCount++;
-                    result.AssetsPerType[asset.assetType] = result.AssetsPerType.GetValueOrDefault(asset.assetType) + 1;
+                    result.AssetsPerType[asset.AssetKind] = result.AssetsPerType.GetValueOrDefault(asset.AssetKind) + 1;
                 }
 
                 foreach (var error in errors)
@@ -106,14 +160,19 @@ public static class ArchiveSoak
                     var assetError = new SoakAssetError
                     {
                         Error = error,
-                        AssetType = archive.TryGetAsset(error.assetID, out Asset asset) ? asset.assetType :
-                            assetTypes.GetValueOrDefault(error.assetID, AssetType.Null)
+                        AssetType = archive.TryGetAsset(error.assetID, out Asset asset) ? asset.AssetKind :
+                            assetTypes.TryGetValue(error.assetID, out var manifestKind) ? manifestKind : (AssetKind?)null
                     };
                     if (error.reason == ErrorReason.NoData)
                         result.NoDataAssets.Add(assetError);
                     else
                         result.Errors.Add(assetError);
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                results.Remove(result);
+                break;
             }
             catch (Exception ex)
             {
@@ -135,9 +194,13 @@ public static class ArchiveSoak
             }
         }
 
-        progressBar?.Close();
         totalStopwatch.Stop();
         return BuildReport(inputs, invalidInputs, results, startTime, totalStopwatch.Elapsed);
+    }
+
+    private sealed class SynchronousProgress(Action<ArchiveSoakProgress> handler) : IProgress<ArchiveSoakProgress>
+    {
+        public void Report(ArchiveSoakProgress value) => handler(value);
     }
 
     private static List<string> CollectFiles(List<string> inputs, out List<string> invalidInputs)
@@ -194,8 +257,8 @@ public static class ArchiveSoak
     private static bool IsHipHop(string path) =>
         Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
-    private static string TypeName(AssetType assetType) =>
-        assetType == AssetType.Null ? "Unknown" : AssetTypeContainer.AssetTypeToString(assetType);
+    private static string TypeName(AssetKind? assetType) =>
+        assetType == null ? "Unknown" : AssetTypeContainer.AssetTypeToString(assetType);
 
     private static string FormatError(SoakAssetError e) =>
         $"[{e.Error.reason}] [{e.Error.assetID:X8}] {e.Error.assetName} ({TypeName(e.AssetType)})" +
@@ -288,13 +351,13 @@ public static class ArchiveSoak
         }
 
         Section(sb, "ASSETS PER ASSET TYPE");
-        var assetsPerType = new Dictionary<AssetType, int>();
+        var assetsPerType = new Dictionary<AssetKind, int>();
         foreach (var r in opened)
             foreach (var (type, count) in r.AssetsPerType)
                 assetsPerType[type] = assetsPerType.GetValueOrDefault(type) + count;
-        var errorsPerType = allErrors.GroupBy(e => e.AssetType).ToDictionary(g => g.Key, g => g.Count());
+        var errorsPerType = allErrors.Where(e => e.AssetType.HasValue).GroupBy(e => e.AssetType.Value).ToDictionary(g => g.Key, g => g.Count());
         var noDataPerType = opened.SelectMany(r => r.NoDataAssets)
-            .GroupBy(e => e.AssetType).ToDictionary(g => g.Key, g => g.Count());
+            .Where(e => e.AssetType.HasValue).GroupBy(e => e.AssetType.Value).ToDictionary(g => g.Key, g => g.Count());
         if (assetsPerType.Count == 0)
             sb.AppendLine("No assets.");
         else

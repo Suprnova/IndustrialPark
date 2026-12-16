@@ -16,7 +16,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID Obj_AssetID { get; set; }
 
-        public DynaNPCCoverpoint(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.npc__CoverPoint, reader)
+        public DynaNPCCoverpoint(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.NPCCoverPoint, reader)
         {
             _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
             _yaw = reader.ReadSingle();

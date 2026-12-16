@@ -8,12 +8,12 @@ namespace IndustrialPark.Archives;
 public sealed class ArchiveOpenOptions
 {
     public bool Subscriptions { get; init; } = false;
-    public Game KnownGame { get; init; } = Game.Unknown;
-    public Platform KnownPlatform { get; init; } = Platform.Unknown;
-    public Func<Game> ResolveUnknownGame { get; init; }
-    public Func<Platform> ResolveUnknownPlatform { get; init; }
-    public Func<AssetType, bool> AssetTypeFilter { get; init; }
-    public Action<Game, Platform> ValidateMetadata { get; init; }
+    public GameVersion? KnownGame { get; init; } = null;
+    public Platform? KnownPlatform { get; init; } = null;
+    public Func<GameVersion?> ResolveUnknownGame { get; init; }
+    public Func<Platform?> ResolveUnknownPlatform { get; init; }
+    public Func<AssetKind, bool> AssetTypeFilter { get; init; }
+    public Action<GameVersion?, Platform?> ValidateMetadata { get; init; }
     public IProgressBar ProgressBar { get; init; }
     public Action<int> OnAssetCountKnown { get; init; }
 }
@@ -26,10 +26,10 @@ public sealed class ArchiveOpenResult
     public List<AssetError> Errors { get; init; } = [];
     public ArchiveVersionMismatch VersionMismatchWarning { get; init; }
     public IReadOnlyDictionary<uint, byte[]> InitialAssetBytes { get; init; }
-    public IReadOnlyDictionary<uint, AssetType> AssetTypes { get; init; }
+    public IReadOnlyDictionary<uint, AssetKind> AssetTypes { get; init; }
 }
 
-public sealed record AssetManifestEntry(uint AssetID, AssetType AssetType);
+public sealed record AssetManifestEntry(uint AssetID, AssetKind AssetType);
 
 public sealed class ArchiveLoadContext
 {

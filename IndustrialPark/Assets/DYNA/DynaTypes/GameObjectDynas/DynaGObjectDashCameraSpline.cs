@@ -14,7 +14,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName), ValidReferenceRequired]
         public AssetID Spline { get; set; }
 
-        public DynaGObjectDashCameraSpline(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__dash_camera_spline, reader)
+        public DynaGObjectDashCameraSpline(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.DashCameraSpline, reader)
         {
             Spline = reader.ReadUInt32();
         }

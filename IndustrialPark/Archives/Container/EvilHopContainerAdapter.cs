@@ -536,11 +536,11 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         dict.ATOC.AINF = new Section_AINF(unchecked((int)(dictBlock.AssetTable.Inf?.Value ?? 0)));
         dict.LTOC.LINF = new Section_LINF(unchecked((int)(dictBlock.LayerTable.Inf?.Value ?? 0)));
 
+        var gameVersion = Mappers.HipHopFileEnumMapper.FromHipHop(game) ?? GameVersion.BFBB;
         var jspInfoAssetIds = new HashSet<uint>();
         foreach (var evilLayer in dictBlock.LayerTable.Headers)
         {
-            var genericLayerType = (HipLayerType)(int)evilLayer.Type;
-            int specificLayerType = LayerService.LayerTypeGenericToSpecific(genericLayerType, game);
+            int specificLayerType = LayerService.LayerTypeGenericToSpecific(evilLayer.Type, gameVersion);
             var assetIds = evilLayer.AssetIds.ToList();
 
             if (evilLayer.Type == EvilLayerType.JSPInfo || specificLayerType > 9)
@@ -706,12 +706,12 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         layerInf.Value = unchecked((uint)(dict.LTOC.LINF?.value ?? 0));
         layerTable.Inf = layerInf;
 
+        var gameVersion = Mappers.HipHopFileEnumMapper.FromHipHop(game) ?? GameVersion.BFBB;
         var evilLayers = new List<LayerHeader>(dict.LTOC.LHDRList.Count);
         foreach (var lhdr in dict.LTOC.LHDRList)
         {
             var evilLayer = serializer.CreateBlock<LayerHeader>();
-            var genericType = LayerService.LayerTypeSpecificToGeneric(lhdr.layerType, game);
-            evilLayer.Type = (EvilLayerType)(int)genericType;
+            evilLayer.Type = LayerService.LayerTypeSpecificToGeneric(lhdr.layerType, gameVersion);
             evilLayer.AssetCount = (uint)lhdr.assetIDlist.Count;
             evilLayer.AssetIds = lhdr.assetIDlist;
 

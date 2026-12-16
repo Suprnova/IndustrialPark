@@ -28,7 +28,7 @@ public class SaveFileSharedArchiveTests : IDisposable
     {
         string path = Path.Combine(directory, relativePath);
         Directory.CreateDirectory(Path.GetDirectoryName(path));
-        var archive = new Archive(platform, Game.BFBB, DateTime.Now, "test", false, false, false);
+        var archive = new Archive(platform, GameVersion.BFBB, DateTime.Now, "test", false, false, false);
         int layer = archive.AddLayer();
         foreach (var asset in assets)
             archive.AddNewAsset(asset, layer);
@@ -269,7 +269,7 @@ public class SaveFileSharedArchiveTests : IDisposable
 
     [Theory]
     [InlineData(Platform.GameCube)]
-    [InlineData(Platform.PS2)]
+    [InlineData(Platform.PlayStation2)]
     public async System.Threading.Tasks.Task NestedPropertyEditsKeepTheHansTreeExpanded(Platform platform)
     {
         SaveArchive(@"hb\hb01.HIP", Counter("counter"));
@@ -433,7 +433,7 @@ public class SaveFileSharedArchiveTests : IDisposable
 
     [Theory]
     [InlineData(Platform.GameCube)]
-    [InlineData(Platform.PS2)]
+    [InlineData(Platform.PlayStation2)]
     public void Ps2ScenesUseSaveByteOrderWithEitherArchivePlatform(Platform archivePlatform)
     {
         foreach (string path in new[] { "font.HIP", "boot.HIP", "plat.HIP", @"mn\mnu4.HIP", @"mn\mnu5.HIP" })
@@ -449,11 +449,11 @@ public class SaveFileSharedArchiveTests : IDisposable
         SaveFilePs2Tests.Put(data, 106, 1, 1);
         SaveFilePs2Tests.Put(data, 107, 8, 1);
         SaveFilePs2Tests.Put(data, 115, 16, unchecked((ushort)-1234));
-        var scene = new Section_Scene { SceneID = "HB01", Data = data.ToArray(), SavePlatform = Platform.PS2 };
+        var scene = new Section_Scene { SceneID = "HB01", Data = data.ToArray(), SavePlatform = Platform.PlayStation2 };
         var state = SaveFileScene.Read(scene, directory);
         Assert.Null(state.Error);
         Assert.True(state.CompleteContext);
-        Assert.Equal(Platform.PS2, state.SavePlatform);
+        Assert.Equal(Platform.PlayStation2, state.SavePlatform);
         Assert.Equal(1.5f, state.Header[1].Value);
         Assert.Equal(-2f, state.Header[2].Value);
         Assert.Equal(12.5f, state.Assets.Single(a => a.Name == "timer").Fields.Single(f => f.Name == "Seconds Left").Value);
@@ -486,7 +486,7 @@ public class SaveFileSharedArchiveTests : IDisposable
         Assert.Equal((short)-32768, bigState.Assets.Single(a => a.Name == "counter").Fields.Single(f => f.Name == "Count").Value);
         Assert.Equal(1.5f, bigState.Header[1].Value);
         Assert.Equal(-2f, bigState.Header[2].Value);
-        Assert.Equal(data, SaveFileScene.ConvertTo(bigScene, Platform.PS2, directory));
+        Assert.Equal(data, SaveFileScene.ConvertTo(bigScene, Platform.PlayStation2, directory));
         Assert.Equal(data, scene.Data);
         var wrongPlatform = new Section_Scene { SceneID = scene.SceneID, Data = scene.Data.ToArray() };
         Assert.Throws<InvalidOperationException>(() => SaveFileScene.Apply(wrongPlatform, updated, directory));

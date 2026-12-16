@@ -112,12 +112,12 @@ namespace IndustrialPark.Assets
         public AssetSingle MinMaxSpeed_Y { get; set; }
         public AssetSingle MinMaxSpeed_Z { get; set; }
 
-        public zSurfUVFX(Game game)
+        public zSurfUVFX(GameVersion game)
         {
             _game = game;
         }
 
-        public zSurfUVFX(EndianBinaryReader reader, Game game) : this(game)
+        public zSurfUVFX(EndianBinaryReader reader, GameVersion game) : this(game)
         {
             Mode = reader.ReadInt32();
             Rot = reader.ReadSingle();
@@ -135,7 +135,7 @@ namespace IndustrialPark.Assets
             ScaleSpeed_Y = reader.ReadSingle();
             ScaleSpeed_Z = reader.ReadSingle();
 
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
             {
                 Min_X = reader.ReadSingle();
                 Min_Y = reader.ReadSingle();
@@ -167,7 +167,7 @@ namespace IndustrialPark.Assets
             writer.Write(ScaleSpeed_Y);
             writer.Write(ScaleSpeed_Z);
 
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
             {
                 writer.Write(Min_X);
                 writer.Write(Min_Y);
@@ -183,7 +183,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game == Game.Scooby)
+            if (game == GameVersion.N100F)
             {
                 dt.RemoveProperty("Min_X");
                 dt.RemoveProperty("Min_Y");
@@ -489,7 +489,7 @@ namespace IndustrialPark.Assets
         [Category(categoryName)]
         public DrivingSurf DrivingSurfaceType { get; set; }
 
-        public AssetSURF(string assetName, Game game) : base(assetName, AssetType.Surface, BaseAssetType.Surface)
+        public AssetSURF(string assetName, GameVersion game) : base(assetName, AssetType.Surface, BaseAssetType.Surface)
         {
             zSurfMatFX = new zSurfMatFX();
             zSurfColorFX = new zSurfColorFX();
@@ -526,7 +526,7 @@ namespace IndustrialPark.Assets
             On = reader.ReadByte();
             reader.ReadBytes(3);
 
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
             {
                 OutOfBoundsDelay = reader.ReadSingle();
                 WalljumpScaleXZ = reader.ReadSingle();
@@ -534,7 +534,7 @@ namespace IndustrialPark.Assets
                 DamageTimer = reader.ReadSingle();
                 DamageBounce = reader.ReadSingle();
 
-                if (game >= Game.Incredibles)
+                if (game >= GameVersion.Incredibles)
                 {
                     ImpactSound = reader.ReadUInt32();
                     DashImpactType = reader.ReadByte();
@@ -601,7 +601,7 @@ namespace IndustrialPark.Assets
             writer.Write(On);
             writer.Write(new byte[3]);
 
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
             {
 
                 writer.Write(OutOfBoundsDelay);
@@ -609,7 +609,7 @@ namespace IndustrialPark.Assets
                 writer.Write(WalljumpScaleY);
                 writer.Write(DamageTimer);
                 writer.Write(DamageBounce);
-                if (game >= Game.Incredibles)
+                if (game >= GameVersion.Incredibles)
                 {
                     writer.Write(ImpactSound);
                     writer.Write(DashImpactType);
@@ -650,7 +650,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
             {
                 dt.RemoveProperty("ImpactSound");
                 dt.RemoveProperty("DashImpactType");
@@ -680,7 +680,7 @@ namespace IndustrialPark.Assets
                 dt.RemoveProperty("DrivingSurfaceType");
             }
 
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
                 dt.RemoveProperty("HitSourceDamageType");
             else
                 dt.RemoveProperty("HitSourceDamageType_ROTU");

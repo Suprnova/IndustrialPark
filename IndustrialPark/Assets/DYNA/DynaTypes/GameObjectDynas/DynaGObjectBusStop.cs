@@ -28,7 +28,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle Delay { get; set; }
 
-        public DynaGObjectBusStop(string assetName, uint mrkrAssetId, uint camAssetId, uint simpAssetId) : base(assetName, DynaType.game_object__BusStop)
+        public DynaGObjectBusStop(string assetName, uint mrkrAssetId, uint camAssetId, uint simpAssetId) : base(assetName, DynamicKind.BusStop)
         {
             Marker = mrkrAssetId;
             Camera = camAssetId;
@@ -37,7 +37,7 @@ namespace IndustrialPark.Assets
             Delay = 1.5f;
         }
 
-        public DynaGObjectBusStop(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__BusStop, reader)
+        public DynaGObjectBusStop(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.BusStop, reader)
         {
             Marker = reader.ReadUInt32();
             Player = (PlayerEnum)reader.ReadInt32();

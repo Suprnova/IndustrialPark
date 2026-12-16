@@ -56,8 +56,8 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public RenderableRotatableDynaBase(string assetName, DynaType dynaType, Vector3 position) : base(assetName, dynaType, position) { }
-        public RenderableRotatableDynaBase(Section_AHDR AHDR, DynaType type, EndianBinaryReader reader) : base(AHDR, type, reader) { }
+        public RenderableRotatableDynaBase(string assetName, DynamicKind dynaType, Vector3 position) : base(assetName, dynaType, position) { }
+        public RenderableRotatableDynaBase(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader) { }
 
         public override void CalculateTransformation(SharpRenderer renderer)
         {

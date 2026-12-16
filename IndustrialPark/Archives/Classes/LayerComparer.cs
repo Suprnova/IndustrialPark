@@ -1,63 +1,56 @@
-﻿using HipHopFile;
 using System.Collections.Generic;
 
 namespace IndustrialPark.Archives
 {
-    public class LayerComparer : IComparer<int>
+    public class LayerComparer : IComparer<int>, IComparer<LayerType>
     {
-        private Game game;
+        private readonly GameVersion game;
 
-        public LayerComparer(Game game)
+        public LayerComparer(GameVersion game)
         {
             this.game = game;
         }
 
-        private static readonly List<int> layerOrderBFBB = new List<int> {
-                (int)LayerType_BFBB.TEXTURE,
-                (int)LayerType_BFBB.BSP,
-                (int)LayerType_BFBB.JSPINFO,
-                (int)LayerType_BFBB.MODEL,
-                (int)LayerType_BFBB.ANIMATION,
-                (int)LayerType_BFBB.DEFAULT,
-                (int)LayerType_BFBB.CUTSCENE,
-                (int)LayerType_BFBB.SRAM,
-                (int)LayerType_BFBB.SNDTOC
-            };
-        private static readonly List<int> layerOrderTSSM = new List<int> {
-                (int)LayerType_TSSM.TEXTURE,
-                (int)LayerType_TSSM.TEXTURE_STRM,
-                (int)LayerType_TSSM.BSP,
-                (int)LayerType_TSSM.JSPINFO,
-                (int)LayerType_TSSM.MODEL,
-                (int)LayerType_TSSM.ANIMATION,
-                (int)LayerType_TSSM.DEFAULT,
-                (int)LayerType_TSSM.CUTSCENE,
-                (int)LayerType_TSSM.SRAM,
-                (int)LayerType_TSSM.SNDTOC,
-                (int)LayerType_TSSM.CUTSCENETOC
-            };
+        private static readonly List<LayerType> layerOrder =
+        [
+            LayerType.Texture,
+            LayerType.TextureStream,
+            LayerType.BSP,
+            LayerType.JSPInfo,
+            LayerType.Model,
+            LayerType.Animation,
+            LayerType.Default,
+            LayerType.Cutscene,
+            LayerType.SRAM,
+            LayerType.SoundTable,
+            LayerType.CutsceneTable,
+        ];
+
+        public int Compare(LayerType l1, LayerType l2)
+        {
+            if (l1 == l2)
+                return 0;
+
+            if (game >= GameVersion.Incredibles &&
+                ((l1 == LayerType.BSP && l2 == LayerType.JSPInfo) || (l1 == LayerType.JSPInfo && l2 == LayerType.BSP)))
+                return 0;
+
+            int i1 = layerOrder.IndexOf(l1);
+            int i2 = layerOrder.IndexOf(l2);
+            if (i1 >= 0 && i2 >= 0)
+                return i1 > i2 ? 1 : -1;
+
+            return 0;
+        }
 
         public int Compare(int l1, int l2)
         {
             if (l1 == l2)
                 return 0;
 
-            if (game == Game.Scooby && layerOrderBFBB.Contains(l1) && layerOrderBFBB.Contains(l2))
-                return layerOrderBFBB.IndexOf(l1) > layerOrderBFBB.IndexOf(l2) ? 1 : -1;
-
-            if (game == Game.BFBB && layerOrderBFBB.Contains(l1) && layerOrderBFBB.Contains(l2))
-                return layerOrderBFBB.IndexOf(l1) > layerOrderBFBB.IndexOf(l2) ? 1 : -1;
-
-            if (game >= Game.Incredibles)
-            {
-                if ((l1 == 3 && l2 == 11) || (l1 == 11 && l2 == 3))
-                    return 0;
-
-                if (layerOrderTSSM.Contains(l1) && layerOrderTSSM.Contains(l2))
-                    return layerOrderTSSM.IndexOf(l1) > layerOrderTSSM.IndexOf(l2) ? 1 : -1;
-            }
-
-            return 0;
+            return Compare(
+                LayerService.LayerTypeSpecificToGeneric(l1, game),
+                LayerService.LayerTypeSpecificToGeneric(l2, game));
         }
     }
 }

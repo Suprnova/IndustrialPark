@@ -35,7 +35,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetByte ShakeY { get; set; }
 
-        public DynaEffectRumble(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.effect__Rumble, reader)
+        public DynaEffectRumble(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectRumble, reader)
         {
             Time = reader.ReadSingle();
             Intensity = reader.ReadSingle();

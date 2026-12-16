@@ -23,7 +23,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetByte Out2IsForward { get; set; }
 
-        public DynaGObjectTrainJunction(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__train_junction, reader)
+        public DynaGObjectTrainJunction(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.TrainJunction, reader)
         {
             InSpline = reader.ReadUInt32();
             IsInFromForward = reader.ReadByte();

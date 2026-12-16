@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using System.ComponentModel;
 
@@ -53,7 +53,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public int DuploSpawnLifeMax { get; set; }
 
-        public DynaGObjectNPCSettings(string assetName, AssetTemplate template) : base(assetName, DynaType.game_object__NPCSettings)
+        public DynaGObjectNPCSettings(string assetName, AssetTemplate template) : base(assetName, DynamicKind.NPCSettings)
         {
             BasisType = NpcSettingsBasisType.NPCP_BASIS_NONE;
             AllowDetect = true;
@@ -82,7 +82,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public DynaGObjectNPCSettings(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__NPCSettings, reader)
+        public DynaGObjectNPCSettings(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.NPCSettings, reader)
         {
             BasisType = (NpcSettingsBasisType)reader.ReadInt32();
             AllowDetect = reader.ReadByteBool();

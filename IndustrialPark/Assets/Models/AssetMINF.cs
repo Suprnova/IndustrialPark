@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -211,7 +211,7 @@ public class AssetMINF : Asset, IAssetWithModel
         reader.ReadInt32();
         int amountOfReferences = reader.ReadInt32();
         AnimationTable = reader.ReadUInt32();
-        if (game != Game.Scooby)
+        if (game != GameVersion.N100F)
         {
             CombatID = reader.ReadUInt32();
             BrainID = reader.ReadUInt32();
@@ -235,7 +235,7 @@ public class AssetMINF : Asset, IAssetWithModel
         writer.Write(References.Length);
         writer.Write(AnimationTable);
 
-        if (game != Game.Scooby)
+        if (game != GameVersion.N100F)
         {
             writer.Write(CombatID);
             writer.Write(BrainID);
@@ -303,21 +303,21 @@ public class AssetMINF : Asset, IAssetWithModel
 
     public override void SetDynamicProperties(DynamicTypeDescriptor dt)
     {
-        if (game == Game.Scooby)
+        if (game == GameVersion.N100F)
         {
             dt.RemoveProperty("CombatID");
             dt.RemoveProperty("BrainID");
         }
-        if (game != Game.BFBB)
+        if (game != GameVersion.BFBB)
             dt.RemoveProperty("BrainID_BFBB");
-        if (game != Game.Incredibles)
+        if (!game.IsIncrediblesOrTssm())
         {
             dt.RemoveProperty("BrainID_Movie");
             dt.RemoveProperty("BrainID_Incredibles");
         }
-        if (game != Game.ROTU)
+        if (game != GameVersion.ROTU)
             dt.RemoveProperty("BrainID_ROTU");
-        if (game != Game.RatProto)
+        if (game != GameVersion.Ratatouille)
             dt.RemoveProperty("BrainID_RatProto");
 
         base.SetDynamicProperties(dt);

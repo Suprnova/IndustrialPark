@@ -13,9 +13,9 @@ namespace IndustrialPark.ArchiveEditors;
 
 public partial class ImportModel : Form
 {
-    public static ImportModelResult GetImportData(Game game, Platform platform)
+    public static ImportModelResult GetImportData(GameVersion game, Platform platform)
     {
-        using ImportModel a = new ImportModel(game, platform, AssetType.Null);
+        using ImportModel a = new ImportModel(game, platform, null);
         if (a.ShowDialog() != DialogResult.OK || a.filePaths == null || !a.filePaths.Any())
             return null;
 
@@ -103,7 +103,7 @@ public partial class ImportModel : Form
         };
     }
 
-    public static byte[] GetSingleModel(Game game, Platform platform, AssetType assetType)
+    public static byte[] GetSingleModel(GameVersion game, Platform platform, AssetType assetType)
     {
         using ImportModel a = new ImportModel(game, platform, assetType);
         if (a.ShowDialog() != DialogResult.OK || a.filePaths == null || !a.filePaths.Any())
@@ -137,24 +137,24 @@ public partial class ImportModel : Form
     private List<string> filePaths;
     private bool isReplacing;
     private Platform platform;
-    private AssetType assetType => comboBoxAssetTypes.SelectedItem != null ? (AssetType)comboBoxAssetTypes.SelectedItem : AssetType.Null;
+    private AssetType assetType => comboBoxAssetTypes.SelectedItem != null ? (AssetType)comboBoxAssetTypes.SelectedItem : AssetType.Model;
 
-    public ImportModel(Game game, Platform platform, AssetType assetType)
+    public ImportModel(GameVersion game, Platform platform, AssetType? assetType)
     {
         InitializeComponent();
 
         buttonOK.Enabled = false;
-        isReplacing = assetType != AssetType.Null;
+        isReplacing = assetType != null;
 
         comboBoxAssetTypes.Items.Add(AssetType.Model);
-        if (game is not Game.Scooby)
+        if (game is not GameVersion.N100F)
             comboBoxAssetTypes.Items.Add(AssetType.JSP);
-        if (game is Game.Scooby or Game.BFBB)
+        if (game is GameVersion.N100F or GameVersion.BFBB)
             comboBoxAssetTypes.Items.Add(AssetType.BSP);
 
         this.platform = platform;
 
-        comboBoxAssetTypes.SelectedItem = isReplacing ? assetType : AssetType.Model;
+        comboBoxAssetTypes.SelectedItem = isReplacing ? assetType.Value : AssetType.Model;
 
         if (isReplacing)
         {
@@ -176,7 +176,7 @@ public partial class ImportModel : Form
         checkBoxFlipUVs.Enabled = true;
 
         (checkBoxCreatePIPT.Enabled, checkBoxCreatePIPT.Checked) =
-            (platform == Platform.PS2) ?
+            (platform == Platform.PlayStation2) ?
             (false, assetType == AssetType.Model && !isReplacing) :
             (assetType == AssetType.Model && !isReplacing, false);
 
@@ -248,7 +248,7 @@ public partial class ImportModel : Form
     }
 
     private static Dictionary<string, bool> userOptions = null;
-    private static AssetType userAssetType = AssetType.Null;
+    private static AssetType? userAssetType = null;
     private CheckBox[] controls => [
         checkBoxFlipUVs,
         checkBoxOverwrite,
@@ -280,12 +280,13 @@ public partial class ImportModel : Form
 
     private void LoadUserOptions()
     {
-        comboBoxAssetTypes.SelectedItem = userAssetType;
+        if (userAssetType.HasValue)
+            comboBoxAssetTypes.SelectedItem = userAssetType.Value;
         foreach (var control in controls)
             control.Checked = userOptions[control.Name];
     }
 
-    private static bool HasUserOptions => userAssetType != AssetType.Null && userOptions != null;
+    private static bool HasUserOptions => userAssetType != null && userOptions != null;
 
     private void buttonImportRawData_Click(object sender, EventArgs e)
     {
@@ -385,11 +386,11 @@ public partial class ImportModel : Form
         };
     }
 
-    public static RWVersion GetModelRenderWareVersion(Game game)
+    public static RWVersion GetModelRenderWareVersion(GameVersion game)
     {
         return game switch
         {
-            Game.Scooby => new RWVersion(3, 1),
+            GameVersion.N100F => new RWVersion(3, 1),
             _ => new RWVersion(3, 5)
         };
     }

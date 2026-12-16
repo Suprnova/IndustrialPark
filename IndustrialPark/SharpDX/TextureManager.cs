@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using RenderWareFile.Sections;
 using SharpDX.Direct3D11;
@@ -10,6 +10,7 @@ namespace IndustrialPark;
 public class TextureManager
 {
     private Dictionary<string, ShaderResourceView> Textures = new Dictionary<string, ShaderResourceView>();
+    private readonly Dictionary<uint, List<string>> textureNamesByHash = new();
     private readonly HashSet<ShaderResourceView> retiredTextures = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<ShaderResourceView, ShaderResourceView> pendingReplacements = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<string> pendingNames = new();
@@ -24,7 +25,7 @@ public class TextureManager
     {
         if (TryGetTexture(name, out ShaderResourceView texture))
             return texture;
-        return Program.Renderer.whiteDefault;
+        return Program.Renderer?.whiteDefault;
     }
 
     internal bool TryGetTexture(string name, out ShaderResourceView texture)
@@ -37,10 +38,23 @@ public class TextureManager
 
     public ShaderResourceView GetTextureFromDictionary(uint assetID)
     {
-        foreach (string s in Textures.Keys)
-            if (Functions.BKDRHash(s) == assetID && Textures[s] != null && !Textures[s].IsDisposed)
-                return Textures[s];
-        return Program.Renderer.whiteDefault;
+        if (TryGetTexture(assetID, out ShaderResourceView texture))
+            return texture;
+        return Program.Renderer?.whiteDefault;
+    }
+
+    internal bool TryGetTexture(uint assetID, out ShaderResourceView texture)
+    {
+        if (textureNamesByHash.TryGetValue(assetID, out List<string> names))
+        {
+            for (int i = 0; i < names.Count; i++)
+            {
+                if (Textures.TryGetValue(names[i], out texture) && texture != null && !texture.IsDisposed)
+                    return true;
+            }
+        }
+        texture = null;
+        return false;
     }
 
     public void RemoveTexture(string textureName, Archive sender, uint assetID)
@@ -85,7 +99,7 @@ public class TextureManager
                             sub.DiffuseMap = texture;
                     }
                     else
-                        sub.DiffuseMap = Program.Renderer.whiteDefault;
+                        sub.DiffuseMap = Program.Renderer?.whiteDefault;
                 }
 
         DisposeRetiredTextures();
@@ -93,13 +107,14 @@ public class TextureManager
         pendingNames.Clear();
     }
 
-    private void ReplaceTexture(string textureName, ShaderResourceView texture)
+    internal void ReplaceTexture(string textureName, ShaderResourceView texture)
     {
         Textures.TryGetValue(textureName, out ShaderResourceView oldTexture);
         if (oldTexture != texture)
             RetireTexture(oldTexture);
 
         Textures[textureName] = texture;
+        AddTextureNameToHashIndex(textureName);
         if (updateDepth != 0)
         {
             pendingNames.Add(textureName);
@@ -108,13 +123,14 @@ public class TextureManager
             return;
         }
 
+        ShaderResourceView whiteDefault = Program.Renderer?.whiteDefault;
         foreach (SharpMesh mesh in RenderWareModelFile.completeMeshList)
             if (mesh?.SubSets != null)
                 foreach (SharpSubSet sub in mesh.SubSets)
                     if (sub != null &&
                         ((oldTexture != null && sub.DiffuseMap == oldTexture) ||
                          ((sub.AnimatedTextureName ?? sub.DiffuseMapName) == textureName &&
-                          sub.DiffuseMap == Program.Renderer.whiteDefault)))
+                          sub.DiffuseMap == whiteDefault)))
                         sub.DiffuseMap = texture;
         DisposeRetiredTextures();
     }
@@ -134,7 +150,7 @@ public class TextureManager
                     while (texture != null && pendingReplacements.TryGetValue(texture, out var replacement))
                         texture = replacement;
                     string name = sub.AnimatedTextureName ?? sub.DiffuseMapName;
-                    if (texture == Program.Renderer.whiteDefault && name != null &&
+                    if (texture == Program.Renderer?.whiteDefault && name != null &&
                         pendingNames.Contains(name) && Textures.TryGetValue(name, out var added))
                         texture = added;
                     sub.DiffuseMap = texture;
@@ -147,7 +163,7 @@ public class TextureManager
 
     private void RetireTexture(ShaderResourceView texture)
     {
-        if (texture != null && texture != Program.Renderer.whiteDefault && !texture.IsDisposed)
+        if (texture != null && texture != Program.Renderer?.whiteDefault && !texture.IsDisposed)
             retiredTextures.Add(texture);
     }
 
@@ -188,7 +204,10 @@ public class TextureManager
     public void DisposeTexture(string textureName)
     {
         if (Textures.Remove(textureName, out ShaderResourceView texture))
+        {
+            RemoveTextureNameFromHashIndex(textureName);
             RetireTexture(texture);
+        }
     }
 
     public void DisposeTextures()
@@ -197,7 +216,32 @@ public class TextureManager
             RetireTexture(texture);
 
         Textures.Clear();
+        textureNamesByHash.Clear();
         ReapplyTextures();
+    }
+
+    private void AddTextureNameToHashIndex(string textureName)
+    {
+        uint hash = Functions.BKDRHash(textureName);
+        if (!textureNamesByHash.TryGetValue(hash, out List<string> names))
+        {
+            names = new List<string>(1);
+            textureNamesByHash[hash] = names;
+        }
+
+        if (!names.Contains(textureName))
+            names.Add(textureName);
+    }
+
+    private void RemoveTextureNameFromHashIndex(string textureName)
+    {
+        uint hash = Functions.BKDRHash(textureName);
+        if (textureNamesByHash.TryGetValue(hash, out List<string> names))
+        {
+            names.Remove(textureName);
+            if (names.Count == 0)
+                textureNamesByHash.Remove(hash);
+        }
     }
 
     public void ClearTextures()

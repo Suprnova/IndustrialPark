@@ -132,7 +132,7 @@ public class SharpDevice : IDisposable
         _deviceContext = Device.ImmediateContext;
 
         //Ignore all windows events
-        var factory = SwapChain.GetParent<Factory>();
+        using var factory = SwapChain.GetParent<Factory>();
         factory.MakeWindowAssociation(Control.Handle, WindowAssociationFlags.IgnoreAll);
 
         //Setup handler on resize form
@@ -244,7 +244,7 @@ public class SharpDevice : IDisposable
         // Create a descriptor for the depth/stencil buffer.
         // Allocate a 2-D surface as the depth/stencil buffer.
         // Create a DepthStencil view on this surface to use on bind.
-        var depthBuffer = new Texture2D(Device, new Texture2DDescription
+        using (var depthBuffer = new Texture2D(Device, new Texture2DDescription
         {
             Format = currentMode ? Format.D32_Float : Format.D16_UNorm,
             ArraySize = 1,
@@ -253,15 +253,16 @@ public class SharpDevice : IDisposable
             Height = Control.Height,
             SampleDescription = new SampleDescription(1, 0),
             BindFlags = BindFlags.DepthStencil
-        });
-
-        // Create the view for binding to the device.
-        _zbufferView = new DepthStencilView(Device, depthBuffer,
-            new DepthStencilViewDescription()
-            {
-                Format = currentMode ? Format.D32_Float : Format.D16_UNorm,
-                Dimension = DepthStencilViewDimension.Texture2D
-            });
+        }))
+        {
+            // Create the view for binding to the device.
+            _zbufferView = new DepthStencilView(Device, depthBuffer,
+                new DepthStencilViewDescription()
+                {
+                    Format = currentMode ? Format.D32_Float : Format.D16_UNorm,
+                    Dimension = DepthStencilViewDimension.Texture2D
+                });
+        }
 
         // Selection mask
         using (var selectionMaskTexture = new Texture2D(Device, new Texture2DDescription

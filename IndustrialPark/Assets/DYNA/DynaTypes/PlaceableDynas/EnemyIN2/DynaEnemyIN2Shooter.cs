@@ -13,8 +13,8 @@ public class DynaEnemyIN2Shooter : DynaEnemyIN2
     [Category(dynaCategoryName)]
     public uint Unknown78 { get; set; }
 
-    public DynaEnemyIN2Shooter(string assetName, Vector3 position) : base(assetName, DynaType.Enemy__IN2__Shooter, position) { }
-    public DynaEnemyIN2Shooter(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Enemy__IN2__Shooter, reader)
+    public DynaEnemyIN2Shooter(string assetName, Vector3 position) : base(assetName, DynamicKind.EnemyIN2Shooter, position) { }
+    public DynaEnemyIN2Shooter(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemyIN2Shooter, reader)
     {
         Unknown78 = reader.ReadUInt32();
     }

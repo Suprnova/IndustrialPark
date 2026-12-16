@@ -31,7 +31,7 @@ namespace IndustrialPark.Randomizer
 
         public bool Randomize(RandomizerSettings settings)
         {
-            if (Game == Game.BFBB && LevelName == "hb09")
+            if (Game == GameVersion.BFBB && LevelName == "hb09")
                 return RandomizePoliceStation(settings);
 
             bool shuffled = false;
@@ -51,13 +51,13 @@ namespace IndustrialPark.Randomizer
             if (settings.BoulderSettings && ContainsAssetWithType(AssetType.Boulder))
                 shuffled |= RandomizeBoulderSettings(settings);
 
-            if (Game != Game.Scooby && settings.Pickups && ContainsAssetWithType(AssetType.Pickup))
+            if (Game != GameVersion.N100F && settings.Pickups && ContainsAssetWithType(AssetType.Pickup))
                 shuffled |= RandomizePickupPositions(settings.Skip_Springs);
 
-            if (Game == Game.Scooby && settings.Food && ContainsAssetWithType(AssetType.Pickup))
+            if (Game == GameVersion.N100F && settings.Food && ContainsAssetWithType(AssetType.Pickup))
                 shuffled |= RandomizeFood();
 
-            if (Game == Game.Scooby && settings.SnackGates && ContainsAssetWithType(AssetType.Pickup))
+            if (Game == GameVersion.N100F && settings.SnackGates && ContainsAssetWithType(AssetType.Pickup))
                 shuffled |= RandomizeSnackGates(settings.snackReqMin, settings.snackReqMax);
 
             shuffled |= RandomizeTikisCrates(settings);
@@ -67,7 +67,7 @@ namespace IndustrialPark.Randomizer
             if (settings.MovePoint_Radius && ContainsAssetWithType(AssetType.MovePoint))
                 shuffled |= RandomizeMovePointRadius(settings);
 
-            if ((Game == Game.BFBB || Game == Game.Incredibles) && (settings.Markers || settings.Pointers))
+            if ((Game == GameVersion.BFBB || Game.IsIncrediblesOrTssm()) && (settings.Markers || settings.Pointers))
                 shuffled |= ShufflePositionAssets(
                     settings.Markers,
                     settings.Pointers,
@@ -79,14 +79,14 @@ namespace IndustrialPark.Randomizer
             bool shinyNumbers = false;
             bool spatNumbers = false;
 
-            if (Game == Game.BFBB && settings.Shiny_Object_Gates && ContainsAssetWithType(AssetType.Conditional))
+            if (Game == GameVersion.BFBB && settings.Shiny_Object_Gates && ContainsAssetWithType(AssetType.Conditional))
                 shuffled |= ShuffleShinyGates(settings, out shinyNumbers);
 
-            if (Game == Game.BFBB)
+            if (Game == GameVersion.BFBB)
                 if ((settings.spatReqChum != 75 || settings.Spatula_Gates) && ContainsAssetWithType(AssetType.Conditional))
                     shuffled |= ShuffleSpatulaGates(settings.Spatula_Gates, settings, out spatNumbers);
 
-            if (Game == Game.Incredibles && settings.CombatArenaCounts && ContainsAssetWithType(AssetType.Counter))
+            if (Game.IsIncrediblesOrTssm() && settings.CombatArenaCounts && ContainsAssetWithType(AssetType.Counter))
                 shuffled |= ShuffleCombatArenas(settings.combatMin, settings.combatMax);
 
             if (settings.PlatformSpeed && (ContainsAssetWithType(AssetType.Platform)|| ContainsAssetWithType(AssetType.Pendulum)))
@@ -98,10 +98,10 @@ namespace IndustrialPark.Randomizer
             if (settings.Scale_Of_Things)
                 shuffled |= ShuffleScales(settings);
 
-            if (settings.RingSizes && ContainsAssetWithType(AssetType.Ring))
+            if (settings.RingSizes && ContainsAssetWithType(DynamicKind.Ring))
                 shuffled |= ShuffleRingScales(settings);
 
-            if (settings.FloatingBlockChallenge && Game == Game.Incredibles && ContainsAssetWithType(AssetType.Platform))
+            if (settings.FloatingBlockChallenge && Game.IsIncrediblesOrTssm() && ContainsAssetWithType(AssetType.Platform))
                 shuffled |= ShuffleFloatingBlocks();
 
             if (settings.Colors)
@@ -110,22 +110,22 @@ namespace IndustrialPark.Randomizer
                     ShufflePlaceableDynaColors(settings.brightColors, settings.strongColors) |
                     ShuffleLevelModelColors(settings.brightColors, settings.strongColors, settings.VertexColors);
 
-            if (Game == Game.BFBB && settings.PlayerCharacters && ContainsAssetWithType(AssetType.BusStop))
+            if (Game == GameVersion.BFBB && settings.PlayerCharacters && ContainsAssetWithType(DynamicKind.BusStop))
                 shuffled |= ShuffleBusStops();
 
             if (settings.Music)
                 shuffled |= RandomizePlaylistLocal();
 
-            if (Game == Game.BFBB && settings.disableCutscenes)
+            if (Game == GameVersion.BFBB && settings.disableCutscenes)
                 shuffled |= DisableCutscenes();
 
-            if (Game == Game.Incredibles && settings.disableCutscenes)
+            if (Game.IsIncrediblesOrTssm() && settings.disableCutscenes)
                 shuffled |= DisableCutscenesMovie();
 
-            if (settings.openTeleportBoxes && ContainsAssetWithType(AssetType.TeleportBox))
+            if (settings.openTeleportBoxes && ContainsAssetWithType(DynamicKind.Teleport))
                 shuffled |= OpenTeleportBoxes();
 
-            if (settings.invisibleLevel && ContainsAssetWithType(AssetType.JSP))
+            if (settings.invisibleLevel && ContainsAssetWithType(new AssetKind(AssetType.JSP)))
                 shuffled |= MakeLevelInvisible();
 
             if (settings.invisibleObjects && ContainsAssetWithType(AssetType.SimpleObject))
@@ -148,9 +148,9 @@ namespace IndustrialPark.Randomizer
 
         private bool RandomizeTikisCrates(RandomizerSettings settings)
         {
-            if (Game == Game.BFBB)
+            if (Game == GameVersion.BFBB)
             {
-                if (settings.Tiki_Types && ContainsAssetWithType(AssetType.NPC))
+                if (settings.Tiki_Types && ContainsAssetWithType(AssetType.Villain))
                 {
                     List<NpcType_BFBB> chooseFrom = new List<NpcType_BFBB>();
                     if (settings.TikiProbabilities.WoodenTiki >= 0)
@@ -182,9 +182,9 @@ namespace IndustrialPark.Randomizer
                     return ShuffleVilTypes(chooseFrom, setTo, settings.Tiki_Models, settings.Tiki_Allow_Any_Type, false);
                 }
             }
-            else if (Game == Game.Incredibles)
+            else if (Game.IsIncrediblesOrTssm())
             {
-                if (settings.Tiki_Types && ContainsAssetWithType(AssetType.Crate))
+                if (settings.Tiki_Types && ContainsAssetWithType(DynamicKind.EnemySBSupplyCrate))
                 {
                     List<EnemySupplyCrateType> chooseFrom = new List<EnemySupplyCrateType>();
                     if (settings.TikiProbabilities.WoodenTiki >= 0)
@@ -219,9 +219,9 @@ namespace IndustrialPark.Randomizer
 
         private bool RandomizeEnemies(RandomizerSettings settings)
         {
-            if (Game == Game.BFBB)
+            if (Game == GameVersion.BFBB)
             {
-                if (settings.Enemy_Types && ContainsAssetWithType(AssetType.NPC))
+                if (settings.Enemy_Types && ContainsAssetWithType(AssetType.Villain))
                 {
                     List<NpcType_BFBB> chooseFrom = new List<NpcType_BFBB>(16);
                     if (settings.EnemyProbabilities.Fodder >= 0)
@@ -284,9 +284,9 @@ namespace IndustrialPark.Randomizer
                     return ShuffleVilTypes(chooseFrom, setTo, false, settings.Enemies_Allow_Any_Type, true);
                 }
             }
-            else if (Game == Game.Incredibles)
+            else if (Game.IsIncrediblesOrTssm())
             {
-                if (settings.Enemy_Types && ContainsAssetWithType(AssetType.Enemy))
+                if (settings.Enemy_Types && ContainsAssetWithType(DynamicKind.EnemySBStandard))
                 {
                     List<EnemyStandardType> chooseFrom = new List<EnemyStandardType>(24);
 
@@ -507,11 +507,11 @@ namespace IndustrialPark.Randomizer
             if (assets.Count < 2)
                 return false;
 
-            if (Game == Game.BFBB)
+            if (Game == GameVersion.BFBB)
                 VerifyPickupsBFBB(ref assets);
-            else if (Game == Game.Incredibles)
+            else if (Game.IsIncrediblesOrTssm())
                 VerifyPickupsMovie(ref assets);
-            else if (Game == Game.Scooby)
+            else if (Game == GameVersion.N100F)
                 VerifyPickupsScooby(ref assets, skipSprings);
 
             List<Vector3> positions = (from asset in assets select (new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ))).ToList();
@@ -526,7 +526,7 @@ namespace IndustrialPark.Randomizer
 
                 positions.RemoveAt(value);
 
-                if (Game == Game.Incredibles)
+                if (Game.IsIncrediblesOrTssm())
                     RemoveFromVolume(a.assetID);
             }
 
@@ -710,7 +710,7 @@ namespace IndustrialPark.Randomizer
             {
                 var whoTargets = FindWhoTargets(assets[i].assetID);
                 if (whoTargets.Count > 0 && whoTargets[0] is AssetDYNA dyna
-                    && (dyna.Type == DynaType.game_object__BusStop || dyna.Type == DynaType.game_object__Taxi))
+                    && (dyna.Type == DynamicKind.BusStop || dyna.Type == DynamicKind.Taxi))
                 {
                     assets.RemoveAt(i);
                     i--;
@@ -885,8 +885,8 @@ namespace IndustrialPark.Randomizer
         private bool ShufflePlaceableColors(bool brightColors, bool strongColors)
         {
             AssetType[] allowed = new AssetType[] {
-                            AssetType.Boulder, AssetType.Button, AssetType.DestructibleObject, AssetType.Hangable, AssetType.Villain, AssetType.Pendulum,
-                            AssetType.Pickup, AssetType.Platform, AssetType.Player, AssetType.SimpleObject, AssetType.NPC };
+                            AssetType.Boulder, AssetType.Button, AssetType.DestructibleObject, AssetType.Hangable, AssetType.NPC, AssetType.Pendulum,
+                            AssetType.Pickup, AssetType.Platform, AssetType.Player, AssetType.SimpleObject, AssetType.Villain };
 
             List<EntityAsset> assets = (from asset in assetRepository.Assets
                                         where allowed.Contains(asset.assetType)
@@ -1821,10 +1821,10 @@ namespace IndustrialPark.Randomizer
         {
             var assets = new List<IClickableAsset>();
 
-            if (markers && Game == Game.BFBB)
+            if (markers && Game == GameVersion.BFBB)
                 assets.AddRange(GetMarkerNamesBfbb(LevelName).Select(name => GetAsset(new AssetID(name))).Cast<IClickableAsset>());
 
-            if (Game == Game.BFBB && LevelName == "sm02")
+            if (Game == GameVersion.BFBB && LevelName == "sm02")
             {
                 var CHECKPOINT_MK_01 = GetAsset<AssetMRKR>(new AssetID("CHECKPOINT_MK_01"));
                 CHECKPOINT_MK_01.PositionY += 0.5f;
@@ -1832,7 +1832,7 @@ namespace IndustrialPark.Randomizer
                 CHECKPOINT_MK_02.PositionY += 0.5f;
             }
 
-            if (pointers && Game == Game.Incredibles)
+            if (pointers && Game.IsIncrediblesOrTssm())
                 assets.AddRange(assetRepository.Assets.OfType<DynaPointer>().Where(VerifyPointer));
 
             if (teleBox)
@@ -1856,7 +1856,7 @@ namespace IndustrialPark.Randomizer
 
         private bool VerifyPointer(AssetDYNA pointer)
         {
-            if (Game == Game.Incredibles)
+            if (Game.IsIncrediblesOrTssm())
                 switch (LevelName)
                 {
                     case "bb03":
@@ -1878,7 +1878,7 @@ namespace IndustrialPark.Randomizer
 
         private bool ShufflePlatSpeeds(RandomizerSettings settings)
         {
-            if (Game == Game.Scooby && scoobySkipPlats.Contains(LevelName))
+            if (Game == GameVersion.N100F && scoobySkipPlats.Contains(LevelName))
                 return false;
 
             float minMultiSpeed = settings.speedMin;
@@ -2321,7 +2321,7 @@ namespace IndustrialPark.Randomizer
             {
                 if (mvpt.ArenaRadius != -1)
                     mvpt.ArenaRadius *= random.NextFloat(min, max);
-                if (mvpt.game != Game.Scooby)
+                if (mvpt.game != GameVersion.N100F)
                 {
                     if (mvpt.ZoneRadius != -1)
                         mvpt.ZoneRadius *= random.NextFloat(min, max);
@@ -2335,7 +2335,7 @@ namespace IndustrialPark.Randomizer
 
         private bool MakeLevelInvisible()
         {
-            var assets = (from asset in assetRepository.Assets where asset.assetType == AssetType.JSP select (AssetJSP)asset).ToList();
+            var assets = (from asset in assetRepository.Assets where asset.assetType == AssetType.JSP && !asset.IsJspInfo select (AssetJSP)asset).ToList();
 
             foreach (var a in assets)
             {
@@ -2719,13 +2719,13 @@ namespace IndustrialPark.Randomizer
 
         public IEnumerable<uint> ProgImportHip(string folderName, string fileName)
         {
-            var hipFileName = Path.Combine(AutomaticUpdater.editorFilesFolder, EditorFilesGameFolderName(Game), Platform.ToString(), folderName, fileName);
+            var hipFileName = Path.Combine(AutomaticUpdater.editorFilesFolder, EditorFilesGameFolderName(Game), EditorFilesPlatformFolderName(Platform), folderName, fileName);
             return Transformer.ImportHip(hipFileName, true);
         }
 
         private void ProgUnimportHip(string folderName, string fileName)
         {
-            var hipFileName = Path.Combine(AutomaticUpdater.editorFilesFolder, EditorFilesGameFolderName(Game), Platform.ToString(), folderName, fileName);
+            var hipFileName = Path.Combine(AutomaticUpdater.editorFilesFolder, EditorFilesGameFolderName(Game), EditorFilesPlatformFolderName(Platform), folderName, fileName);
             UnimportHip(hipFileName);
         }
 
@@ -2733,12 +2733,12 @@ namespace IndustrialPark.Randomizer
         {
             foreach (var entry in Archive.InspectManifest(hipFileName))
             {
-                switch (entry.AssetType)
+                switch (entry.AssetType.AssetType)
                 {
                     case AssetType.CollisionTable:
                     case AssetType.JawDataTable:
-                    case AssetType.LevelOfDetailTable:
-                    case AssetType.ShadowTable:
+                    case AssetType.LODTable:
+                    case AssetType.SimpleShadowTable:
                     case AssetType.PipeInfoTable:
                     case AssetType.SoundInfo:
                         continue;
@@ -2772,7 +2772,7 @@ namespace IndustrialPark.Randomizer
 
                 if (markerNames.TryGetValue(port.DestinationLevel.ToLower(), out var localMarkerNames))
                 {
-                    if (localMarkerNames.Count == 0 && Game == Game.Scooby)
+                    if (localMarkerNames.Count == 0 && Game == GameVersion.N100F)
                         localMarkerNames.AddRange(GetMarkerNamesScooby(localWarpNames[index]));
 
                     if (localMarkerNames.Count > 0)
@@ -2786,7 +2786,7 @@ namespace IndustrialPark.Randomizer
                 warpNames.Remove(localWarpNames[index]);
             }
 
-            if (Game == Game.Scooby && LevelName == "w026")
+            if (Game == GameVersion.N100F && LevelName == "w026")
             {
                 RemoveAsset(new AssetID("BLOCKER_SO"));
                 RemoveAsset(new AssetID("GUM_COND"));
@@ -3661,7 +3661,7 @@ namespace IndustrialPark.Randomizer
                     ShufflePlaceableDynaColors(settings.brightColors, settings.strongColors) |
                     ShuffleLevelModelColors(settings.brightColors, settings.strongColors, settings.VertexColors);
 
-            if (settings.invisibleLevel && ContainsAssetWithType(AssetType.JSP))
+            if (settings.invisibleLevel && ContainsAssetWithType(new AssetKind(AssetType.JSP)))
                 shuffled |= MakeLevelInvisible();
 
             if (settings.invisibleObjects && ContainsAssetWithType(AssetType.SimpleObject))
@@ -3698,7 +3698,14 @@ namespace IndustrialPark.Randomizer
             }
         }
 
-        public bool RandomizePowerupLevels(HashSet<PickupReference> powerupsFrom, List<uint> powerupsTo, bool createBossHints, Dictionary<uint, List<Asset>> tokens)
+        public void GetPickEntries(Dictionary<uint, uint> pickEntries)
+        {
+            foreach (var pick in assetRepository.Assets.OfType<AssetPICK>())
+                foreach (EntryPICK entry in pick.Entries)
+                    pickEntries[entry.PickupHash] = entry.Model;
+        }
+
+        public bool RandomizePowerupLevels(HashSet<PickupReference> powerupsFrom, List<uint> powerupsTo, bool createBossHints, Dictionary<uint, List<Asset>> tokens, Dictionary<uint, uint> pickEntries)
         {
             if (LevelName == "s005") // mastermind 2
                 return false;
@@ -3789,7 +3796,7 @@ namespace IndustrialPark.Randomizer
                         var pkupRef = (PickupReference)(uint)pkup.PickReferenceID;
                         if (pkupRef.ToString().StartsWith("Token"))
                         {
-                            modelAssetId = AssetPICK.pickEntries[pkup.PickReferenceID];
+                            modelAssetId = pickEntries[pkup.PickReferenceID];
                             var assets = tokens[modelAssetId];
                             foreach (var asset in assets)
                                 AddNewAsset(asset, -1);
@@ -3826,7 +3833,7 @@ namespace IndustrialPark.Randomizer
                         break;
                     case "e007":
                         var invisTrig = GetAsset<AssetTRIG>(0xF5024627);
-                        invisTrig.Links = [..invisTrig.Links, new Link(Game.Scooby) {
+                        invisTrig.Links = [..invisTrig.Links, new Link(GameVersion.N100F) {
                             EventReceiveScooby = EventScooby.ScenePrepare,
                             EventSendScooby = EventScooby.EnterPlayer,
                             TargetAsset = invisTrig.assetID,
@@ -3858,7 +3865,7 @@ namespace IndustrialPark.Randomizer
                     plat.ColorAlpha = 0.8f;
                     plat.SolidityFlags.FlagValueByte = 3;
                     plat.PlatformFlags.FlagValueShort = 0;
-                    plat.Motion = new Motion_Mechanism(Game.Scooby)
+                    plat.Motion = new Motion_Mechanism(GameVersion.N100F)
                     {
                         MovementType = EMovementType.Rotate,
                         RotateAxis = Axis.Y,
@@ -3870,7 +3877,7 @@ namespace IndustrialPark.Randomizer
                     plat.ScaleY = pkup.ScaleY;
                     plat.ScaleZ = pkup.ScaleZ;
                     plat.StateIsPersistent = true;
-                    pkup.Links = [.. pkup.Links, new Link(Game.Scooby) {
+                    pkup.Links = [.. pkup.Links, new Link(GameVersion.N100F) {
                         EventReceiveScooby = EventScooby.Pickup,
                         EventSendScooby = EventScooby.Invisible,
                         TargetAsset = plat.assetID,
@@ -3885,7 +3892,7 @@ namespace IndustrialPark.Randomizer
             if (LevelName == "h001")
             {
                 var pkup = GetAsset<AssetPKUP>(new AssetID("SHOVEL"));
-                pkup.Links = [.. pkup.Links, new Link(Game.Scooby)
+                pkup.Links = [.. pkup.Links, new Link(GameVersion.N100F)
                 {
                     EventReceiveScooby = EventScooby.ScenePrepare,
                     EventSendScooby = EventScooby.False,
@@ -3901,7 +3908,7 @@ namespace IndustrialPark.Randomizer
             if (LevelName == "b001")
             {
                 var chain = GetAsset<AssetHANG>(0xCC43FFE8);
-                chain.Links = [.. chain.Links, new Link(Game.Scooby)
+                chain.Links = [.. chain.Links, new Link(GameVersion.N100F)
                 {
                     EventReceiveScooby = EventScooby.Mount,
                     EventSendScooby = EventScooby.ButtonPress,
@@ -3950,7 +3957,7 @@ namespace IndustrialPark.Randomizer
 
         public void AddWarpGateToRedbeard()
         {
-            if (Game != Game.Scooby || LevelName != "w028")
+            if (Game != GameVersion.N100F || LevelName != "w028")
                 return;
 
             ProgImportHip("Pickups", "warp_gate.hip");
@@ -3963,7 +3970,7 @@ namespace IndustrialPark.Randomizer
             noHelmet.Operation = ConditionalOperation.EQUAL_TO;
             noHelmet.EvaluationAmount = 0;
             noHelmet.Links = [
-                new Link(Game.Scooby) {
+                new Link(GameVersion.N100F) {
                         EventReceiveScooby = EventScooby.True,
                         EventSendScooby = EventScooby.Visible,
                         TargetAsset = warpGate.assetID,
@@ -3975,12 +3982,12 @@ namespace IndustrialPark.Randomizer
             noSmash.Operation = ConditionalOperation.EQUAL_TO;
             noSmash.EvaluationAmount = 0;
             noSmash.Links = [
-                new Link(Game.Scooby) {
+                new Link(GameVersion.N100F) {
                         EventReceiveScooby = EventScooby.ScenePrepare,
                         EventSendScooby = EventScooby.Evaluate,
                         TargetAsset = noSmash.assetID,
                     },
-                    new Link(Game.Scooby) {
+                    new Link(GameVersion.N100F) {
                         EventReceiveScooby = EventScooby.True,
                         EventSendScooby = EventScooby.Evaluate,
                         TargetAsset = noHelmet.assetID,
@@ -3990,7 +3997,7 @@ namespace IndustrialPark.Randomizer
 
         public void AddWarpGateToDontLookDown2()
         {
-            if (Game != Game.Scooby || LevelName != "r005")
+            if (Game != GameVersion.N100F || LevelName != "r005")
                 return;
 
             ProgImportHip("Pickups", "warp_gate.hip");

@@ -147,7 +147,7 @@ namespace IndustrialPark.Assets
             Group = reader.ReadUInt32();
             int lightCount = reader.ReadInt32();
             reader.ReadInt32();
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
                 Blended = reader.ReadInt32();
             Lights = new LightKitLight[lightCount];
 
@@ -165,7 +165,7 @@ namespace IndustrialPark.Assets
             writer.Write(Group);
             writer.Write(Lights.Length);
             writer.Write(0);
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
                 writer.Write(Blended);
 
             foreach (var l in Lights)
@@ -174,7 +174,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game < Game.ROTU)
+            if (game < GameVersion.ROTU)
                 dt.RemoveProperty("Blended");
         }
     }

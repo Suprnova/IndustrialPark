@@ -362,9 +362,9 @@ public class AssetCRDT : Asset
     [Category(categoryName), Editor(typeof(AssetPropertyCollectionEditor), typeof(UITypeEditor))]
     public CreditsEntry[] Sections { get; set; }
 
-    public AssetCRDT(string assetName, Game game) : base(assetName, AssetType.Credits)
+    public AssetCRDT(string assetName, GameVersion game) : base(assetName, AssetType.Credits)
     {
-        Version = (uint)(game >= Game.Incredibles ? 512 : 256);
+        Version = (uint)(game >= GameVersion.Incredibles ? 512 : 256);
         State = 1;
         Sections = new CreditsEntry[0];
     }

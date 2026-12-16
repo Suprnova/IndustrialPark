@@ -13,7 +13,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public int MaxAttackers { get; set; }
 
-        public DynaNPCGroup(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.npc__group, reader)
+        public DynaNPCGroup(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.NPCGroup, reader)
         {
             MaxAttackers = reader.ReadInt32();
         }

@@ -98,7 +98,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle ShadowOffsetY { get; set; }
 
-        public DynaGObjectTextBox(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__text_box, reader)
+        public DynaGObjectTextBox(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.TextBox, reader)
         {
             DefaultTextID = reader.ReadUInt32();
             XPosition = reader.ReadSingle();

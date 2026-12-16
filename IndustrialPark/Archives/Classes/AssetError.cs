@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 
 namespace IndustrialPark.Archives;
 
@@ -7,7 +7,7 @@ public struct AssetError
     public ErrorReason reason;
     public uint assetID;
     public string assetName;
-    public AssetType assetType;
+    public AssetKind assetType;
     public string exception;
 
     public override string ToString() =>

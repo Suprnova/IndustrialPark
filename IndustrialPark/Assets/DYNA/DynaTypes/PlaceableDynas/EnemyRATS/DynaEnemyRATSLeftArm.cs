@@ -7,7 +7,7 @@ public class DynaEnemyRATSLeftArm : DynaEnemyRATS
     public override string TypeString => "Enemy:RATS:LeftArm";
     protected override short constVersion => 1;
 
-    public DynaEnemyRATSLeftArm(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Enemy__RATS__LeftArm, reader) { }
+    public DynaEnemyRATSLeftArm(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemyRATSLeftArm, reader) { }
 
     protected override void SerializeDyna(EndianBinaryWriter writer)
     {

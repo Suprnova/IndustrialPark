@@ -55,7 +55,7 @@ namespace IndustrialPark.Assets
         [Category("Shadow Map"), Editor(typeof(AssetPropertyCollectionEditor), typeof(UITypeEditor))]
         public EntrySHDW[] Entries { get => [.. _entries]; set => _entries = [.. value]; }
 
-        public AssetSHDW(string assetName) : base(assetName, AssetType.ShadowTable)
+        public AssetSHDW(string assetName) : base(assetName, AssetType.SimpleShadowTable)
         {
             _entries = [];
         }

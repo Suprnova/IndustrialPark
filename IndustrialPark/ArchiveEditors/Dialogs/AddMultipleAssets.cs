@@ -10,19 +10,22 @@ namespace IndustrialPark.ArchiveEditors
 {
     public partial class AddMultipleAssets : Form
     {
+        private const string CustomOptionLabel = "Custom";
         private readonly int normalClientHeight;
 
         public AddMultipleAssets()
         {
             InitializeComponent();
 
-            comboBoxAssetTypes.Items.AddRange(Enum.GetValues(typeof(AssetType)).Cast<AssetType>().OrderBy(f => f.ToString()).Cast<object>().ToArray());
+            comboBoxAssetTypes.Items.AddRange(Enum.GetValues<AssetType>().OrderBy(f => f.ToString()).Cast<object>().ToArray());
+            comboBoxAssetTypes.Items.Add(CustomOptionLabel);
 
             buttonOK.Enabled = false;
             normalClientHeight = ClientSize.Height;
         }
 
-        AssetType assetType = AssetType.Null;
+        AssetType? assetType = null;
+        bool isCustomType = false;
         AHDRFlags AHDRflags = 0;
         List<string> assetNames = new List<string>();
         List<byte[]> assetData = new List<byte[]>();
@@ -70,12 +73,21 @@ namespace IndustrialPark.ArchiveEditors
 
         private void comboBoxAssetTypes_SelectedIndexChanged(object sender, EventArgs e)
         {
-            assetType = (AssetType)comboBoxAssetTypes.SelectedItem;
-            AHDRflags = AssetService.AHDRFlagsFromAssetType(assetType);
+            if (comboBoxAssetTypes.SelectedItem is AssetType selectedType)
+            {
+                assetType = selectedType;
+                isCustomType = false;
+                AHDRflags = AssetService.AHDRFlagsFromAssetType(selectedType);
+            }
+            else
+            {
+                assetType = null;
+                isCustomType = true;
+                AHDRflags = 0;
+            }
 
-            bool isCustom = assetType == AssetType.Custom;
-            customTypeGroup.Visible = isCustom;
-            ClientSize = new System.Drawing.Size(ClientSize.Width, normalClientHeight + (isCustom ? customTypeGroup.Height + 7 : 0));
+            customTypeGroup.Visible = isCustomType;
+            ClientSize = new System.Drawing.Size(ClientSize.Width, normalClientHeight + (isCustomType ? customTypeGroup.Height + 7 : 0));
             label1.Visible = AHDRflags == 0;
         }
 
@@ -92,7 +104,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonOK_Click(object sender, EventArgs e)
         {
-            if (assetType == AssetType.Custom && !AssetHeader.IsValidCustomTypeCode(customTypeText.Text))
+            if (isCustomType && !AssetHeader.IsValidCustomTypeCode(customTypeText.Text))
             {
                 MessageBox.Show("Enter a custom asset type code of 1 to 4 single byte characters.", "Invalid custom type", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 DialogResult = DialogResult.None;
@@ -101,24 +113,27 @@ namespace IndustrialPark.ArchiveEditors
             Close();
         }
 
-        private List<AssetRecord> BuildRecords(Game game, Platform platform)
+        private List<AssetRecord> BuildRecords(GameVersion game, Platform platform)
         {
+            var resolvedType = isCustomType
+                ? EvilHopExtensions.AssetTypeFromCode(customTypeText.Text)
+                : assetType ?? AssetType.SimpleObject;
             List<AssetRecord> records = new List<AssetRecord>();
             for (int i = 0; i < assetNames.Count; i++)
             {
                 records.Add(new AssetRecord(
                     assetNames[i],
-                    assetType,
+                    resolvedType,
                     AHDRflags,
                     assetData[i],
                     game,
                     platform,
-                    customAssetTypeCode: assetType == AssetType.Custom ? customTypeText.Text : null));
+                    customAssetTypeCode: isCustomType ? customTypeText.Text : null));
             }
             return records;
         }
 
-        public static (List<AssetRecord> Records, bool overwrite) GetAssets(Game game, Platform platform)
+        public static (List<AssetRecord> Records, bool overwrite) GetAssets(GameVersion game, Platform platform)
         {
             AddMultipleAssets a = new AddMultipleAssets();
             DialogResult d = a.ShowDialog();

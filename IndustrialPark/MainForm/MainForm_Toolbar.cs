@@ -15,7 +15,7 @@ namespace IndustrialPark
         // The toolbar items are created in MainForm.Designer.cs; this file holds their behaviour.
 
         private Dictionary<GizmoMode, ToolStripButton> toolbarGizmoButtons;
-        private Dictionary<ToolStripButton, AssetType> toolbarVisibilityButtons;
+        private Dictionary<ToolStripButton, AssetKind> toolbarVisibilityButtons;
         private bool updatingToolbar = false;
 
         private void SetupToolbar()
@@ -219,32 +219,33 @@ namespace IndustrialPark
 
         private const int MaxToolbarAssetTypes = 10;
 
-        private static readonly AssetType[] DefaultToolbarAssetTypes =
+        private static readonly AssetKind[] DefaultToolbarAssetTypes =
         {
             AssetType.Trigger,
             AssetType.Volume,
             AssetType.MovePoint,
-            AssetType.SFX,
-            AssetType.SDFX,
+            AssetType.SoundFX,
+            AssetType.SoundEffect,
         };
 
         // Asset types with a visibility button on the toolbar, in toolbar order
-        private readonly List<AssetType> toolbarAssetTypes = new List<AssetType>();
+        private readonly List<AssetKind> toolbarAssetTypes = new List<AssetKind>();
 
         /// <summary>
-        /// Converts saved asset type names to asset types, dropping unknown names, types without a visibility toggle and duplicates.
+        /// Converts saved asset type names to editor AssetKinds, dropping unknown names, types without a visibility toggle and duplicates.
+        /// Recognizes both legacy Industrial Park names (e.g. SFX, SDFX, TeleportBox) and canonical EvilHop names.
         /// </summary>
-        private static IEnumerable<AssetType> ParseToolbarAssetTypes(IEnumerable<string> names)
+        internal static IEnumerable<AssetKind> ParseToolbarAssetTypes(IEnumerable<string> names)
         {
             foreach (var name in names)
-                if (Enum.TryParse(name, out AssetType assetType) && assetViewTypes.ContainsKey(assetType))
-                    yield return assetType;
+                if (LegacyAssetNameTable.TryParse(name, out AssetKind assetKind) && assetViewTypes.ContainsKey(assetKind))
+                    yield return assetKind;
         }
 
         /// <summary>
         /// Replaces the toolbar's visibility buttons with one per asset type (up to MaxToolbarAssetTypes), placed after the type chooser.
         /// </summary>
-        private void SetToolbarAssetTypes(IEnumerable<AssetType> assetTypes)
+        private void SetToolbarAssetTypes(IEnumerable<AssetKind> assetTypes)
         {
             // Callers may pass a query over toolbarAssetTypes, which is cleared below, so evaluate it first
             var newAssetTypes = assetTypes.Where(assetViewTypes.ContainsKey).Distinct().Take(MaxToolbarAssetTypes).ToList();
@@ -261,7 +262,7 @@ namespace IndustrialPark
             toolbarAssetTypes.Clear();
             toolbarAssetTypes.AddRange(newAssetTypes);
 
-            toolbarVisibilityButtons = new Dictionary<ToolStripButton, AssetType>();
+            toolbarVisibilityButtons = new Dictionary<ToolStripButton, AssetKind>();
             int index = toolStripMain.Items.IndexOf(toolStripDropDownButtonShowTypes) + 1;
             foreach (var assetType in toolbarAssetTypes)
             {
@@ -284,7 +285,7 @@ namespace IndustrialPark
         private ToolStripLabel toolbarAssetTypeCountLabel;
 
         // Asset types in the same order as the items of toolbarAssetTypeList
-        private readonly List<AssetType> toolbarAssetTypeChoices = new List<AssetType>();
+        private readonly List<AssetKind> toolbarAssetTypeChoices = new List<AssetKind>();
 
         private void SetupToolbarAssetTypeChooser()
         {
@@ -375,7 +376,7 @@ namespace IndustrialPark
 
             if (assetViewToolStripMenuItems != null)
                 foreach (var item in assetViewToolStripMenuItems)
-                    if ((AssetType)item.Tag == assetType)
+                    if ((AssetKind)item.Tag == assetType)
                         item.Checked = !(bool)field.GetValue(null);
 
             UpdateToolbarVisibilityButtons();

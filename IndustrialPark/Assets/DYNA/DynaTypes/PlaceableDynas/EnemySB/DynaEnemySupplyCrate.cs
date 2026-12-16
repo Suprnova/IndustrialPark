@@ -31,7 +31,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID MovePoint { get; set; }
 
-        public DynaEnemySupplyCrate(string assetName, AssetTemplate template, Vector3 position) : base(assetName, DynaType.Enemy__SB__SupplyCrate, position)
+        public DynaEnemySupplyCrate(string assetName, AssetTemplate template, Vector3 position) : base(assetName, DynamicKind.EnemySBSupplyCrate, position)
         {
             CrateType = template switch
             {
@@ -44,7 +44,7 @@ namespace IndustrialPark.Assets
             };
         }
 
-        public DynaEnemySupplyCrate(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Enemy__SB__SupplyCrate, reader)
+        public DynaEnemySupplyCrate(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemySBSupplyCrate, reader)
         {
             MovePoint = reader.ReadUInt32();
         }

@@ -65,14 +65,14 @@ public class DynaEffectLight : RenderableDynaBase
     [Category(dynaCategoryName)]
     public AssetSingle LightCardScale { get; set; }
 
-    public DynaEffectLight(string assetName, Vector3 position) : base(assetName, DynaType.effect__light, position)
+    public DynaEffectLight(string assetName, Vector3 position) : base(assetName, DynamicKind.EffectLight, position)
     {
         _radius = 2;
         LightEffectSpeed = 1f;
         LightCardScale = 1f;
     }
 
-    public DynaEffectLight(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.effect__light, reader)
+    public DynaEffectLight(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectLight, reader)
     {
         LightType = (eLightType)reader.ReadUInt32();
         LightEffectID = reader.ReadUInt32();

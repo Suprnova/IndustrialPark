@@ -61,7 +61,7 @@ namespace IndustrialPark.Assets
             Description("The points the object can move to after reaching this point and completing its Delay. The next destination is chosen randomly from the points that are currently on, taking their Weight values into account. If no eligible destination is found, the object remains at the current point.")]
         public AssetID[] NextMovePoints { get; set; }
 
-        public AssetMVPT(string assetName, Vector3 position, Game game, AssetTemplate template) : base(assetName, AssetType.MovePoint, BaseAssetType.MovePoint)
+        public AssetMVPT(string assetName, Vector3 position, GameVersion game, AssetTemplate template) : base(assetName, AssetType.MovePoint, BaseAssetType.MovePoint)
         {
             _position = position;
             Weight = 10000;
@@ -100,7 +100,7 @@ namespace IndustrialPark.Assets
             ushort pointCount = reader.ReadUInt16();
             
             Delay = reader.ReadSingle();
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
             {
                 ZoneRadius = reader.ReadSingle();
                 ArenaRadius = reader.ReadSingle();
@@ -125,7 +125,7 @@ namespace IndustrialPark.Assets
             writer.Write((byte)0);
             writer.Write((ushort)NextMovePoints.Length);
             writer.Write(Delay);
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
             {
                 writer.Write(ZoneRadius);
                 writer.Write(ArenaRadius);
@@ -217,7 +217,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game == Game.Scooby)
+            if (game == GameVersion.N100F)
             {
                 dt.RemoveProperty("Delay");
                 dt.RemoveProperty("ArenaRadius");

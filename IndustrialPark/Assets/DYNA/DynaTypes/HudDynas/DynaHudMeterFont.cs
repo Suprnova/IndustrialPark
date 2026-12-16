@@ -32,7 +32,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetByte CounterModeFlag { get; set; }
 
-        public DynaHudMeterFont(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.hud__meter__font, reader)
+        public DynaHudMeterFont(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.HUDMeterFont, reader)
         {
             Font = (FontEnum)reader.ReadInt32();
             FontJustify = reader.ReadInt32();

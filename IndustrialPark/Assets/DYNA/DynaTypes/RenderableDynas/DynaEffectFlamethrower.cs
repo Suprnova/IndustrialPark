@@ -29,7 +29,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle DamageRadius { get; set; }
 
-        public DynaEffectFlamethrower(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.effect__Flamethrower, reader)
+        public DynaEffectFlamethrower(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectFlamethrower, reader)
         {
             _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
             _yaw = reader.ReadSingle();

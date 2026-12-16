@@ -55,7 +55,7 @@ public class DynaGObjectRing : RenderableRotatableDynaBase
     public static bool dontRender = false;
     protected override bool DontRender => dontRender;
 
-    public DynaGObjectRing(string assetName, Vector3 position) : base(assetName, DynaType.game_object__Ring, position)
+    public DynaGObjectRing(string assetName, Vector3 position) : base(assetName, DynamicKind.Ring, position)
     {
         ScaleX = 1f;
         ScaleY = 1f;
@@ -68,7 +68,7 @@ public class DynaGObjectRing : RenderableRotatableDynaBase
         RedTimer = -1f;
     }
 
-    public DynaGObjectRing(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__Ring, reader)
+    public DynaGObjectRing(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Ring, reader)
     {
         _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
         _yaw = reader.ReadSingle();

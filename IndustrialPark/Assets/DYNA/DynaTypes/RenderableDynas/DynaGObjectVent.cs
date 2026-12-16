@@ -40,7 +40,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public int DamagePoints { get; set; }
 
-        public DynaGObjectVent(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__Vent, reader)
+        public DynaGObjectVent(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Vent, reader)
         {
             VentType = reader.ReadUInt32();
             _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
@@ -58,7 +58,7 @@ namespace IndustrialPark.Assets
             IdleTime = reader.ReadSingle();
             WarnTime = reader.ReadSingle();
             DamageTime = reader.ReadSingle();
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
                 DamagePoints = reader.ReadInt32();
         }
 
@@ -83,14 +83,14 @@ namespace IndustrialPark.Assets
             writer.Write(IdleTime);
             writer.Write(WarnTime);
             writer.Write(DamageTime);
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
                 writer.Write(DamagePoints);
 
         }
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game < Game.ROTU)
+            if (game < GameVersion.ROTU)
                 dt.RemoveProperty("DamagePoints");
         }
 

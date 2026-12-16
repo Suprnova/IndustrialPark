@@ -147,7 +147,7 @@ public class AssetCTOC : Asset
 
     public AssetCTOC(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
     {
-        if (game == Game.Scooby)
+        if (game == GameVersion.N100F)
             reader.endianness = Endianness.Little;
         long end = reader.BaseStream.Position + AHDR.data.Length;
         reader.RequireBytes(end, sizeof(int));
@@ -163,7 +163,7 @@ public class AssetCTOC : Asset
 
     public override void Serialize(EndianBinaryWriter writer)
     {
-        if (game == Game.Scooby)
+        if (game == GameVersion.N100F)
             writer.endianness = Endianness.Little;
         writer.Write(Entries.Length);
         foreach (var entry in Entries)

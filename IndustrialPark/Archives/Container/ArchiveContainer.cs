@@ -1,5 +1,7 @@
 using HipHopFile;
 using System;
+using HipAssetType = HipHopFile.AssetType;
+using HipPlatform = HipHopFile.Platform;
 
 namespace IndustrialPark.Archives.Container;
 
@@ -20,7 +22,7 @@ public class ArchiveContainer
         }
     }
 
-    public Platform Platform
+    public HipPlatform Platform
     {
         get;
         set
@@ -30,13 +32,13 @@ public class ArchiveContainer
             foreach (var ahdr in DICT?.ATOC?.AHDRList ?? [])
             {
                 ahdr.Platform = value;
-                if (previous == Platform.Unknown && value != Platform.Unknown && ahdr.IsDyna && ahdr.data is { Length: >= 12 })
+                if (previous == HipPlatform.Unknown && value != HipPlatform.Unknown && ahdr.IsDyna && ahdr.data is { Length: >= 12 })
                     ahdr.assetType = ResolveDynaAssetType(ahdr.data, value);
             }
         }
     }
 
-    public ArchiveContainer(Game game, Platform platform, Section_PACK pack, Section_DICT dict, Section_HIPB hipb)
+    public ArchiveContainer(Game game, HipPlatform platform, Section_PACK pack, Section_DICT dict, Section_HIPB hipb)
     {
         PACK = pack;
         DICT = dict;
@@ -45,12 +47,12 @@ public class ArchiveContainer
         Platform = platform;
     }
 
-    internal static AssetType ResolveDynaAssetType(byte[] data, Platform platform)
+    internal static HipAssetType ResolveDynaAssetType(byte[] data, HipPlatform platform)
     {
         if (data == null || data.Length < 12)
-            return AssetType.CustomDyna;
+            return HipAssetType.CustomDyna;
 
-        uint hash = platform == Platform.GameCube
+        uint hash = platform == HipPlatform.GameCube
             ? BitConverter.ToUInt32([data[0xB], data[0xA], data[0x9], data[0x8]], 0)
             : BitConverter.ToUInt32(data, 8);
         return ((DynaType)hash).ToAssetType();

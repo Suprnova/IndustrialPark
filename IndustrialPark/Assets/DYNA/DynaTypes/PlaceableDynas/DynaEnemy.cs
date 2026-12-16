@@ -169,7 +169,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName + " Entity References")]
         public AssetID Surface { get; set; }
 
-        public DynaEnemy(string assetName, DynaType type, Vector3 position) : base(assetName, type)
+        public DynaEnemy(string assetName, DynamicKind type, Vector3 position) : base(assetName, type)
         {
             PseudoBaseFlags.FlagValueShort = 0x1D;
             PseudoVisibilityFlags.FlagValueByte = 1;
@@ -180,7 +180,7 @@ namespace IndustrialPark.Assets
             _color = new Vector4(1f);
         }
 
-        public DynaEnemy(Section_AHDR AHDR, DynaType type, EndianBinaryReader reader) : base(AHDR, type, reader)
+        public DynaEnemy(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
         {
             PseudoAssetID = reader.ReadUInt32();
             PseudoAssetType = reader.ReadByte();

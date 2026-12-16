@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets;
 using IndustrialPark.Models;
 using RenderWareFile.Sections;
@@ -10,7 +10,7 @@ namespace IndustrialPark.Archives;
 
 public static class JSPService
 {
-    public static void GenerateJSPInfo(Game game, Platform platform, AssetJSP_INFO jspInfo, IEnumerable<AssetJSP> jsps)
+    public static void GenerateJSPInfo(GameVersion game, Platform platform, AssetJSP_INFO jspInfo, IEnumerable<AssetJSP> jsps)
     {
         if (!jsps?.Any() ?? true)
             return;
@@ -30,11 +30,11 @@ public static class JSPService
             jspInfo.Section2.stripVecList = beef03.vertexList;
         }
 
-        jspInfo.Section3 = (game == Game.BFBB && platform == Platform.GameCube ? beef03 : null);
-        jspInfo.Section4 = (game >= Game.Incredibles ? new HI_Tags_BEEF04(platform) : null);
+        jspInfo.Section3 = (game == GameVersion.BFBB && platform == Platform.GameCube ? beef03 : null);
+        jspInfo.Section4 = (game >= GameVersion.Incredibles ? new HI_Tags_BEEF04(platform) : null);
     }
 
-    public static AssetID[] GetDefaultJspAssetIds(Section_DICT DICT, int jspInfoLayerIndex, Game game)
+    public static AssetID[] GetDefaultJspAssetIds(Section_DICT DICT, int jspInfoLayerIndex, GameVersion game)
     {
         var result = new List<AssetID>();
         for (int j = jspInfoLayerIndex - 3; j < jspInfoLayerIndex; j++)
@@ -45,7 +45,7 @@ public static class JSPService
                 {
                     foreach (var u in DICT.LTOC.LHDRList[j].assetIDlist)
                         foreach (var asset in DICT.ATOC.AHDRList.Where(a => a.assetID == u))
-                            if (asset.assetType == AssetType.JSP)
+                            if (Mappers.HipHopFileEnumMapper.KindFromAHDR(asset) == AssetType.JSP)
                                 result.Add(u);
                 }
                 else

@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -35,22 +35,22 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public FlagBitmask LiftFlags { get; set; } = IntFlagsDescriptor();
 
-        public DynaInteractionLift(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.interaction__Lift, reader)
+        public DynaInteractionLift(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.InteractionLift, reader)
         {
             ForwardScript = reader.ReadUInt32();
             BackwardScript = reader.ReadUInt32();
             LiftObject = reader.ReadUInt32();
             StandPointer = reader.ReadUInt32();
-            if (game == Game.Incredibles)
+            if (game.IsIncrediblesOrTssm())
                 ButtonFreq = reader.ReadSingle();
-            else if (game == Game.ROTU)
+            else if (game == GameVersion.ROTU)
                 Rotu_PointerID = reader.ReadUInt32();
             ProgressSpeed = reader.ReadSingle();
             SlipSpeed = reader.ReadSingle();
             FinalPos = reader.ReadSingle();
             TossSpeed = reader.ReadSingle();
             DropGravity = reader.ReadSingle();
-            if (game == Game.Incredibles)
+            if (game.IsIncrediblesOrTssm())
                 LiftFlags.FlagValueInt = reader.ReadUInt32();
         }
 
@@ -61,16 +61,16 @@ namespace IndustrialPark.Assets
             writer.Write(BackwardScript);
             writer.Write(LiftObject);
             writer.Write(StandPointer);
-            if (game == Game.Incredibles)
+            if (game.IsIncrediblesOrTssm())
                 writer.Write(ButtonFreq);
-            else if (game == Game.ROTU)
+            else if (game == GameVersion.ROTU)
                 writer.Write(Rotu_PointerID);
             writer.Write(ProgressSpeed);
             writer.Write(SlipSpeed);
             writer.Write(FinalPos);
             writer.Write(TossSpeed);
             writer.Write(DropGravity);
-            if (game == Game.Incredibles)
+            if (game.IsIncrediblesOrTssm())
                 writer.Write(LiftFlags.FlagValueInt);
 
 

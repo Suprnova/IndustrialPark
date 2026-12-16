@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX.Direct3D11;
 using System;
 using System.Collections.Generic;
@@ -201,13 +201,13 @@ namespace IndustrialPark.Assets
             PipeFlags = (PipeFlags & ~mask) | (value << shift);
         }
 
-        public static PipeInfo Create(Game game) => game >= Game.Incredibles
+        public static PipeInfo Create(GameVersion game) => game >= GameVersion.Incredibles
             ? new PipeInfoMovie(game) : new PipeInfoBFBB(game);
 
-        public static PipeInfo Read(EndianBinaryReader reader, Game game) => game >= Game.Incredibles
+        public static PipeInfo Read(EndianBinaryReader reader, GameVersion game) => game >= GameVersion.Incredibles
             ? new PipeInfoMovie(reader, game) : new PipeInfoBFBB(reader, game);
 
-        protected PipeInfo(Game game)
+        protected PipeInfo(GameVersion game)
         {
             _game = game;
 
@@ -268,7 +268,7 @@ namespace IndustrialPark.Assets
             return src ? BlendOption.Zero : BlendOption.One;
         }
 
-        protected PipeInfo(EndianBinaryReader reader, Game game)
+        protected PipeInfo(EndianBinaryReader reader, GameVersion game)
         {
             _game = game;
 
@@ -290,9 +290,9 @@ namespace IndustrialPark.Assets
             return Read(reader, game);
         }
 
-        internal PipeInfo ForGame(Game targetGame)
+        internal PipeInfo ForGame(GameVersion targetGame)
         {
-            if ((this is PipeInfoMovie) == (targetGame >= Game.Incredibles))
+            if ((this is PipeInfoMovie) == (targetGame >= GameVersion.Incredibles))
                 return this;
             var result = Create(targetGame);
             result.Model = Model;
@@ -349,12 +349,12 @@ namespace IndustrialPark.Assets
             set => SetFlagField(value, 0, 2, nameof(UnknownJ));
         }
 
-        public PipeInfoBFBB(Game game) : base(game)
+        public PipeInfoBFBB(GameVersion game) : base(game)
         {
             PipeFlags_Preset = PiptPreset.Default;
         }
 
-        public PipeInfoBFBB(EndianBinaryReader reader, Game game) : base(reader, game) { }
+        public PipeInfoBFBB(EndianBinaryReader reader, GameVersion game) : base(reader, game) { }
     }
 
     public class PipeInfoMovie : PipeInfo
@@ -439,9 +439,9 @@ namespace IndustrialPark.Assets
         [Category(categoryName)]
         public ushort PipePad { get; set; }
 
-        public PipeInfoMovie(Game game) : base(game) { }
+        public PipeInfoMovie(GameVersion game) : base(game) { }
 
-        public PipeInfoMovie(EndianBinaryReader reader, Game game) : base(reader, game)
+        public PipeInfoMovie(EndianBinaryReader reader, GameVersion game) : base(reader, game)
         {
             Layer = (PIPTLayerType)reader.ReadByte();
             AlphaDiscard = reader.ReadByte();
@@ -480,8 +480,6 @@ namespace IndustrialPark.Assets
 
         private void UpdateEntryFormats()
         {
-            if (game == Game.Unknown)
-                return;
             for (int i = 0; i < _entries.Count; i++)
                 _entries[i] = _entries[i].ForGame(game);
         }

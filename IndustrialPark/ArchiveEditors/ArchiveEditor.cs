@@ -46,7 +46,7 @@ public partial class ArchiveEditor : OwnerFocusForm
         set => comboBoxLayers.SelectedIndex = value;
     }
 
-    private AssetType curSelectedType = AssetType.Null;
+    private AssetKind? curSelectedType = null;
 
     protected AssetSelectionManager selectionManager;
     public IEnumerable<Asset> SelectedAssets => selectionManager.SelectedAssets;
@@ -59,7 +59,7 @@ public partial class ArchiveEditor : OwnerFocusForm
     public event Action EditorUpdate;
     protected void OnEditorUpdate() => EditorUpdate?.Invoke();
 
-    public ArchiveEditor(string filePath, Platform scoobyPlatform)
+    public ArchiveEditor(string filePath, Platform? scoobyPlatform)
     {
         InitializeComponent();
         statusStrip1.LayoutCompleted += (sender, e) => UpdateFilePathStatus();
@@ -429,7 +429,7 @@ public partial class ArchiveEditor : OwnerFocusForm
 
         if (openFile.ShowDialog() == DialogResult.OK)
         {
-            var assetTypes = new List<AssetType>();
+            var assetTypes = new List<AssetKind>();
             foreach (var fileName in openFile.FileNames)
             {
                 if (!Archive.IsSupportedArchiveImportExtension(fileName))
@@ -465,7 +465,7 @@ public partial class ArchiveEditor : OwnerFocusForm
     {
             var layerIndex = SelectedLayerIndex;
             bool newLayerCreated = false;
-            if (!archive.AutoLayers && archive.GetLayerTypeGeneric(layerIndex) is not (LayerType.TEXTURE or LayerType.TEXTURE_STRM))
+            if (!archive.AutoLayers && archive.GetLayerTypeGeneric(layerIndex) is not (LayerType.Texture or LayerType.TextureStream))
             {
                 layerIndex = archive.CreateNewTextureLayer();
                 newLayerCreated = true;
@@ -513,7 +513,7 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     private void importAsSoundStreamToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        ImportSounds(false, AssetType.SoundStream);
+        ImportSounds(false, AssetType.StreamingSound);
     }
 
     private void importRawSoundToolStripMenuItem_Click(object sender, EventArgs e)
@@ -523,12 +523,12 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     private void importRawSoundStreamToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        ImportSounds(true, AssetType.SoundStream);
+        ImportSounds(true, AssetType.StreamingSound);
     }
 
     private void exportAllWavToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (!archive.ContainsAssetWithType(AssetType.Sound) && !archive.ContainsAssetWithType(AssetType.SoundStream))
+        if (!archive.ContainsAssetWithType(AssetType.Sound) && !archive.ContainsAssetWithType(AssetType.StreamingSound))
             return;
 
         using var saveFileDialog = new FolderBrowserDialog();
@@ -548,19 +548,19 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     private void exportAllRawToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (!archive.ContainsAssetWithType(AssetType.Sound) && !archive.ContainsAssetWithType(AssetType.SoundStream))
+        if (!archive.ContainsAssetWithType(AssetType.Sound) && !archive.ContainsAssetWithType(AssetType.StreamingSound))
             return;
 
         using var saveFileDialog = new FolderBrowserDialog();
         if (saveFileDialog.ShowDialog() == DialogResult.OK)
         {
-            foreach (var asset in archive.Assets.OfType<AssetWithData>().Where(asset => asset.assetType == AssetType.Sound || asset.assetType == AssetType.SoundStream))
+            foreach (var asset in archive.Assets.OfType<AssetWithData>().Where(asset => asset.assetType == AssetType.Sound || asset.assetType == AssetType.StreamingSound))
                 try
                 {
                     string extension =
-                        (archive.Platform == Platform.GameCube && asset.game < Game.Incredibles) ? ".DSP" :
+                        (archive.Platform == Platform.GameCube && asset.game < GameVersion.Incredibles) ? ".DSP" :
                         (archive.Platform == Platform.Xbox) ? ".WAV" :
-                        (archive.Platform == Platform.PS2) ? ".VAG" :
+                        (archive.Platform == Platform.PlayStation2) ? ".VAG" :
                         "";
 
                     string filename = (extension != "" && asset.assetName.ToLower().Contains(extension.ToLower())) ?
@@ -589,16 +589,16 @@ public partial class ArchiveEditor : OwnerFocusForm
 
         if (result.AssetType == AssetType.JSP)
         {
-            if (archive.Game == Game.BFBB)
+            if (archive.Game == GameVersion.BFBB)
             {
                 var assetsToRemove = archive.Assets
-                    .Where(a => a.assetType is AssetType.BSP or AssetType.JSP or AssetType.JSPInfo)
+                    .Where(a => a.assetType is AssetType.BSP or AssetType.JSP)
                     .Select(a => a.assetID);
                 RemoveAssets(assetsToRemove);
                 if (!archive.AutoLayers)
                 {
                     archive.RemoveLayerOfType(LayerType.BSP);
-                    archive.RemoveLayerOfType(LayerType.JSPINFO);
+                    archive.RemoveLayerOfType(LayerType.JSPInfo);
                 }
             }
             assets = archive.Transformer.CreateJSPInfoAndBSPLayers(result.AssetCollections, result.Overwrite, archive.ContainsAsset);
@@ -606,7 +606,7 @@ public partial class ArchiveEditor : OwnerFocusForm
         else
         {
             var layerIndex = SelectedLayerIndex;
-            var requiredType = result.AssetType == AssetType.Model ? LayerType.MODEL : LayerType.BSP;
+            var requiredType = result.AssetType == AssetType.Model ? LayerType.Model : LayerType.BSP;
             if (!archive.AutoLayers && archive.GetLayerTypeGeneric(layerIndex) != requiredType)
             {
                 MessageBox.Show($"You do not have a {requiredType} layer selected! Moving imported assets to a {requiredType} layer.");
@@ -634,7 +634,7 @@ public partial class ArchiveEditor : OwnerFocusForm
     {
         (List<AssetRecord> records, bool overwrite) = ArchiveEditors.AddMultipleAssets.GetAssets(archive.Game, archive.Platform);
 
-        if (records != null && ConfirmAssetTypes(records.Select(record => record.AssetType)))
+        if (records != null && ConfirmAssetTypes(records.Select(record => record.AssetKind)))
         {
             BeginTransaction();
             var assets = archive.ImportAssets(records, SelectedLayerIndex, overwrite);
@@ -782,7 +782,7 @@ public partial class ArchiveEditor : OwnerFocusForm
 
         BeginTransaction();
 
-        archive.SetGameSpecificLayerType(SelectedLayerIndex, Convert.ToInt32(comboBoxLayerTypes.SelectedItem));
+        archive.SetLayerType(SelectedLayerIndex, (LayerType)comboBoxLayerTypes.SelectedItem);
         comboBoxLayers.Items[SelectedLayerIndex] = archive.LayerToString(SelectedLayerIndex);
 
         EndTransaction();
@@ -888,7 +888,7 @@ public partial class ArchiveEditor : OwnerFocusForm
 
         if (comboBoxAssetTypes.Items.Count > 0)
             comboBoxAssetTypes.SelectedIndex = 0;
-        PopulateAssetList(AssetType.Null, assets);
+        PopulateAssetList(null, assets);
     }
 
     private void checkBoxTemplateFocus_Click(object sender, EventArgs e)
@@ -944,7 +944,7 @@ public partial class ArchiveEditor : OwnerFocusForm
                     return;
             }
 
-            if (!ConfirmAssetTypes([record.AssetType]))
+            if (!ConfirmAssetTypes([record.AssetKind]))
                 return;
 
             var asset = AssetService.ConvertRecordToAsset(record, true, out _);
@@ -1351,7 +1351,7 @@ public partial class ArchiveEditor : OwnerFocusForm
     /// </summary>
     /// <param name="fileName">The HIP file to open</param>
     /// <param name="knownPlatform">The plataform which should be used in case one cannot be detected from the HIP file</param>
-    private void OpenFile(string fileName, Platform knownPlatform = Platform.Unknown)
+    private void OpenFile(string fileName, Platform? knownPlatform = null)
     {
         DisposeArchive(true);
         var progressBar = new ProgressBar("Opening " + Path.GetFileName(fileName));
@@ -1603,7 +1603,7 @@ public partial class ArchiveEditor : OwnerFocusForm
         exportAllTexturesToolStripMenuItem.Enabled = canExportTextures;
         exportTxdToolStripMenuItem.Enabled = canExportTextures;
 
-        var canExportSounds = archive.ContainsAssetWithType(AssetType.Sound) || archive.ContainsAssetWithType(AssetType.SoundStream);
+        var canExportSounds = archive.ContainsAssetWithType(AssetType.Sound) || archive.ContainsAssetWithType(AssetType.StreamingSound);
         exportAllSoundsToolStripMenuItem.Enabled = canExportSounds;
         exportAllSoundsRawToolStripMenuItem.Enabled = canExportSounds;
 
@@ -1625,14 +1625,19 @@ public partial class ArchiveEditor : OwnerFocusForm
         toolStripMenuItem_EditHeader.Enabled = buttonEditAsset.Enabled = canEditSingleAsset;
 
         buildCollisionTreeForAllModelsToolStripMenuItem.Enabled = archive.ContainsAssetWithType(AssetType.Model);
-        coll36toolStripMenuItem.Enabled = archive.Game >= Game.Incredibles;
-        coll36sortTrianglesToolStripMenuItem.Enabled = archive.Game >= Game.Incredibles;
+        coll36toolStripMenuItem.Enabled = archive.Game >= GameVersion.Incredibles;
+        coll36sortTrianglesToolStripMenuItem.Enabled = archive.Game >= GameVersion.Incredibles;
     }
 
     private void SetupAssetVisibilityButtons()
     {
         Program.MainForm.SetupAssetVisibilityButtons();
     }
+
+    internal static LayerType[] GetLayerTypesForGame(GameVersion game) =>
+        game >= GameVersion.Incredibles
+            ? Enum.GetValues<LayerType>()
+            : Enum.GetValues<LayerType>().Where(lt => lt != LayerType.TextureStream).ToArray();
 
     private void PopulateLayerTypeComboBox()
     {
@@ -1642,10 +1647,7 @@ public partial class ArchiveEditor : OwnerFocusForm
         programIsChangingStuff = true;
 
         comboBoxLayerTypes.Items.Clear();
-        if (archive.Game >= Game.Incredibles)
-            comboBoxLayerTypes.Items.AddRange(Enum.GetValues(typeof(LayerType_TSSM)).Cast<object>().ToArray());
-        else
-            comboBoxLayerTypes.Items.AddRange(Enum.GetValues(typeof(LayerType_BFBB)).Cast<object>().ToArray());
+        comboBoxLayerTypes.Items.AddRange(GetLayerTypesForGame(archive.Game).Cast<object>().ToArray());
 
         programIsChangingStuff = false;
     }
@@ -1682,10 +1684,7 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     private void ShowSelectedLayerType()
     {
-        if (archive.Game >= Game.Incredibles)
-            comboBoxLayerTypes.SelectedItem = (LayerType_TSSM)archive.GetLayerType(SelectedLayerIndex);
-        else
-            comboBoxLayerTypes.SelectedItem = (LayerType_BFBB)archive.GetLayerType(SelectedLayerIndex);
+        comboBoxLayerTypes.SelectedItem = archive.GetLayerTypeGeneric(SelectedLayerIndex);
         if (!archive.LegacySave)
             renameLayerToolStripMenuItem.Enabled = true;
     }
@@ -1711,14 +1710,14 @@ public partial class ArchiveEditor : OwnerFocusForm
         comboBoxAssetTypes.SelectedIndex = -1;
         if (archive.AutoLayers || SelectedLayerIndex != -1)
         {
-            comboBoxAssetTypes.Items.Add(new AssetTypeContainer(AssetType.Null));
+            comboBoxAssetTypes.Items.Add(new AssetTypeContainer(null));
             comboBoxAssetTypes.Items.AddRange([.. archive.AssetTypesOnLayer(SelectedLayerIndex).Select(f => new AssetTypeContainer(f)).OrderBy(f => f.ToString())]);
             if (selectAllOption)
                 comboBoxAssetTypes.SelectedIndex = 0;
         }
     }
 
-    private void PopulateAssetList(AssetType type = AssetType.Null, IEnumerable<Asset> assets = null, bool select = false, IEnumerable<Asset> selectionAssets = null)
+    private void PopulateAssetList(AssetKind? type = null, IEnumerable<Asset> assets = null, bool select = false, IEnumerable<Asset> selectionAssets = null)
     {
         curSelectedType = type;
         programIsChangingStuff = true;
@@ -1727,7 +1726,7 @@ public partial class ArchiveEditor : OwnerFocusForm
         listViewAssets.Items.Clear();
 
         assets ??= (archive.AutoLayers || comboBoxLayers.SelectedItem != null) ?
-            [.. archive.GetLayerAssetIDs(SelectedLayerIndex).Select(archive.GetAsset).Where(asset => type == AssetType.Null || asset.assetType == type)] :
+            [.. archive.GetLayerAssetIDs(SelectedLayerIndex).Select(archive.GetAsset).Where(asset => type is null || asset.AssetKind == type.Value)] :
             [];
 
         var items = new ListViewItem[assets.Count()];
@@ -1908,34 +1907,66 @@ public partial class ArchiveEditor : OwnerFocusForm
         if (assetImageList == null)
             return null;
 
-        if (asset is AssetPLAT plat && SubtypeImageKeys.TryGetValue((asset.assetType, plat.PlatformType.ToString()), out string key))
-            return key;
-        if (asset is AssetTRIG trig && SubtypeImageKeys.TryGetValue((asset.assetType, trig.Shape.ToString()), out key))
-            return key;
-        if (asset is AssetBUTN butn && SubtypeImageKeys.TryGetValue((asset.assetType, butn.ActMethod.ToString()), out key))
-            return key;
+        string subtype = asset switch
+        {
+            AssetPLAT plat => plat.PlatformType.ToString(),
+            AssetTRIG trig => trig.Shape.ToString(),
+            AssetBUTN butn => butn.ActMethod.ToString(),
+            _ => null,
+        };
 
-        if (CustomImageKeys.TryGetValue(asset.assetType, out key))
-            return key;
-
-        key = asset.assetType.ToString();
-
-        return assetImageList.Images.ContainsKey(key) ? key : (assetImageList.Images.ContainsKey("Default") ? "Default" : null);
+        return ResolveImageKey(asset.AssetKind, subtype, CustomImageKeys, SubtypeImageKeys, assetImageList.Images.ContainsKey);
     }
 
-    private static Dictionary<AssetType, string> CustomImageKeys = new Dictionary<AssetType, string>();
-    private static Dictionary<(AssetType, string), string> SubtypeImageKeys = new Dictionary<(AssetType, string), string>();
+    internal static string ResolveImageKey(
+        AssetKind assetKind,
+        string subtype,
+        IReadOnlyDictionary<AssetKind, string> customImageKeys,
+        IReadOnlyDictionary<(AssetKind, string), string> subtypeImageKeys,
+        Func<string, bool> hasImageKey)
+    {
+        if (subtype != null && subtypeImageKeys.TryGetValue((assetKind, subtype), out string key))
+            return key;
+
+        if (customImageKeys.TryGetValue(assetKind, out key))
+            return key;
+
+        string legacyKey = LegacyAssetNameTable.GetLegacyName(assetKind);
+        if (hasImageKey(legacyKey))
+            return legacyKey;
+
+        string canonicalKey = LegacyAssetNameTable.GetCanonicalName(assetKind);
+        if (hasImageKey(canonicalKey))
+            return canonicalKey;
+
+        return hasImageKey("Default") ? "Default" : null;
+    }
+
+    private static Dictionary<AssetKind, string> CustomImageKeys = new Dictionary<AssetKind, string>();
+    private static Dictionary<(AssetKind, string), string> SubtypeImageKeys = new Dictionary<(AssetKind, string), string>();
     public static string IconPackTitle { get; private set; } = null;
 
     private static void ParseCustomImageKeys(string[] strings)
     {
-        var customImageKeys = new Dictionary<AssetType, string>();
-        var subtypeImageKeys = new Dictionary<(AssetType, string), string>();
+        var (customImageKeys, subtypeImageKeys, title) = ParseCustomImageKeys(strings, assetImageList.Images.ContainsKey);
+        if (title != null)
+            IconPackTitle = title;
+        CustomImageKeys = customImageKeys;
+        SubtypeImageKeys = subtypeImageKeys;
+    }
+
+    internal static (Dictionary<AssetKind, string> CustomImageKeys, Dictionary<(AssetKind, string), string> SubtypeImageKeys, string IconPackTitle) ParseCustomImageKeys(
+        IEnumerable<string> strings,
+        Func<string, bool> hasImageKey)
+    {
+        var customImageKeys = new Dictionary<AssetKind, string>();
+        var subtypeImageKeys = new Dictionary<(AssetKind, string), string>();
+        string iconPackTitle = null;
         foreach (var line in strings)
         {
             if (line.StartsWith('[') && line.EndsWith(']'))
             {
-                IconPackTitle = line[1..^1].Trim();
+                iconPackTitle = line[1..^1].Trim();
                 continue;
             }
 
@@ -1952,7 +1983,7 @@ public partial class ArchiveEditor : OwnerFocusForm
             if (assetTypeName.Length == 0 || imageKey.Length == 0)
                 continue;
 
-            if (!assetImageList.Images.ContainsKey(imageKey))
+            if (!hasImageKey(imageKey))
                 continue;
 
             var subtypeSeparator = assetTypeName.IndexOf('_');
@@ -1965,17 +1996,16 @@ public partial class ArchiveEditor : OwnerFocusForm
                     continue;
             }
 
-            if (!Enum.TryParse(assetTypeName, out AssetType assetType) || !Enum.IsDefined(assetType))
+            if (!LegacyAssetNameTable.TryParse(assetTypeName, out AssetKind assetKind))
                 continue;
 
             if (subtype is null)
-                customImageKeys[assetType] = imageKey;
+                customImageKeys[assetKind] = imageKey;
             else
-                subtypeImageKeys[(assetType, subtype)] = imageKey;
+                subtypeImageKeys[(assetKind, subtype)] = imageKey;
         }
 
-        CustomImageKeys = customImageKeys;
-        SubtypeImageKeys = subtypeImageKeys;
+        return (customImageKeys, subtypeImageKeys, iconPackTitle);
     }
 
     public static bool UpdateReferencesOnCopy = true;
@@ -2020,14 +2050,14 @@ public partial class ArchiveEditor : OwnerFocusForm
         AddMultipleAssets(assets, overwrite);
     }
 
-    private bool ConfirmAssetTypes(IEnumerable<AssetType> types)
+    private bool ConfirmAssetTypes(IEnumerable<AssetKind> types)
     {
         var warning = GetAssetTypeWarning(archive.Game, types);
         return warning == null || System.Windows.Forms.MessageBox.Show(this, warning + "\n\nDo you want to proceed anyway?", "Asset type compatibility",
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
     }
 
-    internal static string GetAssetTypeWarning(Game game, IEnumerable<AssetType> types)
+    internal static string GetAssetTypeWarning(GameVersion game, IEnumerable<AssetKind> types)
     {
         var typeList = types.Distinct().ToList();
         if (typeList.Count == 0)
@@ -2038,11 +2068,11 @@ public partial class ArchiveEditor : OwnerFocusForm
 
         if (unsupported.Count != 0)
         {
-            var gameName = game == Game.Incredibles ? "SpongeBob Movie or The Incredibles" : game.ToString();
+            var gameName = game.IsIncrediblesOrTssm() ? "SpongeBob Movie or The Incredibles" : game.ToString();
             warnings.Add($"The following asset types are not known to be supported by {gameName}:\n{string.Join(", ", unsupported)}");
         }
 
-        //if (game == Game.Incredibles)
+        //if (game == GameVersion.Incredibles)
         //{
         //    var movieOnly = typeList.Where(type => AssetTypes.MovieAssetTypes.Contains(type) && !AssetTypes.IncrediblesAssetTypes.Contains(type)).OrderBy(type => type.ToString()).ToList();
         //    var incrediblesOnly = typeList.Where(type => AssetTypes.IncrediblesAssetTypes.Contains(type) && !AssetTypes.MovieAssetTypes.Contains(type)).OrderBy(type => type.ToString()).ToList();
@@ -2062,7 +2092,7 @@ public partial class ArchiveEditor : OwnerFocusForm
     private bool AddMultipleAssets(IEnumerable<Asset> assets, bool replaceExisting = false)
     {
         var assetList = assets.ToList();
-        if (!ConfirmAssetTypes(assetList.Select(asset => asset.assetType)))
+        if (!ConfirmAssetTypes(assetList.Select(asset => asset.AssetKind)))
             return false;
 
         BeginTransaction();
@@ -2118,7 +2148,7 @@ public partial class ArchiveEditor : OwnerFocusForm
                     return null;
             }
 
-            if (record.AssetType != asset.assetType && !ConfirmAssetTypes([record.AssetType]))
+            if (record.AssetKind != asset.AssetKind && !ConfirmAssetTypes([record.AssetKind]))
                 return null;
 
             BeginTransaction();
@@ -2231,7 +2261,7 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     private bool IsAssetVisibleInCurrentList(Asset asset)
     {
-        if (curSelectedType != AssetType.Null && asset.assetType != curSelectedType)
+        if (curSelectedType.HasValue && asset.AssetKind != curSelectedType.Value)
             return false;
 
         if (archive.AutoLayers)
@@ -2249,7 +2279,8 @@ public partial class ArchiveEditor : OwnerFocusForm
         var currentTypes = comboBoxAssetTypes.Items
             .Cast<AssetTypeContainer>()
             .Select(container => container.assetType)
-            .Where(type => type != AssetType.Null)
+            .Where(type => type.HasValue)
+            .Select(type => type.Value)
             .ToHashSet();
 
         if (expectedTypes.SetEquals(currentTypes))
@@ -2258,15 +2289,15 @@ public partial class ArchiveEditor : OwnerFocusForm
         var selectedType = curSelectedType;
         PopulateAssetTypeComboBox(false);
 
-        if (selectedType != AssetType.Null && expectedTypes.Contains(selectedType))
+        if (selectedType.HasValue && expectedTypes.Contains(selectedType.Value))
         {
             comboBoxAssetTypes.SelectedItem = comboBoxAssetTypes.Items
                 .Cast<AssetTypeContainer>()
                 .FirstOrDefault(container => container.assetType == selectedType);
         }
-        else if (selectedType != AssetType.Null)
+        else if (selectedType.HasValue)
         {
-            curSelectedType = AssetType.Null;
+            curSelectedType = null;
             comboBoxAssetTypes.SelectedIndex = 0;
             PopulateAssetList();
         }
@@ -2310,13 +2341,13 @@ public partial class ArchiveEditor : OwnerFocusForm
 
         programIsChangingStuff = true;
 
-        AssetType assetType = AssetType.Null;
+        AssetKind? assetType = null;
         var first = assetList[0];
 
         if (dontChangeType)
             assetType = curSelectedType;
-        else if (!AlwaysListAllAssets && assetList.All(a => a.assetType == first.assetType))
-            assetType = first.assetType;
+        else if (!AlwaysListAllAssets && assetList.All(a => a.AssetKind == first.AssetKind))
+            assetType = first.AssetKind;
 
         int layerIndex = archive.AutoLayers ? -1 : archive.GetLayerFromAssetID(first.assetID);
         bool layerChanged = !archive.AutoLayers && layerIndex != SelectedLayerIndex;

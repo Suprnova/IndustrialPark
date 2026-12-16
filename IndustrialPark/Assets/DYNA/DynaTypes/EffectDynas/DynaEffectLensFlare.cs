@@ -34,7 +34,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public int Unknown28 { get; set; }
 
-        public DynaEffectLensFlare(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.effect__LensFlareElement, reader)
+        public DynaEffectLensFlare(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectLensFlareElement, reader)
         {
             Texture = reader.ReadUInt32();
             Unknown04 = reader.ReadUInt32();

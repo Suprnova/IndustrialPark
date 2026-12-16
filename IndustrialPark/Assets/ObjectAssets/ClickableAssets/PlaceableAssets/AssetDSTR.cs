@@ -86,13 +86,13 @@ namespace IndustrialPark.Assets
                 Animation = "CRATE WOBBLE";
                 _links = new Link[]
                 {
-                    new Link(Game.Scooby)
+                    new Link(GameVersion.N100F)
                     {
                         EventReceiveScooby = EventScooby.Destroy,
                         EventSendScooby = EventScooby.LobMasterShootFromWidget,
                         TargetAsset = "CRATESHARDLOB"
                     },
-                    new Link(Game.Scooby)
+                    new Link(GameVersion.N100F)
                     {
                         EventReceiveScooby = EventScooby.Destroy,
                         EventSendScooby = EventScooby.Play,
@@ -114,7 +114,7 @@ namespace IndustrialPark.Assets
             reader.ReadInt16();
             BlastRadius = reader.ReadSingle();
             BlastStrength = reader.ReadSingle();
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
             {
                 DestroyShrapnel = reader.ReadUInt32();
                 HitShrapnel = reader.ReadUInt32();
@@ -139,7 +139,7 @@ namespace IndustrialPark.Assets
             writer.Write(BlastRadius);
             writer.Write(BlastStrength);
 
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
             {
                 writer.Write(DestroyShrapnel);
                 writer.Write(HitShrapnel);
@@ -157,7 +157,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game == Game.Scooby)
+            if (game == GameVersion.N100F)
             {
                 dt.RemoveProperty("DestroyShrapnel");
                 dt.RemoveProperty("HitShrapnel");

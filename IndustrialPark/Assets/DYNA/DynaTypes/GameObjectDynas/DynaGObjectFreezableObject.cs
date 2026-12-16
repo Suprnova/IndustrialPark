@@ -28,7 +28,7 @@ public class DynaGObjectFreezableObject : RenderableDynaBase
     public AssetSingle IceScaleMin { get; set; }
 
     public DynaGObjectFreezableObject(Section_AHDR AHDR, EndianBinaryReader reader)
-        : base(AHDR, DynaType.game_object__FreezableObject, reader)
+        : base(AHDR, DynamicKind.FreezableObject, reader)
     {
         PositionX = reader.ReadSingle();
         PositionY = reader.ReadSingle();

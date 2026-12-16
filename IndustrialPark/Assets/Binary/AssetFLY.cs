@@ -78,7 +78,7 @@ namespace IndustrialPark.Assets
         [Category("Flythrough"), Editor(typeof(AssetPropertyCollectionEditor), typeof(UITypeEditor))]
         public FlyFrame[] Frames { get; set; }
 
-        public AssetFLY(string assetName) : base(assetName, AssetType.Flythrough)
+        public AssetFLY(string assetName) : base(assetName, AssetType.Fly)
         {
             Frames = new FlyFrame[0];
         }

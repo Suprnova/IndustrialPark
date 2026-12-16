@@ -1,6 +1,7 @@
 using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Archives;
+using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
 using RenderWareFile;
 using RenderWareFile.Sections;
@@ -142,7 +143,7 @@ public class TextureParserTests
     [Fact]
     public void EmptyBitmapImportDoesNotInvokeConverter()
     {
-        Assert.Empty(TextureIOHelper.CreateRWTXsFromBitmaps(Game.BFBB, Platform.GameCube,
+        Assert.Empty(TextureIOHelper.CreateRWTXsFromBitmaps(GameVersion.BFBB, Platform.GameCube,
             new System.Collections.Generic.List<string>(), false, false, false, false, false));
     }
 
@@ -311,7 +312,7 @@ public class TextureParserTests
         }, new Extension_0003(new RWSection[] { new GenericSection(pluginReader, RenderWareFile.Section.SkyMipmapVal) }));
         dictionary.textureDictionaryStruct.deviceId = 6;
         byte[] source = ReadFileMethods.ExportRenderWareFile(dictionary, new RWVersion(3, 7, 0, 2));
-        var header = new Section_AHDR("asset.RW3", AssetType.Texture, 0, source, Game.BFBB, Platform.Xbox);
+        var header = HipHopFileEnumMapper.CreateAHDR("asset.RW3", AssetType.Texture, 0, source, GameVersion.BFBB, Platform.Xbox);
         using var reader = new EndianBinaryReader(source, Platform.Xbox);
         var asset = new AssetRWTX(header, reader);
 
@@ -334,7 +335,7 @@ public class TextureParserTests
             textureNativeExtension = new Extension_0003()
         }).ToList();
         byte[] source = ReadFileMethods.ExportRenderWareFile(new TextureDictionary_0016(textures), new RWVersion(3, 5, 0, 0));
-        var header = new Section_AHDR("asset", AssetType.Texture, 0, source, Game.BFBB, Platform.Xbox);
+        var header = HipHopFileEnumMapper.CreateAHDR("asset", AssetType.Texture, 0, source, GameVersion.BFBB, Platform.Xbox);
         using var reader = new EndianBinaryReader(source, Platform.Xbox);
         var asset = new AssetRWTX(header, reader);
         Assert.Equal(2, asset.Natives.Count);
@@ -345,7 +346,7 @@ public class TextureParserTests
     public void ReplacingTextureDictionaryIsAtomic()
     {
         byte[] source = MakeDictionary(MakePcTexture("original"));
-        var header = new Section_AHDR("asset", AssetType.Texture, 0, source, Game.BFBB, Platform.Xbox);
+        var header = HipHopFileEnumMapper.CreateAHDR("asset", AssetType.Texture, 0, source, GameVersion.BFBB, Platform.Xbox);
         using var reader = new EndianBinaryReader(source, Platform.Xbox);
         var asset = new AssetRWTX(header, reader);
         Assert.Throws<EndOfStreamException>(() => asset.ReplaceDictionary(new byte[] { 1 }));

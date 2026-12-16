@@ -1,4 +1,5 @@
 using HipHopFile;
+using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using System;
@@ -11,24 +12,30 @@ namespace IndustrialParkTest;
 public class AssetTypeCompatibilityTests
 {
     [Theory]
-    [InlineData(Game.Scooby)]
-    [InlineData(Game.BFBB)]
-    [InlineData(Game.ROTU)]
-    [InlineData(Game.RatProto)]
-    public void KnownGamesUseTheirOwnAssetTypeSet(Game game)
+    [InlineData(GameVersion.N100F)]
+    [InlineData(GameVersion.BFBB)]
+    [InlineData(GameVersion.ROTU)]
+    [InlineData(GameVersion.Ratatouille)]
+    public void KnownGamesUseTheirOwnAssetTypeSet(GameVersion game)
     {
-        HashSet<AssetType> expected = game switch
+        HashSet<AssetKind> expected = game switch
         {
-            Game.Scooby => AssetTypes.ScoobyAssetTypes,
-            Game.BFBB => AssetTypes.BfbbAssetTypes,
-            Game.ROTU => AssetTypes.RotuAssetTypes,
-            Game.RatProto => AssetTypes.RatProtoAssetTypes,
+            GameVersion.N100F => AssetTypes.ScoobyAssetTypes,
+            GameVersion.BFBB => AssetTypes.BfbbAssetTypes,
+            GameVersion.ROTU => AssetTypes.RotuAssetTypes,
+            GameVersion.Ratatouille => AssetTypes.RatProtoAssetTypes,
             _ => throw new ArgumentOutOfRangeException(nameof(game))
         };
 
         foreach (var type in Enum.GetValues<AssetType>())
-            Assert.Equal(type is AssetType.Custom or AssetType.CustomDyna || expected.Contains(type),
-                AssetTypes.IsSupported(game, type));
+        {
+            if (type == AssetType.Dynamic)
+                continue;
+            Assert.Equal(expected.Contains(type), AssetTypes.IsSupported(game, type));
+        }
+
+        Assert.True(AssetTypes.IsSupported(game, EvilHopExtensions.AssetTypeFromCode("ZZZZ")));
+        Assert.True(AssetTypes.IsSupported(game, AssetKind.FromDynamic((DynamicKind)0x12345678u)));
     }
 
     [Fact]
@@ -38,15 +45,21 @@ public class AssetTypeCompatibilityTests
         Assert.NotEmpty(AssetTypes.IncrediblesAssetTypes.Except(AssetTypes.MovieAssetTypes));
 
         foreach (var type in Enum.GetValues<AssetType>())
-            Assert.Equal(type is AssetType.Custom or AssetType.CustomDyna ||
+        {
+            if (type == AssetType.Dynamic)
+                continue;
+            Assert.Equal(
                 AssetTypes.MovieAssetTypes.Contains(type) || AssetTypes.IncrediblesAssetTypes.Contains(type),
-                AssetTypes.IsSupported(Game.Incredibles, type));
+                AssetTypes.IsSupported(GameVersion.Incredibles, type));
+            Assert.Equal(
+                AssetTypes.MovieAssetTypes.Contains(type) || AssetTypes.IncrediblesAssetTypes.Contains(type),
+                AssetTypes.IsSupported(GameVersion.TSSM, type));
+        }
     }
 
     [Theory]
-    [InlineData(Game.Unknown)]
-    [InlineData((Game)999)]
-    public void UnknownGameHasUnknownCompatibility(Game game)
+    [InlineData((GameVersion)999)]
+    public void UnknownGameHasUnknownCompatibility(GameVersion game)
     {
         Assert.Null(AssetTypes.IsSupported(game, AssetType.Texture));
         Assert.Null(AssetTypes.IsSupported(game, AssetType.BSP));
@@ -55,16 +68,15 @@ public class AssetTypeCompatibilityTests
     [Fact]
     public void WarningListsDistinctUnsupportedTypesOnly()
     {
-        var warning = ArchiveEditor.GetAssetTypeWarning(Game.BFBB, [AssetType.Texture, AssetType.BSP, AssetType.BSP]);
+        var warning = ArchiveEditor.GetAssetTypeWarning(GameVersion.BFBB, [AssetType.Texture, AssetType.BSP, AssetType.BSP]);
 
         Assert.Contains("BFBB", warning);
         Assert.Contains("BSP", warning);
         Assert.DoesNotContain("Texture", warning);
         Assert.Equal(1, warning.Split("BSP").Length - 1);
-        Assert.Null(ArchiveEditor.GetAssetTypeWarning(Game.BFBB, [AssetType.Texture]));
-        Assert.Null(ArchiveEditor.GetAssetTypeWarning(Game.Unknown, []));
-        Assert.Null(ArchiveEditor.GetAssetTypeWarning(Game.Unknown, [AssetType.Texture, AssetType.BSP]));
-        Assert.Null(ArchiveEditor.GetAssetTypeWarning((Game)999, [AssetType.Texture, AssetType.BSP]));
+        Assert.Null(ArchiveEditor.GetAssetTypeWarning(GameVersion.BFBB, [AssetType.Texture]));
+        Assert.Null(ArchiveEditor.GetAssetTypeWarning((GameVersion)999, []));
+        Assert.Null(ArchiveEditor.GetAssetTypeWarning((GameVersion)999, [AssetType.Texture, AssetType.BSP]));
     }
 
     [Fact]
@@ -73,16 +85,17 @@ public class AssetTypeCompatibilityTests
         var movieOnly = AssetTypes.MovieAssetTypes.Except(AssetTypes.IncrediblesAssetTypes).First();
         var incrediblesOnly = AssetTypes.IncrediblesAssetTypes.Except(AssetTypes.MovieAssetTypes).First();
         var unsupported = Enum.GetValues<AssetType>().First(type =>
-            type is not AssetType.Custom and not AssetType.CustomDyna &&
+            type != AssetType.Dynamic &&
             !AssetTypes.MovieAssetTypes.Contains(type) && !AssetTypes.IncrediblesAssetTypes.Contains(type));
 
-        Assert.Null(ArchiveEditor.GetAssetTypeWarning(Game.Incredibles, [movieOnly, incrediblesOnly, AssetType.Texture]));
+        Assert.Null(ArchiveEditor.GetAssetTypeWarning(GameVersion.Incredibles, [movieOnly, incrediblesOnly, AssetType.Texture]));
+        Assert.Null(ArchiveEditor.GetAssetTypeWarning(GameVersion.TSSM, [movieOnly, incrediblesOnly, AssetType.Texture]));
 
-        var warning = ArchiveEditor.GetAssetTypeWarning(Game.Incredibles, [movieOnly, incrediblesOnly, unsupported, unsupported]);
+        var warning = ArchiveEditor.GetAssetTypeWarning(GameVersion.Incredibles, [movieOnly, incrediblesOnly, unsupported, unsupported]);
         Assert.Contains("SpongeBob Movie or The Incredibles", warning);
-        Assert.Contains(unsupported.ToString(), warning);
+        Assert.Contains(((AssetKind)unsupported).ToString(), warning);
         Assert.DoesNotContain(movieOnly.ToString(), warning);
         Assert.DoesNotContain(incrediblesOnly.ToString(), warning);
-        Assert.Equal(1, warning.Split(unsupported.ToString()).Length - 1);
+        Assert.Equal(1, warning.Split(((AssetKind)unsupported).ToString()).Length - 1);
     }
 }

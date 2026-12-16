@@ -16,7 +16,7 @@ namespace IndustrialPark.Assets
 
     public class ShrapnelLocation : GenericAssetDataContainer
     {
-        private byte padB => (byte)((game >= Game.ROTU) ? 0x00 : 0xCD);
+        private byte padB => (byte)((game >= GameVersion.ROTU) ? 0x00 : 0xCD);
 
         public IShrapnelFragLocationType FragLocationType { get; set; }
         [Description("matidx if type is Loc")]
@@ -25,12 +25,12 @@ namespace IndustrialPark.Assets
         public AssetSingle PositionY { get; set; }
         public AssetSingle PositionZ { get; set; }
 
-        public ShrapnelLocation(Game game)
+        public ShrapnelLocation(GameVersion game)
         {
             _game = game;
         }
 
-        public ShrapnelLocation(EndianBinaryReader reader, Game game) : this(game)
+        public ShrapnelLocation(EndianBinaryReader reader, GameVersion game) : this(game)
         {
             FragLocationType = (IShrapnelFragLocationType)reader.ReadInt32();
 
@@ -71,9 +71,9 @@ namespace IndustrialPark.Assets
     {
         public AssetSingle RandRadius { get; set; }
 
-        public ShrapnelLocation_TSSM(Game game) : base(game) { }
+        public ShrapnelLocation_TSSM(GameVersion game) : base(game) { }
 
-        public ShrapnelLocation_TSSM(EndianBinaryReader reader, Game game) : base(reader, game)
+        public ShrapnelLocation_TSSM(EndianBinaryReader reader, GameVersion game) : base(reader, game)
         {
             RandRadius = reader.ReadSingle();
         }

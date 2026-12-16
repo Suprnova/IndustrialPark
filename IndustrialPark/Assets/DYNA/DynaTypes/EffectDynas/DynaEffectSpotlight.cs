@@ -52,7 +52,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetByte GlowMax { get; set; }
 
-        public DynaEffectSpotlight(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.effect__spotlight, reader)
+        public DynaEffectSpotlight(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectSpotlight, reader)
         {
             Flags.FlagValueInt = reader.ReadUInt32();
             OriginEntity = reader.ReadUInt32();

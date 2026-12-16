@@ -19,7 +19,7 @@ namespace IndustrialPark.Assets
             JawData = new byte[0];
         }
 
-        public EntryJAW(Game game) : this()
+        public EntryJAW(GameVersion game) : this()
         {
             _game = game;
         }
@@ -86,7 +86,7 @@ namespace IndustrialPark.Assets
 
                 reader.BaseStream.Position = startOfJawData + offset;
 
-                if (game >= Game.ROTU)
+                if (game >= GameVersion.ROTU)
                 {
                     int length = reader.ReadInt32();
                     int flags = reader.ReadInt32();
@@ -115,7 +115,7 @@ namespace IndustrialPark.Assets
                 writer.Write(i.Sound);
                 writer.Write(newJawData.Count);
 
-                if (game >= Game.ROTU)
+                if (game >= GameVersion.ROTU)
                 {
                     byte[] length = writer.endianness == Endianness.Little ? BitConverter.GetBytes(i.JawData.Length) : BitConverter.GetBytes(i.JawData.Length).Reverse().ToArray();
                     writer.Write(i.JawData.Length + 8);

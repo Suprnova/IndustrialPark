@@ -24,7 +24,7 @@ namespace IndustrialPark.Assets
             set => Model = (uint)value;
         }
 
-        public DynaEnemyCastNCrew(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Enemy__SB__CastNCrew, reader) { }
+        public DynaEnemyCastNCrew(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemySBCastNCrew, reader) { }
 
         protected override void SerializeDyna(EndianBinaryWriter writer)
         {

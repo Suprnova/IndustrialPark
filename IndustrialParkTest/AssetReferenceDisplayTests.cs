@@ -27,7 +27,7 @@ public class AssetReferenceDisplayTests
     {
         RunOnSta(() =>
         {
-            using var first = new ArchiveEditor(null, Platform.Unknown);
+            using var first = new ArchiveEditor(null, null);
             using var second = CreateArchiveEditor();
             Program.ArchiveEditors.Add(first);
             Program.ArchiveEditors.Add(second);
@@ -354,7 +354,7 @@ public class AssetReferenceDisplayTests
             archiveEditor.archive.AddNewAsset(present, layer);
             Program.NameRepository.Add(present.assetID, present.assetName);
             Program.NameRepository.Add(missing.assetID, missing.assetName);
-            var link = new Link(Game.BFBB)
+            var link = new Link(GameVersion.BFBB)
             {
                 TargetAsset = missing.assetID,
                 ArgumentAsset = present.assetID,
@@ -362,8 +362,8 @@ public class AssetReferenceDisplayTests
                 Parameter1 = missing.assetID,
             };
             var constructor = typeof(LinkEditor).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic, null,
-                [typeof(Game), typeof(Link[]), typeof(LinkType), typeof(uint)], null);
-            using var editor = (LinkEditor)constructor.Invoke([Game.BFBB, new[] { link }, LinkType.Normal, present.assetID]);
+                [typeof(GameVersion), typeof(Link[]), typeof(LinkType), typeof(uint)], null);
+            using var editor = (LinkEditor)constructor.Invoke([GameVersion.BFBB, new[] { link }, LinkType.Normal, present.assetID]);
             var links = (ListBox)editor.Controls.Find("listBoxLinks", true).Single();
             var target = (TextBox)editor.Controls.Find("textBoxTargetAsset", true).Single();
             var argument = (TextBox)editor.Controls.Find("textBoxArgumentAsset", true).Single();
@@ -418,7 +418,7 @@ public class AssetReferenceDisplayTests
         RunOnSta(() =>
         {
             LinkListEditor.LinkType = linkType;
-            var original = new Link(Game.BFBB)
+            var original = new Link(GameVersion.BFBB)
             {
                 TargetAsset = "original_target",
                 ArgumentAsset = "original_argument",
@@ -433,7 +433,7 @@ public class AssetReferenceDisplayTests
                 Flags = 17,
                 Enabled = true,
             };
-            Link[] originals = [original, new Link(Game.BFBB) { TargetAsset = "second_target" }];
+            Link[] originals = [original, new Link(GameVersion.BFBB) { TargetAsset = "second_target" }];
             string before = JsonConvert.SerializeObject(originals);
             Exception failure = null;
             using var timer = new System.Windows.Forms.Timer { Interval = 10 };
@@ -478,7 +478,7 @@ public class AssetReferenceDisplayTests
             };
             timer.Start();
 
-            Link[] edited = LinkEditor.GetLinks(Game.BFBB, originals, linkType, 0);
+            Link[] edited = LinkEditor.GetLinks(GameVersion.BFBB, originals, linkType, 0);
 
             if (failure != null)
                 ExceptionDispatchInfo.Capture(failure).Throw();
@@ -496,6 +496,97 @@ public class AssetReferenceDisplayTests
                 if (linkType is LinkType.Timed or LinkType.TimedRotu)
                     Assert.Equal(new[] { 0f, 5f }, edited.Select(link => link.Time).ToArray());
             }
+        });
+    }
+
+    [Fact]
+    public void DynamicPropertyCachesAndInvalidatesAttributesAndIsolatesTypeMetadata()
+    {
+        var first = new DynamicTypeDescriptor(typeof(ReferenceProperties));
+        first.RemoveProperty(nameof(ReferenceProperties.Number));
+        var second = new DynamicTypeDescriptor(typeof(ReferenceProperties));
+
+        Assert.Null(first.Properties[nameof(ReferenceProperties.Number)]);
+        Assert.NotNull(second.Properties[nameof(ReferenceProperties.Number)]);
+
+        var descriptor = DynamicTypeDescriptor.Create(new ReferenceProperties());
+        var property = Assert.IsType<DynamicTypeDescriptor.DynamicProperty>(
+            descriptor.Properties[nameof(ReferenceProperties.Ignored)]);
+        PropertyDescriptor original = descriptor.OriginalProperties[nameof(ReferenceProperties.Ignored)];
+
+        AttributeCollection initial = property.Attributes;
+        Assert.Same(original.Attributes, initial);
+        Assert.Same(initial, property.Attributes);
+        Assert.NotNull(initial[typeof(IgnoreReferenceDisplayAttribute)]);
+
+        // Inspecting AttributesList without mutating should preserve the cached collection.
+        Assert.True(property.AttributesList.Count > 0);
+        Assert.Same(initial, property.Attributes);
+
+        var addedDescription = new DescriptionAttribute("custom description");
+        property.AttributesList.Add(addedDescription);
+        AttributeCollection afterAdd = property.Attributes;
+        Assert.NotSame(initial, afterAdd);
+        Assert.Same(afterAdd, property.Attributes);
+        Assert.Same(addedDescription, afterAdd[typeof(DescriptionAttribute)]);
+
+        property.RemoveAttributesOfType<DescriptionAttribute>();
+        AttributeCollection afterRemove = property.Attributes;
+        Assert.NotSame(afterAdd, afterRemove);
+        Assert.Same(afterRemove, property.Attributes);
+        Assert.Equal(DescriptionAttribute.Default, afterRemove[typeof(DescriptionAttribute)]);
+    }
+
+    [Fact]
+    public void DynamicPropertyWrapsPropertiesLazilyWithoutEagerGetValue()
+    {
+        var host = new LazyPropertyHost();
+        DynamicTypeDescriptor descriptor = DynamicTypeDescriptor.Create(host);
+
+        Assert.Equal(0, host.GetterCallCount);
+
+        PropertyDescriptor property = descriptor.Properties[nameof(LazyPropertyHost.LazyValue)];
+        Assert.NotNull(property);
+        Assert.Equal(42, property.GetValue(host));
+        Assert.Equal(1, host.GetterCallCount);
+    }
+
+    [Fact]
+    public void PropertyGridUpdatesCachedResourcesAcrossThemeAndFontChanges()
+    {
+        RunOnSta(() =>
+        {
+            Program.IsDarkMode = false;
+            var properties = new ReferenceProperties { Reference = "missing_reference" };
+            using var form = new TestForm();
+            using var grid = new AssetReferencePropertyGrid { Dock = DockStyle.Fill, PropertySort = PropertySort.NoSort };
+            form.Controls.Add(grid);
+            grid.SelectedObject = DynamicTypeDescriptor.Create(properties);
+            form.Show();
+            Application.DoEvents();
+
+            Color lightMissing = Color.Yellow;
+            Color darkMissing = Color.FromArgb(110, 95, 0);
+
+            Assert.Equal(lightMissing.ToArgb(), ValueBackground(grid, nameof(ReferenceProperties.Reference)).ToArgb());
+
+            Program.IsDarkMode = true;
+            grid.Refresh();
+            Application.DoEvents();
+            Assert.Equal(darkMissing.ToArgb(), ValueBackground(grid, nameof(ReferenceProperties.Reference)).ToArgb());
+
+            using var largerFont = new Font(grid.Font.FontFamily, grid.Font.Size + 2f);
+            grid.Font = largerFont;
+            grid.Refresh();
+            Application.DoEvents();
+            Assert.Equal(darkMissing.ToArgb(), ValueBackground(grid, nameof(ReferenceProperties.Reference)).ToArgb());
+
+            Program.IsDarkMode = false;
+            using var boldFont = new Font(grid.Font.FontFamily, grid.Font.Size, FontStyle.Bold);
+            grid.Font = boldFont;
+            grid.Refresh();
+            Application.DoEvents();
+            Assert.Equal(lightMissing.ToArgb(), ValueBackground(grid, nameof(ReferenceProperties.Reference)).ToArgb());
         });
     }
 
@@ -534,9 +625,9 @@ public class AssetReferenceDisplayTests
         return bitmap.GetPixel(row.Right - 8, row.Top + row.Height / 2);
     }
 
-    private static ArchiveEditor CreateArchiveEditor() => new(null, Platform.Unknown)
+    private static ArchiveEditor CreateArchiveEditor() => new(null, null)
     {
-        archive = new Archive(Platform.GameCube, Game.BFBB, DateTime.Now, "test", false, false, false),
+        archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "test", false, false, false),
     };
 
     private static void RunOnSta(Action action)
@@ -609,6 +700,20 @@ public class AssetReferenceDisplayTests
     public sealed class OptionalReferenceOverride : RequiredReferenceBase
     {
         public override AssetID Reference { get; set; }
+    }
+
+    public sealed class LazyPropertyHost
+    {
+        public int GetterCallCount { get; private set; }
+
+        public int LazyValue
+        {
+            get
+            {
+                GetterCallCount++;
+                return 42;
+            }
+        }
     }
 
     public sealed class RequiredReferenceProperties

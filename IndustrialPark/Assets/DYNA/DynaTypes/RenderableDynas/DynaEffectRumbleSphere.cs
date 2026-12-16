@@ -27,7 +27,7 @@ public class DynaEffectRumbleSphere : RenderableDynaBase
     public static bool dontRender = false;
     protected override bool DontRender => dontRender;
 
-    public DynaEffectRumbleSphere(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.effect__RumbleSphericalEmitter, reader)
+    public DynaEffectRumbleSphere(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectRumbleSphericalEmitter, reader)
     {
         Rumble = reader.ReadUInt32();
         Radius = reader.ReadSingle();

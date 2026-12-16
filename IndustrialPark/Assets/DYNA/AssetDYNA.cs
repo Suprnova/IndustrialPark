@@ -1,4 +1,5 @@
-﻿using HipHopFile;
+using HipHopFile;
+using IndustrialPark.Archives;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -6,10 +7,11 @@ namespace IndustrialPark.Assets
     public abstract class AssetDYNA : BaseAsset
     {
         protected const string categoryName = "\t\tDynamic";
-        public override string TypeString => Type.ToString();
+        public override AssetKind AssetKind => AssetKind.FromDynamic(Type);
+        public override string TypeString => System.Enum.IsDefined(Type) ? Type.ToString() : LegacyAssetNameTable.GetLegacyName(AssetKind);
 
         [Category(categoryName)]
-        public DynaType Type { get; private set; }
+        public DynamicKind Type { get; private set; }
         [Category(categoryName)]
         public short Version { get; set; }
         [Category(categoryName)]
@@ -18,13 +20,13 @@ namespace IndustrialPark.Assets
         public virtual string Note => $"Version is {(constVersion == -1 ? "unknown" : $"always {constVersion}")}";
         protected virtual short constVersion => -1;
 
-        public AssetDYNA(string assetName, DynaType type, short version = -1) : base(assetName, type.ToAssetType(), BaseAssetType.Unknown_Other)
+        public AssetDYNA(string assetName, DynamicKind type, short version = -1) : base(assetName, AssetType.Dynamic, BaseAssetType.Unknown_Other)
         {
             Type = type;
             Version = (version == -1 && constVersion != -1) ? constVersion : version;
         }
 
-        public AssetDYNA(Section_AHDR AHDR, DynaType type, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetDYNA(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, reader)
         {
             reader.BaseStream.Position += 4;
 

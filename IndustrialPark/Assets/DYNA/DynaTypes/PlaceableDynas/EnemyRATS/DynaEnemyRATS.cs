@@ -19,13 +19,13 @@ public abstract class DynaEnemyRATS : DynaEnemy
     [Category(dynaCategoryName)]
     public FlagBitmask Flags { get; set; } = IntFlagsDescriptor("Enabled");
 
-    public DynaEnemyRATS(string assetName, DynaType type, Vector3 position) : base(assetName, type, position)
+    public DynaEnemyRATS(string assetName, DynamicKind type, Vector3 position) : base(assetName, type, position)
     {
         UpdateDistance = 250f;
         Flags.FlagValueInt = 1;
     }
 
-    public DynaEnemyRATS(Section_AHDR AHDR, DynaType type, EndianBinaryReader reader) : base(AHDR, type, reader)
+    public DynaEnemyRATS(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
     {
         LightkitID = reader.ReadUInt32();
         npcWalls = reader.ReadUInt32();

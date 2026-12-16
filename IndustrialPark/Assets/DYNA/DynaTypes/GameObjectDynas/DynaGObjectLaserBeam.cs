@@ -161,7 +161,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle ColorAnimFlickerParam { get => ColorAnimPulseFrequency; set => ColorAnimPulseFrequency = value; }
 
-        public DynaGObjectLaserBeam(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__laser_beam, reader)
+        public DynaGObjectLaserBeam(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.LaserBeam, reader)
         {
             LaserBeamFlags.FlagValueInt = reader.ReadUInt32();
             Attach = reader.ReadUInt32();
@@ -171,7 +171,7 @@ namespace IndustrialPark.Assets
             OriginX = reader.ReadSingle();
             OriginY = reader.ReadSingle();
             OriginZ = reader.ReadSingle();
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
             {
                 TargetOffsetX = reader.ReadSingle();
                 TargetOffsetY = reader.ReadSingle();
@@ -190,7 +190,7 @@ namespace IndustrialPark.Assets
             FadeInTime = reader.ReadSingle();
             FadeOutTime = reader.ReadSingle();
             DamagePlayer = reader.ReadSingle();
-            if (game < Game.ROTU)
+            if (game < GameVersion.ROTU)
                 DamageNPC = reader.ReadSingle();
             DamageOther = reader.ReadSingle();
             Beam = new LaserBeam_Beam(reader);
@@ -212,7 +212,7 @@ namespace IndustrialPark.Assets
             writer.Write(OriginX);
             writer.Write(OriginY);
             writer.Write(OriginZ);
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
             {
                 writer.Write(TargetOffsetX);
                 writer.Write(TargetOffsetY);
@@ -231,7 +231,7 @@ namespace IndustrialPark.Assets
             writer.Write(FadeInTime);
             writer.Write(FadeOutTime);
             writer.Write(DamagePlayer);
-            if (game < Game.ROTU)
+            if (game < GameVersion.ROTU)
                 writer.Write(DamageNPC);
             writer.Write(DamageOther);
             Beam.Serialize(writer);
@@ -245,7 +245,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game < Game.ROTU)
+            if (game < GameVersion.ROTU)
             {
                 dt.RemoveProperty("TargetOffsetX");
                 dt.RemoveProperty("TargetOffsetY");

@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Assets;
 using IndustrialPark.Undo;
@@ -21,7 +21,7 @@ public class ArchiveSubscriber
         this.layerRepository = layerRepository;
     }
 
-    public void SubscribeToArchiveHeaderSet(Action<Platform, Game, DateTime, string> action) => session.ArchiveHeaderSet += action;
+    public void SubscribeToArchiveHeaderSet(Action<Platform, GameVersion, DateTime, string> action) => session.ArchiveHeaderSet += action;
     public void SubscribeToModDateSet(Action<int> action) => session.ModDateSet += action;
     public void SubscribeToAssetAdded(Action<Asset> action) => assetRepository.AssetAdded += action;
     public void UnsubscribeFromAssetAdded(Action<Asset> action) => assetRepository.AssetAdded -= action;
@@ -54,6 +54,15 @@ public class ArchiveSubscriber
                     break;
                 case DynaGObjectTeleport teleport:
                     teleport.GetMRKR = mrkr => archive.TryGetAsset(mrkr, out AssetMRKR MRKR) ? MRKR : null;
+                    break;
+                case AssetPICK pick:
+                    pick.RegisterGlobalEntries();
+                    break;
+                case AssetTPIK tpik:
+                    tpik.RegisterGlobalEntries();
+                    break;
+                case AssetLODT lodt:
+                    lodt.RegisterGlobalEntries();
                     break;
             }
         });

@@ -14,7 +14,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID SoundGroup { get; set; }
 
-        public DynaAudioConversation(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.audio__conversation, reader)
+        public DynaAudioConversation(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.AudioConversation, reader)
         {
             SoundGroup = reader.ReadUInt32();
         }

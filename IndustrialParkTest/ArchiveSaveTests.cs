@@ -24,7 +24,7 @@ public class ArchiveSaveTests : IDisposable
     }
 
     private static Archive CreateArchive() =>
-        new Archive(Platform.GameCube, Game.BFBB, DateTime.Now, "test", false, false, false);
+        new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "test", false, false, false);
 
     [Theory]
     [InlineData(true)]

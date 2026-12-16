@@ -22,7 +22,7 @@ namespace IndustrialPark.Assets
                 Header = temp.Header;
                 SampleHeader = temp.SampleHeader[0];
 
-                if (assetType == AssetType.SoundStream)
+                if (assetType == AssetType.StreamingSound)
                     SampleHeader.SetEntryData(0, 2, 0, 0, 0);
             }
         }

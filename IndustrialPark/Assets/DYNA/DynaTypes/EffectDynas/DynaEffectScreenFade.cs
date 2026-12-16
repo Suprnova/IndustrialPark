@@ -20,7 +20,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle FadeUpTime { get; set; }
 
-        public DynaEffectScreenFade(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.effect__ScreenFade, reader)
+        public DynaEffectScreenFade(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectScreenFade, reader)
         {
             Color = reader.ReadColor();
             FadeDownTime = reader.ReadSingle();

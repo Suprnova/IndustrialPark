@@ -30,7 +30,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID Unknown54 { get; set; }
 
-        public DynaEnemyCritter(string assetName, AssetTemplate template, Vector3 position, uint mvptAssetID) : base(assetName, DynaType.Enemy__SB__Critter, position)
+        public DynaEnemyCritter(string assetName, AssetTemplate template, Vector3 position, uint mvptAssetID) : base(assetName, DynamicKind.EnemySBCritter, position)
         {
             BaseFlags = 0x0D;
 
@@ -41,7 +41,7 @@ namespace IndustrialPark.Assets
             MovePoint = mvptAssetID;
         }
 
-        public DynaEnemyCritter(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Enemy__SB__Critter, reader)
+        public DynaEnemyCritter(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemySBCritter, reader)
         {
             MovePoint = reader.ReadUInt32();
             Unknown54 = reader.ReadUInt32();

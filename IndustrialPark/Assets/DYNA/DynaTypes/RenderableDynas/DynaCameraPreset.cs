@@ -21,7 +21,7 @@ namespace IndustrialPark.Assets
         public static bool dontRender = false;
         protected override bool DontRender => dontRender;
 
-        public DynaCameraPreset(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.camera__preset, reader)
+        public DynaCameraPreset(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CameraPreset, reader)
         {
 
             CameraPresetFlags.FlagValueInt = reader.ReadUInt32();

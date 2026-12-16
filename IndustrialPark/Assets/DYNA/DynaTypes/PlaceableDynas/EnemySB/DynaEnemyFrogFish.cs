@@ -25,7 +25,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID Unknown { get; set; }
 
-        public DynaEnemyFrogFish(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Enemy__SB__FrogFish, reader)
+        public DynaEnemyFrogFish(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemySBFrogFish, reader)
         {
             Unknown = reader.ReadUInt32();
         }

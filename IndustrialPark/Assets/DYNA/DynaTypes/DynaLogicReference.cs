@@ -14,7 +14,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName), ValidReferenceRequired]
         public AssetID Initial { get; set; }
 
-        public DynaLogicReference(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.logic__reference, reader)
+        public DynaLogicReference(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.LogicReference, reader)
         {
             Initial = reader.ReadUInt32();
         }

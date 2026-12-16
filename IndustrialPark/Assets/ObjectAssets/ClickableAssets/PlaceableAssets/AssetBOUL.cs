@@ -74,7 +74,7 @@ namespace IndustrialPark.Assets
             Mass = reader.ReadSingle();
             BounceFactor = reader.ReadSingle();
             Friction = reader.ReadSingle();
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
                 StartFriction = reader.ReadSingle();
             MaxLinearVelocity = reader.ReadSingle();
             MaxAngularVelocity = reader.ReadSingle();
@@ -84,11 +84,11 @@ namespace IndustrialPark.Assets
             KillTimer = reader.ReadSingle();
             Hitpoints = reader.ReadInt32();
             Sound = reader.ReadUInt32();
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
                 Volume = reader.ReadSingle();
             MinSoundVel = reader.ReadSingle();
             MaxSoundVel = reader.ReadSingle();
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
             {
                 InnerRadius = reader.ReadSingle();
                 OuterRadius = reader.ReadSingle();
@@ -98,7 +98,7 @@ namespace IndustrialPark.Assets
                 SphereRadius = reader.ReadSingle();
                 reader.ReadBytes(3);
                 BoneIndex = reader.ReadByte();
-                if (game >= Game.ROTU)
+                if (game >= GameVersion.ROTU)
                     InitNonCollideTime = reader.ReadSingle();
             }
         }
@@ -110,7 +110,7 @@ namespace IndustrialPark.Assets
             writer.Write(Mass);
             writer.Write(BounceFactor);
             writer.Write(Friction);
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
                 writer.Write(StartFriction);
             writer.Write(MaxLinearVelocity);
             writer.Write(MaxAngularVelocity);
@@ -120,11 +120,11 @@ namespace IndustrialPark.Assets
             writer.Write(KillTimer);
             writer.Write(Hitpoints);
             writer.Write(Sound);
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
                 writer.Write(Volume);
             writer.Write(MinSoundVel);
             writer.Write(MaxSoundVel);
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
             {
                 writer.Write(InnerRadius);
                 writer.Write(OuterRadius);
@@ -134,7 +134,7 @@ namespace IndustrialPark.Assets
                 writer.Write(SphereRadius);
                 writer.Write(new byte[3]);
                 writer.Write(BoneIndex);
-                if (game >= Game.ROTU)
+                if (game >= GameVersion.ROTU)
                     writer.Write(InitNonCollideTime);
             }
             SerializeLinks(writer);
@@ -157,10 +157,10 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game < Game.ROTU)
+            if (game < GameVersion.ROTU)
                 dt.RemoveProperty("InitNonCollideTime");
 
-            if (game != Game.BFBB)
+            if (game != GameVersion.BFBB)
             {
                 dt.RemoveProperty("Volume");
                 dt.RemoveProperty("StartFriction");

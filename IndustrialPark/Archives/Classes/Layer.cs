@@ -23,7 +23,7 @@ public class Layer
         LayerName = layerName;
     }
 
-    public Section_LHDR BuildLHDR(Game game) => new Section_LHDR()
+    public Section_LHDR BuildLHDR(GameVersion game) => new Section_LHDR()
     {
         layerType = LayerService.LayerTypeGenericToSpecific(Type, game),
         assetIDlist = AssetIDs,

@@ -44,11 +44,11 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle RandomTimeMin { get; set; }
 
-        public DynaEffectLightStrobe(string assetName) : base(assetName, DynaType.effect__LightEffectStrobe)
+        public DynaEffectLightStrobe(string assetName) : base(assetName, DynamicKind.EffectLightEffectStrobe)
         {
         }
 
-        public DynaEffectLightStrobe(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.effect__LightEffectStrobe, reader)
+        public DynaEffectLightStrobe(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectLightEffectStrobe, reader)
         {
             RedMult = reader.ReadSingle();
             GreenMult = reader.ReadSingle();

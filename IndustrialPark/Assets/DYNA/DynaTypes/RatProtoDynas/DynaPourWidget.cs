@@ -47,7 +47,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID FillOutputID { get; set; }
 
-        public DynaPourWidget(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Pour_Widget, reader)
+        public DynaPourWidget(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.PourWidget, reader)
         {
             Volume = reader.ReadSingle();
             FillInputID = reader.ReadUInt32();

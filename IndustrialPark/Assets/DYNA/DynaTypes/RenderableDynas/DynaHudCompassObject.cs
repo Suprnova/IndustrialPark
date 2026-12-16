@@ -19,10 +19,10 @@ public class DynaHudCompassObject : RenderableDynaBase
     [Category(dynaCategoryName)]
     public AssetID CompassSystemID { get; set; }
 
-    public DynaHudCompassObject(string assetName, Vector3 position) : base(assetName, DynaType.HUD_Compass_Object, position)
+    public DynaHudCompassObject(string assetName, Vector3 position) : base(assetName, DynamicKind.HUDCompassObject, position)
     {
     }
-    public DynaHudCompassObject(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.HUD_Compass_Object, reader)
+    public DynaHudCompassObject(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.HUDCompassObject, reader)
     {
         ObjectId = reader.ReadUInt32();
         _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());

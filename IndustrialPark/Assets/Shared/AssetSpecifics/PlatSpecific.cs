@@ -6,7 +6,7 @@ namespace IndustrialPark.Assets
 {
     public class PlatSpecific_Generic : GenericAssetDataContainer
     {
-        public PlatSpecific_Generic(Game game)
+        public PlatSpecific_Generic(GameVersion game)
         {
             _game = game;
         }
@@ -25,8 +25,8 @@ namespace IndustrialPark.Assets
     {
         public AssetSingle Speed { get; set; }
 
-        public PlatSpecific_ConveryorBelt(Game game) : base(game) { }
-        public PlatSpecific_ConveryorBelt(EndianBinaryReader reader, Game game) : this(game)
+        public PlatSpecific_ConveryorBelt(GameVersion game) : base(game) { }
+        public PlatSpecific_ConveryorBelt(EndianBinaryReader reader, GameVersion game) : this(game)
         {
             Speed = reader.ReadSingle();
         }
@@ -42,11 +42,11 @@ namespace IndustrialPark.Assets
         public AssetSingle Speed { get; set; }
         public AssetID BustModel { get; set; }
 
-        public PlatSpecific_FallingPlatform(Game game) : base(game)
+        public PlatSpecific_FallingPlatform(GameVersion game) : base(game)
         {
             BustModel = 0;
         }
-        public PlatSpecific_FallingPlatform(EndianBinaryReader reader, Game game) : this(game)
+        public PlatSpecific_FallingPlatform(EndianBinaryReader reader, GameVersion game) : this(game)
         {
             Speed = reader.ReadSingle();
             BustModel = reader.ReadUInt32();
@@ -66,8 +66,8 @@ namespace IndustrialPark.Assets
         public AssetSingle ret_delay { get; set; }
         public AssetSingle post_ret_delay { get; set; }
 
-        public PlatSpecific_FR(Game game) : base(game) { }
-        public PlatSpecific_FR(EndianBinaryReader reader, Game game) : this(game)
+        public PlatSpecific_FR(GameVersion game) : base(game) { }
+        public PlatSpecific_FR(EndianBinaryReader reader, GameVersion game) : this(game)
         {
             fspeed = reader.ReadSingle();
             rspeed = reader.ReadSingle();
@@ -92,12 +92,12 @@ namespace IndustrialPark.Assets
         public FlagBitmask Settings { get; set; } = IntFlagsDescriptor("Allow sneak");
         public AssetSingle UnknownFloat { get; set; }
 
-        public PlatSpecific_BreakawayPlatform(Game game) : base(game)
+        public PlatSpecific_BreakawayPlatform(GameVersion game) : base(game)
         {
             BustModel = 0;
         }
 
-        public PlatSpecific_BreakawayPlatform(AssetTemplate template, Game game) : this(game)
+        public PlatSpecific_BreakawayPlatform(AssetTemplate template, GameVersion game) : this(game)
         {
             BreakawayDelay = 1f;
             ResetDelay = 3f;
@@ -108,33 +108,33 @@ namespace IndustrialPark.Assets
                 BreakawayDelay = 0.4f;
         }
 
-        public PlatSpecific_BreakawayPlatform(EndianBinaryReader reader, Game game) : this(game)
+        public PlatSpecific_BreakawayPlatform(EndianBinaryReader reader, GameVersion game) : this(game)
         {
             BreakawayDelay = reader.ReadSingle();
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
                 BustModel = reader.ReadUInt32();
             ResetDelay = reader.ReadSingle();
             Settings.FlagValueInt = reader.ReadUInt32();
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
                 UnknownFloat = reader.ReadSingle();
         }
 
         public override void Serialize(EndianBinaryWriter writer)
         {
             writer.Write(BreakawayDelay);
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
                 writer.Write(BustModel);
             writer.Write(ResetDelay);
             writer.Write(Settings.FlagValueInt);
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
                 writer.Write(UnknownFloat);
         }
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
                 dt.RemoveProperty("BustModel");
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
                 dt.RemoveProperty("UnknownFloat");
             base.SetDynamicProperties(dt);
         }
@@ -157,19 +157,19 @@ namespace IndustrialPark.Assets
             null,
             "Lock Player Control");
 
-        public PlatSpecific_Springboard(Game game) : base(game)
+        public PlatSpecific_Springboard(GameVersion game) : base(game)
         {
             Animation1 = 0;
             Animation2 = 0;
             Animation3 = 0;
         }
 
-        public PlatSpecific_Springboard(EndianBinaryReader reader, Game game) : this(game)
+        public PlatSpecific_Springboard(EndianBinaryReader reader, GameVersion game) : this(game)
         {
             Height1 = reader.ReadSingle();
             Height2 = reader.ReadSingle();
             Height3 = reader.ReadSingle();
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
                 HeightBubbleBounce = reader.ReadSingle();
             Animation1 = reader.ReadUInt32();
             Animation2 = reader.ReadUInt32();
@@ -177,7 +177,7 @@ namespace IndustrialPark.Assets
             DirectionX = reader.ReadSingle();
             DirectionY = reader.ReadSingle();
             DirectionZ = reader.ReadSingle();
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
                 Settings.FlagValueInt = reader.ReadUInt32();
         }
 
@@ -186,7 +186,7 @@ namespace IndustrialPark.Assets
             writer.Write(Height1);
             writer.Write(Height2);
             writer.Write(Height3);
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
                 writer.Write(HeightBubbleBounce);
             writer.Write(Animation1);
             writer.Write(Animation2);
@@ -194,13 +194,13 @@ namespace IndustrialPark.Assets
             writer.Write(DirectionX);
             writer.Write(DirectionY);
             writer.Write(DirectionZ);
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
                 writer.Write(Settings.FlagValueInt);
         }
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game == Game.Scooby)
+            if (game == GameVersion.N100F)
             {
                 dt.RemoveProperty("HeightBubbleBounce");
                 dt.RemoveProperty("Settings");
@@ -226,13 +226,13 @@ namespace IndustrialPark.Assets
         public AssetSingle InverseMass { get; set; }
         public AssetID UnknownRotuOnly { get; set; }
 
-        public PlatSpecific_TeeterTotter(Game game) : base(game) { }
-        public PlatSpecific_TeeterTotter(EndianBinaryReader reader, Game game) : base(game)
+        public PlatSpecific_TeeterTotter(GameVersion game) : base(game) { }
+        public PlatSpecific_TeeterTotter(EndianBinaryReader reader, GameVersion game) : base(game)
         {
             InitialTilt_Rad = reader.ReadSingle();
             MaxTilt_Rad = reader.ReadSingle();
             InverseMass = reader.ReadSingle();
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
                 UnknownRotuOnly = reader.ReadUInt32();
         }
 
@@ -241,13 +241,13 @@ namespace IndustrialPark.Assets
             writer.Write(InitialTilt_Rad);
             writer.Write(MaxTilt_Rad);
             writer.Write(InverseMass);
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
                 writer.Write(UnknownRotuOnly);
         }
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game < Game.ROTU)
+            if (game < GameVersion.ROTU)
                 dt.RemoveProperty("UnknownRotuOnly");
             base.SetDynamicProperties(dt);
         }
@@ -270,8 +270,8 @@ namespace IndustrialPark.Assets
         public AssetSingle DecelTime { get; set; }
         public AssetSingle HubRadius { get; set; }
 
-        public PlatSpecific_Paddle(Game game) : base(game) { }
-        public PlatSpecific_Paddle(EndianBinaryReader reader, Game game) : this(game)
+        public PlatSpecific_Paddle(GameVersion game) : base(game) { }
+        public PlatSpecific_Paddle(EndianBinaryReader reader, GameVersion game) : this(game)
         {
             StartOrient = reader.ReadInt32();
             OrientCount = reader.ReadInt32();

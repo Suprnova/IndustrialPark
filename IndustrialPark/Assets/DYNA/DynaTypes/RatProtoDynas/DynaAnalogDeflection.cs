@@ -24,7 +24,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID OutputID2 { get; set; }
 
-        public DynaAnalogDeflection(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.AnalogDeflection, reader)
+        public DynaAnalogDeflection(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.AnalogDeflection, reader)
         {
             Stick = reader.ReadUInt32();
             Axis = reader.ReadUInt32();

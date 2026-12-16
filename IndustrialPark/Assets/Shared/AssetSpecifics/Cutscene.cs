@@ -86,7 +86,7 @@ namespace IndustrialPark.Assets
 
         public CutsceneDataData Data { get; set; }
 
-        public CutsceneData(EndianBinaryReader reader, Game game, bool inTimeChunk = false)
+        public CutsceneData(EndianBinaryReader reader, GameVersion game, bool inTimeChunk = false)
         {
             _game = game;
             this.inTimeChunk = inTimeChunk;
@@ -121,7 +121,7 @@ namespace IndustrialPark.Assets
                 case CutsceneDataType.Animation:
                     return new CutsceneDataAnimation(reader, chunkSize);
                 case CutsceneDataType.Camera:
-                    if (game == Game.Scooby)
+                    if (game == GameVersion.N100F)
                         return new CutsceneDataCameraScooby(reader, chunkSize);
                     return new CutsceneDataCamera(reader);
             }

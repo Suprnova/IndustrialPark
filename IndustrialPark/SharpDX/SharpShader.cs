@@ -1,4 +1,4 @@
-﻿using SharpDX;
+using SharpDX;
 using SharpDX.D3DCompiler;
 using SharpDX.Direct3D11;
 using System;
@@ -96,19 +96,19 @@ public class SharpShader : IDisposable
     {
         Device = device;
         // Compile Vertex and Pixel shaders
-        var vertexShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.VertexShaderFunction, "vs_5_0");
+        using var vertexShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.VertexShaderFunction, "vs_5_0");
         VertexShader = new VertexShader(Device.Device, vertexShaderByteCode);
 
         //create pixel shader
         if (!string.IsNullOrEmpty(description.PixelShaderFunction))
         {
-            var pixelShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.PixelShaderFunction, "ps_5_0");
+            using var pixelShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.PixelShaderFunction, "ps_5_0");
             PixelShader = new PixelShader(Device.Device, pixelShaderByteCode);
         }
 
         if (!string.IsNullOrEmpty(description.GeometryShaderFunction))
         {
-            var geometryShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.GeometryShaderFunction, "gs_5_0");
+            using var geometryShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.GeometryShaderFunction, "gs_5_0");
 
             if (description.GeometrySO == null)
                 GeometryShader = new GeometryShader(Device.Device, geometryShaderByteCode);
@@ -122,17 +122,17 @@ public class SharpShader : IDisposable
 
         if (!string.IsNullOrEmpty(description.DomainShaderFunction))
         {
-            var domainShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.DomainShaderFunction, "ds_5_0");
+            using var domainShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.DomainShaderFunction, "ds_5_0");
             DomainShader = new DomainShader(Device.Device, domainShaderByteCode);
         }
 
         if (!string.IsNullOrEmpty(description.HullShaderFunction))
         {
-            var hullShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.HullShaderFunction, "hs_5_0");
+            using var hullShaderByteCode = ShaderBytecode.CompileFromFile(filename, description.HullShaderFunction, "hs_5_0");
             HullShader = new HullShader(Device.Device, hullShaderByteCode);
         }
 
-        var signature = ShaderSignature.GetInputSignature(vertexShaderByteCode);
+        using var signature = ShaderSignature.GetInputSignature(vertexShaderByteCode);
         // Layout from VertexShader input signature
         Layout = new InputLayout(Device.Device, signature, elements);
 

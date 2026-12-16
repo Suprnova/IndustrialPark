@@ -101,14 +101,15 @@ namespace IndustrialPark.Randomizer
             Dictionary<string, List<string>> markerNames = new Dictionary<string, List<string>>(); // Names of all markers which can be warp destinations
             List<string> namesForBoot = new List<string>(); // Names of all levels in the game for sb.ini boot level randomizer
 
-            Game game = Game.Unknown;
-            Platform scoobyPlatform = Platform.Unknown;
+            GameVersion? game = null;
+            Platform? scoobyPlatform = null;
 
             List<string> toSkip = [.. settings.skipFiles, .. settings.skipFilesWarps]; // Uses these to skip warps that shouldn't be randomized
 
             bool platformVerified = false; // Not all game/plaftorm combinations support all methods
 
             Dictionary<uint, List<Asset>> tokens = null;
+            var pickEntries = new Dictionary<uint, uint>();
 
             RandomizableArchive OpenHipFile(string hipPath) =>
                 RandomizableArchive.Open(hipPath, new ArchiveOpenOptions
@@ -133,7 +134,7 @@ namespace IndustrialPark.Randomizer
                     game = hip.Game;
                     scoobyPlatform = hip.Platform;
                     platformVerified = true;
-                    if (game == Game.Scooby)
+                    if (game == GameVersion.N100F)
                         tokens = new Dictionary<uint, List<Asset>>();
                 }
 
@@ -143,8 +144,8 @@ namespace IndustrialPark.Randomizer
                 {
                     warpNames.AddRange(hip.GetWarpNames(toSkip));
                     var localMarkerNames =
-                        game == Game.BFBB ? RandomizerHelper.GetMarkerNamesBfbb(levelName) :
-                        game == Game.Scooby ? RandomizerHelper.GetMarkerNamesScooby(levelName) :
+                        game == GameVersion.BFBB ? RandomizerHelper.GetMarkerNamesBfbb(levelName) :
+                        game == GameVersion.N100F ? RandomizerHelper.GetMarkerNamesScooby(levelName) :
                         [];
                     if (localMarkerNames.Length != 0)
                     {
@@ -177,12 +178,13 @@ namespace IndustrialPark.Randomizer
             if (File.Exists(bootPath))
             {
                 var boot = OpenHipFile(bootPath);
+                boot.GetPickEntries(pickEntries);
 
                 bool shouldSave = false;
 
                 if (settings.Music)
                 {
-                    if (game == Game.Scooby)
+                    if (game == GameVersion.N100F)
                         shouldSave |= boot.RandomizeSounds(false, true);
                     else
                         shouldSave |= boot.RandomizePlaylist();
@@ -201,7 +203,7 @@ namespace IndustrialPark.Randomizer
                 if (settings.RandomCharacters)
                     shouldSave |= boot.RandomizePlayerOnSpawn();
 
-                if (game == Game.BFBB && settings.Textures)
+                if (game == GameVersion.BFBB && settings.Textures)
                 {
                     boot.RemoveAsset(new AssetID("tiki_wooden.RW3"));
                     shouldSave = true;
@@ -327,8 +329,8 @@ namespace IndustrialPark.Randomizer
                 settings.Include_MonsterTokens,
                 settings.Include_GumSoap_Upgrades);
 
-            List<uint> powerupsTo = game != Game.Scooby ? null : [.. scoobyPowerups.Select(u => (uint)u)];
-            HashSet<PickupReference> powerupsFrom = game != Game.Scooby ? null : [.. scoobyPowerups];
+            List<uint> powerupsTo = game != GameVersion.N100F ? null : [.. scoobyPowerups.Select(u => (uint)u)];
+            HashSet<PickupReference> powerupsFrom = game != GameVersion.N100F ? null : [.. scoobyPowerups];
 
             foreach (string hipPath in hipPaths)
             {
@@ -349,12 +351,12 @@ namespace IndustrialPark.Randomizer
                     hip.UnimportCharacters();
                     hip.FixTreedome();
                 }
-                if (game == Game.BFBB && (settings.UnlockCharacters || settings.disableCutscenes))
+                if (game == GameVersion.BFBB && (settings.UnlockCharacters || settings.disableCutscenes))
                     hip.KillFinalBossCutscenes();
                 if (settings.Warps && !FileInSecondBox(hip.CurrentFilePath))
                     hip.SetWarpNames(toSkip, ref warpNames, ref warpRandomizerOutput, uniqueWarpNames, ref markerNames);
 
-                if (game == Game.Scooby)
+                if (game == GameVersion.N100F)
                 {
                     if (settings.Hedge1_UnlockGate)
                         hip.Hedge1_UnlockGate();
@@ -370,7 +372,7 @@ namespace IndustrialPark.Randomizer
                     if (settings.Pickups) // scooby pickup positions should be before power ups
                         hip.RandomizePickupPositions(settings.Skip_Springs);
                     if (settings.Power_Up_Levels_Scooby)
-                        hip.RandomizePowerupLevels(powerupsFrom, powerupsTo, settings.Power_Up_Levels_Scooby_Hints, tokens);
+                        hip.RandomizePowerupLevels(powerupsFrom, powerupsTo, settings.Power_Up_Levels_Scooby_Hints, tokens, pickEntries);
 
                     if (settings.DontLookDown_Softlock)
                         hip.AddWarpGateToDontLookDown2();
@@ -397,7 +399,7 @@ namespace IndustrialPark.Randomizer
 
             RemoveFiles = string.Join("\n", hops);
 
-            ApplyINISettings(namesForBoot, game);
+            ApplyINISettings(namesForBoot, game ?? GameVersion.BFBB);
 
             if (warpRandomizerOutput.Count != 0)
                 WriteLog(warpRandomizerOutput, destinationDir);
@@ -441,7 +443,7 @@ namespace IndustrialPark.Randomizer
             return false;
         }
 
-        private void ApplyINISettings(List<string> namesForBoot, Game game)
+        private void ApplyINISettings(List<string> namesForBoot, GameVersion game)
         {
             namesForBoot.Remove("BC05");
             namesForBoot.Remove("GY04");
@@ -458,20 +460,20 @@ namespace IndustrialPark.Randomizer
                 replacements["G.TakeDamage"] = "0";
                 replacements["TakeDamage"] = "0";
             }
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
             {
                 replacements["G.CheatPlayerSwitch"] = settings.PowerupCheatsBFBB.PlayerSwitch ? "1" : "0";
                 replacements["G.BubbleBowl"] = settings.PowerupCheatsBFBB.BubbleBowl ? "1" : "0";
                 replacements["G.CruiseBubble"] = settings.PowerupCheatsBFBB.CruiseBubble ? "1" : "0";
             }
-            if (game == Game.Scooby)
+            if (game == GameVersion.N100F)
             {
                 replacements["eSPECIAL_Spring"] = settings.PowerupCheatsScooby.Spring ? "1" : "0";
                 replacements["eSPECIAL_FootballHelmet"] = settings.PowerupCheatsScooby.Helmet ? "1" : "0";
                 replacements["eSPECIAL_LightningBolt"] = settings.PowerupCheatsScooby.Smash ? "1" : "0";
                 replacements["eSPECIAL_Umbrella"] = settings.PowerupCheatsScooby.Umbrella ? "1" : "0";
             }
-            if (game == Game.Incredibles)
+            if (game.IsIncrediblesOrTssm())
             {
                 replacements["G.KarateSpin"] = GetLine(settings.PowerupCheatsMovie.SB_KarateSpin);
                 replacements["G.Bash"] = GetLine(settings.PowerupCheatsMovie.SB_Bash);
@@ -497,7 +499,7 @@ namespace IndustrialPark.Randomizer
             foreach (var entry in replacements)
                 ini.Add($"{entry.Key}={entry.Value}");
 
-            if (game == Game.BFBB && settings.bootLevelMode == BootLevelMode.Default && settings.UnlockCharacters)
+            if (game == GameVersion.BFBB && settings.bootLevelMode == BootLevelMode.Default && settings.UnlockCharacters)
             {
                 ini.Add("BOOT=HB02");
                 settings.BootLevel = "HB02";
@@ -508,13 +510,13 @@ namespace IndustrialPark.Randomizer
             {
                 if (settings.BootLevel == "HB00")
                     settings.BootLevel = "HB02";
-                if (game == Game.Incredibles && settings.BootLevel == "HB01")
+                if (game.IsIncrediblesOrTssm() && settings.BootLevel == "HB01")
                     settings.BootLevel = "BB02";
-                if (settings.BootLevel != "HB01" || game == Game.BFBB)
+                if (settings.BootLevel != "HB01" || game == GameVersion.BFBB)
                     ini.Add("BOOT=" + settings.BootLevel);
             }
 
-            if (settings.allMenuWarpsHB01 && game == Game.BFBB)
+            if (settings.allMenuWarpsHB01 && game == GameVersion.BFBB)
                 for (int i = 1; i <= 15; i++)
                     ini.Add($"Menu{i:D2}=HB 01 01 01 01 01 01 01 01");
 

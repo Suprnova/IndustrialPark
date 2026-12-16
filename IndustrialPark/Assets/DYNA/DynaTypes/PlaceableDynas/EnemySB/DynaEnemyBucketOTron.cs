@@ -49,7 +49,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public int MaxSpawn { get; set; }
 
-        public DynaEnemyBucketOTron(string assetName, AssetTemplate template, Vector3 position, uint groupAssetID) : base(assetName, DynaType.Enemy__SB__BucketOTron, position)
+        public DynaEnemyBucketOTron(string assetName, AssetTemplate template, Vector3 position, uint groupAssetID) : base(assetName, DynamicKind.EnemySBBucketOTron, position)
         {
             BucketOTronType =
                         template == AssetTemplate.Spawner_BB ? EnemyBucketOTronType.buckotron_bb_bind :
@@ -62,7 +62,7 @@ namespace IndustrialPark.Assets
             SpawnGroup = groupAssetID;
         }
 
-        public DynaEnemyBucketOTron(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Enemy__SB__BucketOTron, reader)
+        public DynaEnemyBucketOTron(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemySBBucketOTron, reader)
         {
             SpawnGroup = reader.ReadUInt32();
             SpawnMode = (enSpawnMode)reader.ReadInt32();
