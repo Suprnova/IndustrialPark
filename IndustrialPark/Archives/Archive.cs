@@ -57,6 +57,102 @@ public class Archive
         }
     }
 
+    // Open from path
+    protected delegate Archive ArchiveFactory(ArchiveLoadContext context, out List<AssetError> errors);
+
+    public static ArchiveOpenResult Open(string path, ArchiveOpenOptions options = null) =>
+        Open(path, options, (ArchiveLoadContext context, out List<AssetError> errors) => new Archive(context, out errors));
+
+    protected static ArchiveOpenResult Open(string path, ArchiveOpenOptions options, ArchiveFactory factory)
+    {
+        options ??= new ArchiveOpenOptions();
+
+        ArchiveContainer container = ArchiveContainerAdapter.Default.Load(path);
+
+        ArchiveVersionMismatch versionMismatch = container.HIPB?.VersionMismatch == true
+            ? new ArchiveVersionMismatch(Section_HIPB.CurrentVersion, container.HIPB.Version)
+            : null;
+
+        if (container.Game == Game.Unknown && options.KnownGame != Game.Unknown)
+            container.Game = options.KnownGame;
+        if (options.ResolveUnknownGame != null)
+            while (container.Game == Game.Unknown)
+                container.Game = options.ResolveUnknownGame();
+
+        if (container.Platform == Platform.Unknown && options.KnownPlatform != Platform.Unknown)
+            container.Platform = options.KnownPlatform;
+        if (options.ResolveUnknownPlatform != null)
+            while (container.Platform == Platform.Unknown)
+                container.Platform = options.ResolveUnknownPlatform();
+
+        options.ValidateMetadata?.Invoke(container.Game, container.Platform);
+
+        if (options.AssetTypeFilter != null)
+        {
+            var ids = container.DICT.ATOC.AHDRList
+                .Where(a => options.AssetTypeFilter(a.assetType))
+                .Select(a => a.assetID)
+                .ToHashSet();
+            container.DICT.ATOC.AHDRList.RemoveAll(a => !ids.Contains(a.assetID));
+            foreach (var layer in container.DICT.LTOC.LHDRList)
+                layer.assetIDlist.RemoveAll(id => !ids.Contains(id));
+        }
+
+        var initialAssetBytes = new Dictionary<uint, byte[]>(container.DICT.ATOC.AHDRList.Count);
+        var assetTypes = new Dictionary<uint, AssetType>(container.DICT.ATOC.AHDRList.Count);
+        foreach (var ahdr in container.DICT.ATOC.AHDRList)
+        {
+            initialAssetBytes[ahdr.assetID] = ahdr.data;
+            assetTypes[ahdr.assetID] = ahdr.assetType;
+        }
+
+        int assetCount = container.DICT.ATOC.AHDRList.Count;
+        options.OnAssetCountKnown?.Invoke(assetCount);
+        options.ProgressBar?.SetProgressBar(0, assetCount, 1);
+
+        var context = new ArchiveLoadContext(container, path, options.Subscriptions, options.ProgressBar);
+        var archive = factory(context, out List<AssetError> errors);
+
+        return new ArchiveOpenResult
+        {
+            Archive = archive,
+            Errors = errors,
+            VersionMismatchWarning = versionMismatch,
+            InitialAssetBytes = initialAssetBytes,
+            AssetTypes = assetTypes
+        };
+    }
+
+    public static bool IsSupportedArchiveImportExtension(string path)
+    {
+        var extension = Path.GetExtension(path);
+        return string.Equals(extension, ".hip", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(extension, ".hop", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(extension, ".ini", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static IReadOnlyList<AssetManifestEntry> InspectManifest(string path)
+    {
+        var extension = Path.GetExtension(path);
+        ArchiveContainer container;
+        if (string.Equals(extension, ".hip", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(extension, ".hop", StringComparison.OrdinalIgnoreCase))
+            container = ArchiveContainerAdapter.Default.Load(path);
+        else if (string.Equals(extension, ".ini", StringComparison.OrdinalIgnoreCase))
+            container = ArchiveContainerAdapter.Default.LoadFromIni(path);
+        else
+            throw new InvalidDataException("Invalid file: " + path);
+
+        return container.DICT.ATOC.AHDRList
+            .Select(ahdr => new AssetManifestEntry(ahdr.assetID, ahdr.assetType))
+            .ToList();
+    }
+
+    protected Archive(ArchiveLoadContext context, out List<AssetError> errors)
+        : this(context.Container, context.FilePath, context.Subscriptions, out errors, context.ProgressBar)
+    {
+    }
+
     // Open from container
     public Archive(
         ArchiveContainer container,
@@ -66,7 +162,7 @@ public class Archive
         IProgressBar progressBar = null)
     {
         session = new ArchiveSession(container.Platform, container.Game, container.PACK, fileName);
-        layerRepository = new LayerRepository(container.DICT.LTOC.LHDRList, container.Game, container.HIPB.GetLayerName);
+        layerRepository = new LayerRepository(container.DICT.LTOC.LHDRList, container.Game, i => container.HIPB?.GetLayerName(i));
         assetRepository = new AssetRepository();
 
         Subscriber = new ArchiveSubscriber(this, session, assetRepository, layerRepository);
@@ -197,35 +293,45 @@ public class Archive
         return asset;
     }
 
-    public Asset AddNewAsset(Section_AHDR AHDR, int layerIndex)
+    public Asset AddNewAsset(AssetRecord record, int layerIndex)
+    {
+        var asset = AssetService.ConvertRecordToAsset(record, false, out _);
+        return AddNewAsset(asset, layerIndex);
+    }
+
+    internal Asset AddNewAsset(Section_AHDR AHDR, int layerIndex)
     {
         var asset = AssetService.ConvertHeaderToAsset(AHDR, false, out _);
         return AddNewAsset(asset, layerIndex);
     }
 
-    public List<Asset> ImportAssets(IEnumerable<Section_AHDR> AHDRs, int layerIndex, bool overwrite)
+    public List<Asset> ImportAssets(IEnumerable<AssetRecord> records, int layerIndex, bool overwrite)
     {
         var result = new List<Asset>();
 
-        foreach (Section_AHDR AHDR in AHDRs)
+        foreach (AssetRecord record in records)
         {
+            var current = record;
             try
             {
-                if (ContainsAsset(AHDR.assetID))
+                if (ContainsAsset(current.AssetID))
                 {
                     if (overwrite)
                     {
-                        RemoveAsset(AHDR.assetID);
+                        RemoveAsset(current.AssetID);
                     }
                     else
                     {
-                        var assetName = AssetService.GetUniqueAssetName(AHDR.ADBG.assetName, AHDR.assetID, false, false, ContainsAsset);
-                        AHDR.ADBG.assetName = assetName;
-                        AHDR.assetID = new AssetID(AHDR.ADBG.assetName);
+                        var assetName = AssetService.GetUniqueAssetName(current.AssetName, current.AssetID, false, false, ContainsAsset);
+                        current = current with
+                        {
+                            AssetName = assetName,
+                            AssetID = new AssetID(assetName)
+                        };
                     }
                 }
 
-                var asset = AddNewAsset(AHDR, layerIndex);
+                var asset = AddNewAsset(current, layerIndex);
 
                 if (asset is AssetSound sound)
                     SoundManager.AddToSoundInfo(sound);
@@ -234,7 +340,7 @@ public class Archive
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Unable to import asset [{AHDR.assetID:X8}] {AHDR.ADBG.assetName}: {ex.Message}");
+                MessageBox.Show($"Unable to import asset [{current.AssetID:X8}] {current.AssetName}: {ex.Message}");
             }
         }
 

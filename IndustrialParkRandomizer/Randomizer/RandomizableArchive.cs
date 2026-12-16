@@ -1,6 +1,5 @@
 using HipHopFile;
 using IndustrialPark.Archives;
-using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using RenderWareFile;
 using RenderWareFile.Sections;
@@ -15,10 +14,17 @@ namespace IndustrialPark.Randomizer
 {
     public class RandomizableArchive : Archive
     {
-        public RandomizableArchive(ArchiveContainer container, string hipPath) : base(container, hipPath, false, out _)
+        private RandomizableArchive(ArchiveLoadContext context, out List<AssetError> errors) : base(context, out errors)
         {
             layerRepository.AutoLayers = true;
             layerRepository.ClearLayers();
+        }
+
+        public static new RandomizableArchive Open(string path, ArchiveOpenOptions options = null)
+        {
+            var result = Open(path, options, (ArchiveLoadContext context, out List<AssetError> errors) =>
+                new RandomizableArchive(context, out errors));
+            return (RandomizableArchive)result.Archive;
         }
 
         public static Random random;
@@ -2720,14 +2726,14 @@ namespace IndustrialPark.Randomizer
         private void ProgUnimportHip(string folderName, string fileName)
         {
             var hipFileName = Path.Combine(AutomaticUpdater.editorFilesFolder, EditorFilesGameFolderName(Game), Platform.ToString(), folderName, fileName);
-            UnimportHip(ArchiveContainerAdapter.Default.Load(hipFileName).DICT);
+            UnimportHip(hipFileName);
         }
 
-        public void UnimportHip(Section_DICT dict)
+        public void UnimportHip(string hipFileName)
         {
-            foreach (Section_AHDR AHDR in dict.ATOC.AHDRList)
+            foreach (var entry in Archive.InspectManifest(hipFileName))
             {
-                switch (AHDR.assetType)
+                switch (entry.AssetType)
                 {
                     case AssetType.CollisionTable:
                     case AssetType.JawDataTable:
@@ -2738,7 +2744,7 @@ namespace IndustrialPark.Randomizer
                         continue;
                 }
 
-                RemoveIfContains(AHDR.assetID);
+                RemoveIfContains(entry.AssetID);
             }
         }
 
