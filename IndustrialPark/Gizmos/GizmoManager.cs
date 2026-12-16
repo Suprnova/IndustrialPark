@@ -387,7 +387,7 @@ public class GizmoManager
         renderer.device.ApplyRasterState();
         renderer.device.SetDepthStateNone();
         renderer.device.UpdateAllStates();
-        renderer.device.DeviceContext.VertexShader.SetConstantBuffer(0, renderer.basicBuffer.Buffer);
+        renderer.device.SetVertexShaderConstantBuffer(renderer.basicBuffer.Buffer);
         renderer.basicShader.Apply();
 
         bool anyLines = false;

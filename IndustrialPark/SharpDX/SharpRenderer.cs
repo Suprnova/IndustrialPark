@@ -254,6 +254,7 @@ public class SharpRenderer : IDisposable
                 Settings = new Vector4(selectionOutlineThickness, 0, 0, 0)
             });
 
+            device.InvalidatePipelineStateCache();
             context.InputAssembler.InputLayout = null;
             context.InputAssembler.PrimitiveTopology = SharpDX.Direct3D.PrimitiveTopology.TriangleList;
             context.VertexShader.Set(outlineVertexShader);
@@ -270,6 +271,7 @@ public class SharpRenderer : IDisposable
         {
             isDrawingSelectionMask = false;
             device.SelectionMaskMode = false;
+            device.InvalidatePipelineStateCache();
             context.PixelShader.SetShaderResource(0, null);
             device.SetDefaultTargers();
             device.SetCullModeNone();
@@ -497,6 +499,27 @@ public class SharpRenderer : IDisposable
 
     DefaultRenderData renderData;
 
+    private void DrawWidgetMesh(SharpMesh mesh, Matrix worldViewProjection, Vector4 color, bool writeDepth = false)
+    {
+        renderData.worldViewProjection = worldViewProjection;
+        renderData.Color = color;
+
+        device.SetCullModeNone();
+        device.ApplyRasterState();
+        device.SetBlendStateAlphaBlend();
+        if (writeDepth)
+            device.SetDefaultDepthState();
+        else
+            device.DisableDepthBufferWrite();
+        device.UpdateAllStates();
+
+        basicBuffer.UpdateValue(renderData);
+        device.SetVertexShaderConstantBuffer(basicBuffer.Buffer);
+        basicShader.Apply();
+
+        mesh.Draw(device);
+    }
+
 #if DEBUG
     public void DrawBoundingBox(BoundingBox bbox)
     {
@@ -504,78 +527,45 @@ public class SharpRenderer : IDisposable
         float width = bbox.Maximum.X - bbox.Minimum.X;
         float depth = bbox.Maximum.Z - bbox.Minimum.Z;
 
-        renderData.worldViewProjection = Matrix.Scaling(width, height, depth) * Matrix.Translation(bbox.Center) * viewProjection;
-        renderData.Color = new Vector4(1f, 0f, 0f, 1f);
-
-        device.SetCullModeNone();
-        device.ApplyRasterState();
-        device.SetBlendStateAlphaBlend();
-        device.SetDefaultDepthState();
-        device.UpdateAllStates();
-
-        basicBuffer.UpdateValue(renderData);
-        device.DeviceContext.VertexShader.SetConstantBuffer(0, basicBuffer.Buffer);
-        basicShader.Apply();
-
-        BoundingBox.Draw(device);
+        DrawWidgetMesh(
+            BoundingBox,
+            Matrix.Scaling(width, height, depth) * Matrix.Translation(bbox.Center) * viewProjection,
+            new Vector4(1f, 0f, 0f, 1f),
+            writeDepth: true);
     }
 #endif
 
     public void DrawCube(Matrix world, bool isSelected, float multiplier = 0.5f, Vector4? color = null)
     {
-        renderData.worldViewProjection = Matrix.Scaling(multiplier) * world * viewProjection;
-        renderData.Color = color ?? (isSelected ? selectedColor : normalColor);
-        renderData.Color.W = WidgetAlpha - (isSelected ? 0.1f : 0);
+        var widgetColor = color ?? (isSelected ? selectedColor : normalColor);
+        widgetColor.W = WidgetAlpha - (isSelected ? 0.1f : 0);
 
-        device.SetCullModeNone();
-        device.ApplyRasterState();
-        device.SetBlendStateAlphaBlend();
-        device.DisableDepthBufferWrite();
-        device.UpdateAllStates();
-
-        basicBuffer.UpdateValue(renderData);
-        device.DeviceContext.VertexShader.SetConstantBuffer(0, basicBuffer.Buffer);
-        basicShader.Apply();
-
-        (drawingWidgetWireframe ? cubeWireframe : Cube).Draw(device);
+        DrawWidgetMesh(
+            drawingWidgetWireframe ? cubeWireframe : Cube,
+            Matrix.Scaling(multiplier) * world * viewProjection,
+            widgetColor);
     }
 
     public void DrawPyramid(Matrix world, bool isSelected, float multiplier = 0.5f, Vector4? color = null)
     {
-        renderData.worldViewProjection = Matrix.Scaling(multiplier) * world * viewProjection;
-        renderData.Color = isSelected ? selectedColor : (color ?? normalColor);
-        renderData.Color.W = WidgetAlpha - (isSelected ? 0.1f : 0);
+        var widgetColor = isSelected ? selectedColor : (color ?? normalColor);
+        widgetColor.W = WidgetAlpha - (isSelected ? 0.1f : 0);
 
-        device.SetCullModeNone();
-        device.ApplyRasterState();
-        device.SetBlendStateAlphaBlend();
-        device.DisableDepthBufferWrite();
-        device.UpdateAllStates();
-
-        basicBuffer.UpdateValue(renderData);
-        device.DeviceContext.VertexShader.SetConstantBuffer(0, basicBuffer.Buffer);
-        basicShader.Apply();
-
-        Pyramid.Draw(device);
+        DrawWidgetMesh(
+            Pyramid,
+            Matrix.Scaling(multiplier) * world * viewProjection,
+            widgetColor);
     }
 
     public void DrawSphere(Matrix world, bool isSelected, Vector4 normalColor)
     {
-        renderData.worldViewProjection = world * viewProjection;
-        renderData.Color = isSelected ? selectedColor : normalColor;
-        renderData.Color.W = WidgetAlpha - (isSelected ? 0.1f : 0);
+        var widgetColor = isSelected ? selectedColor : normalColor;
+        widgetColor.W = WidgetAlpha - (isSelected ? 0.1f : 0);
 
-        device.SetCullModeNone();
-        device.ApplyRasterState();
-        device.SetBlendStateAlphaBlend();
-        device.DisableDepthBufferWrite();
-        device.UpdateAllStates();
-
-        basicBuffer.UpdateValue(renderData);
-        device.DeviceContext.VertexShader.SetConstantBuffer(0, basicBuffer.Buffer);
-        basicShader.Apply();
-
-        (drawingWidgetWireframe ? sphereWireframe : Sphere).Draw(device);
+        DrawWidgetMesh(
+            drawingWidgetWireframe ? sphereWireframe : Sphere,
+            world * viewProjection,
+            widgetColor);
     }
 
     public void DrawDetectionSector(Matrix world, float fov)
@@ -592,60 +582,33 @@ public class SharpRenderer : IDisposable
             detectionSectors.Add(fov, mesh);
         }
 
-        renderData.worldViewProjection = world * viewProjection;
-        renderData.Color = mvptColor;
-        renderData.Color.W = WidgetAlpha;
+        var widgetColor = mvptColor;
+        widgetColor.W = WidgetAlpha;
 
-        device.SetCullModeNone();
-        device.ApplyRasterState();
-        device.SetBlendStateAlphaBlend();
-        device.DisableDepthBufferWrite();
-        device.UpdateAllStates();
-
-        basicBuffer.UpdateValue(renderData);
-        device.DeviceContext.VertexShader.SetConstantBuffer(0, basicBuffer.Buffer);
-        basicShader.Apply();
-
-        mesh.Draw(device);
+        DrawWidgetMesh(mesh, world * viewProjection, widgetColor);
     }
 
     public void DrawSphere(BoundingSphere sphere, bool isSelected, Vector4 normalColor)
     {
         var world = Matrix.Scaling(sphere.Radius * 2f) * Matrix.Translation(sphere.Center);
-        renderData.worldViewProjection = world * viewProjection;
-        renderData.Color = isSelected ? selectedColor : normalColor;
-        renderData.Color.W = WidgetAlpha - (isSelected ? 0.1f : 0);
+        var widgetColor = isSelected ? selectedColor : normalColor;
+        widgetColor.W = WidgetAlpha - (isSelected ? 0.1f : 0);
 
-        device.SetCullModeNone();
-        device.ApplyRasterState();
-        device.SetBlendStateAlphaBlend();
-        device.DisableDepthBufferWrite();
-        device.UpdateAllStates();
-
-        basicBuffer.UpdateValue(renderData);
-        device.DeviceContext.VertexShader.SetConstantBuffer(0, basicBuffer.Buffer);
-        basicShader.Apply();
-
-        (drawingWidgetWireframe ? sphereWireframe : Sphere).Draw(device);
+        DrawWidgetMesh(
+            drawingWidgetWireframe ? sphereWireframe : Sphere,
+            world * viewProjection,
+            widgetColor);
     }
 
     public void DrawCylinder(Matrix world, bool isSelected, Vector4 normalColor)
     {
-        renderData.worldViewProjection = world * viewProjection;
-        renderData.Color = isSelected ? selectedColor : normalColor;
-        renderData.Color.W = WidgetAlpha - (isSelected ? 0.1f : 0);
+        var widgetColor = isSelected ? selectedColor : normalColor;
+        widgetColor.W = WidgetAlpha - (isSelected ? 0.1f : 0);
 
-        device.SetCullModeNone();
-        device.ApplyRasterState();
-        device.SetBlendStateAlphaBlend();
-        device.DisableDepthBufferWrite();
-        device.UpdateAllStates();
-
-        basicBuffer.UpdateValue(renderData);
-        device.DeviceContext.VertexShader.SetConstantBuffer(0, basicBuffer.Buffer);
-        basicShader.Apply();
-
-        (drawingWidgetWireframe ? cylinderWireframe : Cylinder).Draw(device);
+        DrawWidgetMesh(
+            drawingWidgetWireframe ? cylinderWireframe : Cylinder,
+            world * viewProjection,
+            widgetColor);
     }
 
     public void DrawPlane(Matrix world, bool isSelected, uint textureAssetID, Vector3 uvAnimOffset)
@@ -656,7 +619,7 @@ public class SharpRenderer : IDisposable
         renderData.UvAnimOffset = (Vector4)uvAnimOffset;
 
         tintedBuffer.UpdateValue(renderData);
-        device.DeviceContext.VertexShader.SetConstantBuffer(0, tintedBuffer.Buffer);
+        device.SetVertexShaderConstantBuffer(tintedBuffer.Buffer);
         tintedShader.Apply();
 
         device.DeviceContext.PixelShader.SetShaderResource(0, Program.TextureManager.GetTextureFromDictionary(textureAssetID));
@@ -672,7 +635,7 @@ public class SharpRenderer : IDisposable
         renderData.UvAnimOffset = (Vector4)uvAnimOffset;
 
         tintedBuffer.UpdateValue(renderData);
-        device.DeviceContext.VertexShader.SetConstantBuffer(0, tintedBuffer.Buffer);
+        device.SetVertexShaderConstantBuffer(tintedBuffer.Buffer);
         tintedShader.Apply();
 
         texture ??= whiteDefault;
@@ -690,7 +653,7 @@ public class SharpRenderer : IDisposable
         renderData.Color = color;
 
         basicBuffer.UpdateValue(renderData);
-        device.DeviceContext.VertexShader.SetConstantBuffer(0, basicBuffer.Buffer);
+        device.SetVertexShaderConstantBuffer(basicBuffer.Buffer);
         basicShader.Apply();
 
         device.DeviceContext.InputAssembler.PrimitiveTopology =

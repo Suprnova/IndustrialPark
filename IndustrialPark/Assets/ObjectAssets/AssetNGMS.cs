@@ -325,7 +325,7 @@ public class AssetNGMS : BaseAsset, IRenderableAsset, IClickableAsset, IDisposab
         renderData.Color = isSelected ? renderer.selectedObjectColor : Vector4.One;
         renderData.Color.W = 0.5f;
         renderer.tintedBuffer.UpdateValue(renderData);
-        renderer.device.DeviceContext.VertexShader.SetConstantBuffer(0, renderer.tintedBuffer.Buffer);
+        renderer.device.SetVertexShaderConstantBuffer(renderer.tintedBuffer.Buffer);
         renderer.tintedShader.Apply();
         renderer.device.SetBlendStateAlphaBlend();
         renderer.device.UpdateAllStates();
