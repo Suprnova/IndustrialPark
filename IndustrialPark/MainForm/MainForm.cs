@@ -1330,7 +1330,7 @@ public partial class MainForm : Form
         fog = !AssetFOG.DontRender,
         DolphinPath = RemoteControl.DolphinPath,
         Colors = renderer.colors,
-        UserKeyBindings = [.. UserKeyBindings],
+        UserKeyBindings = _keybindRegistry.GetUserBindings(),
         PersistentNameRepository = Program.NameRepository.Persistent,
     };
 
