@@ -36,6 +36,13 @@ public class SharpDevice : IDisposable
     private BlendState _defaultBlendState;
     private BlendState _alphaBlendState;
     private BlendState _additiveBlendState;
+    private BlendState _defaultSelectionMaskBlendState;
+    private BlendState _alphaSelectionMaskBlendState;
+    private BlendState _additiveSelectionMaskBlendState;
+
+    private PipelineStateCache _stateCache = PipelineStateCache.CreateInitial();
+    private readonly IPipelineStateBinder _testBinder;
+    private readonly Func<BlendStateDescription, bool, BlendState> _blendStateFactory;
 
     private readonly Dictionary<(bool SelectionMask, bool Enabled, BlendOperation Operation, BlendOption Source, BlendOption Destination, BlendOperation AlphaOperation, BlendOption SourceAlpha, BlendOption DestinationAlpha, ColorWriteMaskFlags WriteMask), BlendState> _blendStates = new();
 
@@ -155,6 +162,59 @@ public class SharpDevice : IDisposable
         Resize();
     }
 
+    internal SharpDevice(
+        IPipelineStateBinder testBinder,
+        BlendState defaultBlendState,
+        BlendState alphaBlendState,
+        BlendState additiveBlendState,
+        BlendState defaultSelectionMaskBlendState,
+        BlendState alphaSelectionMaskBlendState,
+        BlendState additiveSelectionMaskBlendState,
+        DepthStencilState defaultDepthState,
+        DepthStencilState noDepthState,
+        DepthStencilState readOnlyDepthState,
+        DepthStencilState dualPassDepthState,
+        Func<BlendStateDescription, bool, BlendState> blendStateFactory = null)
+    {
+        _testBinder = testBinder;
+        _blendStateFactory = blendStateFactory;
+
+        _defaultBlendState = defaultBlendState;
+        _alphaBlendState = alphaBlendState;
+        _additiveBlendState = additiveBlendState;
+        _defaultSelectionMaskBlendState = defaultSelectionMaskBlendState;
+        _alphaSelectionMaskBlendState = alphaSelectionMaskBlendState;
+        _additiveSelectionMaskBlendState = additiveSelectionMaskBlendState;
+
+        _defaultDepthState = defaultDepthState;
+        _noDepthState = noDepthState;
+        _readOnlyDepthState = readOnlyDepthState;
+        _dualPassDepthState = dualPassDepthState;
+
+        _blendState = _defaultBlendState;
+        _depthState = _defaultDepthState;
+    }
+
+    internal BlendState CurrentBlendState => _blendState;
+    internal DepthStencilState CurrentDepthState => _depthState;
+    internal RasterizerState CurrentRasterState => _rasterState;
+    internal int CachedBlendStateCount => _blendStates.Count;
+
+    internal void RegisterCachedRasterState(CullMode cull, FillMode fill, bool graphicsMode, RasterizerState state)
+    {
+        _rasterStates[(cull, fill, graphicsMode)] = state;
+    }
+
+    internal void RegisterCachedOverlayRasterState(RasterizerState baseState, bool graphicsMode, bool wireframe, RasterizerState overlayState)
+    {
+        _overlayRasterStates[(baseState, graphicsMode, wireframe)] = overlayState;
+    }
+
+    internal void RegisterCachedSamplerState(SamplerSettings settings, bool anisotropic, int maximumAnisotropy, SamplerState state)
+    {
+        _samplerStates[(settings, anisotropic, maximumAnisotropy)] = state;
+    }
+
     private void InitializeDepthStates()
     {
         _defaultDepthState = new DepthStencilState(Device, DepthStencilStateDescription.Default());
@@ -176,7 +236,9 @@ public class SharpDevice : IDisposable
 
     private void InitializeBlendStates()
     {
-        _defaultBlendState = CreateBlendState(BlendStateDescription.Default());
+        var defaultDescription = BlendStateDescription.Default();
+        _defaultBlendState = CreateBlendState(defaultDescription, selectionMaskMode: false);
+        _defaultSelectionMaskBlendState = CreateBlendState(defaultDescription, selectionMaskMode: true);
 
         var alphaDescription = BlendStateDescription.Default();
         var alphaTarget = alphaDescription.RenderTarget[0];
@@ -184,12 +246,13 @@ public class SharpDevice : IDisposable
         alphaTarget.IsBlendEnabled = true;
         alphaTarget.BlendOperation = BlendOperation.Add;
         alphaTarget.SourceBlend = BlendOption.SourceAlpha;
-        alphaTarget.SourceAlphaBlend = BlendOption.SourceAlpha;
         alphaTarget.DestinationBlend = BlendOption.InverseSourceAlpha;
+        alphaTarget.SourceAlphaBlend = BlendOption.One;
         alphaTarget.DestinationAlphaBlend = BlendOption.InverseSourceAlpha;
 
         alphaDescription.RenderTarget[0] = alphaTarget;
-        _alphaBlendState = CreateBlendState(alphaDescription);
+        _alphaBlendState = CreateBlendState(alphaDescription, selectionMaskMode: false);
+        _alphaSelectionMaskBlendState = CreateBlendState(alphaDescription, selectionMaskMode: true);
 
         var additiveDescription = BlendStateDescription.Default();
         var additiveTarget = additiveDescription.RenderTarget[0];
@@ -202,7 +265,8 @@ public class SharpDevice : IDisposable
         additiveTarget.DestinationAlphaBlend = BlendOption.One;
 
         additiveDescription.RenderTarget[0] = additiveTarget;
-        _additiveBlendState = CreateBlendState(additiveDescription);
+        _additiveBlendState = CreateBlendState(additiveDescription, selectionMaskMode: false);
+        _additiveSelectionMaskBlendState = CreateBlendState(additiveDescription, selectionMaskMode: true);
 
         _blendState = _defaultBlendState;
     }
@@ -284,6 +348,7 @@ public class SharpDevice : IDisposable
 
         // End resize
         MustResize = false;
+        InvalidatePipelineStateCache();
     }
 
     /// <summary>
@@ -344,6 +409,11 @@ public class SharpDevice : IDisposable
         Utilities.Dispose(ref _defaultBlendState);
         Utilities.Dispose(ref _alphaBlendState);
         Utilities.Dispose(ref _additiveBlendState);
+        Utilities.Dispose(ref _defaultSelectionMaskBlendState);
+        Utilities.Dispose(ref _alphaSelectionMaskBlendState);
+        Utilities.Dispose(ref _additiveSelectionMaskBlendState);
+
+        InvalidatePipelineStateCache();
 
         Utilities.Dispose(ref _samplerState);
         Utilities.Dispose(ref _backbufferView);
@@ -402,7 +472,7 @@ public class SharpDevice : IDisposable
         }
 
         _rasterState = state;
-        DeviceContext.Rasterizer.State = _rasterState;
+        SetRasterizerState(_rasterState);
     }
 
     public void DrawOverlayMesh(SharpMesh mesh, bool wireframe)
@@ -422,15 +492,15 @@ public class SharpDevice : IDisposable
 
         try
         {
-            DeviceContext.Rasterizer.State = overlayState;
-            DeviceContext.OutputMerger.SetDepthStencilState(_readOnlyDepthState);
+            SetRasterizerState(overlayState);
+            SetDepthStencilState(_readOnlyDepthState);
             mesh.Begin(this);
             mesh.Draw(this, 0);
         }
         finally
         {
-            DeviceContext.Rasterizer.State = _rasterState;
-            DeviceContext.OutputMerger.SetDepthStencilState(_depthState);
+            SetRasterizerState(_rasterState);
+            SetDepthStencilState(_depthState);
         }
     }
 
@@ -500,9 +570,9 @@ public class SharpDevice : IDisposable
     /// </summary>
     public bool SelectionMaskMode { get; set; }
 
-    private BlendState CreateBlendState(BlendStateDescription description)
+    private BlendState CreateBlendState(BlendStateDescription description, bool selectionMaskMode)
     {
-        if (SelectionMaskMode)
+        if (selectionMaskMode)
         {
             // A mask pixel counts as selected if any channel is non-zero, and it must mean "this pixel is visible", which depends on the blend mode:
             // an opaque or additive blend shows the pixel even if its texture alpha is 0 (some models use alpha for other data).
@@ -523,32 +593,53 @@ public class SharpDevice : IDisposable
             description.RenderTarget[0] = target;
         }
 
+        if (_blendStateFactory != null)
+            return _blendStateFactory(description, selectionMaskMode);
+
         return new BlendState(Device, description);
     }
 
     public void SetDefaultBlendState()
     {
-        _blendState = GetOrCreateBlendState(BlendStateDescription.Default());
+        _blendState = SelectionMaskMode ? _defaultSelectionMaskBlendState : _defaultBlendState;
     }
 
     public void SetBlend(BlendOperation operation, BlendOption source, BlendOption destination, bool blendAlpha = false)
     {
-        var description = BlendStateDescription.Default();
-        var target = description.RenderTarget[0];
+        var sourceAlpha = blendAlpha ? AlphaBlendOption(source) : BlendOption.One;
+        var destinationAlpha = blendAlpha ? AlphaBlendOption(destination) : BlendOption.Zero;
 
-        target.BlendOperation = operation;
-        target.SourceBlend = source;
-        target.DestinationBlend = destination;
-        target.IsBlendEnabled = true;
-        if (blendAlpha)
+        var key = (
+            SelectionMaskMode,
+            true,
+            operation,
+            source,
+            destination,
+            BlendOperation.Add,
+            sourceAlpha,
+            destinationAlpha,
+            ColorWriteMaskFlags.All
+        );
+
+        if (!_blendStates.TryGetValue(key, out var state))
         {
-            target.SourceAlphaBlend = AlphaBlendOption(source);
-            target.DestinationAlphaBlend = AlphaBlendOption(destination);
+            var description = BlendStateDescription.Default();
+            var target = description.RenderTarget[0];
+
+            target.BlendOperation = operation;
+            target.SourceBlend = source;
+            target.DestinationBlend = destination;
+            target.IsBlendEnabled = true;
+            target.SourceAlphaBlend = sourceAlpha;
+            target.DestinationAlphaBlend = destinationAlpha;
+
+            description.RenderTarget[0] = target;
+
+            state = CreateBlendState(description, SelectionMaskMode);
+            _blendStates.Add(key, state);
         }
 
-        description.RenderTarget[0] = target;
-
-        _blendState = GetOrCreateBlendState(description);
+        _blendState = state;
     }
 
     private static BlendOption AlphaBlendOption(BlendOption option) => option switch
@@ -563,61 +654,12 @@ public class SharpDevice : IDisposable
 
     public void SetBlendStateAlphaBlend()
     {
-        var description = BlendStateDescription.Default();
-        var target = description.RenderTarget[0];
-
-        target.IsBlendEnabled = true;
-        target.BlendOperation = BlendOperation.Add;
-        target.SourceBlend = BlendOption.SourceAlpha;
-        target.DestinationBlend = BlendOption.InverseSourceAlpha;
-        target.SourceAlphaBlend = BlendOption.One;
-        target.DestinationAlphaBlend = BlendOption.InverseSourceAlpha;
-
-        description.RenderTarget[0] = target;
-
-        _blendState = GetOrCreateBlendState(description);
+        _blendState = SelectionMaskMode ? _alphaSelectionMaskBlendState : _alphaBlendState;
     }
 
     public void SetBlendStateAdditive()
     {
-        var description = BlendStateDescription.Default();
-        var target = description.RenderTarget[0];
-
-        target.IsBlendEnabled = true;
-        target.BlendOperation = BlendOperation.Add;
-        target.SourceBlend = BlendOption.SourceAlpha;
-        target.SourceAlphaBlend = BlendOption.SourceAlpha;
-        target.DestinationBlend = BlendOption.One;
-        target.DestinationAlphaBlend = BlendOption.One;
-
-        description.RenderTarget[0] = target;
-
-        _blendState = GetOrCreateBlendState(description);
-    }
-
-    private BlendState GetOrCreateBlendState(BlendStateDescription description)
-    {
-        var target = description.RenderTarget[0];
-
-        var key = (
-            SelectionMaskMode,
-            target.IsBlendEnabled,
-            target.BlendOperation,
-            target.SourceBlend,
-            target.DestinationBlend,
-            target.AlphaBlendOperation,
-            target.SourceAlphaBlend,
-            target.DestinationAlphaBlend,
-            target.RenderTargetWriteMask
-        );
-
-        if (!_blendStates.TryGetValue(key, out var state))
-        {
-            state = CreateBlendState(description);
-            _blendStates.Add(key, state);
-        }
-
-        return state;
+        _blendState = SelectionMaskMode ? _additiveSelectionMaskBlendState : _additiveBlendState;
     }
 
     public void SetDefaultDepthState()
@@ -673,7 +715,8 @@ public class SharpDevice : IDisposable
     public void SetSamplerState(int slot, SamplerSettings settings)
     {
         bool anisotropic = AnisotropicFiltering > 1;
-        DeviceContext.PixelShader.SetSampler(slot, GetOrCreateSamplerState(settings, anisotropic, anisotropic ? AnisotropicFiltering : 1));
+        var sampler = GetOrCreateSamplerState(settings, anisotropic, anisotropic ? AnisotropicFiltering : 1);
+        SetPixelSampler(slot, sampler);
     }
 
     private SamplerState GetOrCreateSamplerState(SamplerSettings settings, bool anisotropic, int maximumAnisotropy)
@@ -707,9 +750,165 @@ public class SharpDevice : IDisposable
     /// </summary>
     public void UpdateAllStates()
     {
-        DeviceContext.OutputMerger.SetBlendState(_blendState);
-        DeviceContext.OutputMerger.SetDepthStencilState(_depthState);
-        DeviceContext.PixelShader.SetSampler(0, _samplerState);
+        SetBlendState(_blendState);
+        SetDepthStencilState(_depthState);
+        SetPixelSampler(0, _samplerState);
+    }
+
+    public void InvalidatePipelineStateCache()
+    {
+        _stateCache.Invalidate();
+    }
+
+    public void SetVertexShaderConstantBuffer(Buffer11 buffer)
+    {
+        if (!_stateCache.TrySetVertexConstantBuffer0(buffer))
+            return;
+
+        if (_testBinder != null)
+            _testBinder.SetVertexConstantBuffer(0, buffer);
+        else
+            DeviceContext.VertexShader.SetConstantBuffer(0, buffer);
+    }
+
+    public void SetPixelShaderConstantBuffer(Buffer11 buffer)
+    {
+        if (!_stateCache.TrySetPixelConstantBuffer0(buffer))
+            return;
+
+        if (_testBinder != null)
+            _testBinder.SetPixelConstantBuffer(0, buffer);
+        else
+            DeviceContext.PixelShader.SetConstantBuffer(0, buffer);
+    }
+
+    internal void ApplyShader(SharpShader shader)
+    {
+        SetInputLayout(shader.Layout);
+        SetVertexShader(shader.VertexShader);
+        SetPixelShader(shader.PixelShader);
+        SetGeometryShader(shader.GeometryShader);
+        SetDomainShader(shader.DomainShader);
+        SetHullShader(shader.HullShader);
+    }
+
+    internal void ClearShader()
+    {
+        SetVertexShader(null);
+        SetPixelShader(null);
+        SetGeometryShader(null);
+        SetDomainShader(null);
+        SetHullShader(null);
+    }
+
+    private void SetRasterizerState(RasterizerState state)
+    {
+        if (!_stateCache.TrySetRasterizerState(state))
+            return;
+
+        if (_testBinder != null)
+            _testBinder.SetRasterizerState(state);
+        else
+            DeviceContext.Rasterizer.State = state;
+    }
+
+    private void SetBlendState(BlendState state)
+    {
+        if (!_stateCache.TrySetBlendState(state))
+            return;
+
+        if (_testBinder != null)
+            _testBinder.SetBlendState(state);
+        else
+            DeviceContext.OutputMerger.SetBlendState(state);
+    }
+
+    private void SetDepthStencilState(DepthStencilState state)
+    {
+        if (!_stateCache.TrySetDepthStencilState(state))
+            return;
+
+        if (_testBinder != null)
+            _testBinder.SetDepthStencilState(state);
+        else
+            DeviceContext.OutputMerger.SetDepthStencilState(state);
+    }
+
+    private void SetPixelSampler(int slot, SamplerState sampler)
+    {
+        if (!_stateCache.TrySetPixelSampler(slot, sampler))
+            return;
+
+        if (_testBinder != null)
+            _testBinder.SetPixelSampler(slot, sampler);
+        else
+            DeviceContext.PixelShader.SetSampler(slot, sampler);
+    }
+
+    private void SetInputLayout(InputLayout layout)
+    {
+        if (!_stateCache.TrySetInputLayout(layout))
+            return;
+
+        if (_testBinder != null)
+            _testBinder.SetInputLayout(layout);
+        else
+            DeviceContext.InputAssembler.InputLayout = layout;
+    }
+
+    private void SetVertexShader(VertexShader shader)
+    {
+        if (!_stateCache.TrySetVertexShader(shader))
+            return;
+
+        if (_testBinder != null)
+            _testBinder.SetVertexShader(shader);
+        else
+            DeviceContext.VertexShader.Set(shader);
+    }
+
+    private void SetPixelShader(PixelShader shader)
+    {
+        if (!_stateCache.TrySetPixelShader(shader))
+            return;
+
+        if (_testBinder != null)
+            _testBinder.SetPixelShader(shader);
+        else
+            DeviceContext.PixelShader.Set(shader);
+    }
+
+    private void SetGeometryShader(GeometryShader shader)
+    {
+        if (!_stateCache.TrySetGeometryShader(shader))
+            return;
+
+        if (_testBinder != null)
+            _testBinder.SetGeometryShader(shader);
+        else
+            DeviceContext.GeometryShader.Set(shader);
+    }
+
+    private void SetDomainShader(DomainShader shader)
+    {
+        if (!_stateCache.TrySetDomainShader(shader))
+            return;
+
+        if (_testBinder != null)
+            _testBinder.SetDomainShader(shader);
+        else
+            DeviceContext.DomainShader.Set(shader);
+    }
+
+    private void SetHullShader(HullShader shader)
+    {
+        if (!_stateCache.TrySetHullShader(shader))
+            return;
+
+        if (_testBinder != null)
+            _testBinder.SetHullShader(shader);
+        else
+            DeviceContext.HullShader.Set(shader);
     }
 
     /// <summary>
