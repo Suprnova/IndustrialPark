@@ -20,22 +20,15 @@ public class ArchiveInterface
 
     public ArchiveInterface(string fileName, Platform platform = Platform.Unknown)
     {
-        HipFile hipFile = HipFile.FromPath(fileName);
+        var openResult = Archive.Open(fileName, new ArchiveOpenOptions
+        {
+            KnownPlatform = platform,
+            ResolveUnknownGame = ChooseGame.GetGame,
+            ResolveUnknownPlatform = ChoosePlatformDialog.GetPlatform
+        });
 
-        var fileGame = IndustrialPark.Archives.Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.game);
-        while (fileGame == Game.Unknown)
-            fileGame = ChooseGame.GetGame();
-        hipFile.game = IndustrialPark.Archives.Mappers.HipHopFileEnumMapper.ToHipHop(fileGame);
-
-        var filePlatform = IndustrialPark.Archives.Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.platform);
-        if (filePlatform == Platform.Unknown && platform != Platform.Unknown)
-            filePlatform = platform;
-        while (filePlatform == Platform.Unknown)
-            filePlatform = ChoosePlatformDialog.GetPlatform();
-        hipFile.platform = IndustrialPark.Archives.Mappers.HipHopFileEnumMapper.ToHipHop(filePlatform);
-
-        Archive = new Archive(hipFile, fileName, false, out List<AssetError> errors);
-        this.AssetErrors = errors;
+        Archive = openResult.Archive;
+        this.AssetErrors = openResult.Errors;
     }
 
     public ArchiveInterface(Archive archive)

@@ -125,7 +125,7 @@ namespace IndustrialPark.ArchiveEditors
                 else
                 {
                     data = CreateRWTXFromBitmap(archiveEditor.archive.Game, archiveEditor.archive.Platform, i, false, checkBoxFlipTextures.Checked,
-                        checkBoxMipmaps.Checked, checkBoxCompress.Checked, checkBoxTransFix.Checked).data;
+                        checkBoxMipmaps.Checked, checkBoxCompress.Checked, checkBoxTransFix.Checked).Data;
                 }
 
                 if (asset.game == Game.Scooby)

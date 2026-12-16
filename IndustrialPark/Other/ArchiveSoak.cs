@@ -76,28 +76,21 @@ public static class ArchiveSoak
             {
                 result.FileSize = new FileInfo(fileName).Length;
 
-                HipFile hipFile = HipFile.FromPath(fileName);
+                var openResult = Archive.Open(fileName, new ArchiveOpenOptions
+                {
+                    KnownPlatform = knownPlatform,
+                    ResolveUnknownGame = ChooseGame.GetGame,
+                    ResolveUnknownPlatform = () => knownPlatform = ChoosePlatformDialog.GetPlatform(),
+                    ValidateMetadata = (game, platform) =>
+                    {
+                        result.Game = game;
+                        result.Platform = platform;
+                    }
+                });
 
-                var fileGame = Archives.Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.game);
-                while (fileGame == Game.Unknown)
-                    fileGame = ChooseGame.GetGame();
-                hipFile.game = Archives.Mappers.HipHopFileEnumMapper.ToHipHop(fileGame);
-
-                var filePlatform = Archives.Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.platform);
-                if (filePlatform == Platform.Unknown && knownPlatform != Platform.Unknown)
-                    filePlatform = knownPlatform;
-                while (filePlatform == Platform.Unknown)
-                    filePlatform = knownPlatform = ChoosePlatformDialog.GetPlatform();
-                hipFile.platform = Archives.Mappers.HipHopFileEnumMapper.ToHipHop(filePlatform);
-
-                result.Game = fileGame;
-                result.Platform = filePlatform;
-
-                var assetTypes = new Dictionary<uint, AssetType>();
-                foreach (var ahdr in hipFile.DICT.ATOC.AHDRList)
-                    assetTypes[ahdr.assetID] = Archives.Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.assetType);
-
-                archive = new Archive(hipFile, fileName, false, out List<AssetError> errors);
+                archive = openResult.Archive;
+                var errors = openResult.Errors;
+                var assetTypes = openResult.AssetTypes;
                 stopwatch.Stop();
 
                 result.Opened = true;

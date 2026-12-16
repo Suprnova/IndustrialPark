@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 
@@ -6,22 +5,18 @@ namespace IndustrialPark.Undo;
 
 public class AssetAddedAction : IReversibleAction
 {
-    public uint AssetID => AHDR.assetID;
+    public uint AssetID => Record.AssetID;
     public bool AssetRemoved => assetRemoved;
-    public byte[] AssetData => AHDR.data;
+    public byte[] AssetData => Record.Data;
 
     private AssetRepository assetRepository;
-    public readonly Section_AHDR AHDR;
-    private readonly Game game;
-    private readonly Platform platform;
+    public AssetRecord Record { get; private set; }
     private bool assetRemoved;
 
     public AssetAddedAction(ArchiveSession session, AssetRepository assetRepository, Asset asset, bool assetRemoved = false)
     {
         this.assetRepository = assetRepository;
-        AHDR = asset.BuildAHDR(session.Platform);
-        this.game = session.Game;
-        this.platform = session.Platform;
+        Record = AssetService.BuildAssetRecord(asset, session.Platform);
         this.assetRemoved = assetRemoved;
     }
 
@@ -43,22 +38,22 @@ public class AssetAddedAction : IReversibleAction
 
     private void AddAsset()
     {
-        var asset = AssetService.ConvertHeaderToAsset(AHDR, false, out _);
+        var asset = AssetService.ConvertRecordToAsset(Record, false, out _);
         assetRepository.Add(asset);
     }
 
     private void RemoveAsset()
     {
-        assetRepository.Remove(AHDR.assetID);
+        assetRepository.Remove(Record.AssetID);
     }
 
     public override string ToString()
     {
-        return $"Asset [{AHDR.assetID:X8}] {AHDR.ADBG.assetName} ({AssetTypeContainer.AssetTypeToString(Archives.Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.assetType))}) { (assetRemoved ? "removed" : "added") }";
+        return $"Asset [{Record.AssetID:X8}] {Record.AssetName} ({AssetTypeContainer.AssetTypeToString(Record.AssetType)}) {(assetRemoved ? "removed" : "added")}";
     }
 
     public void UpdateAssetData(byte[] data)
     {
-        AHDR.data = data;
+        Record = Record with { Data = data };
     }
 }

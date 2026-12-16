@@ -12,6 +12,57 @@ namespace IndustrialPark.Archives;
 
 public static class AssetService
 {
+    public static AssetRecord BuildAssetRecord(Asset asset, Platform platform) =>
+        new AssetRecord
+        {
+            AssetID = asset.assetID,
+            AssetType = asset.assetType,
+            Flags = asset.flags,
+            AssetName = asset.assetName,
+            AssetFileName = asset.assetFileName,
+            Checksum = asset.checksum,
+            CustomAssetTypeCode = asset.customAssetTypeCode,
+            Data = asset.Serialize(platform.Endianness()),
+            Game = asset.game,
+            Platform = platform
+        };
+
+    public static Asset ConvertRecordToAsset(AssetRecord record, bool testBuild, out AssetError error) =>
+        ConvertHeaderToAsset(ToAHDR(record), testBuild, out error);
+
+    internal static Section_AHDR ToAHDR(AssetRecord record)
+    {
+        var data = record.Data ?? [];
+        return new Section_AHDR(
+            record.AssetID,
+            Mappers.HipHopFileEnumMapper.ToHipHop(record.AssetType),
+            record.Flags,
+            new Section_ADBG(0, record.AssetName ?? "", record.AssetFileName ?? "", record.Checksum),
+            data,
+            Mappers.HipHopFileEnumMapper.ToHipHop(record.Game),
+            Mappers.HipHopFileEnumMapper.ToHipHop(record.Platform))
+        {
+            fileSize = data.Length,
+            plusValue = 0,
+            customAssetTypeCode = record.CustomAssetTypeCode
+        };
+    }
+
+    internal static AssetRecord FromAHDR(Section_AHDR ahdr) =>
+        new AssetRecord
+        {
+            AssetID = ahdr.assetID,
+            AssetType = Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.assetType),
+            Flags = ahdr.flags,
+            AssetName = ahdr.ADBG?.assetName ?? "",
+            AssetFileName = ahdr.ADBG?.assetFileName ?? "",
+            Checksum = ahdr.ADBG?.checksum ?? 0,
+            CustomAssetTypeCode = ahdr.customAssetTypeCode,
+            Data = ahdr.data ?? [],
+            Game = Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.Game),
+            Platform = Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.Platform)
+        };
+
     public static Asset ConvertHeaderToAsset(Section_AHDR AHDR, bool testBuild, out AssetError error)
     {
         var assetType = Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.assetType);
@@ -485,7 +536,7 @@ public static class AssetService
             var ahdrType = Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.assetType);
             if (IsRenderWareStream(ahdrType) && ChangeRWVersion.IsVersionMismatch(sessionPlatform, sessionGame, ahdrType, clipboard[i].rwVersion))
             {
-                AHDR.data = ChangeRWVersion.ChangeVersion(AHDR, ref targetVersion, ref rememberForAll);
+                AHDR.data = ChangeRWVersion.ChangeVersion(AHDR.ADBG.assetName, AHDR.data, ref targetVersion, ref rememberForAll);
             }
 
             uint previousAssetID = AHDR.assetID;

@@ -101,26 +101,30 @@ namespace IndustrialPark.ArchiveEditors
             Close();
         }
 
-        private List<Section_AHDR> BuildHeaders(Game game, Platform platform)
+        private List<AssetRecord> BuildRecords(Game game, Platform platform)
         {
-            List<Section_AHDR> headers = new List<Section_AHDR>();
+            List<AssetRecord> records = new List<AssetRecord>();
             for (int i = 0; i < assetNames.Count; i++)
             {
-                Section_ADBG ADBG = new Section_ADBG(0, assetNames[i], "", 0);
-                var header = Archives.Mappers.HipHopFileEnumMapper.CreateAHDR(Functions.BKDRHash(assetNames[i]), assetType, AHDRflags, ADBG, assetData[i], game, platform, assetType == AssetType.Custom ? customTypeText.Text : null);
-                header.fileSize = assetData[i].Length;
-                headers.Add(header);
+                records.Add(new AssetRecord(
+                    assetNames[i],
+                    assetType,
+                    AHDRflags,
+                    assetData[i],
+                    game,
+                    platform,
+                    customAssetTypeCode: assetType == AssetType.Custom ? customTypeText.Text : null));
             }
-            return headers;
+            return records;
         }
 
-        public static (List<Section_AHDR> AHDRs, bool overwrite) GetAssets(Game game, Platform platform)
+        public static (List<AssetRecord> Records, bool overwrite) GetAssets(Game game, Platform platform)
         {
             AddMultipleAssets a = new AddMultipleAssets();
             DialogResult d = a.ShowDialog();
             if (d == DialogResult.OK)
             {
-                return (a.BuildHeaders(game, platform), a.checkBoxOverwrite.Checked);
+                return (a.BuildRecords(game, platform), a.checkBoxOverwrite.Checked);
             }
             return (null, false);
         }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
@@ -15,33 +15,33 @@ namespace IndustrialPark.ArchiveEditors
 {
     public partial class ChangeRWVersion : Form
     {
-        public ChangeRWVersion(Section_AHDR ahdr)
+        public ChangeRWVersion(string assetName, byte[] data)
         {
             InitializeComponent();
-            Text = ahdr.ADBG.assetName;
-            labelCurVersion.Text = new RWVersion(BitConverter.ToInt32(ahdr.data.Skip(8).Take(4).ToArray())).ToString();
+            Text = assetName;
+            labelCurVersion.Text = new RWVersion(BitConverter.ToInt32(data.Skip(8).Take(4).ToArray())).ToString();
         }
 
-        public static byte[] ChangeVersion(Section_AHDR ahdr, ref RWVersion? targetVersion, ref bool rememberForAll)
+        public static byte[] ChangeVersion(string assetName, byte[] data, ref RWVersion? targetVersion, ref bool rememberForAll)
         {
             if (rememberForAll && targetVersion.HasValue)
             {
-                return ModifyVersion(ahdr.data, targetVersion.Value);
+                return ModifyVersion(data, targetVersion.Value);
             }
 
-            using (var dialog = new ChangeRWVersion(ahdr))
+            using (var dialog = new ChangeRWVersion(assetName, data))
             {
                 if (dialog.ShowDialog() == DialogResult.OK)
                 {
                     rememberForAll = dialog.checkBoxRemember.Checked;
                     targetVersion = dialog.TargetRWVersion;
-                    return ModifyVersion(ahdr.data, dialog.TargetRWVersion);
+                    return ModifyVersion(data, dialog.TargetRWVersion);
                 }
                 else
                 {
                     rememberForAll = dialog?.checkBoxRemember?.Checked ?? true;
                     targetVersion = RWVersion.Undefined;
-                    return ahdr.data;
+                    return data;
                 }
             }
         }

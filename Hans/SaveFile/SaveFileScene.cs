@@ -173,21 +173,22 @@ public static partial class SaveFileScene
         if (!File.Exists(path))
             throw new FileNotFoundException("A game archive required for room reporting was not found.", path);
 
-        var hip = HipFile.FromPath(path);
-        if (hip.game.ToDomain() != Game.BFBB || (hip.platform.ToDomain() != Platform.GameCube && hip.platform.ToDomain() != Platform.PS2))
-            throw new InvalidDataException($"Room reporting requires a BFBB GameCube or PS2 archive: {path}");
-
         // Only base-object types participate in zSceneSave.
         var types = AssetOrder.Keys.ToHashSet();
-        var ids = hip.DICT.ATOC.AHDRList.Where(a => types.Contains(a.assetType.ToDomain())).Select(a => a.assetID).ToHashSet();
-        hip.DICT.ATOC.AHDRList.RemoveAll(a => !ids.Contains(a.assetID));
-        foreach (var layer in hip.DICT.LTOC.LHDRList)
-            layer.assetIDlist.RemoveAll(id => !ids.Contains(id));
-        var archive = new Archive(hip, path, false, out var errors);
-        if (errors.Count != 0)
+        var openResult = Archive.Open(path, new ArchiveOpenOptions
+        {
+            ValidateMetadata = (game, platform) =>
+            {
+                if (game != Game.BFBB || (platform != Platform.GameCube && platform != Platform.PS2))
+                    throw new InvalidDataException($"Room reporting requires a BFBB GameCube or PS2 archive: {path}");
+            },
+            AssetTypeFilter = types.Contains
+        });
+
+        if (openResult.Errors.Count != 0)
             throw new InvalidDataException($"Unable to decode report assets in {path}: " +
-                string.Join("; ", errors.Select(e => $"{e.assetName}: {e.reason} {e.exception}")));
-        return archive;
+                string.Join("; ", openResult.Errors.Select(e => $"{e.assetName}: {e.reason} {e.exception}")));
+        return openResult.Archive;
     }
 
     private static IEnumerable<Asset> GetAssetsInLoadOrder(Archive archive)

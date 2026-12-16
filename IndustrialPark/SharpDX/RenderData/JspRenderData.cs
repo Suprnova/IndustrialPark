@@ -1,4 +1,4 @@
-﻿using SharpDX;
+using SharpDX;
 using System.Runtime.InteropServices;
 
 namespace IndustrialPark.RenderData;
@@ -22,10 +22,22 @@ public struct JspRenderData
     public float FogEnd;
 
     [FieldOffset(0x68)]
-    public bool FogEnable;
+    private int _fogEnable;
+
+    public bool FogEnable
+    {
+        readonly get => _fogEnable != 0;
+        set => _fogEnable = value ? 1 : 0;
+    }
 
     [FieldOffset(0x6C)]
-    public bool VertexColorEnable;
+    private int _vertexColorEnable;
+
+    public bool VertexColorEnable
+    {
+        readonly get => _vertexColorEnable != 0;
+        set => _vertexColorEnable = value ? 1 : 0;
+    }
 
     [FieldOffset(0x70)]
     public Vector4 SelectedObjectColor;
@@ -34,5 +46,11 @@ public struct JspRenderData
     public float AlphaDiscard;
 
     [FieldOffset(0x84)]
-    public bool LightmapEnable;
+    private int _lightmapEnable;
+
+    public bool LightmapEnable
+    {
+        readonly get => _lightmapEnable != 0;
+        set => _lightmapEnable = value ? 1 : 0;
+    }
 }
