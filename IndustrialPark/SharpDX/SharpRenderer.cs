@@ -777,6 +777,8 @@ public class SharpRenderer : IDisposable
         if (!AssetFOG.DontRender && Fog != null)
             Camera.FarPlane = (float)Fog.EndDistance;
 
+        frameLighting = FrameLightingData.Create(Fog, AssetFOG.DontRender, AssetLKIT.SceneLightKit, AssetLKIT.DontRender);
+
         if (isDrawingUI)
         {
             viewProjection = Matrix.OrthoOffCenterRH(0, 640, -480, 0, -Camera.FarPlane, Camera.FarPlane);
@@ -800,7 +802,6 @@ public class SharpRenderer : IDisposable
 
             device.SetFillModeDefault();
             WidgetAlpha = 0.5f;
-            frameLighting = FrameLightingData.Create(Fog, AssetFOG.DontRender, AssetLKIT.SceneLightKit, AssetLKIT.DontRender);
 
             var jspNodes = new List<(AssetJSP Asset, int AtomicIndex, xJSPNodeInfo[] NodeInfos)>();
             foreach (var a in Assets.GetRenderableJSPs())
