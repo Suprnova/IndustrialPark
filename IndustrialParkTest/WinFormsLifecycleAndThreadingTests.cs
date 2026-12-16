@@ -234,6 +234,7 @@ public class WinFormsLifecycleAndThreadingTests
 
                 using (var buildIso = new BuildISO())
                 {
+                    buildIso.Show();
                     var gameDirBox = (ComboBox)gameDirBoxField.GetValue(buildIso);
                     Assert.NotNull(gameDirBox);
 

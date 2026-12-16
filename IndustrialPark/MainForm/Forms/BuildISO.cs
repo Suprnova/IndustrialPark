@@ -129,7 +129,7 @@ namespace IndustrialPark
             treeView1.BeginUpdate();
             treeView1.Nodes.Clear();
             treeView1.Nodes.Add(CreateDirectoryNode(currentDirectory));
-            treeView1.TopNode.Expand();
+            treeView1.TopNode?.Expand();
             treeView1.EndUpdate();
 
             CalculateTotalISOSize();
