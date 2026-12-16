@@ -1,58 +1,111 @@
-﻿using IndustrialPark.Assets;
+using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Linq;
 
 namespace IndustrialPark.ArchiveEditors;
 
 public class AssetSelectionManager
 {
-    public ObservableCollection<Asset> SelectedAssets { get; private set; }
+    private readonly HashSet<Asset> selectedAssets = new();
 
-    public IEnumerable<uint> SelectedAssetIDs => SelectedAssets.Select(a => a.assetID);
+    public IReadOnlySet<Asset> SelectedAssets => selectedAssets;
 
-    public int SelectedAssetCount => SelectedAssets.Count;
+    public event Action SelectionChanged;
 
-    public AssetSelectionManager() 
+    public IEnumerable<uint> SelectedAssetIDs => selectedAssets.Select(a => a.assetID);
+
+    public int SelectedAssetCount => selectedAssets.Count;
+
+    public AssetSelectionManager()
     {
-        SelectedAssets = new ObservableCollection<Asset>();
     }
 
-    private void SetSelected(Asset asset)
+    private bool SelectAssetCore(Asset asset)
     {
         asset.isSelected = true;
-        if (!SelectedAssets.Contains(asset))
-            SelectedAssets.Add(asset);
+        if (!selectedAssets.Add(asset))
+            return false;
+
         if (asset is AssetRWTX)
-            Program.TextureManager.SelectedTextures.Add(asset.assetName.Replace(".rw3", "", StringComparison.InvariantCultureIgnoreCase));
+            Program.TextureManager?.SelectedTextures.Add(asset.assetName.Replace(".rw3", "", StringComparison.InvariantCultureIgnoreCase));
+
+        return true;
     }
 
     public void SetSelected(params IEnumerable<Asset> assets)
     {
-        UnselectAll(except: assets.Select(a => a.assetID));
-        foreach (var asset in assets)
-            SetSelected(asset);
+        if (assets == null)
+        {
+            UnselectAll();
+            return;
+        }
+
+        var targetAssets = assets as IReadOnlyCollection<Asset> ?? assets.ToList();
+        var targetIDs = new HashSet<uint>(targetAssets.Count);
+        foreach (var asset in targetAssets)
+            targetIDs.Add(asset.assetID);
+
+        bool changed = UnselectAllCore(targetIDs);
+        foreach (var asset in targetAssets)
+            changed |= SelectAssetCore(asset);
+
+        if (changed)
+            SelectionChanged?.Invoke();
     }
 
-    private void Unselect(Asset asset)
+    private bool UnselectAssetCore(Asset asset)
     {
         asset.isSelected = false;
         if (asset is AssetRWTX)
-            Program.TextureManager.SelectedTextures.Remove(asset.assetName.Replace(".rw3", "", StringComparison.InvariantCultureIgnoreCase));
-        SelectedAssets.Remove(asset);
+            Program.TextureManager?.SelectedTextures.Remove(asset.assetName.Replace(".rw3", "", StringComparison.InvariantCultureIgnoreCase));
+        return selectedAssets.Remove(asset);
     }
 
     public void Unselect(params IEnumerable<Asset> assets)
     {
-        foreach (var asset in assets.Where(a => a.isSelected))
-            Unselect(asset);
+        if (assets == null)
+            return;
+
+        bool changed = false;
+        foreach (var asset in assets)
+        {
+            if (asset.isSelected)
+                changed |= UnselectAssetCore(asset);
+        }
+
+        if (changed)
+            SelectionChanged?.Invoke();
+    }
+
+    private bool UnselectAllCore(HashSet<uint> except)
+    {
+        if (selectedAssets.Count == 0)
+            return false;
+
+        List<Asset> toRemove = null;
+        foreach (var asset in selectedAssets)
+        {
+            if (except == null || !except.Contains(asset.assetID))
+            {
+                toRemove ??= new List<Asset>();
+                toRemove.Add(asset);
+            }
+        }
+
+        if (toRemove == null)
+            return false;
+
+        foreach (var asset in toRemove)
+            UnselectAssetCore(asset);
+
+        return true;
     }
 
     public void UnselectAll(IEnumerable<uint> except = null)
     {
-        except = except?.ToHashSet();
-        foreach (var asset in SelectedAssets.Where(a => except == null || !except.Contains(a.assetID)).ToList())
-            Unselect(asset);
+        var exceptSet = except == null ? null : except as HashSet<uint> ?? except.ToHashSet();
+        if (UnselectAllCore(exceptSet))
+            SelectionChanged?.Invoke();
     }
 }

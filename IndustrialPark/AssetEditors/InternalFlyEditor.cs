@@ -1,4 +1,4 @@
-﻿using IndustrialPark.Assets;
+using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
 using System.Windows.Forms;
@@ -41,12 +41,24 @@ namespace IndustrialPark.ArchiveEditors
 
         private void UpdateListbox()
         {
-            listBoxFlyEntries.Items.Clear();
+            var frames = asset.Frames;
             maxFrame = 0;
-            foreach (FlyFrame entry in asset.Frames)
+            foreach (FlyFrame entry in frames)
             {
-                listBoxFlyEntries.Items.Add(entry);
-                maxFrame = entry.FrameNumber > maxFrame ? entry.FrameNumber : maxFrame;
+                if (entry.FrameNumber > maxFrame)
+                    maxFrame = entry.FrameNumber;
+            }
+
+            listBoxFlyEntries.BeginUpdate();
+            try
+            {
+                listBoxFlyEntries.Items.Clear();
+                if (frames.Length > 0)
+                    listBoxFlyEntries.Items.AddRange(frames);
+            }
+            finally
+            {
+                listBoxFlyEntries.EndUpdate();
             }
         }
 
