@@ -8,7 +8,7 @@ namespace IndustrialPark.Assets
     {
         protected const string categoryName = "\t\tDynamic";
         public override AssetKind AssetKind => AssetKind.FromDynamic(Type);
-        public override string TypeString => Type.ToString();
+        public override string TypeString => System.Enum.IsDefined(Type) ? Type.ToString() : LegacyAssetNameTable.GetLegacyName(AssetKind);
 
         [Category(categoryName)]
         public DynamicKind Type { get; private set; }
