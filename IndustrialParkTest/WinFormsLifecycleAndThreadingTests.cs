@@ -156,6 +156,7 @@ public class WinFormsLifecycleAndThreadingTests
             {
                 var renderer = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
                 renderer.Camera = new SharpCamera();
+                renderer.Camera.Reset();
                 Program.Renderer = renderer;
                 Program.MainForm = null;
 
@@ -173,6 +174,7 @@ public class WinFormsLifecycleAndThreadingTests
                     {
                         viewConfig.Show();
                         renderer.Camera.SetPosition(new Vector3(i, i * 2, i * 3));
+                        renderer.Camera.Yaw = i;
                         Application.DoEvents();
                         viewConfig.Hide();
                         Application.DoEvents();
