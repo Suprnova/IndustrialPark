@@ -1,5 +1,6 @@
 using IndustrialPark.Assets;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
@@ -46,14 +47,15 @@ public class AssetReferencePropertyGrid : PropertyGrid
         });
     }
 
-    private static IEnumerable<GridItem> VisibleItems(GridItem parent)
+    private static readonly ConcurrentDictionary<(Type ComponentType, string PropertyName), bool> validReferenceRequiredCache = new();
+
+    private static void CollectVisibleItems(GridItem parent, List<GridItem> items)
     {
         foreach (GridItem item in parent.GridItems)
         {
-            yield return item;
+            items.Add(item);
             if (item.Expanded)
-                foreach (GridItem child in VisibleItems(item))
-                    yield return child;
+                CollectVisibleItems(item, items);
         }
     }
 
@@ -68,19 +70,30 @@ public class AssetReferencePropertyGrid : PropertyGrid
         required && assetID == 0 ? ReferenceState.RequiredZero :
         AssetReferenceDisplay.IsMissing(assetID) ? ReferenceState.NotLoaded : ReferenceState.Normal;
 
+    private static bool IsValidReferenceRequired(PropertyDescriptor property, AttributeCollection attributes)
+    {
+        if (attributes[typeof(ValidReferenceRequiredAttribute)] == null)
+            return false;
+
+        // TypeDescriptor merges base property attributes even when AttributeUsage.Inherited is false.
+        return validReferenceRequiredCache.GetOrAdd((property.ComponentType, property.Name), static key =>
+            key.ComponentType.GetProperty(key.PropertyName) is not PropertyInfo declaration
+            || declaration.IsDefined(typeof(ValidReferenceRequiredAttribute), inherit: false));
+    }
+
     private ReferenceState GetReferenceState(GridItem item)
     {
-        if (item.PropertyDescriptor?.Attributes[typeof(IgnoreReferenceDisplayAttribute)] != null)
+        PropertyDescriptor itemProperty = item?.PropertyDescriptor;
+        if (itemProperty == null || itemProperty.PropertyType != typeof(AssetID))
             return ReferenceState.Normal;
 
-        bool required = item.PropertyDescriptor?.Attributes[typeof(ValidReferenceRequiredAttribute)] != null;
-        // TypeDescriptor merges base property attributes even when AttributeUsage.Inherited is false.
-        if (required && item.PropertyDescriptor.ComponentType.GetProperty(item.PropertyDescriptor.Name) is PropertyInfo declaration)
-            required = declaration.IsDefined(typeof(ValidReferenceRequiredAttribute), inherit: false);
+        AttributeCollection attributes = itemProperty.Attributes;
+        if (attributes[typeof(IgnoreReferenceDisplayAttribute)] != null)
+            return ReferenceState.Normal;
+
+        bool required = IsValidReferenceRequired(itemProperty, attributes);
         if (item.Value is AssetID assetID)
             return GetReferenceState(assetID, required);
-        if (item.PropertyDescriptor?.PropertyType != typeof(AssetID))
-            return ReferenceState.Normal;
 
         var path = new Stack<string>();
         for (GridItem current = item; current != null; current = current.Parent)
@@ -121,18 +134,27 @@ public class AssetReferencePropertyGrid : PropertyGrid
     {
         private readonly AssetReferencePropertyGrid owner;
         private readonly Control view;
-        private readonly PropertyInfo labelWidth;
+        private readonly Func<int> getLabelWidth;
         private readonly ToolTip referenceToolTip = new();
         private readonly List<Rectangle> missingBounds = [];
+        private readonly List<GridItem> visibleItems = [];
         private Point? mouseLocation;
+        private TextBox editControl;
+        private SolidBrush missingBrush;
+        private Color missingBrushColor;
+        private Font boldFont;
+        private Font boldFontSource;
 
         internal ReferenceGridWindow(AssetReferencePropertyGrid owner, Control view)
         {
             this.owner = owner;
             this.view = view;
             // WinForms has no per-row paint event. Only the splitter geometry requires its internal grid view.
-            labelWidth = view.GetType().GetProperty("LabelWidth", BindingFlags.Instance | BindingFlags.Public)
+            PropertyInfo labelWidthProperty = view.GetType().GetProperty("LabelWidth", BindingFlags.Instance | BindingFlags.Public)
                 ?? throw new MissingMemberException(view.GetType().FullName, "LabelWidth");
+            MethodInfo labelWidthGetter = labelWidthProperty.GetGetMethod()
+                ?? throw new MissingMemberException(view.GetType().FullName, "LabelWidth");
+            getLabelWidth = (Func<int>)Delegate.CreateDelegate(typeof(Func<int>), view, labelWidthGetter);
             AssignHandle(view.Handle);
             view.MouseMove += ViewMouseMove;
             view.MouseLeave += ViewMouseLeave;
@@ -143,7 +165,62 @@ public class AssetReferencePropertyGrid : PropertyGrid
             view.MouseMove -= ViewMouseMove;
             view.MouseLeave -= ViewMouseLeave;
             referenceToolTip.Dispose();
+            missingBrush?.Dispose();
+            missingBrush = null;
+            boldFont?.Dispose();
+            boldFont = null;
+            boldFontSource = null;
+            editControl = null;
+            visibleItems.Clear();
             ReleaseHandle();
+        }
+
+        private TextBox GetEditControl()
+        {
+            if (editControl != null && !editControl.IsDisposed && editControl.Parent == view)
+                return editControl;
+
+            editControl = null;
+            ControlCollection controls = view.Controls;
+            for (int i = 0; i < controls.Count; i++)
+            {
+                if (controls[i] is TextBox textBox && !textBox.IsDisposed)
+                {
+                    editControl = textBox;
+                    break;
+                }
+            }
+            return editControl;
+        }
+
+        private Brush GetBackgroundBrush(ReferenceState state)
+        {
+            if (state == ReferenceState.RequiredZero)
+                return Brushes.Red;
+
+            Color missingColor = AssetReferenceDisplay.MissingBackColor;
+            if (missingBrush == null || missingBrushColor != missingColor)
+            {
+                missingBrush?.Dispose();
+                missingBrush = new SolidBrush(missingColor);
+                missingBrushColor = missingColor;
+            }
+            return missingBrush;
+        }
+
+        private Font GetBoldFont()
+        {
+            Font sourceFont = owner.Font;
+            if (sourceFont.Bold)
+                return sourceFont;
+
+            if (boldFont == null || !ReferenceEquals(boldFontSource, sourceFont))
+            {
+                boldFont?.Dispose();
+                boldFont = new Font(sourceFont, sourceFont.Style | FontStyle.Bold);
+                boldFontSource = sourceFont;
+            }
+            return boldFont;
         }
 
         private void ViewMouseMove(object sender, MouseEventArgs e)
@@ -192,10 +269,11 @@ public class AssetReferencePropertyGrid : PropertyGrid
             }
             while (root.Parent != null)
                 root = root.Parent;
-            GridItem[] items = VisibleItems(root).ToArray();
+            visibleItems.Clear();
+            CollectVisibleItems(root, visibleItems);
             AccessibleObject accessible = view.AccessibilityObject;
-            int valueLeft = (int)labelWidth.GetValue(view);
-            TextBox edit = view.Controls.OfType<TextBox>().FirstOrDefault();
+            int valueLeft = getLabelWidth();
+            TextBox edit = GetEditControl();
 
             if (edit != null)
             {
@@ -208,7 +286,9 @@ public class AssetReferencePropertyGrid : PropertyGrid
                     edit.BackColor = state == ReferenceState.RequiredZero ? Color.Red : AssetReferenceDisplay.MissingBackColor;
                     edit.ForeColor = state == ReferenceState.RequiredZero ? Color.White : AssetReferenceDisplay.MissingForeColor;
                 }
-                else if (edit.BackColor == AssetReferenceDisplay.MissingBackColor || edit.BackColor == Color.Red)
+                else if (edit.BackColor == AssetReferenceDisplay.MissingBackColor
+                    || edit.BackColor == Color.Red
+                    || (missingBrush != null && edit.BackColor == missingBrushColor))
                 {
                     edit.BackColor = owner.ViewBackColor;
                     edit.ForeColor = owner.SelectedGridItem.PropertyDescriptor?.IsReadOnly == true
@@ -216,10 +296,15 @@ public class AssetReferencePropertyGrid : PropertyGrid
                 }
             }
 
-            for (int index = 0; index < items.Length; index++)
+            TextFormatFlags format = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+            if (owner.RightToLeft == RightToLeft.Yes)
+                format |= TextFormatFlags.RightToLeft | TextFormatFlags.Right;
+
+            for (int index = 0; index < visibleItems.Count; index++)
             {
-                GridItem item = items[index];
-                Rectangle screenBounds = accessible.GetChild(index)?.Bounds ?? Rectangle.Empty;
+                GridItem item = visibleItems[index];
+                AccessibleObject child = accessible.GetChild(index);
+                Rectangle screenBounds = child?.Bounds ?? Rectangle.Empty;
                 if (screenBounds.IsEmpty)
                     continue;
                 Rectangle row = view.RectangleToClient(screenBounds);
@@ -234,9 +319,7 @@ public class AssetReferencePropertyGrid : PropertyGrid
 
                 if (state == ReferenceState.NotLoaded)
                     missingBounds.Add(valueBounds);
-                using var background = new SolidBrush(
-                    state == ReferenceState.RequiredZero ? Color.Red : AssetReferenceDisplay.MissingBackColor);
-                graphics.FillRectangle(background, valueBounds);
+                graphics.FillRectangle(GetBackgroundBrush(state), valueBounds);
                 valueBounds.X += 2;
                 valueBounds.Width -= 2;
                 GridItem parent = item.Parent;
@@ -246,11 +329,7 @@ public class AssetReferencePropertyGrid : PropertyGrid
                 if (component is ICustomTypeDescriptor descriptor)
                     component = descriptor.GetPropertyOwner(item.PropertyDescriptor);
                 bool bold = component != null && item.PropertyDescriptor?.ShouldSerializeValue(component) == true;
-                using var boldFont = bold ? new Font(owner.Font, owner.Font.Style | FontStyle.Bold) : null;
-                TextFormatFlags format = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
-                if (owner.RightToLeft == RightToLeft.Yes)
-                    format |= TextFormatFlags.RightToLeft | TextFormatFlags.Right;
-                TextRenderer.DrawText(graphics, accessible.GetChild(index).Value, boldFont ?? owner.Font, valueBounds,
+                TextRenderer.DrawText(graphics, child.Value, bold ? GetBoldFont() : owner.Font, valueBounds,
                     state == ReferenceState.RequiredZero ? Color.White : AssetReferenceDisplay.MissingForeColor, format);
             }
             UpdateToolTip();

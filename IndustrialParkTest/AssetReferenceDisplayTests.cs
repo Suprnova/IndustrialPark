@@ -499,6 +499,97 @@ public class AssetReferenceDisplayTests
         });
     }
 
+    [Fact]
+    public void DynamicPropertyCachesAndInvalidatesAttributesAndIsolatesTypeMetadata()
+    {
+        var first = new DynamicTypeDescriptor(typeof(ReferenceProperties));
+        first.RemoveProperty(nameof(ReferenceProperties.Number));
+        var second = new DynamicTypeDescriptor(typeof(ReferenceProperties));
+
+        Assert.Null(first.Properties[nameof(ReferenceProperties.Number)]);
+        Assert.NotNull(second.Properties[nameof(ReferenceProperties.Number)]);
+
+        var descriptor = DynamicTypeDescriptor.Create(new ReferenceProperties());
+        var property = Assert.IsType<DynamicTypeDescriptor.DynamicProperty>(
+            descriptor.Properties[nameof(ReferenceProperties.Ignored)]);
+        PropertyDescriptor original = descriptor.OriginalProperties[nameof(ReferenceProperties.Ignored)];
+
+        AttributeCollection initial = property.Attributes;
+        Assert.Same(original.Attributes, initial);
+        Assert.Same(initial, property.Attributes);
+        Assert.NotNull(initial[typeof(IgnoreReferenceDisplayAttribute)]);
+
+        // Inspecting AttributesList without mutating should preserve the cached collection.
+        Assert.True(property.AttributesList.Count > 0);
+        Assert.Same(initial, property.Attributes);
+
+        var addedDescription = new DescriptionAttribute("custom description");
+        property.AttributesList.Add(addedDescription);
+        AttributeCollection afterAdd = property.Attributes;
+        Assert.NotSame(initial, afterAdd);
+        Assert.Same(afterAdd, property.Attributes);
+        Assert.Same(addedDescription, afterAdd[typeof(DescriptionAttribute)]);
+
+        property.RemoveAttributesOfType<DescriptionAttribute>();
+        AttributeCollection afterRemove = property.Attributes;
+        Assert.NotSame(afterAdd, afterRemove);
+        Assert.Same(afterRemove, property.Attributes);
+        Assert.Equal(DescriptionAttribute.Default, afterRemove[typeof(DescriptionAttribute)]);
+    }
+
+    [Fact]
+    public void DynamicPropertyWrapsPropertiesLazilyWithoutEagerGetValue()
+    {
+        var host = new LazyPropertyHost();
+        DynamicTypeDescriptor descriptor = DynamicTypeDescriptor.Create(host);
+
+        Assert.Equal(0, host.GetterCallCount);
+
+        PropertyDescriptor property = descriptor.Properties[nameof(LazyPropertyHost.LazyValue)];
+        Assert.NotNull(property);
+        Assert.Equal(42, property.GetValue(host));
+        Assert.Equal(1, host.GetterCallCount);
+    }
+
+    [Fact]
+    public void PropertyGridUpdatesCachedResourcesAcrossThemeAndFontChanges()
+    {
+        RunOnSta(() =>
+        {
+            Program.IsDarkMode = false;
+            var properties = new ReferenceProperties { Reference = "missing_reference" };
+            using var form = new TestForm();
+            using var grid = new AssetReferencePropertyGrid { Dock = DockStyle.Fill, PropertySort = PropertySort.NoSort };
+            form.Controls.Add(grid);
+            grid.SelectedObject = DynamicTypeDescriptor.Create(properties);
+            form.Show();
+            Application.DoEvents();
+
+            Color lightMissing = Color.Yellow;
+            Color darkMissing = Color.FromArgb(110, 95, 0);
+
+            Assert.Equal(lightMissing.ToArgb(), ValueBackground(grid, nameof(ReferenceProperties.Reference)).ToArgb());
+
+            Program.IsDarkMode = true;
+            grid.Refresh();
+            Application.DoEvents();
+            Assert.Equal(darkMissing.ToArgb(), ValueBackground(grid, nameof(ReferenceProperties.Reference)).ToArgb());
+
+            using var largerFont = new Font(grid.Font.FontFamily, grid.Font.Size + 2f);
+            grid.Font = largerFont;
+            grid.Refresh();
+            Application.DoEvents();
+            Assert.Equal(darkMissing.ToArgb(), ValueBackground(grid, nameof(ReferenceProperties.Reference)).ToArgb());
+
+            Program.IsDarkMode = false;
+            using var boldFont = new Font(grid.Font.FontFamily, grid.Font.Size, FontStyle.Bold);
+            grid.Font = boldFont;
+            grid.Refresh();
+            Application.DoEvents();
+            Assert.Equal(lightMissing.ToArgb(), ValueBackground(grid, nameof(ReferenceProperties.Reference)).ToArgb());
+        });
+    }
+
     private static void AssertGridToolTip(AssetReferencePropertyGrid grid, string propertyName, string expected,
         bool movePointer = true)
     {
@@ -609,6 +700,20 @@ public class AssetReferenceDisplayTests
     public sealed class OptionalReferenceOverride : RequiredReferenceBase
     {
         public override AssetID Reference { get; set; }
+    }
+
+    public sealed class LazyPropertyHost
+    {
+        public int GetterCallCount { get; private set; }
+
+        public int LazyValue
+        {
+            get
+            {
+                GetterCallCount++;
+                return 42;
+            }
+        }
     }
 
     public sealed class RequiredReferenceProperties

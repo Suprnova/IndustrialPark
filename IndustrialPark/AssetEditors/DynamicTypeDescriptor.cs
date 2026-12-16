@@ -1,6 +1,8 @@
-﻿using IndustrialPark.Assets;
+using IndustrialPark.Assets;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Drawing.Design;
 
@@ -29,47 +31,74 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
     {
     }
 
+    private static readonly ConcurrentDictionary<Type, TypeMetadata> _typeMetadataCache = new();
+
+    private sealed class TypeMetadata
+    {
+        public TypeConverter TypeConverter { get; }
+        public EventDescriptor DefaultEvent { get; }
+        public PropertyDescriptor DefaultProperty { get; }
+        public EventDescriptorCollection Events { get; }
+        public PropertyDescriptorCollection OriginalProperties { get; }
+        public PropertyDescriptor[] BrowsableProperties { get; }
+        public AttributeCollection Attributes { get; }
+        public Dictionary<Type, object> Editors { get; }
+
+        public TypeMetadata(Type type)
+        {
+            TypeConverter = TypeDescriptor.GetConverter(type);
+            DefaultEvent = TypeDescriptor.GetDefaultEvent(type);
+            DefaultProperty = TypeDescriptor.GetDefaultProperty(type);
+            Events = TypeDescriptor.GetEvents(type);
+
+            List<PropertyDescriptor> normalProperties = new List<PropertyDescriptor>();
+            OriginalProperties = TypeDescriptor.GetProperties(type);
+            foreach (PropertyDescriptor property in OriginalProperties)
+            {
+                if (!property.IsBrowsable)
+                    continue;
+
+                normalProperties.Add(property);
+            }
+            BrowsableProperties = normalProperties.ToArray();
+
+            Attributes = TypeDescriptor.GetAttributes(type);
+
+            Editors = new Dictionary<Type, object>();
+            object editor = TypeDescriptor.GetEditor(type, typeof(UITypeEditor));
+            if (editor != null)
+            {
+                Editors.Add(typeof(UITypeEditor), editor);
+            }
+            editor = TypeDescriptor.GetEditor(type, typeof(ComponentEditor));
+            if (editor != null)
+            {
+                Editors.Add(typeof(ComponentEditor), editor);
+            }
+            editor = TypeDescriptor.GetEditor(type, typeof(InstanceCreationEditor));
+            if (editor != null)
+            {
+                Editors.Add(typeof(InstanceCreationEditor), editor);
+            }
+        }
+    }
+
     public DynamicTypeDescriptor(Type type)
     {
         if (type == null)
             throw new ArgumentNullException("type");
 
+        TypeMetadata metadata = _typeMetadataCache.GetOrAdd(type, static t => new TypeMetadata(t));
+
         _type = type;
-        _typeConverter = TypeDescriptor.GetConverter(type);
-        _defaultEvent = TypeDescriptor.GetDefaultEvent(type);
-        _defaultProperty = TypeDescriptor.GetDefaultProperty(type);
-        _events = TypeDescriptor.GetEvents(type);
-
-        List<PropertyDescriptor> normalProperties = new List<PropertyDescriptor>();
-        OriginalProperties = TypeDescriptor.GetProperties(type);
-        foreach (PropertyDescriptor property in OriginalProperties)
-        {
-            if (!property.IsBrowsable)
-                continue;
-
-            normalProperties.Add(property);
-
-        }
-        Properties = new PropertyDescriptorCollection(normalProperties.ToArray());
-
-        _attributes = TypeDescriptor.GetAttributes(type);
-
-        _editors = new Dictionary<Type, object>();
-        object editor = TypeDescriptor.GetEditor(type, typeof(UITypeEditor));
-        if (editor != null)
-        {
-            _editors.Add(typeof(UITypeEditor), editor);
-        }
-        editor = TypeDescriptor.GetEditor(type, typeof(ComponentEditor));
-        if (editor != null)
-        {
-            _editors.Add(typeof(ComponentEditor), editor);
-        }
-        editor = TypeDescriptor.GetEditor(type, typeof(InstanceCreationEditor));
-        if (editor != null)
-        {
-            _editors.Add(typeof(InstanceCreationEditor), editor);
-        }
+        _typeConverter = metadata.TypeConverter;
+        _defaultEvent = metadata.DefaultEvent;
+        _defaultProperty = metadata.DefaultProperty;
+        _events = metadata.Events;
+        OriginalProperties = metadata.OriginalProperties;
+        Properties = new PropertyDescriptorCollection((PropertyDescriptor[])metadata.BrowsableProperties.Clone());
+        _attributes = metadata.Attributes;
+        _editors = metadata.Editors;
     }
 
     public T GetPropertyValue<T>(string name, T defaultValue)
@@ -144,7 +173,44 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
         private string _displayName;
         private string _description;
         private string _category;
-        private List<Attribute> _attributes = new List<Attribute>();
+        private List<Attribute> _attributes;
+        private InvalidatingAttributeList _attributesList;
+        private AttributeCollection _cachedAttributes;
+
+        private sealed class InvalidatingAttributeList : Collection<Attribute>
+        {
+            private readonly Action _onChanged;
+
+            public InvalidatingAttributeList(Action onChanged, IList<Attribute> items)
+                : base(items)
+            {
+                _onChanged = onChanged;
+            }
+
+            protected override void ClearItems()
+            {
+                base.ClearItems();
+                _onChanged();
+            }
+
+            protected override void InsertItem(int index, Attribute item)
+            {
+                base.InsertItem(index, item);
+                _onChanged();
+            }
+
+            protected override void RemoveItem(int index)
+            {
+                base.RemoveItem(index);
+                _onChanged();
+            }
+
+            protected override void SetItem(int index, Attribute item)
+            {
+                base.SetItem(index, item);
+                _onChanged();
+            }
+        }
 
         public event PropertyChangedEventHandler PropertyChanged;
 
@@ -154,6 +220,15 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
             _descriptor = descriptor;
             _type = type;
             Value = value;
+            if (attrs != null && attrs.Length > 0)
+            {
+                _attributes = new List<Attribute>(attrs);
+                _cachedAttributes = new AttributeCollection(attrs);
+            }
+            else
+            {
+                _cachedAttributes = AttributeCollection.Empty;
+            }
             DefaultValueAttribute def = DynamicTypeDescriptor.GetAttribute<DefaultValueAttribute>(Attributes);
             if (def == null)
             {
@@ -164,53 +239,84 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
                 _hasDefaultValue = true;
                 _defaultValue = def.Value;
             }
-            if (attrs != null)
-            {
-                foreach (Attribute att in attrs)
-                {
-                    _attributes.Add(att);
-                }
-            }
-        }
-
-        internal static Attribute[] GetAttributes(PropertyDescriptor existing)
-        {
-            List<Attribute> atts = new List<Attribute>();
-            foreach (Attribute a in existing.Attributes)
-            {
-                atts.Add(a);
-            }
-            return atts.ToArray();
         }
 
         internal DynamicProperty(DynamicTypeDescriptor descriptor, PropertyDescriptor existing, object component)
-            : this(descriptor, existing.PropertyType, existing.GetValue(component), existing.Name, GetAttributes(existing))
+            : base(existing)
         {
+            _descriptor = descriptor;
             _existing = existing;
+            _type = existing.PropertyType;
+        }
+
+        private void InvalidateAttributes()
+        {
+            _cachedAttributes = null;
+        }
+
+        private InvalidatingAttributeList EnsureAttributesList()
+        {
+            if (_attributesList != null)
+                return _attributesList;
+
+            if (_attributes == null)
+            {
+                _attributes = new List<Attribute>();
+                if (_existing != null)
+                {
+                    foreach (Attribute att in _existing.Attributes)
+                    {
+                        _attributes.Add(att);
+                    }
+                    _cachedAttributes = _existing.Attributes;
+                }
+            }
+
+            _attributesList = new InvalidatingAttributeList(InvalidateAttributes, _attributes);
+            return _attributesList;
         }
 
         public void RemoveAttributesOfType<T>() where T : Attribute
         {
-            List<Attribute> remove = new List<Attribute>();
-            foreach (Attribute att in _attributes)
+            if (_attributes == null)
             {
-                if (typeof(T).IsAssignableFrom(att.GetType()))
+                if (_existing == null)
+                    return;
+
+                bool hasMatch = false;
+                foreach (Attribute att in _existing.Attributes)
                 {
-                    remove.Add(att);
+                    if (typeof(T).IsAssignableFrom(att.GetType()))
+                    {
+                        hasMatch = true;
+                        break;
+                    }
+                }
+                if (!hasMatch)
+                    return;
+
+                EnsureAttributesList();
+            }
+
+            bool removed = false;
+            for (int i = _attributes.Count - 1; i >= 0; i--)
+            {
+                if (typeof(T).IsAssignableFrom(_attributes[i].GetType()))
+                {
+                    _attributes.RemoveAt(i);
+                    removed = true;
                 }
             }
 
-            foreach (Attribute att in remove)
-            {
-                _attributes.Remove(att);
-            }
+            if (removed)
+                InvalidateAttributes();
         }
 
         public IList<Attribute> AttributesList
         {
             get
             {
-                return _attributes;
+                return EnsureAttributesList();
             }
         }
 
@@ -218,7 +324,16 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
         {
             get
             {
-                return new AttributeCollection(_attributes.ToArray());
+                if (_cachedAttributes != null)
+                    return _cachedAttributes;
+
+                if (_attributes == null && _existing != null)
+                    return _existing.Attributes;
+
+                _cachedAttributes = _attributes == null || _attributes.Count == 0
+                    ? AttributeCollection.Empty
+                    : new AttributeCollection(_attributes.ToArray());
+                return _cachedAttributes;
             }
         }
 
