@@ -320,6 +320,204 @@ public class EvilHopContainerAdapterTests : IDisposable
         Assert.Equal(custom.data, loadedCustom.data);
     }
 
+    [Theory]
+    [InlineData(GameVersion.N100F, Platform.PlayStation2, true, true)]
+    [InlineData(GameVersion.BFBB, Platform.PlayStation2, true, false)]
+    [InlineData(GameVersion.BFBB, Platform.GameCube, false, true)]
+    [InlineData(GameVersion.Incredibles, Platform.PlayStation2, true, true)]
+    [InlineData(GameVersion.ROTU, Platform.GameCube, false, false)]
+    [InlineData(GameVersion.Ratatouille, Platform.PlayStation2, true, true)]
+    public void AdapterIniExportMatchesHipFileAndLoadsHipFileIniAcrossGamesAndModes(
+        GameVersion game,
+        Platform platform,
+        bool multiFolder,
+        bool alphabetical)
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var hipGame = HipHopFileEnumMapper.ToHipHop(game);
+        var hipPlatform = HipHopFileEnumMapper.ToHipHop(platform);
+        var pack = ArchiveService.GeneratePACK(platform, game, new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc), "Sat May 01 2004");
+
+        var dict = new Section_DICT();
+        dict.ATOC.AINF = new Section_AINF(1);
+        dict.LTOC.LINF = new Section_LINF(2);
+
+        uint textId = HipHopFile.Functions.BKDRHash("zebra;text");
+        var text = new Section_AHDR(
+            textId,
+            HipAssetType.Text,
+            AHDRFlags.SOURCE_FILE,
+            new Section_ADBG(16, "zebra;text", "levels/hb/hb01.hip", unchecked((int)0x1234ABCD)),
+            [0x01, 0x02, 0x03, 0x04, 0x05],
+            hipGame,
+            hipPlatform);
+
+        uint customId = HipHopFile.Functions.BKDRHash("alpha_custom");
+        var custom = new Section_AHDR(
+            customId,
+            HipAssetType.Custom,
+            AHDRFlags.SOURCE_VIRTUAL,
+            new Section_ADBG(32, "alpha_custom", "custom/asset.bin", 0x00ABCDEF),
+            [0xAA, 0xBB, 0xCC],
+            hipGame,
+            hipPlatform)
+        {
+            customAssetTypeCode = "X;Z "
+        };
+
+        uint dynaId = HipHopFile.Functions.BKDRHash("middle_dyna");
+        using var dynaWriter = new EndianBinaryWriter(platform.Endianness());
+        dynaWriter.Write(dynaId);
+        dynaWriter.Write((byte)0);
+        dynaWriter.Write((byte)0);
+        dynaWriter.Write((ushort)0x1D);
+        dynaWriter.Write(0x12345678u);
+        dynaWriter.Write((short)1);
+        dynaWriter.Write((short)2);
+        byte[] dynaData = dynaWriter.ToArray();
+        var dyna = new Section_AHDR(
+            dynaId,
+            HipAssetType.CustomDyna,
+            AHDRFlags.SOURCE_FILE,
+            new Section_ADBG(-1, "middle_dyna", "dyna/custom.bin", 0x01020304),
+            dynaData,
+            hipGame,
+            hipPlatform);
+
+        dict.ATOC.AHDRList.AddRange([text, custom, dyna]);
+        dict.LTOC.LHDRList.Add(new Section_LHDR
+        {
+            layerType = LayerService.LayerTypeGenericToSpecific(LayerType.Default, game),
+            assetIDlist = [text.assetID, custom.assetID, dyna.assetID],
+            LDBG = new Section_LDBG(42)
+        });
+        dict.LTOC.LHDRList.Add(new Section_LHDR
+        {
+            layerType = LayerService.LayerTypeGenericToSpecific(LayerType.Model, game),
+            assetIDlist = [],
+            LDBG = new Section_LDBG(-1)
+        });
+
+        var hipb = new Section_HIPB
+        {
+            HasNoLayers = 0,
+            ScoobyPlatform = hipPlatform,
+            IncrediblesGame = hipGame,
+            LayerNames = new Dictionary<int, string> { [0] = "MainLayer" }
+        };
+
+        string suffix = $"{game}_{platform}_{multiFolder}_{alphabetical}";
+        string hipDir = Path.Combine(directory, "ini_hip_" + suffix);
+        string adapterDir = Path.Combine(directory, "ini_adapter_" + suffix);
+
+        var hipFile = new HipFile(hipGame, hipPlatform, pack, dict, hipb);
+        hipFile.ToIni(hipDir, multiFolder, alphabetical);
+
+        var container = new ArchiveContainer(hipGame, hipPlatform, pack, dict, hipb);
+        adapter.ExportToIni(container, adapterDir, multiFolder, alphabetical);
+
+        string hipIniPath = Path.Combine(hipDir, "Settings.ini");
+        string adapterIniPath = Path.Combine(adapterDir, "Settings.ini");
+        string hipIni = File.ReadAllText(hipIniPath);
+        string adapterIni = File.ReadAllText(adapterIniPath);
+
+        Assert.Equal(hipIni, adapterIni);
+        Assert.Contains("IniVersion=2", adapterIni);
+        Assert.Contains(";zebra_text;", adapterIni);
+        Assert.Contains(";583B5A20", adapterIni);
+        Assert.Contains(";CustomDyna;", adapterIni);
+        Assert.Contains("AssetAmount=0", adapterIni);
+
+        string[] hipFiles = Directory.GetFiles(hipDir, "*", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(hipDir, f))
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToArray();
+        string[] adapterFiles = Directory.GetFiles(adapterDir, "*", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(adapterDir, f))
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.Equal(hipFiles, adapterFiles);
+        foreach (string relativePath in hipFiles)
+        {
+            Assert.Equal(
+                File.ReadAllBytes(Path.Combine(hipDir, relativePath)),
+                File.ReadAllBytes(Path.Combine(adapterDir, relativePath)));
+        }
+
+        // Verify adapter.LoadFromIni can load an INI folder written by HipHopFile
+        var hipLoaded = HipFile.FromINI(hipIniPath);
+        var adapterLoaded = adapter.LoadFromIni(hipIniPath);
+
+        Assert.Equal(hipLoaded.game, adapterLoaded.Game);
+        Assert.Equal(hipLoaded.platform, adapterLoaded.Platform);
+        Assert.Equal(hipLoaded.PACK.PVER.subVersion, adapterLoaded.PACK.PVER.subVersion);
+        Assert.Equal(hipLoaded.PACK.PVER.clientVersion, adapterLoaded.PACK.PVER.clientVersion);
+        Assert.Equal(hipLoaded.PACK.PVER.compatible, adapterLoaded.PACK.PVER.compatible);
+        Assert.Equal(hipLoaded.PACK.PFLG.flags, adapterLoaded.PACK.PFLG.flags);
+        Assert.Equal(hipLoaded.PACK.PCRT.fileDate, adapterLoaded.PACK.PCRT.fileDate);
+        Assert.Equal(hipLoaded.PACK.PCRT.dateString, adapterLoaded.PACK.PCRT.dateString);
+        Assert.Equal(hipLoaded.PACK.PMOD.modDate, adapterLoaded.PACK.PMOD.modDate);
+
+        if (hipLoaded.PACK.PLAT == null)
+        {
+            Assert.Null(adapterLoaded.PACK.PLAT);
+        }
+        else
+        {
+            Assert.NotNull(adapterLoaded.PACK.PLAT);
+            Assert.Equal(hipLoaded.PACK.PLAT.targetPlatform, adapterLoaded.PACK.PLAT.targetPlatform);
+            Assert.Equal(hipLoaded.PACK.PLAT.targetPlatformName, adapterLoaded.PACK.PLAT.targetPlatformName);
+            Assert.Equal(hipLoaded.PACK.PLAT.regionFormat, adapterLoaded.PACK.PLAT.regionFormat);
+            Assert.Equal(hipLoaded.PACK.PLAT.language, adapterLoaded.PACK.PLAT.language);
+            Assert.Equal(hipLoaded.PACK.PLAT.targetGame, adapterLoaded.PACK.PLAT.targetGame);
+        }
+
+        Assert.Equal(hipLoaded.DICT.ATOC.AINF.value, adapterLoaded.DICT.ATOC.AINF.value);
+        Assert.Equal(hipLoaded.DICT.LTOC.LINF.value, adapterLoaded.DICT.LTOC.LINF.value);
+        Assert.Equal(hipLoaded.DICT.LTOC.LHDRList.Count, adapterLoaded.DICT.LTOC.LHDRList.Count);
+        for (int i = 0; i < hipLoaded.DICT.LTOC.LHDRList.Count; i++)
+        {
+            Assert.Equal(hipLoaded.DICT.LTOC.LHDRList[i].layerType, adapterLoaded.DICT.LTOC.LHDRList[i].layerType);
+            Assert.Equal(hipLoaded.DICT.LTOC.LHDRList[i].LDBG.value, adapterLoaded.DICT.LTOC.LHDRList[i].LDBG.value);
+            Assert.Equal(hipLoaded.DICT.LTOC.LHDRList[i].assetIDlist, adapterLoaded.DICT.LTOC.LHDRList[i].assetIDlist);
+        }
+
+        Assert.Equal(hipLoaded.DICT.ATOC.AHDRList.Count, adapterLoaded.DICT.ATOC.AHDRList.Count);
+        foreach (var expectedAhdr in hipLoaded.DICT.ATOC.AHDRList)
+        {
+            var actualAhdr = Assert.Single(adapterLoaded.DICT.ATOC.AHDRList, a => a.assetID == expectedAhdr.assetID);
+            Assert.Equal(expectedAhdr.assetType, actualAhdr.assetType);
+            Assert.Equal(expectedAhdr.customAssetTypeCode, actualAhdr.customAssetTypeCode);
+            Assert.Equal(expectedAhdr.flags, actualAhdr.flags);
+            Assert.Equal(expectedAhdr.ADBG.alignment, actualAhdr.ADBG.alignment);
+            Assert.Equal(expectedAhdr.ADBG.assetName, actualAhdr.ADBG.assetName);
+            Assert.Equal(expectedAhdr.ADBG.assetFileName, actualAhdr.ADBG.assetFileName);
+            Assert.Equal(expectedAhdr.ADBG.checksum, actualAhdr.ADBG.checksum);
+            Assert.Equal(expectedAhdr.data, actualAhdr.data);
+        }
+
+        // INI format does not store HIPB metadata; missing HIPB defaults cleanly.
+        Assert.NotNull(adapterLoaded.HIPB);
+        Assert.Equal(0, adapterLoaded.HIPB.HasNoLayers);
+        Assert.False(adapterLoaded.HIPB.VersionMismatch);
+        Assert.Empty(adapterLoaded.HIPB.LayerNames);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void LoadFromIniRejectsUnsupportedIniVersion(int iniVersion)
+    {
+        var adapter = new EvilHopContainerAdapter();
+        string iniDir = Path.Combine(directory, $"ini_v{iniVersion}");
+        Directory.CreateDirectory(iniDir);
+        string iniPath = Path.Combine(iniDir, "Settings.ini");
+        File.WriteAllText(iniPath, $"Game=BFBB{Environment.NewLine}IniVersion={iniVersion}{Environment.NewLine}");
+
+        Assert.Throws<InvalidDataException>(() => adapter.LoadFromIni(iniPath));
+    }
+
     [Fact]
     public void LoadRebasesDpakOffsetWhenStreamStartsAtNonZeroPosition()
     {
