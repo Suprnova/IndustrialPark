@@ -69,6 +69,7 @@ public class Sharp2D : IDisposable
     public void End()
     {
         _direct2DRenderTarget?.EndDraw();
+        Device?.InvalidatePipelineStateCache();
     }
 
     /// <summary>

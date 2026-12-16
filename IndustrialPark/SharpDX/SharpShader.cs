@@ -154,12 +154,7 @@ public class SharpShader : IDisposable
     /// </summary>
     public void Apply()
     {
-        Device.DeviceContext.InputAssembler.InputLayout = Layout;
-        Device.DeviceContext.VertexShader.Set(VertexShader);
-        Device.DeviceContext.PixelShader.Set(PixelShader);
-        Device.DeviceContext.GeometryShader.Set(GeometryShader);
-        Device.DeviceContext.DomainShader.Set(DomainShader);
-        Device.DeviceContext.HullShader.Set(HullShader);
+        Device.ApplyShader(this);
     }
 
     /// <summary>
@@ -167,11 +162,7 @@ public class SharpShader : IDisposable
     /// </summary>
     public void Clear()
     {
-        Device.DeviceContext.VertexShader.Set(null);
-        Device.DeviceContext.PixelShader.Set(null);
-        Device.DeviceContext.GeometryShader.Set(null);
-        Device.DeviceContext.DomainShader.Set(null);
-        Device.DeviceContext.HullShader.Set(null);
+        Device.ClearShader();
     }
 
     /// <summary>

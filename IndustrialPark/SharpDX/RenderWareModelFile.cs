@@ -705,8 +705,9 @@ public class RenderWareModelFile
         renderer.device.SetDefaultDepthState();
         renderer.device.ApplyRasterState();
 
-        renderer.device.DeviceContext.VertexShader.SetConstantBuffer(0, renderer.fogLightBuffer.Buffer);
-        renderer.device.DeviceContext.PixelShader.SetConstantBuffer(0, renderer.fogLightBuffer.Buffer);
+        renderer.device.SetVertexShaderConstantBuffer(renderer.fogLightBuffer.Buffer);
+        renderer.device.SetPixelShaderConstantBuffer(renderer.fogLightBuffer.Buffer);
+        renderer.fogLightShader.Apply();
 #if DEBUG
         SharpRenderer.TotalObjectsDrawn++;
 #endif
@@ -728,7 +729,6 @@ public class RenderWareModelFile
                 renderData.MaterialColor = ApplyMaterialTint(meshList[i].SubSets[j].DiffuseColor, color);
 
                 renderer.fogLightBuffer.UpdateValue(renderData);
-                renderer.fogLightShader.Apply();
 
                 if (meshList[i].SubSets[j].DiffuseMap.Tag is SharpDevice.SamplerSettings sdss)
                     renderer.device.SetSamplerState(sdss);
@@ -757,8 +757,9 @@ public class RenderWareModelFile
 
         renderer.device.SetBlendStateAlphaBlend();
 
-        renderer.device.DeviceContext.VertexShader.SetConstantBuffer(0, renderer.jspBuffer.Buffer);
-        renderer.device.DeviceContext.PixelShader.SetConstantBuffer(0, renderer.jspBuffer.Buffer);
+        renderer.device.SetVertexShaderConstantBuffer(renderer.jspBuffer.Buffer);
+        renderer.device.SetPixelShaderConstantBuffer(renderer.jspBuffer.Buffer);
+        renderer.jspShader.Apply();
 
 #if DEBUG
         if (atomicIndex == null)
@@ -794,7 +795,6 @@ public class RenderWareModelFile
                 jspRenderData.MaterialColor = subset.DiffuseColor;
 
                 renderer.jspBuffer.UpdateValue(jspRenderData);
-                renderer.jspShader.Apply();
                 if (subset.DiffuseMap.Tag is SharpDevice.SamplerSettings sdss)
                     renderer.device.SetSamplerState(sdss);
                 if (jspRenderData.LightmapEnable)
@@ -828,6 +828,10 @@ public class RenderWareModelFile
         renderData.UvAnimOffset = (Vector4)uvAnimOffset;
         renderer.frameLighting.ApplyTo(ref renderData);
 
+        renderer.device.SetVertexShaderConstantBuffer(renderer.fogLightBuffer.Buffer);
+        renderer.device.SetPixelShaderConstantBuffer(renderer.fogLightBuffer.Buffer);
+        renderer.fogLightShader.Apply();
+
 #if DEBUG
         SharpRenderer.TotalObjectsDrawn++;
 #endif
@@ -836,9 +840,6 @@ public class RenderWareModelFile
         {
             if (meshList[i] == null || (dontDrawInvisible && atomicFlags[i]))
                 continue;
-
-            renderer.device.DeviceContext.VertexShader.SetConstantBuffer(0, renderer.fogLightBuffer.Buffer);
-            renderer.device.DeviceContext.PixelShader.SetConstantBuffer(0, renderer.fogLightBuffer.Buffer);
 
             renderData.AlphaDiscard = 0;
             renderData.FogEnable = renderer.frameLighting.FogEnable;
@@ -897,7 +898,6 @@ public class RenderWareModelFile
                 renderData.MaterialColor = ApplyMaterialTint(meshList[i].SubSets[j].DiffuseColor, color);
 
                 renderer.fogLightBuffer.UpdateValue(renderData);
-                renderer.fogLightShader.Apply();
 
                 if (meshList[i].SubSets[j].DiffuseMap.Tag is SharpDevice.SamplerSettings sdss)
                     renderer.device.SetSamplerState(sdss);

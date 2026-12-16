@@ -46,6 +46,12 @@ public partial class ArchiveEditor : OwnerFocusForm
         set => comboBoxLayers.SelectedIndex = value;
     }
 
+    private static readonly Dictionary<AssetType, string> assetTypeDisplayNames =
+        Enum.GetValues<AssetType>().ToDictionary(t => t, t => t.ToString());
+
+    internal static string GetAssetTypeDisplayName(AssetType assetType) =>
+        assetTypeDisplayNames.TryGetValue(assetType, out string name) ? name : assetType.ToString();
+
     private AssetKind? curSelectedType = null;
 
     protected AssetSelectionManager selectionManager;
@@ -53,6 +59,10 @@ public partial class ArchiveEditor : OwnerFocusForm
     public IEnumerable<uint> SelectedAssetIDs => selectionManager.SelectedAssetIDs;
     private AssetHistoryManager historyManager;
     private ScrollableMessageBox verifyResult;
+    private readonly System.Windows.Forms.Timer findAssetDebounceTimer;
+    private bool selectionUpdatePending = false;
+    private bool pendingClearOtherEditors = true;
+    private int selectionUpdateGeneration = 0;
     public IEnumerable<string> LayerNames => comboBoxLayers.Items.Cast<object>().Select(o => o.ToString());
 
     public event Action<ArchiveEditor> ToolbarStateChanged;
@@ -77,6 +87,9 @@ public partial class ArchiveEditor : OwnerFocusForm
         textBoxFindAsset.AutoCompleteMode = AutoCompleteMode.Suggest;
         textBoxFindAsset.AutoCompleteSource = AutoCompleteSource.CustomSource;
         textBoxFindAsset.AutoCompleteCustomSource = new AutoCompleteStringCollection();
+
+        findAssetDebounceTimer = new System.Windows.Forms.Timer(components) { Interval = 150 };
+        findAssetDebounceTimer.Tick += FindAssetDebounceTimer_Tick;
 
         selectionManager = new AssetSelectionManager();
 
@@ -756,23 +769,30 @@ public partial class ArchiveEditor : OwnerFocusForm
         if (programIsChangingStuff || archive.AutoLayers)
             return;
 
+        findAssetDebounceTimer.Stop();
+
+        bool prevChanging = programIsChangingStuff;
         programIsChangingStuff = true;
-
-        if (SelectedLayerIndex == -1 && !archive.AutoLayers)
+        try
         {
-            comboBoxLayerTypes.SelectedItem = null;
+            if (SelectedLayerIndex == -1 && !archive.AutoLayers)
+            {
+                comboBoxLayerTypes.SelectedItem = null;
 
-            comboBoxAssetTypes.Items.Clear();
-            comboBoxAssetTypes.SelectedIndex = -1;
-            PopulateAssetList();
+                comboBoxAssetTypes.Items.Clear();
+                comboBoxAssetTypes.SelectedIndex = -1;
+                PopulateAssetList();
+            }
+            else
+            {
+                ShowSelectedLayerType();
+                PopulateAssetListAndComboBox();
+            }
         }
-        else
+        finally
         {
-            ShowSelectedLayerType();
-            PopulateAssetListAndComboBox();
+            programIsChangingStuff = prevChanging;
         }
-
-        programIsChangingStuff = false;
     }
 
     private void comboBoxLayerTypes_SelectedIndexChanged(object sender, EventArgs e)
@@ -859,16 +879,37 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     private void textBoxFindAsset_TextChanged(object sender, EventArgs e)
     {
-        if (textBoxFindAsset.Text == "")
+        if (archive == null)
+            return;
+
+        findAssetDebounceTimer.Stop();
+        findAssetDebounceTimer.Start();
+    }
+
+    private void FindAssetDebounceTimer_Tick(object sender, EventArgs e)
+    {
+        findAssetDebounceTimer.Stop();
+        ApplyAssetSearchFilter();
+    }
+
+    private void ApplyAssetSearchFilter()
+    {
+        if (archive == null)
+            return;
+
+        string query = textBoxFindAsset.Text;
+        if (query.Length == 0)
         {
+            textBoxFindAsset.BackColor = defaultColor;
             PopulateAssetList();
             return;
         }
+
         uint assetID = 0;
         try
         {
             textBoxFindAsset.BackColor = defaultColor;
-            assetID = HexUIntTypeConverter.AssetIDFromString(textBoxFindAsset.Text);
+            assetID = HexUIntTypeConverter.AssetIDFromString(query);
         }
         catch
         {
@@ -876,18 +917,37 @@ public partial class ArchiveEditor : OwnerFocusForm
         }
 
         var assets = new List<Asset>();
+        bool foundAssetID = false;
 
         foreach (Asset a in archive.Assets)
-            if (a.assetName.Contains(textBoxFindAsset.Text, StringComparison.CurrentCultureIgnoreCase) || a.assetType.ToString().Contains(textBoxFindAsset.Text, StringComparison.CurrentCultureIgnoreCase))
+        {
+            if (a.assetName.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+                GetAssetTypeDisplayName(a.assetType).Contains(query, StringComparison.CurrentCultureIgnoreCase))
+            {
                 assets.Add(a);
-        if (assetID != 0 && archive.ContainsAsset(assetID) && !assets.Any(a => a.assetID == assetID))
+                if (assetID != 0 && a.assetID == assetID)
+                    foundAssetID = true;
+            }
+        }
+
+        if (assetID != 0 && !foundAssetID && archive.ContainsAsset(assetID))
             assets.Add(archive.GetAsset(assetID));
 
-        if (!archive.AutoLayers && assets.Count != 0)
-            comboBoxLayers.SelectedIndex = -1;
+        bool prevChanging = programIsChangingStuff;
+        programIsChangingStuff = true;
+        try
+        {
+            if (!archive.AutoLayers && assets.Count != 0)
+                comboBoxLayers.SelectedIndex = -1;
 
-        if (comboBoxAssetTypes.Items.Count > 0)
-            comboBoxAssetTypes.SelectedIndex = 0;
+            if (comboBoxAssetTypes.Items.Count > 0)
+                comboBoxAssetTypes.SelectedIndex = 0;
+        }
+        finally
+        {
+            programIsChangingStuff = prevChanging;
+        }
+
         PopulateAssetList(null, assets);
     }
 
@@ -1028,7 +1088,7 @@ public partial class ArchiveEditor : OwnerFocusForm
         var selected = selectionManager.SelectedAssets;
         if (selected.Count == 1)
         {
-            var asset = selected[0];
+            var asset = selected.First();
             var assetFileName = asset.assetName;
 
             // Check to see if the extension is '.anm' and use 'assetFileName'
@@ -1090,14 +1150,51 @@ public partial class ArchiveEditor : OwnerFocusForm
         Program.EditorManager.OpenMultiAssetEditor(selectionManager.SelectedAssets, MousePosition);
     }
 
+    private void CancelPendingSelectionUpdate()
+    {
+        selectionUpdatePending = false;
+        pendingClearOtherEditors = true;
+        selectionUpdateGeneration++;
+    }
+
     private void listViewAssets_SelectedIndexChanged(object sender, EventArgs e)
     {
         if (programIsChangingStuff)
             return;
 
+        bool shouldClearOthers = !PressedKeys.Contains(Keys.ControlKey) && !PressedKeys.Contains(Keys.ShiftKey);
+        if (!selectionUpdatePending)
+        {
+            selectionUpdatePending = true;
+            pendingClearOtherEditors = shouldClearOthers;
+            int generation = selectionUpdateGeneration;
+
+            if (IsHandleCreated)
+                BeginInvoke(() => ApplyListViewSelectionChanged(generation));
+            else
+                ApplyListViewSelectionChanged(generation);
+        }
+        else if (!shouldClearOthers)
+        {
+            pendingClearOtherEditors = false;
+        }
+    }
+
+    private void ApplyListViewSelectionChanged(int generation)
+    {
+        if (generation != selectionUpdateGeneration)
+            return;
+
+        selectionUpdatePending = false;
+        bool clearOtherEditors = pendingClearOtherEditors;
+        pendingClearOtherEditors = true;
+
+        if (IsDisposed || archive == null)
+            return;
+
         toolStripStatusLabelSelectionCount.Text = $"{listViewAssets.SelectedItems.Count}/{listViewAssets.Items.Count} assets selected";
 
-        if (!PressedKeys.Contains(Keys.ControlKey) && !PressedKeys.Contains(Keys.ShiftKey))
+        if (clearOtherEditors)
             foreach (var ae in Program.ArchiveEditors.Where(ae => ae != this))
                 ae.ClearSelectedAssets();
 
@@ -1108,6 +1205,9 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     private void listViewAssets_ItemCheck(object sender, ItemCheckEventArgs e)
     {
+        if (programIsChangingStuff)
+            return;
+
         if (archive.TryGetAsset((uint)listViewAssets.Items[e.Index].Tag, out Asset asset))
             asset.isInvisible = e.NewValue != CheckState.Checked;
     }
@@ -1238,6 +1338,7 @@ public partial class ArchiveEditor : OwnerFocusForm
         }
 
         ArchiveStateChanged?.Invoke(refreshKind);
+        LinkEditor.InvalidateAutocompleteCache();
         if (refreshKind.HasFlag(ArchiveRefreshKind.AssetMutations))
             Program.ArchiveManager.NotifyAssetReferencesChanged();
     }
@@ -1341,8 +1442,14 @@ public partial class ArchiveEditor : OwnerFocusForm
                 teleport.CalculateTransformation(Program.Renderer);
     }
 
+    public void SubscribeToSelectionChanged(Action action) =>
+        selectionManager.SelectionChanged += action;
+
+    public void UnsubscribeFromSelectionChanged(Action action) =>
+        selectionManager.SelectionChanged -= action;
+
     public void SubscribeToSelectedAssetsCollectionChanged(Action action) =>
-        selectionManager.SelectedAssets.CollectionChanged += (_, _) => action();
+        SubscribeToSelectionChanged(action);
 
     private static readonly HashSet<ErrorReason> errorsToIgnore = [ErrorReason.NoError, ErrorReason.NoData, ErrorReason.SkipBuildTesting];
 
@@ -1489,6 +1596,9 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     public void DisposeArchive(bool showProgressBar = false)
     {
+        findAssetDebounceTimer.Stop();
+        CancelPendingSelectionUpdate();
+
         if (archive == null)
             return;
         ProgressBar progressBar = null;
@@ -1720,37 +1830,52 @@ public partial class ArchiveEditor : OwnerFocusForm
     private void PopulateAssetList(AssetKind? type = null, IEnumerable<Asset> assets = null, bool select = false, IEnumerable<Asset> selectionAssets = null)
     {
         curSelectedType = type;
+        CancelPendingSelectionUpdate();
+
+        bool prevChanging = programIsChangingStuff;
         programIsChangingStuff = true;
         listViewAssets.BeginUpdate();
-        listViewAssets.ListViewItemSorter = null;
-        listViewAssets.Items.Clear();
-
-        assets ??= (archive.AutoLayers || comboBoxLayers.SelectedItem != null) ?
-            [.. archive.GetLayerAssetIDs(SelectedLayerIndex).Select(archive.GetAsset).Where(asset => type is null || asset.AssetKind == type.Value)] :
-            [];
-
-        var items = new ListViewItem[assets.Count()];
-        int k = 0;
-        foreach (var asset in assets)
-            items[k++] = ListViewItemFromAsset(asset, select && selectionAssets.Contains(asset));
-
-        listViewAssets.Items.AddRange(items);
-
-        if (select)
+        try
         {
-            int ensureVisible = -1;
-            for (int i = 0; i < listViewAssets.Items.Count; i++)
-                if (listViewAssets.Items[i].Selected)
-                    ensureVisible = i;
-            if (ensureVisible != -1)
-                listViewAssets.EnsureVisible(ensureVisible);
+            listViewAssets.ListViewItemSorter = null;
+            listViewAssets.Items.Clear();
 
-            selectionManager.SetSelected(selectionAssets);
-            Program.EditorManager.OpenAutoDockedEditors(selectionAssets, this);
+            var assetList = assets != null
+                ? (assets as IReadOnlyCollection<Asset> ?? assets.ToList())
+                : (archive.AutoLayers || comboBoxLayers.SelectedItem != null)
+                    ? archive.GetLayerAssetIDs(SelectedLayerIndex).Select(archive.GetAsset).Where(asset => type is null || asset.AssetKind == type.Value).ToList()
+                    : [];
+
+            HashSet<Asset> selectionSet = select && selectionAssets != null
+                ? (selectionAssets as HashSet<Asset> ?? selectionAssets.ToHashSet())
+                : null;
+
+            var items = new ListViewItem[assetList.Count];
+            int k = 0;
+            foreach (var asset in assetList)
+                items[k++] = ListViewItemFromAsset(asset, selectionSet != null && selectionSet.Contains(asset));
+
+            listViewAssets.Items.AddRange(items);
+
+            if (select)
+            {
+                int ensureVisible = -1;
+                for (int i = 0; i < listViewAssets.Items.Count; i++)
+                    if (listViewAssets.Items[i].Selected)
+                        ensureVisible = i;
+                if (ensureVisible != -1)
+                    listViewAssets.EnsureVisible(ensureVisible);
+
+                IEnumerable<Asset> selectedToApply = selectionSet ?? Enumerable.Empty<Asset>();
+                selectionManager.SetSelected(selectedToApply);
+                Program.EditorManager.OpenAutoDockedEditors(selectedToApply, this);
+            }
         }
-
-        listViewAssets.EndUpdate();
-        programIsChangingStuff = false;
+        finally
+        {
+            listViewAssets.EndUpdate();
+            programIsChangingStuff = prevChanging;
+        }
 
         toolStripStatusLabelSelectionCount.Text = $"{listViewAssets.SelectedItems.Count}/{listViewAssets.Items.Count} assets selected";
 
@@ -1787,12 +1912,24 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     public void ClearListItems(IEnumerable<uint> assetIDs)
     {
+        var ids = assetIDs as HashSet<uint> ?? assetIDs.ToHashSet();
+        if (ids.Count == 0)
+            return;
+
+        bool prevChanging = programIsChangingStuff;
         programIsChangingStuff = true;
-        var ids = assetIDs.ToHashSet();
-        foreach (ListViewItem v in listViewAssets.Items)
-            if (ids.Contains((uint)v.Tag))
-                listViewAssets.Items.Remove(v);
-        programIsChangingStuff = false;
+        listViewAssets.BeginUpdate();
+        try
+        {
+            for (int i = listViewAssets.Items.Count - 1; i >= 0; i--)
+                if (ids.Contains((uint)listViewAssets.Items[i].Tag))
+                    listViewAssets.Items.RemoveAt(i);
+        }
+        finally
+        {
+            listViewAssets.EndUpdate();
+            programIsChangingStuff = prevChanging;
+        }
 
         toolStripStatusLabelSelectionCount.Text = $"{listViewAssets.SelectedItems.Count}/{listViewAssets.Items.Count} assets selected";
         SetMenuItemsEnabled();
@@ -2202,13 +2339,21 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     public void ClearSelectedAssets()
     {
+        CancelPendingSelectionUpdate();
+        bool prevChanging = programIsChangingStuff;
         programIsChangingStuff = true;
-        listViewAssets.SelectedIndices.Clear();
-        selectionManager.UnselectAll();
-        programIsChangingStuff = false;
+        try
+        {
+            listViewAssets.SelectedIndices.Clear();
+            selectionManager.UnselectAll();
+        }
+        finally
+        {
+            programIsChangingStuff = prevChanging;
+        }
     }
 
-    public bool HasSelectedAssets => selectionManager.SelectedAssets.Any();
+    public bool HasSelectedAssets => selectionManager.SelectedAssetCount > 0;
 
     public void SetSelectedAsset(Asset asset, bool addToSelection = false, bool toggleSelection = false)
     {
@@ -2316,11 +2461,29 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     private void AddAssetRows(IEnumerable<Asset> assets, HashSet<uint> selectedIDs)
     {
+        var existingIDs = new HashSet<uint>(listViewAssets.Items.Count);
+        foreach (ListViewItem item in listViewAssets.Items)
+            existingIDs.Add((uint)item.Tag);
+
+        var itemsToAdd = new List<ListViewItem>();
+        foreach (var asset in assets)
+        {
+            if (existingIDs.Add(asset.assetID))
+                itemsToAdd.Add(ListViewItemFromAsset(asset, selectedIDs.Contains(asset.assetID)));
+        }
+
+        if (itemsToAdd.Count == 0)
+            return;
+
         listViewAssets.BeginUpdate();
-        listViewAssets.Items.AddRange([.. assets
-            .Where(asset => !listViewAssets.Items.Cast<ListViewItem>().Any(item => (uint)item.Tag == asset.assetID))
-            .Select(asset => ListViewItemFromAsset(asset, selectedIDs.Contains(asset.assetID)))]);
-        listViewAssets.EndUpdate();
+        try
+        {
+            listViewAssets.Items.AddRange(itemsToAdd.ToArray());
+        }
+        finally
+        {
+            listViewAssets.EndUpdate();
+        }
     }
 
     public static bool AlwaysListAllAssets { get; internal set; }
@@ -2339,39 +2502,43 @@ public partial class ArchiveEditor : OwnerFocusForm
         if (assetList.Count == 0)
             return;
 
+        bool prevChanging = programIsChangingStuff;
         programIsChangingStuff = true;
-
-        AssetKind? assetType = null;
-        var first = assetList[0];
-
-        if (dontChangeType)
-            assetType = curSelectedType;
-        else if (!AlwaysListAllAssets && assetList.All(a => a.AssetKind == first.AssetKind))
-            assetType = first.AssetKind;
-
-        int layerIndex = archive.AutoLayers ? -1 : archive.GetLayerFromAssetID(first.assetID);
-        bool layerChanged = !archive.AutoLayers && layerIndex != SelectedLayerIndex;
-
-        if (!layerChanged && curSelectedType == assetType)
+        try
         {
-            SelectListedAssets(assetList, addMissingAssets: true);
+            AssetKind? assetType = null;
+            var first = assetList[0];
 
-            programIsChangingStuff = false;
-            return;
+            if (dontChangeType)
+                assetType = curSelectedType;
+            else if (!AlwaysListAllAssets && assetList.All(a => a.AssetKind == first.AssetKind))
+                assetType = first.AssetKind;
+
+            int layerIndex = archive.AutoLayers ? -1 : archive.GetLayerFromAssetID(first.assetID);
+            bool layerChanged = !archive.AutoLayers && layerIndex != SelectedLayerIndex;
+
+            if (!layerChanged && curSelectedType == assetType)
+            {
+                SelectListedAssets(assetList, addMissingAssets: true);
+                return;
+            }
+
+            if (layerChanged)
+            {
+                comboBoxLayers.SelectedIndex = layerIndex;
+                ShowSelectedLayerType();
+                PopulateAssetTypeComboBox(false);
+            }
+
+            comboBoxAssetTypes.SelectedItem = comboBoxAssetTypes.Items.Cast<AssetTypeContainer>().FirstOrDefault(atc => atc.assetType == assetType);
+
+            PopulateAssetList(assetType, null, true, assetList);
+            SetMenuItemsEnabled();
         }
-
-        if (layerChanged)
+        finally
         {
-            comboBoxLayers.SelectedIndex = layerIndex;
-            ShowSelectedLayerType();
-            PopulateAssetTypeComboBox(false);
+            programIsChangingStuff = prevChanging;
         }
-
-        comboBoxAssetTypes.SelectedItem = comboBoxAssetTypes.Items.Cast<AssetTypeContainer>().FirstOrDefault(atc => atc.assetType == assetType);
-
-        PopulateAssetList(assetType, null, true, assetList);
-        SetMenuItemsEnabled();
-        programIsChangingStuff = false;
     }
 
     /// <summary>
@@ -2403,16 +2570,23 @@ public partial class ArchiveEditor : OwnerFocusForm
         if (indices.Count != wanted.Count)
             return false;
 
+        CancelPendingSelectionUpdate();
+        bool prevChanging = programIsChangingStuff;
         programIsChangingStuff = true;
-
         listViewAssets.BeginUpdate();
-        listViewAssets.SelectedIndices.Clear();
-        foreach (int i in indices)
-            listViewAssets.SelectedIndices.Add(i);
-        listViewAssets.EndUpdate();
+        try
+        {
+            listViewAssets.SelectedIndices.Clear();
+            foreach (int i in indices)
+                listViewAssets.SelectedIndices.Add(i);
+        }
+        finally
+        {
+            listViewAssets.EndUpdate();
+            programIsChangingStuff = prevChanging;
+        }
         listViewAssets.EnsureVisible(indices[0]);
 
-        programIsChangingStuff = false;
         selectionManager.SetSelected(assets);
         Program.EditorManager.OpenAutoDockedEditors(assets, this);
         SetMenuItemsEnabled();
@@ -2665,28 +2839,55 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     public void HideAssets(HashSet<Asset> assets)
     {
+        if (assets == null || assets.Count == 0 || listViewAssets.SelectedItems.Count == 0)
+            return;
+
+        var toHide = new List<ListViewItem>();
         foreach (ListViewItem item in listViewAssets.SelectedItems)
             if (item.Checked && assets.Contains(archive.GetAsset((uint)item.Tag)))
+                toHide.Add(item);
+
+        if (toHide.Count == 0)
+            return;
+
+        listViewAssets.BeginUpdate();
+        try
+        {
+            foreach (var item in toHide)
             {
                 item.Checked = false;
                 item.Selected = false;
             }
+        }
+        finally
+        {
+            listViewAssets.EndUpdate();
+        }
     }
 
     public void Unhide(HashSet<Asset> assets)
     {
+        bool prevChanging = programIsChangingStuff;
         programIsChangingStuff = true;
-        foreach (ListViewItem item in listViewAssets.Items)
-            if (!item.Checked)
-            {
-                var asset = archive.GetAsset((uint)item.Tag);
-                if (assets.Contains(asset))
+        listViewAssets.BeginUpdate();
+        try
+        {
+            foreach (ListViewItem item in listViewAssets.Items)
+                if (!item.Checked)
                 {
-                    item.Checked = true;
-                    item.Selected = true;
+                    var asset = archive.GetAsset((uint)item.Tag);
+                    if (assets.Contains(asset))
+                    {
+                        item.Checked = true;
+                        item.Selected = true;
+                    }
                 }
-            }
-        programIsChangingStuff = false;
+        }
+        finally
+        {
+            listViewAssets.EndUpdate();
+            programIsChangingStuff = prevChanging;
+        }
     }
 
     public void HideAssets(IEnumerable<uint> assetIDs)
@@ -2705,9 +2906,21 @@ public partial class ArchiveEditor : OwnerFocusForm
                 asset.isInvisible = false;
                 unhid = true;
             }
-        foreach (ListViewItem item in listViewAssets.Items)
-            if (!item.Checked)
-                item.Checked = true;
+
+        bool prevChanging = programIsChangingStuff;
+        programIsChangingStuff = true;
+        listViewAssets.BeginUpdate();
+        try
+        {
+            foreach (ListViewItem item in listViewAssets.Items)
+                if (!item.Checked)
+                    item.Checked = true;
+        }
+        finally
+        {
+            listViewAssets.EndUpdate();
+            programIsChangingStuff = prevChanging;
+        }
         return unhid;
     }
 

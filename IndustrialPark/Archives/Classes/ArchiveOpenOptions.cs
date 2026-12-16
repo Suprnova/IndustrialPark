@@ -1,4 +1,5 @@
 using HipHopFile;
+using IndustrialPark.Archives.Container;
 using System;
 using System.Collections.Generic;
 
@@ -32,14 +33,14 @@ public sealed record AssetManifestEntry(uint AssetID, AssetKind AssetType);
 
 public sealed class ArchiveLoadContext
 {
-    internal HipFile HipFile { get; }
+    internal ArchiveContainer Container { get; }
     internal string FilePath { get; }
     internal bool Subscriptions { get; }
     internal IProgressBar ProgressBar { get; }
 
-    internal ArchiveLoadContext(HipFile hipFile, string filePath, bool subscriptions, IProgressBar progressBar)
+    internal ArchiveLoadContext(ArchiveContainer container, string filePath, bool subscriptions, IProgressBar progressBar)
     {
-        HipFile = hipFile;
+        Container = container;
         FilePath = filePath;
         Subscriptions = subscriptions;
         ProgressBar = progressBar;

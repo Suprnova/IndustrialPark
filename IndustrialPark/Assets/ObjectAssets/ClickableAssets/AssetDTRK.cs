@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -331,7 +331,7 @@ namespace IndustrialPark.Assets
             renderData.Color.W = 0.5f;
 
             renderer.tintedBuffer.UpdateValue(renderData);
-            renderer.device.DeviceContext.VertexShader.SetConstantBuffer(0, renderer.tintedBuffer.Buffer);
+            renderer.device.SetVertexShaderConstantBuffer(renderer.tintedBuffer.Buffer);
             renderer.tintedShader.Apply();
 
             renderer.device.SetBlendStateAlphaBlend();
