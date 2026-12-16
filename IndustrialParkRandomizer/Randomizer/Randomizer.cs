@@ -1,5 +1,6 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using System;
@@ -109,19 +110,13 @@ namespace IndustrialPark.Randomizer
 
             Dictionary<uint, List<Asset>> tokens = null;
 
-            RandomizableArchive OpenHipFile(string hipPath)
-            {
-                HipFile hipFile = HipFile.FromPath(hipPath);
-
-                if (hipFile.game == Game.Unknown)
-                    hipFile.game = game;
-
-                if (hipFile.platform == Platform.Unknown && scoobyPlatform != Platform.Unknown)
-                    hipFile.platform = scoobyPlatform;
-                while (hipFile.platform == Platform.Unknown)
-                    hipFile.platform = scoobyPlatform = ChoosePlatformDialog.GetPlatform();
-                return new RandomizableArchive(hipFile, hipPath);
-            }
+            RandomizableArchive OpenHipFile(string hipPath) =>
+                RandomizableArchive.Open(hipPath, new ArchiveOpenOptions
+                {
+                    KnownGame = game,
+                    KnownPlatform = scoobyPlatform,
+                    ResolveUnknownPlatform = () => scoobyPlatform = ChoosePlatformDialog.GetPlatform()
+                });
 
             // This goes through each file in the game and gets the warp names
             var hips = new Dictionary<string, RandomizableArchive>();

@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Assets;
 using SharpDX;
@@ -201,21 +201,21 @@ public class ArchiveTransformer
                 asset.InvokePropertyChanged(false);
     }
 
-    public List<Asset> CreateJSPInfoAndBSPLayers(List<List<Section_AHDR>> ahdrLists, bool overwrite, Func<uint, bool> ContainsAsset)
+    public List<Asset> CreateJSPInfoAndBSPLayers(List<List<AssetRecord>> recordLists, bool overwrite, Func<uint, bool> ContainsAsset)
     {
         var jspInfos = new List<Asset>();
 
-        foreach (var AHDRs in ahdrLists)
+        foreach (var records in recordLists)
         {
             bool skip = false;
-            foreach (var ahdr in AHDRs)
+            foreach (var record in records)
             {
-                if (ContainsAsset(ahdr.assetID))
+                if (ContainsAsset(record.AssetID))
                 {
                     if (overwrite)
                     {
-                        assetRepository.Remove(ahdr.assetID);
-                        layerRepository.RemoveAsset(ahdr.assetID);
+                        assetRepository.Remove(record.AssetID);
+                        layerRepository.RemoveAsset(record.AssetID);
                     }
                     else skip = true;
                 }
@@ -226,7 +226,7 @@ public class ArchiveTransformer
             int layerIndex = layerRepository.GetJSPInfoInsertIndex();
 
             layerIndex = layerRepository.Add(LayerType.BSP, layerIndex);
-            var jsp0 = (AssetJSP)AssetService.ConvertHeaderToAsset(AHDRs[0], false, out _);
+            var jsp0 = (AssetJSP)AssetService.ConvertRecordToAsset(records[0], false, out _);
             assetRepository.Add(jsp0);
             layerRepository.AddAsset(layerIndex, jsp0.assetID);
             List<AssetJSP> bsps = [jsp0];
@@ -234,9 +234,9 @@ public class ArchiveTransformer
             layerIndex++;
 
             layerIndex = layerRepository.Add(LayerType.BSP, layerIndex);
-            if (AHDRs.Count > 1)
+            if (records.Count > 1)
             {
-                var jsp1 = (AssetJSP)AssetService.ConvertHeaderToAsset(AHDRs[1], false, out _);
+                var jsp1 = (AssetJSP)AssetService.ConvertRecordToAsset(records[1], false, out _);
                 assetRepository.Add(jsp1);
                 layerRepository.AddAsset(layerIndex, jsp1.assetID);
                 bsps.Add(jsp1);
@@ -245,9 +245,9 @@ public class ArchiveTransformer
             layerIndex++;
 
             layerIndex = layerRepository.Add(LayerType.BSP, layerIndex);
-            if (AHDRs.Count > 2)
+            if (records.Count > 2)
             {
-                var jsp2 = (AssetJSP)AssetService.ConvertHeaderToAsset(AHDRs[2], false, out _);
+                var jsp2 = (AssetJSP)AssetService.ConvertRecordToAsset(records[2], false, out _);
                 assetRepository.Add(jsp2);
                 layerRepository.AddAsset(layerIndex, jsp2.assetID);
                 bsps.Add(jsp2);
@@ -257,9 +257,9 @@ public class ArchiveTransformer
 
             layerIndex = layerRepository.Add(LayerType.JSPINFO, layerIndex);
 
-            AssetJSP_INFO info = new AssetJSP_INFO(AHDRs[0].ADBG.assetName[..^1], session.Game, session.Platform)
+            AssetJSP_INFO info = new AssetJSP_INFO(records[0].AssetName[..^1], session.Game, session.Platform)
             {
-                JSP_AssetIDs = [.. AHDRs.Select(a => (AssetID)a.assetID)]
+                JSP_AssetIDs = [.. records.Select(a => (AssetID)a.AssetID)]
             };
             JSPService.GenerateJSPInfo(session.Game, session.Platform, info, bsps);
 

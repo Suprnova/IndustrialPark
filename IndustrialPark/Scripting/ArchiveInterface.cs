@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
@@ -20,18 +20,15 @@ public class ArchiveInterface
 
     public ArchiveInterface(string fileName, Platform platform = Platform.Unknown)
     {
-        HipFile hipFile = HipFile.FromPath(fileName);
+        var openResult = Archive.Open(fileName, new ArchiveOpenOptions
+        {
+            KnownPlatform = platform,
+            ResolveUnknownGame = ChooseGame.GetGame,
+            ResolveUnknownPlatform = ChoosePlatformDialog.GetPlatform
+        });
 
-        while (hipFile.game == Game.Unknown)
-            hipFile.game = ChooseGame.GetGame();
-
-        if (hipFile.platform == Platform.Unknown && platform != Platform.Unknown)
-            hipFile.platform = platform;
-        while (hipFile.platform == Platform.Unknown)
-            hipFile.platform = ChoosePlatformDialog.GetPlatform();
-
-        Archive = new Archive(hipFile, fileName, false, out List<AssetError> errors);
-        this.AssetErrors = errors;
+        Archive = openResult.Archive;
+        this.AssetErrors = openResult.Errors;
     }
 
     public ArchiveInterface(Archive archive)

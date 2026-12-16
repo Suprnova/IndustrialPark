@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using System.Collections.Generic;
@@ -167,16 +167,16 @@ public static class TextureIOHelper
     public static void ExportSingleTextureToRWTEX(TextureNative_0015 texture, string fileName) =>
         File.WriteAllBytes(fileName, texture.GetBytes(texture.renderWareVersion));
 
-    public static Section_AHDR CreateRWTXFromBitmap(Game game, Platform platform, string fileName, bool appendRW3, bool flip, bool mipmaps, bool compress, bool transFix)
+    public static AssetRecord CreateRWTXFromBitmap(Game game, Platform platform, string fileName, bool appendRW3, bool flip, bool mipmaps, bool compress, bool transFix)
     {
         return CreateRWTXsFromBitmaps(game, platform, new List<string>() { fileName }, appendRW3, flip, mipmaps, compress, transFix)[0];
     }
 
-    public static List<Section_AHDR> CreateRWTXsFromBitmaps
+    public static List<AssetRecord> CreateRWTXsFromBitmaps
         (Game game, Platform platform, List<string> fileNames, bool appendRW3, bool flip, bool mipmaps, bool compress, bool transFix)
     {
         if (fileNames.Count == 0)
-            return new List<Section_AHDR>();
+            return new List<AssetRecord>();
         lock (locker)
         {
             if (transFix)
@@ -254,22 +254,20 @@ public static class TextureIOHelper
                 if (!File.Exists(pathToGcTXD))
                     throw new InvalidDataException("External texture conversion did not produce an output dictionary.");
 
-                List<Section_AHDR> AHDRs = new List<Section_AHDR>();
+                List<AssetRecord> records = new List<AssetRecord>();
 
                 foreach (TextureNative_0015 texture in ((TextureDictionary_0016)ReadFileMethods.ReadRenderWareFile(pathToGcTXD)[0]).textureNativeList)
                 {
                     string sanitizedTexture = game == Game.Scooby && appendRW3 ? texture.textureNativeStruct.textureName + ".RW3" : texture.textureNativeStruct.textureName;
-                    AHDRs.Add(new Section_AHDR(BKDRHash(sanitizedTexture), AssetType.Texture, AssetService.AHDRFlagsFromAssetType(AssetType.Texture),
-                        new Section_ADBG(0, sanitizedTexture, "", 0),
-                        ReadFileMethods.ExportRenderWareFile(new TextureDictionary_0016(texture), currentTextureVersion(game, platform)), game, platform));
+                    byte[] data = ReadFileMethods.ExportRenderWareFile(new TextureDictionary_0016(texture), currentTextureVersion(game, platform));
+                    // fix for apparent transparency issue
+                    if (transFix && platform == Platform.GameCube)
+                        data[0x9B] = 0x01;
+
+                    records.Add(new AssetRecord(sanitizedTexture, AssetType.Texture, AssetService.AHDRFlagsFromAssetType(AssetType.Texture), data, game, platform));
                 }
 
-                // fix for apparent transparency issue
-                if (transFix && platform == Platform.GameCube)
-                    foreach (var AHDR in AHDRs)
-                        AHDR.data[0x9B] = 0x01;
-
-                return AHDRs;
+                return records;
             }
             finally
             {

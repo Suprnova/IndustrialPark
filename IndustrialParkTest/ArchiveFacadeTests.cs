@@ -1,0 +1,207 @@
+using HipHopFile;
+using IndustrialPark;
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using IndustrialPark.Undo;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Xunit;
+
+namespace IndustrialParkTest;
+
+public class ArchiveFacadeTests : IDisposable
+{
+    private readonly string directory = Path.Combine(Path.GetTempPath(), "IndustrialParkFacadeTests_" + Guid.NewGuid().ToString("N"));
+
+    public ArchiveFacadeTests()
+    {
+        Directory.CreateDirectory(directory);
+    }
+
+    public void Dispose()
+    {
+        Directory.Delete(directory, true);
+    }
+
+    private string SaveSampleArchive(string fileName, Platform platform = Platform.GameCube, Game game = Game.BFBB, params Asset[] assets)
+    {
+        string path = Path.Combine(directory, fileName);
+        var archive = new Archive(platform, game, DateTime.UtcNow, "test", false, false, false);
+        int layer = archive.AddLayer();
+        foreach (var asset in assets)
+            archive.AddNewAsset(asset, layer);
+        archive.Save(path);
+        return path;
+    }
+
+    private sealed class RecordingProgressBar : IProgressBar
+    {
+        public int Min { get; private set; }
+        public int Max { get; private set; }
+        public int Step { get; private set; }
+        public int StepsPerformed { get; private set; }
+
+        public void SetProgressBar(int min, int max, int step)
+        {
+            Min = min;
+            Max = max;
+            Step = step;
+        }
+
+        public void PerformStep(string label = "") => StepsPerformed++;
+    }
+
+    [Fact]
+    public void OpenPopulatesResultMetadataProgressAndInitialBytes()
+    {
+        var counter = new AssetCNTR("COUNTER_TEST") { Count = 42 };
+        var timer = new AssetTIMR("TIMER_TEST");
+        string path = SaveSampleArchive("sample.hip", Platform.GameCube, Game.BFBB, counter, timer);
+
+        var progressBar = new RecordingProgressBar();
+        int? reportedCount = null;
+        Game? validatedGame = null;
+        Platform? validatedPlatform = null;
+
+        var result = Archive.Open(path, new ArchiveOpenOptions
+        {
+            ProgressBar = progressBar,
+            OnAssetCountKnown = count => reportedCount = count,
+            ValidateMetadata = (g, p) =>
+            {
+                validatedGame = g;
+                validatedPlatform = p;
+            }
+        });
+
+        Assert.NotNull(result.Archive);
+        Assert.Empty(result.Errors);
+        Assert.Null(result.VersionMismatchWarning);
+        Assert.Equal(Game.BFBB, validatedGame);
+        Assert.Equal(Platform.GameCube, validatedPlatform);
+        Assert.Equal(2, reportedCount);
+        Assert.Equal(2, progressBar.Max);
+        Assert.Equal(2, progressBar.StepsPerformed);
+        Assert.Equal(2, result.InitialAssetBytes.Count);
+        Assert.Equal(2, result.AssetTypes.Count);
+        Assert.Equal(AssetType.Counter, result.AssetTypes[counter.assetID]);
+        Assert.Equal(AssetType.Timer, result.AssetTypes[timer.assetID]);
+        Assert.Equal(counter.Serialize(Platform.GameCube.Endianness()), result.InitialAssetBytes[counter.assetID]);
+    }
+
+    [Fact]
+    public void OpenAppliesAssetTypeFilterAndMetadataValidation()
+    {
+        var counter = new AssetCNTR("COUNTER_KEEP");
+        var timer = new AssetTIMR("TIMER_SKIP");
+        string path = SaveSampleArchive("filtered.hip", Platform.PS2, Game.BFBB, counter, timer);
+
+        var result = Archive.Open(path, new ArchiveOpenOptions
+        {
+            AssetTypeFilter = type => type == AssetType.Counter
+        });
+
+        Assert.Single(result.Archive.Assets);
+        Assert.True(result.Archive.ContainsAsset(counter.assetID));
+        Assert.False(result.Archive.ContainsAsset(timer.assetID));
+        Assert.Single(result.InitialAssetBytes);
+        Assert.Single(result.AssetTypes);
+
+        Assert.Throws<InvalidDataException>(() =>
+            Archive.Open(path, new ArchiveOpenOptions
+            {
+                ValidateMetadata = (g, p) =>
+                {
+                    if (p != Platform.Xbox)
+                        throw new InvalidDataException("Expected Xbox");
+                }
+            }));
+    }
+
+    [Fact]
+    public void InspectManifestReturnsAssetHeadersAndRejectsUnsupportedExtensions()
+    {
+        var counter = new AssetCNTR("MANIFEST_CNTR");
+        var timer = new AssetTIMR("MANIFEST_TIMR");
+        string path = SaveSampleArchive("manifest.hip", Platform.GameCube, Game.BFBB, counter, timer);
+
+        var manifest = Archive.InspectManifest(path);
+
+        Assert.Equal(2, manifest.Count);
+        Assert.Contains(manifest, entry => entry.AssetID == counter.assetID && entry.AssetType == AssetType.Counter);
+        Assert.Contains(manifest, entry => entry.AssetID == timer.assetID && entry.AssetType == AssetType.Timer);
+
+        Assert.True(Archive.IsSupportedArchiveImportExtension("test.hip"));
+        Assert.True(Archive.IsSupportedArchiveImportExtension("test.HOP"));
+        Assert.True(Archive.IsSupportedArchiveImportExtension("test.ini"));
+        Assert.False(Archive.IsSupportedArchiveImportExtension("test.txt"));
+
+        Assert.Throws<InvalidDataException>(() => Archive.InspectManifest(Path.Combine(directory, "bad.txt")));
+    }
+
+    [Fact]
+    public void AssetRecordRoundTripsThroughArchiveAndImportAssets()
+    {
+        var archive = new Archive(Platform.GameCube, Game.BFBB, DateTime.UtcNow, "test", false, false, false);
+        int layer = archive.AddLayer();
+
+        var original = new AssetCNTR("RECORD_CNTR") { Count = 7 };
+        original.SetGame(Game.BFBB);
+        var record = AssetService.BuildAssetRecord(original, Platform.GameCube);
+
+        Assert.Equal(original.assetID, record.AssetID);
+        Assert.Equal(AssetType.Counter, record.AssetType);
+        Assert.Equal("RECORD_CNTR", record.AssetName);
+        Assert.Equal(Game.BFBB, record.Game);
+        Assert.Equal(Platform.GameCube, record.Platform);
+
+        var added = archive.AddNewAsset(record, layer);
+        Assert.IsType<AssetCNTR>(added);
+        Assert.Equal(7, ((AssetCNTR)added).Count);
+
+        // Import without overwrite should rename duplicate without mutating the input record
+        var importedNoOverwrite = archive.ImportAssets([record], layer, overwrite: false);
+        Assert.Single(importedNoOverwrite);
+        Assert.NotEqual(record.AssetID, importedNoOverwrite[0].assetID);
+        Assert.Equal("RECORD_CNTR", record.AssetName);
+
+        // Import with overwrite should replace existing asset with updated data
+        var updatedCounter = new AssetCNTR("RECORD_CNTR") { Count = 99 };
+        updatedCounter.SetGame(Game.BFBB);
+        var updatedRecord = record with { Data = updatedCounter.Serialize(Platform.GameCube.Endianness()) };
+
+        var importedOverwrite = archive.ImportAssets([updatedRecord], layer, overwrite: true);
+        Assert.Single(importedOverwrite);
+        Assert.Equal(99, archive.GetAsset<AssetCNTR>(record.AssetID).Count);
+    }
+
+    [Fact]
+    public void AssetAddedActionStoresAndRestoresAssetRecord()
+    {
+        var session = new ArchiveSession(Platform.GameCube, Game.BFBB, DateTime.UtcNow, "test");
+        var repository = new AssetRepository();
+
+        var counter = new AssetCNTR("UNDO_CNTR") { Count = 5 };
+        counter.SetGame(Game.BFBB);
+        repository.Add(counter);
+
+        var action = new AssetAddedAction(session, repository, counter);
+        Assert.Equal(counter.assetID, action.AssetID);
+        Assert.Equal("UNDO_CNTR", action.Record.AssetName);
+
+        action.Undo();
+        Assert.False(repository.Contains(counter.assetID));
+
+        var modified = new AssetCNTR("UNDO_CNTR") { Count = 12 };
+        modified.SetGame(Game.BFBB);
+        var modifiedBytes = modified.Serialize(Platform.GameCube.Endianness());
+        action.UpdateAssetData(modifiedBytes);
+        Assert.Equal(modifiedBytes, action.AssetData);
+
+        action.Redo();
+        Assert.True(repository.Contains(counter.assetID));
+        Assert.Equal(12, repository.Get<AssetCNTR>(counter.assetID).Count);
+    }
+}
