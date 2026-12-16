@@ -184,7 +184,7 @@ public class ArchiveTransformer
             for (int i = 0; i < hip.DICT.LTOC.LHDRList.Count; i++)
                 if (hip.DICT.LTOC.LHDRList[i].assetIDlist.Count != 0)
                 {
-                    var layer = LayerService.LHDRToLayer(hip.DICT.LTOC.LHDRList[i], hip.game, hip.HIPB.GetLayerName(i));
+                    var layer = LayerService.LHDRToLayer(hip.DICT.LTOC.LHDRList[i], hip.game, hip.HIPB?.GetLayerName(i));
                     layerRepository.Add(layer);
                 }
             layerRepository.SortLayers(session.Game);

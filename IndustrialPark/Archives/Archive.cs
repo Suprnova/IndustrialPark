@@ -160,7 +160,7 @@ public class Archive
         IProgressBar progressBar = null)
     {
         session = new ArchiveSession(hipFile.platform, hipFile.game, hipFile.PACK, fileName);
-        layerRepository = new LayerRepository(hipFile.DICT.LTOC.LHDRList, hipFile.game, hipFile.HIPB.GetLayerName);
+        layerRepository = new LayerRepository(hipFile.DICT.LTOC.LHDRList, hipFile.game, i => hipFile.HIPB?.GetLayerName(i));
         assetRepository = new AssetRepository();
 
         Subscriber = new ArchiveSubscriber(this, session, assetRepository, layerRepository);
