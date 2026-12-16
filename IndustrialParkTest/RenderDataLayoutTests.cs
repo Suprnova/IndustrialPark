@@ -92,7 +92,7 @@ namespace IndustrialParkTest
         [Fact]
         public void FrameLightingData_NormalizesDirectionalLightsAndSkipsZeroVectors()
         {
-            var lkit = new AssetLKIT("test_lkit", new byte[20], HipHopFile.Endianness.Little)
+            var lkit = new AssetLKIT("test_lkit", new byte[20], Endianness.Little)
             {
                 Lights =
                 [
@@ -134,7 +134,7 @@ namespace IndustrialParkTest
             var lights = Enumerable.Range(0, AssetLKIT.MAX_DIRECTIONAL_LIGHTS + 3)
                 .Select(i => new LightKitLight { Type = 2, Direction_X = 0f, Direction_Y = 0f, Direction_Z = i + 1f, ColorRed = 1f, ColorGreen = 1f, ColorBlue = 1f, ColorAlpha = 1f })
                 .ToArray();
-            var lkit = new AssetLKIT("test_lkit_max", new byte[20], HipHopFile.Endianness.Little) { Lights = lights };
+            var lkit = new AssetLKIT("test_lkit_max", new byte[20], Endianness.Little) { Lights = lights };
 
             var snapshot = FrameLightingData.Create(null, false, lkit, false);
 
