@@ -39,32 +39,40 @@ public class WinFormsLifecycleAndThreadingTests
                     archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "lifecycle_test", false, false, false),
                 };
 
-                var historyField = typeof(ArchiveEditor).GetField("historyManager", BindingFlags.Instance | BindingFlags.NonPublic);
-                Assert.NotNull(historyField);
+                try
+                {
+                    var historyField = typeof(ArchiveEditor).GetField("historyManager", BindingFlags.Instance | BindingFlags.NonPublic);
+                    Assert.NotNull(historyField);
 
-                var historyManager = new AssetHistoryManager(editor.archive);
-                historyField.SetValue(editor, historyManager);
+                    var historyManager = new AssetHistoryManager(editor.archive);
+                    historyField.SetValue(editor, historyManager);
 
-                var actionAddedField = typeof(UndoBuffer).GetField("ActionAdded", BindingFlags.Instance | BindingFlags.NonPublic);
-                Assert.NotNull(actionAddedField);
-                var subscribersBefore = (Delegate)actionAddedField.GetValue(Program.UndoBuffer);
-                Assert.NotNull(subscribersBefore);
-                Assert.Contains(subscribersBefore.GetInvocationList(), d => ReferenceEquals(d.Target, historyManager));
+                    var actionAddedField = typeof(UndoBuffer).GetField("ActionAdded", BindingFlags.Instance | BindingFlags.NonPublic);
+                    Assert.NotNull(actionAddedField);
+                    var subscribersBefore = (Delegate)actionAddedField.GetValue(Program.UndoBuffer);
+                    Assert.NotNull(subscribersBefore);
+                    Assert.Contains(subscribersBefore.GetInvocationList(), d => ReferenceEquals(d.Target, historyManager));
 
-                // Standard Close() should cancel and hide rather than dispose.
-                editor.Show();
-                editor.Close();
-                Assert.False(editor.IsDisposed);
-                Assert.False(editor.Visible);
+                    // Standard Close() should cancel and hide rather than dispose.
+                    editor.Show();
+                    editor.Close();
+                    Assert.False(editor.IsDisposed);
+                    Assert.False(editor.Visible);
 
-                // CloseArchiveEditor() should dispose both the history manager and the form.
-                editor.CloseArchiveEditor();
-                Assert.True(editor.IsDisposed);
-                Assert.Null(historyField.GetValue(editor));
+                    // CloseArchiveEditor() should dispose both the history manager and the form.
+                    editor.CloseArchiveEditor();
+                    Assert.True(editor.IsDisposed);
+                    Assert.Null(historyField.GetValue(editor));
 
-                var subscribersAfter = (Delegate)actionAddedField.GetValue(Program.UndoBuffer);
-                if (subscribersAfter != null)
-                    Assert.DoesNotContain(subscribersAfter.GetInvocationList(), d => ReferenceEquals(d.Target, historyManager));
+                    var subscribersAfter = (Delegate)actionAddedField.GetValue(Program.UndoBuffer);
+                    if (subscribersAfter != null)
+                        Assert.DoesNotContain(subscribersAfter.GetInvocationList(), d => ReferenceEquals(d.Target, historyManager));
+                }
+                finally
+                {
+                    if (!editor.IsDisposed)
+                        editor.Dispose();
+                }
             }
             finally
             {
@@ -275,6 +283,10 @@ public class WinFormsLifecycleAndThreadingTests
         Exception failure = null;
         var thread = new Thread(() =>
         {
+            // Prevent WinForms from showing a modal ThreadExceptionDialog in headless CI
+            // when a WndProc or Application.DoEvents callback throws.
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException, threadScope: true);
+
             var previousArchiveManager = Program.ArchiveManager;
             var previousNameRepository = Program.NameRepository;
             var previousUndoBuffer = Program.UndoBuffer;
@@ -293,6 +305,7 @@ public class WinFormsLifecycleAndThreadingTests
                 Program.UndoBuffer = previousUndoBuffer;
             }
         });
+        thread.IsBackground = true;
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         Assert.True(thread.Join(timeout ?? TimeSpan.FromSeconds(30)), "WinForms lifecycle/threading test did not complete within timeout.");
