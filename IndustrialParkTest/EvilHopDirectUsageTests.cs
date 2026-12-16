@@ -354,4 +354,18 @@ public class EvilHopDirectUsageTests
         Assert.Equal(incrediblesBytes, tssmBytes);
         Assert.Equal(24, tssmBytes.Length); // v1 header is 6 * 4 = 24 bytes (v2 adds extra fields)
     }
+
+    [Fact]
+    public void RoomBitReportHeaderFormatsPlayStation2AsPs2()
+    {
+        var archive = new Archive(Platform.PlayStation2, GameVersion.BFBB, DateTime.UtcNow, "test", false, false, false);
+
+        var ps2State = IndustrialPark.SaveFile.SaveFileScene.Read(archive, Platform.PlayStation2, new byte[400]);
+        string ps2Report = IndustrialPark.SaveFile.SaveFileScene.GenerateReport(ps2State);
+        Assert.StartsWith("BFBB PS2 room bit report", ps2Report);
+
+        var gcState = IndustrialPark.SaveFile.SaveFileScene.Read(archive, Platform.GameCube, new byte[400]);
+        string gcReport = IndustrialPark.SaveFile.SaveFileScene.GenerateReport(gcState);
+        Assert.StartsWith("BFBB GameCube room bit report", gcReport);
+    }
 }

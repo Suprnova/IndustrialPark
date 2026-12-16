@@ -89,11 +89,19 @@ public static partial class SaveFileScene
         return Result();
     }
 
+    internal static string FormatPlatformName(Platform platform) => platform switch
+    {
+        Platform.PlayStation2 => "PS2",
+        Platform.GameCube => "GameCube",
+        Platform.Xbox => "Xbox",
+        _ => platform.ToString()
+    };
+
     public static string GenerateReport(SceneState state)
     {
         ArgumentNullException.ThrowIfNull(state);
         var report = new StringBuilder();
-        report.AppendLine($"BFBB {state.SavePlatform} room bit report");
+        report.AppendLine($"BFBB {FormatPlatformName(state.SavePlatform)} room bit report");
         report.AppendLine($"Room buffer: {state.TotalBits / 8} bytes / {state.TotalBits} bits");
         report.AppendLine("Layout: zSceneSave/zSceneLoad, sInitTable followed by dynamic_types; assets in package then HIP layer/reference order.");
         report.AppendLine("Offsets are zero-based SERIAL bits, relative to this room's Data.");
