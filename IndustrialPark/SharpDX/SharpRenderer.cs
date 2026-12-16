@@ -121,9 +121,6 @@ public class SharpRenderer : IDisposable
     public SharpShader basicShader;
     public ConstantBuffer<DefaultRenderData> basicBuffer;
 
-    public SharpShader defaultShader;
-    public ConstantBuffer<Matrix> defaultBuffer;
-
     public SharpShader tintedShader;
     public ConstantBuffer<UvAnimRenderData> tintedBuffer;
 
@@ -156,16 +153,6 @@ public class SharpRenderer : IDisposable
             });
 
         basicBuffer = new ConstantBuffer<DefaultRenderData>(device.Device);
-
-        defaultShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_Default.hlsl"),
-            new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
-            new InputElement[] {
-                    new InputElement("POSITION", 0, Format.R32G32B32_Float, 0, 0),
-                    new InputElement("COLOR", 0, Format.R8G8B8A8_UNorm, 12, 0),
-                    new InputElement("TEXCOORD", 0, Format.R32G32_Float, 16, 0)
-            });
-
-        defaultBuffer = new ConstantBuffer<Matrix>(device.Device);
 
         tintedShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_Tinted.hlsl"),
             new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
@@ -1086,8 +1073,6 @@ public class SharpRenderer : IDisposable
 
         basicBuffer?.Dispose();
         basicShader?.Dispose();
-        defaultBuffer?.Dispose();
-        defaultShader?.Dispose();
         tintedBuffer?.Dispose();
         tintedShader?.Dispose();
         fogLightBuffer?.Dispose();

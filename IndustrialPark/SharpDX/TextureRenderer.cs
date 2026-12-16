@@ -1,4 +1,4 @@
-﻿using SharpDX;
+using SharpDX;
 using SharpDX.DXGI;
 using System;
 using System.Runtime.InteropServices;
@@ -76,45 +76,57 @@ public static class TextureRenderer
         }
     }
 
+    public static int CalculateMipLevels(int width, int height) =>
+        Math.Max(1, (int)Math.Log2(Math.Max(1, Math.Max(width, height))));
+
     public static ShaderResourceView CreateTextureFromBitmap(Device device, System.Drawing.Bitmap bitmap)
     {
-        // Describe and create a Texture2D.
-        Texture2DDescription textureDesc = new Texture2DDescription()
+        try
         {
-            MipLevels = (int)Math.Log(Math.Max(bitmap.Width, bitmap.Height), 2),
-            Format = Format.B8G8R8A8_UNorm,
-            Width = bitmap.Width,
-            Height = bitmap.Height,
-            ArraySize = 1,
-            BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
-            Usage = ResourceUsage.Default,
-            SampleDescription = new SampleDescription(1, 0),
-            OptionFlags = ResourceOptionFlags.GenerateMipMaps
-        };
+            // Describe and create a Texture2D.
+            Texture2DDescription textureDesc = new Texture2DDescription()
+            {
+                MipLevels = CalculateMipLevels(bitmap.Width, bitmap.Height),
+                Format = Format.B8G8R8A8_UNorm,
+                Width = bitmap.Width,
+                Height = bitmap.Height,
+                ArraySize = 1,
+                BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
+                Usage = ResourceUsage.Default,
+                SampleDescription = new SampleDescription(1, 0),
+                OptionFlags = ResourceOptionFlags.GenerateMipMaps
+            };
 
-        System.Drawing.Imaging.BitmapData data = bitmap.LockBits(new System.Drawing.Rectangle(0, 0, bitmap.Width, bitmap.Height), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        DataRectangle[] dataRectangles = new DataRectangle[textureDesc.MipLevels];
-
-        for (int i = 0; i < textureDesc.MipLevels; i++)
-            dataRectangles[i] = new DataRectangle(data.Scan0, data.Stride);
-
-        Texture2D buffer = null;
-        while (buffer == null)
-        {
+            using var buffer = new Texture2D(device, textureDesc);
+            System.Drawing.Imaging.BitmapData data = bitmap.LockBits(
+                new System.Drawing.Rectangle(0, 0, bitmap.Width, bitmap.Height),
+                System.Drawing.Imaging.ImageLockMode.ReadOnly,
+                System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             try
             {
-                buffer = new Texture2D(device, textureDesc, dataRectangles);
+                device.ImmediateContext.UpdateSubresource(new DataBox(data.Scan0, data.Stride, 0), buffer, 0);
             }
-            catch { }
+            finally
+            {
+                bitmap.UnlockBits(data);
+            }
+
+            ShaderResourceView resourceView = new ShaderResourceView(device, buffer);
+            try
+            {
+                device.ImmediateContext.GenerateMips(resourceView);
+                return resourceView;
+            }
+            catch
+            {
+                resourceView.Dispose();
+                throw;
+            }
         }
-        bitmap.UnlockBits(data);
-
-        ShaderResourceView resourceView = new ShaderResourceView(device, buffer);
-        device.ImmediateContext.GenerateMips(resourceView);
-        buffer.Dispose();
-        bitmap.Dispose();
-
-        return resourceView;
+        finally
+        {
+            bitmap?.Dispose();
+        }
     }
 
     public static ShaderResourceView CreateTextureFromBgraMipmaps(this SharpDevice device, int width, int height,

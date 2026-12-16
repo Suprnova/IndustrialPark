@@ -1,4 +1,4 @@
-﻿#if DEBUG
+#if DEBUG
 using System;
 using SharpDX;
 using SharpDX.DXGI;
@@ -114,10 +114,15 @@ public class Sharp2D : IDisposable
 
     private void InitFont()
     {
-        var directWriteFactory = new SharpDX.DirectWrite.Factory();
+        Utilities.Dispose(ref _directWriteTextFormat);
+        Utilities.Dispose(ref _directWriteFontColor);
+
+        if (_direct2DRenderTarget == null)
+            return;
+
+        using var directWriteFactory = new SharpDX.DirectWrite.Factory();
         _directWriteTextFormat = new SharpDX.DirectWrite.TextFormat(directWriteFactory, _fontName, _fontSize) { TextAlignment = SharpDX.DirectWrite.TextAlignment.Leading, ParagraphAlignment = SharpDX.DirectWrite.ParagraphAlignment.Near };
         _directWriteFontColor = new SharpDX.Direct2D1.SolidColorBrush(_direct2DRenderTarget, _fontColor);
-        directWriteFactory.Dispose();
     }
 
     /// <summary>
