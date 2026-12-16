@@ -76,24 +76,21 @@ public static class ArchiveSoak
             {
                 result.FileSize = new FileInfo(fileName).Length;
 
-                HipFile hipFile = HipFile.FromPath(fileName);
+                var openResult = Archive.Open(fileName, new ArchiveOpenOptions
+                {
+                    KnownPlatform = knownPlatform,
+                    ResolveUnknownGame = ChooseGame.GetGame,
+                    ResolveUnknownPlatform = () => knownPlatform = ChoosePlatformDialog.GetPlatform(),
+                    ValidateMetadata = (game, platform) =>
+                    {
+                        result.Game = game;
+                        result.Platform = platform;
+                    }
+                });
 
-                while (hipFile.game == Game.Unknown)
-                    hipFile.game = ChooseGame.GetGame();
-
-                if (hipFile.platform == Platform.Unknown && knownPlatform != Platform.Unknown)
-                    hipFile.platform = knownPlatform;
-                while (hipFile.platform == Platform.Unknown)
-                    hipFile.platform = knownPlatform = ChoosePlatformDialog.GetPlatform();
-
-                result.Game = hipFile.game;
-                result.Platform = hipFile.platform;
-
-                var assetTypes = new Dictionary<uint, AssetType>();
-                foreach (var ahdr in hipFile.DICT.ATOC.AHDRList)
-                    assetTypes[ahdr.assetID] = ahdr.assetType;
-
-                archive = new Archive(hipFile, fileName, false, out List<AssetError> errors);
+                archive = openResult.Archive;
+                var errors = openResult.Errors;
+                var assetTypes = openResult.AssetTypes;
                 stopwatch.Stop();
 
                 result.Opened = true;

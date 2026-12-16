@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Models;
@@ -429,28 +429,25 @@ public partial class ArchiveEditor : OwnerFocusForm
 
         if (openFile.ShowDialog() == DialogResult.OK)
         {
-            var imports = new List<HipFile>();
+            var assetTypes = new List<AssetType>();
             foreach (var fileName in openFile.FileNames)
             {
-                var extension = Path.GetExtension(fileName);
-                if (extension.Equals(".hip", StringComparison.OrdinalIgnoreCase) || extension.Equals(".hop", StringComparison.OrdinalIgnoreCase))
-                    imports.Add(HipFile.FromPath(fileName));
-                else if (extension.Equals(".ini", StringComparison.OrdinalIgnoreCase))
-                    imports.Add(HipFile.FromINI(fileName));
-                else
+                if (!Archive.IsSupportedArchiveImportExtension(fileName))
                 {
                     MessageBox.Show("Invalid file: " + fileName);
                     return;
                 }
+
+                assetTypes.AddRange(Archive.InspectManifest(fileName).Select(entry => entry.AssetType));
             }
 
-            if (!ConfirmAssetTypes(imports.SelectMany(hip => hip.DICT.ATOC.AHDRList).Select(ahdr => ahdr.assetType)))
+            if (!ConfirmAssetTypes(assetTypes))
                 return;
 
             Enabled = false;
             BeginTransaction();
-            foreach (var hip in imports)
-                archive.Transformer.ImportHip(hip, overwriteAssetsOnImportToolStripMenuItem.Checked);
+            foreach (var fileName in openFile.FileNames)
+                archive.Transformer.ImportHip(fileName, overwriteAssetsOnImportToolStripMenuItem.Checked);
             EndTransaction();
             OnEditorUpdate();
             Enabled = true;
@@ -475,12 +472,12 @@ public partial class ArchiveEditor : OwnerFocusForm
             }
 
         Enabled = false;
-        var (AHDRs, overwrite) = ImportTextures.GetAssets(archive.Game, archive.Platform);
+        var (records, overwrite) = ImportTextures.GetAssets(archive.Game, archive.Platform);
 
-        if (AHDRs != null)
+        if (records != null)
         {
             BeginTransaction();
-            List<Asset> assets = archive.ImportAssets(AHDRs, layerIndex, overwrite);
+            List<Asset> assets = archive.ImportAssets(records, layerIndex, overwrite);
             EndTransaction();
             if (!archive.AutoLayers)
                 comboBoxLayers.Items[layerIndex] = archive.LayerToString(layerIndex);
@@ -604,7 +601,7 @@ public partial class ArchiveEditor : OwnerFocusForm
                     archive.RemoveLayerOfType(LayerType.JSPINFO);
                 }
             }
-            assets = archive.Transformer.CreateJSPInfoAndBSPLayers(result.AHDRCollections, result.Overwrite, archive.ContainsAsset);
+            assets = archive.Transformer.CreateJSPInfoAndBSPLayers(result.AssetCollections, result.Overwrite, archive.ContainsAsset);
         }
         else
         {
@@ -616,7 +613,7 @@ public partial class ArchiveEditor : OwnerFocusForm
                 layerIndex = archive.GetOrCreateLayerOfType(requiredType);
             }
 
-            assets = archive.ImportAssets([.. result.AHDRCollections.SelectMany(list => list)], layerIndex, result.Overwrite);
+            assets = archive.ImportAssets([.. result.AssetCollections.SelectMany(list => list)], layerIndex, result.Overwrite);
 
             if (result.AssetType == AssetType.Model)
             {
@@ -635,12 +632,12 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     private void importMultipleAssetsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        (List<Section_AHDR> AHDRs, bool overwrite) = ArchiveEditors.AddMultipleAssets.GetAssets(archive.Game, archive.Platform);
+        (List<AssetRecord> records, bool overwrite) = ArchiveEditors.AddMultipleAssets.GetAssets(archive.Game, archive.Platform);
 
-        if (AHDRs != null && ConfirmAssetTypes(AHDRs.Select(ahdr => ahdr.assetType)))
+        if (records != null && ConfirmAssetTypes(records.Select(record => record.AssetType)))
         {
             BeginTransaction();
-            var assets = archive.ImportAssets(AHDRs, SelectedLayerIndex, overwrite);
+            var assets = archive.ImportAssets(records, SelectedLayerIndex, overwrite);
             EndTransaction();
 
             OnEditorUpdate();
@@ -930,25 +927,27 @@ public partial class ArchiveEditor : OwnerFocusForm
         if (!archive.AutoLayers && SelectedLayerIndex == -1)
             return;
 
-        Section_AHDR AHDR = AssetHeader.GetAsset(archive.Game, archive.Platform);
+        AssetRecord record = AssetHeader.GetAsset(archive.Game, archive.Platform);
 
-        if (AHDR != null)
+        if (record != null)
         {
-            while (archive.ContainsAsset(AHDR.assetID))
+            while (archive.ContainsAsset(record.AssetID))
             {
-                var result = MessageBox.Show($"Archive already contains asset with id [{AHDR.assetID:X8}]. Do you wish to overwrite it? Select 'No' to try again, or 'Cancel' to discard changes.", "Asset already exists", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+                var result = MessageBox.Show($"Archive already contains asset with id [{record.AssetID:X8}]. Do you wish to overwrite it? Select 'No' to try again, or 'Cancel' to discard changes.", "Asset already exists", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
                 if (result == DialogResult.Yes)
                     break;
                 else if (result == DialogResult.No)
-                    AHDR = AssetHeader.GetAsset(AHDR.Game, AHDR.Platform, AHDR);
+                    record = AssetHeader.GetAsset(record.Game, record.Platform, record);
                 else if (result == DialogResult.Cancel)
+                    return;
+                if (record == null)
                     return;
             }
 
-            if (!ConfirmAssetTypes([AHDR.assetType]))
+            if (!ConfirmAssetTypes([record.AssetType]))
                 return;
 
-            var asset = AssetService.ConvertHeaderToAsset(AHDR, true, out _);
+            var asset = AssetService.ConvertRecordToAsset(record, true, out _);
 
             BeginTransaction();
             archive.AddNewAsset(asset, SelectedLayerIndex);
@@ -1362,24 +1361,20 @@ public partial class ArchiveEditor : OwnerFocusForm
 
             Program.Renderer.Assets.PauseMatrixRecalculation = true;
 
-            HipFile hipFile = HipFile.FromPath(fileName);
+            var openResult = Archive.Open(fileName, new ArchiveOpenOptions
+            {
+                Subscriptions = true,
+                KnownPlatform = knownPlatform,
+                ResolveUnknownGame = ChooseGame.GetGame,
+                ResolveUnknownPlatform = ChoosePlatformDialog.GetPlatform,
+                ProgressBar = progressBar
+            });
 
-            if (hipFile.HIPB.VersionMismatch)
-                MessageBox.Show($"Expected: {Section_HIPB.CurrentVersion}\nGot: {hipFile.HIPB.Version}\nAdditional data will be skipped", "Newer HIPB version detected", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (openResult.VersionMismatchWarning is { } mismatch)
+                MessageBox.Show($"Expected: {mismatch.ExpectedVersion}\nGot: {mismatch.ActualVersion}\nAdditional data will be skipped", "Newer HIPB version detected", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
-            while (hipFile.game == Game.Unknown)
-                hipFile.game = ChooseGame.GetGame();
-
-            if (hipFile.platform == Platform.Unknown && knownPlatform != Platform.Unknown)
-                hipFile.platform = knownPlatform;
-            while (hipFile.platform == Platform.Unknown)
-                hipFile.platform = ChoosePlatformDialog.GetPlatform();
-
-            progressBar.SetProgressBar(0, hipFile.DICT.ATOC.AHDRList.Count, 1);
-
-            archive = new Archive(hipFile, fileName, true, out List<AssetError> errors, progressBar);
-
-            errors = errors.Where(e => !errorsToIgnore.Contains(e.reason)).ToList();
+            archive = openResult.Archive;
+            var errors = openResult.Errors.Where(e => !errorsToIgnore.Contains(e.reason)).ToList();
 
             if (errors.Count != 0)
                 Program.Logger?.Log(this,
@@ -1388,7 +1383,7 @@ public partial class ArchiveEditor : OwnerFocusForm
 
             historyManager?.Dispose();
             historyManager = new AssetHistoryManager(archive);
-            foreach (var (assetID, data) in hipFile.DICT.ATOC.AHDRList.Select(ahdr => (ahdr.assetID, ahdr.data)))
+            foreach (var (assetID, data) in openResult.InitialAssetBytes)
                 historyManager.AddAsset(assetID, data);
 
             ArchiveSubscriptions();
@@ -2105,32 +2100,32 @@ public partial class ArchiveEditor : OwnerFocusForm
             var oldLayer = archive.GetLayerFromAssetID(asset.assetID);
             var oldAssetID = asset.assetID;
 
-            Section_AHDR AHDR = AssetHeader.GetAsset(archive.Game, archive.Platform, asset.BuildAHDR(archive.Platform));
+            AssetRecord record = AssetHeader.GetAsset(archive.Game, archive.Platform, AssetService.BuildAssetRecord(asset, archive.Platform));
 
-            if (AHDR == null)
+            if (record == null)
                 return null;
 
-            while (oldAssetID != AHDR.assetID && archive.ContainsAsset(AHDR.assetID))
+            while (oldAssetID != record.AssetID && archive.ContainsAsset(record.AssetID))
             {
-                var dr = MessageBox.Show($"Archive already contains asset with id [{AHDR.assetID:X8}]: {archive.GetAsset(AHDR.assetID).assetName}. Do you wish to overwrite it? Select 'Yes' to overwrite, 'No' to return to the previous dialog, or 'Cancel' to discard the change.", "Asset already exists", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+                var dr = MessageBox.Show($"Archive already contains asset with id [{record.AssetID:X8}]: {archive.GetAsset(record.AssetID).assetName}. Do you wish to overwrite it? Select 'Yes' to overwrite, 'No' to return to the previous dialog, or 'Cancel' to discard the change.", "Asset already exists", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
                 if (dr == DialogResult.Yes)
                     break;
                 else if (dr == DialogResult.No)
-                    AHDR = AssetHeader.GetAsset(archive.Game, archive.Platform, AHDR);
+                    record = AssetHeader.GetAsset(archive.Game, archive.Platform, record);
                 else if (dr == DialogResult.Cancel)
                     return null;
-                if (AHDR == null)
+                if (record == null)
                     return null;
             }
 
-            if (AHDR.assetType != asset.assetType && !ConfirmAssetTypes([AHDR.assetType]))
+            if (record.AssetType != asset.assetType && !ConfirmAssetTypes([record.AssetType]))
                 return null;
 
             BeginTransaction();
 
             archive.RemoveAsset(oldAssetID, false);
 
-            var result = archive.AddNewAsset(AHDR, oldLayer);
+            var result = archive.AddNewAsset(record, oldLayer);
 
             if (UpdateReferencesOnCopy && oldAssetID != result.assetID)
                 foreach (var ae in Program.ArchiveEditors)
