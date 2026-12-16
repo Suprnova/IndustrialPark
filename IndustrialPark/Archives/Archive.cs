@@ -1,4 +1,5 @@
 using HipHopFile;
+using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -66,54 +67,57 @@ public class Archive
     {
         options ??= new ArchiveOpenOptions();
 
-        HipFile hipFile = HipFile.FromPath(path);
+        ArchiveContainer container = ArchiveContainerAdapter.Default.Load(
+            path,
+            knownGame: options.KnownGame,
+            resolveAmbiguousGame: options.ResolveUnknownGame);
 
-        ArchiveVersionMismatch versionMismatch = hipFile.HIPB?.VersionMismatch == true
-            ? new ArchiveVersionMismatch(Section_HIPB.CurrentVersion, hipFile.HIPB.Version)
+        ArchiveVersionMismatch versionMismatch = container.HIPB?.VersionMismatch == true
+            ? new ArchiveVersionMismatch(Section_HIPB.CurrentVersion, container.HIPB.Version)
             : null;
 
-        var fileGame = Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.game);
+        var fileGame = Mappers.HipHopFileEnumMapper.FromHipHop(container.Game);
         if (fileGame is null && options.KnownGame.HasValue)
             fileGame = options.KnownGame;
         if (options.ResolveUnknownGame != null)
             while (fileGame is null)
                 fileGame = options.ResolveUnknownGame();
-        hipFile.game = Mappers.HipHopFileEnumMapper.ToHipHop(fileGame);
+        container.Game = Mappers.HipHopFileEnumMapper.ToHipHop(fileGame);
 
-        var filePlatform = Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.platform);
+        var filePlatform = Mappers.HipHopFileEnumMapper.FromHipHop(container.Platform);
         if (filePlatform is null && options.KnownPlatform.HasValue)
             filePlatform = options.KnownPlatform;
         if (options.ResolveUnknownPlatform != null)
             while (filePlatform is null)
                 filePlatform = options.ResolveUnknownPlatform();
-        hipFile.platform = Mappers.HipHopFileEnumMapper.ToHipHop(filePlatform);
+        container.Platform = Mappers.HipHopFileEnumMapper.ToHipHop(filePlatform);
 
         options.ValidateMetadata?.Invoke(fileGame, filePlatform);
 
         if (options.AssetTypeFilter != null)
         {
-            var ids = hipFile.DICT.ATOC.AHDRList
+            var ids = container.DICT.ATOC.AHDRList
                 .Where(a => options.AssetTypeFilter(Mappers.HipHopFileEnumMapper.KindFromAHDR(a)))
                 .Select(a => a.assetID)
                 .ToHashSet();
-            hipFile.DICT.ATOC.AHDRList.RemoveAll(a => !ids.Contains(a.assetID));
-            foreach (var layer in hipFile.DICT.LTOC.LHDRList)
+            container.DICT.ATOC.AHDRList.RemoveAll(a => !ids.Contains(a.assetID));
+            foreach (var layer in container.DICT.LTOC.LHDRList)
                 layer.assetIDlist.RemoveAll(id => !ids.Contains(id));
         }
 
-        var initialAssetBytes = new Dictionary<uint, byte[]>(hipFile.DICT.ATOC.AHDRList.Count);
-        var assetTypes = new Dictionary<uint, AssetKind>(hipFile.DICT.ATOC.AHDRList.Count);
-        foreach (var ahdr in hipFile.DICT.ATOC.AHDRList)
+        var initialAssetBytes = new Dictionary<uint, byte[]>(container.DICT.ATOC.AHDRList.Count);
+        var assetTypes = new Dictionary<uint, AssetKind>(container.DICT.ATOC.AHDRList.Count);
+        foreach (var ahdr in container.DICT.ATOC.AHDRList)
         {
             initialAssetBytes[ahdr.assetID] = ahdr.data;
             assetTypes[ahdr.assetID] = Mappers.HipHopFileEnumMapper.KindFromAHDR(ahdr);
         }
 
-        int assetCount = hipFile.DICT.ATOC.AHDRList.Count;
+        int assetCount = container.DICT.ATOC.AHDRList.Count;
         options.OnAssetCountKnown?.Invoke(assetCount);
         options.ProgressBar?.SetProgressBar(0, assetCount, 1);
 
-        var context = new ArchiveLoadContext(hipFile, path, options.Subscriptions, options.ProgressBar);
+        var context = new ArchiveLoadContext(container, path, options.Subscriptions, options.ProgressBar);
         var archive = factory(context, out List<AssetError> errors);
 
         return new ArchiveOpenResult
@@ -137,38 +141,39 @@ public class Archive
     public static IReadOnlyList<AssetManifestEntry> InspectManifest(string path)
     {
         var extension = Path.GetExtension(path);
-        HipFile hipFile;
+        ArchiveContainer container;
         if (string.Equals(extension, ".hip", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(extension, ".hop", StringComparison.OrdinalIgnoreCase))
-            hipFile = HipFile.FromPath(path);
+            container = ArchiveContainerAdapter.Default.Load(path);
         else if (string.Equals(extension, ".ini", StringComparison.OrdinalIgnoreCase))
-            hipFile = HipFile.FromINI(path);
+            container = ArchiveContainerAdapter.Default.LoadFromIni(path);
         else
             throw new InvalidDataException("Invalid file: " + path);
 
-        return hipFile.DICT.ATOC.AHDRList
+        return container.DICT.ATOC.AHDRList
             .Select(ahdr => new AssetManifestEntry(ahdr.assetID, Mappers.HipHopFileEnumMapper.KindFromAHDR(ahdr)))
             .ToList();
     }
 
     protected Archive(ArchiveLoadContext context, out List<AssetError> errors)
-        : this(context.HipFile, context.FilePath, context.Subscriptions, out errors, context.ProgressBar)
+        : this(context.Container, context.FilePath, context.Subscriptions, out errors, context.ProgressBar)
     {
     }
 
+    // Open from container
     public Archive(
-        HipFile hipFile,
+        ArchiveContainer container,
         string fileName,
         bool subscriptions,
         out List<AssetError> errors,
         IProgressBar progressBar = null)
     {
-        var game = Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.game)
+        var game = Mappers.HipHopFileEnumMapper.FromHipHop(container.Game)
             ?? throw new InvalidDataException($"Unable to determine game for archive: {fileName}");
-        var platform = Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.platform)
+        var platform = Mappers.HipHopFileEnumMapper.FromHipHop(container.Platform)
             ?? throw new InvalidDataException($"Unable to determine platform for archive: {fileName}");
-        session = new ArchiveSession(platform, game, hipFile.PACK, fileName);
-        layerRepository = new LayerRepository(hipFile.DICT.LTOC.LHDRList, game, i => hipFile.HIPB?.GetLayerName(i));
+        session = new ArchiveSession(platform, game, container.PACK, fileName);
+        layerRepository = new LayerRepository(container.DICT.LTOC.LHDRList, game, i => container.HIPB?.GetLayerName(i));
         assetRepository = new AssetRepository();
 
         Subscriber = new ArchiveSubscriber(this, session, assetRepository, layerRepository);
@@ -182,7 +187,7 @@ public class Archive
         errors = [];
 
         var ahdrDictionary = new Dictionary<uint, Section_AHDR>();
-        foreach (var ahdr in hipFile.DICT.ATOC.AHDRList)
+        foreach (var ahdr in container.DICT.ATOC.AHDRList)
             ahdrDictionary[ahdr.assetID] = ahdr;
 
         var textureManager = subscriptions ? Program.TextureManager : null;
@@ -216,7 +221,7 @@ public class Archive
                     Program.Renderer.Assets.AddToJspNodeInfos(jspAssetID, nodeInfo);
         }
 
-        if ((hipFile.HIPB?.HasNoLayers ?? 0) != 0)
+        if ((container.HIPB?.HasNoLayers ?? 0) != 0)
         {
             layerRepository.AutoLayers = true;
             layerRepository.ClearLayers();
@@ -232,16 +237,14 @@ public class Archive
 
     public void Save(string path = null, bool createBackup = false)
     {
-        var hipFile = ArchiveService.BuildHipFile(session, assetRepository.Assets, layerRepository);
-        if (LegacySave)
-            hipFile.HIPB = null;
+        var container = ArchiveService.BuildContainer(session, assetRepository.Assets, layerRepository);
 
         var target = Path.GetFullPath(path ?? session.CurrentFilePath);
         var temp = Path.Combine(Path.GetDirectoryName(target), $".{Path.GetFileName(target)}.{Guid.NewGuid():N}.tmp");
 
         try
         {
-            hipFile.ToFile(temp);
+            ArchiveContainerAdapter.Default.Save(container, temp, includeHipb: !LegacySave);
             if (File.Exists(target))
             {
                 File.Replace(temp, target, createBackup ? target + ".bak" : null);
@@ -264,8 +267,8 @@ public class Archive
     {
         try
         {
-            var hipFile = ArchiveService.BuildHipFile(session, assetRepository.Assets, layerRepository);
-            hipFile.ToIni(path, true, true);
+            var container = ArchiveService.BuildContainer(session, assetRepository.Assets, layerRepository);
+            ArchiveContainerAdapter.Default.ExportToIni(container, path, true, true);
         }
         catch (Exception ex)
         {
