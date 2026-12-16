@@ -1634,6 +1634,11 @@ public partial class ArchiveEditor : OwnerFocusForm
         Program.MainForm.SetupAssetVisibilityButtons();
     }
 
+    internal static LayerType[] GetLayerTypesForGame(GameVersion game) =>
+        game >= GameVersion.Incredibles
+            ? Enum.GetValues<LayerType>()
+            : Enum.GetValues<LayerType>().Where(lt => lt != LayerType.TextureStream).ToArray();
+
     private void PopulateLayerTypeComboBox()
     {
         if (archive.AutoLayers)
@@ -1642,10 +1647,7 @@ public partial class ArchiveEditor : OwnerFocusForm
         programIsChangingStuff = true;
 
         comboBoxLayerTypes.Items.Clear();
-        var layerTypes = archive.Game >= GameVersion.Incredibles
-            ? Enum.GetValues<LayerType>()
-            : Enum.GetValues<LayerType>().Where(lt => lt is not (LayerType.TextureStream or LayerType.CutsceneTable));
-        comboBoxLayerTypes.Items.AddRange(layerTypes.Cast<object>().ToArray());
+        comboBoxLayerTypes.Items.AddRange(GetLayerTypesForGame(archive.Game).Cast<object>().ToArray());
 
         programIsChangingStuff = false;
     }

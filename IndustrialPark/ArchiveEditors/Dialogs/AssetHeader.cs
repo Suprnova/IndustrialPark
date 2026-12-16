@@ -56,7 +56,7 @@ namespace IndustrialPark.ArchiveEditors
             }
             else
             {
-                comboBoxAssetTypes.Items.Add(new AssetTypeContainer(record.AssetType));
+                comboBoxAssetTypes.Items.Add(new AssetTypeContainer(record.AssetKind));
                 comboBoxAssetTypes.SelectedIndex = 0;
             }
 
@@ -69,7 +69,7 @@ namespace IndustrialPark.ArchiveEditors
             checkWriteT.Checked = (record.Flags & AHDRFlags.WRITE_TRANSFORM) != 0;
 
             assetID = record.AssetID;
-            assetType = record.AssetType;
+            assetKind = record.AssetKind;
             assetName = record.AssetName ?? "";
             assetFileName = record.AssetFileName ?? "";
             checksum = record.Checksum;
@@ -81,7 +81,7 @@ namespace IndustrialPark.ArchiveEditors
             textBoxChecksum.Text = "0x" + checksum.ToString("X8");
 
             programIsChangingStuff = false;
-            isCustomType = !record.AssetType.IsKnownAssetType();
+            isCustomType = !record.AssetKind.IsDynamic && !record.AssetKind.IsJspInfo && !record.AssetType.IsKnownAssetType();
             InitializeCustomTypeEditor(record.CustomAssetTypeCode ?? (isCustomType ? record.AssetType.GetCode().TrimEnd(' ') : null));
         }
 
@@ -96,14 +96,14 @@ namespace IndustrialPark.ArchiveEditors
                     (a.checkReadT.Checked ? AHDRFlags.READ_TRANSFORM : 0) |
                     (a.checkWriteT.Checked ? AHDRFlags.WRITE_TRANSFORM : 0);
 
-                var resolvedType = a.isCustomType
-                    ? EvilHopExtensions.AssetTypeFromCode(a.customTypeText.Text)
-                    : a.assetType;
+                var resolvedKind = a.isCustomType
+                    ? new AssetKind(EvilHopExtensions.AssetTypeFromCode(a.customTypeText.Text))
+                    : a.assetKind;
 
                 return new AssetRecord
                 {
                     AssetID = a.assetID,
-                    AssetType = resolvedType,
+                    AssetKind = resolvedKind,
                     Flags = flags,
                     AssetName = a.assetName,
                     AssetFileName = a.assetFileName,
@@ -118,7 +118,7 @@ namespace IndustrialPark.ArchiveEditors
         }
 
         uint assetID = 0;
-        AssetType assetType = 0;
+        AssetKind assetKind = default;
         string assetName = "";
         string assetFileName = "";
 
@@ -146,8 +146,8 @@ namespace IndustrialPark.ArchiveEditors
 
             if (comboBoxAssetTypes.SelectedItem is AssetTypeContainer container && container.assetType.HasValue)
             {
-                assetType = container.assetType.Value.AssetType;
-                isCustomType = !assetType.IsKnownAssetType();
+                assetKind = container.assetType.Value;
+                isCustomType = !assetKind.IsDynamic && !assetKind.IsJspInfo && !assetKind.AssetType.IsKnownAssetType();
             }
             else
             {
@@ -155,7 +155,7 @@ namespace IndustrialPark.ArchiveEditors
             }
             UpdateCustomTypeEditor();
 
-            AHDRFlags flags = isCustomType ? 0 : AssetService.AHDRFlagsFromAssetType(assetType);
+            AHDRFlags flags = isCustomType ? 0 : AssetService.AHDRFlagsFromAssetType(assetKind);
 
             checkSourceFile.Checked = (flags & AHDRFlags.SOURCE_FILE) != 0;
             checkSourceVirtual.Checked = (flags & AHDRFlags.SOURCE_VIRTUAL) != 0;

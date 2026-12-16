@@ -16,7 +16,7 @@ public static class AssetService
         new AssetRecord
         {
             AssetID = asset.assetID,
-            AssetType = asset.assetType,
+            AssetKind = asset.AssetKind,
             Flags = asset.flags,
             AssetName = asset.assetName,
             AssetFileName = asset.assetFileName,
@@ -33,9 +33,10 @@ public static class AssetService
     internal static Section_AHDR ToAHDR(AssetRecord record)
     {
         var data = record.Data ?? [];
+        var hipType = Mappers.HipHopFileEnumMapper.ToHipHop(record.AssetKind, out string customCode);
         return new Section_AHDR(
             record.AssetID,
-            Mappers.HipHopFileEnumMapper.ToHipHop(record.AssetType),
+            hipType,
             record.Flags,
             new Section_ADBG(0, record.AssetName ?? "", record.AssetFileName ?? "", record.Checksum),
             data,
@@ -44,7 +45,7 @@ public static class AssetService
         {
             fileSize = data.Length,
             plusValue = 0,
-            customAssetTypeCode = record.CustomAssetTypeCode
+            customAssetTypeCode = record.CustomAssetTypeCode ?? customCode
         };
     }
 
@@ -52,21 +53,24 @@ public static class AssetService
         new AssetRecord
         {
             AssetID = ahdr.assetID,
-            AssetType = Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.assetType),
+            AssetKind = Mappers.HipHopFileEnumMapper.KindFromAHDR(ahdr),
             Flags = ahdr.flags,
             AssetName = ahdr.ADBG?.assetName ?? "",
             AssetFileName = ahdr.ADBG?.assetFileName ?? "",
             Checksum = ahdr.ADBG?.checksum ?? 0,
             CustomAssetTypeCode = ahdr.customAssetTypeCode,
             Data = ahdr.data ?? [],
-            Game = Mappers.HipHopFileEnumMapper.FromHipHopOrDefault(ahdr.Game),
-            Platform = Mappers.HipHopFileEnumMapper.FromHipHopOrDefault(ahdr.Platform)
+            Game = Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.Game)
+                ?? throw new InvalidDataException($"Asset '{ahdr.ADBG?.assetName}' [{ahdr.assetID:X8}] has an unknown game."),
+            Platform = Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.Platform)
+                ?? throw new InvalidDataException($"Asset '{ahdr.ADBG?.assetName}' [{ahdr.assetID:X8}] has an unknown platform.")
         };
 
     public static Asset ConvertHeaderToAsset(Section_AHDR AHDR, bool testBuild, out AssetError error)
     {
         var assetKind = Mappers.HipHopFileEnumMapper.KindFromAHDR(AHDR);
-        var platform = Mappers.HipHopFileEnumMapper.FromHipHopOrDefault(AHDR.Platform);
+        var platform = Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.Platform)
+            ?? throw new InvalidDataException($"Asset '{AHDR.ADBG?.assetName}' [{AHDR.assetID:X8}] has an unknown platform.");
         error = new AssetError() { reason = ErrorReason.NoError, assetType = assetKind, assetID = AHDR.assetID, assetName = AHDR.ADBG.assetName };
 
         Asset newAsset;
@@ -128,8 +132,10 @@ public static class AssetService
     {
         var assetKind = Mappers.HipHopFileEnumMapper.KindFromAHDR(AHDR);
         var assetType = assetKind.AssetType;
-        var game = Mappers.HipHopFileEnumMapper.FromHipHopOrDefault(AHDR.Game);
-        var platform = Mappers.HipHopFileEnumMapper.FromHipHopOrDefault(AHDR.Platform);
+        var game = Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.Game)
+            ?? throw new InvalidDataException($"Asset '{AHDR.ADBG?.assetName}' [{AHDR.assetID:X8}] has an unknown game.");
+        var platform = Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.Platform)
+            ?? throw new InvalidDataException($"Asset '{AHDR.ADBG?.assetName}' [{AHDR.assetID:X8}] has an unknown platform.");
 
         if (AHDR.data.Length == 0)
         {
@@ -590,7 +596,7 @@ public static class AssetService
                 asset is AssetJSP_INFO ||
                 (asset is AssetMODL modl && modl.IsNativeData) ||
                 asset is AssetRWTX)
-                result.Add($"[{AssetTypeContainer.AssetTypeToString(asset.assetType)}] {asset.assetName}");
+                result.Add($"[{AssetTypeContainer.AssetTypeToString(asset.AssetKind)}] {asset.assetName}");
         }
         return result;
     }

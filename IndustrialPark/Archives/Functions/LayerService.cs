@@ -212,7 +212,7 @@ public static class LayerService
         AddIfNotEmpty(sndtocLayer);
         AddIfNotEmpty(cutscenetocLayer);
 
-        var unusedJsps = assets.Where(a => a.assetType is (AssetType.JSP or AssetType.BSP) && !doneJsps.Contains(a.assetID));
+        var unusedJsps = assets.Where(a => ((a.assetType == AssetType.JSP && !a.IsJspInfo) || a.assetType == AssetType.BSP) && !doneJsps.Contains(a.assetID));
         if (unusedJsps.Any())
         {
             var message = "Unable to create a layer setup for your archive. The following BSP/JSP assets are not referenced in a JSPINFO asset:\n" +

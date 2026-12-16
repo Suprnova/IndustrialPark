@@ -12,7 +12,7 @@ public sealed class ArchiveOpenOptions
     public Func<GameVersion?> ResolveUnknownGame { get; init; }
     public Func<Platform?> ResolveUnknownPlatform { get; init; }
     public Func<AssetKind, bool> AssetTypeFilter { get; init; }
-    public Action<GameVersion, Platform> ValidateMetadata { get; init; }
+    public Action<GameVersion?, Platform?> ValidateMetadata { get; init; }
     public IProgressBar ProgressBar { get; init; }
     public Action<int> OnAssetCountKnown { get; init; }
 }

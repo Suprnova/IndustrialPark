@@ -2,6 +2,7 @@ using System;
 using HipHopFile;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace IndustrialPark.Archives;
 
@@ -30,30 +31,36 @@ internal sealed class ClipboardAssetTypeJsonConverter : JsonConverter<AssetType>
     public override void WriteJson(JsonWriter writer, AssetType value, JsonSerializer serializer) =>
         writer.WriteValue(value.GetCode());
 
-    public override AssetType ReadJson(JsonReader reader, Type objectType, AssetType existingValue, bool hasExistingValue, JsonSerializer serializer)
+    internal static AssetKind ParseAssetKind(JToken token)
     {
-        if (reader.TokenType == JsonToken.String)
+        if (token is null || token.Type == JTokenType.Null)
+            return default;
+
+        if (token.Type == JTokenType.String)
         {
-            string s = reader.Value as string;
+            string s = token.Value<string>();
             if (!string.IsNullOrEmpty(s))
             {
                 if (s.Length <= 4)
-                    return EvilHopExtensions.AssetTypeFromCode(s);
+                    return new AssetKind(EvilHopExtensions.AssetTypeFromCode(s));
                 if (LegacyAssetNameTable.TryParse(s, out var kind))
-                    return kind.AssetType;
+                    return kind;
             }
         }
-        else if (reader.TokenType == JsonToken.Integer)
+        else if (token.Type == JTokenType.Integer)
         {
-            long raw = Convert.ToInt64(reader.Value);
+            long raw = token.Value<long>();
             if (raw >= 0x20202020L && raw <= uint.MaxValue)
-                return (AssetType)(uint)raw;
+                return new AssetKind((AssetType)(uint)raw);
             if (Enum.IsDefined(typeof(HipHopFile.AssetType), (int)raw))
-                return Mappers.HipHopFileEnumMapper.FromHipHop((HipHopFile.AssetType)(int)raw);
+                return Mappers.HipHopFileEnumMapper.KindFromHipHop((HipHopFile.AssetType)(int)raw);
         }
 
         return default;
     }
+
+    public override AssetType ReadJson(JsonReader reader, Type objectType, AssetType existingValue, bool hasExistingValue, JsonSerializer serializer) =>
+        ParseAssetKind(JToken.Load(reader)).AssetType;
 }
 
 /// <summary>
@@ -182,11 +189,64 @@ internal sealed class ClipboardPlatformJsonConverter : JsonConverter<Platform?>
 }
 
 /// <summary>
+/// Deserializes Section_AHDR_Clipboard while restoring isJspInfo from legacy
+/// HipHopFile.AssetType.JSPInfo ordinals or "JSPInfo" names that predate the isJspInfo field.
+/// </summary>
+internal sealed class SectionAhdrClipboardJsonConverter : JsonConverter<Section_AHDR_Clipboard>
+{
+    public override bool CanWrite => false;
+
+    public override void WriteJson(JsonWriter writer, Section_AHDR_Clipboard value, JsonSerializer serializer) =>
+        throw new NotSupportedException();
+
+    public override Section_AHDR_Clipboard ReadJson(JsonReader reader, Type objectType, Section_AHDR_Clipboard existingValue, bool hasExistingValue, JsonSerializer serializer)
+    {
+        if (reader.TokenType == JsonToken.Null)
+            return null;
+
+        var obj = JObject.Load(reader);
+        var kind = ClipboardAssetTypeJsonConverter.ParseAssetKind(obj["assetType"]);
+
+        var result = new Section_AHDR_Clipboard
+        {
+            assetID = obj["assetID"]?.ToObject<uint>(serializer) ?? 0,
+            assetType = kind.AssetType,
+            customAssetTypeCode = obj["customAssetTypeCode"]?.Value<string>(),
+            isJspInfo = (obj["isJspInfo"]?.Value<bool>() ?? false) || kind.IsJspInfo,
+            flags = obj["flags"]?.ToObject<AHDRFlags>(serializer) ?? default,
+            assetName = obj["assetName"]?.Value<string>(),
+            assetFileName = obj["assetFileName"]?.Value<string>(),
+            checksum = obj["checksum"]?.ToObject<int>(serializer) ?? 0,
+            data = obj["data"]?.ToObject<byte[]>(serializer),
+        };
+
+        var gameToken = obj["game"];
+        if (gameToken != null)
+        {
+            using var gameReader = gameToken.CreateReader();
+            gameReader.Read();
+            result.game = new ClipboardGameVersionJsonConverter().ReadJson(gameReader, typeof(GameVersion?), null, false, serializer);
+        }
+
+        var platformToken = obj["platform"];
+        if (platformToken != null)
+        {
+            using var platformReader = platformToken.CreateReader();
+            platformReader.Read();
+            result.platform = new ClipboardPlatformJsonConverter().ReadJson(platformReader, typeof(Platform?), null, false, serializer);
+        }
+
+        return result;
+    }
+}
+
+/// <summary>
 /// A more basic class of AHDR for clipboard and saved user templates.
 /// Stores the 4-letter asset type code and explicit game/platform strings
 /// rather than enum integers that can shift.
 /// </summary>
 [JsonObject(MemberSerialization.Fields)]
+[JsonConverter(typeof(SectionAhdrClipboardJsonConverter))]
 public class Section_AHDR_Clipboard
 {
     internal uint assetID;

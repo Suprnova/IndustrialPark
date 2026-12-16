@@ -255,4 +255,51 @@ public class ArchiveFacadeTests : IDisposable
         Assert.True(repository.Contains(counter.assetID));
         Assert.Equal(12, repository.Get<AssetCNTR>(counter.assetID).Count);
     }
+
+    [Fact]
+    public void OpenAlwaysInvokesValidateMetadataWithNullablePlatformAndDoesNotDefaultUnknownMetadata()
+    {
+        // Save a Scooby archive in legacy mode (no HIPB) so platform cannot be detected from the file alone
+        string path = Path.Combine(directory, "unknown_platform.hip");
+        var scoobyArchive = new Archive(Platform.GameCube, GameVersion.N100F, DateTime.UtcNow, "test", false, false, false)
+        {
+            LegacySave = true
+        };
+        scoobyArchive.AddLayer();
+        scoobyArchive.Save(path);
+
+        bool validatorCalled = false;
+        GameVersion? seenGame = null;
+        Platform? seenPlatform = Platform.GameCube;
+
+        Assert.Throws<InvalidDataException>(() =>
+            Archive.Open(path, new ArchiveOpenOptions
+            {
+                ValidateMetadata = (g, p) =>
+                {
+                    validatorCalled = true;
+                    seenGame = g;
+                    seenPlatform = p;
+                    if (g != GameVersion.BFBB || (p != Platform.GameCube && p != Platform.PlayStation2))
+                        throw new InvalidDataException("Rejected unknown platform");
+                }
+            }));
+
+        Assert.True(validatorCalled);
+        Assert.Equal(GameVersion.N100F, seenGame);
+        Assert.Null(seenPlatform);
+
+        // Even without ValidateMetadata, Archive.Open must reject unknown platform instead of silently defaulting
+        Assert.Throws<InvalidDataException>(() => Archive.Open(path));
+
+        // Constructing an Asset from an AHDR with Game.Unknown must also throw instead of defaulting to BFBB
+        var unknownGameAhdr = new Section_AHDR(
+            "UNKNOWN_GAME",
+            HipHopFile.AssetType.Counter,
+            0,
+            new byte[16],
+            HipHopFile.Game.Unknown,
+            HipHopFile.Platform.GameCube);
+        Assert.Throws<InvalidDataException>(() => new AssetGeneric(unknownGameAhdr));
+    }
 }

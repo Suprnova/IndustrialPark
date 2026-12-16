@@ -88,8 +88,7 @@ public class Archive
                 filePlatform = options.ResolveUnknownPlatform();
         hipFile.platform = Mappers.HipHopFileEnumMapper.ToHipHop(filePlatform);
 
-        if (fileGame.HasValue && filePlatform.HasValue)
-            options.ValidateMetadata?.Invoke(fileGame.Value, filePlatform.Value);
+        options.ValidateMetadata?.Invoke(fileGame, filePlatform);
 
         if (options.AssetTypeFilter != null)
         {
@@ -148,7 +147,7 @@ public class Archive
             throw new InvalidDataException("Invalid file: " + path);
 
         return hipFile.DICT.ATOC.AHDRList
-            .Select(ahdr => new AssetManifestEntry(ahdr.assetID, Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.assetType)))
+            .Select(ahdr => new AssetManifestEntry(ahdr.assetID, Mappers.HipHopFileEnumMapper.KindFromAHDR(ahdr)))
             .ToList();
     }
 
@@ -164,8 +163,10 @@ public class Archive
         out List<AssetError> errors,
         IProgressBar progressBar = null)
     {
-        var game = Mappers.HipHopFileEnumMapper.FromHipHopOrDefault(hipFile.game);
-        var platform = Mappers.HipHopFileEnumMapper.FromHipHopOrDefault(hipFile.platform);
+        var game = Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.game)
+            ?? throw new InvalidDataException($"Unable to determine game for archive: {fileName}");
+        var platform = Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.platform)
+            ?? throw new InvalidDataException($"Unable to determine platform for archive: {fileName}");
         session = new ArchiveSession(platform, game, hipFile.PACK, fileName);
         layerRepository = new LayerRepository(hipFile.DICT.LTOC.LHDRList, game, i => hipFile.HIPB?.GetLayerName(i));
         assetRepository = new AssetRepository();

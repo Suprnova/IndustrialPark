@@ -303,15 +303,100 @@ public class EvilHopDirectUsageTests
         Assert.Equal(AssetType.SimpleObject, legacyRestored[0].AHDR.assetType);
         Assert.Equal(GameVersion.BFBB, legacyRestored[0].AHDR.game);
         Assert.Equal(Platform.PlayStation2, legacyRestored[0].AHDR.platform);
+
+        // Legacy JSPInfo clipboard (integer ordinal, no isJspInfo field) must restore isJspInfo = true
+        string legacyJspInfoJson = $$"""
+        [
+            {
+                "AHDR": {
+                    "assetID": 54321,
+                    "assetType": {{(int)HipHopFile.AssetType.JSPInfo}},
+                    "flags": 0,
+                    "assetName": "legacy_jspinfo",
+                    "assetFileName": "",
+                    "checksum": 0,
+                    "data": "AQID",
+                    "game": {{(int)HipHopFile.Game.BFBB}},
+                    "platform": {{(int)HipHopFile.Platform.GameCube}}
+                }
+            }
+        ]
+        """;
+
+        var legacyJspInfoRestored = JsonConvert.DeserializeObject<List<AssetClipboard>>(legacyJspInfoJson);
+        Assert.NotNull(legacyJspInfoRestored);
+        Assert.Equal(AssetType.JSP, legacyJspInfoRestored[0].AHDR.assetType);
+        Assert.True(legacyJspInfoRestored[0].AHDR.isJspInfo);
+        Assert.Equal(HipHopFile.AssetType.JSPInfo, legacyJspInfoRestored[0].AHDR.ToAHDR().assetType);
     }
 
     [Fact]
-    public void UserScriptOptionsImportEvilHopInsteadOfHipHopFile()
+    public void UserScriptOptionsKeepHipHopFileDropEvilHopAssetsAndAliasDynamicKindWithoutAmbiguity()
     {
         var options = ScriptEditorForm.CreateScriptOptions();
         Assert.Contains("EvilHop.Common", options.Imports);
-        Assert.Contains("EvilHop.Assets", options.Imports);
-        Assert.DoesNotContain("HipHopFile", options.Imports);
+        Assert.Contains("HipHopFile", options.Imports);
+        Assert.DoesNotContain("EvilHop.Assets", options.Imports);
+
+        // Verify a script naming Asset, Link, BaseAsset, EntityAsset, Motion, AHDRFlags, Section_AHDR,
+        // DynamicKind, AssetType, LayerType, Platform, and GameVersion compiles with zero errors (no CS0104).
+        const string scriptCode = """
+            Asset a = null;
+            Link l = null;
+            BaseAsset b = null;
+            EntityAsset e = null;
+            Motion m = null;
+            AHDRFlags f = AHDRFlags.SOURCE_VIRTUAL;
+            Section_AHDR h = null;
+            DynamicKind dk = DynamicKind.Teleport;
+            AssetType at = AssetType.SimpleObject;
+            LayerType lt = LayerType.Default;
+            Platform p = Platform.GameCube;
+            GameVersion g = GameVersion.BFBB;
+            return (a, l, b, e, m, f, h, dk, at, lt, p, g);
+            """;
+
+        var diagnostics = ScriptEditorForm.CreateScript(scriptCode).Compile(TestContext.Current.CancellationToken);
+        var errors = diagnostics.Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error).ToList();
+        Assert.Empty(errors);
+    }
+
+    [Fact]
+    public void LayerTypesForPreIncrediblesIncludeCutsceneTableAndExcludeTextureStream()
+    {
+        var bfbbLayers = ArchiveEditor.GetLayerTypesForGame(GameVersion.BFBB);
+        Assert.Contains(LayerType.CutsceneTable, bfbbLayers);
+        Assert.DoesNotContain(LayerType.TextureStream, bfbbLayers);
+
+        var scoobyLayers = ArchiveEditor.GetLayerTypesForGame(GameVersion.N100F);
+        Assert.Contains(LayerType.CutsceneTable, scoobyLayers);
+        Assert.DoesNotContain(LayerType.TextureStream, scoobyLayers);
+
+        var incrediblesLayers = ArchiveEditor.GetLayerTypesForGame(GameVersion.Incredibles);
+        Assert.Contains(LayerType.CutsceneTable, incrediblesLayers);
+        Assert.Contains(LayerType.TextureStream, incrediblesLayers);
+    }
+
+    [Fact]
+    public void JspInfoPreservesAssetKindAcrossRecordRoundTripAndAutoLayers()
+    {
+        var jspInfo = new AssetJSP_INFO("LEVEL_JSPINFO", GameVersion.BFBB, Platform.GameCube)
+        {
+            JSP_AssetIDs = []
+        };
+
+        var record = AssetService.BuildAssetRecord(jspInfo, Platform.GameCube);
+        Assert.Equal(AssetKind.JspInfo, record.AssetKind);
+        Assert.Equal(AssetType.JSP, record.AssetType);
+
+        var restored = Assert.IsType<AssetJSP_INFO>(AssetService.ConvertRecordToAsset(record, false, out var error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
+        Assert.True(restored.IsJspInfo);
+        Assert.Equal(AssetKind.JspInfo, restored.AssetKind);
+
+        restored.JSP_AssetIDs = [];
+        var layers = LayerService.BuildLayers([restored], GameVersion.BFBB);
+        Assert.Contains(layers, l => l.Type == LayerType.JSPInfo && l.AssetIDs.Contains(restored.assetID));
     }
 
     [Fact]

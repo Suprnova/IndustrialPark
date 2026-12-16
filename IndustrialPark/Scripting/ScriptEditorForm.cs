@@ -93,14 +93,23 @@ public sealed class ScriptEditorForm : OwnerFocusForm
         Controls.Add(layout);
     }
 
+    internal const string ScriptPrelude = """
+        using AssetType = EvilHop.Common.AssetType;
+        using DynamicKind = EvilHop.Assets.DynamicKind;
+        using LayerType = EvilHop.Common.LayerType;
+        using Platform = EvilHop.Common.Platform;
+        """;
+
     internal static ScriptOptions CreateScriptOptions() => ScriptOptions.Default
         .AddReferences(typeof(ScriptGlobals).Assembly)
+        .AddReferences(typeof(HipFile).Assembly)
         .AddReferences(typeof(GameVersion).Assembly)
+        .AddReferences(typeof(DynamicKind).Assembly)
         .AddReferences(typeof(RWSection).Assembly)
         .AddReferences(typeof(SharpDX.Vector3).Assembly)
         .AddImports(
             "EvilHop.Common",
-            "EvilHop.Assets",
+            "HipHopFile",
             "IndustrialPark.Assets",
             "IndustrialPark.Archives",
             "IndustrialPark.Scripting",
@@ -114,6 +123,10 @@ public sealed class ScriptEditorForm : OwnerFocusForm
             "System.Text.Json",
             "RenderWareFile");
 
+    internal static Script<object> CreateScript(string code) =>
+        CSharpScript.Create(ScriptPrelude, CreateScriptOptions(), typeof(ScriptGlobals))
+            .ContinueWith(code);
+
     private async void RunScript(object sender, EventArgs e)
     {
         runButton.Enabled = false;
@@ -122,7 +135,7 @@ public sealed class ScriptEditorForm : OwnerFocusForm
         try
         {
             ScriptGlobals globals = new ScriptGlobals(AppendOutput);
-            var state = await CSharpScript.RunAsync(scriptEditor.Text, CreateScriptOptions(), globals);
+            var state = await CreateScript(scriptEditor.Text).RunAsync(globals);
             if (state.ReturnValue != null)
                 AppendOutput(state.ReturnValue.ToString());
             AppendOutput("Script completed.");

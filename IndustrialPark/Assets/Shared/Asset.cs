@@ -3,6 +3,7 @@ using System.ComponentModel;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Mappers;
 using System;
+using System.IO;
 
 namespace IndustrialPark.Assets;
 
@@ -49,7 +50,8 @@ public abstract class Asset : GenericAssetDataContainer
 
     public Asset(Section_AHDR AHDR)
     {
-        _game = HipHopFileEnumMapper.FromHipHopOrDefault(AHDR.Game);
+        _game = HipHopFileEnumMapper.FromHipHop(AHDR.Game)
+            ?? throw new InvalidDataException($"Asset '{AHDR.ADBG?.assetName}' [{AHDR.assetID:X8}] has an unknown game.");
         assetID = AHDR.assetID;
         assetName = AHDR.ADBG.assetName;
         assetFileName = AHDR.ADBG.assetFileName;

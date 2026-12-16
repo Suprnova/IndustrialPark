@@ -21,9 +21,6 @@ public static class HipHopFileEnumMapper
         _ => throw new ArgumentOutOfRangeException(nameof(game), game, "Unsupported HipHopFile.Game."),
     };
 
-    public static GameVersion FromHipHopOrDefault(HipHopFile.Game game, GameVersion fallback = GameVersion.BFBB) =>
-        FromHipHop(game) ?? fallback;
-
     public static HipHopFile.Game ToHipHop(GameVersion? game) => game switch
     {
         null => HipHopFile.Game.Unknown,
@@ -45,9 +42,6 @@ public static class HipHopFileEnumMapper
         HipHopFile.Platform.Xbox => Platform.Xbox,
         _ => throw new ArgumentOutOfRangeException(nameof(platform), platform, "Unsupported HipHopFile.Platform."),
     };
-
-    public static Platform FromHipHopOrDefault(HipHopFile.Platform platform, Platform fallback = Platform.GameCube) =>
-        FromHipHop(platform) ?? fallback;
 
     public static HipHopFile.Platform ToHipHop(Platform? platform) => platform switch
     {

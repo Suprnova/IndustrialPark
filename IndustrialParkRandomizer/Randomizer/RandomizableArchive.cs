@@ -125,7 +125,7 @@ namespace IndustrialPark.Randomizer
             if (settings.openTeleportBoxes && ContainsAssetWithType(DynamicKind.Teleport))
                 shuffled |= OpenTeleportBoxes();
 
-            if (settings.invisibleLevel && ContainsAssetWithType(AssetType.JSP))
+            if (settings.invisibleLevel && ContainsAssetWithType(new AssetKind(AssetType.JSP)))
                 shuffled |= MakeLevelInvisible();
 
             if (settings.invisibleObjects && ContainsAssetWithType(AssetType.SimpleObject))
@@ -2335,7 +2335,7 @@ namespace IndustrialPark.Randomizer
 
         private bool MakeLevelInvisible()
         {
-            var assets = (from asset in assetRepository.Assets where asset.assetType == AssetType.JSP select (AssetJSP)asset).ToList();
+            var assets = (from asset in assetRepository.Assets where asset.assetType == AssetType.JSP && !asset.IsJspInfo select (AssetJSP)asset).ToList();
 
             foreach (var a in assets)
             {
@@ -3661,7 +3661,7 @@ namespace IndustrialPark.Randomizer
                     ShufflePlaceableDynaColors(settings.brightColors, settings.strongColors) |
                     ShuffleLevelModelColors(settings.brightColors, settings.strongColors, settings.VertexColors);
 
-            if (settings.invisibleLevel && ContainsAssetWithType(AssetType.JSP))
+            if (settings.invisibleLevel && ContainsAssetWithType(new AssetKind(AssetType.JSP)))
                 shuffled |= MakeLevelInvisible();
 
             if (settings.invisibleObjects && ContainsAssetWithType(AssetType.SimpleObject))
