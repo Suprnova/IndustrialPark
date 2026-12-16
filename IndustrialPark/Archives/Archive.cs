@@ -458,7 +458,7 @@ public class Archive
         if (!TryGetAsset(assetID, out Asset asset))
             return;
 
-        var AHDR = Mappers.HipHopFileEnumMapper.CreateAHDR(asset.assetID, asset.assetType, asset.flags,
+        var AHDR = Mappers.HipHopFileEnumMapper.CreateAHDR(asset.assetID, asset.AssetKind, asset.flags,
             new Section_ADBG(0, asset.assetName, asset.assetFileName, asset.checksum),
             data, game, platform);
 

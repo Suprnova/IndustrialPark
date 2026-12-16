@@ -634,7 +634,7 @@ public partial class ArchiveEditor : OwnerFocusForm
     {
         (List<AssetRecord> records, bool overwrite) = ArchiveEditors.AddMultipleAssets.GetAssets(archive.Game, archive.Platform);
 
-        if (records != null && ConfirmAssetTypes(records.Select(record => (AssetKind)record.AssetType)))
+        if (records != null && ConfirmAssetTypes(records.Select(record => record.AssetKind)))
         {
             BeginTransaction();
             var assets = archive.ImportAssets(records, SelectedLayerIndex, overwrite);
@@ -944,7 +944,7 @@ public partial class ArchiveEditor : OwnerFocusForm
                     return;
             }
 
-            if (!ConfirmAssetTypes([(AssetKind)record.AssetType]))
+            if (!ConfirmAssetTypes([record.AssetKind]))
                 return;
 
             var asset = AssetService.ConvertRecordToAsset(record, true, out _);
@@ -2148,7 +2148,7 @@ public partial class ArchiveEditor : OwnerFocusForm
                     return null;
             }
 
-            if (record.AssetType != asset.assetType && !ConfirmAssetTypes([(AssetKind)record.AssetType]))
+            if (record.AssetKind != asset.AssetKind && !ConfirmAssetTypes([record.AssetKind]))
                 return null;
 
             BeginTransaction();

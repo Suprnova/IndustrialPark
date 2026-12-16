@@ -118,7 +118,6 @@
     </Content>
   </ItemGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="IndustrialParkTest" />
     <ProjectReference Include="..\HipHopTool\HipHopFile\HipHopFile.csproj" />
     <ProjectReference Include="..\RenderWareFile\RenderWareFile\RenderWareFile.csproj" />
   </ItemGroup>

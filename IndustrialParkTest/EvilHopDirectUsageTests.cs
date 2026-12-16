@@ -406,6 +406,22 @@ public class EvilHopDirectUsageTests
         var pasted = AssetService.ClipboardToAssets(Platform.GameCube, GameVersion.BFBB, false, true, _ => false, false, clipboard);
         Assert.Single(pasted);
         Assert.IsType<AssetJSP_INFO>(pasted[0]);
+
+        // Cross-game paste (e.g., BFBB -> Incredibles/N100F) must skip the RW version prompt even if rwVersion is mismatched.
+        var crossGameClipboard = new List<AssetClipboard>
+        {
+            new(clipboard[0].AHDR.ToAHDR(), clipboard[0].jspExtraInfo, RenderWareFile.RWVersion.Undefined, GameVersion.BFBB)
+        };
+        var pastedCrossGame = AssetService.ClipboardToAssets(Platform.GameCube, GameVersion.Incredibles, false, true, _ => false, false, crossGameClipboard);
+        Assert.Single(pastedCrossGame);
+        Assert.IsType<AssetJSP_INFO>(pastedCrossGame[0]);
+
+        // Archive.SetAssetData (replace data) on a JSPInfo must keep it as AssetJSP_INFO rather than turning it into AssetJSP.
+        var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "test", false, false, false);
+        archive.AddNewAsset(restored, 0);
+        archive.SetAssetData(restored.assetID, restored.Serialize(Endianness.Big), GameVersion.BFBB, Platform.GameCube);
+        var replaced = Assert.IsType<AssetJSP_INFO>(archive.GetAsset(restored.assetID));
+        Assert.Equal(AssetKind.JspInfo, replaced.AssetKind);
     }
 
     [Fact]
