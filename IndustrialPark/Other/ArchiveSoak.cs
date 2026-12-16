@@ -8,8 +8,11 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 
 namespace IndustrialPark;
+
+public readonly record struct ArchiveSoakProgress(int Completed, int Total, string Message);
 
 /// <summary>
 /// Opens every HIP/HOP file found in a set of paths and produces a text report with load statistics and asset errors.
@@ -47,6 +50,47 @@ public static class ArchiveSoak
     /// <returns>The text report</returns>
     public static string Run(bool showProgressBar = false, params IEnumerable<string> paths)
     {
+        ProgressBar progressBar = null;
+        IProgress<ArchiveSoakProgress> progress = null;
+        if (showProgressBar)
+        {
+            progressBar = new ProgressBar("Soaking archives...");
+            progressBar.Show();
+            progress = new SynchronousProgress(report =>
+            {
+                if (progressBar.IsDisposed)
+                    return;
+
+                if (report.Completed == 0)
+                {
+                    if (report.Total > 0)
+                        progressBar.SetProgressBar(0, report.Total, 1);
+                }
+                else if (report.Total > 0)
+                {
+                    progressBar.PerformStep(report.Message);
+                }
+            });
+        }
+
+        try
+        {
+            return Run(progress, paths);
+        }
+        finally
+        {
+            if (progressBar != null && !progressBar.IsDisposed)
+                progressBar.Close();
+        }
+    }
+
+    public static string Run(
+        IProgress<ArchiveSoakProgress> progress,
+        IEnumerable<string> paths,
+        Func<Game> selectGame = null,
+        Func<Platform> selectPlatform = null,
+        CancellationToken cancellationToken = default)
+    {
         var totalStopwatch = Stopwatch.StartNew();
         var startTime = DateTime.Now;
 
@@ -54,21 +98,22 @@ public static class ArchiveSoak
         var files = CollectFiles(inputs, out var invalidInputs);
         var results = new List<SoakFileResult>(files.Count);
 
-        ProgressBar progressBar = null;
-        if (showProgressBar)
-        {
-            progressBar = new ProgressBar("Soaking archives...");
-            progressBar.SetProgressBar(0, files.Count, 1);
-            progressBar.Show();
-        }
+        selectGame ??= ChooseGame.GetGame;
+        selectPlatform ??= ChoosePlatformDialog.GetPlatform;
+
+        progress?.Report(new ArchiveSoakProgress(0, files.Count, "Starting..."));
 
         Platform knownPlatform = Platform.Unknown;
 
-        foreach (var fileName in files)
+        for (int i = 0; i < files.Count; i++)
         {
+            if (cancellationToken.IsCancellationRequested)
+                break;
+
+            string fileName = files[i];
             var result = new SoakFileResult { Path = fileName };
             results.Add(result);
-            progressBar?.PerformStep($"Opening {Path.GetFileName(fileName)}");
+            progress?.Report(new ArchiveSoakProgress(i + 1, files.Count, $"Opening {Path.GetFileName(fileName)}"));
 
             Archive archive = null;
             var stopwatch = Stopwatch.StartNew();
@@ -78,13 +123,16 @@ public static class ArchiveSoak
 
                 HipFile hipFile = HipFile.FromPath(fileName);
 
-                while (hipFile.game == Game.Unknown)
-                    hipFile.game = ChooseGame.GetGame();
+                while (hipFile.game == Game.Unknown && !cancellationToken.IsCancellationRequested)
+                    hipFile.game = selectGame();
 
                 if (hipFile.platform == Platform.Unknown && knownPlatform != Platform.Unknown)
                     hipFile.platform = knownPlatform;
-                while (hipFile.platform == Platform.Unknown)
-                    hipFile.platform = knownPlatform = ChoosePlatformDialog.GetPlatform();
+                while (hipFile.platform == Platform.Unknown && !cancellationToken.IsCancellationRequested)
+                    hipFile.platform = knownPlatform = selectPlatform();
+
+                if (cancellationToken.IsCancellationRequested)
+                    break;
 
                 result.Game = hipFile.game;
                 result.Platform = hipFile.platform;
@@ -138,9 +186,13 @@ public static class ArchiveSoak
             }
         }
 
-        progressBar?.Close();
         totalStopwatch.Stop();
         return BuildReport(inputs, invalidInputs, results, startTime, totalStopwatch.Elapsed);
+    }
+
+    private sealed class SynchronousProgress(Action<ArchiveSoakProgress> handler) : IProgress<ArchiveSoakProgress>
+    {
+        public void Report(ArchiveSoakProgress value) => handler(value);
     }
 
     private static List<string> CollectFiles(List<string> inputs, out List<string> invalidInputs)

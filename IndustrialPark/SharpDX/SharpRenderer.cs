@@ -1,4 +1,4 @@
-﻿using IndustrialPark.ArchiveEditors;
+using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Assets;
 using IndustrialPark.Gizmos;
 using IndustrialPark.RenderData;
@@ -13,16 +13,76 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace IndustrialPark;
 
 public class SharpRenderer : IDisposable
 {
+    public readonly record struct JspRenderNode(AssetJSP Asset, int AtomicIndex, xJSPNodeInfo[] NodeInfos, int Sequence);
+    public readonly record struct TransparentRenderEntry(IRenderableAsset Asset, float Depth);
+    private readonly record struct UiRenderEntry(AssetUI Asset, float PositionZ, int Sequence);
+
+    private static readonly IComparer<JspRenderNode> JspNodeComparer = Comparer<JspRenderNode>.Create(static (a, b) =>
+    {
+        ref readonly var nodeA = ref a.NodeInfos[a.AtomicIndex];
+        ref readonly var nodeB = ref b.NodeInfos[b.AtomicIndex];
+        int sortOrderComparison = nodeA.sortOrder.CompareTo(nodeB.sortOrder);
+        if (sortOrderComparison != 0)
+            return sortOrderComparison;
+        int depthWriteComparison = nodeA.DisableZBufferWrite.CompareTo(nodeB.DisableZBufferWrite);
+        if (depthWriteComparison != 0)
+            return depthWriteComparison;
+        return a.Sequence.CompareTo(b.Sequence);
+    });
+
+    private static readonly IComparer<TransparentRenderEntry> TransparentDepthComparer = Comparer<TransparentRenderEntry>.Create(static (a, b) =>
+    {
+        int depthComparison = b.Depth.CompareTo(a.Depth);
+        if (depthComparison != 0)
+            return depthComparison;
+        return a.Asset.assetID.CompareTo(b.Asset.assetID);
+    });
+
+    private static readonly IComparer<UiRenderEntry> UiAssetComparer = Comparer<UiRenderEntry>.Create(static (a, b) =>
+    {
+        int zComparison = b.PositionZ.CompareTo(a.PositionZ);
+        if (zComparison != 0)
+            return zComparison;
+        return a.Sequence.CompareTo(b.Sequence);
+    });
+
+    public static void SortJspNodes(List<JspRenderNode> nodes) => nodes.Sort(JspNodeComparer);
+
+    public static void SortTransparentEntries(List<TransparentRenderEntry> entries) => entries.Sort(TransparentDepthComparer);
+
+    public static bool ShouldPauseRendering(FormWindowState? windowState, bool controlVisible, System.Drawing.Size clientSize) =>
+        windowState == FormWindowState.Minimized ||
+        !controlVisible ||
+        clientSize.Width <= 0 ||
+        clientSize.Height <= 0;
+
+    private static bool ShouldPauseRendering(Control control)
+    {
+        if (control == null || control.IsDisposed)
+            return true;
+
+        Form form = control.FindForm();
+        return ShouldPauseRendering(form?.WindowState, control.Visible, control.ClientSize);
+    }
+
     public static IOrderedEnumerable<(AssetJSP Asset, int AtomicIndex, xJSPNodeInfo[] NodeInfos)> OrderJspNodes(
         IEnumerable<(AssetJSP Asset, int AtomicIndex, xJSPNodeInfo[] NodeInfos)> nodes) =>
         nodes.OrderBy(n => n.NodeInfos[n.AtomicIndex].sortOrder)
             .ThenBy(n => n.NodeInfos[n.AtomicIndex].DisableZBufferWrite);
+
+    private readonly List<JspRenderNode> _jspNodes = new();
+    private readonly List<IRenderableAsset> _visibleAssets = new();
+    private readonly List<TransparentRenderEntry> _transparentAssets = new();
+    private readonly List<TransparentRenderEntry> _widgetAssets = new();
+    private readonly List<UiRenderEntry> _uiAssets = new();
+    private readonly List<IRenderableAsset> _selectedOutlineAssets = new();
 
     private bool disposed;
 
@@ -167,9 +227,9 @@ public class SharpRenderer : IDisposable
     /// <summary>
     /// Draws the selected assets into an offscreen mask, then draws an outline around the mask onto the back buffer.
     /// </summary>
-    private void DrawSelectionOutline(IEnumerable<IRenderableAsset> assets)
+    private void DrawSelectionOutline(List<IRenderableAsset> assets)
     {
-        if (!assets.Any())
+        if (assets.Count == 0)
             return;
 
         var context = device.DeviceContext;
@@ -186,8 +246,8 @@ public class SharpRenderer : IDisposable
             device.UpdateAllStates();
 
             isDrawingSelectionMask = true;
-            foreach (IRenderableAsset a in assets)
-                a.Draw(this);
+            for (int i = 0; i < assets.Count; i++)
+                assets[i].Draw(this);
             isDrawingSelectionMask = false;
             device.SelectionMaskMode = false;
 
@@ -736,6 +796,13 @@ public class SharpRenderer : IDisposable
 
     private void MainLoop(System.Drawing.Size controlSize)
     {
+        if (controlSize.Width <= 0 || controlSize.Height <= 0)
+        {
+            if (stopwatch.IsRunning)
+                stopwatch.Reset();
+            return;
+        }
+
         if (!stopwatch.IsRunning)
         {
             stopwatch.Start(); // Start the stopwatch for the first frame
@@ -745,8 +812,7 @@ public class SharpRenderer : IDisposable
         if (device.MustResize)
         {
             device.Resize();
-            if (controlSize.Width > 0 && controlSize.Height > 0)
-                Camera.AspectRatio = (float)controlSize.Width / controlSize.Height;
+            Camera.AspectRatio = (float)controlSize.Width / controlSize.Height;
         }
 
         // Calculate the time elapsed since the last frame
@@ -776,120 +842,153 @@ public class SharpRenderer : IDisposable
         if (!AssetFOG.DontRender && Fog != null)
             Camera.FarPlane = (float)Fog.EndDistance;
 
-        if (isDrawingUI)
+        try
         {
-            viewProjection = Matrix.OrthoOffCenterRH(0, 640, -480, 0, -Camera.FarPlane, Camera.FarPlane);
-
-            var draw = Assets.GetRenderableAssets().OfType<AssetUI>().Where(a => a.ShouldDraw(this)).OrderByDescending(f => f.PositionZ);
-            foreach (IRenderableAsset a in draw)
-                a.Draw(this);
-        }
-        else
-        {
-            if (recordingFly)
-                flyToPlay.Record();
-            else if (playingFly)
-                flyToPlay.Play();
-
-            Program.MainForm.SetToolStripStatusLabel($"{Camera} | FPS: {sharpFPS.FPS}");
-
-            Matrix view = Camera.ViewMatrix;
-            viewProjection = view * Camera.ProjectionMatrix;
-            frustum = new BoundingFrustum(view * Camera.BiggerFovProjectionMatrix);
-
-            device.SetFillModeDefault();
-            WidgetAlpha = 0.5f;
-
-            var jspNodes = new List<(AssetJSP Asset, int AtomicIndex, xJSPNodeInfo[] NodeInfos)>();
-            foreach (var a in Assets.GetRenderableJSPs())
+            if (isDrawingUI)
             {
-                if (!a.ShouldDraw(this))
-                    continue;
+                viewProjection = Matrix.OrthoOffCenterRH(0, 640, -480, 0, -Camera.FarPlane, Camera.FarPlane);
 
-                var model = a.GetRenderWareModelFile(Assets);
-                var nodeInfos = Assets.GetFromJspNodeInfos(a.assetID);
-                if (a.assetType == AssetType.JSP &&
-                    model != null && nodeInfos != null && nodeInfos.Length == model.meshList.Count)
-                {
-#if DEBUG
-                    TotalObjectsDrawn++;
-#endif
-                    for (int i = model.meshList.Count - 1; i >= 0; i--)
-                        jspNodes.Add((a, i, nodeInfos));
-                }
-                else
-                    a.Draw(this);
-            }
+                _uiAssets.Clear();
+                foreach (IRenderableAsset a in Assets.GetRenderableAssetsSnapshot())
+                    if (a is AssetUI ui && ui.ShouldDraw(this))
+                        _uiAssets.Add(new UiRenderEntry(ui, ui.PositionZ, _uiAssets.Count));
 
-            var orderedJspNodes = OrderJspNodes(jspNodes).ToList();
-            foreach (var node in orderedJspNodes.Where(n => n.NodeInfos[n.AtomicIndex].sortOrder < 2))
-                node.Asset.DrawNode(this, node.AtomicIndex, node.NodeInfos);
-
-            HashSet<IRenderableAsset> renderableAssets = new HashSet<IRenderableAsset>();
-
-            foreach (IRenderableAsset a in Assets.GetRenderableAssets())
-            {
-                if (a.ShouldDraw(this))
-                    renderableAssets.Add(a);
-                if (EntityAsset.movementPreview && a is EntityAsset entity)
-                    entity.UpdateMovementPreview(movementPreviewFrames);
-            }
-
-            var renderableAssetsTrans = new HashSet<IRenderableAsset>();
-            var renderableWidgets = new HashSet<IRenderableAsset>();
-
-            foreach (IRenderableAsset a in renderableAssets)
-                if (a is AssetTRIG or AssetVOLU or AssetSFX or AssetSDFX or DynaEffectLight or DynaEffectScreenWarp or AssetMVPT { DrawAsPoint: false })
-                    renderableWidgets.Add(a);
-                else if (a.SpecialBlendMode(this))
-                    renderableAssetsTrans.Add(a);
-                else
-                    a.Draw(this);
-
-            foreach (var node in orderedJspNodes.Where(n => n.NodeInfos[n.AtomicIndex].sortOrder >= 2))
-                node.Asset.DrawNode(this, node.AtomicIndex, node.NodeInfos);
-
-            foreach (IRenderableAsset a in renderableAssetsTrans
-                .OrderByDescending(GetTransparentRenderDepth)
-                .ThenBy(a => a.assetID))
-                a.Draw(this);
-
-            if (WireframeWidgets)
-            {
-                foreach (IRenderableAsset a in renderableWidgets
-                    .OrderByDescending(GetTransparentRenderDepth)
-                    .ThenBy(a => a.assetID))
-                {
-                    if (((Asset)a).isSelected)
-                    {
-                        WidgetAlpha = 0.4f;
-                        device.SetFillModeSolid();
-                        a.Draw(this);
-                    }
-                    WidgetAlpha = 0.9f;
-                    device.SetFillModeWireframe();
-                    drawingWidgetWireframe = true;
-                    try
-                    {
-                        a.Draw(this);
-                    }
-                    finally
-                    {
-                        drawingWidgetWireframe = false;
-                    }
-                }
+                _uiAssets.Sort(UiAssetComparer);
+                for (int i = 0; i < _uiAssets.Count; i++)
+                    _uiAssets[i].Asset.Draw(this);
             }
             else
             {
-                WidgetAlpha = 0.3f;
-                foreach (IRenderableAsset a in renderableWidgets
-                    .OrderByDescending(GetTransparentRenderDepth)
-                    .ThenBy(a => a.assetID))
-                    a.Draw(this);
-            }
+                if (recordingFly)
+                    flyToPlay.Record();
+                else if (playingFly)
+                    flyToPlay.Play();
 
-            if (showSelectionOutline)
-                DrawSelectionOutline([.. Assets.GetSelectedJSPs(), .. renderableAssets.Where(a => ((Asset)a).isSelected)]);
+                Matrix view = Camera.ViewMatrix;
+                viewProjection = view * Camera.ProjectionMatrix;
+                frustum = new BoundingFrustum(view * Camera.BiggerFovProjectionMatrix);
+
+                device.SetFillModeDefault();
+                WidgetAlpha = 0.5f;
+
+                _jspNodes.Clear();
+                var jspSnapshot = Assets.GetRenderableJSPsSnapshot();
+                foreach (var a in jspSnapshot)
+                {
+                    if (!a.ShouldDraw(this))
+                        continue;
+
+                    var model = a.GetRenderWareModelFile(Assets);
+                    var nodeInfos = Assets.GetFromJspNodeInfos(a.assetID);
+                    if (a.assetType == AssetType.JSP &&
+                        model != null && nodeInfos != null && nodeInfos.Length == model.meshList.Count)
+                    {
+#if DEBUG
+                        TotalObjectsDrawn++;
+#endif
+                        for (int i = model.meshList.Count - 1; i >= 0; i--)
+                            _jspNodes.Add(new JspRenderNode(a, i, nodeInfos, _jspNodes.Count));
+                    }
+                    else
+                        a.Draw(this);
+                }
+
+                SortJspNodes(_jspNodes);
+                for (int i = 0; i < _jspNodes.Count; i++)
+                {
+                    var node = _jspNodes[i];
+                    if (node.NodeInfos[node.AtomicIndex].sortOrder < 2)
+                        node.Asset.DrawNode(this, node.AtomicIndex, node.NodeInfos);
+                }
+
+                _visibleAssets.Clear();
+                foreach (IRenderableAsset a in Assets.GetRenderableAssetsSnapshot())
+                {
+                    if (a.ShouldDraw(this))
+                        _visibleAssets.Add(a);
+                    if (EntityAsset.movementPreview && a is EntityAsset entity)
+                        entity.UpdateMovementPreview(movementPreviewFrames);
+                }
+
+                _transparentAssets.Clear();
+                _widgetAssets.Clear();
+
+                for (int i = 0; i < _visibleAssets.Count; i++)
+                {
+                    IRenderableAsset a = _visibleAssets[i];
+                    if (a is AssetTRIG or AssetVOLU or AssetSFX or AssetSDFX or DynaEffectLight or DynaEffectScreenWarp or AssetMVPT { DrawAsPoint: false })
+                        _widgetAssets.Add(new TransparentRenderEntry(a, GetTransparentRenderDepth(a)));
+                    else if (a.SpecialBlendMode(this))
+                        _transparentAssets.Add(new TransparentRenderEntry(a, GetTransparentRenderDepth(a)));
+                    else
+                        a.Draw(this);
+                }
+
+                for (int i = 0; i < _jspNodes.Count; i++)
+                {
+                    var node = _jspNodes[i];
+                    if (node.NodeInfos[node.AtomicIndex].sortOrder >= 2)
+                        node.Asset.DrawNode(this, node.AtomicIndex, node.NodeInfos);
+                }
+
+                SortTransparentEntries(_transparentAssets);
+                for (int i = 0; i < _transparentAssets.Count; i++)
+                    _transparentAssets[i].Asset.Draw(this);
+
+                SortTransparentEntries(_widgetAssets);
+                if (WireframeWidgets)
+                {
+                    for (int i = 0; i < _widgetAssets.Count; i++)
+                    {
+                        IRenderableAsset a = _widgetAssets[i].Asset;
+                        if (((Asset)a).isSelected)
+                        {
+                            WidgetAlpha = 0.4f;
+                            device.SetFillModeSolid();
+                            a.Draw(this);
+                        }
+                        WidgetAlpha = 0.9f;
+                        device.SetFillModeWireframe();
+                        drawingWidgetWireframe = true;
+                        try
+                        {
+                            a.Draw(this);
+                        }
+                        finally
+                        {
+                            drawingWidgetWireframe = false;
+                        }
+                    }
+                }
+                else
+                {
+                    WidgetAlpha = 0.3f;
+                    for (int i = 0; i < _widgetAssets.Count; i++)
+                        _widgetAssets[i].Asset.Draw(this);
+                }
+
+                if (showSelectionOutline)
+                {
+                    _selectedOutlineAssets.Clear();
+                    foreach (var jsp in jspSnapshot)
+                        if (jsp.isSelected)
+                            _selectedOutlineAssets.Add(jsp);
+                    for (int i = 0; i < _visibleAssets.Count; i++)
+                        if (((Asset)_visibleAssets[i]).isSelected)
+                            _selectedOutlineAssets.Add(_visibleAssets[i]);
+                    if (_selectedOutlineAssets.Count > 0)
+                        DrawSelectionOutline(_selectedOutlineAssets);
+                }
+            }
+        }
+        finally
+        {
+            _jspNodes.Clear();
+            _visibleAssets.Clear();
+            _transparentAssets.Clear();
+            _widgetAssets.Clear();
+            _uiAssets.Clear();
+            _selectedOutlineAssets.Clear();
         }
 #if DEBUG
         device.Font.Begin();
@@ -918,8 +1017,20 @@ public class SharpRenderer : IDisposable
         try
         {
             using (var loop = new RenderLoop(control))
+            {
                 while (loop.NextFrame())
-                    MainLoop(control.Size);
+                {
+                    if (ShouldPauseRendering(control))
+                    {
+                        if (stopwatch.IsRunning)
+                            stopwatch.Reset();
+                        Thread.Sleep(16);
+                        continue;
+                    }
+
+                    MainLoop(control.ClientSize);
+                }
+            }
         }
         finally
         {

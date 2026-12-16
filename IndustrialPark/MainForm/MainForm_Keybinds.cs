@@ -1,4 +1,4 @@
-﻿using IndustrialPark.ArchiveEditors;
+using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Assets;
 using IndustrialPark.Gizmos;
 using SharpDX;
@@ -58,11 +58,12 @@ public partial class MainForm
 
         if (renderer.isDrawingUI)
         {
-            float x = ((e.X - renderPanel.ClientRectangle.X) * 640f / renderPanel.ClientRectangle.Width);
-            float y = ((e.Y - renderPanel.ClientRectangle.Y) * 480f / renderPanel.ClientRectangle.Height);
-
-            SetToolStripStatusLabel(string.Format("Position: [{0:0.0000}, {1:0.0000}]", x, y)
-                + " FPS: " + $"{renderer.sharpFPS.FPS:0.0000}");
+            if (renderPanel.ClientRectangle.Width > 0 && renderPanel.ClientRectangle.Height > 0)
+            {
+                uiCursorX = (e.X - renderPanel.ClientRectangle.X) * 640f / renderPanel.ClientRectangle.Width;
+                uiCursorY = (e.Y - renderPanel.ClientRectangle.Y) * 480f / renderPanel.ClientRectangle.Height;
+                hasUiCursorPosition = true;
+            }
         }
         else
         {
