@@ -231,7 +231,7 @@ namespace IndustrialPark.Assets
             EndPose = -1;
         }
 
-        public AnimationFile(EndianBinaryReader reader, Game game)
+        public AnimationFile(EndianBinaryReader reader, GameVersion game)
         {
             _game = game;
 
@@ -301,13 +301,13 @@ namespace IndustrialPark.Assets
         [Editor(typeof(AssetPropertyCollectionEditor), typeof(UITypeEditor))]
         public AnimationEffect[] AnimationEffects { get; set; }
 
-        public AnimationState(Game game)
+        public AnimationState(GameVersion game)
         {
             _game = game;
             AnimationEffects = new AnimationEffect[0];
         }
 
-        public AnimationState(EndianBinaryReader reader, Game game) : this(game)
+        public AnimationState(EndianBinaryReader reader, GameVersion game) : this(game)
         {
             StateID = reader.ReadUInt32();
             AnimFileIndex = reader.ReadInt32();
@@ -315,7 +315,7 @@ namespace IndustrialPark.Assets
             var effectOffset = reader.ReadUInt32();
             Speed = reader.ReadSingle();
 
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
             {
                 SubStateID = reader.ReadUInt32();
                 SubStateCount = reader.ReadInt32();
@@ -344,7 +344,7 @@ namespace IndustrialPark.Assets
             writer.Write(AnimationEffects.Length);
             writer.Write(EffectOffset);
             writer.Write(Speed);
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
             {
                 writer.Write(SubStateID);
                 writer.Write(SubStateCount);
@@ -476,7 +476,7 @@ namespace IndustrialPark.Assets
         [DisplayName("UserData")]
         public zAnimFxSoundGroup UserDataTSSM { get; set; }
 
-        public AnimationEffect(Game game)
+        public AnimationEffect(GameVersion game)
         {
             _game = game;
 
@@ -484,12 +484,12 @@ namespace IndustrialPark.Assets
             UserDataTSSM = new zAnimFxSoundGroup();
         }
 
-        public AnimationEffect(EndianBinaryReader reader, Game game) : this(game)
+        public AnimationEffect(EndianBinaryReader reader, GameVersion game) : this(game)
         {
             StateID = reader.ReadUInt32();
             StartTime = reader.ReadSingle();
             EndTime = reader.ReadSingle();
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
             {
                 Flags_BFBB.FlagValueInt = reader.ReadUInt32();
                 EffectType_BFBB = reader.ReadInt32();
@@ -513,7 +513,7 @@ namespace IndustrialPark.Assets
             writer.Write(StartTime);
             writer.Write(EndTime);
 
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
             {
                 writer.Write(Flags_BFBB.FlagValueInt);
                 writer.Write(EffectType_BFBB);
@@ -533,7 +533,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
             {
                 dt.RemoveProperty("EffectType_BFBB");
                 dt.RemoveProperty("Flags_BFBB");
@@ -622,7 +622,7 @@ namespace IndustrialPark.Assets
 
             var filesStartPos = writer.BaseStream.Position;
 
-            writer.BaseStream.Position += 32 * AnimationFiles.Length + (game == Game.Scooby ? 20 : 28) * AnimationStates.Length;
+            writer.BaseStream.Position += 32 * AnimationFiles.Length + (game == GameVersion.N100F ? 20 : 28) * AnimationStates.Length;
 
             for (int i = 0; i < AnimationStates.Length; i++)
             {
@@ -651,14 +651,14 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game != Game.BFBB)
+            if (game != GameVersion.BFBB)
                 dt.RemoveProperty("ConstructFunc_BFBB");
             if (!game.IsIncrediblesOrTssm())
             {
                 dt.RemoveProperty("ConstructFunc_TSSM");
                 dt.RemoveProperty("ConstructFunc_Incredibles");
             }
-            if (game != Game.ROTU)
+            if (game != GameVersion.ROTU)
                 dt.RemoveProperty("ConstructFunc_ROTU");
         }
     }

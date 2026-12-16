@@ -947,16 +947,16 @@ namespace IndustrialPark.Assets
         [Category(categoryNameE), Description("Not present in Scooby.")]
         public int Granular { get; set; }
 
-        public ParticleCommand_DamagePlayer(Game game) : base(ParticleCommandType.DamagePlayer)
+        public ParticleCommand_DamagePlayer(GameVersion game) : base(ParticleCommandType.DamagePlayer)
         {
             this._game = game;
         }
 
-        public ParticleCommand_DamagePlayer(EndianBinaryReader reader, Game game) : base(reader, ParticleCommandType.DamagePlayer)
+        public ParticleCommand_DamagePlayer(EndianBinaryReader reader, GameVersion game) : base(reader, ParticleCommandType.DamagePlayer)
         {
             this._game = game;
             Damage = reader.ReadInt32();
-            if (_game > Game.Scooby)
+            if (_game > GameVersion.N100F)
                 Granular = reader.ReadInt32();
         }
 
@@ -964,7 +964,7 @@ namespace IndustrialPark.Assets
         {
             base.Serialize(writer);
             writer.Write(Damage);
-            if (_game > Game.Scooby)
+            if (_game > GameVersion.N100F)
                 writer.Write(Granular);
         }
     }

@@ -24,11 +24,11 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID PointerFrozone { get; set; }
 
-        public DynaCheckpoint(string assetName) : base(assetName, DynaType.Checkpoint)
+        public DynaCheckpoint(string assetName) : base(assetName, DynamicKind.Checkpoint)
         {
         }
 
-        public DynaCheckpoint(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Checkpoint, reader)
+        public DynaCheckpoint(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Checkpoint, reader)
         {
             Number = reader.ReadUInt32();
             Trigger = reader.ReadUInt32();

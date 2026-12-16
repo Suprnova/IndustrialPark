@@ -20,8 +20,8 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public FlagBitmask Flags { get; set; } = ByteFlagsDescriptor();
 
-        public DynaCObjectTightrope(string assetName) : base(assetName, DynaType.ContextObject_Tightrope) { }
-        public DynaCObjectTightrope(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.ContextObject_Tightrope, reader)
+        public DynaCObjectTightrope(string assetName) : base(assetName, DynamicKind.ContextObjectTightrope) { }
+        public DynaCObjectTightrope(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.ContextObjectTightrope, reader)
         {
             CurveID = reader.ReadUInt32();
             ObjectID = reader.ReadUInt32();

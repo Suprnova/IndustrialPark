@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
@@ -63,11 +63,19 @@ namespace IndustrialPark.Randomizer
             NpcType_BFBB.tiki_wooden_bind
         };
 
-        public static string EditorFilesGameFolderName(Game game) => game switch
+        public static string EditorFilesGameFolderName(GameVersion game) => game switch
         {
-            Game.BFBB => "BattleForBikiniBottom",
-            Game.Incredibles => "MovieGame",
-            Game.Scooby => "Scooby",
+            GameVersion.BFBB => "BattleForBikiniBottom",
+            GameVersion.Incredibles or GameVersion.TSSM => "MovieGame",
+            GameVersion.N100F => "Scooby",
+            _ => "",
+        };
+
+        public static string EditorFilesPlatformFolderName(Platform platform) => platform switch
+        {
+            Platform.GameCube => "GameCube",
+            Platform.PlayStation2 => "PS2",
+            Platform.Xbox => "Xbox",
             _ => "",
         };
 
@@ -512,11 +520,11 @@ namespace IndustrialPark.Randomizer
             }
         }
 
-        public static bool PortInToSkip(Game game, string LevelName, AssetPORT port, List<string> toSkip)
+        public static bool PortInToSkip(GameVersion game, string LevelName, AssetPORT port, List<string> toSkip)
         {
             string dest = port.DestinationLevel.ToLower();
 
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
                 switch (LevelName)
                 {
                     case "bb01":
@@ -568,7 +576,7 @@ namespace IndustrialPark.Randomizer
                             return true;
                         break;
                 }
-            else if (game == Game.Scooby)
+            else if (game == GameVersion.N100F)
                 switch (LevelName)
                 {
                     case "g001":
@@ -636,7 +644,7 @@ namespace IndustrialPark.Randomizer
                     case "s005":
                         return true;
                 }
-            else if (game == Game.Incredibles)
+            else if (game.IsIncrediblesOrTssm())
                 switch (LevelName)
                 {
                     case "b402":

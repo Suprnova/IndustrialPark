@@ -34,8 +34,8 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public uint BeadOpacity { get; set; }
 
-        public DynaHudCompassSystem(string assetName) : base(assetName, DynaType.HUD_Compass_System) { }
-        public DynaHudCompassSystem(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.HUD_Compass_System, reader)
+        public DynaHudCompassSystem(string assetName) : base(assetName, DynamicKind.HUDCompassSystem) { }
+        public DynaHudCompassSystem(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.HUDCompassSystem, reader)
         {
             Radius = reader.ReadSingle();
             CenterY = reader.ReadSingle();

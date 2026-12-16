@@ -57,7 +57,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName), ValidReferenceRequired, Editor(typeof(AssetPropertyCollectionEditor), typeof(UITypeEditor))]
         public AssetID[] Models { get; set; }
 
-        public DynaGObjectRubbleGenerator(string assetName, int version) : base(assetName, DynaType.game_object__RubbleGenerator, (short)version)
+        public DynaGObjectRubbleGenerator(string assetName, int version) : base(assetName, DynamicKind.RubbleGenerator, (short)version)
         {
             SpawnRate = 2f;
             MinVelocity = 10f;
@@ -65,7 +65,7 @@ namespace IndustrialPark.Assets
             Models = new AssetID[0];
         }
 
-        public DynaGObjectRubbleGenerator(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__RubbleGenerator, reader)
+        public DynaGObjectRubbleGenerator(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.RubbleGenerator, reader)
         {
             Flags.FlagValueInt = reader.ReadUInt32();
             SpawnFromMarker = reader.ReadUInt32();

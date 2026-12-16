@@ -23,7 +23,7 @@ public class AssetEditorManager
         multiInternalEditors = new List<InternalMultiAssetEditor>();
     }
 
-    public void SetAssetData(Archive archive, uint assetID, byte[] data, Game game, Platform platform)
+    public void SetAssetData(Archive archive, uint assetID, byte[] data, GameVersion game, Platform platform)
     {
         var previousArchive = dataSwapArchive;
         var previousAssetID = dataSwapAssetID;

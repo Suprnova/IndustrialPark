@@ -12,32 +12,32 @@ namespace IndustrialPark
 {
     public static class RemoteControl
     {
-        public static string FormatGameForHeavyModManager(Game game) => game switch
+        public static string FormatGameForHeavyModManager(GameVersion? game) => game switch
         {
-            Game.Scooby => "Scooby",
-            Game.BFBB => "BFBB",
-            Game.Incredibles => "Incredibles",
-            Game.TSSM => "Incredibles",
-            Game.ROTU => "ROTU",
-            Game.RatProto => "RatProto",
-            Game.Unknown => "Unknown",
+            GameVersion.N100F => "Scooby",
+            GameVersion.BFBB => "BFBB",
+            GameVersion.Incredibles => "Incredibles",
+            GameVersion.TSSM => "Incredibles",
+            GameVersion.ROTU => "ROTU",
+            GameVersion.Ratatouille => "RatProto",
+            null => "Unknown",
             _ => throw new ArgumentOutOfRangeException(nameof(game), game, "Unsupported game for Heavy Mod Manager IPC."),
         };
 
-        public static string FormatPlatformForHeavyModManager(Platform platform) => platform switch
+        public static string FormatPlatformForHeavyModManager(Platform? platform) => platform switch
         {
-            Platform.PS2 => "PS2",
+            Platform.PlayStation2 => "PS2",
             Platform.GameCube => "GameCube",
             Platform.Xbox => "Xbox",
-            Platform.Unknown => "Unknown",
+            null => "Unknown",
             _ => throw new ArgumentOutOfRangeException(nameof(platform), platform, "Unsupported platform for Heavy Mod Manager IPC."),
         };
 
-        public static string BuildHeavyModManagerRunCommand(Game game, Platform platform, string levelName, string modId) =>
+        public static string BuildHeavyModManagerRunCommand(GameVersion? game, Platform? platform, string levelName, string modId) =>
             $"run {FormatGameForHeavyModManager(game)} {FormatPlatformForHeavyModManager(platform)} {levelName} {modId}";
 
         // try to run game
-        public static void RunGame(Game game, Platform platform, string hipFileName)
+        public static void RunGame(GameVersion game, Platform platform, string hipFileName)
         {
             var levelName = Path.GetFileNameWithoutExtension(hipFileName).ToUpper();
             var rootFolderName = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(hipFileName)));

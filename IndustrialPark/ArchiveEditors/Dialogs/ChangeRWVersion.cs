@@ -78,23 +78,23 @@ namespace IndustrialPark.ArchiveEditors
         /// <param name="type"></param>
         /// <param name="ver"></param>
         /// <returns></returns>
-        public static bool IsVersionMismatch(Platform platform, Game game, AssetType type, RWVersion? ver)
+        public static bool IsVersionMismatch(Platform platform, GameVersion game, AssetType type, RWVersion? ver)
         {
             if (ver == null || ver == RWVersion.Undefined) return false;
 
-            if (type == AssetType.Texture || type == AssetType.TextureStream)
+            if (type == AssetType.Texture || type == AssetType.StreamingTexture)
             {
                 switch (platform)
                 {
-                    case Platform.GameCube when game >= Game.Incredibles && ver < (3, 5):
-                    case Platform.GameCube when game == Game.BFBB && !ver.Value.InRange((3, 4, 0, 3), (3, 5)):
-                    case Platform.GameCube when game == Game.Scooby && ver != (3, 3, 0, 2):
-                    case Platform.PS2 when game == Game.Scooby && ver != (3, 1):
-                    case Platform.PS2 when game == Game.ROTU && ver < (3, 7, 0, 2):
-                    case Platform.PS2 when game >= Game.BFBB && game < Game.ROTU && ver != (3, 5):
-                    case Platform.Xbox when game == Game.Scooby && ver != (3, 4, 0, 5):
-                    case Platform.Xbox when game == Game.BFBB && ver != (3, 5):
-                    case Platform.Xbox when game >= Game.Incredibles && ver < (3, 5):
+                    case Platform.GameCube when game >= GameVersion.Incredibles && ver < (3, 5):
+                    case Platform.GameCube when game == GameVersion.BFBB && !ver.Value.InRange((3, 4, 0, 3), (3, 5)):
+                    case Platform.GameCube when game == GameVersion.N100F && ver != (3, 3, 0, 2):
+                    case Platform.PlayStation2 when game == GameVersion.N100F && ver != (3, 1):
+                    case Platform.PlayStation2 when game == GameVersion.ROTU && ver < (3, 7, 0, 2):
+                    case Platform.PlayStation2 when game >= GameVersion.BFBB && game < GameVersion.ROTU && ver != (3, 5):
+                    case Platform.Xbox when game == GameVersion.N100F && ver != (3, 4, 0, 5):
+                    case Platform.Xbox when game == GameVersion.BFBB && ver != (3, 5):
+                    case Platform.Xbox when game >= GameVersion.Incredibles && ver < (3, 5):
                         return true;
                     default:
                         return false;
@@ -104,8 +104,8 @@ namespace IndustrialPark.ArchiveEditors
             {
                 switch (platform)
                 {
-                    case Platform.GameCube when game >= Game.Incredibles && ver < (3, 5):
-                    case Platform.GameCube when game == Game.BFBB && !ver.Value.InRange((3, 4, 0, 2), (3, 5)):
+                    case Platform.GameCube when game >= GameVersion.Incredibles && ver < (3, 5):
+                    case Platform.GameCube when game == GameVersion.BFBB && !ver.Value.InRange((3, 4, 0, 2), (3, 5)):
                         return true;
                     default:
                         return false; // Havent tested everything else

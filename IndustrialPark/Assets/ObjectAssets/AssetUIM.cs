@@ -19,7 +19,7 @@ namespace IndustrialPark.Assets
         [Category(categoryName), Editor(typeof(AssetPropertyCollectionEditor), typeof(UITypeEditor)), AssetPropertyCollectionOptions(allowCopy: false)]
         public UIMCommand[] Commands { get; set; }
 
-        public AssetUIM(string assetName) : base(assetName, AssetType.UserInterfaceMotion, BaseAssetType.UIM)
+        public AssetUIM(string assetName) : base(assetName, AssetType.UIMotion, BaseAssetType.UIM)
         {
             Commands = [];
         }

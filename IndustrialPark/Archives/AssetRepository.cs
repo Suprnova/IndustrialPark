@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -67,6 +67,8 @@ public class AssetRepository
     }
     
     public bool ContainsType(AssetType assetType) => assetDictionary.Values.Any(a => a.assetType.Equals(assetType));
+
+    public bool ContainsKind(AssetKind assetKind) => assetDictionary.Values.Any(a => a.AssetKind == assetKind);
 
     public List<Asset> FindWhoTargets(uint assetID) => Assets.Where(asset => asset.HasReference(assetID)).ToList();
 

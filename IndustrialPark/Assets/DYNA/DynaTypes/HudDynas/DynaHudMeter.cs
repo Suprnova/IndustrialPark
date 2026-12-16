@@ -26,7 +26,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID DecrementSound { get; set; }
 
-        public DynaHudMeter(Section_AHDR AHDR, DynaType type, EndianBinaryReader reader) : base(AHDR, type, reader)
+        public DynaHudMeter(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
         {
             StartValue = reader.ReadSingle();
             MinValue = reader.ReadSingle();

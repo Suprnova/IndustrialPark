@@ -60,7 +60,7 @@ namespace IndustrialPark.Assets
         [Category(categoryName)]
         public AssetID NPCSettings { get; set; }
 
-        public AssetVIL(string assetName, Vector3 position, AssetTemplate template, uint mvptAssetID) : base(assetName, AssetType.NPC, BaseAssetType.NPC, position)
+        public AssetVIL(string assetName, Vector3 position, AssetTemplate template, uint mvptAssetID) : base(assetName, AssetType.Villain, BaseAssetType.NPC, position)
         {
             MovePoint = mvptAssetID;
 
@@ -174,7 +174,7 @@ namespace IndustrialPark.Assets
             TaskBox1 = reader.ReadUInt32();
             TaskBox2 = reader.ReadUInt32();
 
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
             {
                 NavMesh2 = reader.ReadUInt32();
                 NPCSettings = reader.ReadUInt32();
@@ -182,7 +182,7 @@ namespace IndustrialPark.Assets
         }
 
         // meant for use with DUPC VIL only
-        public AssetVIL(EndianBinaryReader reader, Game game) : base(reader, game)
+        public AssetVIL(EndianBinaryReader reader, GameVersion game) : base(reader, game)
         {
             NpcFlags.FlagValueInt = reader.ReadUInt32();
             NpcType = reader.ReadUInt32();
@@ -203,7 +203,7 @@ namespace IndustrialPark.Assets
             writer.Write(MovePoint);
             writer.Write(TaskBox1);
             writer.Write(TaskBox2);
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
             {
                 writer.Write(NavMesh2);
                 writer.Write(NPCSettings);
@@ -215,19 +215,19 @@ namespace IndustrialPark.Assets
         {
             base.Verify(ref result);
 
-            if (game == Game.BFBB && NpcType_BFBB.ToString() == NpcType.ToString())
+            if (game == GameVersion.BFBB && NpcType_BFBB.ToString() == NpcType.ToString())
                 result.Add("Unknown NpcType 0x" + NpcType.ToString("X8"));
         }
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
             {
                 dt.RemoveProperty("NpcType");
                 dt.RemoveProperty("NavMesh2");
                 dt.RemoveProperty("NPCSettings");
             }
-            else if (game >= Game.Incredibles)
+            else if (game >= GameVersion.Incredibles)
             {
                 dt.RemoveProperty("NpcType_BFBB");
                 dt.RemoveProperty("NpcType_Alphabetical");

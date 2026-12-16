@@ -10,6 +10,9 @@ namespace IndustrialPark
         public static Endianness Endianness(this Platform platform) =>
             platform == Platform.GameCube ? IndustrialPark.Endianness.Big : IndustrialPark.Endianness.Little;
 
+        public static Endianness Endianness(this Platform? platform) =>
+            platform == Platform.GameCube ? IndustrialPark.Endianness.Big : IndustrialPark.Endianness.Little;
+
         public static Endianness Endianness(this HipHopFile.Platform platform) =>
             Archives.Mappers.HipHopFileEnumMapper.FromHipHop(platform).Endianness();
 

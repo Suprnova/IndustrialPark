@@ -47,7 +47,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public int MeterFillDirection { get; set; }
 
-        public DynaHudMeterUnit(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.hud__meter__unit, reader)
+        public DynaHudMeterUnit(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.HUDMeterUnit, reader)
         {
             EmptyModel = reader.ReadUInt32();
             EmptyOffset_X = reader.ReadSingle();

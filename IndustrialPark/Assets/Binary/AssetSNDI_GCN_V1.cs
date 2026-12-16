@@ -131,7 +131,7 @@ namespace IndustrialPark.Assets
             int entriesSndAmount = reader.ReadInt32();
             reader.ReadInt32();
             int entriesSndsAmount = reader.ReadInt32();
-            int entriesCinAmount = game == Game.BFBB ? reader.ReadInt32() : 0;
+            int entriesCinAmount = game == GameVersion.BFBB ? reader.ReadInt32() : 0;
 
             Entries_SND = new EntrySoundInfo_GCN_V1[entriesSndAmount];
             for (int i = 0; i < Entries_SND.Length; i++)
@@ -141,7 +141,7 @@ namespace IndustrialPark.Assets
             for (int i = 0; i < Entries_SNDS.Length; i++)
                 Entries_SNDS[i] = new EntrySoundInfo_GCN_V1(reader);
 
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
             {
                 Entries_Sound_CIN = new EntrySoundInfo_GCN_V1[entriesCinAmount];
                 for (int i = 0; i < Entries_Sound_CIN.Length; i++)
@@ -156,14 +156,14 @@ namespace IndustrialPark.Assets
             writer.Write(Entries_SND.Length);
             writer.Write(0xCDCDCDCD);
             writer.Write(Entries_SNDS.Length);
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
                 writer.Write(Entries_Sound_CIN.Length);
 
             foreach (var e in Entries_SND)
                 e.Serialize(writer);
             foreach (var e in Entries_SNDS)
                 e.Serialize(writer);
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
                 foreach (var e in Entries_Sound_CIN)
                     e.Serialize(writer);
         }

@@ -16,7 +16,7 @@ public class DynaNpcWalls : AssetDYNA
     [Category(dynaCategoryName)]
     public FlagBitmask Flags { get; set; } = IntFlagsDescriptor();
 
-    public DynaNpcWalls(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Enemy__NPC_Walls, reader)
+    public DynaNpcWalls(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemyNPCWalls, reader)
     {
         npcWallsGroup = reader.ReadUInt32();
         Flags.FlagValueInt = reader.ReadUInt32();

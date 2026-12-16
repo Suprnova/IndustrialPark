@@ -10,10 +10,10 @@ public class AssetDataSwappedAction : IReversibleAction
     public readonly string AssetName;
     public byte[] PreviousData;
     public byte[] NewData;
-    private readonly Game Game;
+    private readonly GameVersion Game;
     private readonly Platform Platform;
 
-    public AssetDataSwappedAction(Archives.Archive archive, uint assetID, byte[] removedAssetData, byte[] addedAssetData, Game game, Platform platform)
+    public AssetDataSwappedAction(Archives.Archive archive, uint assetID, byte[] removedAssetData, byte[] addedAssetData, GameVersion game, Platform platform)
     {
         this.Archive = archive;
         this.AssetID = assetID;

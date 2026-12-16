@@ -144,21 +144,21 @@ public static class TextureIOHelper
             throw new System.IO.IOException($"Texture conversion failed with exit code {txdgenProcess.ExitCode}.");
     }
 
-    public static RWVersion currentTextureVersion(Game game, Platform platform)
+    public static RWVersion currentTextureVersion(GameVersion game, Platform platform)
     {
         switch (game)
         {
-            case Game.Scooby when platform == Platform.PS2:
+            case GameVersion.N100F when platform == Platform.PlayStation2:
                 return (3, 1, 0, 0);
-            case Game.Scooby when platform == Platform.GameCube:
+            case GameVersion.N100F when platform == Platform.GameCube:
                 return (3, 3, 0, 2);
-            case Game.BFBB when platform == Platform.GameCube:
+            case GameVersion.BFBB when platform == Platform.GameCube:
                 return (3, 4, 0, 3);
-            case Game.Scooby when platform == Platform.Xbox:
+            case GameVersion.N100F when platform == Platform.Xbox:
                 return (3, 4, 0, 5);
-            case Game.BFBB:
-            case Game.Incredibles when platform == Platform.PS2:
-            case Game.TSSM when platform == Platform.PS2:
+            case GameVersion.BFBB:
+            case GameVersion.Incredibles when platform == Platform.PlayStation2:
+            case GameVersion.TSSM when platform == Platform.PlayStation2:
                 return (3, 5, 0, 0);
             default:
                 return (3, 7, 0, 2, 0xA);
@@ -168,13 +168,13 @@ public static class TextureIOHelper
     public static void ExportSingleTextureToRWTEX(TextureNative_0015 texture, string fileName) =>
         File.WriteAllBytes(fileName, texture.GetBytes(texture.renderWareVersion));
 
-    public static AssetRecord CreateRWTXFromBitmap(Game game, Platform platform, string fileName, bool appendRW3, bool flip, bool mipmaps, bool compress, bool transFix)
+    public static AssetRecord CreateRWTXFromBitmap(GameVersion game, Platform platform, string fileName, bool appendRW3, bool flip, bool mipmaps, bool compress, bool transFix)
     {
         return CreateRWTXsFromBitmaps(game, platform, new List<string>() { fileName }, appendRW3, flip, mipmaps, compress, transFix)[0];
     }
 
     public static List<AssetRecord> CreateRWTXsFromBitmaps
-        (Game game, Platform platform, List<string> fileNames, bool appendRW3, bool flip, bool mipmaps, bool compress, bool transFix)
+        (GameVersion game, Platform platform, List<string> fileNames, bool appendRW3, bool flip, bool mipmaps, bool compress, bool transFix)
     {
         if (fileNames.Count == 0)
             return new List<AssetRecord>();
@@ -209,7 +209,7 @@ public static class TextureIOHelper
                     {
                         textureNativeStruct = new TextureNativeStruct_0001()
                         {
-                            textureName = textureName + (appendRW3 && game != Game.Scooby ? ".RW3" : ""),
+                            textureName = textureName + (appendRW3 && game != GameVersion.N100F ? ".RW3" : ""),
                             alphaName = "",
                             height = (short)bitmap.Height,
                             width = (short)bitmap.Width,
@@ -239,7 +239,7 @@ public static class TextureIOHelper
 
             var platformText = (platform == Platform.GameCube ? "Gamecube" :
                 platform == Platform.Xbox ? "XBOX" :
-                platform == Platform.PS2 ? "PS2" : "PC");
+                platform == Platform.PlayStation2 ? "PS2" : "PC");
 
             try
             {
@@ -259,7 +259,7 @@ public static class TextureIOHelper
 
                 foreach (TextureNative_0015 texture in ((TextureDictionary_0016)ReadFileMethods.ReadRenderWareFile(pathToGcTXD)[0]).textureNativeList)
                 {
-                    string sanitizedTexture = game == Game.Scooby && appendRW3 ? texture.textureNativeStruct.textureName + ".RW3" : texture.textureNativeStruct.textureName;
+                    string sanitizedTexture = game == GameVersion.N100F && appendRW3 ? texture.textureNativeStruct.textureName + ".RW3" : texture.textureNativeStruct.textureName;
                     byte[] data = ReadFileMethods.ExportRenderWareFile(new TextureDictionary_0016(texture), currentTextureVersion(game, platform));
                     // fix for apparent transparency issue
                     if (transFix && platform == Platform.GameCube)

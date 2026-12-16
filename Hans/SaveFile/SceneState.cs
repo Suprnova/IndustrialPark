@@ -1,4 +1,5 @@
 using HipHopFile;
+using IndustrialPark.Archives;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -102,7 +103,7 @@ public class SceneField
 
 public class SceneAssetState
 {
-    internal SceneAssetState(string source, AssetType type, uint id, string name, ushort flags, bool runtimePersistent, int offset, List<SceneField> fields)
+    internal SceneAssetState(string source, AssetKind type, uint id, string name, ushort flags, bool runtimePersistent, int offset, List<SceneField> fields)
     {
         Source = source;
         AssetType = type;
@@ -115,7 +116,7 @@ public class SceneAssetState
     }
 
     public string Source { get; }
-    public AssetType AssetType { get; }
+    public AssetKind AssetType { get; }
     public uint AssetID { get; }
     public string Name { get; }
     public ushort BaseFlags { get; }

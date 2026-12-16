@@ -69,7 +69,7 @@ public class Section_Scene : Block
 
     public Section_Scene(EndianBinaryReader binaryReader, string sceneID)
     {
-        SavePlatform = binaryReader.endianness == Endianness.Big ? Platform.GameCube : Platform.PS2;
+        SavePlatform = binaryReader.endianness == Endianness.Big ? Platform.GameCube : Platform.PlayStation2;
         sectionIdentifier = SaveFileSection.Scene;
         long sectionStart = ReadHeader(binaryReader, dataSize);
 

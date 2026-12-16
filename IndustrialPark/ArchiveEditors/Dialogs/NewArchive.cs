@@ -6,7 +6,7 @@ namespace IndustrialPark.ArchiveEditors
 {
     public partial class NewArchive : Form
     {
-        public static (Platform platform, Game game, DateTime fileDate, string dateString, bool addDefaultAssets, bool autoLayers)? GetNewArchive()
+        public static (Platform platform, GameVersion game, DateTime fileDate, string dateString, bool addDefaultAssets, bool autoLayers)? GetNewArchive()
         {
             NewArchive newArchive = new NewArchive();
             if (newArchive.ShowDialog() == DialogResult.OK)
@@ -21,7 +21,7 @@ namespace IndustrialPark.ArchiveEditors
             return null;
         }
 
-        public static (Platform newPlatform, Game newGame, DateTime fileDate, string dateString)? GetExistingArchive(Platform previousPlatform, Game previousGame, int previousDate, string previousDateString)
+        public static (Platform newPlatform, GameVersion newGame, DateTime fileDate, string dateString)? GetExistingArchive(Platform previousPlatform, GameVersion previousGame, int previousDate, string previousDateString)
         {
             NewArchive newArchive = new NewArchive(previousPlatform, previousGame, previousDate, previousDateString);
             if (newArchive.ShowDialog() == DialogResult.OK)
@@ -54,7 +54,7 @@ namespace IndustrialPark.ArchiveEditors
             dateTimePicker1.Value = DateTime.Now;
         }
 
-        private NewArchive(Platform previousPlatform, Game previousGame, int previousDate, string previousDateString) : this()
+        private NewArchive(Platform previousPlatform, GameVersion previousGame, int previousDate, string previousDateString) : this()
         {
             checkBoxDefaultAssets.Visible = false;
             checkBoxAutoLayers.Visible = false;
@@ -64,27 +64,27 @@ namespace IndustrialPark.ArchiveEditors
 
             switch (previousGame)
             {
-                case Game.Scooby:
+                case GameVersion.N100F:
                     comboBoxGame.SelectedIndex = 0;
                     break;
-                case Game.BFBB:
+                case GameVersion.BFBB:
                     comboBoxGame.SelectedIndex = 1;
                     break;
-                case Game.Incredibles:
-                case Game.TSSM:
+                case GameVersion.Incredibles:
+                case GameVersion.TSSM:
                     comboBoxGame.SelectedIndex = 2;
                     break;
-                case Game.ROTU:
+                case GameVersion.ROTU:
                     comboBoxGame.SelectedIndex = 3;
                     break;
-                case Game.RatProto:
+                case GameVersion.Ratatouille:
                     comboBoxGame.SelectedIndex = 4;
                     break;
             }
 
             switch (previousPlatform)
             {
-                case Platform.PS2:
+                case Platform.PlayStation2:
                     comboBoxPlatform.SelectedIndex = 2;
                     break;
                 case Platform.GameCube:
@@ -113,28 +113,28 @@ namespace IndustrialPark.ArchiveEditors
             Close();
         }
 
-        private Game game;
+        private GameVersion game;
         private Platform platform;
 
         private void comboBox_SelectedIndexChanged(object sender, EventArgs e)
         {
             if (comboBoxGame.SelectedIndex == 0)
-                game = Game.Scooby;
+                game = GameVersion.N100F;
             else if (comboBoxGame.SelectedIndex == 1)
-                game = Game.BFBB;
+                game = GameVersion.BFBB;
             else if (comboBoxGame.SelectedIndex == 2)
-                game = Game.Incredibles;
+                game = GameVersion.Incredibles;
             else if (comboBoxGame.SelectedIndex == 3)
-                game = Game.ROTU;
+                game = GameVersion.ROTU;
             else if (comboBoxGame.SelectedIndex == 4)
-                game = Game.RatProto;
+                game = GameVersion.Ratatouille;
 
             if (comboBoxPlatform.SelectedIndex == 0)
                 platform = Platform.GameCube;
             else if (comboBoxPlatform.SelectedIndex == 1)
                 platform = Platform.Xbox;
             else if (comboBoxPlatform.SelectedIndex == 2)
-                platform = Platform.PS2;
+                platform = Platform.PlayStation2;
 
             buttonOK.Enabled = comboBoxGame.SelectedIndex != -1 && comboBoxPlatform.SelectedIndex != -1;
         }

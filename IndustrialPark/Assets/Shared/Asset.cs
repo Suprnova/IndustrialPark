@@ -20,36 +20,40 @@ public abstract class Asset : GenericAssetDataContainer
     public string assetName;
     public string assetFileName;
     public AssetType assetType;
-    public string customAssetTypeCode;
     public AHDRFlags flags;
     public int checksum;
+
+    [Browsable(false)]
+    public virtual AssetKind AssetKind => new(assetType);
+
+    [Browsable(false)]
+    public virtual bool IsJspInfo => false;
 
     [Browsable(false)]
     public virtual string AssetInfo => "";
     [Browsable(false)]
     public virtual string AssetInfoLinks => "-";
     [Browsable(false)]
-    public virtual string TypeString => AssetTypeContainer.AssetTypeToString(assetType);
+    public virtual string TypeString => AssetTypeContainer.AssetTypeToString(AssetKind);
 
     public Asset(string assetName, AssetType assetType)
     {
-        _game = Game.Unknown;
+        _game = GameVersion.BFBB;
 
         this.assetType = assetType;
         this.assetName = assetName;
         assetID = new AssetID(assetName);
         assetFileName = "";
-        flags = AssetService.AHDRFlagsFromAssetType(assetType);
+        flags = AssetService.AHDRFlagsFromAssetType(new AssetKind(assetType));
     }
 
     public Asset(Section_AHDR AHDR)
     {
-        _game = HipHopFileEnumMapper.FromHipHop(AHDR.Game);
+        _game = HipHopFileEnumMapper.FromHipHopOrDefault(AHDR.Game);
         assetID = AHDR.assetID;
         assetName = AHDR.ADBG.assetName;
         assetFileName = AHDR.ADBG.assetFileName;
-        assetType = HipHopFileEnumMapper.FromHipHop(AHDR.assetType);
-        customAssetTypeCode = AHDR.customAssetTypeCode;
+        assetType = HipHopFileEnumMapper.FromHipHop(AHDR.assetType, AHDR.customAssetTypeCode);
         flags = AHDR.flags;
         checksum = AHDR.ADBG.checksum;
     }
@@ -57,15 +61,15 @@ public abstract class Asset : GenericAssetDataContainer
     // use with DUPC VIL only
     protected Asset() { }
 
-    public Section_AHDR BuildAHDR(Platform platform)
-    {
-        return new Section_AHDR(assetID, HipHopFileEnumMapper.ToHipHop(assetType), flags,
+    public Section_AHDR BuildAHDR(Platform platform) =>
+        HipHopFileEnumMapper.CreateAHDR(
+            assetID,
+            AssetKind,
+            flags,
             new Section_ADBG(0, assetName, assetFileName, checksum),
-            Serialize(platform.Endianness()), HipHopFileEnumMapper.ToHipHop(game), HipHopFileEnumMapper.ToHipHop(platform))
-        {
-            customAssetTypeCode = customAssetTypeCode
-        };
-    }
+            Serialize(platform.Endianness()),
+            game,
+            platform);
 
     public override string ToString() => $"{assetName} [{assetID:X8}]";
 

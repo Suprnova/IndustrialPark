@@ -94,7 +94,7 @@ namespace IndustrialPark.Assets
                 e.Serialize(writer);
         }
 
-        public static Shrapnel CreateEntry(IShrapnelType type, Game game)
+        public static Shrapnel CreateEntry(IShrapnelType type, GameVersion game)
         {
             return type switch
             {
@@ -113,7 +113,7 @@ namespace IndustrialPark.Assets
             };
         }
 
-        public static List<IShrapnelType> GetValidShrpTypes(Game game)
+        public static List<IShrapnelType> GetValidShrpTypes(GameVersion game)
         {
             List<IShrapnelType> result = [
                 IShrapnelType.Particle,
@@ -121,14 +121,14 @@ namespace IndustrialPark.Assets
                 IShrapnelType.Lightning,
                 IShrapnelType.Sound,
             ];
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
                 result.AddRange([
                     IShrapnelType.Shockwave,
                     IShrapnelType.Explosion,
                     IShrapnelType.Distortion,
                     IShrapnelType.Fire,
                 ]);
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
                 result.AddRange([
                     IShrapnelType.Light,
                     IShrapnelType.Smoke,

@@ -63,7 +63,7 @@ namespace IndustrialPark.Assets
         }
 
         // Backwards for Scooby and BFBB on GC, and for the other games on PS2 and Xbox, for some reason
-        public static bool DestinationLevelIsBackwards(Game game, Endianness endianness) =>
-            (game == Game.Scooby || game == Game.BFBB) == (endianness == Endianness.Big);
+        public static bool DestinationLevelIsBackwards(GameVersion game, Endianness endianness) =>
+            (game == GameVersion.N100F || game == GameVersion.BFBB) == (endianness == Endianness.Big);
     }
 }

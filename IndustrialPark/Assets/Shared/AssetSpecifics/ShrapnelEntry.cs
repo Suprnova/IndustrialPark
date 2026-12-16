@@ -41,13 +41,13 @@ namespace IndustrialPark.Assets
         [Category(categoryName)]
         public AssetSingle Delay { get; set; }
 
-        public Shrapnel(Game game, IShrapnelType type)
+        public Shrapnel(GameVersion game, IShrapnelType type)
         {
             _game = game;
             ShrapnelType = type;
         }
 
-        public Shrapnel(Game game, IShrapnelType type, EndianBinaryReader reader) : this(game, type)
+        public Shrapnel(GameVersion game, IShrapnelType type, EndianBinaryReader reader) : this(game, type)
         {
             ID = reader.ReadUInt32();
             ParentID = reader.ReadUInt32();
@@ -66,7 +66,7 @@ namespace IndustrialPark.Assets
             writer.Write(Delay);
         }
 
-        private byte padB => (byte)((game >= Game.ROTU) ? 0x00 : 0xCD);
+        private byte padB => (byte)((game >= GameVersion.ROTU) ? 0x00 : 0xCD);
 
         protected void ReadPad(EndianBinaryReader reader, int count)
         {
@@ -81,10 +81,10 @@ namespace IndustrialPark.Assets
                 writer.Write(padB);
         }
 
-        protected static ShrapnelLocation ShrapnelLocation(Game game) =>
-            game >= Game.Incredibles ? new ShrapnelLocation_TSSM(game) : new ShrapnelLocation(game);
-        protected static ShrapnelLocation ShrapnelLocation(EndianBinaryReader reader, Game game) =>
-            game >= Game.Incredibles ? new ShrapnelLocation_TSSM(reader, game) : new ShrapnelLocation(reader, game);
+        protected static ShrapnelLocation ShrapnelLocation(GameVersion game) =>
+            game >= GameVersion.Incredibles ? new ShrapnelLocation_TSSM(game) : new ShrapnelLocation(game);
+        protected static ShrapnelLocation ShrapnelLocation(EndianBinaryReader reader, GameVersion game) =>
+            game >= GameVersion.Incredibles ? new ShrapnelLocation_TSSM(reader, game) : new ShrapnelLocation(reader, game);
 
         public override string ToString()
         {
@@ -113,13 +113,13 @@ namespace IndustrialPark.Assets
 
         public EVersionIncrediblesOthers AssetVersion { get; set; } = EVersionIncrediblesOthers.Others;
 
-        public ShrapnelEntry_Particle(Game game) : base(game, IShrapnelType.Particle)
+        public ShrapnelEntry_Particle(GameVersion game) : base(game, IShrapnelType.Particle)
         {
             Source = ShrapnelLocation(game);
             Velocity = ShrapnelLocation(game);
         }
 
-        public ShrapnelEntry_Particle(EndianBinaryReader reader, Game game) : base(game, IShrapnelType.Particle, reader)
+        public ShrapnelEntry_Particle(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Particle, reader)
         {
             Source = ShrapnelLocation(reader, game);
             Velocity = ShrapnelLocation(reader, game);
@@ -129,13 +129,13 @@ namespace IndustrialPark.Assets
             Unknown2 = reader.ReadInt16();
             Unknown3 = reader.ReadInt16();
 
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
                 ReadPad(reader, 0x48);
 
             if (game.IsIncrediblesOrTssm() && AssetVersion == EVersionIncrediblesOthers.Others)
                 Flags.FlagValueInt = reader.ReadUInt32();
 
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
                 ReadPad(reader, 0x30);
 
             ParticleEmitter = reader.ReadUInt32();
@@ -154,13 +154,13 @@ namespace IndustrialPark.Assets
             writer.Write(Unknown2);
             writer.Write(Unknown3);
 
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
                 WritePad(writer, 0x48);
 
             if (game.IsIncrediblesOrTssm() && AssetVersion == EVersionIncrediblesOthers.Others)
                 writer.Write(Flags.FlagValueInt);
 
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
                 WritePad(writer, 0x30);
 
             writer.Write(ParticleEmitter);
@@ -216,7 +216,7 @@ namespace IndustrialPark.Assets
         [Category(categoryName)]
         public ShrapnelLightInfo LightInfo { get; set; }
 
-        public ShrapnelEntry_Projectile(Game game) : base(game, IShrapnelType.Projectile)
+        public ShrapnelEntry_Projectile(GameVersion game) : base(game, IShrapnelType.Projectile)
         {
             Launch = ShrapnelLocation(game);
             Velocity = ShrapnelLocation(game);
@@ -227,14 +227,14 @@ namespace IndustrialPark.Assets
             LightInfo = new ShrapnelLightInfo();
         }
 
-        public ShrapnelEntry_Projectile(EndianBinaryReader reader, Game game) : base(game, IShrapnelType.Projectile, reader)
+        public ShrapnelEntry_Projectile(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Projectile, reader)
         {
             Model = reader.ReadUInt32();
             reader.ReadInt32();
             Launch = ShrapnelLocation(reader, game);
             Velocity = ShrapnelLocation(reader, game);
 
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
             {
                 VelocityPlusMinus = ShrapnelLocation(reader, game);
                 Rotation = ShrapnelLocation(reader, game);
@@ -246,7 +246,7 @@ namespace IndustrialPark.Assets
                 Rotation = ShrapnelLocation(game);
                 RotationPlusMinus = ShrapnelLocation(game);
             }
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
                 InitRot = ShrapnelLocation(reader, game);
             else
                 InitRot = ShrapnelLocation(game);
@@ -262,7 +262,7 @@ namespace IndustrialPark.Assets
             reader.ReadInt32();
             Gravity = reader.ReadSingle();
 
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
                 LightInfo = new ShrapnelLightInfo(reader);
             else
                 LightInfo = new ShrapnelLightInfo();
@@ -277,13 +277,13 @@ namespace IndustrialPark.Assets
             Launch.Serialize(writer);
             Velocity.Serialize(writer);
 
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
             {
                 VelocityPlusMinus.Serialize(writer);
                 Rotation.Serialize(writer);
                 RotationPlusMinus.Serialize(writer);
             }
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
                 InitRot.Serialize(writer);
 
             writer.Write(Bounce);
@@ -297,20 +297,20 @@ namespace IndustrialPark.Assets
             writer.Write(0);
             writer.Write(Gravity);
 
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
                 LightInfo.Serialize(writer);
 
         }
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
             {
                 dt.RemoveProperty("VelocityPlusMinus");
                 dt.RemoveProperty("Rotation");
                 dt.RemoveProperty("RotationPlusMinus");
             }
-            if (game < Game.ROTU)
+            if (game < GameVersion.ROTU)
             {
                 dt.RemoveProperty("InitRot");
                 dt.RemoveProperty("LightInfo");
@@ -332,13 +332,13 @@ namespace IndustrialPark.Assets
         [Category(categoryName)]
         public ShrapnelLocation End { get; set; }
 
-        public ShrapnelEntry_Lightning(Game game) : base(game, IShrapnelType.Lightning)
+        public ShrapnelEntry_Lightning(GameVersion game) : base(game, IShrapnelType.Lightning)
         {
             Start = ShrapnelLocation(game);
             End = ShrapnelLocation(game);
         }
 
-        public ShrapnelEntry_Lightning(EndianBinaryReader reader, Game game) : base(game, IShrapnelType.Lightning, reader)
+        public ShrapnelEntry_Lightning(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Lightning, reader)
         {
             Start = ShrapnelLocation(reader, game);
             End = ShrapnelLocation(reader, game);
@@ -369,16 +369,16 @@ namespace IndustrialPark.Assets
         [Category(categoryName)]
         public AssetSingle OuterRadius { get; set; }
 
-        public ShrapnelEntry_Sound(Game game) : base(game, IShrapnelType.Sound)
+        public ShrapnelEntry_Sound(GameVersion game) : base(game, IShrapnelType.Sound)
         {
             Source = ShrapnelLocation(game);
         }
 
-        public ShrapnelEntry_Sound(EndianBinaryReader reader, Game game) : base(game, IShrapnelType.Sound, reader)
+        public ShrapnelEntry_Sound(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Sound, reader)
         {
             Sound = reader.ReadUInt32();
             Source = ShrapnelLocation(reader, game);
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
             {
                 Volume = reader.ReadSingle();
                 InnerRadius = reader.ReadSingle();
@@ -393,7 +393,7 @@ namespace IndustrialPark.Assets
             writer.Write(Sound);
             Source.Serialize(writer);
 
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
             {
                 writer.Write(Volume);
                 writer.Write(InnerRadius);
@@ -403,7 +403,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
             {
                 dt.RemoveProperty("Volume");
                 dt.RemoveProperty("InnerRadius");
@@ -481,9 +481,9 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public ShrapnelEntry_Shockwave(Game game) : base(game, IShrapnelType.Shockwave) { }
+        public ShrapnelEntry_Shockwave(GameVersion game) : base(game, IShrapnelType.Shockwave) { }
 
-        public ShrapnelEntry_Shockwave(EndianBinaryReader reader, Game game) : base(game, IShrapnelType.Shockwave, reader)
+        public ShrapnelEntry_Shockwave(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Shockwave, reader)
         {
             Model = reader.ReadUInt32();
             BirthRadius = reader.ReadSingle();
@@ -540,12 +540,12 @@ namespace IndustrialPark.Assets
         [Category(categoryName)]
         public FlagBitmask Flags { get; set; } = IntFlagsDescriptor();
 
-        public ShrapnelEntry_Explosion(Game game) : base(game, IShrapnelType.Explosion)
+        public ShrapnelEntry_Explosion(GameVersion game) : base(game, IShrapnelType.Explosion)
         {
             Location = ShrapnelLocation(game);
         }
 
-        public ShrapnelEntry_Explosion(EndianBinaryReader reader, Game game) : base(game, IShrapnelType.Explosion, reader)
+        public ShrapnelEntry_Explosion(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Explosion, reader)
         {
             ExplosionType = reader.ReadUInt32();
             Location = ShrapnelLocation(reader, game);
@@ -583,12 +583,12 @@ namespace IndustrialPark.Assets
         [Category(categoryName)]
         public AssetSingle RepeatDelay { get; set; }
 
-        public ShrapnelEntry_Distortion(Game game) : base(game, IShrapnelType.Distortion)
+        public ShrapnelEntry_Distortion(GameVersion game) : base(game, IShrapnelType.Distortion)
         {
             Location = ShrapnelLocation(game);
         }
 
-        public ShrapnelEntry_Distortion(EndianBinaryReader reader, Game game) : base(game, IShrapnelType.Distortion, reader)
+        public ShrapnelEntry_Distortion(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Distortion, reader)
         {
             Type = reader.ReadUInt32();
             Location = ShrapnelLocation(reader, game);
@@ -642,13 +642,13 @@ namespace IndustrialPark.Assets
         [Category(categoryName)]
         public xBound Bound { get; set; }
 
-        public ShrapnelEntry_Fire(Game game) : base(game, IShrapnelType.Fire)
+        public ShrapnelEntry_Fire(GameVersion game) : base(game, IShrapnelType.Fire)
         {
             Location = ShrapnelLocation(game);
             Bound = new xBound();
         }
 
-        public ShrapnelEntry_Fire(EndianBinaryReader reader, Game game) : base(game, IShrapnelType.Fire, reader)
+        public ShrapnelEntry_Fire(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Fire, reader)
         {
             Location = ShrapnelLocation(reader, game);
             Flags.FlagValueInt = reader.ReadUInt32();
@@ -659,7 +659,7 @@ namespace IndustrialPark.Assets
             Damage = reader.ReadSingle();
             Knockback = reader.ReadSingle();
 
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
             {
                 HeatMagnify = reader.ReadSingle();
                 Height = reader.ReadSingle();
@@ -683,7 +683,7 @@ namespace IndustrialPark.Assets
             writer.Write(Damage);
             writer.Write(Knockback);
 
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
             {
                 writer.Write(HeatMagnify);
                 writer.Write(Height);
@@ -694,7 +694,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game < Game.ROTU)
+            if (game < GameVersion.ROTU)
             {
                 dt.RemoveProperty("HeatMagnify");
                 dt.RemoveProperty("Height");
@@ -712,13 +712,13 @@ namespace IndustrialPark.Assets
         [Category(categoryName)]
         public ShrapnelLightInfo LightInfo { get; set; }
 
-        public ShrapnelEntry_Light(Game game) : base(game, IShrapnelType.Light)
+        public ShrapnelEntry_Light(GameVersion game) : base(game, IShrapnelType.Light)
         {
             Location = ShrapnelLocation(game);
             LightInfo = new ShrapnelLightInfo();
         }
 
-        public ShrapnelEntry_Light(EndianBinaryReader reader, Game game) : base(game, IShrapnelType.Light, reader)
+        public ShrapnelEntry_Light(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Light, reader)
         {
             Location = ShrapnelLocation(reader, game);
             LightInfo = new ShrapnelLightInfo(reader);
@@ -746,12 +746,12 @@ namespace IndustrialPark.Assets
         [Category(categoryName)]
         public AssetSingle Radius { get; set; }
         
-        public ShrapnelEntry_Smoke(Game game) : base(game, IShrapnelType.Smoke)
+        public ShrapnelEntry_Smoke(GameVersion game) : base(game, IShrapnelType.Smoke)
         {
             Location = ShrapnelLocation(game);
         }
 
-        public ShrapnelEntry_Smoke(EndianBinaryReader reader, Game game) : base(game, IShrapnelType.Smoke, reader)
+        public ShrapnelEntry_Smoke(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Smoke, reader)
         {
             ParticleEmitterID = reader.ReadUInt32();
             Location = ShrapnelLocation(reader, game);
@@ -794,13 +794,13 @@ namespace IndustrialPark.Assets
         [Category(categoryName)]
         public AssetSingle MaxScale { get; set;}
 
-        public ShrapnelEntry_Goo(Game game) : base(game, IShrapnelType.Goo)
+        public ShrapnelEntry_Goo(GameVersion game) : base(game, IShrapnelType.Goo)
         {
             Location = ShrapnelLocation(game);
             Velocity = ShrapnelLocation(game);
         }
 
-        public ShrapnelEntry_Goo(EndianBinaryReader reader, Game game) : base(game, IShrapnelType.Goo, reader)
+        public ShrapnelEntry_Goo(EndianBinaryReader reader, GameVersion game) : base(game, IShrapnelType.Goo, reader)
         {
             DropModelInfoID = reader.ReadUInt32();
             reader.ReadInt32();

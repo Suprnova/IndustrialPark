@@ -8,12 +8,12 @@ namespace IndustrialPark.Assets
 
         private string fileType;
 
-        private void SetFileType(Game game, Platform platform)
+        private void SetFileType(GameVersion game, Platform? platform)
         {
             switch (platform)
             {
                 case Platform.GameCube:
-                    if (game >= Game.Incredibles)
+                    if (game >= GameVersion.Incredibles)
                         fileType = "GameCube FSB3 ";
                     else
                         fileType = "GameCube DSP ";
@@ -21,7 +21,7 @@ namespace IndustrialPark.Assets
                 case Platform.Xbox:
                     fileType = "Xbox WAV ";
                     break;
-                case Platform.PS2:
+                case Platform.PlayStation2:
                     fileType = "PS2 VAG ";
                     break;
                 default:
@@ -30,7 +30,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public AssetSound(string assetName, AssetType assetType, Game game, Platform platform, byte[] data) : base(assetName, assetType, data)
+        public AssetSound(string assetName, AssetType assetType, GameVersion game, Platform platform, byte[] data) : base(assetName, assetType, data)
         {
             SetFileType(game, platform);
         }

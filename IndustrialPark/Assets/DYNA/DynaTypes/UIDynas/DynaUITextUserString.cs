@@ -13,7 +13,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public byte softMaxChars { get; set; }
 
-        public DynaUITextUserString(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.ui__text__userstring, reader)
+        public DynaUITextUserString(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.UITextUserString, reader)
         {
             hardMaxChars = reader.ReadByte();
             softMaxChars = reader.ReadByte();

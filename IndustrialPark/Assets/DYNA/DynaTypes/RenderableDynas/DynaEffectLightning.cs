@@ -60,7 +60,7 @@ public class DynaEffectLightning : RenderableDynaBase
     [Category(dynaCategoryName)]
     public bool DamagePlayer { get; set; }
 
-    public DynaEffectLightning(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.effect__Lightning, reader)
+    public DynaEffectLightning(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectLightning, reader)
     {
         _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
         _positionEnd = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());

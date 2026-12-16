@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -28,7 +28,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle TeleportTimer { get; set; }
 
-        public DynaGObjectTaxi(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__Taxi, reader)
+        public DynaGObjectTaxi(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Taxi, reader)
         {
             Marker = reader.ReadUInt32();
             Camera = reader.ReadUInt32();

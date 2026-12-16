@@ -22,7 +22,7 @@ namespace IndustrialPark.Assets
         {
             Time = reader.ReadSingle();
 
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
                 RandomRange = reader.ReadSingle();
         }
 
@@ -32,7 +32,7 @@ namespace IndustrialPark.Assets
             base.Serialize(writer);
             writer.Write(Time);
 
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
                 writer.Write(RandomRange);
             SerializeLinks(writer);
 
@@ -41,7 +41,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game == Game.Scooby)
+            if (game == GameVersion.N100F)
                 dt.RemoveProperty("RandomRange");
             base.SetDynamicProperties(dt);
         }

@@ -41,7 +41,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID customWidget { get; set; }
 
-        public DynaUI(Section_AHDR AHDR, DynaType type, EndianBinaryReader reader) : base(AHDR, type, reader)
+        public DynaUI(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
         {
             PositionX = reader.ReadSingle();
             PositionY = reader.ReadSingle();

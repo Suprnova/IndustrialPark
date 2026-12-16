@@ -22,7 +22,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID OutputID2 { get; set; }
 
-        public DynaAnalogDirection(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.AnalogDirection, reader)
+        public DynaAnalogDirection(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.AnalogDirection, reader)
         {
             Stick = reader.ReadUInt32();
             OutputID1 = reader.ReadUInt32();

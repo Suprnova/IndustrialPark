@@ -228,7 +228,7 @@ public class AssetNGMS : BaseAsset, IRenderableAsset, IClickableAsset, IDisposab
 
     private void ReadSubMeshes(EndianBinaryReader reader, long start, long end)
     {
-        bool v2 = game > Game.Incredibles;
+        bool v2 = game >= GameVersion.ROTU;
         reader.RequireBytes(end, (v2 ? 3 : 2) * sizeof(int));
         int count = reader.ReadCount();
         subMeshesPointer = reader.ReadUInt32();
@@ -250,7 +250,7 @@ public class AssetNGMS : BaseAsset, IRenderableAsset, IClickableAsset, IDisposab
         base.Serialize(writer);
         writer.Write(SubMeshes.Length);
         writer.Write(subMeshesPointer);
-        bool v2 = game > Game.Incredibles;
+        bool v2 = game >= GameVersion.ROTU;
         if (v2)
             writer.Write(circleListPointer);
         foreach (var subMesh in SubMeshes)

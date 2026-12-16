@@ -22,10 +22,10 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle FovAdjust { get; set; }
 
-        public DynaGObjectCamTweak(string assetName, int version) : base(assetName, DynaType.game_object__Camera_Tweak, (short)version)
+        public DynaGObjectCamTweak(string assetName, int version) : base(assetName, DynamicKind.CameraTweak, (short)version)
         {
         }
-        public DynaGObjectCamTweak(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__Camera_Tweak, reader)
+        public DynaGObjectCamTweak(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CameraTweak, reader)
         {
             Priority = reader.ReadInt32();
             Time = reader.ReadSingle();

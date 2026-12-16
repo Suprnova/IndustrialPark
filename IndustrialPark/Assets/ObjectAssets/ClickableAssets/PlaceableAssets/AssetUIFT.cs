@@ -46,7 +46,7 @@ namespace IndustrialPark.Assets
         [Category(categoryName)]
         public int MaxHeight { get; set; } // not in scooby
 
-        public AssetUIFT(string assetName, Vector3 position) : base(assetName, AssetType.UserInterfaceFont, BaseAssetType.UIFont, position)
+        public AssetUIFT(string assetName, Vector3 position) : base(assetName, AssetType.UIFont, BaseAssetType.UIFont, position)
         {
             BackgroundColor = new AssetColor(128, 128, 128, 128);
             FontColor = new AssetColor(255, 255, 255, 255);
@@ -62,7 +62,7 @@ namespace IndustrialPark.Assets
 
         public AssetUIFT(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
         {
-            reader.BaseStream.Position = game == Game.BFBB ? 0x80 : 0x7C;
+            reader.BaseStream.Position = game == GameVersion.BFBB ? 0x80 : 0x7C;
 
             UIFontFlags.FlagValueShort = reader.ReadUInt16();
             UIFontMode = reader.ReadByte();
@@ -78,7 +78,7 @@ namespace IndustrialPark.Assets
             Spacing_Vertical = reader.ReadInt16();
             Char_Width = reader.ReadInt16();
             Char_Height = reader.ReadInt16();
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
                 MaxHeight = reader.ReadInt32();
         }
 
@@ -99,7 +99,7 @@ namespace IndustrialPark.Assets
             writer.Write(Spacing_Vertical);
             writer.Write(Char_Width);
             writer.Write(Char_Height);
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
                 writer.Write(MaxHeight);
             SerializeLinks(writer);
         }

@@ -24,9 +24,9 @@ public class TableAssetManager
 
     public AssetCOLL GetCOLL(bool create = false) => (AssetCOLL)GetAssetOfType(AssetType.CollisionTable, AssetTemplate.Collision_Table, create);
 
-    public AssetLODT GetLODT(bool create = false) => (AssetLODT)GetAssetOfType(AssetType.LevelOfDetailTable, AssetTemplate.Level_Of_Detail_Table, create);
+    public AssetLODT GetLODT(bool create = false) => (AssetLODT)GetAssetOfType(AssetType.LODTable, AssetTemplate.Level_Of_Detail_Table, create);
 
-    public AssetSHDW GetSHDW(bool create = false) => (AssetSHDW)GetAssetOfType(AssetType.ShadowTable, AssetTemplate.Shadow_Table, create);
+    public AssetSHDW GetSHDW(bool create = false) => (AssetSHDW)GetAssetOfType(AssetType.SimpleShadowTable, AssetTemplate.Shadow_Table, create);
 
     public AssetJAW GetJAW(bool create = false) => (AssetJAW)GetAssetOfType(AssetType.JawDataTable, AssetTemplate.Jaw_Data_Table, create);
 
@@ -39,7 +39,7 @@ public class TableAssetManager
             if (!create)
                 return null;
 
-            var layerType = assetTemplate == AssetTemplate.Sound_Info ? LayerType.SNDTOC : LayerType.DEFAULT;
+            var layerType = assetTemplate == AssetTemplate.Sound_Info ? LayerType.SoundTable : LayerType.Default;
             int layerIndex = layerRepository.GetOrCreateLayerOfType(layerType);
 
             var asset = AssetFactory.GenerateTemplate(session.Game, session.Platform, assetRepository.Contains, assetTemplate)[0];
@@ -81,9 +81,9 @@ public class TableAssetManager
         }
 
         MergeTableAssets<AssetCOLL, EntryCOLL>(AssetType.CollisionTable);
-        MergeTableAssets<AssetLODT, EntryLODT>(AssetType.LevelOfDetailTable);
+        MergeTableAssets<AssetLODT, EntryLODT>(AssetType.LODTable);
         MergeTableAssets<AssetPIPT, PipeInfo>(AssetType.PipeInfoTable);
-        MergeTableAssets<AssetSHDW, EntrySHDW>(AssetType.ShadowTable);
+        MergeTableAssets<AssetSHDW, EntrySHDW>(AssetType.SimpleShadowTable);
         MergeTableAssets<AssetJAW, EntryJAW>(AssetType.JawDataTable);
 
         void MergeSoundInfoAssets<T>() where T : Asset, ISoundInfoAsset<T>
@@ -102,7 +102,7 @@ public class TableAssetManager
 
         switch (session.Platform)
         {
-            case Platform.GameCube when session.Game < Game.Incredibles:
+            case Platform.GameCube when session.Game < GameVersion.Incredibles:
                 MergeSoundInfoAssets<AssetSNDI_GCN_V1>();
                 break;
             case Platform.GameCube:
@@ -111,7 +111,7 @@ public class TableAssetManager
             case Platform.Xbox:
                 MergeSoundInfoAssets<AssetSNDI_XBOX>();
                 break;
-            case Platform.PS2:
+            case Platform.PlayStation2:
                 MergeSoundInfoAssets<AssetSNDI_PS2>();
                 break;
         }

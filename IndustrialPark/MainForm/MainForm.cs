@@ -1232,7 +1232,7 @@ public partial class MainForm : Form
     public ProjectJson FromCurrentInstance()
     {
         List<string> hips = new List<string>();
-        List<Platform> platforms = new List<Platform>();
+        List<Platform?> platforms = new List<Platform?>();
         List<uint> hiddenAssets = new List<uint>();
 
         foreach (ArchiveEditor ae in ArchiveEditors)
@@ -1244,11 +1244,11 @@ public partial class MainForm : Form
             }
 
         var dontRender = new Dictionary<string, bool>();
-        foreach (var assetType in assetViewTypes.Keys)
+        foreach (var assetKind in assetViewTypes.Keys)
         {
-            var type = assetViewTypes[assetType];
+            var type = assetViewTypes[assetKind];
             var prop = type.GetField("dontRender");
-            dontRender[assetType.ToString()] = (bool)prop.GetValue(null);
+            dontRender[LegacyAssetNameTable.GetLegacyName(assetKind)] = (bool)prop.GetValue(null);
         }
 
         return new ProjectJson()
@@ -1326,11 +1326,14 @@ public partial class MainForm : Form
         if (assetViewToolStripMenuItems != null)
             for (int i = 0; i < assetViewToolStripMenuItems.Length; i++)
             {
-                AssetType type = (AssetType)assetViewToolStripMenuItems[i].Tag;
-                var code = type.ToString();
-                bool value = project.dontRender.ContainsKey(code) ? project.dontRender[code] : true;
+                AssetKind kind = (AssetKind)assetViewToolStripMenuItems[i].Tag;
+                var legacyKey = LegacyAssetNameTable.GetLegacyName(kind);
+                var canonicalKey = LegacyAssetNameTable.GetCanonicalName(kind);
+                bool value = project.dontRender.TryGetValue(legacyKey, out bool v) ? v
+                    : project.dontRender.TryGetValue(canonicalKey, out v) ? v
+                    : true;
                 assetViewToolStripMenuItems[i].Checked = !value;
-                assetViewTypes[type].GetField("dontRender").SetValue(null, value);
+                assetViewTypes[kind].GetField("dontRender").SetValue(null, value);
             }
 
         UpdateToolbarVisibilityButtons();
@@ -1341,7 +1344,7 @@ public partial class MainForm : Form
         StatusPathText.Set(toolStripStatusLabelProject, "Project: ", currentProjectPath);
     }
 
-    public ArchiveEditor AddArchiveEditor(string filePath = null, Platform scoobyPlatform = Platform.Unknown, bool show = true, bool recalculateMatrices = true)
+    public ArchiveEditor AddArchiveEditor(string filePath = null, Platform? scoobyPlatform = null, bool show = true, bool recalculateMatrices = true)
     {
         var ae = new ArchiveEditor(filePath, scoobyPlatform);
         ArchiveEditors.Add(ae);
@@ -1497,7 +1500,7 @@ public partial class MainForm : Form
             toolStripSeparatorAssetTypes
         });
 
-        var assetTypes = new HashSet<AssetType>();
+        var assetTypes = new HashSet<AssetKind>();
         foreach (var ae in ArchiveEditors.Where(ae => ae.archive is not null))
             foreach (var assetType in ae.archive.AssetTypes)
                 assetTypes.Add(assetType);
@@ -1506,7 +1509,7 @@ public partial class MainForm : Form
         assetTypesToolStripMenuItem.DropDownItems.AddRange(assetViewToolStripMenuItems);
     }
 
-    private static Dictionary<AssetType, Type> assetViewTypes = new Dictionary<AssetType, Type>
+    private static Dictionary<AssetKind, Type> assetViewTypes = new Dictionary<AssetKind, Type>
     {
         { AssetType.JSP, typeof(AssetJSP) },
         { AssetType.BSP, typeof(AssetJSP) },
@@ -1522,85 +1525,85 @@ public partial class MainForm : Form
         { AssetType.Marker, typeof(AssetMRKR) },
         { AssetType.MovePoint, typeof(AssetMVPT) },
         { AssetType.NavigationMesh, typeof(AssetNGMS) },
-        { AssetType.Villain, typeof(AssetNPC) },
+        { AssetType.NPC, typeof(AssetNPC) },
         { AssetType.Pendulum, typeof(AssetPEND) },
         { AssetType.Pickup, typeof(AssetPKUP) },
         { AssetType.Platform, typeof(AssetPLAT) },
         { AssetType.Player, typeof(AssetPLYR) },
-        { AssetType.SFX, typeof(AssetSFX) },
-        { AssetType.SDFX, typeof(AssetSDFX) },
+        { AssetType.SoundFX, typeof(AssetSFX) },
+        { AssetType.SoundEffect, typeof(AssetSDFX) },
         { AssetType.SimpleObject, typeof(AssetSIMP) },
-        { AssetType.Track, typeof(AssetSIMP) },
+        { EvilHopExtensions.AssetTypeTrack, typeof(AssetSIMP) },
         { AssetType.Spline, typeof(AssetSPLN) },
         { AssetType.Trigger, typeof(AssetTRIG) },
-        { AssetType.UserInterface, typeof(AssetUI) },
-        { AssetType.UserInterfaceFont, typeof(AssetUIFT) },
-        { AssetType.NPC, typeof(AssetVIL) },
+        { AssetType.UI, typeof(AssetUI) },
+        { AssetType.UIFont, typeof(AssetUIFT) },
+        { AssetType.Villain, typeof(AssetVIL) },
         { AssetType.Volume, typeof(AssetVOLU) },
 
-        { AssetType.CameraPreset, typeof(DynaCameraPreset) },
-        { AssetType.LightEffect, typeof(DynaEffectLight) },
-        { AssetType.Springboard, typeof(DynaCObjectSpringBoard) },
-        { AssetType.ScreenWarp, typeof(DynaEffectScreenWarp) },
-        { AssetType.FlameEmitter, typeof(DynaGObjectFlameEmitter) },
-        { AssetType.Flamethrower, typeof(DynaEffectFlamethrower) },
-        { AssetType.IncrediblesIcon, typeof(DynaIncrediblesIcon) },
-        { AssetType.IncrediblesPickup, typeof(DynaGObjectInPickup) },
-        { AssetType.InterestPointer, typeof(DynaInterestPointer) },
-        { AssetType.NPCCoverPoint, typeof(DynaNPCCoverpoint) },
-        { AssetType.HUDCompassObject, typeof(DynaHudCompassObject) },
-        { AssetType.Lightning, typeof(DynaEffectLightning) },
-        { AssetType.ParticleGenerator, typeof(DynaEffectParticleGenerator) },
-        { AssetType.Pointer, typeof(DynaPointer) },
-        { AssetType.Ring, typeof(DynaGObjectRing) },
-        { AssetType.RumbleSphericalEmitter, typeof(DynaEffectRumbleSphere) },
-        { AssetType.SmokeEmitter, typeof(DynaEffectSmokeEmitter) },
-        { AssetType.SparkEmitter, typeof(DynaEffectSparkEmitter) },
-        { AssetType.TeleportBox, typeof(DynaGObjectTeleport) },
-        { AssetType.Vent, typeof(DynaGObjectVent) },
+        { DynamicKind.CameraPreset, typeof(DynaCameraPreset) },
+        { DynamicKind.EffectLight, typeof(DynaEffectLight) },
+        { DynamicKind.ContextObjectSpringboard, typeof(DynaCObjectSpringBoard) },
+        { DynamicKind.EffectScreenWarp, typeof(DynaEffectScreenWarp) },
+        { DynamicKind.FlameEmitter, typeof(DynaGObjectFlameEmitter) },
+        { DynamicKind.EffectFlamethrower, typeof(DynaEffectFlamethrower) },
+        { DynamicKind.IncrediblesIcon, typeof(DynaIncrediblesIcon) },
+        { DynamicKind.INPickup, typeof(DynaGObjectInPickup) },
+        { DynamicKind.InterestPointer, typeof(DynaInterestPointer) },
+        { DynamicKind.NPCCoverPoint, typeof(DynaNPCCoverpoint) },
+        { DynamicKind.HUDCompassObject, typeof(DynaHudCompassObject) },
+        { DynamicKind.EffectLightning, typeof(DynaEffectLightning) },
+        { DynamicKind.EffectParticleGenerator, typeof(DynaEffectParticleGenerator) },
+        { DynamicKind.Pointer, typeof(DynaPointer) },
+        { DynamicKind.Ring, typeof(DynaGObjectRing) },
+        { DynamicKind.EffectRumbleSphericalEmitter, typeof(DynaEffectRumbleSphere) },
+        { DynamicKind.EffectSmokeEmitter, typeof(DynaEffectSmokeEmitter) },
+        { DynamicKind.EffectSparkEmitter, typeof(DynaEffectSparkEmitter) },
+        { DynamicKind.Teleport, typeof(DynaGObjectTeleport) },
+        { DynamicKind.Vent, typeof(DynaGObjectVent) },
 
-        { AssetType.Spawner, typeof(DynaEnemyBucketOTron) },
-        { AssetType.CastNCrew, typeof(DynaEnemyCastNCrew) },
-        { AssetType.Critter, typeof(DynaEnemyCritter) },
-        { AssetType.Dennis, typeof(DynaEnemyDennis) },
-        { AssetType.FrogFish, typeof(DynaEnemyFrogFish) },
-        { AssetType.Mindy, typeof(DynaEnemyMindy) },
-        { AssetType.Neptune, typeof(DynaEnemyNeptune) },
-        { AssetType.Enemy, typeof(DynaEnemyStandard) },
-        { AssetType.Crate, typeof(DynaEnemySupplyCrate) },
-        { AssetType.Turret, typeof(DynaEnemyTurret) },
-        { AssetType.TrainCar, typeof(DynaGObjectTrainCar) },
+        { DynamicKind.EnemySBBucketOTron, typeof(DynaEnemyBucketOTron) },
+        { DynamicKind.EnemySBCastNCrew, typeof(DynaEnemyCastNCrew) },
+        { DynamicKind.EnemySBCritter, typeof(DynaEnemyCritter) },
+        { DynamicKind.EnemySBDennis, typeof(DynaEnemyDennis) },
+        { DynamicKind.EnemySBFrogFish, typeof(DynaEnemyFrogFish) },
+        { DynamicKind.EnemySBMindy, typeof(DynaEnemyMindy) },
+        { DynamicKind.EnemySBNeptune, typeof(DynaEnemyNeptune) },
+        { DynamicKind.EnemySBStandard, typeof(DynaEnemyStandard) },
+        { DynamicKind.EnemySBSupplyCrate, typeof(DynaEnemySupplyCrate) },
+        { DynamicKind.EnemySBTurret, typeof(DynaEnemyTurret) },
+        { DynamicKind.TrainCar, typeof(DynaGObjectTrainCar) },
 
-        { AssetType.Bomber, typeof(DynaEnemyIN2Bomber) },
-        { AssetType.BossUnderminerDrill, typeof(DynaEnemyIN2BossUnderminerDrill) },
-        { AssetType.BossUnderminerUM, typeof(DynaEnemyIN2BossUnderminerUM) },
-        { AssetType.Chicken, typeof(DynaEnemyIN2Chicken) },
-        { AssetType.Driller, typeof(DynaEnemyIN2Driller) },
-        { AssetType.Enforcer, typeof(DynaEnemyIN2Enforcer) },
-        { AssetType.Humanoid, typeof(DynaEnemyIN2Humanoid) },
-        { AssetType.Rat, typeof(DynaEnemyIN2Rat) },
-        { AssetType.RobotTank, typeof(DynaEnemyIN2RobotTank) },
-        { AssetType.Scientist, typeof(DynaEnemyIN2Scientist) },
-        { AssetType.Shooter, typeof(DynaEnemyIN2Shooter) },
+        { DynamicKind.EnemyIN2Bomber, typeof(DynaEnemyIN2Bomber) },
+        { DynamicKind.EnemyIN2BossUnderminerDrill, typeof(DynaEnemyIN2BossUnderminerDrill) },
+        { DynamicKind.EnemyIN2BossUnderminerUM, typeof(DynaEnemyIN2BossUnderminerUM) },
+        { DynamicKind.EnemyIN2Chicken, typeof(DynaEnemyIN2Chicken) },
+        { DynamicKind.EnemyIN2Driller, typeof(DynaEnemyIN2Driller) },
+        { DynamicKind.EnemyIN2Enforcer, typeof(DynaEnemyIN2Enforcer) },
+        { DynamicKind.EnemyIN2Humanoid, typeof(DynaEnemyIN2Humanoid) },
+        { DynamicKind.Unknown3, typeof(DynaEnemyIN2Rat) },
+        { DynamicKind.EnemyIN2RobotTank, typeof(DynaEnemyIN2RobotTank) },
+        { DynamicKind.EnemyIN2Scientist, typeof(DynaEnemyIN2Scientist) },
+        { DynamicKind.EnemyIN2Shooter, typeof(DynaEnemyIN2Shooter) },
 
-        { AssetType.EnemyLeftArm, typeof(DynaEnemyRATSLeftArm) },
-        { AssetType.EnemyRightArm, typeof(DynaEnemyRATSRightArm) },
-        { AssetType.EnemySwarmBug, typeof(DynaEnemyRATSSwarmBug) },
-        { AssetType.EnemySwarmOwl, typeof(DynaEnemyRATSSwarmOwl) },
-        { AssetType.EnemyThief, typeof(DynaEnemyRATSThief) },
-        { AssetType.EnemyWaiter, typeof(DynaEnemyRATSWaiter) },
+        { DynamicKind.EnemyRATSLeftArm, typeof(DynaEnemyRATSLeftArm) },
+        { DynamicKind.EnemyRATSRightArm, typeof(DynaEnemyRATSRightArm) },
+        { DynamicKind.EnemyRATSSwarmBug, typeof(DynaEnemyRATSSwarmBug) },
+        { DynamicKind.EnemyRATSSwarmOwl, typeof(DynaEnemyRATSSwarmOwl) },
+        { DynamicKind.EnemyRATSThief, typeof(DynaEnemyRATSThief) },
+        { DynamicKind.EnemyRATSWaiter, typeof(DynaEnemyRATSWaiter) },
 
-        { AssetType.BossBrain, typeof(DynaEffectBossBrain) },
-        { AssetType.FreezableObject, typeof(DynaGObjectFreezableObject) },
-        { AssetType.InteractionSwitchLever, typeof(DynaInteractionSwitchLever) },
+        { DynamicKind.Unknown5, typeof(DynaEffectBossBrain) },
+        { DynamicKind.FreezableObject, typeof(DynaGObjectFreezableObject) },
+        { DynamicKind.InteractionSwitchLever, typeof(DynaInteractionSwitchLever) },
     };
 
     private ToolStripMenuItem[] assetViewToolStripMenuItems;
 
-    private ToolStripMenuItem[] GetAssetViewToolStripMenuItems(IEnumerable<AssetType> assetTypes)
+    private ToolStripMenuItem[] GetAssetViewToolStripMenuItems(IEnumerable<AssetKind> assetTypes)
     {
         var items = new List<ToolStripMenuItem>();
-        var names = new Dictionary<AssetType, string>();
+        var names = new Dictionary<AssetKind, string>();
 
         foreach (var assetType in assetTypes)
         {
@@ -1608,8 +1611,8 @@ public partial class MainForm : Form
                 continue;
 
             var text = AssetTypeContainer.AssetTypeToString(assetType);
-            if (assetType == AssetType.NPC && assetTypes.Contains(AssetType.Duplicator))
-                text = $"{AssetTypeContainer.AssetTypeToString(AssetType.NPC)}/{AssetTypeContainer.AssetTypeToString(AssetType.Duplicator)}";
+            if (assetType == new AssetKind(AssetType.Villain) && assetTypes.Contains(AssetType.Duplicator))
+                text = $"{AssetTypeContainer.AssetTypeToString(AssetType.Villain)}/{AssetTypeContainer.AssetTypeToString(AssetType.Duplicator)}";
 
             names.Add(assetType, text);
         }
@@ -1654,11 +1657,11 @@ public partial class MainForm : Form
         AssetUI.dontRender = !value;
         AssetUIFT.dontRender = !value;
 
-        var clickThis = new AssetType[] { AssetType.UserInterface, AssetType.UserInterfaceFont };
+        var clickThis = new AssetKind[] { AssetType.UI, AssetType.UIFont };
         if (assetViewToolStripMenuItems != null)
             foreach (var item in assetViewToolStripMenuItems)
-                if (clickThis.Contains((AssetType)item.Tag))
-                    item.Checked = !(bool)assetViewTypes[(AssetType)item.Tag].GetField("dontRender").GetValue(null);
+                if (clickThis.Contains((AssetKind)item.Tag))
+                    item.Checked = !(bool)assetViewTypes[(AssetKind)item.Tag].GetField("dontRender").GetValue(null);
                 else if (item.Checked == value)
                     item.PerformClick();
         autoShowDropDowns = true;

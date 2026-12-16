@@ -40,11 +40,11 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle AngVel { get; set; }
 
-        public DynaGObjectBoulderGen(string assetName) : base(assetName, DynaType.game_object__BoulderGenerator)
+        public DynaGObjectBoulderGen(string assetName) : base(assetName, DynamicKind.BoulderGenerator)
         {
         }
 
-        public DynaGObjectBoulderGen(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__BoulderGenerator, reader)
+        public DynaGObjectBoulderGen(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.BoulderGenerator, reader)
         {
             Object = reader.ReadUInt32();
             OffsetX = reader.ReadSingle();

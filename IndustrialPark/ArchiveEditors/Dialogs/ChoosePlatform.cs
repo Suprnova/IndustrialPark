@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System;
 using System.Windows.Forms;
 
@@ -25,19 +25,19 @@ namespace IndustrialPark.ArchiveEditors
             else if (comboBoxAssetTypes.SelectedIndex == 1)
                 platform = Platform.Xbox;
             else if (comboBoxAssetTypes.SelectedIndex == 2)
-                platform = Platform.PS2;
+                platform = Platform.PlayStation2;
 
             buttonOK.Enabled = true;
         }
 
         private Platform platform = Platform.GameCube;
 
-        public static Platform GetPlatform()
+        public static Platform? GetPlatform()
         {
             using (var dialog = new ChoosePlatformDialog())
                 if (dialog.ShowDialog() == DialogResult.OK)
                     return dialog.platform;
-            return Platform.Unknown;
+            return null;
         }
     }
 }

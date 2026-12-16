@@ -25,7 +25,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle EndFov { get; set; }
 
-        public DynaGObjectCameraParamAsset(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__camera_param_asset, reader)
+        public DynaGObjectCameraParamAsset(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CameraParamAsset, reader)
         {
             X = reader.ReadSingle();
             Y = reader.ReadSingle();

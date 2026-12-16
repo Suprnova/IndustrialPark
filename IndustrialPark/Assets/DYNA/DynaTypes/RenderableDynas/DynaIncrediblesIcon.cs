@@ -18,7 +18,7 @@ public class DynaIncrediblesIcon : RenderableRotatableDynaBase
     [Category(dynaCategoryName)]
     public FlagBitmask IconFlags { get; set; } = IntFlagsDescriptor();
 
-    public DynaIncrediblesIcon(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Incredibles__Icon, reader)
+    public DynaIncrediblesIcon(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.IncrediblesIcon, reader)
     {
         _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
         _yaw = reader.ReadSingle();

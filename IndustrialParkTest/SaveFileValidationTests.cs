@@ -32,9 +32,9 @@ public class SaveFileValidationTests
         writer.Write(new byte[tag == "HB01" ? 400 : 480]);
         var manager = new SaveFileManager();
         if (tag == "HB01")
-            Assert.Throws<InvalidDataException>(() => manager.ReadFile(writer.ToArray().Take(412).ToArray(), SaveFileGame.BFBB, Platform.PS2));
+            Assert.Throws<InvalidDataException>(() => manager.ReadFile(writer.ToArray().Take(412).ToArray(), SaveFileGame.BFBB, Platform.PlayStation2));
         else
-            Assert.Throws<InvalidDataException>(() => manager.ReadFile(writer.ToArray(), SaveFileGame.BFBB, Platform.PS2));
+            Assert.Throws<InvalidDataException>(() => manager.ReadFile(writer.ToArray(), SaveFileGame.BFBB, Platform.PlayStation2));
     }
 
     [Theory]
@@ -68,7 +68,7 @@ public class SaveFileValidationTests
         new Section_SFIL { UnknownText = "abc", PaddingSize = 0 }.Write(writer);
         new Section_SVID { Version = 123 }.Write(writer);
         var manager = new SaveFileManager();
-        manager.ReadFile(writer.ToArray(), SaveFileGame.BFBB, Platform.PS2);
+        manager.ReadFile(writer.ToArray(), SaveFileGame.BFBB, Platform.PlayStation2);
         Assert.Equal("abc", manager.Blocks.OfType<Section_SFIL>().Single().UnknownText);
         Assert.Equal(123, manager.Blocks.OfType<Section_SVID>().Single().Version);
     }
@@ -78,7 +78,7 @@ public class SaveFileValidationTests
     [InlineData(SaveFileGame.Movie)]
     public void CounterClipboardRestoresBufferSizeAndAllowsEdits(SaveFileGame game)
     {
-        var counter = new Section_CNTR(game) { SavePlatform = Platform.PS2 };
+        var counter = new Section_CNTR(game) { SavePlatform = Platform.PlayStation2 };
         counter.Data[5] = 0xA5;
         var copy = JsonConvert.DeserializeObject<Section_CNTR>(JsonConvert.SerializeObject(counter));
         Assert.Equal(counter.Data, copy.Data);
@@ -105,11 +105,11 @@ public class SaveFileValidationTests
         try
         {
             using (var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
-                Assert.ThrowsAny<IOException>(() => manager.WriteFile(path, SaveFileGame.BFBB, Platform.PS2, out _));
+                Assert.ThrowsAny<IOException>(() => manager.WriteFile(path, SaveFileGame.BFBB, Platform.PlayStation2, out _));
             Assert.Equal(original, File.ReadAllBytes(path));
             Assert.Equal(123u, header.Checksum);
             Assert.Equal(new[] { path }, Directory.GetFiles(directory));
-            manager.WriteFile(path, SaveFileGame.BFBB, Platform.PS2, out _);
+            manager.WriteFile(path, SaveFileGame.BFBB, Platform.PlayStation2, out _);
             Assert.NotEqual(original, File.ReadAllBytes(path));
             Assert.Equal(new[] { path }, Directory.GetFiles(directory));
         }

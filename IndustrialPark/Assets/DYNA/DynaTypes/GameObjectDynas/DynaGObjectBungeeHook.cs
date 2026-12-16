@@ -74,7 +74,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle CollisionHitVelocity { get; set; }
 
-        public DynaGObjectBungeeHook(string assetName, uint entityAssetID) : base(assetName, DynaType.game_object__bungee_hook)
+        public DynaGObjectBungeeHook(string assetName, uint entityAssetID) : base(assetName, DynamicKind.BungeeHook)
         {
             Entity = entityAssetID;
 
@@ -107,7 +107,7 @@ namespace IndustrialPark.Assets
             CollisionHitVelocity = 0.2f;
         }
 
-        public DynaGObjectBungeeHook(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__bungee_hook, reader)
+        public DynaGObjectBungeeHook(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.BungeeHook, reader)
         {
             Entity = reader.ReadUInt32();
             EnterX = reader.ReadInt32();

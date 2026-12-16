@@ -240,7 +240,7 @@ namespace IndustrialPark.Assets
             }
             finalData = data;
 
-            if (assetType == AssetType.SoundStream)
+            if (assetType == AssetType.StreamingSound)
                 EntrySoundInfo_PS2.ClearLoopingFlags(ref finalData);
 
             EntrySoundInfo_PS2 entry = new(header)

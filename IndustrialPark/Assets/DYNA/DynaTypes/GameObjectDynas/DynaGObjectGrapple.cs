@@ -22,7 +22,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public FlagBitmask GrappleFlags { get; set; } = IntFlagsDescriptor();
 
-        public DynaGObjectGrapple(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__Grapple, reader)
+        public DynaGObjectGrapple(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Grapple, reader)
         {
             Object = reader.ReadUInt32();
             OffsetX = reader.ReadSingle();

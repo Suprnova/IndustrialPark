@@ -32,7 +32,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID Unknown5C { get; set; }
 
-        public DynaEnemyDennis(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Enemy__SB__Dennis, reader)
+        public DynaEnemyDennis(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemySBDennis, reader)
         {
             Unknown50 = reader.ReadUInt32();
             Unknown54 = reader.ReadUInt32();

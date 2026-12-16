@@ -23,7 +23,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle Vertical_offset { get; set; }
 
-        public DynaGObjectCameraRband(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__rband_camera_asset, reader)
+        public DynaGObjectCameraRband(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.RbandCameraAsset, reader)
         {
             Spring_len = reader.ReadSingle();
             Spring_const = reader.ReadSingle();

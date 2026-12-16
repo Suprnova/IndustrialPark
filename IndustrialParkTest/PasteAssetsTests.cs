@@ -42,18 +42,18 @@ public class PasteAssetsTests
     [InlineData(false)]
     public void PasteReplacementChoicePreservesReferences(bool replaceExisting)
     {
-        var archive = new Archive(Platform.GameCube, Game.BFBB, DateTime.Now, "test", false, false, false);
+        var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "test", false, false, false);
         int layer = archive.AddLayer();
         var existing = new AssetGeneric("target", AssetType.RawImage, [1]);
         var source = new AssetGeneric("target", AssetType.RawImage, [2]);
         var group = new AssetGRUP("group") { Items = [source.assetID] };
-        existing.SetGame(Game.BFBB);
-        source.SetGame(Game.BFBB);
-        group.SetGame(Game.BFBB);
+        existing.SetGame(GameVersion.BFBB);
+        source.SetGame(GameVersion.BFBB);
+        group.SetGame(GameVersion.BFBB);
         archive.AddNewAsset(existing, layer);
 
         var clipboard = AssetService.AssetsToClipboard([source, group], Platform.GameCube, null);
-        var converted = AssetService.ClipboardToAssets(Platform.GameCube, Game.BFBB, true,
+        var converted = AssetService.ClipboardToAssets(Platform.GameCube, GameVersion.BFBB, true,
             replaceExisting, archive.ContainsAsset, false, clipboard);
         var pasted = archive.AddMultipleAssets(converted, layer, replaceExisting);
 

@@ -17,11 +17,11 @@ namespace IndustrialPark.ArchiveEditors
 
             var archive = ae.archive;
 
-            if (archive.Platform == Platform.Xbox || (archive.Platform == Platform.GameCube && archive.Game >= Game.Incredibles && asset.assetType == AssetType.SoundStream))
+            if (archive.Platform == Platform.Xbox || (archive.Platform == Platform.GameCube && archive.Game >= GameVersion.Incredibles && asset.assetType == AssetType.StreamingSound))
                 compressCheckBox.Enabled = true;
-            if (archive.Platform != Platform.PS2 || (archive.Platform == Platform.PS2 && asset.assetType == AssetType.SoundStream))
+            if (archive.Platform != Platform.PlayStation2 || (archive.Platform == Platform.PlayStation2 && asset.assetType == AssetType.StreamingSound))
                 checkBoxPS2Looping.Enabled = false;
-            if (archive.Platform == Platform.Xbox || (archive.Platform == Platform.GameCube && archive.Game >= Game.Incredibles))
+            if (archive.Platform == Platform.Xbox || (archive.Platform == Platform.GameCube && archive.Game >= GameVersion.Incredibles))
                 forceMonoCheckBox.Enabled = true;
         }
 
@@ -41,7 +41,7 @@ namespace IndustrialPark.ArchiveEditors
                     case AssetSNDI_PS2 ps2:
                         {
                             var entry = ps2.GetEntry(asset.assetID, asset.assetType);
-                            propertyGridSoundData.SelectedObject = new SoundInfoPs2Wrapper(entry, asset.Data, asset.assetType == AssetType.SoundStream);
+                            propertyGridSoundData.SelectedObject = new SoundInfoPs2Wrapper(entry, asset.Data, asset.assetType == AssetType.StreamingSound);
                             CalculateSoundLength(entry);
                         }
                         break;
@@ -162,9 +162,9 @@ namespace IndustrialPark.ArchiveEditors
             SaveFileDialog saveFileDialog = new SaveFileDialog()
             {
                 FileName = asset.assetName + (
-                (platform == Platform.GameCube && asset.game < Game.Incredibles) ? ".DSP" :
+                (platform == Platform.GameCube && asset.game < GameVersion.Incredibles) ? ".DSP" :
                 (platform == Platform.Xbox) ? ".WAV" :
-                (platform == Platform.PS2) ? ".VAG" :
+                (platform == Platform.PlayStation2) ? ".VAG" :
                 ""),
                 Filter = "All files|*"
             };

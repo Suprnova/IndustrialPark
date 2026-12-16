@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System;
@@ -93,7 +93,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private Vector3 GetValue() => new Vector3((float)numericUpDownX.Value, (float)numericUpDownY.Value, (float)numericUpDownZ.Value);
 
-        private IEnumerable<AssetType> GetAssetTypes() => checkedListBoxAssetTypes.CheckedItems.Cast<AssetTypeContainer>().Select(a => a.assetType);
+        private IEnumerable<AssetType> GetAssetTypes() => checkedListBoxAssetTypes.CheckedItems.Cast<AssetTypeContainer>().Where(a => a.assetType.HasValue).Select(a => a.assetType.Value.AssetType);
 
         private bool OK = false;
 

@@ -40,12 +40,12 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public FlagBitmask Flags { get; set; } = IntFlagsDescriptor();
 
-        public DynaEffectLightFlicker(string assetName) : base(assetName, DynaType.effect__LightEffectFlicker)
+        public DynaEffectLightFlicker(string assetName) : base(assetName, DynamicKind.EffectLightEffectFlicker)
         {
             Flags.FlagValueInt = 1;
         }
 
-        public DynaEffectLightFlicker(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.effect__LightEffectFlicker, reader)
+        public DynaEffectLightFlicker(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectLightEffectFlicker, reader)
         {
             RedMult = reader.ReadSingle();
             GreenMult = reader.ReadSingle();

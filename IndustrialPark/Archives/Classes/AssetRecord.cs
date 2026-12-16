@@ -12,7 +12,7 @@ public sealed record AssetRecord
     public int Checksum { get; init; }
     public string CustomAssetTypeCode { get; init; }
     public byte[] Data { get; init; } = [];
-    public Game Game { get; init; }
+    public GameVersion Game { get; init; }
     public Platform Platform { get; init; }
 
     public AssetRecord()
@@ -24,7 +24,7 @@ public sealed record AssetRecord
         AssetType assetType,
         AHDRFlags flags,
         byte[] data,
-        Game game,
+        GameVersion game,
         Platform platform,
         string assetFileName = "",
         int checksum = 0,

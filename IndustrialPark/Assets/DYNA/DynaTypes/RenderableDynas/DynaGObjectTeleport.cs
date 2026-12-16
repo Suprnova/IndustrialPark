@@ -29,7 +29,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName), ValidReferenceRequired]
         public AssetID TargetTeleportBox { get; set; }
 
-        public DynaGObjectTeleport(string assetName, uint mrkrId) : base(assetName, DynaType.game_object__Teleport, Vector3.Zero)
+        public DynaGObjectTeleport(string assetName, uint mrkrId) : base(assetName, DynamicKind.Teleport, Vector3.Zero)
         {
             Marker = mrkrId;
             Version = 2;
@@ -37,12 +37,12 @@ namespace IndustrialPark.Assets
 
         public Func<uint, AssetMRKR> GetMRKR;
 
-        public DynaGObjectTeleport(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__Teleport, reader)
+        public DynaGObjectTeleport(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Teleport, reader)
         {
             Marker = reader.ReadUInt32();
             Opened = reader.ReadInt32Bool();
             LaunchAngle = reader.ReadInt32();
-            if (game < Game.Incredibles && Version > 1)
+            if (game < GameVersion.Incredibles && Version > 1)
                 CameraAngle = reader.ReadInt32();
             TargetTeleportBox = reader.ReadUInt32();
         }
@@ -52,7 +52,7 @@ namespace IndustrialPark.Assets
             writer.Write(Marker);
             writer.Write(Opened ? 1 : 0);
             writer.Write(LaunchAngle);
-            if (game < Game.Incredibles && Version > 1)
+            if (game < GameVersion.Incredibles && Version > 1)
                 writer.Write(CameraAngle);
             writer.Write(TargetTeleportBox);
         }

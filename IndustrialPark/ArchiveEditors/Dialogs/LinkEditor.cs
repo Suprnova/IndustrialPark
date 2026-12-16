@@ -12,9 +12,9 @@ namespace IndustrialPark.ArchiveEditors
     public partial class LinkEditor : Form
     {
         private readonly uint thisAssetID;
-        private Game game;
+        private GameVersion game;
 
-        private LinkEditor(Game game, Link[] events, LinkType linkType, uint thisAssetID)
+        private LinkEditor(GameVersion game, Link[] events, LinkType linkType, uint thisAssetID)
         {
             InitializeComponent();
 
@@ -80,7 +80,7 @@ namespace IndustrialPark.ArchiveEditors
 
             var eventAutoCompleteCollection = new AutoCompleteStringCollection();
 
-            foreach (var o in Enum.GetValues(game == Game.Scooby ? typeof(EventScooby) : game == Game.BFBB ? typeof(EventBFBB) : game.IsIncrediblesOrTssm() ? typeof(EventTSSM) : game == Game.ROTU ? typeof(EventROTU) : typeof(EventRatProto)))
+            foreach (var o in Enum.GetValues(game == GameVersion.N100F ? typeof(EventScooby) : game == GameVersion.BFBB ? typeof(EventBFBB) : game.IsIncrediblesOrTssm() ? typeof(EventTSSM) : game == GameVersion.ROTU ? typeof(EventROTU) : typeof(EventRatProto)))
             {
                 eventAutoCompleteCollection.Add(o.ToString());
                 comboRecieveEvent.Items.Add(o);
@@ -100,7 +100,7 @@ namespace IndustrialPark.ArchiveEditors
             Activated += (_, _) => UpdateReferenceColors();
         }
 
-        public static Link[] GetLinks(Game game, Link[] links, LinkType linkType, uint thisAssetID)
+        public static Link[] GetLinks(GameVersion game, Link[] links, LinkType linkType, uint thisAssetID)
         {
             using LinkEditor linkEditor = new LinkEditor(game, links, linkType, thisAssetID);
             if (linkEditor.ShowDialog() == DialogResult.OK)

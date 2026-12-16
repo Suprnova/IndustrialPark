@@ -61,7 +61,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public EVersionIncrediblesOthers AssetVersion { get; set; } = EVersionIncrediblesOthers.Others;
 
-        public DynaSceneProperties(string assetName) : base(assetName, DynaType.SceneProperties)
+        public DynaSceneProperties(string assetName) : base(assetName, DynamicKind.Unknown1)
         {
             idle03Extras = new AssetID[0];
             idle04Extras = new AssetID[0];
@@ -75,7 +75,7 @@ namespace IndustrialPark.Assets
             lodFadeDistance = 4;
         }
 
-        public DynaSceneProperties(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.SceneProperties, reader)
+        public DynaSceneProperties(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Unknown1, reader)
         {
             idle03Extras = new AssetID[reader.ReadInt32()];
             var idle03ExtraOffset = reader.ReadInt32() + 0x10;

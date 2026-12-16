@@ -35,7 +35,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public FlagBitmask LiftFlags { get; set; } = IntFlagsDescriptor();
 
-        public DynaInteractionLift(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.interaction__Lift, reader)
+        public DynaInteractionLift(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.InteractionLift, reader)
         {
             ForwardScript = reader.ReadUInt32();
             BackwardScript = reader.ReadUInt32();
@@ -43,7 +43,7 @@ namespace IndustrialPark.Assets
             StandPointer = reader.ReadUInt32();
             if (game.IsIncrediblesOrTssm())
                 ButtonFreq = reader.ReadSingle();
-            else if (game == Game.ROTU)
+            else if (game == GameVersion.ROTU)
                 Rotu_PointerID = reader.ReadUInt32();
             ProgressSpeed = reader.ReadSingle();
             SlipSpeed = reader.ReadSingle();
@@ -63,7 +63,7 @@ namespace IndustrialPark.Assets
             writer.Write(StandPointer);
             if (game.IsIncrediblesOrTssm())
                 writer.Write(ButtonFreq);
-            else if (game == Game.ROTU)
+            else if (game == GameVersion.ROTU)
                 writer.Write(Rotu_PointerID);
             writer.Write(ProgressSpeed);
             writer.Write(SlipSpeed);

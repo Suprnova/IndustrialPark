@@ -22,7 +22,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle Lifetime { get; set; }
 
-        public DynaGObjectBulletMark(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__bullet_mark, reader)
+        public DynaGObjectBulletMark(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.BulletMark, reader)
         {
             TextureID = reader.ReadUInt32();
             Size = reader.ReadSingle();

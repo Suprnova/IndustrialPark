@@ -1,4 +1,4 @@
-﻿using IndustrialPark.Archives;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using System;
@@ -127,7 +127,7 @@ public abstract class InternalEditor : OwnerFocusForm
     {
         // todo: add more options of wiki pages
         var code = asset.assetType.GetCode();
-        if (asset.assetType.IsDyna())
+        if (asset.assetType == AssetType.Dynamic)
             code += $"/{asset.TypeString}";
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo() { FileName = AboutBox.WikiLink + code, UseShellExecute = true });
     }

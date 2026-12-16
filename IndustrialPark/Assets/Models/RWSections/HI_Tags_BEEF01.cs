@@ -154,12 +154,12 @@ public class HI_Tags_BEEF01 : GenericAssetDataContainer
         RenderWareVersion = 0x1400FFFF;
     }
 
-    public HI_Tags_BEEF01(Game game) : this()
+    public HI_Tags_BEEF01(GameVersion game) : this()
     {
         _game = game;
     }
 
-    public HI_Tags_BEEF01(EndianBinaryReader reader, Game game) : this(game)
+    public HI_Tags_BEEF01(EndianBinaryReader reader, GameVersion game) : this(game)
     {
         reader.endianness = Endianness.Little;
         reader.ReadInt32();
@@ -189,7 +189,7 @@ public class HI_Tags_BEEF01 : GenericAssetDataContainer
         {
             triangles[i] = new xClumpCollBSPTriangle();
 
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
             {
                 triangles[i].atomIndex = reader.ReadUInt16();
                 triangles[i].meshVertIndex = reader.ReadUInt16();
@@ -230,7 +230,7 @@ public class HI_Tags_BEEF01 : GenericAssetDataContainer
 
         for (int i = 0; i < triangles.Length; i++)
         {
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
             {
                 writer.Write(triangles[i].atomIndex);
                 writer.Write(triangles[i].meshVertIndex);

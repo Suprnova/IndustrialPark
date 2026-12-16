@@ -14,8 +14,8 @@ public static partial class SaveFileScene
     public static SceneState Read(Archive archive, Platform platform, byte[] data)
     {
         ArgumentNullException.ThrowIfNull(archive);
-        if (archive.Game != Game.BFBB || (archive.Platform != Platform.GameCube && archive.Platform != Platform.PS2) ||
-            (platform != Platform.GameCube && platform != Platform.PS2))
+        if (archive.Game != GameVersion.BFBB || (archive.Platform != Platform.GameCube && archive.Platform != Platform.PlayStation2) ||
+            (platform != Platform.GameCube && platform != Platform.PlayStation2))
             throw new ArgumentException("Room bit reports support BFBB GameCube and PS2 saves and archives only.");
 
         var reader = new BitReader(data, platform.Endianness());
@@ -63,7 +63,7 @@ public static partial class SaveFileScene
                 .Select(a => (package, a)));
             loadedIDs.UnionWith(packageAssets.Select(a => a.assetID));
         }
-        var assets = orderedAssets.ToLookup(a => a.Asset.assetType);
+        var assets = orderedAssets.ToLookup(a => a.Asset.AssetKind);
         foreach (var entry in AssetOrder)
         {
             foreach (var (package, asset) in assets[entry.Key])
@@ -179,7 +179,7 @@ public static partial class SaveFileScene
         {
             ValidateMetadata = (game, platform) =>
             {
-                if (game != Game.BFBB || (platform != Platform.GameCube && platform != Platform.PS2))
+                if (game != GameVersion.BFBB || (platform != Platform.GameCube && platform != Platform.PlayStation2))
                     throw new InvalidDataException($"Room reporting requires a BFBB GameCube or PS2 archive: {path}");
             },
             AssetTypeFilter = types.Contains
@@ -201,7 +201,7 @@ public static partial class SaveFileScene
 
     private static bool IsPersistent(BaseAsset asset) =>
         asset.StateIsPersistent ||
-        asset.assetType is AssetType.TeleportBox or AssetType.Taxi or AssetType.FlythroughObject ||
+        asset is AssetDYNA { Type: DynamicKind.Teleport or DynamicKind.Taxi or DynamicKind.Flythrough } ||
         asset is DynaGObjectTaskBox taskBox && taskBox.Persistent;
 
     internal static int BitWidth(DataType dataType) => dataType switch
@@ -225,7 +225,7 @@ public static partial class SaveFileScene
     public static (string, DataType)[] TeleportBoxFormat => EntFormat.Concat([("Open", DataType.Bit1), ("Current Player State", DataType.U32)]).ToArray();
     public static (string, DataType)[] TaskBoxFormat => [("State", DataType.U8)];
 
-    public static Dictionary<AssetType, (string, DataType)[]> AssetOrder => new Dictionary<AssetType, (string, DataType)[]>
+    public static Dictionary<AssetKind, (string, DataType)[]> AssetOrder => new Dictionary<AssetKind, (string, DataType)[]>
     {
         { AssetType.Trigger, EntFormat },
         { AssetType.MovePoint, BaseFormat },
@@ -233,18 +233,18 @@ public static partial class SaveFileScene
         { AssetType.SimpleObject, EntFormat },
         { AssetType.ParticleSystem, EmptyFormat },
         { AssetType.ParticleEmitter, EmptyFormat },
-        { AssetType.Track, EmptyFormat },
+        { EvilHopExtensions.AssetTypeTrack, EmptyFormat },
         { AssetType.Platform, EntFormat },
         { AssetType.Pendulum, EntFormat },
         { AssetType.Hangable, EntFormat },
         { AssetType.DestructibleObject, DestructibleObjectFormat },
         { AssetType.Boulder, EmptyFormat },
-        { AssetType.NPC, EmptyFormat },
+        { AssetType.Villain, EmptyFormat },
         { AssetType.Button, ButtonFormat },
         { AssetType.Player, EmptyFormat },
         { AssetType.Timer, TimerFormat },
         { AssetType.Counter, CounterFormat },
-        { AssetType.SFX, BaseFormat },
+        { AssetType.SoundFX, BaseFormat },
         { AssetType.Group, BaseFormat },
         { AssetType.Portal, BaseFormat },
         { AssetType.Camera, BaseFormat },
@@ -255,27 +255,27 @@ public static partial class SaveFileScene
         { AssetType.LobMaster, EmptyFormat },
         { AssetType.Environment, BaseFormat },
         { AssetType.Dispatcher, BaseFormat },
-        { AssetType.UserInterface, EntFormat },
-        { AssetType.UserInterfaceFont, EntFormat },
+        { AssetType.UI, EntFormat },
+        { AssetType.UIFont, EntFormat },
         { AssetType.Fog, BaseFormat },
         { AssetType.Light, BaseFormat },
         { AssetType.CutsceneManager, EmptyFormat },
         { AssetType.ElectricArcGenerator, EntFormat },
         { AssetType.Script, BaseFormat },
         { AssetType.DiscoFloor, EmptyFormat },
-        { AssetType.TeleportBox, TeleportBoxFormat },
-        { AssetType.BusStop, EmptyFormat },
-        { AssetType.TextBox, EmptyFormat },
-        { AssetType.TalkBox, EmptyFormat },
-        { AssetType.TaskBox, TaskBoxFormat },
-        { AssetType.BoulderGenerator, EmptyFormat },
-        { AssetType.Taxi, BaseFormat },
-        { AssetType.HUDModel, EmptyFormat },
-        { AssetType.HUDMeterFont, EmptyFormat },
-        { AssetType.HUDMeterUnit, EmptyFormat },
-        { AssetType.HUDText, EmptyFormat },
-        { AssetType.BungeeHook, EmptyFormat },
-        { AssetType.FlythroughObject, BaseFormat },
-        { AssetType.CameraTweak, BaseFormat },
+        { DynamicKind.Teleport, TeleportBoxFormat },
+        { DynamicKind.BusStop, EmptyFormat },
+        { DynamicKind.TextBox, EmptyFormat },
+        { DynamicKind.TalkBox, EmptyFormat },
+        { DynamicKind.TaskBox, TaskBoxFormat },
+        { DynamicKind.BoulderGenerator, EmptyFormat },
+        { DynamicKind.Taxi, BaseFormat },
+        { DynamicKind.HUDModel, EmptyFormat },
+        { DynamicKind.HUDMeterFont, EmptyFormat },
+        { DynamicKind.HUDMeterUnit, EmptyFormat },
+        { DynamicKind.HUDText, EmptyFormat },
+        { DynamicKind.BungeeHook, EmptyFormat },
+        { DynamicKind.Flythrough, BaseFormat },
+        { DynamicKind.CameraTweak, BaseFormat },
     };
 }

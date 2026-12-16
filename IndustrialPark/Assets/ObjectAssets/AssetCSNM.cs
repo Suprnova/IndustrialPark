@@ -115,7 +115,7 @@ namespace IndustrialPark.Assets
             Cutscene = reader.ReadUInt32();
             Flags.FlagValueInt = reader.ReadUInt32();
             InterpSpeed = reader.ReadSingle();
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
                 Subtitles = reader.ReadUInt32();
 
             StartTime1 = reader.ReadSingle();
@@ -174,7 +174,7 @@ namespace IndustrialPark.Assets
             writer.Write(Flags.FlagValueInt);
             writer.Write(InterpSpeed);
 
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
                 writer.Write(Subtitles);
 
             writer.Write(StartTime1);
@@ -229,7 +229,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
                 dt.RemoveProperty("Subtitles");
             base.SetDynamicProperties(dt);
         }

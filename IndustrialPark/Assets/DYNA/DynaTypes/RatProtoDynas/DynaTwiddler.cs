@@ -32,7 +32,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle DefaultValue { get; set; }
 
-        public DynaTwiddler(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Twiddler, reader)
+        public DynaTwiddler(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Twiddler, reader)
         {
             TwiddleeID = reader.ReadUInt32();
             TwiddlerType = reader.ReadUInt32();

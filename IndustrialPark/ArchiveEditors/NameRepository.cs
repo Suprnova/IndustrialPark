@@ -60,7 +60,7 @@ public class NameRepository
     {
         archive.Subscriber.SubscribeToAssetAdded((asset) => {
             Add(asset.assetID, asset.assetName);
-            if (asset is IAssetWithModel iawm && asset.game >= Game.Incredibles)
+            if (asset is IAssetWithModel iawm && asset.game >= GameVersion.Incredibles)
                 Add(new AssetID(iawm.fileNameWithoutExtension), iawm.fileNameWithoutExtension);
         });
 

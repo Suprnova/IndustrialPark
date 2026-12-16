@@ -93,13 +93,14 @@ public sealed class ScriptEditorForm : OwnerFocusForm
         Controls.Add(layout);
     }
 
-    private static ScriptOptions CreateScriptOptions() => ScriptOptions.Default
+    internal static ScriptOptions CreateScriptOptions() => ScriptOptions.Default
         .AddReferences(typeof(ScriptGlobals).Assembly)
-        .AddReferences(typeof(HipFile).Assembly)
+        .AddReferences(typeof(GameVersion).Assembly)
         .AddReferences(typeof(RWSection).Assembly)
         .AddReferences(typeof(SharpDX.Vector3).Assembly)
         .AddImports(
-            "HipHopFile",
+            "EvilHop.Common",
+            "EvilHop.Assets",
             "IndustrialPark.Assets",
             "IndustrialPark.Archives",
             "IndustrialPark.Scripting",

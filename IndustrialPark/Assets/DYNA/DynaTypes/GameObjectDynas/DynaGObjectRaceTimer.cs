@@ -23,7 +23,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle WarnTime3 { get; set; }
 
-        public DynaGObjectRaceTimer(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__RaceTimer, reader)
+        public DynaGObjectRaceTimer(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.RaceTimer, reader)
         {
             CountDown = reader.ReadByteBool();
             reader.BaseStream.Position += 3;

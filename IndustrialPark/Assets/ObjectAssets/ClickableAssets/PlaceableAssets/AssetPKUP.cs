@@ -43,14 +43,14 @@ namespace IndustrialPark.Assets
 
         public static bool persistentShinies = true;
 
-        public AssetPKUP(string assetName, Game game, Vector3 position, AssetTemplate template) : base(assetName, AssetType.Pickup, BaseAssetType.Pickup, position)
+        public AssetPKUP(string assetName, GameVersion game, Vector3 position, AssetTemplate template) : base(assetName, AssetType.Pickup, BaseAssetType.Pickup, position)
         {
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
                 Model = 0x94E25463;
             else
                 Model = AssetFactory.pkupsMinfName;
 
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
                 PickupFlags = EPickupFlags.InitiallyVisible;
 
             PickupValue = 4;

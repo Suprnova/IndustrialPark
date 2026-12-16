@@ -42,7 +42,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public DynaLogicTask(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.logic__Task, reader)
+        public DynaLogicTask(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.LogicTask, reader)
         {
             CheckpointID = reader.ReadUInt32();
             Required = reader.ReadByteBool();

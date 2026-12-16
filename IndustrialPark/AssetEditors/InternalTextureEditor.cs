@@ -128,7 +128,7 @@ namespace IndustrialPark.ArchiveEditors
                         checkBoxMipmaps.Checked, checkBoxCompress.Checked, checkBoxTransFix.Checked).Data;
                 }
 
-                if (asset.game == Game.Scooby)
+                if (asset.game == GameVersion.N100F)
                 {
                     FixTextureForScooby(ref data);
                 }

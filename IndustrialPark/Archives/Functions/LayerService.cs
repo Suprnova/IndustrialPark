@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -8,7 +8,7 @@ namespace IndustrialPark.Archives;
 
 public static class LayerService
 {
-    public static Layer LHDRToLayer(Section_LHDR LHDR, Game game, string layerName)
+    public static Layer LHDRToLayer(Section_LHDR LHDR, GameVersion game, string layerName)
     {
         var layer = new Layer(LayerTypeSpecificToGeneric(LHDR.layerType, game), LHDR.assetIDlist.Count, layerName);
         foreach (var u in LHDR.assetIDlist)
@@ -16,37 +16,37 @@ public static class LayerService
         return layer;
     }
 
-    public static int LayerTypeGenericToSpecific(LayerType layerType, Game game)
+    public static int LayerTypeGenericToSpecific(LayerType layerType, GameVersion game)
     {
-        if (game >= Game.Incredibles || layerType < LayerType.BSP)
+        if (game >= GameVersion.Incredibles || layerType < LayerType.BSP)
             return (int)layerType;
         return (int)layerType - 1;
     }
 
-    public static LayerType LayerTypeSpecificToGeneric(int layerType, Game game)
+    public static LayerType LayerTypeSpecificToGeneric(int layerType, GameVersion game)
     {
-        if (game >= Game.Incredibles || layerType < 2)
+        if (game >= GameVersion.Incredibles || layerType < 2)
             return (LayerType)layerType;
         return (LayerType)(layerType + 1);
     }
 
-    public static List<Layer> BuildLayers(IEnumerable<Asset> assets, Game game, bool singleLayerOfEachType = false)
+    public static List<Layer> BuildLayers(IEnumerable<Asset> assets, GameVersion game, bool singleLayerOfEachType = false)
     {
-        Layer textureLayer0 = new Layer(LayerType.TEXTURE);
-        Layer textureLayer1 = new Layer(LayerType.TEXTURE);
-        Layer textureLayer2 = new Layer(LayerType.TEXTURE);
-        Layer textureStrmLayer = new Layer(LayerType.TEXTURE_STRM);
+        Layer textureLayer0 = new Layer(LayerType.Texture);
+        Layer textureLayer1 = new Layer(LayerType.Texture);
+        Layer textureLayer2 = new Layer(LayerType.Texture);
+        Layer textureStrmLayer = new Layer(LayerType.TextureStream);
         Layer bspLayer = new Layer(LayerType.BSP);
         List<Layer> jspInfoLayers = new List<Layer>();
-        Layer modelLayer0 = new Layer(LayerType.MODEL);
-        Layer modelLayer1 = new Layer(LayerType.MODEL);
-        Layer modelLayer2 = new Layer(LayerType.MODEL);
-        Layer animationLayer = new Layer(LayerType.ANIMATION);
-        Layer defaultLayer = new Layer(LayerType.DEFAULT);
-        Layer cutsceneLayer = new Layer(LayerType.CUTSCENE);
+        Layer modelLayer0 = new Layer(LayerType.Model);
+        Layer modelLayer1 = new Layer(LayerType.Model);
+        Layer modelLayer2 = new Layer(LayerType.Model);
+        Layer animationLayer = new Layer(LayerType.Animation);
+        Layer defaultLayer = new Layer(LayerType.Default);
+        Layer cutsceneLayer = new Layer(LayerType.Cutscene);
         Layer sramLayer = new Layer(LayerType.SRAM);
-        Layer sndtocLayer = new Layer(LayerType.SNDTOC);
-        Layer cutscenetocLayer = new Layer(LayerType.CUTSCENETOC);
+        Layer sndtocLayer = new Layer(LayerType.SoundTable);
+        Layer cutscenetocLayer = new Layer(LayerType.CutsceneTable);
 
         int textureIndex = 0;
         int modelIndex = 0;
@@ -71,30 +71,30 @@ public static class LayerService
                                 textureLayer2.AssetIDs.Add(a.assetID);
                                 break;
                         }
-                        if (game != Game.Scooby && !singleLayerOfEachType)
+                        if (game != GameVersion.N100F && !singleLayerOfEachType)
                             textureIndex = (textureIndex + 1) % 3;
                         break;
                     }
                 case AssetType.BinkVideo:
-                case AssetType.TextureStream:
-                case AssetType.WireframeModel:
+                case AssetType.StreamingTexture:
+                case AssetType.Wireframe:
                     {
                         textureStrmLayer.AssetIDs.Add(a.assetID);
                         break;
                     }
                 case AssetType.BSP:
-                case AssetType.JSP:
+                case AssetType.JSP when !a.IsJspInfo:
                     {
-                        if (game == Game.Scooby || !assets.Any(a => a.assetType == AssetType.JSPInfo))
+                        if (game == GameVersion.N100F || !assets.Any(x => x.IsJspInfo))
                         {
                             bspLayer.AssetIDs.Add(a.assetID);
                             doneJsps.Add(a.assetID);
                         }
                         break;
                     }
-                case AssetType.JSPInfo:
+                case AssetType.JSP when a.IsJspInfo:
                     {
-                        jspInfoLayers.Add(new Layer(LayerType.JSPINFO) { AssetIDs = new List<uint>() { a.assetID } });
+                        jspInfoLayers.Add(new Layer(LayerType.JSPInfo) { AssetIDs = new List<uint>() { a.assetID } });
                         break;
                     }
                 case AssetType.Model:
@@ -111,11 +111,11 @@ public static class LayerService
                                 modelLayer2.AssetIDs.Add(a.assetID);
                                 break;
                         }
-                        if (game != Game.Scooby && !singleLayerOfEachType)
+                        if (game != GameVersion.N100F && !singleLayerOfEachType)
                             modelIndex = (modelIndex + 1) % 3;
                         break;
                     }
-                case AssetType.Animation when game == Game.BFBB:
+                case AssetType.Animation when game == GameVersion.BFBB:
                     {
                         animationLayer.AssetIDs.Add(a.assetID);
                         break;
@@ -132,7 +132,7 @@ public static class LayerService
                         break;
                     }
                 case AssetType.Sound:
-                case AssetType.SoundStream:
+                case AssetType.StreamingSound:
                     {
                         sramLayer.AssetIDs.Add(a.assetID);
                         break;
@@ -142,12 +142,12 @@ public static class LayerService
                         sndtocLayer.AssetIDs.Add(a.assetID);
                         break;
                     }
-                case AssetType.CutsceneTableOfContents when game >= Game.Incredibles:
+                case AssetType.CutsceneTable when game >= GameVersion.Incredibles:
                     {
                         cutscenetocLayer.AssetIDs.Add(a.assetID);
                         break;
                     }
-                case AssetType.CutsceneTableOfContents:
+                case AssetType.CutsceneTable:
                     {
                         sndtocLayer.AssetIDs.Add(a.assetID);
                         break;

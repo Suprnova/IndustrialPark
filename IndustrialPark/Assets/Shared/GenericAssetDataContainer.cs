@@ -12,12 +12,12 @@ namespace IndustrialPark.Assets
     public abstract class GenericAssetDataContainer
     {
         [JsonProperty]
-        protected Game _game;
+        protected GameVersion _game;
 
         [Browsable(false)]
-        public Game game => _game;
+        public GameVersion game => _game;
 
-        public void SetGame(Game game)
+        public void SetGame(GameVersion game)
         {
             _game = game;
 

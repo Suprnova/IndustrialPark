@@ -13,12 +13,12 @@ public class ArchiveInterface
 
     public List<AssetError> AssetErrors { get; set; }
 
-    public ArchiveInterface(Game game, Platform platform)
+    public ArchiveInterface(GameVersion game, Platform platform)
     {
         Archive = new Archive(platform, game, DateTime.Now, DateTime.Now.ToString(), true, false, false);
     }
 
-    public ArchiveInterface(string fileName, Platform platform = Platform.Unknown)
+    public ArchiveInterface(string fileName, Platform? platform = null)
     {
         var openResult = Archive.Open(fileName, new ArchiveOpenOptions
         {
@@ -38,7 +38,7 @@ public class ArchiveInterface
 
     public void Save(string fileName = null, bool createBackup = false) => Archive.Save(fileName, createBackup);
 
-    public Game Game => Archive.Game;
+    public GameVersion Game => Archive.Game;
     public Platform Platform => Archive.Platform;
     public string CurrentFilePath => Archive.CurrentFilePath;
     public string LevelName => Archive.LevelName;
@@ -63,12 +63,12 @@ public class ArchiveInterface
     public LayerType GetLayerType(int index) => Archive.GetLayerTypeGeneric(index);
     public void SetLayerType(int index, LayerType type) => Archive.SetLayerType(index, type);
     public IEnumerable<uint> GetLayerAssetIDs(int layer) => Archive.GetLayerAssetIDs(layer);
-    public int AddLayer(LayerType layerType = LayerType.DEFAULT, int index = -1) => Archive.AddLayer(layerType, index);
+    public int AddLayer(LayerType layerType = LayerType.Default, int index = -1) => Archive.AddLayer(layerType, index);
     public void RemoveLayer(int index) => Archive.RemoveLayer(index);
     public bool MoveLayerUp(int index) => Archive.MoveLayerUp(index);
     public bool MoveLayerDown(int index) => Archive.MoveLayerDown(index);
     public int GetLayerFromAssetID(uint assetID) => Archive.GetLayerFromAssetID(assetID);
     public bool RenameLayer(int index, string name) => Archive.RenameLayer(index, name);
-    public IEnumerable<AssetType> AssetTypesOnLayer(int index) => Archive.AssetTypesOnLayer(index);
+    public IEnumerable<AssetKind> AssetTypesOnLayer(int index) => Archive.AssetTypesOnLayer(index);
     public int GetOrCreateLayerOfType(LayerType layerType) => Archive.GetOrCreateLayerOfType(layerType);
 }

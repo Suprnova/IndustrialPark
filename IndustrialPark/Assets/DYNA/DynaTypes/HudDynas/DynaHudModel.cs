@@ -16,7 +16,7 @@ namespace IndustrialPark.Assets
             ValidReferenceRequired]
         public AssetID Model { get; set; }
 
-        public DynaHudModel(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.hud__model, reader)
+        public DynaHudModel(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.HUDModel, reader)
         {
             Model = reader.ReadUInt32();
         }

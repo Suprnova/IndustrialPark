@@ -38,7 +38,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public bool RandomStartTime { get; set; }
 
-        public DynaNPCCustomAV(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.npc__NPC_Custom_AV, reader)
+        public DynaNPCCustomAV(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.NPCNPCCustomAV, reader)
         {
             AnimID = reader.ReadUInt32();
             AnimDelay = reader.ReadSingle();

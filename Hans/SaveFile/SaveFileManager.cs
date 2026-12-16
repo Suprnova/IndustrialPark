@@ -144,7 +144,7 @@ public class SaveFileManager
         foreach (var block in Blocks)
         {
             block.SavePlatform = platform;
-            if (game == SaveFileGame.BFBB && (platform == Platform.GameCube || platform == Platform.PS2))
+            if (game == SaveFileGame.BFBB && (platform == Platform.GameCube || platform == Platform.PlayStation2))
             {
                 if (block is Section_PLYR player)
                     player.LoadFields();
@@ -157,7 +157,7 @@ public class SaveFileManager
     public void WriteFile(string fileName, SaveFileGame game, Platform platform, out string comment, string gameFolder = null)
     {
         comment = null;
-        bool updateChecksum = game == SaveFileGame.BFBB && (platform == Platform.GameCube || platform == Platform.PS2);
+        bool updateChecksum = game == SaveFileGame.BFBB && (platform == Platform.GameCube || platform == Platform.PlayStation2);
         if (updateChecksum && (Blocks == null || Blocks.Count == 0 || Blocks[0] is not Section_GDAT || Blocks.OfType<Section_GDAT>().Count() != 1))
             throw new InvalidDataException("BFBB saves require exactly one GDAT header as the first block.");
 

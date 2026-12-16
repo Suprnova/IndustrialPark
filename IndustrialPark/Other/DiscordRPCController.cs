@@ -162,14 +162,14 @@ namespace IndustrialPark
             }
         }
 
-        public static string GetGameDisplayKey(Game game, int? gameConfigIniId = null) => game switch
+        public static string GetGameDisplayKey(GameVersion? game, int? gameConfigIniId = null) => game switch
         {
-            Game.Scooby => "Scooby",
-            Game.BFBB => "BFBB",
-            Game.TSSM => "TSSM",
-            Game.ROTU => "ROTU",
-            Game.RatProto => "Ratatouille",
-            Game.Incredibles => gameConfigIniId switch
+            GameVersion.N100F => "Scooby",
+            GameVersion.BFBB => "BFBB",
+            GameVersion.TSSM => "TSSM",
+            GameVersion.ROTU => "ROTU",
+            GameVersion.Ratatouille => "Ratatouille",
+            GameVersion.Incredibles => gameConfigIniId switch
             {
                 3 => "TSSM",
                 4 => "Incredibles",
@@ -189,15 +189,15 @@ namespace IndustrialPark
             _ => "icon",
         };
 
-        public static string FormatPlatformLabel(Platform platform) => platform switch
+        public static string FormatPlatformLabel(Platform? platform) => platform switch
         {
-            Platform.PS2 => "PS2",
+            Platform.PlayStation2 => "PS2",
             Platform.GameCube => "GameCube",
             Platform.Xbox => "Xbox",
             _ => string.Empty,
         };
 
-        public static string FormatPresenceState(string archiveText, Platform platform)
+        public static string FormatPresenceState(string archiveText, Platform? platform)
         {
             var platformLabel = FormatPlatformLabel(platform);
             return string.IsNullOrEmpty(platformLabel) ? archiveText : $"{archiveText} - {platformLabel}";
@@ -205,8 +205,8 @@ namespace IndustrialPark
 
         private static string GameHandler(ArchiveEditor archiveEditor)
         {
-            Game game = archiveEditor.archive.Game;
-            int? gameConfigIniId = game == Game.Incredibles
+            GameVersion game = archiveEditor.archive.Game;
+            int? gameConfigIniId = game == GameVersion.Incredibles
                 ? ArchiveEditor.GetGameFromGameConfigIni(archiveEditor.GetCurrentFilePath())
                 : null;
             return GetGameDisplayKey(game, gameConfigIniId);

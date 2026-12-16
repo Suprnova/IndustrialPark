@@ -42,7 +42,7 @@ namespace IndustrialPark.ArchiveEditors
                 checkBoxUseTemplates.Enabled = false;
             }
 
-            if (asset.IsNativeData && archive.archive.Platform == Platform.PS2)
+            if (asset.IsNativeData && archive.archive.Platform == Platform.PlayStation2)
                 buttonExport.Enabled = false;
         }
 
@@ -72,7 +72,7 @@ namespace IndustrialPark.ArchiveEditors
                 SetupShdwBox();
                 SetupCollButton();
             }
-            buttonExport.Enabled = !(asset.IsNativeData && archiveEditor.archive.Platform == Platform.PS2);
+            buttonExport.Enabled = !(asset.IsNativeData && archiveEditor.archive.Platform == Platform.PlayStation2);
         }
 
         private void SetupTexturesBox()
@@ -531,7 +531,7 @@ namespace IndustrialPark.ArchiveEditors
 
             var collModel = new AssetMODL(collName, rwmodel.GetBytes(asset.RenderWareVersion));
 
-            ac.AddNewAsset(collModel, ac.GetOrCreateLayerOfType(LayerType.MODEL));
+            ac.AddNewAsset(collModel, ac.GetOrCreateLayerOfType(LayerType.Model));
 
             var coll = ac.TableManager.GetCOLL();
             foreach (var item in coll.Entries)

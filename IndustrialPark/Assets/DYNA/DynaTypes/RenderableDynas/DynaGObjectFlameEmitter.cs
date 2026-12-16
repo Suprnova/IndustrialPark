@@ -43,7 +43,7 @@ public class DynaGObjectFlameEmitter : RenderableDynaBase
     [Category(dynaCategoryName)]
     public EVersionIncrediblesOthers AssetVersion { get; set; } = EVersionIncrediblesOthers.Others;
 
-    public DynaGObjectFlameEmitter(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__flame_emitter, reader)
+    public DynaGObjectFlameEmitter(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.FlameEmitter, reader)
     {
         Flags.FlagValueInt = reader.ReadUInt32();
         _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
@@ -55,11 +55,11 @@ public class DynaGObjectFlameEmitter : RenderableDynaBase
         ScaleZ = reader.ReadSingle();
         HeatRandom = reader.ReadSingle();
         Damage = reader.ReadSingle();
-        if (game >= Game.ROTU)
+        if (game >= GameVersion.ROTU)
             DamageBoxHeightRatio = reader.ReadSingle();
         Knockback = reader.ReadSingle();
 
-        if (game >= Game.ROTU)
+        if (game >= GameVersion.ROTU)
         {
             SoundID = reader.ReadUInt32();
             DriverID = reader.ReadUInt32();
@@ -85,11 +85,11 @@ public class DynaGObjectFlameEmitter : RenderableDynaBase
         writer.Write(ScaleZ);
         writer.Write(HeatRandom);
         writer.Write(Damage);
-        if (game >= Game.ROTU)
+        if (game >= GameVersion.ROTU)
             writer.Write(DamageBoxHeightRatio);
         writer.Write(Knockback);
 
-        if (game >= Game.ROTU)
+        if (game >= GameVersion.ROTU)
         {
             writer.Write(SoundID);
             writer.Write(DriverID);
@@ -100,7 +100,7 @@ public class DynaGObjectFlameEmitter : RenderableDynaBase
 
     public override void SetDynamicProperties(DynamicTypeDescriptor dt)
     {
-        if (game < Game.ROTU)
+        if (game < GameVersion.ROTU)
         {
             dt.RemoveProperty("DamageBoxHeightRatio");
             dt.RemoveProperty("SoundID");

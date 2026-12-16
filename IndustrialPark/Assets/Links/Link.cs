@@ -109,14 +109,14 @@ public class Link : GenericAssetDataContainer
     {
     }
 
-    public Link(Game game)
+    public Link(GameVersion game)
     {
         _game = game;
     }
 
     public Link Clone() => (Link)MemberwiseClone();
 
-    public Link(EndianBinaryReader reader, LinkType type, Game game)
+    public Link(EndianBinaryReader reader, LinkType type, GameVersion game)
     {
         _game = game;
 
@@ -195,24 +195,24 @@ public class Link : GenericAssetDataContainer
         string sndEvent;
         switch (game)
         {
-            case Game.Scooby:
+            case GameVersion.N100F:
                 recEvent = EventReceiveScooby.ToString();
                 sndEvent = EventSendScooby.ToString();
                 break;
-            case Game.BFBB:
+            case GameVersion.BFBB:
                 recEvent = EventReceiveBFBB.ToString();
                 sndEvent = EventSendBFBB.ToString();
                 break;
-            case Game.Incredibles:
-            case Game.TSSM:
+            case GameVersion.Incredibles:
+            case GameVersion.TSSM:
                 recEvent = EventReceiveTSSM.ToString();
                 sndEvent = EventSendTSSM.ToString();
                 break;
-            case Game.ROTU:
+            case GameVersion.ROTU:
                 recEvent = EventReceiveROTU.ToString();
                 sndEvent = EventSendROTU.ToString();
                 break;
-            case Game.RatProto:
+            case GameVersion.Ratatouille:
                 recEvent = EventReceiveRatProto.ToString();
                 sndEvent = EventSendRatProto.ToString();
                 break;
@@ -233,7 +233,7 @@ public class Link : GenericAssetDataContainer
     {
         base.Verify(ref result);
 
-        var eventCount = Enum.GetValues(game == Game.Scooby ? typeof(EventScooby) : game == Game.BFBB ? typeof(EventBFBB) : game.IsIncrediblesOrTssm() ? typeof(EventTSSM) : game == Game.ROTU ? typeof(EventROTU) : typeof(EventRatProto)).Length;
+        var eventCount = Enum.GetValues(game == GameVersion.N100F ? typeof(EventScooby) : game == GameVersion.BFBB ? typeof(EventBFBB) : game.IsIncrediblesOrTssm() ? typeof(EventTSSM) : game == GameVersion.ROTU ? typeof(EventROTU) : typeof(EventRatProto)).Length;
 
         if (EventReceiveID == 0 || EventReceiveID > eventCount)
             result.Add("Link receives event of unknown type: " + EventReceiveID.ToString());

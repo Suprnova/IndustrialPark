@@ -100,7 +100,7 @@ namespace IndustrialPark.Assets
         [Browsable(false)]
         public Func<uint, Asset> GetAttach;
 
-        public AssetSFX(string assetName, Vector3 position, Game game, AssetTemplate template) : base(assetName, AssetType.SFX, BaseAssetType.SFX)
+        public AssetSFX(string assetName, Vector3 position, GameVersion game, AssetTemplate template) : base(assetName, AssetType.SoundFX, BaseAssetType.SFX)
         {
             _position = position;
 
@@ -252,7 +252,7 @@ namespace IndustrialPark.Assets
         {
             renderer.DrawSphere(boundingSphere, isSelected, renderer.sfxColor);
 
-            if (isSelected && game != Game.Scooby)
+            if (isSelected && game != GameVersion.N100F)
                 renderer.DrawSphere(boundingSphere2, false, renderer.sfxColor);
         }
 

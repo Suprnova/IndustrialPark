@@ -12,7 +12,7 @@ namespace IndustrialPark.ArchiveEditors
 {
     public partial class CollectionEditor : Form
     {
-        public static Array Get(Game game, Type type, Array items, AssetPropertyCollectionOptionsAttribute options)
+        public static Array Get(GameVersion game, Type type, Array items, AssetPropertyCollectionOptionsAttribute options)
         {
             var editor = new CollectionEditor(game, type, items, options);
             editor.ShowDialog();
@@ -27,14 +27,14 @@ namespace IndustrialPark.ArchiveEditors
             return null;
         }
 
-        private readonly Game game;
+        private readonly GameVersion game;
         private readonly Type type;
         private readonly bool isGenericAssetData;
 
         // all items, including those hidden by the search filter; listBoxItems only shows the filtered ones
         private readonly List<object> allItems = new List<object>();
 
-        private CollectionEditor(Game game, Type type, Array items, AssetPropertyCollectionOptionsAttribute options)
+        private CollectionEditor(GameVersion game, Type type, Array items, AssetPropertyCollectionOptionsAttribute options)
         {
             InitializeComponent();
 
@@ -304,7 +304,7 @@ namespace IndustrialPark.ArchiveEditors
             if (type == typeof(PipeInfo))
                 return PipeInfo.Create(game);
             ConstructorInfo constructor = isGenericAssetData
-                ? type.GetConstructor([typeof(Game)]) ?? type.GetConstructor(Type.EmptyTypes)
+                ? type.GetConstructor([typeof(GameVersion)]) ?? type.GetConstructor(Type.EmptyTypes)
                 : type.GetConstructor(Type.EmptyTypes);
             if (constructor != null)
             {
@@ -321,7 +321,7 @@ namespace IndustrialPark.ArchiveEditors
             {
                 if (type == typeof(PipeInfo))
                     return PipeInfo.Read(reader, game);
-                ConstructorInfo constructor = type.GetConstructor([typeof(EndianBinaryReader), typeof(Game)]);
+                ConstructorInfo constructor = type.GetConstructor([typeof(EndianBinaryReader), typeof(GameVersion)]);
                 if (constructor != null)
                     return constructor.Invoke([reader, game]);
 

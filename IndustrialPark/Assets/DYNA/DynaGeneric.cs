@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -11,10 +11,10 @@ public class DynaGeneric : AssetDYNA
 
     private Endianness endianness;
 
-    public override string AssetInfo => assetType == AssetType.CustomDyna ? $"0x{(uint)Type:X8}" : base.AssetInfo;
-    public override string TypeString => assetType == AssetType.CustomDyna ? Archives.AssetTypeContainer.AssetTypeToString(assetType) : base.TypeString;
+    public override string AssetInfo => !Type.IsKnownDynamicKind() ? $"0x{(uint)Type:X8}" : base.AssetInfo;
+    public override string TypeString => !Type.IsKnownDynamicKind() ? Archives.AssetTypeContainer.AssetTypeToString(AssetKind) : base.TypeString;
 
-    public DynaGeneric(Section_AHDR AHDR, DynaType type, EndianBinaryReader reader) : base(AHDR, type, reader)
+    public DynaGeneric(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
     {
         int len = AHDR.data.Length > 0 ? AHDR.data.Length : (int)reader.BaseStream.Length;
         Data = reader.ReadBytes(len - 16 - _links.Length * Link.sizeOfStruct);

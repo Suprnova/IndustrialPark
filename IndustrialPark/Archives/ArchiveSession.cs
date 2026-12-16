@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System;
 using System.IO;
 
@@ -8,7 +8,7 @@ public class ArchiveSession
 {
     public Section_PACK PACK { get; private set; }
 
-    public Game Game { get; private set; }
+    public GameVersion Game { get; private set; }
 
     public Platform Platform { get; private set; }
 
@@ -16,11 +16,11 @@ public class ArchiveSession
 
     public string LevelName => string.IsNullOrEmpty(CurrentFilePath) ? "" : Path.GetFileNameWithoutExtension(CurrentFilePath).ToLower();
 
-    public event Action<Platform, Game, DateTime, string> ArchiveHeaderSet;
+    public event Action<Platform, GameVersion, DateTime, string> ArchiveHeaderSet;
 
     public event Action<int> ModDateSet;
 
-    public ArchiveSession(Platform platform, Game game, Section_PACK PACK, string fileName)
+    public ArchiveSession(Platform platform, GameVersion game, Section_PACK PACK, string fileName)
     {
         this.Platform = platform;
         this.Game = game;
@@ -28,7 +28,7 @@ public class ArchiveSession
         CurrentFilePath = fileName;
     }
 
-    public ArchiveSession(Platform platform, Game game, DateTime fileDate, string dateString)
+    public ArchiveSession(Platform platform, GameVersion game, DateTime fileDate, string dateString)
     {
         this.Platform = platform;
         this.Game = game;
@@ -36,7 +36,7 @@ public class ArchiveSession
         CurrentFilePath = null;
     }
 
-    public void SetArchiveHeader(Platform platform, Game game, DateTime fileDate, string dateString)
+    public void SetArchiveHeader(Platform platform, GameVersion game, DateTime fileDate, string dateString)
     {
         this.Platform = platform;
         this.Game = game;
