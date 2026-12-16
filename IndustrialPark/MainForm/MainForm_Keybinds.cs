@@ -140,7 +140,7 @@ public partial class MainForm
 
         if (gizmoManager.IsMovingGizmo)
         {
-            var grid = UserKeyBindings.Any(x => x.Action == KeyboardAction.SnapToGrid && PressedKeys.Contains(x.Binding.Key));
+            var grid = snapToGridKey.HasValue && PressedKeys.Contains(snapToGridKey.Value);
 
             gizmoManager.MouseMoveGizmos(renderer.viewProjection, e.X - oldMousePosition.X, e.Y - oldMousePosition.Y, grid);
         }
@@ -345,6 +345,20 @@ public partial class MainForm
     private readonly HashSet<(KeyboardAction Action, KeyBinding Binding)> PresetKeyBindings = IpPresetBindings.ToHashSet();
 
     private readonly HashSet<(KeyboardAction Action, KeyBinding Binding)> UserKeyBindings = new HashSet<(KeyboardAction Action, KeyBinding Binding)>();
+    private Keys? snapToGridKey;
+
+    private void RefreshSnapToGridKeyCache()
+    {
+        snapToGridKey = null;
+        foreach (var (action, binding) in UserKeyBindings)
+        {
+            if (action == KeyboardAction.SnapToGrid)
+            {
+                snapToGridKey = binding.Key;
+                break;
+            }
+        }
+    }
 
     public record KeyBinding(Keys Key, Keys Modifiers = Keys.None)
     {
@@ -406,6 +420,7 @@ public partial class MainForm
 
         UserKeyBindings.RemoveWhere(x => x.Action == editorAction || (x.Binding.Key == binding.Key && x.Binding.Modifiers == bindingModifiers));
         UserKeyBindings.Add((editorAction, new KeyBinding(binding.Key, bindingModifiers)));
+        RefreshSnapToGridKeyCache();
     }
 
     public void ResetKeyBind(KeyboardAction editorAction)
@@ -413,11 +428,13 @@ public partial class MainForm
         RemoveKeyBind(editorAction);
         foreach (var binding in IpModernBindings.Where(b => b.Action == editorAction))
             UserKeyBindings.Add(binding);
+        RefreshSnapToGridKeyCache();
     }
 
     public void RemoveKeyBind(KeyboardAction editorAction)
     {
         UserKeyBindings.RemoveWhere(x => x.Action == editorAction);
+        RefreshSnapToGridKeyCache();
     }
 
     public void ResetKeyBinds(bool useClassic)
@@ -428,6 +445,7 @@ public partial class MainForm
         if (useClassic)
             foreach (var binding in IpClassicBindings)
                 SetKeyBind(binding.Action, binding.Binding, false);
+        RefreshSnapToGridKeyCache();
     }
 
     public void HandleAction(KeyboardAction action)

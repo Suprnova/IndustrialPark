@@ -1,6 +1,7 @@
 using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Gizmos;
 using IndustrialPark.Models;
 using IndustrialPark.SoundUtility;
 using Newtonsoft.Json;
@@ -1421,8 +1422,13 @@ public partial class ArchiveEditor : OwnerFocusForm
             SetMenuItemsEnabled();
     }
 
+    private bool suppressAssetPropertyChanged = false;
+
     public void AssetPropertyChanged(Asset asset, bool hard)
     {
+        if (suppressAssetPropertyChanged)
+            return;
+
         historyManager.FlushChangesToUndoBuffer(this, asset, hard);
         if (asset is AssetRWTX rwtx)
             TextureConverter.EnableTextureForDisplay(rwtx);
@@ -1432,8 +1438,81 @@ public partial class ArchiveEditor : OwnerFocusForm
         NotifyArchiveStateChanged();
     }
 
+    internal void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard = false)
+    {
+        if (archive == null || assets == null)
+            return;
+
+        var updatedAssets = new Dictionary<uint, Asset>();
+        var movedAssetIDs = new HashSet<uint>();
+        var movedMarkerIDs = new HashSet<uint>();
+
+        foreach (var asset in assets)
+        {
+            if (asset == null || !archive.ContainsAsset(asset.assetID))
+                continue;
+
+            if (updatedAssets.TryAdd(asset.assetID, asset) && asset is IClickableAsset)
+            {
+                movedAssetIDs.Add(asset.assetID);
+                if (asset is AssetMRKR)
+                    movedMarkerIDs.Add(asset.assetID);
+            }
+        }
+
+        if (updatedAssets.Count == 0)
+            return;
+
+        suppressAssetPropertyChanged = true;
+        try
+        {
+            foreach (var asset in updatedAssets.Values)
+            {
+                historyManager?.FlushChangesToUndoBuffer(this, asset, hard);
+                if (asset is AssetRWTX rwtx)
+                    TextureConverter.EnableTextureForDisplay(rwtx);
+                asset.InvokePropertyChanged(hard);
+            }
+        }
+        finally
+        {
+            suppressAssetPropertyChanged = false;
+        }
+
+        if (movedAssetIDs.Count > 0)
+            RefreshReferencedTransformMatrices(movedAssetIDs, movedMarkerIDs);
+
+        UpdateListView(updatedAssets.Values);
+        NotifyArchiveStateChanged();
+    }
+
+    internal void CollectReferencedTransformAssets(
+        IReadOnlySet<uint> movedAssetIDs,
+        IReadOnlySet<uint> movedMarkerIDs,
+        ICollection<IRenderableAsset> destination)
+    {
+        if (archive == null)
+            return;
+
+        GizmoTransformMath.CollectReferencedTransformAssets(archive.Assets, movedAssetIDs, movedMarkerIDs, destination);
+    }
+
+    internal void RefreshReferencedTransformMatrices(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs)
+    {
+        if (archive == null || Program.Renderer == null || movedAssetIDs == null || movedAssetIDs.Count == 0)
+            return;
+
+        var dependents = new List<IRenderableAsset>();
+        GizmoTransformMath.CollectReferencedTransformAssets(archive.Assets, movedAssetIDs, movedMarkerIDs, dependents);
+        for (int i = 0; i < dependents.Count; i++)
+            dependents[i].CalculateTransformation(Program.Renderer);
+    }
+
     internal void RefreshReferencedTransformMatrices(IClickableAsset asset)
     {
+        if (archive == null || Program.Renderer == null || asset == null)
+            return;
+
         foreach (var sfx in archive.Assets.OfType<AssetSFX>().Where(sfx => sfx.UseAttach && sfx.Attach == asset.assetID))
             sfx.CalculateTransformation(Program.Renderer);
 
@@ -1945,6 +2024,42 @@ public partial class ArchiveEditor : OwnerFocusForm
                 item.SubItems[4].Text = asset.AssetInfoLinks;
                 return;
             }
+        }
+    }
+
+    public void UpdateListView(IEnumerable<Asset> assets)
+    {
+        if (assets == null)
+            return;
+
+        var assetIDs = new HashSet<uint>();
+        var assetsByID = new Dictionary<uint, Asset>();
+        foreach (var asset in assets)
+        {
+            if (asset != null && assetIDs.Add(asset.assetID))
+                assetsByID[asset.assetID] = asset;
+        }
+
+        if (assetIDs.Count == 0)
+            return;
+
+        listViewAssets.BeginUpdate();
+        try
+        {
+            foreach (ListViewItem item in listViewAssets.Items)
+            {
+                uint id = (uint)item.Tag;
+                if (assetIDs.Contains(id))
+                {
+                    var asset = assetsByID[id];
+                    item.SubItems[3].Text = TreatInfo(asset.AssetInfo);
+                    item.SubItems[4].Text = asset.AssetInfoLinks;
+                }
+            }
+        }
+        finally
+        {
+            listViewAssets.EndUpdate();
         }
     }
 
