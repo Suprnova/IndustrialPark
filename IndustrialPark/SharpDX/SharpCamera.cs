@@ -1,4 +1,4 @@
-﻿using IndustrialPark.Assets;
+using IndustrialPark.Assets;
 using SharpDX;
 using System;
 
@@ -10,17 +10,23 @@ public class SharpCamera
     public const float DEFAULT_FAR_PLANE = 10000f;
     public const float DEFAULT_NEAR_PLANE = 0.1f;
 
+    public const float MAX_PITCH = 89.99f;
+
     public Vector3 Position { get; private set; } = Vector3.Zero;
     public Vector3 Forward { get; private set; } = Vector3.ForwardRH;
     public Vector3 Right { get; private set; } = Vector3.Right;
     public Vector3 Up { get; private set; } = Vector3.Up;
+    private bool _rotationDirty = false;
     private float _yaw = 0;
     public float Yaw
     {
         get => _yaw;
         set
         {
+            if (_yaw == value)
+                return;
             _yaw = value;
+            _rotationDirty = true;
             Update();
             RaiseCameraChangedEvent();
         }
@@ -31,7 +37,10 @@ public class SharpCamera
         get => _pitch;
         set
         {
+            if (_pitch == value)
+                return;
             _pitch = value;
+            _rotationDirty = true;
             Update();
             RaiseCameraChangedEvent();
         }
@@ -42,7 +51,10 @@ public class SharpCamera
         get => _roll;
         set
         {
+            if (_roll == value)
+                return;
             _roll = value;
+            _rotationDirty = true;
             Update();
             RaiseCameraChangedEvent();
         }
@@ -53,7 +65,11 @@ public class SharpCamera
         get;
         set
         {
-            field = Math.Max(0.0001f, value);
+            float clamped = Math.Max(0.0001f, value);
+            if (field == clamped)
+                return;
+            field = clamped;
+            RaiseCameraChangedEvent();
         }
     } = DEFAULT_SPEED;
     public float SpeedRot
@@ -61,7 +77,11 @@ public class SharpCamera
         get;
         set
         {
-            field = Math.Max(0.0001f, value);
+            float clamped = Math.Max(0.0001f, value);
+            if (field == clamped)
+                return;
+            field = clamped;
+            RaiseCameraChangedEvent();
         }
     } = DEFAULT_SPEED_ROT;
 
@@ -85,37 +105,68 @@ public class SharpCamera
 
     internal void AddPositionForward(float factor)
     {
-        Position += Forward * Speed * factor / 60f;
+        Vector3 next = Position + Forward * Speed * factor / 60f;
+        if (next == Position)
+            return;
+        Position = next;
+        RaiseCameraChangedEvent();
     }
 
     internal void AddPositionSideways(float factor)
     {
-        Position -= Right * Speed * factor / 60f;
+        Vector3 next = Position - Right * Speed * factor / 60f;
+        if (next == Position)
+            return;
+        Position = next;
+        RaiseCameraChangedEvent();
     }
 
     internal void AddPositionUp(float factor)
     {
-        Position += Up * Speed * factor / 60f;
+        Vector3 next = Position + Up * Speed * factor / 60f;
+        if (next == Position)
+            return;
+        Position = next;
+        RaiseCameraChangedEvent();
     }
 
     internal void AddYaw(float factor)
     {
-        _yaw -= SpeedRot * factor / 60f;
+        float next = _yaw - SpeedRot * factor / 60f;
+        if (next == _yaw)
+            return;
+        _yaw = next;
+        _rotationDirty = true;
+        RaiseCameraChangedEvent();
     }
 
     internal void AddPitch(float factor)
     {
-        _pitch -= SpeedRot * factor / 60f;
+        float next = MathUtil.Clamp(_pitch - SpeedRot * factor / 60f, -MAX_PITCH, MAX_PITCH);
+        if (next == _pitch)
+            return;
+        _pitch = next;
+        _rotationDirty = true;
+        RaiseCameraChangedEvent();
     }
 
     internal void AddRoll(float factor)
     {
-        _roll -= SpeedRot * factor / 60f;
+        float next = _roll - SpeedRot * factor / 60f;
+        if (next == _roll)
+            return;
+        _roll = next;
+        _rotationDirty = true;
+        RaiseCameraChangedEvent();
     }
 
     internal void ResetRoll()
     {
-        _roll = 0;
+        if (_roll == 0f)
+            return;
+        _roll = 0f;
+        _rotationDirty = true;
+        RaiseCameraChangedEvent();
     }
 
     internal void IncreaseCameraSpeed(float v)
@@ -130,6 +181,9 @@ public class SharpCamera
 
     public void Update()
     {
+        if (!_rotationDirty)
+            return;
+
         _pitch %= 360;
         _yaw %= 360;
         _roll %= 360;
@@ -142,6 +196,7 @@ public class SharpCamera
         Forward = Vector3.Normalize(Vector3.TransformCoordinate(Vector3.ForwardRH, rotation));
         Right = Vector3.Normalize(Vector3.TransformCoordinate(Vector3.Right, rotation));
         Up = Vector3.Normalize(Vector3.TransformCoordinate(Vector3.Up, rotation));
+        _rotationDirty = false;
     }
 
     internal void Reset()
@@ -153,18 +208,21 @@ public class SharpCamera
         _yaw = 0;
         _pitch = 0;
         _roll = 0;
+        _rotationDirty = false;
 
         FieldOfView = MathUtil.Pi / 3f;
         NearPlane = DEFAULT_NEAR_PLANE;
         FarPlane = DEFAULT_FAR_PLANE;
 
-        Update();
+        RaiseCameraChangedEvent();
     }
 
     public void SetPosition(Vector3 Position)
     {
+        if (this.Position == Position)
+            return;
         this.Position = Position;
-        Update();
+        RaiseCameraChangedEvent();
     }
 
     public Matrix ViewMatrix => Matrix.LookAtRH(Position, Position + Forward, Up);
@@ -200,6 +258,7 @@ public class SharpCamera
         Up = new Vector3(cam.NormalizedUpX, cam.NormalizedUpY, cam.NormalizedUpZ);
         Right = Vector3.Normalize(Vector3.Cross(Forward, Up));
         SetCameraRotationFromVectors();
+        _rotationDirty = false;
         RaiseCameraChangedEvent();
     }
 
@@ -210,6 +269,7 @@ public class SharpCamera
         Up = cam.CameraNormalizedUp;
         Right = -cam.CameraNormalizedRight;
         SetCameraRotationFromVectors();
+        _rotationDirty = false;
         RaiseCameraChangedEvent();
     }
 
