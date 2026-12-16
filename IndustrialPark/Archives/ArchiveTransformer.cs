@@ -100,6 +100,8 @@ public class ArchiveTransformer
 
     public IEnumerable<uint> ImportHip(ArchiveContainer hip, bool forceOverwrite)
     {
+        if (Mappers.HipHopFileEnumMapper.FromHipHop(hip.Game) == null)
+            hip.Game = Mappers.HipHopFileEnumMapper.ToHipHop(session.Game);
         if (Mappers.HipHopFileEnumMapper.FromHipHop(hip.Platform) == null)
             hip.Platform = Mappers.HipHopFileEnumMapper.ToHipHop(session.Platform);
 

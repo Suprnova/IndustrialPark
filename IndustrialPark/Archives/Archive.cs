@@ -67,7 +67,10 @@ public class Archive
     {
         options ??= new ArchiveOpenOptions();
 
-        ArchiveContainer container = ArchiveContainerAdapter.Default.Load(path);
+        ArchiveContainer container = ArchiveContainerAdapter.Default.Load(
+            path,
+            knownGame: options.KnownGame,
+            resolveAmbiguousGame: options.ResolveUnknownGame);
 
         ArchiveVersionMismatch versionMismatch = container.HIPB?.VersionMismatch == true
             ? new ArchiveVersionMismatch(Section_HIPB.CurrentVersion, container.HIPB.Version)

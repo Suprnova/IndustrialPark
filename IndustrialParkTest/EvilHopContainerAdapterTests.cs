@@ -476,4 +476,225 @@ public class EvilHopContainerAdapterTests : IDisposable
         Assert.Equal(Game.Incredibles, reloaded.Game);
         Assert.Equal(3, Assert.Single(reloaded.DICT.LTOC.LHDRList).layerType);
     }
+
+    [Fact]
+    public void LoadThrowsInvalidDataExceptionForUnrecognizedNonHipStream()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        byte[] notAHip = System.Text.Encoding.ASCII.GetBytes("NOT_A_HIP_ARCHIVE_AT_ALL");
+
+        using var ms1 = new MemoryStream(notAHip);
+        Assert.Throws<InvalidDataException>(() => adapter.Load(ms1));
+
+        using var ms2 = new MemoryStream(notAHip);
+        Assert.Throws<InvalidDataException>(() => adapter.Load(ms2, knownGame: GameVersion.BFBB));
+
+        string badPath = Path.Combine(directory, "not_a_hip.hip");
+        File.WriteAllBytes(badPath, notAHip);
+        Assert.Throws<InvalidDataException>(() => Archive.Open(badPath, new ArchiveOpenOptions
+        {
+            ResolveUnknownGame = () => GameVersion.BFBB
+        }));
+    }
+
+    [Fact]
+    public void LoadDoesNotPromptWhenAmbiguousCandidatesMapToSameHipHopFileGame()
+    {
+        // Incredibles 2004 without HIPB sniffs as Ambiguous [Incredibles, TSSM],
+        // both of which map to HipHopFile.Game.Incredibles.
+        var adapter = new EvilHopContainerAdapter();
+        var pack = ArchiveService.GeneratePACK(Platform.PlayStation2, GameVersion.Incredibles, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "Fri Oct 01 2004");
+        var dict = new Section_DICT();
+        var text = new Section_AHDR("tssm_inc_tie", HipAssetType.Text, AHDRFlags.SOURCE_FILE, [1, 2, 3, 4], Game.Incredibles, HipPlatform.PS2);
+        dict.ATOC.AHDRList.Add(text);
+        dict.LTOC.LHDRList.Add(new Section_LHDR
+        {
+            layerType = LayerService.LayerTypeGenericToSpecific(LayerType.Default, GameVersion.Incredibles),
+            assetIDlist = [text.assetID],
+            LDBG = new Section_LDBG(-1)
+        });
+
+        string path = Path.Combine(directory, "incredibles_tssm_tie.hip");
+        adapter.Save(new ArchiveContainer(Game.Incredibles, HipPlatform.PS2, pack, dict, new Section_HIPB()), path, includeHipb: false);
+
+        bool prompted = false;
+        var openResult = Archive.Open(path, new ArchiveOpenOptions
+        {
+            ResolveUnknownGame = () =>
+            {
+                prompted = true;
+                return GameVersion.ROTU;
+            }
+        });
+
+        Assert.False(prompted);
+        Assert.Equal(GameVersion.Incredibles, openResult.Archive.Game);
+    }
+
+    [Fact]
+    public void LoadPromptsOnAmbiguousDistinctGamesUnlessKnownGameOrHipbProvidesIt()
+    {
+        // An archive with ClientVersion.Default, PackFlags.Default, no PLAT, year 2000, and no HIPB
+        // sniffs as Ambiguous across distinct HipHopFile games (N100F vs Ratatouille).
+        var adapter = new EvilHopContainerAdapter();
+        var pack = ArchiveService.GeneratePACK(Platform.PlayStation2, GameVersion.Ratatouille, new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc), "2000");
+        pack.PLAT = null;
+        var dict = new Section_DICT();
+        var bsp = new Section_AHDR("ambig_bsp", HipAssetType.BSP, AHDRFlags.SOURCE_FILE, [0x10, 0x20, 0x30, 0x40], Game.RatProto, HipPlatform.PS2);
+        dict.ATOC.AHDRList.Add(bsp);
+        int ratBspLayer = LayerService.LayerTypeGenericToSpecific(LayerType.BSP, GameVersion.Ratatouille);
+        dict.LTOC.LHDRList.Add(new Section_LHDR
+        {
+            layerType = ratBspLayer,
+            assetIDlist = [bsp.assetID],
+            LDBG = new Section_LDBG(-1)
+        });
+
+        string ambiguousPath = Path.Combine(directory, "ambiguous_no_hipb.hip");
+        adapter.Save(new ArchiveContainer(Game.RatProto, HipPlatform.PS2, pack, dict, new Section_HIPB()), ambiguousPath, includeHipb: false);
+
+        // 1. Without KnownGame, HIPB, or ResolveUnknownGame: no silent fallback (Game.Unknown, and Archive.Open throws).
+        var unresolvedContainer = adapter.Load(ambiguousPath);
+        Assert.Equal(Game.Unknown, unresolvedContainer.Game);
+        Assert.Throws<InvalidDataException>(() => Archive.Open(ambiguousPath, new ArchiveOpenOptions
+        {
+            KnownPlatform = Platform.PlayStation2
+        }));
+
+        // 2. With ResolveUnknownGame: dialog callback is invoked and chosen game is used.
+        int promptCount = 0;
+        var promptedResult = Archive.Open(ambiguousPath, new ArchiveOpenOptions
+        {
+            KnownPlatform = Platform.PlayStation2,
+            ResolveUnknownGame = () =>
+            {
+                promptCount++;
+                return GameVersion.Ratatouille;
+            }
+        });
+        Assert.Equal(1, promptCount);
+        Assert.Equal(GameVersion.Ratatouille, promptedResult.Archive.Game);
+        Assert.Equal(LayerType.BSP, promptedResult.Archive.GetLayerTypeGeneric(0));
+
+        // 3. With KnownGame: callback is NOT invoked and KnownGame is used.
+        bool promptedWithKnownGame = false;
+        var knownGameResult = Archive.Open(ambiguousPath, new ArchiveOpenOptions
+        {
+            KnownGame = GameVersion.Ratatouille,
+            KnownPlatform = Platform.PlayStation2,
+            ResolveUnknownGame = () =>
+            {
+                promptedWithKnownGame = true;
+                return GameVersion.ROTU;
+            }
+        });
+        Assert.False(promptedWithKnownGame);
+        Assert.Equal(GameVersion.Ratatouille, knownGameResult.Archive.Game);
+
+        // 4. With HIPB naming the game: callback is NOT invoked and HIPB game is used.
+        string withHipbPath = Path.Combine(directory, "ambiguous_with_hipb.hip");
+        var hipb = new Section_HIPB
+        {
+            ScoobyPlatform = HipPlatform.PS2,
+            IncrediblesGame = Game.RatProto
+        };
+        adapter.Save(new ArchiveContainer(Game.RatProto, HipPlatform.PS2, pack, dict, hipb), withHipbPath, includeHipb: true);
+
+        bool promptedWithHipb = false;
+        var hipbResult = Archive.Open(withHipbPath, new ArchiveOpenOptions
+        {
+            ResolveUnknownGame = () =>
+            {
+                promptedWithHipb = true;
+                return GameVersion.ROTU;
+            }
+        });
+        Assert.False(promptedWithHipb);
+        Assert.Equal(GameVersion.Ratatouille, hipbResult.Archive.Game);
+    }
+
+    [Fact]
+    public void LoadPreservesN100FPrototypeSniffOverridesWhenKnownGameIsProvided()
+    {
+        static byte[] WriteBlock(string tag, Action<BigEndianBinaryWriter> writePayload)
+        {
+            using var payloadWriter = new BigEndianBinaryWriter();
+            writePayload(payloadWriter);
+            byte[] payload = payloadWriter.ToArray();
+
+            using var blockWriter = new BigEndianBinaryWriter();
+            blockWriter.Write(System.Text.Encoding.ASCII.GetBytes(tag));
+            blockWriter.Write(payload.Length);
+            blockWriter.Write(payload);
+            return blockWriter.ToArray();
+        }
+
+        const uint assetId = 0xCAFEBABE;
+        byte[] assetPayload = [0xAA, 0xBB, 0xCC, 0xDD];
+        long createdUnix = new DateTimeOffset(2002, 4, 15, 0, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds();
+
+        byte[] hipa = WriteBlock("HIPA", _ => { });
+        byte[] pack = WriteBlock("PACK", w =>
+        {
+            w.Write(WriteBlock("PVER", p => { p.Write(2); p.Write(1); p.Write(1); })); // ClientVersion.N100FPrototype = 1
+            w.Write(WriteBlock("PFLG", p => p.Write(0x2E)));
+            w.Write(WriteBlock("PCNT", p => { p.Write(1); p.Write(1); p.Write(0); p.Write(0); p.Write(0); }));
+            w.Write(WriteBlock("PCRT", p =>
+            {
+                p.Write((int)createdUnix);
+                p.Write(System.Text.Encoding.ASCII.GetBytes("Mon Apr 15 2002\0"));
+            }));
+            w.Write(WriteBlock("PMOD", p => p.Write((int)createdUnix)));
+        });
+
+        byte[] BuildDict(int assetOffset) => WriteBlock("DICT", w =>
+        {
+            w.Write(WriteBlock("ATOC", atoc =>
+            {
+                atoc.Write(WriteBlock("AINF", ainf => ainf.Write(0)));
+                atoc.Write(WriteBlock("AHDR", ahdr =>
+                {
+                    ahdr.Write(assetId);
+                    ahdr.Write(System.Text.Encoding.ASCII.GetBytes("TEXT"));
+                    ahdr.Write(assetOffset);
+                    ahdr.Write(assetPayload.Length);
+                    ahdr.Write(0);
+                    ahdr.Write((int)AHDRFlags.SOURCE_FILE);
+                    ahdr.Write(WriteBlock("ADBG", adbg =>
+                    {
+                        adbg.Write(0);
+                        adbg.Write(System.Text.Encoding.ASCII.GetBytes("proto_known\0"));
+                        adbg.Write(new byte[] { 0, 0 });
+                        adbg.Write(0);
+                    }));
+                }));
+            }));
+            w.Write(WriteBlock("LTOC", ltoc =>
+            {
+                ltoc.Write(WriteBlock("LINF", linf => linf.Write(0)));
+                ltoc.Write(WriteBlock("LHDR", lhdr =>
+                {
+                    lhdr.Write(0);
+                    lhdr.Write(1);
+                    lhdr.Write(assetId);
+                    lhdr.Write(WriteBlock("LDBG", ldbg => ldbg.Write(-1)));
+                }));
+            }));
+        });
+
+        int dpakPayloadStart = hipa.Length + pack.Length + BuildDict(0).Length + 28;
+        byte[] dict = BuildDict(dpakPayloadStart);
+        byte[] strm = WriteBlock("STRM", w =>
+        {
+            w.Write(WriteBlock("DHDR", dhdr => dhdr.Write(-1)));
+            w.Write(WriteBlock("DPAK", dpak => dpak.Write(assetPayload)));
+        });
+
+        using var ms = new MemoryStream([.. hipa, .. pack, .. dict, .. strm]);
+        var loaded = new EvilHopContainerAdapter().Load(ms, knownGame: GameVersion.N100F);
+
+        Assert.Equal(Game.Scooby, loaded.Game);
+        Assert.Equal(HipPlatform.PS2, loaded.Platform);
+        Assert.Equal(assetPayload, Assert.Single(loaded.DICT.ATOC.AHDRList).data);
+    }
 }

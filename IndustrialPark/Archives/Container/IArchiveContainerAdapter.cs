@@ -1,11 +1,12 @@
+using System;
 using System.IO;
 
 namespace IndustrialPark.Archives.Container;
 
 public interface IArchiveContainerAdapter
 {
-    ArchiveContainer Load(string path);
-    ArchiveContainer Load(Stream stream);
+    ArchiveContainer Load(string path, GameVersion? knownGame = null, Func<GameVersion?> resolveAmbiguousGame = null);
+    ArchiveContainer Load(Stream stream, GameVersion? knownGame = null, Func<GameVersion?> resolveAmbiguousGame = null);
     ArchiveContainer LoadFromIni(string iniPath);
     void Save(ArchiveContainer container, string path, bool includeHipb = true);
     void Save(ArchiveContainer container, Stream stream, bool includeHipb = true);

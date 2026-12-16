@@ -29,13 +29,13 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         return buffer;
     }
 
-    public ArchiveContainer Load(string path)
+    public ArchiveContainer Load(string path, GameVersion? knownGame = null, Func<GameVersion?> resolveAmbiguousGame = null)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        return Load(stream);
+        return Load(stream, knownGame, resolveAmbiguousGame);
     }
 
-    public ArchiveContainer Load(Stream stream)
+    public ArchiveContainer Load(Stream stream, GameVersion? knownGame = null, Func<GameVersion?> resolveAmbiguousGame = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
 
@@ -44,22 +44,75 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             using var buffered = new MemoryStream();
             stream.CopyTo(buffered);
             buffered.Position = 0;
-            return LoadSeekable(buffered);
+            return LoadSeekable(buffered, knownGame, resolveAmbiguousGame);
         }
 
-        return LoadSeekable(stream);
+        return LoadSeekable(stream, knownGame, resolveAmbiguousGame);
     }
 
-    private ArchiveContainer LoadSeekable(Stream stream)
+    private ArchiveContainer LoadSeekable(Stream stream, GameVersion? knownGame, Func<GameVersion?> resolveAmbiguousGame)
     {
         long startPosition = stream.Position;
         using var nonClosing = new NonClosingStream(stream);
 
-        var sniff = Serializer.Sniff(nonClosing);
-        var serializer = SelectReadSerializer(sniff);
+        var sniff = knownGame.HasValue
+            ? Serializer.Sniff(nonClosing, knownGame.Value)
+            : Serializer.Sniff(nonClosing);
+
+        if (sniff.Confidence == EvilHop.Serialization.Sniffing.SniffConfidence.Unrecognized || sniff.Profile == null)
+            throw new InvalidDataException("Stream is not a recognized HIP/HOP archive.");
+
+        var serializer = Serializer.Create(sniff.Profile);
 
         stream.Position = startPosition;
         var evilArchive = EvilHop.Archive.Load(nonClosing, serializer);
+
+        var hipbBlock = evilArchive.Roots.OfType<HIPB>().FirstOrDefault();
+        var hipb = TranslateHipbFromEvilHop(hipbBlock);
+        GameVersion? hipbGame = ResolveHipbGame(hipb);
+
+        GameVersion? resolvedGame = null;
+        bool isUnresolvedAmbiguous = false;
+
+        if (knownGame.HasValue)
+        {
+            resolvedGame = knownGame.Value;
+        }
+        else if (hipbGame.HasValue)
+        {
+            resolvedGame = hipbGame.Value;
+        }
+        else if (sniff.Confidence == EvilHop.Serialization.Sniffing.SniffConfidence.Ambiguous &&
+                 !AreCandidatesEquivalentInHipHopFile(sniff.Candidates))
+        {
+            if (resolveAmbiguousGame != null)
+            {
+                while (resolvedGame is null)
+                    resolvedGame = resolveAmbiguousGame();
+            }
+            else
+            {
+                isUnresolvedAmbiguous = true;
+            }
+        }
+        else
+        {
+            resolvedGame = serializer.Profile.Game;
+        }
+
+        if (resolvedGame.HasValue && resolvedGame.Value != serializer.Profile.Game)
+        {
+            stream.Position = startPosition;
+            var fixedSniff = Serializer.Sniff(nonClosing, resolvedGame.Value);
+            if (fixedSniff.Confidence == EvilHop.Serialization.Sniffing.SniffConfidence.Unrecognized || fixedSniff.Profile == null)
+                throw new InvalidDataException("Stream is not a recognized HIP/HOP archive.");
+
+            serializer = Serializer.Create(fixedSniff.Profile);
+            stream.Position = startPosition;
+            evilArchive = EvilHop.Archive.Load(nonClosing, serializer);
+            hipbBlock = evilArchive.Roots.OfType<HIPB>().FirstOrDefault();
+            hipb = TranslateHipbFromEvilHop(hipbBlock);
+        }
 
         var packageBlock = evilArchive.Roots.OfType<Package>().FirstOrDefault()
             ?? throw new InvalidDataException("Archive is missing a PACK block.");
@@ -67,16 +120,16 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             ?? throw new InvalidDataException("Archive is missing a DICT block.");
         var streamBlock = evilArchive.Roots.OfType<AssetStream>().FirstOrDefault()
             ?? throw new InvalidDataException("Archive is missing a STRM block.");
-        var hipbBlock = evilArchive.Roots.OfType<HIPB>().FirstOrDefault();
 
         var pack = TranslatePackageFromEvilHop(packageBlock);
-        var hipb = TranslateHipbFromEvilHop(hipbBlock);
-        var gameVersion = ResolveReadGameVersion(serializer.Profile.Game, hipb);
-        var game = Mappers.HipHopFileEnumMapper.ToHipHop(gameVersion);
-        var platform = ResolveReadPlatform(serializer.Profile.Platform, pack, hipb, gameVersion);
+        var effectiveGameVersion = resolvedGame ?? serializer.Profile.Game;
+        var game = isUnresolvedAmbiguous
+            ? Game.Unknown
+            : Mappers.HipHopFileEnumMapper.ToHipHop(effectiveGameVersion);
+        var platform = ResolveReadPlatform(serializer.Profile.Platform, pack, hipb, effectiveGameVersion);
 
         long dpakDataStart = FindDpakDataStartOffset(stream, startPosition, streamBlock.Data);
-        var dict = TranslateDictionaryFromEvilHop(dictBlock, streamBlock.Data, dpakDataStart, gameVersion, game, platform);
+        var dict = TranslateDictionaryFromEvilHop(dictBlock, streamBlock.Data, dpakDataStart, effectiveGameVersion, game, platform);
 
         return new ArchiveContainer(game, platform, pack, dict, hipb);
     }
@@ -102,7 +155,8 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         ArgumentNullException.ThrowIfNull(stream);
 
         var platform = container.Platform;
-        var gameVersion = Mappers.HipHopFileEnumMapper.FromHipHop(container.Game) ?? GameVersion.BFBB;
+        var gameVersion = Mappers.HipHopFileEnumMapper.FromHipHop(container.Game)
+            ?? throw new InvalidOperationException("Cannot save an archive with an unknown game.");
         var effectiveGame = Mappers.HipHopFileEnumMapper.ToHipHop(gameVersion);
         var serializer = Serializer.Create(gameVersion);
 
@@ -394,10 +448,21 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         }
     }
 
-    private static Serializer SelectReadSerializer(EvilHop.Serialization.Sniffing.SniffResult sniff) =>
-        sniff.Profile != null
-            ? Serializer.Create(sniff.Profile)
-            : Serializer.Create(GameVersion.BFBB);
+    private static bool AreCandidatesEquivalentInHipHopFile(
+        IReadOnlyList<EvilHop.Serialization.Sniffing.SniffCandidate> candidates)
+    {
+        if (candidates == null || candidates.Count <= 1)
+            return true;
+
+        Game first = Mappers.HipHopFileEnumMapper.ToHipHop(candidates[0].Game);
+        for (int i = 1; i < candidates.Count; i++)
+        {
+            if (Mappers.HipHopFileEnumMapper.ToHipHop(candidates[i].Game) != first)
+                return false;
+        }
+
+        return true;
+    }
 
     private static Section_PACK TranslatePackageFromEvilHop(Package packageBlock)
     {
@@ -453,19 +518,10 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         return hipb;
     }
 
-    private static GameVersion ResolveReadGameVersion(GameVersion sniffedGame, Section_HIPB hipb)
-    {
-        if (sniffedGame >= GameVersion.Incredibles &&
-            hipb != null &&
-            hipb.IncrediblesGame != Game.Unknown &&
-            Mappers.HipHopFileEnumMapper.FromHipHop(hipb.IncrediblesGame) is GameVersion hipbGame &&
-            hipbGame >= GameVersion.Incredibles)
-        {
-            return hipbGame;
-        }
-
-        return sniffedGame;
-    }
+    private static GameVersion? ResolveHipbGame(Section_HIPB hipb) =>
+        hipb != null && hipb.IncrediblesGame != Game.Unknown
+            ? Mappers.HipHopFileEnumMapper.FromHipHop(hipb.IncrediblesGame)
+            : null;
 
     private static HipPlatform ResolveReadPlatform(
         EvilHop.Common.Platform? sniffedPlatform,
