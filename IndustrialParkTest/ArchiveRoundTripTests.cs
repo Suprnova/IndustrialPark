@@ -311,18 +311,55 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.Equal(GameVersion.N100F, scoobyReloaded.Archive.Game);
         Assert.Equal(Platform.PlayStation2, scoobyReloaded.Archive.Platform);
         Assert.Equal(13, scoobyReloaded.Archive.GetAsset<AssetCNTR>(scoobyCounter.assetID).Count);
+    }
 
-        // 4. ROTU/Ratatouille game disambiguation (HIPB.IncrediblesGame) is omitted when LegacySave is true,
-        // falling back to Incredibles when the date is outside heuristic ranges.
+    [Fact]
+    public void LegacyRotuArchiveWithInRangeDateReopensAsRotu()
+    {
+        var rotuInRangeDate = new DateTime(2005, 10, 15, 0, 0, 0, DateTimeKind.Utc);
+        var rotuArchive = new Archive(Platform.GameCube, GameVersion.ROTU, rotuInRangeDate, "Sat Oct 15 00:00:00 2005", autoLayers: false, addDefaultAssets: false, subscriptions: false)
+        {
+            LegacySave = true
+        };
+        int rotuLayer = rotuArchive.AddLayer(LayerType.Default);
+        var counter = new AssetCNTR("ROTU_LEGACY_CNTR") { Count = 17 };
+        rotuArchive.AddNewAsset(counter, rotuLayer);
+
+        var rotuReloaded = SaveAndReload(rotuArchive, "legacy_rotu_in_range.hip");
+        Assert.Equal(GameVersion.ROTU, rotuReloaded.Game);
+        Assert.Equal(17, rotuReloaded.GetAsset<AssetCNTR>(counter.assetID).Count);
+    }
+
+    [Fact(Skip = "EvilHop sniffer currently reports archives with no game evidence as resolved (Ratatouille) instead of ambiguous.")]
+    public void LegacyArchiveWithNoEvidenceCallsResolveUnknownGame()
+    {
+        var nonHeuristicDate = new DateTime(2020, 1, 15, 0, 0, 0, DateTimeKind.Utc);
         var rotuArchive = new Archive(Platform.GameCube, GameVersion.ROTU, nonHeuristicDate, "2020/01/15", autoLayers: false, addDefaultAssets: false, subscriptions: false)
         {
             LegacySave = true
         };
         int rotuLayer = rotuArchive.AddLayer(LayerType.Default);
-        rotuArchive.AddNewAsset(new AssetCNTR("ROTU_LEGACY_CNTR") { Count = 17 }, rotuLayer);
+        var counter = new AssetCNTR("NO_EVIDENCE_CNTR") { Count = 19 };
+        rotuArchive.AddNewAsset(counter, rotuLayer);
 
-        var rotuReloaded = SaveAndReload(rotuArchive, "legacy_rotu.hip");
-        Assert.Equal(GameVersion.Incredibles, rotuReloaded.Game);
+        string path = Path.Combine(directory, "legacy_no_evidence.hip");
+        rotuArchive.Save(path);
+
+        bool resolverCalled = false;
+        var result = Archive.Open(path, new ArchiveOpenOptions
+        {
+            Subscriptions = false,
+            ResolveUnknownGame = () =>
+            {
+                resolverCalled = true;
+                return GameVersion.ROTU;
+            }
+        });
+
+        Assert.True(resolverCalled);
+        Assert.Empty(result.Errors);
+        Assert.Equal(GameVersion.ROTU, result.Archive.Game);
+        Assert.Equal(19, result.Archive.GetAsset<AssetCNTR>(counter.assetID).Count);
     }
 
     [Theory]

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Archives;
+using IndustrialPark.Archives.Container;
 using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
@@ -120,7 +121,9 @@ public class CustomAssetTypeTests
         try
         {
             var customType = EvilHopExtensions.AssetTypeFromCode("X;Z ");
-            var custom = HipHopFileEnumMapper.CreateAHDR("custom", customType, 0, [1, 2, 3], GameVersion.BFBB, Platform.PlayStation2);
+            byte[] customData = [1, 2, 3];
+            var customAsset = new AssetGeneric("custom", customType, customData);
+
             using var writer = new EndianBinaryWriter(Endianness.Little);
             writer.Write(HipHopFile.Functions.BKDRHash("dynamic"));
             writer.Write((byte)0);
@@ -130,35 +133,38 @@ public class CustomAssetTypeTests
             writer.Write((short)1);
             writer.Write((short)2);
             byte[] dynaData = writer.ToArray();
-            var dyna = HipHopFileEnumMapper.CreateAHDR("dynamic", AssetType.Dynamic, 0, dynaData, GameVersion.BFBB, Platform.PlayStation2);
-            var dict = new Section_DICT();
-            dict.ATOC.AHDRList.AddRange([custom, dyna]);
-            dict.LTOC.LHDRList.Add(new Section_LHDR
-            {
-                layerType = 0,
-                assetIDlist = [custom.assetID, dyna.assetID],
-                LDBG = new Section_LDBG(0)
-            });
-            var pack = ArchiveService.GeneratePACK(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1), "test");
-            var hip = new HipFile(HipHopFileEnumMapper.ToHipHop(GameVersion.BFBB), HipHopFileEnumMapper.ToHipHop(Platform.PlayStation2), pack, dict, new Section_HIPB());
+            var dynaHeader = HipHopFileEnumMapper.CreateAHDR("dynamic", AssetType.Dynamic, 0, dynaData, GameVersion.BFBB, Platform.PlayStation2);
+            var dynaAsset = AssetService.ConvertHeaderToAsset(dynaHeader, true, out _);
+
+            var archive = new Archive(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test", autoLayers: false, addDefaultAssets: false, subscriptions: false);
+            int layer = archive.AddLayer(LayerType.Default);
+            archive.AddNewAsset(customAsset, layer);
+            archive.AddNewAsset(dynaAsset, layer);
+
             string path = System.IO.Path.Combine(folder, "test.hip");
-            hip.ToFile(path);
-            var read = HipFile.FromPath(path);
-            read.ToIni(System.IO.Path.Combine(folder, "unpacked"), true, false);
+            archive.Save(path);
+
+            var opened = Archive.Open(path, new ArchiveOpenOptions { Subscriptions = false });
+            Assert.NotNull(opened.Archive);
+            Assert.All(opened.Errors, e => Assert.Equal(ErrorReason.NotImplemented, e.reason));
+            opened.Archive.ExportToIni(System.IO.Path.Combine(folder, "unpacked"));
+
             string iniPath = System.IO.Path.Combine(folder, "unpacked", "Settings.ini");
             string ini = System.IO.File.ReadAllText(iniPath);
             Assert.Contains(";CustomDyna;", ini);
-            var imported = HipFile.FromINI(iniPath);
-            var importedDyna = Assert.Single(imported.DICT.ATOC.AHDRList, h => h.assetID == dyna.assetID);
+
+            var imported = ArchiveContainerAdapter.Default.LoadFromIni(iniPath);
+            var importedDyna = Assert.Single(imported.DICT.ATOC.AHDRList, h => h.assetID == dynaAsset.assetID);
             Assert.Equal(HipHopFile.AssetType.CustomDyna, importedDyna.assetType);
             Assert.Equal(dynaData, importedDyna.data);
-            imported.ToFile(path);
-            var reread = HipFile.FromPath(path);
-            var customRead = Assert.Single(reread.DICT.ATOC.AHDRList, h => h.assetID == custom.assetID);
-            var dynaRead = Assert.Single(reread.DICT.ATOC.AHDRList, h => h.assetID == dyna.assetID);
+
+            ArchiveContainerAdapter.Default.Save(imported, path);
+            var reread = ArchiveContainerAdapter.Default.Load(path);
+            var customRead = Assert.Single(reread.DICT.ATOC.AHDRList, h => h.assetID == customAsset.assetID);
+            var dynaRead = Assert.Single(reread.DICT.ATOC.AHDRList, h => h.assetID == dynaAsset.assetID);
             Assert.Equal(HipHopFile.AssetType.Custom, customRead.assetType);
             Assert.Equal("X;Z ", customRead.customAssetTypeCode);
-            Assert.Equal(custom.data, customRead.data);
+            Assert.Equal(customData, customRead.data);
             Assert.Equal(HipHopFile.AssetType.CustomDyna, dynaRead.assetType);
             Assert.Equal(dynaData, dynaRead.data);
         }
