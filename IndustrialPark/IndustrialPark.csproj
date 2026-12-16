@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
 	<LangVersion>preview</LangVersion>
@@ -125,6 +125,7 @@
     <PackageReference Include="AssimpNetter" Version="6.0.5" />
     <PackageReference Include="DiscordRichPresence" Version="1.6.1.70" />
     <PackageReference Include="DSoft.SharpDX.Desktop" Version="4.4.2504.231" />
+    <PackageReference Include="EvilHop" Version="0.6.0" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="5.9.0" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="Ps2IsoTools" Version="1.1.2" />

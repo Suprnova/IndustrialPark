@@ -1,5 +1,6 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
+using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using IndustrialPark.Models;
 using IndustrialPark.SoundUtility;
@@ -429,14 +430,14 @@ public partial class ArchiveEditor : OwnerFocusForm
 
         if (openFile.ShowDialog() == DialogResult.OK)
         {
-            var imports = new List<HipFile>();
+            var imports = new List<ArchiveContainer>();
             foreach (var fileName in openFile.FileNames)
             {
                 var extension = Path.GetExtension(fileName);
                 if (extension.Equals(".hip", StringComparison.OrdinalIgnoreCase) || extension.Equals(".hop", StringComparison.OrdinalIgnoreCase))
-                    imports.Add(HipFile.FromPath(fileName));
+                    imports.Add(ArchiveContainerAdapter.Default.Load(fileName));
                 else if (extension.Equals(".ini", StringComparison.OrdinalIgnoreCase))
-                    imports.Add(HipFile.FromINI(fileName));
+                    imports.Add(ArchiveContainerAdapter.Default.LoadFromIni(fileName));
                 else
                 {
                     MessageBox.Show("Invalid file: " + fileName);
@@ -1362,18 +1363,18 @@ public partial class ArchiveEditor : OwnerFocusForm
 
             Program.Renderer.Assets.PauseMatrixRecalculation = true;
 
-            HipFile hipFile = HipFile.FromPath(fileName);
+            ArchiveContainer hipFile = ArchiveContainerAdapter.Default.Load(fileName);
 
             if (hipFile.HIPB.VersionMismatch)
                 MessageBox.Show($"Expected: {Section_HIPB.CurrentVersion}\nGot: {hipFile.HIPB.Version}\nAdditional data will be skipped", "Newer HIPB version detected", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
-            while (hipFile.game == Game.Unknown)
-                hipFile.game = ChooseGame.GetGame();
+            while (hipFile.Game == Game.Unknown)
+                hipFile.Game = ChooseGame.GetGame();
 
-            if (hipFile.platform == Platform.Unknown && knownPlatform != Platform.Unknown)
-                hipFile.platform = knownPlatform;
-            while (hipFile.platform == Platform.Unknown)
-                hipFile.platform = ChoosePlatformDialog.GetPlatform();
+            if (hipFile.Platform == Platform.Unknown && knownPlatform != Platform.Unknown)
+                hipFile.Platform = knownPlatform;
+            while (hipFile.Platform == Platform.Unknown)
+                hipFile.Platform = ChoosePlatformDialog.GetPlatform();
 
             progressBar.SetProgressBar(0, hipFile.DICT.ATOC.AHDRList.Count, 1);
 

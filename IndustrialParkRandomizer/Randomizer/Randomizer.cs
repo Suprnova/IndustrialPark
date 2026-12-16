@@ -1,5 +1,6 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using System;
@@ -111,15 +112,15 @@ namespace IndustrialPark.Randomizer
 
             RandomizableArchive OpenHipFile(string hipPath)
             {
-                HipFile hipFile = HipFile.FromPath(hipPath);
+                ArchiveContainer hipFile = ArchiveContainerAdapter.Default.Load(hipPath);
 
-                if (hipFile.game == Game.Unknown)
-                    hipFile.game = game;
+                if (hipFile.Game == Game.Unknown)
+                    hipFile.Game = game;
 
-                if (hipFile.platform == Platform.Unknown && scoobyPlatform != Platform.Unknown)
-                    hipFile.platform = scoobyPlatform;
-                while (hipFile.platform == Platform.Unknown)
-                    hipFile.platform = scoobyPlatform = ChoosePlatformDialog.GetPlatform();
+                if (hipFile.Platform == Platform.Unknown && scoobyPlatform != Platform.Unknown)
+                    hipFile.Platform = scoobyPlatform;
+                while (hipFile.Platform == Platform.Unknown)
+                    hipFile.Platform = scoobyPlatform = ChoosePlatformDialog.GetPlatform();
                 return new RandomizableArchive(hipFile, hipPath);
             }
 

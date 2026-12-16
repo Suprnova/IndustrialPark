@@ -1,0 +1,14 @@
+using System.IO;
+
+namespace IndustrialPark.Archives.Container;
+
+public interface IArchiveContainerAdapter
+{
+    ArchiveContainer Load(string path);
+    ArchiveContainer Load(Stream stream);
+    ArchiveContainer LoadFromIni(string iniPath);
+    void Save(ArchiveContainer container, string path, bool includeHipb = true);
+    void Save(ArchiveContainer container, Stream stream, bool includeHipb = true);
+    byte[] SaveToBytes(ArchiveContainer container, bool includeHipb = true);
+    void ExportToIni(ArchiveContainer container, string unpackFolder, bool multiFolder = true, bool alphabetical = true);
+}

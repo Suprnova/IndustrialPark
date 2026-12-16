@@ -1,5 +1,6 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
+using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -173,8 +174,8 @@ public static partial class SaveFileScene
         if (!File.Exists(path))
             throw new FileNotFoundException("A game archive required for room reporting was not found.", path);
 
-        var hip = HipFile.FromPath(path);
-        if (hip.game != Game.BFBB || (hip.platform != Platform.GameCube && hip.platform != Platform.PS2))
+        var hip = ArchiveContainerAdapter.Default.Load(path);
+        if (hip.Game != Game.BFBB || (hip.Platform != Platform.GameCube && hip.Platform != Platform.PS2))
             throw new InvalidDataException($"Room reporting requires a BFBB GameCube or PS2 archive: {path}");
 
         // Only base-object types participate in zSceneSave.

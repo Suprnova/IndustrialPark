@@ -1,5 +1,6 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
@@ -87,19 +88,19 @@ public class ArchiveTransformer
     {
         if (Path.GetExtension(fileName).Equals(".hip", StringComparison.CurrentCultureIgnoreCase) ||
             Path.GetExtension(fileName).Equals(".hop", StringComparison.CurrentCultureIgnoreCase))
-            return ImportHip(HipFile.FromPath(fileName), forceOverwrite);
+            return ImportHip(ArchiveContainerAdapter.Default.Load(fileName), forceOverwrite);
 
         if (Path.GetExtension(fileName).Equals(".ini", StringComparison.CurrentCultureIgnoreCase))
-            return ImportHip(HipFile.FromINI(fileName), forceOverwrite);
+            return ImportHip(ArchiveContainerAdapter.Default.LoadFromIni(fileName), forceOverwrite);
 
         MessageBox.Show("Invalid file: " + fileName);
         return null;
     }
 
-    public IEnumerable<uint> ImportHip(HipFile hip, bool forceOverwrite)
+    public IEnumerable<uint> ImportHip(ArchiveContainer hip, bool forceOverwrite)
     {
-        if (hip.platform == Platform.Unknown)
-            hip.platform = session.Platform;
+        if (hip.Platform == Platform.Unknown)
+            hip.Platform = session.Platform;
 
         void RemoveAssetFromImportedLayers(uint assetID)
         {
@@ -175,7 +176,7 @@ public class ArchiveTransformer
             assetIDs.Add(asset.assetID);
 
             if (asset is AssetJSP_INFO jspInfo)
-                jspInfo.JSP_AssetIDs = JSPService.GetDefaultJspAssetIds(hip.DICT, hip.DICT.LTOC.LHDRList.FindIndex(layer => layer.assetIDlist.Contains(asset.assetID)), hip.game);
+                jspInfo.JSP_AssetIDs = JSPService.GetDefaultJspAssetIds(hip.DICT, hip.DICT.LTOC.LHDRList.FindIndex(layer => layer.assetIDlist.Contains(asset.assetID)), hip.Game);
         }
 
         if (!layerRepository.AutoLayers)
@@ -183,7 +184,7 @@ public class ArchiveTransformer
             for (int i = 0; i < hip.DICT.LTOC.LHDRList.Count; i++)
                 if (hip.DICT.LTOC.LHDRList[i].assetIDlist.Count != 0)
                 {
-                    var layer = LayerService.LHDRToLayer(hip.DICT.LTOC.LHDRList[i], hip.game, hip.HIPB.GetLayerName(i));
+                    var layer = LayerService.LHDRToLayer(hip.DICT.LTOC.LHDRList[i], hip.Game, hip.HIPB.GetLayerName(i));
                     layerRepository.Add(layer);
                 }
             layerRepository.SortLayers(session.Game);
@@ -353,7 +354,7 @@ public class ArchiveTransformer
             Path.GetFileName(currentFilepath) + "_IP_Report.txt");
 
 #if DEBUG
-        HipFile hip = HipFile.FromPath(currentFilepath);
+        ArchiveContainer hip = ArchiveContainerAdapter.Default.Load(currentFilepath);
         if (!File.Exists(currentFilepath))
         {
             MessageBox.Show($"HIP File \"{currentFilepath}\" not found");

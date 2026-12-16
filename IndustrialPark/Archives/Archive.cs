@@ -1,4 +1,5 @@
-﻿using HipHopFile;
+using HipHopFile;
+using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -56,16 +57,16 @@ public class Archive
         }
     }
 
-    // Open from path
+    // Open from container
     public Archive(
-        HipFile hipFile,
+        ArchiveContainer container,
         string fileName,
         bool subscriptions,
         out List<AssetError> errors,
         IProgressBar progressBar = null)
     {
-        session = new ArchiveSession(hipFile.platform, hipFile.game, hipFile.PACK, fileName);
-        layerRepository = new LayerRepository(hipFile.DICT.LTOC.LHDRList, hipFile.game, hipFile.HIPB.GetLayerName);
+        session = new ArchiveSession(container.Platform, container.Game, container.PACK, fileName);
+        layerRepository = new LayerRepository(container.DICT.LTOC.LHDRList, container.Game, container.HIPB.GetLayerName);
         assetRepository = new AssetRepository();
 
         Subscriber = new ArchiveSubscriber(this, session, assetRepository, layerRepository);
@@ -79,7 +80,7 @@ public class Archive
         errors = [];
 
         var ahdrDictionary = new Dictionary<uint, Section_AHDR>();
-        foreach (var ahdr in hipFile.DICT.ATOC.AHDRList)
+        foreach (var ahdr in container.DICT.ATOC.AHDRList)
             ahdrDictionary[ahdr.assetID] = ahdr;
 
         var textureManager = subscriptions ? Program.TextureManager : null;
@@ -112,7 +113,7 @@ public class Archive
                 Program.Renderer.Assets.AddToJspNodeInfos(jspAssetID, nodeInfo);
         }
 
-        if ((hipFile.HIPB?.HasNoLayers ?? 0) != 0)
+        if ((container.HIPB?.HasNoLayers ?? 0) != 0)
         {
             layerRepository.AutoLayers = true;
             layerRepository.ClearLayers();
@@ -128,16 +129,14 @@ public class Archive
 
     public void Save(string path = null, bool createBackup = false)
     {
-        var hipFile = ArchiveService.BuildHipFile(session, assetRepository.Assets, layerRepository);
-        if (LegacySave)
-            hipFile.HIPB = null;
+        var container = ArchiveService.BuildContainer(session, assetRepository.Assets, layerRepository);
 
         var target = Path.GetFullPath(path ?? session.CurrentFilePath);
         var temp = Path.Combine(Path.GetDirectoryName(target), $".{Path.GetFileName(target)}.{Guid.NewGuid():N}.tmp");
 
         try
         {
-            hipFile.ToFile(temp);
+            ArchiveContainerAdapter.Default.Save(container, temp, includeHipb: !LegacySave);
             if (File.Exists(target))
             {
                 File.Replace(temp, target, createBackup ? target + ".bak" : null);
@@ -160,8 +159,8 @@ public class Archive
     {
         try
         {
-            var hipFile = ArchiveService.BuildHipFile(session, assetRepository.Assets, layerRepository);
-            hipFile.ToIni(path, true, true);
+            var container = ArchiveService.BuildContainer(session, assetRepository.Assets, layerRepository);
+            ArchiveContainerAdapter.Default.ExportToIni(container, path, true, true);
         }
         catch (Exception ex)
         {

@@ -1,4 +1,5 @@
-﻿using HipHopFile;
+using HipHopFile;
+using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -76,7 +77,7 @@ public static class ArchiveService
         return PACK;
     }
 
-    public static HipFile BuildHipFile(ArchiveSession session, IEnumerable<Asset> assets, LayerRepository layerManager)
+    public static ArchiveContainer BuildContainer(ArchiveSession session, IEnumerable<Asset> assets, LayerRepository layerManager)
     {
         var DICT = new Section_DICT();
 
@@ -102,7 +103,7 @@ public static class ArchiveService
 
         session.SetModDate((int)((DateTimeOffset)DateTime.Now).ToUnixTimeSeconds());
 
-        return new HipFile(session.Game, session.Platform, session.PACK, DICT, HIPB);
+        return new ArchiveContainer(session.Game, session.Platform, session.PACK, DICT, HIPB);
     }
 
     public static void LogAssetOrder(Archive archive, Dictionary<uint, Section_AHDR> AHDRs)

@@ -1,6 +1,7 @@
 using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
+using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -76,18 +77,18 @@ public static class ArchiveSoak
             {
                 result.FileSize = new FileInfo(fileName).Length;
 
-                HipFile hipFile = HipFile.FromPath(fileName);
+                ArchiveContainer hipFile = ArchiveContainerAdapter.Default.Load(fileName);
 
-                while (hipFile.game == Game.Unknown)
-                    hipFile.game = ChooseGame.GetGame();
+                while (hipFile.Game == Game.Unknown)
+                    hipFile.Game = ChooseGame.GetGame();
 
-                if (hipFile.platform == Platform.Unknown && knownPlatform != Platform.Unknown)
-                    hipFile.platform = knownPlatform;
-                while (hipFile.platform == Platform.Unknown)
-                    hipFile.platform = knownPlatform = ChoosePlatformDialog.GetPlatform();
+                if (hipFile.Platform == Platform.Unknown && knownPlatform != Platform.Unknown)
+                    hipFile.Platform = knownPlatform;
+                while (hipFile.Platform == Platform.Unknown)
+                    hipFile.Platform = knownPlatform = ChoosePlatformDialog.GetPlatform();
 
-                result.Game = hipFile.game;
-                result.Platform = hipFile.platform;
+                result.Game = hipFile.Game;
+                result.Platform = hipFile.Platform;
 
                 var assetTypes = new Dictionary<uint, AssetType>();
                 foreach (var ahdr in hipFile.DICT.ATOC.AHDRList)

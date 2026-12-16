@@ -1,5 +1,6 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
+using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using RenderWareFile;
 using RenderWareFile.Sections;
@@ -14,7 +15,7 @@ namespace IndustrialPark.Randomizer
 {
     public class RandomizableArchive : Archive
     {
-        public RandomizableArchive(HipFile hipFile, string hipPath) : base(hipFile, hipPath, false, out _)
+        public RandomizableArchive(ArchiveContainer container, string hipPath) : base(container, hipPath, false, out _)
         {
             layerRepository.AutoLayers = true;
             layerRepository.ClearLayers();
@@ -2719,7 +2720,7 @@ namespace IndustrialPark.Randomizer
         private void ProgUnimportHip(string folderName, string fileName)
         {
             var hipFileName = Path.Combine(AutomaticUpdater.editorFilesFolder, EditorFilesGameFolderName(Game), Platform.ToString(), folderName, fileName);
-            UnimportHip(HipFile.FromPath(hipFileName).DICT);
+            UnimportHip(ArchiveContainerAdapter.Default.Load(hipFileName).DICT);
         }
 
         public void UnimportHip(Section_DICT dict)
