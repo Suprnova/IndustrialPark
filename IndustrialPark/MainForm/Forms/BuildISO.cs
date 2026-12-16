@@ -16,14 +16,22 @@ namespace IndustrialPark
         public static string PCSX2Path;
         public static string[] recentGameDirPaths;
         private FileSystemWatcher fileSystemWatcher;
+        private readonly System.Windows.Forms.Timer statusClearTimer;
         private string[] lastCheckedNodes = [];
         private DirectoryInfo currentDirectory;
         private bool isBuildingIso;
-        private int statusClearVersion;
 
         public BuildISO()
         {
             InitializeComponent();
+
+            statusClearTimer = new System.Windows.Forms.Timer(components) { Interval = 5000 };
+            statusClearTimer.Tick += (_, _) =>
+            {
+                statusClearTimer.Stop();
+                if (!IsDisposed && !Disposing)
+                    toolStripStatusLabel1.Text = "";
+            };
 
             pcsx2PathTextBox.Text = PCSX2Path;
             if (recentGameDirPaths != null)
@@ -34,7 +42,7 @@ namespace IndustrialPark
 
         private void button1_Click(object sender, EventArgs e)
         {
-            OpenFileDialog dialog = new OpenFileDialog()
+            using OpenFileDialog dialog = new OpenFileDialog()
             {
                 Filter = "EXE Files|*.exe",
                 Title = "Please select the PCSX2 exe"
@@ -56,8 +64,25 @@ namespace IndustrialPark
             }
         }
 
+        private void DisposeFileSystemWatcher()
+        {
+            if (fileSystemWatcher == null)
+                return;
+
+            fileSystemWatcher.EnableRaisingEvents = false;
+            fileSystemWatcher.Renamed -= OnFileRenamed;
+            fileSystemWatcher.Changed -= OnFileChanged;
+            fileSystemWatcher.Deleted -= OnFileDeleted;
+            fileSystemWatcher.Created -= OnFileCreated;
+            fileSystemWatcher.Error -= OnFileSystemError;
+            fileSystemWatcher.Dispose();
+            fileSystemWatcher = null;
+        }
+
         private void InitializeFileSystemWatcher(string path)
         {
+            DisposeFileSystemWatcher();
+
             fileSystemWatcher = new FileSystemWatcher(path)
             {
                 EnableRaisingEvents = true,
@@ -74,14 +99,20 @@ namespace IndustrialPark
 
         }
 
-        private void CreateDirectoryNodeTree(string path)
+        internal void CreateDirectoryNodeTree(string path)
         {
             if (!Directory.Exists(path))
             {
                 MessageBox.Show("Not a valid directory path!", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
-            InitializeFileSystemWatcher(path);
+
+            string normalizedPath = Path.GetFullPath(path);
+            bool sameDirectory = currentDirectory != null &&
+                string.Equals(Path.GetFullPath(currentDirectory.FullName), normalizedPath, StringComparison.OrdinalIgnoreCase);
+
+            if (!sameDirectory || fileSystemWatcher == null)
+                InitializeFileSystemWatcher(normalizedPath);
 
             if (!gameDirBox.Items.Contains(path))
                 gameDirBox.Items.Add(path);
@@ -89,16 +120,16 @@ namespace IndustrialPark
                 gameDirBox.Items.RemoveAt(0);
             recentGameDirPaths = gameDirBox.Items.Cast<string>().ToArray();
 
-            if (path == currentDirectory?.FullName)
+            if (sameDirectory)
                 lastCheckedNodes = GetCheckedNodes(treeView1.Nodes).Select(node => node.Text).ToArray();
             else
                 lastCheckedNodes = [];
-            currentDirectory = new DirectoryInfo(path);
+            currentDirectory = new DirectoryInfo(normalizedPath);
 
             treeView1.BeginUpdate();
             treeView1.Nodes.Clear();
             treeView1.Nodes.Add(CreateDirectoryNode(currentDirectory));
-            treeView1.TopNode.Expand();
+            treeView1.TopNode?.Expand();
             treeView1.EndUpdate();
 
             CalculateTotalISOSize();
@@ -119,7 +150,11 @@ namespace IndustrialPark
             {
                 var fileNode = new TreeNode(file.Name) { Checked = lastCheckedNodes.Contains(file.Name) || !lastCheckedNodes.Any() };
                 if (!imageList1.Images.ContainsKey(file.Extension))
-                    imageList1.Images.Add(file.Extension, Icon.ExtractAssociatedIcon(file.FullName));
+                {
+                    using Icon icon = Icon.ExtractAssociatedIcon(file.FullName);
+                    if (icon != null)
+                        imageList1.Images.Add(file.Extension, icon);
+                }
                 fileNode.ImageKey = file.Extension;
                 fileNode.SelectedImageKey = file.Extension;
                 directoryNode.Nodes.Add(fileNode);
@@ -199,7 +234,7 @@ namespace IndustrialPark
 
         private void button4_Click(object sender, EventArgs e)
         {
-            SaveFileDialog dialog = new SaveFileDialog()
+            using SaveFileDialog dialog = new SaveFileDialog()
             {
                 Filter = "ISO Files|*.ISO",
             };
@@ -236,13 +271,6 @@ namespace IndustrialPark
             treeView1.Enabled = enabled;
         }
 
-        private async void ClearStatusLaterAsync(int expectedVersion)
-        {
-            await Task.Delay(5000);
-            if (!IsDisposed && !Disposing && statusClearVersion == expectedVersion)
-                toolStripStatusLabel1.Text = "";
-        }
-
         private async Task<bool> BuildPS2ISOAsync(string outputDir)
         {
             if (isBuildingIso)
@@ -270,7 +298,7 @@ namespace IndustrialPark
             string volumeIdentifier = new DirectoryInfo(gameDir).Name;
 
             isBuildingIso = true;
-            int currentClearVersion = ++statusClearVersion;
+            statusClearTimer.Stop();
             SetBuildControlsEnabled(false);
             toolStripStatusLabel1.Text = "Build in progress...";
             statusStrip1.Update();
@@ -300,7 +328,8 @@ namespace IndustrialPark
                     return false;
 
                 toolStripStatusLabel1.Text = "ISO successfully built";
-                ClearStatusLaterAsync(currentClearVersion);
+                statusClearTimer.Stop();
+                statusClearTimer.Start();
                 return true;
             }
             catch (Exception e)

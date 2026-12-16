@@ -1,7 +1,5 @@
-﻿using SharpDX;
+using SharpDX;
 using System;
-using System.Threading;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace IndustrialPark
@@ -9,9 +7,8 @@ namespace IndustrialPark
     public partial class ViewConfig : OwnerFocusForm
     {
         public static bool ProgramIsUpdatingValues { get; set; } = true;
-        private static bool _invalidCameraValues { get; set; } = false;
-        private Task _updateViewValuesTask;
-        private CancellationTokenSource _cancellationTokenSource;
+        private volatile bool _invalidCameraValues = false;
+        private readonly System.Windows.Forms.Timer _updateTimer;
 
         /*
             ------------
@@ -24,7 +21,12 @@ namespace IndustrialPark
         public ViewConfig()
         {
             InitializeComponent();
-            Program.Renderer.Camera.CameraChangedEvent += CameraChanged;
+            components ??= new System.ComponentModel.Container();
+            _updateTimer = new System.Windows.Forms.Timer(components) { Interval = 33 };
+            _updateTimer.Tick += UpdateTimer_Tick;
+
+            if (Program.Renderer?.Camera != null)
+                Program.Renderer.Camera.CameraChangedEvent += CameraChanged;
 
             NumericIntervalRotation.Maximum = decimal.MaxValue;
             NumericInterval.Maximum = decimal.MaxValue;
@@ -33,25 +35,16 @@ namespace IndustrialPark
         /// <summary>
         /// Updates the GUI if the invalid flag has been set.
         /// </summary>
-        /// <param name="obj"></param>
-        private async void UpdateGUIValues(CancellationToken token)
+        private void UpdateTimer_Tick(object sender, EventArgs e)
         {
-            while (!token.IsCancellationRequested)
+            if (!Visible || IsDisposed)
             {
-                if (_invalidCameraValues)
-                {
-                    NumericFOV.Invoke((MethodInvoker)UpdateValues);
-                }
-
-                try
-                {
-                    await Task.Delay(33, token);
-                }
-                catch (TaskCanceledException)
-                {
-                    break;
-                }
+                _updateTimer.Stop();
+                return;
             }
+
+            if (_invalidCameraValues)
+                UpdateValues();
         }
 
         /// <summary>
@@ -70,10 +63,12 @@ namespace IndustrialPark
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (e.CloseReason == CloseReason.WindowsShutDown)
+            if (e.CloseReason == CloseReason.WindowsShutDown ||
+                e.CloseReason == CloseReason.FormOwnerClosing)
+            {
+                base.OnFormClosing(e);
                 return;
-            if (e.CloseReason == CloseReason.FormOwnerClosing)
-                return;
+            }
 
             e.Cancel = true;
             Hide();
@@ -131,15 +126,12 @@ namespace IndustrialPark
             if (Visible)
             {
                 UpdateValues();
-                _cancellationTokenSource = new CancellationTokenSource();
-                _updateViewValuesTask = Task.Run(() => UpdateGUIValues(_cancellationTokenSource.Token), _cancellationTokenSource.Token);
+                _updateTimer.Start();
             }
             else
             {
-                _cancellationTokenSource?.Cancel();
-                _updateViewValuesTask?.Wait();
+                _updateTimer.Stop();
             }
-
         }
 
         /*
@@ -154,22 +146,33 @@ namespace IndustrialPark
         /// </summary>
         public void UpdateValues()
         {
+            var camera = Program.Renderer?.Camera;
+            if (camera == null)
+            {
+                _invalidCameraValues = false;
+                return;
+            }
+
             ProgramIsUpdatingValues = true;
-            NumericFOV.Value = (decimal)MathUtil.RadiansToDegrees(Program.Renderer.Camera.FieldOfView);
-            NumericDrawD.Value = (decimal)Program.Renderer.Camera.FarPlane;
-            NumericInterval.Value = (decimal)Program.Renderer.Camera.Speed;
-            NumericIntervalRotation.Value = (decimal)Program.Renderer.Camera.SpeedRot;
-            NumericCameraX.Value = (decimal)Program.Renderer.Camera.Position.X;
-            NumericCameraY.Value = (decimal)Program.Renderer.Camera.Position.Y;
-            NumericCameraZ.Value = (decimal)Program.Renderer.Camera.Position.Z;
+            NumericFOV.Value = (decimal)MathUtil.RadiansToDegrees(camera.FieldOfView);
+            NumericDrawD.Value = (decimal)camera.FarPlane;
+            NumericInterval.Value = (decimal)camera.Speed;
+            NumericIntervalRotation.Value = (decimal)camera.SpeedRot;
+            NumericCameraX.Value = (decimal)camera.Position.X;
+            NumericCameraY.Value = (decimal)camera.Position.Y;
+            NumericCameraZ.Value = (decimal)camera.Position.Z;
 
-            NumericCameraYaw.Value = (decimal)Program.Renderer.Camera.Yaw;
-            NumericCameraPitch.Value = (decimal)Program.Renderer.Camera.Pitch;
-            NumericCameraRoll.Value = (decimal)Program.Renderer.Camera.Roll;
+            NumericCameraYaw.Value = (decimal)camera.Yaw;
+            NumericCameraPitch.Value = (decimal)camera.Pitch;
+            NumericCameraRoll.Value = (decimal)camera.Roll;
 
-            numericGridX.Value = (decimal)Program.MainForm.gizmoManager.Grid.X;
-            numericGridY.Value = (decimal)Program.MainForm.gizmoManager.Grid.Y;
-            numericGridZ.Value = (decimal)Program.MainForm.gizmoManager.Grid.Z;
+            var gizmoManager = Program.MainForm?.gizmoManager;
+            if (gizmoManager != null)
+            {
+                numericGridX.Value = (decimal)gizmoManager.Grid.X;
+                numericGridY.Value = (decimal)gizmoManager.Grid.Y;
+                numericGridZ.Value = (decimal)gizmoManager.Grid.Z;
+            }
 
             ProgramIsUpdatingValues = false;
             _invalidCameraValues = false;

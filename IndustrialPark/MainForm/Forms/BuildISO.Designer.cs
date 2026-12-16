@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 
 namespace IndustrialPark
 {
@@ -15,20 +15,12 @@ namespace IndustrialPark
         /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
         protected override void Dispose(bool disposing)
         {
-            if (disposing && (components != null))
+            if (disposing)
             {
-                if (fileSystemWatcher != null)
-                {
-                    fileSystemWatcher.Renamed -= OnFileRenamed;
-                    fileSystemWatcher.Changed -= OnFileChanged;
-                    fileSystemWatcher.Deleted -= OnFileDeleted;
-                    fileSystemWatcher.Created -= OnFileCreated;
-                    fileSystemWatcher.Error -= OnFileSystemError;
-                    fileSystemWatcher.Dispose();
-                }
-                fileSystemWatcher = null;
-                Program.BuildISO = null;
-                components.Dispose();
+                DisposeFileSystemWatcher();
+                if (ReferenceEquals(Program.BuildISO, this))
+                    Program.BuildISO = null;
+                components?.Dispose();
             }
             base.Dispose(disposing);
         }
