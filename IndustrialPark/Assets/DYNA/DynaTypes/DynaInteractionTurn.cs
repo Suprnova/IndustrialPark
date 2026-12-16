@@ -31,7 +31,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public FlagBitmask TurnFlags { get; set; } = IntFlagsDescriptor();
 
-        public DynaInteractionTurn(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.interaction__Turn, reader)
+        public DynaInteractionTurn(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.InteractionTurn, reader)
         {
             ForwardScript = reader.ReadUInt32();
             BackwardScript = reader.ReadUInt32();

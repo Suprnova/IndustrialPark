@@ -105,7 +105,7 @@ namespace IndustrialPark.Assets
         public AssetVOLU(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
         {
             Flags.FlagValueInt = reader.ReadUInt32();
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
                 QuickCullData = reader.ReadBytes(32);
             _shape = (VolumeType)reader.ReadByte();
             shapePadding = reader.ReadBytes(3);
@@ -116,7 +116,7 @@ namespace IndustrialPark.Assets
                 VolumeType.Cylinder_DoesntWork => new VolumeCylinder(reader),
                 _ => new VolumeBox(reader),
             };
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
             {
                 boundPadding = reader.ReadBytes(36 - (int)(reader.BaseStream.Position - shapeStart));
                 BoundMatrix = reader.ReadUInt32();
@@ -138,7 +138,7 @@ namespace IndustrialPark.Assets
         {
             base.Serialize(writer);
             writer.Write(Flags.FlagValueInt);
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
             {
                 if (QuickCullData.Length != 32)
                     throw new InvalidOperationException("Volume quick-cull data must be 32 bytes.");
@@ -148,7 +148,7 @@ namespace IndustrialPark.Assets
             writer.Write(shapePadding);
             long shapeStart = writer.BaseStream.Position;
             VolumeShape.Serialize(writer);
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
             {
                 int paddingLength = 36 - (int)(writer.BaseStream.Position - shapeStart);
                 for (int i = 0; i < paddingLength; i++)
@@ -172,7 +172,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
             {
                 dt.RemoveProperty(nameof(UnknownInt34));
                 dt.RemoveProperty(nameof(UnknownInt38));
@@ -183,7 +183,7 @@ namespace IndustrialPark.Assets
             {
                 dt.RemoveProperty(nameof(QuickCullData));
                 dt.RemoveProperty(nameof(BoundMatrix));
-                if (game == Game.Scooby)
+                if (game == GameVersion.N100F)
                 {
                     var fields = new[]
                     {

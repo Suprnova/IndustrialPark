@@ -97,9 +97,9 @@ public class SaveFileChecksumTests : IDisposable
     [InlineData(Platform.GameCube, 0)]
     [InlineData(Platform.GameCube, 1)]
     [InlineData(Platform.GameCube, 2)]
-    [InlineData(Platform.PS2, 0)]
-    [InlineData(Platform.PS2, 1)]
-    [InlineData(Platform.PS2, 2)]
+    [InlineData(Platform.PlayStation2, 0)]
+    [InlineData(Platform.PlayStation2, 1)]
+    [InlineData(Platform.PlayStation2, 2)]
     public void InvalidGdatLayoutDoesNotOverwriteDestination(Platform platform, int layout)
     {
         var manager = new SaveFileManager { Blocks = new List<Block> { new Section_ROOM() } };

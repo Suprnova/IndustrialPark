@@ -19,7 +19,7 @@ public class Archive
     public readonly SoundManager SoundManager;
     public readonly TableAssetManager TableManager;
 
-    public Game Game => session.Game;
+    public GameVersion Game => session.Game;
     public Platform Platform => session.Platform;
     public string CurrentFilePath => session.CurrentFilePath;
     public string LevelName => session.LevelName;
@@ -29,7 +29,7 @@ public class Archive
     // New archive
     public Archive(
         Platform platform,
-        Game game,
+        GameVersion game,
         DateTime fileDate,
         string dateString,
         bool autoLayers,
@@ -72,24 +72,28 @@ public class Archive
             ? new ArchiveVersionMismatch(Section_HIPB.CurrentVersion, hipFile.HIPB.Version)
             : null;
 
-        if (hipFile.game == Game.Unknown && options.KnownGame != Game.Unknown)
-            hipFile.game = options.KnownGame;
+        var fileGame = Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.game);
+        if (fileGame is null && options.KnownGame.HasValue)
+            fileGame = options.KnownGame;
         if (options.ResolveUnknownGame != null)
-            while (hipFile.game == Game.Unknown)
-                hipFile.game = options.ResolveUnknownGame();
+            while (fileGame is null)
+                fileGame = options.ResolveUnknownGame();
+        hipFile.game = Mappers.HipHopFileEnumMapper.ToHipHop(fileGame);
 
-        if (hipFile.platform == Platform.Unknown && options.KnownPlatform != Platform.Unknown)
-            hipFile.platform = options.KnownPlatform;
+        var filePlatform = Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.platform);
+        if (filePlatform is null && options.KnownPlatform.HasValue)
+            filePlatform = options.KnownPlatform;
         if (options.ResolveUnknownPlatform != null)
-            while (hipFile.platform == Platform.Unknown)
-                hipFile.platform = options.ResolveUnknownPlatform();
+            while (filePlatform is null)
+                filePlatform = options.ResolveUnknownPlatform();
+        hipFile.platform = Mappers.HipHopFileEnumMapper.ToHipHop(filePlatform);
 
-        options.ValidateMetadata?.Invoke(hipFile.game, hipFile.platform);
+        options.ValidateMetadata?.Invoke(fileGame, filePlatform);
 
         if (options.AssetTypeFilter != null)
         {
             var ids = hipFile.DICT.ATOC.AHDRList
-                .Where(a => options.AssetTypeFilter(a.assetType))
+                .Where(a => options.AssetTypeFilter(Mappers.HipHopFileEnumMapper.KindFromAHDR(a)))
                 .Select(a => a.assetID)
                 .ToHashSet();
             hipFile.DICT.ATOC.AHDRList.RemoveAll(a => !ids.Contains(a.assetID));
@@ -98,11 +102,11 @@ public class Archive
         }
 
         var initialAssetBytes = new Dictionary<uint, byte[]>(hipFile.DICT.ATOC.AHDRList.Count);
-        var assetTypes = new Dictionary<uint, AssetType>(hipFile.DICT.ATOC.AHDRList.Count);
+        var assetTypes = new Dictionary<uint, AssetKind>(hipFile.DICT.ATOC.AHDRList.Count);
         foreach (var ahdr in hipFile.DICT.ATOC.AHDRList)
         {
             initialAssetBytes[ahdr.assetID] = ahdr.data;
-            assetTypes[ahdr.assetID] = ahdr.assetType;
+            assetTypes[ahdr.assetID] = Mappers.HipHopFileEnumMapper.KindFromAHDR(ahdr);
         }
 
         int assetCount = hipFile.DICT.ATOC.AHDRList.Count;
@@ -143,7 +147,7 @@ public class Archive
             throw new InvalidDataException("Invalid file: " + path);
 
         return hipFile.DICT.ATOC.AHDRList
-            .Select(ahdr => new AssetManifestEntry(ahdr.assetID, ahdr.assetType))
+            .Select(ahdr => new AssetManifestEntry(ahdr.assetID, Mappers.HipHopFileEnumMapper.KindFromAHDR(ahdr)))
             .ToList();
     }
 
@@ -159,8 +163,12 @@ public class Archive
         out List<AssetError> errors,
         IProgressBar progressBar = null)
     {
-        session = new ArchiveSession(hipFile.platform, hipFile.game, hipFile.PACK, fileName);
-        layerRepository = new LayerRepository(hipFile.DICT.LTOC.LHDRList, hipFile.game, i => hipFile.HIPB?.GetLayerName(i));
+        var game = Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.game)
+            ?? throw new InvalidDataException($"Unable to determine game for archive: {fileName}");
+        var platform = Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.platform)
+            ?? throw new InvalidDataException($"Unable to determine platform for archive: {fileName}");
+        session = new ArchiveSession(platform, game, hipFile.PACK, fileName);
+        layerRepository = new LayerRepository(hipFile.DICT.LTOC.LHDRList, game, i => hipFile.HIPB?.GetLayerName(i));
         assetRepository = new AssetRepository();
 
         Subscriber = new ArchiveSubscriber(this, session, assetRepository, layerRepository);
@@ -270,6 +278,8 @@ public class Archive
     public bool ContainsAsset(Asset asset) => assetRepository.Contains(asset);
 
     public bool ContainsAssetWithType(AssetType assetType) => assetRepository.ContainsType(assetType);
+
+    public bool ContainsAssetWithType(AssetKind assetKind) => assetRepository.ContainsKind(assetKind);
 
     public Asset GetAsset(uint key) => assetRepository.Get(key);
 
@@ -388,10 +398,10 @@ public class Archive
             // process jsp info and set game later, to make sure any jsps are in archive already and we detect the game conversion
             if (asset is AssetJSP_INFO jspInfo)
             {
-                if ((asset.game >= Game.Incredibles && Game == Game.BFBB) || (asset.game == Game.BFBB && Game >= Game.Incredibles))
+                if ((asset.game >= GameVersion.Incredibles && Game == GameVersion.BFBB) || (asset.game == GameVersion.BFBB && Game >= GameVersion.Incredibles))
                 {
                     if (MessageBox.Show("The JSPINFO asset you are about to paste might not be compatible with the destination game if using native data, but can be converted. Convert?",
-                        $"JSPINFO: Convert to {(Game == Game.BFBB ? "Legacy" : "Newer")} Format", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                        $"JSPINFO: Convert to {(Game == GameVersion.BFBB ? "Legacy" : "Newer")} Format", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                     {
                         if (jspInfo.JSP_AssetIDs.Length != jspInfo.JSP_AssetIDs.Sum(u => ContainsAsset(u) ? 1 : 0))
                         {
@@ -403,7 +413,7 @@ public class Archive
 
                         try
                         {
-                            if (Game == Game.BFBB)
+                            if (Game == GameVersion.BFBB)
                                 JSPService.ConvertJSPINFOToLegacyFormat(jspInfo, GetAsset);
                             else
                                 JSPService.ConvertJSPINFOToNewerFormat(jspInfo, GetAsset, Platform);
@@ -443,17 +453,14 @@ public class Archive
     }
 
     // note: this method removes the previous asset instance from the repository and replaces it with a new one
-    public void SetAssetData(uint assetID, byte[] data, Game game, Platform platform)
+    public void SetAssetData(uint assetID, byte[] data, GameVersion game, Platform platform)
     {
         if (!TryGetAsset(assetID, out Asset asset))
             return;
 
-        var AHDR = new Section_AHDR(asset.assetID, asset.assetType, asset.flags,
+        var AHDR = Mappers.HipHopFileEnumMapper.CreateAHDR(asset.assetID, asset.AssetKind, asset.flags,
             new Section_ADBG(0, asset.assetName, asset.assetFileName, asset.checksum),
-            data, game, platform)
-        {
-            customAssetTypeCode = asset.customAssetTypeCode
-        };
+            data, game, platform);
 
         try
         {
@@ -486,7 +493,7 @@ public class Archive
 
     public int GetFirstActiveLayerIndex() => layerRepository.GetFirstActiveLayerIndex();
 
-    public int AddLayer(LayerType layerType = LayerType.DEFAULT, int index = -1) => layerRepository.Add(layerType, index);
+    public int AddLayer(LayerType layerType = LayerType.Default, int index = -1) => layerRepository.Add(layerType, index);
 
     public void RemoveLayer(int index)
     {
@@ -506,9 +513,9 @@ public class Archive
 
     public bool RenameLayer(int index, string name) => layerRepository.RenameLayer(index, name);
 
-    public IEnumerable<AssetType> AssetTypesOnLayer(int index) => layerRepository.AutoLayers ?
-        assetRepository.Assets.Select(a => a.assetType).Distinct() :
-        layerRepository.GetLayerAssetIDs(index).Select(u => assetRepository.Get(u).assetType).Distinct();
+    public IEnumerable<AssetKind> AssetTypesOnLayer(int index) => layerRepository.AutoLayers ?
+        assetRepository.Assets.Select(a => a.AssetKind).Distinct() :
+        layerRepository.GetLayerAssetIDs(index).Select(u => assetRepository.Get(u).AssetKind).Distinct();
 
     public int GetOrCreateLayerOfType(LayerType layerType) => layerRepository.GetOrCreateLayerOfType(layerType);
 
@@ -576,7 +583,7 @@ public class Archive
                         if (GetAsset(u) is AssetJSP jsp)
                             result.Add(jsp);
                 }
-                else if (GetLayerTypeGeneric(i) == LayerType.JSPINFO)
+                else if (GetLayerTypeGeneric(i) == LayerType.JSPInfo)
                     result.Clear();
             }
         return result.ToArray();

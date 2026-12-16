@@ -107,7 +107,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public byte ForceAlphaWrite { get; set; }
 
-        public DynaUIBox(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.ui__box, reader)
+        public DynaUIBox(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.UIBox, reader)
         {
             _parts = new UIBoxPart[9];
             for (int i = 0; i < _parts.Length; i++)

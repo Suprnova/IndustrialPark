@@ -5,14 +5,19 @@ namespace IndustrialPark.Archives;
 public sealed record AssetRecord
 {
     public uint AssetID { get; init; }
-    public AssetType AssetType { get; init; }
+    public AssetKind AssetKind { get; init; }
+    public AssetType AssetType
+    {
+        get => AssetKind.AssetType;
+        init => AssetKind = new AssetKind(value, AssetKind.DynamicKind, AssetKind.IsJspInfo);
+    }
     public AHDRFlags Flags { get; init; }
     public string AssetName { get; init; } = "";
     public string AssetFileName { get; init; } = "";
     public int Checksum { get; init; }
     public string CustomAssetTypeCode { get; init; }
     public byte[] Data { get; init; } = [];
-    public Game Game { get; init; }
+    public GameVersion Game { get; init; }
     public Platform Platform { get; init; }
 
     public AssetRecord()
@@ -21,10 +26,10 @@ public sealed record AssetRecord
 
     public AssetRecord(
         string assetName,
-        AssetType assetType,
+        AssetKind assetKind,
         AHDRFlags flags,
         byte[] data,
-        Game game,
+        GameVersion game,
         Platform platform,
         string assetFileName = "",
         int checksum = 0,
@@ -32,7 +37,7 @@ public sealed record AssetRecord
     {
         AssetName = assetName ?? "";
         AssetID = Functions.BKDRHash(AssetName);
-        AssetType = assetType;
+        AssetKind = assetKind;
         Flags = flags;
         AssetFileName = assetFileName ?? "";
         Checksum = checksum;

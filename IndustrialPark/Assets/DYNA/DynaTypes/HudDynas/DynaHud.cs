@@ -20,7 +20,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle ScaleZ { get; set; }
 
-        public DynaHud(Section_AHDR AHDR, DynaType type, EndianBinaryReader reader) : base(AHDR, type, reader)
+        public DynaHud(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
         {
             PositionX = reader.ReadSingle();
             PositionY = reader.ReadSingle();

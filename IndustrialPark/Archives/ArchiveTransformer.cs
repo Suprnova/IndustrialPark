@@ -99,8 +99,8 @@ public class ArchiveTransformer
 
     public IEnumerable<uint> ImportHip(HipFile hip, bool forceOverwrite)
     {
-        if (hip.platform == Platform.Unknown)
-            hip.platform = session.Platform;
+        if (Mappers.HipHopFileEnumMapper.FromHipHop(hip.platform) == null)
+            hip.platform = Mappers.HipHopFileEnumMapper.ToHipHop(session.Platform);
 
         void RemoveAssetFromImportedLayers(uint assetID)
         {
@@ -125,7 +125,7 @@ public class ArchiveTransformer
                     RemoveAssetFromImportedLayers(asset.assetID);
                     tableManager.MergeTableAsset<AssetJAW, EntryJAW>(jaw);
                     continue;
-                case AssetLODT lodt when assetRepository.ContainsType(AssetType.LevelOfDetailTable):
+                case AssetLODT lodt when assetRepository.ContainsType(AssetType.LODTable):
                     RemoveAssetFromImportedLayers(asset.assetID);
                     tableManager.MergeTableAsset<AssetLODT, EntryLODT>(lodt);
                     continue;
@@ -133,7 +133,7 @@ public class ArchiveTransformer
                     RemoveAssetFromImportedLayers(asset.assetID);
                     tableManager.MergeTableAsset<AssetPIPT, PipeInfo>(pipt);
                     continue;
-                case AssetSHDW shdw when assetRepository.ContainsType(AssetType.ShadowTable):
+                case AssetSHDW shdw when assetRepository.ContainsType(AssetType.SimpleShadowTable):
                     RemoveAssetFromImportedLayers(asset.assetID);
                     tableManager.MergeTableAsset<AssetSHDW, EntrySHDW>(shdw);
                     continue;
@@ -175,16 +175,18 @@ public class ArchiveTransformer
             assetRepository.Add(asset);
             assetIDs.Add(asset.assetID);
 
+            var hipGame = Mappers.HipHopFileEnumMapper.FromHipHop(hip.game) ?? session.Game;
             if (asset is AssetJSP_INFO jspInfo)
-                jspInfo.JSP_AssetIDs = JSPService.GetDefaultJspAssetIds(hip.DICT, hip.DICT.LTOC.LHDRList.FindIndex(layer => layer.assetIDlist.Contains(asset.assetID)), hip.game);
+                jspInfo.JSP_AssetIDs = JSPService.GetDefaultJspAssetIds(hip.DICT, hip.DICT.LTOC.LHDRList.FindIndex(layer => layer.assetIDlist.Contains(asset.assetID)), hipGame);
         }
 
         if (!layerRepository.AutoLayers)
         {
+            var hipGame = Mappers.HipHopFileEnumMapper.FromHipHop(hip.game) ?? session.Game;
             for (int i = 0; i < hip.DICT.LTOC.LHDRList.Count; i++)
                 if (hip.DICT.LTOC.LHDRList[i].assetIDlist.Count != 0)
                 {
-                    var layer = LayerService.LHDRToLayer(hip.DICT.LTOC.LHDRList[i], hip.game, hip.HIPB?.GetLayerName(i));
+                    var layer = LayerService.LHDRToLayer(hip.DICT.LTOC.LHDRList[i], hipGame, hip.HIPB?.GetLayerName(i));
                     layerRepository.Add(layer);
                 }
             layerRepository.SortLayers(session.Game);
@@ -256,7 +258,7 @@ public class ArchiveTransformer
 
             layerIndex++;
 
-            layerIndex = layerRepository.Add(LayerType.JSPINFO, layerIndex);
+            layerIndex = layerRepository.Add(LayerType.JSPInfo, layerIndex);
 
             AssetJSP_INFO info = new AssetJSP_INFO(records[0].AssetName[..^1], session.Game, session.Platform)
             {
@@ -281,7 +283,7 @@ public class ArchiveTransformer
 
     public List<Asset> MakeSimps(List<Asset> models, bool visible, bool solid, bool ledgeGrabSimps)
     {
-        int layerIndex = layerRepository.GetOrCreateLayerOfType(LayerType.DEFAULT);
+        int layerIndex = layerRepository.GetOrCreateLayerOfType(LayerType.Default);
         var result = new List<Asset>();
 
         foreach (var model in models)
@@ -383,7 +385,7 @@ public class ArchiveTransformer
             output.WriteLine($"File path: {currentFilepath}");
             output.WriteLine($"File size: {new FileInfo(currentFilepath).Length} Bytes");
             output.WriteLine($"Platform: {archive.Platform}");
-            string game = archive.Game == Game.Incredibles ? "Incredibles/TSSM" : archive.Game.ToString();
+            string game = archive.Game.IsIncrediblesOrTssm() ? "Incredibles/TSSM" : archive.Game.ToString();
             output.WriteLine($"Game: {game}");
             output.WriteLine($"Number of Layers: {archive.LayerCount}");
             output.WriteLine($"Number of Assets: {archive.AssetCount}");
@@ -426,7 +428,7 @@ public class ArchiveTransformer
             int i = 0;
             foreach (var lhdr in hip.DICT.LTOC.LHDRList)
             {
-                LayerType type = (archive.Game >= Game.Incredibles || lhdr.layerType < 2) ? (LayerType)lhdr.layerType : (LayerType)(lhdr.layerType + 1);
+                LayerType type = (archive.Game >= GameVersion.Incredibles || lhdr.layerType < 2) ? (LayerType)lhdr.layerType : (LayerType)(lhdr.layerType + 1);
 
                 output.WriteLine($"Layer #{i} is Type {lhdr.layerType} ({type})");
                 output.WriteLine("-------------------");
@@ -448,9 +450,9 @@ public class ArchiveTransformer
                     output.Write(ahdr.plusValue.ToString().PadRight(5, ' '));
                     output.Write(ahdr.ADBG.alignment.ToString().PadRight(6, ' ') + "\n");
 
-                    if (ahdr.assetType == AssetType.Sound)
+                    if (Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.assetType) == AssetType.Sound)
                         sndSize += ahdr.fileSize + ahdr.plusValue;
-                    else if (ahdr.assetType == AssetType.SoundStream)
+                    else if (Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.assetType) == AssetType.StreamingSound)
                         sndsSize += ahdr.fileSize + ahdr.plusValue;
 
                     layerSizeTotal += ahdr.fileSize + ahdr.plusValue;
@@ -462,7 +464,7 @@ public class ArchiveTransformer
                 layerSizePaddingLayer = (padding - (layerSizeTotal % padding)) % padding;
                 layerSizeTotal += layerSizePaddingLayer;
 
-                if (archive.Game <= Game.BFBB && lhdr.layerType == 6 || archive.Game >= Game.Incredibles && lhdr.layerType == 7) // SRAM
+                if (archive.Game <= GameVersion.BFBB && lhdr.layerType == 6 || archive.Game >= GameVersion.Incredibles && lhdr.layerType == 7) // SRAM
                 {
                     output.WriteLine($"\nSND Size (bytes): {sndSize} ({ConvertSize(sndSize)})");
                     output.WriteLine($"SNDS Size (bytes): {sndsSize} ({ConvertSize(sndsSize)})");
@@ -480,7 +482,7 @@ public class ArchiveTransformer
             output.WriteLine("-------------");
 
             List<uint> assetIDsOnLayer;
-            List<AssetType> assetTypesOnLayer;
+            List<AssetKind> assetTypesOnLayer;
             int numOfInvisibleAssets = 0;
 
 
@@ -532,23 +534,24 @@ public class ArchiveTransformer
 
                             switch (archive.Game)
                             {
-                                case Game.BFBB:
+                                case GameVersion.BFBB:
                                     eventSendIDName = link.EventSendBFBB.ToString();
                                     eventReceiveIDName = link.EventReceiveBFBB.ToString();
                                     break;
-                                case Game.Scooby:
+                                case GameVersion.N100F:
                                     eventSendIDName = link.EventSendScooby.ToString();
                                     eventReceiveIDName = link.EventReceiveScooby.ToString();
                                     break;
-                                case Game.Incredibles:
+                                case GameVersion.Incredibles:
+                                case GameVersion.TSSM:
                                     eventSendIDName = link.EventSendTSSM.ToString();
                                     eventReceiveIDName = link.EventReceiveTSSM.ToString();
                                     break;
-                                case Game.ROTU:
+                                case GameVersion.ROTU:
                                     eventSendIDName = link.EventSendROTU.ToString();
                                     eventReceiveIDName = link.EventReceiveROTU.ToString();
                                     break;
-                                case Game.RatProto:
+                                case GameVersion.Ratatouille:
                                     eventSendIDName = link.EventSendRatProto.ToString();
                                     eventReceiveIDName = link.EventReceiveRatProto.ToString();
                                     break;

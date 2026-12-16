@@ -37,7 +37,7 @@ public class SoundManager
         {
             soundInfo = AssetFactory.GenerateTemplate(session.Game, session.Platform, assetRepository.Contains, AssetTemplate.Sound_Info)[0];
             assetRepository.Add(soundInfo);
-            var layerIndex = layerRepository.GetOrCreateLayerOfType(LayerType.SNDTOC);
+            var layerIndex = layerRepository.GetOrCreateLayerOfType(LayerType.SoundTable);
             layerRepository.AddAsset(layerIndex, soundInfo.assetID);
         }
 
@@ -82,7 +82,7 @@ public class SoundManager
 
     public void RemoveFromSoundInfo(uint assetID, AssetType assetType)
     {
-        if (assetType != AssetType.Sound && assetType != AssetType.SoundStream)
+        if (assetType != AssetType.Sound && assetType != AssetType.StreamingSound)
             return;
 
         var soundInfos = SoundInfos.Where(asset => asset.HasReference(assetID));

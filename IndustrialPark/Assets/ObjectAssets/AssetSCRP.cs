@@ -20,7 +20,7 @@ namespace IndustrialPark.Assets
         {
             get
             {
-                LinkListEditor.LinkType = (game >= Game.ROTU) ? LinkType.TimedRotu : LinkType.Timed;
+                LinkListEditor.LinkType = (game >= GameVersion.ROTU) ? LinkType.TimedRotu : LinkType.Timed;
                 LinkListEditor.ThisAssetID = assetID;
                 LinkListEditor.Game = game;
 
@@ -43,7 +43,7 @@ namespace IndustrialPark.Assets
             ScriptStartTime = reader.ReadSingle();
             int timedLinkCount = reader.ReadInt32();
 
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
             {
                 Loop = reader.ReadBoolean();
                 reader.ReadBytes(3);
@@ -51,7 +51,7 @@ namespace IndustrialPark.Assets
 
             _timedLinks = new Link[timedLinkCount];
             for (int i = 0; i < _timedLinks.Length; i++)
-                _timedLinks[i] = new Link(reader, (game >= Game.ROTU) ? LinkType.TimedRotu : LinkType.Timed, game);
+                _timedLinks[i] = new Link(reader, (game >= GameVersion.ROTU) ? LinkType.TimedRotu : LinkType.Timed, game);
         }
 
         public override void Serialize(EndianBinaryWriter writer)
@@ -60,20 +60,20 @@ namespace IndustrialPark.Assets
             writer.Write(ScriptStartTime);
             writer.Write(_timedLinks.Length);
 
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
             {
                 writer.Write(Loop);
                 writer.Write(new byte[3]);
             }
 
             foreach (var l in _timedLinks)
-                l.Serialize((game >= Game.ROTU) ? LinkType.TimedRotu : LinkType.Timed, writer);
+                l.Serialize((game >= GameVersion.ROTU) ? LinkType.TimedRotu : LinkType.Timed, writer);
             SerializeLinks(writer);
         }
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
             {
                 dt.RemoveProperty("Loop");
             }

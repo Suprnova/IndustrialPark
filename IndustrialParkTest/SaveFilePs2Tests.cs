@@ -49,17 +49,17 @@ public class SaveFilePs2Tests
         var manager = new SaveFileManager { Blocks = new List<Block>
         {
             new Section_GDAT(),
-            new Section_PLYR { Data = playerData.ToArray(), SavePlatform = Platform.PS2 },
-            new Section_CNTR(SaveFileGame.BFBB) { Data = counterData.ToArray(), SavePlatform = Platform.PS2 }
+            new Section_PLYR { Data = playerData.ToArray(), SavePlatform = Platform.PlayStation2 },
+            new Section_CNTR(SaveFileGame.BFBB) { Data = counterData.ToArray(), SavePlatform = Platform.PlayStation2 }
         } };
         string path = Path.Combine(Path.GetTempPath(), "HansPs2_" + Guid.NewGuid().ToString("N"));
         try
         {
-            manager.WriteFile(path, SaveFileGame.BFBB, Platform.PS2, out _);
-            manager.ReadFile(path, SaveFileGame.BFBB, Platform.PS2);
+            manager.WriteFile(path, SaveFileGame.BFBB, Platform.PlayStation2, out _);
+            manager.ReadFile(path, SaveFileGame.BFBB, Platform.PlayStation2);
             var player = manager.Blocks.OfType<Section_PLYR>().Single();
             var counters = manager.Blocks.OfType<Section_CNTR>().Single();
-            Assert.Equal(Platform.PS2, player.SavePlatform);
+            Assert.Equal(Platform.PlayStation2, player.SavePlatform);
             object inventory = Group(player.Fields, "Player and inventory");
             Assert.Equal(6L, Property(inventory, "Maximum Health").GetValue(inventory));
             Assert.Equal(2L, Property(inventory, "Current Player").GetValue(inventory));
@@ -99,12 +99,12 @@ public class SaveFilePs2Tests
             Assert.Equal(1L, Property(cheats, "Swap Camera Up/Down").GetValue(cheats));
             Assert.Equal(playerData, player.Data);
             Assert.Equal(counterData, counters.Data);
-            manager.WriteFile(path, SaveFileGame.BFBB, Platform.PS2, out string comment);
+            manager.WriteFile(path, SaveFileGame.BFBB, Platform.PlayStation2, out string comment);
             Assert.Null(comment);
             byte[] saved = File.ReadAllBytes(path);
             Assert.Equal(saved.Length, BinaryPrimitives.ReadInt32LittleEndian(saved.AsSpan(8)));
             Assert.Equal(Section_GDAT.CalculateChecksum(saved.AsSpan(16)), BinaryPrimitives.ReadUInt32LittleEndian(saved.AsSpan(12)));
-            manager.ReadFile(saved, SaveFileGame.BFBB, Platform.PS2);
+            manager.ReadFile(saved, SaveFileGame.BFBB, Platform.PlayStation2);
             Assert.Equal(playerData, manager.Blocks.OfType<Section_PLYR>().Single().Data);
             Assert.Equal(counterData, manager.Blocks.OfType<Section_CNTR>().Single().Data);
             manager.WriteFile(path, SaveFileGame.BFBB, Platform.GameCube, out string conversionWarning);
@@ -119,12 +119,12 @@ public class SaveFilePs2Tests
             Assert.Equal(-32768L, Property(bigCounters.Fields, "REMINDER_SOCK_CNTR").GetValue(bigCounters.Fields));
             object bigCheats = Group(bigCounters.Fields, "Cheats");
             Assert.Equal(65535L, Property(bigCheats, "Flags").GetValue(bigCheats));
-            gameCube.WriteFile(path, SaveFileGame.BFBB, Platform.PS2, out _);
+            gameCube.WriteFile(path, SaveFileGame.BFBB, Platform.PlayStation2, out _);
             Assert.Equal(saved, File.ReadAllBytes(path));
             Assert.Equal(playerData, player.Data);
             Assert.Equal(counterData, counters.Data);
             var copy = JsonConvert.DeserializeObject<Section_PLYR>(JsonConvert.SerializeObject(player));
-            Assert.Equal(Platform.PS2, copy.SavePlatform);
+            Assert.Equal(Platform.PlayStation2, copy.SavePlatform);
             copy.LoadFields();
             object copiedInventory = Group(copy.Fields, "Player and inventory");
             Assert.Equal((long)uint.MaxValue, Property(copiedInventory, "Shiny Objects").GetValue(copiedInventory));

@@ -36,7 +36,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID End_TextID { get; set; }
 
-        public DynaGObjectTaskBox(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__task_box, reader)
+        public DynaGObjectTaskBox(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.TaskBox, reader)
         {
             Persistent = reader.ReadByteBool();
             Loop = reader.ReadByteBool();

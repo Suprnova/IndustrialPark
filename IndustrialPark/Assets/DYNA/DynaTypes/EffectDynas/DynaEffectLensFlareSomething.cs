@@ -27,7 +27,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID Unknown1C { get; set; }
 
-        public DynaEffectLensFlareSource(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.effect__LensFlareSource, reader)
+        public DynaEffectLensFlareSource(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectLensFlareSource, reader)
         {
             Unknown00 = reader.ReadUInt32();
             Unknown04 = reader.ReadUInt32();

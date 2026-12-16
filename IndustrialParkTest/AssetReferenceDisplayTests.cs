@@ -27,7 +27,7 @@ public class AssetReferenceDisplayTests
     {
         RunOnSta(() =>
         {
-            using var first = new ArchiveEditor(null, Platform.Unknown);
+            using var first = new ArchiveEditor(null, null);
             using var second = CreateArchiveEditor();
             Program.ArchiveEditors.Add(first);
             Program.ArchiveEditors.Add(second);
@@ -354,7 +354,7 @@ public class AssetReferenceDisplayTests
             archiveEditor.archive.AddNewAsset(present, layer);
             Program.NameRepository.Add(present.assetID, present.assetName);
             Program.NameRepository.Add(missing.assetID, missing.assetName);
-            var link = new Link(Game.BFBB)
+            var link = new Link(GameVersion.BFBB)
             {
                 TargetAsset = missing.assetID,
                 ArgumentAsset = present.assetID,
@@ -362,8 +362,8 @@ public class AssetReferenceDisplayTests
                 Parameter1 = missing.assetID,
             };
             var constructor = typeof(LinkEditor).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic, null,
-                [typeof(Game), typeof(Link[]), typeof(LinkType), typeof(uint)], null);
-            using var editor = (LinkEditor)constructor.Invoke([Game.BFBB, new[] { link }, LinkType.Normal, present.assetID]);
+                [typeof(GameVersion), typeof(Link[]), typeof(LinkType), typeof(uint)], null);
+            using var editor = (LinkEditor)constructor.Invoke([GameVersion.BFBB, new[] { link }, LinkType.Normal, present.assetID]);
             var links = (ListBox)editor.Controls.Find("listBoxLinks", true).Single();
             var target = (TextBox)editor.Controls.Find("textBoxTargetAsset", true).Single();
             var argument = (TextBox)editor.Controls.Find("textBoxArgumentAsset", true).Single();
@@ -418,7 +418,7 @@ public class AssetReferenceDisplayTests
         RunOnSta(() =>
         {
             LinkListEditor.LinkType = linkType;
-            var original = new Link(Game.BFBB)
+            var original = new Link(GameVersion.BFBB)
             {
                 TargetAsset = "original_target",
                 ArgumentAsset = "original_argument",
@@ -433,7 +433,7 @@ public class AssetReferenceDisplayTests
                 Flags = 17,
                 Enabled = true,
             };
-            Link[] originals = [original, new Link(Game.BFBB) { TargetAsset = "second_target" }];
+            Link[] originals = [original, new Link(GameVersion.BFBB) { TargetAsset = "second_target" }];
             string before = JsonConvert.SerializeObject(originals);
             Exception failure = null;
             using var timer = new System.Windows.Forms.Timer { Interval = 10 };
@@ -478,7 +478,7 @@ public class AssetReferenceDisplayTests
             };
             timer.Start();
 
-            Link[] edited = LinkEditor.GetLinks(Game.BFBB, originals, linkType, 0);
+            Link[] edited = LinkEditor.GetLinks(GameVersion.BFBB, originals, linkType, 0);
 
             if (failure != null)
                 ExceptionDispatchInfo.Capture(failure).Throw();
@@ -625,9 +625,9 @@ public class AssetReferenceDisplayTests
         return bitmap.GetPixel(row.Right - 8, row.Top + row.Height / 2);
     }
 
-    private static ArchiveEditor CreateArchiveEditor() => new(null, Platform.Unknown)
+    private static ArchiveEditor CreateArchiveEditor() => new(null, null)
     {
-        archive = new Archive(Platform.GameCube, Game.BFBB, DateTime.Now, "test", false, false, false),
+        archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "test", false, false, false),
     };
 
     private static void RunOnSta(Action action)

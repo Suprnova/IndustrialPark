@@ -26,7 +26,7 @@ public class ArchiveFacadeTests : IDisposable
         Directory.Delete(directory, true);
     }
 
-    private string SaveSampleArchive(string fileName, Platform platform = Platform.GameCube, Game game = Game.BFBB, params Asset[] assets)
+    private string SaveSampleArchive(string fileName, Platform platform = Platform.GameCube, GameVersion game = GameVersion.BFBB, params Asset[] assets)
     {
         string path = Path.Combine(directory, fileName);
         var archive = new Archive(platform, game, DateTime.UtcNow, "test", false, false, false);
@@ -59,11 +59,11 @@ public class ArchiveFacadeTests : IDisposable
     {
         var counter = new AssetCNTR("COUNTER_TEST") { Count = 42 };
         var timer = new AssetTIMR("TIMER_TEST");
-        string path = SaveSampleArchive("sample.hip", Platform.GameCube, Game.BFBB, counter, timer);
+        string path = SaveSampleArchive("sample.hip", Platform.GameCube, GameVersion.BFBB, counter, timer);
 
         var progressBar = new RecordingProgressBar();
         int? reportedCount = null;
-        Game? validatedGame = null;
+        GameVersion? validatedGame = null;
         Platform? validatedPlatform = null;
 
         var result = Archive.Open(path, new ArchiveOpenOptions
@@ -80,7 +80,7 @@ public class ArchiveFacadeTests : IDisposable
         Assert.NotNull(result.Archive);
         Assert.Empty(result.Errors);
         Assert.Null(result.VersionMismatchWarning);
-        Assert.Equal(Game.BFBB, validatedGame);
+        Assert.Equal(GameVersion.BFBB, validatedGame);
         Assert.Equal(Platform.GameCube, validatedPlatform);
         Assert.Equal(2, reportedCount);
         Assert.Equal(2, progressBar.Max);
@@ -97,7 +97,7 @@ public class ArchiveFacadeTests : IDisposable
     {
         var counter = new AssetCNTR("COUNTER_KEEP");
         var timer = new AssetTIMR("TIMER_SKIP");
-        string path = SaveSampleArchive("filtered.hip", Platform.PS2, Game.BFBB, counter, timer);
+        string path = SaveSampleArchive("filtered.hip", Platform.PlayStation2, GameVersion.BFBB, counter, timer);
 
         var result = Archive.Open(path, new ArchiveOpenOptions
         {
@@ -126,7 +126,7 @@ public class ArchiveFacadeTests : IDisposable
     {
         var counter = new AssetCNTR("MANIFEST_CNTR");
         var timer = new AssetTIMR("MANIFEST_TIMR");
-        string path = SaveSampleArchive("manifest.hip", Platform.GameCube, Game.BFBB, counter, timer);
+        string path = SaveSampleArchive("manifest.hip", Platform.GameCube, GameVersion.BFBB, counter, timer);
 
         var manifest = Archive.InspectManifest(path);
 
@@ -149,7 +149,7 @@ public class ArchiveFacadeTests : IDisposable
     public void ArchiveImportAndManifestHandleUppercaseExtensionsUnderTurkishCulture()
     {
         var counter = new AssetCNTR("TURKISH_CNTR") { Count = 3 };
-        string upperHipPath = SaveSampleArchive("HB01.HIP", Platform.GameCube, Game.BFBB, counter);
+        string upperHipPath = SaveSampleArchive("HB01.HIP", Platform.GameCube, GameVersion.BFBB, counter);
 
         string iniDir = Path.Combine(directory, "ini_export");
         Directory.CreateDirectory(iniDir);
@@ -174,13 +174,13 @@ public class ArchiveFacadeTests : IDisposable
             var iniManifest = Archive.InspectManifest(upperIniPath);
             Assert.Contains(iniManifest, entry => entry.AssetID == counter.assetID && entry.AssetType == AssetType.Counter);
 
-            var targetFromHip = new Archive(Platform.GameCube, Game.BFBB, DateTime.UtcNow, "test", false, false, false);
+            var targetFromHip = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "test", false, false, false);
             var importedFromHip = targetFromHip.Transformer.ImportHip(upperHipPath, forceOverwrite: true);
             Assert.NotNull(importedFromHip);
             Assert.Contains(counter.assetID, importedFromHip);
             Assert.True(targetFromHip.ContainsAsset(counter.assetID));
 
-            var targetFromIni = new Archive(Platform.GameCube, Game.BFBB, DateTime.UtcNow, "test", false, false, false);
+            var targetFromIni = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "test", false, false, false);
             var importedFromIni = targetFromIni.Transformer.ImportHip(upperIniPath, forceOverwrite: true);
             Assert.NotNull(importedFromIni);
             Assert.Contains(counter.assetID, importedFromIni);
@@ -195,17 +195,17 @@ public class ArchiveFacadeTests : IDisposable
     [Fact]
     public void AssetRecordRoundTripsThroughArchiveAndImportAssets()
     {
-        var archive = new Archive(Platform.GameCube, Game.BFBB, DateTime.UtcNow, "test", false, false, false);
+        var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "test", false, false, false);
         int layer = archive.AddLayer();
 
         var original = new AssetCNTR("RECORD_CNTR") { Count = 7 };
-        original.SetGame(Game.BFBB);
+        original.SetGame(GameVersion.BFBB);
         var record = AssetService.BuildAssetRecord(original, Platform.GameCube);
 
         Assert.Equal(original.assetID, record.AssetID);
         Assert.Equal(AssetType.Counter, record.AssetType);
         Assert.Equal("RECORD_CNTR", record.AssetName);
-        Assert.Equal(Game.BFBB, record.Game);
+        Assert.Equal(GameVersion.BFBB, record.Game);
         Assert.Equal(Platform.GameCube, record.Platform);
 
         var added = archive.AddNewAsset(record, layer);
@@ -220,7 +220,7 @@ public class ArchiveFacadeTests : IDisposable
 
         // Import with overwrite should replace existing asset with updated data
         var updatedCounter = new AssetCNTR("RECORD_CNTR") { Count = 99 };
-        updatedCounter.SetGame(Game.BFBB);
+        updatedCounter.SetGame(GameVersion.BFBB);
         var updatedRecord = record with { Data = updatedCounter.Serialize(Platform.GameCube.Endianness()) };
 
         var importedOverwrite = archive.ImportAssets([updatedRecord], layer, overwrite: true);
@@ -231,11 +231,11 @@ public class ArchiveFacadeTests : IDisposable
     [Fact]
     public void AssetAddedActionStoresAndRestoresAssetRecord()
     {
-        var session = new ArchiveSession(Platform.GameCube, Game.BFBB, DateTime.UtcNow, "test");
+        var session = new ArchiveSession(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "test");
         var repository = new AssetRepository();
 
         var counter = new AssetCNTR("UNDO_CNTR") { Count = 5 };
-        counter.SetGame(Game.BFBB);
+        counter.SetGame(GameVersion.BFBB);
         repository.Add(counter);
 
         var action = new AssetAddedAction(session, repository, counter);
@@ -246,7 +246,7 @@ public class ArchiveFacadeTests : IDisposable
         Assert.False(repository.Contains(counter.assetID));
 
         var modified = new AssetCNTR("UNDO_CNTR") { Count = 12 };
-        modified.SetGame(Game.BFBB);
+        modified.SetGame(GameVersion.BFBB);
         var modifiedBytes = modified.Serialize(Platform.GameCube.Endianness());
         action.UpdateAssetData(modifiedBytes);
         Assert.Equal(modifiedBytes, action.AssetData);
@@ -254,5 +254,52 @@ public class ArchiveFacadeTests : IDisposable
         action.Redo();
         Assert.True(repository.Contains(counter.assetID));
         Assert.Equal(12, repository.Get<AssetCNTR>(counter.assetID).Count);
+    }
+
+    [Fact]
+    public void OpenAlwaysInvokesValidateMetadataWithNullablePlatformAndDoesNotDefaultUnknownMetadata()
+    {
+        // Save a Scooby archive in legacy mode (no HIPB) so platform cannot be detected from the file alone
+        string path = Path.Combine(directory, "unknown_platform.hip");
+        var scoobyArchive = new Archive(Platform.GameCube, GameVersion.N100F, DateTime.UtcNow, "test", false, false, false)
+        {
+            LegacySave = true
+        };
+        scoobyArchive.AddLayer();
+        scoobyArchive.Save(path);
+
+        bool validatorCalled = false;
+        GameVersion? seenGame = null;
+        Platform? seenPlatform = Platform.GameCube;
+
+        Assert.Throws<InvalidDataException>(() =>
+            Archive.Open(path, new ArchiveOpenOptions
+            {
+                ValidateMetadata = (g, p) =>
+                {
+                    validatorCalled = true;
+                    seenGame = g;
+                    seenPlatform = p;
+                    if (g != GameVersion.BFBB || (p != Platform.GameCube && p != Platform.PlayStation2))
+                        throw new InvalidDataException("Rejected unknown platform");
+                }
+            }));
+
+        Assert.True(validatorCalled);
+        Assert.Equal(GameVersion.N100F, seenGame);
+        Assert.Null(seenPlatform);
+
+        // Even without ValidateMetadata, Archive.Open must reject unknown platform instead of silently defaulting
+        Assert.Throws<InvalidDataException>(() => Archive.Open(path));
+
+        // Constructing an Asset from an AHDR with Game.Unknown must also throw instead of defaulting to BFBB
+        var unknownGameAhdr = new Section_AHDR(
+            "UNKNOWN_GAME",
+            HipHopFile.AssetType.Counter,
+            0,
+            new byte[16],
+            HipHopFile.Game.Unknown,
+            HipHopFile.Platform.GameCube);
+        Assert.Throws<InvalidDataException>(() => new AssetGeneric(unknownGameAhdr));
     }
 }

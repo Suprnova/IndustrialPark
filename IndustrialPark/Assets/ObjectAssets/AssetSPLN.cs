@@ -106,7 +106,7 @@ namespace IndustrialPark.Assets
             writer.endianness = Endianness.Little;
 
             base.Serialize(writer);
-            if (game >= Game.ROTU && prevEndian == Endianness.Big)
+            if (game >= GameVersion.ROTU && prevEndian == Endianness.Big)
             {
                 writer.BaseStream.Position = 0;
                 writer.Write(BitConverter.ToUInt32(BitConverter.GetBytes(assetID).Reverse().ToArray(), 0));

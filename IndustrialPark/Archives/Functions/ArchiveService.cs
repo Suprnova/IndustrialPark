@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -9,7 +9,7 @@ namespace IndustrialPark.Archives;
 
 public static class ArchiveService
 {
-    public static Section_PACK GeneratePACK(Platform platform, Game game, DateTime fileDate, string dateString)
+    public static Section_PACK GeneratePACK(Platform platform, GameVersion game, DateTime fileDate, string dateString)
     {
         var PACK = new Section_PACK
         {
@@ -19,7 +19,7 @@ public static class ArchiveService
             PFLG = new Section_PFLG(46)
         };
 
-        if (game != Game.Scooby)
+        if (game != GameVersion.N100F)
         {
             PACK.PVER = new Section_PVER(2, 655375, 1);
             PACK.PLAT = new Section_PLAT
@@ -28,10 +28,10 @@ public static class ArchiveService
 
         switch (game)
         {
-            case Game.Scooby:
+            case GameVersion.N100F:
                 PACK.PVER = new Section_PVER(2, 262150, 1);
                 break;
-            case Game.BFBB:
+            case GameVersion.BFBB:
                 PACK.PLAT.language = "US Common";
                 PACK.PLAT.targetGame = "Sponge Bob";
                 switch (platform)
@@ -41,7 +41,7 @@ public static class ArchiveService
                         PACK.PLAT.targetPlatform = "GC";
                         PACK.PLAT.targetPlatformName = "GameCube";
                         break;
-                    case Platform.PS2:
+                    case Platform.PlayStation2:
                         PACK.PFLG = new Section_PFLG(36438062);
                         PACK.PLAT.targetPlatform = "P2";
                         PACK.PLAT.targetPlatformName = "PlayStation 2";
@@ -53,9 +53,10 @@ public static class ArchiveService
                         break;
                 }
                 break;
-            case Game.Incredibles:
-            case Game.ROTU:
-            case Game.RatProto:
+            case GameVersion.Incredibles:
+            case GameVersion.TSSM:
+            case GameVersion.ROTU:
+            case GameVersion.Ratatouille:
                 PACK.PLAT.language = "US";
                 PACK.PLAT.targetGame = "Incredibles";
                 switch (platform)
@@ -66,7 +67,7 @@ public static class ArchiveService
                     case Platform.GameCube:
                         PACK.PLAT.targetPlatform = "GC";
                         break;
-                    case Platform.PS2:
+                    case Platform.PlayStation2:
                         PACK.PLAT.targetPlatform = "PS2";
                         break;
                 }
@@ -92,17 +93,20 @@ public static class ArchiveService
             LayerService.BuildLayers(assets, session.Game).Select(l => l.BuildLHDR(session.Game)).ToList() :
             layerManager.ToLayerHeaders(session.Game).ToList();
 
+        var hipGame = Mappers.HipHopFileEnumMapper.ToHipHop(session.Game);
+        var hipPlatform = Mappers.HipHopFileEnumMapper.ToHipHop(session.Platform);
+
         var HIPB = new Section_HIPB
         {
             HasNoLayers = Convert.ToInt32(layerManager.AutoLayers),
-            ScoobyPlatform = session.Platform,
-            IncrediblesGame = session.Game,
+            ScoobyPlatform = hipPlatform,
+            IncrediblesGame = hipGame,
             LayerNames = layerManager.GetLayerNames()
         };
 
         session.SetModDate((int)((DateTimeOffset)DateTime.Now).ToUnixTimeSeconds());
 
-        return new HipFile(session.Game, session.Platform, session.PACK, DICT, HIPB);
+        return new HipFile(hipGame, hipPlatform, session.PACK, DICT, HIPB);
     }
 
     public static void LogAssetOrder(Archive archive, Dictionary<uint, Section_AHDR> AHDRs)
@@ -125,7 +129,7 @@ public static class ArchiveService
             }
 
             var list = archive.GetLayerAssetIDs(i);
-            var sortedList = archive.GetLayerAssetIDs(i).OrderBy(u => AHDRs[u].GetCompareValue(archive.Game)).ToList();
+            var sortedList = archive.GetLayerAssetIDs(i).OrderBy(u => AHDRs[u].GetCompareValue(Mappers.HipHopFileEnumMapper.ToHipHop(archive.Game))).ToList();
             if (!Enumerable.SequenceEqual(list, sortedList))
             {
                 diff = true;

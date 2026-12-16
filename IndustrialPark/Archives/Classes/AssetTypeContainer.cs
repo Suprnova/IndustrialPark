@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.Text.RegularExpressions;
 
 namespace IndustrialPark.Archives;
@@ -9,9 +8,9 @@ public class AssetTypeContainer
         @"(?<=[A-Z])(?=[A-Z][a-z]) | (?<=[^A-Z])(?=[A-Z]) | (?<=[A-Za-z])(?=[^A-Za-z])",
         RegexOptions.IgnorePatternWhitespace);
 
-    public AssetType assetType;
+    public AssetKind? assetType;
 
-    public AssetTypeContainer(AssetType assetType)
+    public AssetTypeContainer(AssetKind? assetType)
     {
         this.assetType = assetType;
     }
@@ -20,11 +19,25 @@ public class AssetTypeContainer
 
     public static bool LegacyAssetNameFormat = false;
 
+    public static string AssetTypeToString(AssetKind? assetKind)
+    {
+        if (assetKind is null)
+            return "All Assets";
+
+        var kind = assetKind.Value;
+        string legacyName = LegacyAssetNameTable.GetLegacyName(kind);
+
+        if (!LegacyAssetNameFormat)
+            return AssetTypeToString(legacyName);
+
+        if (kind.IsDynamic)
+            return $"DYNA [{AssetTypeToString(legacyName)}]";
+
+        return kind.AssetType.GetCode();
+    }
+
     public static string AssetTypeToString(AssetType assetType) =>
-        (assetType == AssetType.Null) ? "All Assets" :
-        (!LegacyAssetNameFormat) ? AssetTypeToString(assetType.ToString()) :
-        assetType.IsDyna() ? $"DYNA [{AssetTypeToString(assetType.ToString())}]" :
-        assetType.GetCode();
+        AssetTypeToString((AssetKind?)new AssetKind(assetType));
 
     public static string AssetTypeToString(string assetType) => r.Replace(assetType, " ");
 }

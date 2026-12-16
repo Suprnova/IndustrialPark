@@ -227,12 +227,12 @@ public class HI_Tags_BEEF02 : GenericAssetDataContainer
 
     }
 
-    public HI_Tags_BEEF02(Game game, Platform platform) : this()
+    public HI_Tags_BEEF02(GameVersion game, Platform platform) : this()
     {
         this.platform = platform;
         // Version 5 doesnt not load for some reason.
         // The game converts everything at runtime anyway as long as we don't use native data models
-        Version = game == Game.BFBB ? 3 : 5;
+        Version = game == GameVersion.BFBB ? 3 : 5;
     }
 
     public HI_Tags_BEEF02()

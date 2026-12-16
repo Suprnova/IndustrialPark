@@ -31,7 +31,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetByte EndEnabled { get; set; }
 
-        public DynaLogicFunctionGenerator(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.logic__FunctionGenerator, reader)
+        public DynaLogicFunctionGenerator(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.LogicFunctionGenerator, reader)
         {
             StartCycleWidth = reader.ReadSingle();
             MiddleCycleWidth = reader.ReadSingle();

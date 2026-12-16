@@ -37,7 +37,7 @@ public class DynaEffectScreenWarp : RenderableDynaBase
     [Category(dynaCategoryName)]
     public AssetSingle TriggerDistance { get; set; }
 
-    public DynaEffectScreenWarp(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.effect__ScreenWarp, reader)
+    public DynaEffectScreenWarp(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectScreenWarp, reader)
     {
         EffectType = reader.ReadUInt32();
         Flags.FlagValueInt = reader.ReadUInt32();

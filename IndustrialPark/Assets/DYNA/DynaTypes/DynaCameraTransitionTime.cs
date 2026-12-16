@@ -30,7 +30,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle mDecel { get; set; }
 
-        public DynaCameraTransitionTime(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.camera__transition_time, reader)
+        public DynaCameraTransitionTime(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CameraTransitionTime, reader)
         {
             mVersion = reader.ReadUInt32();
             mType = reader.ReadInt32();

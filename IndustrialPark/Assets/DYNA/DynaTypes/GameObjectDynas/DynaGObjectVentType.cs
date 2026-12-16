@@ -23,7 +23,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID DamageSound { get; set; }
 
-        public DynaGObjectVentType(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__VentType, reader)
+        public DynaGObjectVentType(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.VentType, reader)
         {
             IdleEmitter = reader.ReadUInt32();
             IdleSound = reader.ReadUInt32();

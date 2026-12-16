@@ -56,7 +56,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName), ValidReferenceRequired, Editor(typeof(AssetPropertyCollectionEditor), typeof(UITypeEditor))]
         public AssetID[] Rings { get; set; }
 
-        public DynaGObjectRingControl(string assetName) : base(assetName, DynaType.game_object__RingControl)
+        public DynaGObjectRingControl(string assetName) : base(assetName, DynamicKind.RingControl)
         {
             RingModel = "test_ring";
             UnusedOffset = 40;
@@ -68,7 +68,7 @@ namespace IndustrialPark.Assets
             Rings = new AssetID[0];
         }
 
-        public DynaGObjectRingControl(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__RingControl, reader)
+        public DynaGObjectRingControl(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.RingControl, reader)
         {
             PlayerType = (DynaRingControlPlayerType)reader.ReadInt32();
             RingModel = reader.ReadUInt32();

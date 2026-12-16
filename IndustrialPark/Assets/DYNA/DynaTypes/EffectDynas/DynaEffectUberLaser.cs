@@ -18,7 +18,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle Time { get; set; }
 
-        public DynaEffectUberLaser(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.effect__uber_laser, reader)
+        public DynaEffectUberLaser(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectUberLaser, reader)
         {
             MarkerStart = reader.ReadUInt32();
             MarkerEnd = reader.ReadUInt32();

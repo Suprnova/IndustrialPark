@@ -15,7 +15,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public uint InterestType { get; set; }
 
-        public DynaInterestPointer(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Interest_Pointer, reader)
+        public DynaInterestPointer(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.InterestPointer, reader)
         {
             _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
             _yaw = reader.ReadSingle();

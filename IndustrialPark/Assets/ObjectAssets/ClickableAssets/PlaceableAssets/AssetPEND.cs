@@ -24,7 +24,7 @@ namespace IndustrialPark.Assets
         {
             Motion = new Motion_Pendulum(reader, game);
 
-            reader.BaseStream.Position = 0x74 + (game == Game.BFBB ? 4 : 0);
+            reader.BaseStream.Position = 0x74 + (game == GameVersion.BFBB ? 4 : 0);
 
             Lt = reader.ReadInt32();
             Q1t = reader.ReadInt32();
@@ -35,7 +35,7 @@ namespace IndustrialPark.Assets
         {
             base.Serialize(writer);
             Motion.Serialize(writer);
-            writer.BaseStream.Position = 0x74 + (game == Game.BFBB ? 4 : 0);
+            writer.BaseStream.Position = 0x74 + (game == GameVersion.BFBB ? 4 : 0);
             writer.Write(Lt);
             writer.Write(Q1t);
             writer.Write(Q3t);

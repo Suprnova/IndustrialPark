@@ -37,7 +37,7 @@ public class LayerRepository
         Layers = [];
     }
 
-    public LayerRepository(List<Section_LHDR> LHDRList, Game game, Func<int, string> getLayerName) : this(false)
+    public LayerRepository(List<Section_LHDR> LHDRList, GameVersion game, Func<int, string> getLayerName) : this(false)
     {
         for (int i = 0; i < LHDRList.Count; i++)
             Layers.Add(LayerService.LHDRToLayer(LHDRList[i], game, getLayerName(i)));
@@ -74,7 +74,7 @@ public class LayerRepository
         return -1;
     }
 
-    public int Add(LayerType layerType = LayerType.DEFAULT, int index = -1)
+    public int Add(LayerType layerType = LayerType.Default, int index = -1)
     {
         if (AutoLayers)
             return -1;
@@ -210,7 +210,7 @@ public class LayerRepository
         return layerIndex;
     }
 
-    public IEnumerable<Section_LHDR> ToLayerHeaders(Game game) => Layers.Select(l => l.BuildLHDR(game));
+    public IEnumerable<Section_LHDR> ToLayerHeaders(GameVersion game) => Layers.Select(l => l.BuildLHDR(game));
 
     public void SetLayers(IEnumerable<Layer> layers)
     {
@@ -223,7 +223,7 @@ public class LayerRepository
             LayerAdded?.Invoke(i);
     }
 
-    public void SortLayers(Game game)
+    public void SortLayers(GameVersion game)
     {
         List<Layer> layersOld = [.. Layers];
         Layers = [.. Layers.OrderBy(f => LayerService.LayerTypeGenericToSpecific(f.Type, game), new LayerComparer(game))];
@@ -241,11 +241,11 @@ public class LayerRepository
 
     public int GetJSPInfoInsertIndex()
     {
-        int lastJSPINFOIndex = Layers.FindLastIndex(l => l.Type == LayerType.JSPINFO);
+        int lastJSPINFOIndex = Layers.FindLastIndex(l => l.Type == LayerType.JSPInfo);
         if (lastJSPINFOIndex == -1)
-            lastJSPINFOIndex = Layers.FindLastIndex(l => l.Type == LayerType.TEXTURE_STRM);
+            lastJSPINFOIndex = Layers.FindLastIndex(l => l.Type == LayerType.TextureStream);
         if (lastJSPINFOIndex == -1)
-            lastJSPINFOIndex = Layers.FindLastIndex(l => l.Type == LayerType.TEXTURE);
+            lastJSPINFOIndex = Layers.FindLastIndex(l => l.Type == LayerType.Texture);
 
         return lastJSPINFOIndex != -1 ? (lastJSPINFOIndex + 1) : 0;
     }
@@ -254,8 +254,8 @@ public class LayerRepository
     {
         if (AutoLayers)
             return -1;
-        int index = Layers.FindLastIndex(l => l.Type == LayerType.TEXTURE) + 1;
-        Layers.Insert(index, new Layer(LayerType.TEXTURE));
+        int index = Layers.FindLastIndex(l => l.Type == LayerType.Texture) + 1;
+        Layers.Insert(index, new Layer(LayerType.Texture));
         LayerAdded?.Invoke(index);
         return index;
     }

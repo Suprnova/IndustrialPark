@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using Microsoft.Win32;
 using System;
 using System.Diagnostics;
@@ -12,8 +12,32 @@ namespace IndustrialPark
 {
     public static class RemoteControl
     {
+        public static string FormatGameForHeavyModManager(GameVersion? game) => game switch
+        {
+            GameVersion.N100F => "Scooby",
+            GameVersion.BFBB => "BFBB",
+            GameVersion.Incredibles => "Incredibles",
+            GameVersion.TSSM => "Incredibles",
+            GameVersion.ROTU => "ROTU",
+            GameVersion.Ratatouille => "RatProto",
+            null => "Unknown",
+            _ => throw new ArgumentOutOfRangeException(nameof(game), game, "Unsupported game for Heavy Mod Manager IPC."),
+        };
+
+        public static string FormatPlatformForHeavyModManager(Platform? platform) => platform switch
+        {
+            Platform.PlayStation2 => "PS2",
+            Platform.GameCube => "GameCube",
+            Platform.Xbox => "Xbox",
+            null => "Unknown",
+            _ => throw new ArgumentOutOfRangeException(nameof(platform), platform, "Unsupported platform for Heavy Mod Manager IPC."),
+        };
+
+        public static string BuildHeavyModManagerRunCommand(GameVersion? game, Platform? platform, string levelName, string modId) =>
+            $"run {FormatGameForHeavyModManager(game)} {FormatPlatformForHeavyModManager(platform)} {levelName} {modId}";
+
         // try to run game
-        public static void RunGame(Game game, Platform platform, string hipFileName)
+        public static void RunGame(GameVersion game, Platform platform, string hipFileName)
         {
             var levelName = Path.GetFileNameWithoutExtension(hipFileName).ToUpper();
             var rootFolderName = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(hipFileName)));
@@ -26,7 +50,7 @@ namespace IndustrialPark
             if (modJsonExists)
             {
                 var modId = Path.GetFileNameWithoutExtension(rootFolderName);
-                var message = $"run {game} {platform} {levelName} {modId}";
+                var message = BuildHeavyModManagerRunCommand(game, platform, levelName, modId);
                 bool hmm = SendMessageToHeavyModManager(message);
                 if (hmm)
                     return;

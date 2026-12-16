@@ -32,11 +32,11 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetByte Size { get; set; }
 
-        public DynaCObjectSpringBoard(string assetName, Vector3 position) : base(assetName, DynaType.ContextObject_Springboard, position)
+        public DynaCObjectSpringBoard(string assetName, Vector3 position) : base(assetName, DynamicKind.ContextObjectSpringboard, position)
         {
         }
 
-        public DynaCObjectSpringBoard(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.ContextObject_Springboard, reader)
+        public DynaCObjectSpringBoard(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.ContextObjectSpringboard, reader)
         {
             _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
             _yaw = reader.ReadSingle();

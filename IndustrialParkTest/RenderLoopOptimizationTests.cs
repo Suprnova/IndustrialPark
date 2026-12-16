@@ -1,5 +1,7 @@
 using HipHopFile;
 using IndustrialPark;
+using IndustrialPark.Archives;
+using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
@@ -151,7 +153,7 @@ public class RenderLoopOptimizationTests
 
         var activeLodt = new AssetLODT("ACTIVE_LODT")
         {
-            Entries = [new EntryLODT(Game.BFBB) { BaseModel = existingModelId, MaxDistance = 123f }]
+            Entries = [new EntryLODT(GameVersion.BFBB) { BaseModel = existingModelId, MaxDistance = 123f }]
         };
         activeLodt.RegisterGlobalEntries();
         try
@@ -162,8 +164,8 @@ public class RenderLoopOptimizationTests
             {
                 Entries =
                 [
-                    new EntryLODT(Game.BFBB) { BaseModel = existingModelId, MaxDistance = 999f },
-                    new EntryLODT(Game.BFBB) { BaseModel = soakModelId, MaxDistance = 456f }
+                    new EntryLODT(GameVersion.BFBB) { BaseModel = existingModelId, MaxDistance = 999f },
+                    new EntryLODT(GameVersion.BFBB) { BaseModel = soakModelId, MaxDistance = 456f }
                 ]
             };
 
@@ -197,7 +199,14 @@ public class RenderLoopOptimizationTests
         };
         activeTpik.RegisterGlobalEntries();
 
-        var pickHeader = new Section_AHDR(0x100, AssetType.PickupTable, default, new Section_ADBG(0, "SOAK_PICK", "", 0), [], Game.BFBB, Platform.GameCube);
+        var pickHeader = new Section_AHDR(
+            0x100,
+            HipHopFile.AssetType.PickupTable,
+            default,
+            new Section_ADBG(0, "SOAK_PICK", "", 0),
+            [],
+            HipHopFileEnumMapper.ToHipHop(GameVersion.BFBB),
+            HipHopFileEnumMapper.ToHipHop(Platform.GameCube));
         using var pickStream = new MemoryStream();
         using (var writer = new EndianBinaryWriter(Endianness.Big))
         {

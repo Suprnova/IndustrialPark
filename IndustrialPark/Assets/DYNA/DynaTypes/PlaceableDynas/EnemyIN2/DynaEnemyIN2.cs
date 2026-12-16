@@ -21,8 +21,8 @@ public abstract class DynaEnemyIN2 : DynaEnemy
     [Category(dynaCategoryName)]
     public AssetID LightKitID { get; set; }
 
-    public DynaEnemyIN2(string assetName, DynaType type, Vector3 position) : base(assetName, type, position) { }
-    public DynaEnemyIN2(Section_AHDR AHDR, DynaType type, EndianBinaryReader reader) : base(AHDR, type, reader)
+    public DynaEnemyIN2(string assetName, DynamicKind type, Vector3 position) : base(assetName, type, position) { }
+    public DynaEnemyIN2(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
     {
         NavigationMeshID = reader.ReadUInt32();
         NPCFlags.FlagValueInt = reader.ReadUInt32();

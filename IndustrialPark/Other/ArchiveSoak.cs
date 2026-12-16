@@ -24,21 +24,21 @@ public static class ArchiveSoak
     private class SoakAssetError
     {
         public AssetError Error;
-        public AssetType AssetType;
+        public AssetKind? AssetType;
     }
 
     private class SoakFileResult
     {
         public string Path;
         public long FileSize;
-        public Game Game = Game.Unknown;
-        public Platform Platform = Platform.Unknown;
+        public GameVersion? Game = null;
+        public Platform? Platform = null;
         public bool Opened;
         public string Exception;
         public int AssetCount;
         public int LayerCount;
         public TimeSpan LoadTime;
-        public Dictionary<AssetType, int> AssetsPerType = [];
+        public Dictionary<AssetKind, int> AssetsPerType = [];
         public List<SoakAssetError> Errors = [];
         public List<SoakAssetError> NoDataAssets = [];
     }
@@ -87,8 +87,8 @@ public static class ArchiveSoak
     public static string Run(
         IProgress<ArchiveSoakProgress> progress,
         IEnumerable<string> paths,
-        Func<Game> selectGame = null,
-        Func<Platform> selectPlatform = null,
+        Func<GameVersion?> selectGame = null,
+        Func<Platform?> selectPlatform = null,
         CancellationToken cancellationToken = default)
     {
         var totalStopwatch = Stopwatch.StartNew();
@@ -103,7 +103,7 @@ public static class ArchiveSoak
 
         progress?.Report(new ArchiveSoakProgress(0, files.Count, "Starting..."));
 
-        Platform knownPlatform = Platform.Unknown;
+        Platform? knownPlatform = null;
 
         for (int i = 0; i < files.Count; i++)
         {
@@ -152,7 +152,7 @@ public static class ArchiveSoak
                 foreach (var asset in archive.Assets)
                 {
                     result.AssetCount++;
-                    result.AssetsPerType[asset.assetType] = result.AssetsPerType.GetValueOrDefault(asset.assetType) + 1;
+                    result.AssetsPerType[asset.AssetKind] = result.AssetsPerType.GetValueOrDefault(asset.AssetKind) + 1;
                 }
 
                 foreach (var error in errors)
@@ -160,8 +160,8 @@ public static class ArchiveSoak
                     var assetError = new SoakAssetError
                     {
                         Error = error,
-                        AssetType = archive.TryGetAsset(error.assetID, out Asset asset) ? asset.assetType :
-                            assetTypes.GetValueOrDefault(error.assetID, AssetType.Null)
+                        AssetType = archive.TryGetAsset(error.assetID, out Asset asset) ? asset.AssetKind :
+                            assetTypes.TryGetValue(error.assetID, out var manifestKind) ? manifestKind : (AssetKind?)null
                     };
                     if (error.reason == ErrorReason.NoData)
                         result.NoDataAssets.Add(assetError);
@@ -257,8 +257,8 @@ public static class ArchiveSoak
     private static bool IsHipHop(string path) =>
         Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
-    private static string TypeName(AssetType assetType) =>
-        assetType == AssetType.Null ? "Unknown" : AssetTypeContainer.AssetTypeToString(assetType);
+    private static string TypeName(AssetKind? assetType) =>
+        assetType == null ? "Unknown" : AssetTypeContainer.AssetTypeToString(assetType);
 
     private static string FormatError(SoakAssetError e) =>
         $"[{e.Error.reason}] [{e.Error.assetID:X8}] {e.Error.assetName} ({TypeName(e.AssetType)})" +
@@ -351,13 +351,13 @@ public static class ArchiveSoak
         }
 
         Section(sb, "ASSETS PER ASSET TYPE");
-        var assetsPerType = new Dictionary<AssetType, int>();
+        var assetsPerType = new Dictionary<AssetKind, int>();
         foreach (var r in opened)
             foreach (var (type, count) in r.AssetsPerType)
                 assetsPerType[type] = assetsPerType.GetValueOrDefault(type) + count;
-        var errorsPerType = allErrors.GroupBy(e => e.AssetType).ToDictionary(g => g.Key, g => g.Count());
+        var errorsPerType = allErrors.Where(e => e.AssetType.HasValue).GroupBy(e => e.AssetType.Value).ToDictionary(g => g.Key, g => g.Count());
         var noDataPerType = opened.SelectMany(r => r.NoDataAssets)
-            .GroupBy(e => e.AssetType).ToDictionary(g => g.Key, g => g.Count());
+            .Where(e => e.AssetType.HasValue).GroupBy(e => e.AssetType.Value).ToDictionary(g => g.Key, g => g.Count());
         if (assetsPerType.Count == 0)
             sb.AppendLine("No assets.");
         else

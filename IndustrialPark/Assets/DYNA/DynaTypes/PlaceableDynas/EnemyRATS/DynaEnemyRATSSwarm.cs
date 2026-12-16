@@ -27,14 +27,14 @@ public abstract class DynaEnemyRATSSwarm : DynaEnemyRATS
     [Category(dynaCategoryName)]
     public AssetSingle OneShotSoundMaxTime { get; set; }
 
-    public DynaEnemyRATSSwarm(string assetName, DynaType type, Vector3 position) : base(assetName, type, position)
+    public DynaEnemyRATSSwarm(string assetName, DynamicKind type, Vector3 position) : base(assetName, type, position)
     {
         MemberNumber = 45;
         SpawnRadius = 10f;
         OneShotSoundMaxTime = 1f;
     }
 
-    public DynaEnemyRATSSwarm(Section_AHDR AHDR, DynaType type, EndianBinaryReader reader) : base(AHDR, type, reader)
+    public DynaEnemyRATSSwarm(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
     {
         MemberNumber = reader.ReadInt32();
         SpawnRadius = reader.ReadSingle();

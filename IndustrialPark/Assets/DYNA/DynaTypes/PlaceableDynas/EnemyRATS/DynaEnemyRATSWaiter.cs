@@ -13,12 +13,12 @@ public class DynaEnemyRATSWaiter : DynaEnemyRATS
     [Category(dynaCategoryName)]
     public AssetID FirstMovePoint { get; set; }
 
-    public DynaEnemyRATSWaiter(string assetName, Vector3 position, uint mvptAssetID) : base(assetName, DynaType.Enemy__RATS__Waiter, position)
+    public DynaEnemyRATSWaiter(string assetName, Vector3 position, uint mvptAssetID) : base(assetName, DynamicKind.EnemyRATSWaiter, position)
     {
         FirstMovePoint = mvptAssetID;
     }
 
-    public DynaEnemyRATSWaiter(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Enemy__RATS__Waiter, reader)
+    public DynaEnemyRATSWaiter(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemyRATSWaiter, reader)
     {
         FirstMovePoint = reader.ReadUInt32();
     }

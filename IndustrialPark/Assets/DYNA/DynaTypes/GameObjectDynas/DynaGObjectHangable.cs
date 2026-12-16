@@ -36,7 +36,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public FlagBitmask HangFlags { get; set; } = IntFlagsDescriptor();
 
-        public DynaGObjectHangable(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__Hangable, reader)
+        public DynaGObjectHangable(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Hangable, reader)
         {
             Object = reader.ReadUInt32();
             PivotX = reader.ReadSingle();

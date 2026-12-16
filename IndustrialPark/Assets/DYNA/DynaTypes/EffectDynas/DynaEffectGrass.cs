@@ -31,7 +31,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle Animate { get; set; }
 
-        public DynaEffectGrass(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.effect__grass, reader)
+        public DynaEffectGrass(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectGrass, reader)
         {
             Orient = reader.ReadByte();
             reader.ReadByte();

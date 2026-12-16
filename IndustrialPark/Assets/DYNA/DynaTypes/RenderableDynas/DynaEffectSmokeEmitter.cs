@@ -60,7 +60,7 @@ public class DynaEffectSmokeEmitter : RenderableRotatableDynaBase
     [Category(dynaCategoryName)]
     public AssetColor ColorDeath { get; set; }
 
-    public DynaEffectSmokeEmitter(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.effect__smoke_emitter, reader)
+    public DynaEffectSmokeEmitter(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectSmokeEmitter, reader)
     {
         SmokeEmitterFlags.FlagValueInt = reader.ReadUInt32();
         AttachTo = reader.ReadUInt32();

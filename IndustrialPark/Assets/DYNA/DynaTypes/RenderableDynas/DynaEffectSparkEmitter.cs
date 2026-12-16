@@ -91,12 +91,12 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryNameLight)]
         public AssetSingle Down { get; set; }
 
-        public DynaEffectSparkEmitter(string assetName, Vector3 position) : base(assetName, DynaType.effect__spark_emitter, position)
+        public DynaEffectSparkEmitter(string assetName, Vector3 position) : base(assetName, DynamicKind.EffectSparkEmitter, position)
         {
             LightColor = new AssetColor();
         }
 
-        public DynaEffectSparkEmitter(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.effect__spark_emitter, reader)
+        public DynaEffectSparkEmitter(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectSparkEmitter, reader)
         {
             UpdateDistance = reader.ReadSingle();
             Texture = reader.ReadUInt32();

@@ -377,7 +377,7 @@ namespace IndustrialPark.Assets
             if (ver == CollTreeVersion.NONE)
                 ver = (renderWareVersion >= (3,6,0,1)) ? CollTreeVersion.COLLTREE_36 : CollTreeVersion.COLLTREE_31;
 
-            if (game <= Game.BFBB && ver > CollTreeVersion.COLLTREE_31)
+            if (game <= GameVersion.BFBB && ver > CollTreeVersion.COLLTREE_31)
                 throw new NotSupportedException("Scooby/BFBB only support version 3.1 collision plg's");
 
             if (IsNativeData)

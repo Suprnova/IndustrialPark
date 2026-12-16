@@ -19,17 +19,17 @@ namespace IndustrialPark.Assets
         public AssetID LOD3_Model { get; set; }
         public AssetSingle LOD3_MinDistance { get; set; }
 
-        public EntryLODT(Game game)
+        public EntryLODT(GameVersion game)
         {
             _game = game;
         }
-        public EntryLODT(EndianBinaryReader reader, Game game)
+        public EntryLODT(EndianBinaryReader reader, GameVersion game)
         {
             _game = game;
 
             BaseModel = reader.ReadUInt32();
             MaxDistance = reader.ReadSingle();
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
                 Flags.FlagValueInt = reader.ReadUInt32();
             LOD1_Model = reader.ReadUInt32();
             LOD2_Model = reader.ReadUInt32();
@@ -43,7 +43,7 @@ namespace IndustrialPark.Assets
         {
             writer.Write(BaseModel);
             writer.Write(MaxDistance);
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
                 writer.Write(Flags.FlagValueInt);
             writer.Write(LOD1_Model);
             writer.Write(LOD2_Model);
@@ -72,7 +72,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
                 dt.RemoveProperty("Flags");
         }
     }
@@ -99,7 +99,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public AssetLODT(string assetName) : base(assetName, AssetType.LevelOfDetailTable)
+        public AssetLODT(string assetName) : base(assetName, AssetType.LODTable)
         {
             _entries = [];
         }

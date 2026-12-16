@@ -15,12 +15,12 @@ namespace IndustrialPark.Assets
 
         public EntryMAPR() { }
 
-        public EntryMAPR(Game game)
+        public EntryMAPR(GameVersion game)
         {
             _game = game;
         }
 
-        public EntryMAPR(EndianBinaryReader reader, Game game) : this(game)
+        public EntryMAPR(EndianBinaryReader reader, GameVersion game) : this(game)
         {
             Surface = reader.ReadUInt32();
             MeshIndex = reader.ReadUInt32();
@@ -28,7 +28,7 @@ namespace IndustrialPark.Assets
 
         public override string ToString()
         {
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
                 return $"[{HexUIntTypeConverter.StringFromAssetID(Surface)}] - {MeshIndex}";
             return $"[{HexUIntTypeConverter.StringFromAssetID(Surface)}] - {HexUIntTypeConverter.StringFromAssetID(MeshAsset)}";
         }
@@ -41,7 +41,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
                 dt.RemoveProperty("MeshAsset");
             else
                 dt.RemoveProperty("MeshIndex");

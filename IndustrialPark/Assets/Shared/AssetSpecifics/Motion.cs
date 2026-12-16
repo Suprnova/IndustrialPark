@@ -37,13 +37,13 @@ namespace IndustrialPark.Assets
             null,
             "Don't start moving");
 
-        public Motion(Game game, MotionType type)
+        public Motion(GameVersion game, MotionType type)
         {
             _game = game;
             Type = type;
         }
 
-        public Motion(EndianBinaryReader reader, Game game) : this(game, (MotionType)reader.ReadByte())
+        public Motion(EndianBinaryReader reader, GameVersion game) : this(game, (MotionType)reader.ReadByte())
         {
             UseBanking = reader.ReadByte() != 0;
             MotionFlags.FlagValueShort = reader.ReadUInt16();
@@ -114,9 +114,9 @@ namespace IndustrialPark.Assets
         public AssetSingle RetractTime { get; set; }
         public AssetSingle RetractWaitTime { get; set; }
 
-        public Motion_ExtendRetract(Game game) : base(game, MotionType.ExtendRetract) { }
+        public Motion_ExtendRetract(GameVersion game) : base(game, MotionType.ExtendRetract) { }
 
-        public Motion_ExtendRetract(EndianBinaryReader reader, Game game) : base(reader, game)
+        public Motion_ExtendRetract(EndianBinaryReader reader, GameVersion game) : base(reader, game)
         {
             RetractPositionX = reader.ReadSingle();
             RetractPositionY = reader.ReadSingle();
@@ -227,8 +227,8 @@ namespace IndustrialPark.Assets
         public AssetSingle Height { get; set; }
         public AssetSingle Period { get; set; }
 
-        public Motion_Orbit(Game game) : base(game, MotionType.Orbit) { }
-        public Motion_Orbit(EndianBinaryReader reader, Game game) : base(reader, game)
+        public Motion_Orbit(GameVersion game) : base(game, MotionType.Orbit) { }
+        public Motion_Orbit(EndianBinaryReader reader, GameVersion game) : base(reader, game)
         {
             CenterX = reader.ReadSingle();
             CenterY = reader.ReadSingle();
@@ -266,17 +266,17 @@ namespace IndustrialPark.Assets
         public AssetSingle Speed { get; set; }
         public AssetSingle LeanModifier { get; set; }
 
-        public Motion_Spline(Game game) : base(game, MotionType.Spline)
+        public Motion_Spline(GameVersion game) : base(game, MotionType.Spline)
         {
             _game = game;
         }
 
-        public Motion_Spline(EndianBinaryReader reader, Game game) : base(reader, game)
+        public Motion_Spline(EndianBinaryReader reader, GameVersion game) : base(reader, game)
         {
             _game = game;
 
             SplineID = reader.ReadInt32();
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
             {
                 Speed = reader.ReadSingle();
                 LeanModifier = reader.ReadSingle();
@@ -287,7 +287,7 @@ namespace IndustrialPark.Assets
         {
             base.Serialize(writer);
             writer.Write(SplineID);
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
             {
                 writer.Write(Speed);
                 writer.Write(LeanModifier);
@@ -296,7 +296,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
             {
                 dt.RemoveProperty("Speed");
                 dt.RemoveProperty("LeanModifier");
@@ -313,14 +313,14 @@ namespace IndustrialPark.Assets
         public AssetID MovePoint { get; set; }
         public AssetSingle Speed { get; set; }
 
-        public Motion_MovePoint(Game game, Vector3 initialPosition) : base(game, MotionType.MovePoint)
+        public Motion_MovePoint(GameVersion game, Vector3 initialPosition) : base(game, MotionType.MovePoint)
         {
             this.initialPosition = initialPosition;
 
             MovePoint = 0;
         }
 
-        public Motion_MovePoint(EndianBinaryReader reader, Game game, Vector3 initialPosition) : base(reader, game)
+        public Motion_MovePoint(EndianBinaryReader reader, GameVersion game, Vector3 initialPosition) : base(reader, game)
         {
             this.initialPosition = initialPosition;
 
@@ -451,15 +451,15 @@ namespace IndustrialPark.Assets
         public AssetSingle ScaleAmount { get; set; }
         public AssetSingle ScaleDuration { get; set; }
 
-        public Motion_Mechanism(Game game) : this(game, MotionType.Mechanism) { }
-        public Motion_Mechanism(Game game, MotionType motionType) : base(game, motionType) { }
-        public Motion_Mechanism(EndianBinaryReader reader, Game game) : base(reader, game)
+        public Motion_Mechanism(GameVersion game) : this(game, MotionType.Mechanism) { }
+        public Motion_Mechanism(GameVersion game, MotionType motionType) : base(game, motionType) { }
+        public Motion_Mechanism(EndianBinaryReader reader, GameVersion game) : base(reader, game)
         {
             MovementType = (EMovementType)reader.ReadByte();
             MovementLoopMode = (EMechanismFlags)reader.ReadByte();
             SlideAxis = (Axis)reader.ReadByte();
             RotateAxis = (Axis)reader.ReadByte();
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
             {
                 ScaleAxis = reader.ReadByte();
                 reader.ReadByte();
@@ -476,7 +476,7 @@ namespace IndustrialPark.Assets
             RotateDecelTime = reader.ReadSingle();
             RetractDelay = reader.ReadSingle();
             PostRetractDelay = reader.ReadSingle();
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
             {
                 ScaleAmount = reader.ReadSingle();
                 ScaleDuration = reader.ReadSingle();
@@ -490,7 +490,7 @@ namespace IndustrialPark.Assets
             writer.Write((byte)MovementLoopMode);
             writer.Write((byte)SlideAxis);
             writer.Write((byte)RotateAxis);
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
             {
                 writer.Write(ScaleAxis);
                 writer.Write((byte)0);
@@ -507,7 +507,7 @@ namespace IndustrialPark.Assets
             writer.Write(RotateDecelTime);
             writer.Write(RetractDelay);
             writer.Write(PostRetractDelay);
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
             {
                 writer.Write(ScaleAmount);
                 writer.Write(ScaleDuration);
@@ -516,7 +516,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
             {
                 dt.RemoveProperty("ScaleAxis");
                 dt.RemoveProperty("ScaleAmount");
@@ -769,8 +769,8 @@ namespace IndustrialPark.Assets
         private AssetSingle Range_Rad;
         private AssetSingle Phase_Rad;
 
-        public Motion_Pendulum(Game game) : base(game, MotionType.Pendulum) { }
-        public Motion_Pendulum(EndianBinaryReader reader, Game game) : base(reader, game)
+        public Motion_Pendulum(GameVersion game) : base(game, MotionType.Pendulum) { }
+        public Motion_Pendulum(EndianBinaryReader reader, GameVersion game) : base(reader, game)
         {
             PendulumFlags = reader.ReadByte();
             Plane = reader.ReadByte();

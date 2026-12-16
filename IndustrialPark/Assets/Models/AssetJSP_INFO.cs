@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -43,16 +43,20 @@ namespace IndustrialPark.Assets
                 Section4 = new HI_Tags_BEEF04(reader, AHDR.Platform.Endianness());
         }
 
-        public AssetJSP_INFO(string assetName, Game game, Platform platform) : base(assetName, AssetType.JSPInfo)
+        public override Archives.AssetKind AssetKind => Archives.AssetKind.JspInfo;
+        public override bool IsJspInfo => true;
+
+        public AssetJSP_INFO(string assetName, GameVersion game, Platform platform) : base(assetName, AssetType.JSP)
         {
             _game = game;
+            flags = Archives.AssetService.AHDRFlagsFromAssetType(Archives.AssetKind.JspInfo);
             Section1 = new HI_Tags_BEEF01(game);
             Section2 = new HI_Tags_BEEF02();
 
-            if (game == Game.BFBB && platform == Platform.GameCube)
+            if (game == GameVersion.BFBB && platform == Platform.GameCube)
                 Section3 = new HI_Tags_BEEF03();
 
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
                 Section4 = new HI_Tags_BEEF04(platform);
         }
 

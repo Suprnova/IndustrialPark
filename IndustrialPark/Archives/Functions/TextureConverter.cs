@@ -110,7 +110,7 @@ public static class TextureConverter
         File.WriteAllBytes(fileName, ReadFileMethods.ExportRenderWareFile(rws, fileVersion));
     }
 
-    public static List<AssetRWTX> ImportTXD(string fileName, Game game)
+    public static List<AssetRWTX> ImportTXD(string fileName, GameVersion game)
     {
         List<AssetRWTX> assets = new List<AssetRWTX>();
 
@@ -126,7 +126,7 @@ public static class TextureConverter
                     // Create a new dictionary that has only that texture.
                     byte[] data = ReadFileMethods.ExportRenderWareFile(new TextureDictionary_0016(tn), tn.renderWareVersion);
 
-                    if (game == Game.Scooby)
+                    if (game == GameVersion.N100F)
                         FixTextureForScooby(ref data);
 
                     // And add the new dictionary as an asset.

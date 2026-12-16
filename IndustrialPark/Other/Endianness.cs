@@ -1,4 +1,4 @@
-﻿using IndustrialPark.Assets.Colors;
+using IndustrialPark.Assets.Colors;
 using System;
 using System.Buffers.Binary;
 using System.IO;
@@ -25,7 +25,9 @@ public class EndianBinaryReader : BinaryReader
         this.endianness = endianness;
     }
 
-    public EndianBinaryReader(byte[] data, HipHopFile.Platform platform) : this(data, platform.Endianness()) { }
+    public EndianBinaryReader(byte[] data, Platform platform) : this(data, platform.Endianness()) { }
+
+    public EndianBinaryReader(byte[] data, HipHopFile.Platform platform) : this(data, Archives.Mappers.HipHopFileEnumMapper.FromHipHop(platform).Endianness()) { }
 
     public override float ReadSingle()
     {

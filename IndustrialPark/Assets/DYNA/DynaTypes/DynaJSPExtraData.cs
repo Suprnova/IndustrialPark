@@ -16,7 +16,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName), ValidReferenceRequired]
         public AssetID Group { get; set; }
 
-        public DynaJSPExtraData(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.JSPExtraData, reader)
+        public DynaJSPExtraData(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.JSPExtraData, reader)
         {
             JSPInfo = reader.ReadUInt32();
             Group = reader.ReadUInt32();

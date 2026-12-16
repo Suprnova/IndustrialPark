@@ -8,8 +8,8 @@ public class DynaEnemyIN2Bomber : DynaEnemyIN2
     public override string TypeString => "Enemy:IN2:Bomber";
     protected override short constVersion => 1;
 
-    public DynaEnemyIN2Bomber(string assetName, Vector3 position) : base(assetName, DynaType.Enemy__IN2__Bomber, position) { }
-    public DynaEnemyIN2Bomber(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Enemy__IN2__Bomber, reader) { }
+    public DynaEnemyIN2Bomber(string assetName, Vector3 position) : base(assetName, DynamicKind.EnemyIN2Bomber, position) { }
+    public DynaEnemyIN2Bomber(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemyIN2Bomber, reader) { }
 
     protected override void SerializeDyna(EndianBinaryWriter writer)
     {

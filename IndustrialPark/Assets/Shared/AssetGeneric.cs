@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 
@@ -10,7 +10,7 @@ public class AssetGeneric : Asset
 
     private Endianness endianness;
 
-    public override string AssetInfo => assetType == AssetType.Custom ? customAssetTypeCode?.TrimEnd(' ') ?? "" : base.AssetInfo;
+    public override string AssetInfo => !assetType.IsKnownAssetType() ? assetType.GetCode().TrimEnd(' ') : base.AssetInfo;
 
     [Category(categoryName)]
     public byte[] Data { get; set; }

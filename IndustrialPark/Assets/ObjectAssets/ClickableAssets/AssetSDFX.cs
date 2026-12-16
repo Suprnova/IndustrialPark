@@ -49,7 +49,7 @@ public class AssetSDFX : BaseAsset, IRenderableAsset, IClickableAsset, IAssetCop
 
     public Func<uint, AssetSGRP> GetSGRP;
 
-    public AssetSDFX(string assetName, Vector3 position) : base(assetName, AssetType.SDFX, BaseAssetType.SDFX)
+    public AssetSDFX(string assetName, Vector3 position) : base(assetName, AssetType.SoundEffect, BaseAssetType.SDFX)
     {
         _position = position;
     }

@@ -17,12 +17,12 @@ public class DynaEnemyRATSThief : DynaEnemyRATS
     [Category(dynaCategoryName)]
     public AssetID HideCirclesGroup { get; set; }
 
-    public DynaEnemyRATSThief(string assetName, Vector3 position, uint mvptAssetID) : base(assetName, DynaType.Enemy__RATS__Thief, position)
+    public DynaEnemyRATSThief(string assetName, Vector3 position, uint mvptAssetID) : base(assetName, DynamicKind.EnemyRATSThief, position)
     {
         FirstMovePoint = mvptAssetID;
     }
 
-    public DynaEnemyRATSThief(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Enemy__RATS__Thief, reader)
+    public DynaEnemyRATSThief(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemyRATSThief, reader)
     {
         FirstMovePoint = reader.ReadUInt32();
         Attractor = reader.ReadUInt32();

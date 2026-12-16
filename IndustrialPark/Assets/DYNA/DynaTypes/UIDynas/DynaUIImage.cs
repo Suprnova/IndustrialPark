@@ -53,7 +53,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public EVersionIncrediblesOthers AssetVersion { get; set; } = EVersionIncrediblesOthers.Others;
 
-        public DynaUIImage(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.ui__image, reader)
+        public DynaUIImage(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.UIImage, reader)
         {
             Texture = reader.ReadUInt32();
             uv1u = reader.ReadSingle();

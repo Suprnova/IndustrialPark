@@ -19,8 +19,8 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public FlagBitmask Flags { get; set; } = IntFlagsDescriptor();
 
-        public DynaCarryableProperty(string assetName, DynaType type) : base(assetName, type) { }
-        public DynaCarryableProperty(Section_AHDR AHDR, DynaType type, EndianBinaryReader reader) : base(AHDR, type, reader)
+        public DynaCarryableProperty(string assetName, DynamicKind type) : base(assetName, type) { }
+        public DynaCarryableProperty(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
         {
             ShrapnelID = reader.ReadUInt32();
             AnimCode = reader.ReadUInt32();
@@ -41,8 +41,8 @@ namespace IndustrialPark.Assets
         public override string TypeString => "Attract Carryable";
         protected override short constVersion => 1;
 
-        public DynaCarryablePropertyAttract(string assetName) : base(assetName, DynaType.Carrying_CarryableProperty_UsePropertyAttract) { }
-        public DynaCarryablePropertyAttract(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Carrying_CarryableProperty_UsePropertyAttract, reader)
+        public DynaCarryablePropertyAttract(string assetName) : base(assetName, DynamicKind.CarryingCarryablePropertyUsePropertyAttract) { }
+        public DynaCarryablePropertyAttract(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CarryingCarryablePropertyUsePropertyAttract, reader)
         {
         }
 
@@ -61,8 +61,8 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID useAnimCode { get; set; }
 
-        public DynaCarryablePropertyGeneric(string assetName) : base(assetName, DynaType.Carrying_CarryableProperty_GenericUseProperty) { }
-        public DynaCarryablePropertyGeneric(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Carrying_CarryableProperty_GenericUseProperty, reader)
+        public DynaCarryablePropertyGeneric(string assetName) : base(assetName, DynamicKind.CarryingCarryablePropertyGenericUseProperty) { }
+        public DynaCarryablePropertyGeneric(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CarryingCarryablePropertyGenericUseProperty, reader)
         {
             useAnimCode = reader.ReadUInt32();
         }
@@ -80,8 +80,8 @@ namespace IndustrialPark.Assets
         public override string TypeString => "Repel Carryable";
         protected override short constVersion => 1;
 
-        public DynaCarryablePropertyRepel(string assetName) : base(assetName, DynaType.Carrying_CarryableProperty_GenericUseProperty) { }
-        public DynaCarryablePropertyRepel(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Carrying_CarryableProperty_UsePropertyRepel, reader)
+        public DynaCarryablePropertyRepel(string assetName) : base(assetName, DynamicKind.CarryingCarryablePropertyGenericUseProperty) { }
+        public DynaCarryablePropertyRepel(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CarryingCarryablePropertyUsePropertyRepel, reader)
         {
         }
 
@@ -100,8 +100,8 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID useAnimCode { get; set; }
 
-        public DynaCarryablePropertySwipe(string assetName) : base(assetName, DynaType.Carrying_CarryableProperty_UsePropertySwipe) { }
-        public DynaCarryablePropertySwipe(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Carrying_CarryableProperty_UsePropertySwipe, reader)
+        public DynaCarryablePropertySwipe(string assetName) : base(assetName, DynamicKind.CarryingCarryablePropertyUsePropertySwipe) { }
+        public DynaCarryablePropertySwipe(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CarryingCarryablePropertyUsePropertySwipe, reader)
         {
             useAnimCode = reader.ReadUInt32();
         }

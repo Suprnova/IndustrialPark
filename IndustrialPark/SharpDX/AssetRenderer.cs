@@ -97,7 +97,7 @@ public class AssetRenderer
         lock (renderingDictionary)
         {
             renderingDictionary[withModel.assetID] = withModel;
-            if (((Asset)withModel).game >= Game.Incredibles)
+            if (((Asset)withModel).game >= GameVersion.Incredibles)
                 renderingDictionary[new AssetID(withModel.fileNameWithoutExtension)] = withModel;
 
             // recalculate matrices of assets which use me
@@ -328,7 +328,7 @@ public class AssetRenderer
     {
         var assets = GetRenderableAssets().OfType<IClickableAsset>();
         if (renderer.isDrawingUI)
-            assets = assets.Where(a => ((Asset)a).assetType is AssetType.UserInterface or AssetType.UserInterfaceFont);
+            assets = assets.Where(a => ((Asset)a).assetType is AssetType.UI or AssetType.UIFont);
         if (selectionFilter.HasValue)
             assets = assets.Where(a => selectionFilter.Value == a.isSelected);
 

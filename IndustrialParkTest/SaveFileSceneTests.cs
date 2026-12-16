@@ -15,7 +15,7 @@ namespace IndustrialParkTest;
 public class SaveFileSceneTests
 {
     private static Archive CreateArchive(bool autoLayers = false) =>
-        new Archive(Platform.GameCube, Game.BFBB, DateTime.Now, "test", autoLayers, false, false);
+        new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "test", autoLayers, false, false);
 
     private sealed class SceneAsset : BaseAsset
     {

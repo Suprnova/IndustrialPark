@@ -306,9 +306,9 @@ namespace IndustrialPark.Assets
             get
             {
                 string result;
-                if (game == Game.Scooby)
+                if (game == GameVersion.N100F)
                     result = Conditional_Scooby.ToString();
-                else if (game == Game.BFBB)
+                else if (game == GameVersion.BFBB)
                     result = Conditional_BFBB.ToString();
                 else if (Enum.IsDefined(typeof(ConditionalVariableTSSM), (uint)ConditionalVariable_Hash))
                     result = Conditional_TSSM.ToString();
@@ -320,7 +320,7 @@ namespace IndustrialPark.Assets
                     result = ConditionalVariable_Hash.ToString();
                 result += " " + OperationShort(Operation) + " " + EvaluationAmount.ToString();
 
-                if (game != Game.Scooby && AssetUnderEvaluation != 0)
+                if (game != GameVersion.N100F && AssetUnderEvaluation != 0)
                     result += " on " + HexUIntTypeConverter.StringFromAssetID(AssetUnderEvaluation);
 
                 return result;
@@ -375,7 +375,7 @@ namespace IndustrialPark.Assets
             EvaluationAmount = reader.ReadInt32();
             ConditionalVariable_Hash = reader.ReadUInt32();
             Operation = (ConditionalOperation)reader.ReadUInt32();
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
                 AssetUnderEvaluation = reader.ReadUInt32();
         }
 
@@ -385,7 +385,7 @@ namespace IndustrialPark.Assets
             writer.Write(EvaluationAmount);
             writer.Write(ConditionalVariable_Hash);
             writer.Write((uint)Operation);
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
                 writer.Write(AssetUnderEvaluation);
             SerializeLinks(writer);
         }
@@ -402,15 +402,15 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game == Game.Scooby)
+            if (game == GameVersion.N100F)
                 dt.RemoveProperty("AssetUnderEvaluation");
             else
                 dt.RemoveProperty("Conditional_Scooby");
 
-            if (game != Game.BFBB)
+            if (game != GameVersion.BFBB)
                 dt.RemoveProperty("Conditional_BFBB");
 
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
             {
                 dt.RemoveProperty("Conditional_TSSM");
                 dt.RemoveProperty("Conditional_Incredibles");

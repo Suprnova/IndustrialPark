@@ -19,7 +19,7 @@ public class DynaNpcGate : AssetDYNA
     [Category(dynaCategoryName)]
     public FlagBitmask Flags { get; set; } = IntFlagsDescriptor();
 
-    public DynaNpcGate(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.Enemy__NPC_Gate, reader)
+    public DynaNpcGate(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemyNPCGate, reader)
     {
         NpcWallsGroup = reader.ReadUInt32();
         GateFacing = reader.ReadUInt32();

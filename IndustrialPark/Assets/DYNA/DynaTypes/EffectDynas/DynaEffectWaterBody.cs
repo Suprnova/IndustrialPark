@@ -23,7 +23,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID LightDir { get; set; }
 
-        public DynaEffectWaterBody(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.effect__water_body, reader)
+        public DynaEffectWaterBody(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectWaterBody, reader)
         {
             WaterBodyFlags.FlagValueInt = reader.ReadUInt32();
             MotionType = reader.ReadUInt32();

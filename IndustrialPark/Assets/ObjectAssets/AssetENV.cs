@@ -85,11 +85,11 @@ namespace IndustrialPark.Assets
             BSP_SurfaceMapper = reader.ReadUInt32();
             BSP_Collision_SurfaceMapper = reader.ReadUInt32();
             BSP_FX_SurfaceMapper = reader.ReadUInt32();
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
             {
                 LoldHeight = reader.ReadSingle();
             }
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
             {
                 MinBounds_X = reader.ReadSingle();
                 MinBounds_Y = reader.ReadSingle();
@@ -117,9 +117,9 @@ namespace IndustrialPark.Assets
             writer.Write(BSP_SurfaceMapper);
             writer.Write(BSP_Collision_SurfaceMapper);
             writer.Write(BSP_FX_SurfaceMapper);
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
                 writer.Write(LoldHeight);
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
             {
                 writer.Write(MinBounds_X);
                 writer.Write(MinBounds_Y);
@@ -134,9 +134,9 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game == Game.Scooby)
+            if (game == GameVersion.N100F)
                 dt.RemoveProperty("LoldHeight");
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
             {
                 dt.RemoveProperty("MinBounds_X");
                 dt.RemoveProperty("MinBounds_Y");

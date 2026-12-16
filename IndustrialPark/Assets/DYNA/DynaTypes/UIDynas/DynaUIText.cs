@@ -49,9 +49,9 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle shadowScaleY { get; set; }
 
-        public DynaUIText(Section_AHDR AHDR, EndianBinaryReader reader) : this(AHDR, DynaType.ui__text, reader) { }
+        public DynaUIText(Section_AHDR AHDR, EndianBinaryReader reader) : this(AHDR, DynamicKind.UIText, reader) { }
 
-        protected DynaUIText(Section_AHDR AHDR, DynaType type, EndianBinaryReader reader) : base(AHDR, type, reader)
+        protected DynaUIText(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
         {
             Text = reader.ReadUInt32();
             font = reader.ReadByte();

@@ -50,8 +50,8 @@ public partial class InternalAssetEditor : InternalEditor
             AssetType.Trigger,
             AssetType.Pickup,
             AssetType.Player,
-            AssetType.UserInterface,
-            AssetType.UserInterfaceFont
+            AssetType.UI,
+            AssetType.UIFont
         }.Contains(asset.assetType))
             SetupForBakeScaleRot();
 
@@ -185,7 +185,7 @@ public partial class InternalAssetEditor : InternalEditor
             var newAssets = AssetFactory.ConvertScriptToGroupOfTimers(archiveEditor.archive.Platform, currentAsset, archiveEditor.archive.ContainsAsset);
 
             archiveEditor.BeginTransaction();
-            var layer = archiveEditor.archive.GetOrCreateLayerOfType(LayerType.DEFAULT);
+            var layer = archiveEditor.archive.GetOrCreateLayerOfType(LayerType.Default);
             archiveEditor.archive.AddMultipleAssets(newAssets, layer, false);
             archiveEditor.EndTransaction();
 

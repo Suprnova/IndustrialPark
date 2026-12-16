@@ -62,7 +62,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID ExternalLoadID { get; set; }
 
-        public DynaLogicMission(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.logic__Mission, reader)
+        public DynaLogicMission(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.LogicMission, reader)
         {
             RequiredMission = new AssetID[4];
             for (int i = 0; i < 4; i++)

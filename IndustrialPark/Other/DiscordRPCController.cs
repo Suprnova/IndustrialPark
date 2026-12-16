@@ -1,4 +1,4 @@
-﻿using DiscordRPC;
+using DiscordRPC;
 using DiscordRPC.Logging;
 using HipHopFile;
 using IndustrialPark.ArchiveEditors;
@@ -127,7 +127,7 @@ namespace IndustrialPark
                     // If no match, it's OK to prefix with "a".
                     details = $"Editing {("IU".IndexOf(game.ElementAt(0)) >= 0 || game.StartsWith("RO") ? $"an {game}" : $"a {game}")} level";
 
-                    state = $"{archiveEditor.Text}{(archiveEditor.archive.Platform != Platform.Unknown ? $" - {archiveEditor.archive.Platform}" : "")}";
+                    state = FormatPresenceState(archiveEditor.Text, archiveEditor.archive.Platform);
                 }
                 else
                 {
@@ -149,7 +149,7 @@ namespace IndustrialPark
                     Timestamps = currentTimestamp,
                     Assets = new DiscordRPC.Assets()
                     {
-                        LargeImageKey = (largeImageKey == "icon" ? largeImageKey : game.ToLower()),
+                        LargeImageKey = largeImageKey == "icon" ? largeImageKey : GetLargeImageKey(game),
                         LargeImageText = largeImageText,
                         SmallImageKey = smallImageKey,
                         SmallImageText = smallImageText
@@ -162,28 +162,54 @@ namespace IndustrialPark
             }
         }
 
+        public static string GetGameDisplayKey(GameVersion? game, int? gameConfigIniId = null) => game switch
+        {
+            GameVersion.N100F => "Scooby",
+            GameVersion.BFBB => "BFBB",
+            GameVersion.TSSM => "TSSM",
+            GameVersion.ROTU => "ROTU",
+            GameVersion.Ratatouille => "Ratatouille",
+            GameVersion.Incredibles => gameConfigIniId switch
+            {
+                3 => "TSSM",
+                4 => "Incredibles",
+                _ => "Unknown",
+            },
+            _ => "Unknown",
+        };
+
+        public static string GetLargeImageKey(string gameDisplayKey) => gameDisplayKey switch
+        {
+            "Scooby" => "scooby",
+            "BFBB" => "bfbb",
+            "TSSM" => "tssm",
+            "Incredibles" => "incredibles",
+            "ROTU" => "rotu",
+            "Ratatouille" => "ratatouille",
+            _ => "icon",
+        };
+
+        public static string FormatPlatformLabel(Platform? platform) => platform switch
+        {
+            Platform.PlayStation2 => "PS2",
+            Platform.GameCube => "GameCube",
+            Platform.Xbox => "Xbox",
+            _ => string.Empty,
+        };
+
+        public static string FormatPresenceState(string archiveText, Platform? platform)
+        {
+            var platformLabel = FormatPlatformLabel(platform);
+            return string.IsNullOrEmpty(platformLabel) ? archiveText : $"{archiveText} - {platformLabel}";
+        }
+
         private static string GameHandler(ArchiveEditor archiveEditor)
         {
-            Game game = archiveEditor.archive.Game;
-            switch (game)
-            {
-                case Game.Scooby:
-                case Game.BFBB:
-                case Game.ROTU:
-                    return game.ToString();
-                case Game.RatProto:
-                    return "Ratatouille";
-                default:
-                    switch (ArchiveEditor.GetGameFromGameConfigIni(archiveEditor.GetCurrentFilePath()))
-                    {
-                        case 3:
-                            return "TSSM";
-                        case 4:
-                            return "Incredibles";
-                        default:
-                            return "Unknown";
-                    }
-            }
+            GameVersion game = archiveEditor.archive.Game;
+            int? gameConfigIniId = game == GameVersion.Incredibles
+                ? ArchiveEditor.GetGameFromGameConfigIni(archiveEditor.GetCurrentFilePath())
+                : null;
+            return GetGameDisplayKey(game, gameConfigIniId);
         }
 
         public static void timer1_Tick(object sender, EventArgs e)

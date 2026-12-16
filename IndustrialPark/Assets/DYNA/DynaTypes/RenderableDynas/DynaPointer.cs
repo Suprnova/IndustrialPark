@@ -29,11 +29,11 @@ namespace IndustrialPark.Assets
 
         protected override short constVersion => 1;
 
-        public DynaPointer(string assetName, Vector3 position) : base(assetName, DynaType.pointer, position)
+        public DynaPointer(string assetName, Vector3 position) : base(assetName, DynamicKind.Pointer, position)
         {
         }
 
-        public DynaPointer(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.pointer, reader)
+        public DynaPointer(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Pointer, reader)
         {
             _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
             Yaw = reader.ReadSingle();

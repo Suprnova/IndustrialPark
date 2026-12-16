@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 
 namespace IndustrialPark.SaveFile;
 
@@ -10,7 +10,7 @@ public abstract class Block
     protected int bytesUsed;
 
     [Browsable(false)]
-    public HipHopFile.Platform SavePlatform { get; set; } = HipHopFile.Platform.GameCube;
+    public Platform SavePlatform { get; set; } = Platform.GameCube;
 
     protected string sceneSectionIdentifier;
     

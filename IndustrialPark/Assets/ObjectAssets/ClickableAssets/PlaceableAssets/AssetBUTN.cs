@@ -156,7 +156,7 @@ namespace IndustrialPark.Assets
 
         public AssetBUTN(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
         {
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
                 PressedModel = reader.ReadUInt32();
             ActMethod = (ButnActMethod)reader.ReadInt32();
             InitialButtonState = reader.ReadInt32();
@@ -170,7 +170,7 @@ namespace IndustrialPark.Assets
         {
             base.Serialize(writer);
 
-            if (game != Game.Scooby)
+            if (game != GameVersion.N100F)
                 writer.Write(PressedModel);
             writer.Write((int)ActMethod);
             writer.Write(InitialButtonState);
@@ -180,9 +180,9 @@ namespace IndustrialPark.Assets
             Motion.Serialize(writer);
 
             int linkStart =
-                game == Game.Scooby ? 0x94 :
-                game == Game.BFBB ? 0x9C :
-                game >= Game.Incredibles ? 0xA4 : throw new ArgumentException("Invalid game");
+                game == GameVersion.N100F ? 0x94 :
+                game == GameVersion.BFBB ? 0x9C :
+                game >= GameVersion.Incredibles ? 0xA4 : throw new ArgumentException("Invalid game");
 
             while (writer.BaseStream.Length < linkStart)
                 writer.Write((byte)0);
@@ -195,7 +195,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game == Game.Scooby)
+            if (game == GameVersion.N100F)
                 dt.RemoveProperty("PressedModel");
             base.SetDynamicProperties(dt);
         }

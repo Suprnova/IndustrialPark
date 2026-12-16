@@ -32,7 +32,7 @@ public class DynaInteractionIceBridge : AssetDYNA
     private byte initiallyActive;
 
     public DynaInteractionIceBridge(Section_AHDR AHDR, EndianBinaryReader reader)
-        : base(AHDR, DynaType.interaction__IceBridge, reader)
+        : base(AHDR, DynamicKind.Unknown4, reader)
     {
         Trigger = reader.ReadUInt32();
         initiallyActive = reader.ReadByte();

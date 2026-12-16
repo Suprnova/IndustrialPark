@@ -57,7 +57,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID PromptYesNoTextID { get; set; }
 
-        public DynaGObjectTalkBox(string assetName, bool checkpointTalkbox) : base(assetName, DynaType.game_object__talk_box)
+        public DynaGObjectTalkBox(string assetName, bool checkpointTalkbox) : base(assetName, DynamicKind.TalkBox)
         {
             if (checkpointTalkbox)
             {
@@ -67,7 +67,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public DynaGObjectTalkBox(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__talk_box, reader)
+        public DynaGObjectTalkBox(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.TalkBox, reader)
         {
             Dialog_TextBoxID = reader.ReadUInt32();
             Prompt_TextBoxID = reader.ReadUInt32();

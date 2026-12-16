@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -90,7 +90,7 @@ public class Section_CNTR : Block
 
     public Section_CNTR(EndianBinaryReader binaryReader, SaveFileGame game)
     {
-        SavePlatform = binaryReader.endianness == Endianness.Big ? HipHopFile.Platform.GameCube : HipHopFile.Platform.PS2;
+        SavePlatform = binaryReader.endianness == Endianness.Big ? Platform.GameCube : Platform.PlayStation2;
         if (game == SaveFileGame.BFBB)
             dataSize = 0x1E0;
         else if (game != SaveFileGame.Scooby)

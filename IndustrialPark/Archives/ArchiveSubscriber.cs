@@ -21,7 +21,7 @@ public class ArchiveSubscriber
         this.layerRepository = layerRepository;
     }
 
-    public void SubscribeToArchiveHeaderSet(Action<Platform, Game, DateTime, string> action) => session.ArchiveHeaderSet += action;
+    public void SubscribeToArchiveHeaderSet(Action<Platform, GameVersion, DateTime, string> action) => session.ArchiveHeaderSet += action;
     public void SubscribeToModDateSet(Action<int> action) => session.ModDateSet += action;
     public void SubscribeToAssetAdded(Action<Asset> action) => assetRepository.AssetAdded += action;
     public void UnsubscribeFromAssetAdded(Action<Asset> action) => assetRepository.AssetAdded -= action;

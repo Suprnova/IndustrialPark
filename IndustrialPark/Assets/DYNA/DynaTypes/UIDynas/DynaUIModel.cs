@@ -18,7 +18,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID Surface { get; set; }
 
-        public DynaUIModel(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.ui__model, reader)
+        public DynaUIModel(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.UIModel, reader)
         {
             Model = reader.ReadUInt32();
             AnimationList = reader.ReadUInt32();

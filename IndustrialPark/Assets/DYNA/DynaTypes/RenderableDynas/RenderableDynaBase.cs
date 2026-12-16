@@ -30,12 +30,12 @@ namespace IndustrialPark.Assets
             set => _position.Z = value;
         }
 
-        public RenderableDynaBase(string assetName, DynaType dynaType, Vector3 position) : base(assetName, dynaType)
+        public RenderableDynaBase(string assetName, DynamicKind dynaType, Vector3 position) : base(assetName, dynaType)
         {
             _position = position;
         }
 
-        public RenderableDynaBase(Section_AHDR AHDR, DynaType type, EndianBinaryReader reader) : base(AHDR, type, reader) { }
+        public RenderableDynaBase(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader) { }
 
         [Browsable(false)]
         public Matrix world { get; protected set; }

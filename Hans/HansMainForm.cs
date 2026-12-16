@@ -114,7 +114,7 @@ public partial class HansMainForm : OwnerFocusForm
         if (listBoxBlocks.SelectedIndex < 0 || saveFileManager.Blocks == null || listBoxBlocks.SelectedIndex >= saveFileManager.Blocks.Count)
             return;
         var block = saveFileManager.Blocks[listBoxBlocks.SelectedIndex];
-        if (loadedGame == SaveFileGame.BFBB && (loadedPlatform == Platform.GameCube || loadedPlatform == Platform.PS2))
+        if (loadedGame == SaveFileGame.BFBB && (loadedPlatform == Platform.GameCube || loadedPlatform == Platform.PlayStation2))
         {
             if (block is Section_PLYR player)
                 player.LoadFields();
@@ -124,7 +124,7 @@ public partial class HansMainForm : OwnerFocusForm
         if (block is Section_Scene scene)
         {
             scene.ClearInstances();
-            if (loadedGame == SaveFileGame.BFBB && (loadedPlatform == Platform.GameCube || loadedPlatform == Platform.PS2) && EnsureGameFolder())
+            if (loadedGame == SaveFileGame.BFBB && (loadedPlatform == Platform.GameCube || loadedPlatform == Platform.PlayStation2) && EnsureGameFolder())
             {
                 try
                 {
@@ -347,7 +347,7 @@ public partial class HansMainForm : OwnerFocusForm
 
     private void playstation2ToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        currentPlatform = Platform.PS2;
+        currentPlatform = Platform.PlayStation2;
         gameCubeToolStripMenuItem.Checked = false;
         playstation2ToolStripMenuItem.Checked = true;
         xboxToolStripMenuItem.Checked = false;
@@ -417,7 +417,7 @@ public partial class HansMainForm : OwnerFocusForm
             MessageBox.Show("Please open a save and select a scene block to generate a report.");
             return;
         }
-        if (loadedGame != SaveFileGame.BFBB || (loadedPlatform != Platform.GameCube && loadedPlatform != Platform.PS2))
+        if (loadedGame != SaveFileGame.BFBB || (loadedPlatform != Platform.GameCube && loadedPlatform != Platform.PlayStation2))
         {
             MessageBox.Show("Room bit reports support BFBB GameCube and PS2 saves. Select the correct settings before opening the save.");
             return;

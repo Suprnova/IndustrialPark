@@ -47,7 +47,7 @@ namespace IndustrialPark.Assets
             int cmdCount = reader.ReadByte();
             int cmdSize = reader.ReadInt32();
 
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
                 ParFlags.FlagValueInt = reader.ReadUInt32();
 
             Commands = new ParticleCommand[cmdCount];
@@ -112,7 +112,7 @@ namespace IndustrialPark.Assets
             writer.Write((byte)Commands.Length);
             var cmdSizeStart = writer.BaseStream.Position;
             writer.Write(0);
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
                 writer.Write(ParFlags.FlagValueInt);
 
             var cmdStart = writer.BaseStream.Position;
@@ -129,13 +129,13 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game < Game.Incredibles)
+            if (game < GameVersion.Incredibles)
             {
                 dt.RemoveProperty("ParFlags");
             }
         }
 
-        public static ParticleCommand CreateEntry(ParticleCommandType type, Game game) => type switch
+        public static ParticleCommand CreateEntry(ParticleCommandType type, GameVersion game) => type switch
         {
             ParticleCommandType.Move => new ParticleCommand_Move(),
             ParticleCommandType.MoveRandom => new ParticleCommand_MoveRandom(),

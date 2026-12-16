@@ -26,7 +26,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public FlagBitmask LaunchFlags { get; set; } = IntFlagsDescriptor();
 
-        public DynaInteractionLaunch(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.interaction__Launch, reader)
+        public DynaInteractionLaunch(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.InteractionLaunch, reader)
         {
             LaunchType = reader.ReadInt32();
             LaunchObject = reader.ReadUInt32();

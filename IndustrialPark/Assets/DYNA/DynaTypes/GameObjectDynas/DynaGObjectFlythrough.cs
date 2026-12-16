@@ -14,12 +14,12 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName), ValidReferenceRequired]
         public AssetID Flythrough { get; set; }
 
-        public DynaGObjectFlythrough(string assetName) : base(assetName, DynaType.game_object__Flythrough)
+        public DynaGObjectFlythrough(string assetName) : base(assetName, DynamicKind.Flythrough)
         {
             Flythrough = 0;
         }
 
-        public DynaGObjectFlythrough(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__Flythrough, reader)
+        public DynaGObjectFlythrough(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Flythrough, reader)
         {
             Flythrough = reader.ReadUInt32();
         }

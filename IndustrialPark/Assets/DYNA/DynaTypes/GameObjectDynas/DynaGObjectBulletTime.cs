@@ -25,7 +25,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public bool Global { get; set; }
 
-        public DynaGObjectBulletTime(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__bullet_time, reader)
+        public DynaGObjectBulletTime(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.BulletTime, reader)
         {
             Frequency = reader.ReadSingle();
             Fadeout = reader.ReadSingle();

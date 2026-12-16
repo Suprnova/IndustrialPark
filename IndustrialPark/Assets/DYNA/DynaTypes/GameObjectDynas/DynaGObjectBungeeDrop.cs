@@ -18,13 +18,13 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle ViewAngle { get; set; }
 
-        public DynaGObjectBungeeDrop(string assetName, uint mrkrAssetId) : base(assetName, DynaType.game_object__bungee_drop)
+        public DynaGObjectBungeeDrop(string assetName, uint mrkrAssetId) : base(assetName, DynamicKind.BungeeDrop)
         {
             Marker = mrkrAssetId;
             SetViewAngle = 1;
         }
 
-        public DynaGObjectBungeeDrop(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.game_object__bungee_drop, reader)
+        public DynaGObjectBungeeDrop(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.BungeeDrop, reader)
         {
             Marker = reader.ReadUInt32();
             SetViewAngle = reader.ReadInt32();

@@ -14,7 +14,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName), ValidReferenceRequired]
         public AssetID Texture { get; set; }
 
-        public DynaHudImage(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynaType.hud__image, reader)
+        public DynaHudImage(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.HUDImage, reader)
         {
             Texture = reader.ReadUInt32();
         }

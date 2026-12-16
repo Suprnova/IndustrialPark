@@ -104,7 +104,7 @@ namespace IndustrialPark.Assets
         [Category(categoryName), Editor(typeof(AssetPropertyCollectionEditor), typeof(UITypeEditor))]
         public DestState[] States { get; set; }
 
-        public AssetDEST(string assetName) : base(assetName, AssetType.Destructible)
+        public AssetDEST(string assetName) : base(assetName, AssetType.DestructibleAsset)
         {
             States = new DestState[0];
         }
@@ -115,7 +115,7 @@ namespace IndustrialPark.Assets
             int numStates = reader.ReadInt32();
             HitPoints = reader.ReadUInt32();
             HitFilter = reader.ReadUInt32();
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
             {
                 HitFilter_Excluded = reader.ReadUInt32();
                 HealthPoints = reader.ReadUInt32();
@@ -143,7 +143,7 @@ namespace IndustrialPark.Assets
             writer.Write(States.Length);
             writer.Write(HitPoints);
             writer.Write(HitFilter);
-            if (game >= Game.ROTU)
+            if (game >= GameVersion.ROTU)
             {
                 writer.Write(HitFilter_Excluded);
                 writer.Write(HealthPoints);
@@ -168,7 +168,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game < Game.ROTU)
+            if (game < GameVersion.ROTU)
             {
                 dt.RemoveProperty("HitFilter_Excluded");
                 dt.RemoveProperty("HealthPoints");
