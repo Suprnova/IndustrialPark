@@ -79,26 +79,23 @@ public class RenderWareModelFile
     {
         Matrix transform = Matrix.Identity;
 
-        for (int f = 0; f < frameList.frameListStruct.frames.Length; f++)
-        {
-            if (frameIndex == f)
-            {
-                Frame cf = frameList.frameListStruct.frames[f];
+        Frame[] frames = frameList?.frameListStruct?.frames;
+        if (frames == null || frameIndex < 0 || frameIndex >= frames.Length)
+            return transform;
 
-                transform.M11 = cf.rotationMatrix.M11;
-                transform.M12 = cf.rotationMatrix.M12;
-                transform.M13 = cf.rotationMatrix.M13;
-                transform.M21 = cf.rotationMatrix.M21;
-                transform.M22 = cf.rotationMatrix.M22;
-                transform.M23 = cf.rotationMatrix.M23;
-                transform.M31 = cf.rotationMatrix.M31;
-                transform.M32 = cf.rotationMatrix.M32;
-                transform.M33 = cf.rotationMatrix.M33;
+        Frame cf = frames[frameIndex];
 
-                transform *= Matrix.Translation(cf.position.X, cf.position.Y, cf.position.Z);
-                break;
-            }
-        }
+        transform.M11 = cf.rotationMatrix.M11;
+        transform.M12 = cf.rotationMatrix.M12;
+        transform.M13 = cf.rotationMatrix.M13;
+        transform.M21 = cf.rotationMatrix.M21;
+        transform.M22 = cf.rotationMatrix.M22;
+        transform.M23 = cf.rotationMatrix.M23;
+        transform.M31 = cf.rotationMatrix.M31;
+        transform.M32 = cf.rotationMatrix.M32;
+        transform.M33 = cf.rotationMatrix.M33;
+
+        transform *= Matrix.Translation(cf.position.X, cf.position.Y, cf.position.Z);
 
         return transform;
     }
@@ -165,14 +162,16 @@ public class RenderWareModelFile
         List<SharpSubSet> SubsetList = new List<SharpSubSet>();
         List<int> indexList = new List<int>();
         int previousIndexCount = 0;
+        List<Triangle>[] trianglesByMaterial = GroupTrianglesByMaterial(AtomicSector.atomicSectorStruct.triangleArray, MaterialList.Count);
 
         for (int i = 0; i < MaterialList.Count; i++)
         {
-            for (int j = 0; j < AtomicSector.atomicSectorStruct.triangleArray.Length; j++) // each (Triangle t in AtomicSector.atomicStruct.triangleArray)
+            List<Triangle> materialTriangles = trianglesByMaterial[i];
+            if (materialTriangles != null)
             {
-                Triangle t = AtomicSector.atomicSectorStruct.triangleArray[j];
-                if (t.materialIndex == i)
+                for (int j = 0; j < materialTriangles.Count; j++)
                 {
+                    Triangle t = materialTriangles[j];
                     indexList.Add(t.vertex1);
                     indexList.Add(t.vertex2);
                     indexList.Add(t.vertex3);
@@ -194,7 +193,7 @@ public class RenderWareModelFile
                 });
             }
 
-            previousIndexCount = indexList.Count();
+            previousIndexCount = indexList.Count;
         }
 
         triangleListOffset += AtomicSector.atomicSectorStruct.vertexArray.Length;
@@ -295,12 +294,42 @@ public class RenderWareModelFile
             .SelectMany(b => b.binMeshList)
             .ToArray();
 
+        bool hasBinMeshes = binmeshes.Length > 0;
+        List<BinMesh>[] binMeshesByMaterial = hasBinMeshes
+            ? GroupBinMeshesByMaterial(binmeshes, materialList.Count)
+            : null;
+        List<Triangle>[] trianglesByMaterial = !hasBinMeshes
+            ? GroupTrianglesByMaterial(g.geometryStruct.triangles, materialList.Count)
+            : null;
+
         for (int i = 0; i < materialList.Count; i++)
         {
-            if (binmeshes.Any())
-                indexList.AddRange(binmeshes.Where(b => b.materialIndex == i).SelectMany(b => b.vertexIndices));
+            if (hasBinMeshes)
+            {
+                List<BinMesh> materialBinMeshes = binMeshesByMaterial[i];
+                if (materialBinMeshes != null)
+                {
+                    for (int j = 0; j < materialBinMeshes.Count; j++)
+                    {
+                        if (materialBinMeshes[j].vertexIndices != null)
+                            indexList.AddRange(materialBinMeshes[j].vertexIndices);
+                    }
+                }
+            }
             else
-                indexList.AddRange(GetIndicesFromTriangles(g.geometryStruct.triangles.Where(t => t.materialIndex == i).ToList()));
+            {
+                List<Triangle> materialTriangles = trianglesByMaterial[i];
+                if (materialTriangles != null)
+                {
+                    for (int j = 0; j < materialTriangles.Count; j++)
+                    {
+                        Triangle t = materialTriangles[j];
+                        indexList.Add(t.vertex1);
+                        indexList.Add(t.vertex2);
+                        indexList.Add(t.vertex3);
+                    }
+                }
+            }
 
             if (indexList.Count - previousIndexCount > 0)
             {
@@ -317,10 +346,10 @@ public class RenderWareModelFile
                 });
             }
 
-            previousIndexCount = indexList.Count();
+            previousIndexCount = indexList.Count;
         }
 
-        if ((g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYTRISTRIP) != 0 && binmeshes.Any())
+        if ((g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYTRISTRIP) != 0 && hasBinMeshes)
             triangleList.AddRange(FilterTriangleStrip(indexList.ToArray(), offset: triangleListOffset));
         else
             triangleList.AddRange(FilterTriangleList(indexList.ToArray(), offset: triangleListOffset));
@@ -972,11 +1001,67 @@ public class RenderWareModelFile
         return triangles;
     }
 
+    internal static List<Triangle>[] GroupTrianglesByMaterial(Triangle[] triangles, int materialCount)
+    {
+        if (materialCount <= 0)
+            return Array.Empty<List<Triangle>>();
+
+        List<Triangle>[] trianglesByMaterial = new List<Triangle>[materialCount];
+        if (triangles == null)
+            return trianglesByMaterial;
+
+        for (int i = 0; i < triangles.Length; i++)
+        {
+            Triangle t = triangles[i];
+            int materialIndex = t.materialIndex;
+            if (materialIndex < 0 || materialIndex >= materialCount)
+                continue;
+
+            trianglesByMaterial[materialIndex] ??= new List<Triangle>();
+            trianglesByMaterial[materialIndex].Add(t);
+        }
+
+        return trianglesByMaterial;
+    }
+
+    internal static List<BinMesh>[] GroupBinMeshesByMaterial(BinMesh[] binmeshes, int materialCount)
+    {
+        if (materialCount <= 0)
+            return Array.Empty<List<BinMesh>>();
+
+        List<BinMesh>[] binMeshesByMaterial = new List<BinMesh>[materialCount];
+        if (binmeshes == null)
+            return binMeshesByMaterial;
+
+        for (int i = 0; i < binmeshes.Length; i++)
+        {
+            BinMesh binMesh = binmeshes[i];
+            int materialIndex = binMesh.materialIndex;
+            if (materialIndex < 0 || materialIndex >= materialCount)
+                continue;
+
+            binMeshesByMaterial[materialIndex] ??= new List<BinMesh>();
+            binMeshesByMaterial[materialIndex].Add(binMesh);
+        }
+
+        return binMeshesByMaterial;
+    }
+
     public static int[] GetIndicesFromTriangles(List<Triangle> triangles)
     {
         if (triangles == null || triangles.Count == 0)
             return Array.Empty<int>();
 
-        return triangles.SelectMany(tri => new int[] { tri.vertex1, tri.vertex2, tri.vertex3 }).ToArray();
+        int[] indices = new int[triangles.Count * 3];
+        for (int i = 0; i < triangles.Count; i++)
+        {
+            Triangle tri = triangles[i];
+            int baseIndex = i * 3;
+            indices[baseIndex] = tri.vertex1;
+            indices[baseIndex + 1] = tri.vertex2;
+            indices[baseIndex + 2] = tri.vertex3;
+        }
+
+        return indices;
     }
 }
