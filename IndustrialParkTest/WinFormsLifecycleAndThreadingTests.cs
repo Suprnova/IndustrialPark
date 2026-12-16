@@ -274,8 +274,23 @@ public class WinFormsLifecycleAndThreadingTests
         Exception failure = null;
         var thread = new Thread(() =>
         {
-            try { action(); }
+            var previousArchiveManager = Program.ArchiveManager;
+            var previousNameRepository = Program.NameRepository;
+            var previousUndoBuffer = Program.UndoBuffer;
+            try
+            {
+                Program.ArchiveManager = new ArchiveEditorManager();
+                Program.NameRepository = new NameRepository();
+                Program.UndoBuffer = new UndoBuffer();
+                action();
+            }
             catch (Exception exception) { failure = exception; }
+            finally
+            {
+                Program.ArchiveManager = previousArchiveManager;
+                Program.NameRepository = previousNameRepository;
+                Program.UndoBuffer = previousUndoBuffer;
+            }
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
