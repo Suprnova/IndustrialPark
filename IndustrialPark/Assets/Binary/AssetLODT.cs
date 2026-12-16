@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -83,8 +83,9 @@ namespace IndustrialPark.Assets
 
         private static readonly Dictionary<uint, float> maxDistances = new Dictionary<uint, float>();
 
-        public static float MaxDistanceTo(uint _model) => maxDistances.ContainsKey(_model) ? maxDistances[_model] : SharpRenderer.DefaultLODTDistance;
+        public static float MaxDistanceTo(uint _model) => maxDistances.TryGetValue(_model, out float maxDistance) ? maxDistance : SharpRenderer.DefaultLODTDistance;
 
+        private bool _isRegistered;
         private List<EntryLODT> _entries;
         [Category("Level Of Detail Table"), Editor(typeof(AssetPropertyCollectionEditor), typeof(UITypeEditor))]
         public EntryLODT[] Entries
@@ -93,7 +94,8 @@ namespace IndustrialPark.Assets
             set
             {
                 _entries = [.. value];
-                UpdateDictionary();
+                if (_isRegistered)
+                    UpdateDictionary();
             }
         }
 
@@ -108,8 +110,6 @@ namespace IndustrialPark.Assets
             _entries = [with(len)];
             for (int i = 0; i < len; i++)
                 _entries.Add(new EntryLODT(reader, game));
-
-            UpdateDictionary();
         }
 
         public override void Serialize(EndianBinaryWriter writer)
@@ -120,6 +120,12 @@ namespace IndustrialPark.Assets
                 l.Serialize(writer);
         }
 
+        internal void RegisterGlobalEntries()
+        {
+            _isRegistered = true;
+            UpdateDictionary();
+        }
+
         public void UpdateDictionary()
         {
             foreach (var entry in Entries)
@@ -128,6 +134,10 @@ namespace IndustrialPark.Assets
 
         public void Dispose()
         {
+            if (!_isRegistered)
+                return;
+            _isRegistered = false;
+
             foreach (var entry in Entries)
                 if (maxDistances.TryGetValue(entry.BaseModel, out var distance) && distance == entry.MaxDistance)
                     maxDistances.Remove(entry.BaseModel);
@@ -137,6 +147,8 @@ namespace IndustrialPark.Assets
         {
             _entries.RemoveAll(e => asset._entries.Any(entry => e.BaseModel == entry.BaseModel));
             _entries.AddRange(asset._entries);
+            if (_isRegistered)
+                UpdateDictionary();
         }
 
         [Browsable(false)]

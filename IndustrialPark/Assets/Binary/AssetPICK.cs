@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -58,6 +58,7 @@ namespace IndustrialPark.Assets
 
         public static Dictionary<uint, uint> pickEntries = new Dictionary<uint, uint>();
 
+        private bool _isRegistered;
         private EntryPICK[] _entries;
         [Category("Pickup Table"), Editor(typeof(AssetPropertyCollectionEditor), typeof(UITypeEditor))]
         public EntryPICK[] Entries
@@ -66,7 +67,8 @@ namespace IndustrialPark.Assets
             set
             {
                 _entries = value;
-                UpdateDictionary();
+                if (_isRegistered)
+                    UpdateDictionary();
             }
         }
 
@@ -76,8 +78,6 @@ namespace IndustrialPark.Assets
             _entries = new EntryPICK[reader.ReadInt32()];
             for (int i = 0; i < _entries.Length; i++)
                 _entries[i] = new EntryPICK(reader);
-
-            UpdateDictionary();
         }
 
         public override void Serialize(EndianBinaryWriter writer)
@@ -86,6 +86,12 @@ namespace IndustrialPark.Assets
             writer.Write(_entries.Length);
             foreach (var l in _entries)
                 l.Serialize(writer);
+        }
+
+        internal void RegisterGlobalEntries()
+        {
+            _isRegistered = true;
+            UpdateDictionary();
         }
 
         private void UpdateDictionary()
@@ -98,6 +104,10 @@ namespace IndustrialPark.Assets
 
         public void Dispose()
         {
+            if (!_isRegistered)
+                return;
+            _isRegistered = false;
+
             foreach (EntryPICK entry in _entries)
                 pickEntries.Remove(entry.PickupHash);
         }

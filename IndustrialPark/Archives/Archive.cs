@@ -203,8 +203,9 @@ public class Archive
         foreach (var jspinfo in assetRepository.Assets.OfType<AssetJSP_INFO>())
         {
             var ni = jspinfo.SetJspAssets(GetJspAssets(jspinfo));
-            foreach (var (jspAssetID, nodeInfo) in ni)
-                Program.Renderer.Assets.AddToJspNodeInfos(jspAssetID, nodeInfo);
+            if (subscriptions)
+                foreach (var (jspAssetID, nodeInfo) in ni)
+                    Program.Renderer.Assets.AddToJspNodeInfos(jspAssetID, nodeInfo);
         }
 
         if ((hipFile.HIPB?.HasNoLayers ?? 0) != 0)
