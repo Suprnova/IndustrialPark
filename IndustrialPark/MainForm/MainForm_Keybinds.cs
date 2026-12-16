@@ -124,12 +124,6 @@ public partial class MainForm
                         float adjustedDeltaY = deltaX * (float)Math.Sin(rollRadians) + deltaY * (float)Math.Cos(rollRadians);
                         renderer.Camera.AddYaw(adjustedDeltaX * SharpCamera.DEFAULT_MOUSE_SPEED_MULT);
                         renderer.Camera.AddPitch(adjustedDeltaY * SharpCamera.DEFAULT_MOUSE_SPEED_MULT);
-
-                        // Clamp camera pitch so it doesn't loop around
-                        float pitchPadding = 0.01f;
-                        renderer.Camera.Pitch = MathUtil.Clamp(renderer.Camera.Pitch,
-                            -90 + pitchPadding,
-                            90 - pitchPadding);
                     }
                 }
             }
@@ -140,7 +134,7 @@ public partial class MainForm
 
         if (gizmoManager.IsMovingGizmo)
         {
-            var grid = snapToGridKey.HasValue && PressedKeys.Contains(snapToGridKey.Value);
+            var grid = _keybindRegistry.IsSnapToGridPressed(PressedKeys);
 
             gizmoManager.MouseMoveGizmos(renderer.viewProjection, e.X - oldMousePosition.X, e.Y - oldMousePosition.Y, grid);
         }
@@ -228,41 +222,36 @@ public partial class MainForm
         if (!renderPanel.Focused || renderer.isDrawingUI)
             return;
 
-        if (PressedKeys.Contains(Keys.A) & PressedKeys.Contains(Keys.ControlKey))
+        if (PressedKeys.Contains(Keys.A) && PressedKeys.Contains(Keys.ControlKey))
             renderer.Camera.AddYaw(-renderer.TransformScaleFactor);
         else if (PressedKeys.Contains(Keys.A))
             renderer.Camera.AddPositionSideways(renderer.TransformScaleFactor);
-        else if (PressedKeys.Contains(Keys.D) & PressedKeys.Contains(Keys.ControlKey))
+        else if (PressedKeys.Contains(Keys.D) && PressedKeys.Contains(Keys.ControlKey))
             renderer.Camera.AddYaw(renderer.TransformScaleFactor);
         else if (PressedKeys.Contains(Keys.D))
             renderer.Camera.AddPositionSideways(-renderer.TransformScaleFactor);
 
-        if (PressedKeys.Contains(Keys.W) & PressedKeys.Contains(Keys.ControlKey))
+        if (PressedKeys.Contains(Keys.W) && PressedKeys.Contains(Keys.ControlKey))
             renderer.Camera.AddPitch(-renderer.TransformScaleFactor);
-        else if (PressedKeys.Contains(Keys.W) & PressedKeys.Contains(Keys.ShiftKey))
+        else if (PressedKeys.Contains(Keys.W) && PressedKeys.Contains(Keys.ShiftKey))
             renderer.Camera.AddPositionUp(renderer.TransformScaleFactor);
         else if (PressedKeys.Contains(Keys.W))
             renderer.Camera.AddPositionForward(renderer.TransformScaleFactor);
-        else if (PressedKeys.Contains(Keys.S) & PressedKeys.Contains(Keys.ControlKey) & !PressedKeys.Contains(Keys.ShiftKey))
+        else if (PressedKeys.Contains(Keys.S) && PressedKeys.Contains(Keys.ControlKey) && !PressedKeys.Contains(Keys.ShiftKey))
             renderer.Camera.AddPitch(renderer.TransformScaleFactor);
-        else if (PressedKeys.Contains(Keys.S) & PressedKeys.Contains(Keys.ShiftKey) & !PressedKeys.Contains(Keys.ControlKey))
+        else if (PressedKeys.Contains(Keys.S) && PressedKeys.Contains(Keys.ShiftKey) && !PressedKeys.Contains(Keys.ControlKey))
             renderer.Camera.AddPositionUp(-renderer.TransformScaleFactor);
-        else if (PressedKeys.Contains(Keys.S) & !PressedKeys.Contains(Keys.ShiftKey) & !PressedKeys.Contains(Keys.ControlKey))
+        else if (PressedKeys.Contains(Keys.S) && !PressedKeys.Contains(Keys.ShiftKey) && !PressedKeys.Contains(Keys.ControlKey))
             renderer.Camera.AddPositionForward(-renderer.TransformScaleFactor);
 
-        if (PressedKeys.Contains(Keys.Q) & PressedKeys.Contains(Keys.ControlKey))
+        if (PressedKeys.Contains(Keys.Q) && PressedKeys.Contains(Keys.ControlKey))
             renderer.Camera.AddRoll(renderer.TransformScaleFactor);
         else if (PressedKeys.Contains(Keys.Q))
             renderer.Camera.AddPositionUp(-renderer.TransformScaleFactor);
-        else if (PressedKeys.Contains(Keys.E) & PressedKeys.Contains(Keys.ControlKey))
+        else if (PressedKeys.Contains(Keys.E) && PressedKeys.Contains(Keys.ControlKey))
             renderer.Camera.AddRoll(-renderer.TransformScaleFactor);
         else if (PressedKeys.Contains(Keys.E))
             renderer.Camera.AddPositionUp(renderer.TransformScaleFactor);
-
-        float pitchPadding = 0.01f;
-        renderer.Camera.Pitch = MathUtil.Clamp(renderer.Camera.Pitch,
-            -90 + pitchPadding,
-            90 - pitchPadding);
     }
 
     private readonly HashSet<Keys> PressedKeys = new HashSet<Keys>();
@@ -297,14 +286,9 @@ public partial class MainForm
         if (!renderPanel.Focused)
             return;
 
-        Keys key = e.KeyCode;
-        Keys modifiers = e.Modifiers;
-
-        IEnumerable<(KeyboardAction Action, KeyBinding Binding)> all = [.. PresetKeyBindings, .. UserKeyBindings];
-        var bindings = all.Where(x => x.Binding.Key == key && x.Binding.Modifiers == modifiers);
-        if (bindings.Any())
+        if (_keybindRegistry.TryGetAction(e.KeyCode, e.Modifiers, out var action))
         {
-            HandleAction(bindings.First().Action);
+            HandleAction(action);
             e.Handled = true;
             return;
         }
@@ -342,23 +326,7 @@ public partial class MainForm
         PressedKeys.Clear();
     }
 
-    private readonly HashSet<(KeyboardAction Action, KeyBinding Binding)> PresetKeyBindings = IpPresetBindings.ToHashSet();
-
-    private readonly HashSet<(KeyboardAction Action, KeyBinding Binding)> UserKeyBindings = new HashSet<(KeyboardAction Action, KeyBinding Binding)>();
-    private Keys? snapToGridKey;
-
-    private void RefreshSnapToGridKeyCache()
-    {
-        snapToGridKey = null;
-        foreach (var (action, binding) in UserKeyBindings)
-        {
-            if (action == KeyboardAction.SnapToGrid)
-            {
-                snapToGridKey = binding.Key;
-                break;
-            }
-        }
-    }
+    private readonly KeybindRegistry _keybindRegistry = new();
 
     public record KeyBinding(Keys Key, Keys Modifiers = Keys.None)
     {
@@ -397,56 +365,26 @@ public partial class MainForm
         }
     }
 
-    public KeyBinding GetKeyBind(KeyboardAction editorAction)
-    {
-        IEnumerable<(KeyboardAction Action, KeyBinding Binding)> all = [.. PresetKeyBindings, .. UserKeyBindings];
-        return all.Where(b => b.Action == editorAction).Select(b => b.Binding).FirstOrDefault();
-    }
+    public KeyBinding GetKeyBind(KeyboardAction editorAction) =>
+        _keybindRegistry.GetKeyBind(editorAction);
 
-    public bool IsKeyBindPreset(KeyboardAction editorAction) => PresetKeyBindings.Any(b => b.Action == editorAction);
+    public bool IsKeyBindPreset(KeyboardAction editorAction) =>
+        _keybindRegistry.IsKeyBindPreset(editorAction);
 
     public void SetKeyBind(KeyboardAction editorAction, KeyBinding binding, bool displayError)
     {
-        var bindingModifiers = (editorAction == KeyboardAction.SnapToGrid) ? Keys.None : binding.Modifiers;
-
-        var existing = PresetKeyBindings.Where(x => x.Binding.Key == binding.Key && x.Binding.Modifiers == bindingModifiers);
-
-        if (existing.Any())
-        {
-            if (displayError)
-                MessageBox.Show($"The binding {binding} is already assigned and cannot be changed.", "Key Binding Conflict", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-
-        UserKeyBindings.RemoveWhere(x => x.Action == editorAction || (x.Binding.Key == binding.Key && x.Binding.Modifiers == bindingModifiers));
-        UserKeyBindings.Add((editorAction, new KeyBinding(binding.Key, bindingModifiers)));
-        RefreshSnapToGridKeyCache();
+        if (!_keybindRegistry.SetKeyBind(editorAction, binding) && displayError)
+            MessageBox.Show($"The binding {binding} is already assigned and cannot be changed.", "Key Binding Conflict", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
-    public void ResetKeyBind(KeyboardAction editorAction)
-    {
-        RemoveKeyBind(editorAction);
-        foreach (var binding in IpModernBindings.Where(b => b.Action == editorAction))
-            UserKeyBindings.Add(binding);
-        RefreshSnapToGridKeyCache();
-    }
+    public void ResetKeyBind(KeyboardAction editorAction) =>
+        _keybindRegistry.ResetKeyBind(editorAction);
 
-    public void RemoveKeyBind(KeyboardAction editorAction)
-    {
-        UserKeyBindings.RemoveWhere(x => x.Action == editorAction);
-        RefreshSnapToGridKeyCache();
-    }
+    public void RemoveKeyBind(KeyboardAction editorAction) =>
+        _keybindRegistry.RemoveKeyBind(editorAction);
 
-    public void ResetKeyBinds(bool useClassic)
-    {
-        UserKeyBindings.Clear();
-        foreach (var binding in IpModernBindings)
-            UserKeyBindings.Add(binding);
-        if (useClassic)
-            foreach (var binding in IpClassicBindings)
-                SetKeyBind(binding.Action, binding.Binding, false);
-        RefreshSnapToGridKeyCache();
-    }
+    public void ResetKeyBinds(bool useClassic) =>
+        _keybindRegistry.ResetKeyBinds(useClassic);
 
     public void HandleAction(KeyboardAction action)
     {

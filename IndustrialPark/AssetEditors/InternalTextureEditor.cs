@@ -44,7 +44,9 @@ namespace IndustrialPark.ArchiveEditors
 
         private void InternalTextureEditor_FormClosing(object sender, FormClosingEventArgs e)
         {
+            pictureBox1.Image = null;
             b?.Dispose();
+            b = null;
         }
 
         private new AssetRWTX asset => (AssetRWTX)base.asset;

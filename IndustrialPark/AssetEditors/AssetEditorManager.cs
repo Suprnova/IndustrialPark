@@ -153,15 +153,18 @@ public class AssetEditorManager
 
     public void CloseEditor(Asset asset)
     {
-        for (int i = 0; i < internalEditors.Count; i++)
+        for (int i = internalEditors.Count - 1; i >= 0; i--)
             if (internalEditors[i].GetAsset() == asset)
                 internalEditors[i].Close();
-        for (int i = 0; i < multiInternalEditors.Count; i++)
-            if (multiInternalEditors[i].AssetIDs.Contains(asset.assetID))
+        for (int i = multiInternalEditors.Count - 1; i >= 0; i--)
+        {
+            var multiEditor = multiInternalEditors[i];
+            if (multiEditor.AssetIDs.Contains(asset.assetID))
             {
-                multiInternalEditors[i].Close();
-                multiInternalEditors.RemoveAt(i--);
+                multiEditor.Close();
+                multiInternalEditors.Remove(multiEditor);
             }
+        }
     }
 
     public void OpenMultiAssetEditor(IEnumerable<Asset> list, System.Drawing.Point? location)
@@ -175,6 +178,7 @@ public class AssetEditorManager
             editor.StartPosition = FormStartPosition.Manual;
             editor.Location = new System.Drawing.Point(Math.Max(0, location.Value.X - editor.Size.Width / 2), Math.Max(0, location.Value.Y - editor.Size.Height / 2));
         }
+        editor.FormClosed += (_, _) => multiInternalEditors.Remove(editor);
         multiInternalEditors.Add(editor);
         editor.Show(Program.MainForm);
     }

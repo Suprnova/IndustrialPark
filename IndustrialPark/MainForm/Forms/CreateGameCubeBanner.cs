@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -22,6 +22,15 @@ namespace IndustrialPark
             UpdateFieldsFromBanner(banner);
         }
 
+        private void SetBannerImage(Image newImage)
+        {
+            var previousImage = bannerPictureBox.Image;
+            if (ReferenceEquals(previousImage, newImage))
+                return;
+            bannerPictureBox.Image = newImage;
+            previousImage?.Dispose();
+        }
+
         private void cancelButton_Click(object sender, EventArgs e)
         {
             Close();
@@ -29,7 +38,7 @@ namespace IndustrialPark
 
         private void saveButton_Click(object sender, EventArgs e)
         {
-            Bitmap image = new Bitmap(GameCubeBanner.IMAGE_WIDTH, GameCubeBanner.IMAGE_HEIGHT);
+            using Bitmap image = new Bitmap(GameCubeBanner.IMAGE_WIDTH, GameCubeBanner.IMAGE_HEIGHT);
             bannerPictureBox.DrawToBitmap(image, bannerPictureBox.ClientRectangle);
 
             GameCubeBanner banner = new GameCubeBanner
@@ -44,7 +53,7 @@ namespace IndustrialPark
             
             // Get save location from dialog
             
-            SaveFileDialog dialog = new SaveFileDialog
+            using SaveFileDialog dialog = new SaveFileDialog
             {
                 Filter = "GameCube Banner (*.bnr)|*.bnr",
                 Title = "Save GameCube Banner",
@@ -70,7 +79,7 @@ namespace IndustrialPark
         private void selectImageButton_Click(object sender, EventArgs e)
         {
             // Open file dialog to select image
-            OpenFileDialog dialog = new OpenFileDialog
+            using OpenFileDialog dialog = new OpenFileDialog
             {
                 Filter = "Image Files|*.bmp;*.jpg;*.jpeg;*.png;*.gif;*.tif;*.tiff",
                 Title = "Select an image file"
@@ -84,7 +93,8 @@ namespace IndustrialPark
                 // Update PictureBox with image
                 try
                 {
-                    bannerPictureBox.Image = new Bitmap(dialog.FileName);
+                    using var fileImage = Image.FromFile(dialog.FileName);
+                    SetBannerImage(new Bitmap(fileImage));
                 }
                 catch (Exception ex)
                 {
@@ -108,7 +118,7 @@ namespace IndustrialPark
                 descriptionTextBox.Text = banner.Description;
                     
                 // Convert image to PictureBox
-                bannerPictureBox.Image = banner.Image;
+                SetBannerImage(banner.Image);
                     
                 // Update image path text box
                 imagePathTextBox.Text = filepath;
@@ -141,7 +151,7 @@ namespace IndustrialPark
         {
             // Open file dialog to select BNR file
             
-            OpenFileDialog dialog = new OpenFileDialog
+            using OpenFileDialog dialog = new OpenFileDialog
             {
                 Filter = "GameCube Banner (*.bnr)|*.bnr",
                 Title = "Select a GameCube Banner file"
@@ -192,8 +202,8 @@ namespace IndustrialPark
                     {
                         if (IsSupportedImageFile(extension))
                         {
-                            var image = System.Drawing.Image.FromFile(filePath);
-                            bannerPictureBox.Image = image;
+                            using var image = System.Drawing.Image.FromFile(filePath);
+                            SetBannerImage(new Bitmap(image));
                             imagePathTextBox.Text = filePath;
                         }
                         else if (extension == GameCubeBanner.DEFAULT_FILE_EXTENSION)

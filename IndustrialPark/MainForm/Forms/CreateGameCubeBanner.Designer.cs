@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 
 namespace IndustrialPark
 {
@@ -15,9 +15,16 @@ namespace IndustrialPark
         /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
         protected override void Dispose(bool disposing)
         {
-            if (disposing && (components != null))
+            if (disposing)
             {
-                components.Dispose();
+                if (bannerPictureBox != null)
+                {
+                    var image = bannerPictureBox.Image;
+                    bannerPictureBox.Image = null;
+                    image?.Dispose();
+                }
+
+                components?.Dispose();
             }
 
             base.Dispose(disposing);

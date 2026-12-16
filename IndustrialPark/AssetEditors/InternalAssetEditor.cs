@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Properties;
@@ -268,7 +268,8 @@ public partial class InternalAssetEditor : InternalEditor
     {
         AddRow();
 
-        var toolTip = new ToolTip();
+        components ??= new System.ComponentModel.Container();
+        var toolTip = new ToolTip(components);
         (var button, var menuItem) = AddTool("Bake Rotation", (_, _) =>
         {
             var result = MessageBox.Show(Resources.BakeRotationDescription, "Bake Rotation", MessageBoxButtons.OKCancel);

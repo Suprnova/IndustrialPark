@@ -1330,7 +1330,7 @@ public partial class MainForm : Form
         fog = !AssetFOG.DontRender,
         DolphinPath = RemoteControl.DolphinPath,
         Colors = renderer.colors,
-        UserKeyBindings = [.. UserKeyBindings],
+        UserKeyBindings = _keybindRegistry.GetUserBindings(),
         PersistentNameRepository = Program.NameRepository.Persistent,
     };
 
@@ -1562,14 +1562,29 @@ public partial class MainForm : Form
 
     public void CloseArchiveEditor(ArchiveEditor sender)
     {
+        sender.ChangesMade -= UpdateTitleBar;
+        sender.EditorUpdate -= EditorUpdate;
+        sender.ToolbarStateChanged -= ArchiveEditor_ToolbarStateChanged;
         sender.UnsubscribeFromSelectionChanged(UpdateSelectedAssetStatusBarItem);
         sender.UnsubscribeFromSelectionChanged(gizmoManager.RefreshSelectedAssets);
+
         int index = ArchiveEditors.IndexOf(sender);
-        archiveEditorToolStripMenuItem.DropDownItems.RemoveAt(index + 5);
-        ArchiveEditors.RemoveAt(index);
+        if (index >= 0)
+        {
+            int menuItemIndex = index + 5;
+            if (menuItemIndex < archiveEditorToolStripMenuItem.DropDownItems.Count)
+            {
+                var menuItem = archiveEditorToolStripMenuItem.DropDownItems[menuItemIndex];
+                archiveEditorToolStripMenuItem.DropDownItems.RemoveAt(menuItemIndex);
+                menuItem.Dispose();
+            }
+            ArchiveEditors.RemoveAt(index);
+        }
+
         UpdateSelectedAssetStatusBarItem();
         gizmoManager.RefreshSelectedAssets();
         UpdateToolbarArchives();
+        EditorUpdate();
     }
 
     public void SetCloseAllArchivesEnabled(bool enabled)
@@ -1638,7 +1653,19 @@ public partial class MainForm : Form
 
     public void SetupAssetVisibilityButtons()
     {
+        var itemsToDispose = new List<ToolStripItem>();
+        foreach (ToolStripItem item in assetTypesToolStripMenuItem.DropDownItems)
+        {
+            if (item != enableAllToolStripMenuItem &&
+                item != disableAllToolStripMenuItem &&
+                item != toolStripSeparatorAssetTypes)
+                itemsToDispose.Add(item);
+        }
+
         assetTypesToolStripMenuItem.DropDownItems.Clear();
+        foreach (var item in itemsToDispose)
+            item.Dispose();
+
         assetTypesToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] {
             enableAllToolStripMenuItem,
             disableAllToolStripMenuItem,

@@ -23,6 +23,7 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     private readonly System.Drawing.Color defaultColor;
     private bool programIsChangingStuff = false;
+    private bool isClosingEditor = false;
     public bool Targeted => checkBoxTemplateFocus.Checked;
 
     public Archive archive;
@@ -115,10 +116,13 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (e.CloseReason == CloseReason.WindowsShutDown)
+        if (isClosingEditor ||
+            e.CloseReason == CloseReason.WindowsShutDown ||
+            e.CloseReason == CloseReason.FormOwnerClosing)
+        {
+            base.OnFormClosing(e);
             return;
-        if (e.CloseReason == CloseReason.FormOwnerClosing)
-            return;
+        }
 
         e.Cancel = true;
         Hide();
@@ -256,7 +260,7 @@ public partial class ArchiveEditor : OwnerFocusForm
     {
         PressedKeys.Clear();
         SetCopyButtonText();
-        if (Program.MainForm.TranslucentWhenOutOfFocus && CanFocus && !OwnedForms.Any())
+        if (Program.MainForm?.TranslucentWhenOutOfFocus == true && CanFocus && !OwnedForms.Any())
             Opacity = 0.5f;
     }
 
@@ -370,10 +374,15 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     private void convertArchiveToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        BeginTransaction();
-        if (archive.Transformer.EditPack(out IEnumerable<string> unconvertable))
+        bool converted;
+        IEnumerable<string> unconvertable;
+        using (BeginTransactionScope())
         {
-            EndTransaction();
+            converted = archive.Transformer.EditPack(out unconvertable);
+        }
+
+        if (converted)
+        {
             OnEditorUpdate();
 
             if (unconvertable != null && unconvertable.Any())
@@ -411,10 +420,9 @@ public partial class ArchiveEditor : OwnerFocusForm
         if (renameLayer.ShowDialog() == DialogResult.OK)
         {
             var name = string.IsNullOrWhiteSpace(renameLayer.LayerName) ? null : renameLayer.LayerName;
-            BeginTransaction();
-            if (archive.RenameLayer(index, name))
+            using (BeginTransactionScope())
             {
-                EndTransaction();
+                archive.RenameLayer(index, name);
             }
         }
     }
@@ -708,32 +716,31 @@ public partial class ArchiveEditor : OwnerFocusForm
         progressBar.Show(this);
         progressBar.SetProgressBar(0, archive.Assets.OfType<AssetMODL>().Count(), 1);
 
-        BeginTransaction();
-
-        foreach (var modl in archive.Assets.OfType<AssetMODL>())
+        using (BeginTransactionScope())
         {
-            try
+            foreach (var modl in archive.Assets.OfType<AssetMODL>())
             {
-                modl.BuildCollisionTree(collVer);
-                modl.InvokePropertyChanged(false);
-            }
-            catch (NotSupportedException ex)
-            {
-                progressBar.Close();
-                MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
-            catch (Exception ex)
-            {
-                skipped.Add($"{modl.assetName} | Reason: {ex.Message}");
-            }
-            finally
-            {
-                progressBar.PerformStep(modl.assetName);
+                try
+                {
+                    modl.BuildCollisionTree(collVer);
+                    modl.InvokePropertyChanged(false);
+                }
+                catch (NotSupportedException ex)
+                {
+                    progressBar.Close();
+                    MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    skipped.Add($"{modl.assetName} | Reason: {ex.Message}");
+                }
+                finally
+                {
+                    progressBar.PerformStep(modl.assetName);
+                }
             }
         }
-
-        EndTransaction();
 
         PopulateAssetListAndComboBox();
         if (skipped.Any())
@@ -850,25 +857,21 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     private void buttonArrowUp_Click(object sender, EventArgs e)
     {
-        BeginTransaction();
-
-        var selected = SelectedLayerIndex;
-        if (archive.MoveLayerUp(selected))
+        using (BeginTransactionScope())
         {
-            Invoke(() => SelectedLayerIndex = selected - 1);
-            EndTransaction();
+            var selected = SelectedLayerIndex;
+            if (archive.MoveLayerUp(selected))
+                Invoke(() => SelectedLayerIndex = selected - 1);
         }
     }
 
     private void buttonArrowDown_Click(object sender, EventArgs e)
     {
-        BeginTransaction();
-
-        var selected = SelectedLayerIndex;
-        if (archive.MoveLayerDown(selected))
+        using (BeginTransactionScope())
         {
-            Invoke(() => SelectedLayerIndex = selected + 1);
-            EndTransaction();
+            var selected = SelectedLayerIndex;
+            if (archive.MoveLayerDown(selected))
+                Invoke(() => SelectedLayerIndex = selected + 1);
         }
     }
 
@@ -1264,6 +1267,7 @@ public partial class ArchiveEditor : OwnerFocusForm
     public void BeginTransaction() => TransactionBegin?.Invoke();
     public event Action TransactionEnd;
     public void EndTransaction() => TransactionEnd?.Invoke();
+    public TransactionScope BeginTransactionScope() => new(BeginTransaction, EndTransaction);
     private void AddToCustomSource(Asset asset) => textBoxFindAsset.AutoCompleteCustomSource.Add(asset.assetName);
     private void RemoveFromCustomSource(Asset asset, bool isDisposing) => textBoxFindAsset.AutoCompleteCustomSource.Remove(asset.assetName);
 
@@ -1530,6 +1534,9 @@ public partial class ArchiveEditor : OwnerFocusForm
     public void SubscribeToSelectedAssetsCollectionChanged(Action action) =>
         SubscribeToSelectionChanged(action);
 
+    public void UnsubscribeFromSelectedAssetsCollectionChanged(Action action) =>
+        UnsubscribeFromSelectionChanged(action);
+
     private static readonly HashSet<ErrorReason> errorsToIgnore = [ErrorReason.NoError, ErrorReason.NoData, ErrorReason.SkipBuildTesting];
 
     /// <summary>
@@ -1678,6 +1685,9 @@ public partial class ArchiveEditor : OwnerFocusForm
         findAssetDebounceTimer.Stop();
         CancelPendingSelectionUpdate();
 
+        historyManager?.Dispose();
+        historyManager = null;
+
         if (archive == null)
             return;
         ProgressBar progressBar = null;
@@ -1713,9 +1723,17 @@ public partial class ArchiveEditor : OwnerFocusForm
 
         DisposeArchive(true);
 
-        Program.MainForm.CloseArchiveEditor(this);
-        Program.MainForm.UpdateTitleBar();
-        Close();
+        Program.MainForm?.CloseArchiveEditor(this);
+        Program.MainForm?.UpdateTitleBar();
+        isClosingEditor = true;
+        try
+        {
+            Close();
+        }
+        finally
+        {
+            isClosingEditor = false;
+        }
         OnEditorUpdate();
     }
 
@@ -2116,6 +2134,7 @@ public partial class ArchiveEditor : OwnerFocusForm
         if (!Directory.Exists(path))
             return;
 
+        assetImageList?.Dispose();
         assetImageList = new ImageList
         {
             ImageSize = new Size(20, 20),
@@ -2125,11 +2144,16 @@ public partial class ArchiveEditor : OwnerFocusForm
         foreach (string file in Directory.GetFiles(path, "*.png"))
         {
             string key = Path.GetFileNameWithoutExtension(file);
-            var image = Image.FromFile(file);
+            using var image = Image.FromFile(file);
             if (Program.IsDarkMode)
-                assetImageList.Images.Add(key, InvertImage(image));
+            {
+                using var inverted = InvertImage(image);
+                assetImageList.Images.Add(key, inverted);
+            }
             else
+            {
                 assetImageList.Images.Add(key, image);
+            }
         }
 
         var keysConfig = Path.Combine(path, "Config.ini");
@@ -2714,10 +2738,14 @@ public partial class ArchiveEditor : OwnerFocusForm
         if (archive.AutoLayers)
             return;
 
-        BeginTransaction();
-        if (archive.Transformer.BuildLayers(legacy))
+        bool built;
+        using (BeginTransactionScope())
         {
-            EndTransaction();
+            built = archive.Transformer.BuildLayers(legacy);
+        }
+
+        if (built)
+        {
             PopulateLayerComboBox();
             SelectFirstLayer();
             PopulateAssetListAndComboBox();
@@ -2930,11 +2958,14 @@ public partial class ArchiveEditor : OwnerFocusForm
             {
                 var sounds = SoundService.CreateSounds(archive.Game, archive.Platform, assetType, raw, openFile.FileNames, progressBar.PerformStep);
 
-                BeginTransaction();
-                var assets = archive.ImportSounds(sounds, overwriteSoundsOnImportToolStripMenuItem.Checked);
+                IEnumerable<Asset> assets;
+                using (BeginTransactionScope())
+                {
+                    assets = archive.ImportSounds(sounds, overwriteSoundsOnImportToolStripMenuItem.Checked);
+                }
+
                 if (assets.Any())
                 {
-                    EndTransaction();
                     OnEditorUpdate();
                     comboBoxLayers.SelectedIndex = archive.GetOrCreateLayerOfType(LayerType.SRAM);
                     SetSelectedAssets(assets);
