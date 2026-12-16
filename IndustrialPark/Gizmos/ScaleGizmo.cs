@@ -1,16 +1,11 @@
-﻿using SharpDX;
+using SharpDX;
 using System;
 using System.Collections.Generic;
 
 namespace IndustrialPark.Gizmos
 {
-    public class ScaleGizmo : GizmoBase
+    public class ScaleGizmo(GizmoType type) : GizmoBase(type)
     {
-        public ScaleGizmo(GizmoType type) : base(type)
-        {
-            vertices = new Vector3[Program.Renderer.cubeVertices.Count];
-        }
-
         public void SetPosition(Vector3 Position, float distance, Matrix Rotation)
         {
             distance = Math.Abs(distance / 4f);
@@ -43,8 +38,9 @@ namespace IndustrialPark.Gizmos
         }
 
         public override SharpMesh Mesh => Program.Renderer.Cube;
-        protected override List<Vector3> vertexList => Program.Renderer.cubeVertices;
-        protected override List<RenderWareFile.Triangle> triangleList => Program.Renderer.cubeTriangles;
+        protected override List<Vector3> vertexList => Program.Renderer?.cubeVertices ?? DefaultCubeVertices;
+        protected override List<RenderWareFile.Triangle> triangleList => Program.Renderer?.cubeTriangles ?? DefaultCubeTriangles;
+        protected override BoundingBox LocalBoundingBox => CubeLocalBounds;
         protected override bool drawLine => Type != GizmoType.ScaleAll;
     }
 }

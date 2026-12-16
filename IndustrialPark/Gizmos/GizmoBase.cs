@@ -1,4 +1,5 @@
-﻿using SharpDX;
+using SharpDX;
+using System;
 using System.Collections.Generic;
 
 namespace IndustrialPark.Gizmos
@@ -36,6 +37,21 @@ namespace IndustrialPark.Gizmos
         public static bool UseCones = true;
         public static SharpDX.Direct3D11.Buffer VertexBuffer;
 
+        private static readonly ShapeGeometry DefaultConeShape = WidgetShapes.Cone();
+        private static readonly ShapeGeometry DefaultPyramidShape = WidgetShapes.Pyramid();
+        private static readonly ShapeGeometry DefaultTorusShape = WidgetShapes.Torus();
+        private static readonly ShapeGeometry DefaultCubeShape = WidgetShapes.Box();
+
+        protected static readonly BoundingBox ConeLocalBounds = BoundingBox.FromPoints(DefaultConeShape.Vertices.ToArray());
+        protected static readonly BoundingBox PyramidLocalBounds = BoundingBox.FromPoints(DefaultPyramidShape.Vertices.ToArray());
+        protected static readonly BoundingBox TorusLocalBounds = BoundingBox.FromPoints(DefaultTorusShape.Vertices.ToArray());
+        protected static readonly BoundingBox CubeLocalBounds = BoundingBox.FromPoints(DefaultCubeShape.Vertices.ToArray());
+
+        protected static List<Vector3> DefaultTorusVertices => DefaultTorusShape.Vertices;
+        protected static List<RenderWareFile.Triangle> DefaultTorusTriangles => DefaultTorusShape.Triangles;
+        protected static List<Vector3> DefaultCubeVertices => DefaultCubeShape.Vertices;
+        protected static List<RenderWareFile.Triangle> DefaultCubeTriangles => DefaultCubeShape.Triangles;
+
         public GizmoType Type { get; protected set; }
         public bool isSelected;
         protected Matrix transformMatrix = Matrix.Identity;
@@ -43,8 +59,6 @@ namespace IndustrialPark.Gizmos
 
         public GizmoBase(GizmoType type)
         {
-            vertices = new Vector3[vertexList.Count];
-
             this.Type = type;
 
             switch (type)
@@ -85,69 +99,114 @@ namespace IndustrialPark.Gizmos
             GizmoType.X or GizmoType.MinX or GizmoType.ScaleX or GizmoType.Pitch => Vector3.UnitX,
             GizmoType.Y or GizmoType.MinY or GizmoType.ScaleY or GizmoType.Yaw => Vector3.UnitY,
             GizmoType.Z or GizmoType.MinZ or GizmoType.ScaleZ or GizmoType.Roll => Vector3.UnitZ,
-            _ => throw new System.ArgumentException(),
+            _ => throw new ArgumentException(),
         };
 
         public Vector3 Position { get; protected set; }
 
         public Matrix Rotation { get; protected set; }
 
-        protected Vector3[] vertices;
-
-        public BoundingBox boundingBox;
-
         protected void ResetBounds(Matrix rotation)
         {
-            for (int i = 0; i < vertexList.Count; i++)
-                vertices[i] = Vector3.TransformCoordinate(vertexList[i], transformMatrix);
-            boundingBox = BoundingBox.FromPoints(vertices);
             Position = Vector3.TransformCoordinate(Vector3.Zero, transformMatrix);
             Rotation = rotation;
         }
 
         public virtual SharpMesh Mesh => UseCones ? Program.Renderer.Cone : Program.Renderer.Pyramid;
-        protected virtual List<Vector3> vertexList => UseCones ? Program.Renderer.coneVertices : Program.Renderer.pyramidVertices;
-        protected virtual List<RenderWareFile.Triangle> triangleList => UseCones ? Program.Renderer.coneTriangles : Program.Renderer.pyramidTriangles;
+        protected virtual List<Vector3> vertexList => UseCones
+            ? (Program.Renderer?.coneVertices ?? DefaultConeShape.Vertices)
+            : (Program.Renderer?.pyramidVertices ?? DefaultPyramidShape.Vertices);
+        protected virtual List<RenderWareFile.Triangle> triangleList => UseCones
+            ? (Program.Renderer?.coneTriangles ?? DefaultConeShape.Triangles)
+            : (Program.Renderer?.pyramidTriangles ?? DefaultPyramidShape.Triangles);
+        protected virtual BoundingBox LocalBoundingBox => UseCones ? ConeLocalBounds : PyramidLocalBounds;
 
         protected virtual bool drawLine => true;
+        public bool HasLine => drawLine;
 
         protected RenderData.DefaultRenderData renderData;
-        
-        public void Draw(SharpRenderer renderer, bool isMoving)
+
+        public void DrawMesh(SharpRenderer renderer, bool isMoving)
         {
             renderData.worldViewProjection = transformMatrix * renderer.viewProjection;
             renderData.Color.W = isMoving ? 0.18f : 0.4f;
 
-            renderer.device.SetFillModeSolid();
-            renderer.device.SetCullModeNone();
-            renderer.device.SetBlendStateAlphaBlend();
-            renderer.device.ApplyRasterState();
-            renderer.device.SetDepthStateNone();
-            renderer.device.UpdateAllStates();
+            renderer.basicBuffer.UpdateValue(renderData);
+            Mesh.Draw(renderer.device);
+        }
+
+        public void DrawAxisLine(SharpRenderer renderer, bool isMoving)
+        {
+            renderData.worldViewProjection = lineTransformMatrix * renderer.viewProjection;
+            renderData.Color.W = isMoving ? 0.18f : 0.4f;
 
             renderer.basicBuffer.UpdateValue(renderData);
-            renderer.device.DeviceContext.VertexShader.SetConstantBuffer(0, renderer.basicBuffer.Buffer);
-            renderer.basicShader.Apply();
-
-            Mesh.Draw(renderer.device);
-
-            renderer.device.SetDefaultDepthState();
-
-            if (drawLine)
-                renderer.DrawSpline(VertexBuffer, 2, lineTransformMatrix, renderData.Color, true);
+            renderer.device.DeviceContext.Draw(2, 0);
         }
 
         public float? IntersectsWith(Ray ray)
         {
-            float? smallestDistance = null;
+            if (!TryTransformRayToLocal(ray, transformMatrix, out Ray localRay))
+                return null;
 
-            if (ray.Intersects(ref boundingBox))
-                foreach (RenderWareFile.Triangle t in triangleList)
-                    if (ray.Intersects(ref vertices[t.vertex1], ref vertices[t.vertex2], ref vertices[t.vertex3], out float distance))
-                        if (smallestDistance == null || distance < smallestDistance)
-                            smallestDistance = distance;
+            BoundingBox localBounds = LocalBoundingBox;
+            if (!localRay.Intersects(ref localBounds))
+                return null;
 
-            return smallestDistance;
+            var verts = vertexList;
+            var tris = triangleList;
+            float? smallestLocalDistance = null;
+
+            for (int i = 0; i < tris.Count; i++)
+            {
+                var t = tris[i];
+                Vector3 v1 = verts[t.vertex1];
+                Vector3 v2 = verts[t.vertex2];
+                Vector3 v3 = verts[t.vertex3];
+                if (localRay.Intersects(ref v1, ref v2, ref v3, out float localDistance))
+                {
+                    if (smallestLocalDistance == null || localDistance < smallestLocalDistance.Value)
+                        smallestLocalDistance = localDistance;
+                }
+            }
+
+            if (smallestLocalDistance == null)
+                return null;
+
+            Vector3 localHitPoint = localRay.Position + localRay.Direction * smallestLocalDistance.Value;
+            Vector3 worldHitPoint = Vector3.TransformCoordinate(localHitPoint, transformMatrix);
+            return Vector3.Distance(ray.Position, worldHitPoint);
+        }
+
+        private static bool TryTransformRayToLocal(Ray worldRay, Matrix worldTransform, out Ray localRay)
+        {
+            float determinant = worldTransform.Determinant();
+            if (!float.IsFinite(determinant) || MathF.Abs(determinant) <= 1e-24f)
+            {
+                localRay = default;
+                return false;
+            }
+
+            Matrix.Invert(ref worldTransform, out Matrix inverseTransform);
+            if (!float.IsFinite(inverseTransform.M11) || !float.IsFinite(inverseTransform.M22) ||
+                !float.IsFinite(inverseTransform.M33) || !float.IsFinite(inverseTransform.M44))
+            {
+                localRay = default;
+                return false;
+            }
+
+            Vector3 localOrigin = Vector3.TransformCoordinate(worldRay.Position, inverseTransform);
+            Vector3 localDirection = Vector3.TransformNormal(worldRay.Direction, inverseTransform);
+            float dirLengthSquared = localDirection.LengthSquared();
+            if (!float.IsFinite(dirLengthSquared) || dirLengthSquared <= 1e-24f)
+            {
+                localRay = default;
+                return false;
+            }
+
+            localDirection /= MathF.Sqrt(dirLengthSquared);
+            localRay = new Ray(localOrigin, localDirection);
+            return true;
         }
 
         public float GetDistance(Vector3 other) => Vector3.Distance(Position, other);

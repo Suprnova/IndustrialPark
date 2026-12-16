@@ -1,4 +1,4 @@
-﻿using SharpDX;
+using SharpDX;
 using System.Collections.Generic;
 
 namespace IndustrialPark.Gizmos
@@ -23,8 +23,9 @@ namespace IndustrialPark.Gizmos
         }
 
         public override SharpMesh Mesh => Program.Renderer.Torus;
-        protected override List<RenderWareFile.Triangle> triangleList => Program.Renderer.torusTriangles;
-        protected override List<Vector3> vertexList => Program.Renderer.torusVertices;
+        protected override List<RenderWareFile.Triangle> triangleList => Program.Renderer?.torusTriangles ?? DefaultTorusTriangles;
+        protected override List<Vector3> vertexList => Program.Renderer?.torusVertices ?? DefaultTorusVertices;
+        protected override BoundingBox LocalBoundingBox => TorusLocalBounds;
         protected override bool drawLine => false;
     }
 }
