@@ -369,10 +369,15 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     private void convertArchiveToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        BeginTransaction();
-        if (archive.Transformer.EditPack(out IEnumerable<string> unconvertable))
+        bool converted;
+        IEnumerable<string> unconvertable;
+        using (BeginTransactionScope())
         {
-            EndTransaction();
+            converted = archive.Transformer.EditPack(out unconvertable);
+        }
+
+        if (converted)
+        {
             OnEditorUpdate();
 
             if (unconvertable != null && unconvertable.Any())
@@ -410,10 +415,9 @@ public partial class ArchiveEditor : OwnerFocusForm
         if (renameLayer.ShowDialog() == DialogResult.OK)
         {
             var name = string.IsNullOrWhiteSpace(renameLayer.LayerName) ? null : renameLayer.LayerName;
-            BeginTransaction();
-            if (archive.RenameLayer(index, name))
+            using (BeginTransactionScope())
             {
-                EndTransaction();
+                archive.RenameLayer(index, name);
             }
         }
     }
@@ -707,32 +711,31 @@ public partial class ArchiveEditor : OwnerFocusForm
         progressBar.Show(this);
         progressBar.SetProgressBar(0, archive.Assets.OfType<AssetMODL>().Count(), 1);
 
-        BeginTransaction();
-
-        foreach (var modl in archive.Assets.OfType<AssetMODL>())
+        using (BeginTransactionScope())
         {
-            try
+            foreach (var modl in archive.Assets.OfType<AssetMODL>())
             {
-                modl.BuildCollisionTree(collVer);
-                modl.InvokePropertyChanged(false);
-            }
-            catch (NotSupportedException ex)
-            {
-                progressBar.Close();
-                MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
-            catch (Exception ex)
-            {
-                skipped.Add($"{modl.assetName} | Reason: {ex.Message}");
-            }
-            finally
-            {
-                progressBar.PerformStep(modl.assetName);
+                try
+                {
+                    modl.BuildCollisionTree(collVer);
+                    modl.InvokePropertyChanged(false);
+                }
+                catch (NotSupportedException ex)
+                {
+                    progressBar.Close();
+                    MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    skipped.Add($"{modl.assetName} | Reason: {ex.Message}");
+                }
+                finally
+                {
+                    progressBar.PerformStep(modl.assetName);
+                }
             }
         }
-
-        EndTransaction();
 
         PopulateAssetListAndComboBox();
         if (skipped.Any())
@@ -849,25 +852,21 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     private void buttonArrowUp_Click(object sender, EventArgs e)
     {
-        BeginTransaction();
-
-        var selected = SelectedLayerIndex;
-        if (archive.MoveLayerUp(selected))
+        using (BeginTransactionScope())
         {
-            Invoke(() => SelectedLayerIndex = selected - 1);
-            EndTransaction();
+            var selected = SelectedLayerIndex;
+            if (archive.MoveLayerUp(selected))
+                Invoke(() => SelectedLayerIndex = selected - 1);
         }
     }
 
     private void buttonArrowDown_Click(object sender, EventArgs e)
     {
-        BeginTransaction();
-
-        var selected = SelectedLayerIndex;
-        if (archive.MoveLayerDown(selected))
+        using (BeginTransactionScope())
         {
-            Invoke(() => SelectedLayerIndex = selected + 1);
-            EndTransaction();
+            var selected = SelectedLayerIndex;
+            if (archive.MoveLayerDown(selected))
+                Invoke(() => SelectedLayerIndex = selected + 1);
         }
     }
 
@@ -1263,6 +1262,7 @@ public partial class ArchiveEditor : OwnerFocusForm
     public void BeginTransaction() => TransactionBegin?.Invoke();
     public event Action TransactionEnd;
     public void EndTransaction() => TransactionEnd?.Invoke();
+    public TransactionScope BeginTransactionScope() => new(BeginTransaction, EndTransaction);
     private void AddToCustomSource(Asset asset) => textBoxFindAsset.AutoCompleteCustomSource.Add(asset.assetName);
     private void RemoveFromCustomSource(Asset asset, bool isDisposing) => textBoxFindAsset.AutoCompleteCustomSource.Remove(asset.assetName);
 
@@ -2599,10 +2599,14 @@ public partial class ArchiveEditor : OwnerFocusForm
         if (archive.AutoLayers)
             return;
 
-        BeginTransaction();
-        if (archive.Transformer.BuildLayers(legacy))
+        bool built;
+        using (BeginTransactionScope())
         {
-            EndTransaction();
+            built = archive.Transformer.BuildLayers(legacy);
+        }
+
+        if (built)
+        {
             PopulateLayerComboBox();
             SelectFirstLayer();
             PopulateAssetListAndComboBox();
@@ -2815,11 +2819,14 @@ public partial class ArchiveEditor : OwnerFocusForm
             {
                 var sounds = SoundService.CreateSounds(archive.Game, archive.Platform, assetType, raw, openFile.FileNames, progressBar.PerformStep);
 
-                BeginTransaction();
-                var assets = archive.ImportSounds(sounds, overwriteSoundsOnImportToolStripMenuItem.Checked);
+                IEnumerable<Asset> assets;
+                using (BeginTransactionScope())
+                {
+                    assets = archive.ImportSounds(sounds, overwriteSoundsOnImportToolStripMenuItem.Checked);
+                }
+
                 if (assets.Any())
                 {
-                    EndTransaction();
                     OnEditorUpdate();
                     comboBoxLayers.SelectedIndex = archive.GetOrCreateLayerOfType(LayerType.SRAM);
                     SetSelectedAssets(assets);

@@ -1,4 +1,4 @@
-﻿using IndustrialPark.Archives;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using SharpDX;
@@ -116,16 +116,57 @@ public class ArchiveEditorManager
 
     public void DeleteAssets(IEnumerable<Asset> assets)
     {
-        var beganTransaction = new HashSet<ArchiveEditor>();
+        DeleteAssets(
+            assets,
+            ArchiveEditorContainingAsset,
+            ae => ae.BeginTransactionScope(),
+            (ae, assetIDs) => ae.RemoveAssets(assetIDs));
+    }
+
+    internal static void DeleteAssets<TArchive>(
+        IEnumerable<Asset> assets,
+        Func<Asset, TArchive> resolveArchive,
+        Func<TArchive, IDisposable> beginTransactionScope,
+        Action<TArchive, IReadOnlyList<uint>> removeAssets)
+        where TArchive : class
+    {
+        ArgumentNullException.ThrowIfNull(resolveArchive);
+        ArgumentNullException.ThrowIfNull(beginTransactionScope);
+        ArgumentNullException.ThrowIfNull(removeAssets);
+
+        if (assets == null)
+            return;
+
+        var archiveOrder = new List<TArchive>();
+        var batches = new Dictionary<TArchive, (List<uint> AssetIDs, HashSet<uint> SeenIDs)>();
+
         foreach (var asset in assets)
         {
-            var ae = ArchiveEditorContainingAsset(asset);
-            ae.BeginTransaction();
-            if (beganTransaction.Add(ae))
-                ae.RemoveAssets([asset.assetID]);
+            if (asset == null)
+                continue;
+
+            var archive = resolveArchive(asset);
+            if (archive == null)
+                continue;
+
+            if (!batches.TryGetValue(archive, out var batch))
+            {
+                batch = (new List<uint>(), new HashSet<uint>());
+                batches[archive] = batch;
+                archiveOrder.Add(archive);
+            }
+
+            if (batch.SeenIDs.Add(asset.assetID))
+                batch.AssetIDs.Add(asset.assetID);
         }
-        foreach (var ae in beganTransaction)
-            ae.EndTransaction();
+
+        foreach (var archive in archiveOrder)
+        {
+            using (beginTransactionScope(archive))
+            {
+                removeAssets(archive, batches[archive].AssetIDs);
+            }
+        }
     }
 
     public void DropSelectedAssets()
