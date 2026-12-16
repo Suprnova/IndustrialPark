@@ -121,7 +121,9 @@ public class CustomAssetTypeTests
         try
         {
             var customType = EvilHopExtensions.AssetTypeFromCode("X;Z ");
-            var custom = HipHopFileEnumMapper.CreateAHDR("custom", customType, 0, [1, 2, 3], GameVersion.BFBB, Platform.PlayStation2);
+            byte[] customData = [1, 2, 3];
+            var customAsset = new AssetGeneric("custom", customType, customData);
+
             using var writer = new EndianBinaryWriter(Endianness.Little);
             writer.Write(HipHopFile.Functions.BKDRHash("dynamic"));
             writer.Write((byte)0);
@@ -131,36 +133,38 @@ public class CustomAssetTypeTests
             writer.Write((short)1);
             writer.Write((short)2);
             byte[] dynaData = writer.ToArray();
-            var dyna = HipHopFileEnumMapper.CreateAHDR("dynamic", AssetType.Dynamic, 0, dynaData, GameVersion.BFBB, Platform.PlayStation2);
-            var archive = new Archive(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test", false, false, false);
+            var dynaHeader = HipHopFileEnumMapper.CreateAHDR("dynamic", AssetType.Dynamic, 0, dynaData, GameVersion.BFBB, Platform.PlayStation2);
+            var dynaAsset = AssetService.ConvertHeaderToAsset(dynaHeader, true, out _);
+
+            var archive = new Archive(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test", autoLayers: false, addDefaultAssets: false, subscriptions: false);
             int layer = archive.AddLayer(LayerType.Default);
-            archive.AddNewAsset(custom, layer);
-            archive.AddNewAsset(dyna, layer);
+            archive.AddNewAsset(customAsset, layer);
+            archive.AddNewAsset(dynaAsset, layer);
 
             string path = System.IO.Path.Combine(folder, "test.hip");
             archive.Save(path);
 
-            var readContainer = ArchiveContainerAdapter.Default.Load(path);
-            var readArchive = new Archive(readContainer, path, false, out _);
-            string unpackFolder = System.IO.Path.Combine(folder, "unpacked");
-            readArchive.ExportToIni(unpackFolder);
+            var opened = Archive.Open(path, new ArchiveOpenOptions { Subscriptions = false });
+            Assert.NotNull(opened.Archive);
+            Assert.All(opened.Errors, e => Assert.Equal(ErrorReason.NotImplemented, e.reason));
+            opened.Archive.ExportToIni(System.IO.Path.Combine(folder, "unpacked"));
 
-            string iniPath = System.IO.Path.Combine(unpackFolder, "Settings.ini");
+            string iniPath = System.IO.Path.Combine(folder, "unpacked", "Settings.ini");
             string ini = System.IO.File.ReadAllText(iniPath);
             Assert.Contains(";CustomDyna;", ini);
 
             var imported = ArchiveContainerAdapter.Default.LoadFromIni(iniPath);
-            var importedDyna = Assert.Single(imported.DICT.ATOC.AHDRList, h => h.assetID == dyna.assetID);
+            var importedDyna = Assert.Single(imported.DICT.ATOC.AHDRList, h => h.assetID == dynaAsset.assetID);
             Assert.Equal(HipHopFile.AssetType.CustomDyna, importedDyna.assetType);
             Assert.Equal(dynaData, importedDyna.data);
 
             ArchiveContainerAdapter.Default.Save(imported, path);
             var reread = ArchiveContainerAdapter.Default.Load(path);
-            var customRead = Assert.Single(reread.DICT.ATOC.AHDRList, h => h.assetID == custom.assetID);
-            var dynaRead = Assert.Single(reread.DICT.ATOC.AHDRList, h => h.assetID == dyna.assetID);
+            var customRead = Assert.Single(reread.DICT.ATOC.AHDRList, h => h.assetID == customAsset.assetID);
+            var dynaRead = Assert.Single(reread.DICT.ATOC.AHDRList, h => h.assetID == dynaAsset.assetID);
             Assert.Equal(HipHopFile.AssetType.Custom, customRead.assetType);
             Assert.Equal("X;Z ", customRead.customAssetTypeCode);
-            Assert.Equal(custom.data, customRead.data);
+            Assert.Equal(customData, customRead.data);
             Assert.Equal(HipHopFile.AssetType.CustomDyna, dynaRead.assetType);
             Assert.Equal(dynaData, dynaRead.data);
         }
