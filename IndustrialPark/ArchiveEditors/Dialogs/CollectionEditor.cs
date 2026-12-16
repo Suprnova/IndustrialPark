@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using System;
@@ -88,59 +88,93 @@ namespace IndustrialPark.ArchiveEditors
 
             Text = GetFormTitle();
 
-            listBoxItems.Items.Clear();
-            if (isGenericAssetData)
-                items = items.Cast<GenericAssetDataContainer>().Select(DynamicTypeDescriptor.Create).ToArray();
-            foreach (var item in items)
+            listBoxItems.BeginUpdate();
+            try
             {
-                allItems.Add(item);
-                listBoxItems.Items.Add(item);
+                listBoxItems.Items.Clear();
+                foreach (var item in items)
+                    allItems.Add(WrapItemIfNeeded(item, isGenericAssetData));
+                if (allItems.Count > 0)
+                    listBoxItems.Items.AddRange(allItems.ToArray());
+            }
+            finally
+            {
+                listBoxItems.EndUpdate();
             }
         }
 
-        private int programaticallyChangingSelection = 0;
+        private bool programaticallyChangingSelection = false;
         private bool OK = false;
 
         private Func<object> CreateNewInstance;
+
+        private void UpdatePropertyGridSelection()
+        {
+            propertyGridItem.SelectedObjects = listBoxItems.SelectedItems.Cast<object>().ToArray();
+        }
 
         private void buttonAdd_Click(object sender, EventArgs e)
         {
             var newItem = CreateNewInstance();
             if (newItem != null)
             {
-                var item = DynamicTypeDescriptor.Create(newItem);
+                var item = WrapItemIfNeeded(newItem, isGenericAssetData);
                 allItems.Add(item);
-                listBoxItems.Items.Add(item);
-                listBoxItems.SelectedIndices.Clear();
-                listBoxItems.SelectedIndex = listBoxItems.Items.Count - 1;
+
+                programaticallyChangingSelection = true;
+                listBoxItems.BeginUpdate();
+                try
+                {
+                    listBoxItems.Items.Add(item);
+                    listBoxItems.SelectedIndices.Clear();
+                    listBoxItems.SelectedIndex = listBoxItems.Items.Count - 1;
+                }
+                finally
+                {
+                    listBoxItems.EndUpdate();
+                    programaticallyChangingSelection = false;
+                }
+                UpdatePropertyGridSelection();
             }
         }
 
         private void buttonRemove_Click(object sender, EventArgs e)
         {
-            if (listBoxItems.SelectedIndices.Count > 0)
+            if (listBoxItems.SelectedIndices.Count == 0)
+                return;
+
+            var selection = new List<int>(listBoxItems.SelectedIndices.Count);
+            foreach (int v in listBoxItems.SelectedIndices)
+                selection.Add(v);
+            selection.Sort();
+            int firstSelected = selection[0];
+
+            var removedItems = new HashSet<object>(ReferenceEqualityComparer.Instance);
+
+            programaticallyChangingSelection = true;
+            listBoxItems.BeginUpdate();
+            try
             {
-                listBoxItems.BeginUpdate();
-
-                var selection = new List<int>();
-                foreach (int v in listBoxItems.SelectedIndices)
-                    selection.Add(v);
-                selection.Reverse();
-
-                foreach (int index in selection)
+                listBoxItems.ClearSelected();
+                for (int i = selection.Count - 1; i >= 0; i--)
                 {
-                    int Temp = listBoxItems.SelectedIndices[0];
-                    listBoxItems.ClearSelected();
-                    allItems.RemoveAt(IndexInAllItems(listBoxItems.Items[index]));
+                    int index = selection[i];
+                    removedItems.Add(listBoxItems.Items[index]);
                     listBoxItems.Items.RemoveAt(index);
-                    try
-                    { listBoxItems.SelectedIndex = Temp; }
-                    catch { listBoxItems.SelectedIndex = Temp - 1; }
                 }
 
-                listBoxItems.EndUpdate();
-                listBoxItems_SelectedIndexChanged(sender, e);
+                allItems.RemoveAll(removedItems.Contains);
+
+                if (listBoxItems.Items.Count > 0)
+                    listBoxItems.SelectedIndex = Math.Min(firstSelected, listBoxItems.Items.Count - 1);
             }
+            finally
+            {
+                listBoxItems.EndUpdate();
+                programaticallyChangingSelection = false;
+            }
+
+            UpdatePropertyGridSelection();
         }
 
         private void buttonCopy_Click(object sender, EventArgs e)
@@ -155,29 +189,45 @@ namespace IndustrialPark.ArchiveEditors
         {
             try
             {
+                var pastedItems = new List<object>();
                 if (isGenericAssetData)
                 {
                     var clipboard = JsonConvert.DeserializeObject<byte[][]>(Clipboard.GetText());
-                    listBoxItems.SelectedIndices.Clear();
+                    if (clipboard == null)
+                        throw new InvalidOperationException("Clipboard does not contain valid items.");
                     foreach (var item in clipboard)
-                    {
-                        var instance = DynamicTypeDescriptor.Create(CreatePastedInstance(item));
-                        allItems.Add(instance);
-                        listBoxItems.Items.Add(instance);
-                        listBoxItems.SetSelected(listBoxItems.Items.Count - 1, true);
-                    }
+                        pastedItems.Add(WrapItemIfNeeded(CreatePastedInstance(item), true));
                 }
                 else
                 {
                     var clipboard = (IEnumerable)JsonConvert.DeserializeObject(Clipboard.GetText(), typeof(IEnumerable<>).MakeGenericType(type));
-                    listBoxItems.SelectedIndices.Clear();
+                    if (clipboard == null)
+                        throw new InvalidOperationException("Clipboard does not contain valid items.");
                     foreach (var item in clipboard)
+                        pastedItems.Add(item);
+                }
+
+                programaticallyChangingSelection = true;
+                listBoxItems.BeginUpdate();
+                try
+                {
+                    listBoxItems.SelectedIndices.Clear();
+                    if (pastedItems.Count > 0)
                     {
-                        allItems.Add(item);
-                        listBoxItems.Items.Add(item);
-                        listBoxItems.SetSelected(listBoxItems.Items.Count - 1, true);
+                        int startIndex = listBoxItems.Items.Count;
+                        allItems.AddRange(pastedItems);
+                        listBoxItems.Items.AddRange(pastedItems.ToArray());
+                        for (int i = startIndex; i < listBoxItems.Items.Count; i++)
+                            listBoxItems.SetSelected(i, true);
                     }
                 }
+                finally
+                {
+                    listBoxItems.EndUpdate();
+                    programaticallyChangingSelection = false;
+                }
+
+                UpdatePropertyGridSelection();
             }
             catch (Exception ex)
             {
@@ -187,12 +237,9 @@ namespace IndustrialPark.ArchiveEditors
 
         private void listBoxItems_SelectedIndexChanged(object sender, EventArgs e)
         {
-            if (programaticallyChangingSelection > 0)
-            {
-                programaticallyChangingSelection--;
+            if (programaticallyChangingSelection)
                 return;
-            }
-            propertyGridItem.SelectedObjects = listBoxItems.SelectedItems.Cast<object>().ToArray();
+            UpdatePropertyGridSelection();
         }
 
         public void SwapItems(int index1, int index2)
@@ -210,22 +257,48 @@ namespace IndustrialPark.ArchiveEditors
 
         private int IndexInAllItems(object item) => allItems.FindIndex(x => ReferenceEquals(x, item));
 
+        internal static List<object> FilterItems(IReadOnlyList<object> items, string searchText)
+        {
+            string search = searchText?.Trim() ?? string.Empty;
+            var filtered = new List<object>(items.Count);
+            for (int i = 0; i < items.Count; i++)
+            {
+                var item = items[i];
+                if (search.Length == 0 || (item?.ToString()?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false))
+                    filtered.Add(item);
+            }
+            return filtered;
+        }
+
         private void textBoxSearch_TextChanged(object sender, EventArgs e)
         {
-            var selected = listBoxItems.SelectedItems.Cast<object>().ToList();
-            string search = textBoxSearch.Text.Trim();
+            var selected = new HashSet<object>(ReferenceEqualityComparer.Instance);
+            foreach (var item in listBoxItems.SelectedItems)
+                selected.Add(item);
 
+            var filtered = FilterItems(allItems, textBoxSearch.Text);
+
+            programaticallyChangingSelection = true;
             listBoxItems.BeginUpdate();
-            listBoxItems.Items.Clear();
-            foreach (var item in allItems)
-                if (search.Length == 0 || item.ToString().Contains(search, StringComparison.OrdinalIgnoreCase))
-                    listBoxItems.Items.Add(item);
-            for (int i = 0; i < listBoxItems.Items.Count; i++)
-                if (selected.Any(x => ReferenceEquals(x, listBoxItems.Items[i])))
-                    listBoxItems.SetSelected(i, true);
-            listBoxItems.EndUpdate();
+            try
+            {
+                listBoxItems.Items.Clear();
+                if (filtered.Count > 0)
+                    listBoxItems.Items.AddRange(filtered.ToArray());
+                if (selected.Count > 0)
+                {
+                    for (int i = 0; i < filtered.Count; i++)
+                        if (selected.Contains(filtered[i]))
+                            listBoxItems.SetSelected(i, true);
+                }
+            }
+            finally
+            {
+                listBoxItems.EndUpdate();
+                programaticallyChangingSelection = false;
+            }
 
-            propertyGridItem.SelectedObjects = listBoxItems.SelectedItems.Cast<object>().ToArray();
+            UpdatePropertyGridSelection();
         }
 
         // pressing Enter in the search box shouldn't trigger the OK button and close the dialog
@@ -234,36 +307,64 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonArrowUp_Click(object sender, EventArgs e)
         {
+            if (listBoxItems.SelectedIndices.Count == 0)
+                return;
+
             var selectedIndices = listBoxItems.SelectedIndices.Cast<int>().ToList();
-            programaticallyChangingSelection++;
-            listBoxItems.ClearSelected();
-            foreach (var i in selectedIndices)
+            programaticallyChangingSelection = true;
+            listBoxItems.BeginUpdate();
+            try
             {
-                if (i <= 0)
+                listBoxItems.ClearSelected();
+                foreach (var i in selectedIndices)
                 {
-                    listBoxItems.SelectedIndices.Add(0);
-                    continue;
+                    if (i <= 0)
+                    {
+                        listBoxItems.SelectedIndices.Add(0);
+                        continue;
+                    }
+                    SwapItems(i, i - 1);
+                    listBoxItems.SelectedIndices.Add(Math.Max(i - 1, 0));
                 }
-                SwapItems(i, i - 1);
-                listBoxItems.SelectedIndices.Add(Math.Max(i - 1, 0));
             }
+            finally
+            {
+                listBoxItems.EndUpdate();
+                programaticallyChangingSelection = false;
+            }
+
+            UpdatePropertyGridSelection();
         }
 
         private void buttonArrowDown_Click(object sender, EventArgs e)
         {
+            if (listBoxItems.SelectedIndices.Count == 0)
+                return;
+
             var selectedIndices = listBoxItems.SelectedIndices.Cast<int>().Reverse().ToList();
-            programaticallyChangingSelection++;
-            listBoxItems.ClearSelected();
-            foreach (var i in selectedIndices)
+            programaticallyChangingSelection = true;
+            listBoxItems.BeginUpdate();
+            try
             {
-                if (i >= listBoxItems.Items.Count - 1)
+                listBoxItems.ClearSelected();
+                foreach (var i in selectedIndices)
                 {
-                    listBoxItems.SelectedIndices.Add(listBoxItems.Items.Count - 1);
-                    continue;
+                    if (i >= listBoxItems.Items.Count - 1)
+                    {
+                        listBoxItems.SelectedIndices.Add(listBoxItems.Items.Count - 1);
+                        continue;
+                    }
+                    SwapItems(i, i + 1);
+                    listBoxItems.SelectedIndices.Add(Math.Min(i + 1, listBoxItems.Items.Count - 1));
                 }
-                SwapItems(i, i + 1);
-                listBoxItems.SelectedIndices.Add(Math.Min(i + 1, listBoxItems.Items.Count - 1));
             }
+            finally
+            {
+                listBoxItems.EndUpdate();
+                programaticallyChangingSelection = false;
+            }
+
+            UpdatePropertyGridSelection();
         }
 
         private void buttonCancel_Click(object sender, EventArgs e)
@@ -279,16 +380,25 @@ namespace IndustrialPark.ArchiveEditors
 
         private void propertyGridItem_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
         {
+            if (listBoxItems.SelectedIndices.Count == 0)
+                return;
+
             var selectedIndices = listBoxItems.SelectedIndices.Cast<int>().ToList();
-            programaticallyChangingSelection++;
-            listBoxItems.SelectedIndices.Clear();
-            foreach (int i in selectedIndices)
+            programaticallyChangingSelection = true;
+            listBoxItems.BeginUpdate();
+            try
             {
-                programaticallyChangingSelection++;
-                listBoxItems.Items[i] = listBoxItems.Items[i];
+                listBoxItems.SelectedIndices.Clear();
+                foreach (int i in selectedIndices)
+                    listBoxItems.Items[i] = listBoxItems.Items[i];
+                foreach (var i in selectedIndices)
+                    listBoxItems.SetSelected(i, true);
             }
-            foreach (var i in selectedIndices)
-                listBoxItems.SetSelected(i, true);
+            finally
+            {
+                listBoxItems.EndUpdate();
+                programaticallyChangingSelection = false;
+            }
         }
 
         private string GetFormTitle()
@@ -299,21 +409,31 @@ namespace IndustrialPark.ArchiveEditors
             return result + " Collection Editor";
         }
 
-        private object CreateNewInstanceDefault()
+        internal static object CreateDefaultItem(Type type, GameVersion game)
         {
             if (type == typeof(PipeInfo))
                 return PipeInfo.Create(game);
+
+            bool isGenericAssetData = typeof(GenericAssetDataContainer).IsAssignableFrom(type);
             ConstructorInfo constructor = isGenericAssetData
                 ? type.GetConstructor([typeof(GameVersion)]) ?? type.GetConstructor(Type.EmptyTypes)
                 : type.GetConstructor(Type.EmptyTypes);
             if (constructor != null)
             {
                 object[] args = constructor.GetParameters().Length == 0 ? [] : [game];
-                var instance = constructor.Invoke(args);
-                return instance;
+                return constructor.Invoke(args);
             }
+
+            if (type.IsValueType)
+                return Activator.CreateInstance(type);
+
             throw new ArgumentException("Unable to create new item of type.");
         }
+
+        internal static object WrapItemIfNeeded(object item, bool isGenericAssetData) =>
+            isGenericAssetData ? DynamicTypeDescriptor.Create(item) : item;
+
+        private object CreateNewInstanceDefault() => CreateDefaultItem(type, game);
 
         private object CreatePastedInstance(byte[] item)
         {

@@ -2,6 +2,7 @@ using HipHopFile;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -12,7 +13,40 @@ namespace IndustrialPark.ArchiveEditors
     public partial class LinkEditor : Form
     {
         private readonly uint thisAssetID;
+        private readonly LinkType linkType;
         private GameVersion game;
+
+        private static readonly ConcurrentDictionary<Type, (object[] Values, AutoCompleteStringCollection AutoComplete)> cachedEventEnums = new();
+
+        internal static Type GetEventEnumType(GameVersion game) =>
+            game == GameVersion.N100F ? typeof(EventScooby) :
+            game == GameVersion.BFBB ? typeof(EventBFBB) :
+            game.IsIncrediblesOrTssm() ? typeof(EventTSSM) :
+            game == GameVersion.ROTU ? typeof(EventROTU) :
+            typeof(EventRatProto);
+
+        internal static (object[] Values, AutoCompleteStringCollection AutoComplete) GetEventEnumCache(GameVersion game)
+        {
+            Type enumType = GetEventEnumType(game);
+            return cachedEventEnums.GetOrAdd(enumType, static type =>
+            {
+                Array rawValues = Enum.GetValues(type);
+                var values = new object[rawValues.Length];
+                var names = new string[rawValues.Length];
+                for (int i = 0; i < rawValues.Length; i++)
+                {
+                    object value = rawValues.GetValue(i);
+                    values[i] = value;
+                    names[i] = value.ToString();
+                }
+
+                var autoComplete = new AutoCompleteStringCollection();
+                if (names.Length > 0)
+                    autoComplete.AddRange(names);
+
+                return (values, autoComplete);
+            });
+        }
 
         private static AutoCompleteStringCollection cachedSourceObjects;
         private static AutoCompleteStringCollection cachedSourceAll;
@@ -115,6 +149,7 @@ namespace IndustrialPark.ArchiveEditors
             InitializeComponent();
 
             this.thisAssetID = thisAssetID;
+            this.linkType = linkType;
 
             bgColor = textBoxTargetAsset.BackColor;
             foreach (TextBox textBox in new[] { textBoxTargetAsset, textBoxArgumentAsset, textBoxSourceCheckOrFlags,
@@ -163,13 +198,26 @@ namespace IndustrialPark.ArchiveEditors
 
             this.game = game;
 
-            var eventAutoCompleteCollection = new AutoCompleteStringCollection();
+            var (eventValues, eventAutoCompleteCollection) = GetEventEnumCache(game);
 
-            foreach (var o in Enum.GetValues(game == GameVersion.N100F ? typeof(EventScooby) : game == GameVersion.BFBB ? typeof(EventBFBB) : game.IsIncrediblesOrTssm() ? typeof(EventTSSM) : game == GameVersion.ROTU ? typeof(EventROTU) : typeof(EventRatProto)))
+            comboRecieveEvent.BeginUpdate();
+            try
             {
-                eventAutoCompleteCollection.Add(o.ToString());
-                comboRecieveEvent.Items.Add(o);
-                comboSendEvent.Items.Add(o);
+                comboRecieveEvent.Items.AddRange(eventValues);
+            }
+            finally
+            {
+                comboRecieveEvent.EndUpdate();
+            }
+
+            comboSendEvent.BeginUpdate();
+            try
+            {
+                comboSendEvent.Items.AddRange(eventValues);
+            }
+            finally
+            {
+                comboSendEvent.EndUpdate();
             }
 
             comboRecieveEvent.AutoCompleteCustomSource = eventAutoCompleteCollection;
@@ -179,8 +227,22 @@ namespace IndustrialPark.ArchiveEditors
             comboSendEvent.AutoCompleteMode = AutoCompleteMode.Suggest;
             comboSendEvent.AutoCompleteSource = AutoCompleteSource.CustomSource;
 
-            foreach (var assetEvent in events)
-                listBoxLinks.Items.Add(assetEvent.Clone());
+            if (events.Length > 0)
+            {
+                var clonedLinks = new object[events.Length];
+                for (int i = 0; i < events.Length; i++)
+                    clonedLinks[i] = events[i].Clone();
+
+                listBoxLinks.BeginUpdate();
+                try
+                {
+                    listBoxLinks.Items.AddRange(clonedLinks);
+                }
+                finally
+                {
+                    listBoxLinks.EndUpdate();
+                }
+            }
 
             Activated += (_, _) => UpdateReferenceColors();
         }
@@ -190,6 +252,8 @@ namespace IndustrialPark.ArchiveEditors
             textBoxTargetAsset.AutoCompleteCustomSource = null;
             textBoxArgumentAsset.AutoCompleteCustomSource = null;
             textBoxSourceCheckOrFlags.AutoCompleteCustomSource = null;
+            comboRecieveEvent.AutoCompleteCustomSource = null;
+            comboSendEvent.AutoCompleteCustomSource = null;
             base.OnFormClosed(e);
         }
 
@@ -225,7 +289,7 @@ namespace IndustrialPark.ArchiveEditors
                 return;
             UpdateReferenceColor(textBoxTargetAsset);
             UpdateReferenceColor(textBoxArgumentAsset);
-            if (LinkListEditor.LinkType == LinkType.Normal)
+            if (linkType == LinkType.Normal)
                 UpdateReferenceColor(textBoxSourceCheckOrFlags);
             if (checkBoxHex.Checked)
             {
@@ -248,20 +312,26 @@ namespace IndustrialPark.ArchiveEditors
             ResetReferenceDisplay(textBox);
             try
             {
-                bool missing = AssetReferenceDisplay.IsMissing(GetAssetID(textBox.Text));
-                textBox.BackColor = missing ? AssetReferenceDisplay.MissingBackColor : bgColor;
-                if (missing)
-                {
-                    textBox.ForeColor = AssetReferenceDisplay.MissingForeColor;
-                    if (referenceDefaults.TryGetValue(textBox, out (Color ForeColor, string ToolTip) value))
-                        toolTip1.SetToolTip(textBox, value.ToolTip + '\n' + AssetReferenceDisplay.MissingToolTip);
-                    else
-                        toolTip1.SetToolTip(textBox, AssetReferenceDisplay.MissingToolTip);
-                }
+                UpdateReferenceColor(textBox, GetAssetID(textBox.Text));
             }
             catch (Exception ex) when (ex is FormatException or OverflowException)
             {
                 textBox.BackColor = Color.Red;
+            }
+        }
+
+        private void UpdateReferenceColor(TextBox textBox, AssetID assetID)
+        {
+            ResetReferenceDisplay(textBox);
+            bool missing = AssetReferenceDisplay.IsMissing(assetID);
+            textBox.BackColor = missing ? AssetReferenceDisplay.MissingBackColor : bgColor;
+            if (missing)
+            {
+                textBox.ForeColor = AssetReferenceDisplay.MissingForeColor;
+                if (referenceDefaults.TryGetValue(textBox, out (Color ForeColor, string ToolTip) value))
+                    toolTip1.SetToolTip(textBox, value.ToolTip + '\n' + AssetReferenceDisplay.MissingToolTip);
+                else
+                    toolTip1.SetToolTip(textBox, AssetReferenceDisplay.MissingToolTip);
             }
         }
 
@@ -274,32 +344,87 @@ namespace IndustrialPark.ArchiveEditors
 
         private string GetAssetName(AssetID assetID) => HexUIntTypeConverter.StringFromAssetID(assetID);
 
-        private AssetID GetAssetID(string assetName)
+        internal static AssetID ParseAssetID(string assetName)
         {
             if (HexUIntTypeConverter.Legacy)
                 return Convert.ToUInt32(assetName, 16);
             return HexUIntTypeConverter.AssetIDFromString(assetName);
         }
 
+        internal static int ParseLinkFlags(string text) => Convert.ToInt32(text);
+
+        internal static float ParseLinkFloatParameter(string text) => float.Parse(text);
+
+        private AssetID GetAssetID(string assetName) => ParseAssetID(assetName);
+
+        internal static void NormalizePastedLink(Link link, LinkType linkType)
+        {
+            if (linkType == LinkType.Normal)
+            {
+                link.Time = 0;
+                link.Flags = 0;
+            }
+            else
+            {
+                link.EventReceiveID = 0;
+                if (linkType == LinkType.Progress)
+                    link.Flags = 0;
+                else if (linkType == LinkType.TimedRotu)
+                    link.Enabled = true;
+            }
+        }
+
         private void buttonAdd_Click(object sender, EventArgs e)
         {
-            listBoxLinks.Items.Add(new Link(game));
-            listBoxLinks.SelectedIndices.Clear();
-            listBoxLinks.SelectedIndex = listBoxLinks.Items.Count - 1;
+            bool prevShouldUpdate = ListBoxShouldUpdate;
+            ListBoxShouldUpdate = false;
+            listBoxLinks.BeginUpdate();
+            try
+            {
+                listBoxLinks.Items.Add(new Link(game));
+                listBoxLinks.SelectedIndices.Clear();
+                listBoxLinks.SelectedIndex = listBoxLinks.Items.Count - 1;
+            }
+            finally
+            {
+                listBoxLinks.EndUpdate();
+                ListBoxShouldUpdate = prevShouldUpdate;
+            }
+
+            listBoxEvents_SelectedIndexChanged(sender, e);
         }
 
         private void buttonRemove_Click(object sender, EventArgs e)
         {
-            int prev = listBoxLinks.SelectedIndex;
-            for (int i = 0; i < listBoxLinks.Items.Count; i++)
-                if (listBoxLinks.SelectedItems.Contains(listBoxLinks.Items[i]))
-                {
-                    listBoxLinks.Items.RemoveAt(i);
-                    i--;
-                }
+            if (listBoxLinks.SelectedIndices.Count == 0)
+                return;
 
-            listBoxLinks.SelectedIndices.Clear();
-            listBoxLinks.SelectedIndex = Math.Max(-1, prev - 1);
+            int prev = listBoxLinks.SelectedIndex;
+            var indices = new List<int>(listBoxLinks.SelectedIndices.Count);
+            foreach (int i in listBoxLinks.SelectedIndices)
+                indices.Add(i);
+            indices.Sort();
+
+            bool prevShouldUpdate = ListBoxShouldUpdate;
+            ListBoxShouldUpdate = false;
+            listBoxLinks.BeginUpdate();
+            try
+            {
+                for (int i = indices.Count - 1; i >= 0; i--)
+                    listBoxLinks.Items.RemoveAt(indices[i]);
+
+                listBoxLinks.SelectedIndices.Clear();
+                int nextIndex = Math.Min(prev - 1, listBoxLinks.Items.Count - 1);
+                if (nextIndex >= 0)
+                    listBoxLinks.SelectedIndex = nextIndex;
+            }
+            finally
+            {
+                listBoxLinks.EndUpdate();
+                ListBoxShouldUpdate = prevShouldUpdate;
+            }
+
+            listBoxEvents_SelectedIndexChanged(sender, e);
         }
 
         private void buttonCopy_Click(object sender, EventArgs e)
@@ -315,27 +440,33 @@ namespace IndustrialPark.ArchiveEditors
             try
             {
                 var links = JsonConvert.DeserializeObject<List<Link>>(Clipboard.GetText());
+                if (links == null)
+                    throw new InvalidOperationException("Clipboard does not contain valid links.");
 
-                listBoxLinks.SelectedIndices.Clear();
                 foreach (var link in links)
-                {
-                    if (LinkListEditor.LinkType == LinkType.Normal)
-                    {
-                        link.Time = 0;
-                        link.Flags = 0;
-                    }
-                    else
-                    {
-                        link.EventReceiveID = 0;
-                        if (LinkListEditor.LinkType == LinkType.Progress)
-                            link.Flags = 0;
-                        else if (LinkListEditor.LinkType == LinkType.TimedRotu)
-                            link.Enabled = true;
-                    }
+                    NormalizePastedLink(link, linkType);
 
-                    listBoxLinks.Items.Add(link);
-                    listBoxLinks.SetSelected(listBoxLinks.Items.Count - 1, true);
+                bool prevShouldUpdate = ListBoxShouldUpdate;
+                ListBoxShouldUpdate = false;
+                listBoxLinks.BeginUpdate();
+                try
+                {
+                    listBoxLinks.SelectedIndices.Clear();
+                    if (links.Count > 0)
+                    {
+                        int startIndex = listBoxLinks.Items.Count;
+                        listBoxLinks.Items.AddRange(links.Cast<object>().ToArray());
+                        for (int i = startIndex; i < listBoxLinks.Items.Count; i++)
+                            listBoxLinks.SetSelected(i, true);
+                    }
                 }
+                finally
+                {
+                    listBoxLinks.EndUpdate();
+                    ListBoxShouldUpdate = prevShouldUpdate;
+                }
+
+                listBoxEvents_SelectedIndexChanged(sender, e);
             }
             catch (Exception ex)
             {
@@ -360,11 +491,11 @@ namespace IndustrialPark.ArchiveEditors
                     textBoxTargetAsset.Text = GetAssetName(assetEvent.TargetAsset);
                     textBoxArgumentAsset.Text = GetAssetName(assetEvent.ArgumentAsset);
 
-                    if (LinkListEditor.LinkType == LinkType.Progress)
+                    if (linkType == LinkType.Progress)
                         textBoxSourceCheckOrFlags.Text = assetEvent.Flags.ToString();
-                    else if (LinkListEditor.LinkType == LinkType.TimedRotu)
+                    else if (linkType == LinkType.TimedRotu)
                         enabledcheckBox.Checked = assetEvent.Enabled;
-                    else if (LinkListEditor.LinkType == LinkType.Normal)
+                    else if (linkType == LinkType.Normal)
                         textBoxSourceCheckOrFlags.Text = GetAssetName(assetEvent.SourceCheckAsset);
                     else
                         textBoxSourceCheckOrFlags.Text = "";
@@ -467,10 +598,11 @@ namespace IndustrialPark.ArchiveEditors
 
                 try
                 {
+                    AssetID targetAsset = GetAssetID(textBoxTargetAsset.Text);
                     foreach (int i in listBoxLinks.SelectedIndices)
-                        ((Link)listBoxLinks.Items[i]).TargetAsset = GetAssetID(textBoxTargetAsset.Text);
+                        ((Link)listBoxLinks.Items[i]).TargetAsset = targetAsset;
                     SetListBoxUpdate();
-                    UpdateReferenceColor(textBoxTargetAsset);
+                    UpdateReferenceColor(textBoxTargetAsset, targetAsset);
                 }
                 catch
                 {
@@ -487,9 +619,10 @@ namespace IndustrialPark.ArchiveEditors
 
                 try
                 {
+                    AssetID argumentAsset = GetAssetID(textBoxArgumentAsset.Text);
                     foreach (int i in listBoxLinks.SelectedIndices)
-                        ((Link)listBoxLinks.Items[i]).ArgumentAsset = GetAssetID(textBoxArgumentAsset.Text);
-                    UpdateReferenceColor(textBoxArgumentAsset);
+                        ((Link)listBoxLinks.Items[i]).ArgumentAsset = argumentAsset;
+                    UpdateReferenceColor(textBoxArgumentAsset, argumentAsset);
                 }
                 catch
                 {
@@ -506,14 +639,18 @@ namespace IndustrialPark.ArchiveEditors
 
                 try
                 {
-                    if (LinkListEditor.LinkType == LinkType.Progress)
-                        foreach (int i in listBoxLinks.SelectedIndices)
-                            ((Link)listBoxLinks.Items[i]).Flags = Convert.ToInt32(textBoxSourceCheckOrFlags.Text);
-                    else if (LinkListEditor.LinkType == LinkType.Normal)
+                    if (linkType == LinkType.Progress)
                     {
+                        int flags = ParseLinkFlags(textBoxSourceCheckOrFlags.Text);
                         foreach (int i in listBoxLinks.SelectedIndices)
-                            ((Link)listBoxLinks.Items[i]).SourceCheckAsset = GetAssetID(textBoxSourceCheckOrFlags.Text);
-                        UpdateReferenceColor(textBoxSourceCheckOrFlags);
+                            ((Link)listBoxLinks.Items[i]).Flags = flags;
+                    }
+                    else if (linkType == LinkType.Normal)
+                    {
+                        AssetID sourceCheckAsset = GetAssetID(textBoxSourceCheckOrFlags.Text);
+                        foreach (int i in listBoxLinks.SelectedIndices)
+                            ((Link)listBoxLinks.Items[i]).SourceCheckAsset = sourceCheckAsset;
+                        UpdateReferenceColor(textBoxSourceCheckOrFlags, sourceCheckAsset);
                     }
                 }
                 catch
@@ -593,7 +730,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void textBoxSourceCheck_Leave(object sender, EventArgs e)
         {
-            if (listBoxLinks.SelectedItems.Count == 1 && LinkListEditor.LinkType == LinkType.Normal)
+            if (listBoxLinks.SelectedItems.Count == 1 && linkType == LinkType.Normal)
             {
                 ProgramIsChangingStuff = true;
                 textBoxSourceCheckOrFlags.Text = GetAssetName(((Link)listBoxLinks.Items[listBoxLinks.SelectedIndex]).SourceCheckAsset);
@@ -634,15 +771,21 @@ namespace IndustrialPark.ArchiveEditors
             {
                 try
                 {
-                    foreach (int i in listBoxLinks.SelectedIndices)
-                        if (checkBoxHex.Checked)
-                            ((Link)listBoxLinks.Items[i]).Parameter1 = GetAssetID(textBox1.Text);
-                        else
-                            ((Link)listBoxLinks.Items[i]).FloatParameter1 = float.Parse(textBox1.Text);
-
-                    SetListBoxUpdate();
                     if (checkBoxHex.Checked)
-                        UpdateReferenceColor(textBox1);
+                    {
+                        AssetID value = GetAssetID(textBox1.Text);
+                        foreach (int i in listBoxLinks.SelectedIndices)
+                            ((Link)listBoxLinks.Items[i]).Parameter1 = value;
+                        SetListBoxUpdate();
+                        UpdateReferenceColor(textBox1, value);
+                    }
+                    else
+                    {
+                        float value = ParseLinkFloatParameter(textBox1.Text);
+                        foreach (int i in listBoxLinks.SelectedIndices)
+                            ((Link)listBoxLinks.Items[i]).FloatParameter1 = value;
+                        SetListBoxUpdate();
+                    }
                 }
                 catch
                 {
@@ -659,15 +802,21 @@ namespace IndustrialPark.ArchiveEditors
             {
                 try
                 {
-                    foreach (int i in listBoxLinks.SelectedIndices)
-                        if (checkBoxHex.Checked)
-                            ((Link)listBoxLinks.Items[i]).Parameter2 = GetAssetID(textBox2.Text);
-                        else
-                            ((Link)listBoxLinks.Items[i]).FloatParameter2 = float.Parse(textBox2.Text);
-
-                    SetListBoxUpdate();
                     if (checkBoxHex.Checked)
-                        UpdateReferenceColor(textBox2);
+                    {
+                        AssetID value = GetAssetID(textBox2.Text);
+                        foreach (int i in listBoxLinks.SelectedIndices)
+                            ((Link)listBoxLinks.Items[i]).Parameter2 = value;
+                        SetListBoxUpdate();
+                        UpdateReferenceColor(textBox2, value);
+                    }
+                    else
+                    {
+                        float value = ParseLinkFloatParameter(textBox2.Text);
+                        foreach (int i in listBoxLinks.SelectedIndices)
+                            ((Link)listBoxLinks.Items[i]).FloatParameter2 = value;
+                        SetListBoxUpdate();
+                    }
                 }
                 catch
                 {
@@ -684,15 +833,21 @@ namespace IndustrialPark.ArchiveEditors
             {
                 try
                 {
-                    foreach (int i in listBoxLinks.SelectedIndices)
-                        if (checkBoxHex.Checked)
-                            ((Link)listBoxLinks.Items[i]).Parameter3 = GetAssetID(textBox3.Text);
-                        else
-                            ((Link)listBoxLinks.Items[i]).FloatParameter3 = float.Parse(textBox3.Text);
-
-                    SetListBoxUpdate();
                     if (checkBoxHex.Checked)
-                        UpdateReferenceColor(textBox3);
+                    {
+                        AssetID value = GetAssetID(textBox3.Text);
+                        foreach (int i in listBoxLinks.SelectedIndices)
+                            ((Link)listBoxLinks.Items[i]).Parameter3 = value;
+                        SetListBoxUpdate();
+                        UpdateReferenceColor(textBox3, value);
+                    }
+                    else
+                    {
+                        float value = ParseLinkFloatParameter(textBox3.Text);
+                        foreach (int i in listBoxLinks.SelectedIndices)
+                            ((Link)listBoxLinks.Items[i]).FloatParameter3 = value;
+                        SetListBoxUpdate();
+                    }
                 }
                 catch
                 {
@@ -709,15 +864,21 @@ namespace IndustrialPark.ArchiveEditors
             {
                 try
                 {
-                    foreach (int i in listBoxLinks.SelectedIndices)
-                        if (checkBoxHex.Checked)
-                            ((Link)listBoxLinks.Items[i]).Parameter4 = GetAssetID(textBox4.Text);
-                        else
-                            ((Link)listBoxLinks.Items[i]).FloatParameter4 = float.Parse(textBox4.Text);
-
-                    SetListBoxUpdate();
                     if (checkBoxHex.Checked)
-                        UpdateReferenceColor(textBox4);
+                    {
+                        AssetID value = GetAssetID(textBox4.Text);
+                        foreach (int i in listBoxLinks.SelectedIndices)
+                            ((Link)listBoxLinks.Items[i]).Parameter4 = value;
+                        SetListBoxUpdate();
+                        UpdateReferenceColor(textBox4, value);
+                    }
+                    else
+                    {
+                        float value = ParseLinkFloatParameter(textBox4.Text);
+                        foreach (int i in listBoxLinks.SelectedIndices)
+                            ((Link)listBoxLinks.Items[i]).FloatParameter4 = value;
+                        SetListBoxUpdate();
+                    }
                 }
                 catch
                 {
