@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Models;
@@ -444,7 +444,7 @@ public partial class ArchiveEditor : OwnerFocusForm
                 }
             }
 
-            if (!ConfirmAssetTypes(imports.SelectMany(hip => hip.DICT.ATOC.AHDRList).Select(ahdr => ahdr.assetType)))
+            if (!ConfirmAssetTypes(imports.SelectMany(hip => hip.DICT.ATOC.AHDRList).Select(ahdr => Archives.Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.assetType))))
                 return;
 
             Enabled = false;
@@ -637,7 +637,7 @@ public partial class ArchiveEditor : OwnerFocusForm
     {
         (List<Section_AHDR> AHDRs, bool overwrite) = ArchiveEditors.AddMultipleAssets.GetAssets(archive.Game, archive.Platform);
 
-        if (AHDRs != null && ConfirmAssetTypes(AHDRs.Select(ahdr => ahdr.assetType)))
+        if (AHDRs != null && ConfirmAssetTypes(AHDRs.Select(ahdr => Archives.Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.assetType))))
         {
             BeginTransaction();
             var assets = archive.ImportAssets(AHDRs, SelectedLayerIndex, overwrite);
@@ -940,12 +940,12 @@ public partial class ArchiveEditor : OwnerFocusForm
                 if (result == DialogResult.Yes)
                     break;
                 else if (result == DialogResult.No)
-                    AHDR = AssetHeader.GetAsset(AHDR.Game, AHDR.Platform, AHDR);
+                    AHDR = AssetHeader.GetAsset(Archives.Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.Game), Archives.Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.Platform), AHDR);
                 else if (result == DialogResult.Cancel)
                     return;
             }
 
-            if (!ConfirmAssetTypes([AHDR.assetType]))
+            if (!ConfirmAssetTypes([Archives.Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.assetType)]))
                 return;
 
             var asset = AssetService.ConvertHeaderToAsset(AHDR, true, out _);
@@ -1367,13 +1367,17 @@ public partial class ArchiveEditor : OwnerFocusForm
             if (hipFile.HIPB.VersionMismatch)
                 MessageBox.Show($"Expected: {Section_HIPB.CurrentVersion}\nGot: {hipFile.HIPB.Version}\nAdditional data will be skipped", "Newer HIPB version detected", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
-            while (hipFile.game == Game.Unknown)
-                hipFile.game = ChooseGame.GetGame();
+            var fileGame = Archives.Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.game);
+            while (fileGame == Game.Unknown)
+                fileGame = ChooseGame.GetGame();
+            hipFile.game = Archives.Mappers.HipHopFileEnumMapper.ToHipHop(fileGame);
 
-            if (hipFile.platform == Platform.Unknown && knownPlatform != Platform.Unknown)
-                hipFile.platform = knownPlatform;
-            while (hipFile.platform == Platform.Unknown)
-                hipFile.platform = ChoosePlatformDialog.GetPlatform();
+            var filePlatform = Archives.Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.platform);
+            if (filePlatform == Platform.Unknown && knownPlatform != Platform.Unknown)
+                filePlatform = knownPlatform;
+            while (filePlatform == Platform.Unknown)
+                filePlatform = ChoosePlatformDialog.GetPlatform();
+            hipFile.platform = Archives.Mappers.HipHopFileEnumMapper.ToHipHop(filePlatform);
 
             progressBar.SetProgressBar(0, hipFile.DICT.ATOC.AHDRList.Count, 1);
 
@@ -1913,19 +1917,33 @@ public partial class ArchiveEditor : OwnerFocusForm
         if (assetImageList == null)
             return null;
 
-        if (asset is AssetPLAT plat && SubtypeImageKeys.TryGetValue((asset.assetType, plat.PlatformType.ToString()), out string key))
-            return key;
-        if (asset is AssetTRIG trig && SubtypeImageKeys.TryGetValue((asset.assetType, trig.Shape.ToString()), out key))
-            return key;
-        if (asset is AssetBUTN butn && SubtypeImageKeys.TryGetValue((asset.assetType, butn.ActMethod.ToString()), out key))
+        string subtype = asset switch
+        {
+            AssetPLAT plat => plat.PlatformType.ToString(),
+            AssetTRIG trig => trig.Shape.ToString(),
+            AssetBUTN butn => butn.ActMethod.ToString(),
+            _ => null,
+        };
+
+        return ResolveImageKey(asset.assetType, subtype, CustomImageKeys, SubtypeImageKeys, assetImageList.Images.ContainsKey);
+    }
+
+    internal static string ResolveImageKey(
+        AssetType assetType,
+        string subtype,
+        IReadOnlyDictionary<AssetType, string> customImageKeys,
+        IReadOnlyDictionary<(AssetType, string), string> subtypeImageKeys,
+        Func<string, bool> hasImageKey)
+    {
+        if (subtype != null && subtypeImageKeys.TryGetValue((assetType, subtype), out string key))
             return key;
 
-        if (CustomImageKeys.TryGetValue(asset.assetType, out key))
+        if (customImageKeys.TryGetValue(assetType, out key))
             return key;
 
-        key = asset.assetType.ToString();
+        key = assetType.ToString();
 
-        return assetImageList.Images.ContainsKey(key) ? key : (assetImageList.Images.ContainsKey("Default") ? "Default" : null);
+        return hasImageKey(key) ? key : (hasImageKey("Default") ? "Default" : null);
     }
 
     private static Dictionary<AssetType, string> CustomImageKeys = new Dictionary<AssetType, string>();
@@ -1934,13 +1952,25 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     private static void ParseCustomImageKeys(string[] strings)
     {
+        var (customImageKeys, subtypeImageKeys, title) = ParseCustomImageKeys(strings, assetImageList.Images.ContainsKey);
+        if (title != null)
+            IconPackTitle = title;
+        CustomImageKeys = customImageKeys;
+        SubtypeImageKeys = subtypeImageKeys;
+    }
+
+    internal static (Dictionary<AssetType, string> CustomImageKeys, Dictionary<(AssetType, string), string> SubtypeImageKeys, string IconPackTitle) ParseCustomImageKeys(
+        IEnumerable<string> strings,
+        Func<string, bool> hasImageKey)
+    {
         var customImageKeys = new Dictionary<AssetType, string>();
         var subtypeImageKeys = new Dictionary<(AssetType, string), string>();
+        string iconPackTitle = null;
         foreach (var line in strings)
         {
             if (line.StartsWith('[') && line.EndsWith(']'))
             {
-                IconPackTitle = line[1..^1].Trim();
+                iconPackTitle = line[1..^1].Trim();
                 continue;
             }
 
@@ -1957,7 +1987,7 @@ public partial class ArchiveEditor : OwnerFocusForm
             if (assetTypeName.Length == 0 || imageKey.Length == 0)
                 continue;
 
-            if (!assetImageList.Images.ContainsKey(imageKey))
+            if (!hasImageKey(imageKey))
                 continue;
 
             var subtypeSeparator = assetTypeName.IndexOf('_');
@@ -1979,8 +2009,7 @@ public partial class ArchiveEditor : OwnerFocusForm
                 subtypeImageKeys[(assetType, subtype)] = imageKey;
         }
 
-        CustomImageKeys = customImageKeys;
-        SubtypeImageKeys = subtypeImageKeys;
+        return (customImageKeys, subtypeImageKeys, iconPackTitle);
     }
 
     public static bool UpdateReferencesOnCopy = true;
@@ -2043,7 +2072,7 @@ public partial class ArchiveEditor : OwnerFocusForm
 
         if (unsupported.Count != 0)
         {
-            var gameName = game == Game.Incredibles ? "SpongeBob Movie or The Incredibles" : game.ToString();
+            var gameName = game.IsIncrediblesOrTssm() ? "SpongeBob Movie or The Incredibles" : game.ToString();
             warnings.Add($"The following asset types are not known to be supported by {gameName}:\n{string.Join(", ", unsupported)}");
         }
 
@@ -2123,7 +2152,8 @@ public partial class ArchiveEditor : OwnerFocusForm
                     return null;
             }
 
-            if (AHDR.assetType != asset.assetType && !ConfirmAssetTypes([AHDR.assetType]))
+            var ahdrAssetType = Archives.Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.assetType);
+            if (ahdrAssetType != asset.assetType && !ConfirmAssetTypes([ahdrAssetType]))
                 return null;
 
             BeginTransaction();

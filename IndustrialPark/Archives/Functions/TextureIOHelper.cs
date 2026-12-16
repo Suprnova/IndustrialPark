@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using System.Collections.Generic;
@@ -158,6 +158,7 @@ public static class TextureIOHelper
                 return (3, 4, 0, 5);
             case Game.BFBB:
             case Game.Incredibles when platform == Platform.PS2:
+            case Game.TSSM when platform == Platform.PS2:
                 return (3, 5, 0, 0);
             default:
                 return (3, 7, 0, 2, 0xA);
@@ -259,7 +260,7 @@ public static class TextureIOHelper
                 foreach (TextureNative_0015 texture in ((TextureDictionary_0016)ReadFileMethods.ReadRenderWareFile(pathToGcTXD)[0]).textureNativeList)
                 {
                     string sanitizedTexture = game == Game.Scooby && appendRW3 ? texture.textureNativeStruct.textureName + ".RW3" : texture.textureNativeStruct.textureName;
-                    AHDRs.Add(new Section_AHDR(BKDRHash(sanitizedTexture), AssetType.Texture, AssetService.AHDRFlagsFromAssetType(AssetType.Texture),
+                    AHDRs.Add(Mappers.HipHopFileEnumMapper.CreateAHDR(BKDRHash(sanitizedTexture), AssetType.Texture, AssetService.AHDRFlagsFromAssetType(AssetType.Texture),
                         new Section_ADBG(0, sanitizedTexture, "", 0),
                         ReadFileMethods.ExportRenderWareFile(new TextureDictionary_0016(texture), currentTextureVersion(game, platform)), game, platform));
                 }

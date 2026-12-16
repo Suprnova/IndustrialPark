@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using RenderWareFile;
@@ -2726,7 +2726,7 @@ namespace IndustrialPark.Randomizer
         {
             foreach (Section_AHDR AHDR in dict.ATOC.AHDRList)
             {
-                switch (AHDR.assetType)
+                switch (AHDR.assetType.ToDomain())
                 {
                     case AssetType.CollisionTable:
                     case AssetType.JawDataTable:

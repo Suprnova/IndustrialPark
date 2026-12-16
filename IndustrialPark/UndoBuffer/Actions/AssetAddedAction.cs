@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 
@@ -54,7 +54,7 @@ public class AssetAddedAction : IReversibleAction
 
     public override string ToString()
     {
-        return $"Asset [{AHDR.assetID:X8}] {AHDR.ADBG.assetName} ({AssetTypeContainer.AssetTypeToString(AHDR.assetType)}) { (assetRemoved ? "removed" : "added") }";
+        return $"Asset [{AHDR.assetID:X8}] {AHDR.ADBG.assetName} ({AssetTypeContainer.AssetTypeToString(Archives.Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.assetType))}) { (assetRemoved ? "removed" : "added") }";
     }
 
     public void UpdateAssetData(byte[] data)

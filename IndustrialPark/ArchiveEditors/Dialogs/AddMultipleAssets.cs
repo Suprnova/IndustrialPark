@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using System;
 using System.Collections.Generic;
@@ -107,11 +107,9 @@ namespace IndustrialPark.ArchiveEditors
             for (int i = 0; i < assetNames.Count; i++)
             {
                 Section_ADBG ADBG = new Section_ADBG(0, assetNames[i], "", 0);
-                headers.Add(new Section_AHDR(Functions.BKDRHash(assetNames[i]), assetType, AHDRflags, ADBG, assetData[i], game, platform)
-                {
-                    fileSize = assetData[i].Length,
-                    customAssetTypeCode = assetType == AssetType.Custom ? customTypeText.Text : null
-                });
+                var header = Archives.Mappers.HipHopFileEnumMapper.CreateAHDR(Functions.BKDRHash(assetNames[i]), assetType, AHDRflags, ADBG, assetData[i], game, platform, assetType == AssetType.Custom ? customTypeText.Text : null);
+                header.fileSize = assetData[i].Length;
+                headers.Add(header);
             }
             return headers;
         }

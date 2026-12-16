@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -64,8 +64,10 @@ public class Archive
         out List<AssetError> errors,
         IProgressBar progressBar = null)
     {
-        session = new ArchiveSession(hipFile.platform, hipFile.game, hipFile.PACK, fileName);
-        layerRepository = new LayerRepository(hipFile.DICT.LTOC.LHDRList, hipFile.game, hipFile.HIPB.GetLayerName);
+        var game = Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.game);
+        var platform = Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.platform);
+        session = new ArchiveSession(platform, game, hipFile.PACK, fileName);
+        layerRepository = new LayerRepository(hipFile.DICT.LTOC.LHDRList, game, hipFile.HIPB.GetLayerName);
         assetRepository = new AssetRepository();
 
         Subscriber = new ArchiveSubscriber(this, session, assetRepository, layerRepository);
@@ -342,12 +344,9 @@ public class Archive
         if (!TryGetAsset(assetID, out Asset asset))
             return;
 
-        var AHDR = new Section_AHDR(asset.assetID, asset.assetType, asset.flags,
+        var AHDR = Mappers.HipHopFileEnumMapper.CreateAHDR(asset.assetID, asset.assetType, asset.flags,
             new Section_ADBG(0, asset.assetName, asset.assetFileName, asset.checksum),
-            data, game, platform)
-        {
-            customAssetTypeCode = asset.customAssetTypeCode
-        };
+            data, game, platform, asset.customAssetTypeCode);
 
         try
         {

@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 
@@ -39,18 +39,18 @@ public class Section_AHDR_Clipboard
     internal Section_AHDR_Clipboard(Section_AHDR ahdr)
     {
         assetID = ahdr.assetID;
-        assetType = ahdr.assetType;
+        assetType = Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.assetType);
         customAssetTypeCode = ahdr.customAssetTypeCode;
         flags = ahdr.flags;
         assetName = ahdr.ADBG.assetName;
         assetFileName = ahdr.ADBG.assetFileName;
         checksum = ahdr.ADBG.checksum;
         data = ahdr.data;
-        game = ahdr.Game;
-        platform = ahdr.Platform;
+        game = Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.Game);
+        platform = Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.Platform);
     }
 
-    internal Section_AHDR ToAHDR() => new Section_AHDR(assetID, assetType, flags,
+    internal Section_AHDR ToAHDR() => new Section_AHDR(assetID, Mappers.HipHopFileEnumMapper.ToHipHop(assetType), flags,
             new Section_ADBG(0, assetName, assetFileName, checksum),
-            data, game, platform) { customAssetTypeCode = customAssetTypeCode };
+            data, Mappers.HipHopFileEnumMapper.ToHipHop(game), Mappers.HipHopFileEnumMapper.ToHipHop(platform)) { customAssetTypeCode = customAssetTypeCode };
 }

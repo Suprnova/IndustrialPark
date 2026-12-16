@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -310,7 +310,7 @@ public class AssetMINF : Asset, IAssetWithModel
         }
         if (game != Game.BFBB)
             dt.RemoveProperty("BrainID_BFBB");
-        if (game != Game.Incredibles)
+        if (!game.IsIncrediblesOrTssm())
         {
             dt.RemoveProperty("BrainID_Movie");
             dt.RemoveProperty("BrainID_Incredibles");

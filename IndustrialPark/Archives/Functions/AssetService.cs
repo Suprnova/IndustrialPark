@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Assets;
 using RenderWareFile;
@@ -14,7 +14,9 @@ public static class AssetService
 {
     public static Asset ConvertHeaderToAsset(Section_AHDR AHDR, bool testBuild, out AssetError error)
     {
-        error = new AssetError() { reason = ErrorReason.NoError, assetType = AHDR.assetType, assetID = AHDR.assetID, assetName = AHDR.ADBG.assetName };
+        var assetType = Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.assetType);
+        var platform = Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.Platform);
+        error = new AssetError() { reason = ErrorReason.NoError, assetType = assetType, assetID = AHDR.assetID, assetName = AHDR.ADBG.assetName };
 
         Asset newAsset;
         try
@@ -28,13 +30,13 @@ public static class AssetService
             newAsset = new AssetGeneric(AHDR);
         }
 
-        if (AHDR.assetType is AssetType.Custom or AssetType.CustomDyna)
+        if (assetType is AssetType.Custom or AssetType.CustomDyna)
             testBuild = false;
 
         // test if IP can build the same asset it read
         if (testBuild && !newAsset.SkipBuildTesting && error.reason == ErrorReason.NoError)
         {
-            var endianness = AHDR.Platform.Endianness();
+            var endianness = platform.Endianness();
             var built = newAsset.Serialize(endianness);
             var isSndiV2 = newAsset is AssetSNDI_GCN_V2;
             if (!BuiltDataMatches(AHDR.data, built, isSndiV2))
@@ -72,9 +74,13 @@ public static class AssetService
 
     private static Asset ConvertHeaderToAsset(Section_AHDR AHDR, ref AssetError error)
     {
+        var assetType = Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.assetType);
+        var game = Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.Game);
+        var platform = Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.Platform);
+
         if (AHDR.data.Length == 0)
         {
-            if (AHDR.Platform == Platform.GameCube && AHDR.Game >= Game.Incredibles && (AHDR.assetType is AssetType.Sound or AssetType.SoundStream))
+            if (platform == Platform.GameCube && game >= Game.Incredibles && (assetType is AssetType.Sound or AssetType.SoundStream))
                 return new AssetSound(AHDR);
 
             error.reason = ErrorReason.NoData;
@@ -83,24 +89,24 @@ public static class AssetService
 
         // intention is to, eventually, be able to read asset data directly from the hip stream, avoiding copy of the data into a byte array
         // will require inspecting asset readers and serializers to make uses of BaseStream.Position and BaseStream.Length agnostic to this
-        using var reader = new EndianBinaryReader(AHDR.data, AHDR.Platform);
+        using var reader = new EndianBinaryReader(AHDR.data, platform);
 
         if (AHDR.IsDyna)
             return ConvertHeaderToDYNA(AHDR, reader);
 
-        return AHDR.assetType switch
+        return assetType switch
         {
-            AssetType.Animation when AHDR.Game == Game.Scooby && AHDR.ADBG.assetName.EndsWith("mp") => new AssetGeneric(AHDR),
-            AssetType.Animation when AHDR.Game >= Game.ROTU => new AssetANIM_V2(AHDR, reader),
+            AssetType.Animation when game == Game.Scooby && AHDR.ADBG.assetName.EndsWith("mp") => new AssetGeneric(AHDR),
+            AssetType.Animation when game >= Game.ROTU => new AssetANIM_V2(AHDR, reader),
             AssetType.Animation => new AssetANIM_V1(AHDR, reader),
             AssetType.BSP or AssetType.JSP => new AssetJSP(AHDR),
             AssetType.JSPInfo => new AssetJSP_INFO(AHDR, reader),
             AssetType.Model => new AssetMODL(AHDR),
             AssetType.Texture or AssetType.TextureStream => new AssetRWTX(AHDR, reader),
-            AssetType.SoundInfo when AHDR.Platform == Platform.GameCube && AHDR.Game < Game.Incredibles => new AssetSNDI_GCN_V1(AHDR, reader),
-            AssetType.SoundInfo when AHDR.Platform == Platform.GameCube => new AssetSNDI_GCN_V2(AHDR, reader),
-            AssetType.SoundInfo when AHDR.Platform == Platform.Xbox => new AssetSNDI_XBOX(AHDR, reader),
-            AssetType.SoundInfo when AHDR.Platform == Platform.PS2 => new AssetSNDI_PS2(AHDR, reader),
+            AssetType.SoundInfo when platform == Platform.GameCube && game < Game.Incredibles => new AssetSNDI_GCN_V1(AHDR, reader),
+            AssetType.SoundInfo when platform == Platform.GameCube => new AssetSNDI_GCN_V2(AHDR, reader),
+            AssetType.SoundInfo when platform == Platform.Xbox => new AssetSNDI_XBOX(AHDR, reader),
+            AssetType.SoundInfo when platform == Platform.PS2 => new AssetSNDI_PS2(AHDR, reader),
             AssetType.Spline => new AssetSPLN(AHDR, reader),
             AssetType.SplinePath => new AssetSPLP(AHDR, reader),
             AssetType.WireframeModel => new AssetWIRE(AHDR, reader),
@@ -326,7 +332,7 @@ public static class AssetService
             DynaType.interaction__SwitchLever => new DynaInteractionSwitchLever(AHDR, reader),
 
             DynaType.effect__RumbleBoxEmitter or DynaType.effect__Waterhose or DynaType.Enemy__SB or DynaType.camera__transition_path or DynaType.Carrying_CarryableObject or DynaType.Unknown_EBC04E7B => new DynaGeneric(AHDR, type, reader),
-            _ when AHDR.assetType == AssetType.CustomDyna => new DynaGeneric(AHDR, type, reader),
+            _ when Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.assetType) == AssetType.CustomDyna => new DynaGeneric(AHDR, type, reader),
             _ => throw new Exception("Unknown DYNA type: " + type.ToString("X8")),
         };
     }
@@ -476,7 +482,8 @@ public static class AssetService
         {
             Section_AHDR AHDR = clipboard[i].AHDR.ToAHDR();
 
-            if (IsRenderWareStream(AHDR.assetType) && ChangeRWVersion.IsVersionMismatch(sessionPlatform, sessionGame, AHDR.assetType, clipboard[i].rwVersion))
+            var ahdrType = Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.assetType);
+            if (IsRenderWareStream(ahdrType) && ChangeRWVersion.IsVersionMismatch(sessionPlatform, sessionGame, ahdrType, clipboard[i].rwVersion))
             {
                 AHDR.data = ChangeRWVersion.ChangeVersion(AHDR, ref targetVersion, ref rememberForAll);
             }
@@ -585,7 +592,7 @@ public static class AssetService
     /// <returns>RenderWare version if successful. Undefined if no data or invalid version. null if not a renderware asset</returns>
     private static RWVersion? GetRWVersion(Section_AHDR ahdr)
     {
-        if (IsRenderWareStream(ahdr.assetType))
+        if (IsRenderWareStream(Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.assetType)))
         {
             if (ahdr.data.Length > 12)
             {

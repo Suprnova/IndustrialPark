@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets;
 using IndustrialPark.Models;
 using RenderWareFile.Sections;
@@ -45,7 +45,7 @@ public static class JSPService
                 {
                     foreach (var u in DICT.LTOC.LHDRList[j].assetIDlist)
                         foreach (var asset in DICT.ATOC.AHDRList.Where(a => a.assetID == u))
-                            if (asset.assetType == AssetType.JSP)
+                            if (Mappers.HipHopFileEnumMapper.FromHipHop(asset.assetType) == AssetType.JSP)
                                 result.Add(u);
                 }
                 else

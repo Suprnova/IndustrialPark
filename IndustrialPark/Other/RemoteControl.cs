@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using Microsoft.Win32;
 using System;
 using System.Diagnostics;
@@ -12,6 +12,30 @@ namespace IndustrialPark
 {
     public static class RemoteControl
     {
+        public static string FormatGameForHeavyModManager(Game game) => game switch
+        {
+            Game.Scooby => "Scooby",
+            Game.BFBB => "BFBB",
+            Game.Incredibles => "Incredibles",
+            Game.TSSM => "Incredibles",
+            Game.ROTU => "ROTU",
+            Game.RatProto => "RatProto",
+            Game.Unknown => "Unknown",
+            _ => throw new ArgumentOutOfRangeException(nameof(game), game, "Unsupported game for Heavy Mod Manager IPC."),
+        };
+
+        public static string FormatPlatformForHeavyModManager(Platform platform) => platform switch
+        {
+            Platform.PS2 => "PS2",
+            Platform.GameCube => "GameCube",
+            Platform.Xbox => "Xbox",
+            Platform.Unknown => "Unknown",
+            _ => throw new ArgumentOutOfRangeException(nameof(platform), platform, "Unsupported platform for Heavy Mod Manager IPC."),
+        };
+
+        public static string BuildHeavyModManagerRunCommand(Game game, Platform platform, string levelName, string modId) =>
+            $"run {FormatGameForHeavyModManager(game)} {FormatPlatformForHeavyModManager(platform)} {levelName} {modId}";
+
         // try to run game
         public static void RunGame(Game game, Platform platform, string hipFileName)
         {
@@ -26,7 +50,7 @@ namespace IndustrialPark
             if (modJsonExists)
             {
                 var modId = Path.GetFileNameWithoutExtension(rootFolderName);
-                var message = $"run {game} {platform} {levelName} {modId}";
+                var message = BuildHeavyModManagerRunCommand(game, platform, levelName, modId);
                 bool hmm = SendMessageToHeavyModManager(message);
                 if (hmm)
                     return;

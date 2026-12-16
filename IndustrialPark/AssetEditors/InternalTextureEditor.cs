@@ -1,4 +1,4 @@
-﻿using IndustrialPark.Archives;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using RenderWareFile;
 using RenderWareFile.Sections;
@@ -128,7 +128,7 @@ namespace IndustrialPark.ArchiveEditors
                         checkBoxMipmaps.Checked, checkBoxCompress.Checked, checkBoxTransFix.Checked).data;
                 }
 
-                if (asset.game == HipHopFile.Game.Scooby)
+                if (asset.game == Game.Scooby)
                 {
                     FixTextureForScooby(ref data);
                 }

@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
@@ -22,13 +22,17 @@ public class ArchiveInterface
     {
         HipFile hipFile = HipFile.FromPath(fileName);
 
-        while (hipFile.game == Game.Unknown)
-            hipFile.game = ChooseGame.GetGame();
+        var fileGame = IndustrialPark.Archives.Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.game);
+        while (fileGame == Game.Unknown)
+            fileGame = ChooseGame.GetGame();
+        hipFile.game = IndustrialPark.Archives.Mappers.HipHopFileEnumMapper.ToHipHop(fileGame);
 
-        if (hipFile.platform == Platform.Unknown && platform != Platform.Unknown)
-            hipFile.platform = platform;
-        while (hipFile.platform == Platform.Unknown)
-            hipFile.platform = ChoosePlatformDialog.GetPlatform();
+        var filePlatform = IndustrialPark.Archives.Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.platform);
+        if (filePlatform == Platform.Unknown && platform != Platform.Unknown)
+            filePlatform = platform;
+        while (filePlatform == Platform.Unknown)
+            filePlatform = ChoosePlatformDialog.GetPlatform();
+        hipFile.platform = IndustrialPark.Archives.Mappers.HipHopFileEnumMapper.ToHipHop(filePlatform);
 
         Archive = new Archive(hipFile, fileName, false, out List<AssetError> errors);
         this.AssetErrors = errors;

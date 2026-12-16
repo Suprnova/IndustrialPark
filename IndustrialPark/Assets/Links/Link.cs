@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
@@ -204,6 +204,7 @@ public class Link : GenericAssetDataContainer
                 sndEvent = EventSendBFBB.ToString();
                 break;
             case Game.Incredibles:
+            case Game.TSSM:
                 recEvent = EventReceiveTSSM.ToString();
                 sndEvent = EventSendTSSM.ToString();
                 break;
@@ -232,7 +233,7 @@ public class Link : GenericAssetDataContainer
     {
         base.Verify(ref result);
 
-        var eventCount = Enum.GetValues(game == Game.Scooby ? typeof(EventScooby) : game == Game.BFBB ? typeof(EventBFBB) : game == Game.Incredibles ? typeof(EventTSSM) : game == Game.ROTU ? typeof(EventROTU) : typeof(EventRatProto)).Length;
+        var eventCount = Enum.GetValues(game == Game.Scooby ? typeof(EventScooby) : game == Game.BFBB ? typeof(EventBFBB) : game.IsIncrediblesOrTssm() ? typeof(EventTSSM) : game == Game.ROTU ? typeof(EventROTU) : typeof(EventRatProto)).Length;
 
         if (EventReceiveID == 0 || EventReceiveID > eventCount)
             result.Add("Link receives event of unknown type: " + EventReceiveID.ToString());

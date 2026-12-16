@@ -234,7 +234,7 @@ namespace IndustrialPark
         /// <summary>
         /// Converts saved asset type names to asset types, dropping unknown names, types without a visibility toggle and duplicates.
         /// </summary>
-        private static IEnumerable<AssetType> ParseToolbarAssetTypes(IEnumerable<string> names)
+        internal static IEnumerable<AssetType> ParseToolbarAssetTypes(IEnumerable<string> names)
         {
             foreach (var name in names)
                 if (Enum.TryParse(name, out AssetType assetType) && assetViewTypes.ContainsKey(assetType))

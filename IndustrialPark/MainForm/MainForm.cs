@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
@@ -1232,7 +1232,7 @@ public partial class MainForm : Form
     public ProjectJson FromCurrentInstance()
     {
         List<string> hips = new List<string>();
-        List<Platform> platforms = new List<HipHopFile.Platform>();
+        List<Platform> platforms = new List<Platform>();
         List<uint> hiddenAssets = new List<uint>();
 
         foreach (ArchiveEditor ae in ArchiveEditors)

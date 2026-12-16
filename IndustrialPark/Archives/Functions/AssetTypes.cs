@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.Collections.Generic;
 
 namespace IndustrialPark.Archives;
@@ -11,7 +11,7 @@ public static class AssetTypes
         {
             Game.Scooby => ScoobyAssetTypes.Contains(type),
             Game.BFBB => BfbbAssetTypes.Contains(type),
-            Game.Incredibles => MovieAssetTypes.Contains(type) || IncrediblesAssetTypes.Contains(type),
+            Game.Incredibles or Game.TSSM => MovieAssetTypes.Contains(type) || IncrediblesAssetTypes.Contains(type),
             Game.ROTU => RotuAssetTypes.Contains(type),
             Game.RatProto => RatProtoAssetTypes.Contains(type),
             _ => null

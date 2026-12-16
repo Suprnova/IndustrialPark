@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System;
 using System.Windows.Forms;
 
@@ -71,6 +71,7 @@ namespace IndustrialPark.ArchiveEditors
                     comboBoxGame.SelectedIndex = 1;
                     break;
                 case Game.Incredibles:
+                case Game.TSSM:
                     comboBoxGame.SelectedIndex = 2;
                     break;
                 case Game.ROTU:

@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
@@ -174,12 +174,12 @@ public static partial class SaveFileScene
             throw new FileNotFoundException("A game archive required for room reporting was not found.", path);
 
         var hip = HipFile.FromPath(path);
-        if (hip.game != Game.BFBB || (hip.platform != Platform.GameCube && hip.platform != Platform.PS2))
+        if (hip.game.ToDomain() != Game.BFBB || (hip.platform.ToDomain() != Platform.GameCube && hip.platform.ToDomain() != Platform.PS2))
             throw new InvalidDataException($"Room reporting requires a BFBB GameCube or PS2 archive: {path}");
 
         // Only base-object types participate in zSceneSave.
         var types = AssetOrder.Keys.ToHashSet();
-        var ids = hip.DICT.ATOC.AHDRList.Where(a => types.Contains(a.assetType)).Select(a => a.assetID).ToHashSet();
+        var ids = hip.DICT.ATOC.AHDRList.Where(a => types.Contains(a.assetType.ToDomain())).Select(a => a.assetID).ToHashSet();
         hip.DICT.ATOC.AHDRList.RemoveAll(a => !ids.Contains(a.assetID));
         foreach (var layer in hip.DICT.LTOC.LHDRList)
             layer.assetIDlist.RemoveAll(id => !ids.Contains(id));

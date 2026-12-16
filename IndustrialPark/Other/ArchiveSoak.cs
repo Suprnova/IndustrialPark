@@ -78,20 +78,24 @@ public static class ArchiveSoak
 
                 HipFile hipFile = HipFile.FromPath(fileName);
 
-                while (hipFile.game == Game.Unknown)
-                    hipFile.game = ChooseGame.GetGame();
+                var fileGame = Archives.Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.game);
+                while (fileGame == Game.Unknown)
+                    fileGame = ChooseGame.GetGame();
+                hipFile.game = Archives.Mappers.HipHopFileEnumMapper.ToHipHop(fileGame);
 
-                if (hipFile.platform == Platform.Unknown && knownPlatform != Platform.Unknown)
-                    hipFile.platform = knownPlatform;
-                while (hipFile.platform == Platform.Unknown)
-                    hipFile.platform = knownPlatform = ChoosePlatformDialog.GetPlatform();
+                var filePlatform = Archives.Mappers.HipHopFileEnumMapper.FromHipHop(hipFile.platform);
+                if (filePlatform == Platform.Unknown && knownPlatform != Platform.Unknown)
+                    filePlatform = knownPlatform;
+                while (filePlatform == Platform.Unknown)
+                    filePlatform = knownPlatform = ChoosePlatformDialog.GetPlatform();
+                hipFile.platform = Archives.Mappers.HipHopFileEnumMapper.ToHipHop(filePlatform);
 
-                result.Game = hipFile.game;
-                result.Platform = hipFile.platform;
+                result.Game = fileGame;
+                result.Platform = filePlatform;
 
                 var assetTypes = new Dictionary<uint, AssetType>();
                 foreach (var ahdr in hipFile.DICT.ATOC.AHDRList)
-                    assetTypes[ahdr.assetID] = ahdr.assetType;
+                    assetTypes[ahdr.assetID] = Archives.Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.assetType);
 
                 archive = new Archive(hipFile, fileName, false, out List<AssetError> errors);
                 stopwatch.Stop();

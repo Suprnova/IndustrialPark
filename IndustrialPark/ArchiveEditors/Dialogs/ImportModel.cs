@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
@@ -41,12 +41,12 @@ public partial class ImportModel : Form
                         SplitClump(assetData).Select(c => ReadFileMethods.ExportRenderWareFile(c, GetModelRenderWareVersion(game))).ToArray() :
                         [assetData];
 
-                        var clumpAHDRs = clumps.Select((data, i) => new Section_AHDR($"{assetName}{i}", a.assetType, AssetService.AHDRFlagsFromAssetType(a.assetType), data, game, platform));
+                        var clumpAHDRs = clumps.Select((data, i) => Archives.Mappers.HipHopFileEnumMapper.CreateAHDR($"{assetName}{i}", a.assetType, AssetService.AHDRFlagsFromAssetType(a.assetType), data, game, platform));
                         ahdrCollections.Add([.. clumpAHDRs]);
                     }
                     else
                     {
-                        ahdrCollections.Add([new Section_AHDR(assetName, a.assetType, AssetService.AHDRFlagsFromAssetType(a.assetType), assetData, game, platform)]);
+                        ahdrCollections.Add([Archives.Mappers.HipHopFileEnumMapper.CreateAHDR(assetName, a.assetType, AssetService.AHDRFlagsFromAssetType(a.assetType), assetData, game, platform)]);
                     }
                 }
                 catch (Exception ex)
@@ -78,7 +78,7 @@ public partial class ImportModel : Form
                         File.ReadAllBytes(filePath) :
                         ReadFileMethods.ExportRenderWareFile(CreateBSPFromAssimp(filePath, a.GetImportModelSettings()), GetModelRenderWareVersion(game));
 
-                    ahdrCollections.Add([new Section_AHDR(assetName, a.assetType, AssetService.AHDRFlagsFromAssetType(a.assetType), assetData, game, platform)]);
+                    ahdrCollections.Add([Archives.Mappers.HipHopFileEnumMapper.CreateAHDR(assetName, a.assetType, AssetService.AHDRFlagsFromAssetType(a.assetType), assetData, game, platform)]);
                 }
                 catch (Exception ex)
                 {

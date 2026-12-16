@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -59,7 +59,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game == Game.Incredibles)
+            if (game.IsIncrediblesOrTssm())
                 dt.RemoveProperty("CameraAngle");
             base.SetDynamicProperties(dt);
         }

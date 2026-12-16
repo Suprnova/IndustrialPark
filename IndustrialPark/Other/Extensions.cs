@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -9,6 +9,9 @@ namespace IndustrialPark
     {
         public static Endianness Endianness(this Platform platform) =>
             platform == Platform.GameCube ? IndustrialPark.Endianness.Big : IndustrialPark.Endianness.Little;
+
+        public static Endianness Endianness(this HipHopFile.Platform platform) =>
+            Archives.Mappers.HipHopFileEnumMapper.FromHipHop(platform).Endianness();
 
         public static string ReadNullTerminatedString(BinaryReader reader)
         {

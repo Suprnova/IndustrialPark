@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using System;
@@ -80,7 +80,7 @@ namespace IndustrialPark.ArchiveEditors
 
             var eventAutoCompleteCollection = new AutoCompleteStringCollection();
 
-            foreach (var o in Enum.GetValues(game == Game.Scooby ? typeof(EventScooby) : game == Game.BFBB ? typeof(EventBFBB) : game == Game.Incredibles ? typeof(EventTSSM) : game == Game.ROTU ? typeof(EventROTU) : typeof(EventRatProto)))
+            foreach (var o in Enum.GetValues(game == Game.Scooby ? typeof(EventScooby) : game == Game.BFBB ? typeof(EventBFBB) : game.IsIncrediblesOrTssm() ? typeof(EventTSSM) : game == Game.ROTU ? typeof(EventROTU) : typeof(EventRatProto)))
             {
                 eventAutoCompleteCollection.Add(o.ToString());
                 comboRecieveEvent.Items.Add(o);

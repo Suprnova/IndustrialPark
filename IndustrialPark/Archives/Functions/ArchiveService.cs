@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -54,6 +54,7 @@ public static class ArchiveService
                 }
                 break;
             case Game.Incredibles:
+            case Game.TSSM:
             case Game.ROTU:
             case Game.RatProto:
                 PACK.PLAT.language = "US";
@@ -92,17 +93,20 @@ public static class ArchiveService
             LayerService.BuildLayers(assets, session.Game).Select(l => l.BuildLHDR(session.Game)).ToList() :
             layerManager.ToLayerHeaders(session.Game).ToList();
 
+        var hipGame = Mappers.HipHopFileEnumMapper.ToHipHop(session.Game);
+        var hipPlatform = Mappers.HipHopFileEnumMapper.ToHipHop(session.Platform);
+
         var HIPB = new Section_HIPB
         {
             HasNoLayers = Convert.ToInt32(layerManager.AutoLayers),
-            ScoobyPlatform = session.Platform,
-            IncrediblesGame = session.Game,
+            ScoobyPlatform = hipPlatform,
+            IncrediblesGame = hipGame,
             LayerNames = layerManager.GetLayerNames()
         };
 
         session.SetModDate((int)((DateTimeOffset)DateTime.Now).ToUnixTimeSeconds());
 
-        return new HipFile(session.Game, session.Platform, session.PACK, DICT, HIPB);
+        return new HipFile(hipGame, hipPlatform, session.PACK, DICT, HIPB);
     }
 
     public static void LogAssetOrder(Archive archive, Dictionary<uint, Section_AHDR> AHDRs)
@@ -125,7 +129,7 @@ public static class ArchiveService
             }
 
             var list = archive.GetLayerAssetIDs(i);
-            var sortedList = archive.GetLayerAssetIDs(i).OrderBy(u => AHDRs[u].GetCompareValue(archive.Game)).ToList();
+            var sortedList = archive.GetLayerAssetIDs(i).OrderBy(u => AHDRs[u].GetCompareValue(Mappers.HipHopFileEnumMapper.ToHipHop(archive.Game))).ToList();
             if (!Enumerable.SequenceEqual(list, sortedList))
             {
                 diff = true;

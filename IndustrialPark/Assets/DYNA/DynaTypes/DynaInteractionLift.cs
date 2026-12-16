@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -41,7 +41,7 @@ namespace IndustrialPark.Assets
             BackwardScript = reader.ReadUInt32();
             LiftObject = reader.ReadUInt32();
             StandPointer = reader.ReadUInt32();
-            if (game == Game.Incredibles)
+            if (game.IsIncrediblesOrTssm())
                 ButtonFreq = reader.ReadSingle();
             else if (game == Game.ROTU)
                 Rotu_PointerID = reader.ReadUInt32();
@@ -50,7 +50,7 @@ namespace IndustrialPark.Assets
             FinalPos = reader.ReadSingle();
             TossSpeed = reader.ReadSingle();
             DropGravity = reader.ReadSingle();
-            if (game == Game.Incredibles)
+            if (game.IsIncrediblesOrTssm())
                 LiftFlags.FlagValueInt = reader.ReadUInt32();
         }
 
@@ -61,7 +61,7 @@ namespace IndustrialPark.Assets
             writer.Write(BackwardScript);
             writer.Write(LiftObject);
             writer.Write(StandPointer);
-            if (game == Game.Incredibles)
+            if (game.IsIncrediblesOrTssm())
                 writer.Write(ButtonFreq);
             else if (game == Game.ROTU)
                 writer.Write(Rotu_PointerID);
@@ -70,7 +70,7 @@ namespace IndustrialPark.Assets
             writer.Write(FinalPos);
             writer.Write(TossSpeed);
             writer.Write(DropGravity);
-            if (game == Game.Incredibles)
+            if (game.IsIncrediblesOrTssm())
                 writer.Write(LiftFlags.FlagValueInt);
 
 

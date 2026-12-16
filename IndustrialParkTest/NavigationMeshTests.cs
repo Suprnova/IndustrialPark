@@ -20,7 +20,7 @@ public class NavigationMeshTests
         writer.Write(0x12345678);
         writer.Write(0x23456789);
         byte[] source = writer.ToArray();
-        var header = new Section_AHDR("nav", AssetType.NavigationMesh, 0, source, Game.ROTU, Platform.PS2);
+        var header = HipHopFileEnumMapper.CreateAHDR("nav", AssetType.NavigationMesh, 0, source, Game.ROTU, Platform.PS2);
         var asset = Assert.IsType<AssetNGMS>(AssetService.ConvertHeaderToAsset(header, true, out _));
         Assert.Empty(asset.SubMeshes);
         Assert.Equal(source, asset.Serialize(Endianness.Little));

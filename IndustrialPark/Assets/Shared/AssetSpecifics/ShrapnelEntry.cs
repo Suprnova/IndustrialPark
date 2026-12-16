@@ -1,4 +1,4 @@
-﻿using DiscordRPC;
+using DiscordRPC;
 using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System;
@@ -132,7 +132,7 @@ namespace IndustrialPark.Assets
             if (game >= Game.Incredibles)
                 ReadPad(reader, 0x48);
 
-            if (game == Game.Incredibles && AssetVersion == EVersionIncrediblesOthers.Others)
+            if (game.IsIncrediblesOrTssm() && AssetVersion == EVersionIncrediblesOthers.Others)
                 Flags.FlagValueInt = reader.ReadUInt32();
 
             if (game < Game.Incredibles)
@@ -157,7 +157,7 @@ namespace IndustrialPark.Assets
             if (game >= Game.Incredibles)
                 WritePad(writer, 0x48);
 
-            if (game == Game.Incredibles && AssetVersion == EVersionIncrediblesOthers.Others)
+            if (game.IsIncrediblesOrTssm() && AssetVersion == EVersionIncrediblesOthers.Others)
                 writer.Write(Flags.FlagValueInt);
 
             if (game < Game.Incredibles)
@@ -169,7 +169,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game != Game.Incredibles)
+            if (!game.IsIncrediblesOrTssm())
                 dt.RemoveProperty("Flags");
         }
 

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -75,7 +75,7 @@ public class Section_PLYR : Block
 
     public Section_PLYR(EndianBinaryReader binaryReader)
     {
-        SavePlatform = binaryReader.endianness == Endianness.Big ? HipHopFile.Platform.GameCube : HipHopFile.Platform.PS2;
+        SavePlatform = binaryReader.endianness == Endianness.Big ? Platform.GameCube : Platform.PS2;
         sectionIdentifier = SaveFileSection.PLYR;
         long sectionStart = ReadHeader(binaryReader, dataSize);
 

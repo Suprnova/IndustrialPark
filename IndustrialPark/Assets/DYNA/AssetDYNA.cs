@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -18,7 +18,7 @@ namespace IndustrialPark.Assets
         public virtual string Note => $"Version is {(constVersion == -1 ? "unknown" : $"always {constVersion}")}";
         protected virtual short constVersion => -1;
 
-        public AssetDYNA(string assetName, DynaType type, short version = -1) : base(assetName, type.ToAssetType(), BaseAssetType.Unknown_Other)
+        public AssetDYNA(string assetName, DynaType type, short version = -1) : base(assetName, type.ToDomainAssetType(), BaseAssetType.Unknown_Other)
         {
             Type = type;
             Version = (version == -1 && constVersion != -1) ? constVersion : version;

@@ -1,4 +1,4 @@
-﻿using IndustrialPark.Archives;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -23,7 +23,7 @@ public class AssetEditorManager
         multiInternalEditors = new List<InternalMultiAssetEditor>();
     }
 
-    public void SetAssetData(Archive archive, uint assetID, byte[] data, HipHopFile.Game game, HipHopFile.Platform platform)
+    public void SetAssetData(Archive archive, uint assetID, byte[] data, Game game, Platform platform)
     {
         var previousArchive = dataSwapArchive;
         var previousAssetID = dataSwapAssetID;

@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Assets;
 using SharpDX;
@@ -98,8 +98,8 @@ public class ArchiveTransformer
 
     public IEnumerable<uint> ImportHip(HipFile hip, bool forceOverwrite)
     {
-        if (hip.platform == Platform.Unknown)
-            hip.platform = session.Platform;
+        if (Mappers.HipHopFileEnumMapper.FromHipHop(hip.platform) == Platform.Unknown)
+            hip.platform = Mappers.HipHopFileEnumMapper.ToHipHop(session.Platform);
 
         void RemoveAssetFromImportedLayers(uint assetID)
         {
@@ -174,16 +174,18 @@ public class ArchiveTransformer
             assetRepository.Add(asset);
             assetIDs.Add(asset.assetID);
 
+            var hipGame = Mappers.HipHopFileEnumMapper.FromHipHop(hip.game);
             if (asset is AssetJSP_INFO jspInfo)
-                jspInfo.JSP_AssetIDs = JSPService.GetDefaultJspAssetIds(hip.DICT, hip.DICT.LTOC.LHDRList.FindIndex(layer => layer.assetIDlist.Contains(asset.assetID)), hip.game);
+                jspInfo.JSP_AssetIDs = JSPService.GetDefaultJspAssetIds(hip.DICT, hip.DICT.LTOC.LHDRList.FindIndex(layer => layer.assetIDlist.Contains(asset.assetID)), hipGame);
         }
 
         if (!layerRepository.AutoLayers)
         {
+            var hipGame = Mappers.HipHopFileEnumMapper.FromHipHop(hip.game);
             for (int i = 0; i < hip.DICT.LTOC.LHDRList.Count; i++)
                 if (hip.DICT.LTOC.LHDRList[i].assetIDlist.Count != 0)
                 {
-                    var layer = LayerService.LHDRToLayer(hip.DICT.LTOC.LHDRList[i], hip.game, hip.HIPB.GetLayerName(i));
+                    var layer = LayerService.LHDRToLayer(hip.DICT.LTOC.LHDRList[i], hipGame, hip.HIPB.GetLayerName(i));
                     layerRepository.Add(layer);
                 }
             layerRepository.SortLayers(session.Game);
@@ -382,7 +384,7 @@ public class ArchiveTransformer
             output.WriteLine($"File path: {currentFilepath}");
             output.WriteLine($"File size: {new FileInfo(currentFilepath).Length} Bytes");
             output.WriteLine($"Platform: {archive.Platform}");
-            string game = archive.Game == Game.Incredibles ? "Incredibles/TSSM" : archive.Game.ToString();
+            string game = archive.Game.IsIncrediblesOrTssm() ? "Incredibles/TSSM" : archive.Game.ToString();
             output.WriteLine($"Game: {game}");
             output.WriteLine($"Number of Layers: {archive.LayerCount}");
             output.WriteLine($"Number of Assets: {archive.AssetCount}");
@@ -447,9 +449,9 @@ public class ArchiveTransformer
                     output.Write(ahdr.plusValue.ToString().PadRight(5, ' '));
                     output.Write(ahdr.ADBG.alignment.ToString().PadRight(6, ' ') + "\n");
 
-                    if (ahdr.assetType == AssetType.Sound)
+                    if (Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.assetType) == AssetType.Sound)
                         sndSize += ahdr.fileSize + ahdr.plusValue;
-                    else if (ahdr.assetType == AssetType.SoundStream)
+                    else if (Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.assetType) == AssetType.SoundStream)
                         sndsSize += ahdr.fileSize + ahdr.plusValue;
 
                     layerSizeTotal += ahdr.fileSize + ahdr.plusValue;
@@ -540,6 +542,7 @@ public class ArchiveTransformer
                                     eventReceiveIDName = link.EventReceiveScooby.ToString();
                                     break;
                                 case Game.Incredibles:
+                                case Game.TSSM:
                                     eventSendIDName = link.EventSendTSSM.ToString();
                                     eventReceiveIDName = link.EventReceiveTSSM.ToString();
                                     break;

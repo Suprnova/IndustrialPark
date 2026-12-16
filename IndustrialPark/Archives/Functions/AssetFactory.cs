@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets;
 using RenderWareFile;
 using RenderWareFile.Sections;
@@ -278,7 +278,7 @@ public class AssetFactory
                             EventReceiveBFBB = EventBFBB.EnterPlayer,
                             EventSendBFBB = EventBFBB.Run
                         });
-                    else if (game == Game.Incredibles)
+                    else if (game.IsIncrediblesOrTssm())
                     {
                         links.Add(new Link(game)
                         {

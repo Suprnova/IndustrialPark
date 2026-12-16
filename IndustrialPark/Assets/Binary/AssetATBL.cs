@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -653,7 +653,7 @@ namespace IndustrialPark.Assets
         {
             if (game != Game.BFBB)
                 dt.RemoveProperty("ConstructFunc_BFBB");
-            if (game != Game.Incredibles)
+            if (!game.IsIncrediblesOrTssm())
             {
                 dt.RemoveProperty("ConstructFunc_TSSM");
                 dt.RemoveProperty("ConstructFunc_Incredibles");

@@ -1,6 +1,7 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.ComponentModel;
 using IndustrialPark.Archives;
+using IndustrialPark.Archives.Mappers;
 using System;
 
 namespace IndustrialPark.Assets;
@@ -43,11 +44,11 @@ public abstract class Asset : GenericAssetDataContainer
 
     public Asset(Section_AHDR AHDR)
     {
-        _game = AHDR.Game;
+        _game = HipHopFileEnumMapper.FromHipHop(AHDR.Game);
         assetID = AHDR.assetID;
         assetName = AHDR.ADBG.assetName;
         assetFileName = AHDR.ADBG.assetFileName;
-        assetType = AHDR.assetType;
+        assetType = HipHopFileEnumMapper.FromHipHop(AHDR.assetType);
         customAssetTypeCode = AHDR.customAssetTypeCode;
         flags = AHDR.flags;
         checksum = AHDR.ADBG.checksum;
@@ -58,9 +59,9 @@ public abstract class Asset : GenericAssetDataContainer
 
     public Section_AHDR BuildAHDR(Platform platform)
     {
-        return new Section_AHDR(assetID, assetType, flags,
+        return new Section_AHDR(assetID, HipHopFileEnumMapper.ToHipHop(assetType), flags,
             new Section_ADBG(0, assetName, assetFileName, checksum),
-            Serialize(platform.Endianness()), game, platform)
+            Serialize(platform.Endianness()), HipHopFileEnumMapper.ToHipHop(game), HipHopFileEnumMapper.ToHipHop(platform))
         {
             customAssetTypeCode = customAssetTypeCode
         };
