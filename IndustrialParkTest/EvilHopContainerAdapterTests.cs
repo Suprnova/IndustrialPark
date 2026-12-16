@@ -319,4 +319,161 @@ public class EvilHopContainerAdapterTests : IDisposable
         Assert.Equal("X;Z ", loadedCustom.customAssetTypeCode);
         Assert.Equal(custom.data, loadedCustom.data);
     }
+
+    [Fact]
+    public void LoadRebasesDpakOffsetWhenStreamStartsAtNonZeroPosition()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var pack = ArchiveService.GeneratePACK(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+        var dict = new Section_DICT();
+        var text = new Section_AHDR("offset_text", HipAssetType.Text, AHDRFlags.SOURCE_FILE, [0xDE, 0xAD, 0xBE, 0xEF, 0x42], Game.BFBB, HipPlatform.PS2);
+        dict.ATOC.AHDRList.Add(text);
+        dict.LTOC.LHDRList.Add(new Section_LHDR
+        {
+            layerType = LayerService.LayerTypeGenericToSpecific(LayerType.Default, GameVersion.BFBB),
+            assetIDlist = [text.assetID],
+            LDBG = new Section_LDBG(-1)
+        });
+
+        var container = new ArchiveContainer(Game.BFBB, HipPlatform.PS2, pack, dict, new Section_HIPB());
+        byte[] archiveBytes = adapter.SaveToBytes(container, includeHipb: false);
+
+        byte[] prefix = new byte[96];
+        Array.Fill(prefix, (byte)0x55);
+        byte[] combined = [.. prefix, .. archiveBytes];
+
+        using var ms = new MemoryStream(combined);
+        ms.Position = prefix.Length;
+
+        var loaded = adapter.Load(ms);
+        Assert.Equal(Game.BFBB, loaded.Game);
+        Assert.Equal(HipPlatform.PS2, loaded.Platform);
+        var loadedAsset = Assert.Single(loaded.DICT.ATOC.AHDRList, a => a.assetID == text.assetID);
+        Assert.Equal(text.data, loadedAsset.data);
+    }
+
+    [Fact]
+    public void LoadReadsN100FPrototypeArchiveWithoutDpakPaddingField()
+    {
+        static byte[] WriteBlock(string tag, Action<BigEndianBinaryWriter> writePayload)
+        {
+            using var payloadWriter = new BigEndianBinaryWriter();
+            writePayload(payloadWriter);
+            byte[] payload = payloadWriter.ToArray();
+
+            using var blockWriter = new BigEndianBinaryWriter();
+            blockWriter.Write(System.Text.Encoding.ASCII.GetBytes(tag));
+            blockWriter.Write(payload.Length);
+            blockWriter.Write(payload);
+            return blockWriter.ToArray();
+        }
+
+        const uint assetId = 0x12345678;
+        byte[] assetPayload = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+        long createdUnix = new DateTimeOffset(2002, 4, 15, 0, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds();
+
+        byte[] hipa = WriteBlock("HIPA", _ => { });
+        byte[] pack = WriteBlock("PACK", w =>
+        {
+            w.Write(WriteBlock("PVER", p => { p.Write(2); p.Write(1); p.Write(1); })); // ClientVersion.N100FPrototype = 1
+            w.Write(WriteBlock("PFLG", p => p.Write(0x2E)));
+            w.Write(WriteBlock("PCNT", p => { p.Write(1); p.Write(1); p.Write(0); p.Write(0); p.Write(0); }));
+            w.Write(WriteBlock("PCRT", p =>
+            {
+                p.Write((int)createdUnix);
+                p.Write(System.Text.Encoding.ASCII.GetBytes("Mon Apr 15 2002\0"));
+            }));
+            w.Write(WriteBlock("PMOD", p => p.Write((int)createdUnix)));
+        });
+
+        byte[] BuildDict(int assetOffset) => WriteBlock("DICT", w =>
+        {
+            w.Write(WriteBlock("ATOC", atoc =>
+            {
+                atoc.Write(WriteBlock("AINF", ainf => ainf.Write(0)));
+                atoc.Write(WriteBlock("AHDR", ahdr =>
+                {
+                    ahdr.Write(assetId);
+                    ahdr.Write(System.Text.Encoding.ASCII.GetBytes("TEXT"));
+                    ahdr.Write(assetOffset);
+                    ahdr.Write(assetPayload.Length);
+                    ahdr.Write(0); // plus
+                    ahdr.Write((int)AHDRFlags.SOURCE_FILE);
+                    ahdr.Write(WriteBlock("ADBG", adbg =>
+                    {
+                        adbg.Write(0); // alignment
+                        adbg.Write(System.Text.Encoding.ASCII.GetBytes("proto_text\0\0")); // 2-byte aligned
+                        adbg.Write(new byte[] { 0, 0 }); // empty filename, 2-byte aligned
+                        adbg.Write(0); // checksum
+                    }));
+                }));
+            }));
+            w.Write(WriteBlock("LTOC", ltoc =>
+            {
+                ltoc.Write(WriteBlock("LINF", linf => linf.Write(0)));
+                ltoc.Write(WriteBlock("LHDR", lhdr =>
+                {
+                    lhdr.Write(0); // Default
+                    lhdr.Write(1); // assetCount
+                    lhdr.Write(assetId);
+                    lhdr.Write(WriteBlock("LDBG", ldbg => ldbg.Write(-1)));
+                }));
+            }));
+        });
+
+        int preStrmLength = hipa.Length + pack.Length + BuildDict(0).Length;
+        // STRM(8) + DHDR(12) + DPAK(8) = 28 bytes directly to payload (no padding-amount field)
+        int dpakPayloadStart = preStrmLength + 28;
+        byte[] dict = BuildDict(dpakPayloadStart);
+        byte[] strm = WriteBlock("STRM", w =>
+        {
+            w.Write(WriteBlock("DHDR", dhdr => dhdr.Write(-1)));
+            w.Write(WriteBlock("DPAK", dpak => dpak.Write(assetPayload)));
+        });
+
+        byte[] protoArchive = [.. hipa, .. pack, .. dict, .. strm];
+        using var ms = new MemoryStream(protoArchive);
+        var loaded = new EvilHopContainerAdapter().Load(ms);
+
+        Assert.Equal(Game.Scooby, loaded.Game);
+        Assert.Equal(HipPlatform.PS2, loaded.Platform);
+        var loadedAsset = Assert.Single(loaded.DICT.ATOC.AHDRList);
+        Assert.Equal(assetId, loadedAsset.assetID);
+        Assert.Equal(assetPayload, loadedAsset.data);
+    }
+
+    [Fact]
+    public void LoadAndSavePreserveIncrediblesBspLayerWithUnknownClientVersion()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var pack = ArchiveService.GeneratePACK(Platform.PlayStation2, GameVersion.Incredibles, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "Fri Oct 01 2004");
+        pack.PVER = new Section_PVER(2, 0x12345678, 1);
+
+        var dict = new Section_DICT();
+        var bsp = new Section_AHDR("level_bsp", HipAssetType.BSP, AHDRFlags.SOURCE_FILE, [0x01, 0x02, 0x03, 0x04], Game.Incredibles, HipPlatform.PS2);
+        dict.ATOC.AHDRList.Add(bsp);
+        int incrediblesBspLayerType = LayerService.LayerTypeGenericToSpecific(LayerType.BSP, GameVersion.Incredibles);
+        Assert.Equal(3, incrediblesBspLayerType);
+        dict.LTOC.LHDRList.Add(new Section_LHDR
+        {
+            layerType = incrediblesBspLayerType,
+            assetIDlist = [bsp.assetID],
+            LDBG = new Section_LDBG(-1)
+        });
+
+        var container = new ArchiveContainer(Game.Incredibles, HipPlatform.PS2, pack, dict, new Section_HIPB());
+        byte[] originalBytes = adapter.SaveToBytes(container, includeHipb: false);
+
+        using var ms = new MemoryStream(originalBytes);
+        var loaded = adapter.Load(ms);
+        Assert.Equal(Game.Incredibles, loaded.Game);
+        Assert.Equal(HipPlatform.PS2, loaded.Platform);
+        Assert.Equal(3, Assert.Single(loaded.DICT.LTOC.LHDRList).layerType);
+
+        byte[] resavedBytes = adapter.SaveToBytes(loaded, includeHipb: false);
+        using var ms2 = new MemoryStream(resavedBytes);
+        var reloaded = adapter.Load(ms2);
+        Assert.Equal(Game.Incredibles, reloaded.Game);
+        Assert.Equal(3, Assert.Single(reloaded.DICT.LTOC.LHDRList).layerType);
+    }
 }

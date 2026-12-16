@@ -71,10 +71,12 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
         var pack = TranslatePackageFromEvilHop(packageBlock);
         var hipb = TranslateHipbFromEvilHop(hipbBlock);
-        var (game, platform) = DetectGameAndPlatform(pack, hipb);
+        var gameVersion = ResolveReadGameVersion(serializer.Profile.Game, hipb);
+        var game = Mappers.HipHopFileEnumMapper.ToHipHop(gameVersion);
+        var platform = ResolveReadPlatform(serializer.Profile.Platform, pack, hipb, gameVersion);
 
         long dpakDataStart = FindDpakDataStartOffset(stream, startPosition, streamBlock.Data);
-        var dict = TranslateDictionaryFromEvilHop(dictBlock, streamBlock.Data, dpakDataStart, game, platform);
+        var dict = TranslateDictionaryFromEvilHop(dictBlock, streamBlock.Data, dpakDataStart, gameVersion, game, platform);
 
         return new ArchiveContainer(game, platform, pack, dict, hipb);
     }
@@ -99,9 +101,10 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         ArgumentNullException.ThrowIfNull(container);
         ArgumentNullException.ThrowIfNull(stream);
 
-        var game = container.Game;
         var platform = container.Platform;
-        var serializer = CreateWriteSerializer(game);
+        var gameVersion = Mappers.HipHopFileEnumMapper.FromHipHop(container.Game) ?? GameVersion.BFBB;
+        var effectiveGame = Mappers.HipHopFileEnumMapper.ToHipHop(gameVersion);
+        var serializer = Serializer.Create(gameVersion);
 
         container.DICT.ATOC.SortAHDRList();
 
@@ -112,11 +115,11 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         // Validate and sort layer asset lists before writing any stream data.
         foreach (var lhdr in container.DICT.LTOC.LHDRList)
         {
-            bool isSRAM = game >= Game.Incredibles
+            bool isSRAM = gameVersion >= GameVersion.Incredibles
                 ? (LayerType_TSSM)lhdr.layerType == LayerType_TSSM.SRAM
                 : (LayerType_BFBB)lhdr.layerType == LayerType_BFBB.SRAM;
 
-            lhdr.assetIDlist = lhdr.assetIDlist.OrderBy(u => assetDictionary[u].GetCompareValue(game)).ToList();
+            lhdr.assetIDlist = lhdr.assetIDlist.OrderBy(u => assetDictionary[u].GetCompareValue(effectiveGame)).ToList();
 
             if (platform == HipPlatform.PS2 && isSRAM)
             {
@@ -130,8 +133,8 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         container.PACK.PCNT = new Section_PCNT(container.DICT.ATOC.AHDRList.Count, container.DICT.LTOC.LHDRList.Count);
 
         var hipaBlock = serializer.CreateBlock<HIPA>();
-        var packageBlock = BuildPackageBlock(serializer, container.PACK, game);
-        var (dictBlock, evilHeadersById) = BuildDictionaryBlock(serializer, container.DICT, game);
+        var packageBlock = BuildPackageBlock(serializer, container.PACK, gameVersion);
+        var (dictBlock, evilHeadersById) = BuildDictionaryBlock(serializer, container.DICT, gameVersion);
 
         // Measure the exact serialized length of HIPA + PACK + DICT so DPAK padding and asset offsets are exact.
         long preStrmLength;
@@ -151,7 +154,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             container.DICT,
             assetDictionary,
             evilHeadersById,
-            game,
+            gameVersion,
             platform,
             dpakDataStart,
             finalAlignment);
@@ -391,34 +394,10 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         }
     }
 
-    private static Serializer SelectReadSerializer(EvilHop.Serialization.Sniffing.SniffResult sniff)
-    {
-        if (sniff.Signals.ClientVersion == ClientVersion.N100FRelease ||
-            sniff.Signals.ClientVersion == ClientVersion.N100FPrototype)
-            return Serializer.Create(GameVersion.N100F);
-
-        if (sniff.Signals.ClientVersion == ClientVersion.Default)
-        {
-            if (sniff.Signals.Flags.HasValue && sniff.Signals.Flags.Value != PackFlags.Default)
-                return Serializer.Create(GameVersion.BFBB);
-            return Serializer.Create(GameVersion.Incredibles);
-        }
-
-        if (sniff.Profile != null)
-            return Serializer.Create(sniff.Profile);
-
-        return Serializer.Create(GameVersion.BFBB);
-    }
-
-    private static Serializer CreateWriteSerializer(Game game) => game switch
-    {
-        Game.Scooby => Serializer.Create(GameVersion.N100F),
-        Game.BFBB => Serializer.Create(GameVersion.BFBB),
-        Game.Incredibles => Serializer.Create(GameVersion.Incredibles),
-        Game.ROTU => Serializer.Create(GameVersion.ROTU),
-        Game.RatProto => Serializer.Create(GameVersion.Ratatouille),
-        _ => Serializer.Create(GameVersion.BFBB)
-    };
+    private static Serializer SelectReadSerializer(EvilHop.Serialization.Sniffing.SniffResult sniff) =>
+        sniff.Profile != null
+            ? Serializer.Create(sniff.Profile)
+            : Serializer.Create(GameVersion.BFBB);
 
     private static Section_PACK TranslatePackageFromEvilHop(Package packageBlock)
     {
@@ -474,61 +453,53 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         return hipb;
     }
 
-    private static (Game game, HipPlatform platform) DetectGameAndPlatform(Section_PACK pack, Section_HIPB hipb)
+    private static GameVersion ResolveReadGameVersion(GameVersion sniffedGame, Section_HIPB hipb)
     {
-        Game game;
-        if (pack.PVER.clientVersion == 262150)
-            game = Game.Scooby;
-        else if (pack.PVER.clientVersion == 655375)
-            game = Game.Incredibles;
-        else
-            game = Game.Unknown;
+        if (sniffedGame >= GameVersion.Incredibles &&
+            hipb != null &&
+            hipb.IncrediblesGame != Game.Unknown &&
+            Mappers.HipHopFileEnumMapper.FromHipHop(hipb.IncrediblesGame) is GameVersion hipbGame &&
+            hipbGame >= GameVersion.Incredibles)
+        {
+            return hipbGame;
+        }
 
-        if (pack.PFLG.flags != 0x2E && game >= Game.Incredibles)
-            game = Game.BFBB;
+        return sniffedGame;
+    }
+
+    private static HipPlatform ResolveReadPlatform(
+        EvilHop.Common.Platform? sniffedPlatform,
+        Section_PACK pack,
+        Section_HIPB hipb,
+        GameVersion gameVersion)
+    {
+        if (sniffedPlatform.HasValue)
+            return Mappers.HipHopFileEnumMapper.ToHipHop(sniffedPlatform.Value);
 
         HipPlatform platform = pack.PLAT != null ? pack.PLAT.GetPlatform() : HipPlatform.Unknown;
 
-        DateTimeOffset hipCreated = DateTimeOffset.FromUnixTimeSeconds(pack.PCRT.fileDate);
-
-        if (game == Game.Incredibles)
+        if (platform == HipPlatform.Unknown && gameVersion == GameVersion.N100F)
         {
-            if (hipb != null && hipb.IncrediblesGame != Game.Unknown)
-            {
-                game = hipb.IncrediblesGame;
-            }
-            else if (!(pack.PCRT.dateString ?? "").Contains('/'))
-            {
-                if (hipCreated.Year == 2004)
-                    game = Game.Incredibles;
-                else if (hipCreated.Year == 2005)
-                    game = Game.ROTU;
-                else if (hipCreated.Year == 2006)
-                    game = Game.RatProto;
-            }
-        }
-        else if (game == Game.Scooby)
-        {
+            DateTimeOffset hipCreated = DateTimeOffset.FromUnixTimeSeconds(pack.PCRT.fileDate);
             if (hipCreated.Year == 2002 && hipCreated.Month == 4)
                 platform = HipPlatform.PS2;
             else if (hipCreated.Year == 2002 && hipCreated.Month == 8)
                 platform = HipPlatform.GameCube;
             else if (hipCreated.Year == 2003)
                 platform = HipPlatform.Xbox;
-            else
-                platform = HipPlatform.Unknown;
         }
 
         if (platform == HipPlatform.Unknown && hipb != null && hipb.ScoobyPlatform != HipPlatform.Unknown)
             platform = hipb.ScoobyPlatform;
 
-        return (game, platform);
+        return platform;
     }
 
     private static Section_DICT TranslateDictionaryFromEvilHop(
         Dictionary dictBlock,
         StreamData streamData,
         long dpakDataStart,
+        GameVersion gameVersion,
         Game game,
         HipPlatform platform)
     {
@@ -536,7 +507,6 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         dict.ATOC.AINF = new Section_AINF(unchecked((int)(dictBlock.AssetTable.Inf?.Value ?? 0)));
         dict.LTOC.LINF = new Section_LINF(unchecked((int)(dictBlock.LayerTable.Inf?.Value ?? 0)));
 
-        var gameVersion = Mappers.HipHopFileEnumMapper.FromHipHop(game) ?? GameVersion.BFBB;
         var jspInfoAssetIds = new HashSet<uint>();
         foreach (var evilLayer in dictBlock.LayerTable.Headers)
         {
@@ -617,7 +587,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         return ahdr.AssetTypeFromString(rawTypeCode, platform);
     }
 
-    private static Package BuildPackageBlock(Serializer serializer, Section_PACK pack, Game game)
+    private static Package BuildPackageBlock(Serializer serializer, Section_PACK pack, GameVersion gameVersion)
     {
         var packageBlock = serializer.CreateBlock<Package>();
 
@@ -648,7 +618,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         modified.ModifiedDate = DateTimeOffset.FromUnixTimeSeconds(pack.PMOD.modDate);
         packageBlock.Modified = modified;
 
-        if (pack.PLAT != null && game != Game.Scooby)
+        if (pack.PLAT != null && gameVersion != GameVersion.N100F)
         {
             var plat = serializer.CreateBlock<PackagePlatform>();
             plat.PlatformId = pack.PLAT.targetPlatform ?? "";
@@ -665,7 +635,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
     private static (Dictionary dictBlock, Dictionary<uint, AssetHeader> evilHeadersById) BuildDictionaryBlock(
         Serializer serializer,
         Section_DICT dict,
-        Game game)
+        GameVersion gameVersion)
     {
         var dictBlock = serializer.CreateBlock<Dictionary>();
 
@@ -706,7 +676,6 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         layerInf.Value = unchecked((uint)(dict.LTOC.LINF?.value ?? 0));
         layerTable.Inf = layerInf;
 
-        var gameVersion = Mappers.HipHopFileEnumMapper.FromHipHop(game) ?? GameVersion.BFBB;
         var evilLayers = new List<LayerHeader>(dict.LTOC.LHDRList.Count);
         foreach (var lhdr in dict.LTOC.LHDRList)
         {
@@ -732,7 +701,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         Section_DICT dict,
         Dictionary<uint, Section_AHDR> assetDictionary,
         Dictionary<uint, AssetHeader> evilHeadersById,
-        Game game,
+        GameVersion gameVersion,
         HipPlatform platform,
         long dpakDataStart,
         int finalAlignment)
@@ -742,7 +711,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         foreach (var lhdr in dict.LTOC.LHDRList)
         {
             long startLayer = dataStream.Position;
-            bool isSRAM = game >= Game.Incredibles
+            bool isSRAM = gameVersion >= GameVersion.Incredibles
                 ? (LayerType_TSSM)lhdr.layerType == LayerType_TSSM.SRAM
                 : (LayerType_BFBB)lhdr.layerType == LayerType_BFBB.SRAM;
 
@@ -767,7 +736,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                 int alignment = 16;
                 switch (ahdr.assetType)
                 {
-                    case HipAssetType.SoundStream when game >= Game.Incredibles && platform == HipPlatform.GameCube:
+                    case HipAssetType.SoundStream when gameVersion >= GameVersion.Incredibles && platform == HipPlatform.GameCube:
                         ahdr.ADBG.alignment = 1;
                         break;
                     case HipAssetType.SoundStream:
@@ -777,11 +746,11 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                     case HipAssetType.Sound:
                         if (platform == HipPlatform.PS2)
                         {
-                            if (game == Game.Scooby)
+                            if (gameVersion == GameVersion.N100F)
                                 alignment = 2048;
                             ahdr.ADBG.alignment = alignment;
                         }
-                        else if (game >= Game.Incredibles && platform == HipPlatform.GameCube)
+                        else if (gameVersion >= GameVersion.Incredibles && platform == HipPlatform.GameCube)
                         {
                             ahdr.ADBG.alignment = 1;
                         }
@@ -819,7 +788,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                     WritePadding(dataStream, ahdr.plusValue);
                 }
 
-                if (isSRAM && platform == HipPlatform.PS2 && game != Game.Scooby)
+                if (isSRAM && platform == HipPlatform.PS2 && gameVersion != GameVersion.N100F)
                 {
                     if (ahdr.assetID == lastSoundID && ahdr.assetID != lhdr.assetIDlist.Last())
                     {
@@ -883,9 +852,10 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
                     if (childTag == 0x4450414Bu) // "DPAK"
                     {
-                        return streamData.PaddingAmount.HasValue
+                        long absoluteDataStart = streamData.PaddingAmount.HasValue
                             ? childPayloadStart + 4 + streamData.PaddingAmount.Value
                             : childPayloadStart;
+                        return absoluteDataStart - startPosition;
                     }
 
                     stream.Position = childPayloadStart + childSize;
