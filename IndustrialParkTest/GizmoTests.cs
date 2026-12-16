@@ -317,4 +317,53 @@ public class GizmoTests
                 break;
         }
     }
+
+    [Fact]
+    public void ScaleMode_VolumeShapeChangedWithoutReselect_UpdatesGizmoImmediately()
+    {
+        var cameraPos = new Vector3(10f, 0f, -16f);
+
+        // Case 1: Box -> Sphere -> Box without calling RefreshSelectedAssets
+        var boxVolu = new AssetVOLU("volu_box_to_sphere", new Vector3(10f, 0f, 0f), AssetTemplate.Volume_Box);
+        boxVolu.VolumeShape.boundingBox = new BoundingBox(new Vector3(5f, -5f, -5f), new Vector3(15f, 5f, 5f));
+
+        var selected = new List<Asset> { boxVolu };
+        var manager = new GizmoManager(() => selected, Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Scale
+        };
+
+        var gizmos = manager.UpdateActiveGizmos(cameraPos, out _);
+        Assert.NotNull(gizmos);
+        Assert.Equal(10f, gizmos[3].Position.X, 3);
+
+        // Box -> Sphere: scale gizmo should disappear immediately
+        boxVolu.Shape = VolumeType.Sphere;
+        Assert.Null(manager.UpdateActiveGizmos(cameraPos, out _));
+
+        // Sphere -> Box: scale gizmo should reappear at the new VolumeBox center
+        boxVolu.Shape = VolumeType.Box;
+        boxVolu.VolumeShape.boundingBox = new BoundingBox(new Vector3(20f, -5f, -5f), new Vector3(30f, 5f, 5f));
+
+        gizmos = manager.UpdateActiveGizmos(cameraPos, out _);
+        Assert.NotNull(gizmos);
+        Assert.Equal(25f, gizmos[3].Position.X, 3);
+
+        // Case 2: Initially selected as Sphere -> changed to Box without calling RefreshSelectedAssets
+        var sphereVolu = new AssetVOLU("volu_sphere_to_box", new Vector3(40f, 0f, 0f), AssetTemplate.Volume_Sphere);
+        var selectedSphere = new List<Asset> { sphereVolu };
+        var sphereManager = new GizmoManager(() => selectedSphere, Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Scale
+        };
+
+        Assert.Null(sphereManager.UpdateActiveGizmos(cameraPos, out _));
+
+        sphereVolu.Shape = VolumeType.Box;
+        sphereVolu.VolumeShape.boundingBox = new BoundingBox(new Vector3(35f, -5f, -5f), new Vector3(45f, 5f, 5f));
+
+        gizmos = sphereManager.UpdateActiveGizmos(cameraPos, out _);
+        Assert.NotNull(gizmos);
+        Assert.Equal(40f, gizmos[3].Position.X, 3);
+    }
 }

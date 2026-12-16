@@ -63,7 +63,7 @@ public class GizmoManager
     private readonly List<IRotatableAsset> selectedRotatableAssets = [];
     private readonly List<IScalableAsset> selectedScalableAssets = [];
     private readonly List<AssetCAM> selectedCameras = [];
-    private readonly List<IVolumeAsset> selectedBoxVolumes = [];
+    private readonly List<AssetVOLU> selectedVolumes = [];
     private readonly GizmoBase[] gizmoDrawBuffer = new GizmoBase[6];
 
     private readonly List<IClickableAsset> currentlyMoving = [];
@@ -106,7 +106,7 @@ public class GizmoManager
         selectedRotatableAssets.Clear();
         selectedScalableAssets.Clear();
         selectedCameras.Clear();
-        selectedBoxVolumes.Clear();
+        selectedVolumes.Clear();
 
         foreach (var asset in getSelectedAssets())
         {
@@ -120,8 +120,8 @@ public class GizmoManager
                 selectedScalableAssets.Add(scalable);
             if (asset is AssetCAM cam)
                 selectedCameras.Add(cam);
-            if (asset is AssetVOLU { VolumeShape: VolumeBox volumeBox })
-                selectedBoxVolumes.Add(volumeBox);
+            if (asset is AssetVOLU volu)
+                selectedVolumes.Add(volu);
         }
     }
 
@@ -226,10 +226,20 @@ public class GizmoManager
                     }
                     Matrix gizmoRotation = default;
 
-                    if (selectedBoxVolumes.Count > 0)
+                    VolumeBox firstBoxVolume = null;
+                    for (int i = 0; i < selectedVolumes.Count; i++)
+                    {
+                        if (selectedVolumes[i].VolumeShape is VolumeBox volumeBox)
+                        {
+                            firstBoxVolume = volumeBox;
+                            break;
+                        }
+                    }
+
+                    if (firstBoxVolume != null)
                     {
                         TriggerGizmo = true;
-                        bbox = selectedBoxVolumes[0].GetBoundingBox();
+                        bbox = firstBoxVolume.GetBoundingBox();
                         gizmoRotation = Matrix.Identity;
                     }
                     if (primaryAsset != null)
@@ -249,7 +259,7 @@ public class GizmoManager
                             gizmoRotation = Matrix.Identity;
                         }
                     }
-                    if (primaryAsset != null || selectedBoxVolumes.Count > 0)
+                    if (primaryAsset != null || firstBoxVolume != null)
                     {
                         var gizmoPosition = TriggerGizmo ? bbox.Center :
                             primaryAsset is AssetSFX sfx && sfx.UseAttach && sfx.GetAttach?.Invoke(sfx.Attach) is IClickableAsset attachedAsset
