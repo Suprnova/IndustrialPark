@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using RenderWareFile;
 using RenderWareFile.Sections;
@@ -61,12 +61,12 @@ namespace IndustrialPark.ArchiveEditors
             Close();
         }
 
-        public static (List<Section_AHDR> AHDRs, bool overwrite) GetAssets(Game game, Platform platform)
+        public static (List<AssetRecord> Records, bool overwrite) GetAssets(Game game, Platform platform)
         {
             ImportTextures a = new ImportTextures();
             if (a.ShowDialog() == DialogResult.OK)
             {
-                List<Section_AHDR> AHDRs = new List<Section_AHDR>();
+                List<AssetRecord> records = new List<AssetRecord>();
                 List<string> forBitmap = new List<string>();
 
                 for (int i = 0; i < a.filePaths.Count; i++)
@@ -78,10 +78,7 @@ namespace IndustrialPark.ArchiveEditors
 
                         string assetName = Path.GetFileNameWithoutExtension(a.filePaths[i]) + (a.checkBoxRW3.Checked ? ".RW3" : "");
 
-                        Section_ADBG ADBG = new Section_ADBG(0, assetName, "", 0);
-                        Section_AHDR AHDR = new Section_AHDR(Functions.BKDRHash(assetName), AssetType.Texture, AssetService.AHDRFlagsFromAssetType(AssetType.Texture), ADBG, data, game, platform);
-
-                        AHDRs.Add(AHDR);
+                        records.Add(new AssetRecord(assetName, AssetType.Texture, AssetService.AHDRFlagsFromAssetType(AssetType.Texture), data, game, platform));
                     }
                     else
                     {
@@ -89,20 +86,20 @@ namespace IndustrialPark.ArchiveEditors
                     }
                 }
 
-                AHDRs.AddRange(CreateRWTXsFromBitmaps(game, platform, forBitmap, a.checkBoxRW3.Checked, a.checkBoxFlipTextures.Checked,
+                records.AddRange(CreateRWTXsFromBitmaps(game, platform, forBitmap, a.checkBoxRW3.Checked, a.checkBoxFlipTextures.Checked,
                     a.checkBoxMipmaps.Checked, a.checkBoxCompress.Checked, a.checkBoxTransFix.Checked));
 
                 if (game == Game.Scooby)
-                    for (int i = 0; i < AHDRs.Count; i++)
+                    for (int i = 0; i < records.Count; i++)
                     {
-                        byte[] data = AHDRs[i].data;
+                        byte[] data = records[i].Data;
                         FixTextureForScooby(ref data);
                         if (platform == Platform.GameCube) // TEMP FIX
                             data[0x8E] = 0x1;
-                        AHDRs[i].data = data;
+                        records[i] = records[i] with { Data = data };
                     }
 
-                return (AHDRs, a.checkBoxOverwrite.Checked);
+                return (records, a.checkBoxOverwrite.Checked);
             }
             return (null, false);
         }

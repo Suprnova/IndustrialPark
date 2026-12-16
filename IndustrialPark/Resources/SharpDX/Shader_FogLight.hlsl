@@ -1,4 +1,4 @@
-﻿#define MAX_DIRECTIONAL_LIGHTS 8
+#define MAX_DIRECTIONAL_LIGHTS 8
 
 struct DirectionalLight
 {
@@ -23,6 +23,7 @@ cbuffer data :register(b0)
     bool LightingEnable;
     float DiffuseMult;
     float AmbientMult;
+    int DirectionalLightCount;
     float4 SelectedColor;
     float AlphaDiscard;
 };
@@ -87,10 +88,10 @@ PS_IN VS(VS_IN input)
             finalColor.rgb += AmbientColor.rgb * AmbientMult;
         
             float3 lightColor = float3(0, 0, 0);
-            for (int i = 0; i < MAX_DIRECTIONAL_LIGHTS; i++)
+            for (int i = 0; i < DirectionalLightCount; i++)
             {
                 DirectionalLight light = Lights[i];
-                lightColor += max(dot(output.normal, normalize(light.Direction.xyz)), 0.0) * light.Color.rgb;
+                lightColor += max(dot(output.normal, light.Direction.xyz), 0.0) * light.Color.rgb;
             }
             lightColor = min(lightColor, float3(1, 1, 1));
             finalColor.rgb += lightColor * DiffuseMult;

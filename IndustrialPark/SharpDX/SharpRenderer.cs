@@ -130,6 +130,7 @@ public class SharpRenderer : IDisposable
     public SharpShader fogLightShader;
     public SharpShader fogLightDualShader;
     public ConstantBuffer<FogLightRenderData> fogLightBuffer;
+    public FrameLightingData frameLighting;
 
     public VertexShader outlineVertexShader;
     public PixelShader outlinePixelShader;
@@ -841,6 +842,8 @@ public class SharpRenderer : IDisposable
 
         if (!AssetFOG.DontRender && Fog != null)
             Camera.FarPlane = (float)Fog.EndDistance;
+
+        frameLighting = FrameLightingData.Create(Fog, AssetFOG.DontRender, AssetLKIT.SceneLightKit, AssetLKIT.DontRender);
 
         try
         {

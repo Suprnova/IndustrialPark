@@ -121,27 +121,30 @@ public static class ArchiveSoak
             {
                 result.FileSize = new FileInfo(fileName).Length;
 
-                HipFile hipFile = HipFile.FromPath(fileName);
+                var openResult = Archive.Open(fileName, new ArchiveOpenOptions
+                {
+                    KnownPlatform = knownPlatform,
+                    ResolveUnknownGame = () =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return selectGame();
+                    },
+                    ResolveUnknownPlatform = () =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return knownPlatform = selectPlatform();
+                    },
+                    ValidateMetadata = (game, platform) =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        result.Game = game;
+                        result.Platform = platform;
+                    }
+                });
 
-                while (hipFile.game == Game.Unknown && !cancellationToken.IsCancellationRequested)
-                    hipFile.game = selectGame();
-
-                if (hipFile.platform == Platform.Unknown && knownPlatform != Platform.Unknown)
-                    hipFile.platform = knownPlatform;
-                while (hipFile.platform == Platform.Unknown && !cancellationToken.IsCancellationRequested)
-                    hipFile.platform = knownPlatform = selectPlatform();
-
-                if (cancellationToken.IsCancellationRequested)
-                    break;
-
-                result.Game = hipFile.game;
-                result.Platform = hipFile.platform;
-
-                var assetTypes = new Dictionary<uint, AssetType>();
-                foreach (var ahdr in hipFile.DICT.ATOC.AHDRList)
-                    assetTypes[ahdr.assetID] = ahdr.assetType;
-
-                archive = new Archive(hipFile, fileName, false, out List<AssetError> errors);
+                archive = openResult.Archive;
+                var errors = openResult.Errors;
+                var assetTypes = openResult.AssetTypes;
                 stopwatch.Stop();
 
                 result.Opened = true;
@@ -165,6 +168,11 @@ public static class ArchiveSoak
                     else
                         result.Errors.Add(assetError);
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                results.Remove(result);
+                break;
             }
             catch (Exception ex)
             {

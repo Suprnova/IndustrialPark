@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using System;
 using System.IO;
@@ -26,62 +26,62 @@ namespace IndustrialPark.ArchiveEditors
             InitializeCustomTypeEditor(null);
         }
 
-        public AssetHeader(Section_AHDR AHDR)
+        public AssetHeader(AssetRecord record)
         {
             InitializeComponent();
 
             programIsChangingStuff = true;
 
-            if (AHDR.assetType == AssetType.Texture || AHDR.assetType == AssetType.TextureStream)
+            if (record.AssetType == AssetType.Texture || record.AssetType == AssetType.TextureStream)
             {
                 comboBoxAssetTypes.Items.Add(new AssetTypeContainer(AssetType.Texture));
                 comboBoxAssetTypes.Items.Add(new AssetTypeContainer(AssetType.TextureStream));
 
-                comboBoxAssetTypes.SelectedIndex = AHDR.assetType == AssetType.Texture ? 0 : 1;
+                comboBoxAssetTypes.SelectedIndex = record.AssetType == AssetType.Texture ? 0 : 1;
             }
-            //else if (AHDR.assetType == AssetType.Sound || AHDR.assetType == AssetType.SoundStream)
+            //else if (record.AssetType == AssetType.Sound || record.AssetType == AssetType.SoundStream)
             //{
             //    comboBoxAssetTypes.Items.Add(new AssetTypeContainer(AssetType.Sound));
             //    comboBoxAssetTypes.Items.Add(new AssetTypeContainer(AssetType.SoundStream));
             //}
-            else if (AHDR.assetType == AssetType.SimpleObject || AHDR.assetType == AssetType.Track)
+            else if (record.AssetType == AssetType.SimpleObject || record.AssetType == AssetType.Track)
             {
                 comboBoxAssetTypes.Items.Add(new AssetTypeContainer(AssetType.SimpleObject));
                 comboBoxAssetTypes.Items.Add(new AssetTypeContainer(AssetType.Track));
 
-                comboBoxAssetTypes.SelectedIndex = AHDR.assetType == AssetType.SimpleObject ? 0 : 1;
+                comboBoxAssetTypes.SelectedIndex = record.AssetType == AssetType.SimpleObject ? 0 : 1;
             }
             else
             {
-                comboBoxAssetTypes.Items.Add(new AssetTypeContainer(AHDR.assetType));
+                comboBoxAssetTypes.Items.Add(new AssetTypeContainer(record.AssetType));
                 comboBoxAssetTypes.SelectedIndex = 0;
             }
 
             defaultColor = textBoxAssetID.BackColor;
 
-            textBoxAssetID.Text = "0x" + AHDR.assetID.ToString("X8");
-            checkSourceFile.Checked = (AHDR.flags & AHDRFlags.SOURCE_FILE) != 0;
-            checkSourceVirtual.Checked = (AHDR.flags & AHDRFlags.SOURCE_VIRTUAL) != 0;
-            checkReadT.Checked = (AHDR.flags & AHDRFlags.READ_TRANSFORM) != 0;
-            checkWriteT.Checked = (AHDR.flags & AHDRFlags.WRITE_TRANSFORM) != 0;
+            textBoxAssetID.Text = "0x" + record.AssetID.ToString("X8");
+            checkSourceFile.Checked = (record.Flags & AHDRFlags.SOURCE_FILE) != 0;
+            checkSourceVirtual.Checked = (record.Flags & AHDRFlags.SOURCE_VIRTUAL) != 0;
+            checkReadT.Checked = (record.Flags & AHDRFlags.READ_TRANSFORM) != 0;
+            checkWriteT.Checked = (record.Flags & AHDRFlags.WRITE_TRANSFORM) != 0;
 
-            assetID = AHDR.assetID;
-            assetType = AHDR.assetType;
-            assetName = AHDR.ADBG.assetName;
-            assetFileName = AHDR.ADBG.assetFileName;
-            checksum = AHDR.ADBG.checksum;
-            data = AHDR.data;
+            assetID = record.AssetID;
+            assetType = record.AssetType;
+            assetName = record.AssetName ?? "";
+            assetFileName = record.AssetFileName ?? "";
+            checksum = record.Checksum;
+            data = record.Data ?? [];
 
-            textBoxAssetName.Text = AHDR.ADBG.assetName;
-            textBoxAssetFileName.Text = AHDR.ADBG.assetFileName;
-            labelRawDataSize.Text = "Raw Data Size: " + AHDR.data.Length.ToString();
-            textBoxChecksum.Text = "0x" + AHDR.ADBG.checksum.ToString("X8");
+            textBoxAssetName.Text = assetName;
+            textBoxAssetFileName.Text = assetFileName;
+            labelRawDataSize.Text = "Raw Data Size: " + data.Length.ToString();
+            textBoxChecksum.Text = "0x" + checksum.ToString("X8");
 
             programIsChangingStuff = false;
-            InitializeCustomTypeEditor(AHDR.customAssetTypeCode);
+            InitializeCustomTypeEditor(record.CustomAssetTypeCode);
         }
 
-        public static Section_AHDR GetAsset(Game game, Platform platform, Section_AHDR existing = null)
+        public static AssetRecord GetAsset(Game game, Platform platform, AssetRecord existing = null)
         {
             var a = existing == null ? new AssetHeader() : new AssetHeader(existing);
             if (a.ShowDialog() == DialogResult.OK)
@@ -92,16 +92,19 @@ namespace IndustrialPark.ArchiveEditors
                     (a.checkReadT.Checked ? AHDRFlags.READ_TRANSFORM : 0) |
                     (a.checkWriteT.Checked ? AHDRFlags.WRITE_TRANSFORM : 0);
 
-                Section_ADBG ADBG = new Section_ADBG(0, a.assetName, a.assetFileName, a.checksum);
-
-                Section_AHDR AHDR = new Section_AHDR(a.assetID, a.assetType, flags, ADBG, a.data, game, platform)
+                return new AssetRecord
                 {
-                    fileSize = a.data.Length,
-                    plusValue = 0,
-                    customAssetTypeCode = a.assetType == AssetType.Custom ? a.customTypeText.Text : null
+                    AssetID = a.assetID,
+                    AssetType = a.assetType,
+                    Flags = flags,
+                    AssetName = a.assetName,
+                    AssetFileName = a.assetFileName,
+                    Checksum = a.checksum,
+                    CustomAssetTypeCode = a.assetType == AssetType.Custom ? a.customTypeText.Text : null,
+                    Data = a.data,
+                    Game = game,
+                    Platform = platform
                 };
-
-                return AHDR;
             }
             return null;
         }
