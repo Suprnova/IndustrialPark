@@ -38,21 +38,24 @@ public class EvilHopContainerAdapterTests : IDisposable
         writer.Write((uint)DynaType.game_object__text_box);
         writer.Write((short)3);
         writer.Write((short)0);
-        // DynaGObjectTextBox v3 payload: defaultTextID(4), box(4*4), space(2*4), font(4), charSize(2*4), yspace(4), maxHeight(4), fontColor(4), bgColor(4), bgTexture(4), border(4*4), flags(4), backdrop(4), expandTime(4)
-        writer.Write(0u); // defaultTextID
-        writer.Write(0f); writer.Write(0f); writer.Write(1f); writer.Write(1f); // box
-        writer.Write(0f); writer.Write(0f); // space
-        writer.Write(0u); // font
-        writer.Write(16f); writer.Write(16f); // charSize
-        writer.Write(0f); // yspace
-        writer.Write(100f); // maxHeight
-        writer.Write(0xFFFFFFFFu); // fontColor
-        writer.Write(0x00000000u); // bgColor
-        writer.Write(0u); // bgTexture
-        writer.Write(0f); writer.Write(0f); writer.Write(0f); writer.Write(0f); // border
-        writer.Write(0u); // flags
-        writer.Write(0u); // backdrop
-        writer.Write(0f); // expandTime
+        // DynaGObjectTextBox v3 payload:
+        writer.Write(0u); // DefaultTextID
+        writer.Write(0f); writer.Write(0f); writer.Write(1f); writer.Write(1f); // XPosition, YPosition, Width, Height
+        writer.Write(0); // Font
+        writer.Write(16f); writer.Write(16f); // TextWidth, TextHeight
+        writer.Write(0f); writer.Write(0f); // CharSpacingX, CharSpacingY
+        writer.Write((byte)0xFF); writer.Write((byte)0xFF); writer.Write((byte)0xFF); writer.Write((byte)0xFF); // Color
+        writer.Write(0f); writer.Write(0f); writer.Write(0f); writer.Write(0f); // LeftMargin, TopMargin, RightMargin, BottomMargin
+        writer.Write((int)XJustify.XJ_LEFT); // XAlignment
+        writer.Write((int)YJustify.YJ_TOP); // YAlignment (Version >= 3)
+        writer.Write((int)Expand.EX_UP); // ExpandMode
+        writer.Write(100f); // MaxHeight
+        writer.Write(0); // BackgroundMode
+        writer.Write((byte)0x00); writer.Write((byte)0x00); writer.Write((byte)0x00); writer.Write((byte)0x00); // BackdropColor
+        writer.Write(0u); // BackgroundTextureID
+        writer.Write(0f); writer.Write(0f); writer.Write(0f); writer.Write(0f); // BackgroundBorderU, V, Width, Height (Version >= 3)
+        writer.Write((byte)0x00); writer.Write((byte)0x00); writer.Write((byte)0x00); writer.Write((byte)0x80); // ShadowColor (Version >= 3)
+        writer.Write(1f); writer.Write(1f); // ShadowOffsetX, ShadowOffsetY (Version >= 3)
         return writer.ToArray();
     }
 
