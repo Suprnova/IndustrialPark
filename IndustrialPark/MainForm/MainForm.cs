@@ -1501,8 +1501,8 @@ public partial class MainForm : Form
         archiveEditorToolStripMenuItem.DropDownItems.Add(tempMenuItem);
 
         ae.ChangesMade += UpdateTitleBar;
-        ae.SubscribeToSelectedAssetsCollectionChanged(UpdateSelectedAssetStatusBarItem);
-        ae.SubscribeToSelectedAssetsCollectionChanged(gizmoManager.RefreshSelectedAssets);
+        ae.SubscribeToSelectionChanged(UpdateSelectedAssetStatusBarItem);
+        ae.SubscribeToSelectionChanged(gizmoManager.RefreshSelectedAssets);
         ae.EditorUpdate += EditorUpdate;
         ae.ToolbarStateChanged += ArchiveEditor_ToolbarStateChanged;
         if (filePath != null)
@@ -1562,9 +1562,12 @@ public partial class MainForm : Form
 
     public void CloseArchiveEditor(ArchiveEditor sender)
     {
+        sender.UnsubscribeFromSelectionChanged(UpdateSelectedAssetStatusBarItem);
+        sender.UnsubscribeFromSelectionChanged(gizmoManager.RefreshSelectedAssets);
         int index = ArchiveEditors.IndexOf(sender);
         archiveEditorToolStripMenuItem.DropDownItems.RemoveAt(index + 5);
         ArchiveEditors.RemoveAt(index);
+        UpdateSelectedAssetStatusBarItem();
         gizmoManager.RefreshSelectedAssets();
         UpdateToolbarArchives();
     }

@@ -14,6 +14,99 @@ namespace IndustrialPark.ArchiveEditors
         private readonly uint thisAssetID;
         private GameVersion game;
 
+        private static AutoCompleteStringCollection cachedSourceObjects;
+        private static AutoCompleteStringCollection cachedSourceAll;
+        private static bool autocompleteCacheValid = false;
+        private static bool autocompleteCacheLegacy = false;
+        private static ArchiveEditorManager subscribedArchiveManager;
+        private static bool applicationExitSubscribed = false;
+
+        internal static void InvalidateAutocompleteCache()
+        {
+            autocompleteCacheValid = false;
+            cachedSourceObjects = null;
+            cachedSourceAll = null;
+        }
+
+        internal static void DetachAutocompleteCache()
+        {
+            if (subscribedArchiveManager != null)
+            {
+                subscribedArchiveManager.AssetReferencesChanged -= InvalidateAutocompleteCache;
+                subscribedArchiveManager = null;
+            }
+
+            if (applicationExitSubscribed)
+            {
+                Application.ApplicationExit -= OnApplicationExit;
+                applicationExitSubscribed = false;
+            }
+
+            InvalidateAutocompleteCache();
+        }
+
+        private static void OnApplicationExit(object sender, EventArgs e) => DetachAutocompleteCache();
+
+        internal static (AutoCompleteStringCollection Objects, AutoCompleteStringCollection All) GetAutocompleteSources()
+        {
+            var currentManager = Program.ArchiveManager;
+            if (!ReferenceEquals(subscribedArchiveManager, currentManager))
+            {
+                if (subscribedArchiveManager != null)
+                    subscribedArchiveManager.AssetReferencesChanged -= InvalidateAutocompleteCache;
+
+                subscribedArchiveManager = currentManager;
+
+                if (subscribedArchiveManager != null)
+                {
+                    subscribedArchiveManager.AssetReferencesChanged += InvalidateAutocompleteCache;
+                    if (!applicationExitSubscribed)
+                    {
+                        Application.ApplicationExit += OnApplicationExit;
+                        applicationExitSubscribed = true;
+                    }
+                }
+
+                InvalidateAutocompleteCache();
+            }
+
+            bool legacy = HexUIntTypeConverter.Legacy;
+            if (!autocompleteCacheValid || autocompleteCacheLegacy != legacy || cachedSourceObjects == null || cachedSourceAll == null)
+            {
+                var sourceObjects = new AutoCompleteStringCollection();
+                var sourceAll = new AutoCompleteStringCollection();
+
+                if (!legacy && currentManager != null)
+                {
+                    var objectNames = new List<string>();
+                    var allNames = new List<string>();
+
+                    foreach (ArchiveEditor ae in currentManager.ArchiveEditors)
+                    {
+                        foreach (Asset a in ae.archive?.Assets ?? [])
+                        {
+                            allNames.Add(a.assetName);
+
+                            if (a is BaseAsset)
+                                objectNames.Add(a.assetName);
+                        }
+                    }
+
+                    if (objectNames.Count > 0)
+                        sourceObjects.AddRange(objectNames.ToArray());
+                    if (allNames.Count > 0)
+                        sourceAll.AddRange(allNames.ToArray());
+                }
+
+                cachedSourceObjects = sourceObjects;
+                cachedSourceAll = sourceAll;
+                autocompleteCacheLegacy = legacy;
+                autocompleteCacheValid = true;
+            }
+
+            return (cachedSourceObjects, cachedSourceAll);
+        }
+
         private LinkEditor(GameVersion game, Link[] events, LinkType linkType, uint thisAssetID)
         {
             InitializeComponent();
@@ -27,18 +120,7 @@ namespace IndustrialPark.ArchiveEditors
 
             groupBoxEventData.Enabled = false;
 
-            AutoCompleteStringCollection sourceObjects = new AutoCompleteStringCollection();
-            AutoCompleteStringCollection sourceAll = new AutoCompleteStringCollection();
-
-            if (!HexUIntTypeConverter.Legacy)
-                foreach (ArchiveEditor ae in Program.ArchiveEditors)
-                    foreach (Asset a in ae.archive?.Assets ?? [])
-                    {
-                        sourceAll.Add(a.assetName);
-
-                        if (a is BaseAsset oa)
-                            sourceObjects.Add(oa.assetName);
-                    }
+            var (sourceObjects, sourceAll) = GetAutocompleteSources();
 
             textBoxTargetAsset.AutoCompleteSource = AutoCompleteSource.CustomSource;
             textBoxTargetAsset.AutoCompleteCustomSource = sourceObjects;
@@ -98,6 +180,14 @@ namespace IndustrialPark.ArchiveEditors
                 listBoxLinks.Items.Add(assetEvent.Clone());
 
             Activated += (_, _) => UpdateReferenceColors();
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            textBoxTargetAsset.AutoCompleteCustomSource = null;
+            textBoxArgumentAsset.AutoCompleteCustomSource = null;
+            textBoxSourceCheckOrFlags.AutoCompleteCustomSource = null;
+            base.OnFormClosed(e);
         }
 
         public static Link[] GetLinks(GameVersion game, Link[] links, LinkType linkType, uint thisAssetID)
@@ -451,22 +541,29 @@ namespace IndustrialPark.ArchiveEditors
 
         private void SetListBoxUpdate()
         {
+            bool prevShouldUpdate = ListBoxShouldUpdate;
             ListBoxShouldUpdate = false;
+            listBoxLinks.BeginUpdate();
+            try
+            {
+                var indices = new List<int>(listBoxLinks.SelectedIndices.Count);
+                foreach (int i in listBoxLinks.SelectedIndices)
+                    indices.Add(i);
+                indices.Sort();
 
-            var indices = new List<int>(listBoxLinks.SelectedIndices.Count);
-            foreach (int i in listBoxLinks.SelectedIndices)
-                indices.Add(i);
-            indices.Sort();
+                listBoxLinks.SelectedIndices.Clear();
 
-            listBoxLinks.SelectedIndices.Clear();
+                foreach (int i in indices)
+                    listBoxLinks.Items[i] = (Link)listBoxLinks.Items[i];
 
-            for (int i = 0; i < listBoxLinks.Items.Count; i++)
-                listBoxLinks.Items[i] = (Link)listBoxLinks.Items[i];
-
-            foreach (int i in indices)
-                listBoxLinks.SetSelected(i, true);
-
-            ListBoxShouldUpdate = true;
+                foreach (int i in indices)
+                    listBoxLinks.SetSelected(i, true);
+            }
+            finally
+            {
+                listBoxLinks.EndUpdate();
+                ListBoxShouldUpdate = prevShouldUpdate;
+            }
         }
 
         private void textBoxTargetAsset_Leave(object sender, EventArgs e)
