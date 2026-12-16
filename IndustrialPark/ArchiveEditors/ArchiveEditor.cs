@@ -1338,6 +1338,7 @@ public partial class ArchiveEditor : OwnerFocusForm
         }
 
         ArchiveStateChanged?.Invoke(refreshKind);
+        LinkEditor.InvalidateAutocompleteCache();
         if (refreshKind.HasFlag(ArchiveRefreshKind.AssetMutations))
             Program.ArchiveManager.NotifyAssetReferencesChanged();
     }

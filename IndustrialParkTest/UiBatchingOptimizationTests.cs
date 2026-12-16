@@ -7,10 +7,13 @@ using SharpDX;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.ExceptionServices;
+using System.Threading;
 using Xunit;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class UiBatchingOptimizationTests
 {
     private static List<Asset> CreateTestAssets(int count)
@@ -114,5 +117,65 @@ public class UiBatchingOptimizationTests
             Program.ArchiveManager = previousManager;
             HexUIntTypeConverter.Legacy = previousLegacy;
         }
+    }
+
+    [Fact]
+    public void LinkEditor_AutocompleteCache_InvalidatesOnNotifyArchiveStateChangedMenus()
+    {
+        RunOnSta(() =>
+        {
+            var previousManager = Program.ArchiveManager;
+            bool previousLegacy = HexUIntTypeConverter.Legacy;
+            try
+            {
+                LinkEditor.DetachAutocompleteCache();
+                HexUIntTypeConverter.Legacy = false;
+                var manager = new ArchiveEditorManager();
+                Program.ArchiveManager = manager;
+
+                using var archiveEditor = new ArchiveEditor(null, null)
+                {
+                    archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "test", false, false, false),
+                };
+                var asset = new AssetTRIG("trig_old_name", Vector3.Zero, AssetTemplate.Box_Trigger);
+                archiveEditor.archive.AddNewAsset(asset, archiveEditor.archive.AddLayer());
+                manager.ArchiveEditors.Add(archiveEditor);
+
+                var beforeRename = LinkEditor.GetAutocompleteSources();
+                Assert.Contains("trig_old_name", beforeRename.Objects.Cast<string>());
+                Assert.Contains("trig_old_name", beforeRename.All.Cast<string>());
+
+                asset.assetName = "trig_new_name";
+                archiveEditor.NotifyArchiveStateChanged(ArchiveRefreshKind.Menus);
+
+                var afterRename = LinkEditor.GetAutocompleteSources();
+                Assert.NotSame(beforeRename.Objects, afterRename.Objects);
+                Assert.NotSame(beforeRename.All, afterRename.All);
+                Assert.DoesNotContain("trig_old_name", afterRename.Objects.Cast<string>());
+                Assert.Contains("trig_new_name", afterRename.Objects.Cast<string>());
+                Assert.Contains("trig_new_name", afterRename.All.Cast<string>());
+            }
+            finally
+            {
+                LinkEditor.DetachAutocompleteCache();
+                Program.ArchiveManager = previousManager;
+                HexUIntTypeConverter.Legacy = previousLegacy;
+            }
+        });
+    }
+
+    private static void RunOnSta(Action action)
+    {
+        Exception failure = null;
+        var thread = new Thread(() =>
+        {
+            try { action(); }
+            catch (Exception exception) { failure = exception; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "UI batching optimization test did not complete.");
+        if (failure != null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
     }
 }

@@ -71,7 +71,9 @@ namespace IndustrialPark.ArchiveEditors
             }
 
             bool legacy = HexUIntTypeConverter.Legacy;
-            if (!autocompleteCacheValid || autocompleteCacheLegacy != legacy || cachedSourceObjects == null || cachedSourceAll == null)
+            var objects = cachedSourceObjects;
+            var all = cachedSourceAll;
+            if (!autocompleteCacheValid || autocompleteCacheLegacy != legacy || objects == null || all == null)
             {
                 var sourceObjects = new AutoCompleteStringCollection();
                 var sourceAll = new AutoCompleteStringCollection();
@@ -102,9 +104,10 @@ namespace IndustrialPark.ArchiveEditors
                 cachedSourceAll = sourceAll;
                 autocompleteCacheLegacy = legacy;
                 autocompleteCacheValid = true;
+                return (sourceObjects, sourceAll);
             }
 
-            return (cachedSourceObjects, cachedSourceAll);
+            return (objects, all);
         }
 
         private LinkEditor(GameVersion game, Link[] events, LinkType linkType, uint thisAssetID)
