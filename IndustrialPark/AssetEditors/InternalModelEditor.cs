@@ -82,10 +82,10 @@ namespace IndustrialPark.ArchiveEditors
             if (controls.Count == 0)
                 return;
 
-            var existing = new Control[controls.Count];
+            Control[] existing = new Control[controls.Count];
             controls.CopyTo(existing, 0);
             controls.Clear();
-            foreach (var control in existing)
+            foreach (Control control in existing)
                 control.Dispose();
         }
 

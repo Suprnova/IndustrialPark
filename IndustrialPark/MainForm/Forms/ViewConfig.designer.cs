@@ -1,4 +1,4 @@
-﻿namespace IndustrialPark
+namespace IndustrialPark
 {
     partial class ViewConfig
     {
@@ -13,9 +13,16 @@
         /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
         protected override void Dispose(bool disposing)
         {
-            if (disposing && (components != null))
+            if (disposing)
             {
-                components.Dispose();
+                if (Program.Renderer?.Camera != null)
+                    Program.Renderer.Camera.CameraChangedEvent -= CameraChanged;
+                if (_updateTimer != null)
+                {
+                    _updateTimer.Stop();
+                    _updateTimer.Tick -= UpdateTimer_Tick;
+                }
+                components?.Dispose();
             }
             base.Dispose(disposing);
         }

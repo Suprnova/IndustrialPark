@@ -1,12 +1,13 @@
-﻿using IndustrialPark.Archives;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Undo;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
 namespace IndustrialPark.ArchiveEditors;
 
-public class AssetHistoryManager
+public class AssetHistoryManager : IDisposable
 {
     private readonly Archive archive;
     private readonly Dictionary<uint, byte[]> history;

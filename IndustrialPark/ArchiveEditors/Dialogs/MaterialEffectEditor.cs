@@ -30,12 +30,13 @@ namespace IndustrialPark.ArchiveEditors
             comboBoxMatEffects.Items.Add(MaterialEffectType.EnvironmentMap);
             comboBoxMatEffects.Items.Add(MaterialEffectType.DualTextures);
 
-            toolTip = new ToolTip();
+            components ??= new System.ComponentModel.Container();
+            toolTip = new ToolTip(components);
         }
 
         public static Material_0007[] GetMaterials(Material_0007[] materials)
         {
-            MaterialEffectEditor materialEffectEditor = new MaterialEffectEditor(materials);
+            using MaterialEffectEditor materialEffectEditor = new MaterialEffectEditor(materials);
             if (materialEffectEditor.ShowDialog() == DialogResult.OK)
                 return [.. materialEffectEditor.listBoxMaterials.Items.Cast<Material_0007>()];
             return null;
