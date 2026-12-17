@@ -19,6 +19,7 @@ using EvilArchive = EvilHop.Archive;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilLink = EvilHop.Assets.Link;
 using IpLink = IndustrialPark.Assets.Link;
+using Endianness = IndustrialPark.Endianness;
 
 namespace IndustrialParkTest;
 
@@ -387,7 +388,7 @@ public class LegacyCodecEvilHopParityTests
         Assert.Equal(initialBytes, reserialized);
 
         var descriptor = DynamicTypeDescriptor.Create(parsed);
-        bool hasSubtitlesProp = descriptor.GetProperties()["Subtitles"] != null;
+        bool hasSubtitlesProp = descriptor.Properties["Subtitles"] != null;
         Assert.Equal(expectSubtitles, hasSubtitlesProp);
 
         if (AssetSupport.Of(AssetType.CutsceneManager, game) == SupportState.Typed)
@@ -446,7 +447,7 @@ public class LegacyCodecEvilHopParityTests
         Assert.Equal(initialBytes, reserialized);
 
         var descriptor = DynamicTypeDescriptor.Create(parsed);
-        bool hasParFlagsProp = descriptor.GetProperties()["ParFlags"] != null;
+        bool hasParFlagsProp = descriptor.Properties["ParFlags"] != null;
         Assert.Equal(expectParFlags, hasParFlagsProp);
 
         if (AssetSupport.Of(AssetType.ParticleSystem, game) == SupportState.Typed)
@@ -515,9 +516,9 @@ public class LegacyCodecEvilHopParityTests
 
         // 2. Verify unused trailing properties are hidden in DynamicTypeDescriptor.
         var descriptor = DynamicTypeDescriptor.Create(parsed);
-        Assert.Null(descriptor.GetProperties()["LastTriangle"]);
-        Assert.Null(descriptor.GetProperties()["LastPositionX"]);
-        Assert.Null(descriptor.GetProperties()["LastPositionY"]);
+        Assert.Null(descriptor.Properties["LastTriangle"]);
+        Assert.Null(descriptor.Properties["LastPositionX"]);
+        Assert.Null(descriptor.Properties["LastPositionY"]);
 
         // 3. Verify links round-trip safely on both populated and empty DTRK assets without reading past EOF.
         parsed.Links =
