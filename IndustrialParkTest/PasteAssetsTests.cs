@@ -131,7 +131,7 @@ public class PasteAssetsTests
             {
                 "AHDR": {
                     "assetID": 424242,
-                    "assetType": "RWTX",
+                    "assetType": "RAW ",
                     "flags": 0,
                     "assetName": "missing_meta_asset",
                     "assetFileName": "",
