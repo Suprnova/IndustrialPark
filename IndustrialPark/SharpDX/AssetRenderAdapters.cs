@@ -141,7 +141,7 @@ public sealed class DefaultAssetAdapterFactory : IAssetAdapterFactory
         return host.EvilHopAsset switch
         {
             EvilHop.Assets.EntityAsset entity => EvilHopEntityRenderAdapter.Create(host, entity, assetRenderer, archiveContext),
-            DuplicatorAsset dupc => new EvilHopDupcRenderAdapter(host, dupc),
+            DuplicatorAsset dupc => new EvilHopDupcRenderAdapter(host, dupc, assetRenderer, archiveContext),
             CameraAsset cam => new EvilHopCamRenderAdapter(host, cam),
             WireframeAsset wire => new EvilHopWireRenderAdapter(host, wire, assetRenderer?.GpuResources),
             SplineAsset spln => new EvilHopSplnRenderAdapter(host, spln, assetRenderer?.GpuResources),

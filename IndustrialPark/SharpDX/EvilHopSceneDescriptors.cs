@@ -1,5 +1,4 @@
 using EvilHop.Assets;
-using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;

@@ -159,6 +159,8 @@ public class ArchiveSubscriber
                         archive.TryGetHost(markerId, out AssetHost target) && EvilHopHostLookups.TryExtractMarkerPosition(target, out Vector3 pos)
                             ? pos
                             : null);
+                    EvilHopHostLookups.SetMarkerPositionWriter(addedHost, (markerId, pos) =>
+                        archive.TryGetHost(markerId, out AssetHost target) && EvilHopHostLookups.TryWriteMarkerPosition(target, pos));
                     break;
                 case PickupTableAsset pick:
                     RegisterEvilHopPickGlobalEntries(addedHost, pick);
