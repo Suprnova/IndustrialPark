@@ -261,4 +261,87 @@ public class ViewportInputControllerTests
         controller.HandleMouseWheel(120, isDrawingUi: true, camera);
         Assert.Equal(positionBeforeUiWheel, camera.Position);
     }
+
+    [Fact]
+    public void SyncPointerPosition_EliminatesStaleDeltaOnFirstMoveAfterDownOrEnter()
+    {
+        var host = new FakeCursorHost();
+        var controller = new ViewportInputController(host);
+        var camera = new SharpCamera();
+        var center = new System.Drawing.Point(400, 300);
+
+        // Previous move left LastPointerPosition at (10, 10)
+        controller.HandleMouseMove(10, 10, MouseButtons.None, Keys.None, isDrawingUi: false, center, camera);
+        Assert.Equal(new System.Drawing.Point(10, 10), controller.LastPointerPosition);
+
+        // Simulate MouseEnter / MouseDown at (300, 200)
+        controller.SyncPointerPosition(300, 200);
+        Assert.Equal(new System.Drawing.Point(300, 200), controller.LastPointerPosition);
+
+        var move = controller.HandleMouseMove(305, 208, MouseButtons.Left, Keys.None, isDrawingUi: false, center, camera);
+        Assert.Equal(5, move.PointerDeltaX);
+        Assert.Equal(8, move.PointerDeltaY);
+        Assert.False(move.ShouldFinishGizmoMovement);
+    }
+
+    [Fact]
+    public void SetFlyMode_WithMouseCenter_WarpsCursorImmediately()
+    {
+        var host = new FakeCursorHost();
+        var controller = new ViewportInputController(host);
+        var center = new System.Drawing.Point(640, 360);
+        host.SetInitialCursorPosition(new System.Drawing.Point(50, 50));
+
+        controller.SetFlyMode(true, center);
+
+        Assert.True(controller.IsFlyMode);
+        Assert.Equal(center, host.CursorPosition);
+        Assert.Equal(1, host.PositionSetCount);
+
+        // ToggleFlyMode off does not warp again
+        controller.ToggleFlyMode(isDrawingUi: false, center);
+        Assert.False(controller.IsFlyMode);
+        Assert.Equal(1, host.PositionSetCount);
+
+        // ToggleFlyMode on warps to center again
+        host.SetInitialCursorPosition(new System.Drawing.Point(120, 80));
+        controller.ToggleFlyMode(isDrawingUi: false, center);
+        Assert.True(controller.IsFlyMode);
+        Assert.Equal(center, host.CursorPosition);
+        Assert.Equal(2, host.PositionSetCount);
+    }
+
+    [Fact]
+    public void HandleMouseMove_InFlyMode_AppliesCameraRollToLookDelta()
+    {
+        var host = new FakeCursorHost();
+        var controller = new ViewportInputController(host);
+        var camera = new SharpCamera { Roll = 90f };
+        var center = new System.Drawing.Point(400, 300);
+
+        controller.SetFlyMode(true, center);
+        host.SetInitialCursorPosition(new System.Drawing.Point(412, 300)); // +12 X, 0 Y
+
+        controller.HandleMouseMove(212, 150, MouseButtons.None, Keys.None, isDrawingUi: false, center, camera);
+
+        // At Roll = 90°, cos = 0, sin = 1 -> adjustedDeltaX = 0, adjustedDeltaY = +12
+        float expectedPitch = -SharpCamera.DEFAULT_SPEED_ROT * (12f * SharpCamera.DEFAULT_MOUSE_SPEED_MULT) / 60f;
+        Assert.Equal(0f, camera.Yaw, precision: 4);
+        Assert.Equal(expectedPitch, camera.Pitch, precision: 4);
+    }
+
+    [Fact]
+    public void HandleMouseMove_FinishesGizmoMovementWhenLeftButtonNotPressed()
+    {
+        var host = new FakeCursorHost();
+        var controller = new ViewportInputController(host);
+        var camera = new SharpCamera();
+        var center = new System.Drawing.Point(400, 300);
+
+        Assert.True(controller.HandleMouseMove(10, 10, MouseButtons.None, Keys.None, false, center, camera).ShouldFinishGizmoMovement);
+        Assert.True(controller.HandleMouseMove(15, 15, MouseButtons.Right, Keys.None, false, center, camera).ShouldFinishGizmoMovement);
+        Assert.True(controller.HandleMouseMove(20, 20, MouseButtons.Middle, Keys.None, false, center, camera).ShouldFinishGizmoMovement);
+        Assert.False(controller.HandleMouseMove(25, 25, MouseButtons.Left, Keys.None, false, center, camera).ShouldFinishGizmoMovement);
+        Assert.False(controller.HandleMouseMove(30, 30, MouseButtons.Left | MouseButtons.Right, Keys.None, false, center, camera).ShouldFinishGizmoMovement);
+    }
 }

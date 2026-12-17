@@ -27,13 +27,16 @@ public class SharpCamera
     public Vector3 Right { get; private set; } = Vector3.Right;
     public Vector3 Up { get; private set; } = Vector3.Up;
     private bool _rotationDirty = false;
+    private static readonly float MinFovRadians = MathUtil.DegreesToRadians(1f);
+    private static readonly float MaxFovRadians = MathUtil.DegreesToRadians(179f);
+
     private float _yaw = 0;
     public float Yaw
     {
         get => _yaw;
         set
         {
-            if (_yaw == value)
+            if (!float.IsFinite(value) || _yaw == value)
                 return;
             _yaw = value;
             _rotationDirty = true;
@@ -47,9 +50,12 @@ public class SharpCamera
         get => _pitch;
         set
         {
-            if (_pitch == value)
+            if (!float.IsFinite(value))
                 return;
-            _pitch = value;
+            float clamped = MathUtil.Clamp(value, -MAX_PITCH, MAX_PITCH);
+            if (_pitch == clamped)
+                return;
+            _pitch = clamped;
             _rotationDirty = true;
             Update();
             RaiseCameraChangedEvent();
@@ -61,7 +67,7 @@ public class SharpCamera
         get => _roll;
         set
         {
-            if (_roll == value)
+            if (!float.IsFinite(value) || _roll == value)
                 return;
             _roll = value;
             _rotationDirty = true;
@@ -75,6 +81,8 @@ public class SharpCamera
         get;
         set
         {
+            if (!float.IsFinite(value))
+                return;
             float clamped = Math.Max(0.0001f, value);
             if (field == clamped)
                 return;
@@ -87,6 +95,8 @@ public class SharpCamera
         get;
         set
         {
+            if (!float.IsFinite(value))
+                return;
             float clamped = Math.Max(0.0001f, value);
             if (field == clamped)
                 return;
@@ -237,9 +247,30 @@ public class SharpCamera
 
     public Matrix ViewMatrix => Matrix.LookAtRH(Position, Position + Forward, Up);
 
-    public Matrix ProjectionMatrix => Matrix.PerspectiveFovRH(FieldOfView, AspectRatio, NearPlane, FarPlane);
+    private Matrix CreatePerspectiveProjection(float fovRadians)
+    {
+        float safeFov = float.IsFinite(fovRadians) && fovRadians > 0f
+            ? Math.Clamp(fovRadians, MinFovRadians, MaxFovRadians)
+            : MathUtil.DegreesToRadians(DEFAULT_FOV);
+        float safeAspect = float.IsFinite(AspectRatio) && AspectRatio > 0f
+            ? AspectRatio
+            : 1f;
+        float safeNear = float.IsFinite(NearPlane) && NearPlane > 0f
+            ? NearPlane
+            : DEFAULT_NEAR_PLANE;
+        float safeFar = float.IsFinite(FarPlane) && FarPlane > safeNear
+            ? FarPlane
+            : MathF.Max(DEFAULT_FAR_PLANE, safeNear + 1f);
 
-    public Matrix BiggerFovProjectionMatrix => Matrix.PerspectiveFovRH(1.3f * FieldOfView, AspectRatio, NearPlane, FarPlane);
+        return Matrix.PerspectiveFovRH(safeFov, safeAspect, safeNear, safeFar);
+    }
+
+    public Matrix ProjectionMatrix => CreatePerspectiveProjection(FieldOfView);
+
+    public Matrix BiggerFovProjectionMatrix => CreatePerspectiveProjection(
+        float.IsFinite(FieldOfView) && FieldOfView > 0f
+            ? MathF.Min(1.3f * FieldOfView, MaxFovRadians)
+            : MathUtil.DegreesToRadians(DEFAULT_FOV));
 
     public override string ToString() => string.Format("Position: [{0:0.0000}, {1:0.0000}, {2:0.0000}] Rotation: [{3:0.0000}, {4:0.0000}, {5:0.0000}]",
             Position.X, Position.Y, Position.Z, Yaw, Pitch, Roll);
@@ -278,25 +309,19 @@ public class SharpCamera
             _roll = 0f;
     }
 
-    public void SetPositionCamera(AssetCAM cam)
+    private void SetCameraBasis(Vector3 position, Vector3 rawForward, Vector3 rawUp)
     {
-        ArgumentNullException.ThrowIfNull(cam);
-
         const float minLengthSquared = 1e-12f;
 
-        Position = SanitizeFinite(new Vector3(cam.PositionX, cam.PositionY, cam.PositionZ));
+        Position = SanitizeFinite(position);
 
-        Vector3 forward = new(cam.NormalizedForwardX, cam.NormalizedForwardY, cam.NormalizedForwardZ);
-        if (!IsFinite(forward) || forward.LengthSquared() < minLengthSquared)
-            forward = Vector3.ForwardRH;
-        else
-            forward = Vector3.Normalize(forward);
+        Vector3 forward = !IsFinite(rawForward) || rawForward.LengthSquared() < minLengthSquared
+            ? Vector3.ForwardRH
+            : Vector3.Normalize(rawForward);
 
-        Vector3 up = new(cam.NormalizedUpX, cam.NormalizedUpY, cam.NormalizedUpZ);
-        if (!IsFinite(up) || up.LengthSquared() < minLengthSquared)
-            up = Vector3.Up;
-        else
-            up = Vector3.Normalize(up);
+        Vector3 up = !IsFinite(rawUp) || rawUp.LengthSquared() < minLengthSquared
+            ? Vector3.Up
+            : Vector3.Normalize(rawUp);
 
         Vector3 right = Vector3.Cross(forward, up);
         if (!IsFinite(right) || right.LengthSquared() < minLengthSquared)
@@ -315,23 +340,40 @@ public class SharpCamera
         RaiseCameraChangedEvent();
     }
 
+    public void SetPositionCamera(AssetCAM cam)
+    {
+        ArgumentNullException.ThrowIfNull(cam);
+
+        SetCameraBasis(
+            new Vector3(cam.PositionX, cam.PositionY, cam.PositionZ),
+            new Vector3(cam.NormalizedForwardX, cam.NormalizedForwardY, cam.NormalizedForwardZ),
+            new Vector3(cam.NormalizedUpX, cam.NormalizedUpY, cam.NormalizedUpZ));
+    }
+
     public void SetPositionFlyEntry(FlyFrame cam)
     {
-        Position = cam.CameraPosition;
-        Forward = -cam.CameraNormalizedBackward;
-        Up = cam.CameraNormalizedUp;
-        Right = -cam.CameraNormalizedRight;
-        SetCameraRotationFromVectors();
-        _rotationDirty = false;
-        RaiseCameraChangedEvent();
+        ArgumentNullException.ThrowIfNull(cam);
+
+        SetCameraBasis(
+            cam.CameraPosition,
+            -cam.CameraNormalizedBackward,
+            cam.CameraNormalizedUp);
+    }
+
+    private void FrameBoundingBox(BoundingBox box)
+    {
+        Vector3 center = SanitizeFinite(box.Center);
+        float radius = 0.5f * box.Size.Length();
+        float distance = float.IsFinite(radius) ? 10f + radius : 10f;
+        SetPosition(center - distance * Forward);
     }
 
     public void ShowAssetOnViewport(IClickableAsset asset)
     {
         if (asset is AssetCAM cam)
             SetPositionCamera(cam);
-        else
-            SetPosition(asset.GetBoundingBox().Center - (10 + asset.GetBoundingBox().Size) * Forward);
+        else if (asset != null)
+            FrameBoundingBox(asset.GetBoundingBox());
     }
 
     public void ShowAssetOnViewport(IPositionableAsset asset, AssetRenderer assetRenderer = null)
@@ -339,10 +381,10 @@ public class SharpCamera
         if (asset is AssetCAM cam)
             SetPositionCamera(cam);
         else if (assetRenderer != null && assetRenderer.TryGetBoundingBox(asset.assetID, out BoundingBox box))
-            SetPosition(box.Center - (10 + box.Size) * Forward);
+            FrameBoundingBox(box);
         else if (asset is IClickableAsset clickable)
-            SetPosition(clickable.GetBoundingBox().Center - (10 + clickable.GetBoundingBox().Size) * Forward);
-        else
-            SetPosition(new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ) - 10f * Forward);
+            FrameBoundingBox(clickable.GetBoundingBox());
+        else if (asset != null)
+            SetPosition(SanitizeFinite(new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ)) - 10f * Forward);
     }
 }

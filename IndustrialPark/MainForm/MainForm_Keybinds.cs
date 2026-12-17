@@ -111,9 +111,16 @@ public partial class MainForm
     private void renderPanel_MouseDown(object sender, MouseEventArgs e)
     {
         _viewportInput.ReconcileModifiers(ModifierKeys);
+        _viewportInput.SyncPointerPosition(e.X, e.Y);
 
         if (e.Button == MouseButtons.Left)
             ScreenClicked(ViewRectangle, e.X, e.Y, true);
+    }
+
+    private void renderPanel_MouseEnter(object sender, EventArgs e)
+    {
+        var pointer = renderPanel.PointToClient(Cursor.Position);
+        _viewportInput.SyncPointerPosition(pointer.X, pointer.Y);
     }
 
     private void renderPanel_MouseUp(object sender, MouseEventArgs e)
@@ -175,7 +182,7 @@ public partial class MainForm
 
     private void MouseModeToggle()
     {
-        _viewportInput.ToggleFlyMode(renderer.isDrawingUI);
+        _viewportInput.ToggleFlyMode(renderer.isDrawingUI, MouseCenter);
     }
 
     private void ResetMouseCenter(object sender, EventArgs e)
@@ -231,21 +238,24 @@ public partial class MainForm
             return;
 
         _viewportInput.OnKeyDown(e.KeyCode);
+        _viewportInput.ReconcileModifiers(e.Modifiers);
 
-        if ((PressedKeys.Contains(Keys.Y) && PressedKeys.Contains(Keys.ControlKey)) ||
-            (PressedKeys.Contains(Keys.Z) && PressedKeys.Contains(Keys.ControlKey) && PressedKeys.Contains(Keys.ShiftKey)))
+        Keys modifiers = e.Modifiers & (Keys.Control | Keys.Shift | Keys.Alt);
+
+        if ((e.KeyCode == Keys.Y && modifiers == Keys.Control) ||
+            (e.KeyCode == Keys.Z && modifiers == (Keys.Control | Keys.Shift)))
         {
             Program.UndoBuffer.Redo();
             e.Handled = true;
             return;
         }
-        else if (PressedKeys.Contains(Keys.Z) && PressedKeys.Contains(Keys.ControlKey))
+        else if (e.KeyCode == Keys.Z && modifiers == Keys.Control)
         {
             Program.UndoBuffer.Undo();
             e.Handled = true;
             return;
         }
-        else if (PressedKeys.Contains(Keys.S) && PressedKeys.Contains(Keys.ControlKey) && PressedKeys.Contains(Keys.ShiftKey))
+        else if (e.KeyCode == Keys.S && modifiers == (Keys.Control | Keys.Shift))
         {
             saveAllOpenHIPsToolStripMenuItem.PerformClick();
             e.Handled = true;
@@ -292,6 +302,7 @@ public partial class MainForm
 
     private void MainForm_Deactivate(object sender, EventArgs e)
     {
+        ScreenUnclicked();
         _viewportInput.OnDeactivate();
     }
 
@@ -490,6 +501,7 @@ public partial class MainForm
     public static readonly List<(KeyboardAction Action, KeyBinding Binding)> IpPresetBindings = new()
     {
         (KeyboardAction.Copy, new KeyBinding(Keys.C, Keys.Control)),
+        (KeyboardAction.Copy, new KeyBinding(Keys.C, Keys.Control | Keys.Shift)),
         (KeyboardAction.Paste, new KeyBinding(Keys.V, Keys.Control)),
         (KeyboardAction.Delete, new KeyBinding(Keys.Delete)),
         (KeyboardAction.NewArchiveEditor, new KeyBinding(Keys.N, Keys.Control)),

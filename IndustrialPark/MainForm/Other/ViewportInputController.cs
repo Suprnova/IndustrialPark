@@ -79,7 +79,12 @@ internal sealed class ViewportInputController
         ExitFlyMode();
     }
 
-    public void ToggleFlyMode(bool isDrawingUi = false)
+    public void SyncPointerPosition(int x, int y)
+    {
+        LastPointerPosition = new System.Drawing.Point(x, y);
+    }
+
+    public void ToggleFlyMode(bool isDrawingUi = false, System.Drawing.Point? mouseCenter = null)
     {
         if (isDrawingUi)
         {
@@ -87,15 +92,17 @@ internal sealed class ViewportInputController
             return;
         }
 
-        SetFlyMode(!IsFlyMode);
+        SetFlyMode(!IsFlyMode, mouseCenter);
     }
 
-    public void SetFlyMode(bool enabled)
+    public void SetFlyMode(bool enabled, System.Drawing.Point? mouseCenter = null)
     {
         if (enabled)
         {
             IsFlyMode = true;
             ApplyFlyModeCursor();
+            if (mouseCenter.HasValue)
+                _cursorHost.CursorPosition = mouseCenter.Value;
         }
         else
         {
@@ -132,7 +139,7 @@ internal sealed class ViewportInputController
     {
         ReconcileModifiers(liveModifiers);
 
-        bool shouldFinishGizmoMovement = buttons == MouseButtons.None;
+        bool shouldFinishGizmoMovement = (buttons & MouseButtons.Left) == 0;
         int deltaX = x - LastPointerPosition.X;
         int deltaY = y - LastPointerPosition.Y;
 
@@ -149,10 +156,7 @@ internal sealed class ViewportInputController
                 if (cursorDeltaX != 0 || cursorDeltaY != 0)
                 {
                     if (camera != null)
-                    {
-                        camera.AddYaw(cursorDeltaX * SharpCamera.DEFAULT_MOUSE_SPEED_MULT);
-                        camera.AddPitch(cursorDeltaY * SharpCamera.DEFAULT_MOUSE_SPEED_MULT);
-                    }
+                        ApplyMouseLook(camera, cursorDeltaX, cursorDeltaY);
 
                     _cursorHost.CursorPosition = mouseCenter;
                 }
@@ -175,11 +179,7 @@ internal sealed class ViewportInputController
                     }
                     else
                     {
-                        float rollRadians = MathUtil.DegreesToRadians(camera.Roll);
-                        float adjustedDeltaX = deltaX * (float)Math.Cos(rollRadians) - deltaY * (float)Math.Sin(rollRadians);
-                        float adjustedDeltaY = deltaX * (float)Math.Sin(rollRadians) + deltaY * (float)Math.Cos(rollRadians);
-                        camera.AddYaw(adjustedDeltaX * SharpCamera.DEFAULT_MOUSE_SPEED_MULT);
-                        camera.AddPitch(adjustedDeltaY * SharpCamera.DEFAULT_MOUSE_SPEED_MULT);
+                        ApplyMouseLook(camera, deltaX, deltaY);
                     }
                 }
             }
@@ -195,6 +195,17 @@ internal sealed class ViewportInputController
             return;
 
         camera.AddPositionForward(wheelDelta * SharpCamera.DEFAULT_MOUSE_SPEED_MULT);
+    }
+
+    private static void ApplyMouseLook(SharpCamera camera, int deltaX, int deltaY)
+    {
+        float rollRadians = MathUtil.DegreesToRadians(camera.Roll);
+        float cos = MathF.Cos(rollRadians);
+        float sin = MathF.Sin(rollRadians);
+        float adjustedDeltaX = deltaX * cos - deltaY * sin;
+        float adjustedDeltaY = deltaX * sin + deltaY * cos;
+        camera.AddYaw(adjustedDeltaX * SharpCamera.DEFAULT_MOUSE_SPEED_MULT);
+        camera.AddPitch(adjustedDeltaY * SharpCamera.DEFAULT_MOUSE_SPEED_MULT);
     }
 
     private void ApplyFlyModeCursor()
