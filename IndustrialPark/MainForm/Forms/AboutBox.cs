@@ -72,7 +72,7 @@ namespace IndustrialPark
         {
             string url = ((LinkLabel)sender).Tag as string;
             if (!string.IsNullOrWhiteSpace(url))
-                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                using (Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })) { }
         }
 
         private void buttonClose_Click(object sender, EventArgs e)

@@ -1,4 +1,4 @@
-﻿using IndustrialPark.Archives;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets.Colors;
 using SharpDX;
 using System;
@@ -60,7 +60,7 @@ namespace IndustrialPark.ArchiveEditors
 
         public static (Vector4?, Operation) GetColor()
         {
-            ApplyVertexColors edit = new ApplyVertexColors();
+            using ApplyVertexColors edit = new ApplyVertexColors();
             edit.ShowDialog();
 
             if (edit.OK)

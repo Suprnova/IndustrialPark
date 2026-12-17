@@ -1,4 +1,4 @@
-﻿using Assimp;
+using Assimp;
 using System;
 using System.Windows.Forms;
 
@@ -36,7 +36,7 @@ public partial class ChooseTarget : Form
 
     public static (bool ok, ExportFormatDescription format, string textureExtension) GetTarget()
     {
-        ChooseTarget c = new ChooseTarget();
+        using ChooseTarget c = new ChooseTarget();
         DialogResult d = c.ShowDialog();
 
         if (c.OKed || d == DialogResult.OK)

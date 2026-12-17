@@ -23,33 +23,68 @@ namespace IndustrialPark.ArchiveEditors
             normalClientHeight = ClientSize.Height;
         }
 
-        AssetType? assetType = null;
+        internal sealed class AddMultipleAssetsState
+        {
+            private readonly List<string> sourceFileNames = [];
+            private readonly List<string> assetNames = [];
+            private readonly List<byte[]> assetData = [];
+
+            public AssetType? AssetType { get; private set; }
+            public IReadOnlyList<string> AssetNames => assetNames;
+            public IReadOnlyList<byte[]> AssetData => assetData;
+            public bool CanConfirm => assetNames.Count > 0;
+
+            public static string FormatAssetName(string filePath, AssetType? assetType) =>
+                assetType == global::EvilHop.Common.AssetType.Animation
+                    ? Path.GetFileName(filePath)
+                    : Path.GetFileNameWithoutExtension(filePath);
+
+            public void AddFile(string filePath, byte[] data)
+            {
+                string fileName = Path.GetFileName(filePath);
+                sourceFileNames.Add(fileName);
+                assetNames.Add(FormatAssetName(fileName, AssetType));
+                assetData.Add(data);
+            }
+
+            public void SetAssetType(AssetType? newAssetType)
+            {
+                AssetType = newAssetType;
+                SyncAssetNames();
+            }
+
+            public bool RemoveAt(int index)
+            {
+                if (index < 0 || index >= sourceFileNames.Count)
+                    return false;
+
+                sourceFileNames.RemoveAt(index);
+                assetNames.RemoveAt(index);
+                assetData.RemoveAt(index);
+                return true;
+            }
+
+            private void SyncAssetNames()
+            {
+                assetNames.Clear();
+                foreach (string fileName in sourceFileNames)
+                    assetNames.Add(FormatAssetName(fileName, AssetType));
+            }
+        }
+
+        private readonly AddMultipleAssetsState state = new();
         bool isCustomType = false;
         AssetFlags assetFlags = AssetFlags.None;
-        List<string> assetNames = new List<string>();
-        List<byte[]> assetData = new List<byte[]>();
 
         private void buttonImportRawData_Click(object sender, EventArgs e)
         {
-            OpenFileDialog openFileDialog = new OpenFileDialog() { Multiselect = true };
+            using OpenFileDialog openFileDialog = new OpenFileDialog() { Multiselect = true };
 
             if (openFileDialog.ShowDialog() == DialogResult.OK)
             {
                 foreach (string s in openFileDialog.FileNames)
-                {
-                    // If importing 'Animation' type files keep the extension ".anm"
-                    if (assetType == AssetType.Animation)
-                    {
-                        assetNames.Add(Path.GetFileName(s));
-                    }
-                    else
-                    {
-                        assetNames.Add(Path.GetFileNameWithoutExtension(s));
-                    }
-                    
-                    assetData.Add(File.ReadAllBytes(s));
-                }
-                buttonOK.Enabled = true;
+                    state.AddFile(s, File.ReadAllBytes(s));
+
                 UpdateListBox();
             }
         }
@@ -58,29 +93,23 @@ namespace IndustrialPark.ArchiveEditors
         {
             listBox1.Items.Clear();
 
-            foreach (string s in assetNames)
-                // If importing 'Animation' type files keep the extension ".anm"
-                if (assetType == AssetType.Animation)
-                {
-                    listBox1.Items.Add(Path.GetFileName(s));
-                }
-                else
-                {
-                    listBox1.Items.Add(Path.GetFileNameWithoutExtension(s));
-                }
+            foreach (string s in state.AssetNames)
+                listBox1.Items.Add(s);
+
+            buttonOK.Enabled = state.CanConfirm;
         }
 
         private void comboBoxAssetTypes_SelectedIndexChanged(object sender, EventArgs e)
         {
             if (comboBoxAssetTypes.SelectedItem is AssetType selectedType)
             {
-                assetType = selectedType;
+                state.SetAssetType(selectedType);
                 isCustomType = false;
                 assetFlags = AssetService.AssetFlagsFromAssetType(selectedType);
             }
             else
             {
-                assetType = null;
+                state.SetAssetType(null);
                 isCustomType = true;
                 assetFlags = AssetFlags.None;
             }
@@ -88,17 +117,13 @@ namespace IndustrialPark.ArchiveEditors
             customTypeGroup.Visible = isCustomType;
             ClientSize = new System.Drawing.Size(ClientSize.Width, normalClientHeight + (isCustomType ? customTypeGroup.Height + 7 : 0));
             label1.Visible = assetFlags == AssetFlags.None;
+            UpdateListBox();
         }
 
         private void listBox1_KeyDown(object sender, KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.Delete && listBox1.SelectedIndex >= 0 && listBox1.SelectedIndex < listBox1.Items.Count)
-            {
-                assetNames.RemoveAt(listBox1.SelectedIndex);
-                assetData.RemoveAt(listBox1.SelectedIndex);
-
+            if (e.KeyCode == Keys.Delete && state.RemoveAt(listBox1.SelectedIndex))
                 UpdateListBox();
-            }
         }
 
         private void buttonOK_Click(object sender, EventArgs e)
@@ -116,15 +141,15 @@ namespace IndustrialPark.ArchiveEditors
         {
             var resolvedType = isCustomType
                 ? EvilHopExtensions.AssetTypeFromCode(customTypeText.Text)
-                : assetType ?? AssetType.SimpleObject;
+                : state.AssetType ?? AssetType.SimpleObject;
             List<AssetRecord> records = new List<AssetRecord>();
-            for (int i = 0; i < assetNames.Count; i++)
+            for (int i = 0; i < state.AssetNames.Count; i++)
             {
                 records.Add(new AssetRecord(
-                    assetNames[i],
+                    state.AssetNames[i],
                     resolvedType,
                     assetFlags,
-                    assetData[i],
+                    state.AssetData[i],
                     game,
                     platform,
                     customAssetTypeCode: isCustomType ? customTypeText.Text : null));
@@ -134,7 +159,7 @@ namespace IndustrialPark.ArchiveEditors
 
         public static (List<AssetRecord> Records, bool overwrite) GetAssets(GameVersion game, Platform platform)
         {
-            AddMultipleAssets a = new AddMultipleAssets();
+            using AddMultipleAssets a = new AddMultipleAssets();
             DialogResult d = a.ShowDialog();
             if (d == DialogResult.OK)
             {

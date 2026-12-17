@@ -165,20 +165,19 @@ namespace IndustrialPark
 
         private void CreateGameCubeBanner_DragEnter(object sender, DragEventArgs e)
         {
-            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true &&
+                e.Data.GetData(DataFormats.FileDrop) is string[] files &&
+                files.Length > 0 &&
+                !string.IsNullOrEmpty(files[0]))
             {
-                string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
-                if (files.Length > 0)
+                string extension = Path.GetExtension(files[0]).ToLowerInvariant();
+                if (IsSupportedImageFile(extension) || extension == GameCubeBanner.DEFAULT_FILE_EXTENSION)
                 {
-                    string extension = Path.GetExtension(files[0]).ToLower();
-                    if (IsSupportedImageFile(extension) || extension == GameCubeBanner.DEFAULT_FILE_EXTENSION)
-                    {
-                        e.Effect = DragDropEffects.Copy;
-                    }
-                    else
-                    {
-                        e.Effect = DragDropEffects.None;
-                    }
+                    e.Effect = DragDropEffects.Copy;
+                }
+                else
+                {
+                    e.Effect = DragDropEffects.None;
                 }
             }
             else
@@ -189,36 +188,34 @@ namespace IndustrialPark
 
         private void CreateGameCubeBanner_DragDrop(object sender, DragEventArgs e)
         {
-            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true &&
+                e.Data.GetData(DataFormats.FileDrop) is string[] files &&
+                files.Length > 0 &&
+                !string.IsNullOrEmpty(files[0]))
             {
-                string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
+                string filePath = files[0];
+                string extension = Path.GetExtension(filePath).ToLowerInvariant();
 
-                if (files.Length > 0)
+                try
                 {
-                    string filePath = files[0];
-                    string extension = Path.GetExtension(filePath).ToLower();
-
-                    try
+                    if (IsSupportedImageFile(extension))
                     {
-                        if (IsSupportedImageFile(extension))
-                        {
-                            using var image = System.Drawing.Image.FromFile(filePath);
-                            SetBannerImage(new Bitmap(image));
-                            imagePathTextBox.Text = filePath;
-                        }
-                        else if (extension == GameCubeBanner.DEFAULT_FILE_EXTENSION)
-                        {
-                            UpdateFieldsFromBanner(filePath);
-                        }
-                        else
-                        {
-                            MessageBox.Show("Unsupported file type. Must be a supported image or GameCube Banner file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        }
+                        using var image = System.Drawing.Image.FromFile(filePath);
+                        SetBannerImage(new Bitmap(image));
+                        imagePathTextBox.Text = filePath;
                     }
-                    catch (Exception ex)
+                    else if (extension == GameCubeBanner.DEFAULT_FILE_EXTENSION)
                     {
-                        MessageBox.Show("Error: " + ex.Message);
+                        UpdateFieldsFromBanner(filePath);
                     }
+                    else
+                    {
+                        MessageBox.Show("Unsupported file type. Must be a supported image or GameCube Banner file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("Error: " + ex.Message);
                 }
             }
         }

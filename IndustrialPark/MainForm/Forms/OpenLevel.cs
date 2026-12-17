@@ -168,7 +168,7 @@ namespace IndustrialPark
 
         private void btnHIPSelect_Click(object sender, EventArgs e)
         {
-            OpenFileDialog dialog = new OpenFileDialog();
+            using OpenFileDialog dialog = new OpenFileDialog();
             dialog.Filter = "HIP Files|*.hip";
             dialog.Title = "Please choose a HIP file";
 
@@ -186,7 +186,7 @@ namespace IndustrialPark
 
         private void btnHOPSelect_Click(object sender, EventArgs e)
         {
-            OpenFileDialog dialog = new OpenFileDialog();
+            using OpenFileDialog dialog = new OpenFileDialog();
             dialog.Filter = "HOP Files|*.hop";
             dialog.Title = "Please choose a HOP file";
 
@@ -204,7 +204,7 @@ namespace IndustrialPark
 
         private void btnBOOTSelect_Click(object sender, EventArgs e)
         {
-            OpenFileDialog dialog = new OpenFileDialog();
+            using OpenFileDialog dialog = new OpenFileDialog();
             dialog.Filter = "BOOT HIP Files|BOOT.hip";
             dialog.Title = "Please choose a BOOT.HIP file";
 
@@ -239,7 +239,7 @@ namespace IndustrialPark
 
         private void btnAddLocalizationFile_Click(object sender, EventArgs e)
         {
-            OpenFileDialog dialog = new OpenFileDialog();
+            using OpenFileDialog dialog = new OpenFileDialog();
             dialog.Filter = "Localization HIP files|*.hip";
             dialog.Title = "Please choose one or more localization HIP files";
             dialog.Multiselect = true;

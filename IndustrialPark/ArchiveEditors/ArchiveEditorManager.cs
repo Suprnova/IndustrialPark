@@ -80,20 +80,49 @@ public class ArchiveEditorManager
 
     public void CopySelectedAssets(bool hierarchy)
     {
-        var assets = ArchiveEditors.SelectMany(ae => ae.SelectedAssets);
+        var assets = ArchiveEditors.SelectMany(ae => ae.SelectedAssets).ToList();
 
         if (hierarchy)
             assets = [.. AssetService.GetAssetsAndHierarchy(assets)];
 
-        var clipboard = new List<AssetClipboard>(assets.Count());
-        foreach (var asset in assets)
-        {
-            var ae = ArchiveEditorContainingAsset(asset);
-            clipboard.AddRange(AssetService.AssetsToClipboard([asset], ae.archive.Platform, ae.archive.GetSoundData));
-        }
+        var clipboard = BuildClipboardForAssets(
+            assets,
+            asset => ArchiveEditorContainingAsset(asset)?.archive,
+            archive => archive.Platform,
+            archive => archive.GetSoundData);
 
         if (clipboard.Count != 0)
             Clipboard.SetText(JsonConvert.SerializeObject(clipboard, Formatting.None));
+    }
+
+    internal static List<AssetClipboard> BuildClipboardForAssets<TArchive>(
+        IEnumerable<Asset> assets,
+        Func<Asset, TArchive> resolveArchive,
+        Func<TArchive, Platform> getPlatform,
+        Func<TArchive, Func<uint, byte[], byte[]>> getSoundDataProvider)
+        where TArchive : class
+    {
+        ArgumentNullException.ThrowIfNull(resolveArchive);
+        ArgumentNullException.ThrowIfNull(getPlatform);
+        ArgumentNullException.ThrowIfNull(getSoundDataProvider);
+
+        var clipboard = new List<AssetClipboard>();
+        if (assets == null)
+            return clipboard;
+
+        foreach (var asset in assets)
+        {
+            if (asset == null)
+                continue;
+
+            var archive = resolveArchive(asset);
+            if (archive == null)
+                continue;
+
+            clipboard.AddRange(AssetService.AssetsToClipboard([asset], getPlatform(archive), getSoundDataProvider(archive)));
+        }
+
+        return clipboard;
     }
 
     public void PasteAssets()

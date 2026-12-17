@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Windows.Forms;
 
 namespace IndustrialPark
@@ -14,7 +14,7 @@ namespace IndustrialPark
 
         public static string GetName(string oldName, string windowText, out bool OKed)
         {
-            EditName edit = new EditName(oldName, windowText);
+            using EditName edit = new EditName(oldName, windowText);
             edit.ShowDialog();
 
             OKed = edit.OKed;
