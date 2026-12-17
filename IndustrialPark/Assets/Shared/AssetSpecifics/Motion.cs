@@ -55,14 +55,20 @@ namespace IndustrialPark.Assets
             writer.Write(MotionFlags.FlagValueShort);
         }
 
+        private protected readonly MotionPreviewEvaluator previewEvaluator = new();
+
         /// <summary>
         /// Time since the movement started, in 60 fps frames (the game's frame rate). Advanced by real time, so the preview plays at the same speed at any frame rate.
         /// </summary>
-        protected double LocalFrameCounter = -1;
+        protected double LocalFrameCounter
+        {
+            get => previewEvaluator.LocalFrameCounter;
+            set => previewEvaluator.LocalFrameCounter = value;
+        }
 
         public virtual void Reset()
         {
-            LocalFrameCounter = -1;
+            previewEvaluator.Reset();
         }
 
         public virtual void Reset(IArchiveContext archiveContext)
@@ -73,7 +79,7 @@ namespace IndustrialPark.Assets
         /// <param name="frames">Time since the previous update, in 60 fps frames</param>
         public virtual void Update(double frames)
         {
-            LocalFrameCounter += frames;
+            previewEvaluator.Update(frames);
         }
 
         /// <summary>
@@ -81,17 +87,17 @@ namespace IndustrialPark.Assets
         /// </summary>
         protected void RestartLoop(float loopLength)
         {
-            LocalFrameCounter = loopLength > 0 ? Math.Max(0, LocalFrameCounter - loopLength) : 0;
+            previewEvaluator.RestartLoop(loopLength);
         }
 
         public virtual Matrix PlatLocalTranslation()
         {
-            return Matrix.Identity;
+            return previewEvaluator.PlatLocalTranslation();
         }
 
         public virtual Matrix PlatLocalRotation()
         {
-            return Matrix.Identity;
+            return previewEvaluator.PlatLocalRotation();
         }
 
         public override string ToString()
@@ -149,76 +155,21 @@ namespace IndustrialPark.Assets
             writer.Write(RetractWaitTime);
         }
 
-        private CurrentMovementAction currentMovementAction;
-
         public override void Reset()
         {
-            currentMovementAction = CurrentMovementAction.StartWait;
-
-            StartWaitRange = 60 * RetractWaitTime;
-            GoingRange = StartWaitRange + 60 * ExtendTime;
-            EndWaitRange = GoingRange + 60 * ExtendWaitTime;
-            GoingBackRange = EndWaitRange + 60 * RetractTime;
-
+            previewEvaluator.ConfigureExtendRetract(
+                new Vector3(RetractPositionX, RetractPositionY, RetractPositionZ),
+                new Vector3(ExtendDeltaPositionX, ExtendDeltaPositionY, ExtendDeltaPositionZ),
+                ExtendTime,
+                ExtendWaitTime,
+                RetractTime,
+                RetractWaitTime);
             base.Reset();
         }
 
-        private float StartWaitRange;
-        private float GoingRange;
-        private float EndWaitRange;
-        private float GoingBackRange;
-
         public override Matrix PlatLocalTranslation()
         {
-            float translationMultiplier = 0;
-
-            switch (currentMovementAction)
-            {
-                case CurrentMovementAction.StartWait:
-                    if (LocalFrameCounter >= StartWaitRange)
-                        currentMovementAction = CurrentMovementAction.Going;
-                    break;
-
-                case CurrentMovementAction.Going:
-                    if (ExtendTime == 0)
-                    {
-                        currentMovementAction = CurrentMovementAction.StartWait;
-                        break;
-                    }
-                    translationMultiplier = (float)((LocalFrameCounter - StartWaitRange) / (60 * ExtendTime));
-                    if (LocalFrameCounter >= GoingRange)
-                        currentMovementAction = CurrentMovementAction.EndWait;
-                    break;
-
-                case CurrentMovementAction.EndWait:
-                    translationMultiplier = 1;
-                    if (LocalFrameCounter >= EndWaitRange)
-                        currentMovementAction = CurrentMovementAction.GoingBack;
-                    break;
-
-                case CurrentMovementAction.GoingBack:
-                    if (RetractTime == 0)
-                    {
-                        currentMovementAction = CurrentMovementAction.StartWait;
-                        break;
-                    }
-                    translationMultiplier = 1 - (float)((LocalFrameCounter - EndWaitRange) / (60 * RetractTime));
-                    if (LocalFrameCounter >= GoingBackRange)
-                    {
-                        currentMovementAction = CurrentMovementAction.StartWait;
-                        RestartLoop(GoingBackRange);
-                    }
-                    break;
-
-                default:
-                    Reset();
-                    break;
-            }
-
-            return Matrix.Translation(
-                RetractPositionX + ExtendDeltaPositionX * translationMultiplier,
-                RetractPositionY + ExtendDeltaPositionY * translationMultiplier,
-                RetractPositionZ + ExtendDeltaPositionZ * translationMultiplier);
+            return previewEvaluator.PlatLocalTranslation();
         }
     }
 
@@ -253,14 +204,16 @@ namespace IndustrialPark.Assets
             writer.Write(Period);
         }
 
+        public override void Reset()
+        {
+            previewEvaluator.ConfigureOrbit(Width, Height, Period);
+            base.Reset();
+        }
+
         public override Matrix PlatLocalTranslation()
         {
-            var param = MathUtil.Pi + LocalFrameCounter * MathUtil.TwoPi / (Period * 60);
-
-            return Matrix.Translation(
-                Width + Width * (float)Math.Cos(param),
-                0,
-                Height * (float)Math.Sin(param));
+            previewEvaluator.ConfigureOrbit(Width, Height, Period);
+            return previewEvaluator.PlatLocalTranslation();
         }
     }
 
@@ -342,85 +295,34 @@ namespace IndustrialPark.Assets
         }
 
         private IArchiveContext _archiveContext;
-        private AssetMVPT currentMVPT;
         private Vector3 initialPosition;
-        private Vector3 oldPosition;
-        private Vector3 targetPosition;
-        private double delay;
 
         public override void Reset() => Reset(AssetServices.ArchiveContext);
 
         public override void Reset(IArchiveContext archiveContext)
         {
             _archiveContext = archiveContext ?? AssetServices.ArchiveContext;
-            currentMVPT = FindMVPT(MovePoint);
-            if (currentMVPT != null)
-            {
-                delay = currentMVPT.Delay * 60;
-                targetPosition = new Vector3(currentMVPT.PositionX, currentMVPT.PositionY, currentMVPT.PositionZ);
-                oldPosition = targetPosition;
-            }
-            else
-                oldPosition = initialPosition;
-
-            base.Reset();
+            previewEvaluator.ConfigureMovePoint(MovePoint, Speed, initialPosition);
+            previewEvaluator.Reset(_archiveContext);
         }
 
-        private AssetMVPT FindMVPT(uint assetID)
-        {
-            if (assetID != 0)
-            {
-                var context = _archiveContext ?? AssetServices.ArchiveContext;
-                if (context.TryGetAsset(assetID, out var asset) && asset is AssetMVPT MVPT)
-                    return MVPT;
-            }
-            return null;
-        }
+        private bool FindMVPT(uint assetID, out ResolvedMovePoint movePoint) =>
+            MotionPreviewEvaluator.TryResolveMovePoint(_archiveContext ?? AssetServices.ArchiveContext, assetID, out movePoint);
 
         public override void Update(double frames)
         {
-            // the movement doesn't start until the move point's delay is over
-            if (delay > 0)
-                delay -= frames;
-            else
-                base.Update(frames);
+            previewEvaluator.Update(frames);
         }
 
         public override Matrix PlatLocalTranslation()
         {
-            if (delay <= 0 && currentMVPT != null)
-            {
-                float distance = Vector3.Distance(oldPosition, targetPosition);
-                float speedPerFrame = Math.Abs(Speed) / 60f;
-                float t = distance <= 0f || speedPerFrame <= 0f
-                    ? 1f
-                    : (float)Math.Min(1.0, LocalFrameCounter / (distance / speedPerFrame));
-                Vector3 newPosition = Vector3.Lerp(oldPosition, targetPosition, t);
-
-                if (Vector3.Distance(newPosition, targetPosition) < 0.05f)
-                {
-                    LocalFrameCounter = 0;
-                    oldPosition = targetPosition;
-
-                    if (currentMVPT.NextMovePoints.Length > 0)
-                    {
-                        currentMVPT = FindMVPT(currentMVPT.NextMovePoints[0]);
-                        targetPosition = new Vector3(currentMVPT.PositionX, currentMVPT.PositionY, currentMVPT.PositionZ);
-                        delay = currentMVPT.Delay * 60;
-                    }
-                    else
-                        Reset(_archiveContext);
-                }
-
-                return Matrix.Translation(newPosition);
-            }
-
-            return Matrix.Translation(oldPosition);
+            return previewEvaluator.PlatLocalTranslation();
         }
 
         public void SetInitialPosition(Vector3 position)
         {
             initialPosition = position;
+            previewEvaluator.SetMovePointInitialPosition(position);
         }
     }
 
@@ -538,228 +440,39 @@ namespace IndustrialPark.Assets
             base.SetDynamicProperties(dt);
         }
 
-        private CurrentMovementAction currentMovementAction;
-        private int amountOfMovementsPerformed;
-        private float slideMovementMultiplier;
-        private float rotationMovementMultiplier;
-
         public override void Reset()
         {
-            currentMovementAction = CurrentMovementAction.StartWait;
-            amountOfMovementsPerformed = 0;
-            slideMovementMultiplier = 0;
-            rotationMovementMultiplier = 0;
+            previewEvaluator.ConfigureMechanism(
+                MovementType,
+                MovementLoopMode,
+                SlideAxis,
+                SlideDistance,
+                SlideTime,
+                SlideAccelTime,
+                SlideDecelTime,
+                RotateAxis,
+                RotateDistance,
+                RotateTime,
+                RotateAccelTime,
+                RotateDecelTime,
+                RetractDelay,
+                PostRetractDelay);
             base.Reset();
-        }
-
-        private bool HasSlide =>
-            MovementType == EMovementType.Slide ||
-            MovementType == EMovementType.SlideAndRotate ||
-            MovementType == EMovementType.SlideThenRotate ||
-            MovementType == EMovementType.RotateThenSlide;
-        private bool HasRotation =>
-            MovementType == EMovementType.Rotate ||
-            MovementType == EMovementType.SlideAndRotate ||
-            MovementType == EMovementType.SlideThenRotate ||
-            MovementType == EMovementType.RotateThenSlide;
-        private bool ReturnsToStart => ((int)MovementLoopMode & (int)EMechanismFlags.ReturnToStart) != 0;
-        private bool DontLoop => ((int)MovementLoopMode & (int)EMechanismFlags.DontLoop) != 0;
-
-        private float MovementDuration => MovementType switch
-        {
-            EMovementType.Slide => SlideTime,
-            EMovementType.Rotate => RotateTime,
-            EMovementType.SlideAndRotate => Math.Max(SlideTime, RotateTime),
-            EMovementType.SlideThenRotate => SlideTime + RotateTime,
-            EMovementType.RotateThenSlide => RotateTime + SlideTime,
-            _ => 0f,
-        };
-
-        private float StartWaitRange => 60f * PostRetractDelay;
-        private float GoingRange => StartWaitRange + 60f * MovementDuration;
-        private float EndWaitRange => GoingRange + 60f * RetractDelay;
-        private float GoingBackRange => EndWaitRange + 60f * MovementDuration;
-
-        private static float CalculateMovementProgress(float time, float duration, float accelTime, float decelTime)
-        {
-            if (duration <= 0f)
-                return 1f;
-
-            time = Math.Max(0f, Math.Min(time, duration));
-
-            accelTime = Math.Max(0f, accelTime);
-            decelTime = Math.Max(0f, decelTime);
-
-            if (accelTime + decelTime > duration)
-            {
-                float total = accelTime + decelTime;
-                if (total > 0f)
-                {
-                    float scale = duration / total;
-                    accelTime *= scale;
-                    decelTime *= scale;
-                }
-            }
-
-            float cruiseTime = duration - accelTime - decelTime;
-
-            if (accelTime <= 0f && decelTime <= 0f)
-                return time / duration;
-
-            float denominator = cruiseTime + (accelTime + decelTime) * 0.5f;
-            if (denominator <= 0f)
-                return time / duration;
-
-            float peakVelocity = 1f / denominator;
-
-            if (accelTime > 0f && time < accelTime)
-            {
-                float acceleration = peakVelocity / accelTime;
-                return 0.5f * acceleration * time * time;
-            }
-
-            float accelerationDistance = 0.5f * peakVelocity * accelTime;
-
-            if (time < accelTime + cruiseTime)
-                return accelerationDistance + peakVelocity * (time - accelTime);
-
-            if (decelTime > 0f)
-            {
-                float decelerationTime = time - accelTime - cruiseTime;
-                float cruiseDistance = peakVelocity * cruiseTime;
-                float decelerationStartDistance = accelerationDistance + cruiseDistance;
-                float deceleration = peakVelocity / decelTime;
-                return Math.Min(1f, decelerationStartDistance + peakVelocity * decelerationTime - 0.5f * deceleration * decelerationTime * decelerationTime);
-            }
-            return Math.Min(1f, accelerationDistance + peakVelocity * cruiseTime);
-        }
-
-        private float GetSlideProgress(float time)
-        {
-            if (!HasSlide)
-                return 0f;
-            return MovementType switch
-            {
-                EMovementType.Slide or EMovementType.SlideAndRotate => CalculateMovementProgress(time, SlideTime, SlideAccelTime, SlideDecelTime),
-                EMovementType.SlideThenRotate => CalculateMovementProgress(time, SlideTime, SlideAccelTime, SlideDecelTime),
-                EMovementType.RotateThenSlide => CalculateMovementProgress(time - RotateTime, SlideTime, SlideAccelTime, SlideDecelTime),
-                _ => 0f,
-            };
-        }
-
-        private float GetRotationProgress(float time)
-        {
-            if (!HasRotation)
-                return 0f;
-            return MovementType switch
-            {
-                EMovementType.Rotate or EMovementType.SlideAndRotate => CalculateMovementProgress(time, RotateTime, RotateAccelTime, RotateDecelTime),
-                EMovementType.SlideThenRotate => CalculateMovementProgress(time - SlideTime, RotateTime, RotateAccelTime, RotateDecelTime),
-                EMovementType.RotateThenSlide => CalculateMovementProgress(time, RotateTime, RotateAccelTime, RotateDecelTime),
-                _ => 0f,
-            };
         }
 
         public override void Update(double frames)
         {
-            base.Update(frames);
-
-            switch (currentMovementAction)
-            {
-                case CurrentMovementAction.StartWait:
-                    slideMovementMultiplier = HasSlide ? amountOfMovementsPerformed : 0f;
-                    rotationMovementMultiplier = HasRotation ? amountOfMovementsPerformed : 0f;
-                    if (LocalFrameCounter >= StartWaitRange)
-                        currentMovementAction = CurrentMovementAction.Going;
-                    break;
-                case CurrentMovementAction.Going:
-                {
-                    float movementTime = Math.Max(0f, (float)(LocalFrameCounter - StartWaitRange) / 60f);
-                    float slideProgress = GetSlideProgress(movementTime);
-                    float rotationProgress = GetRotationProgress(movementTime);
-                    float movementOffset = amountOfMovementsPerformed;
-                    if (ReturnsToStart)
-                    {
-                        slideMovementMultiplier = HasSlide ? slideProgress : 0f;
-                        rotationMovementMultiplier = HasRotation ? rotationProgress : 0f;
-                    }
-                    else
-                    {
-                        slideMovementMultiplier = HasSlide ? movementOffset + slideProgress : 0f;
-                        rotationMovementMultiplier = HasRotation ? movementOffset + rotationProgress : 0f;
-                    }
-                    if (LocalFrameCounter >= GoingRange)
-                    {
-                        if (ReturnsToStart)
-                        {
-                            slideMovementMultiplier = HasSlide ? 1f : 0f;
-                            rotationMovementMultiplier = HasRotation ? 1f : 0f;
-                            currentMovementAction = CurrentMovementAction.EndWait;
-                        }
-                        else
-                        {
-                            if (!DontLoop)
-                                amountOfMovementsPerformed++;
-                            slideMovementMultiplier = HasSlide ? amountOfMovementsPerformed : 0f;
-                            rotationMovementMultiplier = HasRotation ? amountOfMovementsPerformed : 0f;
-                            RestartLoop(GoingRange);
-                            currentMovementAction = CurrentMovementAction.StartWait;
-                        }
-                    }
-                    break;
-                }
-                case CurrentMovementAction.EndWait:
-                    slideMovementMultiplier = HasSlide ? 1f : 0f;
-                    rotationMovementMultiplier = HasRotation ? 1f : 0f;
-                    if (LocalFrameCounter >= EndWaitRange)
-                        currentMovementAction = CurrentMovementAction.GoingBack;
-                    break;
-                case CurrentMovementAction.GoingBack:
-                {
-                    float movementTime = Math.Max(0f, (float)(LocalFrameCounter - EndWaitRange) / 60f);
-                    float slideProgress = GetSlideProgress(movementTime);
-                    float rotationProgress = GetRotationProgress(movementTime);
-                    slideMovementMultiplier = HasSlide ? 1f - slideProgress : 0f;
-                    rotationMovementMultiplier = HasRotation ? 1f - rotationProgress : 0f;
-                    if (LocalFrameCounter >= GoingBackRange)
-                    {
-                        slideMovementMultiplier = 0f;
-                        rotationMovementMultiplier = 0f;
-                        amountOfMovementsPerformed = 0;
-                        RestartLoop(GoingBackRange);
-                        currentMovementAction = CurrentMovementAction.StartWait;
-                    }
-                    break;
-                }
-            }
+            previewEvaluator.Update(frames);
         }
 
         public override Matrix PlatLocalTranslation()
         {
-            if (!HasSlide)
-                return Matrix.Identity;
-            float distance = slideMovementMultiplier * (float)SlideDistance;
-            return SlideAxis switch
-            {
-                Axis.X => Matrix.Translation(distance, 0f, 0f),
-                Axis.Y => Matrix.Translation(0f, distance, 0f),
-                Axis.Z => Matrix.Translation(0f, 0f, distance),
-                _ => Matrix.Identity,
-            };
+            return previewEvaluator.PlatLocalTranslation();
         }
 
         public override Matrix PlatLocalRotation()
         {
-            if (!HasRotation)
-                return Matrix.Identity;
-            float angle = rotationMovementMultiplier * MathUtil.DegreesToRadians((float)RotateDistance);
-            return RotateAxis switch
-            {
-                Axis.X => Matrix.RotationX(angle),
-                Axis.Y => Matrix.RotationY(angle),
-                Axis.Z => Matrix.RotationZ(angle),
-                _ => Matrix.Identity,
-            };
+            return previewEvaluator.PlatLocalRotation();
         }
     }
 
@@ -808,36 +521,15 @@ namespace IndustrialPark.Assets
             writer.Write(Phase_Rad);
         }
 
-        float speed = 0;
-        float angle;
-        bool comingBack = false;
-
         public override void Reset()
         {
-            speed = 2 * Range_Rad / (Period * 30);
-            angle = -Range_Rad;
-            comingBack = false;
+            previewEvaluator.ConfigurePendulum(Length, Range_Rad, Period);
             base.Reset();
         }
 
         public override Matrix PlatLocalRotation()
         {
-            if (LocalFrameCounter >= (Period * 30))
-            {
-                RestartLoop(Period * 30);
-                comingBack = !comingBack;
-            }
-
-            //if (comingBack)
-            //    angle = Range_Rad - LocalFrameCounter * speed;
-            //else
-            //    angle = -Range_Rad + LocalFrameCounter * speed;
-
-            angle = (comingBack ? 1 : -1) * (Range_Rad - (float)LocalFrameCounter * speed);
-
-            return Matrix.Translation(0, -Length, 0) *
-                Matrix.RotationZ(angle) *
-                Matrix.Translation(0, Length, 0);
+            return previewEvaluator.PlatLocalRotation();
         }
     }
 }

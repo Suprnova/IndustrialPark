@@ -41,6 +41,7 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
             EnemySBDynamicAsset or
             PointerDynamicAsset or
             RingDynamicAsset or
+            TeleportDynamicAsset or
             DashTrackAsset or
             GrassMeshAsset or
             NavigationMeshAsset => new EvilHopAssetTransformAdapter(host, host.EvilHopAsset),
@@ -110,6 +111,9 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
             EnemySBDynamicAsset enemy => ToSharp(enemy.Position),
             PointerDynamicAsset pointer => ToSharp(pointer.Position),
             RingDynamicAsset ring => ToSharp(ring.Physical.Location),
+            TeleportDynamicAsset teleport => EvilHopHostLookups.TryGetMarkerPosition(host, teleport.MarkerId.Value, out var markerPos)
+                ? ToSharp(markerPos)
+                : Vector3.Zero,
             _ => Vector3.Zero
         };
         set
@@ -171,6 +175,9 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
                     break;
                 case RingDynamicAsset ring:
                     ring.Physical.Location = num;
+                    break;
+                case TeleportDynamicAsset teleport:
+                    EvilHopHostLookups.TrySetMarkerPosition(host, teleport.MarkerId.Value, num);
                     break;
             }
         }

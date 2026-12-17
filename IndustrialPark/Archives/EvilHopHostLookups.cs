@@ -13,6 +13,7 @@ public static class EvilHopHostLookups
         public Func<uint, Vector3?> AttachPositionLookup;
         public Func<uint, (float InnerRadius, float OuterRadius)?> SoundGroupRadiiLookup;
         public Func<uint, Vector3?> MarkerPositionLookup;
+        public Func<uint, Vector3, bool> MarkerPositionWriter;
     }
 
     private static readonly ConditionalWeakTable<AssetHost, HostLookupState> States = new();
@@ -92,6 +93,25 @@ public static class EvilHopHostLookups
 
         position = resolved.Value;
         return true;
+    }
+
+    public static void SetMarkerPositionWriter(AssetHost host, Func<uint, Vector3, bool> writer)
+    {
+        if (host == null)
+            return;
+
+        States.GetOrCreateValue(host).MarkerPositionWriter = writer;
+    }
+
+    public static bool TrySetMarkerPosition(AssetHost host, uint markerId, Vector3 position)
+    {
+        if (host == null || markerId == 0)
+            return false;
+
+        if (!States.TryGetValue(host, out HostLookupState state) || state.MarkerPositionWriter == null)
+            return false;
+
+        return state.MarkerPositionWriter(markerId, position);
     }
 
     public static void Clear(AssetHost host)
@@ -196,6 +216,33 @@ public static class EvilHopHostLookups
         if (host.LegacyAsset is AssetMRKR legacyMarker)
         {
             position = new Vector3(legacyMarker.PositionX, legacyMarker.PositionY, legacyMarker.PositionZ);
+            return true;
+        }
+
+        return false;
+    }
+
+    public static bool TryWriteMarkerPosition(AssetHost host, Vector3 position)
+    {
+        if (host == null)
+            return false;
+
+        if (host.IsEvilHopBacked && host.EvilHopAsset is MarkerAsset marker)
+        {
+            marker.Position = position;
+            host.IsInvisible = true;
+            host.NotifyAssetChanged(hard: false);
+            return true;
+        }
+
+        if (host.LegacyAsset is AssetMRKR legacyMarker)
+        {
+            legacyMarker.PositionX = position.X;
+            legacyMarker.PositionY = position.Y;
+            legacyMarker.PositionZ = position.Z;
+            host.IsInvisible = true;
+            AssetServices.RenderInvalidator?.RecalculateTransformation(legacyMarker);
+            host.NotifyAssetChanged(hard: false);
             return true;
         }
 
