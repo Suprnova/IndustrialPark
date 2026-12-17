@@ -4,6 +4,7 @@ using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Undo;
 using Newtonsoft.Json;
 using SharpDX;
 using System;
