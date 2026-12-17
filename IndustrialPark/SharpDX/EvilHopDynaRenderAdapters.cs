@@ -163,7 +163,7 @@ public sealed class EvilHopPointerDynaRenderAdapter : IAssetRenderAdapter, IAsse
                 MathUtil.DegreesToRadians(pointer.Pitch),
                 MathUtil.DegreesToRadians(pointer.Roll))
             * Matrix.Translation(pointer.Position.X, pointer.Position.Y, pointer.Position.Z);
-        boundingBox = RenderGeometryMath.CreateBoundingBox(renderer?.cubeVertices, world);
+        boundingBox = RenderGeometryMath.CreateBoundingBox(renderer?.pyramidVertices, world);
     }
 
     public bool ShouldDraw(SharpRenderer renderer)
@@ -200,7 +200,7 @@ public sealed class EvilHopPointerDynaRenderAdapter : IAssetRenderAdapter, IAsse
     public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
     {
         if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
-            return RenderGeometryMath.TriangleIntersection(ray, renderer?.cubeTriangles, renderer?.cubeVertices, world);
+            return RenderGeometryMath.TriangleIntersection(ray, renderer?.pyramidTriangles, renderer?.pyramidVertices, world);
         return null;
     }
 

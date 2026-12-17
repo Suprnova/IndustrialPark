@@ -174,7 +174,7 @@ public sealed class EvilHopSfxRenderAdapter : AssetRenderAdapterBase, IAssetPick
 
     public override bool SpecialBlendMode(SharpRenderer renderer) => true;
     public override float GetDistanceFrom(Vector3 position) =>
-        Vector3.Distance(position, new Vector3(sfx.Position.X, sfx.Position.Y, sfx.Position.Z)) - sfx.InnerRadius;
+        Vector3.Distance(position, boundingSphere.Center) - boundingSphere.Radius;
 
     public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
     {

@@ -4,7 +4,6 @@ using RenderWareFile;
 using SharpDX;
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using Color = SharpDX.Color;
 
@@ -42,25 +41,35 @@ public sealed class EvilHopNgmsRenderAdapter : AssetRenderAdapterBase, IAssetPic
         {
             foreach (var subMesh in ngms.SubMeshes)
             {
+                if (subMesh == null)
+                    continue;
+
                 int offset = newVertices.Count;
-                foreach (var vertex in subMesh.Vertices)
+                int subMeshVertexCount = subMesh.Vertices?.Count ?? 0;
+                if (subMesh.Vertices != null)
                 {
-                    var position = new Vector3(vertex.X, vertex.Y, vertex.Z);
-                    min = Vector3.Min(min, position);
-                    max = Vector3.Max(max, position);
-                    newVertices.Add(position);
-                    coloredVertices.Add(new VertexColoredTextured(position, Vector2.Zero, Color.White));
+                    foreach (var vertex in subMesh.Vertices)
+                    {
+                        var position = new Vector3(vertex.X, vertex.Y, vertex.Z);
+                        min = Vector3.Min(min, position);
+                        max = Vector3.Max(max, position);
+                        newVertices.Add(position);
+                        coloredVertices.Add(new VertexColoredTextured(position, Vector2.Zero, Color.White));
+                    }
                 }
 
-                foreach (var triangle in subMesh.Triangles)
+                if (subMesh.Triangles != null)
                 {
-                    if (triangle.A >= subMesh.Vertices.Count || triangle.B >= subMesh.Vertices.Count ||
-                        triangle.C >= subMesh.Vertices.Count)
-                        throw new InvalidDataException("Navigation mesh triangle references a missing vertex.");
+                    foreach (var triangle in subMesh.Triangles)
+                    {
+                        if (triangle.A >= subMeshVertexCount || triangle.B >= subMeshVertexCount ||
+                            triangle.C >= subMeshVertexCount)
+                            continue;
 
-                    newIndices.Add(offset + triangle.A);
-                    newIndices.Add(offset + triangle.B);
-                    newIndices.Add(offset + triangle.C);
+                        newIndices.Add(offset + triangle.A);
+                        newIndices.Add(offset + triangle.B);
+                        newIndices.Add(offset + triangle.C);
+                    }
                 }
             }
         }
@@ -195,6 +204,9 @@ public sealed class EvilHopGrsmRenderAdapter : AssetRenderAdapterBase, IAssetPic
         {
             foreach (var f in grsm.Faces)
             {
+                if (f.VertexA >= verticesCT.Count || f.VertexB >= verticesCT.Count || f.VertexC >= verticesCT.Count)
+                    continue;
+
                 triangles.Add(new Triangle
                 {
                     vertex1 = f.VertexA,
@@ -288,55 +300,87 @@ public sealed class EvilHopDtrkRenderAdapter : AssetRenderAdapterBase, IAssetPic
     public override object TargetAsset => host;
     public override bool IsSelected => host.IsSelected;
 
-    public override void CalculateTransformation(SharpRenderer renderer)
+    internal static (List<VertexColoredTextured> Vertices, List<Triangle> Triangles, BoundingBox BoundingBox) BuildGeometry(
+        IReadOnlyList<System.Numerics.Vector3> sourceVertices,
+        IReadOnlyList<DashTrackAsset.Triangle> sourceTriangles)
     {
-        if (dtrk.Vertices == null || dtrk.Vertices.Count == 0)
-            boundingBox = new BoundingBox();
+        BoundingBox builtBoundingBox;
+        if (sourceVertices == null || sourceVertices.Count == 0)
+            builtBoundingBox = new BoundingBox();
         else
         {
-            var first = dtrk.Vertices[0];
-            boundingBox = new BoundingBox(new Vector3(first.X, first.Y, first.Z), new Vector3(first.X, first.Y, first.Z));
+            var first = sourceVertices[0];
+            builtBoundingBox = new BoundingBox(new Vector3(first.X, first.Y, first.Z), new Vector3(first.X, first.Y, first.Z));
         }
 
-        var verticesCT = new List<VertexColoredTextured>(dtrk.Vertices?.Count ?? 0);
-        if (dtrk.Vertices != null)
+        var verticesCT = new List<VertexColoredTextured>(sourceVertices?.Count ?? 0);
+        if (sourceVertices != null)
         {
-            foreach (var v in dtrk.Vertices)
+            foreach (var v in sourceVertices)
             {
-                if (v.X > boundingBox.Maximum.X) boundingBox.Maximum.X = v.X;
-                if (v.Y > boundingBox.Maximum.Y) boundingBox.Maximum.Y = v.Y;
-                if (v.Z > boundingBox.Maximum.Z) boundingBox.Maximum.Z = v.Z;
-                if (v.X < boundingBox.Minimum.X) boundingBox.Minimum.X = v.X;
-                if (v.Y < boundingBox.Minimum.Y) boundingBox.Minimum.Y = v.Y;
-                if (v.Z < boundingBox.Minimum.Z) boundingBox.Minimum.Z = v.Z;
+                if (v.X > builtBoundingBox.Maximum.X) builtBoundingBox.Maximum.X = v.X;
+                if (v.Y > builtBoundingBox.Maximum.Y) builtBoundingBox.Maximum.Y = v.Y;
+                if (v.Z > builtBoundingBox.Maximum.Z) builtBoundingBox.Maximum.Z = v.Z;
+                if (v.X < builtBoundingBox.Minimum.X) builtBoundingBox.Minimum.X = v.X;
+                if (v.Y < builtBoundingBox.Minimum.Y) builtBoundingBox.Minimum.Y = v.Y;
+                if (v.Z < builtBoundingBox.Minimum.Z) builtBoundingBox.Minimum.Z = v.Z;
 
                 verticesCT.Add(new VertexColoredTextured(new Vector3(v.X, v.Y, v.Z), Vector2.Zero, new Color(255, 255, 255, 0)));
             }
         }
 
-        triangles = new List<Triangle>(dtrk.Triangles?.Count ?? 0);
-        if (dtrk.Triangles != null)
+        int initialVertexCount = verticesCT.Count;
+        var builtTriangles = new List<Triangle>(sourceTriangles?.Count ?? 0);
+        if (sourceTriangles != null)
         {
-            foreach (var tri in dtrk.Triangles)
+            foreach (var tri in sourceTriangles)
             {
-                if (tri.VertexA >= verticesCT.Count || tri.VertexB >= verticesCT.Count || tri.VertexC >= verticesCT.Count)
+                if (tri.VertexA >= initialVertexCount || tri.VertexB >= initialVertexCount || tri.VertexC >= initialVertexCount)
                     continue;
 
                 var t = new Triangle
                 {
-                    vertex1 = tri.VertexA,
-                    vertex2 = tri.VertexB,
-                    vertex3 = tri.VertexC
+                    vertex1 = ResolveCornerVertex(verticesCT, tri.VertexA, tri.U.X, tri.V.X),
+                    vertex2 = ResolveCornerVertex(verticesCT, tri.VertexB, tri.U.Y, tri.V.Y),
+                    vertex3 = ResolveCornerVertex(verticesCT, tri.VertexC, tri.U.Z, tri.V.Z)
                 };
 
-                AssignUv(verticesCT, tri.VertexA, tri.U.X, tri.V.X);
-                AssignUv(verticesCT, tri.VertexB, tri.U.Y, tri.V.Y);
-                AssignUv(verticesCT, tri.VertexC, tri.U.Z, tri.V.Z);
-
-                triangles.Add(t);
+                builtTriangles.Add(t);
             }
         }
 
+        return (verticesCT, builtTriangles, builtBoundingBox);
+    }
+
+    private static ushort ResolveCornerVertex(List<VertexColoredTextured> verticesCT, ushort vertexIndex, float u, float vCoord)
+    {
+        var v = verticesCT[vertexIndex];
+        if (v.Color.A == 0)
+        {
+            v.TextureCoordinate.X = u;
+            v.TextureCoordinate.Y = vCoord;
+            v.Color.A = 255;
+            verticesCT[vertexIndex] = v;
+            return vertexIndex;
+        }
+
+        if (v.TextureCoordinate.X != u || v.TextureCoordinate.Y != vCoord)
+        {
+            v.TextureCoordinate.X = u;
+            v.TextureCoordinate.Y = vCoord;
+            ushort splitIndex = (ushort)verticesCT.Count;
+            verticesCT.Add(v);
+            return splitIndex;
+        }
+
+        return vertexIndex;
+    }
+
+    public override void CalculateTransformation(SharpRenderer renderer)
+    {
+        var (verticesCT, builtTriangles, builtBoundingBox) = BuildGeometry(dtrk.Vertices, dtrk.Triangles);
+        triangles = builtTriangles;
+        boundingBox = builtBoundingBox;
         vertices = verticesCT.Select(v => (Vector3)v.Position).ToList();
 
         if (renderer?.device != null)
@@ -361,17 +405,6 @@ public sealed class EvilHopDtrkRenderAdapter : AssetRenderAdapterBase, IAssetPic
             {
                 renderer.GpuResources.ReleaseMesh(host.AssetID);
             }
-        }
-    }
-
-    private static void AssignUv(List<VertexColoredTextured> verticesCT, ushort index, float u, float v)
-    {
-        var vert = verticesCT[index];
-        if (vert.Color.A == 0)
-        {
-            vert.TextureCoordinate = new Vector2(u, v);
-            vert.Color.A = 255;
-            verticesCT[index] = vert;
         }
     }
 

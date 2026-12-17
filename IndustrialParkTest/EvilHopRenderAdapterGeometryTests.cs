@@ -1,0 +1,611 @@
+using EvilHop.Assets;
+using EvilHop.Primitives;
+using HipHopFile;
+using IndustrialPark;
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using RenderWareFile;
+using SharpDX;
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using Xunit;
+using Vector3 = SharpDX.Vector3;
+
+namespace IndustrialParkTest;
+
+public class EvilHopRenderAdapterGeometryTests
+{
+    private sealed class StubModelAdapter(
+        uint assetId,
+        Matrix transformMatrix,
+        RenderWareModelFile modelFile = null) : IModelResourceAdapter
+    {
+        public uint AssetID { get; } = assetId;
+        public object TargetAsset => null;
+        public string FileNameWithoutExtension => null;
+        public Matrix TransformMatrix { get; } = transformMatrix;
+
+        public void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected) { }
+        public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => modelFile;
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public void ApplyScale(Vector3 factor) { }
+    }
+
+    private static T CreateStub<T>() where T : class =>
+        (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
+
+    private static SharpRenderer CreateHeadlessRenderer(
+        AssetVisibilityState visibility = null,
+        SceneStateService sceneState = null,
+        BoundingFrustum? frustum = null)
+    {
+        var renderer = CreateStub<SharpRenderer>();
+
+        var widgetRenderer = new WidgetMeshRenderer();
+        var cube = WidgetShapes.Box();
+        widgetRenderer.CubeVertices = cube.Vertices;
+        widgetRenderer.CubeTriangles = cube.Triangles;
+
+        var pyramid = WidgetShapes.Pyramid();
+        widgetRenderer.PyramidVertices = pyramid.Vertices;
+        widgetRenderer.PyramidTriangles = pyramid.Triangles;
+
+        var sphere = WidgetShapes.Sphere(0.5f, 32, 16);
+        widgetRenderer.SphereVertices = sphere.Vertices;
+        widgetRenderer.SphereTriangles = sphere.Triangles;
+
+        widgetRenderer.PlaneVertices =
+        [
+            new Vector3(0f, 0f, 0f),
+            new Vector3(0f, -1f, 0f),
+            new Vector3(1f, 0f, 0f),
+            new Vector3(1f, -1f, 0f)
+        ];
+        widgetRenderer.PlaneTriangles =
+        [
+            new Triangle(0, 0, 1, 2),
+            new Triangle(0, 3, 2, 1)
+        ];
+
+        SetField(renderer, "_widgetRenderer", widgetRenderer);
+        SetAutoPropertyBackingField(renderer, nameof(SharpRenderer.Visibility), visibility ?? new AssetVisibilityState());
+        SetAutoPropertyBackingField(renderer, nameof(SharpRenderer.SceneState), sceneState ?? new SceneStateService());
+        renderer.Assets = new AssetRenderer { PauseMatrixRecalculation = true };
+        renderer.frustum = frustum ?? new BoundingFrustum(Matrix.OrthoLH(200f, 200f, -200f, 200f));
+        return renderer;
+    }
+
+    private static void SetField(object target, string fieldName, object value)
+    {
+        var field = target.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        Assert.NotNull(field);
+        field.SetValue(target, value);
+    }
+
+    private static void SetAutoPropertyBackingField(object target, string propertyName, object value) =>
+        SetField(target, $"<{propertyName}>k__BackingField", value);
+
+    private static Archive CreateHeadlessArchive(GameVersion game = GameVersion.Incredibles, Platform platform = Platform.GameCube)
+    {
+        var archive = new Archive(
+            platform,
+            game,
+            DateTime.UnixEpoch,
+            "TEST",
+            autoLayers: true,
+            addDefaultAssets: false,
+            subscriptions: true,
+            host: HeadlessArchiveHost.Instance);
+        archive.AddLayer(LayerType.Default);
+        return archive;
+    }
+
+    // 1. EvilHopDtrkRenderAdapter UV seam splitting
+
+    [Fact]
+    public void EvilHopDtrkRenderAdapter_BuildGeometry_DuplicatesSharedVerticesWhenUVsDifferAcrossAllCorners()
+    {
+        var sourceVertices = new List<System.Numerics.Vector3>
+        {
+            new(0f, 0f, 0f),
+            new(1f, 0f, 0f),
+            new(0f, 1f, 0f),
+            new(1f, 1f, 0f)
+        };
+
+        var sourceTriangles = new List<DashTrackAsset.Triangle>
+        {
+            new()
+            {
+                VertexA = 0, VertexB = 1, VertexC = 2,
+                U = new System.Numerics.Vector3(0.0f, 0.5f, 0.0f),
+                V = new System.Numerics.Vector3(0.0f, 0.0f, 0.5f)
+            },
+            // Shares vertex 1 (different U), vertex 2 (different V), and vertex 0 (different U & V)
+            new()
+            {
+                VertexA = 1, VertexB = 2, VertexC = 0,
+                U = new System.Numerics.Vector3(1.0f, 0.0f, 0.25f),
+                V = new System.Numerics.Vector3(0.0f, 1.0f, 0.75f)
+            }
+        };
+
+        var (vertices, triangles, bbox) = EvilHopDtrkRenderAdapter.BuildGeometry(sourceVertices, sourceTriangles);
+
+        Assert.Equal(7, vertices.Count); // 4 original + 3 seam splits
+        Assert.Equal(2, triangles.Count);
+
+        Assert.Equal((ushort)0, triangles[0].vertex1);
+        Assert.Equal((ushort)1, triangles[0].vertex2);
+        Assert.Equal((ushort)2, triangles[0].vertex3);
+
+        Assert.Equal((ushort)4, triangles[1].vertex1);
+        Assert.Equal((ushort)5, triangles[1].vertex2);
+        Assert.Equal((ushort)6, triangles[1].vertex3);
+
+        Assert.Equal(new Vector2(1.0f, 0.0f), vertices[4].TextureCoordinate);
+        Assert.Equal((Vector3)vertices[1].Position, (Vector3)vertices[4].Position);
+        Assert.Equal(255, vertices[4].Color.A);
+
+        Assert.Equal(new Vector2(0.0f, 1.0f), vertices[5].TextureCoordinate);
+        Assert.Equal((Vector3)vertices[2].Position, (Vector3)vertices[5].Position);
+        Assert.Equal(255, vertices[5].Color.A);
+
+        Assert.Equal(new Vector2(0.25f, 0.75f), vertices[6].TextureCoordinate);
+        Assert.Equal((Vector3)vertices[0].Position, (Vector3)vertices[6].Position);
+        Assert.Equal(255, vertices[6].Color.A);
+
+        Assert.Equal(new Vector3(0f, 0f, 0f), bbox.Minimum);
+        Assert.Equal(new Vector3(1f, 1f, 0f), bbox.Maximum);
+    }
+
+    [Fact]
+    public void EvilHopDtrkRenderAdapter_BuildGeometry_ReusesSharedVerticesWhenUVsMatch_AndSkipsOutOfBoundsTriangles()
+    {
+        var sourceVertices = new List<System.Numerics.Vector3>
+        {
+            new(0f, 0f, 0f),
+            new(1f, 0f, 0f),
+            new(0f, 1f, 0f),
+            new(1f, 1f, 0f)
+        };
+
+        var sourceTriangles = new List<DashTrackAsset.Triangle>
+        {
+            new()
+            {
+                VertexA = 0, VertexB = 1, VertexC = 2,
+                U = new System.Numerics.Vector3(0f, 1f, 0f),
+                V = new System.Numerics.Vector3(0f, 0f, 1f)
+            },
+            new()
+            {
+                VertexA = 1, VertexB = 3, VertexC = 2,
+                U = new System.Numerics.Vector3(1f, 1f, 0f),
+                V = new System.Numerics.Vector3(0f, 1f, 1f)
+            },
+            // Triggers a seam split at index 4
+            new()
+            {
+                VertexA = 0, VertexB = 1, VertexC = 2,
+                U = new System.Numerics.Vector3(0.5f, 1f, 0f),
+                V = new System.Numerics.Vector3(0.5f, 0f, 1f)
+            },
+            // Out-of-bounds against initialVertexCount (4), even though verticesCT.Count is now 5
+            new()
+            {
+                VertexA = 0, VertexB = 1, VertexC = 4,
+                U = new System.Numerics.Vector3(0f, 1f, 0f),
+                V = new System.Numerics.Vector3(0f, 0f, 1f)
+            }
+        };
+
+        var (vertices, triangles, _) = EvilHopDtrkRenderAdapter.BuildGeometry(sourceVertices, sourceTriangles);
+
+        Assert.Equal(5, vertices.Count); // 4 original + 1 seam split on vertex 0
+        Assert.Equal(3, triangles.Count); // 4th triangle skipped
+        Assert.Equal((ushort)1, triangles[1].vertex1);
+        Assert.Equal((ushort)3, triangles[1].vertex2);
+        Assert.Equal((ushort)2, triangles[1].vertex3);
+        Assert.Equal((ushort)4, triangles[2].vertex1);
+    }
+
+    // 2. EvilHopPointerDynaRenderAdapter & model-less EvilHopPlayerEntityRenderAdapter pyramid bounds & picking
+
+    [Fact]
+    public void EvilHopPointerDynaRenderAdapter_UsesPyramidGeometryForBoundsAndPicking()
+    {
+        var renderer = CreateHeadlessRenderer();
+
+        var pointer = new PointerDynamicAsset
+        {
+            Id = new AssetId(0x91000001u),
+            Name = "TEST_EVIL_POINTER",
+            Position = System.Numerics.Vector3.Zero,
+            Yaw = 0f,
+            Pitch = 0f,
+            Roll = 0f
+        };
+        var host = AssetHost.FromEvilHop(pointer, GameVersion.BFBB, Platform.GameCube);
+        var adapter = new EvilHopPointerDynaRenderAdapter(host, pointer);
+        adapter.CalculateTransformation(renderer);
+
+        // Pyramid base is at Z=-0.5 and apex is at (0, 0, +0.5).
+        // A ray along +X at (Y=0.4, Z=0.4) hits a unit cube but misses the pyramid.
+        var cubeOnlyCornerRay = new Ray(new Vector3(-5f, 0.4f, 0.4f), Vector3.UnitX);
+        // A ray along +X through (Y=0, Z=0) hits the pyramid side at X=-0.25 (distance 4.75), vs cube at X=-0.5 (4.5).
+        var centerRay = new Ray(new Vector3(-5f, 0f, 0f), Vector3.UnitX);
+
+        Assert.Null(adapter.GetIntersectionPosition(renderer, cubeOnlyCornerRay));
+        float? hit = adapter.GetIntersectionPosition(renderer, centerRay);
+        Assert.NotNull(hit);
+        Assert.Equal(4.75f, hit.Value, precision: 4);
+
+        // Under 45-degree yaw, pyramid max Z is 0.5*cos(45deg) ~= 0.3536, whereas cube max Z is 0.5*sqrt(2) ~= 0.7071.
+        pointer.Yaw = 45f;
+        adapter.CalculateTransformation(renderer);
+        BoundingBox expectedPyramidBox = RenderGeometryMath.CreateBoundingBox(renderer.pyramidVertices, adapter.World);
+        Assert.Equal(expectedPyramidBox.Minimum.X, adapter.GetBoundingBox().Minimum.X, precision: 4);
+        Assert.Equal(expectedPyramidBox.Minimum.Y, adapter.GetBoundingBox().Minimum.Y, precision: 4);
+        Assert.Equal(expectedPyramidBox.Minimum.Z, adapter.GetBoundingBox().Minimum.Z, precision: 4);
+        Assert.Equal(expectedPyramidBox.Maximum.X, adapter.GetBoundingBox().Maximum.X, precision: 4);
+        Assert.Equal(expectedPyramidBox.Maximum.Y, adapter.GetBoundingBox().Maximum.Y, precision: 4);
+        Assert.Equal(expectedPyramidBox.Maximum.Z, adapter.GetBoundingBox().Maximum.Z, precision: 4);
+        Assert.True(adapter.GetBoundingBox().Maximum.Z < 0.4f);
+    }
+
+    [Fact]
+    public void EvilHopPlayerEntityRenderAdapter_WithoutModel_UsesPyramidGeometryForBoundsAndPicking()
+    {
+        var renderer = CreateHeadlessRenderer();
+
+        var player = new PlayerAsset
+        {
+            Id = new AssetId(0x91000002u),
+            Name = "TEST_EVIL_PLAYER",
+            Position = System.Numerics.Vector3.Zero,
+            Scale = System.Numerics.Vector3.One,
+            Angle = System.Numerics.Vector3.Zero
+        };
+        var host = AssetHost.FromEvilHop(player, GameVersion.BFBB, Platform.GameCube);
+        var adapter = new EvilHopPlayerEntityRenderAdapter(host, player);
+        adapter.CalculateTransformation(renderer);
+
+        var cubeOnlyCornerRay = new Ray(new Vector3(-5f, 0.4f, 0.4f), Vector3.UnitX);
+        var centerRay = new Ray(new Vector3(-5f, 0f, 0f), Vector3.UnitX);
+
+        Assert.Null(adapter.GetIntersectionPosition(renderer, cubeOnlyCornerRay));
+        float? hit = adapter.GetIntersectionPosition(renderer, centerRay);
+        Assert.NotNull(hit);
+        Assert.Equal(4.75f, hit.Value, precision: 4);
+
+        player.Angle = new System.Numerics.Vector3(MathUtil.DegreesToRadians(45f), 0f, 0f);
+        adapter.CalculateTransformation(renderer);
+        BoundingBox expectedPyramidBox = RenderGeometryMath.CreateBoundingBox(renderer.pyramidVertices, adapter.World);
+        Assert.Equal(expectedPyramidBox.Maximum.Z, adapter.GetBoundingBox().Maximum.Z, precision: 4);
+        Assert.True(adapter.GetBoundingBox().Maximum.Z < 0.4f);
+    }
+
+    // 3. EvilHopTriggerEntityRenderAdapter rotated sphere & VSphere triggers
+
+    [Theory]
+    [InlineData(TriggerAsset.Shape.Sphere)]
+    [InlineData(TriggerAsset.Shape.VSphere)]
+    public void EvilHopTriggerEntityRenderAdapter_RotatedSphereAndVSphere_AlignWorldBoundsDistanceAndPicking(TriggerAsset.Shape shape)
+    {
+        var renderer = CreateHeadlessRenderer();
+
+        var pivot = new Vector3(1f, 2f, 3f);
+        var unrotatedCenter = new Vector3(6f, 2f, 3f); // offset (+5, 0, 0) from pivot
+        const float radius = 1.5f;
+        const float yaw = MathUtil.PiOverTwo;
+
+        var trigger = new TriggerAsset
+        {
+            Id = new AssetId(0x91000003u),
+            Name = $"TEST_ROTATED_{shape}",
+            Kind = shape,
+            Position = new System.Numerics.Vector3(pivot.X, pivot.Y, pivot.Z),
+            Angle = new System.Numerics.Vector3(yaw, 0f, 0f),
+            Scale = System.Numerics.Vector3.One,
+            TriggerPosition0 = new System.Numerics.Vector3(unrotatedCenter.X, unrotatedCenter.Y, unrotatedCenter.Z),
+            TriggerPosition1 = new System.Numerics.Vector3(radius, 0f, 0f)
+        };
+        var host = AssetHost.FromEvilHop(trigger, GameVersion.BFBB, Platform.GameCube);
+        var adapter = new EvilHopTriggerEntityRenderAdapter(host, trigger);
+        adapter.CalculateTransformation(renderer);
+
+        Vector3 expectedCenter = Vector3.TransformCoordinate(
+            unrotatedCenter - pivot,
+            Matrix.RotationYawPitchRoll(yaw, 0f, 0f)) + pivot;
+
+        // Sanity check that rotation moved the sphere well away from unrotatedCenter
+        Assert.True(Vector3.Distance(expectedCenter, unrotatedCenter) > 4f);
+
+        // World translation, bounding box, and distance all share expectedCenter
+        Assert.Equal(expectedCenter.X, adapter.World.TranslationVector.X, precision: 4);
+        Assert.Equal(expectedCenter.Y, adapter.World.TranslationVector.Y, precision: 4);
+        Assert.Equal(expectedCenter.Z, adapter.World.TranslationVector.Z, precision: 4);
+
+        BoundingBox expectedBox = BoundingBox.FromSphere(new BoundingSphere(expectedCenter, radius));
+        BoundingBox actualBox = adapter.GetBoundingBox();
+        Assert.Equal(expectedBox.Minimum.X, actualBox.Minimum.X, precision: 4);
+        Assert.Equal(expectedBox.Minimum.Y, actualBox.Minimum.Y, precision: 4);
+        Assert.Equal(expectedBox.Minimum.Z, actualBox.Minimum.Z, precision: 4);
+        Assert.Equal(expectedBox.Maximum.X, actualBox.Maximum.X, precision: 4);
+        Assert.Equal(expectedBox.Maximum.Y, actualBox.Maximum.Y, precision: 4);
+        Assert.Equal(expectedBox.Maximum.Z, actualBox.Maximum.Z, precision: 4);
+
+        float distance = adapter.GetDistanceFrom(expectedCenter + new Vector3(0f, 10f, 0f));
+        Assert.Equal(10f - radius, distance, precision: 4);
+
+        // Ray aimed at unrotated TriggerPosition0 misses
+        var unrotatedRay = new Ray(unrotatedCenter + new Vector3(0f, 0f, -10f), Vector3.UnitZ);
+        Assert.Null(adapter.GetIntersectionPosition(renderer, unrotatedRay));
+
+        // Ray aimed at rotated center hits near (10 - radius) = 8.5
+        var rotatedRay = new Ray(expectedCenter + new Vector3(0f, 0f, -10f), Vector3.UnitZ);
+        float? hit = adapter.GetIntersectionPosition(renderer, rotatedRay);
+        Assert.NotNull(hit);
+        Assert.InRange(hit.Value, 10f - radius - 0.1f, 10f - radius + 0.1f);
+    }
+
+    // 4. EvilHopUiEntityRenderAdapter 2D UI guard
+
+    [Fact]
+    public void EvilHopUiEntityRenderAdapter_NonModelUi_IgnoresModelTransformAndModelBounds()
+    {
+        var renderer = CreateHeadlessRenderer();
+
+        const uint modelId = 0x91000010u;
+        var modelFile = CreateStub<RenderWareModelFile>();
+        modelFile.vertexListG =
+        [
+            new Vector3(-100f, -100f, -100f),
+            new Vector3(100f, 100f, 100f)
+        ];
+        var modelAdapter = new StubModelAdapter(
+            modelId,
+            Matrix.Scaling(10f, 10f, 10f) * Matrix.Translation(50f, 50f, 50f),
+            modelFile);
+        renderer.Assets.AddModelAdapter(modelAdapter);
+
+        // Case A: Textured UIAsset (!IsModelUi because TextureId != 0) with a resolved ModelId
+        var texturedUi = new UIAsset
+        {
+            Id = new AssetId(0x91000011u),
+            Name = "TEXTURED_UI",
+            TextureId = new AssetId(0x91000012u),
+            Width = 20,
+            Height = 10,
+            Position = new System.Numerics.Vector3(5f, 8f, 0f),
+            Scale = new System.Numerics.Vector3(3f, 3f, 3f)
+        };
+        texturedUi.Physical.ModelId = new AssetId(modelId);
+        var texturedHost = AssetHost.FromEvilHop(texturedUi, GameVersion.BFBB, Platform.GameCube);
+        var texturedAdapter = new EvilHopUiEntityRenderAdapter(texturedHost, texturedUi);
+
+        // Case B: UIFontAsset (!IsModelUi always) with a resolved ModelId
+        var uiFont = new UIFontAsset
+        {
+            Id = new AssetId(0x91000013u),
+            Name = "TEXT_UIFT",
+            TextureId = new AssetId(0u),
+            Width = 20,
+            Height = 10,
+            Position = new System.Numerics.Vector3(5f, 8f, 0f),
+            Scale = new System.Numerics.Vector3(3f, 3f, 3f)
+        };
+        uiFont.Physical.ModelId = new AssetId(modelId);
+        var uiFontHost = AssetHost.FromEvilHop(uiFont, GameVersion.BFBB, Platform.GameCube);
+        var uiFontAdapter = new EvilHopUiEntityRenderAdapter(uiFontHost, uiFont);
+
+        Matrix expectedWorld = Matrix.Scaling(20f, 10f, 1f) * Matrix.Translation(5f, -8f, 0f);
+        var expectedMin = new Vector3(5f, -18f, 0f);
+        var expectedMax = new Vector3(25f, -8f, 0f);
+
+        foreach (var adapter in new[] { texturedAdapter, uiFontAdapter })
+        {
+            adapter.CalculateTransformation(renderer);
+
+            Assert.Equal(expectedWorld, adapter.World);
+            BoundingBox bbox = adapter.GetBoundingBox();
+            Assert.Equal(expectedMin, bbox.Minimum);
+            Assert.Equal(expectedMax, bbox.Maximum);
+
+            // Plane center at (15, -13, 0) is hit at distance 5
+            float? planeHit = adapter.GetIntersectionPosition(renderer, new Ray(new Vector3(15f, -13f, -5f), Vector3.UnitZ));
+            Assert.NotNull(planeHit);
+            Assert.Equal(5f, planeHit.Value, precision: 4);
+
+            // Model-only area outside the plane misses
+            Assert.Null(adapter.GetIntersectionPosition(renderer, new Ray(new Vector3(50f, 50f, -5f), Vector3.UnitZ)));
+        }
+    }
+
+    // 5. Malformed mesh index guards (NGMS, GRSM, RenderGeometryMath)
+
+    [Fact]
+    public void EvilHopNgmsRenderAdapter_SkipsOutOfBoundsTrianglesWithoutThrowing()
+    {
+        var renderer = CreateHeadlessRenderer();
+
+        var ngms = new NavigationMeshAsset
+        {
+            Id = new AssetId(0x91000020u),
+            Name = "MALFORMED_NGMS"
+        };
+        var subMesh = new NavigationMeshAsset.SubMesh();
+        subMesh.Vertices.Add(new System.Numerics.Vector3(0f, 0f, 0f));
+        subMesh.Vertices.Add(new System.Numerics.Vector3(2f, 0f, 0f));
+        subMesh.Vertices.Add(new System.Numerics.Vector3(0f, 2f, 0f));
+        subMesh.Triangles.Add(new NavigationMeshAsset.Triangle { A = 0, B = 1, C = 99 }); // invalid C
+        subMesh.Triangles.Add(new NavigationMeshAsset.Triangle { A = 5, B = 1, C = 2 });  // invalid A
+        subMesh.Triangles.Add(new NavigationMeshAsset.Triangle { A = 0, B = 3, C = 2 });  // invalid B
+        subMesh.Triangles.Add(new NavigationMeshAsset.Triangle { A = 0, B = 1, C = 2 });  // valid
+        ngms.SubMeshes.Add(subMesh);
+
+        var host = AssetHost.FromEvilHop(ngms, GameVersion.Incredibles, Platform.GameCube);
+        var adapter = new EvilHopNgmsRenderAdapter(host, ngms);
+
+        adapter.CalculateTransformation(renderer);
+
+        float? hit = adapter.GetIntersectionPosition(renderer, new Ray(new Vector3(0.5f, 0.5f, -5f), Vector3.UnitZ));
+        Assert.NotNull(hit);
+        Assert.Equal(5f, hit.Value, precision: 4);
+    }
+
+    [Fact]
+    public void EvilHopGrsmRenderAdapter_SkipsOutOfBoundsFaceIndicesWithoutThrowing()
+    {
+        var renderer = CreateHeadlessRenderer();
+
+        var grsm = new GrassMeshAsset
+        {
+            Id = new AssetId(0x91000021u),
+            Name = "MALFORMED_GRSM"
+        };
+        grsm.Vertices.Add(new GrassMeshAsset.Vertex { Position = new System.Numerics.Vector3(0f, 0f, 0f) });
+        grsm.Vertices.Add(new GrassMeshAsset.Vertex { Position = new System.Numerics.Vector3(2f, 0f, 0f) });
+        grsm.Vertices.Add(new GrassMeshAsset.Vertex { Position = new System.Numerics.Vector3(0f, 2f, 0f) });
+        grsm.Faces.Add(new GrassMeshAsset.Face { VertexA = 9, VertexB = 1, VertexC = 2 }); // invalid A
+        grsm.Faces.Add(new GrassMeshAsset.Face { VertexA = 0, VertexB = 9, VertexC = 2 }); // invalid B
+        grsm.Faces.Add(new GrassMeshAsset.Face { VertexA = 0, VertexB = 1, VertexC = 9 }); // invalid C
+        grsm.Faces.Add(new GrassMeshAsset.Face { VertexA = 0, VertexB = 1, VertexC = 2 }); // valid
+
+        var host = AssetHost.FromEvilHop(grsm, GameVersion.Incredibles, Platform.GameCube);
+        var adapter = new EvilHopGrsmRenderAdapter(host, grsm);
+
+        adapter.CalculateTransformation(renderer);
+
+        float? hit = adapter.GetIntersectionPosition(renderer, new Ray(new Vector3(0.5f, 0.5f, -5f), Vector3.UnitZ));
+        Assert.NotNull(hit);
+        Assert.Equal(5f, hit.Value, precision: 4);
+    }
+
+    [Fact]
+    public void RenderGeometryMath_TriangleIntersection_SkipsOutOfBoundsTrianglesWithoutThrowing()
+    {
+        var vertices = new List<Vector3>
+        {
+            new(0f, 0f, 0f),
+            new(2f, 0f, 0f),
+            new(0f, 2f, 0f)
+        };
+
+        var malformedOnly = new List<Triangle>
+        {
+            new(0, 3, 1, 2),
+            new(0, 0, 4, 2),
+            new(0, 0, 1, 5)
+        };
+
+        var ray = new Ray(new Vector3(0.5f, 0.5f, -5f), Vector3.UnitZ);
+
+        Assert.Null(RenderGeometryMath.TriangleIntersection(ray, malformedOnly, vertices, Matrix.Identity));
+
+        var mixed = new List<Triangle>(malformedOnly)
+        {
+            new(0, 0, 1, 2)
+        };
+        float? hit = RenderGeometryMath.TriangleIntersection(ray, mixed, vertices, Matrix.Identity);
+        Assert.NotNull(hit);
+        Assert.Equal(5f, hit.Value, precision: 4);
+    }
+
+    // 6. EvilHopSfxRenderAdapter.GetDistanceFrom & EvilHopPickupEntityRenderAdapter.LocalWorld
+
+    [Fact]
+    public void EvilHopSfxRenderAdapter_GetDistanceFrom_UsesResolvedAttachedEntityPosition()
+    {
+        Archive archive = CreateHeadlessArchive(GameVersion.Incredibles, Platform.GameCube);
+
+        var attachTarget = new SimpleObjectAsset
+        {
+            Id = new AssetId(0x91000030u),
+            Name = "SFX_ATTACH_TARGET",
+            Position = new System.Numerics.Vector3(100f, 0f, 0f)
+        };
+        var attachTargetHost = AssetHost.FromEvilHop(attachTarget, GameVersion.Incredibles, Platform.GameCube);
+        archive.AddNewAssetHost(attachTargetHost, 0);
+
+        var sfx = new SoundFXAsset
+        {
+            Id = new AssetId(0x91000031u),
+            Name = "ATTACHED_SFX_DIST",
+            Positional = true,
+            PlayFromEntity = true,
+            AttachId = new AssetId(attachTargetHost.AssetID),
+            Position = System.Numerics.Vector3.Zero, // stale unattached coordinate
+            InnerRadius = 2f,
+            OuterRadius = 10f
+        };
+        var sfxHost = AssetHost.FromEvilHop(sfx, GameVersion.Incredibles, Platform.GameCube);
+        archive.AddNewAssetHost(sfxHost, 0);
+
+        try
+        {
+            var adapter = new EvilHopSfxRenderAdapter(sfxHost, sfx);
+            adapter.CalculateTransformation(null);
+
+            // Camera at (110, 0, 0) is 10 units from attached target (100, 0, 0), minus innerRadius 2 => 8.
+            float distance = adapter.GetDistanceFrom(new Vector3(110f, 0f, 0f));
+            Assert.Equal(8f, distance, precision: 4);
+        }
+        finally
+        {
+            archive.RemoveAsset(sfxHost.AssetID);
+            archive.RemoveAsset(attachTargetHost.AssetID);
+        }
+    }
+
+    [Fact]
+    public void EvilHopPickupEntityRenderAdapter_LocalWorld_IncludesModelTransformMatrixDuringMovementPreview()
+    {
+        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        try
+        {
+            var renderer = CreateHeadlessRenderer();
+
+            const uint modelId = 0x91000040u;
+            const uint pickupHash = 0x91000041u;
+            Matrix modelTransform = Matrix.Scaling(2f, 3f, 4f);
+            renderer.Assets.AddModelAdapter(new StubModelAdapter(modelId, modelTransform));
+            renderer.SceneState.SetPickEntry(pickupHash, modelId);
+
+            var pickup = new PickupAsset
+            {
+                Id = new AssetId(0x91000042u),
+                Name = "PREVIEW_PICKUP",
+                PickupHash = pickupHash,
+                Position = new System.Numerics.Vector3(4f, 5f, 6f),
+                Scale = new System.Numerics.Vector3(1.5f, 1.5f, 1.5f),
+                Angle = new System.Numerics.Vector3(0.25f, 0.5f, 0.75f)
+            };
+            var host = AssetHost.FromEvilHop(pickup, GameVersion.BFBB, Platform.GameCube);
+            var adapter = new EvilHopPickupEntityRenderAdapter(host, pickup);
+            adapter.CalculateTransformation(renderer);
+
+            EntityRenderAdapter.MovementPreview = true;
+            adapter.UpdateMovementPreview(1.0); // localFrameCounter becomes 0 -> RotationY(0) == Identity
+
+            // At frame 0, LocalWorld with MovementPreview must match CalculateTransformation's world (including modelTransform)
+            Assert.Equal(adapter.World, adapter.LocalWorld(renderer));
+
+            // After advancing 30 frames (RotationY(pi/2)), LocalWorld must still include modelTransform on the left
+            adapter.UpdateMovementPreview(30.0);
+            Matrix expectedRotated = modelTransform
+                * Matrix.RotationY(30f * MathUtil.Pi / 60f)
+                * Matrix.Scaling(1.5f, 1.5f, 1.5f)
+                * Matrix.RotationYawPitchRoll(0.25f, 0.5f, 0.75f)
+                * Matrix.Translation(4f, 5f, 6f);
+            Assert.Equal(expectedRotated, adapter.LocalWorld(renderer));
+        }
+        finally
+        {
+            EntityRenderAdapter.MovementPreview = previousPreview;
+        }
+    }
+}
