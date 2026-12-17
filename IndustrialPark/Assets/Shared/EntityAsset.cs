@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets.Colors;
@@ -321,17 +321,8 @@ namespace IndustrialPark.Assets
             return boundingBox;
         }
 
-        public virtual float GetDistanceFrom(Vector3 cameraPosition)
-        {
-            float min = Vector3.Distance(cameraPosition, _position);
-            float d;
-
-            foreach (var v in boundingBox.GetCorners())
-                if ((d = Vector3.Distance(cameraPosition, v)) < min)
-                    min = d;
-
-            return min;
-        }
+        public virtual float GetDistanceFrom(Vector3 cameraPosition) =>
+            BoundingBoxMath.DistanceToBoundingBoxOrOrigin(cameraPosition, in boundingBox, _position);
 
         public virtual float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward)
         {

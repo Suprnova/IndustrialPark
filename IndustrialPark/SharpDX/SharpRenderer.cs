@@ -55,6 +55,25 @@ public class SharpRenderer : IDisposable
 
     public static void SortJspNodes(List<JspRenderNode> nodes) => nodes.Sort(JspNodeComparer);
 
+    public static bool ShouldDrawAtomic(
+        ref BoundingFrustum frustum,
+        IReadOnlyList<RenderWareModelFile.AtomicBounds> atomicBounds,
+        int atomicIndex,
+        bool isSelected)
+    {
+        if (isSelected)
+            return true;
+        if (atomicBounds == null || atomicIndex < 0 || atomicIndex >= atomicBounds.Count)
+            return true;
+
+        var bounds = atomicBounds[atomicIndex];
+        if (!bounds.HasGeometry)
+            return false;
+
+        BoundingBox box = bounds.BoundingBox;
+        return frustum.Intersects(ref box);
+    }
+
     public static void SortTransparentEntries(List<TransparentRenderEntry> entries) => entries.Sort(TransparentDepthComparer);
 
     public static bool ShouldPauseRendering(FormWindowState? windowState, bool controlVisible, System.Drawing.Size clientSize) =>
@@ -869,7 +888,13 @@ public class SharpRenderer : IDisposable
                         TotalObjectsDrawn++;
 #endif
                         for (int i = model.meshList.Count - 1; i >= 0; i--)
+                        {
+                            if (model.meshList[i] == null)
+                                continue;
+                            if (!ShouldDrawAtomic(ref frustum, model.atomicBounds, i, a.isSelected))
+                                continue;
                             _jspNodes.Add(new JspRenderNode(a, i, nodeInfos, _jspNodes.Count));
+                        }
                     }
                     else
                         a.Draw(this);

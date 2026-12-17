@@ -19,13 +19,30 @@ public class RenderWareModelFile : IDisposable
 
     public static bool dontDrawInvisible = false;
 
+    public readonly record struct AtomicBounds(BoundingBox BoundingBox, int TriangleStart, int TriangleCount, bool HasGeometry);
+
     public List<SharpMesh> meshList;
-    internal void AddToMeshList(SharpMesh mesh)
+    public List<AtomicBounds> atomicBounds;
+    internal void AddToMeshList(SharpMesh mesh, AtomicBounds bounds = default)
     {
         meshList.Add(mesh);
+        atomicBounds.Add(bounds);
         if (mesh != null)
             completeMeshList.Add(mesh);
     }
+
+    public static AtomicBounds ComputeAtomicBounds(
+        IReadOnlyList<Vector3> vertices,
+        int vertexStart,
+        int vertexCount,
+        int triangleStart,
+        int triangleCount)
+    {
+        BoundingBox box = BoundingBoxMath.ComputeBoundingBox(vertices, vertexStart, vertexCount, out bool hasGeometry);
+        return new AtomicBounds(box, triangleStart, triangleCount, hasGeometry);
+    }
+
+    public BoundingBox ComputeBoundingBox() => BoundingBoxMath.ComputeBoundingBox(vertexListG);
     public static HashSet<SharpMesh> completeMeshList = new HashSet<SharpMesh>();
 
     public uint vertexAmount;
@@ -42,6 +59,7 @@ public class RenderWareModelFile : IDisposable
     public RenderWareModelFile(SharpDevice device, RWSection[] rwSectionArray)
     {
         meshList = new List<SharpMesh>();
+        atomicBounds = new List<AtomicBounds>();
 
         vertexListG = new List<Vector3>();
         triangleList = new List<Triangle>();
@@ -134,6 +152,9 @@ public class RenderWareModelFile : IDisposable
             return;
         }
 
+        int vertexStart = vertexListG.Count;
+        int triangleStart = triangleList.Count;
+
         List<VertexColoredTextured> vertexList = new List<VertexColoredTextured>();
 
         foreach (Vertex3 v in AtomicSector.atomicSectorStruct.vertexArray)
@@ -199,10 +220,12 @@ public class RenderWareModelFile : IDisposable
 
         triangleListOffset += AtomicSector.atomicSectorStruct.vertexArray.Length;
 
+        AtomicBounds bounds = ComputeAtomicBounds(vertexListG, vertexStart, vertexListG.Count - vertexStart, triangleStart, triangleList.Count - triangleStart);
+
         if (SubsetList.Count > 0)
-            AddToMeshList(SharpMesh.Create(device, vertexList.ToArray(), indexList.ToArray(), SubsetList));
+            AddToMeshList(SharpMesh.Create(device, vertexList.ToArray(), indexList.ToArray(), SubsetList), bounds);
         else
-            AddToMeshList(null);
+            AddToMeshList(null, bounds);
     }
 
     private void AddGeometry(SharpDevice device, Geometry_000F g, Matrix transformMatrix)
@@ -214,6 +237,10 @@ public class RenderWareModelFile : IDisposable
             AddNativeData(device, g.geometryExtension, materialList, transformMatrix, g);
             return;
         }
+
+        int vertexStart = vertexListG.Count;
+        int triangleStart = triangleList.Count;
+
         vertexAmount += (uint)g.geometryStruct.numVertices;
         triangleAmount += (uint)g.geometryStruct.numTriangles;
 
@@ -357,6 +384,8 @@ public class RenderWareModelFile : IDisposable
 
         triangleListOffset += vertexList1.Count;
 
+        AtomicBounds bounds = ComputeAtomicBounds(vertexListG, vertexStart, vertexListG.Count - vertexStart, triangleStart, triangleList.Count - triangleStart);
+
         if (SubsetList.Count > 0)
         {
             VertexColoredTexturedNormalized[] vertices = new VertexColoredTexturedNormalized[vertexList1.Count];
@@ -366,10 +395,10 @@ public class RenderWareModelFile : IDisposable
                 vertices,
                 indexList.ToArray(),
                 SubsetList,
-                (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYTRISTRIP) != 0 ? SharpDX.Direct3D.PrimitiveTopology.TriangleStrip : SharpDX.Direct3D.PrimitiveTopology.TriangleList));
+                (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYTRISTRIP) != 0 ? SharpDX.Direct3D.PrimitiveTopology.TriangleStrip : SharpDX.Direct3D.PrimitiveTopology.TriangleList), bounds);
         }
         else
-            AddToMeshList(null);
+            AddToMeshList(null, bounds);
     }
 
     private void AddNativeData(SharpDevice device, Extension_0003 extension, List<Material_0007> MaterialStream, Matrix transformMatrix, RWSection geo)
@@ -405,6 +434,9 @@ public class RenderWareModelFile : IDisposable
 
     public void AddPS2NativeData(SharpDevice device, Extension_0003 extension, List<Material_0007> MaterialStream, Matrix transformMatrix, NativeDataPS2 nativeps2, RWSection geo)
     {
+        int vertexStart = vertexListG.Count;
+        int triangleStart = triangleList.Count;
+
         List<Vertex3> vertexList1 = nativeps2.GetLinearVerticesList();
         List<Vertex3> normalList = nativeps2.GetLinearNormalsList();
         List<RenderWareFile.Color> colorList = nativeps2.GetLinearColorList();
@@ -471,15 +503,22 @@ public class RenderWareModelFile : IDisposable
 
             triangleListOffset += vertexList.Count;
 
-            AddToMeshList(SharpMesh.Create(device, vertexList.ToArray(), subSetList));
+            AtomicBounds bounds = ComputeAtomicBounds(vertexListG, vertexStart, vertexListG.Count - vertexStart, triangleStart, triangleList.Count - triangleStart);
+            AddToMeshList(SharpMesh.Create(device, vertexList.ToArray(), subSetList), bounds);
         }
         else
-            AddToMeshList(null);
+        {
+            AtomicBounds bounds = ComputeAtomicBounds(vertexListG, vertexStart, vertexListG.Count - vertexStart, triangleStart, triangleList.Count - triangleStart);
+            AddToMeshList(null, bounds);
+        }
 
     }
 
     public void AddGameCubeNativeData(SharpDevice device, Extension_0003 extension, List<Material_0007> MaterialStream, Matrix transformMatrix, NativeDataGC n, RWSection geo)
     {
+        int vertexStart = vertexListG.Count;
+        int triangleStart = triangleList.Count;
+
         List<Vertex3> vertexList1 = new List<Vertex3>();
         List<Vertex3> normalList = new List<Vertex3>();
         List<RenderWareFile.Color> colorList = new List<RenderWareFile.Color>();
@@ -608,11 +647,15 @@ public class RenderWareModelFile : IDisposable
 
             triangleListOffset += vertexList.Count;
 
+            AtomicBounds bounds = ComputeAtomicBounds(vertexListG, vertexStart, vertexListG.Count - vertexStart, triangleStart, triangleList.Count - triangleStart);
             VertexColoredTexturedNormalized[] vertices = vertexList.ToArray();
-            AddToMeshList(SharpMesh.Create(device, vertices, subSetList));
+            AddToMeshList(SharpMesh.Create(device, vertices, subSetList), bounds);
         }
         else
-            AddToMeshList(null);
+        {
+            AtomicBounds bounds = ComputeAtomicBounds(vertexListG, vertexStart, vertexListG.Count - vertexStart, triangleStart, triangleList.Count - triangleStart);
+            AddToMeshList(null, bounds);
+        }
     }
 
     internal static string GetJspLightmapName(Material_0007 material, bool hasLightmapCoordinates)
@@ -770,6 +813,8 @@ public class RenderWareModelFile : IDisposable
         for (int i = atomicIndex ?? meshList.Count - 1; i >= (atomicIndex ?? 0); i--)
         {
             if (meshList[i] == null || (dontDrawInvisible && atomicFlags[i]))
+                continue;
+            if (atomicIndex == null && !SharpRenderer.ShouldDrawAtomic(ref renderer.frustum, atomicBounds, i, isSelected))
                 continue;
 
             renderer.device.SetDefaultDepthState();
@@ -941,6 +986,7 @@ public class RenderWareModelFile : IDisposable
             }
         }
         meshList.Clear();
+        atomicBounds?.Clear();
     }
 
     public static Vector4 ApplyMaterialTint(Vector4 diffuseColor, Vector4 tintColor) =>
