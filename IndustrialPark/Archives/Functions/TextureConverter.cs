@@ -9,6 +9,8 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 using static IndustrialPark.Archives.TextureIOHelper;
 
 namespace IndustrialPark.Archives;
@@ -46,23 +48,20 @@ public static class TextureConverter
         displaySink ??= ArchiveHostDefaults.Current.Display;
         promptService ??= ArchiveHostDefaults.Current.Prompts;
 
-        lock (locker)
+        try
         {
-            try
-            {
-                var texture = new NamedTexture(DisplayTextureName(RWTX.assetName, out _), RWTX.Native);
-                var decoded = DecodeNative(texture.Native, true);
-                if (!decoded.HasValue)
-                    DecodeFallback([texture], true, (_, value) => decoded = value);
-                if (!decoded.HasValue)
-                    throw new InvalidDataException($"Unable to decode texture '{texture.Name}'.");
-                displaySink.AddTextureMipmaps(texture.Name, texture.Native.textureNativeStruct,
-                    decoded.Value.Width, decoded.Value.Height, decoded.Value.Mipmaps);
-            }
-            catch (Exception ex)
-            {
-                promptService.ShowMessage($"Unable to add {RWTX.assetName} to texture display: {ex.Message}");
-            }
+            var texture = new NamedTexture(DisplayTextureName(RWTX.assetName, out _), RWTX.Native);
+            var decoded = DecodeNative(texture.Native, true);
+            if (!decoded.HasValue)
+                DecodeFallback([texture], true, (_, value) => decoded = value);
+            if (!decoded.HasValue)
+                throw new InvalidDataException($"Unable to decode texture '{texture.Name}'.");
+            displaySink.AddTextureMipmaps(texture.Name, texture.Native.textureNativeStruct,
+                decoded.Value.Width, decoded.Value.Height, decoded.Value.Mipmaps);
+        }
+        catch (Exception ex)
+        {
+            promptService.ShowMessage($"Unable to add {RWTX.assetName} to texture display: {ex.Message}");
         }
     }
 
@@ -151,16 +150,30 @@ public static class TextureConverter
 
     public static Bitmap GetTextureAsBitmap(TextureNative_0015 texture)
     {
-        lock (locker)
-        {
-            var named = new NamedTexture(texture.textureNativeStruct.textureName, texture);
-            var decoded = DecodeNative(texture, false);
-            if (!decoded.HasValue)
-                DecodeFallback([named], false, (_, value) => decoded = value);
-            if (!decoded.HasValue)
-                throw new InvalidDataException($"Unable to decode texture '{named.Name}'.");
-            return CreateBitmap(decoded.Value);
-        }
+        ArgumentNullException.ThrowIfNull(texture);
+
+        var named = new NamedTexture(texture.textureNativeStruct.textureName, texture);
+        var decoded = DecodeNative(texture, false);
+        if (!decoded.HasValue)
+            DecodeFallback([named], false, (_, value) => decoded = value);
+        if (!decoded.HasValue)
+            throw new InvalidDataException($"Unable to decode texture '{named.Name}'.");
+        return CreateBitmap(decoded.Value);
+    }
+
+    public static async Task<Bitmap> GetTextureAsBitmapAsync(TextureNative_0015 texture, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var named = new NamedTexture(texture.textureNativeStruct.textureName, texture);
+        var decoded = DecodeNative(texture, false);
+        if (!decoded.HasValue)
+            await DecodeFallbackAsync([named], false, (_, value) => decoded = value, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!decoded.HasValue)
+            throw new InvalidDataException($"Unable to decode texture '{named.Name}'.");
+        return CreateBitmap(decoded.Value);
     }
 
     private static TextureNative_0015 CloneTexture(TextureNative_0015 texture) =>
@@ -205,6 +218,41 @@ public static class TextureConverter
         }
     }
 
+    private static async Task DecodeFallbackAsync(
+        List<NamedTexture> fallback,
+        bool allMipmaps,
+        Action<string, DecodedTexture> receive,
+        CancellationToken cancellationToken)
+    {
+        foreach (var group in fallback.GroupBy(t => t.Native.renderWareVersion.Write()))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var originals = group.ToList();
+            var copies = originals.Select((item, index) =>
+            {
+                var copy = CloneTexture(item.Native);
+                copy.textureNativeStruct.textureName = $"ip_{index:X8}";
+                return copy;
+            }).ToList();
+            byte[] txd = ReadFileMethods.ExportRenderWareFile(new TextureDictionary_0016(copies), group.Key);
+            await ExportTXDExternalAsync(txd, converted =>
+            {
+                for (int i = 0; i < originals.Count; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    string convertedName = copies[i].textureNativeStruct.textureName;
+                    if (!converted.TryGetValue(convertedName, out var native))
+                        throw new InvalidDataException($"External conversion did not produce texture '{originals[i].Name}'.");
+                    var texture = DecodeNative(native, allMipmaps);
+                    if (!texture.HasValue)
+                        throw new InvalidDataException($"Unable to decode converted PC texture '{originals[i].Name}'.");
+                    receive(originals[i].Name, texture.Value);
+                }
+            }, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     private static Bitmap CreateBitmap(DecodedTexture texture)
     {
         int width = texture.Width, height = texture.Height;
@@ -231,7 +279,8 @@ public static class TextureConverter
 
     private static void ExportTXDExternal(byte[] txdFile, Action<Dictionary<string, TextureNative_0015>> receive)
     {
-        lock (locker)
+        ConverterLock.Wait();
+        try
         {
             if (!Directory.Exists(tempPcTxdsDir))
                 Directory.CreateDirectory(tempPcTxdsDir);
@@ -241,9 +290,10 @@ public static class TextureConverter
             var converted = new Dictionary<string, TextureNative_0015>();
             try
             {
-                File.Delete(pathToPcTXD);
+                if (File.Exists(pathToPcTXD))
+                    File.Delete(pathToPcTXD);
                 File.WriteAllBytes(pathToGcTXD, txdFile);
-                PerformTXDDecodingExternal();
+                PerformTXDDecodingExternalUnlocked();
                 if (!File.Exists(pathToPcTXD))
                     throw new InvalidDataException("External texture conversion did not produce an output dictionary.");
                 foreach (RWSection rw in ReadFileMethods.ReadRenderWareFile(pathToPcTXD))
@@ -256,9 +306,60 @@ public static class TextureConverter
             }
             finally
             {
-                File.Delete(pathToGcTXD);
-                File.Delete(pathToPcTXD);
+                if (File.Exists(pathToGcTXD))
+                    File.Delete(pathToGcTXD);
+                if (File.Exists(pathToPcTXD))
+                    File.Delete(pathToPcTXD);
             }
+        }
+        finally
+        {
+            ConverterLock.Release();
+        }
+    }
+
+    private static async Task ExportTXDExternalAsync(
+        byte[] txdFile,
+        Action<Dictionary<string, TextureNative_0015>> receive,
+        CancellationToken cancellationToken)
+    {
+        await ConverterLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!Directory.Exists(tempPcTxdsDir))
+                Directory.CreateDirectory(tempPcTxdsDir);
+            if (!Directory.Exists(tempGcTxdsDir))
+                Directory.CreateDirectory(tempGcTxdsDir);
+
+            var converted = new Dictionary<string, TextureNative_0015>();
+            try
+            {
+                if (File.Exists(pathToPcTXD))
+                    File.Delete(pathToPcTXD);
+                await File.WriteAllBytesAsync(pathToGcTXD, txdFile, cancellationToken).ConfigureAwait(false);
+                await PerformTXDDecodingExternalAsyncUnlocked(cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!File.Exists(pathToPcTXD))
+                    throw new InvalidDataException("External texture conversion did not produce an output dictionary.");
+                foreach (RWSection rw in ReadFileMethods.ReadRenderWareFile(pathToPcTXD))
+                    if (rw is TextureDictionary_0016 td)
+                        foreach (TextureNative_0015 tn in td.textureNativeList)
+                        {
+                            converted.TryAdd(tn.textureNativeStruct.textureName, tn);
+                        }
+                receive(converted);
+            }
+            finally
+            {
+                if (File.Exists(pathToGcTXD))
+                    File.Delete(pathToGcTXD);
+                if (File.Exists(pathToPcTXD))
+                    File.Delete(pathToPcTXD);
+            }
+        }
+        finally
+        {
+            ConverterLock.Release();
         }
     }
 
@@ -300,32 +401,29 @@ public static class TextureConverter
 
     private static Dictionary<string, Bitmap> CreateBitmaps(List<NamedTexture> textures)
     {
-        lock (locker)
+        var result = new Dictionary<string, Bitmap>();
+        try
         {
-            var result = new Dictionary<string, Bitmap>();
-            try
+            var names = new HashSet<string>();
+            var fallback = new List<NamedTexture>();
+            foreach (var texture in textures)
             {
-                var names = new HashSet<string>();
-                var fallback = new List<NamedTexture>();
-                foreach (var texture in textures)
-                {
-                    if (!names.Add(texture.Name))
-                        continue;
-                    var decoded = DecodeNative(texture.Native, false);
-                    if (decoded.HasValue)
-                        result.Add(texture.Name, CreateBitmap(decoded.Value));
-                    else
-                        fallback.Add(texture);
-                }
-                DecodeFallback(fallback, false, (name, texture) => result.Add(name, CreateBitmap(texture)));
-                return result;
+                if (!names.Add(texture.Name))
+                    continue;
+                var decoded = DecodeNative(texture.Native, false);
+                if (decoded.HasValue)
+                    result.Add(texture.Name, CreateBitmap(decoded.Value));
+                else
+                    fallback.Add(texture);
             }
-            catch
-            {
-                foreach (var bitmap in result.Values)
-                    bitmap.Dispose();
-                throw;
-            }
+            DecodeFallback(fallback, false, (name, texture) => result.Add(name, CreateBitmap(texture)));
+            return result;
+        }
+        catch
+        {
+            foreach (var bitmap in result.Values)
+                bitmap.Dispose();
+            throw;
         }
     }
 
@@ -362,45 +460,42 @@ public static class TextureConverter
         int total = textureList.Count;
         int completed = 0;
 
-        lock (locker)
+        var names = new HashSet<string>();
+        var fallback = new List<NamedTexture>();
+        foreach (var texture in textureList)
         {
-            var names = new HashSet<string>();
-            var fallback = new List<NamedTexture>();
-            foreach (var texture in textureList)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                if (!names.Add(texture.Name))
-                {
-                    completed++;
-                    progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, texture.Name));
-                    continue;
-                }
-                var decoded = DecodeNative(texture.Native, false);
-                if (decoded.HasValue)
-                {
-                    SavePng(texture.Name, decoded.Value, folder);
-                    completed++;
-                    progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, texture.Name));
-                }
-                else
-                {
-                    fallback.Add(texture);
-                }
-            }
-
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (fallback.Count > 0)
+            if (!names.Add(texture.Name))
             {
-                DecodeFallback(fallback, false, (name, texture) =>
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    SavePng(name, texture, folder);
-                    completed++;
-                    progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, name));
-                });
+                completed++;
+                progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, texture.Name));
+                continue;
             }
+            var decoded = DecodeNative(texture.Native, false);
+            if (decoded.HasValue)
+            {
+                SavePng(texture.Name, decoded.Value, folder);
+                completed++;
+                progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, texture.Name));
+            }
+            else
+            {
+                fallback.Add(texture);
+            }
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (fallback.Count > 0)
+        {
+            DecodeFallback(fallback, false, (name, texture) =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                SavePng(name, texture, folder);
+                completed++;
+                progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, name));
+            });
         }
     }
 

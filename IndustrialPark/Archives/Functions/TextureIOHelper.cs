@@ -16,7 +16,10 @@ namespace IndustrialPark.Archives;
 public static class TextureIOHelper
 {
     public static readonly object locker = new object();
-    private static readonly SemaphoreSlim asyncConverterLock = new(1, 1);
+    internal static readonly SemaphoreSlim ConverterLock = new(1, 1);
+
+    internal static Action<bool, bool, string, int> ExternalConversionSyncOverride;
+    internal static Func<bool, bool, string, int, CancellationToken, Task> ExternalConversionAsyncOverride;
 
     public static string txdGenFolder => Path.Combine(ArchiveHostDefaults.Current.Resources.ResourcesFolder, "txdgen_1.0");
     public static string tempGcTxdsDir => Path.Combine(txdGenFolder, "Temp", "txds_gc");
@@ -24,88 +27,115 @@ public static class TextureIOHelper
     public static string pathToGcTXD => Path.Combine(tempGcTxdsDir, "temp.txd");
     public static string pathToPcTXD => Path.Combine(tempPcTxdsDir, "temp.txd");
 
-    public static void PerformTXDConversionExternal(bool compress = false, bool generateMipmaps = false, string custom_output = null) =>
-        PerformTXDConversionExternalCore(compress, generateMipmaps, custom_output, 300000);
+    public static void PerformTXDConversionExternal(bool compress = false, bool generateMipmaps = false, string custom_output = null)
+    {
+        ConverterLock.Wait();
+        try
+        {
+            PerformTXDConversionExternalCoreUnlocked(compress, generateMipmaps, custom_output, 300000);
+        }
+        finally
+        {
+            ConverterLock.Release();
+        }
+    }
 
-    internal static void PerformTXDDecodingExternal() =>
-        PerformTXDConversionExternalCore(false, false, null, 60000);
+    internal static void PerformTXDDecodingExternal()
+    {
+        ConverterLock.Wait();
+        try
+        {
+            PerformTXDDecodingExternalUnlocked();
+        }
+        finally
+        {
+            ConverterLock.Release();
+        }
+    }
 
-    private static void PerformTXDConversionExternalCore(bool compress, bool generateMipmaps, string custom_output,
+    internal static void PerformTXDDecodingExternalUnlocked() =>
+        PerformTXDConversionExternalCoreUnlocked(false, false, null, 60000);
+
+    private static void PerformTXDConversionExternalCoreUnlocked(bool compress, bool generateMipmaps, string custom_output,
         int waitMilliseconds)
     {
-        lock (locker)
+        var syncOverride = ExternalConversionSyncOverride;
+        if (syncOverride != null)
         {
-            if (!converterInitialized || converterStarted)
-                initConverter();
+            syncOverride(compress, generateMipmaps, custom_output, waitMilliseconds);
+            return;
+        }
 
-            string ini =
-                "[Main]\r\n" +
-                (custom_output ??
-                $"gameRoot={tempGcTxdsDir}\r\n" +
-                $"outputRoot={tempPcTxdsDir}\r\n" +
-                "targetVersion=VC\r\n" +
-                "targetPlatform=PC\r\n"
-                ) +
-                "clearMipmaps=false\r\n" +
-                $"generateMipmaps={generateMipmaps.ToString().ToLower()}\r\n" +
-                "mipGenMode=default\r\n" +
-                "mipGenMaxLevel=10\r\n" +
-                "improveFiltering=true\r\n" +
-                $"compressTextures={compress.ToString().ToLower()}\r\n" +
-                "compressionQuality=1.0\r\n" +
-                "palRuntimeType=PNGQUANT\r\n" +
-                "dxtRuntimeType=SQUISH\r\n" +
-                "warningLevel=0\r\n" +
-                "ignoreSecureWarnings=true\r\n" +
-                "reconstructIMGArchives=false\r\n" +
-                "fixIncompatibleRasters=true\r\n" +
-                "dxtPackedDecompression=false\r\n" +
-                "imgArchivesCompressed=false\r\n" +
-                "ignoreSerializationRegions=true";
+        if (!converterInitialized || converterStarted)
+            initConverter();
 
-            File.WriteAllText(Path.Combine(txdGenFolder, "txdgen.ini"), ini);
+        string ini =
+            "[Main]\r\n" +
+            (custom_output ??
+            $"gameRoot={tempGcTxdsDir}\r\n" +
+            $"outputRoot={tempPcTxdsDir}\r\n" +
+            "targetVersion=VC\r\n" +
+            "targetPlatform=PC\r\n"
+            ) +
+            "clearMipmaps=false\r\n" +
+            $"generateMipmaps={generateMipmaps.ToString().ToLower()}\r\n" +
+            "mipGenMode=default\r\n" +
+            "mipGenMaxLevel=10\r\n" +
+            "improveFiltering=true\r\n" +
+            $"compressTextures={compress.ToString().ToLower()}\r\n" +
+            "compressionQuality=1.0\r\n" +
+            "palRuntimeType=PNGQUANT\r\n" +
+            "dxtRuntimeType=SQUISH\r\n" +
+            "warningLevel=0\r\n" +
+            "ignoreSecureWarnings=true\r\n" +
+            "reconstructIMGArchives=false\r\n" +
+            "fixIncompatibleRasters=true\r\n" +
+            "dxtPackedDecompression=false\r\n" +
+            "imgArchivesCompressed=false\r\n" +
+            "ignoreSerializationRegions=true";
 
-            var errors = new StringBuilder();
-            DataReceivedEventHandler onError = (_, e) =>
+        File.WriteAllText(Path.Combine(txdGenFolder, "txdgen.ini"), ini);
+
+        var errors = new StringBuilder();
+        DataReceivedEventHandler onError = (_, e) =>
+        {
+            if (e.Data != null && errors.Length < 8192)
+                errors.AppendLine(e.Data.Substring(0, System.Math.Min(e.Data.Length, 8192 - errors.Length)));
+        };
+        txdgenProcess.ErrorDataReceived += onError;
+        try
+        {
+            txdgenProcess.Start();
+            converterStarted = true;
+            txdgenProcess.BeginOutputReadLine();
+            txdgenProcess.BeginErrorReadLine();
+            if (!txdgenProcess.WaitForExit(waitMilliseconds))
             {
-                if (e.Data != null && errors.Length < 8192)
-                    errors.AppendLine(e.Data.Substring(0, System.Math.Min(e.Data.Length, 8192 - errors.Length)));
-            };
-            txdgenProcess.ErrorDataReceived += onError;
-            try
-            {
-                txdgenProcess.Start();
-                converterStarted = true;
-                txdgenProcess.BeginOutputReadLine();
-                txdgenProcess.BeginErrorReadLine();
-                if (!txdgenProcess.WaitForExit(waitMilliseconds))
-                {
-                    if (!txdgenProcess.HasExited)
-                    {
-                        try { txdgenProcess.Kill(); }
-                        catch (System.InvalidOperationException) when (txdgenProcess.HasExited) { }
-                    }
-                    txdgenProcess.WaitForExit();
-                    throw new System.TimeoutException("Texture conversion timed out.");
-                }
-                txdgenProcess.WaitForExit();
-                if (txdgenProcess.ExitCode != 0)
-                    throw new IOException($"Texture conversion failed with exit code {txdgenProcess.ExitCode}: {errors}");
-            }
-            catch
-            {
-                if (converterStarted && !txdgenProcess.HasExited)
+                if (!txdgenProcess.HasExited)
                 {
                     try { txdgenProcess.Kill(); }
                     catch (System.InvalidOperationException) when (txdgenProcess.HasExited) { }
-                    txdgenProcess.WaitForExit();
                 }
-                throw;
+                txdgenProcess.WaitForExit();
+                throw new System.TimeoutException("Texture conversion timed out.");
             }
-            finally
+            txdgenProcess.WaitForExit();
+            if (txdgenProcess.ExitCode != 0)
+                throw new IOException($"Texture conversion failed with exit code {txdgenProcess.ExitCode}: {errors}");
+        }
+        catch
+        {
+            if (converterStarted && !txdgenProcess.HasExited)
             {
-                txdgenProcess.ErrorDataReceived -= onError;
+                try { txdgenProcess.Kill(); }
+                catch (System.InvalidOperationException) when (txdgenProcess.HasExited) { }
+                txdgenProcess.WaitForExit();
             }
+            throw;
+        }
+        finally
+        {
+            txdgenProcess.ErrorDataReceived -= onError;
         }
     }
 
@@ -180,7 +210,8 @@ public static class TextureIOHelper
     {
         if (fileNames.Count == 0)
             return new List<AssetRecord>();
-        lock (locker)
+        ConverterLock.Wait();
+        try
         {
             if (transFix)
                 compress = false;
@@ -190,7 +221,7 @@ public static class TextureIOHelper
             foreach (string fileName in fileNames)
             {
                 string textureName = Path.GetFileNameWithoutExtension(fileName);
-                Bitmap bitmap = new Bitmap(fileName);
+                using Bitmap bitmap = new Bitmap(fileName);
 
                 List<byte> bitmapData = new List<byte>(bitmap.Width * bitmap.Height * 4);
 
@@ -230,8 +261,6 @@ public static class TextureIOHelper
                         textureNativeExtension = new Extension_0003()
                     }
                 );
-
-                bitmap.Dispose();
             }
 
             if (!Directory.Exists(tempPcTxdsDir))
@@ -245,14 +274,16 @@ public static class TextureIOHelper
 
             try
             {
-                File.Delete(pathToGcTXD);
+                if (File.Exists(pathToGcTXD))
+                    File.Delete(pathToGcTXD);
                 File.WriteAllBytes(pathToPcTXD, ReadFileMethods.ExportRenderWareFile(
                     new TextureDictionary_0016(textureNativeList), currentTextureVersion(game, platform)));
-                PerformTXDConversionExternal(compress, mipmaps,
+                PerformTXDConversionExternalCoreUnlocked(compress, mipmaps,
                     $"gameRoot={tempPcTxdsDir}\r\n" +
                     $"outputRoot={tempGcTxdsDir}\r\n" +
                     "targetVersion=VC\r\n" +
-                    $"targetPlatform={platformText}\r\n");
+                    $"targetPlatform={platformText}\r\n",
+                    300000);
 
                 if (!File.Exists(pathToGcTXD))
                     throw new InvalidDataException("External texture conversion did not produce an output dictionary.");
@@ -274,9 +305,15 @@ public static class TextureIOHelper
             }
             finally
             {
-                File.Delete(pathToGcTXD);
-                File.Delete(pathToPcTXD);
+                if (File.Exists(pathToGcTXD))
+                    File.Delete(pathToGcTXD);
+                if (File.Exists(pathToPcTXD))
+                    File.Delete(pathToPcTXD);
             }
+        }
+        finally
+        {
+            ConverterLock.Release();
         }
     }
 
@@ -287,6 +324,39 @@ public static class TextureIOHelper
         int waitMilliseconds = 300000,
         CancellationToken cancellationToken = default)
     {
+        await ConverterLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await PerformTXDConversionExternalAsyncUnlocked(
+                compress,
+                generateMipmaps,
+                custom_output,
+                waitMilliseconds,
+                cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            ConverterLock.Release();
+        }
+    }
+
+    internal static Task PerformTXDDecodingExternalAsyncUnlocked(CancellationToken cancellationToken = default) =>
+        PerformTXDConversionExternalAsyncUnlocked(false, false, null, 60000, cancellationToken);
+
+    private static async Task PerformTXDConversionExternalAsyncUnlocked(
+        bool compress = false,
+        bool generateMipmaps = false,
+        string custom_output = null,
+        int waitMilliseconds = 300000,
+        CancellationToken cancellationToken = default)
+    {
+        var asyncOverride = ExternalConversionAsyncOverride;
+        if (asyncOverride != null)
+        {
+            await asyncOverride(compress, generateMipmaps, custom_output, waitMilliseconds, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
         string ini =
             "[Main]\r\n" +
             (custom_output ??
@@ -340,7 +410,7 @@ public static class TextureIOHelper
         if (fileNames.Count == 0)
             return new List<AssetRecord>();
 
-        await asyncConverterLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await ConverterLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (transFix)
@@ -427,7 +497,7 @@ public static class TextureIOHelper
 
                 progress?.Report(OperationProgress.Create(fileNames.Count, totalSteps, "Compressing textures..."));
 
-                await PerformTXDConversionExternalAsync(
+                await PerformTXDConversionExternalAsyncUnlocked(
                     compress,
                     mipmaps,
                     $"gameRoot={tempPcTxdsDir}\r\n" +
@@ -470,7 +540,7 @@ public static class TextureIOHelper
         }
         finally
         {
-            asyncConverterLock.Release();
+            ConverterLock.Release();
         }
     }
 

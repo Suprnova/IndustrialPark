@@ -125,7 +125,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonImportRaw_Click(object sender, EventArgs e)
         {
-            OpenFileDialog openFileDialog = new OpenFileDialog()
+            using OpenFileDialog openFileDialog = new OpenFileDialog()
             {
                 Title = "Select your audio file (GameCube DSP, GameCube FSB3, XBOX PCM, PS2 VAG)"
             };
@@ -153,7 +153,7 @@ namespace IndustrialPark.ArchiveEditors
 
                 archiveEditor.BeginTransaction();
                 asset.InvokePropertyChanged(false);
-                archiveEditor.archive.TableManager.GetSNDI().InvokePropertyChanged(false);
+                archiveEditor.archive.TableManager.GetSNDI()?.InvokePropertyChanged(false);
                 archiveEditor.EndTransaction();
 
                 SoundUtility_vgmstream.ClearSound();
@@ -164,7 +164,7 @@ namespace IndustrialPark.ArchiveEditors
         private void buttonExportRaw_Click(object sender, EventArgs e)
         {
             var platform = archiveEditor.archive.Platform;
-            SaveFileDialog saveFileDialog = new SaveFileDialog()
+            using SaveFileDialog saveFileDialog = new SaveFileDialog()
             {
                 FileName = asset.assetName + (
                 (platform == Platform.GameCube && asset.game < GameVersion.Incredibles) ? ".DSP" :
@@ -183,7 +183,7 @@ namespace IndustrialPark.ArchiveEditors
             if (operationRunner.IsRunning)
                 return;
 
-            SaveFileDialog saveFileDialog = new SaveFileDialog()
+            using SaveFileDialog saveFileDialog = new SaveFileDialog()
             {
                 FileName = asset.assetName + ".wav",
                 Filter = "WAV files|*.wav"
@@ -278,7 +278,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonImportJawData_Click(object sender, EventArgs e)
         {
-            OpenFileDialog openFileDialog = new OpenFileDialog()
+            using OpenFileDialog openFileDialog = new OpenFileDialog()
             {
                 Title = "Select your JAW data file"
             };
@@ -343,7 +343,7 @@ namespace IndustrialPark.ArchiveEditors
             if (operationRunner.IsRunning)
                 return;
 
-            OpenFileDialog openFileDialog = new OpenFileDialog()
+            using OpenFileDialog openFileDialog = new OpenFileDialog()
             {
                 Title = "Select your audio file"
             };
@@ -404,7 +404,7 @@ namespace IndustrialPark.ArchiveEditors
                         archiveEditor.archive.SoundManager.AddToSoundInfo(asset);
 
                         asset.InvokePropertyChanged(false);
-                        archiveEditor.archive.TableManager.GetSNDI().InvokePropertyChanged(false);
+                        archiveEditor.archive.TableManager.GetSNDI()?.InvokePropertyChanged(false);
                     }
                     SoundUtility_vgmstream.ClearSound();
                 }
@@ -445,29 +445,56 @@ namespace IndustrialPark.ArchiveEditors
             samplerateNumeric.Enabled = forceSampleRateCheckbox.Checked;
         }
 
+        internal static TimeSpan? TryCalculateDuration(double numerator, double rate)
+        {
+            if (!double.IsFinite(numerator) || !double.IsFinite(rate) || numerator < 0 || rate <= 0)
+                return null;
+
+            double seconds = numerator / rate;
+            if (!double.IsFinite(seconds) || seconds < 0 || seconds > TimeSpan.MaxValue.TotalSeconds)
+                return null;
+
+            return TimeSpan.FromSeconds(seconds);
+        }
+
+        internal static TimeSpan? CalculateSoundDuration(EntrySoundInfo_XBOX entry) =>
+            entry == null ? null : TryCalculateDuration(entry.dataSize, entry.nAvgBytesPerSec);
+
+        internal static TimeSpan? CalculateSoundDuration(EntrySoundInfo_PS2 entry) =>
+            entry == null ? null : TryCalculateDuration((entry.DataSize / 0x10) * 28.0, entry.SampleRate);
+
+        internal static TimeSpan? CalculateSoundDuration(EntrySoundInfo_GCN_V1 entry) =>
+            entry == null ? null : TryCalculateDuration(entry.num_samples, entry.sample_rate);
+
+        internal static TimeSpan? CalculateSoundDuration(FSB3_SampleHeader entry) =>
+            entry == null ? null : TryCalculateDuration(entry.LengthSamples, entry.Frequency);
+
+        internal static string FormatSoundLength(TimeSpan? duration) =>
+            duration.HasValue ? $"Length: {duration.Value:mm\\:ss\\.fff}" : "Length: Unknown";
+
         private void CalculateSoundLength(EntrySoundInfo_XBOX entry)
         {
-            SetSoundLengthLabel((float)entry.dataSize / entry.nAvgBytesPerSec);
+            SetSoundLengthLabel(CalculateSoundDuration(entry));
         }
+
         private void CalculateSoundLength(EntrySoundInfo_PS2 entry)
         {
-            SetSoundLengthLabel((float)((entry.DataSize / 0x10) * 28) / entry.SampleRate);
+            SetSoundLengthLabel(CalculateSoundDuration(entry));
         }
 
         private void CalculateSoundLength(EntrySoundInfo_GCN_V1 entry)
         {
-            SetSoundLengthLabel((float)entry.num_samples / entry.sample_rate);
+            SetSoundLengthLabel(CalculateSoundDuration(entry));
         }
 
         private void CalculateSoundLength(FSB3_SampleHeader entry)
         {
-            SetSoundLengthLabel((float)entry.LengthSamples / entry.Frequency);
+            SetSoundLengthLabel(CalculateSoundDuration(entry));
         }
 
-        private void SetSoundLengthLabel(float duration)
+        private void SetSoundLengthLabel(TimeSpan? duration)
         {
-            TimeSpan ts = TimeSpan.FromSeconds(duration);
-            soundLengthLabel.Text = $"Length: {ts:mm\\:ss\\.fff}";
+            soundLengthLabel.Text = FormatSoundLength(duration);
         }
 
     }

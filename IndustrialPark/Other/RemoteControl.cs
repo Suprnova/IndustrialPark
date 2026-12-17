@@ -1,5 +1,6 @@
 using Microsoft.Win32;
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -11,6 +12,57 @@ namespace IndustrialPark
 {
     public static class RemoteControl
     {
+        public static readonly TimeSpan DefaultCloseTimeout = TimeSpan.FromSeconds(5);
+        public static readonly TimeSpan DefaultLaunchTimeout = TimeSpan.FromSeconds(10);
+
+        internal interface IManagedProcess : IDisposable
+        {
+            bool HasExited { get; }
+            bool CloseMainWindow();
+            bool WaitForExit(int milliseconds);
+            Task WaitForExitAsync(CancellationToken cancellationToken);
+        }
+
+        internal interface IProcessController
+        {
+            IManagedProcess[] GetProcessesByName(string processName);
+            IManagedProcess Start(ProcessStartInfo startInfo);
+        }
+
+        private sealed class SystemManagedProcess : IManagedProcess
+        {
+            private readonly Process process;
+
+            public SystemManagedProcess(Process process)
+            {
+                this.process = process;
+            }
+
+            public bool HasExited => process.HasExited;
+            public bool CloseMainWindow() => process.CloseMainWindow();
+            public bool WaitForExit(int milliseconds) => process.WaitForExit(milliseconds);
+            public Task WaitForExitAsync(CancellationToken cancellationToken) => process.WaitForExitAsync(cancellationToken);
+            public void Dispose() => process.Dispose();
+        }
+
+        private sealed class DefaultProcessController : IProcessController
+        {
+            public static readonly DefaultProcessController Instance = new();
+
+            public IManagedProcess[] GetProcessesByName(string processName) =>
+                Process.GetProcessesByName(processName)
+                    .Select(p => (IManagedProcess)new SystemManagedProcess(p))
+                    .ToArray();
+
+            public IManagedProcess Start(ProcessStartInfo startInfo)
+            {
+                var process = Process.Start(startInfo);
+                return process == null ? null : new SystemManagedProcess(process);
+            }
+        }
+
+        internal static IProcessController ProcessController { get; set; } = DefaultProcessController.Instance;
+
         public static string FormatGameForHeavyModManager(GameVersion? game) => game switch
         {
             GameVersion.N100F => "Scooby",
@@ -36,8 +88,13 @@ namespace IndustrialPark
             $"run {FormatGameForHeavyModManager(game)} {FormatPlatformForHeavyModManager(platform)} {levelName} {modId}";
 
         // try to run game
-        public static void RunGame(GameVersion game, Platform platform, string hipFileName)
+        public static void RunGame(GameVersion game, Platform platform, string hipFileName) =>
+            RunGameAsync(game, platform, hipFileName).GetAwaiter().GetResult();
+
+        public static async Task RunGameAsync(GameVersion game, Platform platform, string hipFileName, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             var levelName = Path.GetFileNameWithoutExtension(hipFileName).ToUpper();
             var rootFolderName = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(hipFileName)));
             var filesPath = Path.Combine(rootFolderName, "files");
@@ -71,8 +128,19 @@ namespace IndustrialPark
             if (!string.IsNullOrEmpty(DolphinPath) && File.Exists(DolphinPath))
             {
                 ApplyBootLevelToIni(levelName, iniFileName);
-                CloseDolphin();
-                var result = Process.Start(DolphinPath, [dolPath]);
+                bool closed = await CloseDolphinAsync(DefaultCloseTimeout, cancellationToken).ConfigureAwait(false);
+                if (!closed)
+                    throw new TimeoutException("Timed out waiting for Dolphin to close.");
+
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = DolphinPath,
+                };
+                startInfo.ArgumentList.Add(dolPath);
+
+                using var result = ProcessController.Start(startInfo);
                 if (result != null)
                     return;
                 throw new Exception($"{hmmMessage}\nError launching Dolphin from path.");
@@ -81,7 +149,7 @@ namespace IndustrialPark
             if (IsAssociated())
             {
                 ApplyBootLevelToIni(levelName, iniFileName);
-                ExecuteDol(dolPath);
+                await ExecuteDolAsync(dolPath, DefaultLaunchTimeout, cancellationToken).ConfigureAwait(false);
                 return;
             }
             
@@ -108,48 +176,152 @@ namespace IndustrialPark
         }
 
         // This method attempts to close all open Dolphin instances, then launch the DOL of the game.
-        // The process is canceled if it takes more than 10 seconds.
-        public static void ExecuteDol(string dolPath)
-        {
-            CancellationTokenSource cts = new CancellationTokenSource();
-            CancellationToken token = cts.Token;
+        // The operation is bounded by a 10-second timeout by default.
+        public static void ExecuteDol(string dolPath) =>
+            ExecuteDolAsync(dolPath, DefaultLaunchTimeout).GetAwaiter().GetResult();
 
-            Thread t = new Thread(() =>
+        public static async Task ExecuteDolAsync(string dolPath, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+        {
+            TimeSpan effectiveTimeout = timeout ?? DefaultLaunchTimeout;
+            if (effectiveTimeout <= TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(timeout), "Timeout must be positive.");
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            using var timeoutCts = new CancellationTokenSource(effectiveTimeout);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+
+            bool closed;
+            try
             {
-                token.ThrowIfCancellationRequested();
-                CloseDolphin();
+                closed = await CloseDolphinAsync(effectiveTimeout, linkedCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+            {
+                throw new TimeoutException("Timed out waiting for Dolphin to close.");
+            }
 
-                ProcessStartInfo startInfo = new ProcessStartInfo()
-                {
-                    FileName = dolPath,
-                    UseShellExecute = true,
-                };
+            if (!closed)
+                throw new TimeoutException("Timed out waiting for Dolphin to close.");
 
-                Process process = new Process() { StartInfo = startInfo };
-                process.Start();
-            });
+            if (linkedCts.Token.IsCancellationRequested)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                    throw new OperationCanceledException(cancellationToken);
+                throw new TimeoutException("Timed out launching Dolphin.");
+            }
 
-            ScheduleAction(cts.Cancel, 10000);
+            ProcessStartInfo startInfo = new ProcessStartInfo()
+            {
+                FileName = dolPath,
+                UseShellExecute = true,
+            };
 
-            t.Start();
+            using var process = ProcessController.Start(startInfo);
+            if (process == null)
+                throw new InvalidOperationException("Error launching Dolphin via .dol file association.");
         }
 
-        public static async void ScheduleAction(Action action, int ms)
-        {
-            await Task.Delay(ms);
-            action();
-        }
+        public static bool CloseDolphin() => CloseDolphin(DefaultCloseTimeout);
 
-        public static bool CloseDolphin()
+        public static bool CloseDolphin(TimeSpan timeout)
         {
-            foreach (var p in Process.GetProcessesByName("Dolphin"))
-                if (!p.HasExited)
+            if (timeout <= TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(timeout), "Timeout must be positive.");
+
+            var processes = ProcessController.GetProcessesByName("Dolphin");
+            var deadline = DateTime.UtcNow + timeout;
+
+            try
+            {
+                foreach (var p in processes)
                 {
-                    p.CloseMainWindow();
-                    p.WaitForExit();
+                    if (p == null)
+                        continue;
+
+                    try
+                    {
+                        if (p.HasExited)
+                            continue;
+
+                        p.CloseMainWindow();
+
+                        int remainingMs = (int)Math.Ceiling((deadline - DateTime.UtcNow).TotalMilliseconds);
+                        if (remainingMs <= 0 || !p.WaitForExit(remainingMs))
+                            return false;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                    }
+                    catch (Win32Exception)
+                    {
+                    }
                 }
 
-            return true;
+                return true;
+            }
+            finally
+            {
+                foreach (var p in processes)
+                    p?.Dispose();
+            }
+        }
+
+        public static async Task<bool> CloseDolphinAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+        {
+            TimeSpan effectiveTimeout = timeout ?? DefaultCloseTimeout;
+            if (effectiveTimeout <= TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(timeout), "Timeout must be positive.");
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            using var timeoutCts = new CancellationTokenSource(effectiveTimeout);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+
+            var processes = ProcessController.GetProcessesByName("Dolphin");
+            try
+            {
+                foreach (var p in processes)
+                {
+                    if (p == null)
+                        continue;
+
+                    if (linkedCts.Token.IsCancellationRequested)
+                    {
+                        if (cancellationToken.IsCancellationRequested)
+                            throw new OperationCanceledException(cancellationToken);
+                        return false;
+                    }
+
+                    try
+                    {
+                        if (p.HasExited)
+                            continue;
+
+                        p.CloseMainWindow();
+                        await p.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        if (cancellationToken.IsCancellationRequested)
+                            throw new OperationCanceledException(cancellationToken);
+                        return false;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                    }
+                    catch (Win32Exception)
+                    {
+                    }
+                }
+
+                return true;
+            }
+            finally
+            {
+                foreach (var p in processes)
+                    p?.Dispose();
+            }
         }
 
         private const int WM_COPYDATA = 0x004A;

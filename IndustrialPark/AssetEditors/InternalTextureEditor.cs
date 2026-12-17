@@ -1,11 +1,15 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Async;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
+using System.Buffers.Binary;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
 using System.Windows.Forms;
 using static IndustrialPark.Archives.TextureIOHelper;
 
@@ -13,6 +17,12 @@ namespace IndustrialPark.ArchiveEditors
 {
     public partial class InternalTextureEditor : InternalEditor
     {
+        private readonly AsyncOperationRunner previewRunner = new();
+        private readonly AsyncOperationRunner importRunner = new();
+        private byte[] lastDecodedFingerprint;
+        private int previewRequestVersion;
+        private bool previewRefreshPending;
+
         public InternalTextureEditor(AssetRWTX asset, ArchiveEditor archive) : base(asset, archive)
         {
             InitializeComponent();
@@ -24,29 +34,220 @@ namespace IndustrialPark.ArchiveEditors
 
         public override void RefreshPropertyGrid()
         {
-            var bitmap = TextureConverter.GetTextureAsBitmap(asset.Native);
+            if (IsDisposed || Disposing)
+                return;
+
+            propertyGridAsset.Refresh();
+
+            var native = asset.Native;
+            byte[] currentFingerprint = ComputeTexturePixelFingerprint(native);
+            if (b != null && lastDecodedFingerprint != null && lastDecodedFingerprint.SequenceEqual(currentFingerprint))
+                return;
+
+            StartPreviewDecodeAsync(native, currentFingerprint);
+        }
+
+        private async void StartPreviewDecodeAsync(TextureNative_0015 native, byte[] fingerprint)
+        {
+            if (IsDisposed || Disposing)
+                return;
+
+            int requestVersion = ++previewRequestVersion;
+
+            if (previewRunner.IsRunning)
+            {
+                previewRefreshPending = true;
+                previewRunner.Cancel();
+                return;
+            }
+
+            previewRefreshPending = false;
+
+            try
+            {
+                Bitmap bitmap = await previewRunner.RunAsync(
+                    async (_, ct) => await TextureConverter.GetTextureAsBitmapAsync(native, ct).ConfigureAwait(false));
+
+                ApplyDecodedPreview(bitmap, requestVersion, fingerprint);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch
+            {
+                ClearDecodedPreview(requestVersion);
+            }
+            finally
+            {
+                if (previewRefreshPending && !IsDisposed && !Disposing)
+                {
+                    previewRefreshPending = false;
+                    var latestNative = asset.Native;
+                    StartPreviewDecodeAsync(latestNative, ComputeTexturePixelFingerprint(latestNative));
+                }
+            }
+        }
+
+        private void ApplyDecodedPreview(Bitmap bitmap, int requestVersion, byte[] fingerprint)
+        {
+            if (IsDisposed || Disposing)
+            {
+                bitmap?.Dispose();
+                return;
+            }
+
+            if (InvokeRequired)
+            {
+                if (!IsHandleCreated)
+                {
+                    bitmap?.Dispose();
+                    return;
+                }
+
+                try
+                {
+                    BeginInvoke(new Action(() => ApplyDecodedPreview(bitmap, requestVersion, fingerprint)));
+                }
+                catch
+                {
+                    bitmap?.Dispose();
+                }
+                return;
+            }
+
+            if (requestVersion != previewRequestVersion)
+            {
+                bitmap?.Dispose();
+                return;
+            }
+
             pictureBox1.Image = bitmap;
             b?.Dispose();
             b = bitmap;
+            lastDecodedFingerprint = fingerprint;
 
             if (b != null)
             {
                 tableLayoutPanel1.RowStyles[1].SizeType = SizeType.Absolute;
                 tableLayoutPanel1.RowStyles[1].Height = b.Height + 16;
             }
-            propertyGridAsset.Refresh();
+        }
+
+        private void ClearDecodedPreview(int requestVersion)
+        {
+            if (IsDisposed || Disposing)
+                return;
+
+            if (InvokeRequired)
+            {
+                if (!IsHandleCreated)
+                    return;
+
+                try
+                {
+                    BeginInvoke(new Action(() => ClearDecodedPreview(requestVersion)));
+                }
+                catch
+                {
+                }
+                return;
+            }
+
+            if (requestVersion != previewRequestVersion)
+                return;
+
+            pictureBox1.Image = null;
+            b?.Dispose();
+            b = null;
+            lastDecodedFingerprint = null;
+        }
+
+        internal static byte[] ComputeTexturePixelFingerprint(TextureNative_0015 native)
+        {
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            if (native == null)
+                return hash.GetHashAndReset();
+
+            void AppendInt32(int value)
+            {
+                Span<byte> intBuffer = stackalloc byte[4];
+                BinaryPrimitives.WriteInt32LittleEndian(intBuffer, value);
+                hash.AppendData(intBuffer);
+            }
+
+            var s = native.textureNativeStruct;
+            if (s != null)
+            {
+                AppendInt32((int)s.platformType);
+                AppendInt32(s.width);
+                AppendInt32(s.height);
+                AppendInt32(s.bitDepth);
+                AppendInt32(s.compression);
+                AppendInt32(s.type);
+                AppendInt32((int)s.rasterFormatFlags);
+                AppendInt32((int)s.d3dFormat);
+                AppendInt32(s.hasAlpha ? 1 : 0);
+
+                if (s.mipMaps != null && s.mipMaps.Length > 0 && s.mipMaps[0].data != null)
+                {
+                    AppendInt32(s.mipMaps[0].data.Length);
+                    hash.AppendData(s.mipMaps[0].data);
+                }
+
+                if (s.palette != null)
+                {
+                    AppendInt32(s.palette.Length);
+                    Span<byte> colorBuffer = stackalloc byte[4];
+                    foreach (var color in s.palette)
+                    {
+                        colorBuffer[0] = color.R;
+                        colorBuffer[1] = color.G;
+                        colorBuffer[2] = color.B;
+                        colorBuffer[3] = color.A;
+                        hash.AppendData(colorBuffer);
+                    }
+                }
+            }
+
+            var ps2 = native.PS2RasterFormat;
+            if (ps2 != null)
+            {
+                AppendInt32((int)ps2.Width);
+                AppendInt32((int)ps2.Height);
+                AppendInt32((int)ps2.Depth);
+                AppendInt32((int)ps2.FullRasterFormat);
+                AppendInt32(ps2.gsMipmapDataSize);
+                if (ps2.sectionData != null)
+                {
+                    AppendInt32(ps2.sectionData.Length);
+                    hash.AppendData(ps2.sectionData);
+                }
+            }
+
+            return hash.GetHashAndReset();
         }
 
         protected override void OnAssetReplaced()
         {
+            lastDecodedFingerprint = null;
             propertyGridAsset.SelectedObject = DynamicTypeDescriptor.Create(asset);
         }
 
         private void InternalTextureEditor_FormClosing(object sender, FormClosingEventArgs e)
         {
+            previewRefreshPending = false;
+            previewRunner.Cancel();
+            previewRunner.Dispose();
+            importRunner.Cancel();
+            importRunner.Dispose();
+
             pictureBox1.Image = null;
             b?.Dispose();
             b = null;
+            lastDecodedFingerprint = null;
         }
 
         private new AssetRWTX asset => (AssetRWTX)base.asset;
@@ -59,7 +260,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonExport_Click(object sender, EventArgs e)
         {
-            SaveFileDialog a = new SaveFileDialog()
+            using SaveFileDialog a = new SaveFileDialog()
             {
                 Filter = "All supported formats|*.png;*.bmp;*.gif;*.jpeg;*.jpg;*.tiff;*.txd;*.rwtex" +
                 "|PNG Files|*.png" +
@@ -75,7 +276,8 @@ namespace IndustrialPark.ArchiveEditors
             };
             if (a.ShowDialog() == DialogResult.OK)
             {
-                switch (Path.GetExtension(a.FileName).ToLower())
+                string extension = Path.GetExtension(a.FileName).ToLower();
+                switch (extension)
                 {
                     case ".txd":
                         File.WriteAllBytes(a.FileName, asset.Serialize(archiveEditor.archive.Platform.Endianness()));
@@ -84,20 +286,27 @@ namespace IndustrialPark.ArchiveEditors
                         ExportSingleTextureToRWTEX(asset.Native, a.FileName);
                         break;
                     case ".png":
-                        b.Save(a.FileName, ImageFormat.Png);
-                        break;
                     case ".bmp":
-                        b.Save(a.FileName, ImageFormat.Bmp);
-                        break;
                     case ".gif":
-                        b.Save(a.FileName, ImageFormat.Gif);
-                        break;
                     case ".jpg":
                     case ".jpeg":
-                        b.Save(a.FileName, ImageFormat.Jpeg);
-                        break;
                     case ".tiff":
-                        b.Save(a.FileName, ImageFormat.Tiff);
+                        if (b == null)
+                        {
+                            MessageBox.Show("Unable to export image: texture preview bitmap is not available.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                            return;
+                        }
+
+                        ImageFormat format = extension switch
+                        {
+                            ".png" => ImageFormat.Png,
+                            ".bmp" => ImageFormat.Bmp,
+                            ".gif" => ImageFormat.Gif,
+                            ".jpg" or ".jpeg" => ImageFormat.Jpeg,
+                            ".tiff" => ImageFormat.Tiff,
+                            _ => ImageFormat.Png
+                        };
+                        b.Save(a.FileName, format);
                         break;
                     default:
                         MessageBox.Show("Unknown image format", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -106,37 +315,93 @@ namespace IndustrialPark.ArchiveEditors
             }
         }
 
-        private void buttonImport_Click(object sender, EventArgs e)
+        private async void buttonImport_Click(object sender, EventArgs e)
         {
-            OpenFileDialog a = new OpenFileDialog()
+            if (importRunner.IsRunning)
+                return;
+
+            using OpenFileDialog a = new OpenFileDialog()
             {
                 Filter = ImportTextures.filter
             };
 
-            if (a.ShowDialog() == DialogResult.OK)
+            if (a.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            string filePath = a.FileName;
+            var game = archiveEditor.archive.Game;
+            var platform = archiveEditor.archive.Platform;
+            bool flip = checkBoxFlipTextures.Checked;
+            bool mipmaps = checkBoxMipmaps.Checked;
+            bool compress = checkBoxCompress.Checked;
+            bool transFix = checkBoxTransFix.Checked;
+            bool isScooby = asset.game == GameVersion.N100F;
+
+            using var progressBar = new ProgressBar("Importing Texture", cancellable: true);
+            progressBar.CancelRequested += (_, _) => importRunner.Cancel();
+            progressBar.ReportProgress(OperationProgress.Indeterminate($"Importing {Path.GetFileName(filePath)}..."));
+            progressBar.Show(this);
+
+            Enabled = false;
+            try
             {
-                string i = a.FileName;
-
-                byte[] data;
-                if (Path.GetExtension(i).ToLower().Equals(".rwtex"))
+                byte[] data = await importRunner.RunAsync(async (progress, ct) =>
                 {
-                    data = ReadFileMethods.ExportRenderWareFile(
-                        new TextureDictionary_0016(new TextureNative_0015(File.ReadAllBytes(i))),
-                        currentTextureVersion(archiveEditor.archive.Game, archiveEditor.archive.Platform));
-                }
-                else
-                {
-                    data = CreateRWTXFromBitmap(archiveEditor.archive.Game, archiveEditor.archive.Platform, i, false, checkBoxFlipTextures.Checked,
-                        checkBoxMipmaps.Checked, checkBoxCompress.Checked, checkBoxTransFix.Checked).Data;
-                }
+                    ct.ThrowIfCancellationRequested();
 
-                if (asset.game == GameVersion.N100F)
-                {
-                    FixTextureForScooby(ref data);
-                }
+                    byte[] importedData;
+                    if (Path.GetExtension(filePath).ToLower().Equals(".rwtex"))
+                    {
+                        progress.Report(OperationProgress.Indeterminate($"Reading {Path.GetFileName(filePath)}..."));
+                        byte[] rawBytes = await File.ReadAllBytesAsync(filePath, ct).ConfigureAwait(false);
+                        importedData = ReadFileMethods.ExportRenderWareFile(
+                            new TextureDictionary_0016(new TextureNative_0015(rawBytes)),
+                            currentTextureVersion(game, platform));
+                    }
+                    else
+                    {
+                        var records = await CreateRWTXsFromBitmapsAsync(
+                            game,
+                            platform,
+                            [filePath],
+                            false,
+                            flip,
+                            mipmaps,
+                            compress,
+                            transFix,
+                            progress,
+                            ct).ConfigureAwait(false);
+                        importedData = records[0].Data;
+                    }
 
-                asset.ReplaceDictionary(data);
-                asset.InvokePropertyChanged(true);
+                    if (isScooby)
+                    {
+                        FixTextureForScooby(ref importedData);
+                    }
+
+                    return importedData;
+                }, progressBar.CreateProgress(), progressBar.CancellationToken);
+
+                if (data != null && !IsDisposed)
+                {
+                    asset.ReplaceDictionary(data);
+                    asset.InvokePropertyChanged(true);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed)
+                    MessageBox.Show($"Unable to import texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (!progressBar.IsDisposed)
+                    progressBar.Close();
+                if (!IsDisposed)
+                    Enabled = true;
             }
         }
 

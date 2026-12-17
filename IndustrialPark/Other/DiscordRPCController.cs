@@ -13,13 +13,46 @@ namespace IndustrialPark
 
         public static System.Windows.Forms.Timer timer1;
 
-        public static List<ArchiveEditor> archiveEditors = Program.ArchiveEditors;
+        public static List<ArchiveEditor> archiveEditors = Program.ArchiveManager?.ArchiveEditors;
 
         public static string currentArchiveEditor = string.Empty;
 
         public static bool alreadyIdling = false;
 
         public static Timestamps currentTimestamp = null;
+
+        internal static Func<DiscordRpcClient> ClientFactory { get; set; }
+        internal static bool AutoInitializeClient { get; set; } = true;
+
+        internal static void CleanupResources()
+        {
+            var existingTimer = timer1;
+            timer1 = null;
+            if (existingTimer != null)
+            {
+                try
+                {
+                    existingTimer.Tick -= timer1_Tick;
+                    existingTimer.Stop();
+                    existingTimer.Dispose();
+                }
+                catch { }
+            }
+
+            var existingClient = client;
+            client = null;
+            if (existingClient != null)
+            {
+                try
+                {
+                    existingClient.Dispose();
+                }
+                catch { }
+            }
+
+            currentArchiveEditor = string.Empty;
+            alreadyIdling = false;
+        }
 
         internal static void ToggleDiscordRichPresence(bool value)
         {
@@ -33,19 +66,14 @@ namespace IndustrialPark
             }
             else
             {
-                try
-                {
-                    if (client != null)
-                        client.Dispose();
-                }
-                catch { }
-                if (timer1 != null)
-                    timer1.Enabled = false;
+                CleanupResources();
             }
         }
 
         public static void Initialize()
         {
+            CleanupResources();
+
             timer1 = new System.Windows.Forms.Timer
             {
                 Interval = 1000
@@ -56,11 +84,14 @@ namespace IndustrialPark
             // it can be replaced with any other application ID as long as 
             // the name is "Industrial Park" and the image of the logo has 
             // the name of "icon"
-            client = new DiscordRpcClient("734104261876514836")
-            {
-                Logger = new ConsoleLogger() { Level = LogLevel.Warning }
-            };
-            client.Initialize();
+            client = ClientFactory != null
+                ? ClientFactory()
+                : new DiscordRpcClient("734104261876514836")
+                {
+                    Logger = new ConsoleLogger() { Level = LogLevel.Warning }
+                };
+            if (AutoInitializeClient)
+                client?.Initialize();
             timer1.Start();
             SetPresence(idling: true);
         }
@@ -77,8 +108,11 @@ namespace IndustrialPark
 
                 if (!idling)
                 {
+                    archiveEditor ??= archiveEditors?.FirstOrDefault(x => x.ContainsFocus);
+                    if (archiveEditor == null)
+                        return;
+
                     alreadyIdling = false;
-                    archiveEditor ??= archiveEditors.FirstOrDefault(x => x.ContainsFocus);
 
                     // no point updating if it wasn't changed
                     if (currentArchiveEditor == archiveEditor.Text)
@@ -215,9 +249,14 @@ namespace IndustrialPark
         {
             // timer that elapses every second to check for active window updates
             // and adjust presence if needed
-            timer1.Stop();
+            var activeTimer = timer1;
+            if (activeTimer == null)
+                return;
+
+            activeTimer.Stop();
             GetActiveWindow();
-            timer1.Start();
+            if (ReferenceEquals(timer1, activeTimer))
+                activeTimer.Start();
         }
 
         public static void GetActiveWindow()
