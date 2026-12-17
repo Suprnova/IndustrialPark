@@ -6,6 +6,7 @@ using IndustrialPark.Assets;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
@@ -95,9 +96,22 @@ namespace IndustrialPark.Randomizer
             if (host.IsEvilHopBacked || host.LegacyAsset == null)
                 return host;
 
-            if (!host.AssetKind.IsDynamic && !host.AssetKind.IsJspInfo &&
-                host.AssetType.IsKnownAssetType() &&
-                AssetSupport.Of(host.AssetType, Game) == SupportState.Untyped)
+            if (host.AssetKind.IsJspInfo)
+                return host;
+
+            if (host.AssetKind.IsDynamic)
+            {
+                if (host.AssetKind.DynamicKind is not { } dynamicKind)
+                    return host;
+
+                if (host.LegacyAsset is AssetDYNA dyna &&
+                    AssetSupport.Of(dynamicKind, Game, dyna.Version) == SupportState.Untyped)
+                {
+                    return host;
+                }
+            }
+            else if (host.AssetType.IsKnownAssetType() &&
+                     AssetSupport.Of(host.AssetType, Game) == SupportState.Untyped)
             {
                 return host;
             }
@@ -369,45 +383,96 @@ namespace IndustrialPark.Randomizer
             link.Params = ImmutableArray.Create<Parameter>(new FloatParameter(value), p1, p2, p3);
         }
 
-        private new List<AssetHost> FindWhoTargetsHosts(uint assetId)
+        private static EvilLink CloneEvilLink(EvilLink link) => new()
         {
-            var results = new List<AssetHost>();
-            foreach (var existing in assetRepository.Hosts)
-            {
-                var host = EnsurePreferredHost(existing);
-                if (host.IsEvilHopBacked)
-                {
-                    if (EvilHopAssetTargets(host.EvilHopAsset, assetId))
-                        results.Add(host);
-                }
-                else if (host.LegacyAsset != null && host.LegacyAsset.HasReference(assetId))
-                {
-                    results.Add(host);
-                }
-            }
+            SourceEvent = link.SourceEvent,
+            DestinationEvent = link.DestinationEvent,
+            DestinationAssetId = link.DestinationAssetId,
+            Params = link.Params,
+            ParamWidgetAssetId = link.ParamWidgetAssetId,
+            CheckAssetId = link.CheckAssetId
+        };
 
-            return results;
+        private static EvilLink ConvertLegacyLinkToEvil(LegacyLink legacy) => new()
+        {
+            SourceEvent = unchecked((short)legacy.EventReceiveID),
+            DestinationEvent = unchecked((short)legacy.EventSendID),
+            DestinationAssetId = new AssetId(legacy.TargetAsset),
+            Params = ImmutableArray.Create<Parameter>(
+                new IntParameter(unchecked((int)(uint)legacy.Parameter1)),
+                new IntParameter(unchecked((int)(uint)legacy.Parameter2)),
+                new IntParameter(unchecked((int)(uint)legacy.Parameter3)),
+                new IntParameter(unchecked((int)(uint)legacy.Parameter4))),
+            ParamWidgetAssetId = new AssetId(legacy.ArgumentAsset),
+            CheckAssetId = new AssetId(legacy.SourceCheckAsset)
+        };
+
+        private static uint EvilParameterToUInt32(ImmutableArray<Parameter> parameters, int index, bool isBigEndian)
+        {
+            if (parameters.IsDefault || index < 0 || index >= parameters.Length)
+                return 0u;
+
+            return parameters[index] switch
+            {
+                FloatParameter fp => BitConverter.SingleToUInt32Bits(fp.Value),
+                IntParameter ip => unchecked((uint)ip.Value),
+                AssetIdParameter ap => ap.Value.Value,
+                RawParameter rp when !rp.Bytes.IsDefault && rp.Bytes.Length == 4 =>
+                    isBigEndian
+                        ? BinaryPrimitives.ReadUInt32BigEndian(rp.Bytes.AsSpan())
+                        : BinaryPrimitives.ReadUInt32LittleEndian(rp.Bytes.AsSpan()),
+                _ => 0u
+            };
         }
 
-        private static bool EvilHopAssetTargets(EvilAsset asset, uint targetId)
+        private static LegacyLink ConvertEvilLinkToLegacy(EvilLink evil, GameVersion game, bool isBigEndian) => new(game)
         {
-            if (asset is EvilBaseAsset baseAsset &&
-                baseAsset.Links.Any(l => l.DestinationAssetId.Value == targetId ||
-                                         l.ParamWidgetAssetId.Value == targetId ||
-                                         l.CheckAssetId.Value == targetId))
+            EventReceiveID = unchecked((ushort)evil.SourceEvent),
+            EventSendID = unchecked((ushort)evil.DestinationEvent),
+            TargetAsset = evil.DestinationAssetId.Value,
+            Parameter1 = EvilParameterToUInt32(evil.Params, 0, isBigEndian),
+            Parameter2 = EvilParameterToUInt32(evil.Params, 1, isBigEndian),
+            Parameter3 = EvilParameterToUInt32(evil.Params, 2, isBigEndian),
+            Parameter4 = EvilParameterToUInt32(evil.Params, 3, isBigEndian),
+            ArgumentAsset = evil.ParamWidgetAssetId.Value,
+            SourceCheckAsset = evil.CheckAssetId.Value
+        };
+
+        private bool TryGetHostLinksAsEvil(AssetHost host, out List<EvilLink> links)
+        {
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilBaseAsset evilBase))
             {
+                links = evilBase.Links.Select(CloneEvilLink).ToList();
                 return true;
             }
 
-            if (asset is GroupAsset group && group.Items.Any(id => id.Value == targetId))
-                return true;
-
-            if (asset is ScriptAsset script &&
-                script.Events.Any(e => e.WidgetId.Value == targetId || e.ParamWidgetId.Value == targetId))
+            if (host.TryGetLegacyAsset(out LegacyBaseAsset legacyBase))
             {
+                links = legacyBase.Links.Select(ConvertLegacyLinkToEvil).ToList();
                 return true;
             }
 
+            links = null;
+            return false;
+        }
+
+        private bool TryGetHostLinksAsLegacy(AssetHost host, out List<LegacyLink> links)
+        {
+            bool isBigEndian = Platform == Platform.GameCube;
+
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilBaseAsset evilBase))
+            {
+                links = evilBase.Links.Select(l => ConvertEvilLinkToLegacy(l, Game, isBigEndian)).ToList();
+                return true;
+            }
+
+            if (host.TryGetLegacyAsset(out LegacyBaseAsset legacyBase))
+            {
+                links = legacyBase.Links.Select(l => l.Clone()).ToList();
+                return true;
+            }
+
+            links = null;
             return false;
         }
 
@@ -749,9 +814,12 @@ namespace IndustrialPark.Randomizer
                     }
                     break;
                 case "gl03":
-                    if (TryGetAsset(new AssetID(0x0B48E8AC), out AssetDYNA dyna))
+                    if (TryGetHost(0x0B48E8ACu, out var dynaHost) &&
+                        MutateHost<EvilBaseAsset, LegacyBaseAsset>(
+                            dynaHost,
+                            evil => evil.Links.Clear(),
+                            legacy => legacy.Links = []))
                     {
-                        dyna.Links = [];
                         var targetEntry = assets.FirstOrDefault(p => p.AssetID == 0xF70F6FEEu);
                         if (targetEntry != null)
                         {
@@ -850,9 +918,8 @@ namespace IndustrialPark.Randomizer
 
             for (int i = 0; i < cameras.Count; i++)
             {
-                var whoTargets = FindWhoTargets(cameras[i].Host.AssetID);
-                if (whoTargets.Count > 0 && whoTargets[0] is AssetDYNA dyna
-                    && (dyna.Type == DynamicKind.BusStop || dyna.Type == DynamicKind.Taxi))
+                var whoTargets = FindWhoTargetsHosts(cameras[i].Host.AssetID);
+                if (whoTargets.Any(t => t.AssetKind.DynamicKind is DynamicKind.BusStop or DynamicKind.Taxi))
                 {
                     cameras.RemoveAt(i);
                     i--;
@@ -976,6 +1043,7 @@ namespace IndustrialPark.Randomizer
                 else if (host.TryGetLegacyAsset(out DynaEnemySupplyCrate legacyCrate))
                 {
                     legacyCrate.CrateType = nextType;
+                    committed.Add(host);
                 }
 
                 ImportCrateType(nextType, false);
@@ -1049,6 +1117,7 @@ namespace IndustrialPark.Randomizer
                         legacyEnemy.Unknown60 = 0;
                         legacyEnemy.Unknown64 = 0;
                         legacyEnemy.Unknown68 = 0;
+                        committed.Add(host);
                     }
                 }
                 else
@@ -1065,6 +1134,7 @@ namespace IndustrialPark.Randomizer
                     else if (host.TryGetLegacyAsset(out DynaEnemyStandard legacyEnemy))
                     {
                         legacyEnemy.EnemyType = nextType;
+                        committed.Add(host);
                     }
                 }
 
@@ -1561,34 +1631,46 @@ namespace IndustrialPark.Randomizer
             var committed = new List<AssetHost>();
             foreach (var existing in assetRepository.Hosts)
             {
+                if (!IsDrivenByEntityHost(existing, assetID))
+                    continue;
+
                 var host = EnsurePreferredHost(existing);
                 if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilEntityAsset evilEntity))
                 {
-                    if (evilEntity.Links.Any(l =>
-                        l.DestinationEvent == (short)EventTSSM.Drivenby &&
-                        l.DestinationAssetId.Value == assetID))
-                    {
-                        evilEntity.Position += delta;
-                        committed.Add(host);
-                    }
+                    evilEntity.Position += delta;
+                    committed.Add(host);
                 }
                 else if (host.TryGetLegacyAsset(out LegacyEntityAsset legacyEntity))
                 {
-                    foreach (var l in legacyEntity.Links)
-                    {
-                        if (l.EventSendTSSM == EventTSSM.Drivenby && l.TargetAsset.Equals(assetID))
-                        {
-                            legacyEntity.PositionX += delta.X;
-                            legacyEntity.PositionY += delta.Y;
-                            legacyEntity.PositionZ += delta.Z;
-                            committed.Add(host);
-                            break;
-                        }
-                    }
+                    legacyEntity.PositionX += delta.X;
+                    legacyEntity.PositionY += delta.Y;
+                    legacyEntity.PositionZ += delta.Z;
+                    committed.Add(host);
                 }
             }
 
             CommitAssetHosts(committed);
+        }
+
+        private static bool IsDrivenByEntityHost(AssetHost host, uint assetID)
+        {
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilEntityAsset evilEntity))
+            {
+                return evilEntity.Links.Any(l =>
+                    l.DestinationEvent == (short)EventTSSM.Drivenby &&
+                    l.DestinationAssetId.Value == assetID);
+            }
+
+            if (host.TryGetLegacyAsset(out LegacyEntityAsset legacyEntity))
+            {
+                foreach (var l in legacyEntity.Links)
+                {
+                    if (l.EventSendTSSM == EventTSSM.Drivenby && l.TargetAsset.Equals(assetID))
+                        return true;
+                }
+            }
+
+            return false;
         }
 
         private static bool TryGetEntityPosition(AssetHost host, out Vector3 position)
@@ -2228,14 +2310,12 @@ namespace IndustrialPark.Randomizer
                     uint kf01fly = BKDRHash.Calculate("KF01_FLYTHOUGH_WIDGET");
 
                     List<EvilLink> csnmEvilLinks = null;
-                    LegacyLink[] csnmLegacyLinks = null;
+                    List<LegacyLink> csnmLegacyLinks = null;
 
                     if (TryGetHost(kf01csnm, out var csnmHost))
                     {
-                        if (csnmHost.IsEvilHopBacked && csnmHost.TryGetEvilHopAsset(out EvilBaseAsset evilCsnm))
-                            csnmEvilLinks = evilCsnm.Links.ToList();
-                        else if (csnmHost.TryGetLegacyAsset(out LegacyBaseAsset legacyCsnm))
-                            csnmLegacyLinks = legacyCsnm.Links;
+                        TryGetHostLinksAsEvil(csnmHost, out csnmEvilLinks);
+                        TryGetHostLinksAsLegacy(csnmHost, out csnmLegacyLinks);
                     }
 
                     MutateHostById<EvilBaseAsset, LegacyBaseAsset>(
@@ -2245,7 +2325,7 @@ namespace IndustrialPark.Randomizer
                             if (csnmEvilLinks != null)
                             {
                                 foreach (var link in csnmEvilLinks)
-                                    evilFly.Links.Add(link);
+                                    evilFly.Links.Add(CloneEvilLink(link));
                             }
 
                             for (int i = 0; i < evilFly.Links.Count; i++)
@@ -2260,7 +2340,7 @@ namespace IndustrialPark.Randomizer
                         {
                             var flyLinks = legacyFly.Links.ToList();
                             if (csnmLegacyLinks != null)
-                                flyLinks.AddRange(csnmLegacyLinks);
+                                flyLinks.AddRange(csnmLegacyLinks.Select(l => l.Clone()));
 
                             for (int i = 0; i < flyLinks.Count; i++)
                             {
@@ -2694,50 +2774,37 @@ namespace IndustrialPark.Randomizer
                                 });
 
                             uint transCutId = BKDRHash.Calculate("BOSS3_TRANSITION_CSNMANAGER");
-                            if (TryGetHost(transCutId, out var cutHost))
+                            if (TryGetHost(transCutId, out var cutHost) &&
+                                TryGetHostLinksAsEvil(cutHost, out var evilCutLinks) &&
+                                TryGetHostLinksAsLegacy(cutHost, out var legacyCutLinks))
                             {
-                                if (cutHost.IsEvilHopBacked && cutHost.TryGetEvilHopAsset(out CutsceneManagerAsset evilCut))
-                                {
-                                    MutateHost<TimerAsset, AssetTIMR>(
-                                        timerHost,
-                                        timer =>
-                                        {
-                                            timer.Links.Clear();
-                                            foreach (var link in evilCut.Links)
-                                            {
-                                                var remapped = new EvilLink
-                                                {
-                                                    SourceEvent = link.SourceEvent == (short)EventBFBB.Play
-                                                        ? (short)EventBFBB.Run
-                                                        : link.SourceEvent == (short)EventBFBB.Done
-                                                            ? (short)EventBFBB.Expired
-                                                            : link.SourceEvent,
-                                                    DestinationEvent = link.DestinationEvent,
-                                                    DestinationAssetId = link.DestinationAssetId,
-                                                    Params = link.Params,
-                                                    ParamWidgetAssetId = link.ParamWidgetAssetId,
-                                                    CheckAssetId = link.CheckAssetId
-                                                };
-                                                timer.Links.Add(remapped);
-                                            }
-                                        });
-                                }
-                                else if (cutHost.TryGetLegacyAsset(out AssetCSNM legacyCut))
-                                {
-                                    var cutLinks = legacyCut.Links;
-                                    for (int i = 0; i < cutLinks.Length; i++)
+                                MutateHost<TimerAsset, AssetTIMR>(
+                                    timerHost,
+                                    timer =>
                                     {
-                                        if (cutLinks[i].EventReceiveBFBB == EventBFBB.Play)
-                                            cutLinks[i].EventReceiveBFBB = EventBFBB.Run;
-                                        else if (cutLinks[i].EventReceiveBFBB == EventBFBB.Done)
-                                            cutLinks[i].EventReceiveBFBB = EventBFBB.Expired;
-                                    }
-
-                                    MutateHost<TimerAsset, AssetTIMR>(
-                                        timerHost,
-                                        timer => { },
-                                        legacyTimer => legacyTimer.Links = cutLinks);
-                                }
+                                        timer.Links.Clear();
+                                        foreach (var link in evilCutLinks)
+                                        {
+                                            var remapped = CloneEvilLink(link);
+                                            if (remapped.SourceEvent == (short)EventBFBB.Play)
+                                                remapped.SourceEvent = (short)EventBFBB.Run;
+                                            else if (remapped.SourceEvent == (short)EventBFBB.Done)
+                                                remapped.SourceEvent = (short)EventBFBB.Expired;
+                                            timer.Links.Add(remapped);
+                                        }
+                                    },
+                                    legacyTimer =>
+                                    {
+                                        var cutLinks = legacyCutLinks.Select(l => l.Clone()).ToArray();
+                                        for (int i = 0; i < cutLinks.Length; i++)
+                                        {
+                                            if (cutLinks[i].EventReceiveBFBB == EventBFBB.Play)
+                                                cutLinks[i].EventReceiveBFBB = EventBFBB.Run;
+                                            else if (cutLinks[i].EventReceiveBFBB == EventBFBB.Done)
+                                                cutLinks[i].EventReceiveBFBB = EventBFBB.Expired;
+                                        }
+                                        legacyTimer.Links = cutLinks;
+                                    });
                             }
                         }
 
@@ -2753,66 +2820,44 @@ namespace IndustrialPark.Randomizer
                         (cutTimerHost.TryGetEvilHopAsset<TimerAsset>(out _) || cutTimerHost.TryGetLegacyAsset<AssetTIMR>(out _)))
                     {
                         uint cutId = BKDRHash.Calculate("WIN_GAME_CTSNMANAGER");
-                        if (TryGetHost(cutId, out var cutHost))
+                        if (TryGetHost(cutId, out var cutHost) &&
+                            TryGetHostLinksAsEvil(cutHost, out var evilCutLinks) &&
+                            TryGetHostLinksAsLegacy(cutHost, out var legacyCutLinks))
                         {
-                            List<EvilLink> evilCutLinks = cutHost.IsEvilHopBacked && cutHost.TryGetEvilHopAsset(out CutsceneManagerAsset evilCut)
-                                ? evilCut.Links.ToList()
-                                : null;
-                            LegacyLink[] legacyCutLinks = cutHost.TryGetLegacyAsset(out AssetCSNM legacyCut)
-                                ? legacyCut.Links
-                                : null;
+                            MutateHost<TimerAsset, AssetTIMR>(
+                                cutTimerHost,
+                                timer =>
+                                {
+                                    foreach (var link in evilCutLinks)
+                                        timer.Links.Add(CloneEvilLink(link));
 
-                            if (evilCutLinks != null || legacyCutLinks != null)
-                            {
-                                MutateHost<TimerAsset, AssetTIMR>(
-                                    cutTimerHost,
-                                    timer =>
+                                    for (int i = 0; i < timer.Links.Count; i++)
                                     {
-                                        if (evilCutLinks != null)
-                                        {
-                                            foreach (var link in evilCutLinks)
-                                            {
-                                                timer.Links.Add(new EvilLink
-                                                {
-                                                    SourceEvent = link.SourceEvent,
-                                                    DestinationEvent = link.DestinationEvent,
-                                                    DestinationAssetId = link.DestinationAssetId,
-                                                    Params = link.Params,
-                                                    ParamWidgetAssetId = link.ParamWidgetAssetId,
-                                                    CheckAssetId = link.CheckAssetId
-                                                });
-                                            }
-                                        }
+                                        if (timer.Links[i].DestinationEvent == (short)EventBFBB.Preload)
+                                            timer.Links.RemoveAt(i--);
+                                        else if (timer.Links[i].SourceEvent == (short)EventBFBB.Play)
+                                            timer.Links[i].SourceEvent = (short)EventBFBB.Run;
+                                        else if (timer.Links[i].SourceEvent == (short)EventBFBB.Done)
+                                            timer.Links[i].SourceEvent = (short)EventBFBB.Expired;
+                                    }
+                                },
+                                legacyTimer =>
+                                {
+                                    var links = legacyTimer.Links.ToList();
+                                    links.AddRange(legacyCutLinks.Select(l => l.Clone()));
 
-                                        for (int i = 0; i < timer.Links.Count; i++)
-                                        {
-                                            if (timer.Links[i].DestinationEvent == (short)EventBFBB.Preload)
-                                                timer.Links.RemoveAt(i--);
-                                            else if (timer.Links[i].SourceEvent == (short)EventBFBB.Play)
-                                                timer.Links[i].SourceEvent = (short)EventBFBB.Run;
-                                            else if (timer.Links[i].SourceEvent == (short)EventBFBB.Done)
-                                                timer.Links[i].SourceEvent = (short)EventBFBB.Expired;
-                                        }
-                                    },
-                                    legacyTimer =>
+                                    for (int i = 0; i < links.Count; i++)
                                     {
-                                        var links = legacyTimer.Links.ToList();
-                                        if (legacyCutLinks != null)
-                                            links.AddRange(legacyCutLinks);
+                                        if (links[i].EventSendBFBB == EventBFBB.Preload)
+                                            links.RemoveAt(i--);
+                                        else if (links[i].EventReceiveBFBB == EventBFBB.Play)
+                                            links[i].EventReceiveBFBB = EventBFBB.Run;
+                                        else if (links[i].EventReceiveBFBB == EventBFBB.Done)
+                                            links[i].EventReceiveBFBB = EventBFBB.Expired;
+                                    }
 
-                                        for (int i = 0; i < links.Count; i++)
-                                        {
-                                            if (links[i].EventSendBFBB == EventBFBB.Preload)
-                                                links.RemoveAt(i--);
-                                            else if (links[i].EventReceiveBFBB == EventBFBB.Play)
-                                                links[i].EventReceiveBFBB = EventBFBB.Run;
-                                            else if (links[i].EventReceiveBFBB == EventBFBB.Done)
-                                                links[i].EventReceiveBFBB = EventBFBB.Expired;
-                                        }
-
-                                        legacyTimer.Links = links.ToArray();
-                                    });
-                            }
+                                    legacyTimer.Links = links.ToArray();
+                                });
                         }
 
                         return true;
@@ -3510,7 +3555,7 @@ namespace IndustrialPark.Randomizer
             HashSet<PickupReference> powerupsFrom,
             List<uint> powerupsTo,
             bool createBossHints,
-            Dictionary<uint, List<IndustrialPark.Assets.Asset>> tokens,
+            Dictionary<uint, List<AssetHost>> tokens,
             Dictionary<uint, uint> pickEntries)
         {
             if (LevelName == "s005") // mastermind 2
@@ -3613,9 +3658,9 @@ namespace IndustrialPark.Randomizer
                         if (selectedRef.ToString().StartsWith("Token"))
                         {
                             modelAssetId = pickEntries[selectedPickupId];
-                            var assets = tokens[modelAssetId];
-                            foreach (var asset in assets)
-                                AddNewAsset(asset, -1);
+                            var tokenHosts = tokens[modelAssetId];
+                            foreach (var tokenHost in tokenHosts)
+                                AddNewAssetHost(tokenHost, -1);
                         }
                         break;
                 }
@@ -3977,25 +4022,27 @@ namespace IndustrialPark.Randomizer
                 host => host.AssetType == AssetType.Texture &&
                         (!hud || host.AssetName.ToLowerInvariant().Contains("rw3")));
 
-            if (hosts.Count < 2)
-                return false;
-
+            var validHosts = new List<AssetHost>(hosts.Count);
             var datas = new List<byte[]>(hosts.Count);
             foreach (var host in hosts)
             {
                 if (!TryGetPayloadData(host, out var data))
-                    return false;
+                    continue;
+                validHosts.Add(host);
                 datas.Add(data);
             }
 
-            foreach (var host in hosts)
+            if (validHosts.Count < 2)
+                return false;
+
+            foreach (var host in validHosts)
             {
                 int index = random.Next(0, datas.Count);
                 SetPayloadData(host, datas[index]);
                 datas.RemoveAt(index);
             }
 
-            CommitAssetHosts(hosts);
+            CommitAssetHosts(validHosts);
             return true;
         }
 
@@ -4411,6 +4458,201 @@ namespace IndustrialPark.Randomizer
             {
                 ReadFileMethods.treatStuffAsByteArray = false;
             }
+        }
+
+        private bool RandomizeDisco()
+        {
+            var discoHosts = GetHostsByType(AssetType.DiscoFloor);
+            var committed = new List<AssetHost>(discoHosts.Count);
+
+            foreach (var host in discoHosts)
+            {
+                if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out DiscoFloorAsset evilDsco))
+                {
+                    foreach (var state in evilDsco.States)
+                    {
+                        for (int i = 0; i < state.Tiles.Count; i++)
+                            state.Tiles[i] = (DiscoFloorAsset.TileState)random.Next(0, 3);
+                    }
+                    committed.Add(host);
+                }
+                else if (host.TryGetLegacyAsset(out AssetDSCO legacyDsco))
+                {
+                    var patterns = legacyDsco.Patterns;
+                    for (int i = 0; i < patterns.Length; i++)
+                    {
+                        var result = new DiscoTileState[legacyDsco.AmountOfTiles];
+                        for (int j = 0; j < result.Length; j++)
+                            result[j] = (DiscoTileState)random.Next(0, 3);
+                        patterns[i].Pattern = result;
+                    }
+                    committed.Add(host);
+                }
+            }
+
+            CommitAssetHosts(committed);
+            return true;
+        }
+
+        private bool ShuffleLevelModelVertexColors(bool brightColors, bool strongColors)
+        {
+            var hosts = GetHostsWhere(host => host.AssetType == AssetType.JSP && !host.AssetKind.IsJspInfo);
+            bool colored = false;
+            var modifiedHosts = new List<AssetHost>();
+
+            foreach (var host in hosts)
+            {
+                try
+                {
+                    if (!TryGetPayloadData(host, out var data))
+                        continue;
+
+                    var updated = ApplyVertexColorsToRwModel(data, oldColor =>
+                    {
+                        var c = GetRandomColorVector(brightColors, strongColors);
+                        return new Vector4(c.X, c.Y, c.Z, oldColor.W);
+                    });
+
+                    SetPayloadData(host, updated);
+                    modifiedHosts.Add(host);
+                    colored = true;
+                }
+                catch { }
+            }
+
+            CommitAssetHosts(modifiedHosts);
+            return colored;
+        }
+
+        private static byte[] ApplyVertexColorsToRwModel(byte[] data, Func<Vector4, Vector4> getColor)
+        {
+            ReadFileMethods.treatStuffAsByteArray = false;
+            RWSection[] sections = ReadFileMethods.ReadRenderWareFile(data);
+            int renderWareVersion = sections[0].renderWareVersion;
+
+            foreach (RWSection rws in sections)
+            {
+                if (rws is Clump_0010 clump)
+                {
+                    for (int i = 0; i < clump.geometryList.geometryList.Length; i++)
+                    {
+                        var geometry = clump.geometryList.geometryList[i];
+                        if (geometry.geometryStruct.vertexColors != null)
+                        {
+                            for (int j = 0; j < geometry.geometryStruct.vertexColors.Length; j++)
+                            {
+                                var oldColor = geometry.geometryStruct.vertexColors[j];
+                                var newColor = getColor(new Vector4(oldColor.R / 255f, oldColor.G / 255f, oldColor.B / 255f, oldColor.A / 255f));
+                                geometry.geometryStruct.vertexColors[j] = new RenderWareFile.Color(newColor.X, newColor.Y, newColor.Z, newColor.W);
+                            }
+                        }
+                        else
+                        {
+                            foreach (var ex in geometry.geometryExtension.extensionSectionList)
+                            {
+                                if (ex is NativeDataPLG_0510 nativeData)
+                                {
+                                    if (nativeData.nativeDataStruct.nativeDataType == NativeDataType.GameCube)
+                                    {
+                                        var gc = nativeData.nativeDataStruct.nativeData;
+                                        for (int j = 0; j < gc.attr.Length; j++)
+                                        {
+                                            if (gc.attr[j].attr == rwGCNVertexAttribute.rwGCNVA_CLR0)
+                                            {
+                                                var vd = (VertexAttribute<RenderWareFile.Color>)gc.attr[j];
+                                                for (int k = 0; k < vd.entries.Count; k++)
+                                                {
+                                                    var oldColor = vd.entries[k];
+                                                    var newColor = getColor(new Vector4(oldColor.R / 255f, oldColor.G / 255f, oldColor.B / 255f, oldColor.A / 255f));
+                                                    vd.entries[k] = new RenderWareFile.Color(newColor.X, newColor.Y, newColor.Z, newColor.W);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    else if (nativeData.nativeDataStruct.nativeDataType == NativeDataType.PS2)
+                                    {
+                                        var ps2 = nativeData.nativeDataStruct.nativeDataPs2;
+                                        foreach (var batch in ps2.Batches)
+                                            foreach (var cluster in batch.Clusters)
+                                                if (cluster is Cluster<RenderWareFile.Color> clusterColor)
+                                                {
+                                                    for (int k = 0; k < clusterColor.entryList.Count; k++)
+                                                    {
+                                                        var oldColor = clusterColor.entryList[k];
+                                                        var newColor = getColor(new Vector4(oldColor.R / 255f, oldColor.G / 255f, oldColor.B / 255f, oldColor.A / 255f));
+                                                        clusterColor.entryList[k] = new RenderWareFile.Color(newColor.X, newColor.Y, newColor.Z, newColor.W);
+                                                    }
+                                                }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            return ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion);
+        }
+
+        public void GetMonsterTokens(Dictionary<uint, List<AssetHost>> tokens)
+        {
+            if (tokens == null || LevelName == "h003")
+                return;
+
+            var modelHosts = GetHostsWhere(h => h.AssetType == AssetType.Model && h.AssetName.Contains("token"));
+            foreach (var modelHost in modelHosts)
+            {
+                if (!tokens.TryGetValue(modelHost.AssetID, out var list))
+                {
+                    list = new List<AssetHost>();
+                    tokens[modelHost.AssetID] = list;
+                }
+
+                list.Add(modelHost);
+
+                var textureNames = TryGetPayloadData(modelHost, out var data)
+                    ? ExtractRwModelTextureNames(data)
+                    : Array.Empty<string>();
+
+                if (textureNames.Length > 0)
+                {
+                    var textureHosts = GetHostsWhere(
+                        h => h.AssetType == AssetType.Texture &&
+                             textureNames.Any(t => h.AssetName.Contains(t)));
+                    list.AddRange(textureHosts);
+                }
+            }
+        }
+
+        private static string[] ExtractRwModelTextureNames(byte[] data)
+        {
+            var names = new List<string>();
+            try
+            {
+                foreach (RWSection rws in ModelAsRWSections(data, out _, treatStuffAsByteArray: false))
+                {
+                    if (rws is Clump_0010 clump)
+                    {
+                        foreach (Geometry_000F geo in clump.geometryList.geometryList)
+                            if (geo.materialList?.materialList != null)
+                                foreach (Material_0007 mat in geo.materialList.materialList)
+                                    if (mat.texture?.diffuseTextureName != null &&
+                                        !names.Contains(mat.texture.diffuseTextureName.stringString))
+                                        names.Add(mat.texture.diffuseTextureName.stringString);
+                    }
+                    else if (rws is World_000B world)
+                    {
+                        if (world.materialList?.materialList != null)
+                            foreach (Material_0007 mat in world.materialList.materialList)
+                                if (mat.texture?.diffuseTextureName != null &&
+                                    !names.Contains(mat.texture.diffuseTextureName.stringString))
+                                    names.Add(mat.texture.diffuseTextureName.stringString);
+                    }
+                }
+            }
+            catch { }
+
+            return names.ToArray();
         }
 
         #endregion

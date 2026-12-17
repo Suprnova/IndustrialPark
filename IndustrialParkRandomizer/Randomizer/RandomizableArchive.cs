@@ -412,59 +412,12 @@ namespace IndustrialPark.Randomizer
         private static bool ReplacementAllowedAt(string levelName, PickupReference pickup, float x, float y, float z)
             => ReplacementAllowed(levelName, pickup, new Vector3(x, y, z));
 
-        private bool RandomizeDisco()
-        {
-            var assets = (from asset in assetRepository.Assets where asset.assetType == AssetType.DiscoFloor select (AssetDSCO)asset).ToList();
-
-            foreach (var dsco in assets)
-            {
-                var patterns = dsco.Patterns;
-                for (int i = 0; i < patterns.Length; i++)
-                    patterns[i].Pattern = GenerateRandomDiscoPattern(dsco.AmountOfTiles);
-            }
-
-            return true;
-        }
-
-        private DiscoTileState[] GenerateRandomDiscoPattern(int amountOfTiles)
-        {
-            var result = new DiscoTileState[amountOfTiles];
-            for (int i = 0; i < result.Length; i++)
-                result[i] = (DiscoTileState)random.Next(0, 3);
-            return result;
-        }
-
         private static HashSet<string> DontRandomizeKeys = ["b003", "g001", "g007", "g009", "i001", "i003", "i005", "p002", "p003", "p005"];
 
-        private bool ShuffleLevelModelColors(bool brightColors, bool strongColors, bool vertexColors)
-        {
-            if (!vertexColors)
-                return ShuffleLevelModelMaterialColors(brightColors, strongColors);
-
-            var assets = (from asset in assetRepository.Assets
-                          where asset is AssetJSP assetJsp
-                          select (AssetJSP)asset).ToList();
-
-            bool colored = false;
-
-            foreach (var a in assets)
-            {
-                try
-                {
-                    var performOperation = new Func<Vector4, Vector4>((Vector4 oldColor) =>
-                    {
-                        var c = GetRandomColorVector(brightColors, strongColors);
-                        return new Vector4(c.X, c.Y, c.Z, oldColor.W);
-                    });
-
-                    a.ApplyVertexColors(performOperation);
-                    colored = true;
-                }
-                catch { }
-            }
-
-            return colored;
-        }
+        private bool ShuffleLevelModelColors(bool brightColors, bool strongColors, bool vertexColors) =>
+            vertexColors
+                ? ShuffleLevelModelVertexColors(brightColors, strongColors)
+                : ShuffleLevelModelMaterialColors(brightColors, strongColors);
 
         public void ImportNpcFile(NpcType_BFBB npcType)
         {
@@ -894,8 +847,6 @@ namespace IndustrialPark.Randomizer
             }
         }
 
-        public List<AssetPORT> ValidWarps(List<string> toSkip) => assetRepository.Assets.OfType<AssetPORT>().Where(port => !IsWarpToSameLevel(LevelName, port.DestinationLevel) && !PortInToSkip(Game, LevelName, port, toSkip)).ToList();
-
         public bool ShouldFillWithUnique(List<string> items)
         {
             if (items.Count == 0)
@@ -938,22 +889,6 @@ namespace IndustrialPark.Randomizer
                 shuffled |= RandomizeSounds(settings.Mix_Sound_Types);
 
             return shuffled;
-        }
-
-        public void GetMonsterTokens(Dictionary<uint, List<Asset>> tokens)
-        {
-            if (LevelName == "h003")
-                return;
-
-            var models = assetRepository.Assets.OfType<AssetMODL>().Where(a => a.assetName.Contains("token")).ToList();
-            foreach (var model in models)
-            {
-                if (!tokens.ContainsKey(model.assetID))
-                    tokens[model.assetID] = new List<Asset>();
-                tokens[model.assetID].Add(model);
-                var textures = assetRepository.Assets.OfType<AssetRWTX>().Where(a => model.Textures.Any(t => a.assetName.Contains(t)));
-                tokens[model.assetID].AddRange(textures);
-            }
         }
     }
 }
