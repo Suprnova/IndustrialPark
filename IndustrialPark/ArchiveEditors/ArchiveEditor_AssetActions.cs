@@ -132,7 +132,7 @@ public partial class ArchiveEditor
     {
         var template = (AssetTemplate)((ToolStripItem)sender).Tag;
         Vector3 Position = Program.Renderer.Camera.Position + 3 * Program.Renderer.Camera.Forward;
-        PlaceTemplate(template, Position);
+        PlaceTemplateHosts(template, Position);
     }
 
     private void ToolStripMenuItem_CreateGroup_Click(object sender, EventArgs e)
@@ -195,11 +195,17 @@ public partial class ArchiveEditor
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
     }
 
-    private bool AddMultipleAssetHosts(IEnumerable<AssetHost> hosts, bool replaceExisting = false)
+    private bool AddMultipleAssetHosts(IEnumerable<AssetHost> hosts, bool replaceExisting = false) =>
+        AddMultipleAssetHosts(hosts, replaceExisting, out _);
+
+    private bool AddMultipleAssetHosts(IEnumerable<AssetHost> hosts, bool replaceExisting, out List<AssetHost> addedHosts)
     {
         var hostList = hosts.ToList();
         if (!ConfirmAssetTypes(hostList.Select(host => host.AssetKind)))
+        {
+            addedHosts = null;
             return false;
+        }
 
         List<AssetHost> result;
         using (BeginTransactionScope())
@@ -209,6 +215,7 @@ public partial class ArchiveEditor
 
         SetSelectedHosts(result);
         refreshCoordinator.SkipNextSelectionRefresh = result.Count != 0;
+        addedHosts = result;
         return true;
     }
 
@@ -364,10 +371,10 @@ public partial class ArchiveEditor
             return null;
         }
 
-        if (placement.Hosts == null || !AddMultipleAssetHosts(placement.Hosts))
+        if (placement.Hosts == null || !AddMultipleAssetHosts(placement.Hosts, replaceExisting: false, out List<AssetHost> addedHosts))
             return null;
 
-        return placement.Hosts;
+        return addedHosts;
     }
 
     public List<Asset> PlaceTemplate(AssetTemplate template, Vector3 position) =>

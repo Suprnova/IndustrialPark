@@ -406,32 +406,42 @@ public class Archive
 
         foreach (AssetHost host in hosts)
         {
+            var current = host;
             try
             {
-                if (ContainsAsset(host.AssetID))
+                if (ContainsAsset(current.AssetID))
                 {
                     if (overwrite)
                     {
-                        RemoveAsset(host.AssetID);
+                        RemoveAsset(current.AssetID);
                     }
                     else
                     {
-                        var assetName = AssetService.GetUniqueAssetName(host.AssetName, host.AssetID, false, false, ContainsAsset);
-                        host.AssetName = assetName;
-                        host.AssetID = new AssetID(assetName);
+                        var assetName = AssetService.GetUniqueAssetName(current.AssetName, current.AssetID, false, false, ContainsAsset);
+                        current.AssetName = assetName;
+                        current.AssetID = new AssetID(assetName);
                     }
                 }
 
-                AddNewAssetHost(host, layerIndex);
+                if (!current.IsEvilHopBacked && current.LegacyAsset != null && EvilHopStoragePolicy.IsOptInKind(current.AssetKind))
+                {
+                    var record = current.ToAssetRecord(Game, Platform);
+                    if (EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, Game, Platform))
+                    {
+                        current = CreateAssetHostForStorage(record, testBuild: false, out _);
+                    }
+                }
 
-                if (host.LegacyAsset is AssetSound sound)
+                AddNewAssetHost(current, layerIndex);
+
+                if (current.LegacyAsset is AssetSound sound)
                     SoundManager.AddToSoundInfo(sound);
 
-                result.Add(host);
+                result.Add(current);
             }
             catch (Exception ex)
             {
-                Host.Prompts.ShowMessage($"Unable to add asset [{host.AssetID:X8}] {host.AssetName}: {ex.Message}");
+                Host.Prompts.ShowMessage($"Unable to add asset [{current.AssetID:X8}] {current.AssetName}: {ex.Message}");
             }
         }
 
@@ -530,6 +540,22 @@ public class Archive
     private AssetHost CreateAssetHostForStorage(AssetRecord record, bool testBuild, out AssetError error) =>
         CreateAssetHostForStorage(record, session.Game, session.Platform, testBuild, out error);
 
+    internal static AssetHost CreateAssetHostForStorage(Asset legacyAsset, GameVersion game, Platform platform)
+    {
+        ArgumentNullException.ThrowIfNull(legacyAsset);
+
+        if (!EvilHopStoragePolicy.IsOptInKind(legacyAsset.AssetKind))
+            return AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment);
+
+        legacyAsset.SetGame(game);
+        var record = AssetService.BuildAssetRecord(legacyAsset, platform);
+        if (!EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, game, platform))
+            return AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment);
+
+        var host = CreateAssetHostForStorage(record, game, platform, testBuild: false, out _);
+        return host.IsEvilHopBacked ? host : AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment);
+    }
+
     internal static AssetHost CreateAssetHostForStorage(
         AssetRecord record,
         GameVersion defaultGame,
@@ -542,6 +568,12 @@ public class Archive
         var normalized = record.Game == resolvedGame && record.Platform == resolvedPlatform
             ? record
             : record with { Game = resolvedGame, Platform = resolvedPlatform };
+
+        if ((normalized.Data == null || normalized.Data.Length == 0)
+            && EvilHopStoragePolicy.TryCreateDefaultEvilHopRecord(normalized, resolvedGame, resolvedPlatform, out var defaultRecord))
+        {
+            normalized = defaultRecord;
+        }
 
         if (EvilHopStoragePolicy.ShouldStoreAsEvilHop(normalized, resolvedGame, resolvedPlatform)
             && normalized.Data is { Length: > 0 })
