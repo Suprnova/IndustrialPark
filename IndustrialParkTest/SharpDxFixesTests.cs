@@ -4,6 +4,7 @@ using IndustrialPark.Assets;
 using RenderWareFile;
 using SharpDX;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Xunit;
@@ -303,21 +304,21 @@ public class SharpDxFixesTests
     [Fact]
     public void RenderWareModelFile_AddToMeshListNull_PreservesMeshListSlotsWithoutPollutingCompleteMeshList()
     {
-        RenderWareModelFile.completeMeshList.Remove(null);
+        var meshRegistry = new HashSet<SharpMesh>();
 
-        using var model = new RenderWareModelFile(null, Array.Empty<RWSection>());
+        using var model = new RenderWareModelFile(null, Array.Empty<RWSection>(), meshRegistry: meshRegistry);
         model.AddToMeshList(null);
         model.AddToMeshList(null);
 
         Assert.Equal(2, model.meshList.Count);
         Assert.Null(model.meshList[0]);
         Assert.Null(model.meshList[1]);
-        Assert.DoesNotContain(null, RenderWareModelFile.completeMeshList);
+        Assert.DoesNotContain(null, meshRegistry);
 
         model.Dispose();
         model.Dispose();
 
         Assert.Empty(model.meshList);
-        Assert.DoesNotContain(null, RenderWareModelFile.completeMeshList);
+        Assert.DoesNotContain(null, meshRegistry);
     }
 }

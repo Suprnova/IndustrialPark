@@ -35,7 +35,6 @@ namespace IndustrialPark.Gizmos
     public abstract class GizmoBase
     {
         public static bool UseCones = true;
-        public static SharpDX.Direct3D11.Buffer VertexBuffer;
 
         private static readonly ShapeGeometry DefaultConeShape = WidgetShapes.Cone();
         private static readonly ShapeGeometry DefaultPyramidShape = WidgetShapes.Pyramid();

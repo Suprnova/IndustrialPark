@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using HipHopFile;
 using IndustrialPark;
+using IndustrialPark.Assets;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using SharpDX;
@@ -25,6 +26,29 @@ namespace IndustrialParkTest
             {
                 NativePointer = IntPtr.Zero;
             }
+        }
+
+        private sealed class FakeRenderContext : IRenderContext
+        {
+            public SharpDevice Device { get; set; }
+            public ShaderResourceView WhiteDefault { get; set; }
+            public ITextureProvider TextureProvider { get; set; }
+            public ISet<SharpMesh> TrackedMeshes { get; } = new HashSet<SharpMesh>();
+            public AssetFOG Fog { get; set; }
+            public SharpMesh Cone { get; set; }
+            public SharpMesh Pyramid { get; set; }
+            public SharpMesh Torus { get; set; }
+            public SharpMesh Cube { get; set; }
+            public List<Vector3> ConeVertices { get; set; }
+            public List<Triangle> ConeTriangles { get; set; }
+            public List<Vector3> PyramidVertices { get; set; }
+            public List<Triangle> PyramidTriangles { get; set; }
+            public List<Vector3> TorusVertices { get; set; }
+            public List<Triangle> TorusTriangles { get; set; }
+            public List<Vector3> CubeVertices { get; set; }
+            public List<Triangle> CubeTriangles { get; set; }
+            public void CalculateTransformation(IRenderableAsset asset) { }
+            public void SetupAsset(ISetupableAsset asset) { }
         }
 
         private static Frame CreateFrame(float tx, float ty, float tz, float m11 = 1f, float m22 = 1f, float m33 = 1f)
@@ -274,7 +298,8 @@ namespace IndustrialParkTest
         [Fact]
         public void TextureManager_SecondarySrvs_RefreshAcrossReplaceBatchAndReapply()
         {
-            var manager = new TextureManager();
+            var renderContext = new FakeRenderContext();
+            var manager = new TextureManager(renderContext, () => []);
             using var lightmapV1 = new FakeShaderResourceView(301);
             using var lightmapV2 = new FakeShaderResourceView(302);
             using var dualV1 = new FakeShaderResourceView(303);
@@ -299,7 +324,7 @@ namespace IndustrialParkTest
                 .GetProperty(nameof(SharpMesh.SubSets), BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
                 .SetValue(mesh, new List<SharpSubSet> { subset });
 
-            RenderWareModelFile.completeMeshList.Add(mesh);
+            renderContext.TrackedMeshes.Add(mesh);
             try
             {
                 // Direct ReplaceTexture resolves missing secondary SRVs
@@ -338,7 +363,7 @@ namespace IndustrialParkTest
             }
             finally
             {
-                RenderWareModelFile.completeMeshList.Remove(mesh);
+                renderContext.TrackedMeshes.Remove(mesh);
             }
         }
 

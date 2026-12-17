@@ -1,7 +1,8 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using SharpDX.Direct3D11;
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
 using System.Linq;
@@ -137,18 +138,32 @@ namespace IndustrialPark.Assets
         private SharpDX.Direct3D11.Buffer vertexBuffer;
         private int vertexCount;
 
+        private List<SharpDX.Direct3D11.Buffer> registeredBufferList;
+
+        internal void AttachVertexBufferForTest(SharpDX.Direct3D11.Buffer buffer, List<SharpDX.Direct3D11.Buffer> bufferList, int count = 2)
+        {
+            Dispose();
+            vertexBuffer = buffer;
+            registeredBufferList = bufferList;
+            vertexCount = count;
+            if (buffer != null && bufferList != null && !bufferList.Contains(buffer))
+                bufferList.Add(buffer);
+        }
+
         public void Setup(SharpRenderer renderer)
         {
-            renderer.completeVertexBufferList.Remove(vertexBuffer);
-            if (vertexBuffer != null)
-                vertexBuffer.Dispose();
+            Dispose();
+
+            if (_points == null || _points.Length == 0)
+                return;
 
             var vertices = new Vector3[_points.Length];
             for (int i = 0; i < vertices.Length; i++)
                 vertices[i] = _points[i];
 
             vertexBuffer = SharpDX.Direct3D11.Buffer.Create(renderer.device.Device, BindFlags.VertexBuffer, vertices);
-            renderer.completeVertexBufferList.Add(vertexBuffer);
+            registeredBufferList = renderer.completeVertexBufferList;
+            registeredBufferList.Add(vertexBuffer);
             vertexCount = _points.Length;
         }
 
@@ -164,8 +179,14 @@ namespace IndustrialPark.Assets
             return renderer.frustum.Intersects(ref boundingBox);
         }
 
-        public void Draw(SharpRenderer renderer) => renderer.DrawSpline(vertexBuffer, vertexCount, Matrix.Identity,
+        public void Draw(SharpRenderer renderer)
+        {
+            if (vertexBuffer == null || vertexCount == 0)
+                return;
+
+            renderer.DrawSpline(vertexBuffer, vertexCount, Matrix.Identity,
                 isSelected ? renderer.selectedObjectColor : Color.YellowGreen.ToVector4(), false);
+        }
 
         public void CalculateTransformation(SharpRenderer renderer)
         {
@@ -195,7 +216,18 @@ namespace IndustrialPark.Assets
 
         public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
 
-        public void Dispose() => vertexBuffer.Dispose();
+        public void Dispose()
+        {
+            if (vertexBuffer != null)
+            {
+                registeredBufferList?.Remove(vertexBuffer);
+                vertexBuffer.Dispose();
+                vertexBuffer = null;
+            }
+
+            registeredBufferList = null;
+            vertexCount = 0;
+        }
 
         [Browsable(false)]
         public bool SpecialBlendMode(SharpRenderer renderer) => false;

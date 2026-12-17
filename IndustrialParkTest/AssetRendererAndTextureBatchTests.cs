@@ -38,6 +38,7 @@ public class AssetRendererAndTextureBatchTests
         public SharpDevice Device { get; set; }
         public ShaderResourceView WhiteDefault { get; set; }
         public ITextureProvider TextureProvider { get; set; }
+        public ISet<SharpMesh> TrackedMeshes { get; } = new HashSet<SharpMesh>();
         public AssetFOG Fog { get; set; }
 
         public SharpMesh Cone { get; set; }
@@ -478,7 +479,7 @@ public class AssetRendererAndTextureBatchTests
         };
         var mesh = CreateMeshWithSubSet(subset);
 
-        RenderWareModelFile.completeMeshList.Add(mesh);
+        renderContext.TrackedMeshes.Add(mesh);
         try
         {
             manager.ReplaceTexture("batch_diffuse", diffuseTex);
@@ -538,7 +539,7 @@ public class AssetRendererAndTextureBatchTests
         }
         finally
         {
-            RenderWareModelFile.completeMeshList.Remove(mesh);
+            renderContext.TrackedMeshes.Remove(mesh);
         }
     }
 
@@ -554,7 +555,7 @@ public class AssetRendererAndTextureBatchTests
         var subset = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "single_tex");
         var mesh = CreateMeshWithSubSet(subset);
 
-        RenderWareModelFile.completeMeshList.Add(mesh);
+        renderContext.TrackedMeshes.Add(mesh);
         try
         {
             manager.ReplaceTexture("single_tex", singleTex);
@@ -570,7 +571,7 @@ public class AssetRendererAndTextureBatchTests
         }
         finally
         {
-            RenderWareModelFile.completeMeshList.Remove(mesh);
+            renderContext.TrackedMeshes.Remove(mesh);
         }
     }
 
@@ -588,7 +589,7 @@ public class AssetRendererAndTextureBatchTests
         var subset = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "tex_b");
         var mesh = CreateMeshWithSubSet(subset);
 
-        RenderWareModelFile.completeMeshList.Add(mesh);
+        renderContext.TrackedMeshes.Add(mesh);
         try
         {
             // Register sharedView under two names so removing one must not dispose it.
@@ -612,7 +613,7 @@ public class AssetRendererAndTextureBatchTests
         }
         finally
         {
-            RenderWareModelFile.completeMeshList.Remove(mesh);
+            renderContext.TrackedMeshes.Remove(mesh);
         }
     }
 }

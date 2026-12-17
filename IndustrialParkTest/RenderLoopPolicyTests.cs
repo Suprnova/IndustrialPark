@@ -209,4 +209,131 @@ public class RenderLoopPolicyTests
         Assert.Equal(DxgiDeviceLossKind.DeviceRemoved, renderer.DeviceLossReason);
         Assert.Single(notifications);
     }
+
+    [Fact]
+    public void ComputeRecoveryBackoffMs_ExponentiallyBacksOffAndCaps()
+    {
+        Assert.Equal(250, RenderLoopPolicy.ComputeRecoveryBackoffMs(0));
+        Assert.Equal(500, RenderLoopPolicy.ComputeRecoveryBackoffMs(1));
+        Assert.Equal(1000, RenderLoopPolicy.ComputeRecoveryBackoffMs(2));
+        Assert.Equal(2000, RenderLoopPolicy.ComputeRecoveryBackoffMs(3));
+        Assert.Equal(4000, RenderLoopPolicy.ComputeRecoveryBackoffMs(4));
+        Assert.Equal(4000, RenderLoopPolicy.ComputeRecoveryBackoffMs(10));
+        Assert.Equal(250, RenderLoopPolicy.ComputeRecoveryBackoffMs(-3));
+    }
+
+    [Fact]
+    public void DeviceRecoveryTransitions_AdvanceFromActiveToRecoveringThenFailedOrRecovered()
+    {
+        var initial = DeviceRecoverySnapshot.Active;
+        Assert.False(initial.IsDeviceLost);
+
+        // None loss kind is a no-op
+        Assert.Equal(initial, RenderLoopPolicy.BeginDeviceRecovery(initial, DxgiDeviceLossKind.None));
+
+        // Begin recovery from Active
+        var recovering = RenderLoopPolicy.BeginDeviceRecovery(initial, DxgiDeviceLossKind.DeviceRemoved, maxAttempts: 3, initialDelayMs: 250);
+        Assert.Equal(DeviceRecoveryState.Recovering, recovering.State);
+        Assert.Equal(DxgiDeviceLossKind.DeviceRemoved, recovering.DeviceLossKind);
+        Assert.Equal(0, recovering.AttemptCount);
+        Assert.Equal(3, recovering.MaxAttempts);
+        Assert.Equal(250, recovering.NextRetryDelayMs);
+        Assert.True(recovering.IsDeviceLost);
+
+        // Calling BeginDeviceRecovery while already recovering is idempotent
+        var duplicate = RenderLoopPolicy.BeginDeviceRecovery(recovering, DxgiDeviceLossKind.DeviceReset, maxAttempts: 5);
+        Assert.Equal(recovering, duplicate);
+
+        // Failed attempt 1 -> Recovering with increased backoff
+        var afterFail1 = RenderLoopPolicy.ApplyRecoveryAttemptResult(recovering, succeeded: false, initialDelayMs: 250, maxDelayMs: 4000);
+        Assert.Equal(DeviceRecoveryState.Recovering, afterFail1.State);
+        Assert.Equal(1, afterFail1.AttemptCount);
+        Assert.Equal(500, afterFail1.NextRetryDelayMs);
+
+        // Failed attempt 2 -> Recovering with 1000ms backoff
+        var afterFail2 = RenderLoopPolicy.ApplyRecoveryAttemptResult(afterFail1, succeeded: false, initialDelayMs: 250, maxDelayMs: 4000);
+        Assert.Equal(DeviceRecoveryState.Recovering, afterFail2.State);
+        Assert.Equal(2, afterFail2.AttemptCount);
+        Assert.Equal(1000, afterFail2.NextRetryDelayMs);
+
+        // Failed attempt 3 (maxAttempts reached) -> RecoveryFailed
+        var failed = RenderLoopPolicy.ApplyRecoveryAttemptResult(afterFail2, succeeded: false, initialDelayMs: 250, maxDelayMs: 4000);
+        Assert.Equal(DeviceRecoveryState.RecoveryFailed, failed.State);
+        Assert.Equal(DxgiDeviceLossKind.DeviceRemoved, failed.DeviceLossKind);
+        Assert.Equal(3, failed.AttemptCount);
+        Assert.Null(failed.NextRetryDelayMs);
+        Assert.True(failed.IsDeviceLost);
+
+        // Manual recovery resets attempt count and schedules immediate retry
+        var manual = RenderLoopPolicy.RequestManualRecovery(failed, maxAttempts: 5);
+        Assert.Equal(DeviceRecoveryState.Recovering, manual.State);
+        Assert.Equal(DxgiDeviceLossKind.DeviceRemoved, manual.DeviceLossKind);
+        Assert.Equal(0, manual.AttemptCount);
+        Assert.Equal(5, manual.MaxAttempts);
+        Assert.Equal(0, manual.NextRetryDelayMs);
+
+        // Successful attempt returns to Active
+        var active = RenderLoopPolicy.ApplyRecoveryAttemptResult(manual, succeeded: true);
+        Assert.Equal(DeviceRecoveryState.Active, active.State);
+        Assert.Equal(DxgiDeviceLossKind.None, active.DeviceLossKind);
+        Assert.Equal(0, active.AttemptCount);
+        Assert.Null(active.NextRetryDelayMs);
+        Assert.False(active.IsDeviceLost);
+    }
+
+    [Fact]
+    public void RequestManualRecovery_FromActive_DefaultsReasonToDeviceReset()
+    {
+        var manual = RenderLoopPolicy.RequestManualRecovery(DeviceRecoverySnapshot.Active);
+        Assert.Equal(DeviceRecoveryState.Recovering, manual.State);
+        Assert.Equal(DxgiDeviceLossKind.DeviceReset, manual.DeviceLossKind);
+        Assert.Equal(0, manual.AttemptCount);
+        Assert.Equal(0, manual.NextRetryDelayMs);
+    }
+
+    [Fact]
+    public void ShouldAttemptRecovery_AndComputeNextWakeupDelayMs_RespectRecoveryStateAndBackoff()
+    {
+        var recovering = new DeviceRecoverySnapshot(
+            DeviceRecoveryState.Recovering,
+            DxgiDeviceLossKind.DeviceReset,
+            AttemptCount: 1,
+            MaxAttempts: 5,
+            NextRetryDelayMs: 500);
+
+        Assert.False(RenderLoopPolicy.ShouldAttemptRecovery(DeviceRecoverySnapshot.Active, isWindowPaused: false, elapsedSinceLastAttemptMs: 1000));
+        Assert.False(RenderLoopPolicy.ShouldAttemptRecovery(recovering, isWindowPaused: true, elapsedSinceLastAttemptMs: 1000));
+        Assert.False(RenderLoopPolicy.ShouldAttemptRecovery(recovering, isWindowPaused: false, elapsedSinceLastAttemptMs: 499));
+        Assert.True(RenderLoopPolicy.ShouldAttemptRecovery(recovering, isWindowPaused: false, elapsedSinceLastAttemptMs: 500));
+
+        // While recovering and visible: remaining backoff delay, then 0 when due
+        Assert.Equal(300, RenderLoopPolicy.ComputeNextWakeupDelayMs(recovering, isWindowPaused: false, isOccluded: false, elapsedSinceLastEventMs: 200));
+        Assert.Equal(0, RenderLoopPolicy.ComputeNextWakeupDelayMs(recovering, isWindowPaused: false, isOccluded: false, elapsedSinceLastEventMs: 500));
+
+        // While recovering and window paused: coarse poll interval
+        Assert.Equal(RenderLoopPolicy.PausedPollIntervalMs, RenderLoopPolicy.ComputeNextWakeupDelayMs(recovering, isWindowPaused: true, isOccluded: false, elapsedSinceLastEventMs: 0));
+
+        // RecoveryFailed stops wakeups
+        var failed = new DeviceRecoverySnapshot(DeviceRecoveryState.RecoveryFailed, DxgiDeviceLossKind.DeviceRemoved, 5, 5, null);
+        Assert.Null(RenderLoopPolicy.ComputeNextWakeupDelayMs(failed, isWindowPaused: false, isOccluded: false, elapsedSinceLastEventMs: 0));
+
+        // Active delegates to normal wakeup logic
+        Assert.Equal(0, RenderLoopPolicy.ComputeNextWakeupDelayMs(DeviceRecoverySnapshot.Active, isWindowPaused: false, isOccluded: false, elapsedSinceLastEventMs: 0));
+    }
+
+    [Fact]
+    public void GetRecoveryStatusMessage_ReflectsStateReasonAndAttemptCount()
+    {
+        Assert.Equal(string.Empty, RenderLoopPolicy.GetRecoveryStatusMessage(DeviceRecoverySnapshot.Active));
+
+        var recovering = new DeviceRecoverySnapshot(DeviceRecoveryState.Recovering, DxgiDeviceLossKind.DeviceReset, 1, 5, 500);
+        string recoveringMsg = RenderLoopPolicy.GetRecoveryStatusMessage(recovering);
+        Assert.Contains("DXGI_ERROR_DEVICE_RESET", recoveringMsg);
+        Assert.Contains("2/5", recoveringMsg);
+
+        var failed = new DeviceRecoverySnapshot(DeviceRecoveryState.RecoveryFailed, DxgiDeviceLossKind.DeviceRemoved, 5, 5, null);
+        string failedMsg = RenderLoopPolicy.GetRecoveryStatusMessage(failed);
+        Assert.Contains("DXGI_ERROR_DEVICE_REMOVED", failedMsg);
+        Assert.Contains("Reset 3D Device", failedMsg);
+    }
 }
