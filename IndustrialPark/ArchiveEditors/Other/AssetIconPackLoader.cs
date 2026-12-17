@@ -131,8 +131,8 @@ public sealed class AssetIconPackLoader : IDisposable
         if (hasImageKey(legacyKey))
             return legacyKey;
 
-        string canonicalKey = LegacyAssetNameTable.GetCanonicalName(assetKind);
-        if (hasImageKey(canonicalKey))
+        if (LegacyAssetNameTable.TryGetUnambiguousCanonicalName(assetKind, out string canonicalKey)
+            && hasImageKey(canonicalKey))
             return canonicalKey;
 
         return hasImageKey("Default") ? "Default" : null;

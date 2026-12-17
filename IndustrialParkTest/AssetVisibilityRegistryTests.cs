@@ -137,6 +137,101 @@ public class AssetVisibilityRegistryTests
     }
 
     [Fact]
+    public void LegacyAssetNameTable_TryGetUnambiguousCanonicalName_BlocksAllFiveCollidingPairsAndAllowsNonColliding()
+    {
+        // All five colliding canonical names belong to a different AssetKind as its legacy name.
+        Assert.False(LegacyAssetNameTable.TryGetUnambiguousCanonicalName(AssetType.NPC, out string npcCanonical));
+        Assert.Null(npcCanonical);
+
+        Assert.False(LegacyAssetNameTable.TryGetUnambiguousCanonicalName(AssetType.Villain, out string villainCanonical));
+        Assert.Null(villainCanonical);
+
+        Assert.False(LegacyAssetNameTable.TryGetUnambiguousCanonicalName(DynamicKind.Flythrough, out string flythroughCanonical));
+        Assert.Null(flythroughCanonical);
+
+        Assert.False(LegacyAssetNameTable.TryGetUnambiguousCanonicalName(DynamicKind.Hangable, out string hangableCanonical));
+        Assert.Null(hangableCanonical);
+
+        Assert.False(LegacyAssetNameTable.TryGetUnambiguousCanonicalName(DynamicKind.Turret, out string turretCanonical));
+        Assert.Null(turretCanonical);
+
+        // Non-colliding canonical names remain usable.
+        Assert.True(LegacyAssetNameTable.TryGetUnambiguousCanonicalName(AssetType.UI, out string uiCanonical));
+        Assert.Equal("UI", uiCanonical);
+
+        Assert.True(LegacyAssetNameTable.TryGetUnambiguousCanonicalName(AssetType.SoundFX, out string sfxCanonical));
+        Assert.Equal("SoundFX", sfxCanonical);
+
+        Assert.True(LegacyAssetNameTable.TryGetUnambiguousCanonicalName(DynamicKind.Teleport, out string teleportCanonical));
+        Assert.Equal("Teleport", teleportCanonical);
+
+        Assert.True(LegacyAssetNameTable.TryGetUnambiguousCanonicalName(AssetType.Fly, out string flyCanonical));
+        Assert.Equal("Fly", flyCanonical);
+
+        Assert.True(LegacyAssetNameTable.TryGetUnambiguousCanonicalName(AssetType.Hangable, out string assetHangableCanonical));
+        Assert.Equal("Hangable", assetHangableCanonical);
+
+        Assert.True(LegacyAssetNameTable.TryGetUnambiguousCanonicalName(DynamicKind.EnemySBTurret, out string enemyTurretCanonical));
+        Assert.Equal("EnemySBTurret", enemyTurretCanonical);
+    }
+
+    [Fact]
+    public void LegacyAssetVisibilityRegistry_ImportDontRenderFlags_DoesNotCrossReadCollidingCanonicalKeys()
+    {
+        var state = new Dictionary<AssetKind, bool>
+        {
+            [AssetType.NPC] = false,
+            [AssetType.Villain] = false,
+            [DynamicKind.Flythrough] = false,
+            [DynamicKind.Hangable] = false,
+            [DynamicKind.Turret] = false,
+            [AssetType.UI] = true,
+            [DynamicKind.Teleport] = true,
+        };
+
+        var accessors = state.Keys.ToDictionary(
+            kind => kind,
+            kind => ((Func<bool>)(() => state[kind]), (Action<bool>)(v => state[kind] = v)));
+        var registry = new LegacyAssetVisibilityRegistry(accessors);
+
+        // Each colliding kind's own legacy key is omitted, while the colliding canonical name is present as false.
+        // Non-colliding canonical keys ("UI", "Teleport") are also present as false and should still apply.
+        registry.ImportDontRenderFlags(new Dictionary<string, bool>
+        {
+            ["NPC"] = false,
+            ["Flythrough"] = false,
+            ["Hangable"] = false,
+            ["Turret"] = false,
+            ["UI"] = false,
+            ["Teleport"] = false,
+        }, defaultHidden: true);
+
+        // AssetType.Villain owns legacy "NPC", so it reads false; AssetType.NPC must NOT read "NPC" and falls back to defaultHidden (true).
+        Assert.False(state[AssetType.Villain]);
+        Assert.True(state[AssetType.NPC]);
+
+        // All three DYNA colliding kinds must fall back to defaultHidden (true) instead of reading another kind's legacy entry.
+        Assert.True(state[DynamicKind.Flythrough]);
+        Assert.True(state[DynamicKind.Hangable]);
+        Assert.True(state[DynamicKind.Turret]);
+
+        // Non-colliding canonical fallbacks still work.
+        Assert.False(state[AssetType.UI]);
+        Assert.False(state[DynamicKind.Teleport]);
+
+        // Verify the reverse direction of the NPC/Villain swap: only "Villain" (legacy for AssetType.NPC) is present.
+        state[AssetType.NPC] = true;
+        state[AssetType.Villain] = false;
+        registry.ImportDontRenderFlags(new Dictionary<string, bool>
+        {
+            ["Villain"] = false,
+        }, defaultHidden: true);
+
+        Assert.False(state[AssetType.NPC]);
+        Assert.True(state[AssetType.Villain]);
+    }
+
+    [Fact]
     public void MenuToolTipConfigurator_AbsentOrNullToolTip_DegradesGracefullyWithoutThrowing()
     {
         RunOnSta(() =>
