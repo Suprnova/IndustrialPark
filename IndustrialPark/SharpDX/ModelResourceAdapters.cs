@@ -1,11 +1,8 @@
-using EvilHop.Assets;
-using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using RenderWareFile;
 using SharpDX;
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 
 namespace IndustrialPark;
 
@@ -240,251 +237,132 @@ public sealed class MinfModelResourceAdapter : IModelResourceAdapter
         return adapters;
     }
 
-    public void Draw(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected)
+    public void Draw(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected) =>
+        Draw(renderer, world, color, uvAnimOffset, isSelected, visited: null);
+
+    void IModelResourceAdapter.Draw(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected, HashSet<uint> visited) =>
+        Draw(renderer, world, color, uvAnimOffset, isSelected, visited);
+
+    internal void Draw(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected, HashSet<uint> visited)
     {
-        bool noneDrawn = true;
-        var references = minf.References;
-        if (references != null && references.Length > 0)
+        visited ??= new HashSet<uint>();
+        if (!visited.Add(AssetID))
+            return;
+
+        try
         {
-            if (AssetMINF.drawOnlyFirst || references.Length == 1)
+            bool noneDrawn = true;
+            var references = minf.References;
+            if (references != null && references.Length > 0)
             {
-                var modelAdapter = ResolvePrimaryModelAdapter(renderer?.Assets);
-                if (modelAdapter != null)
+                if (AssetMINF.drawOnlyFirst || references.Length == 1)
                 {
-                    modelAdapter.Draw(renderer, world, color, uvAnimOffset, isSelected || minf.isSelected);
-                    noneDrawn = false;
-                }
-            }
-            else
-            {
-                var adapters = ResolveAllModelAdapters(renderer?.Assets);
-                for (int i = 0; i < adapters.Length; i++)
-                {
-                    var modelAdapter = adapters[i];
-                    if (modelAdapter != null)
+                    var modelAdapter = ResolvePrimaryModelAdapter(renderer?.Assets);
+                    if (modelAdapter != null && !visited.Contains(modelAdapter.AssetID))
                     {
-                        modelAdapter.Draw(renderer, world, color, uvAnimOffset, isSelected || minf.isSelected);
+                        modelAdapter.Draw(renderer, world, color, uvAnimOffset, isSelected || minf.isSelected, visited);
                         noneDrawn = false;
                     }
                 }
+                else
+                {
+                    var adapters = ResolveAllModelAdapters(renderer?.Assets);
+                    for (int i = 0; i < adapters.Length; i++)
+                    {
+                        var modelAdapter = adapters[i];
+                        if (modelAdapter != null && !visited.Contains(modelAdapter.AssetID))
+                        {
+                            modelAdapter.Draw(renderer, world, color, uvAnimOffset, isSelected || minf.isSelected, visited);
+                            noneDrawn = false;
+                        }
+                    }
+                }
             }
+            if (noneDrawn && renderer?.device != null)
+                renderer.DrawCube(world, isSelected || minf.isSelected);
         }
-        if (noneDrawn)
-            renderer?.DrawCube(world, isSelected || minf.isSelected);
+        finally
+        {
+            visited.Remove(AssetID);
+        }
     }
 
     public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) =>
-        ResolvePrimaryModelAdapter(rendererA)?.GetRenderWareModelFile(rendererA);
+        GetRenderWareModelFile(rendererA, visited: null);
 
-    public bool SpecialBlendMode(SharpRenderer renderer)
+    RenderWareModelFile IModelResourceAdapter.GetRenderWareModelFile(AssetRenderer rendererA, HashSet<uint> visited) =>
+        GetRenderWareModelFile(rendererA, visited);
+
+    internal RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA, HashSet<uint> visited)
     {
-        var modelAdapter = ResolvePrimaryModelAdapter(renderer?.Assets);
-        return modelAdapter != null && modelAdapter.SpecialBlendMode(renderer);
+        if (rendererA == null)
+            return null;
+
+        visited ??= new HashSet<uint>();
+        if (!visited.Add(AssetID))
+            return null;
+
+        try
+        {
+            var modelAdapter = ResolvePrimaryModelAdapter(rendererA);
+            return modelAdapter != null
+                ? modelAdapter.GetRenderWareModelFile(rendererA, visited)
+                : null;
+        }
+        finally
+        {
+            visited.Remove(AssetID);
+        }
+    }
+
+    public bool SpecialBlendMode(SharpRenderer renderer) =>
+        SpecialBlendMode(renderer, visited: null);
+
+    bool IModelResourceAdapter.SpecialBlendMode(SharpRenderer renderer, HashSet<uint> visited) =>
+        SpecialBlendMode(renderer, visited);
+
+    internal bool SpecialBlendMode(SharpRenderer renderer, HashSet<uint> visited)
+    {
+        visited ??= new HashSet<uint>();
+        if (!visited.Add(AssetID))
+            return true;
+
+        try
+        {
+            var modelAdapter = ResolvePrimaryModelAdapter(renderer?.Assets);
+            return modelAdapter != null && modelAdapter.SpecialBlendMode(renderer, visited);
+        }
+        finally
+        {
+            visited.Remove(AssetID);
+        }
     }
 
     public void ApplyScale(Vector3 factor) => minf.ApplyScale(factor);
 
-    public AssetMODL ResolveExportableModl(AssetRenderer renderer)
+    public AssetMODL ResolveExportableModl(AssetRenderer renderer) =>
+        ResolveExportableModl(renderer, visited: null);
+
+    AssetMODL IModelResourceAdapter.ResolveExportableModl(AssetRenderer renderer, HashSet<uint> visited) =>
+        ResolveExportableModl(renderer, visited);
+
+    internal AssetMODL ResolveExportableModl(AssetRenderer renderer, HashSet<uint> visited)
     {
-        var referencedAdapter = ResolvePrimaryModelAdapter(renderer);
-        return referencedAdapter?.ResolveExportableModl(renderer);
-    }
-}
-
-public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
-{
-    private readonly AssetHost host;
-    private readonly ModelInfoAsset minf;
-    private AssetRenderer cachedAssets;
-    private int cachedModelAdaptersVersion = -1;
-    private uint cachedPrimaryModelId;
-    private IModelResourceAdapter cachedPrimaryModelAdapter;
-    private AssetRenderer cachedAllAssets;
-    private int cachedAllModelAdaptersVersion = -1;
-    private uint[] cachedAllModelIds;
-    private IModelResourceAdapter[] cachedAllModelAdapters;
-
-    public EvilHopMinfModelResourceAdapter(AssetHost host, ModelInfoAsset minf)
-    {
-        this.host = host ?? throw new ArgumentNullException(nameof(host));
-        this.minf = minf ?? throw new ArgumentNullException(nameof(minf));
-    }
-
-    public AssetHost Host => host;
-    public ModelInfoAsset ModelInfoAsset => minf;
-    public uint AssetID => host.AssetID;
-    public object TargetAsset => host;
-    public string FileNameWithoutExtension => (host.AssetName ?? string.Empty).Replace(".MINF", "");
-    public Matrix TransformMatrix => Matrix.Scaling(GetScaleParameter());
-
-    private uint PrimaryModelId => minf.ModelInstances != null && minf.ModelInstances.Count > 0
-        ? minf.ModelInstances[0].ModelId.Value
-        : 0;
-
-    private IModelResourceAdapter ResolvePrimaryModelAdapter(AssetRenderer assets)
-    {
-        uint primaryId = PrimaryModelId;
-        if (assets == null || primaryId == 0)
+        if (renderer == null)
             return null;
 
-        int version = assets.ModelAdaptersVersion;
-        if (ReferenceEquals(cachedAssets, assets) &&
-            cachedModelAdaptersVersion == version &&
-            cachedPrimaryModelId == primaryId)
-        {
-            return cachedPrimaryModelAdapter;
-        }
-
-        cachedPrimaryModelAdapter = assets.GetModelAdapter(primaryId);
-        cachedAssets = assets;
-        cachedModelAdaptersVersion = version;
-        cachedPrimaryModelId = primaryId;
-        return cachedPrimaryModelAdapter;
-    }
-
-    private IModelResourceAdapter[] ResolveAllModelAdapters(AssetRenderer assets)
-    {
-        var instances = minf.ModelInstances;
-        if (assets == null || instances == null || instances.Count == 0)
-            return Array.Empty<IModelResourceAdapter>();
-
-        int version = assets.ModelAdaptersVersion;
-        if (ReferenceEquals(cachedAllAssets, assets) &&
-            cachedAllModelAdaptersVersion == version &&
-            cachedAllModelIds != null &&
-            cachedAllModelIds.Length == instances.Count)
-        {
-            bool match = true;
-            for (int i = 0; i < instances.Count; i++)
-            {
-                if (cachedAllModelIds[i] != instances[i].ModelId.Value)
-                {
-                    match = false;
-                    break;
-                }
-            }
-
-            if (match)
-                return cachedAllModelAdapters;
-        }
-
-        var ids = new uint[instances.Count];
-        var adapters = new IModelResourceAdapter[instances.Count];
-        for (int i = 0; i < instances.Count; i++)
-        {
-            uint modelId = instances[i].ModelId.Value;
-            ids[i] = modelId;
-            adapters[i] = modelId != 0 ? assets.GetModelAdapter(modelId) : null;
-        }
-
-        cachedAllAssets = assets;
-        cachedAllModelAdaptersVersion = version;
-        cachedAllModelIds = ids;
-        cachedAllModelAdapters = adapters;
-        return adapters;
-    }
-
-    public void Draw(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected)
-    {
-        bool noneDrawn = true;
-        var instances = minf.ModelInstances;
-        if (instances != null && instances.Count > 0)
-        {
-            if (AssetMINF.drawOnlyFirst || instances.Count == 1)
-            {
-                var modelAdapter = ResolvePrimaryModelAdapter(renderer?.Assets);
-                if (modelAdapter != null)
-                {
-                    modelAdapter.Draw(renderer, world, color, uvAnimOffset, isSelected || host.IsSelected);
-                    noneDrawn = false;
-                }
-            }
-            else
-            {
-                var adapters = ResolveAllModelAdapters(renderer?.Assets);
-                for (int i = 0; i < adapters.Length; i++)
-                {
-                    var modelAdapter = adapters[i];
-                    if (modelAdapter != null)
-                    {
-                        modelAdapter.Draw(renderer, world, color, uvAnimOffset, isSelected || host.IsSelected);
-                        noneDrawn = false;
-                    }
-                }
-            }
-        }
-        if (noneDrawn)
-            renderer?.DrawCube(world, isSelected || host.IsSelected);
-    }
-
-    public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) =>
-        ResolvePrimaryModelAdapter(rendererA)?.GetRenderWareModelFile(rendererA);
-
-    public bool SpecialBlendMode(SharpRenderer renderer)
-    {
-        var modelAdapter = ResolvePrimaryModelAdapter(renderer?.Assets);
-        return modelAdapter != null && modelAdapter.SpecialBlendMode(renderer);
-    }
-
-    public void ApplyScale(Vector3 factor)
-    {
-        static string VectorToParam(Vector3 v) =>
-            string.Format(CultureInfo.InvariantCulture, "{{ {0:.0###########}, {1:.0###########}, {2:.0###########} }}", v.X, v.Y, v.Z);
-
-        uint scaleHash = (uint)EMinfParamType.ScaleModel;
-        for (int i = 0; i < minf.Parameters.Count; i++)
-        {
-            if ((uint)minf.Parameters[i].HashId == scaleHash)
-            {
-                Vector3 prev = ParseScaleVector(minf.Parameters[i].Value);
-                minf.Parameters[i].Value = VectorToParam(new Vector3(prev.X * factor.X, prev.Y * factor.Y, prev.Z * factor.Z));
-                return;
-            }
-        }
-
-        minf.Parameters.Add(new ModelInfoParameter
-        {
-            HashId = scaleHash,
-            Value = VectorToParam(factor)
-        });
-    }
-
-    public AssetMODL ResolveExportableModl(AssetRenderer renderer)
-    {
-        if (PrimaryModelId == 0)
+        visited ??= new HashSet<uint>();
+        if (!visited.Add(AssetID))
             return null;
 
-        var referencedAdapter = renderer?.GetModelAdapter(PrimaryModelId);
-        return referencedAdapter?.ResolveExportableModl(renderer);
-    }
-
-    private Vector3 GetScaleParameter()
-    {
-        if (minf.Parameters == null)
-            return Vector3.One;
-
-        uint scaleHash = (uint)EMinfParamType.ScaleModel;
-        foreach (var param in minf.Parameters)
+        try
         {
-            if ((uint)param.HashId == scaleHash)
-                return ParseScaleVector(param.Value);
+            var referencedAdapter = ResolvePrimaryModelAdapter(renderer);
+            return referencedAdapter?.ResolveExportableModl(renderer, visited);
         }
-
-        return Vector3.One;
-    }
-
-    private static Vector3 ParseScaleVector(string paramValue)
-    {
-        if (string.IsNullOrWhiteSpace(paramValue))
-            return Vector3.One;
-
-        string[] tokens = paramValue.Trim('{', '}', ' ').Replace(" ", "").Split(',');
-        if (tokens.Length < 3)
-            return Vector3.One;
-
-        return new Vector3(
-            Convert.ToSingle(tokens[0], CultureInfo.InvariantCulture),
-            Convert.ToSingle(tokens[1], CultureInfo.InvariantCulture),
-            Convert.ToSingle(tokens[2], CultureInfo.InvariantCulture));
+        finally
+        {
+            visited.Remove(AssetID);
+        }
     }
 }
