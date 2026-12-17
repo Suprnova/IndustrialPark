@@ -34,7 +34,9 @@ public class MainFormHardeningTests
     {
         RunOnSta(() =>
         {
+            using var hostForm = new Form();
             using var tabControl = new TabControl();
+            hostForm.Controls.Add(tabControl);
             int closeAttempts = 0;
 
             var uncancellableEditor = new Form { TopLevel = false };
@@ -55,6 +57,10 @@ public class MainFormHardeningTests
 
             try
             {
+                hostForm.Show();
+                uncancellableEditor.Show();
+                Assert.True(uncancellableEditor.IsHandleCreated);
+
                 // MaxDockedEditors = 1, current count = 2, oldest cancels close -> must break instead of looping forever.
                 MainForm.EvictOverflowDockedEditors(tabControl, maxDockedEditors: 1);
 
