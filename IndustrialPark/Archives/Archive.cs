@@ -76,13 +76,13 @@ public class Archive
             ? new ArchiveVersionMismatch(Section_HIPB.CurrentVersion, container.HIPB.Version)
             : null;
 
-        var fileGame = Mappers.HipHopFileEnumMapper.FromHipHop(container.Game);
+        var fileGame = container.Game;
         if (fileGame is null && options.KnownGame.HasValue)
             fileGame = options.KnownGame;
         if (options.ResolveUnknownGame != null)
             while (fileGame is null)
                 fileGame = options.ResolveUnknownGame();
-        container.Game = Mappers.HipHopFileEnumMapper.ToHipHop(fileGame);
+        container.Game = fileGame;
 
         var filePlatform = Mappers.HipHopFileEnumMapper.FromHipHop(container.Platform);
         if (filePlatform is null && options.KnownPlatform.HasValue)
@@ -168,7 +168,7 @@ public class Archive
         out List<AssetError> errors,
         IProgressBar progressBar = null)
     {
-        var game = Mappers.HipHopFileEnumMapper.FromHipHop(container.Game)
+        var game = container.Game
             ?? throw new InvalidDataException($"Unable to determine game for archive: {fileName}");
         var platform = Mappers.HipHopFileEnumMapper.FromHipHop(container.Platform)
             ?? throw new InvalidDataException($"Unable to determine platform for archive: {fileName}");
@@ -199,7 +199,7 @@ public class Archive
                 {
                     var AHDR = ahdrDictionary[u];
 
-                    var asset = AssetService.ConvertHeaderToAsset(AHDR, true, out AssetError error);
+                    var asset = AssetService.ConvertHeaderToAsset(AHDR, true, out AssetError error, game);
                     assetRepository.Add(asset);
 
                     if (error.reason != ErrorReason.NoError)
@@ -315,7 +315,7 @@ public class Archive
 
     internal Asset AddNewAsset(Section_AHDR AHDR, int layerIndex)
     {
-        var asset = AssetService.ConvertHeaderToAsset(AHDR, false, out _);
+        var asset = AssetService.ConvertHeaderToAsset(AHDR, false, out _, Game);
         return AddNewAsset(asset, layerIndex);
     }
 
@@ -467,7 +467,7 @@ public class Archive
 
         try
         {
-            var newAsset = AssetService.ConvertHeaderToAsset(AHDR, false, out _);
+            var newAsset = AssetService.ConvertHeaderToAsset(AHDR, false, out _, game);
             assetRepository.Add(newAsset);
         }
         catch (Exception e)

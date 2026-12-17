@@ -80,10 +80,19 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         }
         else if (hipbGame.HasValue)
         {
-            resolvedGame = hipbGame.Value;
+            if (hipbGame.Value == GameVersion.Incredibles &&
+                sniff.Confidence == EvilHop.Serialization.Sniffing.SniffConfidence.Resolved &&
+                sniff.Profile.Game == GameVersion.TSSM)
+            {
+                resolvedGame = GameVersion.TSSM;
+            }
+            else
+            {
+                resolvedGame = hipbGame.Value;
+            }
         }
         else if (sniff.Confidence == EvilHop.Serialization.Sniffing.SniffConfidence.Ambiguous &&
-                 !AreCandidatesEquivalentInHipHopFile(sniff.Candidates))
+                 !AreCandidatesSameGameVersion(sniff.Candidates))
         {
             if (resolveAmbiguousGame != null)
             {
@@ -123,15 +132,14 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
         var pack = TranslatePackageFromEvilHop(packageBlock);
         var effectiveGameVersion = resolvedGame ?? serializer.Profile.Game;
-        var game = isUnresolvedAmbiguous
-            ? Game.Unknown
-            : Mappers.HipHopFileEnumMapper.ToHipHop(effectiveGameVersion);
+        GameVersion? containerGame = isUnresolvedAmbiguous ? null : effectiveGameVersion;
+        var hipGame = Mappers.HipHopFileEnumMapper.ToHipHop(containerGame);
         var platform = ResolveReadPlatform(serializer.Profile.Platform, pack, hipb, effectiveGameVersion);
 
         long dpakDataStart = FindDpakDataStartOffset(stream, startPosition, streamBlock.Data);
-        var dict = TranslateDictionaryFromEvilHop(dictBlock, streamBlock.Data, dpakDataStart, effectiveGameVersion, game, platform);
+        var dict = TranslateDictionaryFromEvilHop(dictBlock, streamBlock.Data, dpakDataStart, effectiveGameVersion, hipGame, platform);
 
-        return new ArchiveContainer(game, platform, pack, dict, hipb);
+        return new ArchiveContainer(containerGame, platform, pack, dict, hipb);
     }
 
     public void Save(ArchiveContainer container, string path, bool includeHipb = true)
@@ -155,10 +163,10 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         ArgumentNullException.ThrowIfNull(stream);
 
         var platform = container.Platform;
-        var gameVersion = Mappers.HipHopFileEnumMapper.FromHipHop(container.Game)
+        var gameVersion = container.Game
             ?? throw new InvalidOperationException("Cannot save an archive with an unknown game.");
         var effectiveGame = Mappers.HipHopFileEnumMapper.ToHipHop(gameVersion);
-        var serializer = Serializer.Create(gameVersion);
+        var serializer = CreateSerializer(gameVersion);
 
         container.DICT.ATOC.SortAHDRList();
 
@@ -252,14 +260,14 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
         var assetIDlist = new List<uint>();
         var currentLhdr = new Section_LHDR();
-        Game game = Game.Unknown;
+        GameVersion? game = null;
 
         foreach (string line in lines)
         {
             if (line.StartsWith("Game="))
             {
                 game = ParseIniGame(GetIniValue(line));
-                if (game == Game.BFBB || game >= Game.Incredibles)
+                if (game == GameVersion.BFBB || game >= GameVersion.Incredibles)
                     pack.PLAT = new Section_PLAT();
             }
             else if (line.StartsWith("IniVersion"))
@@ -316,7 +324,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             }
             else if (line.StartsWith("Asset="))
             {
-                AddIniAsset(GetIniValue(line).Split(sep), game, HipPlatform.Unknown, dict, assetIDlist);
+                AddIniAsset(GetIniValue(line).Split(sep), Mappers.HipHopFileEnumMapper.ToHipHop(game), HipPlatform.Unknown, dict, assetIDlist);
             }
             else if (line.StartsWith("LHDR.LDBG"))
             {
@@ -354,6 +362,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             }
         }
 
+        var hipGame = Mappers.HipHopFileEnumMapper.ToHipHop(game);
         foreach (var ahdr in dict.ATOC.AHDRList.ToList())
         {
             if (!assetDataDictionary.TryGetValue(ahdr.assetID, out byte[] value))
@@ -366,7 +375,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             else
             {
                 ahdr.data = value;
-                ahdr.Game = game;
+                ahdr.Game = hipGame;
                 ahdr.Platform = platform;
             }
         }
@@ -379,29 +388,30 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         ArgumentNullException.ThrowIfNull(container);
         Directory.CreateDirectory(unpackFolder);
 
-        Game game = container.Game;
+        GameVersion game = container.Game
+            ?? throw new InvalidOperationException("Unknown game");
         var pack = container.PACK;
         var dict = container.DICT;
 
         string fileName = Path.Combine(unpackFolder, "Settings.ini");
         using var iniWriter = new StreamWriter(new FileStream(fileName, FileMode.Create, FileAccess.Write, FileShare.None));
-        iniWriter.WriteLine("Game=" + game);
+        iniWriter.WriteLine("Game=" + FormatIniGame(game));
         iniWriter.WriteLine("IniVersion=2");
 
         iniWriter.WriteLine($"PACK.PVER={pack.PVER.subVersion};{pack.PVER.clientVersion};{pack.PVER.compatible}");
         iniWriter.WriteLine("PACK.PFLG=" + pack.PFLG.flags);
         iniWriter.WriteLine($"PACK.PCRT={pack.PCRT.fileDate};{pack.PCRT.dateString}");
 
-        if (game == Game.BFBB || game >= Game.Incredibles)
+        if (game == GameVersion.BFBB || game >= GameVersion.Incredibles)
         {
             iniWriter.WriteLine("PACK.PLAT.Target=" + pack.PLAT.targetPlatform);
             iniWriter.WriteLine("PACK.PLAT.RegionFormat=" + pack.PLAT.regionFormat);
             iniWriter.WriteLine("PACK.PLAT.Language=" + pack.PLAT.language);
             iniWriter.WriteLine("PACK.PLAT.TargetGame=" + pack.PLAT.targetGame);
-            if (game == Game.BFBB)
+            if (game == GameVersion.BFBB)
                 iniWriter.WriteLine("PACK.PLAT.TargetPlatformName=" + pack.PLAT.targetPlatformName);
         }
-        else if (game != Game.Scooby)
+        else if (game != GameVersion.N100F)
         {
             throw new InvalidOperationException("Unknown game");
         }
@@ -419,7 +429,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
         foreach (var lhdr in dict.LTOC.LHDRList)
         {
-            if (game >= Game.Incredibles)
+            if (game >= GameVersion.Incredibles)
                 iniWriter.WriteLine($"LayerType={lhdr.layerType} {(LayerType_TSSM)lhdr.layerType}");
             else
                 iniWriter.WriteLine($"LayerType={lhdr.layerType} {(LayerType_BFBB)lhdr.layerType}");
@@ -448,16 +458,18 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         }
     }
 
-    private static bool AreCandidatesEquivalentInHipHopFile(
+    internal static Serializer CreateSerializer(GameVersion gameVersion) => Serializer.Create(gameVersion);
+
+    private static bool AreCandidatesSameGameVersion(
         IReadOnlyList<EvilHop.Serialization.Sniffing.SniffCandidate> candidates)
     {
         if (candidates == null || candidates.Count <= 1)
             return true;
 
-        Game first = Mappers.HipHopFileEnumMapper.ToHipHop(candidates[0].Game);
+        GameVersion first = candidates[0].Game;
         for (int i = 1; i < candidates.Count; i++)
         {
-            if (Mappers.HipHopFileEnumMapper.ToHipHop(candidates[i].Game) != first)
+            if (candidates[i].Game != first)
                 return false;
         }
 
@@ -984,13 +996,25 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         _ => HIPBGame.Unknown
     };
 
-    private static Game ParseIniGame(string value) => value switch
+    private static string FormatIniGame(GameVersion game) => game switch
     {
-        "Scooby" => Game.Scooby,
-        "BFBB" => Game.BFBB,
-        "Incredibles" => Game.Incredibles,
-        "ROTU" => Game.ROTU,
-        "RatProto" => Game.RatProto,
+        GameVersion.N100F => "Scooby",
+        GameVersion.BFBB => "BFBB",
+        GameVersion.Incredibles => "Incredibles",
+        GameVersion.TSSM => "TSSM",
+        GameVersion.ROTU => "ROTU",
+        GameVersion.Ratatouille => "RatProto",
+        _ => throw new InvalidOperationException("Unknown game")
+    };
+
+    private static GameVersion ParseIniGame(string value) => value switch
+    {
+        "Scooby" or "N100F" => GameVersion.N100F,
+        "BFBB" => GameVersion.BFBB,
+        "Incredibles" => GameVersion.Incredibles,
+        "TSSM" => GameVersion.TSSM,
+        "ROTU" => GameVersion.ROTU,
+        "RatProto" or "Ratatouille" => GameVersion.Ratatouille,
         _ => throw new InvalidDataException("Unknown game: " + value)
     };
 

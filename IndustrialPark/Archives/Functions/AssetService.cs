@@ -28,7 +28,7 @@ public static class AssetService
         };
 
     public static Asset ConvertRecordToAsset(AssetRecord record, bool testBuild, out AssetError error) =>
-        ConvertHeaderToAsset(ToAHDR(record), testBuild, out error);
+        ConvertHeaderToAsset(ToAHDR(record), testBuild, out error, record.Game);
 
     internal static Section_AHDR ToAHDR(AssetRecord record)
     {
@@ -49,7 +49,7 @@ public static class AssetService
         };
     }
 
-    internal static AssetRecord FromAHDR(Section_AHDR ahdr) =>
+    internal static AssetRecord FromAHDR(Section_AHDR ahdr, GameVersion? gameOverride = null) =>
         new AssetRecord
         {
             AssetID = ahdr.assetID,
@@ -60,15 +60,17 @@ public static class AssetService
             Checksum = ahdr.ADBG?.checksum ?? 0,
             CustomAssetTypeCode = ahdr.customAssetTypeCode,
             Data = ahdr.data ?? [],
-            Game = Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.Game)
+            Game = gameOverride ?? Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.Game)
                 ?? throw new InvalidDataException($"Asset '{ahdr.ADBG?.assetName}' [{ahdr.assetID:X8}] has an unknown game."),
             Platform = Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.Platform)
                 ?? throw new InvalidDataException($"Asset '{ahdr.ADBG?.assetName}' [{ahdr.assetID:X8}] has an unknown platform.")
         };
 
-    public static Asset ConvertHeaderToAsset(Section_AHDR AHDR, bool testBuild, out AssetError error)
+    public static Asset ConvertHeaderToAsset(Section_AHDR AHDR, bool testBuild, out AssetError error, GameVersion? gameOverride = null)
     {
         var assetKind = Mappers.HipHopFileEnumMapper.KindFromAHDR(AHDR);
+        var resolvedGame = gameOverride ?? Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.Game)
+            ?? throw new InvalidDataException($"Asset '{AHDR.ADBG?.assetName}' [{AHDR.assetID:X8}] has an unknown game.");
         var platform = Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.Platform)
             ?? throw new InvalidDataException($"Asset '{AHDR.ADBG?.assetName}' [{AHDR.assetID:X8}] has an unknown platform.");
         error = new AssetError() { reason = ErrorReason.NoError, assetType = assetKind, assetID = AHDR.assetID, assetName = AHDR.ADBG.assetName };
@@ -76,7 +78,7 @@ public static class AssetService
         Asset newAsset;
         try
         {
-            newAsset = ConvertHeaderToAsset(AHDR, ref error);
+            newAsset = ConvertHeaderToAsset(AHDR, resolvedGame, ref error);
         }
         catch (Exception ex)
         {
@@ -84,6 +86,7 @@ public static class AssetService
             error.exception = ex.Message;
             newAsset = new AssetGeneric(AHDR);
         }
+        newAsset.SetGame(resolvedGame);
 
         if ((!assetKind.IsDynamic && !assetKind.AssetType.IsKnownAssetType()) ||
             (assetKind.IsDynamic && (!assetKind.DynamicKind.HasValue || !assetKind.DynamicKind.Value.IsKnownDynamicKind())))
@@ -99,6 +102,7 @@ public static class AssetService
             {
                 error.reason = ErrorReason.CannotBuild;
                 newAsset = new AssetGeneric(AHDR);
+                newAsset.SetGame(resolvedGame);
 #if DEBUG
                 string folder = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "build_test_out");
                 if (!Directory.Exists(folder))
@@ -128,12 +132,10 @@ public static class AssetService
         return Enumerable.SequenceEqual(existingData, builtData);
     }
 
-    private static Asset ConvertHeaderToAsset(Section_AHDR AHDR, ref AssetError error)
+    private static Asset ConvertHeaderToAsset(Section_AHDR AHDR, GameVersion game, ref AssetError error)
     {
         var assetKind = Mappers.HipHopFileEnumMapper.KindFromAHDR(AHDR);
         var assetType = assetKind.AssetType;
-        var game = Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.Game)
-            ?? throw new InvalidDataException($"Asset '{AHDR.ADBG?.assetName}' [{AHDR.assetID:X8}] has an unknown game.");
         var platform = Mappers.HipHopFileEnumMapper.FromHipHop(AHDR.Platform)
             ?? throw new InvalidDataException($"Asset '{AHDR.ADBG?.assetName}' [{AHDR.assetID:X8}] has an unknown platform.");
 
@@ -478,7 +480,7 @@ public static class AssetService
             if (previousAssetID != AHDR.assetID)
                 references.Add(previousAssetID, AHDR.assetID);
 
-            result.Add((ConvertHeaderToAsset(AHDR, false, out _), getLayer(previousAssetID)));
+            result.Add((ConvertHeaderToAsset(AHDR, false, out _, asset.game), getLayer(previousAssetID)));
         }
 
         if (updateReferences)
@@ -565,7 +567,7 @@ public static class AssetService
                 }
             }
 
-            var asset = ConvertHeaderToAsset(AHDR, false, out _);
+            var asset = ConvertHeaderToAsset(AHDR, false, out _, clipboard[i].AHDR.game);
 
             if (asset is AssetJSP_INFO jspInfo)
                 jspInfo.JSP_AssetIDs = clipboard[i].jspExtraInfo;

@@ -1,4 +1,5 @@
 using HipHopFile;
+using IndustrialPark.Archives.Mappers;
 using System;
 using HipAssetType = HipHopFile.AssetType;
 using HipPlatform = HipHopFile.Platform;
@@ -11,14 +12,15 @@ public class ArchiveContainer
     public Section_DICT DICT { get; set; }
     public Section_HIPB HIPB { get; set; }
 
-    public Game Game
+    public GameVersion? Game
     {
         get;
         set
         {
             field = value;
+            var hipGame = HipHopFileEnumMapper.ToHipHop(value);
             foreach (var ahdr in DICT?.ATOC?.AHDRList ?? [])
-                ahdr.Game = value;
+                ahdr.Game = hipGame;
         }
     }
 
@@ -38,7 +40,7 @@ public class ArchiveContainer
         }
     }
 
-    public ArchiveContainer(Game game, HipPlatform platform, Section_PACK pack, Section_DICT dict, Section_HIPB hipb)
+    public ArchiveContainer(GameVersion? game, HipPlatform platform, Section_PACK pack, Section_DICT dict, Section_HIPB hipb)
     {
         PACK = pack;
         DICT = dict;

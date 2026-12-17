@@ -1,4 +1,4 @@
-﻿namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.ArchiveEditors
 {
     partial class ChooseGame
     {
@@ -47,7 +47,8 @@
             // 
             this.comboBoxAssetTypes.FormattingEnabled = true;
             this.comboBoxAssetTypes.Items.AddRange(new object[] {
-            "TSSM/Incredibles",
+            "The SpongeBob SquarePants Movie",
+            "The Incredibles",
             "ROTU",
             "RatProto"});
             this.comboBoxAssetTypes.Location = new System.Drawing.Point(12, 69);

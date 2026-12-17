@@ -107,7 +107,7 @@ public static class ArchiveService
 
         session.SetModDate((int)((DateTimeOffset)DateTime.Now).ToUnixTimeSeconds());
 
-        return new ArchiveContainer(hipGame, hipPlatform, session.PACK, DICT, HIPB);
+        return new ArchiveContainer(session.Game, hipPlatform, session.PACK, DICT, HIPB);
     }
 
     public static void LogAssetOrder(Archive archive, Dictionary<uint, Section_AHDR> AHDRs)
