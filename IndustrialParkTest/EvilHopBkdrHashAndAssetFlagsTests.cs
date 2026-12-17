@@ -58,6 +58,39 @@ public class EvilHopBkdrHashAndAssetFlagsTests
     }
 
     [Fact]
+    public void EvilHopBkdrHashRemapsAll0xE0To0xFFCodePointsTo0xC0To0xDF()
+    {
+        for (int code = 0xE0; code <= 0xFF; code++)
+        {
+            string original = ((char)code).ToString();
+            string remapped = ((char)(code - 0x20)).ToString();
+
+            uint expected = BKDRHash.Calculate(remapped);
+            uint actual = BKDRHash.Calculate(original);
+
+            Assert.Equal(expected, actual);
+            Assert.Equal(expected, AssetRecord.BKDRHash(original));
+            Assert.Equal(expected, (uint)new AssetID(original));
+            Assert.Equal(expected, (uint)(AssetID)original);
+        }
+    }
+
+    [Theory]
+    [InlineData("caf\u00E9_na\u00EFve_\u00FF", "CAF\u00C9_NA\u00CFVE_\u00DF")]
+    [InlineData("\u00E0\u00E1\u00E2\u00E3\u00E4\u00E5\u00F0\u00F8\u00FE\u00FF", "\u00C0\u00C1\u00C2\u00C3\u00C4\u00C5\u00D0\u00D8\u00DE\u00DF")]
+    [InlineData("track_\u0080\u009F\u00A9\u00BF_\u00E9", "TRACK_\u0080\u009F\u00A9\u00BF_\u00C9")]
+    public void EvilHopBkdrHashHandlesLatin1Names(string latin1Lower, string latin1Remapped)
+    {
+        uint lowerHash = BKDRHash.Calculate(latin1Lower);
+        uint remappedHash = BKDRHash.Calculate(latin1Remapped);
+
+        Assert.Equal(remappedHash, lowerHash);
+        Assert.Equal(remappedHash, AssetRecord.BKDRHash(latin1Lower));
+        Assert.Equal(remappedHash, (uint)new AssetID(latin1Lower));
+        Assert.Equal(remappedHash, (uint)(AssetID)latin1Lower);
+    }
+
+    [Fact]
     public void EvilHopBkdrHashNullHandlingAndCallerGuards()
     {
         Assert.Throws<ArgumentNullException>(() => BKDRHash.Calculate(null!));

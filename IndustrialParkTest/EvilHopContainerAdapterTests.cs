@@ -1417,4 +1417,83 @@ public class EvilHopContainerAdapterTests : IDisposable
         var loadedJspInfo = Assert.Single(loaded.Assets, a => a.AssetID == jspInfo.AssetID);
         Assert.Equal(AssetKind.JspInfo, loadedJspInfo.AssetKind);
     }
+
+    [Fact]
+    public void SaveAndLoadRoundTripPreservesLatin1BytesInArchiveStrings()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        const string latin1AssetName = "asset_\u0080\u00A9caf\u00E9_\u00FE\u00FF";
+        const string latin1FileName = "levels/\u00C0\u00E0\u00F1_\u00DF.hip";
+        const string latin1LayerName = "Layer_\u0080\u009F\u00C9\u00E9\u00FF";
+        const string latin1CreatedDate = "Date_\u0080\u00A0\u00E9\u00FF";
+        const string latin1PlatformName = "PS2_\u0080\u00E9\u00FF";
+        const string latin1Region = "EU\u00A9";
+        const string latin1Language = "FR\u00E9";
+        const string latin1GameName = "BFBB_\u00FF";
+
+        var basePackage = ArchiveService.GeneratePackage(
+            Platform.PlayStation2,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            latin1CreatedDate);
+
+        Assert.NotNull(basePackage.Platform);
+        var package = basePackage with
+        {
+            CreatedDateString = latin1CreatedDate,
+            Platform = basePackage.Platform with
+            {
+                PlatformName = latin1PlatformName,
+                Region = latin1Region,
+                Language = latin1Language,
+                GameName = latin1GameName
+            }
+        };
+
+        var asset = new AssetRecord(
+            latin1AssetName,
+            AssetType.Text,
+            AssetFlags.SourceFile,
+            [0x01, 0x02, 0x03, 0x04],
+            GameVersion.BFBB,
+            Platform.PlayStation2,
+            latin1FileName);
+
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [asset.AssetID], DebugValue = -1 }
+        };
+
+        var hipb = new ArchiveHipbMetadata
+        {
+            HasNoLayers = 0,
+            ScoobyPlatform = Platform.PlayStation2,
+            IncrediblesGame = GameVersion.BFBB,
+            LayerNames = new Dictionary<int, string> { [0] = latin1LayerName }
+        };
+
+        var container = new ArchiveContainer(
+            GameVersion.BFBB,
+            Platform.PlayStation2,
+            package,
+            [asset],
+            layers,
+            hipb: hipb);
+
+        string path = Path.Combine(directory, "latin1_roundtrip.hip");
+        adapter.Save(container, path, includeHipb: true);
+
+        var loaded = adapter.Load(path);
+
+        var loadedAsset = Assert.Single(loaded.Assets, a => a.AssetID == asset.AssetID);
+        Assert.Equal(latin1AssetName, loadedAsset.AssetName);
+        Assert.Equal(latin1FileName, loadedAsset.AssetFileName);
+        Assert.Equal(latin1LayerName, loaded.Hipb.GetLayerName(0));
+        Assert.Equal(latin1CreatedDate, loaded.Package.CreatedDateString);
+        Assert.NotNull(loaded.Package.Platform);
+        Assert.Equal(latin1PlatformName, loaded.Package.Platform.PlatformName);
+        Assert.Equal(latin1Region, loaded.Package.Platform.Region);
+        Assert.Equal(latin1Language, loaded.Package.Platform.Language);
+        Assert.Equal(latin1GameName, loaded.Package.Platform.GameName);
+    }
 }
