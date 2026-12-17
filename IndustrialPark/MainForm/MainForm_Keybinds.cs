@@ -13,15 +13,34 @@ namespace IndustrialPark;
 
 public partial class MainForm
 {
-    private bool mouseMode = false;
-    private bool cursorHidden = false;
-    private FlyModeCursor flyModeCursor = FlyModeCursor.Crosshair;
+    private sealed class MainFormCursorHost(MainForm owner) : IViewportCursorHost
+    {
+        public System.Drawing.Point CursorPosition
+        {
+            get => Cursor.Position;
+            set => Cursor.Position = value;
+        }
+
+        public void SetCursorShape(ViewportCursorShape shape)
+        {
+            Cursor target = shape == ViewportCursorShape.Crosshair ? Cursors.Cross : Cursors.Default;
+            if (owner.Cursor != target)
+                owner.Cursor = target;
+        }
+
+        public void HideCursor() => Cursor.Hide();
+
+        public void ShowCursor() => Cursor.Show();
+    }
+
+    private readonly ViewportInputController _viewportInput;
     private System.Drawing.Point MouseCenter;
-    private MouseEventArgs oldMousePosition = new MouseEventArgs(MouseButtons.None, 0, 0, 0, 0);
     public bool TranslucentWhenOutOfFocus;
 
     private void renderPanel_MouseClick(object sender, MouseEventArgs e)
     {
+        _viewportInput.ReconcileModifiers(ModifierKeys);
+
         if (e.Button == MouseButtons.Left)
         {
             ScreenClicked(ViewRectangle, e.X, e.Y, false);
@@ -33,7 +52,10 @@ public partial class MainForm
             if (Program.ArchiveManager.GetTargetArchiveEditor() is ArchiveEditor archiveEditor)
                 archiveEditor.PlaceTemplate(CurrentAssetTemplate, Position);
             else
+            {
+                _viewportInput.ClearTransientModifiers();
                 MessageBox.Show($"The template could not be placed because no Archive Editor is selected as the target.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
         else if (e.Button == MouseButtons.Right)
         {
@@ -47,103 +69,49 @@ public partial class MainForm
             contextEditDataToolStripMenuItem.Enabled = selected;
             contextRemoveToolStripMenuItem.Enabled = selected;
 
+            _viewportInput.ClearTransientModifiers();
             contextMenuStripMain.Show(renderPanel.PointToScreen(e.Location));
         }
     }
 
     private void renderPanel_MouseMove(object sender, MouseEventArgs e)
     {
-        if (e.Button == MouseButtons.None)
+        if (renderer.isDrawingUI && renderPanel.ClientRectangle.Width > 0 && renderPanel.ClientRectangle.Height > 0)
+        {
+            uiCursorX = (e.X - renderPanel.ClientRectangle.X) * 640f / renderPanel.ClientRectangle.Width;
+            uiCursorY = (e.Y - renderPanel.ClientRectangle.Y) * 480f / renderPanel.ClientRectangle.Height;
+            hasUiCursorPosition = true;
+        }
+
+        ViewportMouseMoveResult moveResult = _viewportInput.HandleMouseMove(
+            e.X,
+            e.Y,
+            e.Button,
+            ModifierKeys,
+            renderer.isDrawingUI,
+            MouseCenter,
+            renderer.Camera);
+
+        if (moveResult.ShouldFinishGizmoMovement)
             ScreenUnclicked();
-
-        if (renderer.isDrawingUI)
-        {
-            if (renderPanel.ClientRectangle.Width > 0 && renderPanel.ClientRectangle.Height > 0)
-            {
-                uiCursorX = (e.X - renderPanel.ClientRectangle.X) * 640f / renderPanel.ClientRectangle.Width;
-                uiCursorY = (e.Y - renderPanel.ClientRectangle.Y) * 480f / renderPanel.ClientRectangle.Height;
-                hasUiCursorPosition = true;
-            }
-        }
-        else
-        {
-            if (mouseMode)
-            {
-                switch (flyModeCursor)
-                {
-                    case FlyModeCursor.Default:
-                        if (Cursor.Current != Cursors.Default)
-                            Cursor = Cursors.Default;
-                        break;
-                    case FlyModeCursor.Crosshair:
-                        if (Cursor.Current != Cursors.Cross)
-                            Cursor = Cursors.Cross;
-                        break;
-                    case FlyModeCursor.Hide:
-                        if (!cursorHidden)
-                        {
-                            cursorHidden = true;
-                            Cursor.Hide();
-                        }
-                        break;
-                }
-
-                renderer.Camera.AddYaw((Cursor.Position.X - MouseCenter.X) * SharpCamera.DEFAULT_MOUSE_SPEED_MULT);
-                renderer.Camera.AddPitch((Cursor.Position.Y - MouseCenter.Y) * SharpCamera.DEFAULT_MOUSE_SPEED_MULT);
-
-                Cursor.Position = MouseCenter;
-            }
-            else
-            {
-                if (cursorHidden)
-                {
-                    cursorHidden = false;
-                    Cursor.Show();
-                }
-
-                if (Cursor.Current != Cursors.Default)
-                    Cursor = Cursors.Default;
-
-                if (e.Button == MouseButtons.Middle)
-                {
-                    float deltaX = e.X - oldMousePosition.X;
-                    float deltaY = e.Y - oldMousePosition.Y;
-                    if (PressedKeys.Contains(Keys.ControlKey))
-                    {
-                        renderer.Camera.AddPositionForward(-deltaY * SharpCamera.DEFAULT_MOUSE_SPEED_MULT);
-                    }
-                    else if (PressedKeys.Contains(Keys.ShiftKey) && !PressedKeys.Contains(Keys.W) && !PressedKeys.Contains(Keys.A) && !PressedKeys.Contains(Keys.S) && !PressedKeys.Contains(Keys.D))
-                    {
-                        renderer.Camera.AddPositionSideways(deltaX * SharpCamera.DEFAULT_MOUSE_SPEED_MULT);
-                        renderer.Camera.AddPositionUp(deltaY * SharpCamera.DEFAULT_MOUSE_SPEED_MULT);
-                    }
-                    else
-                    {
-                        float rollRadians = MathUtil.DegreesToRadians(renderer.Camera.Roll);
-                        float adjustedDeltaX = deltaX * (float)Math.Cos(rollRadians) - deltaY * (float)Math.Sin(rollRadians);
-                        float adjustedDeltaY = deltaX * (float)Math.Sin(rollRadians) + deltaY * (float)Math.Cos(rollRadians);
-                        renderer.Camera.AddYaw(adjustedDeltaX * SharpCamera.DEFAULT_MOUSE_SPEED_MULT);
-                        renderer.Camera.AddPitch(adjustedDeltaY * SharpCamera.DEFAULT_MOUSE_SPEED_MULT);
-                    }
-                }
-            }
-
-            if (e.Delta != 0)
-                renderer.Camera.AddPositionForward(e.Delta * SharpCamera.DEFAULT_MOUSE_SPEED_MULT);
-        }
 
         if (gizmoManager.IsMovingGizmo)
         {
             var grid = _keybindRegistry.IsSnapToGridPressed(PressedKeys);
 
-            gizmoManager.MouseMoveGizmos(renderer.viewProjection, e.X - oldMousePosition.X, e.Y - oldMousePosition.Y, grid);
+            gizmoManager.MouseMoveGizmos(renderer.viewProjection, moveResult.PointerDeltaX, moveResult.PointerDeltaY, grid);
         }
+    }
 
-        oldMousePosition = e;
+    private void MainForm_MouseWheel(object sender, MouseEventArgs e)
+    {
+        _viewportInput.HandleMouseWheel(e.Delta, renderer.isDrawingUI, renderer.Camera);
     }
 
     private void renderPanel_MouseDown(object sender, MouseEventArgs e)
     {
+        _viewportInput.ReconcileModifiers(ModifierKeys);
+
         if (e.Button == MouseButtons.Left)
             ScreenClicked(ViewRectangle, e.X, e.Y, true);
     }
@@ -207,7 +175,7 @@ public partial class MainForm
 
     private void MouseModeToggle()
     {
-        mouseMode = !mouseMode;
+        _viewportInput.ToggleFlyMode(renderer.isDrawingUI);
     }
 
     private void ResetMouseCenter(object sender, EventArgs e)
@@ -217,7 +185,8 @@ public partial class MainForm
 
     public void KeyboardController()
     {
-        gizmoManager.SkipGizmos = PressedKeys.Contains(Keys.ShiftKey) || PressedKeys.Contains(Keys.ControlKey);
+        _viewportInput.ReconcileModifiers(ModifierKeys);
+        gizmoManager.SkipGizmos = _viewportInput.SkipGizmos;
 
         if (!renderPanel.Focused || renderer.isDrawingUI)
             return;
@@ -254,14 +223,14 @@ public partial class MainForm
             renderer.Camera.AddPositionUp(renderer.TransformScaleFactor);
     }
 
-    private readonly HashSet<Keys> PressedKeys = new HashSet<Keys>();
+    private HashSet<Keys> PressedKeys => _viewportInput.PressedKeys;
 
     private void MainForm_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Handled)
             return;
 
-        PressedKeys.Add(e.KeyCode);
+        _viewportInput.OnKeyDown(e.KeyCode);
 
         if ((PressedKeys.Contains(Keys.Y) && PressedKeys.Contains(Keys.ControlKey)) ||
             (PressedKeys.Contains(Keys.Z) && PressedKeys.Contains(Keys.ControlKey) && PressedKeys.Contains(Keys.ShiftKey)))
@@ -318,12 +287,12 @@ public partial class MainForm
 
     private void MainForm_KeyUp(object sender, KeyEventArgs e)
     {
-        PressedKeys.Remove(e.KeyCode);
+        _viewportInput.OnKeyUp(e.KeyCode);
     }
 
     private void MainForm_Deactivate(object sender, EventArgs e)
     {
-        PressedKeys.Clear();
+        _viewportInput.OnDeactivate();
     }
 
     private readonly KeybindRegistry _keybindRegistry = new();
