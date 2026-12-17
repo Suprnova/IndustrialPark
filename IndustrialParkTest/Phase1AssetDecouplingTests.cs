@@ -71,6 +71,12 @@ public class Phase1AssetDecouplingTests
 
         public bool ContainsAssetInOpenArchives(uint assetId) => _assets.ContainsKey(assetId);
 
+        public bool TryGetHost(uint assetId, out IndustrialPark.Archives.AssetHost host)
+        {
+            host = null;
+            return false;
+        }
+
         public bool TryGetAsset(uint assetId, out Asset asset)
         {
             TryGetAssetCalls++;

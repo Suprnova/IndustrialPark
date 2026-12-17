@@ -125,7 +125,7 @@ public partial class MainForm : Form, IViewportHost
             () => ArchiveEditors.SelectMany(ae => ae.SelectedHosts),
             renderContext: renderer,
             getArchiveSessions: this.archiveSessionsProvider);
-        markerConnector = new ConnectMarkers(() => ArchiveEditors.SelectMany(ae => ae.SelectedAssets).OfType<AssetMRKR>());
+        markerConnector = new ConnectMarkers(() => ArchiveEditors.SelectMany(ae => ae.SelectedHosts).Where(h => Archives.EvilHopHostLookups.TryExtractMarkerPosition(h, out _)));
 
         SetupToolbar();
         SetupLogger();

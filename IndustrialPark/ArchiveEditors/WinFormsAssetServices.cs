@@ -15,6 +15,16 @@ public sealed class WinFormsArchiveContext : IArchiveContext
     public string GetAssetName(uint assetID) =>
         Program.NameRepository != null ? Program.NameRepository.Get(assetID) : $"0x{assetID:X8}";
 
+    public bool TryGetHost(uint assetID, out Archives.AssetHost host)
+    {
+        var ae = Program.ArchiveManager?.ArchiveEditorContainingAsset(assetID);
+        if (ae?.archive != null && ae.archive.TryGetHost(assetID, out host))
+            return true;
+
+        host = null;
+        return false;
+    }
+
     public bool TryGetAsset(uint assetID, out Asset asset)
     {
         var ae = Program.ArchiveManager?.ArchiveEditorContainingAsset(assetID);

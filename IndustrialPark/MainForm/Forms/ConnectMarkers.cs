@@ -1,3 +1,4 @@
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
@@ -17,13 +18,13 @@ namespace IndustrialPark
             decimal Arc,
             int Mode);
 
-        private AssetMRKR ConnectingMarkerA;
-        private AssetMRKR ConnectingMarkerB;
+        private AssetHost ConnectingMarkerA;
+        private AssetHost ConnectingMarkerB;
         private List<Vector3> Positions = new List<Vector3>();
         private MarkerCacheKey? lastCacheKey;
-        public Func<IEnumerable<AssetMRKR>> getMarkers { get; }
+        public Func<IEnumerable<AssetHost>> getMarkers { get; }
 
-        public ConnectMarkers(Func<IEnumerable<AssetMRKR>> getMarkers)
+        public ConnectMarkers(Func<IEnumerable<AssetHost>> getMarkers)
         {
             InitializeComponent();
 
@@ -81,6 +82,40 @@ namespace IndustrialPark
             }
         }
 
+        internal static bool TrySelectMarkerPair(IEnumerable<AssetHost> candidates, out AssetHost markerA, out AssetHost markerB)
+        {
+            markerA = null;
+            markerB = null;
+            if (candidates == null)
+                return false;
+
+            var markers = candidates
+                .Where(m => m != null && EvilHopHostLookups.TryExtractMarkerPosition(m, out _))
+                .ToList();
+
+            if (markers.Count != 2)
+                return false;
+
+            var ordered = markers.OrderBy(m => m.AssetName).ToList();
+            markerA = ordered[0];
+            markerB = ordered[1];
+            return true;
+        }
+
+        internal static bool TryExtractMarkerEndpoints(AssetHost markerA, AssetHost markerB, out Vector3 startPos, out Vector3 endPos)
+        {
+            startPos = Vector3.Zero;
+            endPos = Vector3.Zero;
+
+            if (!EvilHopHostLookups.TryExtractMarkerPosition(markerA, out var posA) ||
+                !EvilHopHostLookups.TryExtractMarkerPosition(markerB, out var posB))
+                return false;
+
+            startPos = new Vector3(posA.X, posA.Y, posA.Z);
+            endPos = new Vector3(posB.X, posB.Y, posB.Z);
+            return true;
+        }
+
         public bool SetupConnectMarkers()
         {
             Positions.Clear();
@@ -88,13 +123,10 @@ namespace IndustrialPark
             ConnectingMarkerB = null;
             lastCacheKey = null;
 
-            var markers = getMarkers();
-
-            if (markers.Count() == 2)
+            if (TrySelectMarkerPair(getMarkers?.Invoke(), out var markerA, out var markerB))
             {
-                markers = markers.OrderBy(m => m.assetName);
-                ConnectingMarkerA = markers.First();
-                ConnectingMarkerB = markers.Last();
+                ConnectingMarkerA = markerA;
+                ConnectingMarkerB = markerB;
                 return true;
             }
 
@@ -119,8 +151,8 @@ namespace IndustrialPark
             if (!mode.HasValue)
                 return;
 
-            var startPos = new Vector3(ConnectingMarkerA.PositionX, ConnectingMarkerA.PositionY, ConnectingMarkerA.PositionZ);
-            var endPos = new Vector3(ConnectingMarkerB.PositionX, ConnectingMarkerB.PositionY, ConnectingMarkerB.PositionZ);
+            if (!TryExtractMarkerEndpoints(ConnectingMarkerA, ConnectingMarkerB, out var startPos, out var endPos))
+                return;
 
             MarkerLayoutCalculator.CalculatePositions(
                 mode.Value,
@@ -135,9 +167,10 @@ namespace IndustrialPark
         private MarkerCacheKey GetCurrentCacheKey()
         {
             int mode = radioLine.Checked ? 0 : radioCircle.Checked ? 1 : radioArc.Checked ? 2 : -1;
+            TryExtractMarkerEndpoints(ConnectingMarkerA, ConnectingMarkerB, out var startPos, out var endPos);
             return new MarkerCacheKey(
-                new Vector3(ConnectingMarkerA.PositionX, ConnectingMarkerA.PositionY, ConnectingMarkerA.PositionZ),
-                new Vector3(ConnectingMarkerB.PositionX, ConnectingMarkerB.PositionY, ConnectingMarkerB.PositionZ),
+                startPos,
+                endPos,
                 numericNumber.Value,
                 numericAngle.Value,
                 numericArc.Value,
@@ -169,7 +202,7 @@ namespace IndustrialPark
             if (Program.ArchiveManager.PlaceTemplatesAt(Program.MainForm.CurrentAssetTemplate, Positions))
             {
                 if (checkDeleteMarkers.Checked)
-                    Program.ArchiveManager.DeleteAssets([ConnectingMarkerA, ConnectingMarkerB]);
+                    Program.ArchiveManager.DeleteHosts([ConnectingMarkerA, ConnectingMarkerB]);
 
                 Positions.Clear();
                 ConnectingMarkerA = null;

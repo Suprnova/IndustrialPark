@@ -223,6 +223,61 @@ public class ArchiveEditorManager
             (ae, assetIDs) => ae.RemoveAssets(assetIDs));
     }
 
+    public void DeleteHosts(IEnumerable<AssetHost> hosts)
+    {
+        DeleteHosts(
+            hosts,
+            ArchiveEditorContainingAsset,
+            ae => ae.BeginTransactionScope(),
+            (ae, assetIDs) => ae.RemoveAssets(assetIDs));
+    }
+
+    internal static void DeleteHosts<TArchive>(
+        IEnumerable<AssetHost> hosts,
+        Func<AssetHost, TArchive> resolveArchive,
+        Func<TArchive, IDisposable> beginTransactionScope,
+        Action<TArchive, IReadOnlyList<uint>> removeAssets)
+        where TArchive : class
+    {
+        ArgumentNullException.ThrowIfNull(resolveArchive);
+        ArgumentNullException.ThrowIfNull(beginTransactionScope);
+        ArgumentNullException.ThrowIfNull(removeAssets);
+
+        if (hosts == null)
+            return;
+
+        var archiveOrder = new List<TArchive>();
+        var batches = new Dictionary<TArchive, (List<uint> AssetIDs, HashSet<uint> SeenIDs)>();
+
+        foreach (var host in hosts)
+        {
+            if (host == null)
+                continue;
+
+            var archive = resolveArchive(host);
+            if (archive == null)
+                continue;
+
+            if (!batches.TryGetValue(archive, out var batch))
+            {
+                batch = (new List<uint>(), new HashSet<uint>());
+                batches[archive] = batch;
+                archiveOrder.Add(archive);
+            }
+
+            if (batch.SeenIDs.Add(host.AssetID))
+                batch.AssetIDs.Add(host.AssetID);
+        }
+
+        foreach (var archive in archiveOrder)
+        {
+            using (beginTransactionScope(archive))
+            {
+                removeAssets(archive, batches[archive].AssetIDs);
+            }
+        }
+    }
+
     internal static void DeleteAssets<TArchive>(
         IEnumerable<Asset> assets,
         Func<Asset, TArchive> resolveArchive,

@@ -504,6 +504,7 @@ public class Phase2NonEntityDecouplingTests
         public bool AssetExists(uint assetId) => assets.ContainsKey(assetId);
         public string GetAssetName(uint assetId) => assetId.ToString("X8");
         public bool ContainsAssetInOpenArchives(uint assetId) => assets.ContainsKey(assetId);
+        public bool TryGetHost(uint assetId, out IndustrialPark.Archives.AssetHost host) { host = null; return false; }
         public bool TryGetAsset(uint assetId, out Asset asset) => assets.TryGetValue(assetId, out asset);
         public bool TryGetAsset<T>(uint assetId, out T asset) where T : Asset
         {

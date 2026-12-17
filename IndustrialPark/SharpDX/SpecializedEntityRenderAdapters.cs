@@ -75,12 +75,15 @@ public sealed class PickupEntityRenderAdapter : EntityRenderAdapter
         {
             if (TryBeginDriverTraversal(ref visited))
             {
-                var driverAdapter = ResolveDriverAdapter(renderer);
-                return PlatLocalRotation() * Matrix.Scaling(pkup.ScaleVector)
-                    * Matrix.RotationYawPitchRoll(pkup.YawRadians, pkup.PitchRadians, pkup.RollRadians)
-                    * Matrix.Translation(pkup.PositionVector - new Vector3(driver.PositionX, driver.PositionY, driver.PositionZ))
-                    * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
-                    * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
+                var driverAdapter = ResolveDriverEntityAdapter(renderer);
+                if (driverAdapter != null)
+                {
+                    return PlatLocalRotation() * Matrix.Scaling(pkup.ScaleVector)
+                        * Matrix.RotationYawPitchRoll(pkup.YawRadians, pkup.PitchRadians, pkup.RollRadians)
+                        * Matrix.Translation(pkup.PositionVector - driver.Value.Position)
+                        * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
+                        * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
+                }
             }
 
             return PlatLocalRotation()
@@ -162,16 +165,17 @@ public sealed class VilEntityRenderAdapter : EntityRenderAdapter
     {
         cachedMovePointId = vil.MovePoint;
         cachedMvptInitialized = true;
-        if (vil.MovePoint != 0)
+        if (vil.MovePoint != 0 &&
+            EntityRenderAdapterHelpers.TryResolveMovePointWithRadius(
+                ResolveArchiveContext(),
+                vil.MovePoint,
+                out var mvptPosition,
+                out var mvptZoneRadius))
         {
-            AssetMVPT mvpt = FindMVPT(out bool found);
-            if (found)
-            {
-                hasCachedMvpt = true;
-                cachedMvptPosition = new Vector3(mvpt.PositionX, mvpt.PositionY, mvpt.PositionZ);
-                cachedMvptZoneRadius = mvpt.ZoneRadius;
-                return;
-            }
+            hasCachedMvpt = true;
+            cachedMvptPosition = mvptPosition;
+            cachedMvptZoneRadius = mvptZoneRadius;
+            return;
         }
 
         hasCachedMvpt = false;

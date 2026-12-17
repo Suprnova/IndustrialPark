@@ -2,6 +2,10 @@ using EvilHop.Assets;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
+using SharpDX.Direct3D11;
+using System;
+using System.Collections.Generic;
+using System.Drawing;
 
 namespace IndustrialPark;
 
@@ -45,13 +49,29 @@ public sealed class EvilHopPickupEntityRenderAdapter : EvilHopEntityRenderAdapte
         return true;
     }
 
-    public override Matrix LocalWorld(SharpRenderer renderer = null)
+    public override Matrix PlatLocalRotation() =>
+        Matrix.RotationY((float)localFrameCounter * MathUtil.Pi / 60f);
+
+    protected internal override Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited)
     {
         if (EntityRenderAdapter.MovementPreview)
         {
+            if (TryBeginDriverTraversal(ref visited))
+            {
+                var driverAdapter = ResolveDriverAdapter(renderer);
+                if (driverAdapter != null)
+                {
+                    return PlatLocalRotation() * Matrix.Scaling(ScaleVector)
+                        * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z)
+                        * Matrix.Translation(PositionVector - driver.Value.Position)
+                        * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
+                        * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
+                }
+            }
+
             var modelAdapter = renderer?.Assets?.GetModelAdapter(ResolveRenderModelId(renderer));
             return (modelAdapter != null ? modelAdapter.TransformMatrix : Matrix.Identity)
-                * Matrix.RotationY((float)localFrameCounter * MathUtil.Pi / 60f)
+                * PlatLocalRotation()
                 * Matrix.Scaling(ScaleVector)
                 * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z)
                 * Matrix.Translation(PositionVector);
@@ -100,7 +120,7 @@ public sealed class EvilHopNpcEntityRenderAdapter : EvilHopEntityRenderAdapter
             ModelAssetId,
             LocalWorld(renderer),
             ColorVector,
-            Vector3.Zero,
+            UvAnimOffset,
             host.IsSelected,
             ensureOpaqueAlpha: true);
 
@@ -137,7 +157,7 @@ public sealed class EvilHopPlayerEntityRenderAdapter : EvilHopEntityRenderAdapte
             ModelAssetId,
             LocalWorld(renderer),
             ColorVector,
-            Vector3.Zero,
+            UvAnimOffset,
             host.IsSelected,
             ensureOpaqueAlpha: true);
     }
@@ -184,7 +204,7 @@ public sealed class EvilHopBoulderEntityRenderAdapter : EvilHopEntityRenderAdapt
             ModelAssetId,
             LocalWorld(renderer),
             ColorVector,
-            Vector3.Zero,
+            UvAnimOffset,
             host.IsSelected,
             ensureOpaqueAlpha: true);
     }
@@ -318,10 +338,14 @@ public sealed class EvilHopTriggerEntityRenderAdapter : EvilHopEntityRenderAdapt
     }
 }
 
-public sealed class EvilHopUiEntityRenderAdapter : EvilHopEntityRenderAdapter
+public sealed class EvilHopUiEntityRenderAdapter : EvilHopEntityRenderAdapter, IGpuResourceOwner
 {
     private readonly UIAsset ui;
     private readonly UIFontAsset uiFont;
+#if DEBUG
+    private ShaderResourceView image;
+    private string text;
+#endif
 
     public EvilHopUiEntityRenderAdapter(
         AssetHost host,
@@ -387,11 +411,48 @@ public sealed class EvilHopUiEntityRenderAdapter : EvilHopEntityRenderAdapter
 
     public override void Draw(SharpRenderer renderer)
     {
+#if DEBUG
+        if (uiFont != null)
+        {
+            bool found = false;
+            var context = ResolveArchiveContext();
+            if (EntityRenderAdapterHelpers.TryResolveText(context, uiFont.TextId.Value, out var newText))
+            {
+                found = true;
+                if (newText != text || image == null || image.IsDisposed)
+                {
+                    text = newText;
+                    Utilities.Dispose(ref image);
+                    image = TextureRenderer.CreateTextureFromBitmap(renderer.device.Device, DrawBitmapFromText(uiFont, text));
+                }
+            }
+            if (!found)
+            {
+                Utilities.Dispose(ref image);
+                text = null;
+            }
+
+            renderer.DrawPlaneText(world, host.IsSelected, UvAnimOffset, image);
+            return;
+        }
+#endif
         if (IsModelUi)
             base.Draw(renderer);
         else
-            renderer.DrawPlane(world, host.IsSelected, TextureId, Vector3.Zero);
+            renderer.DrawPlane(world, host.IsSelected, TextureId, UvAnimOffset);
     }
+
+#if DEBUG
+    private static Bitmap DrawBitmapFromText(UIFontAsset uiFont, string text)
+    {
+        var bmp = new Bitmap(uiFont.Width == 0 ? 1 : uiFont.Width, uiFont.Height == 0 ? 1 : uiFont.Height);
+        using var g = Graphics.FromImage(bmp);
+        using var font = new Font("Arial", 16);
+        using var brush = new SolidBrush(System.Drawing.Color.White);
+        g.DrawString(text ?? "", font, brush, new PointF(0, 0));
+        return bmp;
+    }
+#endif
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
         ShouldDrawUi(renderer, host.IsSelected, host.IsInvisible, IsAssetHidden(renderer, host), ref boundingBox);
@@ -407,4 +468,14 @@ public sealed class EvilHopUiEntityRenderAdapter : EvilHopEntityRenderAdapter
             return RenderGeometryMath.TriangleIntersection(ray, renderer?.planeTriangles, renderer?.planeVertices, world);
         return null;
     }
+
+    public void ReleaseGpuResources()
+    {
+#if DEBUG
+        Utilities.Dispose(ref image);
+        text = null;
+#endif
+    }
+
+    public void RebuildGpuResources(SharpRenderer renderer) { }
 }
