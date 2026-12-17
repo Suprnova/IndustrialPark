@@ -1,5 +1,6 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Gizmos;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -37,14 +38,13 @@ public partial class ArchiveEditor
             if (!ConfirmAssetTypes([record.AssetKind]))
                 return;
 
-            var asset = AssetService.ConvertRecordToAsset(record, true, out _);
-
+            AssetHost host;
             using (BeginTransactionScope())
             {
-                archive.AddNewAsset(asset, SelectedLayerIndex);
+                host = archive.AddNewAssetHost(record, SelectedLayerIndex);
             }
 
-            SetSelectedAsset(asset);
+            SetSelectedHost(host);
         }
     }
 
@@ -53,19 +53,18 @@ public partial class ArchiveEditor
         if (selectionManager.SelectedAssetCount == 0)
             return;
 
-        var duplicated = clipboardAndTemplateCoordinator.PrepareDuplicateAssets(
-            selectionManager.SelectedAssets,
-            archive.Platform,
+        var duplicated = clipboardAndTemplateCoordinator.PrepareDuplicateAssetHosts(
+            selectionManager.SelectedHosts,
             archive.GetLayerFromAssetID,
             archive.ContainsAsset,
             UpdateReferencesOnCopy);
 
         using (BeginTransactionScope())
         {
-            foreach (var (asset, layerIndex) in duplicated)
-                archive.AddNewAsset(asset, layerIndex);
+            foreach (var (host, layerIndex) in duplicated)
+                archive.AddNewAssetHost(host, layerIndex);
         }
-        SetSelectedAssets(duplicated.Select(d => d.asset));
+        SetSelectedHosts(duplicated.Select(d => d.host));
     }
 
     private void buttonCopy_Click(object sender, EventArgs e)
@@ -73,11 +72,12 @@ public partial class ArchiveEditor
         if (!HasSelectedAssets)
             return;
 
-        clipboardAndTemplateCoordinator.CopyAssetsToClipboard(
-            selectionManager.SelectedAssets,
+        clipboardAndTemplateCoordinator.CopyAssetHostsToClipboard(
+            selectionManager.SelectedHosts,
             PressedKeys.Contains(Keys.ShiftKey),
             archive.Platform,
-            archive.GetSoundData);
+            archive.GetSoundData,
+            WinFormsArchiveHost.Instance.Workspace);
     }
 
     private void buttonPaste_Click(object sender, EventArgs e) => PasteAssets();
@@ -90,17 +90,30 @@ public partial class ArchiveEditor
         }
     }
 
+    internal static bool IsViewablePositionableHost(AssetHost host)
+    {
+        if (host == null)
+            return false;
+        if (host.LegacyAsset is AssetSFX { PlayIn3D: false })
+            return false;
+        if (host.EvilHopAsset is EvilHop.Assets.SoundFXAsset { Positional: false })
+            return false;
+
+        var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
+        return adapter != null && adapter.IsPositionable;
+    }
+
     private void buttonView_Click(object sender, EventArgs e)
     {
-        var assets = selectionManager.SelectedAssets.OfType<IPositionableAsset>()
-            .Where(asset => asset is not AssetSFX { PlayIn3D: false })
+        var hosts = selectionManager.SelectedHosts
+            .Where(IsViewablePositionableHost)
             .ToArray();
-        if (assets.Length == 0)
+        if (hosts.Length == 0)
             return;
         currentView++;
-        if (currentView >= assets.Length)
+        if (currentView >= hosts.Length)
             currentView = 0;
-        Program.Renderer.Camera.ShowAssetOnViewport(assets[currentView], Program.Renderer.Assets);
+        Program.Renderer.Camera.ShowAssetOnViewport(hosts[currentView], Program.Renderer.Assets);
     }
 
     private void buttonEditHeader_Click(object sender, EventArgs e)
@@ -113,7 +126,7 @@ public partial class ArchiveEditor
     private void buttonEditData_Click(object sender, EventArgs e) => OpenInternalEditors();
 
     private void buttonMultiEdit_Click(object sender, EventArgs e) =>
-        Program.EditorManager.OpenMultiAssetEditor(selectionManager.SelectedAssets, MousePosition);
+        Program.EditorManager.OpenMultiAssetEditor(selectionManager.SelectedHosts, MousePosition);
 
     private void TemplateToolStripMenuItem_Click(object sender, EventArgs e)
     {
@@ -142,7 +155,7 @@ public partial class ArchiveEditor
 
     public void PasteAssets()
     {
-        PastePreparationResult result = clipboardAndTemplateCoordinator.PreparePaste(
+        PasteHostPreparationResult result = clipboardAndTemplateCoordinator.PreparePasteHosts(
             archive.AutoLayers,
             SelectedLayerIndex,
             archive.Platform,
@@ -172,7 +185,7 @@ public partial class ArchiveEditor
             return;
         }
 
-        AddMultipleAssets(result.Assets, result.OverwriteExisting);
+        AddMultipleAssetHosts(result.Hosts, result.OverwriteExisting);
     }
 
     private bool ConfirmAssetTypes(IEnumerable<AssetKind> types)
@@ -182,22 +195,27 @@ public partial class ArchiveEditor
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
     }
 
-    private bool AddMultipleAssets(IEnumerable<Asset> assets, bool replaceExisting = false)
+    private bool AddMultipleAssetHosts(IEnumerable<AssetHost> hosts, bool replaceExisting = false)
     {
-        var assetList = assets.ToList();
-        if (!ConfirmAssetTypes(assetList.Select(asset => asset.AssetKind)))
+        var hostList = hosts.ToList();
+        if (!ConfirmAssetTypes(hostList.Select(host => host.AssetKind)))
             return false;
 
-        List<Asset> result;
+        List<AssetHost> result;
         using (BeginTransactionScope())
         {
-            result = archive.AddMultipleAssets(assetList, SelectedLayerIndex, replaceExisting);
+            result = archive.AddMultipleAssetHosts(hostList, SelectedLayerIndex, replaceExisting);
         }
 
-        SetSelectedAssets(result);
+        SetSelectedHosts(result);
         refreshCoordinator.SkipNextSelectionRefresh = result.Count != 0;
         return true;
     }
+
+    private bool AddMultipleAssets(IEnumerable<Asset> assets, bool replaceExisting = false) =>
+        AddMultipleAssetHosts(
+            assets.Select(asset => AssetHost.FromLegacy(asset, archive.Platform, asset.alignment)),
+            replaceExisting);
 
     public void RemoveAssets(IEnumerable<uint> assetIDs)
     {
@@ -310,7 +328,10 @@ public partial class ArchiveEditor
     }
 
     public void OpenInternalEditors() =>
-        Program.EditorManager.OpenAssetEditors(selectionManager.SelectedAssets, false, MousePosition);
+        Program.EditorManager.OpenAssetEditors(selectionManager.SelectedHosts, false, MousePosition);
+
+    public void OpenInternalEditors(IEnumerable<AssetHost> hosts, bool openAnyway) =>
+        Program.EditorManager.OpenAssetEditors(hosts, openAnyway, MousePosition);
 
     public void OpenInternalEditors(IEnumerable<Asset> assets, bool openAnyway) =>
         Program.EditorManager.OpenAssetEditors(assets, openAnyway, MousePosition);
@@ -323,9 +344,9 @@ public partial class ArchiveEditor
                 v.Selected = false;
     }
 
-    public List<Asset> PlaceTemplate(AssetTemplate template, Vector3 position)
+    public List<AssetHost> PlaceTemplateHosts(AssetTemplate template, Vector3 position)
     {
-        TemplatePlacementResult placement = clipboardAndTemplateCoordinator.PrepareTemplatePlacement(
+        TemplateHostPlacementResult placement = clipboardAndTemplateCoordinator.PrepareTemplatePlacementHosts(
             template,
             position,
             archive.AutoLayers,
@@ -343,9 +364,15 @@ public partial class ArchiveEditor
             return null;
         }
 
-        if (placement.Assets == null || !AddMultipleAssets(placement.Assets))
+        if (placement.Hosts == null || !AddMultipleAssetHosts(placement.Hosts))
             return null;
 
-        return placement.Assets;
+        return placement.Hosts;
     }
+
+    public List<Asset> PlaceTemplate(AssetTemplate template, Vector3 position) =>
+        PlaceTemplateHosts(template, position)?
+            .Where(h => h.LegacyAsset != null)
+            .Select(h => h.LegacyAsset)
+            .ToList();
 }

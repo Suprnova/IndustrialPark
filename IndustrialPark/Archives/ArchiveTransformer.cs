@@ -37,12 +37,15 @@ public class ArchiveTransformer
         if (pack != null)
         {
             if (session.Platform != pack.Value.Platform || session.Game != pack.Value.Game)
-                unconvertable = AssetService.GetUnconvertableAssets(assetRepository.Assets);
+                unconvertable = AssetService.GetUnconvertableAssetHosts(assetRepository.Hosts);
 
             session.SetArchiveHeader(pack.Value.Platform, pack.Value.Game, pack.Value.FileDate, pack.Value.DateString);
 
-            foreach (var asset in assetRepository.Assets)
-                host.Workspace.CloseAssetEditor(asset);
+            foreach (var assetHost in assetRepository.Hosts)
+            {
+                assetHost.SetArchiveTarget(pack.Value.Game, pack.Value.Platform);
+                host.Workspace.CloseAssetEditor(assetHost);
+            }
 
             return true;
         }

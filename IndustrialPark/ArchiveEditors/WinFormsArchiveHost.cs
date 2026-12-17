@@ -99,6 +99,9 @@ public sealed class WinFormsArchiveHost : IArchiveHost
         public void CloseAssetEditor(Asset asset) =>
             Program.EditorManager?.CloseEditor(asset);
 
+        public void CloseAssetEditor(AssetHost host) =>
+            Program.EditorManager?.CloseEditor(host);
+
         public void RegisterArchiveSubscriptions(Archive archive) =>
             Program.NameRepository?.RegisterSubscriptions(archive);
     }
@@ -142,6 +145,9 @@ public sealed class WinFormsArchiveHost : IArchiveHost
     {
         public object GetTransactionOwner(Asset asset) =>
             Program.ArchiveManager?.ArchiveEditorContainingAsset(asset);
+
+        public object GetTransactionOwner(AssetHost host) =>
+            Program.ArchiveManager?.ArchiveEditorContainingAsset(host);
 
         public void BeginTransaction(object owner)
         {

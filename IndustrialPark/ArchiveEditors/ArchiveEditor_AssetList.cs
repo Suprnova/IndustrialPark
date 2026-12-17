@@ -74,9 +74,7 @@ public partial class ArchiveEditor
 
                 IEnumerable<AssetHost> selectedToApply = selectionSet ?? Enumerable.Empty<AssetHost>();
                 selectionManager.SetSelected(selectedToApply);
-                Program.EditorManager.OpenAutoDockedEditors(
-                    selectedToApply.Where(h => h.LegacyAsset != null).Select(h => h.LegacyAsset),
-                    this);
+                Program.EditorManager.OpenAutoDockedEditors(selectedToApply, this);
             }
         }
         finally
@@ -101,6 +99,24 @@ public partial class ArchiveEditor
         };
 
         string typeString = host.LegacyAsset?.TypeString ?? AssetTypeContainer.AssetTypeToString(host.AssetKind);
+        var (assetInfo, assetInfoLinks) = FormatHostListInfo(host);
+
+        item.SubItems.AddRange(
+        [
+            new ListViewItem.ListViewSubItem(item, host.AssetID.ToString("X8")),
+            new ListViewItem.ListViewSubItem(item, typeString),
+            new ListViewItem.ListViewSubItem(item, assetInfo),
+            new ListViewItem.ListViewSubItem(item, assetInfoLinks),
+        ]);
+
+        return item;
+    }
+
+    internal static (string AssetInfo, string AssetInfoLinks) FormatHostListInfo(AssetHost host)
+    {
+        if (host == null)
+            return (string.Empty, "-");
+
         string assetInfo = host.LegacyAsset?.AssetInfo ?? "";
         string assetInfoLinks = host.LegacyAsset != null
             ? host.LegacyAsset.AssetInfoLinks
@@ -108,15 +124,7 @@ public partial class ArchiveEditor
                 ? evilBase.Links.Count.ToString()
                 : "-";
 
-        item.SubItems.AddRange(
-        [
-            new ListViewItem.ListViewSubItem(item, host.AssetID.ToString("X8")),
-            new ListViewItem.ListViewSubItem(item, typeString),
-            new ListViewItem.ListViewSubItem(item, TreatInfo(assetInfo)),
-            new ListViewItem.ListViewSubItem(item, assetInfoLinks),
-        ]);
-
-        return item;
+        return (AssetListController.TruncateInfo(assetInfo), assetInfoLinks);
     }
 
     private string TreatInfo(string info) => AssetListController.TruncateInfo(info);
@@ -152,6 +160,19 @@ public partial class ArchiveEditor
         SetMenuItemsEnabled();
     }
 
+    public void UpdateListView(AssetHost host)
+    {
+        if (host == null)
+            return;
+
+        if (listViewItemsByAssetId.TryGetValue(host.AssetID, out ListViewItem item))
+        {
+            var (assetInfo, assetInfoLinks) = FormatHostListInfo(host);
+            item.SubItems[3].Text = assetInfo;
+            item.SubItems[4].Text = assetInfoLinks;
+        }
+    }
+
     public void UpdateListView(Asset asset)
     {
         if (asset == null)
@@ -169,27 +190,25 @@ public partial class ArchiveEditor
         if (hosts == null)
             return;
 
-        var hostsByID = new Dictionary<uint, AssetHost>();
+        var updates = new List<(ListViewItem Item, AssetHost Host)>();
+        var seen = new HashSet<uint>();
         foreach (var host in hosts)
         {
-            if (host != null)
-                hostsByID.TryAdd(host.AssetID, host);
+            if (host != null && seen.Add(host.AssetID) && listViewItemsByAssetId.TryGetValue(host.AssetID, out ListViewItem item))
+                updates.Add((item, host));
         }
 
-        if (hostsByID.Count == 0)
+        if (updates.Count == 0)
             return;
 
         listViewAssets.BeginUpdate();
         try
         {
-            foreach (ListViewItem item in listViewAssets.Items)
+            foreach (var (item, host) in updates)
             {
-                uint id = (uint)item.Tag;
-                if (hostsByID.TryGetValue(id, out var host) && host.LegacyAsset != null)
-                {
-                    item.SubItems[3].Text = TreatInfo(host.LegacyAsset.AssetInfo);
-                    item.SubItems[4].Text = host.LegacyAsset.AssetInfoLinks;
-                }
+                var (assetInfo, assetInfoLinks) = FormatHostListInfo(host);
+                item.SubItems[3].Text = assetInfo;
+                item.SubItems[4].Text = assetInfoLinks;
             }
         }
         finally

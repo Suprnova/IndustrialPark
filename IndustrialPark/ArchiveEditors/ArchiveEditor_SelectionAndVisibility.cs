@@ -222,9 +222,7 @@ public partial class ArchiveEditor
         listViewAssets.EnsureVisible(plan.SelectedRowIndices[0]);
 
         selectionManager.SetSelected(hosts);
-        Program.EditorManager.OpenAutoDockedEditors(
-            hosts.Where(h => h.LegacyAsset != null).Select(h => h.LegacyAsset),
-            this);
+        Program.EditorManager.OpenAutoDockedEditors(hosts, this);
         SetMenuItemsEnabled();
 
         return true;
@@ -250,14 +248,14 @@ public partial class ArchiveEditor
             Program.MainForm.DockAssetList(this);
     }
 
-    public void HideAssets(HashSet<Asset> assets)
+    public void HideAssets(HashSet<AssetHost> hosts)
     {
-        if (assets == null || assets.Count == 0 || listViewAssets.SelectedItems.Count == 0)
+        if (hosts == null || hosts.Count == 0 || listViewAssets.SelectedItems.Count == 0)
             return;
 
         var toHide = new List<ListViewItem>();
         foreach (ListViewItem item in listViewAssets.SelectedItems)
-            if (item.Checked && archive.TryGetAsset((uint)item.Tag, out Asset asset) && assets.Contains(asset))
+            if (item.Checked && archive.TryGetHost((uint)item.Tag, out AssetHost host) && hosts.Contains(host))
                 toHide.Add(item);
 
         if (toHide.Count == 0)
@@ -278,8 +276,24 @@ public partial class ArchiveEditor
         }
     }
 
-    public void Unhide(HashSet<Asset> assets)
+    public void HideAssets(HashSet<Asset> assets)
     {
+        if (assets == null || assets.Count == 0 || archive == null)
+            return;
+
+        var hosts = new HashSet<AssetHost>();
+        foreach (var asset in assets)
+            if (asset != null && archive.TryGetHost(asset.assetID, out var host))
+                hosts.Add(host);
+
+        HideAssets(hosts);
+    }
+
+    public void Unhide(HashSet<AssetHost> hosts)
+    {
+        if (hosts == null || hosts.Count == 0)
+            return;
+
         bool prevChanging = programIsChangingStuff;
         programIsChangingStuff = true;
         listViewAssets.BeginUpdate();
@@ -288,7 +302,7 @@ public partial class ArchiveEditor
             foreach (ListViewItem item in listViewAssets.Items)
                 if (!item.Checked)
                 {
-                    if (archive.TryGetAsset((uint)item.Tag, out Asset asset) && assets.Contains(asset))
+                    if (archive.TryGetHost((uint)item.Tag, out AssetHost host) && hosts.Contains(host))
                     {
                         item.Checked = true;
                         item.Selected = true;
@@ -300,6 +314,19 @@ public partial class ArchiveEditor
             listViewAssets.EndUpdate();
             programIsChangingStuff = prevChanging;
         }
+    }
+
+    public void Unhide(HashSet<Asset> assets)
+    {
+        if (assets == null || assets.Count == 0 || archive == null)
+            return;
+
+        var hosts = new HashSet<AssetHost>();
+        foreach (var asset in assets)
+            if (asset != null && archive.TryGetHost(asset.assetID, out var host))
+                hosts.Add(host);
+
+        Unhide(hosts);
     }
 
     public void HideAssets(IEnumerable<uint> assetIDs)

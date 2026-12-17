@@ -79,7 +79,7 @@ public class AssetEditorManager
 
     public void OpenInternalEditors()
     {
-        OpenAssetEditors(Program.ArchiveManager.ArchiveEditors.SelectMany(ae => ae.SelectedAssets), location: Control.MousePosition);
+        OpenAssetEditors(Program.ArchiveManager.ArchiveEditors.SelectMany(ae => ae.SelectedHosts), location: Control.MousePosition);
     }
 
     public void OpenAssetEditors(IEnumerable<Asset> assets, bool openAnyway = false, System.Drawing.Point? location = null, bool forceDock = false)
@@ -304,6 +304,6 @@ public class AssetEditorManager
 
     public void OpenWhoTargetsAssetEditors(uint assetID)
     {
-        OpenAssetEditors(AssetService.FindWhoTargets(assetID));
+        OpenAssetEditors(AssetService.FindWhoTargetsHosts(assetID));
     }
 }

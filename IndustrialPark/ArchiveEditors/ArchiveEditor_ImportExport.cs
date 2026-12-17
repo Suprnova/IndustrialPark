@@ -216,14 +216,14 @@ public partial class ArchiveEditor
 
         if (records != null && ConfirmAssetTypes(records.Select(record => record.AssetKind)))
         {
-            List<Asset> assets;
+            List<AssetHost> hosts;
             using (BeginTransactionScope())
             {
-                assets = archive.ImportAssets(records, SelectedLayerIndex, overwrite);
+                hosts = archive.ImportAssetHosts(records, SelectedLayerIndex, overwrite);
             }
 
             OnEditorUpdate();
-            SetSelectedAssets(assets);
+            SetSelectedHosts(hosts);
         }
     }
 

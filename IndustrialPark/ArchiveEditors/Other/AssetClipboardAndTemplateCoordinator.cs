@@ -388,9 +388,7 @@ public sealed class AssetClipboardAndTemplateCoordinator
             List<AssetHost> hosts = clipboardToAssetHosts != null
                 ? clipboardToAssetHosts(platform, game, true, false, containsAsset, true, clipboard)
                 : AssetService.ClipboardToAssetHosts(platform, game, true, false, containsAsset, true, clipboard);
-            AssetTransformer.SetAssetPositionsPreserveRelative(
-                hosts.Select(h => h.LegacyAsset).OfType<IPositionableAsset>(),
-                position);
+            AssetTransformer.SetAssetPositionsPreserveRelative(hosts, position);
             return new TemplateHostPlacementResult(Succeeded: true, Hosts: hosts, ErrorMessage: null);
         }
 

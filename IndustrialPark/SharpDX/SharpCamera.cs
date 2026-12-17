@@ -387,4 +387,46 @@ public class SharpCamera
         else if (asset != null)
             SetPosition(SanitizeFinite(new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ)) - 10f * Forward);
     }
+
+    public void ShowAssetOnViewport(IndustrialPark.Archives.AssetHost host, AssetRenderer assetRenderer = null)
+    {
+        if (host == null)
+            return;
+
+        if (host.LegacyAsset is AssetCAM legacyCam)
+        {
+            SetPositionCamera(legacyCam);
+            return;
+        }
+
+        if (host.EvilHopAsset is EvilHop.Assets.CameraAsset evilCam)
+        {
+            SetCameraBasis(
+                new Vector3(evilCam.Position.X, evilCam.Position.Y, evilCam.Position.Z),
+                new Vector3(evilCam.Forward.X, evilCam.Forward.Y, evilCam.Forward.Z),
+                new Vector3(evilCam.Up.X, evilCam.Up.Y, evilCam.Up.Z));
+            return;
+        }
+
+        if (assetRenderer != null && assetRenderer.TryGetBoundingBox(host.AssetID, out BoundingBox box))
+        {
+            FrameBoundingBox(box);
+            return;
+        }
+
+        if (host.LegacyAsset is IClickableAsset clickable)
+        {
+            FrameBoundingBox(clickable.GetBoundingBox());
+            return;
+        }
+
+        var adapter = IndustrialPark.Gizmos.DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
+        if (adapter == null)
+            return;
+
+        if (adapter.HasBoxBounds || host.EvilHopAsset is EvilHop.Assets.VolumeAsset)
+            FrameBoundingBox(adapter.GetFallbackBoundingBox());
+        else if (adapter.IsPositionable)
+            SetPosition(SanitizeFinite(adapter.Position) - 10f * Forward);
+    }
 }

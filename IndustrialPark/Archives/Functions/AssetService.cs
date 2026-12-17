@@ -738,6 +738,37 @@ public static class AssetService
         return result;
     }
 
+    public static IEnumerable<string> GetUnconvertableAssetHosts(IEnumerable<AssetHost> hosts)
+    {
+        var result = new List<string>();
+        if (hosts == null)
+            return result;
+
+        foreach (var host in hosts)
+        {
+            if (host == null)
+                continue;
+
+            if (host.LegacyAsset != null)
+            {
+                result.AddRange(GetUnconvertableAssets([host.LegacyAsset]));
+                continue;
+            }
+
+            if (host.AssetType == AssetType.SoundInfo ||
+                host.AssetType == AssetType.Sound ||
+                host.AssetType == AssetType.StreamingSound ||
+                host.AssetType == AssetType.JSP ||
+                host.AssetType == AssetType.Texture ||
+                host.AssetKind.IsJspInfo ||
+                host.SupportState == EvilHop.Assets.SupportState.Untyped)
+            {
+                result.Add($"[{AssetTypeContainer.AssetTypeToString(host.AssetKind)}] {host.AssetName}");
+            }
+        }
+        return result;
+    }
+
     public static AssetFlags AssetFlagsFromAssetType(AssetKind assetKind)
     {
         if (assetKind.IsDynamic)

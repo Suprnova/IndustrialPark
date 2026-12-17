@@ -63,7 +63,15 @@ public class ArchiveEditorManager
     {
         foreach (ArchiveEditor ae in ArchiveEditors)
             if (ae.archive != null)
-                ae.SetSelectedAssets(assetIDs.Where(ae.archive.ContainsAsset).Select(ae.archive.GetAsset), clearIfEmpty);
+                ae.SetSelectedHosts(assetIDs.Where(ae.archive.ContainsAsset).Select(ae.archive.GetHost), clearIfEmpty);
+    }
+
+    public void SetSelectedHosts(IEnumerable<AssetHost> hosts, bool clearIfEmpty = true)
+    {
+        var hostList = hosts?.ToList() ?? [];
+        foreach (ArchiveEditor ae in ArchiveEditors)
+            if (ae.archive != null)
+                ae.SetSelectedHosts(hostList, clearIfEmpty);
     }
 
     public void SetSelectedAssets(List<Asset> assets, bool clearIfEmpty = true)
@@ -75,24 +83,54 @@ public class ArchiveEditorManager
 
     public int GetNumberOfSelectedAssets()
     {
-        return ArchiveEditors.Sum(ae => ae.SelectedAssets.Count());
+        return ArchiveEditors.Sum(ae => ae.SelectedHosts.Count());
     }
 
     public void CopySelectedAssets(bool hierarchy)
     {
-        var assets = ArchiveEditors.SelectMany(ae => ae.SelectedAssets).ToList();
+        var hosts = ArchiveEditors.SelectMany(ae => ae.SelectedHosts).ToList();
 
         if (hierarchy)
-            assets = [.. AssetService.GetAssetsAndHierarchy(assets)];
+            hosts = [.. AssetService.GetAssetHostsAndHierarchy(hosts, WinFormsArchiveHost.Instance.Workspace)];
 
-        var clipboard = BuildClipboardForAssets(
-            assets,
-            asset => ArchiveEditorContainingAsset(asset)?.archive,
+        var clipboard = BuildClipboardForHosts(
+            hosts,
+            host => ArchiveEditorContainingAsset(host)?.archive,
             archive => archive.Platform,
             archive => archive.GetSoundData);
 
         if (clipboard.Count != 0)
             Clipboard.SetText(JsonConvert.SerializeObject(clipboard, Formatting.None));
+    }
+
+    internal static List<AssetClipboard> BuildClipboardForHosts<TArchive>(
+        IEnumerable<AssetHost> hosts,
+        Func<AssetHost, TArchive> resolveArchive,
+        Func<TArchive, Platform> getPlatform,
+        Func<TArchive, Func<uint, byte[], byte[]>> getSoundDataProvider)
+        where TArchive : class
+    {
+        ArgumentNullException.ThrowIfNull(resolveArchive);
+        ArgumentNullException.ThrowIfNull(getPlatform);
+        ArgumentNullException.ThrowIfNull(getSoundDataProvider);
+
+        var clipboard = new List<AssetClipboard>();
+        if (hosts == null)
+            return clipboard;
+
+        foreach (var host in hosts)
+        {
+            if (host == null)
+                continue;
+
+            var archive = resolveArchive(host);
+            if (archive == null)
+                continue;
+
+            clipboard.AddRange(AssetService.AssetHostsToClipboard([host], getPlatform(archive), getSoundDataProvider(archive)));
+        }
+
+        return clipboard;
     }
 
     internal static List<AssetClipboard> BuildClipboardForAssets<TArchive>(
@@ -142,8 +180,32 @@ public class ArchiveEditorManager
 
     public void OpenHeaderEditor()
     {
-        var ae = ArchiveEditors.FirstOrDefault(ae => ae.HasSelectedAssets);
-        ae?.EditHeader(ae?.SelectedAssets.First());
+        OpenHeaderEditor(
+            ArchiveEditors,
+            ae => ae.HasSelectedAssets,
+            ae => ae.SelectedHosts,
+            (ae, host) => ae.EditHeader(host));
+    }
+
+    internal static bool OpenHeaderEditor<TEditor>(
+        IEnumerable<TEditor> editors,
+        Func<TEditor, bool> hasSelectedAssets,
+        Func<TEditor, IEnumerable<AssetHost>> getSelectedHosts,
+        Action<TEditor, AssetHost> editHeader)
+        where TEditor : class
+    {
+        ArgumentNullException.ThrowIfNull(editors);
+        ArgumentNullException.ThrowIfNull(hasSelectedAssets);
+        ArgumentNullException.ThrowIfNull(getSelectedHosts);
+        ArgumentNullException.ThrowIfNull(editHeader);
+
+        var editor = editors.FirstOrDefault(ae => ae != null && hasSelectedAssets(ae));
+        var host = editor != null ? getSelectedHosts(editor)?.FirstOrDefault(h => h != null) : null;
+        if (host == null)
+            return false;
+
+        editHeader(editor, host);
+        return true;
     }
 
     public void DeleteSelectedAssets()
@@ -214,7 +276,7 @@ public class ArchiveEditorManager
             AssetTransformer.DropAssets(
                 WinFormsArchiveHost.Instance.Raycast,
                 WinFormsArchiveHost.Instance.Undo,
-                ArchiveEditors.SelectMany(ae => ae.SelectedAssets.OfType<IPositionableAsset>()));
+                ArchiveEditors.SelectMany(ae => ae.SelectedHosts));
         }
         catch (Exception ex)
         {
@@ -222,27 +284,105 @@ public class ArchiveEditorManager
         }
     }
 
-    private HashSet<Asset> latestHiddenAssets;
+    private HashSet<AssetHost> latestHiddenHosts;
 
     public void HideSelectedAssets()
     {
-        ToggleHideSelectedAssets(
+        ToggleHideSelectedHosts(
             ArchiveEditors,
-            ref latestHiddenAssets,
-            ae => ae.SelectedAssets,
-            (ae, asset) => ae.archive?.ContainsAsset(asset) ?? false,
-            (ae, assets) => ae.HideAssets(assets),
-            (ae, assets) => ae.Unhide(assets),
-            (ae, assets) => ae.SetSelectedAssets(assets, false));
+            ref latestHiddenHosts,
+            ae => ae.SelectedHosts,
+            (ae, host) => ae.archive != null && ae.archive.TryGetHost(host.AssetID, out var found) && ReferenceEquals(found, host),
+            (ae, hosts) => ae.HideAssets(hosts),
+            (ae, hosts) => ae.Unhide(hosts),
+            (ae, hosts) => ae.SetSelectedHosts(hosts, false));
     }
 
     public void OnArchiveEditorClosed(ArchiveEditor closedEditor)
     {
-        PruneClosedEditorHiddenAssets(
+        PruneClosedEditorHiddenHosts(
             ArchiveEditors,
             closedEditor,
-            ref latestHiddenAssets,
-            (ae, asset) => ae.archive?.ContainsAsset(asset) ?? false);
+            ref latestHiddenHosts,
+            (ae, host) => ae.archive != null && ae.archive.TryGetHost(host.AssetID, out var found) && ReferenceEquals(found, host));
+    }
+
+    internal static void ToggleHideSelectedHosts<TArchive>(
+        IReadOnlyList<TArchive> editors,
+        ref HashSet<AssetHost> latestHiddenHosts,
+        Func<TArchive, IEnumerable<AssetHost>> getSelectedHosts,
+        Func<TArchive, AssetHost, bool> containsHost,
+        Action<TArchive, HashSet<AssetHost>> hideHosts,
+        Action<TArchive, HashSet<AssetHost>> unhideHosts,
+        Action<TArchive, IReadOnlyList<AssetHost>> setSelectedHosts)
+        where TArchive : class
+    {
+        ArgumentNullException.ThrowIfNull(editors);
+        ArgumentNullException.ThrowIfNull(getSelectedHosts);
+        ArgumentNullException.ThrowIfNull(containsHost);
+        ArgumentNullException.ThrowIfNull(hideHosts);
+        ArgumentNullException.ThrowIfNull(unhideHosts);
+        ArgumentNullException.ThrowIfNull(setSelectedHosts);
+
+        var hosts = editors
+            .Where(ae => ae != null)
+            .SelectMany(ae => getSelectedHosts(ae) ?? Enumerable.Empty<AssetHost>())
+            .Where(h => h != null)
+            .ToHashSet();
+
+        if (hosts.Count > 0)
+        {
+            foreach (var host in hosts)
+                host.IsInvisible = true;
+            foreach (var ae in editors)
+                if (ae != null)
+                    hideHosts(ae, hosts);
+
+            latestHiddenHosts = hosts;
+        }
+        else if (latestHiddenHosts != null && latestHiddenHosts.Count > 0)
+        {
+            foreach (var host in latestHiddenHosts)
+                host.IsInvisible = false;
+            foreach (var ae in editors)
+            {
+                if (ae == null)
+                    continue;
+
+                unhideHosts(ae, latestHiddenHosts);
+                var matchingHosts = latestHiddenHosts.Where(host => containsHost(ae, host)).ToList();
+                if (matchingHosts.Count > 0)
+                    setSelectedHosts(ae, matchingHosts);
+            }
+            latestHiddenHosts = null;
+        }
+    }
+
+    internal static void PruneClosedEditorHiddenHosts<TArchive>(
+        IReadOnlyList<TArchive> openEditors,
+        TArchive closedEditor,
+        ref HashSet<AssetHost> latestHiddenHosts,
+        Func<TArchive, AssetHost, bool> containsHost)
+        where TArchive : class
+    {
+        ArgumentNullException.ThrowIfNull(containsHost);
+
+        if (latestHiddenHosts == null || latestHiddenHosts.Count == 0)
+            return;
+
+        if (openEditors == null || openEditors.Count == 0)
+        {
+            latestHiddenHosts = null;
+            return;
+        }
+
+        latestHiddenHosts.RemoveWhere(host =>
+            host == null ||
+            (closedEditor != null && containsHost(closedEditor, host)) ||
+            !openEditors.Any(ae => ae != null && !ReferenceEquals(ae, closedEditor) && containsHost(ae, host)));
+
+        if (latestHiddenHosts.Count == 0)
+            latestHiddenHosts = null;
     }
 
     internal static void ToggleHideSelectedAssets<TArchive>(
@@ -353,16 +493,16 @@ public class ArchiveEditorManager
             MessageBox.Show($"The template could not be placed because no Archive Editor is selected as the target.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
-        var selected = new List<Asset>();
+        var selected = new List<AssetHost>();
         foreach (Vector3 position in positions)
         {
-            var placed = ae.PlaceTemplate(template, position);
+            var placed = ae.PlaceTemplateHosts(template, position);
             if (placed == null || placed.Count == 0)
                 return false;
             selected.AddRange(placed);
         }
         if (selected.Count != 0)
-            SetSelectedAssets(selected);
+            SetSelectedHosts(selected);
         return true;
     }
 }

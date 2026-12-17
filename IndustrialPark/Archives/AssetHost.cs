@@ -99,9 +99,35 @@ public sealed class AssetHost : INotifyPropertyChanged
 
     public AssetType AssetType => AssetKind.AssetType;
 
-    public GameVersion Game { get; }
+    public GameVersion Game { get; private set; }
 
-    public Platform Platform { get; }
+    public Platform Platform { get; private set; }
+
+    public void SetGame(GameVersion game)
+    {
+        if (Game != game)
+        {
+            Game = game;
+            OnPropertyChanged(nameof(Game));
+        }
+
+        LegacyAsset?.SetGame(game);
+    }
+
+    public void SetPlatform(Platform platform)
+    {
+        if (Platform == platform)
+            return;
+
+        Platform = platform;
+        OnPropertyChanged(nameof(Platform));
+    }
+
+    public void SetArchiveTarget(GameVersion game, Platform platform)
+    {
+        SetGame(game);
+        SetPlatform(platform);
+    }
 
     public int Alignment { get; }
 
