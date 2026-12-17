@@ -2,6 +2,7 @@ using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Assets.Colors;
+using IndustrialPark.Async;
 using IndustrialPark.Gizmos;
 using IndustrialPark.Scripting;
 using IndustrialPark.SoundUtility;
@@ -32,6 +33,7 @@ public partial class MainForm : Form, IViewportHost
     private readonly System.Windows.Forms.Timer statusBarTimer;
     private readonly System.Windows.Forms.Timer renderWakeupTimer;
     private readonly CancellationTokenSource formClosingCts = new();
+    private readonly ArchiveIoCoordinator ioCoordinator;
     private StatusBarSnapshot? lastStatusBarSnapshot;
     private float uiCursorX;
     private float uiCursorY;
@@ -83,6 +85,13 @@ public partial class MainForm : Form, IViewportHost
         this.archiveSessionsProvider = archiveSessionsProvider ?? (() => ArchiveEditors);
         _viewportInput = new ViewportInputController(new MainFormCursorHost(this));
         InitializeComponent();
+        ioCoordinator = new ArchiveIoCoordinator(
+            setUiInteractive: enabled =>
+            {
+                if (!IsDisposed)
+                    Enabled = enabled;
+            },
+            createProgressSession: (title, cancellable) => new WinFormsProgressSession(this, title, cancellable));
         statusStrip1.LayoutCompleted += (sender, e) =>
         {
             if (toolStripStatusLabelProject.Width != lastProjectStatusLabelWidth)
@@ -198,6 +207,8 @@ public partial class MainForm : Form, IViewportHost
         }
 
         StopRenderer();
+        ioCoordinator.Cancel();
+        ioCoordinator.Dispose();
         formClosingCts.Cancel();
         statusBarTimer?.Stop();
 
@@ -224,23 +235,43 @@ public partial class MainForm : Form, IViewportHost
             e.Effect = DragDropEffects.Copy;
     }
 
-    private void MainForm_DragDrop(object sender, DragEventArgs e)
+    private async void MainForm_DragDrop(object sender, DragEventArgs e)
     {
+        if (ioCoordinator.IsRunning)
+            return;
+
         string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
-        foreach (string file in files)
-#if !DEBUG
-            try
+        if (files == null || files.Length == 0)
+            return;
+
+        bool previousPause = Program.Renderer.Assets.PauseMatrixRecalculation;
+        Program.Renderer.Assets.PauseMatrixRecalculation = true;
+        try
+        {
+            foreach (string file in files)
             {
-#endif
-            AddArchiveEditor(file, recalculateMatrices: false);
+                if (IsDisposed)
+                    return;
 #if !DEBUG
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("Error opening file: " + ex.Message);
-            }
+                try
+                {
 #endif
-        Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
+                await AddArchiveEditorAsync(file, recalculateMatrices: false, cancellationToken: formClosingCts.Token);
+#if !DEBUG
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("Error opening file: " + ex.Message);
+                }
+#endif
+            }
+        }
+        finally
+        {
+            Program.Renderer.Assets.PauseMatrixRecalculation = previousPause;
+            if (!IsDisposed)
+                Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
+        }
     }
 
     private void MainForm_Shown(object sender, EventArgs e)
@@ -270,17 +301,20 @@ public partial class MainForm : Form, IViewportHost
         HandleAction(KeyboardAction.OpenLevel);
     }
 
-    private void closeAllEditorsToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void closeAllEditorsToolStripMenuItem_Click(object sender, EventArgs e)
     {
         if (UnsavedChanges())
         {
             DialogResult result = MessageBox.Show("You appear to have unsaved changes in one of your Archive Editors. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
 
-            if (result == DialogResult.Yes && !SaveAllChanges())
+            if (result == DialogResult.Yes && !await SaveAllChangesAsync())
                 return;
             else if (result == DialogResult.Cancel)
                 return;
         }
+
+        if (IsDisposed)
+            return;
 
         ArchiveEditor[] editorsToClose = ArchiveEditors.ToArray();
 
@@ -294,47 +328,56 @@ public partial class MainForm : Form, IViewportHost
         SetAllAssetTypesVisible();
     }
 
-    private void projectNewToolStripMenuItem1_Click(object sender, EventArgs e)
+    private async void projectNewToolStripMenuItem1_Click(object sender, EventArgs e)
     {
         if (UnsavedChanges())
         {
             DialogResult result = MessageBox.Show("You appear to have unsaved changes in one of your Archive Editors. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
 
-            if (result == DialogResult.Yes && !SaveAllChanges())
+            if (result == DialogResult.Yes && !await SaveAllChangesAsync())
                 return;
             else if (result == DialogResult.Cancel)
                 return;
         }
+
+        if (IsDisposed)
+            return;
 
         // updates presence so that it doesn't get stuck on the previously focused window name
         DiscordRPCController.SetPresence(idling: true);
 
         currentProjectPath = null;
-        ApplyProject(new ProjectJson());
-        SetProjectToolStripStatusLabel();
-        SetAllAssetTypesVisible();
+        await ApplyProjectAsync(new ProjectJson());
+        if (!IsDisposed)
+        {
+            SetProjectToolStripStatusLabel();
+            SetAllAssetTypesVisible();
+        }
     }
 
-    private void projectOpenToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void projectOpenToolStripMenuItem_Click(object sender, EventArgs e)
     {
         if (UnsavedChanges())
         {
             DialogResult result = MessageBox.Show("You appear to have unsaved changes in one of your Archive Editors. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
 
-            if (result == DialogResult.Yes && !SaveAllChanges())
+            if (result == DialogResult.Yes && !await SaveAllChangesAsync())
                 return;
             else if (result == DialogResult.Cancel)
                 return;
         }
 
+        if (IsDisposed)
+            return;
+
         // updates presence so that it doesn't get stuck on the previously focused window name
         DiscordRPCController.SetPresence(idling: true);
 
-        OpenFileDialog openFile = new OpenFileDialog()
+        using OpenFileDialog openFile = new OpenFileDialog()
         { Filter = "JSON files|*.json" };
 
-        if (openFile.ShowDialog() == DialogResult.OK)
-            ApplyProject(openFile.FileName, projectShowEditorsWhenLoadingToolStripMenuItem.Checked);
+        if (openFile.ShowDialog(this) == DialogResult.OK)
+            await ApplyProjectAsync(openFile.FileName, projectShowEditorsWhenLoadingToolStripMenuItem.Checked);
     }
 
     private void projectSaveToolStripMenuItem_Click(object sender, EventArgs e)
@@ -740,9 +783,9 @@ public partial class MainForm : Form, IViewportHost
         GizmoBase.UseCones = gizmoConesToolStripMenuItem.Checked;
     }
 
-    private void saveAllOpenHIPsToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void saveAllOpenHIPsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        SaveAllChanges();
+        await SaveAllChangesAsync();
     }
 
     private bool isLaunchingGame;
@@ -805,8 +848,11 @@ public partial class MainForm : Form, IViewportHost
         SoundUtility_vgmstream.StopSound();
     }
 
-    private void exportSceneToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void exportSceneToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (ioCoordinator.IsRunning)
+            return;
+
         Assimp.ExportFormatDescription format = null;
 
         string textureExtension = null;
@@ -825,20 +871,54 @@ public partial class MainForm : Form, IViewportHost
                 MessageBox.Show("Unsupported format for exporting scene");
         }
 
-        if (format != null)
-            using (FolderBrowserDialog a = new FolderBrowserDialog())
-                if (a.ShowDialog() == DialogResult.OK)
-                {
-                    Program.Renderer.Assets.ExportScene(a.SelectedPath, format, textureExtension, out string[] textureNames);
+        if (format == null)
+            return;
 
-                    if (MessageBox.Show("Do you also wish to export textures?", "Export Textures", MessageBoxButtons.YesNo) == DialogResult.Yes)
-                    {
-                        RenderWareFile.ReadFileMethods.treatStuffAsByteArray = false;
-                        TextureConverter.ExportTexturesAsPng(
-                            ArchiveEditors.Where(ae => ae.archive != null).Select(ae => ae.archive),
-                            textureNames, a.SelectedPath);
-                    }
-                }
+        using FolderBrowserDialog a = new FolderBrowserDialog();
+        if (a.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        string outputFolder = a.SelectedPath;
+        ArchiveIoOutcome<(string[] TextureNames, List<string> Warnings)> sceneOutcome = await ioCoordinator.RunAsync(
+            "Export Scene",
+            (progress, ct) => Task.FromResult(
+                Program.Renderer.Assets.ExportScene(outputFolder, format, textureExtension, progress, ct)),
+            cancellable: true,
+            initialProgress: OperationProgress.Indeterminate("Exporting scene..."),
+            cancellationToken: formClosingCts.Token);
+
+        if (!sceneOutcome.Executed || sceneOutcome.Canceled || IsDisposed)
+            return;
+
+        if (sceneOutcome.Error != null)
+        {
+            MessageBox.Show($"Error exporting scene: {sceneOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        if (sceneOutcome.Result.Warnings.Count > 0)
+            MessageBox.Show(string.Join("\n\n", sceneOutcome.Result.Warnings), "Export Scene Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+        if (MessageBox.Show("Do you also wish to export textures?", "Export Textures", MessageBoxButtons.YesNo) == DialogResult.Yes)
+        {
+            var archivesSnapshot = ArchiveEditors.Where(ae => ae.archive != null).Select(ae => ae.archive).ToList();
+            string[] textureNames = sceneOutcome.Result.TextureNames;
+
+            ArchiveIoOutcome<bool> textureOutcome = await ioCoordinator.RunAsync(
+                "Export Scene Textures",
+                (progress, ct) =>
+                {
+                    RenderWareFile.ReadFileMethods.treatStuffAsByteArray = false;
+                    TextureConverter.ExportTexturesAsPng(archivesSnapshot, textureNames, outputFolder, progress, ct);
+                    return Task.CompletedTask;
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate("Exporting scene textures..."),
+                cancellationToken: formClosingCts.Token);
+
+            if (textureOutcome.Error != null && !IsDisposed)
+                MessageBox.Show($"Error exporting textures: {textureOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void archiveComparerToolStripMenuItem_Click(object sender, EventArgs e)
@@ -1590,31 +1670,43 @@ public partial class MainForm : Form, IViewportHost
         };
     }
 
-    private void ApplyProject(string projectPath, bool showEditors = true)
+    private async Task ApplyProjectAsync(string projectPath, bool showEditors = true)
     {
         currentProjectPath = projectPath;
         SetProjectToolStripStatusLabel();
-        ApplyProject(JsonConvert.DeserializeObject<ProjectJson>(File.ReadAllText(projectPath)), showEditors);
+        await ApplyProjectAsync(JsonConvert.DeserializeObject<ProjectJson>(File.ReadAllText(projectPath)), showEditors);
     }
 
-    private void ApplyProject(ProjectJson project, bool showEditors = true)
+    private void ApplyProject(string projectPath, bool showEditors = true)
+    {
+        _ = ApplyProjectAsync(projectPath, showEditors);
+    }
+
+    private async Task ApplyProjectAsync(ProjectJson project, bool showEditors = true)
     {
         if (project.version != ProjectJson.getCurrentVersion)
             MessageBox.Show("You are trying to open a project file made with a different version of Industrial Park. The program will attempt to load the project, but there is a chance it will not load properly.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
         Program.TextureManager.ClearTextures();
 
-        List<ArchiveEditor> archiveEditors = [.. this.ArchiveEditors];
-        foreach (ArchiveEditor ae in archiveEditors)
+        List<ArchiveEditor> existingEditors = [.. this.ArchiveEditors];
+        foreach (ArchiveEditor ae in existingEditors)
             ae.CloseArchiveEditor();
 
-        for (int i = 0; i < project.hipPaths.Count; i++)
-            if (project.hipPaths[i] == "Empty")
-                continue;
-            else
+        bool previousPause = Program.Renderer.Assets.PauseMatrixRecalculation;
+        Program.Renderer.Assets.PauseMatrixRecalculation = true;
+        try
+        {
+            for (int i = 0; i < project.hipPaths.Count; i++)
             {
+                if (IsDisposed)
+                    return;
+
+                if (project.hipPaths[i] == "Empty")
+                    continue;
+
                 if (File.Exists(project.hipPaths[i]))
-                    AddArchiveEditor(project.hipPaths[i], project.scoobyPlatforms[i], showEditors, false);
+                    await AddArchiveEditorAsync(project.hipPaths[i], project.scoobyPlatforms[i], showEditors, recalculateMatrices: false, cancellationToken: formClosingCts.Token);
                 else
                 {
                     MessageBox.Show("Error opening " + project.hipPaths[i] + ": file not found",
@@ -1623,11 +1715,19 @@ public partial class MainForm : Form, IViewportHost
                         MessageBoxIcon.Error);
                 }
             }
+        }
+        finally
+        {
+            Program.Renderer.Assets.PauseMatrixRecalculation = previousPause;
+            if (!IsDisposed)
+                Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
+        }
 
-        Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
+        if (IsDisposed)
+            return;
 
         if (project.hiddenAssets.Count != 0)
-            foreach (var ae in archiveEditors)
+            foreach (var ae in this.ArchiveEditors)
                 ae.HideAssets(project.hiddenAssets);
 
         renderer.Camera.SetPosition(project.CamPos);
@@ -1665,6 +1765,39 @@ public partial class MainForm : Form, IViewportHost
     public ArchiveEditor AddArchiveEditor(string filePath = null, Platform? scoobyPlatform = null, bool show = true, bool recalculateMatrices = true)
     {
         var ae = new ArchiveEditor(filePath, scoobyPlatform);
+        RegisterArchiveEditor(ae, filePath != null, show, recalculateMatrices);
+        return ae;
+    }
+
+    public async Task<ArchiveEditor> AddArchiveEditorAsync(
+        string filePath = null,
+        Platform? scoobyPlatform = null,
+        bool show = true,
+        bool recalculateMatrices = true,
+        CancellationToken cancellationToken = default)
+    {
+        var ae = new ArchiveEditor(null, null);
+        RegisterArchiveEditor(ae, hasFilePath: false, show: show, recalculateMatrices: false);
+
+        if (!string.IsNullOrWhiteSpace(filePath))
+        {
+            await ae.OpenFileAsync(filePath, scoobyPlatform, notifyEditorUpdate: false, cancellationToken: cancellationToken);
+            if (!IsDisposed)
+            {
+                UpdateTitleBar();
+                SetupAssetVisibilityButtons();
+                UpdateToolbarArchives();
+            }
+        }
+
+        if (recalculateMatrices && !IsDisposed)
+            Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
+
+        return ae;
+    }
+
+    private void RegisterArchiveEditor(ArchiveEditor ae, bool hasFilePath, bool show, bool recalculateMatrices)
+    {
         ArchiveEditors.Add(ae);
         Program.ArchiveManager.NotifyAssetReferencesChanged();
         gizmoManager.RefreshSelectedAssets();
@@ -1681,7 +1814,7 @@ public partial class MainForm : Form, IViewportHost
         ae.SubscribeToSelectionChanged(gizmoManager.RefreshSelectedAssets);
         ae.EditorUpdate += EditorUpdate;
         ae.ToolbarStateChanged += ArchiveEditor_ToolbarStateChanged;
-        if (filePath != null)
+        if (hasFilePath)
         {
             UpdateTitleBar();
             SetupAssetVisibilityButtons();
@@ -1697,8 +1830,6 @@ public partial class MainForm : Form, IViewportHost
 
         if (recalculateMatrices)
             Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
-
-        return ae;
     }
 
     public void EditorUpdate()
@@ -1782,6 +1913,18 @@ public partial class MainForm : Form, IViewportHost
         foreach (var ae in ArchiveEditors)
             if (ae.UnsavedChanges && !ae.Save())
                 return false;
+        return true;
+    }
+
+    private async Task<bool> SaveAllChangesAsync()
+    {
+        foreach (var ae in ArchiveEditors.ToList())
+        {
+            if (IsDisposed)
+                return false;
+            if (ae.UnsavedChanges && !await ae.SaveAsync(formClosingCts.Token))
+                return false;
+        }
         return true;
     }
 

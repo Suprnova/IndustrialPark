@@ -211,6 +211,135 @@ public class ArchiveEditorHelpersTests
     }
 
     [Fact]
+    public void ArchiveRefreshCoordinator_CoalescesAutocompleteMutationsAndFlushesInSinglePass()
+    {
+        Action scheduledAction = null;
+        int scheduleCount = 0;
+        var flushed = new List<(
+            ArchiveRefreshKind Kind,
+            IReadOnlyList<uint> AddedIds,
+            IReadOnlyList<uint> RemovedIds,
+            IReadOnlyList<string> AddedNames,
+            IReadOnlyList<string> RemovedNames)>();
+
+        var coordinator = new ArchiveRefreshCoordinator(
+            action =>
+            {
+                scheduleCount++;
+                scheduledAction = action;
+            },
+            () => true,
+            (kind, addedIds, removedIds, addedNames, removedNames) =>
+                flushed.Add((kind, addedIds, removedIds, addedNames, removedNames)));
+
+        // Net +1 for "ASSET_A" (+2, -1)
+        coordinator.RecordAssetMutation(1u, true, "ASSET_A");
+        coordinator.RecordAssetMutation(2u, true, "ASSET_A");
+        coordinator.RecordAssetMutation(1u, false, "ASSET_A");
+
+        // Net 0 for "ASSET_B" (+1, -1) -> cancels out completely
+        coordinator.RecordAssetMutation(3u, true, "ASSET_B");
+        coordinator.RecordAssetMutation(3u, false, "ASSET_B");
+
+        // Net -1 for "ASSET_C"
+        coordinator.RecordAssetMutation(4u, false, "ASSET_C");
+
+        // Null/empty names ignored
+        coordinator.RecordAutocompleteMutation(null, true);
+        coordinator.RecordAutocompleteMutation(string.Empty, false);
+
+        Assert.True(coordinator.RequestRefresh(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete));
+        Assert.False(coordinator.RequestRefresh(ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus));
+        Assert.Equal(1, scheduleCount);
+
+        scheduledAction();
+
+        Assert.Single(flushed);
+        Assert.Equal(
+            ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus,
+            flushed[0].Kind);
+        Assert.Equal(["ASSET_A"], flushed[0].AddedNames);
+        Assert.Equal(["ASSET_C"], flushed[0].RemovedNames);
+    }
+
+    [Fact]
+    public void ArchiveRefreshCoordinator_ClearPending_ResetsFlagsAssetIdsAndAutocompleteDeltas()
+    {
+        Action scheduledAction = null;
+        var flushed = new List<(
+            ArchiveRefreshKind Kind,
+            IReadOnlyList<uint> AddedIds,
+            IReadOnlyList<uint> RemovedIds,
+            IReadOnlyList<string> AddedNames,
+            IReadOnlyList<string> RemovedNames)>();
+
+        var coordinator = new ArchiveRefreshCoordinator(
+            action => scheduledAction = action,
+            () => true,
+            (kind, addedIds, removedIds, addedNames, removedNames) =>
+                flushed.Add((kind, addedIds, removedIds, addedNames, removedNames)));
+
+        coordinator.RecordAssetMutation(10u, true, "STALE_ASSET");
+        coordinator.RequestedLayerIndex = 2;
+        coordinator.SkipNextSelectionRefresh = true;
+        Assert.True(coordinator.RequestRefresh(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete));
+
+        coordinator.ClearPending();
+
+        Assert.False(coordinator.IsRefreshPending);
+        Assert.Equal(ArchiveRefreshKind.None, coordinator.PendingRefresh);
+        Assert.Equal(0, coordinator.ConsumeRequestedLayerIndex(0));
+        Assert.False(coordinator.ConsumeSkipNextSelectionRefresh());
+
+        // If a previously queued callback fires after ClearPending, it flushes empty state
+        scheduledAction();
+        Assert.Single(flushed);
+        Assert.Equal(ArchiveRefreshKind.None, flushed[0].Kind);
+        Assert.Empty(flushed[0].AddedIds);
+        Assert.Empty(flushed[0].RemovedIds);
+        Assert.Empty(flushed[0].AddedNames);
+        Assert.Empty(flushed[0].RemovedNames);
+    }
+
+    [Fact]
+    public void ArchiveRefreshCoordinator_RecordMutationsFromWorkerThreads_IsThreadSafe()
+    {
+        Action scheduledAction = null;
+        IReadOnlyList<string> flushedAddedNames = null;
+
+        var coordinator = new ArchiveRefreshCoordinator(
+            action => scheduledAction = action,
+            () => true,
+            (_, _, _, addedNames, _) => flushedAddedNames = addedNames);
+
+        const int workerCount = 4;
+        const int perWorker = 50;
+        var threads = new Thread[workerCount];
+        for (int w = 0; w < workerCount; w++)
+        {
+            int workerIndex = w;
+            threads[w] = new Thread(() =>
+            {
+                for (int i = 0; i < perWorker; i++)
+                {
+                    uint id = (uint)(workerIndex * 1000 + i + 1);
+                    coordinator.RecordAssetMutation(id, true, $"ASSET_{id}");
+                }
+            });
+            threads[w].Start();
+        }
+
+        foreach (var t in threads)
+            t.Join();
+
+        Assert.True(coordinator.RequestRefresh(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete));
+        scheduledAction();
+
+        Assert.NotNull(flushedAddedNames);
+        Assert.Equal(workerCount * perWorker, flushedAddedNames.Count);
+    }
+
+    [Fact]
     public void ArchiveEditorDockingController_DockAndUndock_RestoresParentBoundsAndOrder()
     {
         RunOnSta(() =>

@@ -873,10 +873,32 @@ public class AssetRenderer
 
     public void ExportScene(string folderName, ExportFormatDescription format, string textureExtension, out string[] textureNames)
     {
+        var (exportedTextures, warnings) = ExportScene(folderName, format, textureExtension, progress: null, cancellationToken: default);
+        foreach (string warning in warnings)
+            MessageBox.Show(warning);
+        textureNames = exportedTextures;
+    }
+
+    public (string[] TextureNames, List<string> Warnings) ExportScene(
+        string folderName,
+        ExportFormatDescription format,
+        string textureExtension,
+        IProgress<IndustrialPark.Async.OperationProgress> progress,
+        System.Threading.CancellationToken cancellationToken)
+    {
         List<string> textureNamesList = new List<string>();
         List<string> skippedAssets = new List<string>();
+        List<string> warnings = new List<string>();
 
-        foreach (var v in GetRenderableJSPsSnapshot())
+        var jsps = GetRenderableJSPsSnapshot().ToList();
+        var adapters = GetRenderAdaptersSnapshot().ToList();
+        int total = jsps.Count + adapters.Count;
+        int completed = 0;
+
+        foreach (var v in jsps)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, v.assetName));
             try
             {
                 textureNamesList.AddRange(v.Textures);
@@ -884,21 +906,38 @@ public class AssetRenderer
                     Path.Combine(folderName, v.assetName + "." + format.FileExtension),
                     ReadFileMethods.ReadRenderWareFile(v.Data), true, format, textureExtension, Matrix.Identity);
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch (Exception e)
             {
-                MessageBox.Show($"Unable to export asset {v}: {e.Message}");
+                warnings.Add($"Unable to export asset {v}: {e.Message}");
             }
 
-        foreach (var adapter in GetRenderAdaptersSnapshot())
+            completed++;
+            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, v.assetName));
+        }
+
+        foreach (var adapter in adapters)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (adapter.TargetAsset is not Asset v)
+            {
+                completed++;
+                progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, string.Empty));
                 continue;
+            }
+
+            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, v.assetName));
             try
             {
                 if (!TryResolveExportableModel(v, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName))
                 {
                     if (skippedAssetName != null)
                         skippedAssets.Add(skippedAssetName);
+                    completed++;
+                    progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, v.assetName));
                     continue;
                 }
 
@@ -908,16 +947,23 @@ public class AssetRenderer
                     Path.Combine(folderName, assetName + "." + format.FileExtension),
                     ReadFileMethods.ReadRenderWareFile(modl.Data), true, format, textureExtension, world);
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch (Exception e)
             {
-                MessageBox.Show($"Unable to export asset {v}: {e.Message}");
+                warnings.Add($"Unable to export asset {v}: {e.Message}");
             }
+
+            completed++;
+            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, v.assetName));
         }
 
         if (skippedAssets.Count > 0)
-            MessageBox.Show("Unable to export the following assets due to missing models:\n" + string.Join("\n", skippedAssets));
+            warnings.Add("Unable to export the following assets due to missing models:\n" + string.Join("\n", skippedAssets));
 
-        textureNames = textureNamesList.ToArray();
+        return (textureNamesList.ToArray(), warnings);
     }
 
     internal IEnumerable<IRenderableAsset> GetSelectedJSPs()

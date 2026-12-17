@@ -430,13 +430,24 @@ public static class TextureConverter
     public static void ExportTexturesAsPng(IEnumerable<AssetRWTX> assets, string folder) =>
         ExportTexturesAsPng(assets.Select(asset => new NamedTexture(asset.assetName, asset.Native)), folder);
 
-    public static void ExportTexturesAsPng(IEnumerable<Archive> archives, string[] textureNames, string folder)
+    public static void ExportTexturesAsPng(IEnumerable<Archive> archives, string[] textureNames, string folder) =>
+        ExportTexturesAsPng(archives, textureNames, folder, progress: null, cancellationToken: default);
+
+    public static void ExportTexturesAsPng(
+        IEnumerable<Archive> archives,
+        string[] textureNames,
+        string folder,
+        IProgress<IndustrialPark.Async.OperationProgress> progress,
+        System.Threading.CancellationToken cancellationToken)
     {
         var textures = new List<NamedTexture>();
         foreach (var archive in archives)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             foreach (var texture in FindTextures(archive, textureNames))
                 textures.Add(texture);
-        ExportTexturesAsPng(textures, folder);
+        }
+        ExportTexturesAsPng(textures, folder, progress, cancellationToken);
     }
 
     public static void ExportTexturesAsPng(
