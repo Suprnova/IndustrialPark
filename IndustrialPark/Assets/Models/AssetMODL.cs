@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -29,6 +29,7 @@ namespace IndustrialPark.Assets
         {
             pipeEntries = new Dictionary<uint, PipeInfo>();
             _specialBlendMode = false;
+            int lastAtomicIndex = AtomicCount - 1;
             foreach (var p in piptEntries)
             {
                 _specialBlendMode |= p.SourceBlend != BlendFactorType.None || p.DestinationBlend != BlendFactorType.None;
@@ -37,8 +38,7 @@ namespace IndustrialPark.Assets
                 else
                 {
                     uint subBits = p.SubObjectBits.FlagValueInt;
-                    int atomic = AtomicFlags.Length - 1;
-                    for (int i = atomic; i >= 0; i--)
+                    for (int i = lastAtomicIndex; i >= 0; i--)
                     {
                         if ((subBits & 1) != 0)
                         {

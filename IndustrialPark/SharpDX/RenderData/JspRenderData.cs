@@ -57,10 +57,17 @@ public struct JspRenderData
 }
 
 [StructLayout(LayoutKind.Explicit, Size = 0x40)]
-public struct JspObjectRenderData
+public struct JspObjectRenderData : IEquatable<JspObjectRenderData>
 {
     [FieldOffset(0x00)]
     public Matrix worldViewProjection;
+
+    public readonly bool Equals(JspObjectRenderData other) =>
+        worldViewProjection == other.worldViewProjection;
+
+    public override readonly bool Equals(object obj) => obj is JspObjectRenderData other && Equals(other);
+
+    public override readonly int GetHashCode() => worldViewProjection.GetHashCode();
 }
 
 [StructLayout(LayoutKind.Explicit, Size = 0x30)]

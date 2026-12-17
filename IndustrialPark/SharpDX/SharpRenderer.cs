@@ -248,6 +248,8 @@ public class SharpRenderer : IRenderContext, IDisposable
     public SharpShader jspDualShader;
     public ConstantBuffer<JspObjectRenderData> jspObjectBuffer;
     public ConstantBuffer<JspSubsetRenderData> jspSubsetBuffer;
+    private JspObjectRenderData _lastJspObjectData;
+    private bool _hasJspObjectData;
     private JspSubsetRenderData _lastJspSubsetData;
     private bool _hasJspSubsetData;
 
@@ -259,6 +261,32 @@ public class SharpRenderer : IRenderContext, IDisposable
         fogLightSubsetBuffer.UpdateValue(in data);
         _lastFogLightSubsetData = data;
         _hasFogLightSubsetData = true;
+    }
+
+    internal void UpdateJspObjectBuffer(in JspObjectRenderData data)
+    {
+        if (_hasJspObjectData && _lastJspObjectData.Equals(data))
+            return;
+
+        jspObjectBuffer.UpdateValue(in data);
+        _lastJspObjectData = data;
+        _hasJspObjectData = true;
+    }
+
+    internal bool TryUpdateJspObjectBuffer(in JspObjectRenderData data, Action<JspObjectRenderData> upload)
+    {
+        if (_hasJspObjectData && _lastJspObjectData.Equals(data))
+            return false;
+
+        upload(data);
+        _lastJspObjectData = data;
+        _hasJspObjectData = true;
+        return true;
+    }
+
+    internal void ResetJspObjectBufferCache()
+    {
+        _hasJspObjectData = false;
     }
 
     internal void UpdateJspSubsetBuffer(in JspSubsetRenderData data)
@@ -290,6 +318,7 @@ public class SharpRenderer : IRenderContext, IDisposable
         Utilities.Dispose(ref outlineVertexShader);
         Utilities.Dispose(ref outlinePixelShader);
         _hasFogLightSubsetData = false;
+        _hasJspObjectData = false;
         _hasJspSubsetData = false;
     }
 
@@ -1010,6 +1039,7 @@ public class SharpRenderer : IRenderContext, IDisposable
                     if (node.NodeInfos[node.AtomicIndex].sortOrder < 2)
                         node.Asset.DrawNode(this, node.AtomicIndex, node.NodeInfos);
                 }
+                device.SetPixelShaderResource(1, null);
 
                 _visibleAssets.Clear();
                 foreach (IAssetRenderAdapter a in Assets.GetRenderAdaptersSnapshot())
@@ -1040,6 +1070,7 @@ public class SharpRenderer : IRenderContext, IDisposable
                     if (node.NodeInfos[node.AtomicIndex].sortOrder >= 2)
                         node.Asset.DrawNode(this, node.AtomicIndex, node.NodeInfos);
                 }
+                device.SetPixelShaderResource(1, null);
 
                 _transparentAssets.Sort(TransparentAdapterDepthComparer);
                 for (int i = 0; i < _transparentAssets.Count; i++)
