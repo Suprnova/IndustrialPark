@@ -1,3 +1,4 @@
+using EvilHop.Assets;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
@@ -107,13 +108,12 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.Equal(0, reloaded.GetLayerFromAssetID(text.assetID));
         Assert.Equal(1, reloaded.GetLayerFromAssetID(extraText.assetID));
 
-        var reloadedCounter = Assert.IsType<AssetCNTR>(reloaded.GetAsset(counter.assetID));
-        Assert.Equal(42, reloadedCounter.Count);
+        Assert.Equal(42, GetCounterCount(reloaded, counter.assetID));
 
-        var reloadedTimer = Assert.IsType<AssetTIMR>(reloaded.GetAsset(timer.assetID));
-        Assert.Equal(3.5f, (float)reloadedTimer.Time);
+        var (reloadedTime, reloadedRandomRange) = GetTimerValues(reloaded, timer.assetID);
+        Assert.Equal(3.5f, reloadedTime);
         if (game != GameVersion.N100F)
-            Assert.Equal(1.25f, (float)reloadedTimer.RandomRange);
+            Assert.Equal(1.25f, reloadedRandomRange);
 
         var reloadedText = Assert.IsType<AssetTEXT>(reloaded.GetAsset(text.assetID));
         Assert.Equal($"Hello {game} {platform}", reloadedText.Text);
@@ -218,7 +218,7 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.Equal(game, reloaded.Game);
         Assert.Equal(platform, reloaded.Platform);
         Assert.Equal("NamedViaHipb", reloaded.GetLayerName(0));
-        Assert.Equal(7, reloaded.GetAsset<AssetCNTR>(counter.assetID).Count);
+        Assert.Equal(7, GetCounterCount(reloaded, counter.assetID));
     }
 
     [Fact]
@@ -240,7 +240,7 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.True(reloadedAuto.AutoLayers);
         Assert.Equal(0, reloadedAuto.LayerCount);
         Assert.Equal(2, reloadedAuto.AssetCount);
-        Assert.Equal(11, reloadedAuto.GetAsset<AssetCNTR>(counter.assetID).Count);
+        Assert.Equal(11, GetCounterCount(reloadedAuto, counter.assetID));
         Assert.Equal("auto-layered", reloadedAuto.GetAsset<AssetTEXT>(text.assetID).Text);
 
         reloadedAuto.Transformer.SetAutoLayers(false);
@@ -254,7 +254,7 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.False(reloadedManual.AutoLayers);
         Assert.Equal(reloadedAuto.LayerCount, reloadedManual.LayerCount);
         Assert.Equal(2, reloadedManual.AssetCount);
-        Assert.Equal(11, reloadedManual.GetAsset<AssetCNTR>(counter.assetID).Count);
+        Assert.Equal(11, GetCounterCount(reloadedManual, counter.assetID));
         Assert.Equal("auto-layered", reloadedManual.GetAsset<AssetTEXT>(text.assetID).Text);
     }
 
@@ -275,7 +275,7 @@ public class ArchiveRoundTripTests : IDisposable
 
         var reloadedNamed = SaveAndReload(namedArchive, "legacy_named.hip");
         Assert.Null(reloadedNamed.GetLayerName(0));
-        Assert.Equal(5, reloadedNamed.GetAsset<AssetCNTR>(counter.assetID).Count);
+        Assert.Equal(5, GetCounterCount(reloadedNamed, counter.assetID));
 
         // 2. AutoLayers flag (HIPB.HasNoLayers) is omitted when LegacySave is true
         var autoArchive = new Archive(Platform.GameCube, GameVersion.BFBB, nonHeuristicDate, "test", autoLayers: true, addDefaultAssets: false, subscriptions: false)
@@ -310,7 +310,7 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.Empty(scoobyReloaded.Errors);
         Assert.Equal(GameVersion.N100F, scoobyReloaded.Archive.Game);
         Assert.Equal(Platform.PlayStation2, scoobyReloaded.Archive.Platform);
-        Assert.Equal(13, scoobyReloaded.Archive.GetAsset<AssetCNTR>(scoobyCounter.assetID).Count);
+        Assert.Equal(13, GetCounterCount(scoobyReloaded.Archive, scoobyCounter.assetID));
     }
 
     [Fact]
@@ -327,7 +327,7 @@ public class ArchiveRoundTripTests : IDisposable
 
         var rotuReloaded = SaveAndReload(rotuArchive, "legacy_rotu_in_range.hip");
         Assert.Equal(GameVersion.ROTU, rotuReloaded.Game);
-        Assert.Equal(17, rotuReloaded.GetAsset<AssetCNTR>(counter.assetID).Count);
+        Assert.Equal(17, GetCounterCount(rotuReloaded, counter.assetID));
     }
 
     [Fact(Skip = "EvilHop sniffer currently reports archives with no game evidence as resolved (Ratatouille) instead of ambiguous.")]
@@ -359,7 +359,7 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.True(resolverCalled);
         Assert.Empty(result.Errors);
         Assert.Equal(GameVersion.ROTU, result.Archive.Game);
-        Assert.Equal(19, result.Archive.GetAsset<AssetCNTR>(counter.assetID).Count);
+        Assert.Equal(19, GetCounterCount(result.Archive, counter.assetID));
     }
 
     [Theory]
@@ -416,8 +416,8 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.Contains(importedNewTex.assetID, importedIds);
 
         Assert.Equal(4, target.AssetCount);
-        Assert.Equal(99, target.GetAsset<AssetCNTR>(collidingUpdated.assetID).Count);
-        Assert.Equal(2, target.GetAsset<AssetCNTR>(existingUnique.assetID).Count);
+        Assert.Equal(99, GetCounterCount(target, collidingUpdated.assetID));
+        Assert.Equal(2, GetCounterCount(target, existingUnique.assetID));
         Assert.Equal("sram-slot", target.GetAsset<AssetTEXT>(importedNewSram.assetID).Text);
         Assert.Equal("tex-slot", target.GetAsset<AssetTEXT>(importedNewTex.assetID).Text);
 
@@ -436,8 +436,8 @@ public class ArchiveRoundTripTests : IDisposable
         // Save and reload the merged archive to verify everything persists cleanly.
         var reloaded = SaveAndReload(target, $"merged_manual_{(useIni ? "ini" : "hip")}.hip");
         Assert.Equal(4, reloaded.AssetCount);
-        Assert.Equal(99, reloaded.GetAsset<AssetCNTR>(collidingUpdated.assetID).Count);
-        Assert.Equal(2, reloaded.GetAsset<AssetCNTR>(existingUnique.assetID).Count);
+        Assert.Equal(99, GetCounterCount(reloaded, collidingUpdated.assetID));
+        Assert.Equal(2, GetCounterCount(reloaded, existingUnique.assetID));
         Assert.Equal("sram-slot", reloaded.GetAsset<AssetTEXT>(importedNewSram.assetID).Text);
         Assert.Equal("tex-slot", reloaded.GetAsset<AssetTEXT>(importedNewTex.assetID).Text);
     }
@@ -483,16 +483,33 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.True(target.AutoLayers);
         Assert.Equal(0, target.LayerCount);
         Assert.Equal(3, target.AssetCount);
-        Assert.Equal(77, target.GetAsset<AssetCNTR>(collidingUpdated.assetID).Count);
-        Assert.Equal(4, target.GetAsset<AssetCNTR>(existingUnique.assetID).Count);
+        Assert.Equal(77, GetCounterCount(target, collidingUpdated.assetID));
+        Assert.Equal(4, GetCounterCount(target, existingUnique.assetID));
         Assert.Equal("imported-auto", target.GetAsset<AssetTEXT>(importedNew.assetID).Text);
 
         var reloaded = SaveAndReload(target, $"merged_auto_{(useIni ? "ini" : "hip")}.hip");
         Assert.True(reloaded.AutoLayers);
         Assert.Equal(0, reloaded.LayerCount);
         Assert.Equal(3, reloaded.AssetCount);
-        Assert.Equal(77, reloaded.GetAsset<AssetCNTR>(collidingUpdated.assetID).Count);
-        Assert.Equal(4, reloaded.GetAsset<AssetCNTR>(existingUnique.assetID).Count);
+        Assert.Equal(77, GetCounterCount(reloaded, collidingUpdated.assetID));
+        Assert.Equal(4, GetCounterCount(reloaded, existingUnique.assetID));
         Assert.Equal("imported-auto", reloaded.GetAsset<AssetTEXT>(importedNew.assetID).Text);
+    }
+
+    private static short GetCounterCount(Archive archive, uint assetId)
+    {
+        AssetHost host = archive.GetHost(assetId);
+        if (host.TryGetEvilHopAsset(out CounterAsset evilCounter))
+            return evilCounter.InitialValue;
+        return Assert.IsType<AssetCNTR>(host.LegacyAsset).Count;
+    }
+
+    private static (float Time, float RandomRange) GetTimerValues(Archive archive, uint assetId)
+    {
+        AssetHost host = archive.GetHost(assetId);
+        if (host.TryGetEvilHopAsset(out TimerAsset evilTimer))
+            return (evilTimer.Seconds, evilTimer.RandomRange);
+        var legacyTimer = Assert.IsType<AssetTIMR>(host.LegacyAsset);
+        return (legacyTimer.Time, legacyTimer.RandomRange);
     }
 }

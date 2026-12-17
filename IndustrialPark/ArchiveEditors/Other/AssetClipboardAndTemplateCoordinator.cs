@@ -395,7 +395,7 @@ public sealed class AssetClipboardAndTemplateCoordinator
         List<AssetHost> builtInHosts = generateBuiltInTemplate != null
             ? generateBuiltInTemplate(game, platform, containsAsset, template, position)
             : AssetFactory.GenerateTemplate(game, platform, containsAsset, template, position: position)
-                .Select(a => AssetHost.FromLegacy(a, platform, a.alignment))
+                .Select(a => Archive.CreateAssetHostForStorage(a, game, platform))
                 .ToList();
 
         return new TemplateHostPlacementResult(Succeeded: true, Hosts: builtInHosts, ErrorMessage: null);

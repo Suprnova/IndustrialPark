@@ -112,16 +112,64 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
     [Fact]
     public void EvilHopStoragePolicy_OptsInUnimplementedAndNonRenderedTypes_AndExcludesDivergencesAndRenderedTypes()
     {
-        Assert.Contains(AssetType.MorphTarget, EvilHopStoragePolicy.OptInAssetTypes);
-        Assert.Contains(AssetType.SceneSettings, EvilHopStoragePolicy.OptInAssetTypes);
-        Assert.Contains(AssetType.SlideProperty, EvilHopStoragePolicy.OptInAssetTypes);
-        Assert.Contains(AssetType.Subtitles, EvilHopStoragePolicy.OptInAssetTypes);
-        Assert.Contains(AssetType.CollisionTable, EvilHopStoragePolicy.OptInAssetTypes);
-        Assert.Contains(AssetType.JawDataTable, EvilHopStoragePolicy.OptInAssetTypes);
-        Assert.Contains(AssetType.LODTable, EvilHopStoragePolicy.OptInAssetTypes);
-        Assert.Contains(AssetType.PipeInfoTable, EvilHopStoragePolicy.OptInAssetTypes);
-        Assert.Contains(AssetType.SimpleShadowTable, EvilHopStoragePolicy.OptInAssetTypes);
-        Assert.Contains(AssetType.SoundInfo, EvilHopStoragePolicy.OptInAssetTypes);
+        Assert.Equal(42, EvilHopStoragePolicy.OptInAssetTypes.Count);
+        Assert.Equal(5, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+
+        AssetType[] requiredOptInTypes =
+        [
+            AssetType.MorphTarget,
+            AssetType.SceneSettings,
+            AssetType.SlideProperty,
+            AssetType.Subtitles,
+            AssetType.CollisionTable,
+            AssetType.JawDataTable,
+            AssetType.LODTable,
+            AssetType.PipeInfoTable,
+            AssetType.SimpleShadowTable,
+            AssetType.SoundInfo,
+            AssetType.Counter,
+            AssetType.Conditional,
+            AssetType.Timer,
+            AssetType.Dispatcher,
+            AssetType.Portal,
+            AssetType.Surface,
+            AssetType.SurfaceMapper,
+            AssetType.CutsceneManager,
+            AssetType.DiscoFloor,
+            AssetType.Gust,
+            AssetType.LobMaster,
+            AssetType.Projectile,
+            AssetType.ParticleEmitter,
+            AssetType.ParticleEmitterProperty,
+            AssetType.ParticleSystem,
+            AssetType.Shrapnel,
+            AssetType.AnimationTable,
+            AssetType.DestructibleAsset,
+            AssetType.SplinePath,
+            AssetType.UIMotion,
+            AssetType.PickupTypes,
+            AssetType.Environment,
+            AssetType.LightKit,
+            AssetType.PickupTable
+        ];
+
+        foreach (var optIn in requiredOptInTypes)
+            Assert.Contains(optIn, EvilHopStoragePolicy.OptInAssetTypes);
+
+        DynamicKind[] requiredOptInDynamics =
+        [
+            DynamicKind.BusStop,
+            DynamicKind.Flythrough,
+            DynamicKind.RaceTimer,
+            DynamicKind.TalkBox,
+            DynamicKind.TaskBox
+        ];
+
+        foreach (var optInDynamic in requiredOptInDynamics)
+        {
+            Assert.Contains(optInDynamic, EvilHopStoragePolicy.OptInDynamicKinds);
+            Assert.True(EvilHopStoragePolicy.IsOptInDynamicKind(optInDynamic));
+        }
 
         // Never opt in any KnownLayoutDivergence or KnownEvilHopSerializationLimitation asset type.
         foreach (var entry in EvilHopCodecParityAllowlist.AssetTypeDivergences)
@@ -130,9 +178,10 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
                 Assert.DoesNotContain(entry.AssetType, EvilHopStoragePolicy.OptInAssetTypes);
         }
 
-        // Never opt in rendered, subscriber-hooked, or WinForms-bound legacy types.
+        // Never opt in rendered, Cutscene, or renderer-bound legacy types.
         AssetType[] excludedLegacyTypes =
         [
+            AssetType.Cutscene,
             AssetType.Model,
             AssetType.Texture,
             AssetType.BSP,
@@ -143,13 +192,24 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
             AssetType.Pickup,
             AssetType.Camera,
             AssetType.SoundFX,
-            AssetType.SoundEffect,
-            AssetType.PickupTable,
-            AssetType.PickupTypes
+            AssetType.SoundEffect
         ];
 
         foreach (var excluded in excludedLegacyTypes)
             Assert.DoesNotContain(excluded, EvilHopStoragePolicy.OptInAssetTypes);
+
+        // Non-logic / renderer-bound dynamic kinds remain excluded.
+        DynamicKind[] excludedDynamicKinds =
+        [
+            DynamicKind.Pointer,
+            DynamicKind.Teleport,
+            DynamicKind.Ring,
+            DynamicKind.RingControl,
+            DynamicKind.TextBox
+        ];
+
+        foreach (var excludedDynamic in excludedDynamicKinds)
+            Assert.DoesNotContain(excludedDynamic, EvilHopStoragePolicy.OptInDynamicKinds);
     }
 
     public static IEnumerable<object[]> OptInUnimplementedTypesMatrix()

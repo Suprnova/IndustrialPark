@@ -104,7 +104,8 @@ public class ArchiveFacadeTests : IDisposable
             AssetTypeFilter = type => type == AssetType.Counter
         });
 
-        Assert.Single(result.Archive.Assets);
+        Assert.Single(result.Archive.Hosts);
+        Assert.True(result.Archive.GetHost(counter.assetID).IsEvilHopBacked);
         Assert.True(result.Archive.ContainsAsset(counter.assetID));
         Assert.False(result.Archive.ContainsAsset(timer.assetID));
         Assert.Single(result.InitialAssetBytes);
@@ -198,34 +199,34 @@ public class ArchiveFacadeTests : IDisposable
         var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, "test", false, false, false);
         int layer = archive.AddLayer();
 
-        var original = new AssetCNTR("RECORD_CNTR") { Count = 7 };
+        var original = new AssetTEXT("RECORD_TEXT") { Text = "initial" };
         original.SetGame(GameVersion.BFBB);
         var record = AssetService.BuildAssetRecord(original, Platform.GameCube);
 
         Assert.Equal(original.assetID, record.AssetID);
-        Assert.Equal(AssetType.Counter, record.AssetType);
-        Assert.Equal("RECORD_CNTR", record.AssetName);
+        Assert.Equal(AssetType.Text, record.AssetType);
+        Assert.Equal("RECORD_TEXT", record.AssetName);
         Assert.Equal(GameVersion.BFBB, record.Game);
         Assert.Equal(Platform.GameCube, record.Platform);
 
         var added = archive.AddNewAsset(record, layer);
-        Assert.IsType<AssetCNTR>(added);
-        Assert.Equal(7, ((AssetCNTR)added).Count);
+        Assert.IsType<AssetTEXT>(added);
+        Assert.Equal("initial", ((AssetTEXT)added).Text);
 
         // Import without overwrite should rename duplicate without mutating the input record
         var importedNoOverwrite = archive.ImportAssets([record], layer, overwrite: false);
         Assert.Single(importedNoOverwrite);
         Assert.NotEqual(record.AssetID, importedNoOverwrite[0].assetID);
-        Assert.Equal("RECORD_CNTR", record.AssetName);
+        Assert.Equal("RECORD_TEXT", record.AssetName);
 
         // Import with overwrite should replace existing asset with updated data
-        var updatedCounter = new AssetCNTR("RECORD_CNTR") { Count = 99 };
-        updatedCounter.SetGame(GameVersion.BFBB);
-        var updatedRecord = record with { Data = updatedCounter.Serialize(Platform.GameCube.Endianness()) };
+        var updatedText = new AssetTEXT("RECORD_TEXT") { Text = "updated" };
+        updatedText.SetGame(GameVersion.BFBB);
+        var updatedRecord = record with { Data = updatedText.Serialize(Platform.GameCube.Endianness()) };
 
         var importedOverwrite = archive.ImportAssets([updatedRecord], layer, overwrite: true);
         Assert.Single(importedOverwrite);
-        Assert.Equal(99, archive.GetAsset<AssetCNTR>(record.AssetID).Count);
+        Assert.Equal("updated", archive.GetAsset<AssetTEXT>(record.AssetID).Text);
     }
 
     [Fact]
@@ -253,7 +254,9 @@ public class ArchiveFacadeTests : IDisposable
 
         action.Redo();
         Assert.True(repository.Contains(counter.assetID));
-        Assert.Equal(12, repository.Get<AssetCNTR>(counter.assetID).Count);
+        var restoredHost = repository.GetHost(counter.assetID);
+        Assert.True(restoredHost.IsEvilHopBacked);
+        Assert.Equal(12, Assert.IsType<EvilHop.Assets.CounterAsset>(restoredHost.EvilHopAsset).InitialValue);
     }
 
     [Fact]

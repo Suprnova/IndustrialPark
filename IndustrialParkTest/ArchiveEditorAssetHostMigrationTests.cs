@@ -424,8 +424,11 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
             GameVersion.Ratatouille
         ];
 
-        Assert.Equal(18, EvilHopStoragePolicy.OptInAssetTypes.Count);
+        Assert.Equal(42, EvilHopStoragePolicy.OptInAssetTypes.Count);
+        Assert.Equal(5, EvilHopStoragePolicy.OptInDynamicKinds.Count);
         Assert.Contains(AssetType.Subtitles, EvilHopStoragePolicy.OptInAssetTypes);
+        Assert.Contains(AssetType.PickupTable, EvilHopStoragePolicy.OptInAssetTypes);
+        Assert.Contains(AssetType.PickupTypes, EvilHopStoragePolicy.OptInAssetTypes);
 
         foreach (AssetType assetType in EvilHopStoragePolicy.OptInAssetTypes)
         {
