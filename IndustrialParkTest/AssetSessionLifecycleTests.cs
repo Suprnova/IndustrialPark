@@ -264,11 +264,79 @@ public class AssetSessionLifecycleTests : IDisposable
             archive.RenameLayer(texLayer, "Textures");
             archive.RenameLayer(defLayer, "Objects");
 
+            var vertices = new Vertex3[]
+            {
+                new(0f, 0f, 0f),
+                new(1f, 0f, 0f),
+                new(0f, 1f, 0f)
+            };
+            var triangles = new RenderWareFile.Triangle[]
+            {
+                new() { materialIndex = 0, vertex1 = 0, vertex2 = 1, vertex3 = 2 }
+            };
+            var geometry = new Geometry_000F(
+                materialList: new MaterialList_0008([
+                    new Material_0007(
+                        materialStruct: new MaterialStruct_0001
+                        {
+                            color = new RenderWareFile.Color(255, 255, 255, 255),
+                            ambient = 1f,
+                            specular = 1f,
+                            diffuse = 1f
+                        },
+                        texture: null,
+                        materialExtension: new Extension_0003())
+                ]),
+                geometryStruct: new GeometryStruct_0001
+                {
+                    geometryFlags = GeometryFlags.rpGEOMETRYPOSITIONS,
+                    numTriangles = triangles.Length,
+                    numVertices = vertices.Length,
+                    numMorphTargets = 1,
+                    ambient = 1f,
+                    specular = 1f,
+                    diffuse = 1f,
+                    triangles = triangles,
+                    morphTargets =
+                    [
+                        new MorphTarget
+                        {
+                            hasNormals = 0,
+                            hasVertices = 1,
+                            sphereCenter = new Vertex3(0.5f, 0.5f, 0f),
+                            sphereRadius = 1f,
+                            vertices = vertices
+                        }
+                    ]
+                },
+                geometryExtension: new Extension_0003([
+                    new BinMeshPLG_050E
+                    {
+                        binMeshHeaderFlags = BinMeshHeaderFlags.TriangleList,
+                        numMeshes = 1,
+                        totalIndexCount = 3,
+                        binMeshList =
+                        [
+                            new BinMesh
+                            {
+                                materialIndex = 0,
+                                indexCount = 3,
+                                vertexIndices = [0, 1, 2]
+                            }
+                        ]
+                    }
+                ]));
             var clump = new Clump_0010(
-                new FrameList_000E(Array.Empty<Frame>(), Array.Empty<Extension_0003>()),
-                new GeometryList_001A(Array.Empty<Geometry_000F>()),
-                Array.Empty<Atomic_0014>(),
-                new Extension_0003(Array.Empty<RWSection>()));
+                new FrameList_000E([new Frame()], [new Extension_0003()]),
+                new GeometryList_001A([geometry]),
+                [
+                    new Atomic_0014
+                    {
+                        atomicStruct = new AtomicStruct_0001(0, 0, AtomicFlags.Render | AtomicFlags.CollisionTest),
+                        atomicExtension = new Extension_0003()
+                    }
+                ],
+                new Extension_0003());
             ReadFileMethods.treatStuffAsByteArray = false;
             byte[] jspBytes = ReadFileMethods.ExportRenderWareFile(new RWSection[] { clump }, new RWVersion(3, 5, 0, 0));
 
