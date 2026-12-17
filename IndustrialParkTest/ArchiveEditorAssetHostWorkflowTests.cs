@@ -422,6 +422,23 @@ public sealed class ArchiveEditorAssetHostWorkflowTests
         Assert.Equal(new NumVector3(48f, 58f, 68f), shiftedBox.Lower);
         Assert.Equal(new NumVector3(52f, 62f, 72f), shiftedBox.Upper);
 
+        // Legacy Box AssetVOLU
+        var legacyBoxVolu = new AssetVOLU("LEGACY_BOX_VOLU", new Vector3(0f, 0f, 0f), AssetTemplate.Volume_Box);
+        var legacyBoxShape = Assert.IsType<VolumeBox>(legacyBoxVolu.VolumeShape);
+        legacyBoxShape.SetPositions(-2f, -2f, -2f, 2f, 2f, 2f);
+        var legacyBoxVoluHost = AssetHost.FromLegacy(legacyBoxVolu, Platform.GameCube);
+        AssetTransformer.SetAssetPositionsPreserveRelative([legacyBoxVoluHost], new Vector3(50f, 60f, 70f));
+
+        Assert.Equal(50f, (float)legacyBoxShape.CenterX);
+        Assert.Equal(60f, (float)legacyBoxShape.CenterY);
+        Assert.Equal(70f, (float)legacyBoxShape.CenterZ);
+        Assert.Equal(48f, (float)legacyBoxShape.MinimumX);
+        Assert.Equal(58f, (float)legacyBoxShape.MinimumY);
+        Assert.Equal(68f, (float)legacyBoxShape.MinimumZ);
+        Assert.Equal(52f, (float)legacyBoxShape.MaximumX);
+        Assert.Equal(62f, (float)legacyBoxShape.MaximumY);
+        Assert.Equal(72f, (float)legacyBoxShape.MaximumZ);
+
         // Sphere TriggerAsset
         var sphereTrig = new TriggerAsset
         {

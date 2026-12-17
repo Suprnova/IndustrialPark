@@ -101,12 +101,13 @@ public static class AssetTransformer
             Vector3 groupDelta = adapters.Count == 1 ? Vector3.Zero : (oldPos - center);
             Vector3 newPos = position + groupDelta;
             Vector3 moveDelta = newPos - oldPos;
+            var oldBoxBounds = adapter.HasBoxBounds ? adapter.BoxBounds : default;
 
             adapter.Position = newPos;
 
             if (adapter.HasBoxBounds)
             {
-                var (min, max) = adapter.BoxBounds;
+                var (min, max) = oldBoxBounds;
                 adapter.SetBoxAxisBounds(GizmoType.X, min.X + moveDelta.X, max.X + moveDelta.X);
                 adapter.SetBoxAxisBounds(GizmoType.Y, min.Y + moveDelta.Y, max.Y + moveDelta.Y);
                 adapter.SetBoxAxisBounds(GizmoType.Z, min.Z + moveDelta.Z, max.Z + moveDelta.Z);
