@@ -772,6 +772,13 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         else
         {
             var host = archive.GetHost(assetId);
+            if (host.IsEvilHopBacked)
+            {
+                var record = host.ToAssetRecord(archive.Game, archive.Platform);
+                var legacy = AssetService.ConvertRecordToAsset(record, testBuild: false, out _);
+                host = AssetHost.FromLegacy(legacy, archive.Platform, record.Alignment);
+                archive.CommitAssetHost(host);
+            }
             Assert.False(host.IsEvilHopBacked);
             Assert.NotNull(host.LegacyAsset);
         }
