@@ -326,11 +326,12 @@ public class Phase1AssetDecouplingTests
         verificationService.VerifyAssetReference(existing.assetID, "Text", validReferenceRequired: true, okResults);
         Assert.Empty(okResults);
 
-        // AssetTEXT.Verify with injected service checks formatting tags cleanly
-        var badText = new AssetTEXT("BAD_TEXT") { assetID = 0x3002u, Text = "Unclosed {tag" };
+        // AssetTEXT.Verify with injected service checks embedded asset references cleanly
+        var badText = new AssetTEXT("BAD_TEXT") { assetID = 0x3002u, Text = "Missing ref {i:MISSING_ASSET}" };
         var textResults = new List<string>();
         badText.Verify(verificationService, textResults);
-        Assert.NotEmpty(textResults);
+        Assert.Single(textResults);
+        Assert.Contains("MISSING_ASSET", textResults[0]);
     }
 
     [Fact]
