@@ -1,8 +1,6 @@
 #nullable enable
-using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Archives;
-using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
 using System;
 using System.Buffers.Binary;
@@ -87,10 +85,9 @@ public class CodecLinkAndEndiannessRoundTripTests
         Assert.Equal(8 + 32 + 40 + 2 * Link.sizeOfStruct, serialized.Length);
         Assert.Equal((byte)2, serialized[5]);
 
-        Section_AHDR ahdr = original.BuildAHDR(platform);
-        AssetCCRV parsed;
-        using (var reader = new EndianBinaryReader(serialized, endianness))
-            parsed = new AssetCCRV(ahdr, reader);
+        AssetRecord record = AssetService.BuildAssetRecord(original, platform);
+        var parsed = Assert.IsType<AssetCCRV>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
 
         Assert.Equal(original.assetID, parsed.assetID);
         Assert.Equal(original.BaseFlags, parsed.BaseFlags);
@@ -126,9 +123,9 @@ public class CodecLinkAndEndiannessRoundTripTests
         Assert.Equal(8 + 32, serialized.Length);
         Assert.Equal((byte)0, serialized[5]);
 
-        Section_AHDR ahdr = original.BuildAHDR(platform);
-        using var reader = new EndianBinaryReader(serialized, endianness);
-        var parsed = new AssetCCRV(ahdr, reader);
+        AssetRecord record = AssetService.BuildAssetRecord(original, platform);
+        var parsed = Assert.IsType<AssetCCRV>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
 
         Assert.Empty(parsed.Links);
         Assert.Equal(serialized, parsed.Serialize(endianness));
@@ -169,10 +166,9 @@ public class CodecLinkAndEndiannessRoundTripTests
         Assert.Equal(8 + 40 + (2 + 1) * 4 + 2 * Link.sizeOfStruct, serialized.Length);
         Assert.Equal((byte)2, serialized[5]);
 
-        Section_AHDR ahdr = original.BuildAHDR(platform);
-        AssetSPLP parsed;
-        using (var reader = new EndianBinaryReader(serialized, endianness))
-            parsed = new AssetSPLP(ahdr, reader);
+        AssetRecord record = AssetService.BuildAssetRecord(original, platform);
+        var parsed = Assert.IsType<AssetSPLP>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
 
         Assert.Equal(original.assetID, parsed.assetID);
         Assert.Equal(original.BaseFlags, parsed.BaseFlags);
@@ -212,9 +208,9 @@ public class CodecLinkAndEndiannessRoundTripTests
         Assert.Equal(8 + 40, serialized.Length);
         Assert.Equal((byte)0, serialized[5]);
 
-        Section_AHDR ahdr = original.BuildAHDR(platform);
-        using var reader = new EndianBinaryReader(serialized, endianness);
-        var parsed = new AssetSPLP(ahdr, reader);
+        AssetRecord record = AssetService.BuildAssetRecord(original, platform);
+        var parsed = Assert.IsType<AssetSPLP>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
 
         Assert.Empty(parsed.Links);
         Assert.Equal(serialized, parsed.Serialize(endianness));
@@ -278,21 +274,22 @@ public class CodecLinkAndEndiannessRoundTripTests
             initialBytes = writer.ToArray();
         }
 
-        Section_AHDR ahdr = HipHopFileEnumMapper.CreateAHDR(
-            assetId,
-            new AssetKind(AssetType.Subtitles),
-            HipHopFileEnumMapper.ToHipHop(AssetService.AssetFlagsFromAssetType(new AssetKind(AssetType.Subtitles))),
-            new Section_ADBG(0, "TEST_SUBT", "", 0),
-            initialBytes,
-            game,
-            platform);
-
-        AssetSUBT parsed;
-        using (var reader = new EndianBinaryReader(initialBytes, endianness))
+        var record = new AssetRecord
         {
-            parsed = new AssetSUBT(ahdr, reader);
-            Assert.Equal(endianness, reader.endianness);
-        }
+            AssetID = assetId,
+            AssetKind = new AssetKind(AssetType.Subtitles),
+            Flags = AssetService.AssetFlagsFromAssetType(new AssetKind(AssetType.Subtitles)),
+            AssetName = "TEST_SUBT",
+            AssetFileName = "",
+            Checksum = 0,
+            Data = initialBytes,
+            Game = game,
+            Platform = platform,
+            FileSize = initialBytes.Length
+        };
+
+        var parsed = Assert.IsType<AssetSUBT>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
 
         Assert.Equal(assetId, parsed.assetID);
         Assert.Equal(baseFlags, parsed.BaseFlags);

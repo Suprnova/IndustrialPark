@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using HipHopFile;
 using IndustrialPark;
 using RenderWareFile;
 using RenderWareFile.Sections;
@@ -156,8 +155,8 @@ namespace IndustrialParkTest
 
             const string lowerName = "crate_diffuse";
             const string upperName = "CRATE_DIFFUSE";
-            uint sharedHash = Functions.BKDRHash(lowerName);
-            Assert.Equal(sharedHash, Functions.BKDRHash(upperName));
+            uint sharedHash = EvilHop.Common.BKDRHash.Calculate(lowerName);
+            Assert.Equal(sharedHash, EvilHop.Common.BKDRHash.Calculate(upperName));
 
             manager.ReplaceTexture(lowerName, lowerTex);
             Assert.Same(lowerTex, manager.GetTextureFromDictionary(sharedHash));
@@ -186,8 +185,8 @@ namespace IndustrialParkTest
 
             const string firstName = "ui_icon";
             const string secondName = "UI_ICON";
-            uint sharedHash = Functions.BKDRHash(firstName);
-            Assert.Equal(sharedHash, Functions.BKDRHash(secondName));
+            uint sharedHash = EvilHop.Common.BKDRHash.Calculate(firstName);
+            Assert.Equal(sharedHash, EvilHop.Common.BKDRHash.Calculate(secondName));
 
             manager.ReplaceTexture(firstName, firstTex);
             manager.ReplaceTexture(secondName, secondTex);
