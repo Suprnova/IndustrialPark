@@ -52,12 +52,14 @@ public class RenderWareModelFile : IDisposable
     public List<Triangle> triangleList;
     private int triangleListOffset;
 
+    private readonly ITextureProvider textureProvider;
     public FogLightRenderData renderData;
     public JspRenderData jspRenderData;
     public int highlightAtomic = -1;
 
-    public RenderWareModelFile(SharpDevice device, RWSection[] rwSectionArray)
+    public RenderWareModelFile(SharpDevice device, RWSection[] rwSectionArray, ITextureProvider textureProvider = null)
     {
+        this.textureProvider = textureProvider ?? device?.TextureProvider;
         meshList = new List<SharpMesh>();
         atomicBounds = new List<AtomicBounds>();
 
@@ -206,7 +208,7 @@ public class RenderWareModelFile : IDisposable
             {
                 var (dualTexture, jspDualTexture) = GetDualTextureEffects(MaterialList[i]);
                 SubsetList.Add(new SharpSubSet(previousIndexCount, indexList.Count - previousIndexCount,
-                    Program.TextureManager.GetTextureFromDictionary(MaterialList[i]), MaterialList[i]?.texture != null ? ((AssetColor)MaterialList[i].materialStruct.color).ToVector4() : Vector4.One,
+                    textureProvider?.GetTextureFromDictionary(MaterialList[i]), MaterialList[i]?.texture != null ? ((AssetColor)MaterialList[i].materialStruct.color).ToVector4() : Vector4.One,
                     MaterialList[i]?.texture?.DiffuseTextureName ?? DefaultTexture,
                     EnablePrelight: (world.worldStruct.worldFlags & WorldFlags.HasVertexColors) != 0, EnableLights: (world.worldStruct.worldFlags & WorldFlags.UseLighting) != 0)
                 {
@@ -366,13 +368,13 @@ public class RenderWareModelFile : IDisposable
                 var (dualTexture, jspDualTexture) = GetDualTextureEffects(materialList[i]);
                 string lightmapName = GetJspLightmapName(materialList[i], hasLightmapCoordinates);
                 SubsetList.Add(new SharpSubSet(previousIndexCount, indexList.Count - previousIndexCount,
-                    Program.TextureManager.GetTextureFromDictionary(materialList[i]), 
+                    textureProvider?.GetTextureFromDictionary(materialList[i]), 
                     materialList[i] != null && (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYMODULATEMATERIALCOLOR) != 0 ? ((AssetColor)materialList[i]?.materialStruct.color).ToVector4() : Vector4.One,
                     materialList[i]?.texture?.DiffuseTextureName ?? DefaultTexture, materialList[i]?.materialStruct.diffuse ?? 1f, materialList[i]?.materialStruct.ambient ?? 1f,
                     (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0, (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYLIGHTS) != 0)
                 {
                     LightmapName = lightmapName,
-                    Lightmap = lightmapName != null ? Program.TextureManager.GetTextureFromDictionary(lightmapName) : null,
+                    Lightmap = lightmapName != null ? textureProvider?.GetTextureFromDictionary(lightmapName) : null,
                     DualTextureEffect = dualTexture,
                     JspDualTextureEffect = jspDualTexture,
                     DualTextureMap = TryResolveSecondaryTexture(dualTexture),
@@ -493,7 +495,7 @@ public class RenderWareModelFile : IDisposable
         }
 
         var (dualTexture, jspDualTexture) = GetDualTextureEffects(MaterialStream[0]);
-        subSetList.Add(new SharpSubSet(previousAmount, vertexList.Count - previousAmount, Program.TextureManager.GetTextureFromDictionary(MaterialStream[0]),
+        subSetList.Add(new SharpSubSet(previousAmount, vertexList.Count - previousAmount, textureProvider?.GetTextureFromDictionary(MaterialStream[0]),
             modulateMaterialColor && MaterialStream[0] != null && (geo is not World_000B || MaterialStream[0].texture != null) ? ((AssetColor)MaterialStream[0].materialStruct.color).ToVector4() : Vector4.One,
             MaterialStream[0]?.texture?.DiffuseTextureName ?? DefaultTexture,
             MaterialStream[0]?.materialStruct.diffuse ?? 1f, MaterialStream[0]?.materialStruct.ambient ?? 1f, usePrelight, useLights)
@@ -672,14 +674,14 @@ public class RenderWareModelFile : IDisposable
             var (dualTexture, jspDualTexture) = GetDualTextureEffects(material);
             string lightmapName = GetJspLightmapName(material, hasLightmapCoords);
             subSetList.Add(new SharpSubSet(subsetStartIndex, subsetVertexCount,
-                Program.TextureManager.GetTextureFromDictionary(material),
+                textureProvider?.GetTextureFromDictionary(material),
                 material != null && (geo is not World_000B || material.texture != null) && modulateMaterialColor ? ((AssetColor)material.materialStruct.color).ToVector4() : Vector4.One,
                 material?.texture?.DiffuseTextureName ?? DefaultTexture,
                 material?.materialStruct.diffuse ?? 1f, material?.materialStruct.ambient ?? 1f,
                 usePrelight, useLights)
             {
                 LightmapName = lightmapName,
-                Lightmap = lightmapName != null ? Program.TextureManager.GetTextureFromDictionary(lightmapName) : null,
+                Lightmap = lightmapName != null ? textureProvider?.GetTextureFromDictionary(lightmapName) : null,
                 DualTextureEffect = dualTexture,
                 JspDualTextureEffect = jspDualTexture,
                 DualTextureMap = TryResolveSecondaryTexture(dualTexture),
@@ -749,13 +751,13 @@ public class RenderWareModelFile : IDisposable
         }
     }
 
-    private static ShaderResourceView TryResolveSecondaryTexture(MaterialEffectDualTextures dual)
+    private ShaderResourceView TryResolveSecondaryTexture(MaterialEffectDualTextures dual)
     {
         string textureName = dual?.Texture?.DiffuseTextureName;
         if (string.IsNullOrEmpty(textureName))
             return null;
 
-        return Program.TextureManager != null && Program.TextureManager.TryGetTexture(textureName, out ShaderResourceView texture)
+        return textureProvider != null && textureProvider.TryGetTexture(textureName, out ShaderResourceView texture)
             ? texture
             : null;
     }
@@ -873,7 +875,7 @@ public class RenderWareModelFile : IDisposable
                 var subsetData = new FogLightSubsetRenderData
                 {
                     MaterialColor = ApplyMaterialTint(subset.DiffuseColor, color),
-                    SelectedObjectColor = (isSelected || highlightAtomic == i || Program.TextureManager.IsSelected(subset.DiffuseMapName)) ? renderer.selectedObjectColor : Vector4.Zero,
+                    SelectedObjectColor = (isSelected || highlightAtomic == i || (renderer.TextureProvider?.IsSelected(subset.DiffuseMapName) ?? false)) ? renderer.selectedObjectColor : Vector4.Zero,
                     DiffuseMult = subset.DiffuseMult,
                     AmbientMult = subset.AmbientMult,
                     AlphaDiscard = 0f,
@@ -952,7 +954,7 @@ public class RenderWareModelFile : IDisposable
                 var subsetData = new JspSubsetRenderData
                 {
                     MaterialColor = subset.DiffuseColor,
-                    SelectedObjectColor = (isSelected || highlightAtomic == i || Program.TextureManager.IsSelected(subset.DiffuseMapName)) ? renderer.selectedObjectColor : Vector4.Zero,
+                    SelectedObjectColor = (isSelected || highlightAtomic == i || (renderer.TextureProvider?.IsSelected(subset.DiffuseMapName) ?? false)) ? renderer.selectedObjectColor : Vector4.Zero,
                     AlphaDiscard = alphaDiscard,
                     VertexColorEnable = renderer.RenderVertexColors && subset.EnablePrelight && (subset.LightmapName == null || renderer.device.RenderTextures),
                     LightmapEnable = lightmapEnable
@@ -1058,7 +1060,7 @@ public class RenderWareModelFile : IDisposable
                 var subsetData = new FogLightSubsetRenderData
                 {
                     MaterialColor = ApplyMaterialTint(subset.DiffuseColor, color),
-                    SelectedObjectColor = (isSelected || highlightAtomic == i || Program.TextureManager.IsSelected(subset.DiffuseMapName)) ? renderer.selectedObjectColor : Vector4.Zero,
+                    SelectedObjectColor = (isSelected || highlightAtomic == i || (renderer.TextureProvider?.IsSelected(subset.DiffuseMapName) ?? false)) ? renderer.selectedObjectColor : Vector4.Zero,
                     DiffuseMult = subset.DiffuseMult,
                     AmbientMult = subset.AmbientMult,
                     AlphaDiscard = alphaDiscard,

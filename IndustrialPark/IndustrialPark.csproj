@@ -13,7 +13,7 @@
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
     <DebugType>none</DebugType>
     <WarningLevel>3</WarningLevel>
-    <NoWarn>1701;1702;SYSLIB0014</NoWarn>
+    <NoWarn>1701;1702;SYSLIB0014;IP0001</NoWarn>
   </PropertyGroup>
   <PropertyGroup>
     <ApplicationIcon>icon.ico</ApplicationIcon>
@@ -158,7 +158,7 @@
     </EmbeddedResource>
   </ItemGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
-    <NoWarn>1701;1702;SYSLIB0014</NoWarn>
+    <NoWarn>1701;1702;SYSLIB0014;IP0001</NoWarn>
   </PropertyGroup>
   <Target Name="StageAndPruneOutputAssemblies" AfterTargets="CopyFilesToOutputDirectory">
     <ItemGroup>

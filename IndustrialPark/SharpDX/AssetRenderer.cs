@@ -16,6 +16,7 @@ namespace IndustrialPark;
 
 public class AssetRenderer
 {
+    private readonly IRenderContext renderContext;
     private Dictionary<uint, IAssetWithModel> renderingDictionary;
     private HashSet<IRenderableAsset> renderableAssets;
     private List<AssetJSP> renderableJSPs;
@@ -25,8 +26,9 @@ public class AssetRenderer
     private HashSet<AssetFOG> renderableFOGs;
     private Dictionary<uint, xJSPNodeInfo[]> jspInfoNodeInfo;
 
-    public AssetRenderer()
+    public AssetRenderer(IRenderContext renderContext = null)
     {
+        this.renderContext = renderContext;
         renderingDictionary = new Dictionary<uint, IAssetWithModel>();
         renderableAssets = new HashSet<IRenderableAsset>();
         renderableJSPs = new List<AssetJSP>();
@@ -40,7 +42,7 @@ public class AssetRenderer
     public void AddToRenderableAssets(IRenderableAsset renderable)
     {
         if (!PauseMatrixRecalculation)
-            renderable.CalculateTransformation(Program.Renderer);
+            renderContext?.CalculateTransformation(renderable);
 
         if (renderable is AssetJSP jsp)
             lock (renderableJSPs)
@@ -103,7 +105,7 @@ public class AssetRenderer
             // recalculate matrices of assets which use me
             if (!PauseMatrixRecalculation)
                 foreach (var user in AssetService.FindWhoTargets(withModel.assetID).OfType<IRenderableAsset>())
-                    user.CalculateTransformation(Program.Renderer);
+                    renderContext?.CalculateTransformation(user);
         }
     }
 
@@ -163,7 +165,8 @@ public class AssetRenderer
     {
         lock (renderableFOGs)
             renderableFOGs.Add(fog);
-        Program.Renderer.Fog = fog;
+        if (renderContext != null)
+            renderContext.Fog = fog;
     }
 
     public void RemoveFromRenderableFOGs(AssetFOG fog)
@@ -171,7 +174,8 @@ public class AssetRenderer
         lock (renderableFOGs)
         {
             renderableFOGs.Remove(fog);
-            Program.Renderer.Fog = renderableFOGs.LastOrDefault();
+            if (renderContext != null)
+                renderContext.Fog = renderableFOGs.LastOrDefault();
         }
     }
 
@@ -226,7 +230,7 @@ public class AssetRenderer
     {
         try
         {
-            setupable.Setup(Program.Renderer);
+            renderContext?.SetupAsset(setupable);
             if (setupable is IRenderableAsset renderable)
                 AddToRenderableAssets(renderable);
             if (setupable is IAssetWithModel withModel)
@@ -246,7 +250,7 @@ public class AssetRenderer
         archive.Subscriber.SubscribeToAssetAdded((asset) =>
         {
             if (asset is IRenderableAsset renderable0)
-                asset.PropertyChanged += _ => renderable0.CalculateTransformation(Program.Renderer);
+                asset.PropertyChanged += _ => renderContext?.CalculateTransformation(renderable0);
 
             switch (asset)
             {

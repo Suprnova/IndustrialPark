@@ -1,0 +1,32 @@
+using IndustrialPark.Assets;
+using RenderWareFile;
+using SharpDX;
+using SharpDX.Direct3D11;
+using System.Collections.Generic;
+
+namespace IndustrialPark;
+
+public interface IRenderContext
+{
+    SharpDevice Device { get; }
+    ShaderResourceView WhiteDefault { get; }
+    ITextureProvider TextureProvider { get; }
+    AssetFOG Fog { get; set; }
+
+    SharpMesh Cone { get; }
+    SharpMesh Pyramid { get; }
+    SharpMesh Torus { get; }
+    SharpMesh Cube { get; }
+
+    List<Vector3> ConeVertices { get; }
+    List<Triangle> ConeTriangles { get; }
+    List<Vector3> PyramidVertices { get; }
+    List<Triangle> PyramidTriangles { get; }
+    List<Vector3> TorusVertices { get; }
+    List<Triangle> TorusTriangles { get; }
+    List<Vector3> CubeVertices { get; }
+    List<Triangle> CubeTriangles { get; }
+
+    void CalculateTransformation(IRenderableAsset asset);
+    void SetupAsset(ISetupableAsset asset);
+}

@@ -1,6 +1,9 @@
-﻿namespace IndustrialPark.ArchiveEditors;
+using System;
 
-internal enum ArchiveRefreshKind
+namespace IndustrialPark.ArchiveEditors;
+
+[Flags]
+public enum ArchiveRefreshKind
 {
     None = 0,
     LayerList = 1,

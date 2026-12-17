@@ -70,13 +70,26 @@ public static class Program
         IsDarkMode = GetIsDarkMode(ipSettings.ColorMode);
         Application.SetColorMode(IsDarkMode ? SystemColorMode.Dark : SystemColorMode.Classic);
 
+        var visibilityRegistry = LegacyAssetVisibilityRegistry.Instance;
         ArchiveManager = new ArchiveEditorManager();
-        TextureManager = new TextureManager();
+        Func<IEnumerable<IArchiveSession>> archiveSessionsProvider = () => ArchiveManager.ArchiveEditors;
+        TextureManager = new TextureManager(archiveSessionsProvider: archiveSessionsProvider);
         EditorManager = new AssetEditorManager();
         NameRepository = new NameRepository();
         Logger = new Logger();
 
-        MainForm = new MainForm(ipSettings);
+        MainForm = new MainForm(
+            ipSettings,
+            visibilityRegistry,
+            TextureManager,
+            archiveSessionsProvider,
+            (renderControl, viewportHost) =>
+            {
+                var renderer = new SharpRenderer(renderControl, TextureManager, viewportHost);
+                TextureManager.AttachRenderContext(renderer);
+                Renderer = renderer;
+                return renderer;
+            });
 
         ViewConfig = new ViewConfig();
         ViewControls = new ViewControls();

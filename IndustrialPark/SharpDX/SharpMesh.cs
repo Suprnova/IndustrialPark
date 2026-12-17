@@ -100,9 +100,9 @@ public class SharpMesh : IDisposable
         Device.SetIndexBuffer(IndexBuffer, Format.R32_UInt, 0);
     }
 
-    public void Draw(SharpDevice Device, int subset)
+    public void Draw(SharpDevice Device, int subset, ShaderResourceView defaultTexture = null)
     {
-        Device.SetPixelShaderResource(0, Device.RenderTextures ? SubSets[subset].DiffuseMap : Program.Renderer?.whiteDefault);
+        Device.SetPixelShaderResource(0, Device.RenderTextures ? SubSets[subset].DiffuseMap : (defaultTexture ?? Device.WhiteDefault));
         if (isTriStrip)
             Device.DeviceContext.Draw(SubSets[subset].IndexCount, SubSets[subset].StartIndex);
         else

@@ -2,39 +2,17 @@ using SharpDX;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Assets;
 
 namespace IndustrialPark.Gizmos;
 
 public class GizmoManager
 {
-    private readonly PositionGizmo[] positionGizmos = [
-        new PositionGizmo(GizmoType.X),
-        new PositionGizmo(GizmoType.Y),
-        new PositionGizmo(GizmoType.Z)
-    ];
-
-    private readonly BoxTrigPositionGizmo[] triggerPositionGizmos = [
-        new BoxTrigPositionGizmo(GizmoType.X),
-        new BoxTrigPositionGizmo(GizmoType.Y),
-        new BoxTrigPositionGizmo(GizmoType.Z),
-        new BoxTrigPositionGizmo(GizmoType.MinX),
-        new BoxTrigPositionGizmo(GizmoType.MinY),
-        new BoxTrigPositionGizmo(GizmoType.MinZ)
-    ];
-
-    private readonly RotationGizmo[] rotationGizmos = [
-        new RotationGizmo(GizmoType.Yaw),
-        new RotationGizmo(GizmoType.Pitch),
-        new RotationGizmo(GizmoType.Roll)
-    ];
-
-    private readonly ScaleGizmo[] scaleGizmos = [
-        new ScaleGizmo(GizmoType.ScaleX),
-        new ScaleGizmo(GizmoType.ScaleY),
-        new ScaleGizmo(GizmoType.ScaleZ),
-        new ScaleGizmo(GizmoType.ScaleAll)
-    ];
+    private readonly PositionGizmo[] positionGizmos;
+    private readonly BoxTrigPositionGizmo[] triggerPositionGizmos;
+    private readonly RotationGizmo[] rotationGizmos;
+    private readonly ScaleGizmo[] scaleGizmos;
 
     public GizmoMode CurrentGizmoMode
     {
@@ -59,6 +37,8 @@ public class GizmoManager
 
     private readonly Func<IEnumerable<Asset>> getSelectedAssets;
     private readonly Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<IRenderableAsset>> collectDependentAssets;
+    private readonly IRenderContext renderContext;
+    private readonly Func<IEnumerable<IArchiveSession>> getArchiveSessions;
     private readonly List<Asset> selectedAssets = [];
     private readonly List<IClickableAsset> selectedClickableAssets = [];
     private readonly List<IRotatableAsset> selectedRotatableAssets = [];
@@ -104,10 +84,40 @@ public class GizmoManager
     public GizmoManager(
         Func<IEnumerable<Asset>> getSelectedAssets,
         Vector3? grid = null,
-        Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<IRenderableAsset>> collectDependentAssets = null)
+        Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<IRenderableAsset>> collectDependentAssets = null,
+        IRenderContext renderContext = null,
+        Func<IEnumerable<IArchiveSession>> getArchiveSessions = null)
     {
         this.getSelectedAssets = getSelectedAssets;
         this.collectDependentAssets = collectDependentAssets;
+        this.renderContext = renderContext;
+        this.getArchiveSessions = getArchiveSessions;
+
+        positionGizmos = [
+            new PositionGizmo(GizmoType.X, renderContext),
+            new PositionGizmo(GizmoType.Y, renderContext),
+            new PositionGizmo(GizmoType.Z, renderContext)
+        ];
+        triggerPositionGizmos = [
+            new BoxTrigPositionGizmo(GizmoType.X, renderContext),
+            new BoxTrigPositionGizmo(GizmoType.Y, renderContext),
+            new BoxTrigPositionGizmo(GizmoType.Z, renderContext),
+            new BoxTrigPositionGizmo(GizmoType.MinX, renderContext),
+            new BoxTrigPositionGizmo(GizmoType.MinY, renderContext),
+            new BoxTrigPositionGizmo(GizmoType.MinZ, renderContext)
+        ];
+        rotationGizmos = [
+            new RotationGizmo(GizmoType.Yaw, renderContext),
+            new RotationGizmo(GizmoType.Pitch, renderContext),
+            new RotationGizmo(GizmoType.Roll, renderContext)
+        ];
+        scaleGizmos = [
+            new ScaleGizmo(GizmoType.ScaleX, renderContext),
+            new ScaleGizmo(GizmoType.ScaleY, renderContext),
+            new ScaleGizmo(GizmoType.ScaleZ, renderContext),
+            new ScaleGizmo(GizmoType.ScaleAll, renderContext)
+        ];
+
         RefreshSelectedAssets();
         Grid = grid ?? Vector3.One;
     }
@@ -433,10 +443,9 @@ public class GizmoManager
     private static Matrix GetRotationMatrix(float Yaw, float Pitch, float Roll) =>
         Matrix.RotationYawPitchRoll(MathUtil.DegreesToRadians(Yaw), MathUtil.DegreesToRadians(Pitch), MathUtil.DegreesToRadians(Roll));
 
-    private static void CreateTransformMatrix(IRenderableAsset asset)
+    private void CreateTransformMatrix(IRenderableAsset asset)
     {
-        if (Program.Renderer != null)
-            asset.CalculateTransformation(Program.Renderer);
+        renderContext?.CalculateTransformation(asset);
     }
 
     private void CaptureDragDependentAssets()
@@ -475,21 +484,21 @@ public class GizmoManager
             return;
         }
 
-        if (Program.ArchiveManager == null)
+        var sessions = getArchiveSessions?.Invoke();
+        if (sessions == null)
             return;
 
-        var editors = Program.ArchiveEditors;
-        for (int i = 0; i < editors.Count; i++)
-            editors[i].CollectReferencedTransformAssets(dragMovedAssetIDs, dragMovedMarkerIDs, dragDependentAssets);
+        foreach (var session in sessions)
+            session?.CollectReferencedTransformAssets(dragMovedAssetIDs, dragMovedMarkerIDs, dragDependentAssets);
     }
 
     private void RefreshDragDependentTransforms()
     {
-        if (Program.Renderer == null || dragDependentAssets.Count == 0)
+        if (renderContext == null || dragDependentAssets.Count == 0)
             return;
 
         for (int i = 0; i < dragDependentAssets.Count; i++)
-            dragDependentAssets[i].CalculateTransformation(Program.Renderer);
+            renderContext.CalculateTransformation(dragDependentAssets[i]);
     }
 
     private static bool CanUsePositionGizmo(IClickableAsset asset) => asset switch
@@ -703,8 +712,9 @@ public class GizmoManager
             }
         }
 
-        var affectedArchives = Program.ArchiveManager != null
-            ? Program.ArchiveEditors.Where(ae => ae.HasSelectedAssets).ToList()
+        var sessions = getArchiveSessions?.Invoke();
+        List<IArchiveSession> affectedArchives = sessions != null
+            ? sessions.Where(s => s != null && s.HasSelectedAssets).ToList()
             : [];
 
         int beganCount = 0;

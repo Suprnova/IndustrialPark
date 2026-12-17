@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 namespace IndustrialPark;
 
-public class SharpRenderer : IDisposable
+public class SharpRenderer : IRenderContext, IDisposable
 {
     public readonly record struct JspRenderNode(AssetJSP Asset, int AtomicIndex, xJSPNodeInfo[] NodeInfos, int Sequence);
     public readonly record struct TransparentRenderEntry(IRenderableAsset Asset, float Depth);
@@ -142,19 +142,47 @@ public class SharpRenderer : IDisposable
         DeviceLost?.Invoke(reason);
     }
 
+    private readonly ITextureProvider textureProvider;
+    private readonly IViewportHost viewportHost;
+
     public SharpDevice device;
     public SharpCamera Camera = new SharpCamera();
     public SharpFPS sharpFPS;
 
-    public AssetRenderer Assets = new AssetRenderer();
+    public AssetRenderer Assets;
 
-    public SharpRenderer(Control control)
+    SharpDevice IRenderContext.Device => device;
+    ShaderResourceView IRenderContext.WhiteDefault => whiteDefault;
+    public ITextureProvider TextureProvider => textureProvider;
+    AssetFOG IRenderContext.Fog { get => Fog; set => Fog = value; }
+    SharpMesh IRenderContext.Cone => Cone;
+    SharpMesh IRenderContext.Pyramid => Pyramid;
+    SharpMesh IRenderContext.Torus => Torus;
+    SharpMesh IRenderContext.Cube => Cube;
+    List<Vector3> IRenderContext.ConeVertices => coneVertices;
+    List<RenderWareFile.Triangle> IRenderContext.ConeTriangles => coneTriangles;
+    List<Vector3> IRenderContext.PyramidVertices => pyramidVertices;
+    List<RenderWareFile.Triangle> IRenderContext.PyramidTriangles => pyramidTriangles;
+    List<Vector3> IRenderContext.TorusVertices => torusVertices;
+    List<RenderWareFile.Triangle> IRenderContext.TorusTriangles => torusTriangles;
+    List<Vector3> IRenderContext.CubeVertices => cubeVertices;
+    List<RenderWareFile.Triangle> IRenderContext.CubeTriangles => cubeTriangles;
+
+    public void CalculateTransformation(IRenderableAsset asset) => asset?.CalculateTransformation(this);
+    public void SetupAsset(ISetupableAsset asset) => asset?.Setup(this);
+
+    public SharpRenderer(Control control, ITextureProvider textureProvider = null, IViewportHost viewportHost = null)
     {
+        this.textureProvider = textureProvider;
+        this.viewportHost = viewportHost;
+        Assets = new AssetRenderer(this);
+
 #if !DEBUG
         try
         {
 #endif
             device = new SharpDevice(control, false);
+            device.TextureProvider = textureProvider;
 #if !DEBUG
     }
         catch (Exception e)
@@ -253,9 +281,10 @@ public class SharpRenderer : IDisposable
     public void SetSharpShader()
     {
         DisposeShaders();
+        string resourcesFolder = viewportHost?.ResourcesFolder ?? Path.Combine(Application.StartupPath, "Resources");
         try
         {
-            basicShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_Basic.hlsl"),
+            basicShader = new SharpShader(device, Path.Combine(resourcesFolder, "SharpDX", "Shader_Basic.hlsl"),
                 new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
                 new InputElement[] {
                         new InputElement("POSITION", 0, Format.R32G32B32_Float, 0, 0)
@@ -263,7 +292,7 @@ public class SharpRenderer : IDisposable
 
             basicBuffer = new ConstantBuffer<DefaultRenderData>(device.Device);
 
-            tintedShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_Tinted.hlsl"),
+            tintedShader = new SharpShader(device, Path.Combine(resourcesFolder, "SharpDX", "Shader_Tinted.hlsl"),
                 new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
                 new InputElement[] {
                         new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
@@ -275,7 +304,7 @@ public class SharpRenderer : IDisposable
 
             frameBuffer = new ConstantBuffer<FrameRenderData>(device.Device);
 
-            fogLightShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_FogLight.hlsl"),
+            fogLightShader = new SharpShader(device, Path.Combine(resourcesFolder, "SharpDX", "Shader_FogLight.hlsl"),
                 new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
                 new InputElement[] {
                         new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
@@ -286,7 +315,7 @@ public class SharpRenderer : IDisposable
             fogLightObjectBuffer = new ConstantBuffer<FogLightObjectRenderData>(device.Device);
             fogLightSubsetBuffer = new ConstantBuffer<FogLightSubsetRenderData>(device.Device);
 
-            fogLightDualShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_FogLight.hlsl"),
+            fogLightDualShader = new SharpShader(device, Path.Combine(resourcesFolder, "SharpDX", "Shader_FogLight.hlsl"),
                 new SharpShaderDescription() { VertexShaderFunction = "VS_Dual", PixelShaderFunction = "PS_Dual" },
                 new InputElement[] {
                         new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
@@ -296,7 +325,7 @@ public class SharpRenderer : IDisposable
                         new InputElement("TEXCOORD", 1, Format.R32G32_Float, 40, 0)
                 });
 
-            jspShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_JSP.hlsl"),
+            jspShader = new SharpShader(device, Path.Combine(resourcesFolder, "SharpDX", "Shader_JSP.hlsl"),
                 new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
                 new InputElement[] {
                         new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
@@ -307,7 +336,7 @@ public class SharpRenderer : IDisposable
             jspObjectBuffer = new ConstantBuffer<JspObjectRenderData>(device.Device);
             jspSubsetBuffer = new ConstantBuffer<JspSubsetRenderData>(device.Device);
 
-            jspDualShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_JSP.hlsl"),
+            jspDualShader = new SharpShader(device, Path.Combine(resourcesFolder, "SharpDX", "Shader_JSP.hlsl"),
                 new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS_Dual" },
                 new InputElement[] {
                         new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
@@ -317,7 +346,7 @@ public class SharpRenderer : IDisposable
                 });
 
             // The outline is a fullscreen pass with no vertex input, so it doesn't use SharpShader (which needs an input layout)
-            string outlinePath = Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_Outline.hlsl");
+            string outlinePath = Path.Combine(resourcesFolder, "SharpDX", "Shader_Outline.hlsl");
             using (var vsByteCode = SharpDX.D3DCompiler.ShaderBytecode.CompileFromFile(outlinePath, "VS", "vs_5_0"))
                 outlineVertexShader = new VertexShader(device.Device, vsByteCode);
             using (var psByteCode = SharpDX.D3DCompiler.ShaderBytecode.CompileFromFile(outlinePath, "PS", "ps_5_0"))
@@ -409,6 +438,8 @@ public class SharpRenderer : IDisposable
     {
         if (whiteDefault == null || (whiteDefault != null && whiteDefault.IsDisposed))
             whiteDefault = TextureRenderer.CreateWhiteDefault(device.Device);
+        if (device != null)
+            device.WhiteDefault = whiteDefault;
         if (arrowDefault == null || (arrowDefault != null && arrowDefault.IsDisposed))
             arrowDefault = TextureRenderer.CreateArrowDefault(device.Device);
     }
@@ -741,7 +772,7 @@ public class SharpRenderer : IDisposable
         device.SetVertexShaderConstantBuffer(tintedBuffer.Buffer);
         tintedShader.Apply();
 
-        device.SetPixelShaderResource(0, Program.TextureManager.GetTextureFromDictionary(textureAssetID));
+        device.SetPixelShaderResource(0, textureProvider?.GetTextureFromDictionary(textureAssetID) ?? whiteDefault);
 
         Plane.Draw(device);
     }
@@ -901,7 +932,7 @@ public class SharpRenderer : IDisposable
         // Movement preview advances by real time, measured in 60 fps frames. Long pauses (e.g. a dialog box) are capped so objects don't jump ahead.
         double movementPreviewFrames = Math.Min(elapsedSeconds, MAX_MOVEMENT_PREVIEW_STEP) / TARGET_FRAME_TIME;
 
-        Program.MainForm.KeyboardController();
+        viewportHost?.ProcessKeyboardInput();
         Camera.Update();
 
         sharpFPS.Update();
@@ -1091,8 +1122,7 @@ public class SharpRenderer : IDisposable
         device.SetBlendStateAlphaBlend();
         device.UpdateAllStates();
 
-        Program.MainForm.gizmoManager.RenderGizmos(this);
-        Program.MainForm.markerConnector.Draw(this);
+        viewportHost?.RenderOverlays(this);
         device.InvalidatePipelineStateCache();
 
         return device.Present();
@@ -1231,7 +1261,7 @@ public class SharpRenderer : IDisposable
         disposed = true;
 
         SoundUtility_vgmstream.Dispose();
-        Program.TextureManager?.DisposeTextures();
+        textureProvider?.DisposeTextures();
         Utilities.Dispose(ref arrowDefault);
         Utilities.Dispose(ref whiteDefault);
         DisposeModels();

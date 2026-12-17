@@ -1,8 +1,8 @@
-﻿using SharpDX;
+using SharpDX;
 
 namespace IndustrialPark.Gizmos
 {
-    public class PositionGizmo(GizmoType type) : GizmoBase(type)
+    public class PositionGizmo(GizmoType type, IRenderContext renderContext = null) : GizmoBase(type, renderContext)
     {
         public void SetPosition(Vector3 Position, float distance, Matrix Rotation)
         {

@@ -4,7 +4,7 @@ using System.Collections.Generic;
 
 namespace IndustrialPark.Gizmos
 {
-    public class ScaleGizmo(GizmoType type) : GizmoBase(type)
+    public class ScaleGizmo(GizmoType type, IRenderContext renderContext = null) : GizmoBase(type, renderContext)
     {
         public void SetPosition(Vector3 Position, float distance, Matrix Rotation)
         {
@@ -37,9 +37,9 @@ namespace IndustrialPark.Gizmos
             ResetBounds(Rotation);
         }
 
-        public override SharpMesh Mesh => Program.Renderer.Cube;
-        protected override List<Vector3> vertexList => Program.Renderer?.cubeVertices ?? DefaultCubeVertices;
-        protected override List<RenderWareFile.Triangle> triangleList => Program.Renderer?.cubeTriangles ?? DefaultCubeTriangles;
+        protected override SharpMesh GetMesh(IRenderContext context) => context?.Cube;
+        protected override List<Vector3> vertexList => renderContext?.CubeVertices ?? DefaultCubeVertices;
+        protected override List<RenderWareFile.Triangle> triangleList => renderContext?.CubeTriangles ?? DefaultCubeTriangles;
         protected override BoundingBox LocalBoundingBox => CubeLocalBounds;
         protected override bool drawLine => Type != GizmoType.ScaleAll;
     }
