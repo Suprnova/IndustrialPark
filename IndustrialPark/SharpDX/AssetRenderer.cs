@@ -6,6 +6,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -13,6 +14,26 @@ namespace IndustrialPark;
 
 public partial class AssetRenderer : IGpuResourceOwner
 {
+    private readonly struct HostSubscriptionKey : IEquatable<HostSubscriptionKey>
+    {
+        public Archive Archive { get; }
+        public AssetHost Host { get; }
+
+        public HostSubscriptionKey(Archive archive, AssetHost host)
+        {
+            Archive = archive;
+            Host = host;
+        }
+
+        public bool Equals(HostSubscriptionKey other) =>
+            ReferenceEquals(Archive, other.Archive) && ReferenceEquals(Host, other.Host);
+
+        public override bool Equals(object obj) => obj is HostSubscriptionKey other && Equals(other);
+
+        public override int GetHashCode() =>
+            HashCode.Combine(RuntimeHelpers.GetHashCode(Archive), RuntimeHelpers.GetHashCode(Host));
+    }
+
     private readonly IRenderContext renderContext;
     private readonly Func<uint, IEnumerable<Asset>> findWhoTargets;
     private readonly IAssetAdapterFactory adapterFactory;
@@ -22,8 +43,8 @@ public partial class AssetRenderer : IGpuResourceOwner
     private readonly Dictionary<uint, IAssetRenderAdapter> renderAdapters;
     private readonly Dictionary<uint, IAssetPickAdapter> pickAdapters;
     private readonly Dictionary<uint, JspRenderAdapter> jspRenderAdapters;
-    private readonly Dictionary<uint, ISceneDescriptor> sceneDescriptors;
-    private readonly Dictionary<uint, Action> propertyUnsubscribers;
+    private readonly Dictionary<HostSubscriptionKey, ISceneDescriptor> sceneDescriptors;
+    private readonly Dictionary<HostSubscriptionKey, Action> propertyUnsubscribers;
     private readonly HashSet<IRenderableAsset> renderableAssets;
     private readonly LinkedList<AssetJSP> renderableJSPs;
     private readonly Dictionary<AssetJSP, LinkedListNode<AssetJSP>> renderableJspNodes;
@@ -86,8 +107,8 @@ public partial class AssetRenderer : IGpuResourceOwner
         renderAdapters = new Dictionary<uint, IAssetRenderAdapter>();
         pickAdapters = new Dictionary<uint, IAssetPickAdapter>();
         jspRenderAdapters = new Dictionary<uint, JspRenderAdapter>();
-        sceneDescriptors = new Dictionary<uint, ISceneDescriptor>();
-        propertyUnsubscribers = new Dictionary<uint, Action>();
+        sceneDescriptors = new Dictionary<HostSubscriptionKey, ISceneDescriptor>();
+        propertyUnsubscribers = new Dictionary<HostSubscriptionKey, Action>();
         renderableAssets = new HashSet<IRenderableAsset>();
         renderableJSPs = new LinkedList<AssetJSP>();
         renderableJspNodes = new Dictionary<AssetJSP, LinkedListNode<AssetJSP>>();

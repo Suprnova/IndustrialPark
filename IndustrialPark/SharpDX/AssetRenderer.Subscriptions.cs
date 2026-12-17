@@ -107,6 +107,7 @@ public partial class AssetRenderer
             if (host == null)
                 return;
 
+            var key = new HostSubscriptionKey(archive, host);
             var effectiveContext = archiveContext ?? AssetServices.ArchiveContext;
             var renderAdapter = adapterFactory.CreateRenderAdapter(host, this, effectiveContext);
             var pickAdapter = renderAdapter != null ? adapterFactory.CreatePickAdapter(host, renderAdapter) : null;
@@ -116,7 +117,7 @@ public partial class AssetRenderer
 
             Action previousUnsubscribe = null;
             lock (propertyUnsubscribers)
-                propertyUnsubscribers.Remove(host.AssetID, out previousUnsubscribe);
+                propertyUnsubscribers.Remove(key, out previousUnsubscribe);
             previousUnsubscribe?.Invoke();
 
             Action<bool> propertyChangedHandler = null;
@@ -138,14 +139,14 @@ public partial class AssetRenderer
                 {
                     host.AssetPropertyChanged += propertyChangedHandler;
                     lock (propertyUnsubscribers)
-                        propertyUnsubscribers[host.AssetID] = () => host.AssetPropertyChanged -= propertyChangedHandler;
+                        propertyUnsubscribers[key] = () => host.AssetPropertyChanged -= propertyChangedHandler;
                 }
                 else if (host.LegacyAsset != null)
                 {
                     Asset legacyAsset = host.LegacyAsset;
                     legacyAsset.PropertyChanged += propertyChangedHandler;
                     lock (propertyUnsubscribers)
-                        propertyUnsubscribers[host.AssetID] = () => legacyAsset.PropertyChanged -= propertyChangedHandler;
+                        propertyUnsubscribers[key] = () => legacyAsset.PropertyChanged -= propertyChangedHandler;
                 }
             }
 
@@ -161,12 +162,15 @@ public partial class AssetRenderer
                     AddRenderAdapter(renderAdapter, pickAdapter);
             }
 
-            if (sceneDescriptor != null)
+            ISceneDescriptor previousDescriptor = null;
+            lock (sceneDescriptors)
             {
-                lock (sceneDescriptors)
-                    sceneDescriptors[host.AssetID] = sceneDescriptor;
-                sceneDescriptor.OnAdded(this, archive);
+                sceneDescriptors.Remove(key, out previousDescriptor);
+                if (sceneDescriptor != null)
+                    sceneDescriptors[key] = sceneDescriptor;
             }
+            previousDescriptor?.OnRemoved(this, isDisposing: false);
+            sceneDescriptor?.OnAdded(this, archive);
         });
 
         archive.Subscriber.SubscribeToHostRemoved((host, isDisposing) =>
@@ -174,25 +178,56 @@ public partial class AssetRenderer
             if (host == null)
                 return;
 
+            var key = new HostSubscriptionKey(archive, host);
+
             Action unsubscribe = null;
             lock (propertyUnsubscribers)
-                propertyUnsubscribers.Remove(host.AssetID, out unsubscribe);
+                propertyUnsubscribers.Remove(key, out unsubscribe);
             unsubscribe?.Invoke();
 
             if (!host.IsEvilHopBacked && host.LegacyAsset is AssetJSP jsp)
                 RemoveJsp(jsp);
-            else
+            else if (TryGetRenderAdapter(host.AssetID, out var currentAdapter) && IsAdapterOwnedByHost(currentAdapter.TargetAsset, host))
                 RemoveRenderAdapter(host.AssetID);
 
-            if (modelAdapters.TryGetValue(host.AssetID, out var modelAdapter))
+            if (modelAdapters.TryGetValue(host.AssetID, out var modelAdapter) && IsAdapterOwnedByHost(modelAdapter.TargetAsset, host))
                 RemoveModelAdapter(modelAdapter);
 
             ISceneDescriptor descriptor = null;
             lock (sceneDescriptors)
-                sceneDescriptors.Remove(host.AssetID, out descriptor);
+                sceneDescriptors.Remove(key, out descriptor);
             descriptor?.OnRemoved(this, isDisposing);
 
-            GpuResources.ReleaseAsset(host.AssetID);
+            if (!HasActiveSubscriptionForAssetId(host.AssetID))
+                GpuResources.ReleaseAsset(host.AssetID);
         });
+    }
+
+    private static bool IsAdapterOwnedByHost(object targetAsset, AssetHost host) =>
+        targetAsset == null ||
+        ReferenceEquals(targetAsset, host) ||
+        (!host.IsEvilHopBacked && ReferenceEquals(targetAsset, host.LegacyAsset));
+
+    private bool HasActiveSubscriptionForAssetId(uint assetId)
+    {
+        lock (propertyUnsubscribers)
+        {
+            foreach (HostSubscriptionKey key in propertyUnsubscribers.Keys)
+            {
+                if (key.Host.AssetID == assetId)
+                    return true;
+            }
+        }
+
+        lock (sceneDescriptors)
+        {
+            foreach (HostSubscriptionKey key in sceneDescriptors.Keys)
+            {
+                if (key.Host.AssetID == assetId)
+                    return true;
+            }
+        }
+
+        return false;
     }
 }

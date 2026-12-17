@@ -31,9 +31,9 @@ internal sealed class PiptSceneDescriptor : ISceneDescriptor
         handler = isDisposing =>
         {
             if (isDisposing)
-                renderer.ResetModelBlendModes(pipt.Entries.Select(e => (uint)e.Model));
+                renderer.UnregisterPiptEntries(this);
             else
-                renderer.UpdateModelBlendModes(pipt.GetEntryDictionary());
+                renderer.RegisterPiptEntries(this, pipt.GetEntryDictionary());
         };
         pipt.PipeInfoUpdate += handler;
         handler(false);
@@ -47,8 +47,7 @@ internal sealed class PiptSceneDescriptor : ISceneDescriptor
             handler = null;
         }
 
-        if (isDisposing)
-            renderer.ResetModelBlendModes(pipt.Entries.Select(e => (uint)e.Model));
+        renderer.UnregisterPiptEntries(this);
     }
 }
 
@@ -68,27 +67,31 @@ internal sealed class EnvSceneDescriptor : ISceneDescriptor
     {
         handler = lkitId =>
         {
-            renderer.SceneState.ClearActiveLightKit();
-            if (archive == null)
-                return;
-
-            if (archive.TryGetHost(lkitId, out AssetHost lkitHost))
+            if (archive != null && lkitId != 0)
             {
-                if (lkitHost.IsEvilHopBacked && lkitHost.EvilHopAsset is LightKitAsset evilHopLkit)
+                if (archive.TryGetHost(lkitId, out AssetHost lkitHost))
                 {
-                    renderer.AddToRenderableLightKits(EvilHopLkitSceneDescriptor.CreateState(lkitHost.AssetID, evilHopLkit));
-                    return;
+                    if (lkitHost.IsEvilHopBacked && lkitHost.EvilHopAsset is LightKitAsset evilHopLkit)
+                    {
+                        renderer.SceneState.SetEnvironmentLightKit(this, EvilHopLkitSceneDescriptor.CreateState(lkitHost.AssetID, evilHopLkit));
+                        return;
+                    }
+
+                    if (lkitHost.LegacyAsset is AssetLKIT legacyLkit)
+                    {
+                        renderer.SceneState.SetEnvironmentLightKit(this, legacyLkit);
+                        return;
+                    }
                 }
 
-                if (lkitHost.LegacyAsset is AssetLKIT legacyLkit)
+                if (archive.TryGetAsset(lkitId, out AssetLKIT lkit))
                 {
-                    renderer.AddToRenderableLightKits(legacyLkit);
+                    renderer.SceneState.SetEnvironmentLightKit(this, lkit);
                     return;
                 }
             }
 
-            if (archive.TryGetAsset(lkitId, out AssetLKIT lkit))
-                renderer.AddToRenderableLightKits(lkit);
+            renderer.SceneState.SetEnvironmentLightKit(this, (SceneLightKitState)null);
         };
         env.UpdateLightKit += handler;
         handler(env.Object_LightKit);
@@ -101,6 +104,8 @@ internal sealed class EnvSceneDescriptor : ISceneDescriptor
             env.UpdateLightKit -= handler;
             handler = null;
         }
+
+        renderer.SceneState.RemoveEnvironmentLightKit(this);
     }
 }
 
@@ -184,8 +189,8 @@ internal sealed class PickSceneDescriptor : ISceneDescriptor
 
     public void OnAdded(AssetRenderer renderer, Archive archive)
     {
-        renderer.SceneState.RegisterPickEntries(pick.Entries);
-        propertyChangedHandler = _ => renderer.SceneState.RegisterPickEntries(pick.Entries);
+        renderer.SceneState.RegisterPickEntries(this, pick.Entries);
+        propertyChangedHandler = _ => renderer.SceneState.RegisterPickEntries(this, pick.Entries);
         pick.PropertyChanged += propertyChangedHandler;
     }
 
@@ -196,7 +201,7 @@ internal sealed class PickSceneDescriptor : ISceneDescriptor
             pick.PropertyChanged -= propertyChangedHandler;
             propertyChangedHandler = null;
         }
-        renderer.SceneState.UnregisterPickEntries(pick.Entries);
+        renderer.SceneState.UnregisterPickEntries(this);
     }
 }
 
@@ -214,8 +219,8 @@ internal sealed class LodtSceneDescriptor : ISceneDescriptor
 
     public void OnAdded(AssetRenderer renderer, Archive archive)
     {
-        renderer.SceneState.RegisterLodEntries(lodt.Entries);
-        propertyChangedHandler = _ => renderer.SceneState.RegisterLodEntries(lodt.Entries);
+        renderer.SceneState.RegisterLodEntries(this, lodt.Entries);
+        propertyChangedHandler = _ => renderer.SceneState.RegisterLodEntries(this, lodt.Entries);
         lodt.PropertyChanged += propertyChangedHandler;
     }
 
@@ -226,7 +231,7 @@ internal sealed class LodtSceneDescriptor : ISceneDescriptor
             lodt.PropertyChanged -= propertyChangedHandler;
             propertyChangedHandler = null;
         }
-        renderer.SceneState.UnregisterLodEntries(lodt.Entries);
+        renderer.SceneState.UnregisterLodEntries(this);
     }
 }
 
