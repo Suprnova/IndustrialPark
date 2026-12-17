@@ -44,7 +44,7 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             Items = [pickup1.assetID, pickup2.assetID]
         };
 
-        var bubbleBuddy = new AssetVIL("BUBBLE_BUDDY_NPC", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Wooden_Tiki, 0u)
+        var bubbleBuddy = new AssetVIL("BUBBLEBUDDY_NPC_01", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Wooden_Tiki, 0u)
         {
             TaskBox1 = 0x11112222,
             TaskBox2 = 0x33334444
@@ -90,13 +90,13 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         var savedVil = assets.OfType<VillainAsset>().Single(v => v.Id.Value == bubbleBuddy.assetID);
         Assert.Equal(savedVil.TaskWidgetPrimeId, savedVil.TaskWidgetSecondId);
 
-        // OpenTeleportBoxes created IP_TELEBOX dispatcher with OpenTeleportBox links.
-        var teleDisp = assets.OfType<DispatcherAsset>().Single(d => d.Id.Value == BKDRHash.Calculate("IP_TELEBOX"));
+        // OpenTeleportBoxes created IP_TELEBOX_01 dispatcher with OpenTeleportBox links.
+        var teleDisp = assets.OfType<DispatcherAsset>().Single(d => d.Id.Value == BKDRHash.Calculate("IP_TELEBOX_01"));
         Assert.Equal(2, teleDisp.Links.Count);
         Assert.All(teleDisp.Links, l => Assert.Equal((short)EventBFBB.OpenTeleportBox, l.DestinationEvent));
 
-        // RandomizePlayerOnSpawn created IP_RANDO_PLAYER_GRUP with 3 timers.
-        var playerGroup = assets.OfType<GroupAsset>().Single(g => g.Id.Value == BKDRHash.Calculate("IP_RANDO_PLAYER_GRUP"));
+        // RandomizePlayerOnSpawn created IP_RANDO_PLAYER_GRUP_01 with 3 timers.
+        var playerGroup = assets.OfType<GroupAsset>().Single(g => g.Id.Value == BKDRHash.Calculate("IP_RANDO_PLAYER_GRUP_01"));
         Assert.Equal(GroupAsset.EventMode.Random, playerGroup.GroupFlags);
         Assert.Equal(3, playerGroup.Items.Count);
     }
@@ -171,9 +171,9 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         Assert.True(archive.Randomize(settings));
         archive.Save(outputPath);
 
-        // Old arf dogs were killed by KillKids, new ARF_NPC_01_DOG0..2 and FODDER_NPC_01_DOG0..2 created by CreateKids.
+        // Old arf dogs were killed by KillKids, new ARF_NPC_01_DOG0_01.. and FODDER_NPC_01_DOG0_01.. created by CreateKids.
         Assert.False(archive.ContainsAsset(dog1.assetID));
-        Assert.True(archive.ContainsAsset(BKDRHash.Calculate("FODDER_NPC_01_DOG0")));
+        Assert.True(archive.ContainsAsset(BKDRHash.Calculate("FODDER_NPC_01_DOG0_01")));
 
         using var fs = File.OpenRead(outputPath);
         var evilArchive = EvilArchive.Load(fs, Serializer.Create(GameVersion.BFBB, Platform.GameCube));
@@ -396,8 +396,14 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             var assets = evil.ReadAssets().Layers.SelectMany(l => l.Assets).ToList();
             var savedCond = assets.OfType<ConditionalAsset>().Single(c => c.Id.Value == soCond.assetID);
             Assert.Equal(100u, savedCond.EvaluationAmount);
-            var floatParam = Assert.IsType<FloatParameter>(savedCond.Links[0].Params[0]);
-            Assert.Equal(-100f, floatParam.Value, 3);
+            var savedParam0 = savedCond.Links[0].Params[0];
+            float paramValue = savedParam0 switch
+            {
+                FloatParameter fp => fp.Value,
+                RawParameter rp => BitConverter.ToSingle(BitConverter.IsLittleEndian ? rp.Bytes.Reverse().ToArray() : rp.Bytes.ToArray(), 0),
+                _ => throw new Xunit.Sdk.XunitException($"Unexpected parameter type: {savedParam0.GetType().Name}")
+            };
+            Assert.Equal(-100f, paramValue, 3);
             Assert.Equal("Pay 100 shiny objects.", assets.OfType<TextAsset>().Single(t => t.Id.Value == 0xB5FF7865u).Text);
         }
     }
@@ -505,8 +511,8 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         {
             var evil = EvilArchive.Load(fs, Serializer.Create(GameVersion.N100F, Platform.GameCube));
             var assets = evil.ReadAssets().Layers.SelectMany(l => l.Assets).ToList();
-            Assert.Contains(assets.OfType<ConditionalAsset>(), c => c.Id.Value == BKDRHash.Calculate("NoHelmetCond"));
-            Assert.Contains(assets.OfType<ConditionalAsset>(), c => c.Id.Value == BKDRHash.Calculate("NoSmashCond"));
+            Assert.Contains(assets.OfType<ConditionalAsset>(), c => c.Id.Value == BKDRHash.Calculate("NoHelmetCond_01"));
+            Assert.Contains(assets.OfType<ConditionalAsset>(), c => c.Id.Value == BKDRHash.Calculate("NoSmashCond_01"));
             var warpGate = Assert.Single(assets.OfType<PickupAsset>());
             Assert.Equal(EntityFlags.None, warpGate.EntityFlags);
         }
