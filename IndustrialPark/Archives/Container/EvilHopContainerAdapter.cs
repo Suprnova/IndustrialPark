@@ -240,11 +240,26 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             ?? throw new InvalidDataException("Archive is missing a PACK block.");
         ApplyPackageMetadata(evilArchive.Serializer, packageBlock, container.Package ?? new ArchivePackageMetadata(), gameVersion);
 
-        bool layersRecreated = SyncSessionLayersAndAssets(assetSession, container.Layers, assetDictionary, hostById);
+        var reusedHostAssets = new List<(EvilHop.Assets.Asset Asset, uint OriginalChecksum)>();
+        bool layersRecreated;
+        try
+        {
+            layersRecreated = SyncSessionLayersAndAssets(assetSession, container.Layers, assetDictionary, hostById, reusedHostAssets);
+            assetSession.Commit();
+        }
+        finally
+        {
+            foreach (var (evilAsset, originalChecksum) in reusedHostAssets)
+            {
+                evilAsset.Physical.Checksum = originalChecksum;
+                evilAsset.Layer?.Remove(evilAsset);
+            }
 
-        assetSession.Commit();
-        if (usingLiveSession)
-            container.AssetSession = null;
+            if (usingLiveSession)
+                container.AssetSession = null;
+            else
+                assetSession.Dispose();
+        }
 
         var hipbBlock = evilArchive.Roots.OfType<HIPB>().FirstOrDefault();
         if (hipbBlock != null && container.Hipb != null)
@@ -839,7 +854,8 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         AssetSession assetSession,
         List<ArchiveLayerEntry> layers,
         Dictionary<uint, AssetRecord> assetDictionary,
-        Dictionary<uint, AssetHost> hostById)
+        Dictionary<uint, AssetHost> hostById,
+        List<(EvilHop.Assets.Asset Asset, uint OriginalChecksum)> reusedHostAssets)
     {
         // Reconcile layer count and types if needed.
         bool layersMatch = assetSession.Layers.Count == layers.Count;
@@ -895,11 +911,13 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                     usedEvilAssets.Add(host.EvilHopAsset))
                 {
                     evilAsset = host.EvilHopAsset;
+                    uint originalChecksum = unchecked((uint)host.Checksum);
+                    reusedHostAssets.Add((evilAsset, originalChecksum));
                     evilAsset.Id = new AssetId(host.AssetID);
                     evilAsset.Name = host.AssetName ?? "";
                     evilAsset.FileName = host.AssetFileName ?? "";
                     evilAsset.Physical.Flags = host.Flags;
-                    evilAsset.Physical.Checksum = unchecked((uint)host.Checksum);
+                    evilAsset.Physical.Checksum = originalChecksum;
                     evilAsset.Physical.Alignment = host.Alignment;
                     evilAsset.Layer?.Remove(evilAsset);
                 }
