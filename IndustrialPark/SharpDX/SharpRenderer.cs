@@ -2,7 +2,6 @@ using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Assets;
 using IndustrialPark.Gizmos;
 using IndustrialPark.RenderData;
-using IndustrialPark.SoundUtility;
 using SharpDX;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;
@@ -238,12 +237,7 @@ public class SharpRenderer : IRenderContext, IDisposable
 
     private void DisposeTrackedBuffers()
     {
-        if (completeMeshList != null)
-        {
-            foreach (SharpMesh mesh in completeMeshList)
-                mesh?.Dispose();
-            completeMeshList.Clear();
-        }
+        completeMeshList?.DisposeAll();
 
         if (completeVertexBufferList != null)
         {
@@ -257,6 +251,9 @@ public class SharpRenderer : IRenderContext, IDisposable
 
     private readonly ITextureProvider textureProvider;
     private readonly IViewportHost viewportHost;
+    internal readonly ShaderPipelineManager _shaderPipeline = new();
+    internal readonly SelectionOutlinePass _selectionOutlinePass = new();
+    internal readonly WidgetMeshRenderer _widgetRenderer = new();
 
     public SharpDevice device;
     public SharpCamera Camera = new SharpCamera();
@@ -296,6 +293,34 @@ public class SharpRenderer : IRenderContext, IDisposable
             Assets?.RecalculateTransformation(asset.assetID);
     }
     public void SetupAsset(Action<SharpRenderer> setupAction) => setupAction?.Invoke(this);
+
+    /// <summary>
+    /// Creates a headless <see cref="SharpRenderer"/> without initializing Direct3D 11 resources,
+    /// intended for unit testing without a GPU adapter.
+    /// </summary>
+    internal SharpRenderer()
+        : this(assets: null, textureProvider: null, viewportHost: null)
+    {
+    }
+
+    internal SharpRenderer(
+        AssetRenderer assets,
+        ITextureProvider textureProvider = null,
+        IViewportHost viewportHost = null,
+        AssetVisibilityState visibility = null,
+        SceneStateService sceneState = null,
+        GpuResourceRegistry gpuResources = null)
+    {
+        this.textureProvider = textureProvider;
+        this.viewportHost = viewportHost;
+        Visibility = visibility ?? assets?.Visibility ?? AssetVisibilityState.Default;
+        SceneState = sceneState ?? assets?.SceneState ?? SceneStateService.Default;
+        GpuResources = gpuResources ?? assets?.GpuResources ?? new GpuResourceRegistry();
+        Assets = assets ?? new AssetRenderer(this, Visibility, SceneState, GpuResources);
+        sharpFPS = new SharpFPS();
+        Camera.Reset();
+        ResetColors();
+    }
 
     public SharpRenderer(
         Control control,
@@ -338,263 +363,74 @@ public class SharpRenderer : IRenderContext, IDisposable
         LoadTexture();
     }
 
-    public SharpShader basicShader;
-    public ConstantBuffer<DefaultRenderData> basicBuffer;
+    public SharpShader basicShader { get => _shaderPipeline.BasicShader; set => _shaderPipeline.BasicShader = value; }
+    public ConstantBuffer<DefaultRenderData> basicBuffer { get => _shaderPipeline.BasicBuffer; set => _shaderPipeline.BasicBuffer = value; }
 
-    public SharpShader tintedShader;
-    public ConstantBuffer<UvAnimRenderData> tintedBuffer;
+    public SharpShader tintedShader { get => _shaderPipeline.TintedShader; set => _shaderPipeline.TintedShader = value; }
+    public ConstantBuffer<UvAnimRenderData> tintedBuffer { get => _shaderPipeline.TintedBuffer; set => _shaderPipeline.TintedBuffer = value; }
 
-    public ConstantBuffer<FrameRenderData> frameBuffer;
+    public ConstantBuffer<FrameRenderData> frameBuffer { get => _shaderPipeline.FrameBuffer; set => _shaderPipeline.FrameBuffer = value; }
 
-    public SharpShader fogLightShader;
-    public SharpShader fogLightDualShader;
-    public ConstantBuffer<FogLightObjectRenderData> fogLightObjectBuffer;
-    public ConstantBuffer<FogLightSubsetRenderData> fogLightSubsetBuffer;
-    private FogLightSubsetRenderData _lastFogLightSubsetData;
-    private bool _hasFogLightSubsetData;
+    public SharpShader fogLightShader { get => _shaderPipeline.FogLightShader; set => _shaderPipeline.FogLightShader = value; }
+    public SharpShader fogLightDualShader { get => _shaderPipeline.FogLightDualShader; set => _shaderPipeline.FogLightDualShader = value; }
+    public ConstantBuffer<FogLightObjectRenderData> fogLightObjectBuffer { get => _shaderPipeline.FogLightObjectBuffer; set => _shaderPipeline.FogLightObjectBuffer = value; }
+    public ConstantBuffer<FogLightSubsetRenderData> fogLightSubsetBuffer { get => _shaderPipeline.FogLightSubsetBuffer; set => _shaderPipeline.FogLightSubsetBuffer = value; }
     public FrameLightingData frameLighting;
 
-    public VertexShader outlineVertexShader;
-    public PixelShader outlinePixelShader;
-    public ConstantBuffer<OutlineRenderData> outlineBuffer;
+    public VertexShader outlineVertexShader { get => _shaderPipeline.OutlineVertexShader; set => _shaderPipeline.OutlineVertexShader = value; }
+    public PixelShader outlinePixelShader { get => _shaderPipeline.OutlinePixelShader; set => _shaderPipeline.OutlinePixelShader = value; }
+    public ConstantBuffer<OutlineRenderData> outlineBuffer { get => _shaderPipeline.OutlineBuffer; set => _shaderPipeline.OutlineBuffer = value; }
 
-    public bool showSelectionOutline = true;
+    public bool showSelectionOutline
+    {
+        get => _selectionOutlinePass.ShowSelectionOutline;
+        set => _selectionOutlinePass.ShowSelectionOutline = value;
+    }
+
     /// <summary>
     /// True while selected assets are being drawn into the selection mask, so they can skip drawing extras (e.g. debug bounding boxes) that shouldn't be outlined
     /// </summary>
-    public bool isDrawingSelectionMask { get; private set; }
-    public int selectionOutlineThickness = 2;
+    public bool isDrawingSelectionMask => _selectionOutlinePass.IsDrawingSelectionMask;
 
-    public SharpShader jspShader;
-    public SharpShader jspDualShader;
-    public ConstantBuffer<JspObjectRenderData> jspObjectBuffer;
-    public ConstantBuffer<JspSubsetRenderData> jspSubsetBuffer;
-    private JspObjectRenderData _lastJspObjectData;
-    private bool _hasJspObjectData;
-    private JspSubsetRenderData _lastJspSubsetData;
-    private bool _hasJspSubsetData;
-
-    internal void UpdateFogLightSubsetBuffer(in FogLightSubsetRenderData data)
+    public int selectionOutlineThickness
     {
-        if (_hasFogLightSubsetData && _lastFogLightSubsetData.Equals(data))
-            return;
-
-        fogLightSubsetBuffer.UpdateValue(in data);
-        _lastFogLightSubsetData = data;
-        _hasFogLightSubsetData = true;
+        get => _selectionOutlinePass.SelectionOutlineThickness;
+        set => _selectionOutlinePass.SelectionOutlineThickness = value;
     }
 
-    internal void UpdateJspObjectBuffer(in JspObjectRenderData data)
-    {
-        if (_hasJspObjectData && _lastJspObjectData.Equals(data))
-            return;
+    public SharpShader jspShader { get => _shaderPipeline.JspShader; set => _shaderPipeline.JspShader = value; }
+    public SharpShader jspDualShader { get => _shaderPipeline.JspDualShader; set => _shaderPipeline.JspDualShader = value; }
+    public ConstantBuffer<JspObjectRenderData> jspObjectBuffer { get => _shaderPipeline.JspObjectBuffer; set => _shaderPipeline.JspObjectBuffer = value; }
+    public ConstantBuffer<JspSubsetRenderData> jspSubsetBuffer { get => _shaderPipeline.JspSubsetBuffer; set => _shaderPipeline.JspSubsetBuffer = value; }
 
-        jspObjectBuffer.UpdateValue(in data);
-        _lastJspObjectData = data;
-        _hasJspObjectData = true;
-    }
+    internal void UpdateFogLightSubsetBuffer(in FogLightSubsetRenderData data) =>
+        _shaderPipeline.UpdateFogLightSubsetBuffer(in data);
 
-    internal bool TryUpdateJspObjectBuffer(in JspObjectRenderData data, Action<JspObjectRenderData> upload)
-    {
-        if (_hasJspObjectData && _lastJspObjectData.Equals(data))
-            return false;
+    internal void UpdateJspObjectBuffer(in JspObjectRenderData data) =>
+        _shaderPipeline.UpdateJspObjectBuffer(in data);
 
-        upload(data);
-        _lastJspObjectData = data;
-        _hasJspObjectData = true;
-        return true;
-    }
+    internal bool TryUpdateJspObjectBuffer(in JspObjectRenderData data, Action<JspObjectRenderData> upload) =>
+        _shaderPipeline.TryUpdateJspObjectBuffer(in data, upload);
 
-    internal void ResetJspObjectBufferCache()
-    {
-        _hasJspObjectData = false;
-    }
+    internal void ResetJspObjectBufferCache() =>
+        _shaderPipeline.ResetJspObjectBufferCache();
 
-    internal void UpdateJspSubsetBuffer(in JspSubsetRenderData data)
-    {
-        if (_hasJspSubsetData && _lastJspSubsetData.Equals(data))
-            return;
+    internal void UpdateJspSubsetBuffer(in JspSubsetRenderData data) =>
+        _shaderPipeline.UpdateJspSubsetBuffer(in data);
 
-        jspSubsetBuffer.UpdateValue(in data);
-        _lastJspSubsetData = data;
-        _hasJspSubsetData = true;
-    }
-
-    private void DisposeShaders()
-    {
-        Utilities.Dispose(ref basicBuffer);
-        Utilities.Dispose(ref basicShader);
-        Utilities.Dispose(ref tintedBuffer);
-        Utilities.Dispose(ref tintedShader);
-        Utilities.Dispose(ref frameBuffer);
-        Utilities.Dispose(ref fogLightObjectBuffer);
-        Utilities.Dispose(ref fogLightSubsetBuffer);
-        Utilities.Dispose(ref fogLightShader);
-        Utilities.Dispose(ref fogLightDualShader);
-        Utilities.Dispose(ref jspObjectBuffer);
-        Utilities.Dispose(ref jspSubsetBuffer);
-        Utilities.Dispose(ref jspShader);
-        Utilities.Dispose(ref jspDualShader);
-        Utilities.Dispose(ref outlineBuffer);
-        Utilities.Dispose(ref outlineVertexShader);
-        Utilities.Dispose(ref outlinePixelShader);
-        _hasFogLightSubsetData = false;
-        _hasJspObjectData = false;
-        _hasJspSubsetData = false;
-    }
+    private void DisposeShaders() => _shaderPipeline.Dispose();
 
     public void SetSharpShader()
     {
-        DisposeShaders();
         string resourcesFolder = viewportHost?.ResourcesFolder ?? Path.Combine(Application.StartupPath, "Resources");
-        try
-        {
-            basicShader = new SharpShader(device, Path.Combine(resourcesFolder, "SharpDX", "Shader_Basic.hlsl"),
-                new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
-                new InputElement[] {
-                        new InputElement("POSITION", 0, Format.R32G32B32_Float, 0, 0)
-                });
-
-            basicBuffer = new ConstantBuffer<DefaultRenderData>(device.Device);
-
-            tintedShader = new SharpShader(device, Path.Combine(resourcesFolder, "SharpDX", "Shader_Tinted.hlsl"),
-                new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
-                new InputElement[] {
-                        new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
-                        new InputElement("COLOR", 0, Format.R8G8B8A8_UNorm, 16, 0),
-                        new InputElement("TEXCOORD", 0, Format.R32G32_Float, 20, 0)
-                });
-
-            tintedBuffer = new ConstantBuffer<UvAnimRenderData>(device.Device);
-
-            frameBuffer = new ConstantBuffer<FrameRenderData>(device.Device);
-
-            fogLightShader = new SharpShader(device, Path.Combine(resourcesFolder, "SharpDX", "Shader_FogLight.hlsl"),
-                new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
-                new InputElement[] {
-                        new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
-                        new InputElement("COLOR", 0, Format.R8G8B8A8_UNorm, 16, 0),
-                        new InputElement("TEXCOORD", 0, Format.R32G32_Float, 20, 0),
-                        new InputElement("NORMAL", 0, Format.R32G32B32_Float, 28, 0)
-                });
-            fogLightObjectBuffer = new ConstantBuffer<FogLightObjectRenderData>(device.Device);
-            fogLightSubsetBuffer = new ConstantBuffer<FogLightSubsetRenderData>(device.Device);
-
-            fogLightDualShader = new SharpShader(device, Path.Combine(resourcesFolder, "SharpDX", "Shader_FogLight.hlsl"),
-                new SharpShaderDescription() { VertexShaderFunction = "VS_Dual", PixelShaderFunction = "PS_Dual" },
-                new InputElement[] {
-                        new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
-                        new InputElement("COLOR", 0, Format.R8G8B8A8_UNorm, 16, 0),
-                        new InputElement("TEXCOORD", 0, Format.R32G32_Float, 20, 0),
-                        new InputElement("NORMAL", 0, Format.R32G32B32_Float, 28, 0),
-                        new InputElement("TEXCOORD", 1, Format.R32G32_Float, 40, 0)
-                });
-
-            jspShader = new SharpShader(device, Path.Combine(resourcesFolder, "SharpDX", "Shader_JSP.hlsl"),
-                new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
-                new InputElement[] {
-                        new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
-                        new InputElement("COLOR", 0, Format.R8G8B8A8_UNorm, 16, 0),
-                        new InputElement("TEXCOORD", 0, Format.R32G32_Float, 20, 0),
-                        new InputElement("TEXCOORD", 1, Format.R32G32_Float, 40, 0),
-                });
-            jspObjectBuffer = new ConstantBuffer<JspObjectRenderData>(device.Device);
-            jspSubsetBuffer = new ConstantBuffer<JspSubsetRenderData>(device.Device);
-
-            jspDualShader = new SharpShader(device, Path.Combine(resourcesFolder, "SharpDX", "Shader_JSP.hlsl"),
-                new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS_Dual" },
-                new InputElement[] {
-                        new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
-                        new InputElement("COLOR", 0, Format.R8G8B8A8_UNorm, 16, 0),
-                        new InputElement("TEXCOORD", 0, Format.R32G32_Float, 20, 0),
-                        new InputElement("TEXCOORD", 1, Format.R32G32_Float, 40, 0),
-                });
-
-            // The outline is a fullscreen pass with no vertex input, so it doesn't use SharpShader (which needs an input layout)
-            string outlinePath = Path.Combine(resourcesFolder, "SharpDX", "Shader_Outline.hlsl");
-            using (var vsByteCode = SharpDX.D3DCompiler.ShaderBytecode.CompileFromFile(outlinePath, "VS", "vs_5_0"))
-                outlineVertexShader = new VertexShader(device.Device, vsByteCode);
-            using (var psByteCode = SharpDX.D3DCompiler.ShaderBytecode.CompileFromFile(outlinePath, "PS", "ps_5_0"))
-                outlinePixelShader = new PixelShader(device.Device, psByteCode);
-            outlineBuffer = new ConstantBuffer<OutlineRenderData>(device.Device);
-        }
-        catch
-        {
-            DisposeShaders();
-            throw;
-        }
+        _shaderPipeline.LoadShaders(device, resourcesFolder);
     }
 
     /// <summary>
     /// Draws the selected assets into an offscreen mask, then draws an outline around the mask onto the back buffer.
     /// </summary>
-    private void DrawSelectionOutline(List<IAssetRenderAdapter> assets)
-    {
-        if (assets.Count == 0)
-            return;
-
-        var context = device.DeviceContext;
-        try
-        {
-            device.SetSelectionMaskTarget();
-            device.SelectionMaskMode = true;
-
-            device.SetFillModeSolid();
-            device.SetCullModeDefault();
-            device.ApplyRasterState();
-            device.SetDefaultDepthState();
-            device.SetBlendStateAlphaBlend();
-            device.UpdateAllStates();
-
-            isDrawingSelectionMask = true;
-            for (int i = 0; i < assets.Count; i++)
-                assets[i].Draw(this);
-            isDrawingSelectionMask = false;
-            device.SelectionMaskMode = false;
-
-            device.SetDefaultTargers();
-
-            device.SetCullModeNone();
-            device.SetFillModeDefault();
-            device.ApplyRasterState();
-            device.SetDepthStateNone();
-            device.SetBlendStateAlphaBlend();
-            device.UpdateAllStates();
-
-            outlineBuffer.UpdateValue(new OutlineRenderData()
-            {
-                Color = new Vector4(selectedColor.X, selectedColor.Y, selectedColor.Z, 1f),
-                Settings = new Vector4(selectionOutlineThickness, 0, 0, 0)
-            });
-
-            device.InvalidatePipelineStateCache();
-            context.InputAssembler.InputLayout = null;
-            context.InputAssembler.PrimitiveTopology = SharpDX.Direct3D.PrimitiveTopology.TriangleList;
-            context.VertexShader.Set(outlineVertexShader);
-            context.PixelShader.Set(outlinePixelShader);
-            context.GeometryShader.Set(null);
-            context.DomainShader.Set(null);
-            context.HullShader.Set(null);
-            context.PixelShader.SetConstantBuffer(0, outlineBuffer.Buffer);
-            context.PixelShader.SetShaderResource(0, device.SelectionMaskResourceView);
-
-            context.Draw(3, 0);
-        }
-        finally
-        {
-            isDrawingSelectionMask = false;
-            device.SelectionMaskMode = false;
-            device.InvalidatePipelineStateCache();
-            device.SetPixelShaderResource(0, null);
-            device.SetDefaultTargers();
-            device.SetCullModeNone();
-            device.SetFillModeDefault();
-            device.ApplyRasterState();
-            device.SetDefaultDepthState();
-            device.SetBlendStateAlphaBlend();
-            device.UpdateAllStates();
-        }
-    }
+    private void DrawSelectionOutline(List<IAssetRenderAdapter> assets) =>
+        _selectionOutlinePass.Draw(this, assets);
 
     public ShaderResourceView whiteDefault;
     public ShaderResourceView arrowDefault;
@@ -609,199 +445,63 @@ public class SharpRenderer : IRenderContext, IDisposable
             arrowDefault = TextureRenderer.CreateArrowDefault(device.Device);
     }
 
-    public SharpMesh Cube { get; private set; }
-    public SharpMesh Cylinder { get; private set; }
-    public SharpMesh Pyramid { get; private set; }
-    public SharpMesh Sphere { get; private set; }
-    public SharpMesh Plane { get; private set; }
-    public SharpMesh Torus { get; private set; }
-    public SharpMesh Cone { get; private set; }
-    public SharpDX.Direct3D11.Buffer GizmoVertexBuffer { get; private set; }
+    public SharpMesh Cube => _widgetRenderer.Cube;
+    public SharpMesh Cylinder => _widgetRenderer.Cylinder;
+    public SharpMesh Pyramid => _widgetRenderer.Pyramid;
+    public SharpMesh Sphere => _widgetRenderer.Sphere;
+    public SharpMesh Plane => _widgetRenderer.Plane;
+    public SharpMesh Torus => _widgetRenderer.Torus;
+    public SharpMesh Cone => _widgetRenderer.Cone;
+    public SharpDX.Direct3D11.Buffer GizmoVertexBuffer => _widgetRenderer.GizmoVertexBuffer;
     public SharpDX.Direct3D11.Buffer CamVertexBuffer => GpuResources?.GetSharedBuffer(GpuResourceRegistry.CameraLineBufferKey);
-    public HashSet<SharpMesh> completeMeshList { get; } = new HashSet<SharpMesh>();
-    private SharpMesh cubeWireframe;
-    private SharpMesh cylinderWireframe;
-    private SharpMesh sphereWireframe;
-    private bool drawingWidgetWireframe;
-    private readonly Dictionary<float, SharpMesh> detectionSectors = new();
+    public ModelMeshRegistry completeMeshList { get; } = new();
 #if DEBUG
-    public SharpMesh BoundingBox { get; private set; }
-    public List<Vector3> boundingBoxVertices;
+    public SharpMesh BoundingBox => _widgetRenderer.BoundingBox;
+    public List<Vector3> boundingBoxVertices { get => _widgetRenderer.BoundingBoxVertices; set => _widgetRenderer.BoundingBoxVertices = value; }
 #endif
 
-    public List<Vector3> cubeVertices;
-    public List<RenderWareFile.Triangle> cubeTriangles;
-    public List<Vector3> cylinderVertices;
-    public List<RenderWareFile.Triangle> cylinderTriangles;
-    public List<Vector3> pyramidVertices;
-    public List<RenderWareFile.Triangle> pyramidTriangles;
-    public List<Vector3> sphereVertices;
-    public List<RenderWareFile.Triangle> sphereTriangles;
-    public List<Vector3> planeVertices;
-    public List<RenderWareFile.Triangle> planeTriangles;
-    public List<Vector3> torusVertices;
-    public List<RenderWareFile.Triangle> torusTriangles;
-    public List<Vector3> coneVertices;
-    public List<RenderWareFile.Triangle> coneTriangles;
+    public List<Vector3> cubeVertices { get => _widgetRenderer.CubeVertices; set => _widgetRenderer.CubeVertices = value; }
+    public List<RenderWareFile.Triangle> cubeTriangles { get => _widgetRenderer.CubeTriangles; set => _widgetRenderer.CubeTriangles = value; }
+    public List<Vector3> cylinderVertices { get => _widgetRenderer.CylinderVertices; set => _widgetRenderer.CylinderVertices = value; }
+    public List<RenderWareFile.Triangle> cylinderTriangles { get => _widgetRenderer.CylinderTriangles; set => _widgetRenderer.CylinderTriangles = value; }
+    public List<Vector3> pyramidVertices { get => _widgetRenderer.PyramidVertices; set => _widgetRenderer.PyramidVertices = value; }
+    public List<RenderWareFile.Triangle> pyramidTriangles { get => _widgetRenderer.PyramidTriangles; set => _widgetRenderer.PyramidTriangles = value; }
+    public List<Vector3> sphereVertices { get => _widgetRenderer.SphereVertices; set => _widgetRenderer.SphereVertices = value; }
+    public List<RenderWareFile.Triangle> sphereTriangles { get => _widgetRenderer.SphereTriangles; set => _widgetRenderer.SphereTriangles = value; }
+    public List<Vector3> planeVertices { get => _widgetRenderer.PlaneVertices; set => _widgetRenderer.PlaneVertices = value; }
+    public List<RenderWareFile.Triangle> planeTriangles { get => _widgetRenderer.PlaneTriangles; set => _widgetRenderer.PlaneTriangles = value; }
+    public List<Vector3> torusVertices { get => _widgetRenderer.TorusVertices; set => _widgetRenderer.TorusVertices = value; }
+    public List<RenderWareFile.Triangle> torusTriangles { get => _widgetRenderer.TorusTriangles; set => _widgetRenderer.TorusTriangles = value; }
+    public List<Vector3> coneVertices { get => _widgetRenderer.ConeVertices; set => _widgetRenderer.ConeVertices = value; }
+    public List<RenderWareFile.Triangle> coneTriangles { get => _widgetRenderer.ConeTriangles; set => _widgetRenderer.ConeTriangles = value; }
 
     public void LoadModels()
     {
         if (disposed)
             throw new ObjectDisposedException(nameof(SharpRenderer));
 
-        DisposeModels();
-        try
-        {
-            Cube = CreateShapeMesh(WidgetShapes.Box(), out cubeVertices, out cubeTriangles, out cubeWireframe);
-            Cylinder = CreateShapeMesh(WidgetShapes.Cylinder(), out cylinderVertices, out cylinderTriangles, out cylinderWireframe);
-            Pyramid = CreateShapeMesh(WidgetShapes.Pyramid(), out pyramidVertices, out pyramidTriangles, out _);
-            Sphere = CreateShapeMesh(WidgetShapes.Sphere(0.5f, 32, 16), out sphereVertices, out sphereTriangles, out _, createWireframe: false);
-            CreateShapeMesh(WidgetShapes.Sphere(0.5f, 12, 6), out _, out _, out sphereWireframe, createSolid: false);
-            Torus = CreateShapeMesh(WidgetShapes.Torus(), out torusVertices, out torusTriangles, out _);
-            Cone = CreateShapeMesh(WidgetShapes.Cone(), out coneVertices, out coneTriangles, out _);
-
-            CreatePlaneMesh();
-#if DEBUG
-            CreateBoundingBoxMesh();
-#endif
-            GizmoVertexBuffer = SharpDX.Direct3D11.Buffer.Create(device.Device, BindFlags.VertexBuffer, [Vector3.Zero, Vector3.ForwardLH]);
-            GpuResources.SetSharedBuffer(
-                GpuResourceRegistry.CameraLineBufferKey,
-                SharpDX.Direct3D11.Buffer.Create(device.Device, BindFlags.VertexBuffer, [Vector3.Zero, Vector3.Up * 0.8f]));
-        }
-        catch
-        {
-            DisposeModels();
-            throw;
-        }
+        _widgetRenderer.LoadModels(device, GpuResources);
     }
 
-    private SharpMesh CreateShapeMesh(ShapeGeometry shape, out List<Vector3> vertices,
-        out List<RenderWareFile.Triangle> triangles, out SharpMesh wireframe,
-        bool createSolid = true, bool createWireframe = true)
-    {
-        vertices = shape.Vertices;
-        triangles = shape.Triangles;
-        var vertexData = vertices.Select(v => new Vertex(v)).ToArray();
-        wireframe = createWireframe && shape.WireframeIndices.Count != 0 ? SharpMesh.Create(device, vertexData,
-            shape.WireframeIndices.ToArray(), SharpDX.Direct3D.PrimitiveTopology.LineList) : null;
-        try
-        {
-            if (!createSolid)
-                return null;
-            var indices = triangles.SelectMany(t => new[] { (int)t.vertex1, t.vertex2, t.vertex3 }).ToArray();
-            return SharpMesh.Create(device, vertexData, indices);
-        }
-        catch
-        {
-            wireframe?.Dispose();
-            wireframe = null;
-            throw;
-        }
-    }
+    public void CreatePlaneMesh() => _widgetRenderer.CreatePlaneMesh(device);
 
-    public void CreatePlaneMesh()
-    {
-        planeVertices = [];
-        planeTriangles = [];
+    public void SetSelectionColor(System.Drawing.Color color) => colors.SetSelectionColor(color);
 
-        List<VertexColoredTextured> vertexList = new List<VertexColoredTextured>
-        {
-            new VertexColoredTextured(new Vector3(0f, 0f, 0), new Vector2(0, -1), new Color(255, 255, 255, 255)),
-            new VertexColoredTextured(new Vector3(0f, -1, 0), new Vector2(0, 0), new Color(255, 255, 255, 255)),
-            new VertexColoredTextured(new Vector3(1f, 0f, 0), new Vector2(1, -1), new Color(255, 255, 255, 255)),
-            new VertexColoredTextured(new Vector3(1f, -1f, 0), new Vector2(1, 0), new Color(255, 255, 255, 255))
-        };
+    public void SetWidgetColor(System.Drawing.Color color) => colors.SetWidgetColor(color);
 
-        foreach (VertexColoredTextured v in vertexList)
-            planeVertices.Add((Vector3)v.Position);
+    public void SetWidgetColor(Vector4 widgetColor) => colors.SetWidgetColor(widgetColor);
 
-        List<int> indexList = new List<int>
-        {
-            0, 1, 2, 3, 2, 1
-        };
+    public void SetTrigColor(System.Drawing.Color color) => colors.SetTrigColor(color);
 
-        planeTriangles.Add(new RenderWareFile.Triangle(0, 0, 1, 2));
-        planeTriangles.Add(new RenderWareFile.Triangle(0, 3, 2, 1));
+    public void SetTrigColor(Vector4 widgetColor) => colors.SetTrigColor(widgetColor);
 
-        var plane = SharpMesh.Create(device, vertexList.ToArray(), indexList.ToArray());
-        Plane?.Dispose();
-        Plane = plane;
-    }
+    public void SetMvptColor(System.Drawing.Color color) => colors.SetMvptColor(color);
 
-#if DEBUG
-    private void CreateBoundingBoxMesh()
-    {
-        boundingBoxVertices = new()
-        {
-            new Vector3(-0.5f, 0.5f, -0.5f),
-            new Vector3(-0.5f, 0.5f, 0.5f),
-            new Vector3(0.5f, 0.5f, 0.5f),
-            new Vector3(0.5f, 0.5f, -0.5f),
-            new Vector3(-0.5f, -0.5f, -0.5f),
-            new Vector3(-0.5f, -0.5f, 0.5f),
-            new Vector3(0.5f, -0.5f, 0.5f),
-            new Vector3(0.5f, -0.5f, -0.5f),
-        };
+    public void SetMvptColor(Vector4 widgetColor) => colors.SetMvptColor(widgetColor);
 
-        List<int> bboxLines = new()
-        {
-           0, 1, 1, 2, 2, 3, 3, 0, 0, 4, 4, 5, 5, 6, 6, 7, 7, 4, 1, 5, 2, 6, 3, 7
-        };
+    public void SetSfxColor(System.Drawing.Color color) => colors.SetSfxColor(color);
 
-        BoundingBox = SharpMesh.Create(device, boundingBoxVertices.Select(v => new Vertex(v)).ToArray(), bboxLines.ToArray(), SharpDX.Direct3D.PrimitiveTopology.LineList);
-    }
-#endif
-
-    public void SetSelectionColor(System.Drawing.Color color)
-    {
-        colors.selectedColor = new Vector4(color.R / 255f, color.G / 255f, color.B / 255f, selectedColor.W);
-        colors.selectedObjectColor = new Vector4(color.R / 255f, color.G / 255f, color.B / 255f, selectedObjectColor.W);
-    }
-
-    public void SetWidgetColor(System.Drawing.Color color)
-    {
-        SetWidgetColor(new Vector4(color.R / 255f, color.G / 255f, color.B / 255f, normalColor.W));
-    }
-
-    public void SetWidgetColor(Vector4 widgetColor)
-    {
-        widgetColor.W = normalColor.W;
-        colors.normalColor = widgetColor;
-    }
-
-    public void SetTrigColor(System.Drawing.Color color)
-    {
-        SetTrigColor(new Vector4(color.R / 255f, color.G / 255f, color.B / 255f, trigColor.W));
-    }
-
-    public void SetTrigColor(Vector4 widgetColor)
-    {
-        widgetColor.W = trigColor.W;
-        colors.trigColor = widgetColor;
-    }
-
-    public void SetMvptColor(System.Drawing.Color color)
-    {
-        SetMvptColor(new Vector4(color.R / 255f, color.G / 255f, color.B / 255f, mvptColor.W));
-    }
-
-    public void SetMvptColor(Vector4 widgetColor)
-    {
-        widgetColor.W = mvptColor.W;
-        colors.mvptColor = widgetColor;
-    }
-
-    public void SetSfxColor(System.Drawing.Color color)
-    {
-        SetSfxColor(new Vector4(color.R / 255f, color.G / 255f, color.B / 255f, sfxColor.W));
-    }
-
-    public void SetSfxColor(Vector4 widgetColor)
-    {
-        widgetColor.W = sfxColor.W;
-        colors.sfxColor = widgetColor;
-    }
+    public void SetSfxColor(Vector4 widgetColor) => colors.SetSfxColor(widgetColor);
 
     public void ResetColors()
     {
@@ -817,169 +517,38 @@ public class SharpRenderer : IRenderContext, IDisposable
     public Vector4 selectedColor => colors.selectedColor;
     public Vector4 selectedObjectColor => colors.selectedObjectColor;
 
-    DefaultRenderData renderData;
-
-    private void DrawWidgetMesh(SharpMesh mesh, Matrix worldViewProjection, Vector4 color, bool writeDepth = false)
-    {
-        renderData.worldViewProjection = worldViewProjection;
-        renderData.Color = color;
-
-        device.SetCullModeNone();
-        device.ApplyRasterState();
-        device.SetBlendStateAlphaBlend();
-        if (writeDepth)
-            device.SetDefaultDepthState();
-        else
-            device.DisableDepthBufferWrite();
-        device.UpdateAllStates();
-
-        basicBuffer.UpdateValue(renderData);
-        device.SetVertexShaderConstantBuffer(basicBuffer.Buffer);
-        basicShader.Apply();
-
-        mesh.Draw(device);
-    }
-
 #if DEBUG
-    public void DrawBoundingBox(BoundingBox bbox)
-    {
-        float height = bbox.Maximum.Y - bbox.Minimum.Y;
-        float width = bbox.Maximum.X - bbox.Minimum.X;
-        float depth = bbox.Maximum.Z - bbox.Minimum.Z;
-
-        DrawWidgetMesh(
-            BoundingBox,
-            Matrix.Scaling(width, height, depth) * Matrix.Translation(bbox.Center) * viewProjection,
-            new Vector4(1f, 0f, 0f, 1f),
-            writeDepth: true);
-    }
+    public void DrawBoundingBox(BoundingBox bbox) => _widgetRenderer.DrawBoundingBox(this, bbox);
 #endif
 
-    public void DrawCube(Matrix world, bool isSelected, float multiplier = 0.5f, Vector4? color = null)
-    {
-        var widgetColor = color ?? (isSelected ? selectedColor : normalColor);
-        widgetColor.W = WidgetAlpha - (isSelected ? 0.1f : 0);
+    public void DrawCube(Matrix world, bool isSelected, float multiplier = 0.5f, Vector4? color = null) =>
+        _widgetRenderer.DrawCube(this, world, isSelected, multiplier, color);
 
-        DrawWidgetMesh(
-            drawingWidgetWireframe ? cubeWireframe : Cube,
-            Matrix.Scaling(multiplier) * world * viewProjection,
-            widgetColor);
-    }
+    public void DrawPyramid(Matrix world, bool isSelected, float multiplier = 0.5f, Vector4? color = null) =>
+        _widgetRenderer.DrawPyramid(this, world, isSelected, multiplier, color);
 
-    public void DrawPyramid(Matrix world, bool isSelected, float multiplier = 0.5f, Vector4? color = null)
-    {
-        var widgetColor = isSelected ? selectedColor : (color ?? normalColor);
-        widgetColor.W = WidgetAlpha - (isSelected ? 0.1f : 0);
+    public void DrawSphere(Matrix world, bool isSelected, Vector4 normalColor) =>
+        _widgetRenderer.DrawSphere(this, world, isSelected, normalColor);
 
-        DrawWidgetMesh(
-            Pyramid,
-            Matrix.Scaling(multiplier) * world * viewProjection,
-            widgetColor);
-    }
+    public void DrawDetectionSector(Matrix world, float fov) =>
+        _widgetRenderer.DrawDetectionSector(this, world, fov);
 
-    public void DrawSphere(Matrix world, bool isSelected, Vector4 normalColor)
-    {
-        var widgetColor = isSelected ? selectedColor : normalColor;
-        widgetColor.W = WidgetAlpha - (isSelected ? 0.1f : 0);
+    public void DrawSphere(BoundingSphere sphere, bool isSelected, Vector4 normalColor) =>
+        _widgetRenderer.DrawSphere(this, sphere, isSelected, normalColor);
 
-        DrawWidgetMesh(
-            drawingWidgetWireframe ? sphereWireframe : Sphere,
-            world * viewProjection,
-            widgetColor);
-    }
+    public void DrawCylinder(Matrix world, bool isSelected, Vector4 normalColor) =>
+        _widgetRenderer.DrawCylinder(this, world, isSelected, normalColor);
 
-    public void DrawDetectionSector(Matrix world, float fov)
-    {
-        if (!detectionSectors.TryGetValue(fov, out var mesh))
-        {
-            mesh = CreateShapeMesh(WidgetShapes.CylindricalSector(fov), out _, out _, out _, createWireframe: false);
-            if (detectionSectors.Count >= 32)
-            {
-                var entry = detectionSectors.First();
-                entry.Value.Dispose();
-                detectionSectors.Remove(entry.Key);
-            }
-            detectionSectors.Add(fov, mesh);
-        }
+    public void DrawPlane(Matrix world, bool isSelected, uint textureAssetID, Vector3 uvAnimOffset) =>
+        _widgetRenderer.DrawPlane(this, world, isSelected, textureAssetID, uvAnimOffset);
 
-        var widgetColor = mvptColor;
-        widgetColor.W = WidgetAlpha;
-
-        DrawWidgetMesh(mesh, world * viewProjection, widgetColor);
-    }
-
-    public void DrawSphere(BoundingSphere sphere, bool isSelected, Vector4 normalColor)
-    {
-        var world = Matrix.Scaling(sphere.Radius * 2f) * Matrix.Translation(sphere.Center);
-        var widgetColor = isSelected ? selectedColor : normalColor;
-        widgetColor.W = WidgetAlpha - (isSelected ? 0.1f : 0);
-
-        DrawWidgetMesh(
-            drawingWidgetWireframe ? sphereWireframe : Sphere,
-            world * viewProjection,
-            widgetColor);
-    }
-
-    public void DrawCylinder(Matrix world, bool isSelected, Vector4 normalColor)
-    {
-        var widgetColor = isSelected ? selectedColor : normalColor;
-        widgetColor.W = WidgetAlpha - (isSelected ? 0.1f : 0);
-
-        DrawWidgetMesh(
-            drawingWidgetWireframe ? cylinderWireframe : Cylinder,
-            world * viewProjection,
-            widgetColor);
-    }
-
-    public void DrawPlane(Matrix world, bool isSelected, uint textureAssetID, Vector3 uvAnimOffset)
-    {
-        UvAnimRenderData renderData;
-        renderData.worldViewProjection = world * viewProjection;
-        renderData.Color = isSelected ? selectedColor : Vector4.One;
-        renderData.UvAnimOffset = (Vector4)uvAnimOffset;
-
-        tintedBuffer.UpdateValue(renderData);
-        device.SetVertexShaderConstantBuffer(tintedBuffer.Buffer);
-        tintedShader.Apply();
-
-        device.SetPixelShaderResource(0, textureProvider?.GetTextureFromDictionary(textureAssetID) ?? whiteDefault);
-
-        Plane.Draw(device);
-    }
-
-    public void DrawPlaneText(Matrix world, bool isSelected, Vector3 uvAnimOffset, ShaderResourceView texture = null)
-    {
-        UvAnimRenderData renderData;
-        renderData.worldViewProjection = world * viewProjection;
-        renderData.Color = isSelected ? selectedColor : Vector4.One;
-        renderData.UvAnimOffset = (Vector4)uvAnimOffset;
-
-        tintedBuffer.UpdateValue(renderData);
-        device.SetVertexShaderConstantBuffer(tintedBuffer.Buffer);
-        tintedShader.Apply();
-
-        texture ??= whiteDefault;
-
-        device.SetPixelShaderResource(0, texture);
-
-        Plane.Draw(device);
-    }
+    public void DrawPlaneText(Matrix world, bool isSelected, Vector3 uvAnimOffset, ShaderResourceView texture = null) =>
+        _widgetRenderer.DrawPlaneText(this, world, isSelected, uvAnimOffset, texture);
 
     public List<SharpDX.Direct3D11.Buffer> completeVertexBufferList = new List<SharpDX.Direct3D11.Buffer>();
 
-    public void DrawSpline(SharpDX.Direct3D11.Buffer VertexBuffer, int vertexCount, Matrix world, Vector4 color, bool lineList)
-    {
-        renderData.worldViewProjection = world * viewProjection;
-        renderData.Color = color;
-
-        basicBuffer.UpdateValue(renderData);
-        device.SetVertexShaderConstantBuffer(basicBuffer.Buffer);
-        basicShader.Apply();
-
-        device.SetPrimitiveTopology(lineList ? SharpDX.Direct3D.PrimitiveTopology.LineList : SharpDX.Direct3D.PrimitiveTopology.LineStrip);
-        device.SetVertexBuffer(VertexBuffer, 12, 0);
-        device.DeviceContext.Draw(vertexCount, 0);
-    }
+    public void DrawSpline(SharpDX.Direct3D11.Buffer VertexBuffer, int vertexCount, Matrix world, Vector4 color, bool lineList) =>
+        _widgetRenderer.DrawSpline(this, VertexBuffer, vertexCount, world, color, lineList);
 
     private bool playingFly = false;
     private bool recordingFly = false;
@@ -1218,14 +787,14 @@ public class SharpRenderer : IRenderContext, IDisposable
                         }
                         WidgetAlpha = 0.9f;
                         device.SetFillModeWireframe();
-                        drawingWidgetWireframe = true;
+                        _widgetRenderer.DrawingWidgetWireframe = true;
                         try
                         {
                             a.Draw(this);
                         }
                         finally
                         {
-                            drawingWidgetWireframe = false;
+                            _widgetRenderer.DrawingWidgetWireframe = false;
                         }
                     }
                 }
@@ -1411,40 +980,7 @@ public class SharpRenderer : IRenderContext, IDisposable
         return 0;
     }
 
-    private void DisposeModels()
-    {
-        GizmoVertexBuffer?.Dispose();
-        GizmoVertexBuffer = null;
-        GpuResources?.ReleaseSharedBuffer(GpuResourceRegistry.CameraLineBufferKey);
-
-        Cube?.Dispose();
-        Cube = null;
-        Cylinder?.Dispose();
-        Cylinder = null;
-        Pyramid?.Dispose();
-        Pyramid = null;
-        Sphere?.Dispose();
-        Sphere = null;
-        Plane?.Dispose();
-        Plane = null;
-        Torus?.Dispose();
-        Torus = null;
-        Cone?.Dispose();
-        Cone = null;
-        Utilities.Dispose(ref cubeWireframe);
-        Utilities.Dispose(ref cylinderWireframe);
-        Utilities.Dispose(ref sphereWireframe);
-        if (detectionSectors != null)
-        {
-            foreach (var mesh in detectionSectors.Values)
-                mesh.Dispose();
-            detectionSectors.Clear();
-        }
-#if DEBUG
-        BoundingBox?.Dispose();
-        BoundingBox = null;
-#endif
-    }
+    private void DisposeModels() => _widgetRenderer.DisposeModels(GpuResources);
 
     public void Dispose()
     {
@@ -1452,7 +988,6 @@ public class SharpRenderer : IRenderContext, IDisposable
             return;
         disposed = true;
 
-        SoundUtility_vgmstream.Dispose();
         Assets?.ReleaseGpuResources();
         if (textureProvider is IGpuResourceOwner textureOwner)
             textureOwner.ReleaseGpuResources();

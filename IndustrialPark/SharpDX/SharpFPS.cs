@@ -1,4 +1,7 @@
-﻿namespace IndustrialPark;
+using System;
+using System.Diagnostics;
+
+namespace IndustrialPark;
 
 /// <summary>
 /// Helper to count frame per seconds
@@ -13,14 +16,25 @@ public class SharpFPS
     private int n1;
     private long timeout;
 
-    private System.Diagnostics.Stopwatch watch;
+    private readonly Stopwatch watch;
+    private readonly Func<long> elapsedMillisecondsProvider;
 
     /// <summary>
     /// Constructor
     /// </summary>
     public SharpFPS()
     {
-        watch = new System.Diagnostics.Stopwatch();
+        watch = new Stopwatch();
+        elapsedMillisecondsProvider = () => watch.ElapsedMilliseconds;
+        Reset();
+    }
+
+    /// <summary>
+    /// Constructor accepting an injectable elapsed-millisecond clock for deterministic testing.
+    /// </summary>
+    public SharpFPS(Func<long> elapsedMillisecondsProvider)
+    {
+        this.elapsedMillisecondsProvider = elapsedMillisecondsProvider ?? throw new ArgumentNullException(nameof(elapsedMillisecondsProvider));
         Reset();
     }
 
@@ -29,11 +43,11 @@ public class SharpFPS
     /// </summary>
     public void Reset()
     {
-        watch.Reset();
+        watch?.Reset();
         n1 = 0;
-        timeout = watch.ElapsedMilliseconds;
+        timeout = elapsedMillisecondsProvider();
         FPS = 0;
-        watch.Start();
+        watch?.Start();
     }
 
     /// <summary>
@@ -42,12 +56,12 @@ public class SharpFPS
     public void Update()
     {
         n1++;
-        if (watch.ElapsedMilliseconds - timeout >= 1000)
+        long now = elapsedMillisecondsProvider();
+        if (now - timeout >= 1000)
         {
             FPS = n1;
             n1 = 0;
-            timeout = watch.ElapsedMilliseconds;
+            timeout = now;
         }
     }
-
 }

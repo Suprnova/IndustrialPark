@@ -14,6 +14,12 @@ using System.Runtime.InteropServices;
 
 namespace IndustrialPark;
 
+public sealed record SceneExportResult(
+    string[] TextureNames,
+    IReadOnlyList<string> FailedAssets,
+    IReadOnlyList<string> SkippedAssets,
+    IReadOnlyList<string> Warnings);
+
 public class AssetRenderer : IGpuResourceOwner
 {
     private readonly IRenderContext renderContext;
@@ -739,6 +745,58 @@ public class AssetRenderer : IGpuResourceOwner
         SceneState.RemoveLightKit(lkit);
     }
 
+    internal IReadOnlyList<LightKitLight> GetNormalizedLights(AssetLKIT lkit) =>
+        SceneState.GetNormalizedLights(lkit);
+
+    internal static LightKitLight[] NormalizeLightKitLights(LightKitLight[] lights)
+    {
+        if (lights == null || lights.Length == 0)
+            return Array.Empty<LightKitLight>();
+
+        var copy = new LightKitLight[lights.Length];
+        for (int i = 0; i < lights.Length; i++)
+        {
+            LightKitLight source = lights[i];
+            if (source == null)
+                continue;
+
+            var (r, g, b) = RenderData.FrameLightingData.NormalizeLightColor(
+                source.ColorRed,
+                source.ColorGreen,
+                source.ColorBlue);
+
+            copy[i] = new LightKitLight
+            {
+                Type = source.Type,
+                ColorRed = r,
+                ColorGreen = g,
+                ColorBlue = b,
+                ColorAlpha = source.ColorAlpha,
+                Unknown02_X = source.Unknown02_X,
+                Unknown02_Y = source.Unknown02_Y,
+                Unknown02_Z = source.Unknown02_Z,
+                Unknown02_W = source.Unknown02_W,
+                Unknown03_X = source.Unknown03_X,
+                Unknown03_Y = source.Unknown03_Y,
+                Unknown03_Z = source.Unknown03_Z,
+                Unknown03_W = source.Unknown03_W,
+                Direction_X = source.Direction_X,
+                Direction_Y = source.Direction_Y,
+                Direction_Z = source.Direction_Z,
+                Direction_W = source.Direction_W,
+                Unknown05_X = source.Unknown05_X,
+                Unknown05_Y = source.Unknown05_Y,
+                Unknown05_Z = source.Unknown05_Z,
+                Unknown05_W = source.Unknown05_W,
+                Radius = source.Radius,
+                Angle = source.Angle,
+                PlatLight = source.PlatLight,
+            };
+        }
+
+        return copy;
+    }
+
     public void AddToRenderableFOGs(AssetFOG fog)
     {
         if (fog == null)
@@ -985,15 +1043,14 @@ public class AssetRenderer : IGpuResourceOwner
         return true;
     }
 
-    public void ExportScene(string folderName, ExportFormatDescription format, string textureExtension, out string[] textureNames)
+    public SceneExportResult ExportScene(string folderName, ExportFormatDescription format, string textureExtension, out string[] textureNames)
     {
-        var (exportedTextures, warnings) = ExportScene(folderName, format, textureExtension, progress: null, cancellationToken: default);
-        foreach (string warning in warnings)
-            MessageBox.Show(warning);
-        textureNames = exportedTextures;
+        SceneExportResult result = ExportScene(folderName, format, textureExtension, progress: null, cancellationToken: default);
+        textureNames = result.TextureNames;
+        return result;
     }
 
-    public (string[] TextureNames, List<string> Warnings) ExportScene(
+    public SceneExportResult ExportScene(
         string folderName,
         ExportFormatDescription format,
         string textureExtension,
@@ -1001,6 +1058,7 @@ public class AssetRenderer : IGpuResourceOwner
         System.Threading.CancellationToken cancellationToken)
     {
         List<string> textureNamesList = new List<string>();
+        List<string> failedAssets = new List<string>();
         List<string> skippedAssets = new List<string>();
         List<string> warnings = new List<string>();
 
@@ -1026,6 +1084,7 @@ public class AssetRenderer : IGpuResourceOwner
             }
             catch (Exception e)
             {
+                failedAssets.Add(v.ToString());
                 warnings.Add($"Unable to export asset {v}: {e.Message}");
             }
 
@@ -1067,6 +1126,7 @@ public class AssetRenderer : IGpuResourceOwner
             }
             catch (Exception e)
             {
+                failedAssets.Add(v.ToString());
                 warnings.Add($"Unable to export asset {v}: {e.Message}");
             }
 
@@ -1077,7 +1137,7 @@ public class AssetRenderer : IGpuResourceOwner
         if (skippedAssets.Count > 0)
             warnings.Add("Unable to export the following assets due to missing models:\n" + string.Join("\n", skippedAssets));
 
-        return (textureNamesList.ToArray(), warnings);
+        return new SceneExportResult(textureNamesList.ToArray(), failedAssets, skippedAssets, warnings);
     }
 
     internal IEnumerable<AssetJSP> GetSelectedJSPs()

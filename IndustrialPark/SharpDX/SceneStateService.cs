@@ -15,6 +15,7 @@ public sealed class SceneStateService
     private readonly object lodLock = new();
 
     private readonly List<AssetLKIT> lightKits = new();
+    private readonly Dictionary<AssetLKIT, LightKitLight[]> normalizedLightKits = new();
     private readonly List<AssetFOG> fogs = new();
     private readonly Dictionary<uint, uint> pickEntries = new();
     private readonly Dictionary<uint, float> lodMaxDistances = new();
@@ -31,27 +32,12 @@ public sealed class SceneStateService
         if (lkit == null)
             return;
 
-        if (lkit.Lights != null)
-        {
-            foreach (var light in lkit.Lights)
-            {
-                if (light.ColorRed > 1f || light.ColorGreen > 1f || light.ColorBlue > 1f)
-                {
-                    float s = Math.Max(light.ColorRed, Math.Max(light.ColorGreen, light.ColorBlue));
-                    s = Math.Max(s, 0.00001f);
-                    s = 1f / s;
-
-                    light.ColorRed *= s;
-                    light.ColorGreen *= s;
-                    light.ColorBlue *= s;
-                }
-            }
-        }
-
+        LightKitLight[] normalizedLights = AssetRenderer.NormalizeLightKitLights(lkit.Lights);
         lock (lightKitLock)
         {
             lightKits.Remove(lkit);
             lightKits.Add(lkit);
+            normalizedLightKits[lkit] = normalizedLights;
             SceneLightKit = lkit;
         }
     }
@@ -64,8 +50,20 @@ public sealed class SceneStateService
         lock (lightKitLock)
         {
             lightKits.Remove(lkit);
+            normalizedLightKits.Remove(lkit);
             SceneLightKit = lightKits.Count > 0 ? lightKits[^1] : null;
         }
+    }
+
+    internal IReadOnlyList<LightKitLight> GetNormalizedLights(AssetLKIT lkit)
+    {
+        if (lkit == null)
+            return Array.Empty<LightKitLight>();
+
+        lock (lightKitLock)
+            return normalizedLightKits.TryGetValue(lkit, out LightKitLight[] lights)
+                ? lights
+                : Array.Empty<LightKitLight>();
     }
 
     public void ClearActiveLightKit()

@@ -107,6 +107,19 @@ public struct FrameLightingData
     public bool HasSceneLightKit;
     public bool LightingAllowed;
 
+    public static (float R, float G, float B) NormalizeLightColor(float r, float g, float b)
+    {
+        if (r > 1f || g > 1f || b > 1f)
+        {
+            float s = Math.Max(r, Math.Max(g, b));
+            s = Math.Max(s, 0.00001f);
+            s = 1f / s;
+            return (r * s, g * s, b * s);
+        }
+
+        return (r, g, b);
+    }
+
     public static FrameLightingData Create(AssetFOG fog, bool fogDontRender, AssetLKIT sceneLightKit, bool lightKitDontRender)
     {
         var snapshot = new FrameLightingData
@@ -128,6 +141,8 @@ public struct FrameLightingData
                 if (light == null)
                     continue;
 
+                var (r, g, b) = NormalizeLightColor(light.ColorRed, light.ColorGreen, light.ColorBlue);
+
                 if (light.Type == 2)
                 {
                     if (directionalLightCount < AssetLKIT.MAX_DIRECTIONAL_LIGHTS)
@@ -140,7 +155,7 @@ public struct FrameLightingData
                             snapshot.DirectionalLights[directionalLightCount] = new DirectionalLight
                             {
                                 Direction = new Vector4(dir, 0f),
-                                Color = light.ColorRGBA.ToVector4()
+                                Color = IndustrialPark.Assets.Colors.AssetColor.FromVector4(r, g, b, light.ColorAlpha).ToVector4()
                             };
                             directionalLightCount++;
                         }
@@ -148,9 +163,9 @@ public struct FrameLightingData
                 }
                 else
                 {
-                    snapshot.AmbientColor.X += light.ColorRed * light.ColorAlpha;
-                    snapshot.AmbientColor.Y += light.ColorGreen * light.ColorAlpha;
-                    snapshot.AmbientColor.Z += light.ColorBlue * light.ColorAlpha;
+                    snapshot.AmbientColor.X += r * light.ColorAlpha;
+                    snapshot.AmbientColor.Y += g * light.ColorAlpha;
+                    snapshot.AmbientColor.Z += b * light.ColorAlpha;
                 }
             }
         }

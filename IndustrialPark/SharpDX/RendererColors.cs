@@ -1,4 +1,4 @@
-﻿using SharpDX;
+using SharpDX;
 
 namespace IndustrialPark;
 
@@ -33,4 +33,46 @@ public struct RendererColors
         selectedColor = new Vector4(1f, 0.5f, 0.1f, 1f),
         selectedObjectColor = new Vector4(1f, 0f, 0f, 1f),
     };
+
+    public void SetSelectionColor(System.Drawing.Color color)
+    {
+        selectedColor = new Vector4(color.R / 255f, color.G / 255f, color.B / 255f, selectedColor.W);
+        selectedObjectColor = new Vector4(color.R / 255f, color.G / 255f, color.B / 255f, selectedObjectColor.W);
+    }
+
+    public void SetWidgetColor(System.Drawing.Color color) =>
+        SetWidgetColor(new Vector4(color.R / 255f, color.G / 255f, color.B / 255f, normalColor.W));
+
+    public void SetWidgetColor(Vector4 widgetColor)
+    {
+        widgetColor.W = normalColor.W;
+        normalColor = widgetColor;
+    }
+
+    public void SetTrigColor(System.Drawing.Color color) =>
+        SetTrigColor(new Vector4(color.R / 255f, color.G / 255f, color.B / 255f, trigColor.W));
+
+    public void SetTrigColor(Vector4 widgetColor)
+    {
+        widgetColor.W = trigColor.W;
+        trigColor = widgetColor;
+    }
+
+    public void SetMvptColor(System.Drawing.Color color) =>
+        SetMvptColor(new Vector4(color.R / 255f, color.G / 255f, color.B / 255f, mvptColor.W));
+
+    public void SetMvptColor(Vector4 widgetColor)
+    {
+        widgetColor.W = mvptColor.W;
+        mvptColor = widgetColor;
+    }
+
+    public void SetSfxColor(System.Drawing.Color color) =>
+        SetSfxColor(new Vector4(color.R / 255f, color.G / 255f, color.B / 255f, sfxColor.W));
+
+    public void SetSfxColor(Vector4 widgetColor)
+    {
+        widgetColor.W = sfxColor.W;
+        sfxColor = widgetColor;
+    }
 }

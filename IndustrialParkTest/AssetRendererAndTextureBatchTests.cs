@@ -177,7 +177,7 @@ public class AssetRendererAndTextureBatchTests
 
     private static SharpRenderer CreateHeadlessSharpRenderer(float farPlane = 100f, bool isDrawingUI = false)
     {
-        var renderer = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
+        var renderer = new SharpRenderer();
         renderer.Camera = new SharpCamera { FarPlane = farPlane };
         renderer.isDrawingUI = isDrawingUI;
         return renderer;

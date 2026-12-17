@@ -138,8 +138,7 @@ public class Phase1AssetDecouplingTests
 
     private static SharpRenderer CreateUninitializedSharpRenderer(AssetRenderer assetRenderer)
     {
-        var sr = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
-        sr.Assets = assetRenderer;
+        var sr = new SharpRenderer(assetRenderer);
         sr.Camera = new SharpCamera();
         sr.Camera.Reset();
         sr.cubeVertices = new List<Vector3>
