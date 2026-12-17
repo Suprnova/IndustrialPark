@@ -2,7 +2,6 @@ using EvilHop;
 using EvilHop.Blocks;
 using EvilHop.Serialization;
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -122,17 +121,18 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             ?? throw new InvalidDataException("Archive is missing a DICT block.");
         var streamBlock = evilArchive.Roots.OfType<AssetStream>().FirstOrDefault()
             ?? throw new InvalidDataException("Archive is missing a STRM block.");
+        if (streamBlock.Data == null)
+            throw new InvalidDataException("Archive is missing a STRM/DPAK block.");
 
         var pack = MapPackageFromEvilHop(packageBlock);
         var effectiveGameVersion = resolvedGame ?? serializer.Profile.Game;
         GameVersion? containerGame = isUnresolvedAmbiguous ? null : effectiveGameVersion;
         var platform = ResolveReadPlatform(serializer.Profile.Platform, pack, hipb, effectiveGameVersion);
 
-        long dpakDataStart = FindDpakDataStartOffset(stream, startPosition, streamBlock.Data);
+        var assetData = evilArchive.MeasureAssetData();
         var (assets, layers, assetTableInf, layerTableInf) = MapDictionaryFromEvilHop(
             dictBlock,
-            streamBlock.Data,
-            dpakDataStart,
+            assetData,
             effectiveGameVersion,
             containerGame,
             platform);
@@ -219,20 +219,21 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         var (dictBlock, evilHeadersById) = BuildDictionaryBlock(serializer, container);
 
         // Measure the exact serialized length of HIPA + PACK + DICT so DPAK padding and asset offsets are exact.
-        long preStrmLength;
+        int preStrmLength;
         using (var measureStream = new MemoryStream())
+        using (var nonClosingMeasure = new NonClosingStream(measureStream))
         {
-            serializer.Write(measureStream, [hipaBlock, packageBlock, dictBlock]);
-            preStrmLength = measureStream.ToArray().Length;
+            serializer.Write(nonClosingMeasure, [hipaBlock, packageBlock, dictBlock]);
+            preStrmLength = checked((int)measureStream.Length);
         }
 
         // STRM header (8) + DHDR block (12) + DPAK header (8) = 28 bytes before DPAK's paddingAmount field.
-        int firstPaddingPosition = checked((int)(preStrmLength + 8 + 12 + 8));
+        int firstPaddingPosition = checked(preStrmLength + 8 + 12 + 8);
         int finalAlignment = platform == Platform.GameCube ? 0x20 : 0x800;
         int firstPadding = (finalAlignment - (firstPaddingPosition + 4) % finalAlignment) % finalAlignment;
         long dpakDataStart = firstPaddingPosition + 4 + firstPadding;
 
-        byte[] streamPayloadBytes = BuildStreamPayloadAndPopulateOffsets(
+        var (streamPayloadBytes, maxAssetSize, maxLayerSize, maxXFormAssetSize) = BuildStreamPayloadAndPopulateOffsets(
             container,
             assetDictionary,
             assetIndexById,
@@ -241,6 +242,16 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             platform,
             dpakDataStart,
             finalAlignment);
+
+        container.Package = container.Package with
+        {
+            MaxAssetSize = maxAssetSize,
+            MaxLayerSize = maxLayerSize,
+            MaxXFormAssetSize = maxXFormAssetSize
+        };
+        packageBlock.Counts.MaxAssetSize = maxAssetSize;
+        packageBlock.Counts.MaxLayerSize = maxLayerSize;
+        packageBlock.Counts.MaxXFormAssetSize = maxXFormAssetSize;
 
         var assetStreamBlock = serializer.CreateBlock<AssetStream>();
         var streamHeaderBlock = serializer.CreateBlock<StreamHeader>();
@@ -661,8 +672,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
     private static (List<AssetRecord> Assets, List<ArchiveLayerEntry> Layers, int AssetTableInf, int LayerTableInf) MapDictionaryFromEvilHop(
         Dictionary dictBlock,
-        StreamData streamData,
-        long dpakDataStart,
+        AssetData assetData,
         GameVersion effectiveGameVersion,
         GameVersion? containerGame,
         Platform? platform)
@@ -692,25 +702,17 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             });
         }
 
-        byte[] payloadBuffer = streamData.Data ?? [];
         var assets = new List<AssetRecord>();
 
         foreach (var evilHeader in dictBlock.AssetTable.Headers)
         {
-            byte[] data;
-            if (evilHeader.Size == 0)
+            if (!assetData.TryGetBytes(evilHeader, out var slice))
             {
-                data = [];
+                long relativeOffset = (long)evilHeader.Offset - assetData.Start;
+                throw new InvalidDataException($"Asset [{evilHeader.Id:X8}] payload slice ({relativeOffset}..{relativeOffset + evilHeader.Size}) is outside STRM/DPAK bounds ({assetData.Data.Length}).");
             }
-            else
-            {
-                int relativeOffset = checked((int)((long)evilHeader.Offset - dpakDataStart));
-                int size = checked((int)evilHeader.Size);
-                if (relativeOffset < 0 || relativeOffset + size > payloadBuffer.Length)
-                    throw new InvalidDataException($"Asset [{evilHeader.Id:X8}] payload slice ({relativeOffset}..{relativeOffset + size}) is outside STRM/DPAK bounds ({payloadBuffer.Length}).");
 
-                data = payloadBuffer.AsSpan(relativeOffset, size).ToArray();
-            }
+            byte[] data = slice.IsEmpty ? [] : slice.ToArray();
 
             string rawTypeCode = DecodeFourCC((uint)evilHeader.Type);
             AssetType assetType = EvilHopExtensions.AssetTypeFromCode(rawTypeCode);
@@ -866,7 +868,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         return (dictBlock, evilHeadersById);
     }
 
-    private static byte[] BuildStreamPayloadAndPopulateOffsets(
+    private static (byte[] Payload, uint MaxAssetSize, uint MaxLayerSize, uint MaxXFormAssetSize) BuildStreamPayloadAndPopulateOffsets(
         ArchiveContainer container,
         Dictionary<uint, AssetRecord> assetDictionary,
         Dictionary<uint, int> assetIndexById,
@@ -877,11 +879,13 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         int finalAlignment)
     {
         using var dataStream = new MemoryStream();
+        uint maxLayerSize = 0;
 
         foreach (var layer in container.Layers)
         {
             long startLayer = dataStream.Position;
             bool isSRAM = layer.Type == LayerType.SRAM;
+            ulong layerSize = 0;
 
             int lastDataIndex = layer.AssetIds.FindLastIndex(aid => (assetDictionary[aid].Data?.Length ?? 0) != 0);
             uint lastSoundID = layer.AssetIds.LastOrDefault(aid => assetDictionary[aid].AssetType == AssetType.Sound);
@@ -976,14 +980,31 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                 evilHeader.Size = unchecked((uint)fileSize);
                 evilHeader.Plus = unchecked((uint)plusValue);
                 evilHeader.Debug.Alignment = debugAlignment;
+
+                layerSize += (ulong)(uint)fileSize + (ulong)(uint)plusValue;
             }
+
+            uint layerSizeUInt = checked((uint)layerSize);
+            if (layerSizeUInt > maxLayerSize)
+                maxLayerSize = layerSizeUInt;
 
             long currentFilePos = dpakDataStart + dataStream.Position;
             int layerPadding = (int)((finalAlignment - currentFilePos % finalAlignment) % finalAlignment);
             WritePadding(dataStream, layerPadding);
         }
 
-        return dataStream.ToArray();
+        uint maxAssetSize = 0;
+        uint maxXFormAssetSize = 0;
+        foreach (var record in container.Assets)
+        {
+            uint size = checked((uint)record.FileSize);
+            if (size > maxAssetSize)
+                maxAssetSize = size;
+            if ((record.Flags & AssetFlags.ReadTransform) != 0 && size > maxXFormAssetSize)
+                maxXFormAssetSize = size;
+        }
+
+        return (dataStream.ToArray(), maxAssetSize, maxLayerSize, maxXFormAssetSize);
     }
 
     private static HIPB BuildHipbBlock(Serializer serializer, ArchiveHipbMetadata hipb)
@@ -1001,47 +1022,6 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         }
 
         return block;
-    }
-
-    private static long FindDpakDataStartOffset(Stream stream, long startPosition, StreamData streamData)
-    {
-        stream.Position = startPosition;
-        Span<byte> header = stackalloc byte[8];
-
-        while (stream.Position + 8 <= stream.Length)
-        {
-            stream.ReadExactly(header);
-            uint tag = BinaryPrimitives.ReadUInt32BigEndian(header[..4]);
-            uint size = BinaryPrimitives.ReadUInt32BigEndian(header[4..8]);
-            long payloadStart = stream.Position;
-
-            if (tag == 0x5354524Du) // "STRM"
-            {
-                long strmEnd = payloadStart + size;
-                while (stream.Position + 8 <= strmEnd)
-                {
-                    stream.ReadExactly(header);
-                    uint childTag = BinaryPrimitives.ReadUInt32BigEndian(header[..4]);
-                    uint childSize = BinaryPrimitives.ReadUInt32BigEndian(header[4..8]);
-                    long childPayloadStart = stream.Position;
-
-                    if (childTag == 0x4450414Bu) // "DPAK"
-                    {
-                        long absoluteDataStart = streamData.PaddingAmount.HasValue
-                            ? childPayloadStart + 4 + streamData.PaddingAmount.Value
-                            : childPayloadStart;
-                        return absoluteDataStart - startPosition;
-                    }
-
-                    stream.Position = childPayloadStart + childSize;
-                }
-                break;
-            }
-
-            stream.Position = payloadStart + size;
-        }
-
-        throw new InvalidDataException("Archive is missing a STRM/DPAK block.");
     }
 
     private static void WritePadding(Stream stream, int count)
