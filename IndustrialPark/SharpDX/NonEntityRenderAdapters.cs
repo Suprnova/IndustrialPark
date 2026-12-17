@@ -736,19 +736,22 @@ public sealed class DtrkRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter, 
     public bool IsUIAsset => false;
     public Matrix World => Matrix.Identity;
 
-    public void CalculateTransformation(SharpRenderer renderer)
+    internal static (List<VertexColoredTextured> Vertices, List<Triangle> Triangles, BoundingBox BoundingBox) BuildGeometry(
+        WireVector[] sourceVertices,
+        DashTrackTriangle[] sourceTriangles)
     {
-        if (dtrk.Vertices == null || dtrk.Vertices.Length == 0)
+        BoundingBox boundingBox;
+        if (sourceVertices == null || sourceVertices.Length == 0)
             boundingBox = new BoundingBox();
         else
             boundingBox = new BoundingBox(
-                new Vector3(dtrk.Vertices[0].X, dtrk.Vertices[0].Y, dtrk.Vertices[0].Z),
-                new Vector3(dtrk.Vertices[0].X, dtrk.Vertices[0].Y, dtrk.Vertices[0].Z));
+                new Vector3(sourceVertices[0].X, sourceVertices[0].Y, sourceVertices[0].Z),
+                new Vector3(sourceVertices[0].X, sourceVertices[0].Y, sourceVertices[0].Z));
 
-        var verticesCT = new List<VertexColoredTextured>(dtrk.Vertices?.Length ?? 0);
-        if (dtrk.Vertices != null)
+        var verticesCT = new List<VertexColoredTextured>(sourceVertices?.Length ?? 0);
+        if (sourceVertices != null)
         {
-            foreach (var v in dtrk.Vertices)
+            foreach (var v in sourceVertices)
             {
                 if (v.X > boundingBox.Maximum.X) boundingBox.Maximum.X = v.X;
                 if (v.Y > boundingBox.Maximum.Y) boundingBox.Maximum.Y = v.Y;
@@ -761,80 +764,53 @@ public sealed class DtrkRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter, 
             }
         }
 
-        triangles = new List<Triangle>(dtrk.Triangles?.Length ?? 0);
-        if (dtrk.Triangles != null)
+        var triangles = new List<Triangle>(sourceTriangles?.Length ?? 0);
+        if (sourceTriangles != null)
         {
-            foreach (var T in dtrk.Triangles)
+            foreach (var T in sourceTriangles)
             {
-                var t = new Triangle();
-
-                t.vertex1 = T.Vertex1;
-                if (verticesCT[T.Vertex1].Color.A == 0)
+                var t = new Triangle
                 {
-                    var v = verticesCT[T.Vertex1];
-                    v.TextureCoordinate.X = T.U1;
-                    v.TextureCoordinate.Y = T.V1;
-                    v.Color.A = 255;
-                    verticesCT[T.Vertex1] = v;
-                }
-                else
-                {
-                    var v = verticesCT[T.Vertex1];
-                    if ((v.TextureCoordinate.X != verticesCT[T.Vertex1].TextureCoordinate.X) || (v.TextureCoordinate.Y != verticesCT[T.Vertex1].TextureCoordinate.Y))
-                    {
-                        v.TextureCoordinate.X = T.U1;
-                        v.TextureCoordinate.Y = T.V1;
-                        t.vertex1 = (ushort)verticesCT.Count;
-                        verticesCT.Add(v);
-                    }
-                }
-
-                t.vertex2 = T.Vertex2;
-                if (verticesCT[T.Vertex2].Color.A == 0)
-                {
-                    var v = verticesCT[T.Vertex2];
-                    v.TextureCoordinate.X = T.U2;
-                    v.TextureCoordinate.Y = T.V2;
-                    v.Color.A = 255;
-                    verticesCT[T.Vertex2] = v;
-                }
-                else
-                {
-                    var v = verticesCT[T.Vertex2];
-                    if ((v.TextureCoordinate.X != verticesCT[T.Vertex2].TextureCoordinate.X) || (v.TextureCoordinate.Y != verticesCT[T.Vertex2].TextureCoordinate.Y))
-                    {
-                        v.TextureCoordinate.X = T.U2;
-                        v.TextureCoordinate.Y = T.V2;
-                        t.vertex2 = (ushort)verticesCT.Count;
-                        verticesCT.Add(v);
-                    }
-                }
-
-                t.vertex3 = T.Vertex3;
-                if (verticesCT[T.Vertex3].Color.A == 0)
-                {
-                    var v = verticesCT[T.Vertex3];
-                    v.TextureCoordinate.X = T.U3;
-                    v.TextureCoordinate.Y = T.V3;
-                    v.Color.A = 255;
-                    verticesCT[T.Vertex3] = v;
-                }
-                else
-                {
-                    var v = verticesCT[T.Vertex3];
-                    if ((v.TextureCoordinate.X != verticesCT[T.Vertex3].TextureCoordinate.X) || (v.TextureCoordinate.Y != verticesCT[T.Vertex3].TextureCoordinate.Y))
-                    {
-                        v.TextureCoordinate.X = T.U3;
-                        v.TextureCoordinate.Y = T.V3;
-                        t.vertex3 = (ushort)verticesCT.Count;
-                        verticesCT.Add(v);
-                    }
-                }
-
+                    vertex1 = ResolveCornerVertex(verticesCT, T.Vertex1, T.U1, T.V1),
+                    vertex2 = ResolveCornerVertex(verticesCT, T.Vertex2, T.U2, T.V2),
+                    vertex3 = ResolveCornerVertex(verticesCT, T.Vertex3, T.U3, T.V3)
+                };
                 triangles.Add(t);
             }
         }
 
+        return (verticesCT, triangles, boundingBox);
+    }
+
+    private static ushort ResolveCornerVertex(List<VertexColoredTextured> verticesCT, ushort vertexIndex, float u, float vCoord)
+    {
+        var v = verticesCT[vertexIndex];
+        if (v.Color.A == 0)
+        {
+            v.TextureCoordinate.X = u;
+            v.TextureCoordinate.Y = vCoord;
+            v.Color.A = 255;
+            verticesCT[vertexIndex] = v;
+            return vertexIndex;
+        }
+
+        if (v.TextureCoordinate.X != u || v.TextureCoordinate.Y != vCoord)
+        {
+            v.TextureCoordinate.X = u;
+            v.TextureCoordinate.Y = vCoord;
+            ushort splitIndex = (ushort)verticesCT.Count;
+            verticesCT.Add(v);
+            return splitIndex;
+        }
+
+        return vertexIndex;
+    }
+
+    public void CalculateTransformation(SharpRenderer renderer)
+    {
+        var (verticesCT, builtTriangles, builtBoundingBox) = BuildGeometry(dtrk.Vertices, dtrk.Triangles);
+        triangles = builtTriangles;
+        boundingBox = builtBoundingBox;
         vertices = verticesCT.Select(v => (Vector3)v.Position).ToList();
 
         if (renderer?.device != null)

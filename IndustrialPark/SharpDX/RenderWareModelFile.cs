@@ -155,6 +155,9 @@ public class RenderWareModelFile : IDisposable
         }
     }
 
+    internal static bool ShouldSkipInvisibleAtomic(bool[] atomicFlags, int index) =>
+        dontDrawInvisible && atomicFlags != null && index >= 0 && index < atomicFlags.Length && atomicFlags[index];
+
     public void Render(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected, bool[] atomicFlags)
     {
         var objectData = new FogLightObjectRenderData
@@ -182,7 +185,7 @@ public class RenderWareModelFile : IDisposable
 
         for (int i = meshList.Count - 1; i >= 0; i--)
         {
-            if (meshList[i] == null || (dontDrawInvisible && atomicFlags[i]))
+            if (meshList[i] == null || ShouldSkipInvisibleAtomic(atomicFlags, i))
                 continue;
 
             meshList[i].Begin(renderer.device);
@@ -242,7 +245,7 @@ public class RenderWareModelFile : IDisposable
 
         for (int i = atomicIndex ?? meshList.Count - 1; i >= (atomicIndex ?? 0); i--)
         {
-            if (meshList[i] == null || (dontDrawInvisible && atomicFlags[i]))
+            if (meshList[i] == null || ShouldSkipInvisibleAtomic(atomicFlags, i))
                 continue;
             if (atomicIndex == null && !SharpRenderer.ShouldDrawAtomic(ref renderer.frustum, atomicBounds, i, isSelected))
                 continue;
@@ -319,7 +322,7 @@ public class RenderWareModelFile : IDisposable
 
         for (int i = meshList.Count - 1; i >= 0; i--)
         {
-            if (meshList[i] == null || (dontDrawInvisible && atomicFlags[i]))
+            if (meshList[i] == null || ShouldSkipInvisibleAtomic(atomicFlags, i))
                 continue;
 
             float alphaDiscard = 0f;
