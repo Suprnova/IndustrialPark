@@ -1726,9 +1726,7 @@ public partial class MainForm : Form, IViewportHost
         if (IsDisposed)
             return;
 
-        if (project.hiddenAssets.Count != 0)
-            foreach (var ae in this.ArchiveEditors)
-                ae.HideAssets(project.hiddenAssets);
+        ApplyProjectHiddenAssets(this.ArchiveEditors, project.hiddenAssets);
 
         renderer.Camera.SetPosition(project.CamPos);
         renderer.Camera.Yaw = project.Yaw;
@@ -1754,6 +1752,16 @@ public partial class MainForm : Form, IViewportHost
             }
 
         UpdateToolbarVisibilityButtons();
+    }
+
+    internal static void ApplyProjectHiddenAssets(IEnumerable<ArchiveEditor> editors, IReadOnlyCollection<uint> hiddenAssetIDs)
+    {
+        if (editors == null || hiddenAssetIDs == null || hiddenAssetIDs.Count == 0)
+            return;
+
+        foreach (var ae in editors)
+            if (ae?.archive != null)
+                ae.HideAssets(hiddenAssetIDs);
     }
 
     private void SetProjectToolStripStatusLabel()
@@ -1887,6 +1895,8 @@ public partial class MainForm : Form, IViewportHost
             }
             ArchiveEditors.RemoveAt(index);
         }
+
+        Program.ArchiveManager?.OnArchiveEditorClosed(sender);
 
         UpdateSelectedAssetStatusBarItem();
         gizmoManager.RefreshSelectedAssets();

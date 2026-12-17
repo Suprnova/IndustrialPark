@@ -1,0 +1,354 @@
+using HipHopFile;
+using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using IndustrialPark.Undo;
+using SharpDX;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
+using System.Threading;
+using System.Windows.Forms;
+using Xunit;
+
+namespace IndustrialParkTest;
+
+[Collection("Asset reference display")]
+public class EditorUiStateSyncTests
+{
+    private static Archive CreateTestArchive(string name) =>
+        new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, name, false, false, false);
+
+    private static ListView GetListViewAssets(ArchiveEditor editor)
+    {
+        var field = typeof(ArchiveEditor).GetField("listViewAssets", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(field);
+        var listView = (ListView)field.GetValue(editor);
+        Assert.NotNull(listView);
+        return listView;
+    }
+
+    private static bool GetProgramIsChangingStuff(ArchiveEditor editor)
+    {
+        var field = typeof(ArchiveEditor).GetField("programIsChangingStuff", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(field);
+        return (bool)field.GetValue(editor);
+    }
+
+    private static void SetTargeted(ArchiveEditor editor, bool targeted)
+    {
+        var field = typeof(ArchiveEditor).GetField("checkBoxTemplateFocus", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(field);
+        var checkBox = (CheckBox)field.GetValue(editor);
+        Assert.NotNull(checkBox);
+        checkBox.Checked = targeted;
+    }
+
+    [Fact]
+    public void ApplyProject_HidesAssetsOnNewlyOpenedEditors_AndUnchecksListViewRows()
+    {
+        RunOnSta(() =>
+        {
+            using var emptyEditor = new ArchiveEditor(null, null);
+            using var loadedEditor = new ArchiveEditor(null, null)
+            {
+                archive = CreateTestArchive("apply_project_test"),
+            };
+
+            int layer = loadedEditor.archive.AddLayer();
+            var hiddenAsset = new AssetTRIG("trig_hidden", Vector3.Zero, AssetTemplate.Box_Trigger);
+            var visibleAsset = new AssetTRIG("trig_visible", new Vector3(1, 0, 0), AssetTemplate.Box_Trigger);
+            loadedEditor.archive.AddNewAsset(hiddenAsset, layer);
+            loadedEditor.archive.AddNewAsset(visibleAsset, layer);
+
+            loadedEditor.PopulateLayerComboBox();
+            loadedEditor.SelectedLayerIndex = layer;
+            loadedEditor.PopulateAssetListAndComboBox();
+
+            var listView = GetListViewAssets(loadedEditor);
+            Assert.Equal(2, listView.Items.Count);
+            Assert.All(listView.Items.Cast<ListViewItem>(), item => Assert.True(item.Checked));
+
+            // Should skip emptyEditor (null archive) without throwing and hide matching assets on loadedEditor.
+            MainForm.ApplyProjectHiddenAssets([emptyEditor, loadedEditor], [(uint)hiddenAsset.assetID]);
+
+            Assert.True(hiddenAsset.isInvisible);
+            Assert.False(visibleAsset.isInvisible);
+            Assert.False(GetProgramIsChangingStuff(loadedEditor));
+
+            var hiddenItem = listView.Items.Cast<ListViewItem>().Single(i => (uint)i.Tag == hiddenAsset.assetID);
+            var visibleItem = listView.Items.Cast<ListViewItem>().Single(i => (uint)i.Tag == visibleAsset.assetID);
+            Assert.False(hiddenItem.Checked);
+            Assert.True(visibleItem.Checked);
+        });
+    }
+
+    [Fact]
+    public void ToolbarArchiveProjection_SkipsNullArchives_AndMapsSelectedEntryByReference()
+    {
+        RunOnSta(() =>
+        {
+            using var emptyEditor = new ArchiveEditor(null, null);
+            using var firstLoaded = new ArchiveEditor(null, null)
+            {
+                archive = CreateTestArchive("first_loaded"),
+            };
+            using var secondLoaded = new ArchiveEditor(null, null)
+            {
+                archive = CreateTestArchive("second_loaded"),
+            };
+
+            SetTargeted(secondLoaded, true);
+
+            var (entries, selectedIndex) = MainForm.BuildToolbarArchiveEntries([emptyEditor, firstLoaded, secondLoaded]);
+
+            Assert.Equal(2, entries.Count);
+            Assert.Same(firstLoaded, entries[0].Editor);
+            Assert.Same(secondLoaded, entries[1].Editor);
+            Assert.Equal(1, selectedIndex);
+
+            Assert.Same(secondLoaded, MainForm.ResolveToolbarActiveArchiveEditor(entries[selectedIndex]));
+            Assert.Same(firstLoaded, MainForm.ResolveToolbarActiveArchiveEditor(entries[0]));
+            Assert.Null(MainForm.ResolveToolbarActiveArchiveEditor(null));
+        });
+    }
+
+    private sealed class FakeHideEditor
+    {
+        public HashSet<Asset> Assets { get; } = [];
+        public List<Asset> Selected { get; } = [];
+        public List<HashSet<Asset>> HideCalls { get; } = [];
+        public List<HashSet<Asset>> UnhideCalls { get; } = [];
+        public List<IReadOnlyList<Asset>> SetSelectedCalls { get; } = [];
+    }
+
+    [Fact]
+    public void HideSelectedAssets_UnhidePassesHiddenSubsetToSetSelectedAssets_AndClosePrunesCache()
+    {
+        var assetA = new AssetTRIG("trig_a", Vector3.Zero, AssetTemplate.Box_Trigger);
+        var assetB = new AssetTRIG("trig_b", new Vector3(1, 0, 0), AssetTemplate.Box_Trigger);
+
+        var editorA = new FakeHideEditor();
+        editorA.Assets.Add(assetA);
+        editorA.Selected.Add(assetA);
+
+        var editorB = new FakeHideEditor();
+        editorB.Assets.Add(assetB);
+        editorB.Selected.Add(assetB);
+
+        var editors = new List<FakeHideEditor> { editorA, editorB };
+        HashSet<Asset> latestHidden = null;
+
+        // First toggle: hides selected assets across both archives.
+        ArchiveEditorManager.ToggleHideSelectedAssets(
+            editors,
+            ref latestHidden,
+            e => e.Selected,
+            (e, a) => e.Assets.Contains(a),
+            (e, set) =>
+            {
+                e.HideCalls.Add([.. set]);
+                e.Selected.Clear();
+            },
+            (e, set) => e.UnhideCalls.Add([.. set]),
+            (e, subset) => e.SetSelectedCalls.Add(subset));
+
+        Assert.True(assetA.isInvisible);
+        Assert.True(assetB.isInvisible);
+        Assert.NotNull(latestHidden);
+        Assert.Equal(2, latestHidden.Count);
+        Assert.Single(editorA.HideCalls);
+        Assert.Single(editorB.HideCalls);
+
+        // Second toggle with empty selection: unhides and passes each editor's matching subset to SetSelectedAssets.
+        ArchiveEditorManager.ToggleHideSelectedAssets(
+            editors,
+            ref latestHidden,
+            e => e.Selected,
+            (e, a) => e.Assets.Contains(a),
+            (e, set) => e.HideCalls.Add([.. set]),
+            (e, set) => e.UnhideCalls.Add([.. set]),
+            (e, subset) => e.SetSelectedCalls.Add(subset));
+
+        Assert.False(assetA.isInvisible);
+        Assert.False(assetB.isInvisible);
+        Assert.Null(latestHidden);
+        Assert.Single(editorA.SetSelectedCalls);
+        Assert.Same(assetA, Assert.Single(editorA.SetSelectedCalls[0]));
+        Assert.Single(editorB.SetSelectedCalls);
+        Assert.Same(assetB, Assert.Single(editorB.SetSelectedCalls[0]));
+
+        // Hide again, then close editorA (simulating DisposeArchive clearing its assets and removal from openEditors).
+        editorA.Selected.Add(assetA);
+        editorB.Selected.Add(assetB);
+        ArchiveEditorManager.ToggleHideSelectedAssets(
+            editors,
+            ref latestHidden,
+            e => e.Selected,
+            (e, a) => e.Assets.Contains(a),
+            (e, _) => e.Selected.Clear(),
+            (_, _) => { },
+            (_, _) => { });
+
+        Assert.NotNull(latestHidden);
+        Assert.Equal(2, latestHidden.Count);
+
+        editorA.Assets.Clear();
+        editors.Remove(editorA);
+        ArchiveEditorManager.PruneClosedEditorHiddenAssets(
+            editors,
+            editorA,
+            ref latestHidden,
+            (e, a) => e.Assets.Contains(a));
+
+        Assert.NotNull(latestHidden);
+        Assert.Single(latestHidden);
+        Assert.Contains(assetB, latestHidden);
+        Assert.DoesNotContain(assetA, latestHidden);
+
+        // Closing the last editor clears latestHiddenAssets completely.
+        editors.Remove(editorB);
+        ArchiveEditorManager.PruneClosedEditorHiddenAssets(
+            editors,
+            editorB,
+            ref latestHidden,
+            (e, a) => e.Assets.Contains(a));
+
+        Assert.Null(latestHidden);
+    }
+
+    [Fact]
+    public void RemoveAssets_RemovesOnlyMatchingAssetIDs_AndRestoresMutationScopeOnException()
+    {
+        // Verify UiMutationScope handles nested scopes and exceptions cleanly.
+        bool mutating = false;
+        using (UiMutationScope.Enter(ref mutating))
+        {
+            Assert.True(mutating);
+            Assert.Throws<InvalidOperationException>(() =>
+            {
+                using var inner = UiMutationScope.Enter(ref mutating);
+                Assert.True(mutating);
+                throw new InvalidOperationException("simulated failure");
+            });
+            Assert.True(mutating);
+        }
+        Assert.False(mutating);
+
+        RunOnSta(() =>
+        {
+            using var editor = new ArchiveEditor(null, null)
+            {
+                archive = CreateTestArchive("remove_assets_test"),
+            };
+
+            int layer = editor.archive.AddLayer();
+            var keepSelected = new AssetTRIG("trig_keep_selected", Vector3.Zero, AssetTemplate.Box_Trigger);
+            var removeUnselected = new AssetTRIG("trig_remove_unselected", new Vector3(1, 0, 0), AssetTemplate.Box_Trigger);
+            var keepUnselected = new AssetTRIG("trig_keep_unselected", new Vector3(2, 0, 0), AssetTemplate.Box_Trigger);
+
+            editor.archive.AddNewAsset(keepSelected, layer);
+            editor.archive.AddNewAsset(removeUnselected, layer);
+            editor.archive.AddNewAsset(keepUnselected, layer);
+
+            editor.PopulateLayerComboBox();
+            editor.SelectedLayerIndex = layer;
+            editor.PopulateAssetListAndComboBox();
+
+            var listView = GetListViewAssets(editor);
+            Assert.Equal(3, listView.Items.Count);
+
+            // Select an unrelated row before calling RemoveAssets with a different asset ID.
+            var selectedRow = listView.Items.Cast<ListViewItem>().Single(i => (uint)i.Tag == keepSelected.assetID);
+            selectedRow.Selected = true;
+
+            editor.RemoveAssets([(uint)removeUnselected.assetID]);
+
+            Assert.False(GetProgramIsChangingStuff(editor));
+            Assert.False(editor.archive.ContainsAsset(removeUnselected.assetID));
+            Assert.True(editor.archive.ContainsAsset(keepSelected.assetID));
+            Assert.True(editor.archive.ContainsAsset(keepUnselected.assetID));
+
+            var remainingIDs = listView.Items.Cast<ListViewItem>().Select(i => (uint)i.Tag).ToHashSet();
+            Assert.Equal(2, remainingIDs.Count);
+            Assert.Contains((uint)keepSelected.assetID, remainingIDs);
+            Assert.Contains((uint)keepUnselected.assetID, remainingIDs);
+            Assert.DoesNotContain((uint)removeUnselected.assetID, remainingIDs);
+            Assert.True(listView.Items.Cast<ListViewItem>().Single(i => (uint)i.Tag == keepSelected.assetID).Selected);
+        });
+    }
+
+    [Fact]
+    public void LinkEditor_CheckBoxHexAndTextBoxLeave_NoSelectionDoesNotThrow()
+    {
+        RunOnSta(() =>
+        {
+            var ctor = typeof(LinkEditor).GetConstructor(
+                BindingFlags.Instance | BindingFlags.NonPublic,
+                binder: null,
+                types: [typeof(GameVersion), typeof(Link[]), typeof(LinkType), typeof(uint)],
+                modifiers: null);
+            Assert.NotNull(ctor);
+
+            using var linkEditor = (LinkEditor)ctor.Invoke([GameVersion.BFBB, Array.Empty<Link>(), LinkType.Normal, 0u]);
+
+            var listBoxField = typeof(LinkEditor).GetField("listBoxLinks", BindingFlags.Instance | BindingFlags.NonPublic);
+            var changingField = typeof(LinkEditor).GetField("ProgramIsChangingStuff", BindingFlags.Instance | BindingFlags.NonPublic);
+            var checkBoxHexChanged = typeof(LinkEditor).GetMethod("checkBoxHex_CheckedChanged", BindingFlags.Instance | BindingFlags.NonPublic);
+            var textBoxLeave = typeof(LinkEditor).GetMethod("textBox_Leave", BindingFlags.Instance | BindingFlags.NonPublic);
+
+            Assert.NotNull(listBoxField);
+            Assert.NotNull(changingField);
+            Assert.NotNull(checkBoxHexChanged);
+            Assert.NotNull(textBoxLeave);
+
+            var listBox = (ListBox)listBoxField.GetValue(linkEditor);
+            Assert.NotNull(listBox);
+            Assert.Equal(-1, listBox.SelectedIndex);
+
+            var ex1 = Record.Exception(() => checkBoxHexChanged.Invoke(linkEditor, [null, EventArgs.Empty]));
+            Assert.Null(ex1);
+            Assert.False((bool)changingField.GetValue(linkEditor));
+
+            var ex2 = Record.Exception(() => textBoxLeave.Invoke(linkEditor, [null, EventArgs.Empty]));
+            Assert.Null(ex2);
+            Assert.False((bool)changingField.GetValue(linkEditor));
+        });
+    }
+
+    private static void RunOnSta(Action action, TimeSpan? timeout = null)
+    {
+        Exception failure = null;
+        var thread = new Thread(() =>
+        {
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException, threadScope: true);
+
+            var previousArchiveManager = Program.ArchiveManager;
+            var previousNameRepository = Program.NameRepository;
+            var previousUndoBuffer = Program.UndoBuffer;
+            try
+            {
+                Program.ArchiveManager = new ArchiveEditorManager();
+                Program.NameRepository = new NameRepository();
+                Program.UndoBuffer = new UndoBuffer();
+                action();
+            }
+            catch (Exception exception) { failure = exception; }
+            finally
+            {
+                Program.ArchiveManager = previousArchiveManager;
+                Program.NameRepository = previousNameRepository;
+                Program.UndoBuffer = previousUndoBuffer;
+            }
+        });
+        thread.IsBackground = true;
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(timeout ?? TimeSpan.FromSeconds(30)), "Editor UI state sync test did not complete within timeout.");
+        if (failure != null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+}
