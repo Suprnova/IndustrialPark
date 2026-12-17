@@ -1,3 +1,4 @@
+using EvilHop.Assets;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
@@ -101,5 +102,110 @@ public class ArchiveComparerCoordinatorTests
     public void BuildReport_ThrowsOnNullComparison()
     {
         Assert.Throws<ArgumentNullException>((Action)(() => ArchiveComparerCoordinator.BuildReport(null)));
+    }
+
+    [Fact]
+    public void FormatAsset_AssetHost_FormatsEvilHopAndLegacyHosts()
+    {
+        var evilHopAsset = new CameraCurveAsset
+        {
+            Id = new AssetId(0x0A1B2C3Du),
+            Name = "EVIL_CCRV"
+        };
+        var evilHopHost = AssetHost.FromEvilHop(evilHopAsset, GameVersion.BFBB, Platform.GameCube);
+        Assert.True(evilHopHost.IsEvilHopBacked);
+        Assert.Null(evilHopHost.LegacyAsset);
+
+        Assert.Equal("0A1B2C3D [CameraCurve] EVIL_CCRV", ArchiveComparerCoordinator.FormatAsset(evilHopHost));
+
+        var legacyAsset = new AssetGeneric("LEGACY_TEX", AssetType.Texture, [1, 2]) { assetID = 0x1234ABCD };
+        var legacyHost = AssetHost.FromLegacy(legacyAsset, Platform.GameCube);
+        Assert.Equal("1234ABCD [Texture] LEGACY_TEX", ArchiveComparerCoordinator.FormatAsset(legacyHost));
+    }
+
+    [Fact]
+    public void FormatAsset_AssetHost_ThrowsOnNullHost()
+    {
+        Assert.Throws<ArgumentNullException>((Action)(() => ArchiveComparerCoordinator.FormatAsset((AssetHost)null)));
+    }
+
+    [Fact]
+    public void BuildReport_FormatsEvilHopAndMixedCompareArchivesResultsAcrossAllFourSections()
+    {
+        var source = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UnixEpoch, "", autoLayers: false, addDefaultAssets: false, subscriptions: false);
+        var destination = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UnixEpoch, "", autoLayers: false, addDefaultAssets: false, subscriptions: false);
+        int srcLayer = source.AddLayer();
+        int dstLayer = destination.AddLayer();
+
+        var evilSrcOnly = new CameraCurveAsset { Id = new AssetId(0x01000001u), Name = "EVIL_SRC_ONLY" };
+        var evilDstOnly = new CameraCurveAsset { Id = new AssetId(0x01000002u), Name = "EVIL_DST_ONLY" };
+        var evilModSrc = new CameraCurveAsset { Id = new AssetId(0x01000003u), Name = "EVIL_MOD", TransitionTime = 1.0f };
+        var evilModDst = new CameraCurveAsset { Id = new AssetId(0x01000003u), Name = "EVIL_MOD", TransitionTime = 2.5f };
+        var evilSameSrc = new CameraCurveAsset { Id = new AssetId(0x01000004u), Name = "EVIL_SAME", TransitionTime = 3.0f };
+        var evilSameDst = new CameraCurveAsset { Id = new AssetId(0x01000004u), Name = "EVIL_SAME", TransitionTime = 3.0f };
+
+        var legacySrcOnly = new AssetTIMR("LEGACY_SRC_ONLY") { assetID = 0x02000001u, Time = 1.0f };
+        legacySrcOnly.SetGame(GameVersion.BFBB);
+        var legacyDstOnly = new AssetTIMR("LEGACY_DST_ONLY") { assetID = 0x02000002u, Time = 2.0f };
+        legacyDstOnly.SetGame(GameVersion.BFBB);
+        var legacyModSrc = new AssetTIMR("LEGACY_MOD") { assetID = 0x02000003u, Time = 1.0f };
+        legacyModSrc.SetGame(GameVersion.BFBB);
+        var legacyModDst = new AssetTIMR("LEGACY_MOD") { assetID = 0x02000003u, Time = 4.0f };
+        legacyModDst.SetGame(GameVersion.BFBB);
+        var legacySameSrc = new AssetTIMR("LEGACY_SAME") { assetID = 0x02000004u, Time = 5.0f };
+        legacySameSrc.SetGame(GameVersion.BFBB);
+        var legacySameDst = new AssetTIMR("LEGACY_SAME") { assetID = 0x02000004u, Time = 5.0f };
+        legacySameDst.SetGame(GameVersion.BFBB);
+
+        source.AddNewAssetHost(AssetHost.FromEvilHop(evilSrcOnly, GameVersion.BFBB, Platform.GameCube), srcLayer);
+        source.AddNewAssetHost(AssetHost.FromEvilHop(evilModSrc, GameVersion.BFBB, Platform.GameCube), srcLayer);
+        source.AddNewAssetHost(AssetHost.FromEvilHop(evilSameSrc, GameVersion.BFBB, Platform.GameCube), srcLayer);
+        source.AddNewAsset(legacySrcOnly, srcLayer);
+        source.AddNewAsset(legacyModSrc, srcLayer);
+        source.AddNewAsset(legacySameSrc, srcLayer);
+
+        destination.AddNewAssetHost(AssetHost.FromEvilHop(evilDstOnly, GameVersion.BFBB, Platform.GameCube), dstLayer);
+        destination.AddNewAssetHost(AssetHost.FromEvilHop(evilModDst, GameVersion.BFBB, Platform.GameCube), dstLayer);
+        destination.AddNewAssetHost(AssetHost.FromEvilHop(evilSameDst, GameVersion.BFBB, Platform.GameCube), dstLayer);
+        destination.AddNewAsset(legacyDstOnly, dstLayer);
+        destination.AddNewAsset(legacyModDst, dstLayer);
+        destination.AddNewAsset(legacySameDst, dstLayer);
+
+        ArchiveComparisonResult comparison = ArchiveComparer.CompareArchives(source, destination);
+        string report = ArchiveComparerCoordinator.BuildReport(comparison);
+
+        Assert.Contains("Assets present in source but not destination (2)", report);
+        Assert.Contains("01000001 [CameraCurve] EVIL_SRC_ONLY", report);
+        Assert.Contains("02000001 [Timer] LEGACY_SRC_ONLY", report);
+
+        Assert.Contains("Assets present in destination but not source (2)", report);
+        Assert.Contains("01000002 [CameraCurve] EVIL_DST_ONLY", report);
+        Assert.Contains("02000002 [Timer] LEGACY_DST_ONLY", report);
+
+        Assert.Contains("Assets present in both with modified data (2)", report);
+        Assert.Contains("01000003 [CameraCurve] EVIL_MOD", report);
+        Assert.Contains("02000003 [Timer] LEGACY_MOD", report);
+
+        Assert.Contains("Assets present in both with identical data (2)", report);
+        Assert.Contains("01000004 [CameraCurve] EVIL_SAME", report);
+        Assert.Contains("02000004 [Timer] LEGACY_SAME", report);
+    }
+
+    [Fact]
+    public void BuildReport_ThrowsArgumentNullException_WhenHostAndLegacyAssetAreBothNull()
+    {
+        var emptyEntry = new ArchiveAssetComparison((AssetHost)null, null, null, null);
+
+        var onlyInSource = new ArchiveComparisonResult([emptyEntry], [], [], []);
+        Assert.Throws<ArgumentNullException>((Action)(() => ArchiveComparerCoordinator.BuildReport(onlyInSource)));
+
+        var onlyInDest = new ArchiveComparisonResult([], [emptyEntry], [], []);
+        Assert.Throws<ArgumentNullException>((Action)(() => ArchiveComparerCoordinator.BuildReport(onlyInDest)));
+
+        var identical = new ArchiveComparisonResult([], [], [emptyEntry], []);
+        Assert.Throws<ArgumentNullException>((Action)(() => ArchiveComparerCoordinator.BuildReport(identical)));
+
+        var modified = new ArchiveComparisonResult([], [], [], [emptyEntry]);
+        Assert.Throws<ArgumentNullException>((Action)(() => ArchiveComparerCoordinator.BuildReport(modified)));
     }
 }
