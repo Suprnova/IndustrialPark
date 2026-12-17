@@ -101,11 +101,20 @@ public partial class AssetRenderer
         renderingDictionary.TryGetValue(assetID, out IAssetWithModel value) ? value : null;
 
     public RenderWareModelFile GetModelFromRenderingDictionary(uint assetID) =>
-        modelAdapters.TryGetValue(assetID, out IModelResourceAdapter adapter)
-            ? adapter.GetRenderWareModelFile(this)
-            : renderingDictionary.TryGetValue(assetID, out IAssetWithModel value)
-                ? value.GetRenderWareModelFile(this)
-                : null;
+        GetModelFromRenderingDictionary(assetID, visited: null);
+
+    internal RenderWareModelFile GetModelFromRenderingDictionary(uint assetID, HashSet<uint> visited)
+    {
+        if (visited != null && visited.Contains(assetID))
+            return null;
+
+        if (modelAdapters.TryGetValue(assetID, out IModelResourceAdapter adapter))
+            return adapter.GetRenderWareModelFile(this, visited);
+
+        return renderingDictionary.TryGetValue(assetID, out IAssetWithModel value)
+            ? value.GetRenderWareModelFile(this)
+            : null;
+    }
 
     internal void UpdateModelBlendModes(Dictionary<uint, List<PipeInfo>> blendModes)
     {

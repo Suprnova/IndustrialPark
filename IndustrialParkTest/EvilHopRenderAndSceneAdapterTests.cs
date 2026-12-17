@@ -348,6 +348,302 @@ public class EvilHopRenderAndSceneAdapterTests
         Assert.Same(evilAdapter, assetRenderer.GetModelAdapter(new AssetID("HERO_ACTOR")));
     }
 
+    private sealed class CountingDrawModelAdapter(
+        uint assetId,
+        bool specialBlendMode = false,
+        RenderWareModelFile modelFile = null,
+        AssetMODL modl = null) : IModelResourceAdapter
+    {
+        public int DrawCalls { get; private set; }
+        public uint AssetID { get; } = assetId;
+        public object TargetAsset => modl;
+        public string FileNameWithoutExtension => null;
+        public Matrix TransformMatrix => Matrix.Identity;
+
+        public void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected) =>
+            DrawCalls++;
+
+        public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => modelFile;
+        public bool SpecialBlendMode(SharpRenderer renderer) => specialBlendMode;
+        public void ApplyScale(Vector3 factor) { }
+        public AssetMODL ResolveExportableModl(AssetRenderer renderer) => modl;
+    }
+
+    private sealed class IndirectDictionaryModelAdapter(uint assetId, uint targetId) : IModelResourceAdapter
+    {
+        public uint AssetID { get; } = assetId;
+        public object TargetAsset => null;
+        public string FileNameWithoutExtension => null;
+        public Matrix TransformMatrix => Matrix.Identity;
+
+        public void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected) { }
+        public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) =>
+            rendererA?.GetModelFromRenderingDictionary(targetId);
+
+        RenderWareModelFile IModelResourceAdapter.GetRenderWareModelFile(AssetRenderer rendererA, HashSet<uint> visited)
+        {
+            visited ??= new HashSet<uint>();
+            if (!visited.Add(AssetID))
+                return null;
+            try
+            {
+                return rendererA?.GetModelFromRenderingDictionary(targetId, visited);
+            }
+            finally
+            {
+                visited.Remove(AssetID);
+            }
+        }
+
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public void ApplyScale(Vector3 factor) { }
+    }
+
+    private static MinfModelResourceAdapter CreateLegacyMinfAdapter(uint id, params uint[] referencedModelIds)
+    {
+        var minf = (AssetMINF)RuntimeHelpers.GetUninitializedObject(typeof(AssetMINF));
+        minf.assetID = id;
+        minf.References = referencedModelIds.Select(modelId => new MinfReference { Model = modelId }).ToArray();
+        return new MinfModelResourceAdapter(minf);
+    }
+
+    private static EvilHopMinfModelResourceAdapter CreateEvilHopMinfAdapter(uint id, params uint[] referencedModelIds)
+    {
+        var minf = new ModelInfoAsset
+        {
+            Id = new AssetId(id),
+            Name = $"MINF_{id:X8}.MINF"
+        };
+        foreach (uint modelId in referencedModelIds)
+            minf.ModelInstances.Add(new ModelInfoAsset.Instance { ModelId = new AssetId(modelId) });
+        var host = AssetHost.FromEvilHop(minf, GameVersion.BFBB, Platform.GameCube);
+        return new EvilHopMinfModelResourceAdapter(host, minf);
+    }
+
+    [Fact]
+    public void MinfModelResourceAdapters_SelfReferencingCycles_DoNotOverflow()
+    {
+        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var sharpRenderer = new SharpRenderer(assetRenderer);
+
+        var legacySelf = CreateLegacyMinfAdapter(0x21000001u, 0x21000001u);
+        var evilSelf = CreateEvilHopMinfAdapter(0x21000002u, 0x21000002u);
+        assetRenderer.AddModelAdapter(legacySelf);
+        assetRenderer.AddModelAdapter(evilSelf);
+
+        foreach (IModelResourceAdapter adapter in new IModelResourceAdapter[] { legacySelf, evilSelf })
+        {
+            adapter.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
+            Assert.Null(adapter.GetRenderWareModelFile(assetRenderer));
+            Assert.Null(assetRenderer.GetModelFromRenderingDictionary(adapter.AssetID));
+            Assert.True(adapter.SpecialBlendMode(sharpRenderer));
+            Assert.Null(adapter.ResolveExportableModl(assetRenderer));
+        }
+    }
+
+    [Fact]
+    public void MinfModelResourceAdapters_MultiNodeAndMixedCycles_DoNotOverflow()
+    {
+        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var sharpRenderer = new SharpRenderer(assetRenderer);
+
+        // Legacy 2-node cycle: L1 -> L2 -> L1
+        var legacyA = CreateLegacyMinfAdapter(0x22000001u, 0x22000002u);
+        var legacyB = CreateLegacyMinfAdapter(0x22000002u, 0x22000001u);
+
+        // EvilHop 2-node cycle: E1 -> E2 -> E1
+        var evilA = CreateEvilHopMinfAdapter(0x22000003u, 0x22000004u);
+        var evilB = CreateEvilHopMinfAdapter(0x22000004u, 0x22000003u);
+
+        // Mixed legacy/EvilHop cycle: L3 -> E3 -> L3
+        var mixedLegacy = CreateLegacyMinfAdapter(0x22000005u, 0x22000006u);
+        var mixedEvil = CreateEvilHopMinfAdapter(0x22000006u, 0x22000005u);
+
+        // Indirect cycle through AssetRenderer.GetModelFromRenderingDictionary
+        var indirectMinf = CreateEvilHopMinfAdapter(0x22000007u, 0x22000008u);
+        var indirectBridge = new IndirectDictionaryModelAdapter(0x22000008u, 0x22000007u);
+
+        assetRenderer.AddModelAdapter(legacyA);
+        assetRenderer.AddModelAdapter(legacyB);
+        assetRenderer.AddModelAdapter(evilA);
+        assetRenderer.AddModelAdapter(evilB);
+        assetRenderer.AddModelAdapter(mixedLegacy);
+        assetRenderer.AddModelAdapter(mixedEvil);
+        assetRenderer.AddModelAdapter(indirectMinf);
+        assetRenderer.AddModelAdapter(indirectBridge);
+
+        bool prevDrawOnlyFirst = AssetMINF.drawOnlyFirst;
+        try
+        {
+            foreach (bool drawOnlyFirst in new[] { true, false })
+            {
+                AssetMINF.drawOnlyFirst = drawOnlyFirst;
+                foreach (IModelResourceAdapter adapter in new IModelResourceAdapter[] { legacyA, evilA, mixedLegacy, mixedEvil })
+                {
+                    adapter.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
+                    Assert.Null(adapter.GetRenderWareModelFile(assetRenderer));
+                    Assert.Null(assetRenderer.GetModelFromRenderingDictionary(adapter.AssetID));
+                    Assert.True(adapter.SpecialBlendMode(sharpRenderer));
+                    Assert.Null(adapter.ResolveExportableModl(assetRenderer));
+                }
+            }
+
+            Assert.Null(indirectMinf.GetRenderWareModelFile(assetRenderer));
+            Assert.Null(assetRenderer.GetModelFromRenderingDictionary(indirectMinf.AssetID));
+            Assert.Null(assetRenderer.GetModelFromRenderingDictionary(indirectBridge.AssetID));
+        }
+        finally
+        {
+            AssetMINF.drawOnlyFirst = prevDrawOnlyFirst;
+        }
+    }
+
+    [Fact]
+    public void MinfModelResourceAdapters_SharedNonCyclicDiamondAndPartialCycle_DrawAndResolveNormally()
+    {
+        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var sharpRenderer = new SharpRenderer(assetRenderer);
+
+        var rwModel = (RenderWareModelFile)RuntimeHelpers.GetUninitializedObject(typeof(RenderWareModelFile));
+        var modl = (AssetMODL)RuntimeHelpers.GetUninitializedObject(typeof(AssetMODL));
+        modl.assetID = 0x23000001u;
+        var leaf = new CountingDrawModelAdapter(0x23000001u, specialBlendMode: false, modelFile: rwModel, modl: modl);
+
+        // Diamond: root -> [branchA, branchB], both -> leaf
+        var legacyBranchA = CreateLegacyMinfAdapter(0x23000002u, leaf.AssetID);
+        var legacyBranchB = CreateLegacyMinfAdapter(0x23000003u, leaf.AssetID);
+        var legacyDiamond = CreateLegacyMinfAdapter(0x23000004u, legacyBranchA.AssetID, legacyBranchB.AssetID);
+        var legacyDuplicateBranch = CreateLegacyMinfAdapter(0x23000005u, legacyBranchA.AssetID, legacyBranchA.AssetID);
+        var legacyPartialCycle = CreateLegacyMinfAdapter(0x23000006u, 0x23000006u, leaf.AssetID);
+
+        var evilBranchA = CreateEvilHopMinfAdapter(0x23000007u, leaf.AssetID);
+        var evilBranchB = CreateEvilHopMinfAdapter(0x23000008u, leaf.AssetID);
+        var evilDiamond = CreateEvilHopMinfAdapter(0x23000009u, evilBranchA.AssetID, evilBranchB.AssetID);
+        var evilPartialCycle = CreateEvilHopMinfAdapter(0x2300000Au, 0x2300000Au, leaf.AssetID);
+
+        assetRenderer.AddModelAdapter(leaf);
+        assetRenderer.AddModelAdapter(legacyBranchA);
+        assetRenderer.AddModelAdapter(legacyBranchB);
+        assetRenderer.AddModelAdapter(legacyDiamond);
+        assetRenderer.AddModelAdapter(legacyDuplicateBranch);
+        assetRenderer.AddModelAdapter(legacyPartialCycle);
+        assetRenderer.AddModelAdapter(evilBranchA);
+        assetRenderer.AddModelAdapter(evilBranchB);
+        assetRenderer.AddModelAdapter(evilDiamond);
+        assetRenderer.AddModelAdapter(evilPartialCycle);
+
+        bool prevDrawOnlyFirst = AssetMINF.drawOnlyFirst;
+        try
+        {
+            AssetMINF.drawOnlyFirst = false;
+
+            legacyDiamond.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
+            Assert.Equal(2, leaf.DrawCalls);
+
+            legacyDuplicateBranch.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
+            Assert.Equal(4, leaf.DrawCalls);
+
+            legacyPartialCycle.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
+            Assert.Equal(5, leaf.DrawCalls);
+
+            evilDiamond.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
+            Assert.Equal(7, leaf.DrawCalls);
+
+            evilPartialCycle.Draw(sharpRenderer, Matrix.Identity, Vector4.One, Vector3.Zero, false);
+            Assert.Equal(8, leaf.DrawCalls);
+
+            Assert.Same(rwModel, assetRenderer.GetModelFromRenderingDictionary(legacyDiamond.AssetID));
+            Assert.Same(rwModel, assetRenderer.GetModelFromRenderingDictionary(evilDiamond.AssetID));
+            Assert.Same(modl, legacyDiamond.ResolveExportableModl(assetRenderer));
+            Assert.Same(modl, evilDiamond.ResolveExportableModl(assetRenderer));
+            Assert.False(legacyDiamond.SpecialBlendMode(sharpRenderer));
+            Assert.False(evilDiamond.SpecialBlendMode(sharpRenderer));
+        }
+        finally
+        {
+            AssetMINF.drawOnlyFirst = prevDrawOnlyFirst;
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("not a vector")]
+    [InlineData("{ 1.0, 2.0 }")]
+    [InlineData("{ abc, 2.0, 3.0 }")]
+    [InlineData("{ NaN, 1.0, 1.0 }")]
+    [InlineData("{ 1.0, Infinity, 1.0 }")]
+    [InlineData("{ 1.0, 1.0, -Infinity }")]
+    [InlineData("{ 1e40, 1.0, 1.0 }")]
+    [InlineData("{ 1.0, -1e40, 1.0 }")]
+    public void EvilHopMinfModelResourceAdapter_MalformedOrNonFiniteScaleModel_FallsBackToOne(string invalidScaleValue)
+    {
+        var minf = new ModelInfoAsset
+        {
+            Id = new AssetId(0x24000001u),
+            Name = "BAD_SCALE.MINF"
+        };
+        minf.Parameters.Add(new ModelInfoParameter
+        {
+            HashId = (uint)EMinfParamType.ScaleModel,
+            Value = invalidScaleValue
+        });
+        var host = AssetHost.FromEvilHop(minf, GameVersion.BFBB, Platform.GameCube);
+        var adapter = new EvilHopMinfModelResourceAdapter(host, minf);
+
+        Assert.Equal(Matrix.Scaling(Vector3.One), adapter.TransformMatrix);
+
+        adapter.ApplyScale(new Vector3(2f, 3f, 4f));
+        Assert.Equal(Matrix.Scaling(2f, 3f, 4f), adapter.TransformMatrix);
+    }
+
+    [Fact]
+    public void EvilHopMinfModelResourceAdapter_NullParametersAndNullEntries_HandledSafely()
+    {
+        // Null minf.Parameters list (e.g., uninitialized object)
+        var uninitializedMinf = (ModelInfoAsset)RuntimeHelpers.GetUninitializedObject(typeof(ModelInfoAsset));
+        var uninitializedHost = AssetHost.FromEvilHop(uninitializedMinf, GameVersion.BFBB, Platform.GameCube);
+        var nullListAdapter = new EvilHopMinfModelResourceAdapter(uninitializedHost, uninitializedMinf);
+
+        Assert.Equal(Matrix.Scaling(Vector3.One), nullListAdapter.TransformMatrix);
+        nullListAdapter.ApplyScale(new Vector3(2f, 2f, 2f));
+        Assert.Equal(Matrix.Scaling(Vector3.One), nullListAdapter.TransformMatrix);
+
+        // Null parameter entry before valid ScaleModel entry
+        var minfWithNullEntry = new ModelInfoAsset
+        {
+            Id = new AssetId(0x24000002u),
+            Name = "NULL_ENTRY.MINF"
+        };
+        minfWithNullEntry.Parameters.Add(null);
+        minfWithNullEntry.Parameters.Add(new ModelInfoParameter
+        {
+            HashId = (uint)EMinfParamType.ScaleModel,
+            Value = "{ 2.0, 3.0, 4.0 }"
+        });
+        var hostWithNullEntry = AssetHost.FromEvilHop(minfWithNullEntry, GameVersion.BFBB, Platform.GameCube);
+        var nullEntryAdapter = new EvilHopMinfModelResourceAdapter(hostWithNullEntry, minfWithNullEntry);
+
+        Assert.Equal(Matrix.Scaling(2f, 3f, 4f), nullEntryAdapter.TransformMatrix);
+        nullEntryAdapter.ApplyScale(new Vector3(0.5f, 2f, 0.25f));
+        Assert.Equal(Matrix.Scaling(1f, 6f, 1f), nullEntryAdapter.TransformMatrix);
+
+        // Null parameter entry with no existing ScaleModel entry -> appends new ScaleModel parameter
+        var minfOnlyNullEntry = new ModelInfoAsset
+        {
+            Id = new AssetId(0x24000003u),
+            Name = "ONLY_NULL_ENTRY.MINF"
+        };
+        minfOnlyNullEntry.Parameters.Add(null);
+        var hostOnlyNullEntry = AssetHost.FromEvilHop(minfOnlyNullEntry, GameVersion.BFBB, Platform.GameCube);
+        var onlyNullEntryAdapter = new EvilHopMinfModelResourceAdapter(hostOnlyNullEntry, minfOnlyNullEntry);
+
+        Assert.Equal(Matrix.Scaling(Vector3.One), onlyNullEntryAdapter.TransformMatrix);
+        onlyNullEntryAdapter.ApplyScale(new Vector3(3f, 4f, 5f));
+        Assert.Equal(Matrix.Scaling(3f, 4f, 5f), onlyNullEntryAdapter.TransformMatrix);
+    }
+
     [Theory]
     [InlineData(AssetType.PipeInfoTable, GameVersion.BFBB)]
     [InlineData(AssetType.Environment, GameVersion.BFBB)]
