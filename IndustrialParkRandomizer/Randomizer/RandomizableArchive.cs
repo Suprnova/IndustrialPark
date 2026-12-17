@@ -11,7 +11,7 @@ using static IndustrialPark.Randomizer.RandomizerHelper;
 
 namespace IndustrialPark.Randomizer
 {
-    public class RandomizableArchive : Archive
+    public partial class RandomizableArchive : Archive
     {
         private readonly Random random;
         private readonly string editorFilesFolder;
@@ -406,40 +406,6 @@ namespace IndustrialPark.Randomizer
             return assets[0];
         }
 
-        private bool RandomizeTimers(float timerMin, float timerMax)
-        {
-            var timers = from asset in assetRepository.Assets where asset.assetType == AssetType.Timer select (AssetTIMR)asset;
-            foreach (var timr in timers)
-                timr.Time *= random.NextFloat(timerMin, timerMax);
-            return timers.Any();
-        }
-
-        private bool RandomizeSurfs(float surfMin, float surfMax)
-        {
-            var surfs = from asset in assetRepository.Assets where asset.assetType == AssetType.Surface select (AssetSURF)asset;
-            foreach (var surf in surfs)
-            {
-                if (surf.zSurfUVFX.TransSpeed_X == 0)
-                    surf.zSurfUVFX.TransSpeed_X = random.NextFloat(surfMin, surfMax);
-                else
-                    surf.zSurfUVFX.TransSpeed_X *= random.NextFloat(surfMin, surfMax);
-
-                if (surf.zSurfUVFX.TransSpeed_Y == 0)
-                    surf.zSurfUVFX.TransSpeed_Y = random.NextFloat(surfMin, surfMax);
-                else
-                    surf.zSurfUVFX.TransSpeed_Y *= random.NextFloat(surfMin, surfMax);
-            }
-            return surfs.Any();
-        }
-
-        private bool DisableFlys()
-        {
-            var flys = from asset in assetRepository.Assets where asset is AssetFLY fly && fly.Frames.Length > 1 select (AssetFLY)asset;
-            foreach (var fly in flys)
-                fly.Frames = new FlyFrame[] { fly.Frames[0] };
-            return flys.Any();
-        }
-
         private bool OpenTeleportBoxes()
         {
             var teleportBoxes = assetRepository.Assets.OfType<DynaGObjectTeleport>().ToList();
@@ -507,187 +473,6 @@ namespace IndustrialPark.Randomizer
             return result;
         }
 
-        public bool RandomizePickupPositions(bool skipSprings)
-        {
-            var assets = (from asset in assetRepository.Assets where asset.assetType == AssetType.Pickup select (AssetPKUP)asset).ToList();
-
-            if (assets.Count < 2)
-                return false;
-
-            if (Game == GameVersion.BFBB)
-                VerifyPickupsBFBB(ref assets);
-            else if (Game.IsIncrediblesOrTssm())
-                VerifyPickupsMovie(ref assets);
-            else if (Game == GameVersion.N100F)
-                VerifyPickupsScooby(ref assets, skipSprings);
-
-            List<Vector3> positions = (from asset in assets select (new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ))).ToList();
-
-            foreach (AssetPKUP a in assets)
-            {
-                int value = random.Next(0, positions.Count);
-
-                a.PositionX = positions[value].X;
-                a.PositionY = positions[value].Y;
-                a.PositionZ = positions[value].Z;
-
-                positions.RemoveAt(value);
-
-                if (Game.IsIncrediblesOrTssm())
-                    RemoveFromVolume(a.assetID);
-            }
-
-            return true;
-        }
-
-        public bool RandomizeFood()
-        {
-            var assets = assetRepository.Assets.OfType<AssetPKUP>().Where(pkup => Food.Contains((PickupReference)(uint)pkup.PickReferenceID)).ToList();
-
-            if (assets.Count == 0)
-                return false;
-
-            var food = new List<PickupReference>();
-
-            foreach (AssetPKUP a in assets)
-            {
-                if (food.Count == 0)
-                    food.AddRange(Food.OrderBy(f => f));
-
-                int index = random.Next(0, food.Count);
-                a.PickReferenceID = (uint)food[index];
-                food.RemoveAt(index);
-            }
-
-            return true;
-        }
-
-        private bool RandomizeSnackGates(float snackGateMin, float snackGateMax)
-        {
-            var assets = (from asset in assetRepository.Assets where asset is AssetPKUP pkup && pkup.PickReferenceID.Equals((uint)PickupReference.Snack_Gate) select (AssetPKUP)asset).ToList();
-
-            if (assets.Count == 0)
-                return false;
-
-            foreach (var a in assets)
-                a.PickupValue = (short)(a.PickupValue * random.NextFloat(snackGateMin, snackGateMax));
-
-            return true;
-        }
-
-        private void VerifyPickupsBFBB(ref List<AssetPKUP> assets)
-        {
-            switch (LevelName)
-            {
-                case "hb01":
-                    RemoveAssetsFrom(ref assets, "GREENSHINY_PICKUP_02", "GREENSHINY_PICKUP_03", "GREENSHINY_PICKUP_18", "GREENSHINY_PICKUP_20", "YELLOWSHINY_PICKUP_21");
-                    RemoveAssetsFromContains(ref assets, "GS_MRKRABS_PICKUP", "GS_PATRICK_PICKUP");
-                    break;
-                case "hb02":
-                    for (int i = 0; i < assets.Count; i++)
-                        if (assets[i].assetName.Contains("RED"))
-                        {
-                            int shinyNum = Convert.ToInt32(assets[i].assetName.Split('_')[2]);
-                            if (shinyNum >= 32 && shinyNum <= 47 && shinyNum != 42)
-                            {
-                                assets.RemoveAt(i);
-                                i--;
-                            }
-                        }
-                    break;
-                case "bb01":
-                    RemoveAssetsFrom(ref assets, "SHINY_RED_018", "SHINY_RED_019");
-                    break;
-                case "gl01":
-                    RemoveAssetsFrom(ref assets, "SHINY_YELLOW_004");
-                    if (TryGetAsset(new AssetID("GOLDENSPATULA_04"), out AssetPKUP goldenSpatula04))
-                        goldenSpatula04.PositionY += 2f;
-                    break;
-                case "gl03":
-                    if (TryGetAsset(new AssetID(0x0B48E8AC), out AssetDYNA dyna))
-                    {
-                        dyna.Links = [];
-                        if (TryGetAsset(new AssetID(0xF70F6FEE), out AssetPKUP targetPickup))
-                        {
-                            targetPickup.PickupFlags = EPickupFlags.InitiallyVisible;
-                            targetPickup.VisibilityFlags.FlagValueByte = 1;
-                        }
-                    }
-                    break;
-                case "sm02":
-                    RemoveAssetsFrom(ref assets, "PU_SHINY_RED", "PU_SHINY_GREEN", "PU_SHINY_YELLOW", "PU_SHINY_BLUE", "PU_SHINY_PURPLE");
-                    break;
-                case "jf01":
-                case "bc01":
-                case "rb03":
-                case "sm01":
-                    for (int i = 0; i < assets.Count; i++)
-                    {
-                        foreach (Link link in assets[i].Links)
-                            if (link.EventSendBFBB == EventBFBB.Mount)
-                            {
-                                assets.RemoveAt(i);
-                                i--;
-                                break;
-                            }
-                    }
-                    break;
-            }
-        }
-
-
-        private void VerifyPickupsMovie(ref List<AssetPKUP> assets)
-        {
-            switch (LevelName)
-            {
-                case "am04":
-                case "b101":
-                case "b201":
-                case "b301":
-                case "b401":
-                case "bb01":
-                case "de02":
-                case "fb01":
-                case "fb02":
-                case "fb03":
-                case "gg02":
-                case "pt02":
-                case "pt03":
-                case "sc02":
-                case "tr01":
-                case "tt02":
-                    for (int i = 0; i < assets.Count; i++)
-                        if (assets[i].PickReferenceID.Equals(0x60F808B7))
-                            assets.RemoveAt(i--);
-                    break;
-            }
-        }
-
-        private void VerifyPickupsScooby(ref List<AssetPKUP> assets, bool skipSprings)
-        {
-            switch (LevelName)
-            {
-                case "e002":
-                    RemoveAssetsFromContains(ref assets, "SLIPPERS");
-                    RemoveAssetsFromContains(ref assets, "LAMPSHADE");
-                    break;
-                case "f010" when skipSprings:
-                    RemoveAssetsFromContains(ref assets, "SPRINGS");
-                    break;
-                case "g009":
-                    RemoveAssetsFromContains(ref assets, "FLOAT");
-                    break;
-                case "o008":
-                    RemoveAssetsFromContains(ref assets, "BOOTS");
-                    break;
-                case "w028":
-                    RemoveAssetsFromContains(ref assets, "GUMMACHINE");
-                    break;
-            }
-            if (DontRandomizeKeys.Contains(LevelName))
-                assets.RemoveAll(asset => asset.PickReferenceID == 0x6F24CBD8); // keys
-        }
-
         private static HashSet<string> DontRandomizeKeys = ["b003", "g001", "g007", "g009", "i001", "i003", "i005", "p002", "p003", "p005"];
 
         private void RemoveFromVolume(uint assetID)
@@ -702,67 +487,6 @@ namespace IndustrialPark.Randomizer
                         grup.Items = (from value in items select new AssetID(value)).ToArray();
                     }
                 }
-        }
-
-        private bool ShuffleCameras()
-        {
-            var assets = (from asset in assetRepository.Assets
-                          where asset.assetType == AssetType.Camera && asset.assetName != "STARTCAM"
-                          select (AssetCAM)asset).ToList();
-
-            if (assets.Count == 0)
-                return false;
-
-            for (int i = 0; i < assets.Count; i++)
-            {
-                var whoTargets = FindWhoTargets(assets[i].assetID);
-                if (whoTargets.Count > 0 && whoTargets[0] is AssetDYNA dyna
-                    && (dyna.Type == DynamicKind.BusStop || dyna.Type == DynamicKind.Taxi))
-                {
-                    assets.RemoveAt(i);
-                    i--;
-                }
-            }
-
-            List<Vector3> positions = (from asset in assets select (new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ))).ToList();
-            List<Vector3[]> angles = (from asset in assets
-                                      select (new Vector3[] {
-                            new Vector3(asset.NormalizedForwardX, asset.NormalizedForwardY, asset.NormalizedForwardZ),
-                            new Vector3(asset.NormalizedUpX, asset.NormalizedUpY, asset.NormalizedUpZ),
-                            new Vector3(asset.NormalizedLeftX, asset.NormalizedLeftY, asset.NormalizedLeftZ),
-                            new Vector3(asset.ViewOffsetX, asset.ViewOffsetY, asset.ViewOffsetZ)
-                        })).ToList();
-
-            foreach (AssetCAM a in assets)
-            {
-                int value1 = random.Next(0, positions.Count);
-                int value2 = random.Next(0, angles.Count);
-
-                a.PositionX = positions[value1].X;
-                a.PositionY = positions[value1].Y;
-                a.PositionZ = positions[value1].Z;
-
-                a.NormalizedForwardX = angles[value2][0].X;
-                a.NormalizedForwardY = angles[value2][0].Y;
-                a.NormalizedForwardZ = angles[value2][0].Z;
-
-                a.NormalizedUpX = angles[value2][1].X;
-                a.NormalizedUpY = angles[value2][1].Y;
-                a.NormalizedUpZ = angles[value2][1].Z;
-
-                a.NormalizedLeftX = angles[value2][2].X;
-                a.NormalizedLeftY = angles[value2][2].Y;
-                a.NormalizedLeftZ = angles[value2][2].Z;
-
-                a.ViewOffsetX = angles[value2][3].X;
-                a.ViewOffsetY = angles[value2][3].Y;
-                a.ViewOffsetZ = angles[value2][3].Z;
-
-                positions.RemoveAt(value1);
-                angles.RemoveAt(value2);
-            }
-
-            return true;
         }
 
         private bool ShuffleScales(RandomizerSettings settings)
@@ -801,29 +525,6 @@ namespace IndustrialPark.Randomizer
             }
 
             return assets.Count != 0;
-        }
-
-        private bool ShuffleRingScales(RandomizerSettings settings)
-        {
-            var assets = (from asset in assetRepository.Assets where asset is DynaGObjectRing select (DynaGObjectRing)asset).ToList();
-
-            bool result = assets.Count != 0;
-
-            while (assets.Count > 0)
-            {
-                int index = random.Next(0, assets.Count);
-
-                float scale = random.NextFloat(settings.ringScaleMin, settings.ringScaleMax);
-
-                assets[index].ScaleX *= scale;
-                assets[index].ScaleY *= scale;
-                assets[index].ScaleZ *= scale;
-                assets[index].Radius *= 2 * scale;
-
-                assets.RemoveAt(index);
-            }
-
-            return result;
         }
 
         private bool ShuffleFloatingBlocks()
@@ -1097,36 +798,6 @@ namespace IndustrialPark.Randomizer
             {
                 ReadFileMethods.treatStuffAsByteArray = false;
             }
-        }
-
-        private bool ShuffleBusStops()
-        {
-            bool result = false;
-
-            foreach (var dynaBusStop in (from asset in assetRepository.Assets
-                                         where asset is DynaGObjectBusStop
-                                         select asset).Cast<DynaGObjectBusStop>())
-            {
-                dynaBusStop.Player = (PlayerEnum)random.Next(0, 2);
-                result = true;
-            }
-
-            if (LevelName == "hb01")
-            {
-                for (int i = 1; i < 4; i++)
-                {
-                    SetTaskDynasForVil("BUBBLEBUDDY_NPC_0" + i.ToString());
-                    SetTaskDynasForVil("MRKRABS_NPC_0" + i.ToString());
-                    SetTaskDynasForVil("PLANKTON_NPC_0" + i.ToString());
-                }
-                SetTaskDynasForVil("PATRICK_NPC_01");
-            }
-            else if (LevelName == "db04")
-                SetTaskDynasForVil("NPC_SQUIDWARD");
-            else if (LevelName == "db06")
-                SetTaskDynasForVil("NPC_PATRICK");
-
-            return result;
         }
 
         private void SetTaskDynasForVil(string vilAssetID)
@@ -1449,26 +1120,6 @@ namespace IndustrialPark.Randomizer
 
         private bool TubeletsAllowed() => !new string[] { "jf01", "jf02", "jf03", "bb02", "gl01", "rb01", "sm03", "db04" }.Contains(LevelName);
 
-        private bool ShuffleBoxDynaTypes(List<EnemySupplyCrateType> chooseFrom, List<EnemySupplyCrateType> setTo)
-        {
-            if (setTo.Count == 0)
-                return false;
-
-            var assets = (from asset in assetRepository.Assets
-                          where asset is DynaEnemySupplyCrate dynaC &&
-                          chooseFrom.Contains(dynaC.CrateType)
-                          select (DynaEnemySupplyCrate)asset).ToList();
-
-            foreach (DynaEnemySupplyCrate a in assets)
-            {
-                int index = random.Next(0, setTo.Count);
-                a.CrateType = setTo[index];
-                ImportCrateType(a.CrateType, false);
-            }
-
-            return assets.Count != 0;
-        }
-
         public void ImportCrateType(EnemySupplyCrateType v, bool unimport)
         {
             if (ContainsAsset(new AssetID(v.ToString() + ".MINF")))
@@ -1500,42 +1151,6 @@ namespace IndustrialPark.Randomizer
                 ProgUnimportHip("Utility", hipFileName);
             else
                 ProgImportHip("Utility", hipFileName);
-        }
-
-        private bool ShuffleEnemyDynaTypes(List<EnemyStandardType> chooseFrom, List<EnemyStandardType> setTo, bool veryRandom)
-        {
-            if (setTo.Count == 0)
-                return false;
-
-            var assets = (from asset in assetRepository.Assets
-                          where asset is DynaEnemyStandard dynaC &&
-                          chooseFrom.Contains(dynaC.EnemyType)
-                          select (DynaEnemyStandard)asset).ToList();
-
-            List<EnemyStandardType> altSetTo = (from asset in assets select asset.EnemyType).ToList();
-
-            foreach (var a in assets)
-            {
-                if (veryRandom)
-                {
-                    int index = random.Next(0, setTo.Count);
-                    a.EnemyType = setTo[index];
-                    a.EnemyFlags.FlagValueInt = 12;
-                    a.Unknown5C = 0;
-                    a.Unknown60 = 0;
-                    a.Unknown64 = 0;
-                    a.Unknown68 = 0;
-                }
-                else
-                {
-                    int index = random.Next(0, altSetTo.Count);
-                    a.EnemyType = altSetTo[index];
-                    altSetTo.RemoveAt(index);
-                }
-                ImportDynaEnemyTypes(a.EnemyType, false);
-            }
-
-            return assets.Count != 0;
         }
 
         public void ImportDynaEnemyTypes(EnemyStandardType v, bool unimport)
@@ -1620,27 +1235,6 @@ namespace IndustrialPark.Randomizer
                 ProgUnimportHip("Enemies", hipFileName);
             else
                 ProgImportHip("Enemies", hipFileName);
-        }
-
-        private bool ShuffleCombatArenas(int combatMin, int combatMax)
-        {
-            switch (LevelName)
-            {
-                case "am01":
-                case "am02":
-                case "am03":
-                    short count1 = (short)random.Next(combatMin, combatMax + 1);
-                    short count2 = (short)random.Next(combatMin, combatMax + 1);
-                    short count3 = (short)random.Next(combatMin, combatMax + 1);
-                    GetAsset<AssetCNTR>(new AssetID("WAVE_1_COUNTER_01")).Count = count1;
-                    GetAsset<AssetCNTR>(new AssetID("WAVE_1_DONE_COUNTER_01")).Count = count1;
-                    GetAsset<AssetCNTR>(new AssetID("WAVE_2_COUNTER_01")).Count = count2;
-                    GetAsset<AssetCNTR>(new AssetID("WAVE_2_DONE_COUNTER_01")).Count = count2;
-                    GetAsset<AssetCNTR>(new AssetID("WAVE_3_COUNTER_01")).Count = count3;
-                    GetAsset<AssetCNTR>(new AssetID("WAVE_3_DONE_COUNTER_01")).Count = count3;
-                    return true;
-            }
-            return false;
         }
 
         private bool DisableCutscenes()
@@ -1945,32 +1539,6 @@ namespace IndustrialPark.Randomizer
             }
 
             return result;
-        }
-
-        private bool RandomizeBoulderSettings(RandomizerSettings settings)
-        {
-            float min = settings.boulderMin;
-            float max = settings.boulderMax;
-
-            List<AssetBOUL> assets = (from asset in assetRepository.Assets where asset.assetType == AssetType.Boulder select asset).Cast<AssetBOUL>().ToList();
-
-            foreach (AssetBOUL boul in assets)
-            {
-                boul.Gravity *= random.NextFloat(min, max);
-                boul.Mass *= random.NextFloat(min, max);
-                boul.BounceFactor *= random.NextFloat(min, max);
-                boul.Friction *= random.NextFloat(min, max);
-                boul.StartFriction *= random.NextFloat(min, max);
-                boul.MaxLinearVelocity *= random.NextFloat(min, max);
-                boul.MaxAngularVelocity *= random.NextFloat(min, max);
-                boul.Stickiness *= random.NextFloat(min, max);
-                boul.BounceDamp *= random.NextFloat(min, max);
-                boul.KillTimer *= random.NextFloat(min, max);
-                boul.InnerRadius *= random.NextFloat(min, max);
-                boul.OuterRadius *= random.NextFloat(min, max);
-            }
-
-            return assets.Count > 0;
         }
 
         public bool RandomizeSounds(bool mixTypes, bool scoobyBoot = false, bool limited = false)
@@ -2315,29 +1883,6 @@ namespace IndustrialPark.Randomizer
             sndi.Entries_SNDS = snds.ToArray();
 
             return true;
-        }
-
-        private bool RandomizeMovePointRadius(RandomizerSettings settings)
-        {
-            float min = settings.mvptMin;
-            float max = settings.mvptMax;
-
-            var assets = (from asset in assetRepository.Assets where asset.assetType == AssetType.MovePoint select asset).Cast<AssetMVPT>().ToList();
-
-            foreach (var mvpt in assets)
-            {
-                if (mvpt.ArenaRadius != -1)
-                    mvpt.ArenaRadius *= random.NextFloat(min, max);
-                if (mvpt.game != GameVersion.N100F)
-                {
-                    if (mvpt.ZoneRadius != -1)
-                        mvpt.ZoneRadius *= random.NextFloat(min, max);
-                    if (mvpt.Delay != -1)
-                        mvpt.Delay *= random.NextFloat(min, max);
-                }
-            }
-
-            return assets.Count != 0;
         }
 
         private bool MakeLevelInvisible()
@@ -2757,51 +2302,6 @@ namespace IndustrialPark.Randomizer
 
         public List<AssetPORT> ValidWarps(List<string> toSkip) => assetRepository.Assets.OfType<AssetPORT>().Where(port => !IsWarpToSameLevel(LevelName, port.DestinationLevel) && !PortInToSkip(Game, LevelName, port, toSkip)).ToList();
 
-        public List<string> GetWarpNames(List<string> toSkip) => ValidWarps(toSkip).Select(port => port.DestinationLevel).ToList();
-
-        public bool SetWarpNames(List<string> toSkip, ref List<string> warpNames, ref List<(string, string, string)> warpRandomizerOutput, HashSet<string> unique, ref Dictionary<string, List<string>> markerNames)
-        {
-            var warpsRandomizer = ValidWarps(toSkip);
-
-            foreach (AssetPORT port in warpsRandomizer)
-            {
-                if (ShouldFillWithUnique(warpNames))
-                    warpNames.AddRange(unique.OrderBy(x => x));
-
-                var localWarpNames = warpNames.Where(name => !IsWarpToSameLevel(LevelName, name)).ToList();
-                int index = random.Next(0, localWarpNames.Count);
-
-                warpRandomizerOutput.Add((LevelName.ToUpper(), port.DestinationLevel.ToUpper(), localWarpNames[index].ToUpper()));
-
-                port.DestinationLevel = localWarpNames[index];
-                port.Rotation = random.NextFloat(0f, 360f);
-                port.DestinationMarker = 0;
-
-                if (markerNames.TryGetValue(port.DestinationLevel.ToLower(), out var localMarkerNames))
-                {
-                    if (localMarkerNames.Count == 0 && Game == GameVersion.N100F)
-                        localMarkerNames.AddRange(GetMarkerNamesScooby(localWarpNames[index]));
-
-                    if (localMarkerNames.Count > 0)
-                    {
-                        var mrkrIndex = random.Next(0, localMarkerNames.Count);
-                        port.DestinationMarker = localMarkerNames[mrkrIndex];
-                        localMarkerNames.RemoveAt(mrkrIndex);
-                    }
-                }
-
-                warpNames.Remove(localWarpNames[index]);
-            }
-
-            if (Game == GameVersion.N100F && LevelName == "w026")
-            {
-                RemoveAsset(new AssetID("BLOCKER_SO"));
-                RemoveAsset(new AssetID("GUM_COND"));
-            }
-
-            return warpsRandomizer.Count != 0;
-        }
-
         public bool ShouldFillWithUnique(List<string> items)
         {
             if (items.Count == 0)
@@ -2888,28 +2388,6 @@ namespace IndustrialPark.Randomizer
             }
 
             group.Items = assetIDs.ToArray();
-
-            return true;
-        }
-
-        public bool MultiplyLODT(float value)
-        {
-            foreach (Asset a in assetRepository.Assets)
-                if (a is AssetLODT lodt && lodt.assetFileName != "lodt_doubled")
-                {
-                    lodt.assetFileName = "lodt_doubled";
-
-                    EntryLODT[] lodtEntries = lodt.Entries;
-                    foreach (var t in lodtEntries)
-                    {
-                        t.MaxDistance *= value;
-                        t.LOD1_MinDistance *= value;
-                        t.LOD2_MinDistance *= value;
-                        t.LOD3_MinDistance *= value;
-                    }
-
-                    lodt.Entries = lodtEntries;
-                }
 
             return true;
         }
