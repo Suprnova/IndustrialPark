@@ -20,12 +20,26 @@ namespace IndustrialPark.ArchiveEditors
     public partial class InternalModelEditor : InternalEditor
     {
         private readonly AsyncOperationRunner operationRunner = new();
+        private readonly AsyncProgressCoordinator progressCoordinator;
+        private readonly ModelPiptTableController piptController;
+        private readonly SingleEntryTableController<EntryLODT> lodtController;
+        private readonly ModelCollTableController collController;
+        private readonly SingleEntryTableController<EntrySHDW> shdwController;
 
         public InternalModelEditor(AssetRenderWareModel asset, ArchiveEditor archive) : base (asset, archive)
         {
             InitializeComponent();
+            progressCoordinator = WinFormsAsyncProgress.CreateCoordinator(this, operationRunner);
+            Func<TableAssetManager> getTableManager = () => archiveEditor.archive.TableManager;
+            piptController = new ModelPiptTableController(new TableManagerPiptAccess(getTableManager));
+            lodtController = new SingleEntryTableController<EntryLODT>(new TableManagerLodtAccess(getTableManager));
+            collController = new ModelCollTableController(new TableManagerCollAccess(getTableManager));
+            shdwController = new SingleEntryTableController<EntrySHDW>(new TableManagerShdwAccess(getTableManager));
+
             FormClosing += (_, _) =>
             {
+                progressCoordinator.Cancel();
+                progressCoordinator.Dispose();
                 operationRunner.Cancel();
                 operationRunner.Dispose();
             };
@@ -76,7 +90,7 @@ namespace IndustrialPark.ArchiveEditors
             SetupTexturesBox();
             if (asset.assetType == AssetType.Model)
             {
-                SetupPiptBox(currentPipeInfo);
+                SetupPiptBox(piptController.CurrentIndex);
                 SetupLodtBox();
                 SetupCollBox();
                 SetupShdwBox();
@@ -205,7 +219,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonImport_Click(object sender, EventArgs e)
         {
-            if (operationRunner.IsRunning)
+            if (progressCoordinator.IsRunning)
                 return;
 
             Enabled = false;
@@ -228,7 +242,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonExport_Click(object sender, EventArgs e)
         {
-            if (operationRunner.IsRunning)
+            if (progressCoordinator.IsRunning)
                 return;
 
             (bool ok, ExportFormatDescription format, string textureExtension) = ChooseTarget.GetTarget();
@@ -252,15 +266,9 @@ namespace IndustrialPark.ArchiveEditors
             string[] textureNames = exportTextures ? asset.Textures : null;
             var archive = archiveEditor.archive;
 
-            using var progressBar = new ProgressBar("Exporting Model", cancellable: true);
-            progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
-            progressBar.ReportProgress(OperationProgress.Indeterminate($"Exporting {asset.assetName}..."));
-            progressBar.Show(this);
-
-            Enabled = false;
-            try
-            {
-                await operationRunner.RunAsync(async (p, ct) =>
+            await progressCoordinator.RunAsync(
+                "Exporting Model",
+                async (p, ct) =>
                 {
                     ct.ThrowIfCancellationRequested();
 
@@ -279,23 +287,10 @@ namespace IndustrialPark.ArchiveEditors
                         string folderName = Path.GetDirectoryName(fileName);
                         TextureConverter.ExportTexturesAsPng([archive], textureNames, folderName);
                     }
-                }, progressBar.CreateProgress(), progressBar.CancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception ex)
-            {
-                if (!IsDisposed)
-                    MessageBox.Show($"Unable to export model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            finally
-            {
-                if (!progressBar.IsDisposed)
-                    progressBar.Close();
-                if (!IsDisposed)
-                    Enabled = true;
-            }
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate($"Exporting {asset.assetName}..."),
+                onError: ex => MessageBox.Show($"Unable to export model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         private void buttonMaterialEditor_Click(object sender, EventArgs e)
@@ -310,141 +305,92 @@ namespace IndustrialPark.ArchiveEditors
         }
 
 
-        private List<PipeInfo> pipeInfos = null;
-        private int currentPipeInfo = -1;
-
-        private void GetPipeInfos()
+        private void ApplyPiptViewState(PiptEditorViewState state)
         {
-            var pipt = archiveEditor.archive.TableManager.GetPIPT(false);
-            pipeInfos = new List<PipeInfo>();
-            if (pipt != null)
-                foreach (var pipeInfo in pipt.Entries)
-                    if (pipeInfo.Model == GetAssetID())
-                        pipeInfos.Add(pipeInfo);
+            if (state.CurrentEntry != null)
+            {
+                propertyGridPipeInfo.Enabled = state.PropertyGridEnabled;
+                var descriptor = DynamicTypeDescriptor.Create(state.CurrentEntry);
+                descriptor.RemoveProperty(nameof(PipeInfo.Model));
+                propertyGridPipeInfo.SelectedObject = descriptor;
+            }
+            else
+            {
+                propertyGridPipeInfo.SelectedObject = null;
+                propertyGridPipeInfo.Enabled = false;
+            }
+
+            labelPipeInfos.Text = state.CountLabel;
+            buttonArrowUp.Enabled = state.CanMoveUp;
+            buttonArrowDown.Enabled = state.CanMoveDown;
+            buttonDeletePipeInfo.Enabled = state.CanDelete;
         }
 
         private void SetupPiptBox(int index)
         {
-            GetPipeInfos();
-            if (pipeInfos.Count > 0 && index > -1 && index < pipeInfos.Count)
-            {
-                propertyGridPipeInfo.Enabled = true;
-                var descriptor = DynamicTypeDescriptor.Create(pipeInfos[index]);
-                descriptor.RemoveProperty(nameof(PipeInfo.Model));
-                propertyGridPipeInfo.SelectedObject = descriptor;
-                currentPipeInfo = index;
-                labelPipeInfos.Text = $"{index + 1}/{pipeInfos.Count} entries";
-            }
-            else
-            {
-                currentPipeInfo = -1;
-                labelPipeInfos.Text = $"0/0 entries";
-                propertyGridPipeInfo.SelectedObject = null;
-                propertyGridPipeInfo.Enabled = false;
-            }
-            SetupArrowVisibility();
+            ApplyPiptViewState(piptController.Select(GetAssetID(), index));
         }
 
         private void buttonCreatePipeInfo_Click(object sender, EventArgs e)
         {
             archiveEditor.BeginTransaction();
-
-            var pipt = archiveEditor.archive.TableManager.GetPIPT(true);
-            var entry = PipeInfo.Create(asset.game);
-            entry.Model = GetAssetID();
-            entry.SetGame(asset.game);
-            pipt.AddEntry(entry);
-
-            SetupPiptBox(pipeInfos.Count);
-
-            pipt.InvokePropertyChanged(false);
+            ApplyPiptViewState(piptController.CreateEntry(GetAssetID(), asset.game));
             archiveEditor.EndTransaction();
         }
 
         private void buttonDeletePipeInfo_Click(object sender, EventArgs e)
         {
-            if (pipeInfos.Count > 0 && currentPipeInfo > -1 && currentPipeInfo < pipeInfos.Count)
+            archiveEditor.BeginTransaction();
+            try
             {
-                archiveEditor.BeginTransaction();
-
-                pipeInfos.RemoveAt(currentPipeInfo);
-                var pipt = archiveEditor.archive.TableManager.GetPIPT();
-                pipt.RemoveEntry(GetAssetID());
-                pipt.AddEntries(pipeInfos);
-                SetupPiptBox(currentPipeInfo < 1 ? 0 : currentPipeInfo - 1);
-
-                pipt.InvokePropertyChanged(false);
+                if (piptController.TryDeleteCurrent(GetAssetID(), out PiptEditorViewState state))
+                    ApplyPiptViewState(state);
+            }
+            finally
+            {
                 archiveEditor.EndTransaction();
             }
         }
 
-        private void SetupArrowVisibility()
-        {
-            buttonArrowUp.Enabled = currentPipeInfo != 0;
-            buttonArrowDown.Enabled = currentPipeInfo < pipeInfos.Count - 1;
-            buttonDeletePipeInfo.Enabled = pipeInfos.Any();
-        }
-
         private void buttonArrowUp_Click(object sender, EventArgs e)
         {
-            SetupPiptBox(currentPipeInfo - 1);
+            ApplyPiptViewState(piptController.MoveUp(GetAssetID()));
         }
 
         private void buttonArrowDown_Click(object sender, EventArgs e)
         {
-            SetupPiptBox(currentPipeInfo + 1);
+            ApplyPiptViewState(piptController.MoveDown(GetAssetID()));
         }
 
         private void propertyGridPipeInfo_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
         {
-            var pipt = archiveEditor.archive.TableManager.GetPIPT();
-            pipt.RemoveEntry(GetAssetID());
-            pipt.AddEntries(pipeInfos);
-            pipt.InvokePropertyChanged(true);
+            piptController.NotifyEntryModified(GetAssetID());
+        }
+
+        private void ApplyLodtViewState(SingleEntryTableViewState<EntryLODT> state)
+        {
+            buttonCreateLevelOfDetail.Text = state.ActionButtonText;
+            propertyGridLevelOfDetail.Enabled = state.PropertyGridEnabled;
+            propertyGridLevelOfDetail.SelectedObject = state.HasEntry ? new LodtWrapper(state.Entry) : null;
         }
 
         private void SetupLodtBox()
         {
-            var lodt = archiveEditor.archive.TableManager.GetLODT();
-            if (lodt != null)
-            {
-                foreach (var entry in lodt.Entries)
-                    if (entry.BaseModel == GetAssetID())
-                    {
-                        buttonCreateLevelOfDetail.Text = "Remove";
-                        propertyGridLevelOfDetail.Enabled = true;
-                        propertyGridLevelOfDetail.SelectedObject = new LodtWrapper(entry);
-                        return;
-                    }
-            }
-            propertyGridLevelOfDetail.SelectedObject = null;
-            propertyGridLevelOfDetail.Enabled = false;
+            ApplyLodtViewState(lodtController.Refresh(GetAssetID()));
         }
 
         private void buttonCreateLevelOfDetail_Click(object sender, EventArgs e)
         {
             archiveEditor.BeginTransaction();
-
-            var lodt = archiveEditor.archive.TableManager.GetLODT(true);
-            if (propertyGridLevelOfDetail.SelectedObject == null)
+            ApplyLodtViewState(lodtController.ToggleCreateOrRemove(GetAssetID(), () =>
             {
                 var entry = new EntryLODT(archiveEditor.archive.Game)
                 {
                     BaseModel = GetAssetID()
                 };
                 entry.SetGame(asset.game);
-                lodt.AddEntry(entry);
-                SetupLodtBox();
-            }
-            else
-            {
-                lodt.RemoveEntry(GetAssetID());
-                buttonCreateLevelOfDetail.Text = "Create";
-                propertyGridLevelOfDetail.SelectedObject = null;
-                propertyGridLevelOfDetail.Enabled = false;
-            }
-
-            lodt.InvokePropertyChanged(false);
+                return entry;
+            }));
             archiveEditor.EndTransaction();
         }
 
@@ -452,57 +398,34 @@ namespace IndustrialPark.ArchiveEditors
         {
             if (propertyGridLevelOfDetail.SelectedObject == null)
                 return;
-            var lodt = archiveEditor.archive.TableManager.GetLODT();
-            lodt.AddEntry(((LodtWrapper)propertyGridLevelOfDetail.SelectedObject).Entry);
-            lodt.InvokePropertyChanged(true);
+            lodtController.NotifyEntryModified();
+        }
+
+        private void ApplyCollViewState(SingleEntryTableViewState<EntryCOLL> state)
+        {
+            buttonCreateCollision.Text = state.ActionButtonText;
+            propertyGridCollision.Enabled = state.PropertyGridEnabled;
+            propertyGridCollision.SelectedObject = state.HasEntry ? new CollWrapper(state.Entry) : null;
+            buttonImportColl.Enabled = state.HasEntry;
         }
 
         private void SetupCollBox()
         {
-            buttonCreateCollision.Text = "Create";
-            buttonImportColl.Enabled = false;
-            var coll = archiveEditor.archive.TableManager.GetCOLL();
-            if (coll != null)
-            {
-                foreach (var entry in coll.Entries)
-                    if (entry.Model == GetAssetID())
-                    {
-                        buttonCreateCollision.Text = "Remove";
-                        propertyGridCollision.Enabled = true;
-                        propertyGridCollision.SelectedObject = new CollWrapper(entry);
-                        buttonImportColl.Enabled = true;
-                        return;
-                    }
-            }
-            propertyGridCollision.SelectedObject = null;
-            propertyGridCollision.Enabled = false;
+            ApplyCollViewState(collController.Refresh(GetAssetID()));
         }
 
         private void buttonCreateCollision_Click(object sender, EventArgs e)
         {
             archiveEditor.BeginTransaction();
-
-            var coll = archiveEditor.archive.TableManager.GetCOLL(true);
-            if (propertyGridCollision.SelectedObject == null)
+            ApplyCollViewState(collController.ToggleCreateOrRemove(GetAssetID(), () =>
             {
                 var entry = new EntryCOLL()
                 {
                     Model = GetAssetID()
                 };
                 entry.SetGame(asset.game);
-                coll.AddEntry(entry);
-                SetupCollBox();
-            }
-            else
-            {
-                coll.RemoveEntry(GetAssetID());
-                buttonCreateCollision.Text = "Create";
-                propertyGridCollision.SelectedObject = null;
-                propertyGridCollision.Enabled = false;
-                buttonImportColl.Enabled = false;
-            }
-
-            coll.InvokePropertyChanged(false);
+                return entry;
+            }));
             archiveEditor.EndTransaction();
         }
 
@@ -510,54 +433,33 @@ namespace IndustrialPark.ArchiveEditors
         {
             if (propertyGridCollision.SelectedObject == null)
                 return;
-            var coll = archiveEditor.archive.TableManager.GetCOLL();
-            coll.AddEntry(((CollWrapper)propertyGridCollision.SelectedObject).Entry);
-            coll.InvokePropertyChanged(true);
+            collController.NotifyEntryModified();
+        }
+
+        private void ApplyShdwViewState(SingleEntryTableViewState<EntrySHDW> state)
+        {
+            buttonCreateShadow.Text = state.ActionButtonText;
+            propertyGridShadow.Enabled = state.PropertyGridEnabled;
+            propertyGridShadow.SelectedObject = state.HasEntry ? new ShdwWrapper(state.Entry) : null;
         }
 
         private void SetupShdwBox()
         {
-            buttonCreateShadow.Text = "Create";
-            var shdw = archiveEditor.archive.TableManager.GetSHDW();
-            if (shdw != null)
-            {
-                foreach (var entry in shdw.Entries)
-                    if (entry.Model == GetAssetID())
-                    {
-                        buttonCreateShadow.Text = "Remove";
-                        propertyGridShadow.Enabled = true;
-                        propertyGridShadow.SelectedObject = new ShdwWrapper(entry);
-                        return;
-                    }
-            }
-            propertyGridShadow.SelectedObject = null;
-            propertyGridShadow.Enabled = false;
+            ApplyShdwViewState(shdwController.Refresh(GetAssetID()));
         }
 
         private void buttonCreateShadow_Click(object sender, EventArgs e)
         {
             archiveEditor.BeginTransaction();
-
-            var shdw = archiveEditor.archive.TableManager.GetSHDW(true);
-            if (propertyGridShadow.SelectedObject == null)
+            ApplyShdwViewState(shdwController.ToggleCreateOrRemove(GetAssetID(), () =>
             {
                 var entry = new EntrySHDW()
                 {
                     Model = GetAssetID()
                 };
                 entry.SetGame(asset.game);
-                shdw.AddEntry(entry);
-                SetupShdwBox();
-            }
-            else
-            {
-                shdw.RemoveEntry(GetAssetID());
-                buttonCreateShadow.Text = "Create";
-                propertyGridShadow.SelectedObject = null;
-                propertyGridShadow.Enabled = false;
-            }
-
-            shdw.InvokePropertyChanged(false);
+                return entry;
+            }));
             archiveEditor.EndTransaction();
         }
 
@@ -565,9 +467,7 @@ namespace IndustrialPark.ArchiveEditors
         {
             if (propertyGridShadow.SelectedObject == null)
                 return;
-            var shdw = archiveEditor.archive.TableManager.GetSHDW();
-            shdw.AddEntry(((ShdwWrapper)propertyGridShadow.SelectedObject).Entry);
-            shdw.InvokePropertyChanged(true);
+            shdwController.NotifyEntryModified();
         }
 
         private void checkBoxUseTemplates_CheckedChanged(object sender, EventArgs e)
@@ -596,48 +496,25 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buildCollTreeButton_Click(object sender, EventArgs e)
         {
-            if (operationRunner.IsRunning)
+            if (progressCoordinator.IsRunning)
                 return;
 
             byte[] originalData = asset.Data;
             GameVersion game = asset.game;
             bool isNative = asset.IsNativeData;
 
-            using var progressBar = new ProgressBar("Building Collision Tree", cancellable: true);
-            progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
-            progressBar.ReportProgress(OperationProgress.Indeterminate($"Building collision tree for {asset.assetName}..."));
-            progressBar.Show(this);
-
-            Enabled = false;
-            try
-            {
-                var (newData, _) = await operationRunner.RunAsync(
-                    (_, ct) => Task.FromResult(AssetRenderWareModel.BuildCollisionTreeData(originalData, game, isNative, cancellationToken: ct)),
-                    progressBar.CreateProgress(),
-                    progressBar.CancellationToken);
-
-                if (!IsDisposed)
+            await progressCoordinator.RunAsync(
+                "Building Collision Tree",
+                (_, ct) => Task.FromResult(AssetRenderWareModel.BuildCollisionTreeData(originalData, game, isNative, cancellationToken: ct)),
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate($"Building collision tree for {asset.assetName}..."),
+                onSuccess: result =>
                 {
-                    asset.Data = newData;
+                    asset.Data = result.Data;
                     SetupCollButton();
                     asset.InvokePropertyChanged(true);
-                }
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception ex)
-            {
-                if (!IsDisposed)
-                    MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-            }
-            finally
-            {
-                if (!progressBar.IsDisposed)
-                    progressBar.Close();
-                if (!IsDisposed)
-                    Enabled = true;
-            }
+                },
+                onError: ex => MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation));
         }
 
         private void removeCollPlgButton_Click(object sender, EventArgs e)
@@ -649,7 +526,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonImportColl_Click(object sender, EventArgs e)
         {
-            if (operationRunner.IsRunning)
+            if (progressCoordinator.IsRunning)
                 return;
 
             OpenFileDialog openFile = new OpenFileDialog()
@@ -663,70 +540,52 @@ namespace IndustrialPark.ArchiveEditors
             string fileName = openFile.FileName;
             RWVersion rwVersion = asset.RenderWareVersion;
 
-            using var progressBar = new ProgressBar("Importing Collision Model", cancellable: true);
-            progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
-            progressBar.ReportProgress(OperationProgress.Indeterminate($"Converting {Path.GetFileName(fileName)}..."));
-            progressBar.Show(this);
-
-            Enabled = false;
-            try
-            {
-                byte[] collBytes = await operationRunner.RunAsync((_, ct) =>
+            await progressCoordinator.RunAsync(
+                "Importing Collision Model",
+                (_, ct) =>
                 {
                     ct.ThrowIfCancellationRequested();
                     RWSection rwmodel = CreateCollDFFFromAssimp(fileName);
                     ct.ThrowIfCancellationRequested();
                     return Task.FromResult(rwmodel.GetBytes(rwVersion));
-                }, progressBar.CreateProgress(), progressBar.CancellationToken);
-
-                if (IsDisposed)
-                    return;
-
-                archiveEditor.BeginTransaction();
-                try
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate($"Converting {Path.GetFileName(fileName)}..."),
+                onSuccess: collBytes =>
                 {
-                    var ac = archiveEditor.archive;
-                    string collName = asset.assetName + "_COLL";
-                    var collModel = new AssetMODL(collName, collBytes);
+                    archiveEditor.BeginTransaction();
+                    try
+                    {
+                        var ac = archiveEditor.archive;
+                        string collName = asset.assetName + "_COLL";
+                        var collModel = new AssetMODL(collName, collBytes);
 
-                    ac.AddNewAsset(collModel, ac.GetOrCreateLayerOfType(LayerType.Model));
+                        ac.AddNewAsset(collModel, ac.GetOrCreateLayerOfType(LayerType.Model));
 
-                    var coll = ac.TableManager.GetCOLL();
-                    foreach (var item in coll.Entries)
-                        if (item.Model == asset.assetID)
-                        {
-                            if (item.CollisionModel != 0 && ac.ContainsAsset(item.CollisionModel))
-                                ac.RemoveAsset(item.CollisionModel);
-                            item.CollisionModel = collModel.assetID;
-                            propertyGridCollision.SelectedObject = new CollWrapper(item);
-                        }
-                    asset.RemoveCollisionTree();
+                        CollImportUpdateResult collUpdate = collController.ApplyImportedCollisionModel(
+                            asset.assetID,
+                            collModel.assetID,
+                            previousCollId =>
+                            {
+                                if (ac.ContainsAsset(previousCollId))
+                                    ac.RemoveAsset(previousCollId);
+                            });
 
-                    archiveEditor.PopulateAssetListAndComboBox();
+                        if (collUpdate.Updated)
+                            ApplyCollViewState(collUpdate.ViewState);
 
-                    asset.InvokePropertyChanged(false);
-                    coll.InvokePropertyChanged(false);
-                }
-                finally
-                {
-                    archiveEditor.EndTransaction();
-                }
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception ex)
-            {
-                if (!IsDisposed)
-                    MessageBox.Show($"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            finally
-            {
-                if (!progressBar.IsDisposed)
-                    progressBar.Close();
-                if (!IsDisposed)
-                    Enabled = true;
-            }
+                        asset.RemoveCollisionTree();
+
+                        archiveEditor.PopulateAssetListAndComboBox();
+
+                        asset.InvokePropertyChanged(false);
+                    }
+                    finally
+                    {
+                        archiveEditor.EndTransaction();
+                    }
+                },
+                onError: ex => MessageBox.Show($"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         private void numericHighlightAtomic_ValueChanged(object sender, EventArgs e)

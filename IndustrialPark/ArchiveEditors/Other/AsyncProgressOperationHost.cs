@@ -27,8 +27,8 @@ public sealed class AsyncProgressOperationHost : IDisposable
     private readonly AsyncOperationRunner runner;
     private readonly bool ownsRunner;
     private readonly Action<bool> setUiEnabled;
-    private readonly Func<string, bool, IAsyncProgressBar> createProgressBar;
     private readonly Func<bool> isExternalBusy;
+    private readonly AsyncProgressCoordinator coordinator;
 
     private int activeGate;
     private bool disposed;
@@ -51,18 +51,21 @@ public sealed class AsyncProgressOperationHost : IDisposable
         }
 
         this.setUiEnabled = setUiEnabled;
-        this.createProgressBar = createProgressBar;
         this.isExternalBusy = isExternalBusy;
+        coordinator = new AsyncProgressCoordinator(
+            host: setUiEnabled != null ? new CallbackProgressHost(setUiEnabled) : null,
+            dialogFactory: createProgressBar != null ? new ProgressBarDialogFactoryAdapter(createProgressBar) : null,
+            sharedRunner: runner,
+            isExternalBusy: () => Volatile.Read(ref activeGate) != 0 || (this.isExternalBusy?.Invoke() ?? false));
     }
 
     public bool IsRunning =>
         Volatile.Read(ref activeGate) != 0 ||
-        runner.IsRunning ||
-        (isExternalBusy?.Invoke() ?? false);
+        coordinator.IsRunning;
 
     public void Cancel()
     {
-        runner.Cancel();
+        coordinator.Cancel();
     }
 
     public Task<AsyncOperationOutcome<bool>> RunGuardedAsync(Func<Task> work)
@@ -140,66 +143,23 @@ public sealed class AsyncProgressOperationHost : IDisposable
         ArgumentNullException.ThrowIfNull(work);
         ObjectDisposedException.ThrowIf(disposed, this);
 
-        if (!TryEnterGate())
-            return new AsyncOperationOutcome<T>(Executed: false, Canceled: false, Result: default, Error: null);
+        AsyncProgressResult<T> result = await coordinator.RunAsync(
+            title,
+            work,
+            cancellable,
+            initialProgress,
+            cancellationToken);
 
-        IAsyncProgressBar progressBar = null;
-        EventHandler cancelHandler = null;
-        bool uiDisabled = false;
-
-        try
-        {
-            setUiEnabled?.Invoke(false);
-            uiDisabled = true;
-
-            IProgress<OperationProgress> progress = null;
-            if (createProgressBar != null)
-            {
-                progressBar = createProgressBar(title ?? string.Empty, cancellable);
-                if (progressBar != null)
-                {
-                    cancelHandler = (_, _) => runner.Cancel();
-                    progressBar.CancelRequested += cancelHandler;
-
-                    if (initialProgress != null)
-                        progressBar.ReportProgress(initialProgress);
-
-                    progressBar.Show();
-                    progress = progressBar.CreateProgress();
-                }
-            }
-
-            T result = await runner.RunAsync(work, progress, cancellationToken);
-            return new AsyncOperationOutcome<T>(Executed: true, Canceled: false, Result: result, Error: null);
-        }
-        catch (OperationCanceledException)
-        {
-            return new AsyncOperationOutcome<T>(Executed: true, Canceled: true, Result: default, Error: null);
-        }
-        catch (Exception ex)
-        {
-            return new AsyncOperationOutcome<T>(Executed: true, Canceled: false, Result: default, Error: ex);
-        }
-        finally
-        {
-            if (progressBar != null)
-            {
-                if (cancelHandler != null)
-                    progressBar.CancelRequested -= cancelHandler;
-                progressBar.Close();
-                progressBar.Dispose();
-            }
-
-            Volatile.Write(ref activeGate, 0);
-
-            if (uiDisabled)
-                setUiEnabled?.Invoke(true);
-        }
+        return new AsyncOperationOutcome<T>(
+            Executed: result.Executed,
+            Canceled: result.Canceled,
+            Result: result.Value,
+            Error: result.Error);
     }
 
     private bool TryEnterGate()
     {
-        if (runner.IsRunning || (isExternalBusy?.Invoke() ?? false))
+        if (coordinator.IsRunning)
             return false;
 
         return Interlocked.CompareExchange(ref activeGate, 1, 0) == 0;
@@ -211,7 +171,40 @@ public sealed class AsyncProgressOperationHost : IDisposable
             return;
 
         disposed = true;
+        coordinator.Dispose();
         if (ownsRunner)
             runner.Dispose();
+    }
+
+    private sealed class CallbackProgressHost(Action<bool> setUiEnabled) : IAsyncProgressHost
+    {
+        public bool IsDisposed => false;
+        public void SetEnabled(bool enabled) => setUiEnabled(enabled);
+    }
+
+    private sealed class ProgressBarDialogFactoryAdapter(Func<string, bool, IAsyncProgressBar> createProgressBar) : IProgressDialogFactory
+    {
+        public IProgressDialog Create(string title, bool cancellable)
+        {
+            IAsyncProgressBar bar = createProgressBar(title, cancellable);
+            return bar != null ? new ProgressBarDialogAdapter(bar) : null;
+        }
+    }
+
+    private sealed class ProgressBarDialogAdapter(IAsyncProgressBar bar) : IProgressDialog
+    {
+        public event EventHandler CancelRequested
+        {
+            add => bar.CancelRequested += value;
+            remove => bar.CancelRequested -= value;
+        }
+
+        public CancellationToken CancellationToken => bar.CancellationToken;
+        public bool IsDisposed => false;
+        public IProgress<OperationProgress> CreateProgress() => bar.CreateProgress();
+        public void ReportProgress(OperationProgress progress) => bar.ReportProgress(progress);
+        public void Show() => bar.Show();
+        public void Close() => bar.Close();
+        public void Dispose() => bar.Dispose();
     }
 }

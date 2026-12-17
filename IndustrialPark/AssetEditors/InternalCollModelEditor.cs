@@ -15,12 +15,16 @@ namespace IndustrialPark.ArchiveEditors
     public partial class InternalCollModelEditor : InternalEditor
     {
         private readonly AsyncOperationRunner operationRunner = new();
+        private readonly AsyncProgressCoordinator progressCoordinator;
 
         public InternalCollModelEditor(AssetRenderWareModel asset, ArchiveEditor archive) : base(asset, archive)
         {
             InitializeComponent();
+            progressCoordinator = WinFormsAsyncProgress.CreateCoordinator(this, operationRunner);
             FormClosing += (_, _) =>
             {
+                progressCoordinator.Cancel();
+                progressCoordinator.Dispose();
                 operationRunner.Cancel();
                 operationRunner.Dispose();
             };
@@ -36,7 +40,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void exportButton_Click(object sender, EventArgs e)
         {
-            if (operationRunner.IsRunning)
+            if (progressCoordinator.IsRunning)
                 return;
 
             (bool ok, ExportFormatDescription format, string textureExtension) = ChooseTarget.GetTarget();
@@ -56,43 +60,24 @@ namespace IndustrialPark.ArchiveEditors
             string fileName = a.FileName;
             byte[] assetData = asset.Data;
 
-            using var progressBar = new ProgressBar("Exporting Collision Model", cancellable: true);
-            progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
-            progressBar.ReportProgress(OperationProgress.Indeterminate($"Exporting {asset.assetName}..."));
-            progressBar.Show(this);
-
-            Enabled = false;
-            try
-            {
-                await operationRunner.RunAsync(async (_, ct) =>
+            await progressCoordinator.RunAsync(
+                "Exporting Collision Model",
+                async (_, ct) =>
                 {
                     ct.ThrowIfCancellationRequested();
                     if (format == null)
                         await File.WriteAllBytesAsync(fileName, assetData, ct).ConfigureAwait(false);
                     else
                         ExportAssimp(Path.ChangeExtension(fileName, format.FileExtension), ReadFileMethods.ReadRenderWareFile(assetData), true, format, textureExtension, Matrix.Identity);
-                }, progressBar.CreateProgress(), progressBar.CancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception ex)
-            {
-                if (!IsDisposed)
-                    MessageBox.Show($"Unable to export collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            finally
-            {
-                if (!progressBar.IsDisposed)
-                    progressBar.Close();
-                if (!IsDisposed)
-                    Enabled = true;
-            }
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate($"Exporting {asset.assetName}..."),
+                onError: ex => MessageBox.Show($"Unable to export collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         private async void importButton_Click(object sender, EventArgs e)
         {
-            if (operationRunner.IsRunning)
+            if (progressCoordinator.IsRunning)
                 return;
 
             OpenFileDialog openFile = new OpenFileDialog()
@@ -106,87 +91,44 @@ namespace IndustrialPark.ArchiveEditors
             string fileName = openFile.FileName;
             RWVersion rwVersion = asset.RenderWareVersion;
 
-            using var progressBar = new ProgressBar("Importing Collision Model", cancellable: true);
-            progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
-            progressBar.ReportProgress(OperationProgress.Indeterminate($"Converting {Path.GetFileName(fileName)}..."));
-            progressBar.Show(this);
-
-            Enabled = false;
-            try
-            {
-                byte[] newData = await operationRunner.RunAsync((_, ct) =>
+            await progressCoordinator.RunAsync(
+                "Importing Collision Model",
+                (_, ct) =>
                 {
                     ct.ThrowIfCancellationRequested();
                     return Task.FromResult(ReadFileMethods.ExportRenderWareFile(CreateCollDFFFromAssimp(fileName), rwVersion));
-                }, progressBar.CreateProgress(), progressBar.CancellationToken);
-
-                if (!IsDisposed)
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate($"Converting {Path.GetFileName(fileName)}..."),
+                onSuccess: newData =>
                 {
                     asset.Data = newData;
                     UpdateStats();
                     asset.InvokePropertyChanged(true);
-                }
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception ex)
-            {
-                if (!IsDisposed)
-                    MessageBox.Show($"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            finally
-            {
-                if (!progressBar.IsDisposed)
-                    progressBar.Close();
-                if (!IsDisposed)
-                    Enabled = true;
-            }
+                },
+                onError: ex => MessageBox.Show($"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         private async void buildCollTreeButton_Click(object sender, EventArgs e)
         {
-            if (operationRunner.IsRunning)
+            if (progressCoordinator.IsRunning)
                 return;
 
             byte[] originalData = asset.Data;
             GameVersion game = asset.game;
             bool isNative = asset.IsNativeData;
 
-            using var progressBar = new ProgressBar("Building Collision Tree", cancellable: true);
-            progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
-            progressBar.ReportProgress(OperationProgress.Indeterminate($"Building collision tree for {asset.assetName}..."));
-            progressBar.Show(this);
-
-            Enabled = false;
-            try
-            {
-                var (newData, _) = await operationRunner.RunAsync(
-                    (_, ct) => Task.FromResult(AssetRenderWareModel.BuildCollisionTreeData(originalData, game, isNative, cancellationToken: ct)),
-                    progressBar.CreateProgress(),
-                    progressBar.CancellationToken);
-
-                if (!IsDisposed)
+            await progressCoordinator.RunAsync(
+                "Building Collision Tree",
+                (_, ct) => Task.FromResult(AssetRenderWareModel.BuildCollisionTreeData(originalData, game, isNative, cancellationToken: ct)),
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate($"Building collision tree for {asset.assetName}..."),
+                onSuccess: result =>
                 {
-                    asset.Data = newData;
+                    asset.Data = result.Data;
                     asset.InvokePropertyChanged(true);
-                }
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception ex)
-            {
-                if (!IsDisposed)
-                    MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-            }
-            finally
-            {
-                if (!progressBar.IsDisposed)
-                    progressBar.Close();
-                if (!IsDisposed)
-                    Enabled = true;
-            }
+                },
+                onError: ex => MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation));
         }
 
         private void removeCollTreeButton_Click(object sender, EventArgs e)

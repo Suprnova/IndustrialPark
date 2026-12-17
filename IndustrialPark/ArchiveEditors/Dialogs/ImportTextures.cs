@@ -76,15 +76,11 @@ namespace IndustrialPark.ArchiveEditors
             bool transFix = a.checkBoxTransFix.Checked;
             bool overwrite = a.checkBoxOverwrite.Checked;
 
-            using var runner = new AsyncOperationRunner();
-            using var progressBar = new ProgressBar("Importing Textures", cancellable: true);
-            progressBar.CancelRequested += (_, _) => runner.Cancel();
-            progressBar.ReportProgress(OperationProgress.Indeterminate("Preparing texture import..."));
-            progressBar.Show(owner);
+            using var coordinator = WinFormsAsyncProgress.CreateDialogCoordinator(owner);
 
-            try
-            {
-                List<AssetRecord> records = await runner.RunAsync(async (progress, ct) =>
+            AsyncProgressResult<List<AssetRecord>> outcome = await coordinator.RunAsync(
+                "Importing Textures",
+                async (progress, ct) =>
                 {
                     List<AssetRecord> result = new List<AssetRecord>();
                     List<string> forBitmap = new List<string>();
@@ -139,24 +135,12 @@ namespace IndustrialPark.ArchiveEditors
                     }
 
                     return result;
-                }, progressBar.CreateProgress(), progressBar.CancellationToken);
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate("Preparing texture import..."),
+                onError: ex => MessageBox.Show($"Unable to import textures: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
 
-                return (records, overwrite);
-            }
-            catch (OperationCanceledException)
-            {
-                return (null, false);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Unable to import textures: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return (null, false);
-            }
-            finally
-            {
-                if (!progressBar.IsDisposed)
-                    progressBar.Close();
-            }
+            return outcome.Succeeded ? (outcome.Value, overwrite) : (null, false);
         }
 
         public static (List<AssetRecord> Records, bool overwrite) GetAssets(GameVersion game, Platform platform)

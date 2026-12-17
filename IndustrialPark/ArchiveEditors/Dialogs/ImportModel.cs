@@ -31,18 +31,12 @@ public partial class ImportModel : Form
         bool visibleSimps = a.checkBoxVisibleSimps.Checked;
         bool solidSimps = a.checkBoxSolidSimps.Checked;
 
-        using var runner = new AsyncOperationRunner();
-        using var progressBar = new ProgressBar("Importing Models", cancellable: true);
-        progressBar.CancelRequested += (_, _) => runner.Cancel();
-        progressBar.ReportProgress(OperationProgress.Create(0, filePaths.Count, "Preparing model import..."));
-        progressBar.Show(owner);
-
+        using var coordinator = WinFormsAsyncProgress.CreateDialogCoordinator(owner);
         var errors = new List<string>();
-        List<List<AssetRecord>> assetCollections;
 
-        try
-        {
-            assetCollections = await runner.RunAsync(async (progress, ct) =>
+        AsyncProgressResult<List<List<AssetRecord>>> outcome = await coordinator.RunAsync(
+            "Importing Models",
+            async (progress, ct) =>
             {
                 ReadFileMethods.treatStuffAsByteArray = false;
                 var collections = new List<List<AssetRecord>>();
@@ -113,17 +107,14 @@ public partial class ImportModel : Form
                 }
 
                 return collections;
-            }, progressBar.CreateProgress(), progressBar.CancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
+            },
+            cancellable: true,
+            initialProgress: OperationProgress.Create(0, filePaths.Count, "Preparing model import..."));
+
+        if (!outcome.Succeeded)
             return null;
-        }
-        finally
-        {
-            if (!progressBar.IsDisposed)
-                progressBar.Close();
-        }
+
+        List<List<AssetRecord>> assetCollections = outcome.Value;
 
         if (errors.Count > 0)
         {
@@ -156,15 +147,11 @@ public partial class ImportModel : Form
         string filePath = a.filePaths[0];
         ImportModelSettings settings = a.GetImportModelSettings();
 
-        using var runner = new AsyncOperationRunner();
-        using var progressBar = new ProgressBar("Importing Model", cancellable: true);
-        progressBar.CancelRequested += (_, _) => runner.Cancel();
-        progressBar.ReportProgress(OperationProgress.Indeterminate($"Converting {Path.GetFileName(filePath)}..."));
-        progressBar.Show(owner);
+        using var coordinator = WinFormsAsyncProgress.CreateDialogCoordinator(owner);
 
-        try
-        {
-            return await runner.RunAsync(async (_, ct) =>
+        AsyncProgressResult<byte[]> outcome = await coordinator.RunAsync(
+            "Importing Model",
+            async (_, ct) =>
             {
                 ct.ThrowIfCancellationRequested();
                 ReadFileMethods.treatStuffAsByteArray = false;
@@ -183,25 +170,16 @@ public partial class ImportModel : Form
                 }
 
                 return null;
-            }, progressBar.CreateProgress(), progressBar.CancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            return null;
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show($"Model could not be imported:\n{ex.Message}",
+            },
+            cancellable: true,
+            initialProgress: OperationProgress.Indeterminate($"Converting {Path.GetFileName(filePath)}..."),
+            onError: ex => MessageBox.Show(
+                $"Model could not be imported:\n{ex.Message}",
                 "Error Importing Model",
                 MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
-            return null;
-        }
-        finally
-        {
-            if (!progressBar.IsDisposed)
-                progressBar.Close();
-        }
+                MessageBoxIcon.Error));
+
+        return outcome.Succeeded ? outcome.Value : null;
     }
 
     private List<string> filePaths;
