@@ -213,7 +213,7 @@ public sealed class ArchiveEditorAssetHostWorkflowTests
         var baseHost = AssetHost.FromEvilHop(timer, GameVersion.BFBB, Platform.GameCube);
 
         var (baseInfo, baseLinks) = ArchiveEditor.FormatHostListInfo(baseHost);
-        Assert.Equal("", baseInfo);
+        Assert.Equal("Time: 0", baseInfo);
         Assert.Equal("1", baseLinks);
 
         // Mutate EvilHop links and re-format (simulating UpdateListView refresh)

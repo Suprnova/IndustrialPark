@@ -316,7 +316,9 @@ public sealed class SettingsAndProjectCoordinator
             {
                 hips.Add(session.CurrentFilePath);
                 platforms.Add(session.Platform);
-                hiddenAssets.AddRange(session.Assets.Where(a => a.isInvisible).Select(a => a.assetID));
+                hiddenAssets.AddRange((session.Hosts ?? Enumerable.Empty<AssetHost>())
+                    .Where(h => h != null && h.IsInvisible)
+                    .Select(h => h.AssetID));
             }
         }
 

@@ -59,7 +59,7 @@ public class NameRepository
     {
         archive.Subscriber.SubscribeToHostAdded((host) => {
             Add(host.AssetID, host.AssetName);
-            if (host.Game >= GameVersion.Incredibles && host.LegacyAsset != null && TryGetModelFileNameWithoutExtension(host.LegacyAsset, out var alias))
+            if (host.Game >= GameVersion.Incredibles && AssetHostDisplayMetadata.TryGetModelFileNameWithoutExtension(host, out var alias))
                 Add(new AssetID(alias), alias);
         });
 
@@ -67,28 +67,9 @@ public class NameRepository
             if (Persistent && isDisposing)
                 return;
             Remove(host.AssetID);
-            if (host.LegacyAsset != null && TryGetModelFileNameWithoutExtension(host.LegacyAsset, out var alias))
+            if (AssetHostDisplayMetadata.TryGetModelFileNameWithoutExtension(host, out var alias))
                 Remove(new AssetID(alias));
         });
-    }
-
-    private static bool TryGetModelFileNameWithoutExtension(Asset asset, out string fileNameWithoutExtension)
-    {
-        switch (asset)
-        {
-            case AssetMODL modl:
-                fileNameWithoutExtension = modl.fileNameWithoutExtension;
-                return !string.IsNullOrEmpty(fileNameWithoutExtension);
-            case AssetMINF minf:
-                fileNameWithoutExtension = minf.fileNameWithoutExtension;
-                return !string.IsNullOrEmpty(fileNameWithoutExtension);
-            case IAssetWithModel iawm:
-                fileNameWithoutExtension = iawm.fileNameWithoutExtension;
-                return !string.IsNullOrEmpty(fileNameWithoutExtension);
-            default:
-                fileNameWithoutExtension = null;
-                return false;
-        }
     }
 
     public static string PathToNameRepository => Path.Combine(MainForm.PathToUserFolder, "name_repository.json");
@@ -112,14 +93,22 @@ public class NameRepository
         }
     }
 
-    public void Reset()
+    public void Reset() => Reset(Program.ArchiveEditors.SelectMany(ae => ae.archive?.Hosts ?? []));
+
+    internal void Reset(IEnumerable<AssetHost> hosts)
     {
         Clear();
 
-        foreach (var host in Program.ArchiveEditors.SelectMany(ae => ae.archive?.Hosts ?? []))
+        if (hosts == null)
+            return;
+
+        foreach (var host in hosts)
         {
+            if (host == null)
+                continue;
+
             Add(host.AssetID, host.AssetName);
-            if (host.Game >= GameVersion.Incredibles && host.LegacyAsset != null && TryGetModelFileNameWithoutExtension(host.LegacyAsset, out var alias))
+            if (host.Game >= GameVersion.Incredibles && AssetHostDisplayMetadata.TryGetModelFileNameWithoutExtension(host, out var alias))
                 Add(new AssetID(alias), alias);
         }
     }
