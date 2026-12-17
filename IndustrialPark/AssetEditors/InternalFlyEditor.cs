@@ -1,6 +1,9 @@
+using EvilHop.Assets;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors
@@ -9,8 +12,16 @@ namespace IndustrialPark.ArchiveEditors
     {
         private readonly FlyPlaybackController playbackController = new();
 
-        public InternalFlyEditor(AssetFLY asset, ArchiveEditor archive) : base(asset, archive)
+        public InternalFlyEditor(AssetFLY asset, ArchiveEditor archive)
+            : this(ResolveAssetHost(asset, archive), archive)
         {
+        }
+
+        public InternalFlyEditor(AssetHost assetHost, ArchiveEditor archive) : base(assetHost, archive)
+        {
+            if (this.assetHost.EvilHopAsset is not FlyAsset && this.asset is not AssetFLY)
+                throw new ArgumentException("InternalFlyEditor requires a FlyAsset or AssetFLY host.", nameof(assetHost));
+
             InitializeComponent();
             UpdateListbox();
         }
@@ -20,11 +31,136 @@ namespace IndustrialPark.ArchiveEditors
             if (IsDisposed || Disposing)
                 return;
 
+            if (InvokeRequired)
+            {
+                if (!IsHandleCreated)
+                    return;
+                Invoke(RefreshPropertyGrid);
+                return;
+            }
+
             listBoxFlyEntries.Refresh();
             propertyGridSpecific.Refresh();
         }
 
-        private new AssetFLY asset => (AssetFLY)base.asset;
+        internal static FlyFrame[] ToFlyFrames(IList<FlyAsset.Key> keys)
+        {
+            if (keys == null || keys.Count == 0)
+                return Array.Empty<FlyFrame>();
+
+            var frames = new FlyFrame[keys.Count];
+            for (int i = 0; i < keys.Count; i++)
+            {
+                var key = keys[i];
+                frames[i] = new FlyFrame
+                {
+                    FrameNumber = key.Frame,
+                    CameraNormalizedRight = new WireVector(key.Right.X, key.Right.Y, key.Right.Z),
+                    CameraNormalizedUp = new WireVector(key.Up.X, key.Up.Y, key.Up.Z),
+                    CameraNormalizedBackward = new WireVector(key.At.X, key.At.Y, key.At.Z),
+                    CameraPosition = new WireVector(key.Position.X, key.Position.Y, key.Position.Z),
+                    ApertureX = key.Aperture.X,
+                    ApertureY = key.Aperture.Y,
+                    Focal = key.FocalLength,
+                };
+            }
+            return frames;
+        }
+
+        internal static List<FlyAsset.Key> ToFlyKeys(IEnumerable<FlyFrame> frames)
+        {
+            var keys = new List<FlyAsset.Key>();
+            if (frames == null)
+                return keys;
+
+            foreach (var frame in frames)
+            {
+                if (frame == null)
+                    continue;
+
+                keys.Add(new FlyAsset.Key
+                {
+                    Frame = Math.Max(0, frame.FrameNumber),
+                    Right = new Vector3(frame.CameraNormalizedRight.X, frame.CameraNormalizedRight.Y, frame.CameraNormalizedRight.Z),
+                    Up = new Vector3(frame.CameraNormalizedUp.X, frame.CameraNormalizedUp.Y, frame.CameraNormalizedUp.Z),
+                    At = new Vector3(frame.CameraNormalizedBackward.X, frame.CameraNormalizedBackward.Y, frame.CameraNormalizedBackward.Z),
+                    Position = new Vector3(frame.CameraPosition.X, frame.CameraPosition.Y, frame.CameraPosition.Z),
+                    Aperture = new Vector2(frame.ApertureX, frame.ApertureY),
+                    FocalLength = frame.Focal,
+                });
+            }
+            return keys;
+        }
+
+        internal FlyFrame[] GetFrames()
+        {
+            if (assetHost?.EvilHopAsset is FlyAsset evilFly)
+                return ToFlyFrames(evilFly.Keys);
+
+            if (base.asset is AssetFLY legacyFly)
+                return legacyFly.Frames ?? Array.Empty<FlyFrame>();
+
+            return Array.Empty<FlyFrame>();
+        }
+
+        internal void SaveFrames(IEnumerable<FlyFrame> frames, bool renumber = true)
+        {
+            var entries = new List<FlyFrame>();
+            int count = 0;
+            if (frames != null)
+            {
+                foreach (var entry in frames)
+                {
+                    if (entry == null)
+                        continue;
+                    if (renumber)
+                        entry.FrameNumber = count++;
+                    entries.Add(entry);
+                }
+            }
+
+            WriteFramesToHost(entries);
+            NotifyHostChanged();
+        }
+
+        internal int EditorFrameCount => listBoxFlyEntries.Items.Count;
+
+        private void WriteFramesToHost(IList<FlyFrame> entries)
+        {
+            if (assetHost?.EvilHopAsset is FlyAsset evilFly)
+            {
+                var keys = ToFlyKeys(entries);
+                evilFly.Keys.Clear();
+                foreach (var key in keys)
+                    evilFly.Keys.Add(key);
+            }
+            else if (base.asset is AssetFLY legacyFly)
+            {
+                legacyFly.Frames = entries is FlyFrame[] arr ? arr : [.. entries];
+            }
+        }
+
+        private void SyncListBoxFramesToHost()
+        {
+            if (assetHost?.EvilHopAsset is FlyAsset)
+            {
+                var entries = new List<FlyFrame>(listBoxFlyEntries.Items.Count);
+                foreach (FlyFrame entry in listBoxFlyEntries.Items)
+                    entries.Add(entry);
+                WriteFramesToHost(entries);
+                playbackController.Rebuild(entries);
+            }
+
+            NotifyHostChanged();
+        }
+
+        private void NotifyHostChanged()
+        {
+            if (assetHost?.EvilHopAsset is FlyAsset)
+                assetHost.NotifyAssetChanged(true);
+            else if (base.asset is AssetFLY legacyFly)
+                legacyFly.InvokePropertyChanged(true);
+        }
 
         protected override void OnAssetReplaced()
         {
@@ -46,7 +182,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void UpdateListbox()
         {
-            var frames = asset.Frames;
+            var frames = GetFrames();
             playbackController.Rebuild(frames);
 
             listBoxFlyEntries.BeginUpdate();
@@ -67,14 +203,10 @@ namespace IndustrialPark.ArchiveEditors
             int selectedIndex = listBoxFlyEntries.SelectedIndex;
 
             List<FlyFrame> entries = new List<FlyFrame>(listBoxFlyEntries.Items.Count);
-            var count = 0;
             foreach (FlyFrame entry in listBoxFlyEntries.Items)
-            {
-                entry.FrameNumber = count++;
                 entries.Add(entry);
-            }
-            asset.Frames = entries.ToArray();
-            asset.InvokePropertyChanged(true);
+
+            SaveFrames(entries, renumber: true);
 
             UpdateListbox();
 
@@ -116,7 +248,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void propertyGridSpecific_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
         {
-            asset.InvokePropertyChanged(true);
+            SyncListBoxFramesToHost();
         }
 
         private void buttonGetView_Click(object sender, EventArgs e)
@@ -127,7 +259,7 @@ namespace IndustrialPark.ArchiveEditors
             if (!SetFlyToView(flyFrame))
                 return;
 
-            asset.InvokePropertyChanged(true);
+            SyncListBoxFramesToHost();
         }
 
         private bool SetFlyToView(FlyFrame entry)

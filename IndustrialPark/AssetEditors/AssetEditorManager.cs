@@ -180,10 +180,20 @@ public class AssetEditorManager
             {
                 AssetRenderWareModel model when model.IsCollisionModel => new InternalCollModelEditor(model, ae),
                 AssetRenderWareModel model => new InternalModelEditor(model, ae),
-                AssetFLY fly => new InternalFlyEditor(fly, ae),
+                AssetFLY => new InternalFlyEditor(host, ae),
                 AssetRWTX rwtx => new InternalTextureEditor(rwtx, ae),
                 AssetSound sound => new InternalSoundEditor(sound, ae),
-                AssetTEXT text => new InternalTextEditor(text, ae),
+                AssetTEXT => new InternalTextEditor(host, ae),
+                _ => new InternalAssetEditor(host, ae),
+            };
+        }
+
+        if (host.EvilHopAsset != null)
+        {
+            return host.EvilHopAsset switch
+            {
+                EvilHop.Assets.TextAsset => new InternalTextEditor(host, ae),
+                EvilHop.Assets.FlyAsset => new InternalFlyEditor(host, ae),
                 _ => new InternalAssetEditor(host, ae),
             };
         }

@@ -65,6 +65,59 @@ namespace IndustrialPark.Assets
                 return converted;
             }
 
+            if (value is IList<ScriptAsset.ScriptEvent> scriptEvents)
+            {
+                LinkEditContext editContext = ResolveLinkContext(context, provider);
+                bool isBigEndian = editContext.IsBigEndian;
+                LinkType linkType = editContext.LinkType == LinkType.Normal
+                    ? (editContext.Game >= GameVersion.ROTU ? LinkType.TimedRotu : LinkType.Timed)
+                    : editContext.LinkType;
+                Link[] legacyLinks = ToIndustrialParkScriptLinks(scriptEvents, editContext.Game, linkType, isBigEndian);
+
+                var newLinks = linkEditorService.EditLinks(editContext.Game, legacyLinks, linkType, editContext.OwnerAssetID);
+                if (newLinks == null)
+                    return value;
+
+                List<ScriptAsset.ScriptEvent> converted = ToEvilHopScriptEvents(newLinks, scriptEvents, isBigEndian);
+                if (!scriptEvents.IsReadOnly)
+                {
+                    scriptEvents.Clear();
+                    foreach (var convertedEvent in converted)
+                        scriptEvents.Add(convertedEvent);
+                    return scriptEvents;
+                }
+
+                if (value is ScriptAsset.ScriptEvent[])
+                    return converted.ToArray();
+
+                return converted;
+            }
+
+            if (value is IList<ProgressScriptAsset.ProgressEvent> progressEvents)
+            {
+                LinkEditContext editContext = ResolveLinkContext(context, provider);
+                bool isBigEndian = editContext.IsBigEndian;
+                Link[] legacyLinks = ToIndustrialParkProgressLinks(progressEvents, editContext.Game, isBigEndian);
+
+                var newLinks = linkEditorService.EditLinks(editContext.Game, legacyLinks, LinkType.Progress, editContext.OwnerAssetID);
+                if (newLinks == null)
+                    return value;
+
+                List<ProgressScriptAsset.ProgressEvent> converted = ToEvilHopProgressEvents(newLinks, progressEvents, isBigEndian);
+                if (!progressEvents.IsReadOnly)
+                {
+                    progressEvents.Clear();
+                    foreach (var convertedEvent in converted)
+                        progressEvents.Add(convertedEvent);
+                    return progressEvents;
+                }
+
+                if (value is ProgressScriptAsset.ProgressEvent[])
+                    return converted.ToArray();
+
+                return converted;
+            }
+
             return value;
         }
 
@@ -158,6 +211,133 @@ namespace IndustrialPark.Assets
             return template.Params[index];
         }
 
+        private static Parameter GetTemplateParam(ImmutableArray<Parameter> parameters, int index)
+        {
+            if (parameters.IsDefault || index < 0 || index >= parameters.Length)
+                return null;
+            return parameters[index];
+        }
+
+        internal static Link[] ToIndustrialParkScriptLinks(IList<ScriptAsset.ScriptEvent> scriptEvents, GameVersion game, LinkType linkType, bool isBigEndian = false)
+        {
+            if (scriptEvents == null || scriptEvents.Count == 0)
+                return Array.Empty<Link>();
+
+            var result = new Link[scriptEvents.Count];
+            for (int i = 0; i < scriptEvents.Count; i++)
+            {
+                ScriptAsset.ScriptEvent source = scriptEvents[i];
+                var link = new Link(game) { LinkType = linkType };
+                if (source != null)
+                {
+                    link.Time = source.Time;
+                    link.TargetAsset = source.WidgetId.Value;
+                    link.EventSendID = unchecked((ushort)source.ParamEvent);
+                    link.Parameter1 = ParameterToUInt32(source.Param, 0, isBigEndian);
+                    link.Parameter2 = ParameterToUInt32(source.Param, 1, isBigEndian);
+                    link.Parameter3 = ParameterToUInt32(source.Param, 2, isBigEndian);
+                    link.Parameter4 = ParameterToUInt32(source.Param, 3, isBigEndian);
+                    link.ArgumentAsset = source.ParamWidgetId.Value;
+                    link.Enabled = source.Enabled;
+                }
+                result[i] = link;
+            }
+
+            return result;
+        }
+
+        internal static List<ScriptAsset.ScriptEvent> ToEvilHopScriptEvents(Link[] links, IList<ScriptAsset.ScriptEvent> originalEvents = null, bool isBigEndian = false)
+        {
+            var result = new List<ScriptAsset.ScriptEvent>(links?.Length ?? 0);
+            if (links == null)
+                return result;
+
+            for (int i = 0; i < links.Length; i++)
+            {
+                Link source = links[i];
+                if (source == null)
+                    continue;
+
+                ScriptAsset.ScriptEvent template = originalEvents != null && i < originalEvents.Count ? originalEvents[i] : null;
+                ImmutableArray<Parameter> templateParams = template?.Param ?? default;
+                result.Add(new ScriptAsset.ScriptEvent
+                {
+                    Time = source.Time,
+                    WidgetId = new AssetId((uint)source.TargetAsset),
+                    ParamEvent = source.EventSendID,
+                    Param = ImmutableArray.Create(
+                        UInt32ToParameter((uint)source.Parameter1, GetTemplateParam(templateParams, 0), isBigEndian),
+                        UInt32ToParameter((uint)source.Parameter2, GetTemplateParam(templateParams, 1), isBigEndian),
+                        UInt32ToParameter((uint)source.Parameter3, GetTemplateParam(templateParams, 2), isBigEndian),
+                        UInt32ToParameter((uint)source.Parameter4, GetTemplateParam(templateParams, 3), isBigEndian)),
+                    ParamWidgetId = new AssetId((uint)source.ArgumentAsset),
+                    Enabled = source.Enabled
+                });
+            }
+
+            return result;
+        }
+
+        internal static Link[] ToIndustrialParkProgressLinks(IList<ProgressScriptAsset.ProgressEvent> progressEvents, GameVersion game, bool isBigEndian = false)
+        {
+            if (progressEvents == null || progressEvents.Count == 0)
+                return Array.Empty<Link>();
+
+            var result = new Link[progressEvents.Count];
+            for (int i = 0; i < progressEvents.Count; i++)
+            {
+                ProgressScriptAsset.ProgressEvent source = progressEvents[i];
+                var link = new Link(game) { LinkType = LinkType.Progress };
+                if (source != null)
+                {
+                    link.Time = source.Percent;
+                    link.Flags = (int)source.Flags;
+                    link.TargetAsset = source.WidgetId.Value;
+                    link.EventSendID = unchecked((ushort)source.ParamEvent);
+                    link.Parameter1 = ParameterToUInt32(source.Param, 0, isBigEndian);
+                    link.Parameter2 = ParameterToUInt32(source.Param, 1, isBigEndian);
+                    link.Parameter3 = ParameterToUInt32(source.Param, 2, isBigEndian);
+                    link.Parameter4 = ParameterToUInt32(source.Param, 3, isBigEndian);
+                    link.ArgumentAsset = source.ParamWidgetId.Value;
+                }
+                result[i] = link;
+            }
+
+            return result;
+        }
+
+        internal static List<ProgressScriptAsset.ProgressEvent> ToEvilHopProgressEvents(Link[] links, IList<ProgressScriptAsset.ProgressEvent> originalEvents = null, bool isBigEndian = false)
+        {
+            var result = new List<ProgressScriptAsset.ProgressEvent>(links?.Length ?? 0);
+            if (links == null)
+                return result;
+
+            for (int i = 0; i < links.Length; i++)
+            {
+                Link source = links[i];
+                if (source == null)
+                    continue;
+
+                ProgressScriptAsset.ProgressEvent template = originalEvents != null && i < originalEvents.Count ? originalEvents[i] : null;
+                ImmutableArray<Parameter> templateParams = template?.Param ?? default;
+                result.Add(new ProgressScriptAsset.ProgressEvent
+                {
+                    Percent = source.Time,
+                    Flags = (ProgressScriptAsset.Behavior)source.Flags,
+                    WidgetId = new AssetId((uint)source.TargetAsset),
+                    ParamEvent = source.EventSendID,
+                    Param = ImmutableArray.Create(
+                        UInt32ToParameter((uint)source.Parameter1, GetTemplateParam(templateParams, 0), isBigEndian),
+                        UInt32ToParameter((uint)source.Parameter2, GetTemplateParam(templateParams, 1), isBigEndian),
+                        UInt32ToParameter((uint)source.Parameter3, GetTemplateParam(templateParams, 2), isBigEndian),
+                        UInt32ToParameter((uint)source.Parameter4, GetTemplateParam(templateParams, 3), isBigEndian)),
+                    ParamWidgetId = new AssetId((uint)source.ArgumentAsset)
+                });
+            }
+
+            return result;
+        }
+
         private static uint ParameterToUInt32(ImmutableArray<Parameter> parameters, int index, bool isBigEndian)
         {
             if (parameters.IsDefault || index < 0 || index >= parameters.Length)
@@ -209,14 +389,22 @@ namespace IndustrialPark.Assets
             if (instance is AssetHost host)
             {
                 bool isBigEndian = host.Platform.Endianness() == Endianness.Big;
-                if (host.LegacyAsset is AssetSCRP && propertyName == nameof(AssetSCRP.TimedLinks))
+                if ((host.LegacyAsset is AssetSCRP && propertyName == nameof(AssetSCRP.TimedLinks)) ||
+                    (host.EvilHopAsset is ScriptAsset && propertyName == nameof(ScriptAsset.Events)))
                     return new LinkEditContext(host.Game, host.Game >= GameVersion.ROTU ? LinkType.TimedRotu : LinkType.Timed, host.AssetID, isBigEndian);
 
-                if (host.LegacyAsset is AssetPGRS && propertyName == nameof(AssetPGRS.ProgressLinks))
+                if ((host.LegacyAsset is AssetPGRS && propertyName == nameof(AssetPGRS.ProgressLinks)) ||
+                    (host.EvilHopAsset is ProgressScriptAsset && propertyName == nameof(ProgressScriptAsset.Events)))
                     return new LinkEditContext(host.Game, LinkType.Progress, host.AssetID, isBigEndian);
 
                 return new LinkEditContext(host.Game, LinkType.Normal, host.AssetID, isBigEndian);
             }
+
+            if (instance is ScriptAsset evilScript && propertyName == nameof(ScriptAsset.Events))
+                return new LinkEditContext(GameVersion.BFBB, LinkType.Timed, evilScript.Id.Value);
+
+            if (instance is ProgressScriptAsset evilProgress && propertyName == nameof(ProgressScriptAsset.Events))
+                return new LinkEditContext(GameVersion.BFBB, LinkType.Progress, evilProgress.Id.Value);
 
             if (instance is EvilBaseAsset evilBase)
                 return new LinkEditContext(GameVersion.BFBB, LinkType.Normal, evilBase.Id.Value);

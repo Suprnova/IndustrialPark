@@ -1,3 +1,5 @@
+using EvilHop.Assets;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 
@@ -7,10 +9,18 @@ namespace IndustrialPark.ArchiveEditors
     {
         private bool suppressTextChanged;
 
-        public InternalTextEditor(AssetTEXT asset, ArchiveEditor archive) : base(asset, archive)
+        public InternalTextEditor(AssetTEXT asset, ArchiveEditor archive)
+            : this(ResolveAssetHost(asset, archive), archive)
         {
+        }
+
+        public InternalTextEditor(AssetHost assetHost, ArchiveEditor archive) : base(assetHost, archive)
+        {
+            if (this.assetHost.EvilHopAsset is not TextAsset && this.asset is not AssetTEXT)
+                throw new ArgumentException("InternalTextEditor requires a TextAsset or AssetTEXT host.", nameof(assetHost));
+
             InitializeComponent();
-            SetTextBoxValue(this.asset.Text);
+            SetTextBoxValue(GetText());
 
             if (!EnableAssetToolButtons)
             {
@@ -19,6 +29,59 @@ namespace IndustrialPark.ArchiveEditors
                 tableLayoutPanel1.RowCount = 1;
             }
         }
+
+        internal string GetText()
+        {
+            if (assetHost?.EvilHopAsset is TextAsset evilText)
+                return evilText.Text ?? string.Empty;
+
+            if (base.asset is AssetTEXT legacyText)
+                return legacyText.Text ?? string.Empty;
+
+            return string.Empty;
+        }
+
+        internal void ApplyTextEdit(string newText)
+        {
+            newText ??= string.Empty;
+
+            if (assetHost?.EvilHopAsset is TextAsset evilText)
+            {
+                if (evilText.Text == newText)
+                    return;
+
+                evilText.Text = newText;
+                suppressTextChanged = true;
+                try
+                {
+                    assetHost.NotifyAssetChanged(true);
+                }
+                finally
+                {
+                    suppressTextChanged = false;
+                }
+                return;
+            }
+
+            if (base.asset is AssetTEXT legacyText)
+            {
+                if (legacyText.Text == newText)
+                    return;
+
+                legacyText.Text = newText;
+                suppressTextChanged = true;
+                try
+                {
+                    legacyText.InvokePropertyChanged(true);
+                }
+                finally
+                {
+                    suppressTextChanged = false;
+                }
+            }
+        }
+
+        internal string EditorText => richTextBoxAssetText.Text;
 
         private void SetTextBoxValue(string value)
         {
@@ -48,7 +111,7 @@ namespace IndustrialPark.ArchiveEditors
 
             if (!suppressTextChanged)
             {
-                string targetText = asset.Text ?? string.Empty;
+                string targetText = GetText();
                 if (richTextBoxAssetText.Text != targetText)
                     SetTextBoxValue(targetText);
             }
@@ -56,11 +119,9 @@ namespace IndustrialPark.ArchiveEditors
             richTextBoxAssetText.Refresh();
         }
 
-        private new AssetTEXT asset => (AssetTEXT)base.asset;
-
         protected override void OnAssetReplaced()
         {
-            SetTextBoxValue(asset.Text);
+            SetTextBoxValue(GetText());
         }
 
         private void richTextBoxAssetText_TextChanged(object sender, EventArgs e)
@@ -68,20 +129,7 @@ namespace IndustrialPark.ArchiveEditors
             if (suppressTextChanged)
                 return;
 
-            string newText = richTextBoxAssetText.Text;
-            if (asset.Text == newText)
-                return;
-
-            asset.Text = newText;
-            suppressTextChanged = true;
-            try
-            {
-                asset.InvokePropertyChanged(true);
-            }
-            finally
-            {
-                suppressTextChanged = false;
-            }
+            ApplyTextEdit(richTextBoxAssetText.Text);
         }
     }
 }

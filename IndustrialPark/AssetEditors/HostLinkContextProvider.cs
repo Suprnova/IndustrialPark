@@ -1,3 +1,4 @@
+using EvilHop.Assets;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System.Collections.Generic;
@@ -26,14 +27,16 @@ internal sealed class HostLinkContextProvider : ILinkContextProvider
 
         bool isBigEndian = primaryHost.Platform.Endianness() == Endianness.Big;
 
-        if (primaryHost.LegacyAsset is AssetSCRP && propertyName == nameof(AssetSCRP.TimedLinks))
+        if ((primaryHost.LegacyAsset is AssetSCRP && propertyName == nameof(AssetSCRP.TimedLinks)) ||
+            (primaryHost.EvilHopAsset is ScriptAsset && propertyName == nameof(ScriptAsset.Events)))
             return new LinkEditContext(
                 primaryHost.Game,
                 primaryHost.Game >= GameVersion.ROTU ? LinkType.TimedRotu : LinkType.Timed,
                 primaryHost.AssetID,
                 isBigEndian);
 
-        if (primaryHost.LegacyAsset is AssetPGRS && propertyName == nameof(AssetPGRS.ProgressLinks))
+        if ((primaryHost.LegacyAsset is AssetPGRS && propertyName == nameof(AssetPGRS.ProgressLinks)) ||
+            (primaryHost.EvilHopAsset is ProgressScriptAsset && propertyName == nameof(ProgressScriptAsset.Events)))
             return new LinkEditContext(primaryHost.Game, LinkType.Progress, primaryHost.AssetID, isBigEndian);
 
         return new LinkEditContext(primaryHost.Game, LinkType.Normal, primaryHost.AssetID, isBigEndian);
