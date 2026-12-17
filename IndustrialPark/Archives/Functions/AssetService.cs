@@ -12,23 +12,39 @@ namespace IndustrialPark.Archives;
 
 public static class AssetService
 {
-    public static AssetRecord BuildAssetRecord(Asset asset, Platform platform) =>
-        new AssetRecord
+    public static AssetRecord BuildAssetRecord(Asset asset, Platform platform)
+    {
+        var data = asset.Serialize(platform.Endianness());
+        return new AssetRecord
         {
             AssetID = asset.assetID,
             AssetKind = asset.AssetKind,
-            Flags = asset.flags,
+            Flags = (AssetFlags)(uint)asset.flags,
             AssetName = asset.assetName,
             AssetFileName = asset.assetFileName,
             Checksum = asset.checksum,
             CustomAssetTypeCode = asset.assetType.IsKnownAssetType() ? null : asset.assetType.GetCode(),
-            Data = asset.Serialize(platform.Endianness()),
+            Data = data,
             Game = asset.game,
-            Platform = platform
+            Platform = platform,
+            FileSize = data.Length
         };
+    }
 
     public static Asset ConvertRecordToAsset(AssetRecord record, bool testBuild, out AssetError error) =>
         ConvertHeaderToAsset(ToAHDR(record), testBuild, out error, record.Game);
+
+    internal static bool TryParseLegacyAssetTypeOrdinal(int raw, out AssetKind kind)
+    {
+        if (Enum.IsDefined(typeof(HipHopFile.AssetType), raw))
+        {
+            kind = Mappers.HipHopFileEnumMapper.KindFromHipHop((HipHopFile.AssetType)raw);
+            return true;
+        }
+
+        kind = default;
+        return false;
+    }
 
     internal static Section_AHDR ToAHDR(AssetRecord record)
     {
@@ -37,14 +53,15 @@ public static class AssetService
         return new Section_AHDR(
             record.AssetID,
             hipType,
-            record.Flags,
-            new Section_ADBG(0, record.AssetName ?? "", record.AssetFileName ?? "", record.Checksum),
+            (AHDRFlags)(uint)record.Flags,
+            new Section_ADBG(record.Alignment, record.AssetName ?? "", record.AssetFileName ?? "", record.Checksum),
             data,
             Mappers.HipHopFileEnumMapper.ToHipHop(record.Game),
             Mappers.HipHopFileEnumMapper.ToHipHop(record.Platform))
         {
+            fileOffset = record.FileOffset,
             fileSize = data.Length,
-            plusValue = 0,
+            plusValue = record.PlusValue,
             customAssetTypeCode = record.CustomAssetTypeCode ?? customCode
         };
     }
@@ -54,7 +71,7 @@ public static class AssetService
         {
             AssetID = ahdr.assetID,
             AssetKind = Mappers.HipHopFileEnumMapper.KindFromAHDR(ahdr),
-            Flags = ahdr.flags,
+            Flags = (AssetFlags)(uint)ahdr.flags,
             AssetName = ahdr.ADBG?.assetName ?? "",
             AssetFileName = ahdr.ADBG?.assetFileName ?? "",
             Checksum = ahdr.ADBG?.checksum ?? 0,
@@ -63,7 +80,11 @@ public static class AssetService
             Game = gameOverride ?? Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.Game)
                 ?? throw new InvalidDataException($"Asset '{ahdr.ADBG?.assetName}' [{ahdr.assetID:X8}] has an unknown game."),
             Platform = Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.Platform)
-                ?? throw new InvalidDataException($"Asset '{ahdr.ADBG?.assetName}' [{ahdr.assetID:X8}] has an unknown platform.")
+                ?? throw new InvalidDataException($"Asset '{ahdr.ADBG?.assetName}' [{ahdr.assetID:X8}] has an unknown platform."),
+            Alignment = ahdr.ADBG?.alignment ?? 0,
+            FileOffset = ahdr.fileOffset,
+            FileSize = ahdr.data?.Length ?? ahdr.fileSize,
+            PlusValue = ahdr.plusValue
         };
 
     public static Asset ConvertHeaderToAsset(Section_AHDR AHDR, bool testBuild, out AssetError error, GameVersion? gameOverride = null)
@@ -512,19 +533,20 @@ public static class AssetService
         var result = new List<AssetClipboard>();
         foreach (Asset asset in assets)
         {
-            var AHDR = asset.BuildAHDR(sessionPlatform);
+            var record = BuildAssetRecord(asset, sessionPlatform);
 
             if (asset is AssetSound)
                 try
                 {
-                    AHDR.data = getSoundData(AHDR.assetID, AHDR.data);
+                    var soundData = getSoundData(record.AssetID, record.Data);
+                    record = record with { Data = soundData, FileSize = soundData?.Length ?? 0 };
                 }
                 catch (Exception e)
                 {
                     MessageBox.Show(e.Message + " The asset will be copied as it is.");
                 }
 
-            result.Add(new AssetClipboard(AHDR, asset is AssetJSP_INFO jspInfo ? jspInfo.JSP_AssetIDs : null, GetRWVersion(AHDR), asset.game));
+            result.Add(new AssetClipboard(record, asset is AssetJSP_INFO jspInfo ? jspInfo.JSP_AssetIDs : null, GetRWVersion(record), asset.game));
         }
         return result;
     }
@@ -546,28 +568,33 @@ public static class AssetService
 
         for (int i = 0; i < clipboard.Count; i++)
         {
-            Section_AHDR AHDR = clipboard[i].AHDR.ToAHDR();
+            AssetRecord record = clipboard[i].AHDR.ToAssetRecord();
 
-            var ahdrKind = Mappers.HipHopFileEnumMapper.KindFromAHDR(AHDR);
-            if (IsRenderWareStream(ahdrKind) && ChangeRWVersion.IsVersionMismatch(sessionPlatform, sessionGame, ahdrKind.AssetType, clipboard[i].rwVersion))
+            if (IsRenderWareStream(record.AssetKind) && ChangeRWVersion.IsVersionMismatch(sessionPlatform, sessionGame, record.AssetType, clipboard[i].rwVersion))
             {
-                AHDR.data = ChangeRWVersion.ChangeVersion(AHDR.ADBG.assetName, AHDR.data, ref targetVersion, ref rememberForAll);
+                var updatedData = ChangeRWVersion.ChangeVersion(record.AssetName, record.Data, ref targetVersion, ref rememberForAll);
+                record = record with { Data = updatedData, FileSize = updatedData?.Length ?? 0 };
             }
 
-            uint previousAssetID = AHDR.assetID;
+            uint previousAssetID = record.AssetID;
 
-            if (exists(AHDR.assetID))
+            if (exists(record.AssetID))
             {
                 if (isTemplate || !replaceExisting)
                 {
-                    AHDR.ADBG.assetName = GetUniqueAssetName(AHDR.ADBG.assetName, AHDR.assetID, false, false, exists);
-                    AHDR.assetID = new AssetID(AHDR.ADBG.assetName);
+                    string uniqueName = GetUniqueAssetName(record.AssetName, record.AssetID, false, false, exists);
+                    uint newAssetId = new AssetID(uniqueName);
+                    record = record with
+                    {
+                        AssetName = uniqueName,
+                        AssetID = newAssetId
+                    };
 
-                    referenceUpdate.Add(previousAssetID, AHDR.assetID);
+                    referenceUpdate.Add(previousAssetID, newAssetId);
                 }
             }
 
-            var asset = ConvertHeaderToAsset(AHDR, false, out _, clipboard[i].AHDR.game);
+            var asset = ConvertRecordToAsset(record, false, out _);
 
             if (asset is AssetJSP_INFO jspInfo)
                 jspInfo.JSP_AssetIDs = clipboard[i].jspExtraInfo;
@@ -603,12 +630,12 @@ public static class AssetService
         return result;
     }
 
-    public static AHDRFlags AHDRFlagsFromAssetType(AssetKind assetKind)
+    public static AssetFlags AssetFlagsFromAssetType(AssetKind assetKind)
     {
         if (assetKind.IsDynamic)
-            return AHDRFlags.SOURCE_VIRTUAL;
+            return AssetFlags.SourceVirtual;
         if (assetKind.IsJspInfo)
-            return AHDRFlags.SOURCE_VIRTUAL | AHDRFlags.READ_TRANSFORM;
+            return AssetFlags.SourceVirtual | AssetFlags.ReadTransform;
         return assetKind.AssetType switch
         {
             AssetType.AnimationList or AssetType.Boulder or AssetType.Button or AssetType.Camera or AssetType.Counter or AssetType.CollisionTable or
@@ -619,20 +646,23 @@ public static class AssetService
             AssetType.Pendulum or AssetType.PickupTable or AssetType.PipeInfoTable or AssetType.Pickup or AssetType.Platform or AssetType.Player or
             AssetType.Portal or AssetType.SoundFX or AssetType.SimpleShadowTable or AssetType.Shrapnel or AssetType.SimpleObject or AssetType.SoundInfo or
             AssetType.Surface or AssetType.Text or AssetType.Timer or AssetType.Trigger or AssetType.UI or AssetType.UIFont or
-            AssetType.Villain or AssetType.VillainProperties => AHDRFlags.SOURCE_VIRTUAL,
+            AssetType.Villain or AssetType.VillainProperties => AssetFlags.SourceVirtual,
 
-            AssetType.Cutscene or AssetType.Fly or AssetType.RawImage => AHDRFlags.SOURCE_FILE,
+            AssetType.Cutscene or AssetType.Fly or AssetType.RawImage => AssetFlags.SourceFile,
 
-            AssetType.Animation or AssetType.Credits or AssetType.Sound or AssetType.StreamingSound => AHDRFlags.SOURCE_FILE | AHDRFlags.WRITE_TRANSFORM,
+            AssetType.Animation or AssetType.Credits or AssetType.Sound or AssetType.StreamingSound => AssetFlags.SourceFile | AssetFlags.WriteTransform,
 
-            AssetType.BSP or AssetType.Model => AHDRFlags.SOURCE_FILE | AHDRFlags.READ_TRANSFORM,
+            AssetType.BSP or AssetType.Model => AssetFlags.SourceFile | AssetFlags.ReadTransform,
 
-            AssetType.AnimationTable or AssetType.JSP or AssetType.Texture or AssetType.StreamingTexture => AHDRFlags.SOURCE_VIRTUAL | AHDRFlags.READ_TRANSFORM,
+            AssetType.AnimationTable or AssetType.JSP or AssetType.Texture or AssetType.StreamingTexture => AssetFlags.SourceVirtual | AssetFlags.ReadTransform,
 
-            AssetType.LightKit => AHDRFlags.SOURCE_FILE | AHDRFlags.READ_TRANSFORM | AHDRFlags.WRITE_TRANSFORM,
-            _ => 0,
+            AssetType.LightKit => AssetFlags.SourceFile | AssetFlags.ReadTransform | AssetFlags.WriteTransform,
+            _ => AssetFlags.None,
         };
     }
+
+    public static AHDRFlags AHDRFlagsFromAssetType(AssetKind assetKind) =>
+        (AHDRFlags)(uint)AssetFlagsFromAssetType(assetKind);
 
     public static List<Asset> FindWhoTargets(uint assetID) =>
         [.. Program.ArchiveEditors.SelectMany(ae => ae.archive?.FindWhoTargets(assetID) ?? [])];
@@ -662,13 +692,13 @@ public static class AssetService
     /// </summary>
     /// <param name="ahdr"></param>
     /// <returns>RenderWare version if successful. Undefined if no data or invalid version. null if not a renderware asset</returns>
-    private static RWVersion? GetRWVersion(Section_AHDR ahdr)
+    private static RWVersion? GetRWVersion(AssetRecord record)
     {
-        if (IsRenderWareStream(Mappers.HipHopFileEnumMapper.KindFromAHDR(ahdr)))
+        if (IsRenderWareStream(record.AssetKind))
         {
-            if (ahdr.data.Length > 12)
+            if (record.Data != null && record.Data.Length > 12)
             {
-                RWVersion ver = new RWVersion(BitConverter.ToInt32(ahdr.data.Skip(8).Take(4).ToArray()));
+                RWVersion ver = new RWVersion(BitConverter.ToInt32(record.Data.Skip(8).Take(4).ToArray()));
                 return RWVersion.IsValidRange(ver) ? ver : RWVersion.Undefined;
             }
             return RWVersion.Undefined;

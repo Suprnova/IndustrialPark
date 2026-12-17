@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using IndustrialPark.Archives.Container;
 using System.Collections.Generic;
 
 namespace IndustrialPark.Archives;
@@ -23,10 +23,10 @@ public class Layer
         LayerName = layerName;
     }
 
-    public Section_LHDR BuildLHDR(GameVersion game) => new Section_LHDR()
+    public ArchiveLayerEntry ToLayerEntry() => new()
     {
-        layerType = LayerService.LayerTypeGenericToSpecific(Type, game),
-        assetIDlist = AssetIDs,
-        LDBG = new Section_LDBG(-1)
+        Type = Type,
+        AssetIds = AssetIDs,
+        DebugValue = -1
     };
 }

@@ -229,7 +229,7 @@ public class EvilHopCodecParityTests
 
         // 1. Commit fixture via EvilHop.Archive.OpenAssets() and read committed bytes via ReadAssets().
         byte[] evilHopBytes = CommitAndExtractBytes(fixture, game, platform);
-        Section_AHDR ahdr = CreateAhdrForIndustrialPark(fixture.Name, fixture.Id.Value, assetType, dynamicKind, evilHopBytes, game, platform);
+        Section_AHDR ahdr = AssetService.ToAHDR(CreateAssetRecordForIndustrialPark(fixture.Name, fixture.Id.Value, assetType, dynamicKind, evilHopBytes, game, platform));
 
         if (divergenceCategory.HasValue)
         {
@@ -343,10 +343,8 @@ public class EvilHopCodecParityTests
     private static EvilArchive CreateEmptyEvilHopArchive(GameVersion game, Platform platform)
     {
         var adapter = new EvilHopContainerAdapter();
-        var hipPlatform = HipHopFileEnumMapper.ToHipHop(platform);
-        var pack = ArchiveService.GeneratePACK(platform, game, new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc), "parity");
-        var dict = new Section_DICT();
-        var container = new ArchiveContainer(game, hipPlatform, pack, dict, new Section_HIPB());
+        var package = ArchiveService.GeneratePackage(platform, game, new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc), "parity");
+        var container = new ArchiveContainer(game, platform, package, [], [], hipb: new ArchiveHipbMetadata());
         byte[] emptyBytes = adapter.SaveToBytes(container, includeHipb: false);
 
         using var ms = new MemoryStream(emptyBytes);
@@ -363,24 +361,25 @@ public class EvilHopCodecParityTests
         Platform platform)
     {
         var adapter = new EvilHopContainerAdapter();
-        var hipPlatform = HipHopFileEnumMapper.ToHipHop(platform);
-        var pack = ArchiveService.GeneratePACK(platform, game, new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc), "parity");
-        var dict = new Section_DICT();
+        var package = ArchiveService.GeneratePackage(platform, game, new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc), "parity");
 
-        var ahdr = CreateAhdrForIndustrialPark(assetName, assetId, assetType, dynamicKind, payload, game, platform);
-        dict.ATOC.AHDRList.Add(ahdr);
-        dict.LTOC.LHDRList.Add(new Section_LHDR
+        var record = CreateAssetRecordForIndustrialPark(assetName, assetId, assetType, dynamicKind, payload, game, platform);
+        var assets = new List<AssetRecord> { record };
+        var layers = new List<ArchiveLayerEntry>
         {
-            layerType = LayerService.LayerTypeGenericToSpecific(LayerType.Default, game),
-            assetIDlist = [ahdr.assetID],
-            LDBG = new Section_LDBG(-1)
-        });
+            new()
+            {
+                Type = LayerType.Default,
+                AssetIds = [record.AssetID],
+                DebugValue = -1
+            }
+        };
 
-        var container = new ArchiveContainer(game, hipPlatform, pack, dict, new Section_HIPB());
+        var container = new ArchiveContainer(game, platform, package, assets, layers, hipb: new ArchiveHipbMetadata());
         return adapter.SaveToBytes(container, includeHipb: false);
     }
 
-    private static Section_AHDR CreateAhdrForIndustrialPark(
+    private static AssetRecord CreateAssetRecordForIndustrialPark(
         string assetName,
         uint assetId,
         AssetType assetType,
@@ -390,23 +389,23 @@ public class EvilHopCodecParityTests
         Platform platform)
     {
         var kind = dynamicKind.HasValue ? AssetKind.FromDynamic(dynamicKind.Value) : (AssetKind)assetType;
-        var hipType = HipHopFileEnumMapper.ToHipHop(kind, out string customCode);
-        var hipGame = HipHopFileEnumMapper.ToHipHop(game);
-        var hipPlatform = HipHopFileEnumMapper.ToHipHop(platform);
-        var flags = AssetService.AHDRFlagsFromAssetType(kind);
+        var flags = AssetService.AssetFlagsFromAssetType(kind);
 
-        return new Section_AHDR(
-            assetId,
-            hipType,
-            flags,
-            new Section_ADBG(0, assetName, "", 0),
-            payload,
-            hipGame,
-            hipPlatform)
+        return new AssetRecord
         {
-            fileSize = payload.Length,
-            plusValue = 0,
-            customAssetTypeCode = customCode
+            AssetID = assetId,
+            AssetKind = kind,
+            Flags = flags,
+            AssetName = assetName,
+            AssetFileName = "",
+            Checksum = 0,
+            Data = payload,
+            Game = game,
+            Platform = platform,
+            Alignment = 0,
+            FileOffset = 0,
+            FileSize = payload.Length,
+            PlusValue = 0
         };
     }
 

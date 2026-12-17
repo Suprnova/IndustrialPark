@@ -1,16 +1,18 @@
-using HipHopFile;
-using IndustrialPark.Archives.Mappers;
 using System;
-using HipAssetType = HipHopFile.AssetType;
-using HipPlatform = HipHopFile.Platform;
+using System.Buffers.Binary;
+using System.Collections.Generic;
 
 namespace IndustrialPark.Archives.Container;
 
 public class ArchiveContainer
 {
-    public Section_PACK PACK { get; set; }
-    public Section_DICT DICT { get; set; }
-    public Section_HIPB HIPB { get; set; }
+    public ArchivePackageMetadata Package { get; set; }
+    public List<AssetRecord> Assets { get; set; }
+    public List<ArchiveLayerEntry> Layers { get; set; }
+    public int AssetTableInf { get; set; }
+    public int LayerTableInf { get; set; }
+    public ArchiveHipbMetadata Hipb { get; set; }
+    public IReadOnlyList<ArchiveDiagnostic> Diagnostics { get; set; } = [];
 
     public GameVersion? Game
     {
@@ -18,45 +20,73 @@ public class ArchiveContainer
         set
         {
             field = value;
-            var hipGame = HipHopFileEnumMapper.ToHipHop(value);
-            foreach (var ahdr in DICT?.ATOC?.AHDRList ?? [])
-                ahdr.Game = hipGame;
+            if (Assets == null)
+                return;
+
+            for (int i = 0; i < Assets.Count; i++)
+                Assets[i] = Assets[i] with { Game = value };
         }
     }
 
-    public HipPlatform Platform
+    public Platform? Platform
     {
         get;
         set
         {
             var previous = field;
             field = value;
-            foreach (var ahdr in DICT?.ATOC?.AHDRList ?? [])
+            if (Assets == null)
+                return;
+
+            for (int i = 0; i < Assets.Count; i++)
             {
-                ahdr.Platform = value;
-                if (previous == HipPlatform.Unknown && value != HipPlatform.Unknown && ahdr.IsDyna && ahdr.data is { Length: >= 12 })
-                    ahdr.assetType = ResolveDynaAssetType(ahdr.data, value);
+                var record = Assets[i];
+                var updatedKind = record.AssetKind;
+                if (previous is null && value.HasValue && record.AssetKind.IsDynamic && record.Data is { Length: >= 12 })
+                {
+                    var dynaKind = ResolveDynamicKind(record.Data, value);
+                    updatedKind = new AssetKind(AssetType.Dynamic, dynaKind);
+                }
+
+                Assets[i] = record with
+                {
+                    Platform = value,
+                    AssetKind = updatedKind
+                };
             }
         }
     }
 
-    public ArchiveContainer(GameVersion? game, HipPlatform platform, Section_PACK pack, Section_DICT dict, Section_HIPB hipb)
+    public ArchiveContainer(
+        GameVersion? game,
+        Platform? platform,
+        ArchivePackageMetadata package,
+        List<AssetRecord> assets,
+        List<ArchiveLayerEntry> layers,
+        ArchiveHipbMetadata hipb = null,
+        int assetTableInf = 0,
+        int layerTableInf = 0,
+        IReadOnlyList<ArchiveDiagnostic> diagnostics = null)
     {
-        PACK = pack;
-        DICT = dict;
-        HIPB = hipb;
+        Package = package ?? new ArchivePackageMetadata();
+        Assets = assets ?? [];
+        Layers = layers ?? [];
+        AssetTableInf = assetTableInf;
+        LayerTableInf = layerTableInf;
+        Hipb = hipb ?? new ArchiveHipbMetadata();
+        Diagnostics = diagnostics ?? [];
         Game = game;
         Platform = platform;
     }
 
-    internal static HipAssetType ResolveDynaAssetType(byte[] data, HipPlatform platform)
+    internal static DynamicKind? ResolveDynamicKind(byte[] data, Platform? platform)
     {
         if (data == null || data.Length < 12)
-            return HipAssetType.CustomDyna;
+            return null;
 
-        uint hash = platform == HipPlatform.GameCube
-            ? BitConverter.ToUInt32([data[0xB], data[0xA], data[0x9], data[0x8]], 0)
-            : BitConverter.ToUInt32(data, 8);
-        return ((DynaType)hash).ToAssetType();
+        uint hash = platform == EvilHop.Common.Platform.GameCube
+            ? BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(8, 4))
+            : BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(8, 4));
+        return (DynamicKind)hash;
     }
 }

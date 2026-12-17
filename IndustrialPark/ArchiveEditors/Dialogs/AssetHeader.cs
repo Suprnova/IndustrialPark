@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using System;
 using System.IO;
@@ -63,10 +62,10 @@ namespace IndustrialPark.ArchiveEditors
             defaultColor = textBoxAssetID.BackColor;
 
             textBoxAssetID.Text = "0x" + record.AssetID.ToString("X8");
-            checkSourceFile.Checked = (record.Flags & AHDRFlags.SOURCE_FILE) != 0;
-            checkSourceVirtual.Checked = (record.Flags & AHDRFlags.SOURCE_VIRTUAL) != 0;
-            checkReadT.Checked = (record.Flags & AHDRFlags.READ_TRANSFORM) != 0;
-            checkWriteT.Checked = (record.Flags & AHDRFlags.WRITE_TRANSFORM) != 0;
+            checkSourceFile.Checked = (record.Flags & AssetFlags.SourceFile) != 0;
+            checkSourceVirtual.Checked = (record.Flags & AssetFlags.SourceVirtual) != 0;
+            checkReadT.Checked = (record.Flags & AssetFlags.ReadTransform) != 0;
+            checkWriteT.Checked = (record.Flags & AssetFlags.WriteTransform) != 0;
 
             assetID = record.AssetID;
             assetKind = record.AssetKind;
@@ -90,11 +89,11 @@ namespace IndustrialPark.ArchiveEditors
             var a = existing == null ? new AssetHeader() : new AssetHeader(existing);
             if (a.ShowDialog() == DialogResult.OK)
             {
-                AHDRFlags flags =
-                    (a.checkSourceFile.Checked ? AHDRFlags.SOURCE_FILE : 0) |
-                    (a.checkSourceVirtual.Checked ? AHDRFlags.SOURCE_VIRTUAL : 0) |
-                    (a.checkReadT.Checked ? AHDRFlags.READ_TRANSFORM : 0) |
-                    (a.checkWriteT.Checked ? AHDRFlags.WRITE_TRANSFORM : 0);
+                AssetFlags flags =
+                    (a.checkSourceFile.Checked ? AssetFlags.SourceFile : AssetFlags.None) |
+                    (a.checkSourceVirtual.Checked ? AssetFlags.SourceVirtual : AssetFlags.None) |
+                    (a.checkReadT.Checked ? AssetFlags.ReadTransform : AssetFlags.None) |
+                    (a.checkWriteT.Checked ? AssetFlags.WriteTransform : AssetFlags.None);
 
                 var resolvedKind = a.isCustomType
                     ? new AssetKind(EvilHopExtensions.AssetTypeFromCode(a.customTypeText.Text))
@@ -155,14 +154,14 @@ namespace IndustrialPark.ArchiveEditors
             }
             UpdateCustomTypeEditor();
 
-            AHDRFlags flags = isCustomType ? 0 : AssetService.AHDRFlagsFromAssetType(assetKind);
+            AssetFlags flags = isCustomType ? AssetFlags.None : AssetService.AssetFlagsFromAssetType(assetKind);
 
-            checkSourceFile.Checked = (flags & AHDRFlags.SOURCE_FILE) != 0;
-            checkSourceVirtual.Checked = (flags & AHDRFlags.SOURCE_VIRTUAL) != 0;
-            checkReadT.Checked = (flags & AHDRFlags.READ_TRANSFORM) != 0;
-            checkWriteT.Checked = (flags & AHDRFlags.WRITE_TRANSFORM) != 0;
+            checkSourceFile.Checked = (flags & AssetFlags.SourceFile) != 0;
+            checkSourceVirtual.Checked = (flags & AssetFlags.SourceVirtual) != 0;
+            checkReadT.Checked = (flags & AssetFlags.ReadTransform) != 0;
+            checkWriteT.Checked = (flags & AssetFlags.WriteTransform) != 0;
 
-            label1.Visible = flags == 0;
+            label1.Visible = flags == AssetFlags.None;
         }
 
         private void textBoxAssetID_TextChanged(object sender, EventArgs e)
@@ -204,7 +203,7 @@ namespace IndustrialPark.ArchiveEditors
             else
             {
                 assetName = textBoxAssetName.Text;
-                textBoxAssetID.Text = "0x" + Functions.BKDRHash(assetName).ToString("X8");
+                textBoxAssetID.Text = "0x" + AssetRecord.BKDRHash(assetName).ToString("X8");
             }
         }
 

@@ -259,8 +259,8 @@ public class EvilHopDirectUsageTests
     [Fact]
     public void AssetClipboardSerializesFourCCAndExplicitGamePlatformStringsAndReadsLegacyOrdinals()
     {
-        var ahdr = HipHopFileEnumMapper.CreateAHDR("test_simp", AssetType.SimpleObject, 0, [1, 2, 3], GameVersion.TSSM, Platform.PlayStation2);
-        var clipboard = new List<AssetClipboard> { new(ahdr, null, null, GameVersion.TSSM) };
+        var record = new AssetRecord("test_simp", AssetType.SimpleObject, AssetFlags.None, [1, 2, 3], GameVersion.TSSM, Platform.PlayStation2);
+        var clipboard = new List<AssetClipboard> { new(record, null, null, GameVersion.TSSM) };
         var json = JsonConvert.SerializeObject(clipboard);
 
         var arr = JArray.Parse(json);
@@ -327,7 +327,7 @@ public class EvilHopDirectUsageTests
         Assert.NotNull(legacyJspInfoRestored);
         Assert.Equal(AssetType.JSP, legacyJspInfoRestored[0].AHDR.assetType);
         Assert.True(legacyJspInfoRestored[0].AHDR.isJspInfo);
-        Assert.Equal(HipHopFile.AssetType.JSPInfo, legacyJspInfoRestored[0].AHDR.ToAHDR().assetType);
+        Assert.Equal(AssetKind.JspInfo, legacyJspInfoRestored[0].AHDR.ToAssetRecord().AssetKind);
     }
 
     [Fact]
@@ -410,7 +410,7 @@ public class EvilHopDirectUsageTests
         // Cross-game paste (e.g., BFBB -> Incredibles/N100F) must skip the RW version prompt even if rwVersion is mismatched.
         var crossGameClipboard = new List<AssetClipboard>
         {
-            new(clipboard[0].AHDR.ToAHDR(), clipboard[0].jspExtraInfo, RenderWareFile.RWVersion.Undefined, GameVersion.BFBB)
+            new(clipboard[0].AHDR.ToAssetRecord(), clipboard[0].jspExtraInfo, RenderWareFile.RWVersion.Undefined, GameVersion.BFBB)
         };
         var pastedCrossGame = AssetService.ClipboardToAssets(Platform.GameCube, GameVersion.Incredibles, false, true, _ => false, false, crossGameClipboard);
         Assert.Single(pastedCrossGame);

@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
@@ -201,18 +201,21 @@ public static class ArchiveModelTransformer
 
     public static uint ApplyBakeScaleLocal(Archive archive, Asset model, Vector3 scale)
     {
-        var AHDR = model.BuildAHDR(archive.Platform);
-        var newAssetName = AHDR.ADBG.assetName + $"_{scale.X:.0###########}_{scale.Y:.0###########}_{scale.Z:.0###########}";
-        var newAssetId = Functions.BKDRHash(newAssetName);
+        var record = AssetService.BuildAssetRecord(model, archive.Platform);
+        var newAssetName = record.AssetName + $"_{scale.X:.0###########}_{scale.Y:.0###########}_{scale.Z:.0###########}";
+        var newAssetId = AssetRecord.BKDRHash(newAssetName);
 
         if (!archive.ContainsAsset(newAssetId))
         {
-            AHDR.ADBG.assetName = newAssetName;
-            AHDR.assetID = newAssetId;
+            record = record with
+            {
+                AssetName = newAssetName,
+                AssetID = newAssetId
+            };
 
             var layerIndex = archive.GetLayerFromAssetID(model.assetID);
 
-            var newModel = archive.AddNewAsset(AHDR, layerIndex);
+            var newModel = archive.AddNewAsset(record, layerIndex);
             ((IAssetWithModel)newModel).ApplyScale(scale);
         }
 
@@ -252,18 +255,21 @@ public static class ArchiveModelTransformer
 
     public static uint ApplyBakeRotationLocal(Archive archive, AssetMODL model, float yaw, float pitch, float roll)
     {
-        var AHDR = model.BuildAHDR(archive.Platform);
-        var newAssetName = AHDR.ADBG.assetName + $"_{MathUtil.RadiansToDegrees(yaw):.0###########}_{MathUtil.RadiansToDegrees(pitch):.0###########}_{MathUtil.RadiansToDegrees(roll):.0###########}";
-        var newAssetId = Functions.BKDRHash(newAssetName);
+        var record = AssetService.BuildAssetRecord(model, archive.Platform);
+        var newAssetName = record.AssetName + $"_{MathUtil.RadiansToDegrees(yaw):.0###########}_{MathUtil.RadiansToDegrees(pitch):.0###########}_{MathUtil.RadiansToDegrees(roll):.0###########}";
+        var newAssetId = AssetRecord.BKDRHash(newAssetName);
 
         if (!archive.ContainsAsset(newAssetId))
         {
-            AHDR.ADBG.assetName = newAssetName;
-            AHDR.assetID = newAssetId;
+            record = record with
+            {
+                AssetName = newAssetName,
+                AssetID = newAssetId
+            };
 
             var layerIndex = archive.GetLayerFromAssetID(model.assetID);
 
-            var newModel = (AssetMODL)archive.AddNewAsset(AHDR, layerIndex);
+            var newModel = (AssetMODL)archive.AddNewAsset(record, layerIndex);
             newModel.ApplyRotation(yaw, pitch, roll);
         }
 

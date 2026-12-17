@@ -7,7 +7,7 @@ public interface IArchiveContainerAdapter
 {
     ArchiveContainer Load(string path, GameVersion? knownGame = null, Func<GameVersion?> resolveAmbiguousGame = null);
     ArchiveContainer Load(Stream stream, GameVersion? knownGame = null, Func<GameVersion?> resolveAmbiguousGame = null);
-    ArchiveContainer LoadFromIni(string iniPath);
+    ArchiveContainer LoadFromIni(string iniPath, Action<ArchiveDiagnostic> onDiagnostic = null);
     void Save(ArchiveContainer container, string path, bool includeHipb = true);
     void Save(ArchiveContainer container, Stream stream, bool includeHipb = true);
     byte[] SaveToBytes(ArchiveContainer container, bool includeHipb = true);
