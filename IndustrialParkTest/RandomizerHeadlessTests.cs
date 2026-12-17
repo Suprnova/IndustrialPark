@@ -57,12 +57,8 @@ public sealed class RandomizerHeadlessTests : IDisposable
             var outputPath = Path.Combine(tempRoot, outputName);
             archive.Save(outputPath);
 
-            // Round-trip through EvilHopContainerAdapter to verify container integrity.
-            var adapter = new EvilHopContainerAdapter();
-            var loaded = adapter.Load(outputPath, knownGame: GameVersion.BFBB);
-            Assert.NotEmpty(loaded.Assets);
-
-            return File.ReadAllBytes(outputPath);
+            // Round-trip through EvilHopContainerAdapter to verify container integrity and deterministic payload.
+            return ReadDeterministicArchiveSnapshot(outputPath, GameVersion.BFBB);
         }
 
         var seedA1 = RunOnce(12345, "out_a1.hip");
@@ -91,7 +87,9 @@ public sealed class RandomizerHeadlessTests : IDisposable
         archive1.Save(path1);
         archive2.Save(path2);
 
-        Assert.Equal(File.ReadAllBytes(path1), File.ReadAllBytes(path2));
+        Assert.Equal(
+            ReadDeterministicArchiveSnapshot(path1, GameVersion.BFBB),
+            ReadDeterministicArchiveSnapshot(path2, GameVersion.BFBB));
     }
 
     [Fact]
@@ -139,15 +137,12 @@ public sealed class RandomizerHeadlessTests : IDisposable
             Assert.True(File.Exists(warpsLogPath));
             Assert.True(File.Exists(settingsJsonPath));
 
-            var adapter = new EvilHopContainerAdapter();
             var savedArchives = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
             foreach (var relPath in new[] { Path.Combine("bb", "bb01.hip"), Path.Combine("jf", "jf01.hip"), Path.Combine("gl", "gl01.hip") })
             {
                 var fullPath = Path.Combine(destDir, relPath);
                 Assert.True(File.Exists(fullPath));
-                var loaded = adapter.Load(fullPath, knownGame: GameVersion.BFBB);
-                Assert.NotEmpty(loaded.Assets);
-                savedArchives[relPath] = File.ReadAllBytes(fullPath);
+                savedArchives[relPath] = ReadDeterministicArchiveSnapshot(fullPath, GameVersion.BFBB);
             }
 
             return (
@@ -402,7 +397,11 @@ public sealed class RandomizerHeadlessTests : IDisposable
         foreach (var asset in assets)
             staging.AddNewAsset(asset, layerIndex);
 
-        var records = staging.Assets.Select(asset => AssetService.BuildAssetRecord(asset, platform)).ToList();
+        var records = staging.Assets.Select(asset =>
+        {
+            asset.SetGame(game);
+            return AssetService.BuildAssetRecord(asset, platform);
+        }).ToList();
         var package = ArchiveService.GeneratePackage(
             platform,
             game,
@@ -432,6 +431,25 @@ public sealed class RandomizerHeadlessTests : IDisposable
                 : null);
 
         new EvilHopContainerAdapter().Save(container, path, includeHipb: includeHipb);
+    }
+
+    private static byte[] ReadDeterministicArchiveSnapshot(string path, GameVersion game)
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var container = adapter.Load(path, knownGame: game);
+        Assert.NotEmpty(container.Assets);
+
+        // Normalize PMOD modified timestamp so byte comparison is immune to wall-clock second boundaries.
+        var normalized = new ArchiveContainer(
+            game: container.Game,
+            platform: container.Platform,
+            package: container.Package with { ModifiedDate = 0 },
+            assets: container.Assets,
+            layers: container.Layers,
+            hipb: container.Hipb,
+            assetTableInf: container.AssetTableInf,
+            layerTableInf: container.LayerTableInf);
+        return adapter.SaveToBytes(normalized, includeHipb: true);
     }
 
     private sealed class RecordingProgressBar : IProgressBar
