@@ -1,6 +1,7 @@
-﻿using HipHopFile;
+using HipHopFile;
 using RenderWareFile;
 using SharpDX;
+using System.Collections.Generic;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets;
@@ -18,7 +19,7 @@ public class AssetJSP : AssetRenderWareModel, IRenderableAsset
     public void CalculateTransformation(SharpRenderer renderer)
     {
         if (model != null)
-            boundingBox = BoundingBox.FromPoints(model.vertexListG.ToArray());
+            boundingBox = model.ComputeBoundingBox();
     }
 
     public float GetDistanceFrom(Vector3 cameraPosition) => 0;
@@ -46,25 +47,77 @@ public class AssetJSP : AssetRenderWareModel, IRenderableAsset
         model?.RenderJsp(renderer, Matrix.Identity, isSelected, _dontDrawMeshNumber, nodeInfos, atomicIndex);
     }
 
-    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
+    public static float? RaycastAtomics(
+        Ray ray,
+        ref BoundingBox wholeBounds,
+        IReadOnlyList<Vector3> vertices,
+        IReadOnlyList<Triangle> triangles,
+        IReadOnlyList<RenderWareModelFile.AtomicBounds> atomicBounds)
     {
-        if (!ShouldDraw(renderer))
+        if (vertices == null || triangles == null || triangles.Count == 0)
+            return null;
+
+        if (!ray.Intersects(ref wholeBounds))
             return null;
 
         float? smallestDistance = null;
 
-        foreach (Triangle t in model.triangleList)
+        if (atomicBounds == null || atomicBounds.Count == 0)
         {
-            Vector3 v1 = model.vertexListG[t.vertex1];
-            Vector3 v2 = model.vertexListG[t.vertex2];
-            Vector3 v3 = model.vertexListG[t.vertex3];
+            for (int i = 0; i < triangles.Count; i++)
+            {
+                Triangle t = triangles[i];
+                Vector3 v1 = vertices[t.vertex1];
+                Vector3 v2 = vertices[t.vertex2];
+                Vector3 v3 = vertices[t.vertex3];
 
-            if (ray.Intersects(ref v1, ref v2, ref v3, out float distance))
-                if (smallestDistance == null || distance < smallestDistance)
-                    smallestDistance = distance;
+                if (ray.Intersects(ref v1, ref v2, ref v3, out float distance))
+                    if (!smallestDistance.HasValue || distance < smallestDistance.Value)
+                        smallestDistance = distance;
+            }
+
+            return smallestDistance;
+        }
+
+        for (int a = 0; a < atomicBounds.Count; a++)
+        {
+            var bounds = atomicBounds[a];
+            if (!bounds.HasGeometry || bounds.TriangleCount <= 0)
+                continue;
+
+            BoundingBox atomicBox = bounds.BoundingBox;
+            if (!ray.Intersects(ref atomicBox, out float boxDistance))
+                continue;
+
+            if (smallestDistance.HasValue && boxDistance > smallestDistance.Value)
+                continue;
+
+            int end = bounds.TriangleStart + bounds.TriangleCount;
+            if (end > triangles.Count)
+                end = triangles.Count;
+
+            for (int i = bounds.TriangleStart; i < end; i++)
+            {
+                Triangle t = triangles[i];
+                Vector3 v1 = vertices[t.vertex1];
+                Vector3 v2 = vertices[t.vertex2];
+                Vector3 v3 = vertices[t.vertex3];
+
+                if (ray.Intersects(ref v1, ref v2, ref v3, out float distance))
+                    if (!smallestDistance.HasValue || distance < smallestDistance.Value)
+                        smallestDistance = distance;
+            }
         }
 
         return smallestDistance;
+    }
+
+    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
+    {
+        if (!ShouldDraw(renderer) || model == null)
+            return null;
+
+        return RaycastAtomics(ray, ref boundingBox, model.vertexListG, model.triangleList, model.atomicBounds);
     }
 
     [Browsable(false)]

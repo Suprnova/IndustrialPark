@@ -1,4 +1,4 @@
-﻿using SharpDX;
+using SharpDX;
 using System.Collections.Generic;
 
 namespace IndustrialPark.Assets
@@ -45,17 +45,8 @@ namespace IndustrialPark.Assets
         public abstract float? GetIntersectionPosition(SharpRenderer renderer, Ray ray);
         public abstract void Draw(SharpRenderer renderer, bool isSelected);
 
-        public float GetDistanceFrom(Vector3 position)
-        {
-            float min = Vector3.Distance(position, _position);
-            float d;
-
-            foreach (var v in boundingBox.GetCorners())
-                if ((d = Vector3.Distance(position, v)) < min)
-                    min = d;
-
-            return min;
-        }
+        public float GetDistanceFrom(Vector3 position) =>
+            BoundingBoxMath.DistanceToBoundingBoxOrOrigin(position, in boundingBox, _position);
 
         public BoundingBox GetBoundingBox() => boundingBox;
 
