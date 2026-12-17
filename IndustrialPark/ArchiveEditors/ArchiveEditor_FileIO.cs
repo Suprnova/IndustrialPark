@@ -136,12 +136,10 @@ public partial class ArchiveEditor
     {
         DisposeArchive(true);
         var progressBar = new ProgressBar("Opening " + Path.GetFileName(fileName));
-        bool previousPause = Program.Renderer.Assets.PauseMatrixRecalculation;
+        var pauseScope = Program.Renderer?.Assets.BeginPauseMatrixRecalculation();
         try
         {
             progressBar.Show(this);
-
-            Program.Renderer.Assets.PauseMatrixRecalculation = true;
 
             var openResult = Archive.Open(fileName, new ArchiveOpenOptions
             {
@@ -161,7 +159,7 @@ public partial class ArchiveEditor
         }
         finally
         {
-            Program.Renderer.Assets.PauseMatrixRecalculation = previousPause;
+            pauseScope?.Dispose();
             OnEditorUpdate();
             progressBar.Close();
         }
@@ -178,8 +176,7 @@ public partial class ArchiveEditor
             return false;
 
         DisposeArchive(true);
-        bool previousPause = Program.Renderer.Assets.PauseMatrixRecalculation;
-        Program.Renderer.Assets.PauseMatrixRecalculation = true;
+        var pauseScope = Program.Renderer?.Assets.BeginPauseMatrixRecalculation();
 
         try
         {
@@ -191,7 +188,8 @@ public partial class ArchiveEditor
                     var progressAdapter = ArchiveIoCoordinator.CreateProgressBarAdapter(progress, ct, displayName);
                     var result = Archive.Open(fileName, new ArchiveOpenOptions
                     {
-                        Subscriptions = true,
+                        Subscriptions = false,
+                        PreDecodeTextures = true,
                         KnownPlatform = knownPlatform,
                         ResolveUnknownGame = () => InvokeOnUiThread(ChooseGame.GetGame),
                         ResolveUnknownPlatform = () => InvokeOnUiThread(ChoosePlatformDialog.GetPlatform),
@@ -205,10 +203,16 @@ public partial class ArchiveEditor
                 cancellationToken: cancellationToken);
 
             if (!outcome.Executed || outcome.Canceled)
+            {
+                outcome.Result?.PreDecodedTextures?.ReleaseBuffers();
+                outcome.Result?.Archive?.Dispose();
                 return false;
+            }
 
             if (outcome.Error != null)
             {
+                outcome.Result?.PreDecodedTextures?.ReleaseBuffers();
+                outcome.Result?.Archive?.Dispose();
                 if (showErrorDialog && !IsDisposed)
                     MessageBox.Show($"There was an error opening the archive: {outcome.Error.Message}");
                 return false;
@@ -216,6 +220,7 @@ public partial class ArchiveEditor
 
             if (IsDisposed)
             {
+                outcome.Result?.PreDecodedTextures?.ReleaseBuffers();
                 outcome.Result?.Archive?.Dispose();
                 return false;
             }
@@ -225,7 +230,7 @@ public partial class ArchiveEditor
         }
         finally
         {
-            Program.Renderer.Assets.PauseMatrixRecalculation = previousPause;
+            pauseScope?.Dispose();
             if (notifyEditorUpdate && !IsDisposed)
                 OnEditorUpdate();
         }
@@ -237,6 +242,17 @@ public partial class ArchiveEditor
             MessageBox.Show($"Expected: {mismatch.ExpectedVersion}\nGot: {mismatch.ActualVersion}\nAdditional data will be skipped", "Newer HIPB version detected", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
         archive = openResult.Archive;
+        archive.AttachSubscriptionsAndDisplay(openResult.PreDecodedTextures);
+
+        var textureErrors = openResult.PreDecodedTextures?.Errors;
+        if (textureErrors is { Count: > 0 })
+        {
+            string message = textureErrors.Count == 1
+                ? textureErrors[0].Message
+                : $"{textureErrors.Count} texture(s) could not be added to texture display:\n{string.Join("\n", textureErrors.Select(e => e.Message))}";
+            archive.Host.Prompts.ShowMessage(message, "Texture Display Error", ArchivePromptIcon.Warning);
+        }
+
         var errors = openResult.Errors.Where(e => !errorsToIgnore.Contains(e.reason)).ToList();
 
         if (errors.Count != 0)

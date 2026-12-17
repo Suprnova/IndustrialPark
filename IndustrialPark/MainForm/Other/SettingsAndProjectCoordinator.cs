@@ -94,6 +94,7 @@ public interface IProjectWorkspaceTarget
 
     void ClearTextures();
     bool PauseMatrixRecalculation { get; set; }
+    IDisposable BeginPauseMatrixRecalculation() => new LegacyPauseScope(this);
     void RecalculateAllMatrices();
     Task OpenArchiveAsync(string path, Platform? scoobyPlatform, bool showEditors, CancellationToken cancellationToken);
 
@@ -111,6 +112,26 @@ public interface IProjectWorkspaceTarget
     bool IsDrawingUI { get; set; }
 
     void SyncVisibilityUi();
+
+    private sealed class LegacyPauseScope : IDisposable
+    {
+        private IProjectWorkspaceTarget target;
+        private readonly bool previousPause;
+
+        public LegacyPauseScope(IProjectWorkspaceTarget target)
+        {
+            this.target = target;
+            previousPause = target.PauseMatrixRecalculation;
+            target.PauseMatrixRecalculation = true;
+        }
+
+        public void Dispose()
+        {
+            var current = Interlocked.Exchange(ref target, null);
+            if (current != null)
+                current.PauseMatrixRecalculation = previousPause;
+        }
+    }
 }
 
 public sealed class SettingsAndProjectCoordinator
@@ -339,8 +360,7 @@ public sealed class SettingsAndProjectCoordinator
             session?.CloseArchiveEditor();
 
         Func<string, bool> exists = fileExists ?? File.Exists;
-        bool previousPause = target.PauseMatrixRecalculation;
-        target.PauseMatrixRecalculation = true;
+        var pauseScope = target.BeginPauseMatrixRecalculation();
         try
         {
             List<string> hipPaths = project.hipPaths ?? [];
@@ -364,7 +384,7 @@ public sealed class SettingsAndProjectCoordinator
         }
         finally
         {
-            target.PauseMatrixRecalculation = previousPause;
+            pauseScope?.Dispose();
             if (!target.IsDisposed)
                 target.RecalculateAllMatrices();
         }

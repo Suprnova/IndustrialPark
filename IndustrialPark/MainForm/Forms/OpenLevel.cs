@@ -58,8 +58,7 @@ namespace IndustrialPark
                 toOpen.Add((((ListViewItem)item).Text, "Localization file", false));
 
             bool importSuccessful = true;
-            bool previousPause = Program.Renderer.Assets.PauseMatrixRecalculation;
-            Program.Renderer.Assets.PauseMatrixRecalculation = true;
+            var pauseScope = Program.Renderer.Assets.BeginPauseMatrixRecalculation();
             Enabled = false;
             try
             {
@@ -95,7 +94,7 @@ namespace IndustrialPark
             }
             finally
             {
-                Program.Renderer.Assets.PauseMatrixRecalculation = previousPause;
+                pauseScope.Dispose();
                 Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
                 if (!IsDisposed)
                     Enabled = true;

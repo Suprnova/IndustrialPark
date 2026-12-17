@@ -138,6 +138,16 @@ public class AssetRepository
 
     public bool HasWhoTargets(uint assetID) => Hosts.Any(host => host.HasReference(assetID));
 
+    internal void ReplayExisting()
+    {
+        foreach (var host in hostDictionary.Values.ToList())
+        {
+            if (host.LegacyAsset != null)
+                AssetAdded?.Invoke(host.LegacyAsset);
+            HostAdded?.Invoke(host);
+        }
+    }
+
     public void Dispose()
     {
         if (AssetRemoved != null)

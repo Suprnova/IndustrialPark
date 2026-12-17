@@ -371,6 +371,8 @@ public partial class MainForm
             set => Program.Renderer.Assets.PauseMatrixRecalculation = value;
         }
 
+        public IDisposable BeginPauseMatrixRecalculation() => Program.Renderer.Assets.BeginPauseMatrixRecalculation();
+
         public void RecalculateAllMatrices() => Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
 
         public Task OpenArchiveAsync(string path, Platform? scoobyPlatform, bool showEditors, CancellationToken cancellationToken) =>
