@@ -491,37 +491,38 @@ namespace IndustrialPark.ArchiveEditors
                 {
                     if (!groupBoxEventData.Enabled)
                         groupBoxEventData.Enabled = true;
-                    ProgramIsChangingStuff = true;
 
-                    Link assetEvent = (Link)listBoxLinks.Items[listBoxLinks.SelectedIndex];
-                    comboRecieveEvent.SelectedIndex = assetEvent.EventReceiveID;
-                    comboSendEvent.SelectedIndex = assetEvent.EventSendID;
+                    using (BeginUiMutation())
+                    {
+                        Link assetEvent = (Link)listBoxLinks.Items[listBoxLinks.SelectedIndex];
+                        comboRecieveEvent.SelectedIndex = LinkEditorState.ClampEventIndex(assetEvent.EventReceiveID, comboRecieveEvent.Items.Count);
+                        comboSendEvent.SelectedIndex = LinkEditorState.ClampEventIndex(assetEvent.EventSendID, comboSendEvent.Items.Count);
 
-                    textBoxTargetAsset.Text = GetAssetName(assetEvent.TargetAsset);
-                    textBoxArgumentAsset.Text = GetAssetName(assetEvent.ArgumentAsset);
+                        textBoxTargetAsset.Text = GetAssetName(assetEvent.TargetAsset);
+                        textBoxArgumentAsset.Text = GetAssetName(assetEvent.ArgumentAsset);
 
-                    if (linkType == LinkType.Progress)
-                        textBoxSourceCheckOrFlags.Text = assetEvent.Flags.ToString();
-                    else if (linkType == LinkType.TimedRotu)
-                        enabledcheckBox.Checked = assetEvent.Enabled;
-                    else if (linkType == LinkType.Normal)
-                        textBoxSourceCheckOrFlags.Text = GetAssetName(assetEvent.SourceCheckAsset);
-                    else
-                        textBoxSourceCheckOrFlags.Text = "";
+                        if (linkType == LinkType.Progress)
+                            textBoxSourceCheckOrFlags.Text = assetEvent.Flags.ToString();
+                        else if (linkType == LinkType.TimedRotu)
+                            enabledcheckBox.Checked = assetEvent.Enabled;
+                        else if (linkType == LinkType.Normal)
+                            textBoxSourceCheckOrFlags.Text = GetAssetName(assetEvent.SourceCheckAsset);
+                        else
+                            textBoxSourceCheckOrFlags.Text = "";
 
-                    numericUpDownTime.Value = (decimal)assetEvent.Time;
+                        numericUpDownTime.Value = LinkEditorState.ClampTimeValue(assetEvent.Time, numericUpDownTime.Minimum, numericUpDownTime.Maximum);
 
-                    if (GetAssetName(assetEvent.Parameter1).StartsWith("0x") &&
-                        GetAssetName(assetEvent.Parameter2).StartsWith("0x") &&
-                        GetAssetName(assetEvent.Parameter3).StartsWith("0x") &&
-                        GetAssetName(assetEvent.Parameter4).StartsWith("0x"))
-                        checkBoxHex.Checked = false;
-                    else
-                        checkBoxHex.Checked = true;
+                        if (GetAssetName(assetEvent.Parameter1).StartsWith("0x") &&
+                            GetAssetName(assetEvent.Parameter2).StartsWith("0x") &&
+                            GetAssetName(assetEvent.Parameter3).StartsWith("0x") &&
+                            GetAssetName(assetEvent.Parameter4).StartsWith("0x"))
+                            checkBoxHex.Checked = false;
+                        else
+                            checkBoxHex.Checked = true;
 
-                    checkBoxHex_CheckedChanged(null, null);
+                        checkBoxHex_CheckedChanged(null, null);
+                    }
 
-                    ProgramIsChangingStuff = false;
                     UpdateReferenceColors();
                 }
                 else if (listBoxLinks.SelectedItems.Count == 0)
@@ -585,7 +586,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void comboReceiveEvent_SelectedIndexChanged(object sender, EventArgs e)
         {
-            if (!ProgramIsChangingStuff)
+            if (!ProgramIsChangingStuff && comboRecieveEvent.SelectedIndex >= 0)
             {
                 foreach (int i in listBoxLinks.SelectedIndices)
                     ((Link)listBoxLinks.Items[i]).EventReceiveID = (ushort)comboRecieveEvent.SelectedIndex;
@@ -596,7 +597,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void comboSendEvent_SelectedIndexChanged(object sender, EventArgs e)
         {
-            if (!ProgramIsChangingStuff)
+            if (!ProgramIsChangingStuff && comboSendEvent.SelectedIndex >= 0)
             {
                 foreach (int i in listBoxLinks.SelectedIndices)
                     ((Link)listBoxLinks.Items[i]).EventSendID = (ushort)comboSendEvent.SelectedIndex;
@@ -711,9 +712,8 @@ namespace IndustrialPark.ArchiveEditors
         {
             if (listBoxLinks.SelectedItems.Count == 1)
             {
-                ProgramIsChangingStuff = true;
-                textBoxTargetAsset.Text = GetAssetName(((Link)listBoxLinks.Items[listBoxLinks.SelectedIndex]).TargetAsset);
-                ProgramIsChangingStuff = false;
+                using (BeginUiMutation())
+                    textBoxTargetAsset.Text = GetAssetName(((Link)listBoxLinks.Items[listBoxLinks.SelectedIndex]).TargetAsset);
                 UpdateReferenceColor(textBoxTargetAsset);
             }
         }
@@ -722,9 +722,8 @@ namespace IndustrialPark.ArchiveEditors
         {
             if (listBoxLinks.SelectedItems.Count == 1)
             {
-                ProgramIsChangingStuff = true;
-                textBoxArgumentAsset.Text = GetAssetName(((Link)listBoxLinks.Items[listBoxLinks.SelectedIndex]).ArgumentAsset);
-                ProgramIsChangingStuff = false;
+                using (BeginUiMutation())
+                    textBoxArgumentAsset.Text = GetAssetName(((Link)listBoxLinks.Items[listBoxLinks.SelectedIndex]).ArgumentAsset);
                 UpdateReferenceColor(textBoxArgumentAsset);
             }
         }
@@ -733,9 +732,8 @@ namespace IndustrialPark.ArchiveEditors
         {
             if (listBoxLinks.SelectedItems.Count == 1 && linkType == LinkType.Normal)
             {
-                ProgramIsChangingStuff = true;
-                textBoxSourceCheckOrFlags.Text = GetAssetName(((Link)listBoxLinks.Items[listBoxLinks.SelectedIndex]).SourceCheckAsset);
-                ProgramIsChangingStuff = false;
+                using (BeginUiMutation())
+                    textBoxSourceCheckOrFlags.Text = GetAssetName(((Link)listBoxLinks.Items[listBoxLinks.SelectedIndex]).SourceCheckAsset);
                 UpdateReferenceColor(textBoxSourceCheckOrFlags);
             }
         }
@@ -805,7 +803,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void button1_Click(object sender, EventArgs e)
         {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo() { FileName = AboutBox.WikiLink + "Events", UseShellExecute = true});
+            using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo() { FileName = AboutBox.WikiLink + "Events", UseShellExecute = true });
         }
 
         private void buttonTargetSelf_Click(object sender, EventArgs e)
@@ -830,19 +828,14 @@ namespace IndustrialPark.ArchiveEditors
 
         private void enabledcheckBox_CheckedChanged(object sender, EventArgs e)
         {
-            ProgramIsChangingStuff = true;
+            if (ProgramIsChangingStuff)
+                return;
 
-            foreach (int i in listBoxLinks.SelectedIndices)
+            using (BeginUiMutation())
             {
-                if (enabledcheckBox.Checked)
-                    ((Link)listBoxLinks.Items[i]).Enabled = true;
-                else
-                    ((Link)listBoxLinks.Items[i]).Enabled = false;
+                state.ApplyEnabledState(enabledcheckBox.Checked, listBoxLinks.SelectedIndices.Cast<int>());
+                SetListBoxUpdate();
             }
-
-            SetListBoxUpdate();
-            ProgramIsChangingStuff = false;
-
         }
 
         private void comboBox_KeyDown(object sender, KeyEventArgs e)

@@ -394,7 +394,7 @@ public partial class MainForm : Form, IViewportHost
 
     private void projectSaveAsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        SaveFileDialog saveFile = new SaveFileDialog()
+        using SaveFileDialog saveFile = new SaveFileDialog()
         { Filter = "JSON files|*.json" };
 
         if (saveFile.ShowDialog() == DialogResult.OK)
@@ -927,7 +927,7 @@ public partial class MainForm : Form, IViewportHost
 
     private void archiveComparerToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        var comparer = new ArchiveComparerForm(Program.ArchiveManager);
+        using var comparer = new ArchiveComparerForm(Program.ArchiveManager);
         comparer.ShowDialog();
     }
 
@@ -1003,7 +1003,7 @@ public partial class MainForm : Form, IViewportHost
 
     private void setDolphinPathToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        var openFile = new OpenFileDialog()
+        using var openFile = new OpenFileDialog()
         {
             Filter = "Executables|*.exe",
             Title = "Please select your Dolphin executable or a shortcut"

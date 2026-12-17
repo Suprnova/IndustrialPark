@@ -211,4 +211,100 @@ public class LinkEditorStateTests
 
         Assert.Equal([0, 1, 2], indices);
     }
+
+    [Fact]
+    public void UiMutationScope_RestoresFlagOnNormalExitExceptionAndNesting()
+    {
+        bool flag = false;
+
+        using (UiMutationScope.Enter(ref flag))
+        {
+            Assert.True(flag);
+
+            using (UiMutationScope.Enter(ref flag))
+            {
+                Assert.True(flag);
+            }
+
+            // Inner scope must restore previous value (true), not prematurely clear to false.
+            Assert.True(flag);
+        }
+
+        Assert.False(flag);
+
+        Assert.Throws<InvalidOperationException>((Action)(() =>
+        {
+            using (UiMutationScope.Enter(ref flag))
+            {
+                Assert.True(flag);
+                throw new InvalidOperationException("boom");
+            }
+        }));
+
+        Assert.False(flag);
+    }
+
+    [Fact]
+    public void ApplyEnabledState_UpdatesOnlySelectedLinksAndRespectsReentrancyGuard()
+    {
+        var link0 = CreateLink(0x1u);
+        link0.Enabled = false;
+        var link1 = CreateLink(0x2u);
+        link1.Enabled = false;
+        var state = new LinkEditorState([link0, link1]);
+
+        bool programIsChangingStuff = false;
+        using (UiMutationScope.Enter(ref programIsChangingStuff))
+        {
+            // Simulates enabledcheckBox_CheckedChanged firing while listBoxEvents_SelectedIndexChanged is populating UI.
+            if (!programIsChangingStuff)
+                state.ApplyEnabledState(true, [0, 1]);
+
+            Assert.True(programIsChangingStuff);
+            Assert.False(link0.Enabled);
+            Assert.False(link1.Enabled);
+        }
+
+        Assert.False(programIsChangingStuff);
+
+        bool changed = state.ApplyEnabledState(true, [1]);
+        Assert.True(changed);
+        Assert.False(link0.Enabled);
+        Assert.True(link1.Enabled);
+
+        Assert.False(state.ApplyEnabledState(false, [-1, 5]));
+        Assert.True(link1.Enabled);
+    }
+
+    [Theory]
+    [InlineData(0, 10, 0)]
+    [InlineData(9, 10, 9)]
+    [InlineData(10, 10, -1)]
+    [InlineData(65535, 10, -1)]
+    [InlineData(-1, 10, -1)]
+    [InlineData(0, 0, -1)]
+    public void ClampEventIndex_ValidatesBoundsAgainstComboBoxItemCount(int eventId, int itemCount, int expected)
+    {
+        Assert.Equal(expected, LinkEditorState.ClampEventIndex(eventId, itemCount));
+    }
+
+    [Fact]
+    public void ClampTimeValue_HandlesNaNInfinityOverflowAndRangeBounds()
+    {
+        Assert.Equal(0m, LinkEditorState.ClampTimeValue(float.NaN, decimal.MinValue, decimal.MaxValue));
+        Assert.Equal(0m, LinkEditorState.ClampTimeValue(float.PositiveInfinity, decimal.MinValue, decimal.MaxValue));
+        Assert.Equal(0m, LinkEditorState.ClampTimeValue(float.NegativeInfinity, decimal.MinValue, decimal.MaxValue));
+
+        // Non-finite value clamps 0m into [min, max] when 0 is outside the control range.
+        Assert.Equal(5m, LinkEditorState.ClampTimeValue(float.NaN, 5m, 10m));
+
+        // Extreme finite floats overflow decimal and must clamp to control bounds without throwing.
+        Assert.Equal(decimal.MaxValue, LinkEditorState.ClampTimeValue(float.MaxValue, decimal.MinValue, decimal.MaxValue));
+        Assert.Equal(decimal.MinValue, LinkEditorState.ClampTimeValue(float.MinValue, decimal.MinValue, decimal.MaxValue));
+
+        // Finite values outside custom bounds clamp cleanly.
+        Assert.Equal(100m, LinkEditorState.ClampTimeValue(250.5f, -50m, 100m));
+        Assert.Equal(-50m, LinkEditorState.ClampTimeValue(-999f, -50m, 100m));
+        Assert.Equal(12.5m, LinkEditorState.ClampTimeValue(12.5f, -50m, 100m));
+    }
 }

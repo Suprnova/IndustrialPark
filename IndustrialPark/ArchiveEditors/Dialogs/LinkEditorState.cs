@@ -245,6 +245,47 @@ public sealed class LinkEditorState
         return new LinkReorderResult(Changed: moved, NewSelectedIndex: Math.Min(prevIndex + 1, links.Count - 1));
     }
 
+    public static int ClampEventIndex(int eventId, int itemCount)
+    {
+        if (itemCount <= 0 || eventId < 0 || eventId >= itemCount)
+            return -1;
+
+        return eventId;
+    }
+
+    public static decimal ClampTimeValue(float time, decimal minimum, decimal maximum)
+    {
+        if (minimum > maximum)
+            throw new ArgumentException("Minimum cannot be greater than maximum.", nameof(minimum));
+
+        if (!float.IsFinite(time))
+            return Math.Clamp(0m, minimum, maximum);
+
+        decimal value;
+        try
+        {
+            value = (decimal)time;
+        }
+        catch (OverflowException)
+        {
+            return time > 0f ? maximum : minimum;
+        }
+
+        return Math.Clamp(value, minimum, maximum);
+    }
+
+    public bool ApplyEnabledState(bool enabled, IEnumerable<int> selectedIndices)
+    {
+        IReadOnlyList<int> validIndices = GetSortedSelectionIndices(selectedIndices);
+        if (validIndices.Count == 0)
+            return false;
+
+        foreach (int index in validIndices)
+            links[index].Enabled = enabled;
+
+        return true;
+    }
+
     public IReadOnlyList<int> GetSortedSelectionIndices(IEnumerable<int> selectedIndices)
     {
         if (selectedIndices == null)

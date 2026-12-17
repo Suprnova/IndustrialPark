@@ -7,7 +7,7 @@ namespace IndustrialPark.ArchiveEditors
     {
         public static (Platform platform, GameVersion game, DateTime fileDate, string dateString, bool addDefaultAssets, bool autoLayers)? GetNewArchive()
         {
-            NewArchive newArchive = new NewArchive();
+            using NewArchive newArchive = new NewArchive();
             if (newArchive.ShowDialog() == DialogResult.OK)
                 return (
                     newArchive.platform,
@@ -22,7 +22,7 @@ namespace IndustrialPark.ArchiveEditors
 
         public static (Platform newPlatform, GameVersion newGame, DateTime fileDate, string dateString)? GetExistingArchive(Platform previousPlatform, GameVersion previousGame, int previousDate, string previousDateString)
         {
-            NewArchive newArchive = new NewArchive(previousPlatform, previousGame, previousDate, previousDateString);
+            using NewArchive newArchive = new NewArchive(previousPlatform, previousGame, previousDate, previousDateString);
             if (newArchive.ShowDialog() == DialogResult.OK)
                 return (
                     newArchive.platform,

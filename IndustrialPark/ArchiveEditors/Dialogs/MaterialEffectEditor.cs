@@ -3,6 +3,7 @@ using RenderWareFile.Sections;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -10,15 +11,19 @@ namespace IndustrialPark.ArchiveEditors
 {
     public partial class MaterialEffectEditor : Form
     {
+        private readonly Material_0007[] workingMaterials;
+
         private MaterialEffectEditor(Material_0007[] materials)
         {
             InitializeComponent();
 
+            workingMaterials = CloneMaterials(materials);
+
             listBoxMaterials.BeginUpdate();
             try
             {
-                if (materials.Length > 0)
-                    listBoxMaterials.Items.AddRange(materials);
+                if (workingMaterials.Length > 0)
+                    listBoxMaterials.Items.AddRange(workingMaterials);
             }
             finally
             {
@@ -34,12 +39,56 @@ namespace IndustrialPark.ArchiveEditors
             toolTip = new ToolTip(components);
         }
 
+        internal static Material_0007 CloneMaterial(Material_0007 material)
+        {
+            if (material == null)
+                return null;
+
+            byte[] bytes = material.GetBytes(material.renderWareVersion.Write());
+            using var stream = new MemoryStream(bytes);
+            using var reader = new BinaryReader(stream);
+            RenderWareFile.Section section = (RenderWareFile.Section)reader.ReadInt32();
+            if (section != RenderWareFile.Section.Material)
+                throw new InvalidDataException($"Expected Material section while cloning material, got {section}.");
+            return new Material_0007(reader);
+        }
+
+        internal static Material_0007[] CloneMaterials(Material_0007[] materials)
+        {
+            if (materials == null || materials.Length == 0)
+                return [];
+
+            var clones = new Material_0007[materials.Length];
+            for (int i = 0; i < materials.Length; i++)
+                clones[i] = CloneMaterial(materials[i]);
+            return clones;
+        }
+
+        internal static Material_0007[] CommitEditedMaterials(Material_0007[] editedMaterials, DialogResult result) =>
+            result == DialogResult.OK ? editedMaterials : null;
+
+        internal static bool AddTextureToMaterials(IEnumerable<Material_0007> materials)
+        {
+            if (materials == null)
+                return false;
+
+            bool changed = false;
+            foreach (var material in materials)
+            {
+                if (material != null && !material.IsTextured)
+                {
+                    material.IsTextured = true;
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
         public static Material_0007[] GetMaterials(Material_0007[] materials)
         {
             using MaterialEffectEditor materialEffectEditor = new MaterialEffectEditor(materials);
-            if (materialEffectEditor.ShowDialog() == DialogResult.OK)
-                return [.. materialEffectEditor.listBoxMaterials.Items.Cast<Material_0007>()];
-            return null;
+            DialogResult result = materialEffectEditor.ShowDialog();
+            return CommitEditedMaterials([.. materialEffectEditor.listBoxMaterials.Items.Cast<Material_0007>()], result);
         }
 
         private void buttonCancel_Click(object sender, EventArgs e)
@@ -143,6 +192,9 @@ namespace IndustrialPark.ArchiveEditors
             if (programIsChangingStuff)
                 return;
 
+            if (comboBoxMatEffects.SelectedItem is not MaterialEffectType selectedEffect)
+                return;
+
             var materials = currentMaterials;
             if (materials.Length != 1)
                 return;
@@ -153,7 +205,7 @@ namespace IndustrialPark.ArchiveEditors
             for (int j = 0; j < material.materialExtension.extensionSectionList.Length; j++)
                 if (material.materialExtension.extensionSectionList[j] is MaterialEffectsPLG_0120 matEffects)
                 {
-                    matEffects.MaterialEffectType = (MaterialEffectType)comboBoxMatEffects.SelectedItem;
+                    matEffects.MaterialEffectType = selectedEffect;
                     propertyGridMatEffects.SelectedObject = matEffects.materialEffect1;
                     foundMatEffect = true;
                     break;
@@ -163,14 +215,14 @@ namespace IndustrialPark.ArchiveEditors
             {
                 var matEffects = new MaterialEffectsPLG_0120()
                 {
-                    MaterialEffectType = (MaterialEffectType)comboBoxMatEffects.SelectedItem
+                    MaterialEffectType = selectedEffect
                 };
                 propertyGridMatEffects.SelectedObject = matEffects.materialEffect1;
                 material.materialExtension.Add(matEffects);
             }
         }
 
-        private void propertyGridTextureInfo_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
+        private void RefreshSelectedMaterialListItems()
         {
             if (listBoxMaterials.SelectedIndices.Count == 0)
                 return;
@@ -194,11 +246,18 @@ namespace IndustrialPark.ArchiveEditors
             }
         }
 
+        private void propertyGridTextureInfo_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
+        {
+            RefreshSelectedMaterialListItems();
+        }
+
         private void buttonAddTexture_Click(object sender, EventArgs e)
         {
-            foreach (var m in currentMaterials)
-                if (!m.IsTextured)
-                    m.IsTextured = true;
+            if (!AddTextureToMaterials(currentMaterials))
+                return;
+
+            RefreshSelectedMaterialListItems();
+            listBoxMaterials_SelectedIndexChanged(sender, e);
         }
 
         private void buttonSelectSimilar_Click(object sender, EventArgs e)

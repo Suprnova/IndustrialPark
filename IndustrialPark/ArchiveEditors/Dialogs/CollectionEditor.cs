@@ -13,7 +13,7 @@ namespace IndustrialPark.ArchiveEditors
     {
         public static Array Get(GameVersion game, Type type, Array items, AssetPropertyCollectionOptionsAttribute options)
         {
-            var editor = new CollectionEditor(game, type, items, options);
+            using var editor = new CollectionEditor(game, type, items, options);
             editor.ShowDialog();
 
             if (editor.OK)
@@ -116,20 +116,23 @@ namespace IndustrialPark.ArchiveEditors
                 var item = WrapItemIfNeeded(newItem, isGenericAssetData);
                 allItems.Add(item);
 
-                programaticallyChangingSelection = true;
-                listBoxItems.BeginUpdate();
-                try
+                if (MatchesFilter(item, textBoxSearch.Text))
                 {
-                    listBoxItems.Items.Add(item);
-                    listBoxItems.SelectedIndices.Clear();
-                    listBoxItems.SelectedIndex = listBoxItems.Items.Count - 1;
+                    programaticallyChangingSelection = true;
+                    listBoxItems.BeginUpdate();
+                    try
+                    {
+                        listBoxItems.Items.Add(item);
+                        listBoxItems.SelectedIndices.Clear();
+                        listBoxItems.SelectedIndex = listBoxItems.Items.Count - 1;
+                    }
+                    finally
+                    {
+                        listBoxItems.EndUpdate();
+                        programaticallyChangingSelection = false;
+                    }
+                    UpdatePropertyGridSelection();
                 }
-                finally
-                {
-                    listBoxItems.EndUpdate();
-                    programaticallyChangingSelection = false;
-                }
-                UpdatePropertyGridSelection();
             }
         }
 
@@ -182,20 +185,23 @@ namespace IndustrialPark.ArchiveEditors
             try
             {
                 var pastedItems = DeserializeItemsFromClipboard(type, game, Clipboard.GetText());
+                if (pastedItems.Count == 0)
+                    return;
+
+                allItems.AddRange(pastedItems);
+                var visiblePasted = FilterItems(pastedItems, textBoxSearch.Text);
+                if (visiblePasted.Count == 0)
+                    return;
 
                 programaticallyChangingSelection = true;
                 listBoxItems.BeginUpdate();
                 try
                 {
                     listBoxItems.SelectedIndices.Clear();
-                    if (pastedItems.Count > 0)
-                    {
-                        int startIndex = listBoxItems.Items.Count;
-                        allItems.AddRange(pastedItems);
-                        listBoxItems.Items.AddRange(pastedItems.ToArray());
-                        for (int i = startIndex; i < listBoxItems.Items.Count; i++)
-                            listBoxItems.SetSelected(i, true);
-                    }
+                    int startIndex = listBoxItems.Items.Count;
+                    listBoxItems.Items.AddRange(visiblePasted.ToArray());
+                    for (int i = startIndex; i < listBoxItems.Items.Count; i++)
+                        listBoxItems.SetSelected(i, true);
                 }
                 finally
                 {
@@ -233,17 +239,159 @@ namespace IndustrialPark.ArchiveEditors
 
         private int IndexInAllItems(object item) => allItems.FindIndex(x => ReferenceEquals(x, item));
 
-        internal static List<object> FilterItems(IReadOnlyList<object> items, string searchText)
+        internal readonly record struct ReorderResult(bool Changed, IReadOnlyList<int> NewSelectedIndices);
+
+        internal static bool MatchesFilter(object item, string searchText)
         {
             string search = searchText?.Trim() ?? string.Empty;
+            return search.Length == 0 || (item?.ToString()?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false);
+        }
+
+        internal static List<object> FilterItems(IReadOnlyList<object> items, string searchText)
+        {
             var filtered = new List<object>(items.Count);
             for (int i = 0; i < items.Count; i++)
             {
                 var item = items[i];
-                if (search.Length == 0 || (item?.ToString()?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false))
+                if (MatchesFilter(item, searchText))
                     filtered.Add(item);
             }
             return filtered;
+        }
+
+        internal static List<int> AddItemsWithFilter(
+            IList<object> allItems,
+            IList<object> visibleItems,
+            IEnumerable<object> itemsToAdd,
+            string searchText)
+        {
+            ArgumentNullException.ThrowIfNull(allItems);
+            ArgumentNullException.ThrowIfNull(visibleItems);
+
+            var addedVisibleIndices = new List<int>();
+            if (itemsToAdd == null)
+                return addedVisibleIndices;
+
+            foreach (var item in itemsToAdd)
+            {
+                allItems.Add(item);
+                if (MatchesFilter(item, searchText))
+                {
+                    addedVisibleIndices.Add(visibleItems.Count);
+                    visibleItems.Add(item);
+                }
+            }
+
+            return addedVisibleIndices;
+        }
+
+        internal static ReorderResult ReorderItems(
+            IList<object> allItems,
+            IList<object> visibleItems,
+            IEnumerable<int> selectedVisibleIndices,
+            bool moveUp)
+        {
+            ArgumentNullException.ThrowIfNull(allItems);
+            ArgumentNullException.ThrowIfNull(visibleItems);
+
+            if (selectedVisibleIndices == null || visibleItems.Count == 0)
+                return new ReorderResult(false, []);
+
+            var selectedSet = new SortedSet<int>();
+            foreach (int index in selectedVisibleIndices)
+            {
+                if (index >= 0 && index < visibleItems.Count)
+                    selectedSet.Add(index);
+            }
+
+            if (selectedSet.Count == 0)
+                return new ReorderResult(false, []);
+
+            var selected = new List<int>(selectedSet);
+
+            // Build an O(N) index map from item reference to its index(es) in allItems.
+            var indexMap = new Dictionary<object, Queue<int>>(allItems.Count, ReferenceEqualityComparer.Instance);
+            for (int i = 0; i < allItems.Count; i++)
+            {
+                var item = allItems[i];
+                if (item == null)
+                    continue;
+
+                if (!indexMap.TryGetValue(item, out var queue))
+                {
+                    queue = new Queue<int>();
+                    indexMap[item] = queue;
+                }
+                queue.Enqueue(i);
+            }
+
+            int[] visibleToAll = new int[visibleItems.Count];
+            for (int i = 0; i < visibleItems.Count; i++)
+            {
+                var item = visibleItems[i];
+                if (item != null && indexMap.TryGetValue(item, out var queue) && queue.Count > 0)
+                    visibleToAll[i] = queue.Dequeue();
+                else
+                    visibleToAll[i] = -1;
+            }
+
+            bool changed = false;
+            var newSelected = new List<int>(selected.Count);
+
+            if (moveUp)
+            {
+                int minMovable = 0;
+                foreach (int i in selected)
+                {
+                    if (i > minMovable)
+                    {
+                        int target = i - 1;
+                        (visibleItems[target], visibleItems[i]) = (visibleItems[i], visibleItems[target]);
+                        int allTarget = visibleToAll[target];
+                        int allCurrent = visibleToAll[i];
+                        if (allTarget >= 0 && allCurrent >= 0)
+                            (allItems[allTarget], allItems[allCurrent]) = (allItems[allCurrent], allItems[allTarget]);
+
+                        newSelected.Add(target);
+                        minMovable = target + 1;
+                        changed = true;
+                    }
+                    else
+                    {
+                        newSelected.Add(i);
+                        minMovable = i + 1;
+                    }
+                }
+            }
+            else
+            {
+                int maxMovable = visibleItems.Count - 1;
+                for (int s = selected.Count - 1; s >= 0; s--)
+                {
+                    int i = selected[s];
+                    if (i < maxMovable)
+                    {
+                        int target = i + 1;
+                        (visibleItems[target], visibleItems[i]) = (visibleItems[i], visibleItems[target]);
+                        int allTarget = visibleToAll[target];
+                        int allCurrent = visibleToAll[i];
+                        if (allTarget >= 0 && allCurrent >= 0)
+                            (allItems[allTarget], allItems[allCurrent]) = (allItems[allCurrent], allItems[allTarget]);
+
+                        newSelected.Add(target);
+                        maxMovable = target - 1;
+                        changed = true;
+                    }
+                    else
+                    {
+                        newSelected.Add(i);
+                        maxMovable = i - 1;
+                    }
+                }
+                newSelected.Reverse();
+            }
+
+            return new ReorderResult(changed, newSelected);
         }
 
         private void textBoxSearch_TextChanged(object sender, EventArgs e)
@@ -281,58 +429,29 @@ namespace IndustrialPark.ArchiveEditors
         private void textBoxSearch_Enter(object sender, EventArgs e) => AcceptButton = null;
         private void textBoxSearch_Leave(object sender, EventArgs e) => AcceptButton = buttonOK;
 
-        private void buttonArrowUp_Click(object sender, EventArgs e)
+        private void MoveSelectedItems(bool moveUp)
         {
             if (listBoxItems.SelectedIndices.Count == 0)
                 return;
 
+            var visibleItems = listBoxItems.Items.Cast<object>().ToList();
             var selectedIndices = listBoxItems.SelectedIndices.Cast<int>().ToList();
-            programaticallyChangingSelection = true;
-            listBoxItems.BeginUpdate();
-            try
-            {
-                listBoxItems.ClearSelected();
-                foreach (var i in selectedIndices)
-                {
-                    if (i <= 0)
-                    {
-                        listBoxItems.SelectedIndices.Add(0);
-                        continue;
-                    }
-                    SwapItems(i, i - 1);
-                    listBoxItems.SelectedIndices.Add(Math.Max(i - 1, 0));
-                }
-            }
-            finally
-            {
-                listBoxItems.EndUpdate();
-                programaticallyChangingSelection = false;
-            }
-
-            UpdatePropertyGridSelection();
-        }
-
-        private void buttonArrowDown_Click(object sender, EventArgs e)
-        {
-            if (listBoxItems.SelectedIndices.Count == 0)
+            ReorderResult result = ReorderItems(allItems, visibleItems, selectedIndices, moveUp);
+            if (!result.Changed)
                 return;
 
-            var selectedIndices = listBoxItems.SelectedIndices.Cast<int>().Reverse().ToList();
             programaticallyChangingSelection = true;
             listBoxItems.BeginUpdate();
             try
             {
                 listBoxItems.ClearSelected();
-                foreach (var i in selectedIndices)
+                for (int i = 0; i < visibleItems.Count; i++)
                 {
-                    if (i >= listBoxItems.Items.Count - 1)
-                    {
-                        listBoxItems.SelectedIndices.Add(listBoxItems.Items.Count - 1);
-                        continue;
-                    }
-                    SwapItems(i, i + 1);
-                    listBoxItems.SelectedIndices.Add(Math.Min(i + 1, listBoxItems.Items.Count - 1));
+                    if (!ReferenceEquals(listBoxItems.Items[i], visibleItems[i]))
+                        listBoxItems.Items[i] = visibleItems[i];
                 }
+                foreach (int i in result.NewSelectedIndices)
+                    listBoxItems.SetSelected(i, true);
             }
             finally
             {
@@ -342,6 +461,10 @@ namespace IndustrialPark.ArchiveEditors
 
             UpdatePropertyGridSelection();
         }
+
+        private void buttonArrowUp_Click(object sender, EventArgs e) => MoveSelectedItems(moveUp: true);
+
+        private void buttonArrowDown_Click(object sender, EventArgs e) => MoveSelectedItems(moveUp: false);
 
         private void buttonCancel_Click(object sender, EventArgs e)
         {

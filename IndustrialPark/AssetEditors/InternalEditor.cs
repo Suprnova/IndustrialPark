@@ -184,7 +184,7 @@ public abstract class InternalEditor : OwnerFocusForm
             if (!string.IsNullOrEmpty(typeString))
                 code += $"/{typeString}";
         }
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo() { FileName = AboutBox.WikiLink + code, UseShellExecute = true });
+        using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo() { FileName = AboutBox.WikiLink + code, UseShellExecute = true });
     }
 
     protected void buttonFindCallers_Click(object sender, EventArgs e)

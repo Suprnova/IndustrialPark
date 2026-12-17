@@ -28,7 +28,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonImportRawData_Click(object sender, EventArgs e)
         {
-            OpenFileDialog openFileDialog = new OpenFileDialog()
+            using OpenFileDialog openFileDialog = new OpenFileDialog()
             {
                 Multiselect = true,
                 Filter = filter
@@ -145,7 +145,7 @@ namespace IndustrialPark.ArchiveEditors
 
         public static (List<AssetRecord> Records, bool overwrite) GetAssets(GameVersion game, Platform platform)
         {
-            ImportTextures a = new ImportTextures();
+            using ImportTextures a = new ImportTextures();
             if (a.ShowDialog() == DialogResult.OK)
             {
                 List<AssetRecord> records = new List<AssetRecord>();

@@ -86,7 +86,7 @@ namespace IndustrialPark.ArchiveEditors
 
         public static AssetRecord GetAsset(GameVersion game, Platform platform, AssetRecord existing = null)
         {
-            var a = existing == null ? new AssetHeader() : new AssetHeader(existing);
+            using var a = existing == null ? new AssetHeader() : new AssetHeader(existing);
             if (a.ShowDialog() == DialogResult.OK)
             {
                 AssetFlags flags =
@@ -183,7 +183,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonImportRawData_Click(object sender, EventArgs e)
         {
-            OpenFileDialog openFileDialog = new OpenFileDialog();
+            using OpenFileDialog openFileDialog = new OpenFileDialog();
             if (openFileDialog.ShowDialog() == DialogResult.OK)
             {
                 data = File.ReadAllBytes(openFileDialog.FileName);

@@ -295,6 +295,29 @@ public partial class ImportModel : Form
         }
     }
 
+    internal static readonly string[] PersistedOptionNames =
+    [
+        nameof(checkBoxFlipUVs),
+        nameof(checkBoxOverwrite),
+        nameof(checkBoxSplitClump),
+        nameof(checkBoxCreatePIPT),
+        nameof(checkBoxNoMaterials),
+        nameof(checkBoxTexCoords),
+        nameof(checkBoxVertexColors),
+        nameof(checkBoxTriStrips),
+        nameof(checkBoxIgnoreMeshColors),
+        nameof(checkBoxGeoTriangles),
+        nameof(checkBoxNormals),
+        nameof(checkBoxNativeData),
+        nameof(checkBoxMultiAtomic),
+        nameof(checkBoxBinMesh),
+        nameof(checkBoxCollTree),
+        nameof(checkBoxGenSimps),
+        nameof(checkBoxSolidSimps),
+        nameof(checkBoxVisibleSimps),
+        nameof(checkBoxLedgeGrab),
+    ];
+
     private static Dictionary<string, bool> userOptions = null;
     private static AssetType? userAssetType = null;
     private CheckBox[] controls => [
@@ -315,8 +338,41 @@ public partial class ImportModel : Form
         checkBoxCollTree,
         checkBoxGenSimps,
         checkBoxSolidSimps,
+        checkBoxVisibleSimps,
         checkBoxLedgeGrab,
     ];
+
+    internal static Dictionary<string, bool> ResolveRestoredOptions(
+        IReadOnlyDictionary<string, bool> savedOptions,
+        IReadOnlyDictionary<string, (bool Enabled, bool DefaultChecked)> currentConstraints)
+    {
+        var resolved = new Dictionary<string, bool>(currentConstraints.Count);
+        foreach (var (name, constraint) in currentConstraints)
+        {
+            resolved[name] = constraint.Enabled && savedOptions != null && savedOptions.TryGetValue(name, out bool savedValue)
+                ? savedValue
+                : constraint.DefaultChecked;
+        }
+        return resolved;
+    }
+
+    internal static void ApplyDroppedFiles(List<string> targetFilePaths, IReadOnlyList<string> droppedFiles, bool isReplacing)
+    {
+        ArgumentNullException.ThrowIfNull(targetFilePaths);
+        if (droppedFiles == null || droppedFiles.Count == 0)
+            return;
+
+        if (isReplacing)
+        {
+            targetFilePaths.Clear();
+            targetFilePaths.Add(droppedFiles[0]);
+        }
+        else
+        {
+            foreach (string file in droppedFiles)
+                targetFilePaths.Add(file);
+        }
+    }
 
     private void SaveUserOptions()
     {
@@ -328,17 +384,21 @@ public partial class ImportModel : Form
 
     private void LoadUserOptions()
     {
-        if (userAssetType.HasValue)
+        if (!isReplacing && userAssetType.HasValue && comboBoxAssetTypes.Items.Contains(userAssetType.Value))
             comboBoxAssetTypes.SelectedItem = userAssetType.Value;
+
         foreach (var control in controls)
-            control.Checked = userOptions[control.Name];
+        {
+            if (control.Enabled && userOptions.TryGetValue(control.Name, out bool savedValue))
+                control.Checked = savedValue;
+        }
     }
 
     private static bool HasUserOptions => userAssetType != null && userOptions != null;
 
     private void buttonImportRawData_Click(object sender, EventArgs e)
     {
-        OpenFileDialog openFileDialog = new OpenFileDialog()
+        using OpenFileDialog openFileDialog = new OpenFileDialog()
         {
             Multiselect = !isReplacing,
             Filter = GetImportFilter()
@@ -346,17 +406,7 @@ public partial class ImportModel : Form
 
         if (openFileDialog.ShowDialog() == DialogResult.OK)
         {
-            if (isReplacing)
-            {
-                filePaths.Clear();
-                filePaths.Add(openFileDialog.FileName);
-            }
-            else
-            {
-                foreach (string s in openFileDialog.FileNames)
-                    filePaths.Add(s);
-            }
-
+            ApplyDroppedFiles(filePaths, isReplacing ? [openFileDialog.FileName] : openFileDialog.FileNames, isReplacing);
             UpdateListBox();
         }
     }
@@ -507,10 +557,9 @@ public partial class ImportModel : Form
 
     private void listBox1_DragDrop(object sender, DragEventArgs e)
     {
-        if (e.Data.GetData(DataFormats.FileDrop) is not string[] files)
+        if (e.Data?.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0)
             return;
-        foreach (string file in files)
-            filePaths.Add(file);
+        ApplyDroppedFiles(filePaths, files, isReplacing);
         UpdateListBox();
     }
 }

@@ -61,7 +61,7 @@ namespace IndustrialPark.ArchiveEditors
 
         public static Vector3? GetVector(bool isRotation)
         {
-            ApplyScale edit = new ApplyScale(false, isRotation);
+            using ApplyScale edit = new ApplyScale(false, isRotation);
             edit.ShowDialog();
 
             if (edit.OK)
@@ -79,7 +79,7 @@ namespace IndustrialPark.ArchiveEditors
 
         public static (Vector3, IEnumerable<AssetType>, bool, bool)? GetScaleWithAssets(IEnumerable<AssetTypeContainer> assetTypes)
         {
-            ApplyScale edit = new ApplyScale(assetTypes);
+            using ApplyScale edit = new ApplyScale(assetTypes);
             edit.ShowDialog();
 
             if (edit.OK)
