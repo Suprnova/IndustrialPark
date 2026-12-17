@@ -1372,4 +1372,49 @@ public class EvilHopContainerAdapterTests : IDisposable
             Assert.Contains($"{validAsset.AssetID:X8}", ex.Message);
         }
     }
+
+    [Theory]
+    [InlineData(GameVersion.Incredibles, Platform.PlayStation2)]
+    [InlineData(GameVersion.TSSM, Platform.PlayStation2)]
+    [InlineData(GameVersion.ROTU, Platform.PlayStation2)]
+    [InlineData(GameVersion.Ratatouille, Platform.PlayStation2)]
+    public void CutsceneTableLayerDoesNotMisclassifyJspAsJspInfo(GameVersion game, Platform platform)
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(platform, game, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+
+        var cutsceneJsp = new AssetRecord("cutscene_jsp", AssetType.JSP, AssetFlags.SourceFile, [0x01, 0x02, 0x03, 0x04], game, platform);
+        var jspInfo = new AssetRecord("level_jspinfo", AssetKind.JspInfo, AssetFlags.SourceFile, [0x05, 0x06, 0x07, 0x08], game, platform);
+
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.CutsceneTable, AssetIds = [cutsceneJsp.AssetID], DebugValue = -1 },
+            new() { Type = LayerType.JSPInfo, AssetIds = [jspInfo.AssetID], DebugValue = -1 }
+        };
+
+        var container = new ArchiveContainer(
+            game,
+            platform,
+            package,
+            [cutsceneJsp, jspInfo],
+            layers,
+            hipb: new ArchiveHipbMetadata());
+
+        byte[] saved = adapter.SaveToBytes(container, includeHipb: false);
+
+        using var readStream = new MemoryStream(saved);
+        var loaded = adapter.Load(readStream, knownGame: game);
+
+        Assert.Collection(
+            loaded.Layers,
+            layer => Assert.Equal(LayerType.CutsceneTable, layer.Type),
+            layer => Assert.Equal(LayerType.JSPInfo, layer.Type));
+
+        var loadedCutsceneJsp = Assert.Single(loaded.Assets, a => a.AssetID == cutsceneJsp.AssetID);
+        Assert.Equal(new AssetKind(AssetType.JSP), loadedCutsceneJsp.AssetKind);
+        Assert.False(loadedCutsceneJsp.AssetKind.IsJspInfo);
+
+        var loadedJspInfo = Assert.Single(loaded.Assets, a => a.AssetID == jspInfo.AssetID);
+        Assert.Equal(AssetKind.JspInfo, loadedJspInfo.AssetKind);
+    }
 }

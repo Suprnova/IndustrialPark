@@ -128,53 +128,10 @@ public static class HipHopFileEnumMapper
     public static HipHopFile.AssetType ToHipHop(AssetKind kind) =>
         ToHipHop(kind, out _);
 
-    public static LayerType FromHipHop(HipHopFile.LayerType layerType) => layerType switch
-    {
-        HipHopFile.LayerType.DEFAULT => LayerType.Default,
-        HipHopFile.LayerType.TEXTURE => LayerType.Texture,
-        HipHopFile.LayerType.TEXTURE_STRM => LayerType.TextureStream,
-        HipHopFile.LayerType.BSP => LayerType.BSP,
-        HipHopFile.LayerType.MODEL => LayerType.Model,
-        HipHopFile.LayerType.ANIMATION => LayerType.Animation,
-        HipHopFile.LayerType.VRAM => LayerType.VRAM,
-        HipHopFile.LayerType.SRAM => LayerType.SRAM,
-        HipHopFile.LayerType.SNDTOC => LayerType.SoundTable,
-        HipHopFile.LayerType.CUTSCENE => LayerType.Cutscene,
-        HipHopFile.LayerType.CUTSCENETOC => LayerType.CutsceneTable,
-        HipHopFile.LayerType.JSPINFO => LayerType.JSPInfo,
-        _ => throw new ArgumentOutOfRangeException(nameof(layerType), layerType, "Unsupported HipHopFile.LayerType."),
-    };
-
-    public static HipHopFile.LayerType ToHipHop(LayerType layerType) => layerType switch
-    {
-        LayerType.Default => HipHopFile.LayerType.DEFAULT,
-        LayerType.Texture => HipHopFile.LayerType.TEXTURE,
-        LayerType.TextureStream => HipHopFile.LayerType.TEXTURE_STRM,
-        LayerType.BSP => HipHopFile.LayerType.BSP,
-        LayerType.Model => HipHopFile.LayerType.MODEL,
-        LayerType.Animation => HipHopFile.LayerType.ANIMATION,
-        LayerType.VRAM => HipHopFile.LayerType.VRAM,
-        LayerType.SRAM => HipHopFile.LayerType.SRAM,
-        LayerType.SoundTable => HipHopFile.LayerType.SNDTOC,
-        LayerType.Cutscene => HipHopFile.LayerType.CUTSCENE,
-        LayerType.CutsceneTable => HipHopFile.LayerType.CUTSCENETOC,
-        LayerType.JSPInfo => HipHopFile.LayerType.JSPINFO,
-        _ => throw new ArgumentOutOfRangeException(nameof(layerType), layerType, "Unsupported EvilHop LayerType."),
-    };
-
-    public static DynamicKind FromHipHop(HipHopFile.DynaType dynaType) => (DynamicKind)(uint)dynaType;
-    public static HipHopFile.DynaType ToHipHop(DynamicKind dynamicKind) => (HipHopFile.DynaType)(uint)dynamicKind;
-
     public static AssetFlags FromHipHop(HipHopFile.AHDRFlags flags) => (AssetFlags)unchecked((uint)flags);
     public static HipHopFile.AHDRFlags ToHipHop(AssetFlags flags) => (HipHopFile.AHDRFlags)unchecked((int)(uint)flags);
 
     public static Endianness Endianness(this HipHopFile.Platform platform) => FromHipHop(platform).Endianness();
-
-    public static HipHopFile.Game ToHipHopFile(this GameVersion game) => ToHipHop(game);
-    public static HipHopFile.Game ToHipHopFile(this GameVersion? game) => ToHipHop(game);
-    public static HipHopFile.Platform ToHipHopFile(this Platform platform) => ToHipHop(platform);
-    public static HipHopFile.Platform ToHipHopFile(this Platform? platform) => ToHipHop(platform);
-    public static HipHopFile.LayerType ToHipHopFile(this LayerType layerType) => ToHipHop(layerType);
 
     public static HipHopFile.Section_AHDR CreateAHDR(
         uint assetID,
