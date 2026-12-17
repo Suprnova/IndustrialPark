@@ -693,4 +693,305 @@ public class TableAndSoundEvilHopHostTests : IDisposable
     }
 
     #endregion
+
+    #region SoundInfo Ordering & Copy-on-Merge
+
+    private static SoundInfoAsset.VagHeader CreateSyntheticVagHeader(uint assetId, uint sampleRate = 22050) =>
+        new()
+        {
+            Magic = 0x70474156u,
+            Version = 3u,
+            SoundAssetId = new AssetId(assetId),
+            DataSize = 64u,
+            SampleRate = sampleRate
+        };
+
+    private static SoundInfoAsset DeserializeSoundInfoFromContainer(ArchiveContainer container)
+    {
+        AssetRecord record = Assert.Single(container.Assets, a => a.AssetType == AssetType.SoundInfo);
+        AssetHost decoded = AssetHost.FromRecord(record, preferEvilHop: true);
+        return Assert.IsType<SoundInfoAsset>(decoded.EvilHopAsset);
+    }
+
+    private static ArchiveContainer BuildSoundInfoContainer(GameVersion game, Platform platform, AssetHost sndiHost)
+    {
+        var session = new ArchiveSession(platform, game, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+        var layers = new LayerRepository(autoLayers: false);
+        int sndiLayer = layers.GetOrCreateLayerOfType(LayerType.SoundTable);
+        layers.AddAsset(sndiLayer, sndiHost.AssetID);
+        return ArchiveService.BuildContainer(session, [sndiHost], layers);
+    }
+
+    [Fact]
+    public void SoundManager_Ps2_DescendingIds_SortsEffectsAndStreamsInMemoryAndSerializedContainer()
+    {
+        var archive = CreateArchive(GameVersion.BFBB, Platform.PlayStation2);
+        int sram = archive.GetOrCreateLayerOfType(LayerType.SRAM);
+
+        var sfxHigh = new AssetSound("ps2_sfx_high", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, BuildSyntheticPs2Vag(trackName: "SFX_HI"))
+        {
+            assetID = 0x20000002u
+        };
+        var sfxLow = new AssetSound("ps2_sfx_low", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, BuildSyntheticPs2Vag(trackName: "SFX_LO"))
+        {
+            assetID = 0x10000001u
+        };
+        var streamHigh = new AssetSound("ps2_strm_high", AssetType.StreamingSound, GameVersion.BFBB, Platform.PlayStation2, BuildSyntheticPs2Vag(trackName: "STRM_HI"))
+        {
+            assetID = 0x40000004u
+        };
+        var streamLow = new AssetSound("ps2_strm_low", AssetType.StreamingSound, GameVersion.BFBB, Platform.PlayStation2, BuildSyntheticPs2Vag(trackName: "STRM_LO"))
+        {
+            assetID = 0x30000003u
+        };
+
+        archive.AddNewAsset(sfxHigh, sram);
+        archive.AddNewAsset(sfxLow, sram);
+        archive.AddNewAsset(streamHigh, sram);
+        archive.AddNewAsset(streamLow, sram);
+
+        archive.SoundManager.AddToSoundInfo(sfxHigh);
+        archive.SoundManager.AddToSoundInfo(sfxLow);
+        archive.SoundManager.AddToSoundInfo(streamHigh);
+        archive.SoundManager.AddToSoundInfo(streamLow);
+
+        AssetHost sndiHost = archive.TableManager.GetSNDIHost(create: false);
+        Assert.NotNull(sndiHost);
+        var sndi = Assert.IsType<SoundInfoAsset>(sndiHost.EvilHopAsset);
+
+        Assert.Equal([0x10000001u, 0x20000002u], sndi.Effects.Select(e => e.SoundAssetId.Value).ToArray());
+        Assert.Equal([0x30000003u, 0x40000004u], sndi.Streams.Select(e => e.SoundAssetId.Value).ToArray());
+
+        ArchiveContainer container = BuildSoundInfoContainer(GameVersion.BFBB, Platform.PlayStation2, sndiHost);
+        SoundInfoAsset serialized = DeserializeSoundInfoFromContainer(container);
+
+        Assert.Equal([0x10000001u, 0x20000002u], serialized.Effects.Select(e => e.SoundAssetId.Value).ToArray());
+        Assert.Equal([0x30000003u, 0x40000004u], serialized.Streams.Select(e => e.SoundAssetId.Value).ToArray());
+    }
+
+    [Fact]
+    public void ArchiveService_BuildContainer_NormalizesUnsortedPs2SoundInfo_WithoutSortingCutscenes()
+    {
+        var sndi = new SoundInfoAsset
+        {
+            Id = new AssetId(0x99990001u),
+            Name = "sound_info"
+        };
+        sndi.Effects.Add(CreateSyntheticVagHeader(0x20000002u));
+        sndi.Effects.Add(CreateSyntheticVagHeader(0x10000001u));
+        sndi.Streams.Add(CreateSyntheticVagHeader(0x40000004u));
+        sndi.Streams.Add(CreateSyntheticVagHeader(0x30000003u));
+        sndi.Cutscenes.Add(CreateSyntheticVagHeader(0x60000006u));
+        sndi.Cutscenes.Add(CreateSyntheticVagHeader(0x50000005u));
+
+        var sndiHost = AssetHost.FromEvilHop(sndi, GameVersion.BFBB, Platform.PlayStation2);
+        ArchiveContainer container = BuildSoundInfoContainer(GameVersion.BFBB, Platform.PlayStation2, sndiHost);
+
+        Assert.Equal([0x60000006u, 0x50000005u], sndi.Cutscenes.Select(e => e.SoundAssetId.Value).ToArray());
+
+        SoundInfoAsset serialized = DeserializeSoundInfoFromContainer(container);
+        Assert.Equal([0x10000001u, 0x20000002u], serialized.Effects.Select(e => e.SoundAssetId.Value).ToArray());
+        Assert.Equal([0x30000003u, 0x40000004u], serialized.Streams.Select(e => e.SoundAssetId.Value).ToArray());
+    }
+
+    [Fact]
+    public void ArchiveService_BuildContainer_NormalizesUnsortedGcnV2SoundInfo_PreservingBankAndSampleReferences()
+    {
+        var sndi = new SoundInfoAsset
+        {
+            Id = new AssetId(0x99990002u),
+            Name = "sound_info"
+        };
+
+        using var ms0 = new MemoryStream(BuildSyntheticGcnV2Fsb3("SAMPLE_HIGH", 32000, 16000, [1, 2, 3, 4]), writable: false);
+        var bank0 = SoundInfoAsset.SoundBank.Load(ms0);
+        using var ms1 = new MemoryStream(BuildSyntheticGcnV2Fsb3("SAMPLE_MID", 22050, 11025, [5, 6, 7, 8]), writable: false);
+        bank0.Samples.Add(SoundInfoAsset.SoundBank.Load(ms1).Samples[0]);
+
+        using var ms2 = new MemoryStream(BuildSyntheticGcnV2Fsb3("SAMPLE_LOW", 44100, 22050, [9, 10, 11, 12]), writable: false);
+        var bank1 = SoundInfoAsset.SoundBank.Load(ms2);
+
+        sndi.SoundBanks.Add(bank0);
+        sndi.SoundBanks.Add(bank1);
+
+        // Intentionally populate in descending SoundAssetId order.
+        sndi.Sounds.Add(new SoundInfoAsset.Sound
+        {
+            SoundAssetId = new AssetId(0x30000003u),
+            Flags = SoundInfoAsset.Sound.Identity.None,
+            SoundBankIndex = 0,
+            SampleIndex = 0,
+            SoundInfoIndex = 0
+        });
+        sndi.Sounds.Add(new SoundInfoAsset.Sound
+        {
+            SoundAssetId = new AssetId(0x20000002u),
+            Flags = SoundInfoAsset.Sound.Identity.None,
+            SoundBankIndex = 0,
+            SampleIndex = 1,
+            SoundInfoIndex = 0
+        });
+        sndi.Sounds.Add(new SoundInfoAsset.Sound
+        {
+            SoundAssetId = new AssetId(0x10000001u),
+            Flags = SoundInfoAsset.Sound.Identity.Streaming,
+            SoundBankIndex = 1,
+            SampleIndex = 0,
+            SoundInfoIndex = 0
+        });
+
+        var sndiHost = AssetHost.FromEvilHop(sndi, GameVersion.Incredibles, Platform.GameCube);
+        ArchiveContainer container = BuildSoundInfoContainer(GameVersion.Incredibles, Platform.GameCube, sndiHost);
+        SoundInfoAsset serialized = DeserializeSoundInfoFromContainer(container);
+
+        Assert.Equal([0x10000001u, 0x20000002u, 0x30000003u], serialized.Sounds.Select(s => s.SoundAssetId.Value).ToArray());
+        Assert.Equal("SAMPLE_LOW", serialized.SoundBanks[serialized.Sounds[0].SoundBankIndex].Samples[serialized.Sounds[0].SampleIndex].Name);
+        Assert.Equal("SAMPLE_MID", serialized.SoundBanks[serialized.Sounds[1].SoundBankIndex].Samples[serialized.Sounds[1].SampleIndex].Name);
+        Assert.Equal("SAMPLE_HIGH", serialized.SoundBanks[serialized.Sounds[2].SoundBankIndex].Samples[serialized.Sounds[2].SampleIndex].Name);
+    }
+
+    [Fact]
+    public void TableAssetManager_TryMergeHost_Ps2SoundInfo_SortsTargetEffectsAndStreams()
+    {
+        var targetArchive = CreateArchive(GameVersion.BFBB, Platform.PlayStation2);
+        int targetSram = targetArchive.GetOrCreateLayerOfType(LayerType.SRAM);
+        var targetSfx = new AssetSound("target_sfx", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, BuildSyntheticPs2Vag(trackName: "TGT_SFX"))
+        {
+            assetID = 0x20000002u
+        };
+        var targetStream = new AssetSound("target_strm", AssetType.StreamingSound, GameVersion.BFBB, Platform.PlayStation2, BuildSyntheticPs2Vag(trackName: "TGT_STRM"))
+        {
+            assetID = 0x40000004u
+        };
+        targetArchive.AddNewAsset(targetSfx, targetSram);
+        targetArchive.AddNewAsset(targetStream, targetSram);
+        targetArchive.SoundManager.AddToSoundInfo(targetSfx);
+        targetArchive.SoundManager.AddToSoundInfo(targetStream);
+
+        var sourceArchive = CreateArchive(GameVersion.BFBB, Platform.PlayStation2);
+        int sourceSram = sourceArchive.GetOrCreateLayerOfType(LayerType.SRAM);
+        var sourceSfx = new AssetSound("source_sfx", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, BuildSyntheticPs2Vag(trackName: "SRC_SFX"))
+        {
+            assetID = 0x10000001u
+        };
+        var sourceStream = new AssetSound("source_strm", AssetType.StreamingSound, GameVersion.BFBB, Platform.PlayStation2, BuildSyntheticPs2Vag(trackName: "SRC_STRM"))
+        {
+            assetID = 0x30000003u
+        };
+        sourceArchive.AddNewAsset(sourceSfx, sourceSram);
+        sourceArchive.AddNewAsset(sourceStream, sourceSram);
+        sourceArchive.SoundManager.AddToSoundInfo(sourceSfx);
+        sourceArchive.SoundManager.AddToSoundInfo(sourceStream);
+
+        AssetHost sourceSndiHost = sourceArchive.TableManager.GetSNDIHost(create: false);
+        Assert.NotNull(sourceSndiHost);
+        Assert.True(targetArchive.TableManager.TryMergeHost(sourceSndiHost));
+
+        var targetSndi = Assert.IsType<SoundInfoAsset>(targetArchive.TableManager.GetSNDIHost(create: false).EvilHopAsset);
+        Assert.Equal([0x10000001u, 0x20000002u], targetSndi.Effects.Select(e => e.SoundAssetId.Value).ToArray());
+        Assert.Equal([0x30000003u, 0x40000004u], targetSndi.Streams.Select(e => e.SoundAssetId.Value).ToArray());
+    }
+
+    [Fact]
+    public void TableAssetManager_TryMergeHost_GcnV2SoundInfo_SortsTargetAndPreservesIncomingSoundBankIndices()
+    {
+        var targetArchive = CreateArchive(GameVersion.Incredibles, Platform.GameCube);
+        int targetSram = targetArchive.GetOrCreateLayerOfType(LayerType.SRAM);
+        var targetSfx = new AssetSound("tgt_sfx", AssetType.Sound, GameVersion.Incredibles, Platform.GameCube, BuildSyntheticGcnV2Fsb3("TGT_SFX", 32000, 16000, [1, 2, 3, 4]))
+        {
+            assetID = 0x40000004u
+        };
+        var targetStream = new AssetSound("tgt_strm", AssetType.StreamingSound, GameVersion.Incredibles, Platform.GameCube, BuildSyntheticGcnV2Fsb3("TGT_STRM", 22050, 11025, [5, 6, 7, 8]))
+        {
+            assetID = 0x30000003u
+        };
+        targetArchive.AddNewAsset(targetSfx, targetSram);
+        targetArchive.AddNewAsset(targetStream, targetSram);
+        targetArchive.SoundManager.AddToSoundInfo(targetSfx);
+        targetArchive.SoundManager.AddToSoundInfo(targetStream);
+
+        var sourceArchive = CreateArchive(GameVersion.Incredibles, Platform.GameCube);
+        int sourceSram = sourceArchive.GetOrCreateLayerOfType(LayerType.SRAM);
+        var sourceSfx = new AssetSound("src_sfx", AssetType.Sound, GameVersion.Incredibles, Platform.GameCube, BuildSyntheticGcnV2Fsb3("SRC_SFX", 44100, 22050, [9, 10, 11, 12]))
+        {
+            assetID = 0x20000002u
+        };
+        var sourceStream = new AssetSound("src_strm", AssetType.StreamingSound, GameVersion.Incredibles, Platform.GameCube, BuildSyntheticGcnV2Fsb3("SRC_STRM", 16000, 8000, [13, 14, 15, 16]))
+        {
+            assetID = 0x10000001u
+        };
+        sourceArchive.AddNewAsset(sourceSfx, sourceSram);
+        sourceArchive.AddNewAsset(sourceStream, sourceSram);
+        sourceArchive.SoundManager.AddToSoundInfo(sourceSfx);
+        sourceArchive.SoundManager.AddToSoundInfo(sourceStream);
+
+        AssetHost sourceSndiHost = sourceArchive.TableManager.GetSNDIHost(create: false);
+        var sourceSndi = Assert.IsType<SoundInfoAsset>(sourceSndiHost.EvilHopAsset);
+        var originalIncomingIndices = sourceSndi.Sounds
+            .Select(s => (Id: s.SoundAssetId.Value, s.SoundBankIndex, s.SampleIndex))
+            .ToList();
+        var originalIncomingRefs = sourceSndi.Sounds.ToList();
+
+        Assert.True(targetArchive.TableManager.TryMergeHost(sourceSndiHost));
+
+        var targetSndi = Assert.IsType<SoundInfoAsset>(targetArchive.TableManager.GetSNDIHost(create: false).EvilHopAsset);
+        Assert.Equal([0x10000001u, 0x20000002u, 0x30000003u, 0x40000004u], targetSndi.Sounds.Select(s => s.SoundAssetId.Value).ToArray());
+
+        // Verify every merged sound resolves to its original sample in target.
+        Assert.Equal("SRC_STRM", targetSndi.SoundBanks[targetSndi.Sounds[0].SoundBankIndex].Samples[targetSndi.Sounds[0].SampleIndex].Name);
+        Assert.Equal("SRC_SFX", targetSndi.SoundBanks[targetSndi.Sounds[1].SoundBankIndex].Samples[targetSndi.Sounds[1].SampleIndex].Name);
+        Assert.Equal("TGT_STRM", targetSndi.SoundBanks[targetSndi.Sounds[2].SoundBankIndex].Samples[targetSndi.Sounds[2].SampleIndex].Name);
+        Assert.Equal("TGT_SFX", targetSndi.SoundBanks[targetSndi.Sounds[3].SoundBankIndex].Samples[targetSndi.Sounds[3].SampleIndex].Name);
+
+        // Verify incoming.Sounds in the open source archive was never mutated in place.
+        Assert.Equal(
+            originalIncomingIndices,
+            sourceSndi.Sounds.Select(s => (Id: s.SoundAssetId.Value, s.SoundBankIndex, s.SampleIndex)).ToList());
+        foreach (var incomingSound in originalIncomingRefs)
+            Assert.DoesNotContain(targetSndi.Sounds, s => ReferenceEquals(s, incomingSound));
+    }
+
+    [Theory]
+    [InlineData(GameVersion.BFBB, Platform.Xbox)]
+    [InlineData(GameVersion.BFBB, Platform.GameCube)]
+    public void SoundManager_And_BuildContainer_XboxAndGcnV1_PreserveInsertionOrder(
+        GameVersion game,
+        Platform platform)
+    {
+        byte[] MakeRawSound() => platform == Platform.Xbox
+            ? BuildSyntheticXboxWav()
+            : BuildSyntheticDspSound();
+
+        var archive = CreateArchive(game, platform);
+        int sram = archive.GetOrCreateLayerOfType(LayerType.SRAM);
+
+        var sfxHigh = new AssetSound("sfx_high", AssetType.Sound, game, platform, MakeRawSound()) { assetID = 0x20000002u };
+        var sfxLow = new AssetSound("sfx_low", AssetType.Sound, game, platform, MakeRawSound()) { assetID = 0x10000001u };
+        var streamHigh = new AssetSound("strm_high", AssetType.StreamingSound, game, platform, MakeRawSound()) { assetID = 0x40000004u };
+        var streamLow = new AssetSound("strm_low", AssetType.StreamingSound, game, platform, MakeRawSound()) { assetID = 0x30000003u };
+
+        archive.AddNewAsset(sfxHigh, sram);
+        archive.AddNewAsset(sfxLow, sram);
+        archive.AddNewAsset(streamHigh, sram);
+        archive.AddNewAsset(streamLow, sram);
+
+        archive.SoundManager.AddToSoundInfo(sfxHigh);
+        archive.SoundManager.AddToSoundInfo(sfxLow);
+        archive.SoundManager.AddToSoundInfo(streamHigh);
+        archive.SoundManager.AddToSoundInfo(streamLow);
+
+        AssetHost sndiHost = archive.TableManager.GetSNDIHost(create: false);
+        var sndi = Assert.IsType<SoundInfoAsset>(sndiHost.EvilHopAsset);
+
+        Assert.Equal([0x20000002u, 0x10000001u], sndi.Effects.Select(e => e.SoundAssetId.Value).ToArray());
+        Assert.Equal([0x40000004u, 0x30000003u], sndi.Streams.Select(e => e.SoundAssetId.Value).ToArray());
+
+        ArchiveContainer container = BuildSoundInfoContainer(game, platform, sndiHost);
+        SoundInfoAsset serialized = DeserializeSoundInfoFromContainer(container);
+
+        Assert.Equal([0x20000002u, 0x10000001u], serialized.Effects.Select(e => e.SoundAssetId.Value).ToArray());
+        Assert.Equal([0x40000004u, 0x30000003u], serialized.Streams.Select(e => e.SoundAssetId.Value).ToArray());
+    }
+
+    #endregion
 }

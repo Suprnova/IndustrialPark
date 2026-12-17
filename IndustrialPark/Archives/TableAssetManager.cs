@@ -215,7 +215,7 @@ public class TableAssetManager
             var incomingEvilHop = incomingHost.EvilHopAsset
                 ?? AssetHost.FromRecord(incomingHost.ToAssetRecord(session.Game, session.Platform), preferEvilHop: true).EvilHopAsset;
 
-            if (incomingEvilHop != null && MergeEvilHopTable(targetHost.EvilHopAsset, incomingEvilHop))
+            if (incomingEvilHop != null && MergeEvilHopTable(targetHost.EvilHopAsset, incomingEvilHop, session.Game, session.Platform))
             {
                 targetHost.NotifyAssetChanged(false);
                 return true;
@@ -275,7 +275,11 @@ public class TableAssetManager
         }
     }
 
-    private static bool MergeEvilHopTable(EvilHop.Assets.Asset target, EvilHop.Assets.Asset incoming)
+    private static bool MergeEvilHopTable(
+        EvilHop.Assets.Asset target,
+        EvilHop.Assets.Asset incoming,
+        GameVersion game,
+        Platform platform)
     {
         switch (target, incoming)
         {
@@ -295,7 +299,7 @@ public class TableAssetManager
                 MergeEntriesByKey(t.Entries, s.Entries, static e => e.ModelId);
                 return true;
             case (SoundInfoAsset t, SoundInfoAsset s):
-                MergeEvilHopSoundInfo(t, s);
+                MergeEvilHopSoundInfo(t, s, game, platform);
                 return true;
             default:
                 return false;
@@ -320,7 +324,11 @@ public class TableAssetManager
             targetEntries.Add(entry);
     }
 
-    private static void MergeEvilHopSoundInfo(SoundInfoAsset target, SoundInfoAsset incoming)
+    private static void MergeEvilHopSoundInfo(
+        SoundInfoAsset target,
+        SoundInfoAsset incoming,
+        GameVersion game,
+        Platform platform)
     {
         MergeSoundHeaders(target.Effects, incoming.Effects);
         MergeSoundHeaders(target.Streams, incoming.Streams);
@@ -339,13 +347,21 @@ public class TableAssetManager
 
             foreach (var sound in incoming.Sounds)
             {
-                if (incoming.SoundBanks.Count > 0)
+                byte bankIndex = incoming.SoundBanks.Count > 0
+                    ? checked((byte)(sound.SoundBankIndex + bankOffset))
+                    : sound.SoundBankIndex;
+                target.Sounds.Add(new SoundInfoAsset.Sound
                 {
-                    sound.SoundBankIndex = checked((byte)(sound.SoundBankIndex + bankOffset));
-                }
-                target.Sounds.Add(sound);
+                    SoundAssetId = sound.SoundAssetId,
+                    Flags = sound.Flags,
+                    SampleIndex = sound.SampleIndex,
+                    SoundBankIndex = bankIndex,
+                    SoundInfoIndex = sound.SoundInfoIndex
+                });
             }
         }
+
+        EvilHopSoundInfoAdapter.NormalizeEntryOrder(target, game, platform);
     }
 
     private static void MergeSoundHeaders(
