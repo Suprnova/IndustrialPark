@@ -267,7 +267,7 @@ public sealed class EvilHopHostEditingHistoryVerificationTests
     {
         var archive = new Archive(
             Platform.GameCube,
-            GameVersion.BFBB,
+            GameVersion.Incredibles,
             new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc),
             "2025-01-01",
             autoLayers: true,
@@ -275,9 +275,9 @@ public sealed class EvilHopHostEditingHistoryVerificationTests
             subscriptions: false,
             host: HeadlessArchiveHost.Instance);
 
-        var slide = (SlidePropertyAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.SlideProperty, GameVersion.BFBB, Platform.GameCube);
+        var slide = (SlidePropertyAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.SlideProperty, GameVersion.Incredibles, Platform.GameCube);
         slide.IsEnabled = true;
-        var host = AssetHost.FromEvilHop(slide, GameVersion.BFBB, Platform.GameCube);
+        var host = AssetHost.FromEvilHop(slide, GameVersion.Incredibles, Platform.GameCube);
         int layer = archive.GetOrCreateLayerOfType(LayerType.Default);
         archive.AddNewAssetHost(host, layer);
 
