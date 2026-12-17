@@ -89,6 +89,16 @@ public class SharpDevice : IDisposable
     public DepthStencilView ZBufferView => _zbufferView;
 
     /// <summary>
+    /// Texture provider associated with this rendering device.
+    /// </summary>
+    public ITextureProvider TextureProvider { get; set; }
+
+    /// <summary>
+    /// Default white fallback texture used when textures are disabled or missing.
+    /// </summary>
+    public ShaderResourceView WhiteDefault { get; set; }
+
+    /// <summary>
     /// Offscreen mask that selected assets are drawn into for the selection outline
     /// </summary>
     public ShaderResourceView SelectionMaskResourceView => _selectionMaskResourceView;

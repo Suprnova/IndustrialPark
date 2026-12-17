@@ -52,14 +52,16 @@ namespace IndustrialPark.Gizmos
         protected static List<Vector3> DefaultCubeVertices => DefaultCubeShape.Vertices;
         protected static List<RenderWareFile.Triangle> DefaultCubeTriangles => DefaultCubeShape.Triangles;
 
+        protected readonly IRenderContext renderContext;
         public GizmoType Type { get; protected set; }
         public bool isSelected;
         protected Matrix transformMatrix = Matrix.Identity;
         protected Matrix lineTransformMatrix = Matrix.Identity;
 
-        public GizmoBase(GizmoType type)
+        public GizmoBase(GizmoType type, IRenderContext renderContext = null)
         {
             this.Type = type;
+            this.renderContext = renderContext;
 
             switch (type)
             {
@@ -112,13 +114,14 @@ namespace IndustrialPark.Gizmos
             Rotation = rotation;
         }
 
-        public virtual SharpMesh Mesh => UseCones ? Program.Renderer.Cone : Program.Renderer.Pyramid;
+        public virtual SharpMesh Mesh => GetMesh(renderContext);
+        protected virtual SharpMesh GetMesh(IRenderContext context) => UseCones ? context?.Cone : context?.Pyramid;
         protected virtual List<Vector3> vertexList => UseCones
-            ? (Program.Renderer?.coneVertices ?? DefaultConeShape.Vertices)
-            : (Program.Renderer?.pyramidVertices ?? DefaultPyramidShape.Vertices);
+            ? (renderContext?.ConeVertices ?? DefaultConeShape.Vertices)
+            : (renderContext?.PyramidVertices ?? DefaultPyramidShape.Vertices);
         protected virtual List<RenderWareFile.Triangle> triangleList => UseCones
-            ? (Program.Renderer?.coneTriangles ?? DefaultConeShape.Triangles)
-            : (Program.Renderer?.pyramidTriangles ?? DefaultPyramidShape.Triangles);
+            ? (renderContext?.ConeTriangles ?? DefaultConeShape.Triangles)
+            : (renderContext?.PyramidTriangles ?? DefaultPyramidShape.Triangles);
         protected virtual BoundingBox LocalBoundingBox => UseCones ? ConeLocalBounds : PyramidLocalBounds;
 
         protected virtual bool drawLine => true;
@@ -132,7 +135,8 @@ namespace IndustrialPark.Gizmos
             renderData.Color.W = isMoving ? 0.18f : 0.4f;
 
             renderer.basicBuffer.UpdateValue(renderData);
-            Mesh.Draw(renderer.device);
+            var mesh = GetMesh(renderContext ?? renderer);
+            mesh?.Draw(renderer.device);
         }
 
         public void DrawAxisLine(SharpRenderer renderer, bool isMoving)

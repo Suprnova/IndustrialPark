@@ -20,13 +20,16 @@ using System.Windows.Forms;
 
 namespace IndustrialPark;
 
-public partial class MainForm : Form
+public partial class MainForm : Form, IViewportHost
 {
     public static string PathToUserFolder => Path.Combine(Application.StartupPath, "User");
     public static string PathToSettings => Path.Combine(PathToUserFolder, "ip_settings.json");
     public static string PathToDefaultProject => Path.Combine(PathToUserFolder, "default_project.json");
 
     private readonly IPSettings settings;
+    private readonly IAssetVisibilityRegistry visibilityRegistry;
+    private readonly ITextureProvider textureProvider;
+    private readonly Func<IEnumerable<IArchiveSession>> archiveSessionsProvider;
     private readonly System.Windows.Forms.Timer statusBarTimer;
     private readonly System.Windows.Forms.Timer renderWakeupTimer;
     private readonly CancellationTokenSource formClosingCts = new();
@@ -41,13 +44,21 @@ public partial class MainForm : Form
     private ScrollableMessageBox undoBox;
     private string currentProjectPath;
     private int lastProjectStatusLabelWidth = -1;
-    public SharpRenderer renderer => Program.Renderer;
+    public SharpRenderer renderer { get; }
     public readonly GizmoManager gizmoManager;
     private List<ArchiveEditor> ArchiveEditors => Program.ArchiveManager.ArchiveEditors;
     private List<ToolStripMenuItem> templateButtons;
     public AssetTemplate CurrentAssetTemplate = AssetTemplate.Null;
     public string CurrentUserTemplate = "";
     public ConnectMarkers markerConnector;
+
+    string IViewportHost.ResourcesFolder => Program.ResourcesFolder;
+    void IViewportHost.ProcessKeyboardInput() => KeyboardController();
+    void IViewportHost.RenderOverlays(SharpRenderer activeRenderer)
+    {
+        gizmoManager.RenderGizmos(activeRenderer);
+        markerConnector.Draw(activeRenderer);
+    }
 
     private readonly record struct StatusBarSnapshot(
         bool IsUiMode,
@@ -59,10 +70,18 @@ public partial class MainForm : Form
         float Roll,
         int Fps);
 
-    public MainForm(IPSettings settings)
+    public MainForm(
+        IPSettings settings,
+        IAssetVisibilityRegistry visibilityRegistry = null,
+        ITextureProvider textureProvider = null,
+        Func<IEnumerable<IArchiveSession>> archiveSessionsProvider = null,
+        Func<Control, IViewportHost, SharpRenderer> rendererFactory = null)
     {
         StartPosition = FormStartPosition.CenterScreen;
         this.settings = settings;
+        this.visibilityRegistry = visibilityRegistry ?? LegacyAssetVisibilityRegistry.Instance;
+        this.textureProvider = textureProvider ?? Program.TextureManager;
+        this.archiveSessionsProvider = archiveSessionsProvider ?? (() => ArchiveEditors);
         InitializeComponent();
         statusStrip1.LayoutCompleted += (sender, e) =>
         {
@@ -96,9 +115,15 @@ public partial class MainForm : Form
             templateCaseToolStripMenuItem.DropDownItems.Add(item);
         }
 
-        Program.Renderer = new SharpRenderer(renderPanel);
+        renderer = rendererFactory != null
+            ? rendererFactory(renderPanel, this)
+            : new SharpRenderer(renderPanel, this.textureProvider, this);
+        Program.Renderer = renderer;
 
-        gizmoManager = new GizmoManager(() => ArchiveEditors.SelectMany(ae => ae.SelectedAssets));
+        gizmoManager = new GizmoManager(
+            () => ArchiveEditors.SelectMany(ae => ae.SelectedAssets),
+            renderContext: renderer,
+            getArchiveSessions: this.archiveSessionsProvider);
         markerConnector = new ConnectMarkers(() => ArchiveEditors.SelectMany(ae => ae.SelectedAssets).OfType<AssetMRKR>());
 
         SetupToolbar();
@@ -232,33 +257,7 @@ public partial class MainForm : Form
 
     private void ConfigureMenuToolTips()
     {
-        var toolTipProperty = typeof(ToolStrip)
-            .GetProperty("ToolTip", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
-            ?? throw new InvalidOperationException("Unable to access the menu tooltip.");
-        var handleProperty = typeof(ToolTip)
-            .GetProperty("Handle", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
-            ?? throw new InvalidOperationException("Unable to initialize the menu tooltip.");
-
-        void ConfigureDropDowns(ToolStripItemCollection items)
-        {
-            foreach (ToolStripMenuItem menuItem in items.OfType<ToolStripMenuItem>())
-            {
-                if (!menuItem.HasDropDownItems)
-                    continue;
-
-                var dropDown = menuItem.DropDown;
-                var toolTip = toolTipProperty.GetValue(dropDown) as ToolTip
-                    ?? throw new InvalidOperationException("Unable to configure the menu tooltip.");
-                if (handleProperty.GetValue(toolTip) is not IntPtr handle || handle == IntPtr.Zero)
-                    throw new InvalidOperationException("Unable to initialize the menu tooltip window.");
-                toolTip.AutoPopDelay = 20000;
-                toolTip.InitialDelay = 200;
-                toolTip.ReshowDelay = 100;
-                ConfigureDropDowns(dropDown.Items);
-            }
-        }
-
-        ConfigureDropDowns(menuStrip1.Items);
+        MenuToolTipConfigurator.TryConfigureMenuToolTips(menuStrip1);
     }
 
     private void newEditorToolStripMenuItem_Click(object sender, EventArgs e)
@@ -1540,21 +1539,15 @@ public partial class MainForm : Form
         List<Platform?> platforms = new List<Platform?>();
         List<uint> hiddenAssets = new List<uint>();
 
-        foreach (ArchiveEditor ae in ArchiveEditors)
-            if (ae.archive != null && !string.IsNullOrEmpty(ae.GetCurrentFilePath()))
+        foreach (IArchiveSession session in archiveSessionsProvider())
+            if (session.HasArchive && !string.IsNullOrEmpty(session.CurrentFilePath))
             {
-                hips.Add(ae.GetCurrentFilePath());
-                platforms.Add(ae.archive.Platform);
-                hiddenAssets.AddRange(ae.archive.Assets.Where(a => a.isInvisible).Select(a => a.assetID));
+                hips.Add(session.CurrentFilePath);
+                platforms.Add(session.Platform);
+                hiddenAssets.AddRange(session.Assets.Where(a => a.isInvisible).Select(a => a.assetID));
             }
 
-        var dontRender = new Dictionary<string, bool>();
-        foreach (var assetKind in assetViewTypes.Keys)
-        {
-            var type = assetViewTypes[assetKind];
-            var prop = type.GetField("dontRender");
-            dontRender[LegacyAssetNameTable.GetLegacyName(assetKind)] = (bool)prop.GetValue(null);
-        }
+        var dontRender = visibilityRegistry.ExportDontRenderFlags();
 
         return new ProjectJson()
         {
@@ -1628,17 +1621,13 @@ public partial class MainForm : Form
         uIModeToolStripMenuItem.Checked = project.isDrawingUI;
         renderer.isDrawingUI = project.isDrawingUI;
 
+        visibilityRegistry.ImportDontRenderFlags(project.dontRender);
+
         if (assetViewToolStripMenuItems != null)
             for (int i = 0; i < assetViewToolStripMenuItems.Length; i++)
             {
                 AssetKind kind = (AssetKind)assetViewToolStripMenuItems[i].Tag;
-                var legacyKey = LegacyAssetNameTable.GetLegacyName(kind);
-                var canonicalKey = LegacyAssetNameTable.GetCanonicalName(kind);
-                bool value = project.dontRender.TryGetValue(legacyKey, out bool v) ? v
-                    : project.dontRender.TryGetValue(canonicalKey, out v) ? v
-                    : true;
-                assetViewToolStripMenuItems[i].Checked = !value;
-                assetViewTypes[kind].GetField("dontRender").SetValue(null, value);
+                assetViewToolStripMenuItems[i].Checked = visibilityRegistry.IsVisible(kind);
             }
 
         UpdateToolbarVisibilityButtons();
@@ -1837,102 +1826,13 @@ public partial class MainForm : Form
         });
 
         var assetTypes = new HashSet<AssetKind>();
-        foreach (var ae in ArchiveEditors.Where(ae => ae.archive is not null))
-            foreach (var assetType in ae.archive.AssetTypes)
+        foreach (var session in archiveSessionsProvider().Where(s => s.HasArchive))
+            foreach (var assetType in session.AssetTypes)
                 assetTypes.Add(assetType);
 
         assetViewToolStripMenuItems = GetAssetViewToolStripMenuItems(assetTypes);
         assetTypesToolStripMenuItem.DropDownItems.AddRange(assetViewToolStripMenuItems);
     }
-
-    private static Dictionary<AssetKind, Type> assetViewTypes = new Dictionary<AssetKind, Type>
-    {
-        { AssetType.JSP, typeof(AssetJSP) },
-        { AssetType.BSP, typeof(AssetJSP) },
-        { AssetType.Button, typeof(AssetBUTN) },
-        { AssetType.Boulder, typeof(AssetBOUL) },
-        { AssetType.Camera, typeof(AssetCAM) },
-        { AssetType.DestructibleObject, typeof(AssetDSTR) },
-        { AssetType.DashTrack, typeof(AssetDTRK) },
-        { AssetType.ElectricArcGenerator, typeof(AssetEGEN) },
-        { AssetType.GrassMesh, typeof(AssetGRSM) },
-        { AssetType.Hangable, typeof(AssetHANG) },
-        { AssetType.Light, typeof(AssetLITE) },
-        { AssetType.Marker, typeof(AssetMRKR) },
-        { AssetType.MovePoint, typeof(AssetMVPT) },
-        { AssetType.NavigationMesh, typeof(AssetNGMS) },
-        { AssetType.NPC, typeof(AssetNPC) },
-        { AssetType.Pendulum, typeof(AssetPEND) },
-        { AssetType.Pickup, typeof(AssetPKUP) },
-        { AssetType.Platform, typeof(AssetPLAT) },
-        { AssetType.Player, typeof(AssetPLYR) },
-        { AssetType.SoundFX, typeof(AssetSFX) },
-        { AssetType.SoundEffect, typeof(AssetSDFX) },
-        { AssetType.SimpleObject, typeof(AssetSIMP) },
-        { EvilHopExtensions.AssetTypeTrack, typeof(AssetSIMP) },
-        { AssetType.Spline, typeof(AssetSPLN) },
-        { AssetType.Trigger, typeof(AssetTRIG) },
-        { AssetType.UI, typeof(AssetUI) },
-        { AssetType.UIFont, typeof(AssetUIFT) },
-        { AssetType.Villain, typeof(AssetVIL) },
-        { AssetType.Volume, typeof(AssetVOLU) },
-
-        { DynamicKind.CameraPreset, typeof(DynaCameraPreset) },
-        { DynamicKind.EffectLight, typeof(DynaEffectLight) },
-        { DynamicKind.ContextObjectSpringboard, typeof(DynaCObjectSpringBoard) },
-        { DynamicKind.EffectScreenWarp, typeof(DynaEffectScreenWarp) },
-        { DynamicKind.FlameEmitter, typeof(DynaGObjectFlameEmitter) },
-        { DynamicKind.EffectFlamethrower, typeof(DynaEffectFlamethrower) },
-        { DynamicKind.IncrediblesIcon, typeof(DynaIncrediblesIcon) },
-        { DynamicKind.INPickup, typeof(DynaGObjectInPickup) },
-        { DynamicKind.InterestPointer, typeof(DynaInterestPointer) },
-        { DynamicKind.NPCCoverPoint, typeof(DynaNPCCoverpoint) },
-        { DynamicKind.HUDCompassObject, typeof(DynaHudCompassObject) },
-        { DynamicKind.EffectLightning, typeof(DynaEffectLightning) },
-        { DynamicKind.EffectParticleGenerator, typeof(DynaEffectParticleGenerator) },
-        { DynamicKind.Pointer, typeof(DynaPointer) },
-        { DynamicKind.Ring, typeof(DynaGObjectRing) },
-        { DynamicKind.EffectRumbleSphericalEmitter, typeof(DynaEffectRumbleSphere) },
-        { DynamicKind.EffectSmokeEmitter, typeof(DynaEffectSmokeEmitter) },
-        { DynamicKind.EffectSparkEmitter, typeof(DynaEffectSparkEmitter) },
-        { DynamicKind.Teleport, typeof(DynaGObjectTeleport) },
-        { DynamicKind.Vent, typeof(DynaGObjectVent) },
-
-        { DynamicKind.EnemySBBucketOTron, typeof(DynaEnemyBucketOTron) },
-        { DynamicKind.EnemySBCastNCrew, typeof(DynaEnemyCastNCrew) },
-        { DynamicKind.EnemySBCritter, typeof(DynaEnemyCritter) },
-        { DynamicKind.EnemySBDennis, typeof(DynaEnemyDennis) },
-        { DynamicKind.EnemySBFrogFish, typeof(DynaEnemyFrogFish) },
-        { DynamicKind.EnemySBMindy, typeof(DynaEnemyMindy) },
-        { DynamicKind.EnemySBNeptune, typeof(DynaEnemyNeptune) },
-        { DynamicKind.EnemySBStandard, typeof(DynaEnemyStandard) },
-        { DynamicKind.EnemySBSupplyCrate, typeof(DynaEnemySupplyCrate) },
-        { DynamicKind.EnemySBTurret, typeof(DynaEnemyTurret) },
-        { DynamicKind.TrainCar, typeof(DynaGObjectTrainCar) },
-
-        { DynamicKind.EnemyIN2Bomber, typeof(DynaEnemyIN2Bomber) },
-        { DynamicKind.EnemyIN2BossUnderminerDrill, typeof(DynaEnemyIN2BossUnderminerDrill) },
-        { DynamicKind.EnemyIN2BossUnderminerUM, typeof(DynaEnemyIN2BossUnderminerUM) },
-        { DynamicKind.EnemyIN2Chicken, typeof(DynaEnemyIN2Chicken) },
-        { DynamicKind.EnemyIN2Driller, typeof(DynaEnemyIN2Driller) },
-        { DynamicKind.EnemyIN2Enforcer, typeof(DynaEnemyIN2Enforcer) },
-        { DynamicKind.EnemyIN2Humanoid, typeof(DynaEnemyIN2Humanoid) },
-        { DynamicKind.Unknown3, typeof(DynaEnemyIN2Rat) },
-        { DynamicKind.EnemyIN2RobotTank, typeof(DynaEnemyIN2RobotTank) },
-        { DynamicKind.EnemyIN2Scientist, typeof(DynaEnemyIN2Scientist) },
-        { DynamicKind.EnemyIN2Shooter, typeof(DynaEnemyIN2Shooter) },
-
-        { DynamicKind.EnemyRATSLeftArm, typeof(DynaEnemyRATSLeftArm) },
-        { DynamicKind.EnemyRATSRightArm, typeof(DynaEnemyRATSRightArm) },
-        { DynamicKind.EnemyRATSSwarmBug, typeof(DynaEnemyRATSSwarmBug) },
-        { DynamicKind.EnemyRATSSwarmOwl, typeof(DynaEnemyRATSSwarmOwl) },
-        { DynamicKind.EnemyRATSThief, typeof(DynaEnemyRATSThief) },
-        { DynamicKind.EnemyRATSWaiter, typeof(DynaEnemyRATSWaiter) },
-
-        { DynamicKind.Unknown5, typeof(DynaEffectBossBrain) },
-        { DynamicKind.FreezableObject, typeof(DynaGObjectFreezableObject) },
-        { DynamicKind.InteractionSwitchLever, typeof(DynaInteractionSwitchLever) },
-    };
 
     private ToolStripMenuItem[] assetViewToolStripMenuItems;
 
@@ -1943,7 +1843,7 @@ public partial class MainForm : Form
 
         foreach (var assetType in assetTypes)
         {
-            if (!assetViewTypes.ContainsKey(assetType))
+            if (!visibilityRegistry.Contains(assetType))
                 continue;
 
             var text = AssetTypeContainer.AssetTypeToString(assetType);
@@ -1955,19 +1855,18 @@ public partial class MainForm : Form
 
         foreach ((var key, var value) in names.OrderBy(f => f.Value))
         {
-            var field = assetViewTypes[key].GetField("dontRender");
-            var dontRender = (bool)field.GetValue(null);
+            var isHidden = visibilityRegistry.IsHidden(key);
 
             ToolStripMenuItem item = new ToolStripMenuItem(value)
             {
-                Checked = !dontRender,
-                CheckState = dontRender ? CheckState.Unchecked : CheckState.Checked,
+                Checked = !isHidden,
+                CheckState = isHidden ? CheckState.Unchecked : CheckState.Checked,
                 Tag = key
             };
             item.Click += (object sender, EventArgs e) =>
             {
                 item.Checked = !item.Checked;
-                field.SetValue(null, !item.Checked);
+                visibilityRegistry.SetVisible(key, item.Checked);
                 ShowDropDowns();
             };
             items.Add(item);
@@ -1978,11 +1877,7 @@ public partial class MainForm : Form
 
     private void SetAllAssetTypesVisible()
     {
-        foreach (var assetType in assetViewTypes.Values)
-        {
-            var field = assetType.GetField("dontRender");
-            field.SetValue(null, false);
-        }
+        visibilityRegistry.SetAllVisible();
         UpdateToolbarVisibilityButtons();
     }
 
@@ -1990,14 +1885,14 @@ public partial class MainForm : Form
     {
         autoShowDropDowns = false;
 
-        AssetUI.dontRender = !value;
-        AssetUIFT.dontRender = !value;
+        visibilityRegistry.SetVisible(AssetType.UI, value);
+        visibilityRegistry.SetVisible(AssetType.UIFont, value);
 
         var clickThis = new AssetKind[] { AssetType.UI, AssetType.UIFont };
         if (assetViewToolStripMenuItems != null)
             foreach (var item in assetViewToolStripMenuItems)
                 if (clickThis.Contains((AssetKind)item.Tag))
-                    item.Checked = !(bool)assetViewTypes[(AssetKind)item.Tag].GetField("dontRender").GetValue(null);
+                    item.Checked = visibilityRegistry.IsVisible((AssetKind)item.Tag);
                 else if (item.Checked == value)
                     item.PerformClick();
         autoShowDropDowns = true;

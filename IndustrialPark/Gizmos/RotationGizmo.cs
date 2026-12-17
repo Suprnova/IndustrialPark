@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace IndustrialPark.Gizmos
 {
-    public class RotationGizmo(GizmoType type) : GizmoBase(type)
+    public class RotationGizmo(GizmoType type, IRenderContext renderContext = null) : GizmoBase(type, renderContext)
     {
         public void SetPosition(Vector3 Position, float distance, Matrix Rotation)
         {
@@ -22,9 +22,9 @@ namespace IndustrialPark.Gizmos
             ResetBounds(Rotation);
         }
 
-        public override SharpMesh Mesh => Program.Renderer.Torus;
-        protected override List<RenderWareFile.Triangle> triangleList => Program.Renderer?.torusTriangles ?? DefaultTorusTriangles;
-        protected override List<Vector3> vertexList => Program.Renderer?.torusVertices ?? DefaultTorusVertices;
+        protected override SharpMesh GetMesh(IRenderContext context) => context?.Torus;
+        protected override List<RenderWareFile.Triangle> triangleList => renderContext?.TorusTriangles ?? DefaultTorusTriangles;
+        protected override List<Vector3> vertexList => renderContext?.TorusVertices ?? DefaultTorusVertices;
         protected override BoundingBox LocalBoundingBox => TorusLocalBounds;
         protected override bool drawLine => false;
     }

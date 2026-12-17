@@ -1,9 +1,9 @@
-﻿using SharpDX;
+using SharpDX;
 using System;
 
 namespace IndustrialPark.Gizmos;
 
-public class BoxTrigPositionGizmo(GizmoType type) : GizmoBase(type)
+public class BoxTrigPositionGizmo(GizmoType type, IRenderContext renderContext = null) : GizmoBase(type, renderContext)
 {
     protected override bool drawLine => false;
 

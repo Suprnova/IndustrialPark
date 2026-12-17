@@ -19,17 +19,39 @@ using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors;
 
-public partial class ArchiveEditor : OwnerFocusForm
+public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 {
     public static bool? CreateBackupWhenSaving = null;
 
     private readonly System.Drawing.Color defaultColor;
     private readonly AsyncOperationRunner operationRunner = new();
+    private readonly ArchiveEditorDockingController dockingController = new();
+    private readonly ArchiveRefreshCoordinator refreshCoordinator;
     private bool programIsChangingStuff = false;
     private bool isClosingEditor = false;
     public bool Targeted => checkBoxTemplateFocus.Checked;
 
+    [Obsolete("Use IArchiveSession via ArchiveEditor.Session instead.", DiagnosticId = "IP0001")]
     public Archive archive;
+
+    public IArchiveSession Session => this;
+
+    public bool HasArchive => archive != null;
+    public string CurrentFilePath => GetCurrentFilePath();
+    public string LevelName => archive?.LevelName;
+    public GameVersion Game => archive?.Game ?? default;
+    public Platform Platform => archive?.Platform ?? default;
+    public bool AutoLayers => archive?.AutoLayers ?? false;
+    public IEnumerable<Asset> Assets => archive?.Assets ?? Enumerable.Empty<Asset>();
+    IEnumerable<AssetType> IArchiveSession.AssetTypes => archive?.AssetTypes ?? Enumerable.Empty<AssetType>();
+
+    public bool ContainsAsset(uint assetID) => archive?.ContainsAsset(assetID) ?? false;
+    public bool ContainsAsset(Asset asset) => archive?.ContainsAsset(asset) ?? false;
+    public bool IsSameArchive(Archive other) => ReferenceEquals(archive, other);
+    IDisposable IArchiveSession.BeginTransactionScope() => BeginTransactionScope();
+    void IArchiveSession.CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard) => CommitAssetPropertyChanges(assets, hard);
+    void IArchiveSession.CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<IRenderableAsset> destination) =>
+        CollectReferencedTransformAssets(movedAssetIDs, movedMarkerIDs, destination);
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool UnsavedChanges
@@ -77,6 +99,10 @@ public partial class ArchiveEditor : OwnerFocusForm
     public ArchiveEditor(string filePath, Platform? scoobyPlatform)
     {
         InitializeComponent();
+        refreshCoordinator = new ArchiveRefreshCoordinator(
+            action => BeginInvoke(action),
+            () => !IsDisposed && IsHandleCreated,
+            RefreshArchiveView);
         statusStrip1.LayoutCompleted += (sender, e) => UpdateFilePathStatus();
         UpdateFilePathStatus();
 
@@ -98,8 +124,8 @@ public partial class ArchiveEditor : OwnerFocusForm
 
         selectionManager = new AssetSelectionManager();
 
-        if (assetImageList != null && assetImageList.Images.Count > 0)
-            listViewAssets.SmallImageList = assetImageList;
+        if (AssetIconPackLoader.Shared.ImageList != null && AssetIconPackLoader.Shared.ImageList.Images.Count > 0)
+            listViewAssets.SmallImageList = AssetIconPackLoader.Shared.ImageList;
 
         if (!string.IsNullOrWhiteSpace(filePath))
             OpenFile(filePath, scoobyPlatform);
@@ -1465,12 +1491,6 @@ public partial class ArchiveEditor : OwnerFocusForm
     private void AddToCustomSource(Asset asset) => textBoxFindAsset.AutoCompleteCustomSource.Add(asset.assetName);
     private void RemoveFromCustomSource(Asset asset, bool isDisposing) => textBoxFindAsset.AutoCompleteCustomSource.Remove(asset.assetName);
 
-    private bool archiveRefreshPending = false;
-    private ArchiveRefreshKind pendingArchiveRefresh;
-    private readonly HashSet<uint> pendingAddedAssetIDs = [];
-    private readonly HashSet<uint> pendingRemovedAssetIDs = [];
-    private bool skipNextArchiveSelectionRefresh;
-    private int? requestedLayerIndex;
     internal event Action<ArchiveRefreshKind> ArchiveStateChanged;
 
     private void ArchiveSubscriptions()
@@ -1528,13 +1548,7 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     internal void NotifyArchiveStateChanged(ArchiveRefreshKind refreshKind = ArchiveRefreshKind.Menus, uint? assetID = null, bool? added = null)
     {
-        if (assetID.HasValue && added.HasValue)
-        {
-            if (added.Value)
-                pendingAddedAssetIDs.Add(assetID.Value);
-            else
-                pendingRemovedAssetIDs.Add(assetID.Value);
-        }
+        refreshCoordinator.RecordAssetMutation(assetID, added);
 
         ArchiveStateChanged?.Invoke(refreshKind);
         LinkEditor.InvalidateAutocompleteCache();
@@ -1552,23 +1566,7 @@ public partial class ArchiveEditor : OwnerFocusForm
         }
 
         UnsavedChanges = true;
-        pendingArchiveRefresh |= refreshKind;
-
-        if (refreshKind == ArchiveRefreshKind.None || archiveRefreshPending || IsDisposed || !IsHandleCreated)
-            return;
-
-        archiveRefreshPending = true;
-        BeginInvoke(() =>
-        {
-            archiveRefreshPending = false;
-            var pendingRefresh = pendingArchiveRefresh;
-            var addedAssetIDs = pendingAddedAssetIDs.ToList();
-            var removedAssetIDs = pendingRemovedAssetIDs.ToList();
-            pendingArchiveRefresh = ArchiveRefreshKind.None;
-            pendingAddedAssetIDs.Clear();
-            pendingRemovedAssetIDs.Clear();
-            RefreshArchiveView(pendingRefresh, addedAssetIDs, removedAssetIDs);
-        });
+        refreshCoordinator.RequestRefresh(refreshKind);
     }
 
     private void RefreshArchiveView(ArchiveRefreshKind refreshKind, IEnumerable<uint> addedAssetIDs, IEnumerable<uint> removedAssetIDs)
@@ -1580,8 +1578,7 @@ public partial class ArchiveEditor : OwnerFocusForm
             || refreshKind.HasFlag(ArchiveRefreshKind.AssetMutations)
             || refreshKind.HasFlag(ArchiveRefreshKind.Layout);
         var selectedAssets = refreshSelection ? SelectedAssets.ToList() : null;
-        int selectedLayer = requestedLayerIndex ?? SelectedLayerIndex;
-        requestedLayerIndex = null;
+        int selectedLayer = refreshCoordinator.ConsumeRequestedLayerIndex(SelectedLayerIndex);
         bool layoutChanged = refreshKind.HasFlag(ArchiveRefreshKind.Layout)
             || autoLayersToolStripMenuItem.Checked != archive.AutoLayers;
 
@@ -1611,9 +1608,10 @@ public partial class ArchiveEditor : OwnerFocusForm
         else if (!layoutChanged && refreshKind.HasFlag(ArchiveRefreshKind.AssetMutations))
             RefreshAssetMutations(addedAssetIDs, removedAssetIDs);
 
-        if (refreshSelection && !skipNextArchiveSelectionRefresh)
+        if (refreshSelection && !refreshCoordinator.ConsumeSkipNextSelectionRefresh())
             SetSelectedAssets(selectedAssets);
-        skipNextArchiveSelectionRefresh = false;
+        else
+            refreshCoordinator.SkipNextSelectionRefresh = false;
         if (refreshSelection || refreshKind.HasFlag(ArchiveRefreshKind.Layout))
             SetupAssetVisibilityButtons();
         if (refreshKind.HasFlag(ArchiveRefreshKind.Menus) || refreshSelection || refreshKind.HasFlag(ArchiveRefreshKind.Layout))
@@ -2322,163 +2320,28 @@ public partial class ArchiveEditor : OwnerFocusForm
         return name;
     }
 
-    private static ImageList assetImageList = null;
-
     public static void InitializeAssetIcons()
     {
         var path = Path.Combine(Program.ResourcesFolder, "Icons", "Assets");
-        if (!Directory.Exists(path))
-            return;
-
-        assetImageList?.Dispose();
-        assetImageList = new ImageList
-        {
-            ImageSize = new Size(20, 20),
-            ColorDepth = ColorDepth.Depth32Bit
-        };
-
-        foreach (string file in Directory.GetFiles(path, "*.png"))
-        {
-            string key = Path.GetFileNameWithoutExtension(file);
-            using var image = Image.FromFile(file);
-            if (Program.IsDarkMode)
-            {
-                using var inverted = InvertImage(image);
-                assetImageList.Images.Add(key, inverted);
-            }
-            else
-            {
-                assetImageList.Images.Add(key, image);
-            }
-        }
-
-        var keysConfig = Path.Combine(path, "Config.ini");
-        if (File.Exists(keysConfig))
-            ParseCustomImageKeys(File.ReadAllLines(keysConfig));
+        AssetIconPackLoader.Shared.LoadFromDirectory(path, Program.IsDarkMode);
     }
 
-    private static Bitmap InvertImage(Image source)
-    {
-        var result = new Bitmap(source.Width, source.Height);
-        using var graphics = Graphics.FromImage(result);
-        using var attributes = new ImageAttributes();
-        var matrix = new ColorMatrix([
-            [-1,  0,  0,  0, 0],
-            [0, -1,  0,  0, 0],
-            [0,  0, -1,  0, 0],
-            [0,  0,  0,  1, 0],
-            [1,  1,  1,  0, 1]]);
-
-        attributes.SetColorMatrix(matrix);
-        graphics.DrawImage(source, new System.Drawing.Rectangle(0, 0, result.Width, result.Height), 0, 0, source.Width, source.Height, GraphicsUnit.Pixel, attributes);
-        return result;
-    }
-
-    private static string ImageKey(Asset asset)
-    {
-        if (assetImageList == null)
-            return null;
-
-        string subtype = asset switch
-        {
-            AssetPLAT plat => plat.PlatformType.ToString(),
-            AssetTRIG trig => trig.Shape.ToString(),
-            AssetBUTN butn => butn.ActMethod.ToString(),
-            _ => null,
-        };
-
-        return ResolveImageKey(asset.AssetKind, subtype, CustomImageKeys, SubtypeImageKeys, assetImageList.Images.ContainsKey);
-    }
+    private static string ImageKey(Asset asset) => AssetIconPackLoader.Shared.GetImageKey(asset);
 
     internal static string ResolveImageKey(
         AssetKind assetKind,
         string subtype,
         IReadOnlyDictionary<AssetKind, string> customImageKeys,
         IReadOnlyDictionary<(AssetKind, string), string> subtypeImageKeys,
-        Func<string, bool> hasImageKey)
-    {
-        if (subtype != null && subtypeImageKeys.TryGetValue((assetKind, subtype), out string key))
-            return key;
+        Func<string, bool> hasImageKey) =>
+        AssetIconPackLoader.ResolveImageKey(assetKind, subtype, customImageKeys, subtypeImageKeys, hasImageKey);
 
-        if (customImageKeys.TryGetValue(assetKind, out key))
-            return key;
-
-        string legacyKey = LegacyAssetNameTable.GetLegacyName(assetKind);
-        if (hasImageKey(legacyKey))
-            return legacyKey;
-
-        string canonicalKey = LegacyAssetNameTable.GetCanonicalName(assetKind);
-        if (hasImageKey(canonicalKey))
-            return canonicalKey;
-
-        return hasImageKey("Default") ? "Default" : null;
-    }
-
-    private static Dictionary<AssetKind, string> CustomImageKeys = new Dictionary<AssetKind, string>();
-    private static Dictionary<(AssetKind, string), string> SubtypeImageKeys = new Dictionary<(AssetKind, string), string>();
-    public static string IconPackTitle { get; private set; } = null;
-
-    private static void ParseCustomImageKeys(string[] strings)
-    {
-        var (customImageKeys, subtypeImageKeys, title) = ParseCustomImageKeys(strings, assetImageList.Images.ContainsKey);
-        if (title != null)
-            IconPackTitle = title;
-        CustomImageKeys = customImageKeys;
-        SubtypeImageKeys = subtypeImageKeys;
-    }
+    public static string IconPackTitle => AssetIconPackLoader.Shared.IconPackTitle;
 
     internal static (Dictionary<AssetKind, string> CustomImageKeys, Dictionary<(AssetKind, string), string> SubtypeImageKeys, string IconPackTitle) ParseCustomImageKeys(
         IEnumerable<string> strings,
-        Func<string, bool> hasImageKey)
-    {
-        var customImageKeys = new Dictionary<AssetKind, string>();
-        var subtypeImageKeys = new Dictionary<(AssetKind, string), string>();
-        string iconPackTitle = null;
-        foreach (var line in strings)
-        {
-            if (line.StartsWith('[') && line.EndsWith(']'))
-            {
-                iconPackTitle = line[1..^1].Trim();
-                continue;
-            }
-
-            var content = line.Split('#', 2)[0].Trim();
-            if (content.Length == 0)
-                continue;
-
-            var separator = content.IndexOf('=');
-            if (separator < 0)
-                continue;
-
-            var assetTypeName = content[..separator].Trim();
-            var imageKey = content[(separator + 1)..].Trim();
-            if (assetTypeName.Length == 0 || imageKey.Length == 0)
-                continue;
-
-            if (!hasImageKey(imageKey))
-                continue;
-
-            var subtypeSeparator = assetTypeName.IndexOf('_');
-            string subtype = null;
-            if (subtypeSeparator >= 0)
-            {
-                subtype = assetTypeName[(subtypeSeparator + 1)..].Trim();
-                assetTypeName = assetTypeName[..subtypeSeparator].Trim();
-                if (subtype.Length == 0)
-                    continue;
-            }
-
-            if (!LegacyAssetNameTable.TryParse(assetTypeName, out AssetKind assetKind))
-                continue;
-
-            if (subtype is null)
-                customImageKeys[assetKind] = imageKey;
-            else
-                subtypeImageKeys[(assetKind, subtype)] = imageKey;
-        }
-
-        return (customImageKeys, subtypeImageKeys, iconPackTitle);
-    }
+        Func<string, bool> hasImageKey) =>
+        AssetIconPackLoader.ParseCustomImageKeys(strings, hasImageKey);
 
     public static bool UpdateReferencesOnCopy = true;
 
@@ -2574,7 +2437,7 @@ public partial class ArchiveEditor : OwnerFocusForm
         EndTransaction();
 
         SetSelectedAssets(result);
-        skipNextArchiveSelectionRefresh = result.Count != 0;
+        refreshCoordinator.SkipNextSelectionRefresh = result.Count != 0;
         return true;
     }
 
@@ -3059,42 +2922,8 @@ public partial class ArchiveEditor : OwnerFocusForm
     /// </summary>
     /// <param name="filepath">The filepath of the HIP file</param>
     /// <returns>0: Unknown, 1: Scooby, 2: BFBB , 3: TSSM, 4: Incredibles, 5: ROTU, 6: Ratatouille Prototype</returns>
-    public static int GetGameFromGameConfigIni(string filepath)
-    {
-        const string scoobyIniFilename = "sd2.ini";
-        const string bfbbIniFilename = "sb.ini";
-        const string tssmIniFilename = "sb04.ini";
-        const string incrediblesIniFilename = "in.ini";
-        const string rotuIniFilename = "in2.ini";
-        const string ratProtoIniFilename = "rats.ini";
-
-        // Checks in same directory for a specific ini and then checks the parent directory
-        if (File.Exists(Path.Combine(Path.GetDirectoryName(filepath), scoobyIniFilename))
-            || File.Exists(Path.Combine(Directory.GetParent(Path.GetDirectoryName(filepath)).FullName, scoobyIniFilename)))
-            return 1;
-
-        if (File.Exists(Path.Combine(Path.GetDirectoryName(filepath), bfbbIniFilename))
-            || File.Exists(Path.Combine(Directory.GetParent(Path.GetDirectoryName(filepath)).FullName, bfbbIniFilename)))
-            return 2;
-
-        if (File.Exists(Path.Combine(Path.GetDirectoryName(filepath), tssmIniFilename))
-            || File.Exists(Path.Combine(Directory.GetParent(Path.GetDirectoryName(filepath)).FullName, tssmIniFilename)))
-            return 3;
-
-        if (File.Exists(Path.Combine(Path.GetDirectoryName(filepath), incrediblesIniFilename))
-            || File.Exists(Path.Combine(Directory.GetParent(Path.GetDirectoryName(filepath)).FullName, incrediblesIniFilename)))
-            return 4;
-
-        if (File.Exists(Path.Combine(Path.GetDirectoryName(filepath), rotuIniFilename))
-            || File.Exists(Path.Combine(Directory.GetParent(Path.GetDirectoryName(filepath)).FullName, rotuIniFilename)))
-            return 5;
-
-        if (File.Exists(Path.Combine(Path.GetDirectoryName(filepath), ratProtoIniFilename))
-            || File.Exists(Path.Combine(Directory.GetParent(Path.GetDirectoryName(filepath)).FullName, ratProtoIniFilename)))
-            return 6;
-
-        return 0;
-    }
+    public static int GetGameFromGameConfigIni(string filepath) =>
+        GameConfigIniDetector.DetectGameFromIni(filepath);
 
     private bool autoLayersForGroupBox = false;
 
@@ -3287,67 +3116,10 @@ public partial class ArchiveEditor : OwnerFocusForm
         return unhid;
     }
 
-    private sealed class ControlLayout
-    {
-        public required Control Parent { get; init; }
-        public required int Index { get; init; }
-        public required DockStyle Dock { get; init; }
-        public required System.Drawing.Rectangle Bounds { get; init; }
-        public required AnchorStyles Anchor { get; init; }
-        public required Padding Margin { get; init; }
-    }
-
-    private readonly Dictionary<Control, ControlLayout> originalLayouts = new();
-    private TableLayoutPanel assetListContainer = new TableLayoutPanel
-    {
-        Dock = DockStyle.Fill,
-        ColumnCount = 1,
-        RowCount = 3,
-        Margin = Padding.Empty,
-        Padding = Padding.Empty
-    };
-
     public void MoveAssetListToControl(Panel destination)
     {
-        if (AssetListDocked)
+        if (AssetListDocked || !dockingController.DockControls(destination, comboBoxAssetTypes, textBoxFindAsset, listViewAssets))
             return;
-
-        Control[] controls = [comboBoxAssetTypes, textBoxFindAsset, listViewAssets];
-
-        originalLayouts.Clear();
-
-        foreach (Control control in controls)
-            originalLayouts[control] = new ControlLayout
-            {
-                Parent = control.Parent,
-                Index = control.Parent.Controls.GetChildIndex(control),
-                Dock = control.Dock,
-                Bounds = control.Bounds,
-                Anchor = control.Anchor,
-                Margin = control.Margin
-            };
-
-        assetListContainer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        assetListContainer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        assetListContainer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        assetListContainer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        foreach (Control control in controls)
-            control.Parent.Controls.Remove(control);
-
-        destination.Controls.Add(assetListContainer);
-
-        comboBoxAssetTypes.Dock = DockStyle.Fill;
-        textBoxFindAsset.Dock = DockStyle.Fill;
-        listViewAssets.Dock = DockStyle.Fill;
-
-        comboBoxAssetTypes.Margin = new Padding(0);
-        textBoxFindAsset.Margin = new Padding(0);
-        listViewAssets.Margin = new Padding(0);
-
-        assetListContainer.Controls.Add(comboBoxAssetTypes, 0, 0);
-        assetListContainer.Controls.Add(textBoxFindAsset, 0, 1);
-        assetListContainer.Controls.Add(listViewAssets, 0, 2);
 
         listViewAssets.KeyDown += ArchiveEditor_KeyDown;
         listViewAssets.KeyUp += ArchiveEditor_KeyUp;
@@ -3359,33 +3131,8 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     public void MoveAssetListBack(Control origin)
     {
-        if (!AssetListDocked)
+        if (!AssetListDocked || !dockingController.UndockControls(origin, comboBoxAssetTypes, textBoxFindAsset, listViewAssets))
             return;
-
-        Control[] controls = [comboBoxAssetTypes, textBoxFindAsset, listViewAssets];
-
-        foreach (Control control in controls)
-            assetListContainer.Controls.Remove(control);
-
-        origin.Controls.Remove(assetListContainer);
-
-        foreach (Control control in controls)
-        {
-            ControlLayout layout = originalLayouts[control];
-            layout.Parent.Controls.Add(control);
-            control.Dock = layout.Dock;
-            control.Anchor = layout.Anchor;
-            control.Margin = layout.Margin;
-            control.Bounds = layout.Bounds;
-        }
-
-        foreach (Control control in controls.OrderBy(c => originalLayouts[c].Index))
-        {
-            ControlLayout layout = originalLayouts[control];
-            layout.Parent.Controls.SetChildIndex(control, layout.Index);
-        }
-
-        originalLayouts.Clear();
 
         listViewAssets.KeyDown -= ArchiveEditor_KeyDown;
         listViewAssets.KeyUp -= ArchiveEditor_KeyUp;

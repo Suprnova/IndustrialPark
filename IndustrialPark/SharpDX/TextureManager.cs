@@ -1,4 +1,5 @@
 using HipHopFile;
+using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using RenderWareFile.Sections;
 using SharpDX.Direct3D11;
@@ -7,14 +8,31 @@ using System.Collections.Generic;
 
 namespace IndustrialPark;
 
-public class TextureManager
+public class TextureManager : ITextureProvider
 {
+    private IRenderContext renderContext;
+    private readonly Func<IEnumerable<IArchiveSession>> archiveSessionsProvider;
     private Dictionary<string, ShaderResourceView> Textures = new Dictionary<string, ShaderResourceView>();
     private readonly Dictionary<uint, List<string>> textureNamesByHash = new();
     private readonly HashSet<ShaderResourceView> retiredTextures = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<ShaderResourceView, ShaderResourceView> pendingReplacements = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<string> pendingNames = new();
     private int updateDepth;
+
+    public TextureManager(
+        IRenderContext renderContext = null,
+        Func<IEnumerable<IArchiveSession>> archiveSessionsProvider = null)
+    {
+        this.renderContext = renderContext;
+        this.archiveSessionsProvider = archiveSessionsProvider;
+    }
+
+    public void AttachRenderContext(IRenderContext renderContext)
+    {
+        this.renderContext = renderContext;
+    }
+
+    private ShaderResourceView DefaultWhiteTexture => renderContext?.WhiteDefault;
 
     public ShaderResourceView GetTextureFromDictionary(Material_0007 material)
     {
@@ -25,10 +43,10 @@ public class TextureManager
     {
         if (TryGetTexture(name, out ShaderResourceView texture))
             return texture;
-        return Program.Renderer?.whiteDefault;
+        return DefaultWhiteTexture;
     }
 
-    internal bool TryGetTexture(string name, out ShaderResourceView texture)
+    public bool TryGetTexture(string name, out ShaderResourceView texture)
     {
         if (name != null && Textures.TryGetValue(name, out texture) && texture != null && !texture.IsDisposed)
             return true;
@@ -40,10 +58,10 @@ public class TextureManager
     {
         if (TryGetTexture(assetID, out ShaderResourceView texture))
             return texture;
-        return Program.Renderer?.whiteDefault;
+        return DefaultWhiteTexture;
     }
 
-    internal bool TryGetTexture(uint assetID, out ShaderResourceView texture)
+    public bool TryGetTexture(uint assetID, out ShaderResourceView texture)
     {
         if (textureNamesByHash.TryGetValue(assetID, out List<string> names))
         {
@@ -59,9 +77,13 @@ public class TextureManager
 
     public void RemoveTexture(string textureName, Archive sender, uint assetID)
     {
-        foreach (var ae in Program.ArchiveEditors)
-            if (ae.archive != null && ae.archive != sender && ae.archive.ContainsAsset(assetID))
-                return;
+        var sessions = archiveSessionsProvider?.Invoke();
+        if (sessions != null)
+        {
+            foreach (var session in sessions)
+                if (session != null && session.HasArchive && !session.IsSameArchive(sender) && session.ContainsAsset(assetID))
+                    return;
+        }
 
         DisposeTexture(textureName);
         ReapplyTextures();
@@ -69,7 +91,9 @@ public class TextureManager
 
     public void AddTextureMipmaps(string name, TextureNativeStruct_0001 texture, int width, int height, byte[][] mipmaps)
     {
-        var view = Program.Renderer.device.CreateTextureFromBgraMipmaps(width, height, mipmaps, texture.addressModeU, texture.addressModeV);
+        var device = renderContext?.Device
+            ?? throw new InvalidOperationException("Cannot create texture without an attached render device.");
+        var view = device.CreateTextureFromBgraMipmaps(width, height, mipmaps, texture.addressModeU, texture.addressModeV);
         ReplaceTexture(name, view);
     }
 
@@ -99,7 +123,7 @@ public class TextureManager
                             sub.DiffuseMap = texture;
                     }
                     else
-                        sub.DiffuseMap = Program.Renderer?.whiteDefault;
+                        sub.DiffuseMap = DefaultWhiteTexture;
                 }
 
         DisposeRetiredTextures();
@@ -123,7 +147,7 @@ public class TextureManager
             return;
         }
 
-        ShaderResourceView whiteDefault = Program.Renderer?.whiteDefault;
+        ShaderResourceView whiteDefault = DefaultWhiteTexture;
         foreach (SharpMesh mesh in RenderWareModelFile.completeMeshList)
             if (mesh?.SubSets != null)
                 foreach (SharpSubSet sub in mesh.SubSets)
@@ -150,7 +174,7 @@ public class TextureManager
                     while (texture != null && pendingReplacements.TryGetValue(texture, out var replacement))
                         texture = replacement;
                     string name = sub.AnimatedTextureName ?? sub.DiffuseMapName;
-                    if (texture == Program.Renderer?.whiteDefault && name != null &&
+                    if (texture == DefaultWhiteTexture && name != null &&
                         pendingNames.Contains(name) && Textures.TryGetValue(name, out var added))
                         texture = added;
                     sub.DiffuseMap = texture;
@@ -163,7 +187,7 @@ public class TextureManager
 
     private void RetireTexture(ShaderResourceView texture)
     {
-        if (texture != null && texture != Program.Renderer?.whiteDefault && !texture.IsDisposed)
+        if (texture != null && texture != DefaultWhiteTexture && !texture.IsDisposed)
             retiredTextures.Add(texture);
     }
 
@@ -187,7 +211,7 @@ public class TextureManager
     {
         ShaderResourceView texture = Textures.TryGetValue(newMapName, out ShaderResourceView foundTexture) && !foundTexture.IsDisposed
             ? foundTexture
-            : Program.Renderer.whiteDefault;
+            : DefaultWhiteTexture;
 
         foreach (SharpMesh mesh in RenderWareModelFile.completeMeshList)
             if (mesh?.SubSets != null)

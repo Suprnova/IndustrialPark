@@ -235,10 +235,11 @@ namespace IndustrialPark
         /// Converts saved asset type names to editor AssetKinds, dropping unknown names, types without a visibility toggle and duplicates.
         /// Recognizes both legacy Industrial Park names (e.g. SFX, SDFX, TeleportBox) and canonical EvilHop names.
         /// </summary>
-        internal static IEnumerable<AssetKind> ParseToolbarAssetTypes(IEnumerable<string> names)
+        internal static IEnumerable<AssetKind> ParseToolbarAssetTypes(IEnumerable<string> names, IAssetVisibilityRegistry registry = null)
         {
+            var activeRegistry = registry ?? LegacyAssetVisibilityRegistry.Instance;
             foreach (var name in names)
-                if (LegacyAssetNameTable.TryParse(name, out AssetKind assetKind) && assetViewTypes.ContainsKey(assetKind))
+                if (LegacyAssetNameTable.TryParse(name, out AssetKind assetKind) && activeRegistry.Contains(assetKind))
                     yield return assetKind;
         }
 
@@ -248,7 +249,7 @@ namespace IndustrialPark
         private void SetToolbarAssetTypes(IEnumerable<AssetKind> assetTypes)
         {
             // Callers may pass a query over toolbarAssetTypes, which is cleared below, so evaluate it first
-            var newAssetTypes = assetTypes.Where(assetViewTypes.ContainsKey).Distinct().Take(MaxToolbarAssetTypes).ToList();
+            var newAssetTypes = assetTypes.Where(visibilityRegistry.Contains).Distinct().Take(MaxToolbarAssetTypes).ToList();
 
             toolStripMain.SuspendLayout();
 
@@ -314,7 +315,7 @@ namespace IndustrialPark
 
         private void toolStripDropDownButtonShowTypes_DropDownOpening(object sender, EventArgs e)
         {
-            var choices = assetViewTypes.Keys
+            var choices = visibilityRegistry.RegisteredAssetKinds
                 .Select(t => (assetType: t, name: AssetTypeContainer.AssetTypeToString(t)))
                 .OrderBy(t => t.name)
                 .ToList();
@@ -371,19 +372,18 @@ namespace IndustrialPark
         {
             var assetType = toolbarVisibilityButtons[(ToolStripButton)sender];
 
-            var field = assetViewTypes[assetType].GetField("dontRender");
-            field.SetValue(null, !(bool)field.GetValue(null));
+            bool isHidden = visibilityRegistry.ToggleHidden(assetType);
 
             if (assetViewToolStripMenuItems != null)
                 foreach (var item in assetViewToolStripMenuItems)
                     if ((AssetKind)item.Tag == assetType)
-                        item.Checked = !(bool)field.GetValue(null);
+                        item.Checked = !isHidden;
 
             UpdateToolbarVisibilityButtons();
         }
 
         /// <summary>
-        /// Syncs the toolbar's visibility buttons with the dontRender flags (which the Display menu also changes).
+        /// Syncs the toolbar's visibility buttons with the visibility registry (which the Display menu also changes).
         /// </summary>
         private void UpdateToolbarVisibilityButtons()
         {
@@ -392,11 +392,11 @@ namespace IndustrialPark
 
             foreach (var entry in toolbarVisibilityButtons)
             {
-                bool dontRender = (bool)assetViewTypes[entry.Value].GetField("dontRender").GetValue(null);
+                bool isHidden = visibilityRegistry.IsHidden(entry.Value);
                 string name = AssetTypeContainer.AssetTypeToString(entry.Value);
                 entry.Key.Text = name;
-                entry.Key.Checked = !dontRender;
-                entry.Key.ToolTipText = (dontRender ? "Show " : "Hide ") + name;
+                entry.Key.Checked = !isHidden;
+                entry.Key.ToolTipText = (isHidden ? "Show " : "Hide ") + name;
             }
         }
 
