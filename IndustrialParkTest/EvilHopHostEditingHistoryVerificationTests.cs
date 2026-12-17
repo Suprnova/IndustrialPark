@@ -68,7 +68,7 @@ public sealed class EvilHopHostEditingHistoryVerificationTests
         var physicalProp = directProps[nameof(EvilEntityAsset.Physical)];
         Assert.NotNull(physicalProp);
         Assert.True(physicalProp.IsBrowsable);
-        Assert.IsType<ExpandableObjectConverter>(physicalProp.Converter);
+        Assert.IsAssignableFrom<ExpandableObjectConverter>(physicalProp.Converter);
 
         // DynamicTypeDescriptor flow (used by InternalAssetEditor / InternalMultiAssetEditor)
         var descriptor = DynamicTypeDescriptor.Create(trigger);

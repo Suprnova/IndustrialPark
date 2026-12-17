@@ -601,7 +601,7 @@ public sealed class AssetEditorHostMigrationTests
         var simpPhysical = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(simp))[nameof(EvilEntityAsset.Physical)];
         Assert.NotNull(simpPhysical);
         Assert.True(simpPhysical.IsBrowsable);
-        Assert.IsType<ExpandableObjectConverter>(simpPhysical.Converter);
+        Assert.IsAssignableFrom<ExpandableObjectConverter>(simpPhysical.Converter);
         var entityPhysicalProps = simpPhysical.Converter.GetProperties(simpPhysical.GetValue(simp));
         Assert.NotNull(entityPhysicalProps[nameof(EvilHop.Assets.Physical.IEntity.ModelId)]);
         Assert.NotNull(entityPhysicalProps[nameof(EvilHop.Assets.Physical.IEntity.SurfaceId)]);
@@ -624,7 +624,7 @@ public sealed class AssetEditorHostMigrationTests
             var prop = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(dyna))["Physical"];
             Assert.NotNull(prop);
             Assert.True(prop.IsBrowsable, $"{dyna.GetType().Name}.Physical should be browsable");
-            Assert.IsType<ExpandableObjectConverter>(prop.Converter);
+            Assert.IsAssignableFrom<ExpandableObjectConverter>(prop.Converter);
         }
 
         // Header-only Physical remains hidden on base EvilAsset / EvilBaseAsset / non-entity assets

@@ -2,14 +2,64 @@ using IndustrialPark.Assets;
 using IndustrialPark.Assets.Colors;
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
+using System.Globalization;
 using System.Threading;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
 using EvilEntityAsset = EvilHop.Assets.EntityAsset;
 
 namespace IndustrialPark;
+
+public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
+{
+    public override bool GetPropertiesSupported(ITypeDescriptorContext context) => true;
+
+    public override PropertyDescriptorCollection GetProperties(ITypeDescriptorContext context, object value, Attribute[] attributes)
+    {
+        if (value == null)
+            return PropertyDescriptorCollection.Empty;
+
+        Type interfaceType = context?.PropertyDescriptor?.PropertyType;
+        if (interfaceType == null || !interfaceType.IsInterface)
+        {
+            interfaceType = TypeDescriptor.GetProperties(value.GetType())["Physical"]?.PropertyType;
+        }
+
+        if (interfaceType == null || !interfaceType.IsInterface)
+            return base.GetProperties(context, value, attributes);
+
+        var seenNames = new HashSet<string>(StringComparer.Ordinal);
+        var collected = new List<PropertyDescriptor>();
+
+        var interfacesToScan = new List<Type> { interfaceType };
+        interfacesToScan.AddRange(interfaceType.GetInterfaces());
+
+        foreach (Type iface in interfacesToScan)
+        {
+            if (iface == typeof(EvilHop.Assets.Physical.IAsset) || iface == typeof(EvilHop.Assets.Physical.IBaseAsset))
+                continue;
+
+            foreach (PropertyDescriptor prop in TypeDescriptor.GetProperties(iface, attributes))
+            {
+                if (seenNames.Add(prop.Name))
+                    collected.Add(prop);
+            }
+        }
+
+        return new PropertyDescriptorCollection(collected.ToArray(), readOnly: true);
+    }
+
+    public override object ConvertTo(ITypeDescriptorContext context, CultureInfo culture, object value, Type destinationType)
+    {
+        if (destinationType == typeof(string) && value != null)
+            return "(Physical)";
+
+        return base.ConvertTo(context, culture, value, destinationType);
+    }
+}
 
 public static class AssetMetadataRegistration
 {
@@ -230,7 +280,7 @@ public static class AssetMetadataRegistration
         {
             Category = entityReferences,
             IsBrowsable = true,
-            TypeConverterType = typeof(ExpandableObjectConverter)
+            TypeConverterType = typeof(EvilHopPhysicalTypeConverter)
         });
 
         // EvilHop ScriptAsset & ProgressScriptAsset
@@ -252,7 +302,7 @@ public static class AssetMetadataRegistration
         {
             Category = "Dynamic",
             IsBrowsable = true,
-            TypeConverterType = typeof(ExpandableObjectConverter)
+            TypeConverterType = typeof(EvilHopPhysicalTypeConverter)
         };
         registry.RegisterProperty(typeof(EvilHop.Assets.BusStopDynamicAsset), nameof(EvilHop.Assets.BusStopDynamicAsset.Physical), dynamicPhysicalOverride);
         registry.RegisterProperty(typeof(EvilHop.Assets.RaceTimerDynamicAsset), nameof(EvilHop.Assets.RaceTimerDynamicAsset.Physical), dynamicPhysicalOverride);
