@@ -416,7 +416,13 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
             KnownGame = GameVersion.BFBB,
             KnownPlatform = Platform.GameCube
         });
-        Assert.Empty(reopened.Errors);
+        // AssetTemplate.Flythrough also creates a non-opted-in legacy AssetFLY companion initialized with
+        // 0 frames (0 serialized bytes), which legitimately emits ErrorReason.NoData on reopen.
+        // Every EvilHop-backed asset and all other assets must round-trip with zero errors.
+        AssetError expectedLegacyFlyError = Assert.Single(reopened.Errors);
+        Assert.Equal(ErrorReason.NoData, expectedLegacyFlyError.reason);
+        Assert.Equal(new AssetKind(AssetType.Fly), expectedLegacyFlyError.assetType);
+        Assert.False(reopened.Archive.GetHost(expectedLegacyFlyError.assetID).IsEvilHopBacked);
         Assert.Equal(archive.AssetCount, reopened.Archive.AssetCount);
     }
 
