@@ -85,20 +85,28 @@ public static class ArchiveService
         };
     }
 
-    public static ArchiveContainer BuildContainer(ArchiveSession session, IEnumerable<Asset> assets, LayerRepository layerManager)
-    {
-        var assetRecords = new List<AssetRecord>();
+    public static ArchiveContainer BuildContainer(ArchiveSession session, IEnumerable<Asset> assets, LayerRepository layerManager) =>
+        BuildContainer(session, assets.Select(asset => AssetHost.FromLegacy(asset, session.Platform, asset.alignment)), layerManager);
 
-        foreach (var asset in assets)
+    public static ArchiveContainer BuildContainer(ArchiveSession session, IEnumerable<AssetHost> hosts, LayerRepository layerManager)
+    {
+        var hostList = hosts as IList<AssetHost> ?? hosts.ToList();
+        var assetRecords = new List<AssetRecord>(hostList.Count);
+
+        foreach (var host in hostList)
         {
-            asset.SetGame(session.Game);
-            if (asset is AssetSNDI_PS2 sndips2)
-                sndips2.OrderEntries();
-            assetRecords.Add(AssetService.BuildAssetRecord(asset, session.Platform));
+            if (host.LegacyAsset != null)
+            {
+                host.LegacyAsset.SetGame(session.Game);
+                if (host.LegacyAsset is AssetSNDI_PS2 sndips2)
+                    sndips2.OrderEntries();
+            }
+
+            assetRecords.Add(host.ToAssetRecord(session.Game, session.Platform));
         }
 
         var layers = layerManager.AutoLayers
-            ? LayerService.BuildLayers(assets, session.Game).Select(l => l.ToLayerEntry()).ToList()
+            ? LayerService.BuildLayers(hostList, session.Game).Select(l => l.ToLayerEntry()).ToList()
             : layerManager.ToLayerEntries().ToList();
 
         var hipb = new ArchiveHipbMetadata

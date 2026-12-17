@@ -652,7 +652,8 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
         Assert.True(binkHost.IsEvilHopBacked);
         Assert.Equal(64, binkHost.Alignment);
         archive.CommitAssetHost(binkHost);
-        Assert.Equal(64, archive.GetAsset(bink.assetID).alignment);
+        Assert.Same(binkHost, archive.GetHost(bink.assetID));
+        Assert.Equal(64, archive.GetHost(bink.assetID).Alignment);
 
         // Legacy-backed asset keeps Alignment = -1 across Open, GetAssetHost, CommitAssetHost, and Save.
         var enemyHost = archive.GetAssetHost(enemy.assetID);

@@ -1,4 +1,5 @@
 using EvilHop.Assets;
+using EvilHop.Serialization;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
@@ -17,14 +18,14 @@ namespace IndustrialPark.Randomizer
     public partial class RandomizableArchive
     {
         /// <summary>
-        /// Resolves an <see cref="AssetHost"/> for an asset in this archive, preferring
-        /// <see cref="EvilHop.Assets.Asset"/> via <see cref="AssetCodec"/> whenever EvilHop 0.7.0
-        /// provides non-Untyped support and falling back cleanly to the transitional legacy model otherwise.
+        /// Resolves an <see cref="AssetHost"/> for an asset in this archive, returning repository-owned
+        /// EvilHop-backed hosts directly and otherwise preferring <see cref="EvilHop.Assets.Asset"/> via
+        /// <see cref="AssetCodec"/> whenever EvilHop 0.7.0 provides non-Untyped support.
         /// </summary>
         public AssetHost GetAssetHost(uint assetId)
         {
-            var legacy = assetRepository.Get(assetId);
-            return CreateAssetHost(legacy);
+            var host = assetRepository.GetHost(assetId);
+            return EnsurePreferredHost(host);
         }
 
         /// <summary>
@@ -33,8 +34,8 @@ namespace IndustrialPark.Randomizer
         public IReadOnlyList<AssetHost> GetAssetHosts()
         {
             var hosts = new List<AssetHost>();
-            foreach (var asset in assetRepository.Assets)
-                hosts.Add(CreateAssetHost(asset));
+            foreach (var host in assetRepository.Hosts)
+                hosts.Add(EnsurePreferredHost(host));
             return hosts;
         }
 
@@ -43,9 +44,9 @@ namespace IndustrialPark.Randomizer
         /// </summary>
         public bool TryGetEvilHopHost<T>(uint assetId, out AssetHost host, out T evilAsset) where T : EvilAsset
         {
-            if (assetRepository.Contains(assetId))
+            if (assetRepository.TryGetHost(assetId, out var existing))
             {
-                var candidate = GetAssetHost(assetId);
+                var candidate = EnsurePreferredHost(existing);
                 if (candidate.IsEvilHopBacked && candidate.TryGetEvilHopAsset(out evilAsset))
                 {
                     host = candidate;
@@ -59,24 +60,38 @@ namespace IndustrialPark.Randomizer
         }
 
         /// <summary>
-        /// Serializes an EvilHop-backed <see cref="AssetHost"/> through <see cref="AssetCodec.Write"/>
-        /// and commits the updated asset back into the archive repository so downstream transitional
-        /// passes and <see cref="Archive.Save"/> observe the exact EvilHop-encoded bytes.
+        /// Commits a mutated <see cref="AssetHost"/> in place inside the archive repository.
+        /// EvilHop-backed hosts are stored natively in <see cref="AssetRepository"/> without converting
+        /// back to legacy <see cref="IndustrialPark.Assets.Asset"/> models, so <see cref="Archive.Save"/>
+        /// serializes them directly via <see cref="AssetHost.ToAssetRecord()"/>.
         /// </summary>
         public void CommitAssetHost(AssetHost host)
         {
             ArgumentNullException.ThrowIfNull(host);
 
-            if (!host.IsEvilHopBacked)
+            if (host.IsEvilHopBacked)
             {
+                assetRepository.AddHost(host);
                 host.NotifyAssetChanged();
                 return;
             }
 
-            var record = host.ToAssetRecord();
-            var updated = AssetService.ConvertRecordToAsset(record, testBuild: false, out _);
-            assetRepository.Add(updated);
             host.NotifyAssetChanged();
+        }
+
+        private AssetHost EnsurePreferredHost(AssetHost host)
+        {
+            if (host.IsEvilHopBacked || host.LegacyAsset == null)
+                return host;
+
+            if (!host.AssetKind.IsDynamic && !host.AssetKind.IsJspInfo &&
+                host.AssetType.IsKnownAssetType() &&
+                AssetSupport.Of(host.AssetType, Game) == SupportState.Untyped)
+            {
+                return host;
+            }
+
+            return CreateAssetHost(host.LegacyAsset);
         }
 
         private AssetHost CreateAssetHost(IndustrialPark.Assets.Asset legacy)
@@ -89,12 +104,12 @@ namespace IndustrialPark.Randomizer
         private List<(AssetHost Host, T Asset)> GetEvilHopHostsByType<T>(AssetType assetType) where T : EvilAsset
         {
             var result = new List<(AssetHost, T)>();
-            foreach (var legacy in assetRepository.Assets)
+            foreach (var existing in assetRepository.Hosts)
             {
-                if (legacy.assetType != assetType)
+                if (existing.AssetType != assetType)
                     continue;
 
-                var host = CreateAssetHost(legacy);
+                var host = EnsurePreferredHost(existing);
                 if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out T typed))
                     result.Add((host, typed));
             }
@@ -105,12 +120,12 @@ namespace IndustrialPark.Randomizer
         private List<AssetHost> GetHostsByType(AssetType assetType)
         {
             var result = new List<AssetHost>();
-            foreach (var legacy in assetRepository.Assets)
+            foreach (var existing in assetRepository.Hosts)
             {
-                if (legacy.assetType != assetType)
+                if (existing.AssetType != assetType)
                     continue;
 
-                result.Add(CreateAssetHost(legacy));
+                result.Add(EnsurePreferredHost(existing));
             }
 
             return result;
@@ -119,12 +134,12 @@ namespace IndustrialPark.Randomizer
         private List<AssetHost> GetHostsByKind(AssetKind kind)
         {
             var result = new List<AssetHost>();
-            foreach (var legacy in assetRepository.Assets)
+            foreach (var existing in assetRepository.Hosts)
             {
-                if (legacy.AssetKind != kind)
+                if (existing.AssetKind != kind)
                     continue;
 
-                result.Add(CreateAssetHost(legacy));
+                result.Add(EnsurePreferredHost(existing));
             }
 
             return result;

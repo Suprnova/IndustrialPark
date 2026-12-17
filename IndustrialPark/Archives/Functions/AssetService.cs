@@ -487,26 +487,71 @@ public static class AssetService
 
         foreach (var asset in assets)
         {
-            Section_AHDR AHDR = asset.BuildAHDR(platform);
+            AssetRecord record = BuildAssetRecord(asset, platform);
 
-            var previousAssetID = AHDR.assetID;
+            var previousAssetID = record.AssetID;
 
-            var assetName = GetUniqueAssetName(AHDR.ADBG.assetName, AHDR.assetID, false, false, exists);
-            if (assetName != AHDR.ADBG.assetName || AHDR.assetID == 0 || string.IsNullOrEmpty(AHDR.ADBG.assetName))
+            var assetName = GetUniqueAssetName(record.AssetName, record.AssetID, false, false, exists);
+            if (assetName != record.AssetName || record.AssetID == 0 || string.IsNullOrEmpty(record.AssetName))
             {
-                AHDR.assetID = BKDRHash.Calculate(assetName ?? "");
-                AHDR.ADBG.assetName = assetName;
+                record = record with
+                {
+                    AssetID = BKDRHash.Calculate(assetName ?? ""),
+                    AssetName = assetName
+                };
             }
 
-            if (previousAssetID != AHDR.assetID)
-                references.Add(previousAssetID, AHDR.assetID);
+            if (previousAssetID != record.AssetID)
+                references.Add(previousAssetID, record.AssetID);
 
-            result.Add((ConvertHeaderToAsset(AHDR, false, out _, asset.game), getLayer(previousAssetID)));
+            result.Add((ConvertRecordToAsset(record, false, out _), getLayer(previousAssetID)));
         }
 
         if (updateReferences)
             foreach (var (asset, _) in result)
                 ReplaceReferencesOn(asset, references);
+
+        return result;
+    }
+
+    public static IEnumerable<(AssetHost host, int layerIndex)> DuplicateAssetHosts(
+        IEnumerable<AssetHost> hosts,
+        Func<uint, int> getLayer,
+        Func<uint, bool> exists,
+        bool updateReferences)
+    {
+        var result = new List<(AssetHost host, int layerIndex)>();
+        var references = new Dictionary<uint, uint>();
+
+        foreach (var host in hosts)
+        {
+            AssetRecord record = host.ToAssetRecord();
+            var previousAssetID = record.AssetID;
+
+            var assetName = GetUniqueAssetName(record.AssetName, record.AssetID, false, false, exists);
+            if (assetName != record.AssetName || record.AssetID == 0 || string.IsNullOrEmpty(record.AssetName))
+            {
+                record = record with
+                {
+                    AssetID = BKDRHash.Calculate(assetName ?? ""),
+                    AssetName = assetName
+                };
+            }
+
+            if (previousAssetID != record.AssetID)
+                references.Add(previousAssetID, record.AssetID);
+
+            var duplicatedHost = host.IsEvilHopBacked
+                ? AssetHost.FromRecord(record, preferEvilHop: true, legacyFallback: r => ConvertRecordToAsset(r, false, out _))
+                : AssetHost.FromLegacy(ConvertRecordToAsset(record, false, out _), host.Platform, record.Alignment);
+
+            result.Add((duplicatedHost, getLayer(previousAssetID)));
+        }
+
+        if (updateReferences)
+            foreach (var (host, _) in result)
+                if (host.LegacyAsset != null)
+                    ReplaceReferencesOn(host.LegacyAsset, references);
 
         return result;
     }

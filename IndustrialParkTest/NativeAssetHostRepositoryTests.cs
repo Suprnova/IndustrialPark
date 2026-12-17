@@ -1,0 +1,485 @@
+using EvilHop.Assets;
+using EvilHop.Serialization;
+using IndustrialPark;
+using IndustrialPark.Archives;
+using IndustrialPark.Archives.Container;
+using IndustrialPark.Assets;
+using IndustrialPark.Randomizer;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using System.Reflection;
+using Xunit;
+using EvilArchive = EvilHop.Archive;
+using EvilAsset = EvilHop.Assets.Asset;
+
+namespace IndustrialParkTest;
+
+[Collection("Asset reference display")]
+public sealed class NativeAssetHostRepositoryTests : IDisposable
+{
+    private readonly string tempRoot = Path.Combine(Path.GetTempPath(), $"ip_native_host_{Guid.NewGuid():N}");
+
+    public NativeAssetHostRepositoryTests()
+    {
+        Directory.CreateDirectory(tempRoot);
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(tempRoot))
+            Directory.Delete(tempRoot, true);
+    }
+
+    [Fact]
+    public void AssetRepository_NativeHostCrud_SynchronizesLegacyViewAndEventsCleanly()
+    {
+        var repository = new AssetRepository(Platform.GameCube);
+        var addedLegacyIds = new List<uint>();
+        var removedLegacyIds = new List<uint>();
+
+        repository.AssetAdded += asset => addedLegacyIds.Add(asset.assetID);
+        repository.AssetRemoved += (asset, _) => removedLegacyIds.Add(asset.assetID);
+
+        // 1. Add a transitional legacy-backed host: both views stay synchronized.
+        var legacyTimer = new AssetTIMR("SYNC_TIMER") { Time = 4.5f };
+        legacyTimer.SetGame(GameVersion.BFBB);
+        var legacyHost = AssetHost.FromLegacy(legacyTimer, Platform.GameCube);
+
+        repository.AddHost(legacyHost);
+
+        Assert.True(repository.Contains(legacyTimer.assetID));
+        Assert.True(repository.Contains(legacyTimer));
+        Assert.True(repository.ContainsType(AssetType.Timer));
+        Assert.True(repository.ContainsKind(new AssetKind(AssetType.Timer)));
+        Assert.Same(legacyHost, repository.GetHost(legacyTimer.assetID));
+        Assert.True(repository.TryGetHost(legacyTimer.assetID, out var fetchedLegacyHost));
+        Assert.Same(legacyHost, fetchedLegacyHost);
+        Assert.Same(legacyTimer, repository.Get(legacyTimer.assetID));
+        Assert.Single(repository.Hosts);
+        Assert.Single(repository.Assets);
+        Assert.Equal([legacyTimer.assetID], addedLegacyIds);
+        Assert.Empty(removedLegacyIds);
+
+        // 2. Replace with an EvilHop-backed host for the same ID: removes stale legacy entry and fires AssetRemoved.
+        var evilTimer = new TimerAsset
+        {
+            Id = new AssetId(legacyTimer.assetID),
+            Name = legacyTimer.assetName,
+            Seconds = 9.0f
+        };
+        var evilHost = AssetHost.FromEvilHop(evilTimer, GameVersion.BFBB, Platform.GameCube);
+
+        repository.AddHost(evilHost);
+
+        Assert.True(repository.Contains(legacyTimer.assetID));
+        Assert.True(repository.ContainsType(AssetType.Timer));
+        Assert.Same(evilHost, repository.GetHost(legacyTimer.assetID));
+        Assert.Empty(repository.Assets);
+        Assert.Throws<KeyNotFoundException>(() => repository.Get(legacyTimer.assetID));
+        Assert.Equal([legacyTimer.assetID], removedLegacyIds);
+
+        // 3. Re-committing the exact same EvilHop-backed host reference in place is a no-op with no event churn.
+        evilTimer.Seconds = 15.0f;
+        repository.AddHost(evilHost);
+        Assert.Same(evilHost, repository.GetHost(legacyTimer.assetID));
+        Assert.Single(repository.Hosts);
+        Assert.Equal([legacyTimer.assetID], addedLegacyIds);
+        Assert.Equal([legacyTimer.assetID], removedLegacyIds);
+
+        // 4. Add a second legacy asset via Add(Asset) and verify both Hosts and Assets reflect it.
+        var legacyCounter = new AssetCNTR("SYNC_CNTR") { Count = 7 };
+        legacyCounter.SetGame(GameVersion.BFBB);
+        repository.Add(legacyCounter);
+
+        Assert.Equal(2, repository.Hosts.Count());
+        Assert.Single(repository.Assets);
+        Assert.True(repository.TryGetHost(legacyCounter.assetID, out var counterHost));
+        Assert.True(counterHost.IsTransitionalLegacyBacked);
+        Assert.Same(legacyCounter, counterHost.LegacyAsset);
+
+        // 5. Remove removes cleanly from both views.
+        repository.Remove(legacyTimer.assetID, legacyCounter.assetID);
+        Assert.Empty(repository.Hosts);
+        Assert.Empty(repository.Assets);
+        Assert.False(repository.Contains(legacyTimer.assetID));
+        Assert.False(repository.Contains(legacyCounter.assetID));
+        Assert.Equal([legacyTimer.assetID, legacyCounter.assetID], removedLegacyIds);
+    }
+
+    [Fact]
+    public void EvilHopStoragePolicy_OptsInUnimplementedAndNonRenderedTypes_AndExcludesDivergencesAndRenderedTypes()
+    {
+        Assert.Contains(AssetType.MorphTarget, EvilHopStoragePolicy.OptInAssetTypes);
+        Assert.Contains(AssetType.SceneSettings, EvilHopStoragePolicy.OptInAssetTypes);
+        Assert.Contains(AssetType.SlideProperty, EvilHopStoragePolicy.OptInAssetTypes);
+
+        // Never opt in any KnownLayoutDivergence or KnownEvilHopSerializationLimitation asset type.
+        foreach (var entry in EvilHopCodecParityAllowlist.AssetTypeDivergences)
+        {
+            if (entry.Category is ParityDivergenceCategory.KnownLayoutDivergence or ParityDivergenceCategory.KnownEvilHopSerializationLimitation)
+                Assert.DoesNotContain(entry.AssetType, EvilHopStoragePolicy.OptInAssetTypes);
+        }
+
+        // Never opt in rendered, subscriber-hooked, or WinForms-bound legacy types.
+        AssetType[] excludedLegacyTypes =
+        [
+            AssetType.Model,
+            AssetType.Texture,
+            AssetType.BSP,
+            AssetType.JSP,
+            AssetType.SimpleObject,
+            AssetType.Platform,
+            AssetType.Player,
+            AssetType.Pickup,
+            AssetType.Camera,
+            AssetType.SoundFX,
+            AssetType.SoundEffect,
+            AssetType.LODTable,
+            AssetType.PickupTable,
+            AssetType.PickupTypes,
+            AssetType.SoundInfo
+        ];
+
+        foreach (var excluded in excludedLegacyTypes)
+            Assert.DoesNotContain(excluded, EvilHopStoragePolicy.OptInAssetTypes);
+    }
+
+    public static IEnumerable<object[]> OptInUnimplementedTypesMatrix()
+    {
+        AssetType[] targetTypes =
+        [
+            AssetType.MorphTarget,
+            AssetType.SceneSettings,
+            AssetType.SlideProperty
+        ];
+        GameVersion[] allGames =
+        [
+            GameVersion.N100F,
+            GameVersion.BFBB,
+            GameVersion.Incredibles,
+            GameVersion.TSSM,
+            GameVersion.ROTU,
+            GameVersion.Ratatouille
+        ];
+        Platform[] platforms =
+        [
+            Platform.PlayStation2,
+            Platform.GameCube
+        ];
+
+        foreach (var assetType in targetTypes)
+        {
+            var supportedGame = allGames.First(g => AssetSupport.Of(assetType, g) == SupportState.Typed);
+            foreach (var platform in platforms)
+                yield return [assetType, supportedGame, platform];
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(OptInUnimplementedTypesMatrix))]
+    public void Archive_LoadEditImportAndSave_MorphTargetSceneSettingsSlideProperty_PreservesExactByteParity(
+        AssetType assetType,
+        GameVersion game,
+        Platform platform)
+    {
+        var fixture = EvilHopCodecParityFixtures.CreateAsset(assetType, game, platform);
+        var profile = Serializer.Create(game, platform).Profile;
+        byte[] expectedBytes = AssetCodec.Write(fixture, profile);
+
+        var sourcePath = Path.Combine(tempRoot, $"src_{assetType}_{game}_{platform}.hip");
+        var savedPath = Path.Combine(tempRoot, $"out_{assetType}_{game}_{platform}.hip");
+
+        var record = new AssetRecord
+        {
+            AssetID = fixture.Id.Value,
+            AssetKind = new AssetKind(assetType),
+            Flags = AssetFlags.SourceVirtual,
+            AssetName = fixture.Name,
+            AssetFileName = "",
+            Checksum = 0,
+            Data = expectedBytes,
+            Game = game,
+            Platform = platform,
+            Alignment = 0,
+            FileSize = expectedBytes.Length
+        };
+
+        var package = ArchiveService.GeneratePackage(platform, game, new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc), "2025-01-01");
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [record.AssetID], DebugValue = -1 }
+        };
+        var container = new ArchiveContainer(game, platform, package, [record], layers, new ArchiveHipbMetadata());
+        new EvilHopContainerAdapter().Save(container, sourcePath, includeHipb: true);
+
+        // 1. Open archive: hosted natively as EvilHop-backed with zero errors (no NotImplemented fallback).
+        var openResult = Archive.Open(sourcePath, new ArchiveOpenOptions
+        {
+            Subscriptions = false,
+            Host = HeadlessArchiveHost.Instance,
+            KnownGame = game,
+            KnownPlatform = platform
+        });
+
+        Assert.Empty(openResult.Errors);
+        var archive = openResult.Archive;
+        Assert.Equal(1, archive.AssetCount);
+        Assert.True(archive.ContainsAsset(record.AssetID));
+        Assert.True(archive.ContainsAssetWithType(assetType));
+
+        Assert.True(archive.TryGetHost(record.AssetID, out var hosted));
+        Assert.True(hosted.IsEvilHopBacked);
+        Assert.False(hosted.IsTransitionalLegacyBacked);
+        Assert.Equal(SupportState.Typed, hosted.SupportState);
+        Assert.Equal(0, hosted.Alignment);
+        Assert.Empty(archive.Assets);
+
+        // 2. Save archive and verify exact byte-for-byte parity on disk.
+        archive.Save(savedPath);
+        var savedContainer = new EvilHopContainerAdapter().Load(savedPath, knownGame: game);
+        var savedRecord = Assert.Single(savedContainer.Assets, a => a.AssetID == record.AssetID);
+        Assert.Equal(expectedBytes, savedRecord.Data);
+        Assert.Equal(0, savedRecord.Alignment);
+
+        // 3. Verify AddNewAssetHost, ImportAssetHosts, SetAssetData, and autoLayers Save also preserve IsEvilHopBacked and byte parity.
+        var autoArchive = new Archive(platform, game, new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc), "2025-01-01", autoLayers: true, addDefaultAssets: false, subscriptions: false);
+        var importedHosts = autoArchive.ImportAssetHosts([record], -1, overwrite: true);
+        var importedHost = Assert.Single(importedHosts);
+        Assert.True(importedHost.IsEvilHopBacked);
+        Assert.Equal(expectedBytes, importedHost.ToAssetRecord(game, platform).Data);
+
+        autoArchive.SetAssetData(record.AssetID, expectedBytes, game, platform);
+        Assert.True(autoArchive.GetHost(record.AssetID).IsEvilHopBacked);
+
+        var autoSavedPath = Path.Combine(tempRoot, $"auto_{assetType}_{game}_{platform}.hip");
+        autoArchive.Save(autoSavedPath);
+        var autoSavedContainer = new EvilHopContainerAdapter().Load(autoSavedPath, knownGame: game);
+        var autoSavedRecord = Assert.Single(autoSavedContainer.Assets, a => a.AssetID == record.AssetID);
+        Assert.Equal(expectedBytes, autoSavedRecord.Data);
+    }
+
+    [Theory]
+    [InlineData(Platform.PlayStation2)]
+    [InlineData(Platform.GameCube)]
+    public void DuplicateAssetsAndDuplicateAssetHosts_AndRawExport_UseAssetRecordWithoutBuildAHDR(Platform platform)
+    {
+        // 1. Legacy DuplicateAssets preserves data and remaps references via AssetRecord.
+        var timer = new AssetTIMR("DUP_TIMER") { Time = 12.25f };
+        timer.SetGame(GameVersion.BFBB);
+        var counter = new AssetCNTR("DUP_CNTR") { Count = 42 };
+        counter.SetGame(GameVersion.BFBB);
+        counter.Links =
+        [
+            new IndustrialPark.Assets.Link(GameVersion.BFBB)
+            {
+                TargetAsset = timer.assetID,
+                EventReceiveID = (ushort)EventBFBB.Run,
+                EventSendID = (ushort)EventBFBB.Reset
+            }
+        ];
+
+        var existingIds = new HashSet<uint> { timer.assetID, counter.assetID };
+        var duplicated = AssetService.DuplicateAssets(
+            [timer, counter],
+            platform,
+            _ => 0,
+            existingIds.Contains,
+            updateReferences: true).ToList();
+
+        Assert.Equal(2, duplicated.Count);
+        var dupTimer = Assert.IsType<AssetTIMR>(duplicated[0].asset);
+        var dupCounter = Assert.IsType<AssetCNTR>(duplicated[1].asset);
+        Assert.NotEqual(timer.assetID, dupTimer.assetID);
+        Assert.Equal(12.25f, (float)dupTimer.Time, 3);
+        Assert.Equal(dupTimer.assetID, (uint)dupCounter.Links[0].TargetAsset);
+
+        // 2. DuplicateAssetHosts duplicates EvilHop-backed MorphTarget / SceneSettings / SlideProperty and exports raw bytes via ToAssetRecord().
+        var slide = EvilHopCodecParityFixtures.CreateAsset(AssetType.SlideProperty, GameVersion.Incredibles, platform);
+        var expectedBytes = AssetCodec.Write(slide, Serializer.Create(GameVersion.Incredibles, platform).Profile);
+        var slideHost = AssetHost.FromEvilHop(slide, GameVersion.Incredibles, platform);
+
+        var rawExportBytes = slideHost.ToAssetRecord(GameVersion.Incredibles, platform).Data;
+        Assert.Equal(expectedBytes, rawExportBytes);
+
+        var dupHosts = AssetService.DuplicateAssetHosts(
+            [slideHost],
+            _ => 0,
+            id => id == slideHost.AssetID,
+            updateReferences: false).ToList();
+
+        var (dupSlideHost, layerIdx) = Assert.Single(dupHosts);
+        Assert.Equal(0, layerIdx);
+        Assert.True(dupSlideHost.IsEvilHopBacked);
+        Assert.NotEqual(slideHost.AssetID, dupSlideHost.AssetID);
+        Assert.NotEqual(slideHost.AssetName, dupSlideHost.AssetName);
+        Assert.Equal(expectedBytes.Length, dupSlideHost.ToAssetRecord().Data.Length);
+    }
+
+    [Theory]
+    [InlineData(Platform.PlayStation2)]
+    [InlineData(Platform.GameCube)]
+    public void RandomizableArchive_EvilHopPasses_CommitHostsInPlaceWithoutLegacyRoundTrip(Platform platform)
+    {
+        var sourcePath = Path.Combine(tempRoot, $"rand_zero_rt_{platform}.hip");
+        var outputPath = Path.Combine(tempRoot, $"rand_zero_rt_out_{platform}.hip");
+
+        var timer = new AssetTIMR("ZERO_RT_TIMER") { Time = 10.0f };
+        var surf = new AssetSURF("ZERO_RT_SURF", GameVersion.TSSM);
+        surf.zSurfUVFX.TransSpeed_X = 2.0f;
+        surf.zSurfUVFX.TransSpeed_Y = 3.0f;
+        var pickup1 = new AssetPKUP("ZERO_RT_PKUP_1", GameVersion.TSSM, new SharpDX.Vector3(10f, 20f, 30f), AssetTemplate.Manliness_Red);
+        var pickup2 = new AssetPKUP("ZERO_RT_PKUP_2", GameVersion.TSSM, new SharpDX.Vector3(40f, 50f, 60f), AssetTemplate.Manliness_Blue);
+        var ring = new DynaGObjectRing("ZERO_RT_RING", new SharpDX.Vector3(1f, 2f, 3f))
+        {
+            ScaleX = 2f,
+            ScaleY = 2f,
+            ScaleZ = 2f,
+            Radius = 5f
+        };
+
+        WriteSyntheticHip(sourcePath, GameVersion.TSSM, platform, [timer, surf, pickup1, pickup2, ring]);
+
+        var archive = RandomizableArchive.Open(
+            sourcePath,
+            new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                Host = HeadlessArchiveHost.Instance,
+                KnownGame = GameVersion.TSSM,
+                KnownPlatform = platform
+            },
+            new Random(42),
+            tempRoot);
+
+        var settings = new RandomizerSettings();
+        settings.SetAllFalse();
+        settings.Timers = true;
+        settings.timerMin = 2.0f;
+        settings.timerMax = 2.0f;
+        settings.Texture_Animations = true;
+        settings.surfMin = 2.0f;
+        settings.surfMax = 2.0f;
+        settings.Pickups = true;
+        settings.RingSizes = true;
+        settings.ringScaleMin = 2.0f;
+        settings.ringScaleMax = 2.0f;
+
+        Assert.True(archive.Randomize(settings));
+
+        // All four EvilHop-backed passes must commit EvilHop hosts natively into AssetRepository
+        // without converting back to legacy Asset models via AssetService.ConvertRecordToAsset.
+        foreach (var id in new[] { timer.assetID, surf.assetID, pickup1.assetID, pickup2.assetID, ring.assetID })
+        {
+            var repoHost = archive.GetHost(id);
+            Assert.True(repoHost.IsEvilHopBacked, $"Expected {repoHost.AssetName} to be EvilHop-backed after commit.");
+            Assert.False(repoHost.IsTransitionalLegacyBacked, $"Expected {repoHost.AssetName} not to convert back to legacy Asset.");
+            Assert.Same(repoHost, archive.GetAssetHost(id));
+        }
+
+        // Capture references and run a second pass: the exact same repository-owned AssetHost instances are mutated in place.
+        var timerHostBefore = archive.GetHost(timer.assetID);
+        var surfHostBefore = archive.GetHost(surf.assetID);
+        var ringHostBefore = archive.GetHost(ring.assetID);
+
+        Assert.True(archive.Randomize(settings));
+
+        Assert.Same(timerHostBefore, archive.GetHost(timer.assetID));
+        Assert.Same(surfHostBefore, archive.GetHost(surf.assetID));
+        Assert.Same(ringHostBefore, archive.GetHost(ring.assetID));
+
+        archive.Save(outputPath);
+
+        using var fs = File.OpenRead(outputPath);
+        var evilArchive = EvilArchive.Load(fs, Serializer.Create(GameVersion.TSSM, platform));
+        var savedAssets = evilArchive.ReadAssets().Layers.SelectMany(l => l.Assets).ToList();
+
+        var savedTimer = Assert.Single(savedAssets.OfType<TimerAsset>());
+        Assert.Equal(40.0f, savedTimer.Seconds, 3);
+
+        var savedSurf = Assert.Single(savedAssets.OfType<SurfaceAsset>());
+        Assert.Equal(8.0f, savedSurf.Uvfxs[0].TranslationSpeed.X, 3);
+        Assert.Equal(12.0f, savedSurf.Uvfxs[0].TranslationSpeed.Y, 3);
+
+        var savedRing = Assert.Single(savedAssets.OfType<RingDynamicAsset>());
+        Assert.Equal(new Vector3(8f, 8f, 8f), savedRing.Physical.Scale);
+        Assert.Equal(80f, savedRing.Physical.Radius, 3);
+    }
+
+    [Fact]
+    public void CoreArchiveHostTypes_HaveZeroSharpDxOrWinFormsDependencies()
+    {
+        Type[] guardedTypes =
+        [
+            typeof(AssetHost),
+            typeof(AssetRepository),
+            typeof(EvilHopStoragePolicy),
+            typeof(Archive)
+        ];
+
+        foreach (var type in guardedTypes)
+        {
+            var referenced = new HashSet<Type>();
+            void Collect(Type t)
+            {
+                if (t == null || !referenced.Add(t))
+                    return;
+                if (t.IsGenericType)
+                    foreach (var arg in t.GetGenericArguments())
+                        Collect(arg);
+                if (t.HasElementType)
+                    Collect(t.GetElementType());
+            }
+
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+            foreach (var f in type.GetFields(flags)) Collect(f.FieldType);
+            foreach (var p in type.GetProperties(flags)) Collect(p.PropertyType);
+            foreach (var e in type.GetEvents(flags)) Collect(e.EventHandlerType);
+            foreach (var c in type.GetConstructors(flags))
+                foreach (var p in c.GetParameters()) Collect(p.ParameterType);
+            foreach (var m in type.GetMethods(flags))
+            {
+                Collect(m.ReturnType);
+                foreach (var p in m.GetParameters()) Collect(p.ParameterType);
+            }
+
+            var forbidden = referenced
+                .Where(t => (t.Namespace?.StartsWith("SharpDX", StringComparison.Ordinal) ?? false) ||
+                            (t.Namespace?.StartsWith("System.Windows.Forms", StringComparison.Ordinal) ?? false))
+                .ToList();
+
+            Assert.True(forbidden.Count == 0, $"{type.Name} references forbidden UI/render types: {string.Join(", ", forbidden.Select(t => t.FullName))}");
+        }
+    }
+
+    private static void WriteSyntheticHip(
+        string path,
+        GameVersion game,
+        Platform platform,
+        IReadOnlyList<IndustrialPark.Assets.Asset> assets)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+
+        var package = ArchiveService.GeneratePackage(platform, game, new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc), "2025-01-01");
+        var records = new List<AssetRecord>(assets.Count);
+        foreach (var asset in assets)
+        {
+            asset.SetGame(game);
+            records.Add(AssetService.BuildAssetRecord(asset, platform));
+        }
+
+        var layers = LayerService.BuildLayers(assets, game).Select(l => l.ToLayerEntry()).ToList();
+        var hipb = new ArchiveHipbMetadata
+        {
+            HasNoLayers = 0,
+            ScoobyPlatform = platform,
+            IncrediblesGame = game,
+            LayerNames = []
+        };
+
+        var container = new ArchiveContainer(game, platform, package, records, layers, hipb);
+        new EvilHopContainerAdapter().Save(container, path, includeHipb: true);
+    }
+}

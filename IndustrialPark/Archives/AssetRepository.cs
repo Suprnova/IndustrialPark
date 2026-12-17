@@ -8,10 +8,14 @@ namespace IndustrialPark.Archives;
 public class AssetRepository
 {
     private readonly Dictionary<uint, Asset> assetDictionary;
+    private readonly Dictionary<uint, AssetHost> hostDictionary;
+    private readonly Platform defaultPlatform;
 
-    public AssetRepository()
+    public AssetRepository(Platform defaultPlatform = Platform.GameCube)
     {
+        this.defaultPlatform = defaultPlatform;
         assetDictionary = new Dictionary<uint, Asset>();
+        hostDictionary = new Dictionary<uint, AssetHost>();
     }
 
     public event Action<Asset> AssetAdded;
@@ -21,9 +25,11 @@ public class AssetRepository
 
     public IEnumerable<Asset> Assets => assetDictionary.Values;
 
-    public IEnumerable<AssetType> AssetTypes => assetDictionary.Values.Select(a => a.assetType).ToHashSet();
+    public IEnumerable<AssetHost> Hosts => hostDictionary.Values;
 
-    public bool Contains(uint assetID) => assetDictionary.ContainsKey(assetID);
+    public IEnumerable<AssetType> AssetTypes => hostDictionary.Values.Select(h => h.AssetType).ToHashSet();
+
+    public bool Contains(uint assetID) => hostDictionary.ContainsKey(assetID) || assetDictionary.ContainsKey(assetID);
 
     public bool Contains(Asset asset) => assetDictionary.ContainsValue(asset);
 
@@ -47,13 +53,56 @@ public class AssetRepository
         return false;
     }
 
+    public AssetHost GetHost(uint assetID)
+    {
+        if (hostDictionary.TryGetValue(assetID, out var host))
+            return host;
+        throw new KeyNotFoundException($"Asset [{assetID:X8}] not present in dictionary.");
+    }
+
+    public bool TryGetHost(uint assetID, out AssetHost host) => hostDictionary.TryGetValue(assetID, out host);
+
+    public void AddHost(AssetHost host)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+
+        if (hostDictionary.TryGetValue(host.AssetID, out var existingHost) && ReferenceEquals(existingHost, host))
+        {
+            if (host.LegacyAsset != null)
+                assetDictionary[host.AssetID] = host.LegacyAsset;
+            else if (assetDictionary.Remove(host.AssetID, out var staleLegacy))
+                AssetRemoved?.Invoke(staleLegacy, false);
+            return;
+        }
+
+        Remove(host.AssetID);
+
+        hostDictionary[host.AssetID] = host;
+        if (host.LegacyAsset != null)
+        {
+            assetDictionary[host.AssetID] = host.LegacyAsset;
+            AssetAdded?.Invoke(host.LegacyAsset);
+        }
+    }
+
+    public void AddHost(params IEnumerable<AssetHost> hosts)
+    {
+        ArgumentNullException.ThrowIfNull(hosts);
+
+        var hostList = hosts as IList<AssetHost> ?? hosts.ToList();
+        foreach (var host in hostList)
+            AddHost(host);
+    }
+
     public void Add(params IEnumerable<Asset> assets)
     {
-        Remove(assets.Select(a => a.assetID));
+        var assetList = assets as IList<Asset> ?? assets.ToList();
+        Remove(assetList.Select(a => a.assetID));
 
-        foreach (var asset in assets)
+        foreach (var asset in assetList)
         {
             assetDictionary[asset.assetID] = asset;
+            hostDictionary[asset.assetID] = AssetHost.FromLegacy(asset, defaultPlatform, asset.alignment);
             AssetAdded?.Invoke(asset);
         }
     }
@@ -61,13 +110,16 @@ public class AssetRepository
     public void Remove(params IEnumerable<uint> assetIDs)
     {
         foreach (uint u in assetIDs)
+        {
+            hostDictionary.Remove(u);
             if (assetDictionary.Remove(u, out Asset asset))
                 AssetRemoved?.Invoke(asset, false);
+        }
     }
     
-    public bool ContainsType(AssetType assetType) => assetDictionary.Values.Any(a => a.assetType.Equals(assetType));
+    public bool ContainsType(AssetType assetType) => hostDictionary.Values.Any(h => h.AssetType.Equals(assetType));
 
-    public bool ContainsKind(AssetKind assetKind) => assetDictionary.Values.Any(a => a.AssetKind == assetKind);
+    public bool ContainsKind(AssetKind assetKind) => hostDictionary.Values.Any(h => h.AssetKind == assetKind);
 
     public List<Asset> FindWhoTargets(uint assetID) => Assets.Where(asset => asset.HasReference(assetID)).ToList();
 
