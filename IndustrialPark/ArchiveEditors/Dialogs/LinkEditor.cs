@@ -13,6 +13,7 @@ namespace IndustrialPark.ArchiveEditors
     {
         private readonly uint thisAssetID;
         private readonly LinkType linkType;
+        private readonly LinkEditorState state = new();
         private GameVersion game;
 
         private static readonly ConcurrentDictionary<Type, (object[] Values, AutoCompleteStringCollection AutoComplete)> cachedEventEnums = new();
@@ -228,9 +229,12 @@ namespace IndustrialPark.ArchiveEditors
 
             if (events.Length > 0)
             {
-                var clonedLinks = new object[events.Length];
+                var clonedLinks = new Link[events.Length];
                 for (int i = 0; i < events.Length; i++)
+                {
                     clonedLinks[i] = events[i].Clone();
+                    state.Links.Add(clonedLinks[i]);
+                }
 
                 listBoxLinks.BeginUpdate();
                 try
@@ -381,7 +385,9 @@ namespace IndustrialPark.ArchiveEditors
             listBoxLinks.BeginUpdate();
             try
             {
-                listBoxLinks.Items.Add(new Link(game));
+                var newLink = new Link(game);
+                state.Links.Add(newLink);
+                listBoxLinks.Items.Add(newLink);
                 listBoxLinks.SelectedIndices.Clear();
                 listBoxLinks.SelectedIndex = listBoxLinks.Items.Count - 1;
             }
@@ -400,10 +406,7 @@ namespace IndustrialPark.ArchiveEditors
                 return;
 
             int prev = listBoxLinks.SelectedIndex;
-            var indices = new List<int>(listBoxLinks.SelectedIndices.Count);
-            foreach (int i in listBoxLinks.SelectedIndices)
-                indices.Add(i);
-            indices.Sort();
+            IReadOnlyList<int> indices = state.GetSortedSelectionIndices(listBoxLinks.SelectedIndices.Cast<int>());
 
             bool prevShouldUpdate = ListBoxShouldUpdate;
             ListBoxShouldUpdate = false;
@@ -411,7 +414,10 @@ namespace IndustrialPark.ArchiveEditors
             try
             {
                 for (int i = indices.Count - 1; i >= 0; i--)
+                {
+                    state.Links.RemoveAt(indices[i]);
                     listBoxLinks.Items.RemoveAt(indices[i]);
+                }
 
                 listBoxLinks.SelectedIndices.Clear();
                 int nextIndex = Math.Min(prev - 1, listBoxLinks.Items.Count - 1);
@@ -455,6 +461,8 @@ namespace IndustrialPark.ArchiveEditors
                     if (links.Count > 0)
                     {
                         int startIndex = listBoxLinks.Items.Count;
+                        foreach (var link in links)
+                            state.Links.Add(link);
                         listBoxLinks.Items.AddRange(links.Cast<object>().ToArray());
                         for (int i = startIndex; i < listBoxLinks.Items.Count; i++)
                             listBoxLinks.SetSelected(i, true);
@@ -527,16 +535,19 @@ namespace IndustrialPark.ArchiveEditors
             if (listBoxLinks.SelectedItems.Count == 1)
             {
                 int previndex = listBoxLinks.SelectedIndex;
+                LinkReorderResult result = state.MoveUp([previndex]);
 
-                if (previndex > 0)
+                if (result.Changed)
                 {
-                    Link previous = (Link)listBoxLinks.Items[previndex - 1];
-                    listBoxLinks.Items[previndex - 1] = (Link)listBoxLinks.Items[previndex];
-                    listBoxLinks.Items[previndex] = previous;
+                    listBoxLinks.Items[previndex - 1] = state.Links[previndex - 1];
+                    listBoxLinks.Items[previndex] = state.Links[previndex];
                 }
 
-                listBoxLinks.SelectedIndices.Clear();
-                listBoxLinks.SelectedIndex = Math.Max(previndex - 1, 0);
+                if (result.NewSelectedIndex >= 0)
+                {
+                    listBoxLinks.SelectedIndices.Clear();
+                    listBoxLinks.SelectedIndex = result.NewSelectedIndex;
+                }
             }
         }
 
@@ -545,16 +556,19 @@ namespace IndustrialPark.ArchiveEditors
             if (listBoxLinks.SelectedItems.Count == 1)
             {
                 int previndex = listBoxLinks.SelectedIndex;
+                LinkReorderResult result = state.MoveDown([previndex]);
 
-                if (previndex < listBoxLinks.Items.Count - 1)
+                if (result.Changed)
                 {
-                    Link post = (Link)listBoxLinks.Items[previndex + 1];
-                    listBoxLinks.Items[previndex + 1] = (Link)listBoxLinks.Items[previndex];
-                    listBoxLinks.Items[previndex] = post;
+                    listBoxLinks.Items[previndex + 1] = state.Links[previndex + 1];
+                    listBoxLinks.Items[previndex] = state.Links[previndex];
                 }
 
-                listBoxLinks.SelectedIndices.Clear();
-                listBoxLinks.SelectedIndex = Math.Min(previndex + 1, listBoxLinks.Items.Count - 1);
+                if (result.NewSelectedIndex >= 0)
+                {
+                    listBoxLinks.SelectedIndices.Clear();
+                    listBoxLinks.SelectedIndex = result.NewSelectedIndex;
+                }
             }
         }
 
@@ -637,26 +651,15 @@ namespace IndustrialPark.ArchiveEditors
             {
                 ResetReferenceDisplay(textBoxSourceCheckOrFlags);
 
-                try
-                {
-                    if (linkType == LinkType.Progress)
-                    {
-                        int flags = ParseLinkFlags(textBoxSourceCheckOrFlags.Text);
-                        foreach (int i in listBoxLinks.SelectedIndices)
-                            ((Link)listBoxLinks.Items[i]).Flags = flags;
-                    }
-                    else if (linkType == LinkType.Normal)
-                    {
-                        AssetID sourceCheckAsset = GetAssetID(textBoxSourceCheckOrFlags.Text);
-                        foreach (int i in listBoxLinks.SelectedIndices)
-                            ((Link)listBoxLinks.Items[i]).SourceCheckAsset = sourceCheckAsset;
-                        UpdateReferenceColor(textBoxSourceCheckOrFlags, sourceCheckAsset);
-                    }
-                }
-                catch
-                {
+                LinkSourceCheckOrFlagsEditResult result = state.ApplySourceCheckOrFlagsText(
+                    textBoxSourceCheckOrFlags.Text,
+                    linkType,
+                    listBoxLinks.SelectedIndices.Cast<int>());
+
+                if (!result.Succeeded)
                     textBoxSourceCheckOrFlags.BackColor = Color.Red;
-                }
+                else if (result.UpdatedSourceCheckReference)
+                    UpdateReferenceColor(textBoxSourceCheckOrFlags, result.ParsedAssetId);
             }
         }
 
@@ -686,15 +689,12 @@ namespace IndustrialPark.ArchiveEditors
             listBoxLinks.BeginUpdate();
             try
             {
-                var indices = new List<int>(listBoxLinks.SelectedIndices.Count);
-                foreach (int i in listBoxLinks.SelectedIndices)
-                    indices.Add(i);
-                indices.Sort();
+                IReadOnlyList<int> indices = state.GetSortedSelectionIndices(listBoxLinks.SelectedIndices.Cast<int>());
 
                 listBoxLinks.SelectedIndices.Clear();
 
                 foreach (int i in indices)
-                    listBoxLinks.Items[i] = (Link)listBoxLinks.Items[i];
+                    listBoxLinks.Items[i] = state.Links[i];
 
                 foreach (int i in indices)
                     listBoxLinks.SetSelected(i, true);
@@ -765,129 +765,37 @@ namespace IndustrialPark.ArchiveEditors
             UpdateReferenceColors();
         }
 
-        private void textBox1_TextChanged(object sender, EventArgs e)
+        private void HandleParameterTextChanged(int parameterIndex, TextBox textBox)
         {
-            ResetReferenceDisplay(textBox1);
+            ResetReferenceDisplay(textBox);
 
-            if (!ProgramIsChangingStuff)
+            if (ProgramIsChangingStuff)
+                return;
+
+            LinkParameterEditResult result = state.ApplyParameterText(
+                parameterIndex,
+                textBox.Text,
+                checkBoxHex.Checked,
+                listBoxLinks.SelectedIndices.Cast<int>());
+
+            if (!result.Succeeded)
             {
-                try
-                {
-                    if (checkBoxHex.Checked)
-                    {
-                        AssetID value = GetAssetID(textBox1.Text);
-                        foreach (int i in listBoxLinks.SelectedIndices)
-                            ((Link)listBoxLinks.Items[i]).Parameter1 = value;
-                        SetListBoxUpdate();
-                        UpdateReferenceColor(textBox1, value);
-                    }
-                    else
-                    {
-                        float value = ParseLinkFloatParameter(textBox1.Text);
-                        foreach (int i in listBoxLinks.SelectedIndices)
-                            ((Link)listBoxLinks.Items[i]).FloatParameter1 = value;
-                        SetListBoxUpdate();
-                    }
-                }
-                catch
-                {
-                    textBox1.BackColor = Color.Red;
-                }
+                textBox.BackColor = Color.Red;
+                return;
             }
+
+            SetListBoxUpdate();
+            if (result.IsHexMode)
+                UpdateReferenceColor(textBox, result.ParsedAssetId);
         }
 
-        private void textBox2_TextChanged(object sender, EventArgs e)
-        {
-            ResetReferenceDisplay(textBox2);
+        private void textBox1_TextChanged(object sender, EventArgs e) => HandleParameterTextChanged(0, textBox1);
 
-            if (!ProgramIsChangingStuff)
-            {
-                try
-                {
-                    if (checkBoxHex.Checked)
-                    {
-                        AssetID value = GetAssetID(textBox2.Text);
-                        foreach (int i in listBoxLinks.SelectedIndices)
-                            ((Link)listBoxLinks.Items[i]).Parameter2 = value;
-                        SetListBoxUpdate();
-                        UpdateReferenceColor(textBox2, value);
-                    }
-                    else
-                    {
-                        float value = ParseLinkFloatParameter(textBox2.Text);
-                        foreach (int i in listBoxLinks.SelectedIndices)
-                            ((Link)listBoxLinks.Items[i]).FloatParameter2 = value;
-                        SetListBoxUpdate();
-                    }
-                }
-                catch
-                {
-                    textBox2.BackColor = Color.Red;
-                }
-            }
-        }
+        private void textBox2_TextChanged(object sender, EventArgs e) => HandleParameterTextChanged(1, textBox2);
 
-        private void textBox3_TextChanged(object sender, EventArgs e)
-        {
-            ResetReferenceDisplay(textBox3);
+        private void textBox3_TextChanged(object sender, EventArgs e) => HandleParameterTextChanged(2, textBox3);
 
-            if (!ProgramIsChangingStuff)
-            {
-                try
-                {
-                    if (checkBoxHex.Checked)
-                    {
-                        AssetID value = GetAssetID(textBox3.Text);
-                        foreach (int i in listBoxLinks.SelectedIndices)
-                            ((Link)listBoxLinks.Items[i]).Parameter3 = value;
-                        SetListBoxUpdate();
-                        UpdateReferenceColor(textBox3, value);
-                    }
-                    else
-                    {
-                        float value = ParseLinkFloatParameter(textBox3.Text);
-                        foreach (int i in listBoxLinks.SelectedIndices)
-                            ((Link)listBoxLinks.Items[i]).FloatParameter3 = value;
-                        SetListBoxUpdate();
-                    }
-                }
-                catch
-                {
-                    textBox3.BackColor = Color.Red;
-                }
-            }
-        }
-
-        private void textBox4_TextChanged(object sender, EventArgs e)
-        {
-            ResetReferenceDisplay(textBox4);
-
-            if (!ProgramIsChangingStuff)
-            {
-                try
-                {
-                    if (checkBoxHex.Checked)
-                    {
-                        AssetID value = GetAssetID(textBox4.Text);
-                        foreach (int i in listBoxLinks.SelectedIndices)
-                            ((Link)listBoxLinks.Items[i]).Parameter4 = value;
-                        SetListBoxUpdate();
-                        UpdateReferenceColor(textBox4, value);
-                    }
-                    else
-                    {
-                        float value = ParseLinkFloatParameter(textBox4.Text);
-                        foreach (int i in listBoxLinks.SelectedIndices)
-                            ((Link)listBoxLinks.Items[i]).FloatParameter4 = value;
-                        SetListBoxUpdate();
-                    }
-                }
-                catch
-                {
-                    textBox4.BackColor = Color.Red;
-                }
-            }
-        }
+        private void textBox4_TextChanged(object sender, EventArgs e) => HandleParameterTextChanged(3, textBox4);
 
         private void textBox_Leave(object sender, EventArgs e)
         {

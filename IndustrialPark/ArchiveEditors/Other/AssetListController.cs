@@ -1,0 +1,319 @@
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace IndustrialPark.ArchiveEditors;
+
+public readonly record struct AssetRowSortKey(uint AssetID, string ColumnText);
+
+public readonly record struct AssetSortState(int Column, bool ReverseSorting);
+
+public sealed record AssetSearchResult(
+    bool IsEmptyQuery,
+    bool HasInvalidAssetId,
+    uint ParsedAssetId,
+    IReadOnlyList<Asset> Assets);
+
+public sealed record AssetMutationDiff(
+    IReadOnlySet<uint> RemovedIds,
+    IReadOnlyList<Asset> AssetsToAdd);
+
+public enum AssetSelectionAction
+{
+    NoOp,
+    ClearSelection,
+    SelectInCurrentList,
+    ReloadList,
+}
+
+public sealed record AssetSelectionTarget(
+    AssetSelectionAction Action,
+    AssetKind? TargetType,
+    int TargetLayerIndex,
+    bool LayerChanged);
+
+public sealed record ListedSelectionPlan(
+    bool AllFound,
+    IReadOnlyList<uint> MissingAssetIds,
+    IReadOnlyList<int> SelectedRowIndices);
+
+public sealed class AssetListController
+{
+    public int SortColumn { get; private set; } = -1;
+    public bool ReverseSorting { get; private set; }
+
+    public AssetSortState ToggleSortColumn(int column)
+    {
+        ReverseSorting = (column == SortColumn) && !ReverseSorting;
+        SortColumn = column;
+        return new AssetSortState(SortColumn, ReverseSorting);
+    }
+
+    public static string StripSortIndicator(string columnHeader)
+    {
+        if (string.IsNullOrEmpty(columnHeader))
+            return columnHeader ?? string.Empty;
+
+        if (columnHeader.EndsWith("▲", StringComparison.Ordinal) || columnHeader.EndsWith("▼", StringComparison.Ordinal))
+            return columnHeader.Length >= 2 ? columnHeader.Substring(0, columnHeader.Length - 2) : string.Empty;
+
+        return columnHeader;
+    }
+
+    public static string FormatColumnHeader(string columnHeader, bool isSortedColumn, bool reverseSorting)
+    {
+        string stripped = StripSortIndicator(columnHeader);
+        if (!isSortedColumn)
+            return stripped;
+
+        return stripped + (reverseSorting ? " ▼" : " ▲");
+    }
+
+    public static string TruncateInfo(string info)
+    {
+        if (string.IsNullOrEmpty(info))
+            return info ?? string.Empty;
+
+        if (info.Length > 50)
+            return info.Substring(0, 47) + "...";
+
+        return info;
+    }
+
+    public static int CompareRows(AssetRowSortKey x, AssetRowSortKey y, int column, bool reverseSorting)
+    {
+        int comp;
+        if (column == 1)
+        {
+            comp = x.AssetID.CompareTo(y.AssetID);
+        }
+        else if (column == 4)
+        {
+            int links1 = x.ColumnText == "-" ? -1 : Convert.ToInt32(x.ColumnText);
+            int links2 = y.ColumnText == "-" ? -1 : Convert.ToInt32(y.ColumnText);
+            comp = links1.CompareTo(links2);
+        }
+        else
+        {
+            comp = string.Compare(x.ColumnText, y.ColumnText, StringComparison.CurrentCulture);
+        }
+
+        return reverseSorting ? -comp : comp;
+    }
+
+    public static AssetSearchResult FilterAssets(
+        string query,
+        IEnumerable<Asset> assets,
+        Func<uint, bool> containsAsset,
+        Func<uint, Asset> getAsset,
+        Func<AssetType, string> getTypeDisplayName,
+        Func<string, uint> parseAssetId = null)
+    {
+        if (string.IsNullOrEmpty(query))
+            return new AssetSearchResult(IsEmptyQuery: true, HasInvalidAssetId: false, ParsedAssetId: 0, Assets: []);
+
+        uint assetID = 0;
+        bool hasInvalidAssetId = false;
+        try
+        {
+            assetID = parseAssetId != null
+                ? parseAssetId(query)
+                : HexUIntTypeConverter.AssetIDFromString(query);
+        }
+        catch
+        {
+            hasInvalidAssetId = true;
+        }
+
+        var matched = new List<Asset>();
+        bool foundAssetID = false;
+
+        if (assets != null)
+        {
+            foreach (Asset a in assets)
+            {
+                if (a.assetName.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+                    getTypeDisplayName(a.assetType).Contains(query, StringComparison.CurrentCultureIgnoreCase))
+                {
+                    matched.Add(a);
+                    if (assetID != 0 && a.assetID == assetID)
+                        foundAssetID = true;
+                }
+            }
+        }
+
+        if (assetID != 0 && !foundAssetID && containsAsset != null && containsAsset(assetID))
+        {
+            Asset byId = getAsset?.Invoke(assetID);
+            if (byId != null)
+                matched.Add(byId);
+        }
+
+        return new AssetSearchResult(
+            IsEmptyQuery: false,
+            HasInvalidAssetId: hasInvalidAssetId,
+            ParsedAssetId: assetID,
+            Assets: matched);
+    }
+
+    public static bool IsAssetVisible(
+        Asset asset,
+        AssetKind? selectedType,
+        bool autoLayers,
+        int selectedLayerIndex,
+        Func<uint, int> getLayerFromAssetId)
+    {
+        if (asset == null)
+            return false;
+
+        return IsAssetVisible(asset.AssetKind, asset.assetID, selectedType, autoLayers, selectedLayerIndex, getLayerFromAssetId);
+    }
+
+    public static bool IsAssetVisible(
+        AssetKind assetKind,
+        uint assetId,
+        AssetKind? selectedType,
+        bool autoLayers,
+        int selectedLayerIndex,
+        Func<uint, int> getLayerFromAssetId)
+    {
+        if (selectedType.HasValue && assetKind != selectedType.Value)
+            return false;
+
+        if (autoLayers)
+            return true;
+
+        if (selectedLayerIndex == -1)
+            return false;
+
+        return getLayerFromAssetId != null && getLayerFromAssetId(assetId) == selectedLayerIndex;
+    }
+
+    public static AssetMutationDiff ComputeMutationDiff(
+        IEnumerable<uint> addedAssetIds,
+        IEnumerable<uint> removedAssetIds,
+        IReadOnlySet<uint> currentlyListedIds,
+        Func<uint, bool> containsAsset,
+        Func<uint, Asset> getAsset,
+        AssetKind? selectedType,
+        bool autoLayers,
+        int selectedLayerIndex,
+        Func<uint, int> getLayerFromAssetId)
+    {
+        var removedSet = removedAssetIds?.ToHashSet() ?? [];
+        var assetsToAdd = new List<Asset>();
+
+        if (addedAssetIds != null && containsAsset != null && getAsset != null)
+        {
+            var seenAdded = new HashSet<uint>();
+            foreach (uint id in addedAssetIds)
+            {
+                if (!seenAdded.Add(id))
+                    continue;
+
+                if (currentlyListedIds != null && currentlyListedIds.Contains(id) && !removedSet.Contains(id))
+                    continue;
+
+                if (!containsAsset(id))
+                    continue;
+
+                Asset asset = getAsset(id);
+                if (IsAssetVisible(asset, selectedType, autoLayers, selectedLayerIndex, getLayerFromAssetId))
+                    assetsToAdd.Add(asset);
+            }
+        }
+
+        return new AssetMutationDiff(removedSet, assetsToAdd);
+    }
+
+    public static bool HasAssetTypesChanged(IEnumerable<AssetKind> expectedTypes, IEnumerable<AssetKind> currentTypes)
+    {
+        var expected = expectedTypes?.ToHashSet() ?? [];
+        var current = currentTypes?.ToHashSet() ?? [];
+        return !expected.SetEquals(current);
+    }
+
+    public static AssetKind? ResolveSelectedTypeAfterRefresh(AssetKind? currentSelectedType, IReadOnlySet<AssetKind> expectedTypes)
+    {
+        if (!currentSelectedType.HasValue)
+            return null;
+
+        return expectedTypes != null && expectedTypes.Contains(currentSelectedType.Value)
+            ? currentSelectedType
+            : null;
+    }
+
+    public static AssetSelectionTarget ResolveSelectionTarget(
+        IReadOnlyList<Asset> assets,
+        bool clearIfEmpty,
+        bool dontChangeType,
+        bool alwaysListAllAssets,
+        AssetKind? currentSelectedType,
+        bool autoLayers,
+        int currentLayerIndex,
+        Func<uint, bool> containsAsset,
+        Func<uint, int> getLayerFromAssetId)
+    {
+        if (clearIfEmpty && (assets == null || assets.Count == 0 || (containsAsset != null && assets.Any(a => !containsAsset(a.assetID)))))
+            return new AssetSelectionTarget(AssetSelectionAction.ClearSelection, currentSelectedType, currentLayerIndex, LayerChanged: false);
+
+        if (assets == null || assets.Count == 0)
+            return new AssetSelectionTarget(AssetSelectionAction.NoOp, currentSelectedType, currentLayerIndex, LayerChanged: false);
+
+        AssetKind? assetType = null;
+        Asset first = assets[0];
+
+        if (dontChangeType)
+            assetType = currentSelectedType;
+        else if (!alwaysListAllAssets && assets.All(a => a.AssetKind == first.AssetKind))
+            assetType = first.AssetKind;
+
+        int layerIndex = autoLayers ? -1 : getLayerFromAssetId(first.assetID);
+        bool layerChanged = !autoLayers && layerIndex != currentLayerIndex;
+
+        if (!layerChanged && currentSelectedType == assetType)
+            return new AssetSelectionTarget(AssetSelectionAction.SelectInCurrentList, assetType, layerIndex, LayerChanged: false);
+
+        return new AssetSelectionTarget(AssetSelectionAction.ReloadList, assetType, layerIndex, LayerChanged: layerChanged);
+    }
+
+    public static ListedSelectionPlan PlanListedSelection(
+        IReadOnlyList<uint> wantedAssetIds,
+        IReadOnlyList<uint> listedAssetIds,
+        bool addMissingAssets)
+    {
+        var wanted = wantedAssetIds?.ToHashSet() ?? [];
+        var listed = listedAssetIds ?? [];
+
+        var missing = new List<uint>();
+        if (addMissingAssets && wantedAssetIds != null)
+        {
+            var listedSet = listed.ToHashSet();
+            var addedMissing = new HashSet<uint>();
+            foreach (uint id in wantedAssetIds)
+            {
+                if (!listedSet.Contains(id) && addedMissing.Add(id))
+                    missing.Add(id);
+            }
+        }
+
+        int totalRows = listed.Count + missing.Count;
+        var indices = new List<int>(wanted.Count);
+        for (int i = 0; i < listed.Count; i++)
+        {
+            if (wanted.Contains(listed[i]))
+                indices.Add(i);
+        }
+
+        for (int i = 0; i < missing.Count; i++)
+        {
+            if (wanted.Contains(missing[i]))
+                indices.Add(listed.Count + i);
+        }
+
+        bool allFound = indices.Count == wanted.Count && wanted.Count > 0 && indices[0] < totalRows;
+        return new ListedSelectionPlan(allFound, missing, indices);
+    }
+}

@@ -1,0 +1,263 @@
+using IndustrialPark.Assets;
+using System;
+using System.Collections.Generic;
+
+namespace IndustrialPark.ArchiveEditors;
+
+public readonly record struct LinkParameterEditResult(
+    bool Succeeded,
+    bool IsHexMode,
+    AssetID ParsedAssetId,
+    float ParsedFloat);
+
+public readonly record struct LinkSourceCheckOrFlagsEditResult(
+    bool Succeeded,
+    bool UpdatedSourceCheckReference,
+    AssetID ParsedAssetId,
+    int ParsedFlags);
+
+public readonly record struct LinkReorderResult(
+    bool Changed,
+    int NewSelectedIndex);
+
+public sealed class LinkEditorState
+{
+    public const int ParameterCount = 4;
+
+    private readonly List<Link> links;
+
+    public LinkEditorState(IEnumerable<Link> initialLinks = null)
+    {
+        links = initialLinks != null ? [.. initialLinks] : [];
+    }
+
+    public IList<Link> Links => links;
+
+    public int Count => links.Count;
+
+    public static AssetID GetParameterAssetId(Link link, int parameterIndex)
+    {
+        ArgumentNullException.ThrowIfNull(link);
+        return parameterIndex switch
+        {
+            0 => link.Parameter1,
+            1 => link.Parameter2,
+            2 => link.Parameter3,
+            3 => link.Parameter4,
+            _ => throw new ArgumentOutOfRangeException(nameof(parameterIndex), parameterIndex, "Parameter index must be between 0 and 3."),
+        };
+    }
+
+    public static void SetParameterAssetId(Link link, int parameterIndex, AssetID value)
+    {
+        ArgumentNullException.ThrowIfNull(link);
+        switch (parameterIndex)
+        {
+            case 0: link.Parameter1 = value; break;
+            case 1: link.Parameter2 = value; break;
+            case 2: link.Parameter3 = value; break;
+            case 3: link.Parameter4 = value; break;
+            default: throw new ArgumentOutOfRangeException(nameof(parameterIndex), parameterIndex, "Parameter index must be between 0 and 3.");
+        }
+    }
+
+    public static float GetParameterFloat(Link link, int parameterIndex)
+    {
+        ArgumentNullException.ThrowIfNull(link);
+        return parameterIndex switch
+        {
+            0 => link.FloatParameter1,
+            1 => link.FloatParameter2,
+            2 => link.FloatParameter3,
+            3 => link.FloatParameter4,
+            _ => throw new ArgumentOutOfRangeException(nameof(parameterIndex), parameterIndex, "Parameter index must be between 0 and 3."),
+        };
+    }
+
+    public static void SetParameterFloat(Link link, int parameterIndex, float value)
+    {
+        ArgumentNullException.ThrowIfNull(link);
+        switch (parameterIndex)
+        {
+            case 0: link.FloatParameter1 = value; break;
+            case 1: link.FloatParameter2 = value; break;
+            case 2: link.FloatParameter3 = value; break;
+            case 3: link.FloatParameter4 = value; break;
+            default: throw new ArgumentOutOfRangeException(nameof(parameterIndex), parameterIndex, "Parameter index must be between 0 and 3.");
+        }
+    }
+
+    public static string FormatParameterText(
+        Link link,
+        int parameterIndex,
+        bool isHexMode,
+        Func<AssetID, string> formatAssetId = null)
+    {
+        ArgumentNullException.ThrowIfNull(link);
+
+        if (isHexMode)
+        {
+            AssetID id = GetParameterAssetId(link, parameterIndex);
+            return formatAssetId != null ? formatAssetId(id) : HexUIntTypeConverter.StringFromAssetID(id);
+        }
+
+        return GetParameterFloat(link, parameterIndex).ToString("0.0000");
+    }
+
+    public LinkParameterEditResult ApplyParameterText(
+        int parameterIndex,
+        string text,
+        bool isHexMode,
+        IEnumerable<int> selectedIndices,
+        Func<string, AssetID> parseAssetId = null,
+        Func<string, float> parseFloat = null)
+    {
+        if (parameterIndex < 0 || parameterIndex >= ParameterCount)
+            throw new ArgumentOutOfRangeException(nameof(parameterIndex), parameterIndex, "Parameter index must be between 0 and 3.");
+
+        IReadOnlyList<int> validIndices = GetSortedSelectionIndices(selectedIndices);
+
+        try
+        {
+            if (isHexMode)
+            {
+                AssetID value = parseAssetId != null
+                    ? parseAssetId(text)
+                    : LinkEditor.ParseAssetID(text);
+
+                foreach (int index in validIndices)
+                    SetParameterAssetId(links[index], parameterIndex, value);
+
+                return new LinkParameterEditResult(Succeeded: true, IsHexMode: true, ParsedAssetId: value, ParsedFloat: 0f);
+            }
+            else
+            {
+                float value = parseFloat != null
+                    ? parseFloat(text)
+                    : LinkEditor.ParseLinkFloatParameter(text);
+
+                foreach (int index in validIndices)
+                    SetParameterFloat(links[index], parameterIndex, value);
+
+                return new LinkParameterEditResult(Succeeded: true, IsHexMode: false, ParsedAssetId: default, ParsedFloat: value);
+            }
+        }
+        catch
+        {
+            return new LinkParameterEditResult(Succeeded: false, IsHexMode: isHexMode, ParsedAssetId: default, ParsedFloat: 0f);
+        }
+    }
+
+    public LinkSourceCheckOrFlagsEditResult ApplySourceCheckOrFlagsText(
+        string text,
+        LinkType linkType,
+        IEnumerable<int> selectedIndices,
+        Func<string, int> parseFlags = null,
+        Func<string, AssetID> parseAssetId = null)
+    {
+        IReadOnlyList<int> validIndices = GetSortedSelectionIndices(selectedIndices);
+
+        try
+        {
+            if (linkType == LinkType.Progress)
+            {
+                int flags = parseFlags != null
+                    ? parseFlags(text)
+                    : LinkEditor.ParseLinkFlags(text);
+
+                foreach (int index in validIndices)
+                    links[index].Flags = flags;
+
+                return new LinkSourceCheckOrFlagsEditResult(
+                    Succeeded: true,
+                    UpdatedSourceCheckReference: false,
+                    ParsedAssetId: default,
+                    ParsedFlags: flags);
+            }
+
+            if (linkType == LinkType.Normal)
+            {
+                AssetID sourceCheckAsset = parseAssetId != null
+                    ? parseAssetId(text)
+                    : LinkEditor.ParseAssetID(text);
+
+                foreach (int index in validIndices)
+                    links[index].SourceCheckAsset = sourceCheckAsset;
+
+                return new LinkSourceCheckOrFlagsEditResult(
+                    Succeeded: true,
+                    UpdatedSourceCheckReference: true,
+                    ParsedAssetId: sourceCheckAsset,
+                    ParsedFlags: 0);
+            }
+
+            return new LinkSourceCheckOrFlagsEditResult(
+                Succeeded: true,
+                UpdatedSourceCheckReference: false,
+                ParsedAssetId: default,
+                ParsedFlags: 0);
+        }
+        catch
+        {
+            return new LinkSourceCheckOrFlagsEditResult(
+                Succeeded: false,
+                UpdatedSourceCheckReference: false,
+                ParsedAssetId: default,
+                ParsedFlags: 0);
+        }
+    }
+
+    public LinkReorderResult MoveUp(IReadOnlyList<int> selectedIndices)
+    {
+        if (selectedIndices == null || selectedIndices.Count != 1)
+            return new LinkReorderResult(Changed: false, NewSelectedIndex: -1);
+
+        int prevIndex = selectedIndices[0];
+        if (prevIndex < 0 || prevIndex >= links.Count)
+            return new LinkReorderResult(Changed: false, NewSelectedIndex: -1);
+
+        bool moved = false;
+        if (prevIndex > 0)
+        {
+            (links[prevIndex - 1], links[prevIndex]) = (links[prevIndex], links[prevIndex - 1]);
+            moved = true;
+        }
+
+        return new LinkReorderResult(Changed: moved, NewSelectedIndex: Math.Max(prevIndex - 1, 0));
+    }
+
+    public LinkReorderResult MoveDown(IReadOnlyList<int> selectedIndices)
+    {
+        if (selectedIndices == null || selectedIndices.Count != 1)
+            return new LinkReorderResult(Changed: false, NewSelectedIndex: -1);
+
+        int prevIndex = selectedIndices[0];
+        if (prevIndex < 0 || prevIndex >= links.Count)
+            return new LinkReorderResult(Changed: false, NewSelectedIndex: -1);
+
+        bool moved = false;
+        if (prevIndex < links.Count - 1)
+        {
+            (links[prevIndex + 1], links[prevIndex]) = (links[prevIndex], links[prevIndex + 1]);
+            moved = true;
+        }
+
+        return new LinkReorderResult(Changed: moved, NewSelectedIndex: Math.Min(prevIndex + 1, links.Count - 1));
+    }
+
+    public IReadOnlyList<int> GetSortedSelectionIndices(IEnumerable<int> selectedIndices)
+    {
+        if (selectedIndices == null)
+            return [];
+
+        var result = new List<int>();
+        foreach (int index in selectedIndices)
+        {
+            if (index >= 0 && index < links.Count)
+                result.Add(index);
+        }
+
+        result.Sort();
+        return result;
+    }
+}

@@ -1,0 +1,463 @@
+using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using SharpDX;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Xunit;
+
+namespace IndustrialParkTest;
+
+public class SettingsAndProjectCoordinatorTests
+{
+    private sealed class FakeSettingsTarget : ISettingsWorkspaceTarget
+    {
+        public bool ShowAboutOnStartup { get; set; }
+        public bool AutosaveOnClose { get; set; }
+        public bool AutoloadOnStartup { get; set; }
+        public string CurrentProjectPath { get; set; } = string.Empty;
+
+        public bool? CreateBackupWhenSaving { get; set; }
+        public bool? ReplaceAssetsOnPaste { get; set; }
+
+        public bool CheckForUpdatesOnStartup { get; set; }
+        public DateTime LastCheckedForUpdate { get; set; }
+
+        public bool DrawOnlyFirstMinf { get; set; }
+        public bool RenderBasedOnLodt { get; set; }
+        public bool RenderBasedOnPipt { get; set; }
+        public bool DrawMvptsAsPoints { get; set; }
+        public bool DontDrawInvisible { get; set; }
+
+        public bool ShowToolbar { get; set; }
+        public string[] ToolbarAssetTypes { get; set; } = [];
+        public void ApplyToolbarAssetTypes(string[] toolbarAssetTypes) => ToolbarAssetTypes = [.. toolbarAssetTypes];
+
+        public bool PersistentShinies { get; set; }
+        public TemplateNameCase TemplateCase { get; set; }
+
+        public bool LegacyAssetIDFormat { get; set; }
+        public bool LegacyAssetTypeFormat { get; set; }
+
+        public bool DiscordRichPresence { get; set; }
+        public bool AlwaysListAllAssets { get; set; }
+        public bool RotationGizmoLocalAxis { get; set; }
+        public bool EnableAssetToolButtons { get; set; }
+
+        public bool AutoDockArchiveEditors { get; set; }
+        public bool AutoDockAssetEditors { get; set; }
+        public bool AutoDockSelectedAssetEditors { get; set; }
+
+        public bool GizmoCones { get; set; }
+        public bool WireframeWidgets { get; set; }
+        public bool Fog { get; set; }
+
+        public RendererColors Colors { get; set; } = new();
+
+        public int DockLeftSizeInit { get; set; }
+        public int DockRightSizeInit { get; set; }
+        public int DockLeftSizeSave => DockLeftSizeInit;
+        public int DockRightSizeSave => DockRightSizeInit;
+
+        public string Pcsx2Path { get; set; } = string.Empty;
+        public string[] RecentBuildIsoGamePaths { get; set; } = [];
+        public string DolphinPath { get; set; } = string.Empty;
+
+        public float CameraSpeed { get; set; }
+        public float CameraSpeedRot { get; set; }
+
+        public bool ShowEditorsWhenLoadingProject { get; set; }
+        public int FlyModeCursor { get; set; }
+        public bool TranslucentWhenOutOfFocus { get; set; }
+        public SystemColorMode ColorMode { get; set; }
+
+        public bool PersistentNameRepository { get; set; }
+        public int LoadNameRepositoryCalls { get; private set; }
+        public void LoadNameRepository() => LoadNameRepositoryCalls++;
+
+        public IReadOnlyList<(KeyboardAction Action, MainForm.KeyBinding Binding)> DefaultKeyBindings { get; set; } =
+            [(KeyboardAction.Copy, new MainForm.KeyBinding(Keys.C, Keys.Control))];
+
+        public List<(KeyboardAction Action, MainForm.KeyBinding Binding)> AppliedKeyBindings { get; } = [];
+        public List<(KeyboardAction Action, MainForm.KeyBinding Binding)> GetUserKeyBindings() => [.. AppliedKeyBindings];
+        public void SetKeyBinding(KeyboardAction action, MainForm.KeyBinding binding) => AppliedKeyBindings.Add((action, binding));
+
+        public List<string> AddedRecentArchives { get; } = [];
+        public string[] RecentArchivePaths => [.. AddedRecentArchives];
+        public void AddRecentArchivePath(string path) => AddedRecentArchives.Add(path);
+
+        public string OpenedStartupArchive { get; private set; }
+        public string OpenedStartupBanner { get; private set; }
+        public void OpenStartupArchive(string archivePath) => OpenedStartupArchive = archivePath;
+        public void OpenStartupBanner(string bannerPath) => OpenedStartupBanner = bannerPath;
+    }
+
+    private sealed class FakeArchiveSession : IArchiveSession
+    {
+        public bool HasArchive { get; set; } = true;
+        public string CurrentFilePath { get; set; } = string.Empty;
+        public string LevelName { get; set; } = string.Empty;
+        public GameVersion Game { get; set; } = GameVersion.BFBB;
+        public Platform Platform { get; set; } = Platform.GameCube;
+        public bool AutoLayers { get; set; }
+        public bool UnsavedChanges { get; set; }
+        public bool Targeted { get; set; }
+        public bool HasSelectedAssets { get; set; }
+        public int SelectedLayerIndex { get; set; }
+
+        public List<Asset> AssetList { get; } = [];
+        public IEnumerable<Asset> Assets => AssetList;
+        public IEnumerable<AssetType> AssetTypes => [];
+        public IEnumerable<Asset> SelectedAssets => [];
+        public IEnumerable<uint> SelectedAssetIDs => [];
+
+        public bool Closed { get; private set; }
+        public List<uint[]> HideAssetsCalls { get; } = [];
+
+        public bool ContainsAsset(uint assetID) => false;
+        public bool ContainsAsset(Asset asset) => false;
+        public bool IsSameArchive(Archive other) => false;
+        public void BeginTransaction() { }
+        public void EndTransaction() { }
+        public IDisposable BeginTransactionScope() => null;
+        public void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard) { }
+        public void CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<Asset> destination) { }
+        public void HideAssets(IEnumerable<uint> assetIDs) => HideAssetsCalls.Add([.. assetIDs]);
+        public void CloseArchiveEditor() => Closed = true;
+    }
+
+    private sealed class FakeVisibilityRegistry : IAssetVisibilityRegistry
+    {
+        public Dictionary<string, bool> ExportedFlags { get; set; } = new() { ["TRIG"] = true };
+        public IReadOnlyDictionary<string, bool> ImportedFlags { get; private set; }
+
+        public IReadOnlyCollection<AssetKind> RegisteredAssetKinds => [];
+        public bool Contains(AssetKind assetKind) => false;
+        public bool IsHidden(AssetKind assetKind) => false;
+        public bool IsVisible(AssetKind assetKind) => true;
+        public void SetHidden(AssetKind assetKind, bool hidden) { }
+        public void SetVisible(AssetKind assetKind, bool visible) { }
+        public bool ToggleHidden(AssetKind assetKind) => false;
+        public void SetAllVisible() { }
+        public Dictionary<string, bool> ExportDontRenderFlags() => new(ExportedFlags);
+        public void ImportDontRenderFlags(IReadOnlyDictionary<string, bool> dontRenderFlags, bool defaultHidden = true) =>
+            ImportedFlags = dontRenderFlags;
+    }
+
+    private sealed class FakeProjectTarget : IProjectWorkspaceTarget
+    {
+        public List<FakeArchiveSession> Sessions { get; } = [];
+        public IEnumerable<IArchiveSession> OpenSessions => Sessions;
+
+        public FakeVisibilityRegistry FakeVisibility { get; } = new();
+        public IAssetVisibilityRegistry VisibilityRegistry => FakeVisibility;
+        public bool IsDisposed { get; set; }
+
+        public int ClearTexturesCalls { get; private set; }
+        public bool PauseMatrixRecalculation { get; set; }
+        public List<bool> PauseTransitions { get; } = [];
+        public int RecalculateAllMatricesCalls { get; private set; }
+        public int SyncVisibilityUiCalls { get; private set; }
+        public List<(int ProjectVersion, int CurrentVersion)> VersionMismatches { get; } = [];
+        public List<string> MissingFiles { get; } = [];
+        public List<(string Path, Platform? Platform, bool ShowEditors)> OpenedArchives { get; } = [];
+
+        public Func<string, Platform?, bool, FakeArchiveSession> OnOpenArchive { get; set; }
+
+        public void ClearTextures() => ClearTexturesCalls++;
+
+        public void RecalculateAllMatrices() => RecalculateAllMatricesCalls++;
+
+        public Task OpenArchiveAsync(string path, Platform? scoobyPlatform, bool showEditors, CancellationToken cancellationToken)
+        {
+            OpenedArchives.Add((path, scoobyPlatform, showEditors));
+            if (OnOpenArchive != null)
+            {
+                FakeArchiveSession created = OnOpenArchive(path, scoobyPlatform, showEditors);
+                if (created != null)
+                    Sessions.Add(created);
+            }
+            return Task.CompletedTask;
+        }
+
+        public void OnProjectVersionMismatch(int projectVersion, int currentVersion) =>
+            VersionMismatches.Add((projectVersion, currentVersion));
+
+        public void OnArchiveFileNotFound(string path) => MissingFiles.Add(path);
+
+        public Vector3 CameraPosition { get; set; }
+        public float CameraYaw { get; set; }
+        public float CameraPitch { get; set; }
+        public float CameraFieldOfView { get; set; }
+        public float CameraFarPlane { get; set; }
+        public Color4 BackgroundColor { get; set; }
+        public RendererColors Colors { get; set; } = new();
+        public Vector3 Grid { get; set; }
+        public bool IsDrawingUI { get; set; }
+
+        public void SyncVisibilityUi() => SyncVisibilityUiCalls++;
+    }
+
+    [Fact]
+    public void ApplySettings_AndCaptureSettings_RoundTripValues()
+    {
+        var coordinator = new SettingsAndProjectCoordinator();
+        var target = new FakeSettingsTarget
+        {
+            ShowAboutOnStartup = true,
+            CurrentProjectPath = "/projects/level.json",
+        };
+        var timestamp = new DateTime(2026, 6, 15, 12, 0, 0, DateTimeKind.Utc);
+        var input = new IPSettings
+        {
+            AutosaveOnClose = true,
+            AutoloadOnStartup = true,
+            LastProjectPath = "/projects/level.json",
+            CreateBackupWhenSaving = true,
+            ReplaceAssetsOnPaste = false,
+            CheckForUpdatesOnStartup = false,
+            LastCheckedForUpdate = timestamp,
+            drawOnlyFirstMinf = true,
+            renderBasedOnLodt = true,
+            renderBasedOnPipt = false,
+            drawMvptsAsPoints = true,
+            dontDrawInvisible = true,
+            showToolbar = false,
+            toolbarAssetTypes = ["TRIG", "PLAT"],
+            persistentShinies = true,
+            TemplateCase = TemplateNameCase.Pascal,
+            LegacyAssetIDFormat = true,
+            LegacyAssetTypeFormat = true,
+            discordRichPresence = false,
+            AlwaysListAllAssets = true,
+            RotationGizmoLocalAxis = true,
+            EnableAssetToolButtons = false,
+            AutoDockArchiveEditor = true,
+            AutoDockAssetEditors = true,
+            AutoDockSelectedAssetEditors = false,
+            GizmoCones = false,
+            WireframeWidgets = true,
+            fog = false,
+            dockLeftSize = 240,
+            dockRightSize = 310,
+            pcsx2Path = "/emu/pcsx2",
+            recentBuildIsoGamePaths = ["/games/bfbb.iso"],
+            DolphinPath = "/emu/dolphin",
+            Speed = 42.5f,
+            SpeedRot = 7.25f,
+            showEditorsWhenLoadingProject = false,
+            flyModeCursor = 2,
+            translucentEditor = true,
+            ColorMode = SystemColorMode.Dark,
+            PersistentNameRepository = true,
+            UserKeyBindings = [(KeyboardAction.Paste, new MainForm.KeyBinding(Keys.V, Keys.Control))],
+            recentArchivePaths = ["/levels/hb01.hip", "/levels/hb02.hip"],
+        };
+
+        string loadedProjectPath = null;
+        bool? loadedShowEditors = null;
+
+        coordinator.ApplySettings(
+            input,
+            target,
+            commandLineArgs: ["IndustrialPark.exe"],
+            fileExists: p => p == "/projects/level.json",
+            applyProject: (path, showEditors) =>
+            {
+                loadedProjectPath = path;
+                loadedShowEditors = showEditors;
+            });
+
+        Assert.Equal("/projects/level.json", loadedProjectPath);
+        Assert.False(loadedShowEditors);
+        Assert.Equal(1, target.LoadNameRepositoryCalls);
+
+        IPSettings captured = coordinator.CaptureSettings(target);
+        Assert.True(captured.ShowAboutOnStartup);
+        Assert.Equal(input.AutosaveOnClose, captured.AutosaveOnClose);
+        Assert.Equal(input.AutoloadOnStartup, captured.AutoloadOnStartup);
+        Assert.Equal("/projects/level.json", captured.LastProjectPath);
+        Assert.Equal(input.CreateBackupWhenSaving, captured.CreateBackupWhenSaving);
+        Assert.Equal(input.ReplaceAssetsOnPaste, captured.ReplaceAssetsOnPaste);
+        Assert.Equal(input.LastCheckedForUpdate, captured.LastCheckedForUpdate);
+        Assert.Equal(input.toolbarAssetTypes, captured.toolbarAssetTypes);
+        Assert.Equal(input.Speed, captured.Speed);
+        Assert.Equal(input.SpeedRot, captured.SpeedRot);
+        Assert.Equal(input.dockLeftSize, captured.dockLeftSize);
+        Assert.Equal(input.dockRightSize, captured.dockRightSize);
+        Assert.Equal(input.ColorMode, captured.ColorMode);
+        Assert.Equal(input.UserKeyBindings, captured.UserKeyBindings);
+        Assert.Equal(input.recentArchivePaths, captured.recentArchivePaths);
+    }
+
+    [Fact]
+    public void ApplySettings_NonPositiveSpeedsAndEmptyKeybinds_FallbackToDefaults()
+    {
+        var coordinator = new SettingsAndProjectCoordinator();
+        var target = new FakeSettingsTarget();
+        var settings = new IPSettings
+        {
+            Speed = 0f,
+            SpeedRot = -3f,
+            UserKeyBindings = [],
+        };
+
+        coordinator.ApplySettings(settings, target, commandLineArgs: []);
+
+        Assert.Equal(SharpCamera.DEFAULT_SPEED, target.CameraSpeed);
+        Assert.Equal(SharpCamera.DEFAULT_SPEED_ROT, target.CameraSpeedRot);
+        Assert.Equal(target.DefaultKeyBindings, target.AppliedKeyBindings);
+    }
+
+    [Fact]
+    public void ApplySettings_CommandLineHipOrBanner_OpensTargetAndSkipsProjectAutoload()
+    {
+        var coordinator = new SettingsAndProjectCoordinator();
+        var settings = new IPSettings
+        {
+            AutoloadOnStartup = true,
+            LastProjectPath = "/projects/level.json",
+        };
+
+        var hipTarget = new FakeSettingsTarget();
+        bool autoloadCalled = false;
+        coordinator.ApplySettings(
+            settings,
+            hipTarget,
+            commandLineArgs: ["IndustrialPark.exe", "/levels/bb01.HIP"],
+            fileExists: _ => true,
+            applyProject: (_, _) => autoloadCalled = true);
+
+        Assert.Equal("/levels/bb01.HIP", hipTarget.OpenedStartupArchive);
+        Assert.Null(hipTarget.OpenedStartupBanner);
+        Assert.False(autoloadCalled);
+
+        var bannerTarget = new FakeSettingsTarget();
+        coordinator.ApplySettings(
+            settings,
+            bannerTarget,
+            commandLineArgs: ["IndustrialPark.exe", "/banners/opening" + GameCubeBanner.DEFAULT_FILE_EXTENSION],
+            fileExists: _ => true,
+            applyProject: (_, _) => autoloadCalled = true);
+
+        Assert.Null(bannerTarget.OpenedStartupArchive);
+        Assert.Equal("/banners/opening" + GameCubeBanner.DEFAULT_FILE_EXTENSION, bannerTarget.OpenedStartupBanner);
+        Assert.False(autoloadCalled);
+    }
+
+    [Fact]
+    public async Task ApplyProjectAsync_ClosesOldSessions_AndHidesAssetsOnlyOnNewlyOpenedSessions()
+    {
+        var coordinator = new SettingsAndProjectCoordinator();
+        var oldSession = new FakeArchiveSession { CurrentFilePath = "/levels/old.hip" };
+        var newSession = new FakeArchiveSession { CurrentFilePath = "/levels/new.hip" };
+
+        var target = new FakeProjectTarget();
+        target.Sessions.Add(oldSession);
+        target.OnOpenArchive = (path, platform, showEditors) =>
+        {
+            // Simulate old sessions already removed when closed and new session registered.
+            target.Sessions.RemoveAll(s => s.Closed);
+            return newSession;
+        };
+
+        var project = new ProjectJson
+        {
+            version = ProjectJson.getCurrentVersion - 1,
+            hipPaths = ["Empty", "/levels/new.hip", "/levels/missing.hip"],
+            scoobyPlatforms = [null, Platform.Xbox, Platform.GameCube],
+            hiddenAssets = [0x11111111u, 0x22222222u],
+            CamPos = new Vector3(1, 2, 3),
+            Yaw = 15f,
+            Pitch = -10f,
+            FieldOfView = 65f,
+            FarPlane = 5000f,
+            Grid = new Vector3(0.5f, 0.5f, 0.5f),
+            BackgroundColor = new Color4(0.1f, 0.2f, 0.3f, 1f),
+            isDrawingUI = true,
+            dontRender = new Dictionary<string, bool> { ["CAM "] = true },
+        };
+
+        await coordinator.ApplyProjectAsync(
+            project,
+            target,
+            showEditors: false,
+            fileExists: path => path == "/levels/new.hip",
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Single(target.VersionMismatches);
+        Assert.Equal(1, target.ClearTexturesCalls);
+        Assert.True(oldSession.Closed);
+        Assert.Empty(oldSession.HideAssetsCalls);
+
+        Assert.Single(target.OpenedArchives);
+        Assert.Equal(("/levels/new.hip", Platform.Xbox, false), target.OpenedArchives[0]);
+        Assert.Equal(["/levels/missing.hip"], target.MissingFiles);
+
+        Assert.Single(newSession.HideAssetsCalls);
+        Assert.Equal([0x11111111u, 0x22222222u], newSession.HideAssetsCalls[0]);
+
+        Assert.False(target.PauseMatrixRecalculation);
+        Assert.Equal(1, target.RecalculateAllMatricesCalls);
+        Assert.Equal(project.CamPos, target.CameraPosition);
+        Assert.Equal(project.Yaw, target.CameraYaw);
+        Assert.Equal(project.Pitch, target.CameraPitch);
+        Assert.Equal(project.FieldOfView, target.CameraFieldOfView);
+        Assert.Equal(project.FarPlane, target.CameraFarPlane);
+        Assert.Equal(project.Grid, target.Grid);
+        Assert.Equal(project.BackgroundColor, target.BackgroundColor);
+        Assert.True(target.IsDrawingUI);
+        Assert.Same(project.dontRender, target.FakeVisibility.ImportedFlags);
+        Assert.Equal(1, target.SyncVisibilityUiCalls);
+    }
+
+    [Fact]
+    public void CaptureProject_CapturesOpenArchivesCameraAndVisibilityFlags()
+    {
+        var coordinator = new SettingsAndProjectCoordinator();
+        var target = new FakeProjectTarget
+        {
+            CameraPosition = new Vector3(10, 20, 30),
+            CameraYaw = 90f,
+            CameraPitch = -5f,
+            CameraFieldOfView = 70f,
+            CameraFarPlane = 8000f,
+            Grid = new Vector3(1, 2, 3),
+            BackgroundColor = new Color4(0.2f, 0.3f, 0.4f, 1f),
+            IsDrawingUI = true,
+        };
+
+        var loadedSession = new FakeArchiveSession
+        {
+            HasArchive = true,
+            CurrentFilePath = "/levels/hb01.hip",
+            Platform = Platform.Xbox,
+        };
+        var emptySession = new FakeArchiveSession
+        {
+            HasArchive = false,
+            CurrentFilePath = string.Empty,
+        };
+        target.Sessions.Add(loadedSession);
+        target.Sessions.Add(emptySession);
+
+        ProjectJson captured = coordinator.CaptureProject(target);
+
+        Assert.Equal(["/levels/hb01.hip"], captured.hipPaths);
+        Assert.Equal([Platform.Xbox], captured.scoobyPlatforms);
+        Assert.Equal(target.CameraPosition, captured.CamPos);
+        Assert.Equal(target.CameraYaw, captured.Yaw);
+        Assert.Equal(target.CameraPitch, captured.Pitch);
+        Assert.Equal(target.CameraFieldOfView, captured.FieldOfView);
+        Assert.Equal(target.CameraFarPlane, captured.FarPlane);
+        Assert.Equal(target.Grid, captured.Grid);
+        Assert.Equal(target.BackgroundColor, captured.BackgroundColor);
+        Assert.True(captured.isDrawingUI);
+        Assert.True(captured.dontRender["TRIG"]);
+    }
+}
