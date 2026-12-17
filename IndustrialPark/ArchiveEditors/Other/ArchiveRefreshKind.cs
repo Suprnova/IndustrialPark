@@ -11,4 +11,5 @@ public enum ArchiveRefreshKind
     Layout = 4,
     LayerMetadata = 8,
     Menus = 16,
+    Autocomplete = 32,
 }
