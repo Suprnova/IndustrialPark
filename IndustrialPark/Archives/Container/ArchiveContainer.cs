@@ -13,6 +13,9 @@ public class ArchiveContainer
     public int LayerTableInf { get; set; }
     public ArchiveHipbMetadata Hipb { get; set; }
     public IReadOnlyList<ArchiveDiagnostic> Diagnostics { get; set; } = [];
+    public EvilHop.Archive EvilHopArchive { get; set; }
+    internal EvilHop.Assets.AssetSession AssetSession { get; set; }
+    internal IReadOnlyList<AssetHost> AssetHosts { get; set; }
 
     public GameVersion? Game
     {
@@ -66,7 +69,8 @@ public class ArchiveContainer
         ArchiveHipbMetadata hipb = null,
         int assetTableInf = 0,
         int layerTableInf = 0,
-        IReadOnlyList<ArchiveDiagnostic> diagnostics = null)
+        IReadOnlyList<ArchiveDiagnostic> diagnostics = null,
+        EvilHop.Archive evilHopArchive = null)
     {
         Package = package ?? new ArchivePackageMetadata();
         Assets = assets ?? [];
@@ -75,6 +79,7 @@ public class ArchiveContainer
         LayerTableInf = layerTableInf;
         Hipb = hipb ?? new ArchiveHipbMetadata();
         Diagnostics = diagnostics ?? [];
+        EvilHopArchive = evilHopArchive;
         Game = game;
         Platform = platform;
     }

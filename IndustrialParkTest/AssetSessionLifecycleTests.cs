@@ -1,0 +1,474 @@
+using EvilHop.Assets;
+using EvilHop.Blocks;
+using EvilHop.Serialization;
+using IndustrialPark;
+using IndustrialPark.Archives;
+using IndustrialPark.Archives.Container;
+using IndustrialPark.Archives.Mappers;
+using IndustrialPark.Assets;
+using IndustrialPark.Randomizer;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Xunit;
+using Archive = IndustrialPark.Archives.Archive;
+using Asset = IndustrialPark.Assets.Asset;
+
+namespace IndustrialParkTest;
+
+public class AssetSessionLifecycleTests : IDisposable
+{
+    private readonly string directory = Path.Combine(Path.GetTempPath(), "IndustrialParkAssetSessionTests_" + Guid.NewGuid().ToString("N"));
+
+    public AssetSessionLifecycleTests()
+    {
+        Directory.CreateDirectory(directory);
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(directory))
+            Directory.Delete(directory, true);
+    }
+
+    public static IEnumerable<object[]> All18GamePlatformPairs()
+    {
+        var games = new[]
+        {
+            GameVersion.N100F,
+            GameVersion.BFBB,
+            GameVersion.Incredibles,
+            GameVersion.TSSM,
+            GameVersion.ROTU,
+            GameVersion.Ratatouille
+        };
+        var platforms = new[]
+        {
+            Platform.PlayStation2,
+            Platform.GameCube,
+            Platform.Xbox
+        };
+
+        foreach (var game in games)
+            foreach (var platform in platforms)
+                yield return [game, platform];
+    }
+
+    [Theory]
+    [MemberData(nameof(All18GamePlatformPairs))]
+    public void GeneratePackageDelegatesToEvilHopArchiveCreateAcrossAll18Pairs(GameVersion game, Platform platform)
+    {
+        var fileDate = new DateTime(2004, 11, 5, 12, 30, 0, DateTimeKind.Utc);
+        const string dateString = "Fri Nov 05 2004";
+        int beforeUnix = (int)((DateTimeOffset)DateTime.Now).ToUnixTimeSeconds() - 2;
+
+        var metadata = ArchiveService.GeneratePackage(platform, game, fileDate, dateString);
+
+        int afterUnix = (int)((DateTimeOffset)DateTime.Now).ToUnixTimeSeconds() + 2;
+
+        var expectedArchive = EvilHop.Archive.Create(Serializer.Create(game, platform));
+        var expectedPack = expectedArchive.Roots.OfType<Package>().First();
+
+        Assert.Equal(expectedPack.Version.SubVersion, metadata.SubVersion);
+        Assert.Equal(expectedPack.Version.ClientVersion, metadata.ClientVersion);
+        Assert.Equal(expectedPack.Version.CompatVersion, metadata.CompatVersion);
+        Assert.Equal(expectedPack.Flags.Flags, metadata.Flags);
+        Assert.Equal((int)((DateTimeOffset)fileDate).ToUnixTimeSeconds(), metadata.CreatedDate);
+        Assert.Equal(dateString, metadata.CreatedDateString);
+        Assert.InRange(metadata.ModifiedDate, beforeUnix, afterUnix);
+
+        if (expectedPack.Platform == null)
+        {
+            Assert.Null(metadata.Platform);
+        }
+        else
+        {
+            Assert.NotNull(metadata.Platform);
+            Assert.Equal(expectedPack.Platform.PlatformId ?? "", metadata.Platform.PlatformId);
+            Assert.Equal(expectedPack.Platform.PlatformName, metadata.Platform.PlatformName);
+            Assert.Equal(expectedPack.Platform.Region ?? "", metadata.Platform.Region);
+            Assert.Equal(expectedPack.Platform.Language ?? "", metadata.Platform.Language);
+            Assert.Equal(expectedPack.Platform.GameName ?? "", metadata.Platform.GameName);
+        }
+    }
+
+    [Fact]
+    public void LoadRetainsEvilHopArchiveOnArchiveContainer()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+        var text = new AssetRecord("retained_text", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.BFBB, Platform.PlayStation2);
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [text.AssetID], DebugValue = -1 }
+        };
+        var hipb = new ArchiveHipbMetadata
+        {
+            ScoobyPlatform = Platform.PlayStation2,
+            IncrediblesGame = GameVersion.BFBB,
+            LayerNames = new Dictionary<int, string> { [0] = "RetainedLayer" }
+        };
+
+        byte[] bytes = adapter.SaveToBytes(new ArchiveContainer(GameVersion.BFBB, Platform.PlayStation2, package, [text], layers, hipb), includeHipb: true);
+
+        using var ms = new MemoryStream(bytes);
+        var loaded = adapter.Load(ms);
+
+        Assert.NotNull(loaded.EvilHopArchive);
+        Assert.Equal(GameVersion.BFBB, loaded.EvilHopArchive.Serializer.Profile.Game);
+        Assert.Contains(loaded.EvilHopArchive.Roots, r => r is HIPA);
+        Assert.Contains(loaded.EvilHopArchive.Roots, r => r is Package);
+        Assert.Contains(loaded.EvilHopArchive.Roots, r => r is Dictionary);
+        Assert.Contains(loaded.EvilHopArchive.Roots, r => r is AssetStream);
+        Assert.Contains(loaded.EvilHopArchive.Roots, r => r is HIPB);
+    }
+
+    [Fact]
+    public void LayerMutationsSyncLiveAssetSessionAndReindexHipbLayerNames()
+    {
+        var archive = new Archive(
+            Platform.PlayStation2,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false);
+
+        try
+        {
+            Assert.NotNull(archive.LiveAssetSession);
+
+            int l0 = archive.AddLayer(LayerType.Default);
+            int l1 = archive.AddLayer(LayerType.Model);
+            int l2 = archive.AddLayer(LayerType.Texture);
+            archive.RenameLayer(l0, "Zero");
+            archive.RenameLayer(l1, "One");
+            archive.RenameLayer(l2, "Two");
+
+            // Insert at index 1 -> shifts "One" -> 2, "Two" -> 3
+            int inserted = archive.AddLayer(LayerType.BSP, 1);
+            Assert.Equal(1, inserted);
+            Assert.Equal(4, archive.LiveAssetSession.Layers.Count);
+            Assert.Equal(LayerType.BSP, archive.LiveAssetSession.Layers[1].Type);
+            Assert.Equal("Zero", archive.GetLayerName(0));
+            Assert.Null(archive.GetLayerName(1));
+            Assert.Equal("One", archive.GetLayerName(2));
+            Assert.Equal("Two", archive.GetLayerName(3));
+
+            // MoveLayerUp(3) swaps index 3 ("Two") and index 2 ("One")
+            Assert.True(archive.MoveLayerUp(3));
+            Assert.Equal(LayerType.Texture, archive.LiveAssetSession.Layers[2].Type);
+            Assert.Equal(LayerType.Model, archive.LiveAssetSession.Layers[3].Type);
+            Assert.Equal("Two", archive.GetLayerName(2));
+            Assert.Equal("One", archive.GetLayerName(3));
+
+            // MoveLayerDown(0) swaps index 0 ("Zero") and index 1 (BSP)
+            Assert.True(archive.MoveLayerDown(0));
+            Assert.Equal(LayerType.BSP, archive.LiveAssetSession.Layers[0].Type);
+            Assert.Equal(LayerType.Default, archive.LiveAssetSession.Layers[1].Type);
+            Assert.Null(archive.GetLayerName(0));
+            Assert.Equal("Zero", archive.GetLayerName(1));
+
+            // SetLayerType mutates live AssetSession layer type
+            archive.SetLayerType(0, LayerType.Animation);
+            Assert.Equal(LayerType.Animation, archive.LiveAssetSession.Layers[0].Type);
+
+            // RemoveLayer(0) shifts remaining names down by 1: 0="Zero", 1="Two", 2="One"
+            archive.RemoveLayer(0);
+            Assert.Equal(3, archive.LiveAssetSession.Layers.Count);
+            Assert.Equal("Zero", archive.GetLayerName(0));
+            Assert.Equal("Two", archive.GetLayerName(1));
+            Assert.Equal("One", archive.GetLayerName(2));
+
+            // Add an asset and verify persistence across save and reload
+            var record = new AssetRecord("layer_test_text", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.BFBB, Platform.PlayStation2);
+            archive.AddNewAsset(record, 0);
+
+            string path = Path.Combine(directory, "layer_mutations.hip");
+            archive.Save(path);
+
+            var reloaded = ArchiveContainerAdapter.Default.Load(path);
+            Assert.Equal(3, reloaded.Layers.Count);
+            Assert.Equal(LayerType.Default, reloaded.Layers[0].Type);
+            Assert.Equal(LayerType.Texture, reloaded.Layers[1].Type);
+            Assert.Equal(LayerType.Model, reloaded.Layers[2].Type);
+            Assert.Equal("Zero", reloaded.Hipb.GetLayerName(0));
+            Assert.Equal("Two", reloaded.Hipb.GetLayerName(1));
+            Assert.Equal("One", reloaded.Hipb.GetLayerName(2));
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void LayerRepositorySwapAndSetLayerIndicesReindexAssetSessionAndHipb()
+    {
+        var serializer = Serializer.Create(GameVersion.BFBB, Platform.GameCube);
+        var evilArchive = EvilHop.Archive.Create(serializer);
+        (evilArchive, var hipb) = EvilHopContainerAdapter.EnsureHipbRoot(evilArchive, new ArchiveHipbMetadata());
+        using var session = evilArchive.OpenAssets(Platform.GameCube);
+
+        var repo = new LayerRepository(autoLayers: false);
+        repo.AttachSession(session, hipb);
+
+        repo.Add(LayerType.Default);
+        repo.Add(LayerType.Model);
+        repo.Add(LayerType.Texture);
+        repo.Add(LayerType.Animation);
+        repo.RenameLayer(0, "A");
+        repo.RenameLayer(1, "B");
+        repo.RenameLayer(2, "C");
+        repo.RenameLayer(3, "D");
+
+        // Non-adjacent swap: 0 ("A") <-> 3 ("D")
+        Assert.True(repo.SwapLayers(0, 3));
+        Assert.Equal([LayerType.Animation, LayerType.Model, LayerType.Texture, LayerType.Default], session.Layers.Select(l => l.Type).ToArray());
+        Assert.Equal("D", hipb.LayerNames[0]);
+        Assert.Equal("B", hipb.LayerNames[1]);
+        Assert.Equal("C", hipb.LayerNames[2]);
+        Assert.Equal("A", hipb.LayerNames[3]);
+
+        // SetLayerIndices permutation: old 0->2, 1->0, 2->3, 3->1 => [B, A, D, C]
+        repo.SetLayerIndices([2, 0, 3, 1]);
+        Assert.Equal([LayerType.Model, LayerType.Default, LayerType.Animation, LayerType.Texture], session.Layers.Select(l => l.Type).ToArray());
+        Assert.Equal("B", hipb.LayerNames[0]);
+        Assert.Equal("A", hipb.LayerNames[1]);
+        Assert.Equal("D", hipb.LayerNames[2]);
+        Assert.Equal("C", hipb.LayerNames[3]);
+
+        repo.DisposeSession();
+    }
+
+    [Fact]
+    public void ArchiveTransformerCreateJSPInfoAndBSPLayersInsertsThroughLiveAssetSession()
+    {
+        var archive = new Archive(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false);
+
+        try
+        {
+            int texLayer = archive.AddLayer(LayerType.Texture);
+            int defLayer = archive.AddLayer(LayerType.Default);
+            archive.RenameLayer(texLayer, "Textures");
+            archive.RenameLayer(defLayer, "Objects");
+
+            var jspRecord = new AssetRecord("level_part0", AssetType.JSP, AssetFlags.SourceFile, [0x01, 0x02, 0x03, 0x04], GameVersion.BFBB, Platform.GameCube);
+            var createdInfos = archive.Transformer.CreateJSPInfoAndBSPLayers([[jspRecord]], overwrite: true, archive.ContainsAsset);
+
+            Assert.Single(createdInfos);
+            Assert.NotNull(archive.LiveAssetSession);
+            Assert.Equal(6, archive.LiveAssetSession.Layers.Count);
+            Assert.Equal(LayerType.Texture, archive.LiveAssetSession.Layers[0].Type);
+            Assert.Equal(LayerType.BSP, archive.LiveAssetSession.Layers[1].Type);
+            Assert.Equal(LayerType.BSP, archive.LiveAssetSession.Layers[2].Type);
+            Assert.Equal(LayerType.BSP, archive.LiveAssetSession.Layers[3].Type);
+            Assert.Equal(LayerType.JSPInfo, archive.LiveAssetSession.Layers[4].Type);
+            Assert.Equal(LayerType.Default, archive.LiveAssetSession.Layers[5].Type);
+            Assert.Equal("Textures", archive.GetLayerName(0));
+            Assert.Equal("Objects", archive.GetLayerName(5));
+
+            string path = Path.Combine(directory, "jsp_bsp_layers.hip");
+            archive.Save(path);
+
+            var reloaded = ArchiveContainerAdapter.Default.Load(path);
+            Assert.Equal(6, reloaded.Layers.Count);
+            Assert.Equal(LayerType.BSP, reloaded.Layers[1].Type);
+            Assert.Equal(LayerType.JSPInfo, reloaded.Layers[4].Type);
+            Assert.Equal("Textures", reloaded.Hipb.GetLayerName(0));
+            Assert.Equal("Objects", reloaded.Hipb.GetLayerName(5));
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void HybridArchiveWithEvilHopBackedLegacyAndCustomFourCcRoundTripsExactBytes()
+    {
+        var archive = new Archive(
+            Platform.PlayStation2,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false);
+
+        try
+        {
+            int layer = archive.AddLayer(LayerType.Default);
+
+            // 1. EvilHop-backed asset (PickupTableAsset)
+            var evilPick = new PickupTableAsset
+            {
+                Id = new AssetId(AssetRecord.BKDRHash("hybrid_pick")),
+                Name = "hybrid_pick",
+                FileName = "pick.dat"
+            };
+            evilPick.Entries.Add(new PickupTableAsset.Entry
+            {
+                PickupHash = 0x11223344u,
+                Flags = 3,
+                ModelId = new AssetId(0x55667788u)
+            });
+            var evilHost = AssetHost.FromEvilHop(evilPick, GameVersion.BFBB, Platform.PlayStation2, flags: AssetFlags.SourceFile);
+            Assert.True(evilHost.IsEvilHopBacked);
+            byte[] expectedPickBytes = evilHost.ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2).Data;
+            archive.AddNewAssetHost(evilHost, layer);
+
+            // 2. Legacy-backed asset
+            byte[] legacyBytes = [0x10, 0x20, 0x30, 0x40, 0x50, 0x60];
+            var legacyRecord = new AssetRecord("legacy_blob", AssetType.Text, AssetFlags.SourceFile, legacyBytes, GameVersion.BFBB, Platform.PlayStation2);
+            archive.AddNewAsset(legacyRecord, layer);
+
+            // 3. Custom FourCC asset
+            var customType = EvilHopExtensions.AssetTypeFromCode("X;Z ");
+            byte[] customBytes = [0xDE, 0xAD, 0xBE, 0xEF];
+            var customRecord = new AssetRecord("custom_blob", customType, AssetFlags.SourceVirtual, customBytes, GameVersion.BFBB, Platform.PlayStation2);
+            archive.AddNewAsset(customRecord, layer);
+
+            string path = Path.Combine(directory, "hybrid_roundtrip.hip");
+            archive.Save(path);
+
+            var reloaded = ArchiveContainerAdapter.Default.Load(path);
+
+            var loadedPick = Assert.Single(reloaded.Assets, a => a.AssetID == evilHost.AssetID);
+            Assert.Equal(AssetType.PickupTable, loadedPick.AssetType);
+            Assert.Equal(expectedPickBytes, loadedPick.Data);
+
+            var loadedLegacy = Assert.Single(reloaded.Assets, a => a.AssetID == legacyRecord.AssetID);
+            Assert.Equal(legacyBytes, loadedLegacy.Data);
+
+            var loadedCustom = Assert.Single(reloaded.Assets, a => a.AssetID == customRecord.AssetID);
+            Assert.Equal(customType, loadedCustom.AssetType);
+            Assert.Equal("X;Z ", loadedCustom.GetAssetTypeCode());
+            Assert.Equal(customBytes, loadedCustom.Data);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void LegacySaveOmitsHipbAndAllowsSubsequentSavesOnSameArchive()
+    {
+        var archive = new Archive(
+            Platform.PlayStation2,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false);
+
+        try
+        {
+            int l0 = archive.AddLayer(LayerType.Default);
+            archive.RenameLayer(l0, "FirstLayer");
+            var asset1 = new AssetRecord("a1", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.BFBB, Platform.PlayStation2);
+            archive.AddNewAsset(asset1, l0);
+
+            // 1. LegacySave = true omits HIPB block
+            archive.LegacySave = true;
+            string legacyPath = Path.Combine(directory, "legacy_save.hip");
+            archive.Save(legacyPath);
+
+            byte[] legacyBytes = File.ReadAllBytes(legacyPath);
+            Assert.DoesNotContain("HIPB", System.Text.Encoding.ASCII.GetString(legacyBytes));
+            var loadedLegacy = ArchiveContainerAdapter.Default.Load(legacyPath);
+            Assert.Null(loadedLegacy.Hipb.GetLayerName(0));
+            Assert.Equal(asset1.Data, Assert.Single(loadedLegacy.Assets).Data);
+
+            // Live AssetSession should be reopened after first save so further edits work
+            Assert.NotNull(archive.LiveAssetSession);
+
+            // 2. Second save with LegacySave = false writes HIPB with new layer edits
+            archive.LegacySave = false;
+            int l1 = archive.AddLayer(LayerType.Model);
+            archive.RenameLayer(l1, "SecondLayer");
+            string normalPath = Path.Combine(directory, "normal_after_legacy.hip");
+            archive.Save(normalPath);
+
+            var loadedNormal = ArchiveContainerAdapter.Default.Load(normalPath);
+            Assert.Equal(2, loadedNormal.Layers.Count);
+            Assert.Equal("FirstLayer", loadedNormal.Hipb.GetLayerName(0));
+            Assert.Equal("SecondLayer", loadedNormal.Hipb.GetLayerName(1));
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void AutoLayersRandomizableArchiveAndDisposeManageAssetSessionCleanly()
+    {
+        // 1. Create a standard archive and save it
+        string seedPath = Path.Combine(directory, "seed.hip");
+        var seed = new Archive(
+            Platform.PlayStation2,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false);
+        try
+        {
+            int layer = seed.AddLayer(LayerType.Default);
+            seed.AddNewAsset(new AssetRecord("seed_text", AssetType.Text, AssetFlags.SourceFile, [9, 8, 7, 6], GameVersion.BFBB, Platform.PlayStation2), layer);
+            seed.Save(seedPath);
+
+            // Switching to AutoLayers disposes live session
+            seed.Transformer.SetAutoLayers(true);
+            Assert.True(seed.AutoLayers);
+            Assert.Null(seed.LiveAssetSession);
+
+            // Switching back to manual layers reopens live session
+            seed.Transformer.SetAutoLayers(false);
+            Assert.False(seed.AutoLayers);
+            Assert.NotNull(seed.LiveAssetSession);
+
+            // Disposing archive cleans up live session cleanly (including idempotent double dispose)
+            seed.Dispose();
+            Assert.Null(seed.LiveAssetSession);
+        }
+        finally
+        {
+            seed.Dispose();
+        }
+
+        // 2. RandomizableArchive opens with AutoLayers = true and saves cleanly via AssetSession.Commit()
+        var randomizable = RandomizableArchive.Open(seedPath, new ArchiveOpenOptions { Subscriptions = false });
+        try
+        {
+            Assert.True(randomizable.AutoLayers);
+            Assert.Null(randomizable.LiveAssetSession);
+
+            string randomizedPath = Path.Combine(directory, "randomized.hip");
+            randomizable.Save(randomizedPath);
+
+            var reloaded = ArchiveContainerAdapter.Default.Load(randomizedPath);
+            Assert.Equal(1, reloaded.Hipb.HasNoLayers);
+            var reloadedAsset = Assert.Single(reloaded.Assets);
+            Assert.Equal([9, 8, 7, 6], reloadedAsset.Data);
+        }
+        finally
+        {
+            randomizable.Dispose();
+            Assert.Null(randomizable.LiveAssetSession);
+        }
+    }
+}

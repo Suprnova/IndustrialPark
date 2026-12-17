@@ -194,6 +194,76 @@ public class EvilHopContainerAdapterTests : IDisposable
         Assert.Equal(customRecord.Data, loadedCustom.Data);
     }
 
+    [Fact]
+    public void Ps2SramCommitLayoutOmitsHipHopFilePostSound2048Padding()
+    {
+        // Known AssetSession.Commit() layout difference vs HipHopFile:
+        // On PS2 SRAM layers, HipHopFile inserts 2048-byte padding after the last Sound asset
+        // whenever another asset follows it in the layer. EvilHop's AssetSession.Commit() aligns
+        // each following asset by its own alignment (16 bytes for SoundInfo / default assets),
+        // omitting HipHopFile's extra 2048-byte post-Sound gap while preserving exact asset payloads.
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(
+            Platform.PlayStation2,
+            GameVersion.BFBB,
+            new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test");
+
+        byte[] soundBytes = [0x11, 0x22, 0x33, 0x44, 0x55];
+        byte[] sndiBytes = [0xAA, 0xBB, 0xCC, 0xDD];
+
+        var soundRecord = new AssetRecord("sfx_ps2", AssetType.Sound, AssetFlags.SourceFile, soundBytes, GameVersion.BFBB, Platform.PlayStation2);
+        var sndiRecord = new AssetRecord("sndi_ps2", AssetType.SoundInfo, AssetFlags.SourceFile, sndiBytes, GameVersion.BFBB, Platform.PlayStation2);
+
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new()
+            {
+                Type = LayerType.SRAM,
+                AssetIds = [soundRecord.AssetID, sndiRecord.AssetID],
+                DebugValue = -1
+            }
+        };
+
+        var container = new ArchiveContainer(
+            GameVersion.BFBB,
+            Platform.PlayStation2,
+            package,
+            [soundRecord, sndiRecord],
+            layers,
+            hipb: new ArchiveHipbMetadata());
+
+        byte[] evilHopBytes = adapter.SaveToBytes(container, includeHipb: false);
+
+        // Build HipFile oracle for comparison.
+        var pack = BuildOraclePack(package);
+        var dict = new Section_DICT();
+        var hipSound = new Section_AHDR("sfx_ps2", HipAssetType.Sound, AHDRFlags.SOURCE_FILE, soundBytes, Game.BFBB, HipPlatform.PS2);
+        var hipSndi = new Section_AHDR("sndi_ps2", HipAssetType.SoundInfo, AHDRFlags.SOURCE_FILE, sndiBytes, Game.BFBB, HipPlatform.PS2);
+        dict.ATOC.AHDRList.AddRange([hipSound, hipSndi]);
+        dict.LTOC.LHDRList.Add(new Section_LHDR
+        {
+            layerType = LayerService.LayerTypeGenericToSpecific(LayerType.SRAM, GameVersion.BFBB),
+            assetIDlist = [hipSound.assetID, hipSndi.assetID],
+            LDBG = new Section_LDBG(-1)
+        });
+        _ = new HipFile(Game.BFBB, HipPlatform.PS2, pack, dict, new Section_HIPB()).ToBytes();
+
+        var committedSound = Assert.Single(container.Assets, a => a.AssetID == soundRecord.AssetID);
+        var committedSndi = Assert.Single(container.Assets, a => a.AssetID == sndiRecord.AssetID);
+
+        // Sound sorts before SoundInfo in SRAM; EvilHop pads to 16 bytes (PlusValue = 11) rather than 2048 bytes (2043).
+        Assert.Equal(11, committedSound.PlusValue);
+        Assert.Equal(committedSound.FileOffset + 16, committedSndi.FileOffset);
+        Assert.True(hipSound.plusValue == 2043 || hipSndi.fileOffset - hipSound.fileOffset == 2048);
+
+        // Reloading the EvilHop-committed archive preserves exact bytes for both assets.
+        using var ms = new MemoryStream(evilHopBytes);
+        var reloaded = adapter.Load(ms);
+        Assert.Equal(soundBytes, Assert.Single(reloaded.Assets, a => a.AssetID == soundRecord.AssetID).Data);
+        Assert.Equal(sndiBytes, Assert.Single(reloaded.Assets, a => a.AssetID == sndiRecord.AssetID).Data);
+    }
+
     [Theory]
     [InlineData("ABCD")]
     [InlineData("XYZ ")]
@@ -1259,7 +1329,8 @@ public class EvilHopContainerAdapterTests : IDisposable
 
         byte[] saved = adapter.SaveToBytes(container, includeHipb: false);
 
-        Assert.Equal(1u, container.Package.AssetCount);
+        // AssetSession.Commit() emits one AHDR per layer asset instance.
+        Assert.Equal(2u, container.Package.AssetCount);
         Assert.Equal(1u, container.Package.LayerCount);
         Assert.Equal(5u, container.Package.MaxAssetSize);
         Assert.Equal(21u, container.Package.MaxLayerSize);

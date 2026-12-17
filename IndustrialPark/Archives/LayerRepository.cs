@@ -1,3 +1,5 @@
+using EvilHop.Assets;
+using EvilHop.Blocks;
 using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using System;
@@ -9,12 +11,20 @@ namespace IndustrialPark.Archives;
 public class LayerRepository
 {
     private List<Layer> Layers;
+    private AssetSession assetSession;
+    private HIPB hipbBlock;
+
+    internal AssetSession AssetSession => assetSession;
+    internal HIPB HipbBlock => hipbBlock;
 
     public bool AutoLayers
     {
         get;
         set
         {
+            if (value)
+                DisposeSession();
+
             if (field != value)
                 AutoLayersChanged?.Invoke(value);
             field = value;
@@ -43,6 +53,27 @@ public class LayerRepository
             Layers.Add(LayerService.FromLayerEntry(layers[i], getLayerName(i)));
     }
 
+    internal void AttachSession(AssetSession session, HIPB hipb)
+    {
+        DisposeSession();
+        assetSession = session;
+        hipbBlock = hipb;
+    }
+
+    internal void DetachSession()
+    {
+        assetSession = null;
+        hipbBlock = null;
+    }
+
+    internal void DisposeSession()
+    {
+        var current = assetSession;
+        assetSession = null;
+        hipbBlock = null;
+        current?.Dispose();
+    }
+
     private bool IsValidIndex(int index) => !AutoLayers && index >= 0 && index < Layers.Count;
 
     public int LayerCount => Layers.Count;
@@ -56,6 +87,9 @@ public class LayerRepository
 
         LayerTypeChanged?.Invoke(index, type);
         Layers[index].Type = type;
+
+        if (assetSession != null && index < assetSession.Layers.Count)
+            assetSession.Layers[index].Type = type;
     }
 
     public string LayerToString(int index) => "Layer " + index.ToString("D2") + ": "
@@ -82,7 +116,16 @@ public class LayerRepository
         if (index == -1 || index >= Layers.Count)
             index = Layers.Count;
 
-        Layers.Insert(index, new Layer(layerType));
+        var layer = new Layer(layerType);
+        Layers.Insert(index, layer);
+
+        if (assetSession != null)
+        {
+            var evilLayer = assetSession.InsertLayer(index, layerType);
+            evilLayer.DebugValue = unchecked((uint)-1);
+            SyncLayerNamesFromHipb();
+        }
+
         LayerAdded?.Invoke(index);
 
         return index;
@@ -95,7 +138,22 @@ public class LayerRepository
 
         foreach (var layer in layers)
         {
+            int index = Layers.Count;
             Layers.Add(layer);
+
+            if (assetSession != null)
+            {
+                var evilLayer = assetSession.InsertLayer(index, layer.Type);
+                evilLayer.DebugValue = unchecked((uint)-1);
+                if (hipbBlock != null)
+                {
+                    if (string.IsNullOrWhiteSpace(layer.LayerName))
+                        hipbBlock.LayerNames.Remove(index);
+                    else
+                        hipbBlock.LayerNames[index] = layer.LayerName;
+                }
+            }
+
             LayerAdded?.Invoke(Layers.Count - 1);
         }
     }
@@ -107,6 +165,12 @@ public class LayerRepository
 
         LayerRemoved?.Invoke(index);
         Layers.RemoveAt(index);
+
+        if (assetSession != null && index < assetSession.Layers.Count)
+        {
+            assetSession.RemoveLayer(assetSession.Layers[index]);
+            SyncLayerNamesFromHipb();
+        }
     }
 
     public void RemoveLayersOfType(LayerType type)
@@ -120,15 +184,27 @@ public class LayerRepository
             int i = Layers.IndexOf(layer);
             LayerRemoved?.Invoke(i);
             Layers.RemoveAt(i);
+
+            if (assetSession != null && i < assetSession.Layers.Count)
+                assetSession.RemoveLayer(assetSession.Layers[i]);
         }
+
+        if (assetSession != null)
+            SyncLayerNamesFromHipb();
     }
 
     public void ClearLayers()
     {
         for (int i = Layers.Count - 1; i >= 0; i--)
             LayerRemoved?.Invoke(i);
-        
+
         Layers = [];
+
+        if (assetSession != null)
+        {
+            while (assetSession.Layers.Count > 0)
+                assetSession.RemoveLayer(assetSession.Layers[assetSession.Layers.Count - 1]);
+        }
     }
 
     public bool MoveLayerUp(int index) => SwapLayers(index, index - 1);
@@ -140,6 +216,23 @@ public class LayerRepository
         if (IsValidIndex(index1) && IsValidIndex(index2))
         {
             (Layers[index1], Layers[index2]) = (Layers[index2], Layers[index1]);
+
+            if (assetSession != null && index1 != index2 && index1 < assetSession.Layers.Count && index2 < assetSession.Layers.Count)
+            {
+                int low = Math.Min(index1, index2);
+                int high = Math.Max(index1, index2);
+                if (high == low + 1)
+                {
+                    assetSession.MoveLayer(assetSession.Layers[high], low);
+                }
+                else
+                {
+                    assetSession.MoveLayer(assetSession.Layers[high], low);
+                    assetSession.MoveLayer(assetSession.Layers[low + 1], high);
+                }
+                SyncLayerNamesFromHipb();
+            }
+
             LayerSwapped?.Invoke(index1, index2);
             return true;
         }
@@ -156,6 +249,15 @@ public class LayerRepository
 
         LayerRenamed?.Invoke(index, name);
         Layers[index].LayerName = name;
+
+        if (hipbBlock != null)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                hipbBlock.LayerNames.Remove(index);
+            else
+                hipbBlock.LayerNames[index] = name;
+        }
+
         return true;
     }
 
@@ -169,6 +271,8 @@ public class LayerRepository
             newLayers[indices[i]] = Layers[i];
 
         Layers = newLayers.ToList();
+
+        ApplySessionLayerPermutation(indices);
 
         LayerIndicesSet?.Invoke(indices);
     }
@@ -219,6 +323,25 @@ public class LayerRepository
 
         Layers = [.. layers];
 
+        if (assetSession != null)
+        {
+            while (assetSession.Layers.Count > 0)
+                assetSession.RemoveLayer(assetSession.Layers[assetSession.Layers.Count - 1]);
+
+            for (int i = 0; i < Layers.Count; i++)
+            {
+                var evilLayer = assetSession.InsertLayer(i, Layers[i].Type);
+                evilLayer.DebugValue = unchecked((uint)-1);
+                if (hipbBlock != null)
+                {
+                    if (string.IsNullOrWhiteSpace(Layers[i].LayerName))
+                        hipbBlock.LayerNames.Remove(i);
+                    else
+                        hipbBlock.LayerNames[i] = Layers[i].LayerName;
+                }
+            }
+        }
+
         for (int i = 0; i < Layers.Count; i++)
             LayerAdded?.Invoke(i);
     }
@@ -231,13 +354,28 @@ public class LayerRepository
         var indices = new int[Layers.Count];
         for (int i = 0; i < Layers.Count; i++)
             indices[i] = Layers.IndexOf(layersOld[i]);
+
+        ApplySessionLayerPermutation(indices);
+
         LayerIndicesSet?.Invoke(indices);
     }
 
     public string GetLayerName(int index) => IsValidIndex(index) ? Layers[index].LayerName : null;
 
-    public Dictionary<int, string> GetLayerNames() =>
-        Layers.Select((l, i) => (l, i)).Where(x => !string.IsNullOrWhiteSpace(x.l.LayerName)).ToDictionary(x => x.i, x => x.l.LayerName);
+    public Dictionary<int, string> GetLayerNames()
+    {
+        if (assetSession != null && hipbBlock != null)
+        {
+            return hipbBlock.LayerNames
+                .Where(kv => kv.Key >= 0 && kv.Key < Layers.Count && !string.IsNullOrWhiteSpace(kv.Value))
+                .ToDictionary(kv => kv.Key, kv => kv.Value);
+        }
+
+        return Layers
+            .Select((l, i) => (l, i))
+            .Where(x => !string.IsNullOrWhiteSpace(x.l.LayerName))
+            .ToDictionary(x => x.i, x => x.l.LayerName);
+    }
 
     public int GetJSPInfoInsertIndex()
     {
@@ -255,8 +393,34 @@ public class LayerRepository
         if (AutoLayers)
             return -1;
         int index = Layers.FindLastIndex(l => l.Type == LayerType.Texture) + 1;
-        Layers.Insert(index, new Layer(LayerType.Texture));
-        LayerAdded?.Invoke(index);
-        return index;
+        return Add(LayerType.Texture, index);
+    }
+
+    private void ApplySessionLayerPermutation(int[] indices)
+    {
+        if (assetSession == null || assetSession.Layers.Count != indices.Length)
+            return;
+
+        var oldEvilLayers = assetSession.Layers.ToArray();
+        var targetEvilLayers = new EvilHop.Assets.Layer[indices.Length];
+        for (int i = 0; i < indices.Length; i++)
+            targetEvilLayers[indices[i]] = oldEvilLayers[i];
+
+        for (int targetIdx = 0; targetIdx < targetEvilLayers.Length; targetIdx++)
+        {
+            if (!ReferenceEquals(assetSession.Layers[targetIdx], targetEvilLayers[targetIdx]))
+                assetSession.MoveLayer(targetEvilLayers[targetIdx], targetIdx);
+        }
+
+        SyncLayerNamesFromHipb();
+    }
+
+    private void SyncLayerNamesFromHipb()
+    {
+        if (hipbBlock == null)
+            return;
+
+        for (int i = 0; i < Layers.Count; i++)
+            Layers[i].LayerName = hipbBlock.LayerNames.TryGetValue(i, out string name) ? name : null;
     }
 }

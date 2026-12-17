@@ -1,3 +1,5 @@
+using EvilHop.Blocks;
+using EvilHop.Serialization;
 using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using System;
@@ -11,73 +13,30 @@ public static class ArchiveService
 {
     public static ArchivePackageMetadata GeneratePackage(Platform platform, GameVersion game, DateTime fileDate, string dateString)
     {
+        var serializer = Serializer.Create(game, platform);
+        var evilArchive = EvilHop.Archive.Create(serializer);
+        var packageBlock = evilArchive.Roots.OfType<Package>().First();
+
         int createdDate = (int)((DateTimeOffset)fileDate).ToUnixTimeSeconds();
         int modifiedDate = (int)((DateTimeOffset)DateTime.Now).ToUnixTimeSeconds();
-        PackFlags flags = PackFlags.Default;
-        ClientVersion clientVersion = game == GameVersion.N100F ? ClientVersion.N100FRelease : ClientVersion.Default;
-        ArchivePlatformMetadata plat = null;
 
-        switch (game)
-        {
-            case GameVersion.N100F:
-                break;
-            case GameVersion.BFBB:
-                string targetPlatform = "";
-                string targetPlatformName = "";
-                switch (platform)
-                {
-                    case Platform.GameCube:
-                        flags = PackFlags.Platform | PackFlags.LanguageUSCommon | PackFlags.NTSC | PackFlags.GameCube | PackFlags.Default;
-                        targetPlatform = "GC";
-                        targetPlatformName = "GameCube";
-                        break;
-                    case Platform.PlayStation2:
-                        flags = PackFlags.Platform | PackFlags.LanguageUSCommon | PackFlags.NTSC | PackFlags.PlayStation2 | PackFlags.Default;
-                        targetPlatform = "P2";
-                        targetPlatformName = "PlayStation 2";
-                        break;
-                    case Platform.Xbox:
-                        flags = PackFlags.Platform | PackFlags.LanguageUSCommon | PackFlags.NTSC | PackFlags.Xbox | PackFlags.Default;
-                        targetPlatform = "XB";
-                        targetPlatformName = "Xbox";
-                        break;
-                }
-                plat = new ArchivePlatformMetadata
-                {
-                    PlatformId = targetPlatform,
-                    PlatformName = targetPlatformName,
-                    Region = "NTSC",
-                    Language = "US Common",
-                    GameName = "Sponge Bob"
-                };
-                break;
-            case GameVersion.Incredibles:
-            case GameVersion.TSSM:
-            case GameVersion.ROTU:
-            case GameVersion.Ratatouille:
-                string incTarget = platform switch
-                {
-                    Platform.Xbox => "BX",
-                    Platform.GameCube => "GC",
-                    Platform.PlayStation2 => "PS2",
-                    _ => ""
-                };
-                plat = new ArchivePlatformMetadata
-                {
-                    PlatformId = incTarget,
-                    Region = "NTSC",
-                    Language = "US",
-                    GameName = "Incredibles"
-                };
-                break;
-        }
+        ArchivePlatformMetadata plat = packageBlock.Platform != null
+            ? new ArchivePlatformMetadata
+            {
+                PlatformId = packageBlock.Platform.PlatformId ?? "",
+                PlatformName = packageBlock.Platform.PlatformName,
+                Region = packageBlock.Platform.Region ?? "",
+                Language = packageBlock.Platform.Language ?? "",
+                GameName = packageBlock.Platform.GameName ?? ""
+            }
+            : null;
 
         return new ArchivePackageMetadata
         {
-            SubVersion = 2,
-            ClientVersion = clientVersion,
-            CompatVersion = 1,
-            Flags = flags,
+            SubVersion = packageBlock.Version.SubVersion,
+            ClientVersion = packageBlock.Version.ClientVersion,
+            CompatVersion = packageBlock.Version.CompatVersion,
+            Flags = packageBlock.Flags.Flags,
             CreatedDate = createdDate,
             CreatedDateString = dateString ?? "",
             ModifiedDate = modifiedDate,
@@ -88,7 +47,12 @@ public static class ArchiveService
     public static ArchiveContainer BuildContainer(ArchiveSession session, IEnumerable<Asset> assets, LayerRepository layerManager) =>
         BuildContainer(session, assets.Select(asset => AssetHost.FromLegacy(asset, session.Platform, asset.alignment)), layerManager);
 
-    public static ArchiveContainer BuildContainer(ArchiveSession session, IEnumerable<AssetHost> hosts, LayerRepository layerManager)
+    public static ArchiveContainer BuildContainer(
+        ArchiveSession session,
+        IEnumerable<AssetHost> hosts,
+        LayerRepository layerManager,
+        EvilHop.Archive evilHopArchive = null,
+        EvilHop.Assets.AssetSession assetSession = null)
     {
         var hostList = hosts as IList<AssetHost> ?? hosts.ToList();
         var assetRecords = new List<AssetRecord>(hostList.Count);
@@ -123,7 +87,18 @@ public static class ArchiveService
 
         session.SetModDate((int)((DateTimeOffset)DateTime.Now).ToUnixTimeSeconds());
 
-        return new ArchiveContainer(session.Game, session.Platform, session.Package, assetRecords, layers, hipb);
+        return new ArchiveContainer(
+            session.Game,
+            session.Platform,
+            session.Package,
+            assetRecords,
+            layers,
+            hipb,
+            evilHopArchive: evilHopArchive)
+        {
+            AssetSession = layerManager.AutoLayers ? null : assetSession,
+            AssetHosts = hostList as IReadOnlyList<AssetHost> ?? hostList.ToList()
+        };
     }
 
     public static void LogAssetOrder(Archive archive, Dictionary<uint, AssetRecord> records)
