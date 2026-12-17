@@ -32,6 +32,10 @@ public class ArchiveSubscriber
     public void UnsubscribeFromAssetAdded(Action<Asset> action) => assetRepository.AssetAdded -= action;
     public void SubscribeToAssetRemoved(AssetRepository.AssetRemovedHandler action) => assetRepository.AssetRemoved += action;
     public void UnsubscribeFromAssetRemoved(AssetRepository.AssetRemovedHandler action) => assetRepository.AssetRemoved -= action;
+    public void SubscribeToHostAdded(Action<AssetHost> action) => assetRepository.HostAdded += action;
+    public void UnsubscribeFromHostAdded(Action<AssetHost> action) => assetRepository.HostAdded -= action;
+    public void SubscribeToHostRemoved(AssetRepository.HostRemovedHandler action) => assetRepository.HostRemoved += action;
+    public void UnsubscribeFromHostRemoved(AssetRepository.HostRemovedHandler action) => assetRepository.HostRemoved -= action;
     public void SubscribeToAutoLayersChanged(Action<bool> action) => layerRepository.AutoLayersChanged += action;
     public void SubscribeToLayerAdded(Action<int> action) => layerRepository.LayerAdded += action;
     public void SubscribeToLayerRemoved(Action<int> action) => layerRepository.LayerRemoved += action;
@@ -89,10 +93,10 @@ public class ArchiveSubscriber
         // TODO: SubscribeToArchiveHeaderSet
         // TODO: SubscribeToModDateSet
 
-        SubscribeToAssetAdded((asset) => undoHost.AddActionToTransaction(owner, new AssetAddedAction(session, assetRepository, asset)));
-        SubscribeToAssetRemoved((asset, isDisposing) => {
+        SubscribeToHostAdded((host) => undoHost.AddActionToTransaction(owner, new AssetAddedAction(session, assetRepository, host)));
+        SubscribeToHostRemoved((host, isDisposing) => {
             if (!isDisposing)
-                undoHost.AddActionToTransaction(owner, new AssetAddedAction(session, assetRepository, asset, true));
+                undoHost.AddActionToTransaction(owner, new AssetAddedAction(session, assetRepository, host, true));
         });
 
         SubscribeToAutoLayersChanged((value) => undoHost.AddActionToTransaction(owner, new AutoLayersChangedAction(layerRepository, value)));

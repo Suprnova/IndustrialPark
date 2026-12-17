@@ -1,3 +1,4 @@
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using System;
@@ -119,12 +120,12 @@ namespace IndustrialPark.ArchiveEditors
 
                     foreach (ArchiveEditor ae in currentManager.ArchiveEditors)
                     {
-                        foreach (Asset a in ae.archive?.Assets ?? [])
+                        foreach (AssetHost host in ae.archive?.Hosts ?? [])
                         {
-                            allNames.Add(a.assetName);
+                            allNames.Add(host.AssetName);
 
-                            if (a is BaseAsset)
-                                objectNames.Add(a.assetName);
+                            if (host.LegacyAsset is BaseAsset || host.EvilHopAsset is EvilHop.Assets.BaseAsset)
+                                objectNames.Add(host.AssetName);
                         }
                     }
 

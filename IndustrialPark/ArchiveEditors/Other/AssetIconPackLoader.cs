@@ -87,6 +87,17 @@ public sealed class AssetIconPackLoader : IDisposable
         return ResolveImageKey(asset.AssetKind, subtype, customImageKeys, subtypeImageKeys, imageList.Images.ContainsKey);
     }
 
+    public string GetImageKey(AssetHost host)
+    {
+        if (imageList == null || host == null)
+            return null;
+
+        if (host.LegacyAsset != null)
+            return GetImageKey(host.LegacyAsset);
+
+        return ResolveImageKey(host.AssetKind, subtype: null, customImageKeys, subtypeImageKeys, imageList.Images.ContainsKey);
+    }
+
     public static Bitmap InvertImage(Image source)
     {
         ArgumentNullException.ThrowIfNull(source);

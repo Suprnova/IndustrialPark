@@ -105,10 +105,10 @@ public sealed class AssetHost : INotifyPropertyChanged
 
     public uint AssetID
     {
-        get => assetId;
+        get => LegacyAsset?.assetID ?? EvilHopAsset?.Id.Value ?? assetId;
         set
         {
-            if (assetId == value)
+            if (AssetID == value)
                 return;
 
             assetId = value;
@@ -123,11 +123,15 @@ public sealed class AssetHost : INotifyPropertyChanged
 
     public string AssetName
     {
-        get => assetName;
+        get => LegacyAsset != null
+            ? LegacyAsset.assetName ?? ""
+            : EvilHopAsset != null
+                ? EvilHopAsset.Name ?? ""
+                : assetName;
         set
         {
             var normalized = value ?? "";
-            if (assetName == normalized)
+            if (AssetName == normalized)
                 return;
 
             assetName = normalized;
@@ -142,11 +146,15 @@ public sealed class AssetHost : INotifyPropertyChanged
 
     public string AssetFileName
     {
-        get => assetFileName;
+        get => LegacyAsset != null
+            ? LegacyAsset.assetFileName ?? ""
+            : EvilHopAsset != null
+                ? EvilHopAsset.FileName ?? ""
+                : assetFileName;
         set
         {
             var normalized = value ?? "";
-            if (assetFileName == normalized)
+            if (AssetFileName == normalized)
                 return;
 
             assetFileName = normalized;
@@ -161,10 +169,14 @@ public sealed class AssetHost : INotifyPropertyChanged
 
     public AssetFlags Flags
     {
-        get => flags;
+        get => LegacyAsset != null
+            ? LegacyAsset.flags
+            : EvilHopAsset != null
+                ? EvilHopAsset.Physical.Flags
+                : flags;
         set
         {
-            if (flags == value)
+            if (Flags == value)
                 return;
 
             flags = value;
@@ -179,10 +191,14 @@ public sealed class AssetHost : INotifyPropertyChanged
 
     public int Checksum
     {
-        get => checksum;
+        get => LegacyAsset != null
+            ? LegacyAsset.checksum
+            : EvilHopAsset != null
+                ? unchecked((int)EvilHopAsset.Physical.Checksum)
+                : checksum;
         set
         {
-            if (checksum == value)
+            if (Checksum == value)
                 return;
 
             checksum = value;
@@ -197,10 +213,10 @@ public sealed class AssetHost : INotifyPropertyChanged
 
     public bool IsSelected
     {
-        get => isSelected;
+        get => LegacyAsset?.isSelected ?? isSelected;
         set
         {
-            if (isSelected == value)
+            if (IsSelected == value)
                 return;
 
             isSelected = value;
@@ -213,10 +229,10 @@ public sealed class AssetHost : INotifyPropertyChanged
 
     public bool IsInvisible
     {
-        get => isInvisible;
+        get => LegacyAsset?.isInvisible ?? isInvisible;
         set
         {
-            if (isInvisible == value)
+            if (IsInvisible == value)
                 return;
 
             isInvisible = value;
@@ -282,6 +298,11 @@ public sealed class AssetHost : INotifyPropertyChanged
         var resolvedFlags = flags ?? evilHopAsset.Physical.Flags;
         var resolvedChecksum = checksum ?? unchecked((int)evilHopAsset.Physical.Checksum);
         var resolvedAlignment = alignment ?? evilHopAsset.Physical.Alignment;
+
+        if (flags.HasValue)
+            evilHopAsset.Physical.Flags = resolvedFlags;
+        if (checksum.HasValue)
+            evilHopAsset.Physical.Checksum = unchecked((uint)resolvedChecksum);
 
         return new AssetHost(
             evilHopAsset.Id.Value,
@@ -481,11 +502,17 @@ public sealed class AssetHost : INotifyPropertyChanged
     {
         if (EvilHopAsset != null)
         {
-            EvilHopAsset.Id = new AssetId(assetId);
-            EvilHopAsset.Name = assetName;
-            EvilHopAsset.FileName = assetFileName;
-            EvilHopAsset.Physical.Flags = flags;
-            EvilHopAsset.Physical.Checksum = unchecked((uint)checksum);
+            var id = AssetID;
+            var name = AssetName;
+            var fileName = AssetFileName;
+            var currentFlags = Flags;
+            var currentChecksum = Checksum;
+
+            EvilHopAsset.Id = new AssetId(id);
+            EvilHopAsset.Name = name;
+            EvilHopAsset.FileName = fileName;
+            EvilHopAsset.Physical.Flags = currentFlags;
+            EvilHopAsset.Physical.Checksum = unchecked((uint)currentChecksum);
             EvilHopAsset.Physical.Alignment = Alignment;
 
             var profile = Serializer.Create(game, platform).Profile;
@@ -493,12 +520,12 @@ public sealed class AssetHost : INotifyPropertyChanged
 
             return new AssetRecord
             {
-                AssetID = assetId,
+                AssetID = id,
                 AssetKind = AssetKind,
-                Flags = flags,
-                AssetName = assetName,
-                AssetFileName = assetFileName,
-                Checksum = checksum,
+                Flags = currentFlags,
+                AssetName = name,
+                AssetFileName = fileName,
+                Checksum = currentChecksum,
                 CustomAssetTypeCode = CustomAssetTypeCode,
                 Data = data,
                 Game = game,
@@ -511,11 +538,6 @@ public sealed class AssetHost : INotifyPropertyChanged
         if (LegacyAsset != null)
         {
             LegacyAsset.SetGame(game);
-            LegacyAsset.assetID = assetId;
-            LegacyAsset.assetName = assetName;
-            LegacyAsset.assetFileName = assetFileName;
-            LegacyAsset.flags = flags;
-            LegacyAsset.checksum = checksum;
             return AssetService.BuildAssetRecord(LegacyAsset, platform) with
             {
                 Alignment = Alignment,

@@ -1,3 +1,4 @@
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -7,33 +8,65 @@ namespace IndustrialPark.ArchiveEditors;
 
 public class AssetSelectionManager
 {
-    private readonly HashSet<Asset> selectedAssets = new();
+    private readonly HashSet<AssetHost> selectedHosts = new();
+    private readonly HashSet<Asset> selectedLegacyAssets = new();
 
-    public IReadOnlySet<Asset> SelectedAssets => selectedAssets;
+    public IReadOnlySet<AssetHost> SelectedHosts => selectedHosts;
+
+    public IReadOnlySet<Asset> SelectedAssets => selectedLegacyAssets;
 
     public event Action SelectionChanged;
 
-    public IEnumerable<uint> SelectedAssetIDs => selectedAssets.Select(a => a.assetID);
+    public IEnumerable<uint> SelectedAssetIDs => selectedHosts.Select(h => h.AssetID);
 
-    public int SelectedAssetCount => selectedAssets.Count;
+    public int SelectedAssetCount => selectedHosts.Count;
 
     public AssetSelectionManager()
     {
     }
 
-    private bool SelectAssetCore(Asset asset)
+    private bool SelectHostCore(AssetHost host)
     {
-        asset.isSelected = true;
-        if (!selectedAssets.Add(asset))
+        if (host == null)
             return false;
 
-        if (asset is AssetRWTX)
-            Program.TextureManager?.SelectedTextures.Add(asset.assetName.Replace(".rw3", "", StringComparison.InvariantCultureIgnoreCase));
+        host.IsSelected = true;
+        if (!selectedHosts.Add(host))
+            return false;
+
+        if (host.LegacyAsset != null)
+        {
+            selectedLegacyAssets.Add(host.LegacyAsset);
+            if (host.LegacyAsset is AssetRWTX rwtx)
+                Program.TextureManager?.SelectedTextures.Add(rwtx.assetName.Replace(".rw3", "", StringComparison.InvariantCultureIgnoreCase));
+        }
 
         return true;
     }
 
-    public void SetSelected(params IEnumerable<Asset> assets)
+    public void SetSelected(params IEnumerable<AssetHost> hosts)
+    {
+        if (hosts == null)
+        {
+            UnselectAll();
+            return;
+        }
+
+        var targetHosts = hosts as IReadOnlyCollection<AssetHost> ?? hosts.ToList();
+        var targetIDs = new HashSet<uint>(targetHosts.Count);
+        foreach (var host in targetHosts)
+            if (host != null)
+                targetIDs.Add(host.AssetID);
+
+        bool changed = UnselectAllCore(targetIDs);
+        foreach (var host in targetHosts)
+            changed |= SelectHostCore(host);
+
+        if (changed)
+            SelectionChanged?.Invoke();
+    }
+
+    public void SetSelected(IEnumerable<Asset> assets)
     {
         if (assets == null)
         {
@@ -41,38 +74,85 @@ public class AssetSelectionManager
             return;
         }
 
-        var targetAssets = assets as IReadOnlyCollection<Asset> ?? assets.ToList();
-        var targetIDs = new HashSet<uint>(targetAssets.Count);
-        foreach (var asset in targetAssets)
-            targetIDs.Add(asset.assetID);
+        var existingByLegacy = new Dictionary<Asset, AssetHost>(selectedHosts.Count);
+        foreach (var h in selectedHosts)
+            if (h.LegacyAsset != null)
+                existingByLegacy[h.LegacyAsset] = h;
 
-        bool changed = UnselectAllCore(targetIDs);
-        foreach (var asset in targetAssets)
-            changed |= SelectAssetCore(asset);
+        var hosts = new List<AssetHost>();
+        foreach (var asset in assets)
+        {
+            if (asset == null)
+                continue;
+
+            hosts.Add(existingByLegacy.TryGetValue(asset, out var existingHost)
+                ? existingHost
+                : AssetHost.FromLegacy(asset, Platform.GameCube, asset.alignment));
+        }
+
+        SetSelected((IEnumerable<AssetHost>)hosts);
+    }
+
+    private bool UnselectHostCore(AssetHost host)
+    {
+        if (host == null)
+            return false;
+
+        host.IsSelected = false;
+        if (host.LegacyAsset != null)
+        {
+            selectedLegacyAssets.Remove(host.LegacyAsset);
+            if (host.LegacyAsset is AssetRWTX rwtx)
+                Program.TextureManager?.SelectedTextures.Remove(rwtx.assetName.Replace(".rw3", "", StringComparison.InvariantCultureIgnoreCase));
+        }
+
+        return selectedHosts.Remove(host);
+    }
+
+    public void Unselect(params IEnumerable<AssetHost> hosts)
+    {
+        if (hosts == null)
+            return;
+
+        bool changed = false;
+        foreach (var host in hosts)
+        {
+            if (host != null && (host.IsSelected || selectedHosts.Contains(host)))
+                changed |= UnselectHostCore(host);
+        }
 
         if (changed)
             SelectionChanged?.Invoke();
     }
 
-    private bool UnselectAssetCore(Asset asset)
-    {
-        asset.isSelected = false;
-        if (asset is AssetRWTX)
-            Program.TextureManager?.SelectedTextures.Remove(asset.assetName.Replace(".rw3", "", StringComparison.InvariantCultureIgnoreCase));
-        return selectedAssets.Remove(asset);
-    }
-
-    public void Unselect(params IEnumerable<Asset> assets)
+    public void Unselect(IEnumerable<Asset> assets)
     {
         if (assets == null)
             return;
 
-        bool changed = false;
-        foreach (var asset in assets)
+        var assetSet = assets as HashSet<Asset> ?? assets.Where(a => a != null).ToHashSet();
+        if (assetSet.Count == 0)
+            return;
+
+        List<AssetHost> toRemove = null;
+        foreach (var host in selectedHosts)
         {
-            if (asset.isSelected)
-                changed |= UnselectAssetCore(asset);
+            if (host.LegacyAsset != null && assetSet.Contains(host.LegacyAsset))
+            {
+                toRemove ??= new List<AssetHost>();
+                toRemove.Add(host);
+            }
         }
+
+        bool changed = false;
+        if (toRemove != null)
+        {
+            foreach (var host in toRemove)
+                changed |= UnselectHostCore(host);
+        }
+
+        foreach (var asset in assetSet)
+            asset.isSelected = false;
 
         if (changed)
             SelectionChanged?.Invoke();
@@ -80,24 +160,24 @@ public class AssetSelectionManager
 
     private bool UnselectAllCore(HashSet<uint> except)
     {
-        if (selectedAssets.Count == 0)
+        if (selectedHosts.Count == 0)
             return false;
 
-        List<Asset> toRemove = null;
-        foreach (var asset in selectedAssets)
+        List<AssetHost> toRemove = null;
+        foreach (var host in selectedHosts)
         {
-            if (except == null || !except.Contains(asset.assetID))
+            if (except == null || !except.Contains(host.AssetID))
             {
-                toRemove ??= new List<Asset>();
-                toRemove.Add(asset);
+                toRemove ??= new List<AssetHost>();
+                toRemove.Add(host);
             }
         }
 
         if (toRemove == null)
             return false;
 
-        foreach (var asset in toRemove)
-            UnselectAssetCore(asset);
+        foreach (var host in toRemove)
+            UnselectHostCore(host);
 
         return true;
     }

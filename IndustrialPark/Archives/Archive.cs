@@ -514,10 +514,18 @@ public class Archive
         }
     }
 
-    private AssetHost CreateAssetHostForStorage(AssetRecord record, bool testBuild, out AssetError error)
+    private AssetHost CreateAssetHostForStorage(AssetRecord record, bool testBuild, out AssetError error) =>
+        CreateAssetHostForStorage(record, session.Game, session.Platform, testBuild, out error);
+
+    internal static AssetHost CreateAssetHostForStorage(
+        AssetRecord record,
+        GameVersion defaultGame,
+        Platform defaultPlatform,
+        bool testBuild,
+        out AssetError error)
     {
-        var resolvedGame = record.Game ?? session.Game;
-        var resolvedPlatform = record.Platform ?? session.Platform;
+        var resolvedGame = record.Game ?? defaultGame;
+        var resolvedPlatform = record.Platform ?? defaultPlatform;
         var normalized = record.Game == resolvedGame && record.Platform == resolvedPlatform
             ? record
             : record with { Game = resolvedGame, Platform = resolvedPlatform };

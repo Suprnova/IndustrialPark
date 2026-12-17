@@ -87,6 +87,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private AssetKind? curSelectedType = null;
 
     protected AssetSelectionManager selectionManager;
+    public IEnumerable<AssetHost> SelectedHosts => selectionManager.SelectedHosts;
     public IEnumerable<Asset> SelectedAssets => selectionManager.SelectedAssets;
     public IEnumerable<uint> SelectedAssetIDs => selectionManager.SelectedAssetIDs;
     private AssetHistoryManager historyManager;
@@ -277,8 +278,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             else if (PressedKeys.Contains(Keys.A))
             {
                 e.Handled = true;
-                var assets = listViewAssets.Items.Cast<ListViewItem>().Select(i => (uint)i.Tag).Select(archive.GetAsset).ToList();
-                SetSelectedAssets(assets, dontChangeType: true);
+                var hosts = listViewAssets.Items.Cast<ListViewItem>().Select(i => (uint)i.Tag).Select(archive.GetHost).ToList();
+                SetSelectedHosts(hosts, dontChangeType: true);
             }
             else if (PressedKeys.Contains(Keys.F))
             {
@@ -1194,11 +1195,11 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (archive == null)
             return;
 
-        AssetSearchResult searchResult = AssetListController.FilterAssets(
+        AssetHostSearchResult searchResult = AssetListController.FilterHosts(
             textBoxFindAsset.Text,
-            archive.Assets,
+            archive.Hosts,
             archive.ContainsAsset,
-            archive.GetAsset,
+            archive.GetHost,
             GetAssetTypeDisplayName);
 
         if (searchResult.IsEmptyQuery)
@@ -1214,7 +1215,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         programIsChangingStuff = true;
         try
         {
-            if (!archive.AutoLayers && searchResult.Assets.Count != 0)
+            if (!archive.AutoLayers && searchResult.Hosts.Count != 0)
                 comboBoxLayers.SelectedIndex = -1;
 
             if (comboBoxAssetTypes.Items.Count > 0)
@@ -1225,7 +1226,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             programIsChangingStuff = prevChanging;
         }
 
-        PopulateAssetList(null, searchResult.Assets);
+        PopulateAssetList(null, searchResult.Hosts);
     }
 
     private void checkBoxTemplateFocus_Click(object sender, EventArgs e)
@@ -1359,19 +1360,19 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (ioCoordinator.IsRunning || archive == null || listViewAssets.SelectedItems.Count == 0)
             return;
 
-        var selected = selectionManager.SelectedAssets.ToList();
+        var selected = selectionManager.SelectedHosts.ToList();
         if (selected.Count == 0)
             return;
 
         Platform platform = archive.Platform;
         if (selected.Count == 1)
         {
-            var asset = selected[0];
-            var assetFileName = asset.assetName;
+            var host = selected[0];
+            var assetFileName = host.AssetName;
 
             // Check to see if the extension is '.anm' and use 'assetFileName'
-            if (Path.GetExtension(asset.assetFileName).ToLower().Equals(".anm") && !string.IsNullOrWhiteSpace(asset.assetFileName))
-                assetFileName = Path.GetFileName(asset.assetFileName);
+            if (Path.GetExtension(host.AssetFileName).ToLower().Equals(".anm") && !string.IsNullOrWhiteSpace(host.AssetFileName))
+                assetFileName = Path.GetFileName(host.AssetFileName);
 
             using SaveFileDialog saveFileDialog = new SaveFileDialog()
             {
@@ -1385,9 +1386,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
                 "Export Raw Asset",
                 (_, _) =>
                 {
-                    var data = archive.TryGetHost(asset.assetID, out var host)
-                        ? host.ToAssetRecord(archive.Game, platform).Data
-                        : AssetService.BuildAssetRecord(asset, platform).Data;
+                    var data = host.ToAssetRecord(archive.Game, platform).Data;
                     File.WriteAllBytes(targetFileName, data);
                     return Task.CompletedTask;
                 },
@@ -1404,13 +1403,13 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
                 return;
 
             string outputFolder = folderBrowserDialog.SelectedPath;
-            var exportItems = selected.Select(asset =>
+            var exportItems = selected.Select(host =>
             {
-                var assetFileName = asset.assetName;
+                var assetFileName = host.AssetName;
                 // Check to see if the extension is '.anm' and use 'assetFileName'
-                if (Path.GetExtension(asset.assetFileName).ToLower().Equals(".anm") && !string.IsNullOrWhiteSpace(asset.assetFileName))
-                    assetFileName = Path.GetFileName(asset.assetFileName);
-                return (Asset: asset, FileName: assetFileName);
+                if (Path.GetExtension(host.AssetFileName).ToLower().Equals(".anm") && !string.IsNullOrWhiteSpace(host.AssetFileName))
+                    assetFileName = Path.GetFileName(host.AssetFileName);
+                return (Host: host, FileName: assetFileName);
             }).ToList();
 
             var errors = new List<string>();
@@ -1425,9 +1424,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
                         progress.Report(OperationProgress.Create(i, exportItems.Count, item.FileName));
                         try
                         {
-                            var data = archive.TryGetHost(item.Asset.assetID, out var host)
-                                ? host.ToAssetRecord(archive.Game, platform).Data
-                                : AssetService.BuildAssetRecord(item.Asset, platform).Data;
+                            var data = item.Host.ToAssetRecord(archive.Game, platform).Data;
                             File.WriteAllBytes(Path.Combine(outputFolder, item.FileName), data);
                         }
                         catch (Exception ex)
@@ -1450,9 +1447,9 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private void buttonEditHeader_Click(object sender, EventArgs e)
     {
-        var asset = selectionManager.SelectedAssets.FirstOrDefault();
-        if (asset != null)
-            EditHeader(asset);
+        var host = selectionManager.SelectedHosts.FirstOrDefault();
+        if (host != null)
+            EditHeader(host);
     }
 
     private void buttonEditData_Click(object sender, EventArgs e)
@@ -1513,7 +1510,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             foreach (var ae in Program.ArchiveEditors.Where(ae => ae != this))
                 ae.ClearSelectedAssets();
 
-        selectionManager.SetSelected(listViewAssets.SelectedItems.Cast<ListViewItem>().Select(item => archive.GetAsset((uint)item.Tag)));
+        selectionManager.SetSelected(listViewAssets.SelectedItems.Cast<ListViewItem>().Select(item => archive.GetHost((uint)item.Tag)));
 
         SetMenuItemsEnabled();
     }
@@ -1523,8 +1520,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (programIsChangingStuff)
             return;
 
-        if (archive.TryGetAsset((uint)listViewAssets.Items[e.Index].Tag, out Asset asset))
-            asset.isInvisible = e.NewValue != CheckState.Checked;
+        if (archive.TryGetHost((uint)listViewAssets.Items[e.Index].Tag, out AssetHost host))
+            host.IsInvisible = e.NewValue != CheckState.Checked;
     }
 
     private void listViewAssets_ColumnClick(object sender, ColumnClickEventArgs e)
@@ -1566,7 +1563,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private void copyAssetNamesToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        var names = SelectedAssets.Select(a => a.assetName);
+        var names = SelectedHosts.Select(h => h.AssetName);
         Clipboard.SetText($"\"{string.Join("\", \"", names)}\"");
     }
 
@@ -1582,7 +1579,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private void ArchiveSubscriptions()
     {
         var initialAutocomplete = new AutoCompleteStringCollection();
-        initialAutocomplete.AddRange(archive.Assets.Select(a => a.assetName).ToArray());
+        initialAutocomplete.AddRange(archive.Hosts.Select(h => h.AssetName).ToArray());
         textBoxFindAsset.AutoCompleteCustomSource = initialAutocomplete;
 
         archive.Subscriber.SubscribeToArchiveHeaderSet((_, _, _, _) => NotifyArchiveStateChanged(ArchiveRefreshKind.None));
@@ -1598,29 +1595,36 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         archive.Subscriber.SubscribeToLayerAssetAdded((_, assetID) => NotifyArchiveStateChanged(ArchiveRefreshKind.LayerMetadata, assetID, true));
         archive.Subscriber.SubscribeToLayerAssetRemoved((_, assetID) => NotifyArchiveStateChanged(ArchiveRefreshKind.LayerMetadata, assetID, false));
 
-        archive.Subscriber.SubscribeToAssetAdded((asset) =>
+        archive.Subscriber.SubscribeToHostAdded((host) =>
         {
-            RunOnUiThreadIfNeeded(() => Program.EditorManager.TryRebindAssetEditor(archive, asset));
-            NotifyArchiveStateChanged(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus, asset.assetID, true, asset.assetName);
-            historyManager.AddAsset(asset);
-            if (asset is IPositionableAsset positionableAsset)
-                RefreshReferencedTransformMatrices(positionableAsset);
-            asset.PropertyChanged += (hard) => AssetPropertyChanged(asset, hard);
+            NotifyArchiveStateChanged(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus, host.AssetID, true, host.AssetName);
+            if (host.LegacyAsset is Asset asset)
+            {
+                RunOnUiThreadIfNeeded(() => Program.EditorManager.TryRebindAssetEditor(archive, asset));
+                historyManager.AddAsset(asset);
+                if (asset is IPositionableAsset positionableAsset)
+                    RefreshReferencedTransformMatrices(positionableAsset);
+                asset.PropertyChanged += (hard) => AssetPropertyChanged(asset, hard);
+            }
         });
 
-        archive.Subscriber.SubscribeToAssetRemoved((asset, _) =>
+        archive.Subscriber.SubscribeToHostRemoved((host, _) =>
         {
-            NotifyArchiveStateChanged(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus, asset.assetID, false, asset.assetName);
-            historyManager.RemoveAsset(asset.assetID);
-            if (asset is AssetRWTX rwtx)
-                Program.TextureManager.RemoveTexture(rwtx.Name, archive, rwtx.assetID);
-            selectionManager.Unselect(asset);
-            if (!Program.EditorManager.IsAssetDataSwap(archive, asset))
-                RunOnUiThreadIfNeeded(() => Program.EditorManager.CloseEditor(asset));
+            NotifyArchiveStateChanged(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus, host.AssetID, false, host.AssetName);
+            selectionManager.Unselect(host);
+            if (host.LegacyAsset is Asset asset)
+            {
+                historyManager.RemoveAsset(asset.assetID);
+                if (asset is AssetRWTX rwtx)
+                    Program.TextureManager.RemoveTexture(rwtx.Name, archive, rwtx.assetID);
+                if (!Program.EditorManager.IsAssetDataSwap(archive, asset))
+                    RunOnUiThreadIfNeeded(() => Program.EditorManager.CloseEditor(asset));
+            }
         });
 
-        foreach (var asset in archive.Assets)
-            asset.PropertyChanged += (hard) => AssetPropertyChanged(asset, hard);
+        foreach (var host in archive.Hosts)
+            if (host.LegacyAsset is Asset asset)
+                asset.PropertyChanged += (hard) => AssetPropertyChanged(asset, hard);
 
         TransactionBegin = null;
         TransactionEnd = null;
@@ -1693,7 +1697,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         bool refreshSelection = refreshKind.HasFlag(ArchiveRefreshKind.LayerList)
             || refreshKind.HasFlag(ArchiveRefreshKind.AssetMutations)
             || refreshKind.HasFlag(ArchiveRefreshKind.Layout);
-        var selectedAssets = refreshSelection ? SelectedAssets.ToList() : null;
+        var selectedHosts = refreshSelection ? SelectedHosts.ToList() : null;
         int selectedLayer = refreshCoordinator.ConsumeRequestedLayerIndex(SelectedLayerIndex);
         bool layoutChanged = refreshKind.HasFlag(ArchiveRefreshKind.Layout)
             || autoLayersToolStripMenuItem.Checked != archive.AutoLayers;
@@ -1725,7 +1729,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             RefreshAssetMutations(addedAssetIDs, removedAssetIDs);
 
         if (refreshSelection && !refreshCoordinator.ConsumeSkipNextSelectionRefresh())
-            SetSelectedAssets(selectedAssets);
+            SetSelectedHosts(selectedHosts);
         else
             refreshCoordinator.SkipNextSelectionRefresh = false;
         if (refreshSelection || refreshKind.HasFlag(ArchiveRefreshKind.Layout))
@@ -1748,7 +1752,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         }
 
         var updatedSource = new AutoCompleteStringCollection();
-        updatedSource.AddRange(archive.Assets.Select(a => a.assetName).ToArray());
+        updatedSource.AddRange(archive.Hosts.Select(h => h.AssetName).ToArray());
         textBoxFindAsset.AutoCompleteCustomSource = updatedSource;
     }
 
@@ -2417,7 +2421,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         }
     }
 
-    private void PopulateAssetList(AssetKind? type = null, IEnumerable<Asset> assets = null, bool select = false, IEnumerable<Asset> selectionAssets = null)
+    private void PopulateAssetList(AssetKind? type = null, IEnumerable<AssetHost> hosts = null, bool select = false, IEnumerable<AssetHost> selectionHosts = null)
     {
         curSelectedType = type;
         CancelPendingSelectionUpdate();
@@ -2430,20 +2434,20 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             listViewAssets.ListViewItemSorter = null;
             listViewAssets.Items.Clear();
 
-            var assetList = assets != null
-                ? (assets as IReadOnlyCollection<Asset> ?? assets.ToList())
+            var hostList = hosts != null
+                ? (hosts as IReadOnlyCollection<AssetHost> ?? hosts.ToList())
                 : (archive.AutoLayers || comboBoxLayers.SelectedItem != null)
-                    ? archive.GetLayerAssetIDs(SelectedLayerIndex).Select(archive.GetAsset).Where(asset => type is null || asset.AssetKind == type.Value).ToList()
+                    ? archive.GetLayerAssetIDs(SelectedLayerIndex).Select(archive.GetHost).Where(host => type is null || host.AssetKind == type.Value).ToList()
                     : [];
 
-            HashSet<Asset> selectionSet = select && selectionAssets != null
-                ? (selectionAssets as HashSet<Asset> ?? selectionAssets.ToHashSet())
+            HashSet<AssetHost> selectionSet = select && selectionHosts != null
+                ? (selectionHosts as HashSet<AssetHost> ?? selectionHosts.ToHashSet())
                 : null;
 
-            var items = new ListViewItem[assetList.Count];
+            var items = new ListViewItem[hostList.Count];
             int k = 0;
-            foreach (var asset in assetList)
-                items[k++] = ListViewItemFromAsset(asset, selectionSet != null && selectionSet.Contains(asset));
+            foreach (var host in hostList)
+                items[k++] = ListViewItemFromHost(host, selectionSet != null && selectionSet.Contains(host));
 
             listViewAssets.Items.AddRange(items);
 
@@ -2456,9 +2460,11 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
                 if (ensureVisible != -1)
                     listViewAssets.EnsureVisible(ensureVisible);
 
-                IEnumerable<Asset> selectedToApply = selectionSet ?? Enumerable.Empty<Asset>();
+                IEnumerable<AssetHost> selectedToApply = selectionSet ?? Enumerable.Empty<AssetHost>();
                 selectionManager.SetSelected(selectedToApply);
-                Program.EditorManager.OpenAutoDockedEditors(selectedToApply, this);
+                Program.EditorManager.OpenAutoDockedEditors(
+                    selectedToApply.Where(h => h.LegacyAsset != null).Select(h => h.LegacyAsset),
+                    this);
             }
         }
         finally
@@ -2472,22 +2478,30 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         SetMenuItemsEnabled();
     }
 
-    private ListViewItem ListViewItemFromAsset(Asset asset, bool selected)
+    private ListViewItem ListViewItemFromHost(AssetHost host, bool selected)
     {
-        ListViewItem item = new ListViewItem(asset.assetName)
+        ListViewItem item = new ListViewItem(host.AssetName)
         {
-            Checked = !asset.isInvisible,
+            Checked = !host.IsInvisible,
             Selected = selected,
-            Tag = asset.assetID,
-            ImageKey = ImageKey(asset),
+            Tag = host.AssetID,
+            ImageKey = ImageKey(host),
         };
+
+        string typeString = host.LegacyAsset?.TypeString ?? AssetTypeContainer.AssetTypeToString(host.AssetKind);
+        string assetInfo = host.LegacyAsset?.AssetInfo ?? "";
+        string assetInfoLinks = host.LegacyAsset != null
+            ? host.LegacyAsset.AssetInfoLinks
+            : host.EvilHopAsset is EvilHop.Assets.BaseAsset evilBase
+                ? evilBase.Links.Count.ToString()
+                : "-";
 
         item.SubItems.AddRange(
         [
-            new ListViewItem.ListViewSubItem(item, asset.assetID.ToString("X8")),
-            new ListViewItem.ListViewSubItem(item, asset.TypeString),
-            new ListViewItem.ListViewSubItem(item, TreatInfo(asset.AssetInfo)),
-            new ListViewItem.ListViewSubItem(item, asset.AssetInfoLinks),
+            new ListViewItem.ListViewSubItem(item, host.AssetID.ToString("X8")),
+            new ListViewItem.ListViewSubItem(item, typeString),
+            new ListViewItem.ListViewSubItem(item, TreatInfo(assetInfo)),
+            new ListViewItem.ListViewSubItem(item, assetInfoLinks),
         ]);
 
         return item;
@@ -2596,7 +2610,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         AssetIconPackLoader.Shared.LoadFromDirectory(path, Program.IsDarkMode);
     }
 
-    private static string ImageKey(Asset asset) => AssetIconPackLoader.Shared.GetImageKey(asset);
+    private static string ImageKey(AssetHost host) => AssetIconPackLoader.Shared.GetImageKey(host);
 
     internal static string ResolveImageKey(
         AssetKind assetKind,
@@ -2728,21 +2742,51 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         }
     }
 
+    internal static AssetHost ApplyHeaderEditRecord(
+        Archive archive,
+        uint oldAssetID,
+        int layerIndex,
+        AssetRecord record,
+        bool updateReferences = false,
+        IEnumerable<Archive> referenceArchives = null)
+    {
+        archive.RemoveAsset(oldAssetID, false);
+
+        var result = archive.AddNewAssetHost(record, layerIndex);
+
+        if (updateReferences && oldAssetID != result.AssetID && referenceArchives != null)
+            foreach (var targetArchive in referenceArchives)
+                targetArchive?.Transformer.ReplaceReferences(oldAssetID, result.AssetID);
+
+        return result;
+    }
+
     public Asset EditHeader(Asset asset)
+    {
+        if (asset == null)
+            return null;
+
+        var host = archive.TryGetHost(asset.assetID, out var existingHost)
+            ? existingHost
+            : AssetHost.FromLegacy(asset, archive.Platform, asset.alignment);
+        return EditHeader(host)?.LegacyAsset;
+    }
+
+    public AssetHost EditHeader(AssetHost host)
     {
         try
         {
-            var oldLayer = archive.GetLayerFromAssetID(asset.assetID);
-            var oldAssetID = asset.assetID;
+            var oldLayer = archive.GetLayerFromAssetID(host.AssetID);
+            var oldAssetID = host.AssetID;
 
-            AssetRecord record = AssetHeader.GetAsset(archive.Game, archive.Platform, AssetService.BuildAssetRecord(asset, archive.Platform));
+            AssetRecord record = AssetHeader.GetAsset(archive.Game, archive.Platform, host.ToAssetRecord(archive.Game, archive.Platform));
 
             if (record == null)
                 return null;
 
             while (oldAssetID != record.AssetID && archive.ContainsAsset(record.AssetID))
             {
-                var dr = MessageBox.Show($"Archive already contains asset with id [{record.AssetID:X8}]: {archive.GetAsset(record.AssetID).assetName}. Do you wish to overwrite it? Select 'Yes' to overwrite, 'No' to return to the previous dialog, or 'Cancel' to discard the change.", "Asset already exists", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+                var dr = MessageBox.Show($"Archive already contains asset with id [{record.AssetID:X8}]: {archive.GetHost(record.AssetID).AssetName}. Do you wish to overwrite it? Select 'Yes' to overwrite, 'No' to return to the previous dialog, or 'Cancel' to discard the change.", "Asset already exists", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
                 if (dr == DialogResult.Yes)
                     break;
                 else if (dr == DialogResult.No)
@@ -2753,18 +2797,18 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
                     return null;
             }
 
-            if (record.AssetKind != asset.AssetKind && !ConfirmAssetTypes([record.AssetKind]))
+            if (record.AssetKind != host.AssetKind && !ConfirmAssetTypes([record.AssetKind]))
                 return null;
 
             BeginTransaction();
 
-            archive.RemoveAsset(oldAssetID, false);
-
-            var result = archive.AddNewAsset(record, oldLayer);
-
-            if (UpdateReferencesOnCopy && oldAssetID != result.assetID)
-                foreach (var ae in Program.ArchiveEditors)
-                    ae.archive.Transformer.ReplaceReferences(oldAssetID, result.assetID);
+            var result = ApplyHeaderEditRecord(
+                archive,
+                oldAssetID,
+                oldLayer,
+                record,
+                UpdateReferencesOnCopy,
+                Program.ArchiveEditors.Select(ae => ae.archive));
 
             EndTransaction();
 
@@ -2775,7 +2819,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
                     break;
                 }
 
-            SetSelectedAsset(result);
+            SetSelectedHost(result);
 
             return result;
         }
@@ -2823,28 +2867,38 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     public bool HasSelectedAssets => selectionManager.SelectedAssetCount > 0;
 
+    public void SetSelectedHost(AssetHost host, bool addToSelection = false, bool toggleSelection = false)
+    {
+        var selected = new List<AssetHost>();
+        if (addToSelection || toggleSelection)
+            selected.AddRange(selectionManager.SelectedHosts);
+        if (host != null)
+        {
+            if (toggleSelection && selected.Contains(host))
+                selected.Remove(host);
+            else
+                selected.Add(host);
+        }
+        SetSelectedHosts(selected);
+    }
+
     public void SetSelectedAsset(Asset asset, bool addToSelection = false, bool toggleSelection = false)
     {
-        var selected = new List<Asset>();
-        if (addToSelection || toggleSelection)
-            selected.AddRange(selectionManager.SelectedAssets);
-        if (asset != null)
-        {
-            if (toggleSelection && selected.Contains(asset))
-                selected.Remove(asset);
-            else
-                selected.Add(asset);
-        }
-        SetSelectedAssets(selected);
+        AssetHost host = asset == null
+            ? null
+            : archive != null && archive.TryGetHost(asset.assetID, out var existingHost)
+                ? existingHost
+                : AssetHost.FromLegacy(asset, archive?.Platform ?? Platform.GameCube, asset.alignment);
+        SetSelectedHost(host, addToSelection, toggleSelection);
     }
 
     public void RemoveFromSelection(uint? assetID)
     {
         if (!assetID.HasValue || !archive.ContainsAsset(assetID.Value))
             return;
-        var assets = selectionManager.SelectedAssets.ToList();
-        if (assets.RemoveAll(a => a.assetID == assetID.Value) > 0)
-            SetSelectedAssets(assets);
+        var hosts = selectionManager.SelectedHosts.ToList();
+        if (hosts.RemoveAll(h => h.AssetID == assetID.Value) > 0)
+            SetSelectedHosts(hosts);
     }
 
     private void RefreshAssetMutations(IEnumerable<uint> addedAssetIDs, IEnumerable<uint> removedAssetIDs)
@@ -2855,12 +2909,12 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         foreach (ListViewItem item in listViewAssets.Items)
             currentlyListedIds.Add((uint)item.Tag);
 
-        AssetMutationDiff diff = AssetListController.ComputeMutationDiff(
+        AssetHostMutationDiff diff = AssetListController.ComputeHostMutationDiff(
             addedAssetIDs,
             removedAssetIDs,
             currentlyListedIds,
             archive.ContainsAsset,
-            archive.GetAsset,
+            archive.GetHost,
             curSelectedType,
             archive.AutoLayers,
             SelectedLayerIndex,
@@ -2869,18 +2923,18 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (diff.RemovedIds.Count != 0)
             ClearListItems(diff.RemovedIds);
 
-        if (diff.AssetsToAdd.Count != 0)
+        if (diff.HostsToAdd.Count != 0)
         {
             var selectedIDs = SelectedAssetIDs.ToHashSet();
-            AddAssetRows(diff.AssetsToAdd, selectedIDs);
+            AddHostRows(diff.HostsToAdd, selectedIDs);
         }
 
         toolStripStatusLabelSelectionCount.Text = $"{listViewAssets.SelectedItems.Count}/{listViewAssets.Items.Count} assets selected";
         SetMenuItemsEnabled();
     }
 
-    private bool IsAssetVisibleInCurrentList(Asset asset) =>
-        AssetListController.IsAssetVisible(asset, curSelectedType, archive.AutoLayers, SelectedLayerIndex, archive.GetLayerFromAssetID);
+    private bool IsAssetVisibleInCurrentList(AssetHost host) =>
+        AssetListController.IsAssetVisible(host, curSelectedType, archive.AutoLayers, SelectedLayerIndex, archive.GetLayerFromAssetID);
 
     private void RefreshAssetTypeComboBoxIfNeeded()
     {
@@ -2919,21 +2973,26 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     public void AddToAssetList(IEnumerable<Asset> assets)
     {
-        var assetList = assets.ToList();
-        AddAssetRows(assetList, assetList.Select(asset => asset.assetID).ToHashSet());
+        var hostList = assets
+            .Where(a => a != null)
+            .Select(a => archive != null && archive.TryGetHost(a.assetID, out var existingHost)
+                ? existingHost
+                : AssetHost.FromLegacy(a, archive?.Platform ?? Platform.GameCube, a.alignment))
+            .ToList();
+        AddHostRows(hostList, hostList.Select(host => host.AssetID).ToHashSet());
     }
 
-    private void AddAssetRows(IEnumerable<Asset> assets, HashSet<uint> selectedIDs)
+    private void AddHostRows(IEnumerable<AssetHost> hosts, HashSet<uint> selectedIDs)
     {
         var existingIDs = new HashSet<uint>(listViewAssets.Items.Count);
         foreach (ListViewItem item in listViewAssets.Items)
             existingIDs.Add((uint)item.Tag);
 
         var itemsToAdd = new List<ListViewItem>();
-        foreach (var asset in assets)
+        foreach (var host in hosts)
         {
-            if (existingIDs.Add(asset.assetID))
-                itemsToAdd.Add(ListViewItemFromAsset(asset, selectedIDs.Contains(asset.assetID)));
+            if (existingIDs.Add(host.AssetID))
+                itemsToAdd.Add(ListViewItemFromHost(host, selectedIDs.Contains(host.AssetID)));
         }
 
         if (itemsToAdd.Count == 0)
@@ -2954,10 +3013,20 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     public void SetSelectedAssets(IEnumerable<Asset> assets, bool clearIfEmpty = true, bool dontChangeType = false)
     {
-        var assetList = assets?.ToList() ?? [];
+        var hosts = assets?
+            .Where(a => a != null)
+            .Select(a => archive != null && archive.TryGetHost(a.assetID, out var existingHost)
+                ? existingHost
+                : AssetHost.FromLegacy(a, archive?.Platform ?? Platform.GameCube, a.alignment));
+        SetSelectedHosts(hosts, clearIfEmpty, dontChangeType);
+    }
 
-        AssetSelectionTarget target = AssetListController.ResolveSelectionTarget(
-            assetList,
+    public void SetSelectedHosts(IEnumerable<AssetHost> hosts, bool clearIfEmpty = true, bool dontChangeType = false)
+    {
+        var hostList = hosts?.ToList() ?? [];
+
+        AssetSelectionTarget target = AssetListController.ResolveHostSelectionTarget(
+            hostList,
             clearIfEmpty,
             dontChangeType,
             AlwaysListAllAssets,
@@ -2983,7 +3052,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         {
             if (target.Action == AssetSelectionAction.SelectInCurrentList)
             {
-                SelectListedAssets(assetList, addMissingAssets: true);
+                SelectListedHosts(hostList, addMissingAssets: true);
                 return;
             }
 
@@ -2996,7 +3065,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
             comboBoxAssetTypes.SelectedItem = comboBoxAssetTypes.Items.Cast<AssetTypeContainer>().FirstOrDefault(atc => atc.assetType == target.TargetType);
 
-            PopulateAssetList(target.TargetType, null, true, assetList);
+            PopulateAssetList(target.TargetType, null, true, hostList);
             SetMenuItemsEnabled();
         }
         finally
@@ -3006,11 +3075,11 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     }
 
     /// <summary>
-    /// Selects <paramref name="assets"/> among the rows in the asset list.
+    /// Selects <paramref name="hosts"/> among the rows in the asset list.
     /// </summary>
     /// <param name="addMissingAssets">Adds rows for assets that are not currently listed before selecting them.</param>
     /// <returns>False, leaving the selection untouched, if any asset has no row in the list.</returns>
-    private bool SelectListedAssets(IReadOnlyList<Asset> assets, bool addMissingAssets = false)
+    private bool SelectListedHosts(IReadOnlyList<AssetHost> hosts, bool addMissingAssets = false)
     {
         var listedAssetIDs = listViewAssets.Items
             .Cast<ListViewItem>()
@@ -3018,7 +3087,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             .ToList();
 
         ListedSelectionPlan plan = AssetListController.PlanListedSelection(
-            assets.Select(asset => asset.assetID).ToList(),
+            hosts.Select(host => host.AssetID).ToList(),
             listedAssetIDs,
             addMissingAssets);
 
@@ -3028,8 +3097,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (plan.MissingAssetIds.Count != 0)
         {
             var missingSet = plan.MissingAssetIds.ToHashSet();
-            var missingAssets = assets.Where(asset => missingSet.Contains(asset.assetID)).ToList();
-            AddAssetRows(missingAssets, new HashSet<uint>());
+            var missingHosts = hosts.Where(host => missingSet.Contains(host.AssetID)).ToList();
+            AddHostRows(missingHosts, new HashSet<uint>());
         }
 
         CancelPendingSelectionUpdate();
@@ -3049,8 +3118,10 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         }
         listViewAssets.EnsureVisible(plan.SelectedRowIndices[0]);
 
-        selectionManager.SetSelected(assets);
-        Program.EditorManager.OpenAutoDockedEditors(assets, this);
+        selectionManager.SetSelected(hosts);
+        Program.EditorManager.OpenAutoDockedEditors(
+            hosts.Where(h => h.LegacyAsset != null).Select(h => h.LegacyAsset),
+            this);
         SetMenuItemsEnabled();
 
         return true;
@@ -3389,7 +3460,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
         var toHide = new List<ListViewItem>();
         foreach (ListViewItem item in listViewAssets.SelectedItems)
-            if (item.Checked && assets.Contains(archive.GetAsset((uint)item.Tag)))
+            if (item.Checked && archive.TryGetAsset((uint)item.Tag, out Asset asset) && assets.Contains(asset))
                 toHide.Add(item);
 
         if (toHide.Count == 0)
@@ -3420,8 +3491,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             foreach (ListViewItem item in listViewAssets.Items)
                 if (!item.Checked)
                 {
-                    var asset = archive.GetAsset((uint)item.Tag);
-                    if (assets.Contains(asset))
+                    if (archive.TryGetAsset((uint)item.Tag, out Asset asset) && assets.Contains(asset))
                     {
                         item.Checked = true;
                         item.Selected = true;
@@ -3443,10 +3513,10 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         HashSet<uint> hiddenIDs = null;
         foreach (var u in assetIDs)
         {
-            if (archive.TryGetAsset(u, out Asset asset))
+            if (archive.TryGetHost(u, out AssetHost host))
             {
-                if (!asset.isInvisible)
-                    asset.isInvisible = true;
+                if (!host.IsInvisible)
+                    host.IsInvisible = true;
                 (hiddenIDs ??= []).Add(u);
             }
         }
@@ -3471,10 +3541,10 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     public bool UnhideAllAssets()
     {
         bool unhid = false;
-        foreach (var asset in archive.Assets)
-            if (asset.isInvisible)
+        foreach (var host in archive.Hosts)
+            if (host.IsInvisible)
             {
-                asset.isInvisible = false;
+                host.IsInvisible = false;
                 unhid = true;
             }
 

@@ -16,9 +16,19 @@ public sealed record AssetSearchResult(
     uint ParsedAssetId,
     IReadOnlyList<Asset> Assets);
 
+public sealed record AssetHostSearchResult(
+    bool IsEmptyQuery,
+    bool HasInvalidAssetId,
+    uint ParsedAssetId,
+    IReadOnlyList<AssetHost> Hosts);
+
 public sealed record AssetMutationDiff(
     IReadOnlySet<uint> RemovedIds,
     IReadOnlyList<Asset> AssetsToAdd);
+
+public sealed record AssetHostMutationDiff(
+    IReadOnlySet<uint> RemovedIds,
+    IReadOnlyList<AssetHost> HostsToAdd);
 
 public enum AssetSelectionAction
 {
@@ -158,6 +168,61 @@ public sealed class AssetListController
             Assets: matched);
     }
 
+    public static AssetHostSearchResult FilterHosts(
+        string query,
+        IEnumerable<AssetHost> hosts,
+        Func<uint, bool> containsAsset,
+        Func<uint, AssetHost> getHost,
+        Func<AssetType, string> getTypeDisplayName,
+        Func<string, uint> parseAssetId = null)
+    {
+        if (string.IsNullOrEmpty(query))
+            return new AssetHostSearchResult(IsEmptyQuery: true, HasInvalidAssetId: false, ParsedAssetId: 0, Hosts: []);
+
+        uint assetID = 0;
+        bool hasInvalidAssetId = false;
+        try
+        {
+            assetID = parseAssetId != null
+                ? parseAssetId(query)
+                : HexUIntTypeConverter.AssetIDFromString(query);
+        }
+        catch
+        {
+            hasInvalidAssetId = true;
+        }
+
+        var matched = new List<AssetHost>();
+        bool foundAssetID = false;
+
+        if (hosts != null)
+        {
+            foreach (AssetHost h in hosts)
+            {
+                if (h.AssetName.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+                    getTypeDisplayName(h.AssetType).Contains(query, StringComparison.CurrentCultureIgnoreCase))
+                {
+                    matched.Add(h);
+                    if (assetID != 0 && h.AssetID == assetID)
+                        foundAssetID = true;
+                }
+            }
+        }
+
+        if (assetID != 0 && !foundAssetID && containsAsset != null && containsAsset(assetID))
+        {
+            AssetHost byId = getHost?.Invoke(assetID);
+            if (byId != null)
+                matched.Add(byId);
+        }
+
+        return new AssetHostSearchResult(
+            IsEmptyQuery: false,
+            HasInvalidAssetId: hasInvalidAssetId,
+            ParsedAssetId: assetID,
+            Hosts: matched);
+    }
+
     public static bool IsAssetVisible(
         Asset asset,
         AssetKind? selectedType,
@@ -169,6 +234,19 @@ public sealed class AssetListController
             return false;
 
         return IsAssetVisible(asset.AssetKind, asset.assetID, selectedType, autoLayers, selectedLayerIndex, getLayerFromAssetId);
+    }
+
+    public static bool IsAssetVisible(
+        AssetHost host,
+        AssetKind? selectedType,
+        bool autoLayers,
+        int selectedLayerIndex,
+        Func<uint, int> getLayerFromAssetId)
+    {
+        if (host == null)
+            return false;
+
+        return IsAssetVisible(host.AssetKind, host.AssetID, selectedType, autoLayers, selectedLayerIndex, getLayerFromAssetId);
     }
 
     public static bool IsAssetVisible(
@@ -228,6 +306,43 @@ public sealed class AssetListController
         return new AssetMutationDiff(removedSet, assetsToAdd);
     }
 
+    public static AssetHostMutationDiff ComputeHostMutationDiff(
+        IEnumerable<uint> addedAssetIds,
+        IEnumerable<uint> removedAssetIds,
+        IReadOnlySet<uint> currentlyListedIds,
+        Func<uint, bool> containsAsset,
+        Func<uint, AssetHost> getHost,
+        AssetKind? selectedType,
+        bool autoLayers,
+        int selectedLayerIndex,
+        Func<uint, int> getLayerFromAssetId)
+    {
+        var removedSet = removedAssetIds?.ToHashSet() ?? [];
+        var hostsToAdd = new List<AssetHost>();
+
+        if (addedAssetIds != null && containsAsset != null && getHost != null)
+        {
+            var seenAdded = new HashSet<uint>();
+            foreach (uint id in addedAssetIds)
+            {
+                if (!seenAdded.Add(id))
+                    continue;
+
+                if (currentlyListedIds != null && currentlyListedIds.Contains(id) && !removedSet.Contains(id))
+                    continue;
+
+                if (!containsAsset(id))
+                    continue;
+
+                AssetHost host = getHost(id);
+                if (IsAssetVisible(host, selectedType, autoLayers, selectedLayerIndex, getLayerFromAssetId))
+                    hostsToAdd.Add(host);
+            }
+        }
+
+        return new AssetHostMutationDiff(removedSet, hostsToAdd);
+    }
+
     public static bool HasAssetTypesChanged(IEnumerable<AssetKind> expectedTypes, IEnumerable<AssetKind> currentTypes)
     {
         var expected = expectedTypes?.ToHashSet() ?? [];
@@ -271,6 +386,40 @@ public sealed class AssetListController
             assetType = first.AssetKind;
 
         int layerIndex = autoLayers ? -1 : getLayerFromAssetId(first.assetID);
+        bool layerChanged = !autoLayers && layerIndex != currentLayerIndex;
+
+        if (!layerChanged && currentSelectedType == assetType)
+            return new AssetSelectionTarget(AssetSelectionAction.SelectInCurrentList, assetType, layerIndex, LayerChanged: false);
+
+        return new AssetSelectionTarget(AssetSelectionAction.ReloadList, assetType, layerIndex, LayerChanged: layerChanged);
+    }
+
+    public static AssetSelectionTarget ResolveHostSelectionTarget(
+        IReadOnlyList<AssetHost> hosts,
+        bool clearIfEmpty,
+        bool dontChangeType,
+        bool alwaysListAllAssets,
+        AssetKind? currentSelectedType,
+        bool autoLayers,
+        int currentLayerIndex,
+        Func<uint, bool> containsAsset,
+        Func<uint, int> getLayerFromAssetId)
+    {
+        if (clearIfEmpty && (hosts == null || hosts.Count == 0 || (containsAsset != null && hosts.Any(h => !containsAsset(h.AssetID)))))
+            return new AssetSelectionTarget(AssetSelectionAction.ClearSelection, currentSelectedType, currentLayerIndex, LayerChanged: false);
+
+        if (hosts == null || hosts.Count == 0)
+            return new AssetSelectionTarget(AssetSelectionAction.NoOp, currentSelectedType, currentLayerIndex, LayerChanged: false);
+
+        AssetKind? assetType = null;
+        AssetHost first = hosts[0];
+
+        if (dontChangeType)
+            assetType = currentSelectedType;
+        else if (!alwaysListAllAssets && hosts.All(h => h.AssetKind == first.AssetKind))
+            assetType = first.AssetKind;
+
+        int layerIndex = autoLayers ? -1 : getLayerFromAssetId(first.AssetID);
         bool layerChanged = !autoLayers && layerIndex != currentLayerIndex;
 
         if (!layerChanged && currentSelectedType == assetType)
