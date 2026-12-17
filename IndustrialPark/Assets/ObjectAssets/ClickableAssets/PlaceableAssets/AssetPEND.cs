@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using System.ComponentModel;
 
@@ -24,18 +24,21 @@ namespace IndustrialPark.Assets
         {
             Motion = new Motion_Pendulum(reader, game);
 
-            reader.BaseStream.Position = 0x74 + (game == GameVersion.BFBB ? 4 : 0);
+            reader.BaseStream.Position = 0x74 + (game == GameVersion.BFBB ? 4 : 0) + (game >= GameVersion.Incredibles ? 0x0C : 0);
 
-            Lt = reader.ReadInt32();
-            Q1t = reader.ReadInt32();
-            Q3t = reader.ReadInt32();
+            Lt = reader.ReadSingle();
+            Q1t = reader.ReadSingle();
+            Q3t = reader.ReadSingle();
         }
 
         public override void Serialize(EndianBinaryWriter writer)
         {
             base.Serialize(writer);
             Motion.Serialize(writer);
-            writer.BaseStream.Position = 0x74 + (game == GameVersion.BFBB ? 4 : 0);
+            int ltOffset = 0x74 + (game == GameVersion.BFBB ? 4 : 0) + (game >= GameVersion.Incredibles ? 0x0C : 0);
+            while (writer.BaseStream.Position < ltOffset)
+                writer.Write((byte)0);
+            writer.BaseStream.Position = ltOffset;
             writer.Write(Lt);
             writer.Write(Q1t);
             writer.Write(Q3t);

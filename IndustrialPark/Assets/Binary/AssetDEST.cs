@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.ComponentModel;
 using System.Drawing.Design;
 
@@ -163,7 +163,6 @@ namespace IndustrialPark.Assets
 
             foreach (var state in States)
                 state.Serialize(writer);
-            writer.Write(0xFDFDFDFD);
         }
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)

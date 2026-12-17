@@ -93,13 +93,6 @@ public static class EvilHopCodecParityAllowlist
             "AssetDTRK reads 12 trailing bytes (LastTriangle, LastPositionX, LastPositionY) that EvilHop DashTrackAsset does not serialize."),
 
         new(
-            AssetType.DestructibleAsset,
-            Game: null,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetDEST.Serialize appends a trailing 0xFDFDFDFD sentinel word not emitted by EvilHop DestructibleAsset."),
-
-        new(
             AssetType.DiscoFloor,
             Game: null,
             Platform: null,
@@ -125,35 +118,7 @@ public static class EvilHopCodecParityAllowlist
             Game: GameVersion.Ratatouille,
             Platform: null,
             ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetPARS serializes 4 extra bytes before Links on Ratatouille compared to EvilHop ParticleSystemAsset (68 vs 64 bytes)."),
-
-        new(
-            AssetType.Pendulum,
-            Game: GameVersion.Incredibles,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetPEND omits 12 bytes emitted by EvilHop PendulumAsset on Incredibles (160 vs 172 bytes)."),
-
-        new(
-            AssetType.Pendulum,
-            Game: GameVersion.TSSM,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetPEND omits 12 bytes emitted by EvilHop PendulumAsset on TSSM (160 vs 172 bytes)."),
-
-        new(
-            AssetType.Pendulum,
-            Game: GameVersion.ROTU,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetPEND omits 12 bytes emitted by EvilHop PendulumAsset on ROTU (160 vs 172 bytes)."),
-
-        new(
-            AssetType.Pendulum,
-            Game: GameVersion.Ratatouille,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetPEND omits 12 bytes emitted by EvilHop PendulumAsset on Ratatouille (160 vs 172 bytes).")
+            "AssetPARS serializes 4 extra bytes before Links on Ratatouille compared to EvilHop ParticleSystemAsset (68 vs 64 bytes).")
     ];
 
     public static IReadOnlyList<DynamicKindDivergence> DynamicKindDivergences { get; } =
