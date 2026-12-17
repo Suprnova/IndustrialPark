@@ -365,6 +365,13 @@ public class AssetEditorAndToolHardeningTests
                 var ex = Record.Exception(() => DiscordRPCController.SetPresence(idling: false, archiveEditor: null));
                 Assert.Null(ex);
 
+                // SetPresence and GetActiveWindow with null archiveEditors must not throw.
+                DiscordRPCController.archiveEditors = null;
+                Assert.Null(DiscordRPCController.archiveEditors);
+                Assert.Null(Record.Exception(() => DiscordRPCController.SetPresence(idling: false, archiveEditor: null)));
+                Assert.Null(Record.Exception(() => DiscordRPCController.GetActiveWindow()));
+                DiscordRPCController.archiveEditors = new List<ArchiveEditor>();
+
                 // Re-enable #2 without disabling first must dispose prior client & timer.
                 DiscordRPCController.ToggleDiscordRichPresence(true);
                 var secondClient = DiscordRPCController.client;
