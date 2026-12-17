@@ -1,12 +1,16 @@
 using HipHopFile;
+using IndustrialPark.Async;
 using RenderWareFile;
 using RenderWareFile.Sections;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using static HipHopFile.Functions;
 
@@ -15,6 +19,7 @@ namespace IndustrialPark.Archives;
 public static class TextureIOHelper
 {
     public static readonly object locker = new object();
+    private static readonly SemaphoreSlim asyncConverterLock = new(1, 1);
 
     public static string txdGenFolder => Path.Combine(Program.ResourcesFolder, "txdgen_1.0");
     public static string tempGcTxdsDir => Path.Combine(txdGenFolder, "Temp", "txds_gc");
@@ -275,6 +280,200 @@ public static class TextureIOHelper
                 File.Delete(pathToGcTXD);
                 File.Delete(pathToPcTXD);
             }
+        }
+    }
+
+    public static async Task PerformTXDConversionExternalAsync(
+        bool compress = false,
+        bool generateMipmaps = false,
+        string custom_output = null,
+        int waitMilliseconds = 300000,
+        CancellationToken cancellationToken = default)
+    {
+        string ini =
+            "[Main]\r\n" +
+            (custom_output ??
+            $"gameRoot={tempGcTxdsDir}\r\n" +
+            $"outputRoot={tempPcTxdsDir}\r\n" +
+            "targetVersion=VC\r\n" +
+            "targetPlatform=PC\r\n"
+            ) +
+            "clearMipmaps=false\r\n" +
+            $"generateMipmaps={generateMipmaps.ToString().ToLower()}\r\n" +
+            "mipGenMode=default\r\n" +
+            "mipGenMaxLevel=10\r\n" +
+            "improveFiltering=true\r\n" +
+            $"compressTextures={compress.ToString().ToLower()}\r\n" +
+            "compressionQuality=1.0\r\n" +
+            "palRuntimeType=PNGQUANT\r\n" +
+            "dxtRuntimeType=SQUISH\r\n" +
+            "warningLevel=0\r\n" +
+            "ignoreSecureWarnings=true\r\n" +
+            "reconstructIMGArchives=false\r\n" +
+            "fixIncompatibleRasters=true\r\n" +
+            "dxtPackedDecompression=false\r\n" +
+            "imgArchivesCompressed=false\r\n" +
+            "ignoreSerializationRegions=true";
+
+        await File.WriteAllTextAsync(Path.Combine(txdGenFolder, "txdgen.ini"), ini, cancellationToken).ConfigureAwait(false);
+
+        var result = await ExternalProcessRunner.Default.RunAsync(
+            new ExternalProcessRequest(
+                FileName: Path.Combine(txdGenFolder, "txdgen.exe"),
+                WorkingDirectory: txdGenFolder,
+                Timeout: TimeSpan.FromMilliseconds(waitMilliseconds)),
+            cancellationToken).ConfigureAwait(false);
+
+        if (result.ExitCode != 0)
+            throw new IOException($"Texture conversion failed with exit code {result.ExitCode}: {result.StandardError}");
+    }
+
+    public static async Task<List<AssetRecord>> CreateRWTXsFromBitmapsAsync(
+        GameVersion game,
+        Platform platform,
+        List<string> fileNames,
+        bool appendRW3,
+        bool flip,
+        bool mipmaps,
+        bool compress,
+        bool transFix,
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (fileNames.Count == 0)
+            return new List<AssetRecord>();
+
+        await asyncConverterLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (transFix)
+                compress = false;
+
+            List<TextureNative_0015> textureNativeList = new List<TextureNative_0015>();
+            int totalSteps = fileNames.Count + 1;
+
+            for (int index = 0; index < fileNames.Count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                string fileName = fileNames[index];
+                string textureName = Path.GetFileNameWithoutExtension(fileName);
+                progress?.Report(OperationProgress.Create(index, totalSteps, $"Decoding {textureName}..."));
+
+                using Bitmap bitmap = new Bitmap(fileName);
+                List<byte> bitmapData = new List<byte>(bitmap.Width * bitmap.Height * 4);
+
+                if (flip)
+                    bitmap.RotateFlip(RotateFlipType.RotateNoneFlipY);
+
+                for (int j = 0; j < bitmap.Height; j++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    for (int i = 0; i < bitmap.Width; i++)
+                    {
+                        var pixel = bitmap.GetPixel(i, j);
+                        bitmapData.Add(pixel.B);
+                        bitmapData.Add(pixel.G);
+                        bitmapData.Add(pixel.R);
+                        bitmapData.Add(pixel.A);
+                    }
+                }
+
+                textureNativeList.Add(
+                    new TextureNative_0015()
+                    {
+                        textureNativeStruct = new TextureNativeStruct_0001()
+                        {
+                            textureName = textureName + (appendRW3 && game != GameVersion.N100F ? ".RW3" : ""),
+                            alphaName = "",
+                            height = (short)bitmap.Height,
+                            width = (short)bitmap.Width,
+                            mipMapCount = 1,
+                            addressModeU = TextureAddressMode.TEXTUREADDRESSWRAP,
+                            addressModeV = TextureAddressMode.TEXTUREADDRESSWRAP,
+                            filterMode = TextureFilterMode.FILTERLINEAR,
+                            bitDepth = 32,
+                            platformType = TexturePlatformID.PCD3D8,
+                            compression = 0,
+                            hasAlpha = false,
+                            rasterFormatFlags = TextureRasterFormat.RASTER_C8888,
+                            type = 4,
+                            mipMaps = new MipMapEntry[] { new MipMapEntry(bitmapData.Count, bitmapData.ToArray()) },
+                        },
+                        textureNativeExtension = new Extension_0003()
+                    }
+                );
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (!Directory.Exists(tempPcTxdsDir))
+                Directory.CreateDirectory(tempPcTxdsDir);
+            if (!Directory.Exists(tempGcTxdsDir))
+                Directory.CreateDirectory(tempGcTxdsDir);
+
+            var platformText = (platform == Platform.GameCube ? "Gamecube" :
+                platform == Platform.Xbox ? "XBOX" :
+                platform == Platform.PlayStation2 ? "PS2" : "PC");
+
+            try
+            {
+                if (File.Exists(pathToGcTXD))
+                    File.Delete(pathToGcTXD);
+
+                await File.WriteAllBytesAsync(
+                    pathToPcTXD,
+                    ReadFileMethods.ExportRenderWareFile(
+                        new TextureDictionary_0016(textureNativeList),
+                        currentTextureVersion(game, platform)),
+                    cancellationToken).ConfigureAwait(false);
+
+                progress?.Report(OperationProgress.Create(fileNames.Count, totalSteps, "Compressing textures..."));
+
+                await PerformTXDConversionExternalAsync(
+                    compress,
+                    mipmaps,
+                    $"gameRoot={tempPcTxdsDir}\r\n" +
+                    $"outputRoot={tempGcTxdsDir}\r\n" +
+                    "targetVersion=VC\r\n" +
+                    $"targetPlatform={platformText}\r\n",
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                if (!File.Exists(pathToGcTXD))
+                    throw new InvalidDataException("External texture conversion did not produce an output dictionary.");
+
+                List<AssetRecord> records = new List<AssetRecord>();
+
+                foreach (TextureNative_0015 texture in ((TextureDictionary_0016)ReadFileMethods.ReadRenderWareFile(pathToGcTXD)[0]).textureNativeList)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    string sanitizedTexture = game == GameVersion.N100F && appendRW3
+                        ? texture.textureNativeStruct.textureName + ".RW3"
+                        : texture.textureNativeStruct.textureName;
+                    byte[] data = ReadFileMethods.ExportRenderWareFile(
+                        new TextureDictionary_0016(texture),
+                        currentTextureVersion(game, platform));
+                    if (transFix && platform == Platform.GameCube)
+                        data[0x9B] = 0x01;
+
+                    records.Add(new AssetRecord(sanitizedTexture, AssetType.Texture, AssetService.AHDRFlagsFromAssetType(AssetType.Texture), data, game, platform));
+                }
+
+                progress?.Report(OperationProgress.Create(totalSteps, totalSteps, "Done"));
+                return records;
+            }
+            finally
+            {
+                if (File.Exists(pathToGcTXD))
+                    File.Delete(pathToGcTXD);
+                if (File.Exists(pathToPcTXD))
+                    File.Delete(pathToPcTXD);
+            }
+        }
+        finally
+        {
+            asyncConverterLock.Release();
         }
     }
 

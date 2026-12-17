@@ -845,9 +845,40 @@ public partial class MainForm : Form
         }
     }
 
-    private void downloadVgmstreamToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void downloadVgmstreamToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        SoundUtility_vgmstream.DownloadVgmstream();
+        downloadVgmstreamToolStripMenuItem.Enabled = false;
+        using var runner = new IndustrialPark.Async.AsyncOperationRunner();
+        using var progressBar = new ProgressBar("Downloading vgmstream", cancellable: true);
+        progressBar.CancelRequested += (_, _) => runner.Cancel();
+        progressBar.ReportProgress(IndustrialPark.Async.OperationProgress.Indeterminate("Downloading vgmstream..."));
+        progressBar.Show(this);
+
+        try
+        {
+            await runner.RunAsync(
+                async (p, ct) => await SoundUtility_vgmstream.DownloadVgmstreamAsync(p, ct).ConfigureAwait(false),
+                progressBar.CreateProgress(),
+                progressBar.CancellationToken);
+
+            if (!IsDisposed)
+                MessageBox.Show("Downloaded vgmstream successfully.", "vgmstream", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+                MessageBox.Show($"Failed to download vgmstream:\n{ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            if (!progressBar.IsDisposed)
+                progressBar.Close();
+            if (!IsDisposed)
+                downloadVgmstreamToolStripMenuItem.Enabled = true;
+        }
     }
 
     private void ensureAssociationsToolStripMenuItem_Click(object sender, EventArgs e)

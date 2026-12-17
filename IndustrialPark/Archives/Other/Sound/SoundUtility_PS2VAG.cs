@@ -1,25 +1,25 @@
-﻿using System;
-using System.Diagnostics;
+using IndustrialPark.Async;
+using System;
 using System.IO;
-using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace IndustrialPark.SoundUtility;
 
 public static class SoundUtility_PS2VAG
 {
-    private static readonly HttpClient httpClient = new();
-    private static readonly object initializationLock = new();
+    private static readonly SemaphoreSlim initializationLock = new(1, 1);
 
     private static string ps2vagDir => Path.Combine(Program.ResourcesFolder, "PS2VAGTool");
     private static string ps2vagPath => Path.Combine(ps2vagDir, "AIFF2VAG.exe");
 
     private static readonly string ps2vagDownloadUrl = "https://github.com/eurotools/es-ps2-vag-tool/releases/latest/download/AIFF2VAG.exe";
 
+    public static bool IsInstalled() => File.Exists(ps2vagPath);
+
     public static byte[] ConvertSoundToPS2VAG(string fileName, bool looping, int samplerate)
     {
-        string tempDir = null;
-
         try
         {
             if (!SoundUtility_ffmpeg.InitFfmpeg())
@@ -28,117 +28,144 @@ public static class SoundUtility_PS2VAG
             if (!InitPS2VAG())
                 return null;
 
-            tempDir = Path.Combine(Path.GetTempPath(), $"PS2VAGConversion_{Guid.NewGuid():N}");
-            Directory.CreateDirectory(tempDir);
-
-            string wavPath = Path.Combine(tempDir, "input.wav");
-            string vagPath = Path.Combine(tempDir, "input.vag");
-
-            SoundUtility_ffmpeg.ConvertFfmpeg($"-i \"{fileName}\" -ac 1 -ar {samplerate} \"{wavPath}\"");
-
-            if (!File.Exists(wavPath))
-                throw new Exception("FFmpeg did not produce the expected WAV file.");
-
-            ConvertPS2VAG(wavPath, looping);
-
-            if (!File.Exists(vagPath))
-                throw new Exception("PS2 VAG Tool did not produce the expected VAG file.");
-
-            return File.ReadAllBytes(vagPath);
+            return ConvertSoundToPS2VAGAsync(fileName, looping, samplerate).GetAwaiter().GetResult();
         }
         catch (Exception ex)
         {
             MessageBox.Show("Unable to convert sound: " + ex);
             return null;
         }
+    }
+
+    public static async Task<byte[]> ConvertSoundToPS2VAGAsync(
+        string fileName,
+        bool looping,
+        int samplerate,
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        string tempDir = null;
+
+        try
+        {
+            if (!await SoundUtility_ffmpeg.EnsureInstalledAsync(progress, cancellationToken).ConfigureAwait(false))
+                return null;
+
+            if (!await EnsureInstalledAsync(progress, cancellationToken).ConfigureAwait(false))
+                return null;
+
+            tempDir = Path.Combine(Path.GetTempPath(), $"PS2VAGConversion_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+
+            string wavPath = Path.Combine(tempDir, "input.wav");
+            string vagPath = Path.Combine(tempDir, "input.vag");
+
+            await SoundUtility_ffmpeg.ConvertFfmpegAsync(
+                $"-i \"{fileName}\" -ac 1 -ar {samplerate} \"{wavPath}\"",
+                cancellationToken).ConfigureAwait(false);
+
+            if (!File.Exists(wavPath))
+                throw new InvalidOperationException("FFmpeg did not produce the expected WAV file.");
+
+            await ConvertPS2VAGAsync(wavPath, looping, cancellationToken).ConfigureAwait(false);
+
+            if (!File.Exists(vagPath))
+                throw new InvalidOperationException("PS2 VAG Tool did not produce the expected VAG file.");
+
+            return await File.ReadAllBytesAsync(vagPath, cancellationToken).ConfigureAwait(false);
+        }
         finally
         {
-            SoundUtility_ffmpeg.TryDeleteDirectory(tempDir);
+            if (tempDir != null)
+                SoundUtility_ffmpeg.TryDeleteDirectory(tempDir);
         }
     }
 
     private static bool InitPS2VAG()
     {
-        lock (initializationLock)
-        {
-            if (File.Exists(ps2vagPath))
-                return true;
+        if (IsInstalled())
+            return true;
 
-            var result = MessageBox.Show(
-                "PS2 VAG Tool not found. Do you wish to download it?",
-                "PS2 VAG Tool not found",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Error);
+        var result = MessageBox.Show(
+            "PS2 VAG Tool not found. Do you wish to download it?",
+            "PS2 VAG Tool not found",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Error);
 
-            if (result != DialogResult.Yes)
-                return false;
-
-            return DownloadPS2VAGTool();
-        }
-    }
-
-    private static void ConvertPS2VAG(string inPath, bool looping)
-    {
-        using var process = new Process();
-
-        process.StartInfo = new ProcessStartInfo
-        {
-            FileName = ps2vagPath,
-            CreateNoWindow = true,
-            UseShellExecute = false
-        };
-
-        process.StartInfo.ArgumentList.Add(inPath);
-        process.StartInfo.ArgumentList.Add(looping ? "-L" : "-1");
-
-        if (!process.Start())
-            throw new Exception("Unable to start PS2 VAG Tool.");
-
-        process.WaitForExit();
-
-        if (process.ExitCode != 0)
-            throw new Exception($"PS2 VAG Tool exited with code {process.ExitCode}.");
-    }
-
-    private static bool DownloadPS2VAGTool()
-    {
-        string tempPath = ps2vagPath + ".download";
+        if (result != DialogResult.Yes)
+            return false;
 
         try
         {
-            MessageBox.Show("Will begin download of PS2 VAG Tool from GitHub. Please wait as this might take a while.");
-
-            Directory.CreateDirectory(ps2vagDir);
-
-            byte[] data = httpClient.GetByteArrayAsync(ps2vagDownloadUrl)
-                .GetAwaiter()
-                .GetResult();
-
-            if (data.Length == 0)
-                throw new Exception("The downloaded PS2 VAG Tool file is empty.");
-
-            File.WriteAllBytes(tempPath, data);
-            File.Move(tempPath, ps2vagPath, true);
-
-            MessageBox.Show("Downloaded PS2 VAG Tool.");
-
-            return true;
+            DownloadPS2VAGToolAsync().GetAwaiter().GetResult();
+            return IsInstalled();
         }
         catch (Exception ex)
         {
             MessageBox.Show("Unable to download PS2 VAG Tool: " + ex.Message);
             return false;
         }
+    }
+
+    public static async Task<bool> EnsureInstalledAsync(
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (IsInstalled())
+            return true;
+
+        await initializationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (IsInstalled())
+                return true;
+
+            await DownloadPS2VAGToolAsync(progress, cancellationToken).ConfigureAwait(false);
+            return IsInstalled();
+        }
         finally
         {
-            try
-            {
-                if (File.Exists(tempPath))
-                    File.Delete(tempPath);
-            }
-            catch
-            {
-            }
+            initializationLock.Release();
+        }
+    }
+
+    private static async Task ConvertPS2VAGAsync(string inPath, bool looping, CancellationToken cancellationToken)
+    {
+        var result = await ExternalProcessRunner.Default.RunAsync(
+            new ExternalProcessRequest(
+                FileName: ps2vagPath,
+                Arguments: [inPath, looping ? "-L" : "-1"],
+                WorkingDirectory: ps2vagDir),
+            cancellationToken).ConfigureAwait(false);
+
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException($"PS2 VAG Tool exited with code {result.ExitCode}.");
+    }
+
+    public static async Task DownloadPS2VAGToolAsync(
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        string tempPath = ps2vagPath + $".{Guid.NewGuid():N}.download";
+
+        try
+        {
+            Directory.CreateDirectory(ps2vagDir);
+
+            await ExternalProcessRunner.Default.DownloadFileAsync(
+                ps2vagDownloadUrl,
+                tempPath,
+                progress,
+                cancellationToken).ConfigureAwait(false);
+
+            if (!File.Exists(tempPath) || new FileInfo(tempPath).Length == 0)
+                throw new InvalidDataException("The downloaded PS2 VAG Tool file is empty.");
+
+            File.Move(tempPath, ps2vagPath, true);
+        }
+        finally
+        {
+            SoundUtility_ffmpeg.TryDeleteFile(tempPath);
         }
     }
 }

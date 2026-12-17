@@ -1,55 +1,30 @@
-﻿using System;
-using System.Diagnostics;
+using IndustrialPark.Async;
+using System;
 using System.IO;
 using System.IO.Compression;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace IndustrialPark.SoundUtility;
 
 public static class SoundUtility_FMOD
 {
-    private static readonly object initializationLock = new();
+    private static readonly SemaphoreSlim initializationLock = new(1, 1);
 
     private static string fsbankDir => Path.Combine(Program.ResourcesFolder, "FSBank");
     private static string fsbankPath => Path.Combine(fsbankDir, "fsbank.exe");
 
-    private static bool fsbankInitialized = false;
+    public static bool IsInstalled() => File.Exists(fsbankPath);
 
     public static byte[] ConvertSoundToFSB3(string fileName, int frequency, bool forcemono, bool compress)
     {
-        string tempFolder = null;
-
         try
         {
             if (!SoundUtility_ffmpeg.InitFfmpeg())
                 return null;
 
-            if (!InitFSBank())
-                return null;
-
-            tempFolder = Path.Combine(Path.GetTempPath(), $"FSBConversion_{Guid.NewGuid():N}");
-
-            Directory.CreateDirectory(tempFolder);
-
-            string wavPath = Path.Combine(tempFolder, "input.wav");
-            string fsbPath = Path.Combine(tempFolder, "output.fsb");
-            string headerPath = Path.Combine(tempFolder, "output.h");
-            string listPath = Path.Combine(tempFolder, "list.txt");
-
-            // Decode and resample using FFmpeg.
-            SoundUtility_ffmpeg.ConvertFfmpeg($"-i \"{fileName}\" -ac {(forcemono ? "1" : "2")} -ar {frequency} \"{wavPath}\"");
-
-            if (!File.Exists(wavPath))
-                throw new InvalidOperationException("FFmpeg did not produce an output file.");
-
-            File.WriteAllText(listPath, wavPath);
-
-            ConvertFSBank(listPath, fsbPath, compress);
-
-            if (!File.Exists(fsbPath))
-                throw new InvalidOperationException("FSBank did not produce an output file.");
-
-            return File.ReadAllBytes(fsbPath);
+            return ConvertSoundToFSB3Async(fileName, frequency, forcemono, compress).GetAwaiter().GetResult();
         }
         catch (Exception ex)
         {
@@ -61,6 +36,49 @@ public static class SoundUtility_FMOD
 
             return null;
         }
+    }
+
+    public static async Task<byte[]> ConvertSoundToFSB3Async(
+        string fileName,
+        int frequency,
+        bool forcemono,
+        bool compress,
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        string tempFolder = null;
+
+        try
+        {
+            if (!await SoundUtility_ffmpeg.EnsureInstalledAsync(progress, cancellationToken).ConfigureAwait(false))
+                return null;
+
+            if (!await EnsureInstalledAsync(cancellationToken).ConfigureAwait(false))
+                return null;
+
+            tempFolder = Path.Combine(Path.GetTempPath(), $"FSBConversion_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempFolder);
+
+            string wavPath = Path.Combine(tempFolder, "input.wav");
+            string fsbPath = Path.Combine(tempFolder, "output.fsb");
+            string listPath = Path.Combine(tempFolder, "list.txt");
+
+            await SoundUtility_ffmpeg.ConvertFfmpegAsync(
+                $"-i \"{fileName}\" -ac {(forcemono ? "1" : "2")} -ar {frequency} \"{wavPath}\"",
+                cancellationToken).ConfigureAwait(false);
+
+            if (!File.Exists(wavPath))
+                throw new InvalidOperationException("FFmpeg did not produce an output file.");
+
+            await File.WriteAllTextAsync(listPath, wavPath, cancellationToken).ConfigureAwait(false);
+
+            await ConvertFSBankAsync(listPath, fsbPath, compress, cancellationToken).ConfigureAwait(false);
+
+            if (!File.Exists(fsbPath))
+                throw new InvalidOperationException("FSBank did not produce an output file.");
+
+            return await File.ReadAllBytesAsync(fsbPath, cancellationToken).ConfigureAwait(false);
+        }
         finally
         {
             if (tempFolder != null)
@@ -70,31 +88,33 @@ public static class SoundUtility_FMOD
 
     #region FSBank initialization
 
-    private static bool InitFSBank()
+    public static async Task<bool> EnsureInstalledAsync(CancellationToken cancellationToken = default)
     {
-        lock (initializationLock)
+        if (IsInstalled())
+            return true;
+
+        await initializationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            if (fsbankInitialized && File.Exists(fsbankPath))
+            if (IsInstalled())
                 return true;
 
-            if (!File.Exists(fsbankPath))
-            {
-                string archivePath = Path.Combine(Program.ResourcesFolder, "FSBank.zip");
+            string archivePath = Path.Combine(Program.ResourcesFolder, "FSBank.zip");
+            if (!File.Exists(archivePath))
+                throw new FileNotFoundException("FSBank archive was not found.", archivePath);
 
-                if (!File.Exists(archivePath))
-                    throw new FileNotFoundException("FSBank archive was not found.", archivePath);
-
-                Directory.CreateDirectory(fsbankDir);
-
-                ZipFile.ExtractToDirectory(archivePath, fsbankDir, overwriteFiles: true);
-            }
+            Directory.CreateDirectory(fsbankDir);
+            await Task.Run(() => ZipFile.ExtractToDirectory(archivePath, fsbankDir, overwriteFiles: true), cancellationToken)
+                .ConfigureAwait(false);
 
             if (!File.Exists(fsbankPath))
                 throw new InvalidDataException("FSBank.exe was not found after extracting the archive.");
 
-            fsbankInitialized = true;
-
             return true;
+        }
+        finally
+        {
+            initializationLock.Release();
         }
     }
 
@@ -102,31 +122,17 @@ public static class SoundUtility_FMOD
 
     #region FSBank conversion
 
-    private static void ConvertFSBank(string inPath, string outPath, bool compress)
+    private static async Task ConvertFSBankAsync(string inPath, string outPath, bool compress, CancellationToken cancellationToken)
     {
-        using var process = new Process();
+        var result = await ExternalProcessRunner.Default.RunAsync(
+            new ExternalProcessRequest(
+                FileName: fsbankPath,
+                Arguments: ["-o", outPath, inPath, "-p", "gc", "-f", compress ? "gcadpcm" : "pcm", "-h"],
+                WorkingDirectory: fsbankDir),
+            cancellationToken).ConfigureAwait(false);
 
-        process.StartInfo.FileName = fsbankPath;
-        process.StartInfo.CreateNoWindow = true;
-        process.StartInfo.UseShellExecute = false;
-        process.StartInfo.WorkingDirectory = fsbankDir;
-
-        process.StartInfo.ArgumentList.Add("-o");
-        process.StartInfo.ArgumentList.Add(outPath);
-        process.StartInfo.ArgumentList.Add(inPath);
-        process.StartInfo.ArgumentList.Add("-p");
-        process.StartInfo.ArgumentList.Add("gc");
-        process.StartInfo.ArgumentList.Add("-f");
-        process.StartInfo.ArgumentList.Add(compress ? "gcadpcm" : "pcm");
-        process.StartInfo.ArgumentList.Add("-h");
-
-        if (!process.Start())
-            throw new InvalidOperationException("Could not start FSBank.");
-
-        process.WaitForExit();
-
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException($"FSBank exited with error code {process.ExitCode}.");
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException($"FSBank exited with error code {result.ExitCode}.");
     }
 
     #endregion

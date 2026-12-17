@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets;
 using RenderWareFile;
 using RenderWareFile.Sections;
@@ -329,24 +329,66 @@ public static class TextureConverter
         ExportTexturesAsPng(textures, folder);
     }
 
-    private static void ExportTexturesAsPng(IEnumerable<NamedTexture> textures, string folder)
+    public static void ExportTexturesAsPng(
+        IEnumerable<AssetRWTX> assets,
+        string folder,
+        IProgress<IndustrialPark.Async.OperationProgress> progress,
+        System.Threading.CancellationToken cancellationToken) =>
+        ExportTexturesAsPng(
+            assets.Select(asset => new NamedTexture(asset.assetName, asset.Native)).ToList(),
+            folder,
+            progress,
+            cancellationToken);
+
+    private static void ExportTexturesAsPng(
+        IEnumerable<NamedTexture> textures,
+        string folder,
+        IProgress<IndustrialPark.Async.OperationProgress> progress = null,
+        System.Threading.CancellationToken cancellationToken = default)
     {
+        var textureList = textures as IList<NamedTexture> ?? textures.ToList();
+        int total = textureList.Count;
+        int completed = 0;
+
         lock (locker)
         {
             var names = new HashSet<string>();
             var fallback = new List<NamedTexture>();
-            foreach (var texture in textures)
+            foreach (var texture in textureList)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 if (!names.Add(texture.Name))
+                {
+                    completed++;
+                    progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, texture.Name));
                     continue;
+                }
                 var decoded = DecodeNative(texture.Native, false);
                 if (decoded.HasValue)
+                {
                     SavePng(texture.Name, decoded.Value, folder);
+                    completed++;
+                    progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, texture.Name));
+                }
                 else
+                {
                     fallback.Add(texture);
+                }
             }
 
-            DecodeFallback(fallback, false, (name, texture) => SavePng(name, texture, folder));
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (fallback.Count > 0)
+            {
+                DecodeFallback(fallback, false, (name, texture) =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    SavePng(name, texture, folder);
+                    completed++;
+                    progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, name));
+                });
+            }
         }
     }
 

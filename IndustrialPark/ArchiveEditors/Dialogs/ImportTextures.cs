@@ -1,10 +1,12 @@
 using HipHopFile;
 using IndustrialPark.Archives;
+using IndustrialPark.Async;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using static IndustrialPark.Archives.TextureIOHelper;
 
@@ -59,6 +61,103 @@ namespace IndustrialPark.ArchiveEditors
         private void buttonOK_Click(object sender, EventArgs e)
         {
             Close();
+        }
+
+        public static async Task<(List<AssetRecord> Records, bool overwrite)> GetAssetsAsync(GameVersion game, Platform platform, IWin32Window owner = null)
+        {
+            using ImportTextures a = new ImportTextures();
+            if (a.ShowDialog(owner) != DialogResult.OK)
+                return (null, false);
+
+            List<string> filePaths = [.. a.filePaths];
+            bool appendRw3 = a.checkBoxRW3.Checked;
+            bool flip = a.checkBoxFlipTextures.Checked;
+            bool mipmaps = a.checkBoxMipmaps.Checked;
+            bool compress = a.checkBoxCompress.Checked;
+            bool transFix = a.checkBoxTransFix.Checked;
+            bool overwrite = a.checkBoxOverwrite.Checked;
+
+            using var runner = new AsyncOperationRunner();
+            using var progressBar = new ProgressBar("Importing Textures", cancellable: true);
+            progressBar.CancelRequested += (_, _) => runner.Cancel();
+            progressBar.ReportProgress(OperationProgress.Indeterminate("Preparing texture import..."));
+            progressBar.Show(owner);
+
+            try
+            {
+                List<AssetRecord> records = await runner.RunAsync(async (progress, ct) =>
+                {
+                    List<AssetRecord> result = new List<AssetRecord>();
+                    List<string> forBitmap = new List<string>();
+
+                    for (int i = 0; i < filePaths.Count; i++)
+                    {
+                        ct.ThrowIfCancellationRequested();
+
+                        if (Path.GetExtension(filePaths[i]).ToLower().Equals(".rwtex"))
+                        {
+                            progress.Report(OperationProgress.Create(i, filePaths.Count, Path.GetFileName(filePaths[i])));
+                            byte[] rawBytes = await File.ReadAllBytesAsync(filePaths[i], ct).ConfigureAwait(false);
+                            byte[] data = ReadFileMethods.ExportRenderWareFile(
+                                new TextureDictionary_0016(new TextureNative_0015(rawBytes)),
+                                currentTextureVersion(game, platform));
+
+                            string assetName = Path.GetFileNameWithoutExtension(filePaths[i]) + (appendRw3 ? ".RW3" : "");
+                            result.Add(new AssetRecord(assetName, AssetType.Texture, AssetService.AHDRFlagsFromAssetType(AssetType.Texture), data, game, platform));
+                        }
+                        else
+                        {
+                            forBitmap.Add(filePaths[i]);
+                        }
+                    }
+
+                    if (forBitmap.Count > 0)
+                    {
+                        result.AddRange(await CreateRWTXsFromBitmapsAsync(
+                            game,
+                            platform,
+                            forBitmap,
+                            appendRw3,
+                            flip,
+                            mipmaps,
+                            compress,
+                            transFix,
+                            progress,
+                            ct).ConfigureAwait(false));
+                    }
+
+                    if (game == GameVersion.N100F)
+                    {
+                        for (int i = 0; i < result.Count; i++)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            byte[] data = result[i].Data;
+                            FixTextureForScooby(ref data);
+                            if (platform == Platform.GameCube) // TEMP FIX
+                                data[0x8E] = 0x1;
+                            result[i] = result[i] with { Data = data };
+                        }
+                    }
+
+                    return result;
+                }, progressBar.CreateProgress(), progressBar.CancellationToken);
+
+                return (records, overwrite);
+            }
+            catch (OperationCanceledException)
+            {
+                return (null, false);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Unable to import textures: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return (null, false);
+            }
+            finally
+            {
+                if (!progressBar.IsDisposed)
+                    progressBar.Close();
+            }
         }
 
         public static (List<AssetRecord> Records, bool overwrite) GetAssets(GameVersion game, Platform platform)

@@ -1,4 +1,4 @@
-﻿namespace IndustrialPark
+namespace IndustrialPark
 {
     partial class ProgressBar
     {
@@ -6,19 +6,6 @@
         /// Required designer variable.
         /// </summary>
         private System.ComponentModel.IContainer components = null;
-
-        /// <summary>
-        /// Clean up any resources being used.
-        /// </summary>
-        /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing && (components != null))
-            {
-                components.Dispose();
-            }
-            base.Dispose(disposing);
-        }
 
         #region Windows Form Designer generated code
 
@@ -30,11 +17,12 @@
         {
             pBar = new System.Windows.Forms.ProgressBar();
             labelLoading = new System.Windows.Forms.Label();
+            buttonCancel = new System.Windows.Forms.Button();
             SuspendLayout();
             // 
             // pBar
             // 
-            pBar.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right;
+            pBar.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right;
             pBar.Location = new System.Drawing.Point(12, 12);
             pBar.Name = "pBar";
             pBar.Size = new System.Drawing.Size(360, 26);
@@ -42,19 +30,32 @@
             // 
             // labelLoading
             // 
-            labelLoading.AutoSize = true;
-            labelLoading.Location = new System.Drawing.Point(13, 41);
+            labelLoading.AutoEllipsis = true;
+            labelLoading.Location = new System.Drawing.Point(12, 44);
             labelLoading.Margin = new System.Windows.Forms.Padding(4, 0, 4, 0);
             labelLoading.Name = "labelLoading";
-            labelLoading.Size = new System.Drawing.Size(45, 13);
+            labelLoading.Size = new System.Drawing.Size(277, 20);
             labelLoading.TabIndex = 1;
             labelLoading.Text = "Loading";
+            // 
+            // buttonCancel
+            // 
+            buttonCancel.Anchor = System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Right;
+            buttonCancel.Location = new System.Drawing.Point(297, 44);
+            buttonCancel.Name = "buttonCancel";
+            buttonCancel.Size = new System.Drawing.Size(75, 23);
+            buttonCancel.TabIndex = 2;
+            buttonCancel.Text = "Cancel";
+            buttonCancel.UseVisualStyleBackColor = true;
+            buttonCancel.Visible = false;
+            buttonCancel.Click += buttonCancel_Click;
             // 
             // ProgressBar
             // 
             AutoScaleMode = System.Windows.Forms.AutoScaleMode.Inherit;
-            ClientSize = new System.Drawing.Size(384, 61);
+            ClientSize = new System.Drawing.Size(384, 79);
             ControlBox = false;
+            Controls.Add(buttonCancel);
             Controls.Add(labelLoading);
             Controls.Add(pBar);
             FormBorderStyle = System.Windows.Forms.FormBorderStyle.FixedSingle;
@@ -68,7 +69,6 @@
             StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
             Text = "Opening Archive";
             ResumeLayout(false);
-            PerformLayout();
 
         }
 
@@ -76,5 +76,6 @@
 
         private System.Windows.Forms.ProgressBar pBar;
         private System.Windows.Forms.Label labelLoading;
+        private System.Windows.Forms.Button buttonCancel;
     }
 }

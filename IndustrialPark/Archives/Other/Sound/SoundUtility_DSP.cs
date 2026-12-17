@@ -1,27 +1,25 @@
-﻿using System;
+using IndustrialPark.Async;
+using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
-using System.Diagnostics;
-using System.Net.Http;
 
 namespace IndustrialPark.SoundUtility;
 
 public static class SoundUtility_DSP
 {
-    private static readonly HttpClient httpClient = new();
-    private static readonly object initializationLock = new();
+    private static readonly SemaphoreSlim initializationLock = new(1, 1);
 
     private static string vgaudioDir => Path.Combine(Program.ResourcesFolder, "VGAudio");
     private static string vgaudioPath => Path.Combine(vgaudioDir, "VGAudioCli.exe");
 
-    private static bool vgaudioInitialized = false;
-
     private static readonly string vgaudioDownloadUrl = "https://github.com/Thealexbarney/VGAudio/releases/download/v2.2.1/VGAudioCli.exe";
+
+    public static bool IsInstalled() => File.Exists(vgaudioPath);
 
     public static byte[] ConvertSoundToDSP(string fileName, int samplerate)
     {
-        string tempFolder = null;
-
         try
         {
             if (!SoundUtility_ffmpeg.InitFfmpeg())
@@ -30,25 +28,7 @@ public static class SoundUtility_DSP
             if (!InitVGAudio())
                 return null;
 
-            // Create temporary files for this conversion.
-            tempFolder = Path.Combine(Path.GetTempPath(), $"DSPConversion_{Guid.NewGuid():N}");
-
-            Directory.CreateDirectory(tempFolder);
-
-            string wavPath = Path.Combine(tempFolder, "input.wav");
-            string dspPath = Path.Combine(tempFolder, "output.dsp");
-
-            SoundUtility_ffmpeg.ConvertFfmpeg($"-i \"{fileName}\" -ac 1 -ar {samplerate} \"{wavPath}\"");
-
-            if (!File.Exists(wavPath))
-                throw new InvalidOperationException("FFmpeg did not produce an output file.");
-
-            ConvertVGAudio(wavPath, dspPath);
-
-            if (!File.Exists(dspPath))
-                throw new InvalidOperationException("VGAudio did not produce an output file.");
-
-            return File.ReadAllBytes(dspPath);
+            return ConvertSoundToDSPAsync(fileName, samplerate).GetAwaiter().GetResult();
         }
         catch (Exception ex)
         {
@@ -60,10 +40,48 @@ public static class SoundUtility_DSP
 
             return null;
         }
+    }
+
+    public static async Task<byte[]> ConvertSoundToDSPAsync(
+        string fileName,
+        int samplerate,
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        string tempFolder = null;
+
+        try
+        {
+            if (!await SoundUtility_ffmpeg.EnsureInstalledAsync(progress, cancellationToken).ConfigureAwait(false))
+                return null;
+
+            if (!await EnsureInstalledAsync(progress, cancellationToken).ConfigureAwait(false))
+                return null;
+
+            tempFolder = Path.Combine(Path.GetTempPath(), $"DSPConversion_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempFolder);
+
+            string wavPath = Path.Combine(tempFolder, "input.wav");
+            string dspPath = Path.Combine(tempFolder, "output.dsp");
+
+            await SoundUtility_ffmpeg.ConvertFfmpegAsync(
+                $"-i \"{fileName}\" -ac 1 -ar {samplerate} \"{wavPath}\"",
+                cancellationToken).ConfigureAwait(false);
+
+            if (!File.Exists(wavPath))
+                throw new InvalidOperationException("FFmpeg did not produce an output file.");
+
+            await ConvertVGAudioAsync(wavPath, dspPath, cancellationToken).ConfigureAwait(false);
+
+            if (!File.Exists(dspPath))
+                throw new InvalidOperationException("VGAudio did not produce an output file.");
+
+            return await File.ReadAllBytesAsync(dspPath, cancellationToken).ConfigureAwait(false);
+        }
         finally
         {
             if (tempFolder != null)
-               SoundUtility_ffmpeg.TryDeleteDirectory(tempFolder);
+                SoundUtility_ffmpeg.TryDeleteDirectory(tempFolder);
         }
     }
 
@@ -71,98 +89,22 @@ public static class SoundUtility_DSP
 
     private static bool InitVGAudio()
     {
-        lock (initializationLock)
-        {
-            if (vgaudioInitialized && File.Exists(vgaudioPath))
-                return true;
+        if (IsInstalled())
+            return true;
 
-            if (!File.Exists(vgaudioPath))
-            {
-                var result = MessageBox.Show(
-                    "VGAudio not found. Do you wish to download it?",
-                    "VGAudio not found",
-                    MessageBoxButtons.YesNo,
-                    MessageBoxIcon.Question);
+        var result = MessageBox.Show(
+            "VGAudio not found. Do you wish to download it?",
+            "VGAudio not found",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question);
 
-                if (result != DialogResult.Yes)
-                    return false;
-
-                if (!DownloadVGAudio())
-                    return false;
-            }
-
-            vgaudioInitialized = File.Exists(vgaudioPath);
-
-            return vgaudioInitialized;
-        }
-    }
-
-    #endregion
-
-    #region VGAudio conversion
-
-    private static void ConvertVGAudio(string inPath, string outPath)
-    {
-        using var process = new Process();
-
-        process.StartInfo.FileName = vgaudioPath;
-        process.StartInfo.CreateNoWindow = true;
-        process.StartInfo.UseShellExecute = false;
-        process.StartInfo.WorkingDirectory = vgaudioDir;
-
-        process.StartInfo.ArgumentList.Add(inPath);
-        process.StartInfo.ArgumentList.Add(outPath);
-        process.StartInfo.ArgumentList.Add("-f");
-        process.StartInfo.ArgumentList.Add("gcadpcm");
-
-        if (!process.Start())
-            throw new InvalidOperationException(
-                "Could not start VGAudio.");
-
-        process.WaitForExit();
-
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException(
-                $"VGAudio exited with error code {process.ExitCode}.");
-    }
-
-    #endregion
-
-    #region VGAudio download
-
-    private static bool DownloadVGAudio()
-    {
-        string tempPath = vgaudioPath + ".download";
+        if (result != DialogResult.Yes)
+            return false;
 
         try
         {
-            Directory.CreateDirectory(vgaudioDir);
-
-            MessageBox.Show(
-                "Will begin download of VGAudio from GitHub. Please wait as this might take a while.",
-                "Downloading VGAudio",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-
-            var data = httpClient.GetByteArrayAsync(vgaudioDownloadUrl)
-                .GetAwaiter()
-                .GetResult();
-
-            File.WriteAllBytes(tempPath, data);
-
-            if (!File.Exists(tempPath) || new FileInfo(tempPath).Length == 0)
-                throw new InvalidDataException(
-                    "The downloaded VGAudio executable is empty.");
-
-            File.Move(tempPath, vgaudioPath, true);
-
-            MessageBox.Show(
-                "Downloaded VGAudio successfully.",
-                "VGAudio",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-
-            return true;
+            DownloadVGAudioAsync().GetAwaiter().GetResult();
+            return IsInstalled();
         }
         catch (Exception ex)
         {
@@ -171,13 +113,77 @@ public static class SoundUtility_DSP
                 "VGAudio download failed",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
-
             return false;
+        }
+    }
+
+    public static async Task<bool> EnsureInstalledAsync(
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (IsInstalled())
+            return true;
+
+        await initializationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (IsInstalled())
+                return true;
+
+            await DownloadVGAudioAsync(progress, cancellationToken).ConfigureAwait(false);
+            return IsInstalled();
         }
         finally
         {
-            if (File.Exists(tempPath))
-                File.Delete(tempPath);
+            initializationLock.Release();
+        }
+    }
+
+    #endregion
+
+    #region VGAudio conversion
+
+    private static async Task ConvertVGAudioAsync(string inPath, string outPath, CancellationToken cancellationToken)
+    {
+        var result = await ExternalProcessRunner.Default.RunAsync(
+            new ExternalProcessRequest(
+                FileName: vgaudioPath,
+                Arguments: [inPath, outPath, "-f", "gcadpcm"],
+                WorkingDirectory: vgaudioDir),
+            cancellationToken).ConfigureAwait(false);
+
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException($"VGAudio exited with error code {result.ExitCode}.");
+    }
+
+    #endregion
+
+    #region VGAudio download
+
+    public static async Task DownloadVGAudioAsync(
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        string tempPath = vgaudioPath + $".{Guid.NewGuid():N}.download";
+
+        try
+        {
+            Directory.CreateDirectory(vgaudioDir);
+
+            await ExternalProcessRunner.Default.DownloadFileAsync(
+                vgaudioDownloadUrl,
+                tempPath,
+                progress,
+                cancellationToken).ConfigureAwait(false);
+
+            if (!File.Exists(tempPath) || new FileInfo(tempPath).Length == 0)
+                throw new InvalidDataException("The downloaded VGAudio executable is empty.");
+
+            File.Move(tempPath, vgaudioPath, true);
+        }
+        finally
+        {
+            SoundUtility_ffmpeg.TryDeleteFile(tempPath);
         }
     }
 

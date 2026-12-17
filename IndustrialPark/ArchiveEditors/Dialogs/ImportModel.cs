@@ -1,18 +1,210 @@
 using HipHopFile;
+using IndustrialPark.Archives;
+using IndustrialPark.Async;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
-using IndustrialPark.Archives;
 using static IndustrialPark.Models.Assimp_IO;
 
 namespace IndustrialPark.ArchiveEditors;
 
 public partial class ImportModel : Form
 {
+    public static async Task<ImportModelResult> GetImportDataAsync(GameVersion game, Platform platform, IWin32Window owner = null)
+    {
+        using ImportModel a = new ImportModel(game, platform, null);
+        if (a.ShowDialog(owner) != DialogResult.OK || a.filePaths == null || !a.filePaths.Any())
+            return null;
+
+        List<string> filePaths = [.. a.filePaths];
+        AssetType assetType = a.assetType;
+        ImportModelSettings settings = a.GetImportModelSettings();
+        bool splitClump = a.checkBoxSplitClump.Checked;
+        bool overwrite = a.checkBoxOverwrite.Checked;
+        bool generateSimps = a.checkBoxGenSimps.Checked;
+        bool ledgeGrabSimps = a.checkBoxLedgeGrab.Checked;
+        bool piptVColors = a.checkBoxCreatePIPT.Checked;
+        bool visibleSimps = a.checkBoxVisibleSimps.Checked;
+        bool solidSimps = a.checkBoxSolidSimps.Checked;
+
+        using var runner = new AsyncOperationRunner();
+        using var progressBar = new ProgressBar("Importing Models", cancellable: true);
+        progressBar.CancelRequested += (_, _) => runner.Cancel();
+        progressBar.ReportProgress(OperationProgress.Create(0, filePaths.Count, "Preparing model import..."));
+        progressBar.Show(owner);
+
+        var errors = new List<string>();
+        List<List<AssetRecord>> assetCollections;
+
+        try
+        {
+            assetCollections = await runner.RunAsync(async (progress, ct) =>
+            {
+                ReadFileMethods.treatStuffAsByteArray = false;
+                var collections = new List<List<AssetRecord>>();
+
+                for (int i = 0; i < filePaths.Count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+
+                    string filePath = filePaths[i];
+                    string assetName = Path.GetFileNameWithoutExtension(filePath);
+                    progress.Report(OperationProgress.Create(i, filePaths.Count, assetName));
+
+                    if (assetType == AssetType.JSP || assetType == AssetType.Model)
+                    {
+                        try
+                        {
+                            byte[] assetData = Path.GetExtension(filePath).ToLower().Equals(".dff")
+                                ? await File.ReadAllBytesAsync(filePath, ct).ConfigureAwait(false)
+                                : ReadFileMethods.ExportRenderWareFile(CreateDFFFromAssimp(filePath, settings), GetModelRenderWareVersion(game));
+
+                            ct.ThrowIfCancellationRequested();
+
+                            if (assetType == AssetType.JSP)
+                            {
+                                byte[][] clumps = splitClump
+                                    ? SplitClump(assetData).Select(c => ReadFileMethods.ExportRenderWareFile(c, GetModelRenderWareVersion(game))).ToArray()
+                                    : [assetData];
+
+                                var clumpRecords = clumps.Select((data, idx) => new AssetRecord($"{assetName}{idx}", assetType, AssetService.AHDRFlagsFromAssetType(assetType), data, game, platform));
+                                collections.Add([.. clumpRecords]);
+                            }
+                            else
+                            {
+                                collections.Add([new AssetRecord(assetName, assetType, AssetService.AHDRFlagsFromAssetType(assetType), assetData, game, platform)]);
+                            }
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            errors.Add($"Model {assetName} could not be imported:\n{ex.Message}");
+                        }
+                    }
+                    else // BSP
+                    {
+                        assetName += ".bsp";
+                        try
+                        {
+                            byte[] assetData = Path.GetExtension(filePath).ToLower().Equals(".bsp")
+                                ? await File.ReadAllBytesAsync(filePath, ct).ConfigureAwait(false)
+                                : ReadFileMethods.ExportRenderWareFile(CreateBSPFromAssimp(filePath, settings), GetModelRenderWareVersion(game));
+
+                            collections.Add([new AssetRecord(assetName, assetType, AssetService.AHDRFlagsFromAssetType(assetType), assetData, game, platform)]);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            errors.Add($"Model {assetName} could not be imported:\n{ex.Message}");
+                        }
+                    }
+
+                    progress.Report(OperationProgress.Create(i + 1, filePaths.Count, assetName));
+                }
+
+                return collections;
+            }, progressBar.CreateProgress(), progressBar.CancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        finally
+        {
+            if (!progressBar.IsDisposed)
+                progressBar.Close();
+        }
+
+        if (errors.Count > 0)
+        {
+            MessageBox.Show(
+                string.Join("\n\n", errors),
+                "Error Importing Model",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+
+        return new ImportModelResult()
+        {
+            AssetCollections = assetCollections,
+            AssetType = assetType,
+            Overwrite = overwrite,
+            GenerateSimps = generateSimps,
+            LedgeGrabSimps = ledgeGrabSimps,
+            PiptVColors = piptVColors,
+            VisibleSimps = visibleSimps,
+            SolidSimps = solidSimps,
+        };
+    }
+
+    public static async Task<byte[]> GetSingleModelAsync(GameVersion game, Platform platform, AssetType assetType, IWin32Window owner = null)
+    {
+        using ImportModel a = new ImportModel(game, platform, assetType);
+        if (a.ShowDialog(owner) != DialogResult.OK || a.filePaths == null || !a.filePaths.Any())
+            return null;
+
+        string filePath = a.filePaths[0];
+        ImportModelSettings settings = a.GetImportModelSettings();
+
+        using var runner = new AsyncOperationRunner();
+        using var progressBar = new ProgressBar("Importing Model", cancellable: true);
+        progressBar.CancelRequested += (_, _) => runner.Cancel();
+        progressBar.ReportProgress(OperationProgress.Indeterminate($"Converting {Path.GetFileName(filePath)}..."));
+        progressBar.Show(owner);
+
+        try
+        {
+            return await runner.RunAsync(async (_, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                ReadFileMethods.treatStuffAsByteArray = false;
+
+                if (assetType == AssetType.Model || assetType == AssetType.JSP)
+                {
+                    return Path.GetExtension(filePath).ToLower().Equals(".dff")
+                        ? await File.ReadAllBytesAsync(filePath, ct).ConfigureAwait(false)
+                        : ReadFileMethods.ExportRenderWareFile(CreateDFFFromAssimp(filePath, settings), GetModelRenderWareVersion(game));
+                }
+                if (assetType == AssetType.BSP)
+                {
+                    return Path.GetExtension(filePath).ToLower().Equals(".bsp")
+                        ? await File.ReadAllBytesAsync(filePath, ct).ConfigureAwait(false)
+                        : ReadFileMethods.ExportRenderWareFile(CreateBSPFromAssimp(filePath, settings), GetModelRenderWareVersion(game));
+                }
+
+                return null;
+            }, progressBar.CreateProgress(), progressBar.CancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Model could not be imported:\n{ex.Message}",
+                "Error Importing Model",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+            return null;
+        }
+        finally
+        {
+            if (!progressBar.IsDisposed)
+                progressBar.Close();
+        }
+    }
+
     public static ImportModelResult GetImportData(GameVersion game, Platform platform)
     {
         using ImportModel a = new ImportModel(game, platform, null);
