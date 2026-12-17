@@ -137,7 +137,13 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
             DestinationAssetId = new AssetId(linkDest),
             ParamWidgetAssetId = new AssetId(linkWidget),
             CheckAssetId = new AssetId(linkCheck),
-            Params = [new AssetIdParameter(new AssetId(linkParamId))]
+            Params =
+            [
+                new AssetIdParameter(new AssetId(linkParamId)),
+                new FloatParameter(0f),
+                new FloatParameter(0f),
+                new FloatParameter(0f)
+            ]
         });
         var curveHost = AssetHost.FromEvilHop(curve, GameVersion.BFBB, Platform.GameCube);
 
@@ -175,13 +181,21 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         Assert.True(collHost.ReplaceReferences(0x40000002, 0x40000099));
         Assert.Equal(0x40000099u, coll.Entries[0].CollisionModelId.Value);
 
-        // ImmutableArray<AssetId> on TaskBoxDynamicAsset.Stages.
+        // ImmutableArray<AssetId> on TaskBoxDynamicAsset.Stages (EvilHop requires exactly 6 elements).
         var taskBox = new TaskBoxDynamicAsset
         {
             Id = new AssetId(0x10000003),
             Name = "EVIL_TASK",
             TalkBoxId = new AssetId(0x50000001),
-            Stages = [new AssetId(0x50000002), new AssetId(0x50000003)]
+            Stages =
+            [
+                new AssetId(0x50000002),
+                new AssetId(0x50000003),
+                AssetId.None,
+                AssetId.None,
+                AssetId.None,
+                AssetId.None
+            ]
         };
         var taskHost = AssetHost.FromEvilHop(taskBox, GameVersion.BFBB, Platform.GameCube);
         Assert.True(taskHost.HasReference(0x50000002));
@@ -205,13 +219,13 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
     [Fact]
     public void ReferenceQueries_ReplaceReferences_Duplication_AndHierarchy_WorkForEvilHopAndLegacyHosts()
     {
-        var archive = CreateArchive();
+        var archive = CreateArchive(GameVersion.ROTU, Platform.GameCube, autoLayers: false);
         int layer = archive.AddLayer();
 
-        var targetAsset = EvilHopCodecParityFixtures.CreateAsset(AssetType.MorphTarget, GameVersion.BFBB, Platform.GameCube);
-        targetAsset.Name = "TARGET_MORP";
-        targetAsset.Id = new AssetId(new AssetID("TARGET_MORP"));
-        var targetHost = AssetHost.FromEvilHop(targetAsset, GameVersion.BFBB, Platform.GameCube);
+        var targetAsset = EvilHopCodecParityFixtures.CreateAsset(AssetType.CutsceneTable, GameVersion.ROTU, Platform.GameCube);
+        targetAsset.Name = "TARGET_CTOC";
+        targetAsset.Id = new AssetId(new AssetID("TARGET_CTOC"));
+        var targetHost = AssetHost.FromEvilHop(targetAsset, GameVersion.ROTU, Platform.GameCube);
 
         var evilReferencer = new CameraCurveAsset
         {
@@ -219,10 +233,10 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
             Name = "EVIL_CCRV_REF",
             CurveId1 = new AssetId(targetHost.AssetID)
         };
-        var evilRefHost = AssetHost.FromEvilHop(evilReferencer, GameVersion.BFBB, Platform.GameCube);
+        var evilRefHost = AssetHost.FromEvilHop(evilReferencer, GameVersion.ROTU, Platform.GameCube);
 
         var legacyGrup = new AssetGRUP("LEGACY_GRUP") { Items = [evilRefHost.AssetID] };
-        legacyGrup.SetGame(GameVersion.BFBB);
+        legacyGrup.SetGame(GameVersion.ROTU);
 
         archive.AddNewAssetHost(targetHost, layer);
         archive.AddNewAssetHost(evilRefHost, layer);
@@ -348,13 +362,13 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         }
 
         // Coordinator host-typed copy + paste with collision and reference rewriting.
-        var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube, autoLayers: false);
+        var archive = CreateArchive(GameVersion.ROTU, Platform.GameCube, autoLayers: false);
         int layerIndex = archive.AddLayer();
 
-        var target = EvilHopCodecParityFixtures.CreateAsset(AssetType.MorphTarget, GameVersion.BFBB, Platform.GameCube);
-        target.Name = "CLIP_MORP";
-        target.Id = new AssetId(new AssetID("CLIP_MORP"));
-        var targetHost = AssetHost.FromEvilHop(target, GameVersion.BFBB, Platform.GameCube);
+        var target = EvilHopCodecParityFixtures.CreateAsset(AssetType.CutsceneTable, GameVersion.ROTU, Platform.GameCube);
+        target.Name = "CLIP_CTOC";
+        target.Id = new AssetId(new AssetID("CLIP_CTOC"));
+        var targetHost = AssetHost.FromEvilHop(target, GameVersion.ROTU, Platform.GameCube);
 
         var referencer = new CameraCurveAsset
         {
@@ -362,7 +376,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
             Name = "CLIP_CCRV",
             CurveId1 = new AssetId(targetHost.AssetID)
         };
-        var refHost = AssetHost.FromEvilHop(referencer, GameVersion.BFBB, Platform.GameCube);
+        var refHost = AssetHost.FromEvilHop(referencer, GameVersion.ROTU, Platform.GameCube);
 
         archive.AddNewAssetHost(targetHost, layerIndex);
         archive.AddNewAssetHost(refHost, layerIndex);
@@ -379,7 +393,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
             autoLayers: false,
             selectedLayerIndex: layerIndex,
             platform: Platform.GameCube,
-            game: GameVersion.BFBB,
+            game: GameVersion.ROTU,
             updateReferencesOnCopy: true,
             replaceAssetsOnPasteSetting: false,
             containsAsset: archive.ContainsAsset,
@@ -398,7 +412,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
             Vector3.Zero,
             autoLayers: true,
             selectedLayerIndex: -1,
-            GameVersion.BFBB,
+            GameVersion.ROTU,
             Platform.GameCube,
             archive.ContainsAsset);
 
