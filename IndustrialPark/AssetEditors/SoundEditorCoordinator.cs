@@ -1,6 +1,10 @@
+using EvilHop.Assets;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
+using System.Collections.ObjectModel;
+using System.Linq;
+using Asset = IndustrialPark.Assets.Asset;
 
 namespace IndustrialPark.ArchiveEditors
 {
@@ -63,6 +67,58 @@ namespace IndustrialPark.ArchiveEditors
         public static string FormatSoundLength(TimeSpan? duration) =>
             duration.HasValue ? $"Length: {duration.Value:mm\\:ss\\.fff}" : "Length: Unknown";
 
+        public static SoundInfoDisplaySnapshot BuildDisplaySnapshot(AssetHost sndiHost, AssetSound asset)
+        {
+            ArgumentNullException.ThrowIfNull(asset);
+            string sizeText = ArchiveSizeFormatter.FormatSize(asset.Data?.Length ?? 0);
+
+            if (sndiHost == null)
+                return new SoundInfoDisplaySnapshot(null, sizeText, null);
+
+            if (sndiHost.TryGetEvilHopAsset(out SoundInfoAsset evilSndi))
+            {
+                if (sndiHost.Platform == Platform.PlayStation2)
+                {
+                    var entry = EvilHopSoundInfoAdapter.GetPs2Entry(evilSndi, asset.assetID, asset.assetType);
+                    return new SoundInfoDisplaySnapshot(
+                        new SoundInfoPs2Wrapper(entry, asset.Data, asset.assetType == AssetType.StreamingSound),
+                        sizeText,
+                        CalculateSoundDuration(entry));
+                }
+
+                if (sndiHost.Platform == Platform.Xbox)
+                {
+                    var entry = EvilHopSoundInfoAdapter.GetXboxEntry(evilSndi, asset.assetID, asset.assetType);
+                    return new SoundInfoDisplaySnapshot(
+                        new SoundInfoXboxWrapper(entry),
+                        sizeText,
+                        CalculateSoundDuration(entry));
+                }
+
+                if (EvilHopSoundInfoAdapter.IsGcnV1(sndiHost.Game, sndiHost.Platform))
+                {
+                    var entry = EvilHopSoundInfoAdapter.GetGcnV1Entry(evilSndi, asset.assetID, asset.assetType);
+                    return new SoundInfoDisplaySnapshot(
+                        new SoundInfoGcn1Wrapper(entry),
+                        sizeText,
+                        CalculateSoundDuration(entry));
+                }
+
+                if (EvilHopSoundInfoAdapter.IsGcnV2(sndiHost.Game, sndiHost.Platform))
+                {
+                    var entry = EvilHopSoundInfoAdapter.GetGcnV2Entry(evilSndi, asset.assetID);
+                    return new SoundInfoDisplaySnapshot(
+                        entry.Clone(),
+                        ArchiveSizeFormatter.FormatSize(entry.LengthCompressedBytes),
+                        CalculateSoundDuration(entry));
+                }
+
+                return new SoundInfoDisplaySnapshot(null, sizeText, null);
+            }
+
+            return BuildDisplaySnapshot(sndiHost.LegacyAsset, asset);
+        }
+
         public static SoundInfoDisplaySnapshot BuildDisplaySnapshot(Asset sndi, AssetSound asset)
         {
             ArgumentNullException.ThrowIfNull(asset);
@@ -110,6 +166,65 @@ namespace IndustrialPark.ArchiveEditors
             }
         }
 
+        public static void ApplySoundInfoEdit(AssetHost sndiHost, AssetSound asset, object selectedObject)
+        {
+            if (sndiHost == null || asset == null || selectedObject == null)
+                return;
+
+            if (sndiHost.TryGetEvilHopAsset(out SoundInfoAsset evilSndi))
+            {
+                if (sndiHost.Platform == Platform.PlayStation2 && selectedObject is SoundInfoPs2Wrapper ps2Wrapper)
+                {
+                    EvilHopSoundInfoAdapter.SetPs2Entry(evilSndi, ps2Wrapper.Entry, asset.assetType);
+                    asset.Data = ps2Wrapper.SoundData;
+                    sndiHost.NotifyAssetChanged(false);
+                    asset.InvokePropertyChanged(false);
+                }
+                else if (sndiHost.Platform == Platform.Xbox && selectedObject is SoundInfoXboxWrapper xboxWrapper)
+                {
+                    EvilHopSoundInfoAdapter.SetXboxEntry(evilSndi, xboxWrapper.Entry, asset.assetType);
+                    sndiHost.NotifyAssetChanged(false);
+                }
+                else if (EvilHopSoundInfoAdapter.IsGcnV1(sndiHost.Game, sndiHost.Platform) && selectedObject is SoundInfoGcn1Wrapper gcn1Wrapper)
+                {
+                    EvilHopSoundInfoAdapter.SetGcnV1Entry(evilSndi, gcn1Wrapper.Entry, asset.assetType);
+                    sndiHost.NotifyAssetChanged(false);
+                }
+                else if (EvilHopSoundInfoAdapter.IsGcnV2(sndiHost.Game, sndiHost.Platform) && selectedObject is FSB3_SampleHeader sampleHeader)
+                {
+                    EvilHopSoundInfoAdapter.SetGcnV2Entry(evilSndi, sampleHeader);
+                    sndiHost.NotifyAssetChanged(false);
+                }
+                return;
+            }
+
+            if (sndiHost.LegacyAsset != null)
+            {
+                if (sndiHost.LegacyAsset is AssetSNDI_PS2 ps2 && selectedObject is SoundInfoPs2Wrapper ps2Wrapper)
+                {
+                    ps2.SetEntry(ps2Wrapper.Entry, asset.assetType);
+                    asset.Data = ps2Wrapper.SoundData;
+                    sndiHost.NotifyAssetChanged(false);
+                    asset.InvokePropertyChanged(false);
+                }
+                else if (sndiHost.LegacyAsset is AssetSNDI_XBOX xbox && selectedObject is SoundInfoXboxWrapper xboxWrapper)
+                {
+                    xbox.SetEntry(xboxWrapper.Entry, asset.assetType);
+                    sndiHost.NotifyAssetChanged(false);
+                }
+                else if (sndiHost.LegacyAsset is AssetSNDI_GCN_V1 gcn1 && selectedObject is SoundInfoGcn1Wrapper gcn1Wrapper)
+                {
+                    gcn1.SetEntry(gcn1Wrapper.Entry, asset.assetType);
+                    sndiHost.NotifyAssetChanged(false);
+                }
+                else if (sndiHost.LegacyAsset is AssetSNDI_GCN_V2 gcn2 && selectedObject is FSB3_SampleHeader sampleHeader)
+                {
+                    gcn2.SetEntry(sampleHeader);
+                    sndiHost.NotifyAssetChanged(false);
+                }
+            }
+        }
+
         public static void ApplySoundInfoEdit(Asset sndi, AssetSound asset, object selectedObject)
         {
             if (sndi == null || asset == null || selectedObject == null)
@@ -136,6 +251,42 @@ namespace IndustrialPark.ArchiveEditors
             {
                 gcn2.SetEntry(sampleHeader);
                 gcn2.InvokePropertyChanged(false);
+            }
+        }
+
+        public static void ApplyJawData(TableAssetManager tableManager, AssetSound asset, byte[] jawData)
+        {
+            ArgumentNullException.ThrowIfNull(tableManager);
+            ArgumentNullException.ThrowIfNull(asset);
+            ArgumentNullException.ThrowIfNull(jawData);
+
+            AssetHost jawHost = tableManager.GetJAWHost(true);
+            if (jawHost.TryGetEvilHopAsset(out JawDataTableAsset evilJaw))
+            {
+                var existing = evilJaw.Entries.Where(e => e.SoundId.Value == asset.assetID).ToList();
+                foreach (var item in existing)
+                    evilJaw.Entries.Remove(item);
+
+                var entry = new JawDataTableAsset.Entry
+                {
+                    SoundId = new AssetId(asset.assetID)
+                };
+                entry.JawData.Clear();
+                foreach (byte b in jawData)
+                    entry.JawData.Add(b);
+
+                evilJaw.Entries.Add(entry);
+
+                asset.InvokePropertyChanged(false);
+                jawHost.NotifyAssetChanged(false);
+                return;
+            }
+
+            if (jawHost.TryGetLegacyAsset(out AssetJAW legacyJaw))
+            {
+                legacyJaw.AddEntry(jawData, asset.assetID);
+                asset.InvokePropertyChanged(false);
+                jawHost.NotifyAssetChanged(false);
             }
         }
     }

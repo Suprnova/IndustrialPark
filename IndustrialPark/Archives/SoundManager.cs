@@ -1,3 +1,4 @@
+using EvilHop.Assets;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -21,47 +22,48 @@ public class SoundManager
         this.layerRepository = layerRepository;
     }
 
-    private IEnumerable<Asset> SoundInfos => assetRepository.Assets.Where(asset => asset.assetType == AssetType.SoundInfo);
+    private IEnumerable<AssetHost> SoundInfoHosts => assetRepository.Hosts.Where(host => host.AssetType == AssetType.SoundInfo);
+
+    private IEnumerable<AssetHost> JawDataHosts => assetRepository.Hosts.Where(host => host.AssetType == AssetType.JawDataTable);
 
     public void AddToSoundInfo(AssetSound sound)
     {
-        Asset soundInfo;
+        ArgumentNullException.ThrowIfNull(sound);
 
-        if (assetRepository.ContainsType(AssetType.SoundInfo))
+        var tableManager = new TableAssetManager(session, assetRepository, layerRepository);
+        AssetHost soundInfoHost = tableManager.GetSNDIHost(create: true);
+
+        if (soundInfoHost.TryGetEvilHopAsset(out SoundInfoAsset evilSndi))
         {
-            soundInfo = SoundInfos.First();
-        }
-        else
-        {
-            soundInfo = AssetFactory.GenerateTemplate(session.Game, session.Platform, assetRepository.Contains, AssetTemplate.Sound_Info)[0];
-            assetRepository.Add(soundInfo);
-            var layerIndex = layerRepository.GetOrCreateLayerOfType(LayerType.SoundTable);
-            layerRepository.AddAsset(layerIndex, soundInfo.assetID);
+            EvilHopSoundInfoAdapter.AddEntry(evilSndi, session.Game, session.Platform, sound);
+            soundInfoHost.NotifyAssetChanged(false);
+            sound.InvokePropertyChanged(false);
+            return;
         }
 
         byte[] finalData;
 
-        switch (soundInfo)
+        switch (soundInfoHost.LegacyAsset)
         {
             case AssetSNDI_GCN_V1 SNDI_G1:
                 SNDI_G1.AddEntry(sound.Data, sound.assetID, sound.assetType, out finalData);
                 sound.Data = finalData;
 
-                SNDI_G1.InvokePropertyChanged(false);
+                soundInfoHost.NotifyAssetChanged(false);
                 sound.InvokePropertyChanged(false);
                 break;
             case AssetSNDI_GCN_V2 SNDI_G2:
                 SNDI_G2.AddEntry(sound.Data, sound.assetID, sound.assetType);
                 sound.Data = [];
 
-                SNDI_G2.InvokePropertyChanged(false);
+                soundInfoHost.NotifyAssetChanged(false);
                 sound.InvokePropertyChanged(false);
                 break;
             case AssetSNDI_XBOX SNDI_X:
                 SNDI_X.AddEntry(sound.Data, sound.assetID, sound.assetType, out finalData);
                 sound.Data = finalData;
 
-                SNDI_X.InvokePropertyChanged(false);
+                soundInfoHost.NotifyAssetChanged(false);
                 sound.InvokePropertyChanged(false);
                 break;
             case AssetSNDI_PS2 SNDI_P:
@@ -70,7 +72,7 @@ public class SoundManager
                 SNDI_P.AddEntry(data, sound.assetID, sound.assetType, out finalData);
                 sound.Data = finalData;
 
-                SNDI_P.InvokePropertyChanged(false);
+                soundInfoHost.NotifyAssetChanged(false);
                 sound.InvokePropertyChanged(false);
                 break;
             default:
@@ -83,39 +85,72 @@ public class SoundManager
         if (assetType != AssetType.Sound && assetType != AssetType.StreamingSound)
             return;
 
-        var soundInfos = SoundInfos.Where(asset => asset.HasReference(assetID));
-        foreach (Asset a in soundInfos)
-            switch (a)
+        var soundInfoHosts = SoundInfoHosts.Where(host => host.HasReference(assetID)).ToList();
+        foreach (AssetHost host in soundInfoHosts)
+        {
+            if (host.TryGetEvilHopAsset(out SoundInfoAsset evilSndi))
+            {
+                EvilHopSoundInfoAdapter.RemoveEntry(evilSndi, host.Game, host.Platform, assetID, assetType);
+                host.NotifyAssetChanged(false);
+                continue;
+            }
+
+            switch (host.LegacyAsset)
             {
                 case AssetSNDI_GCN_V1 SNDI_G1:
                     SNDI_G1.RemoveEntry(assetID, assetType);
+                    host.NotifyAssetChanged(false);
                     break;
                 case AssetSNDI_GCN_V2 SNDI_G2:
                     SNDI_G2.RemoveEntry(assetID);
+                    host.NotifyAssetChanged(false);
                     break;
                 case AssetSNDI_XBOX SNDI_X:
                     SNDI_X.RemoveEntry(assetID, assetType);
+                    host.NotifyAssetChanged(false);
                     break;
                 case AssetSNDI_PS2 SNDI_P:
                     SNDI_P.RemoveEntry(assetID, assetType);
+                    host.NotifyAssetChanged(false);
                     break;
             }
-        foreach (Asset a in soundInfos)
-            a.InvokePropertyChanged(false);
-        var jawData = assetRepository.Assets.OfType<AssetJAW>().Where(asset => asset.HasReference(assetID));
-        foreach (var jaw in jawData)
+        }
+
+        var jawHosts = JawDataHosts.Where(host => host.HasReference(assetID)).ToList();
+        foreach (AssetHost host in jawHosts)
         {
-            jaw.RemoveEntry(assetID);
-            jaw.InvokePropertyChanged(false);
+            if (host.TryGetEvilHopAsset(out JawDataTableAsset evilJaw))
+            {
+                var toRemove = evilJaw.Entries.Where(e => e.SoundId.Value == assetID).ToList();
+                foreach (var entry in toRemove)
+                    evilJaw.Entries.Remove(entry);
+
+                if (toRemove.Count > 0)
+                    host.NotifyAssetChanged(false);
+            }
+            else if (host.TryGetLegacyAsset(out AssetJAW legacyJaw))
+            {
+                legacyJaw.RemoveEntry(assetID);
+                host.NotifyAssetChanged(false);
+            }
         }
     }
 
     public byte[] GetHeaderFromSoundInfo(uint assetID, AssetType assetType)
     {
-        var soundInfos = SoundInfos.Where(asset => asset.HasReference(assetID));
-        foreach (Asset a in soundInfos)
+        foreach (AssetHost host in SoundInfoHosts)
         {
-            switch (a)
+            if (host.TryGetEvilHopAsset(out SoundInfoAsset evilSndi))
+            {
+                if (EvilHopSoundInfoAdapter.TryGetHeaderBytes(evilSndi, host.Game, host.Platform, assetID, assetType, out byte[] header))
+                    return header;
+                continue;
+            }
+
+            if (host.LegacyAsset == null || !host.LegacyAsset.HasReference(assetID))
+                continue;
+
+            switch (host.LegacyAsset)
             {
                 case AssetSNDI_GCN_V1 SNDI_G1:
                     return SNDI_G1.GetHeader(assetID, assetType);
@@ -133,9 +168,9 @@ public class SoundManager
 
     public byte[] GetCompleteSoundData(uint assetID, AssetType assetType, byte[] previousData)
     {
-        List<byte> file = [.. GetHeaderFromSoundInfo(assetID, assetType), .. previousData];
+        List<byte> file = [.. GetHeaderFromSoundInfo(assetID, assetType), .. (previousData ?? [])];
 
-        if (new string([(char)file[0], (char)file[1], (char)file[2], (char)file[3]]) == "RIFF")
+        if (file.Count >= 8 && new string([(char)file[0], (char)file[1], (char)file[2], (char)file[3]]) == "RIFF")
         {
             byte[] chunkSizeArr = BitConverter.GetBytes(file.Count - 8);
 

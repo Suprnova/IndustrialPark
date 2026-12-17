@@ -610,8 +610,9 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
             tempRoot);
 
         Assert.False(doubledArchive.MultiplyLODT(2.0f));
-        var unchanged = Assert.IsType<AssetLODT>(doubledArchive.GetAsset(doubledLodt.assetID));
-        Assert.Equal(100f, (float)unchanged.Entries[0].MaxDistance, 3);
+        var unchangedHost = doubledArchive.GetHost(doubledLodt.assetID);
+        var unchanged = Assert.IsType<LODTableAsset>(unchangedHost.EvilHopAsset);
+        Assert.Equal(100f, unchanged.Entries[0].NoRenderDistance, 3);
     }
 
     [Fact]

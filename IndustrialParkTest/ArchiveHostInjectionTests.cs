@@ -283,8 +283,9 @@ public class ArchiveHostInjectionTests
 
         archive.SoundManager.AddToSoundInfo(sound);
 
-        var sndi = Assert.IsType<AssetSNDI_PS2>(archive.Assets.Single(a => a.assetType == AssetType.SoundInfo));
-        Assert.True(sndi.HasReference(sound.assetID));
+        var sndiHost = Assert.Single(archive.Hosts, h => h.AssetType == AssetType.SoundInfo);
+        Assert.IsType<EvilHop.Assets.SoundInfoAsset>(sndiHost.EvilHopAsset);
+        Assert.True(sndiHost.HasReference(sound.assetID));
         Assert.Equal(32, sound.Data.Length); // 16 null padding bytes + 16 payload bytes
     }
 

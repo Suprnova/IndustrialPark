@@ -116,6 +116,12 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
         Assert.Contains(AssetType.SceneSettings, EvilHopStoragePolicy.OptInAssetTypes);
         Assert.Contains(AssetType.SlideProperty, EvilHopStoragePolicy.OptInAssetTypes);
         Assert.Contains(AssetType.Subtitles, EvilHopStoragePolicy.OptInAssetTypes);
+        Assert.Contains(AssetType.CollisionTable, EvilHopStoragePolicy.OptInAssetTypes);
+        Assert.Contains(AssetType.JawDataTable, EvilHopStoragePolicy.OptInAssetTypes);
+        Assert.Contains(AssetType.LODTable, EvilHopStoragePolicy.OptInAssetTypes);
+        Assert.Contains(AssetType.PipeInfoTable, EvilHopStoragePolicy.OptInAssetTypes);
+        Assert.Contains(AssetType.SimpleShadowTable, EvilHopStoragePolicy.OptInAssetTypes);
+        Assert.Contains(AssetType.SoundInfo, EvilHopStoragePolicy.OptInAssetTypes);
 
         // Never opt in any KnownLayoutDivergence or KnownEvilHopSerializationLimitation asset type.
         foreach (var entry in EvilHopCodecParityAllowlist.AssetTypeDivergences)
@@ -138,10 +144,8 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
             AssetType.Camera,
             AssetType.SoundFX,
             AssetType.SoundEffect,
-            AssetType.LODTable,
             AssetType.PickupTable,
-            AssetType.PickupTypes,
-            AssetType.SoundInfo
+            AssetType.PickupTypes
         ];
 
         foreach (var excluded in excludedLegacyTypes)

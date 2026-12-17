@@ -1,9 +1,11 @@
 using EvilHop.Assets;
+using EvilHop.Serialization;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using Asset = IndustrialPark.Assets.Asset;
+using EvilAsset = EvilHop.Assets.Asset;
 
 namespace IndustrialPark.Archives;
 
@@ -33,36 +35,103 @@ public class TableAssetManager
         this.layerRepository = layerRepository;
     }
 
-    public AssetPIPT GetPIPT(bool create = false) => (AssetPIPT)GetAssetOfType(AssetType.PipeInfoTable, AssetTemplate.Pipe_Info_Table, create);
+    public AssetHost GetPIPTHost(bool create = false) => GetHostOfType(AssetType.PipeInfoTable, AssetTemplate.Pipe_Info_Table, create);
 
-    public AssetCOLL GetCOLL(bool create = false) => (AssetCOLL)GetAssetOfType(AssetType.CollisionTable, AssetTemplate.Collision_Table, create);
+    public AssetHost GetCOLLHost(bool create = false) => GetHostOfType(AssetType.CollisionTable, AssetTemplate.Collision_Table, create);
 
-    public AssetLODT GetLODT(bool create = false) => (AssetLODT)GetAssetOfType(AssetType.LODTable, AssetTemplate.Level_Of_Detail_Table, create);
+    public AssetHost GetLODTHost(bool create = false) => GetHostOfType(AssetType.LODTable, AssetTemplate.Level_Of_Detail_Table, create);
 
-    public AssetSHDW GetSHDW(bool create = false) => (AssetSHDW)GetAssetOfType(AssetType.SimpleShadowTable, AssetTemplate.Shadow_Table, create);
+    public AssetHost GetSHDWHost(bool create = false) => GetHostOfType(AssetType.SimpleShadowTable, AssetTemplate.Shadow_Table, create);
 
-    public AssetJAW GetJAW(bool create = false) => (AssetJAW)GetAssetOfType(AssetType.JawDataTable, AssetTemplate.Jaw_Data_Table, create);
+    public AssetHost GetJAWHost(bool create = false) => GetHostOfType(AssetType.JawDataTable, AssetTemplate.Jaw_Data_Table, create);
 
-    public Asset GetSNDI(bool create = false) => GetAssetOfType(AssetType.SoundInfo, AssetTemplate.Sound_Info, create);
+    public AssetHost GetSNDIHost(bool create = false) => GetHostOfType(AssetType.SoundInfo, AssetTemplate.Sound_Info, create);
 
-    private Asset GetAssetOfType(AssetType assetType, AssetTemplate assetTemplate, bool create)
+    public AssetHost GetTableHost(AssetType assetType, bool create = false) => assetType switch
     {
-        if (!assetRepository.ContainsType(assetType))
+        AssetType.PipeInfoTable => GetPIPTHost(create),
+        AssetType.CollisionTable => GetCOLLHost(create),
+        AssetType.LODTable => GetLODTHost(create),
+        AssetType.SimpleShadowTable => GetSHDWHost(create),
+        AssetType.JawDataTable => GetJAWHost(create),
+        AssetType.SoundInfo => GetSNDIHost(create),
+        _ => throw new ArgumentOutOfRangeException(nameof(assetType), assetType, "Unsupported table asset type.")
+    };
+
+    public AssetPIPT GetPIPT(bool create = false) => GetPIPTHost(create)?.LegacyAsset as AssetPIPT;
+
+    public AssetCOLL GetCOLL(bool create = false) => GetCOLLHost(create)?.LegacyAsset as AssetCOLL;
+
+    public AssetLODT GetLODT(bool create = false) => GetLODTHost(create)?.LegacyAsset as AssetLODT;
+
+    public AssetSHDW GetSHDW(bool create = false) => GetSHDWHost(create)?.LegacyAsset as AssetSHDW;
+
+    public AssetJAW GetJAW(bool create = false) => GetJAWHost(create)?.LegacyAsset as AssetJAW;
+
+    public Asset GetSNDI(bool create = false) => GetSNDIHost(create)?.LegacyAsset;
+
+    private AssetHost GetHostOfType(AssetType assetType, AssetTemplate assetTemplate, bool create)
+    {
+        var existingHost = assetRepository.Hosts.FirstOrDefault(host => host.AssetType == assetType);
+        if (existingHost != null)
+            return existingHost;
+
+        if (!create)
+            return null;
+
+        var layerType = assetTemplate == AssetTemplate.Sound_Info ? LayerType.SoundTable : LayerType.Default;
+        int layerIndex = layerRepository.GetOrCreateLayerOfType(layerType);
+
+        var templateAsset = AssetFactory.GenerateTemplate(session.Game, session.Platform, assetRepository.Contains, assetTemplate)[0];
+        templateAsset.SetGame(session.Game);
+
+        AssetHost createdHost = CreateTableHost(assetType, templateAsset);
+        assetRepository.AddHost(createdHost);
+        layerRepository.AddAsset(layerIndex, createdHost.AssetID);
+        return createdHost;
+    }
+
+    private AssetHost CreateTableHost(AssetType assetType, Asset templateAsset)
+    {
+        if (EvilHopStoragePolicy.IsOptInAssetType(assetType)
+            && AssetSupport.Of(assetType, session.Game) == SupportState.Typed
+            && TryCreateEvilHopTableAsset(assetType, templateAsset, out EvilAsset evilAsset))
         {
-            if (!create)
-                return null;
-
-            var layerType = assetTemplate == AssetTemplate.Sound_Info ? LayerType.SoundTable : LayerType.Default;
-            int layerIndex = layerRepository.GetOrCreateLayerOfType(layerType);
-
-            var asset = AssetFactory.GenerateTemplate(session.Game, session.Platform, assetRepository.Contains, assetTemplate)[0];
-
-            assetRepository.Add(asset);
-            layerRepository.AddAsset(layerIndex, asset.assetID);
+            return AssetHost.FromEvilHop(
+                evilAsset,
+                session.Game,
+                session.Platform,
+                flags: templateAsset.flags,
+                checksum: templateAsset.checksum,
+                alignment: templateAsset.alignment);
         }
-        return assetRepository.Hosts
-            .FirstOrDefault(host => host.AssetType == assetType && host.LegacyAsset != null)
-            ?.LegacyAsset;
+
+        return AssetHost.FromLegacy(templateAsset, session.Platform, templateAsset.alignment);
+    }
+
+    private static bool TryCreateEvilHopTableAsset(AssetType assetType, Asset templateAsset, out EvilAsset evilAsset)
+    {
+        evilAsset = assetType switch
+        {
+            AssetType.PipeInfoTable => new PipeInfoTableAsset(),
+            AssetType.CollisionTable => new CollisionTableAsset(),
+            AssetType.LODTable => new LODTableAsset(),
+            AssetType.SimpleShadowTable => new SimpleShadowTableAsset(),
+            AssetType.JawDataTable => new JawDataTableAsset(),
+            AssetType.SoundInfo => new SoundInfoAsset(),
+            _ => null
+        };
+
+        if (evilAsset == null)
+            return false;
+
+        evilAsset.Id = new AssetId(templateAsset.assetID);
+        evilAsset.Name = templateAsset.assetName ?? "";
+        evilAsset.FileName = templateAsset.assetFileName ?? "";
+        evilAsset.Physical.Flags = templateAsset.flags;
+        evilAsset.Physical.Checksum = unchecked((uint)templateAsset.checksum);
+        evilAsset.Physical.Alignment = templateAsset.alignment;
+        return true;
     }
 
     public void MergeTableAsset<T, U>(T asset) where T : ITableAsset<T, U>
