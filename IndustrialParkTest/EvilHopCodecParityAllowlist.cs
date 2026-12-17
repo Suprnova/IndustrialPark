@@ -76,14 +76,7 @@ public static class EvilHopCodecParityAllowlist
             Game: null,
             Platform: null,
             ParityDivergenceCategory.KnownEvilHopSerializationLimitation,
-            "EvilHop v0.7.0 CutsceneAsset leaves chunked media data unmodeled; synthetic default CutsceneAsset lacks header/chunk tables required by AssetCSN."),
-
-        new(
-            AssetType.Subtitles,
-            Game: null,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetSUBT writes ByteCount as string-pool length only and forces little-endian subtitle payloads on GameCube, whereas EvilHop SubtitlesAsset includes the 12-byte line descriptors in ByteCount and uses platform endianness.")
+            "EvilHop v0.7.0 CutsceneAsset leaves chunked media data unmodeled; synthetic default CutsceneAsset lacks header/chunk tables required by AssetCSN.")
     ];
 
     public static IReadOnlyList<DynamicKindDivergence> DynamicKindDivergences { get; } =

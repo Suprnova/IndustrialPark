@@ -31,6 +31,7 @@ public static class EvilHopStoragePolicy
         AssetType.CutsceneTable,
         AssetType.OneLiner,
         AssetType.ReactiveAnimation,
+        AssetType.Subtitles,
         AssetType.ThrowableTable,
         AssetType.VillainProperties
     ];

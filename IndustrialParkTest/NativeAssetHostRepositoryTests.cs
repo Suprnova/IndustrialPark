@@ -115,6 +115,7 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
         Assert.Contains(AssetType.MorphTarget, EvilHopStoragePolicy.OptInAssetTypes);
         Assert.Contains(AssetType.SceneSettings, EvilHopStoragePolicy.OptInAssetTypes);
         Assert.Contains(AssetType.SlideProperty, EvilHopStoragePolicy.OptInAssetTypes);
+        Assert.Contains(AssetType.Subtitles, EvilHopStoragePolicy.OptInAssetTypes);
 
         // Never opt in any KnownLayoutDivergence or KnownEvilHopSerializationLimitation asset type.
         foreach (var entry in EvilHopCodecParityAllowlist.AssetTypeDivergences)

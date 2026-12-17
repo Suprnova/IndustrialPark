@@ -1,8 +1,9 @@
 using HipHopFile;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
 using System.IO;
-using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace IndustrialPark.Assets;
@@ -26,19 +27,17 @@ public class SubtitleLine : GenericAssetDataContainer
 
         reader.BaseStream.Position = stringTableStart + offset;
 
-        var text = new StringBuilder();
+        var bytes = new List<byte>();
         long remaining = stringTableLength.HasValue ? stringTableLength.Value - (long)offset : long.MaxValue;
         while (remaining-- > 0)
         {
             byte value = reader.ReadByte();
             if (value == 0)
             {
-                Text = text.ToString();
+                Text = Encoding.Latin1.GetString(CollectionsMarshal.AsSpan(bytes));
                 return;
             }
-            if (value > 0x7F)
-                throw new InvalidDataException("Subtitle text contains a non-ASCII byte.");
-            text.Append((char)value);
+            bytes.Add(value);
         }
         throw new InvalidDataException("Subtitle string is not null-terminated.");
     }
@@ -58,8 +57,7 @@ public class SubtitleLine : GenericAssetDataContainer
 
     internal void WriteText(EndianBinaryWriter writer)
     {
-        foreach (char character in Text)
-            writer.Write((byte)character);
+        writer.Write(Encoding.Latin1.GetBytes(Text ?? ""));
         writer.Write((byte)0);
     }
 
@@ -75,54 +73,57 @@ public class AssetSUBT : BaseAsset
 
     public AssetSUBT(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
     {
-        Endianness oldEndian = reader.endianness;
-        reader.endianness = Endianness.Little;
-        try
-        {
-            int count = reader.ReadUInt16();
-            int stringTableLength = reader.ReadUInt16();
+        int count = reader.ReadUInt16();
+        int byteCount = reader.ReadUInt16();
 
-            long headerTableStart = reader.BaseStream.Position;
-            long stringTableStart = reader.BaseStream.Position + count * 12L;
+        int descriptorBytes = count * 12;
+        if (byteCount < descriptorBytes)
+            throw new InvalidDataException($"Subtitle byte count ({byteCount}) is smaller than descriptor table size ({descriptorBytes}).");
 
-            Lines = new SubtitleLine[count];
-            for (int i = 0; i < Lines.Length; i++)
-            {
-                reader.BaseStream.Position = headerTableStart + i * 12L;
-                Lines[i] = new SubtitleLine(reader, stringTableStart, stringTableLength);
-            }
-        }
-        finally
+        int stringTableLength = byteCount - descriptorBytes;
+        long headerTableStart = reader.BaseStream.Position;
+        long stringTableStart = headerTableStart + descriptorBytes;
+
+        Lines = new SubtitleLine[count];
+        for (int i = 0; i < Lines.Length; i++)
         {
-            reader.endianness = oldEndian;
+            reader.BaseStream.Position = headerTableStart + i * 12L;
+            Lines[i] = new SubtitleLine(reader, stringTableStart, stringTableLength);
         }
     }
 
     public override void Serialize(EndianBinaryWriter writer)
     {
-        ushort stringTableLength = (ushort)Lines.Sum(line => line.Text.Length + 1);
+        var lines = Lines ?? [];
+        var encodedTexts = new byte[lines.Length][];
+        int stringPoolBytes = 0;
+        for (int i = 0; i < lines.Length; i++)
+        {
+            encodedTexts[i] = Encoding.Latin1.GetBytes(lines[i].Text ?? "");
+            stringPoolBytes += encodedTexts[i].Length + 1;
+        }
+
+        int padBytes = (4 - (stringPoolBytes % 4)) % 4;
+        ushort byteCount = (ushort)(lines.Length * 12 + stringPoolBytes + padBytes);
 
         base.Serialize(writer);
 
-        Endianness oldEndian = writer.endianness;
-        writer.endianness = Endianness.Little;
-        try
+        writer.Write((ushort)lines.Length);
+        writer.Write(byteCount);
+
+        uint offset = 0;
+        for (int i = 0; i < lines.Length; i++)
         {
-            writer.Write((ushort)Lines.Length);
-            writer.Write(stringTableLength);
-            uint offset = 0;
-            foreach (var line in Lines)
-            {
-                line.WriteRecord(writer, offset);
-                offset += (uint)line.Text.Length + 1;
-            }
-            foreach (var line in Lines)
-                line.WriteText(writer);
+            lines[i].WriteRecord(writer, offset);
+            offset += (uint)encodedTexts[i].Length + 1;
         }
-        finally
+        for (int i = 0; i < lines.Length; i++)
         {
-            writer.endianness = oldEndian;
+            writer.Write(encodedTexts[i]);
+            writer.Write((byte)0);
         }
+        for (int i = 0; i < padBytes; i++)
+            writer.Write((byte)0);
 
         SerializeLinks(writer);
     }

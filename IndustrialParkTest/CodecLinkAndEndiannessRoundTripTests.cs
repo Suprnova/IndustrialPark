@@ -1,9 +1,16 @@
 #nullable enable
+using EvilHop.Assets;
+using EvilHop.Serialization;
+using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Archives;
+using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
+using Link = IndustrialPark.Assets.Link;
 using System;
 using System.Buffers.Binary;
+using System.IO;
+using System.Text;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -237,6 +244,12 @@ public class CodecLinkAndEndiannessRoundTripTests
         float[] stopTimes = [1.75f, 4.5f];
 
         byte[] initialBytes;
+        int stringPoolBytes = 0;
+        foreach (string text in expectedTexts)
+            stringPoolBytes += Encoding.Latin1.GetByteCount(text) + 1;
+        int padBytes = (4 - (stringPoolBytes % 4)) % 4;
+        ushort expectedByteCount = (ushort)(expectedTexts.Length * 12 + stringPoolBytes + padBytes);
+
         using (var writer = new EndianBinaryWriter(endianness))
         {
             // BaseAsset header in platform endianness
@@ -245,11 +258,9 @@ public class CodecLinkAndEndiannessRoundTripTests
             writer.Write((byte)expectedLinks.Length);
             writer.Write(baseFlags);
 
-            // Subtitle payload in little-endian
-            writer.endianness = Endianness.Little;
+            // Subtitle payload in platform endianness
             writer.Write((ushort)expectedTexts.Length);
-            ushort stringTableLength = (ushort)(expectedTexts[0].Length + 1 + expectedTexts[1].Length + 1);
-            writer.Write(stringTableLength);
+            writer.Write(expectedByteCount);
 
             uint offset = 0;
             for (int i = 0; i < expectedTexts.Length; i++)
@@ -257,17 +268,17 @@ public class CodecLinkAndEndiannessRoundTripTests
                 writer.Write(startTimes[i]);
                 writer.Write(stopTimes[i]);
                 writer.Write(offset);
-                offset += (uint)expectedTexts[i].Length + 1;
+                offset += (uint)Encoding.Latin1.GetByteCount(expectedTexts[i]) + 1;
             }
             foreach (string text in expectedTexts)
             {
-                foreach (char c in text)
-                    writer.Write((byte)c);
+                writer.Write(Encoding.Latin1.GetBytes(text));
                 writer.Write((byte)0);
             }
+            for (int i = 0; i < padBytes; i++)
+                writer.Write((byte)0);
 
             // Trailing links in platform endianness
-            writer.endianness = endianness;
             foreach (var link in expectedLinks)
                 link.Serialize(LinkType.Normal, writer);
 
@@ -312,18 +323,258 @@ public class CodecLinkAndEndiannessRoundTripTests
 
         Assert.Equal(initialBytes, reserialized);
 
-        // Verify platform-endian header and link bytes directly on GameCube
+        int linkTableStart = reserialized.Length - expectedLinks.Length * Link.sizeOfStruct;
+        // Verify 4-byte zero padding immediately before trailing links ("Hello\0World!\0" = 13 bytes -> 3 pad bytes)
+        Assert.Equal(3, padBytes);
+        for (int i = 0; i < padBytes; i++)
+            Assert.Equal((byte)0, reserialized[linkTableStart - padBytes + i]);
+
+        // Verify platform-endian header, payload, and link bytes directly on GameCube
         if (platform == Platform.GameCube)
         {
             Assert.Equal(assetId, BinaryPrimitives.ReadUInt32BigEndian(reserialized.AsSpan(0, 4)));
             Assert.Equal(baseFlags, BinaryPrimitives.ReadUInt16BigEndian(reserialized.AsSpan(6, 2)));
 
-            // Payload count (2) at offset 8..9 remains little-endian
-            Assert.Equal((ushort)2, BinaryPrimitives.ReadUInt16LittleEndian(reserialized.AsSpan(8, 2)));
+            // Payload count (2), full padded byteCount (40), and first line StartTime (0.5f) are big-endian
+            Assert.Equal((ushort)2, BinaryPrimitives.ReadUInt16BigEndian(reserialized.AsSpan(8, 2)));
+            Assert.Equal(expectedByteCount, BinaryPrimitives.ReadUInt16BigEndian(reserialized.AsSpan(10, 2)));
+            Assert.Equal(startTimes[0], BinaryPrimitives.ReadSingleBigEndian(reserialized.AsSpan(12, 4)));
 
             // First link's EventReceiveID (0x0102) at link table start is big-endian
-            int linkTableStart = reserialized.Length - expectedLinks.Length * Link.sizeOfStruct;
             Assert.Equal((ushort)0x0102, BinaryPrimitives.ReadUInt16BigEndian(reserialized.AsSpan(linkTableStart, 2)));
         }
+    }
+
+    [Theory]
+    [InlineData(Platform.GameCube)]
+    [InlineData(Platform.PlayStation2)]
+    public void AssetSUBT_RoundTripsLatin1NonAsciiCharactersAndMatchesEvilHop(Platform platform)
+    {
+        const GameVersion game = GameVersion.Incredibles;
+        Endianness endianness = platform.Endianness();
+
+        var evilSubtitles = new SubtitlesAsset
+        {
+            Id = new AssetId(0x23456789u),
+            Name = "TEST_SUBT_LATIN1",
+            IsEnabled = true
+        };
+        evilSubtitles.Lines.Add(new SubtitlesAsset.Line
+        {
+            StartTime = 0.25f,
+            StopTime = 1.5f,
+            Text = "Café naïve"
+        });
+        evilSubtitles.Lines.Add(new SubtitlesAsset.Line
+        {
+            StartTime = 2.0f,
+            StopTime = 4.25f,
+            Text = "¡Hola, señor! «100°»"
+        });
+
+        var profile = Serializer.Create(game, platform).Profile;
+        byte[] evilBytes = AssetCodec.Write(evilSubtitles, profile);
+
+        var record = new AssetRecord
+        {
+            AssetID = evilSubtitles.Id.Value,
+            AssetKind = new AssetKind(AssetType.Subtitles),
+            Flags = AssetService.AssetFlagsFromAssetType(new AssetKind(AssetType.Subtitles)),
+            AssetName = evilSubtitles.Name,
+            AssetFileName = "",
+            Checksum = 0,
+            Data = evilBytes,
+            Game = game,
+            Platform = platform,
+            FileSize = evilBytes.Length
+        };
+
+        var parsed = Assert.IsType<AssetSUBT>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
+        Assert.Equal(2, parsed.Lines.Length);
+        Assert.Equal("Café naïve", parsed.Lines[0].Text);
+        Assert.Equal("¡Hola, señor! «100°»", parsed.Lines[1].Text);
+
+        byte[] reserialized = parsed.Serialize(endianness);
+        Assert.Equal(evilBytes, reserialized);
+    }
+
+    [Theory]
+    [InlineData(Platform.GameCube, false)]
+    [InlineData(Platform.GameCube, true)]
+    [InlineData(Platform.PlayStation2, false)]
+    [InlineData(Platform.PlayStation2, true)]
+    public void AssetSUBT_RoundTripsZeroLineSubtitlesWithAndWithoutLinks(Platform platform, bool includeLinks)
+    {
+        const GameVersion game = GameVersion.Incredibles;
+        Endianness endianness = platform.Endianness();
+        const uint assetId = 0x3456789Au;
+        Link[] expectedLinks = includeLinks
+            ? [CreateLink(game, 0x0102, 0x0304, 0x11223344u, 0x55667788u, 2.5f)]
+            : [];
+
+        byte[] initialBytes;
+        using (var writer = new EndianBinaryWriter(endianness))
+        {
+            writer.Write(assetId);
+            writer.Write((byte)0);
+            writer.Write((byte)expectedLinks.Length);
+            writer.Write((ushort)0x001D);
+            writer.Write((ushort)0); // count
+            writer.Write((ushort)0); // byteCount
+            foreach (var link in expectedLinks)
+                link.Serialize(LinkType.Normal, writer);
+            initialBytes = writer.ToArray();
+        }
+
+        Assert.Equal(12 + expectedLinks.Length * Link.sizeOfStruct, initialBytes.Length);
+
+        var record = new AssetRecord
+        {
+            AssetID = assetId,
+            AssetKind = new AssetKind(AssetType.Subtitles),
+            Flags = AssetService.AssetFlagsFromAssetType(new AssetKind(AssetType.Subtitles)),
+            AssetName = "TEST_SUBT_EMPTY",
+            AssetFileName = "",
+            Checksum = 0,
+            Data = initialBytes,
+            Game = game,
+            Platform = platform,
+            FileSize = initialBytes.Length
+        };
+
+        var parsed = Assert.IsType<AssetSUBT>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
+        Assert.Empty(parsed.Lines);
+        AssertLinksEqual(expectedLinks, parsed.Links);
+
+        byte[] reserialized = parsed.Serialize(endianness);
+        Assert.Equal(initialBytes, reserialized);
+    }
+
+    [Theory]
+    [InlineData(Platform.GameCube, "abc", 16, 0)] // "abc\0" = 4 bytes (already 4-byte aligned, no extra pad)
+    [InlineData(Platform.PlayStation2, "abc", 16, 0)]
+    [InlineData(Platform.GameCube, "a", 16, 2)]   // "a\0" = 2 bytes -> 2 zero pad bytes
+    [InlineData(Platform.PlayStation2, "a", 16, 2)]
+    public void AssetSUBT_HandlesAlignedAndUnalignedStringPoolsWithoutExtraPadding(
+        Platform platform,
+        string text,
+        ushort expectedByteCount,
+        int expectedPadBytes)
+    {
+        const GameVersion game = GameVersion.Incredibles;
+        Endianness endianness = platform.Endianness();
+
+        var evilSubtitles = new SubtitlesAsset
+        {
+            Id = new AssetId(0x456789ABu),
+            Name = "TEST_SUBT_ALIGN",
+            IsEnabled = true
+        };
+        evilSubtitles.Lines.Add(new SubtitlesAsset.Line
+        {
+            StartTime = 1.0f,
+            StopTime = 2.0f,
+            Text = text
+        });
+
+        var profile = Serializer.Create(game, platform).Profile;
+        byte[] evilBytes = AssetCodec.Write(evilSubtitles, profile);
+
+        var record = new AssetRecord
+        {
+            AssetID = evilSubtitles.Id.Value,
+            AssetKind = new AssetKind(AssetType.Subtitles),
+            Flags = AssetService.AssetFlagsFromAssetType(new AssetKind(AssetType.Subtitles)),
+            AssetName = evilSubtitles.Name,
+            AssetFileName = "",
+            Checksum = 0,
+            Data = evilBytes,
+            Game = game,
+            Platform = platform,
+            FileSize = evilBytes.Length
+        };
+
+        var parsed = Assert.IsType<AssetSUBT>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
+        Assert.Single(parsed.Lines);
+        Assert.Equal(text, parsed.Lines[0].Text);
+
+        byte[] reserialized = parsed.Serialize(endianness);
+        Assert.Equal(evilBytes, reserialized);
+        Assert.Equal(12 + expectedByteCount, reserialized.Length);
+
+        ushort actualByteCount = platform == Platform.GameCube
+            ? BinaryPrimitives.ReadUInt16BigEndian(reserialized.AsSpan(10, 2))
+            : BinaryPrimitives.ReadUInt16LittleEndian(reserialized.AsSpan(10, 2));
+        Assert.Equal(expectedByteCount, actualByteCount);
+
+        for (int i = 0; i < expectedPadBytes; i++)
+            Assert.Equal((byte)0, reserialized[reserialized.Length - expectedPadBytes + i]);
+    }
+
+    [Theory]
+    [InlineData(Platform.GameCube)]
+    [InlineData(Platform.PlayStation2)]
+    public void AssetSUBT_RejectsByteCountSmallerThanDescriptorTable(Platform platform)
+    {
+        Endianness endianness = platform.Endianness();
+        byte[] invalidBytes;
+        using (var writer = new EndianBinaryWriter(endianness))
+        {
+            writer.Write(0x56789ABCu);
+            writer.Write((byte)0);
+            writer.Write((byte)0);
+            writer.Write((ushort)0x001D);
+            writer.Write((ushort)2);  // count = 2 (requires at least 24 descriptor bytes)
+            writer.Write((ushort)12); // invalid byteCount < count * 12
+            invalidBytes = writer.ToArray();
+        }
+
+        var ahdr = new Section_AHDR(
+            0x56789ABCu,
+            HipHopFile.AssetType.Subtitles,
+            AHDRFlags.SOURCE_VIRTUAL,
+            new Section_ADBG(0, "BAD_SUBT_BYTECOUNT", "", 0),
+            invalidBytes,
+            HipHopFileEnumMapper.ToHipHop(GameVersion.Incredibles),
+            HipHopFileEnumMapper.ToHipHop(platform));
+        using var reader = new EndianBinaryReader(invalidBytes, endianness);
+        Assert.Throws<InvalidDataException>(() => new AssetSUBT(ahdr, reader));
+    }
+
+    [Theory]
+    [InlineData(Platform.GameCube)]
+    [InlineData(Platform.PlayStation2)]
+    public void AssetSUBT_RejectsUnterminatedSubtitleString(Platform platform)
+    {
+        Endianness endianness = platform.Endianness();
+        byte[] invalidBytes;
+        using (var writer = new EndianBinaryWriter(endianness))
+        {
+            writer.Write(0x6789ABCDu);
+            writer.Write((byte)0);
+            writer.Write((byte)0);
+            writer.Write((ushort)0x001D);
+            writer.Write((ushort)1);  // count = 1
+            writer.Write((ushort)16); // byteCount = 12 descriptor + 4 string bytes
+            writer.Write(0.5f);
+            writer.Write(1.5f);
+            writer.Write(0u);
+            writer.Write(Encoding.Latin1.GetBytes("ABCD")); // no null terminator within budget
+            invalidBytes = writer.ToArray();
+        }
+
+        var ahdr = new Section_AHDR(
+            0x6789ABCDu,
+            HipHopFile.AssetType.Subtitles,
+            AHDRFlags.SOURCE_VIRTUAL,
+            new Section_ADBG(0, "BAD_SUBT_UNTERM", "", 0),
+            invalidBytes,
+            HipHopFileEnumMapper.ToHipHop(GameVersion.Incredibles),
+            HipHopFileEnumMapper.ToHipHop(platform));
+        using var reader = new EndianBinaryReader(invalidBytes, endianness);
+        Assert.Throws<InvalidDataException>(() => new AssetSUBT(ahdr, reader));
     }
 }
