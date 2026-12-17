@@ -192,11 +192,6 @@ namespace IndustrialPark.Assets
 
         protected static FlagBitmask IntFlagsDescriptor(params string[] flagNames) => FlagsDescriptor(32, flagNames);
 
-        private static FlagBitmask FlagsDescriptor(int bitSize, params string[] flagNames)
-        {
-            var dt = new FlagBitmask(typeof(FlagField));
-            var ff = new FlagField(bitSize, flagNames, dt);
-            return dt.DFD_FromComponent(ff);
-        }
+        private static FlagBitmask FlagsDescriptor(int bitSize, params string[] flagNames) => new FlagBitmask(bitSize, flagNames);
     }
 }

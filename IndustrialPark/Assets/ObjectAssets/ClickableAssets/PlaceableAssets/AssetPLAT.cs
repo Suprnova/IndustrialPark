@@ -309,9 +309,36 @@ namespace IndustrialPark.Assets
             }
         }
 
+        private PlatSpecific_Generic _platformSpecific;
+        private DynamicTypeDescriptor _platformSpecificDescriptor;
+
         [Category(categoryName), DisplayName("Type Settings")]
-        public DynamicTypeDescriptor PlatformSpecificDescriptor => DynamicTypeDescriptor.Create(PlatformSpecific);
+        public DynamicTypeDescriptor PlatformSpecificDescriptor
+        {
+            get
+            {
+                if (_platformSpecific == null)
+                    return null;
+
+                if (_platformSpecificDescriptor == null || !ReferenceEquals(_platformSpecificDescriptor.Component, _platformSpecific))
+                    _platformSpecificDescriptor = DynamicTypeDescriptor.Create(_platformSpecific);
+
+                return _platformSpecificDescriptor;
+            }
+        }
+
         [Browsable(false)]
-        public PlatSpecific_Generic PlatformSpecific { get; set; }
+        public PlatSpecific_Generic PlatformSpecific
+        {
+            get => _platformSpecific;
+            set
+            {
+                if (!ReferenceEquals(_platformSpecific, value))
+                {
+                    _platformSpecific = value;
+                    _platformSpecificDescriptor = null;
+                }
+            }
+        }
     }
 }
