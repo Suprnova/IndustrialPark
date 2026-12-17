@@ -1,4 +1,4 @@
-﻿using IndustrialPark.ArchiveEditors;
+using IndustrialPark.ArchiveEditors;
 using IndustrialParkRandomizer.Helpers;
 using IndustrialParkRandomizer.Properties;
 using Newtonsoft.Json;
@@ -223,7 +223,7 @@ namespace IndustrialPark.Randomizer
                 bool failed = false;
                 try
                 {
-                    message = randomizer.Perform(backupDir, destinationDir, progressBar);
+                    message = randomizer.Perform(backupDir, destinationDir, progressBar, WinFormsRandomizerHost.Instance);
 
                     if (isHmm)
                     {
