@@ -1,0 +1,138 @@
+using IndustrialPark.Assets;
+using Newtonsoft.Json;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+
+namespace IndustrialPark.ArchiveEditors
+{
+    internal readonly record struct LinkEditorLayoutConfig(
+        string SourceEventLabel,
+        string SourceCheckOrFlagsLabel,
+        bool ShowSourceCheckOrFlags,
+        bool ShowEnabledCheckBox,
+        bool ShowTimeNumeric,
+        bool ShowReceiveEventCombo);
+
+    internal static class LinkEditorCoordinator
+    {
+        private static readonly Regex TrailingDigitsRegex = new(@"\d+$", RegexOptions.Compiled);
+
+        internal static LinkEditorLayoutConfig GetLayoutConfig(LinkType linkType) => linkType switch
+        {
+            LinkType.Timed => new LinkEditorLayoutConfig("Time", null, false, false, true, false),
+            LinkType.TimedRotu => new LinkEditorLayoutConfig("Time", null, false, true, true, false),
+            LinkType.Progress => new LinkEditorLayoutConfig("Percent", "Flags", true, false, true, false),
+            _ => new LinkEditorLayoutConfig(null, null, true, false, false, true),
+        };
+
+        internal static AssetID ParseAssetID(string assetName)
+        {
+            if (HexUIntTypeConverter.Legacy)
+                return Convert.ToUInt32(assetName, 16);
+            return HexUIntTypeConverter.AssetIDFromString(assetName);
+        }
+
+        internal static int ParseLinkFlags(string text) => Convert.ToInt32(text);
+
+        internal static float ParseLinkFloatParameter(string text) => float.Parse(text);
+
+        internal static void NormalizePastedLink(Link link, LinkType linkType)
+        {
+            if (linkType == LinkType.Normal)
+            {
+                link.Time = 0;
+                link.Flags = 0;
+            }
+            else
+            {
+                link.EventReceiveID = 0;
+                if (linkType == LinkType.Progress)
+                    link.Flags = 0;
+                else if (linkType == LinkType.TimedRotu)
+                    link.Enabled = true;
+            }
+        }
+
+        internal static Link[] FinalizeLinks(IEnumerable<Link> links, LinkType linkType)
+        {
+            ArgumentNullException.ThrowIfNull(links);
+            if (linkType == LinkType.Timed || linkType == LinkType.TimedRotu)
+                return links.OrderBy(link => link.Time).ToArray();
+            return links.ToArray();
+        }
+
+        internal static string SerializeLinks(IEnumerable<Link> links)
+        {
+            ArgumentNullException.ThrowIfNull(links);
+            return JsonConvert.SerializeObject(links.ToList(), Formatting.Indented);
+        }
+
+        internal static List<Link> DeserializeAndNormalizeLinks(string clipboardText, LinkType linkType)
+        {
+            var links = JsonConvert.DeserializeObject<List<Link>>(clipboardText);
+            if (links == null)
+                throw new InvalidOperationException("Clipboard does not contain valid links.");
+
+            foreach (var link in links)
+                NormalizePastedLink(link, linkType);
+
+            return links;
+        }
+
+        internal static bool ShouldUseHexParameters(Link link, Func<AssetID, string> formatAssetName)
+        {
+            ArgumentNullException.ThrowIfNull(link);
+            ArgumentNullException.ThrowIfNull(formatAssetName);
+
+            return !(formatAssetName(link.Parameter1).StartsWith("0x", StringComparison.Ordinal) &&
+                     formatAssetName(link.Parameter2).StartsWith("0x", StringComparison.Ordinal) &&
+                     formatAssetName(link.Parameter3).StartsWith("0x", StringComparison.Ordinal) &&
+                     formatAssetName(link.Parameter4).StartsWith("0x", StringComparison.Ordinal));
+        }
+
+        internal static (string P1, string P2, string P3, string P4) FormatParameters(
+            Link link,
+            bool hexMode,
+            Func<AssetID, string> formatAssetName)
+        {
+            ArgumentNullException.ThrowIfNull(link);
+            ArgumentNullException.ThrowIfNull(formatAssetName);
+
+            if (hexMode)
+            {
+                return (
+                    formatAssetName(link.Parameter1),
+                    formatAssetName(link.Parameter2),
+                    formatAssetName(link.Parameter3),
+                    formatAssetName(link.Parameter4));
+            }
+
+            return (
+                link.FloatParameter1.ToString("0.0000"),
+                link.FloatParameter2.ToString("0.0000"),
+                link.FloatParameter3.ToString("0.0000"),
+                link.FloatParameter4.ToString("0.0000"));
+        }
+
+        internal static bool TryIncrementSequenceName(string assetName, out string incrementedName)
+        {
+            if (string.IsNullOrEmpty(assetName))
+            {
+                incrementedName = null;
+                return false;
+            }
+
+            var match = TrailingDigitsRegex.Match(assetName);
+            if (match.Success && int.TryParse(match.Value, out int num))
+            {
+                incrementedName = string.Concat(assetName.AsSpan(0, match.Index), (num + 1).ToString($"D{match.Length}"));
+                return true;
+            }
+
+            incrementedName = null;
+            return false;
+        }
+    }
+}

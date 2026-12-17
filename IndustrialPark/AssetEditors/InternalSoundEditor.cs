@@ -21,12 +21,12 @@ namespace IndustrialPark.ArchiveEditors
             RefreshPropertyGrid();
 
             var archive = ae.archive;
-
-            if (archive.Platform == Platform.Xbox || (archive.Platform == Platform.GameCube && archive.Game >= GameVersion.Incredibles && asset.assetType == AssetType.StreamingSound))
+            var capabilities = SoundEditorCoordinator.GetCapabilities(archive.Game, archive.Platform, asset.assetType);
+            if (capabilities.CompressEnabled)
                 compressCheckBox.Enabled = true;
-            if (archive.Platform != Platform.PlayStation2 || (archive.Platform == Platform.PlayStation2 && asset.assetType == AssetType.StreamingSound))
+            if (!capabilities.Ps2LoopingEnabled)
                 checkBoxPS2Looping.Enabled = false;
-            if (archive.Platform == Platform.Xbox || (archive.Platform == Platform.GameCube && archive.Game >= GameVersion.Incredibles))
+            if (capabilities.ForceMonoEnabled)
                 forceMonoCheckBox.Enabled = true;
         }
 
@@ -46,48 +46,10 @@ namespace IndustrialPark.ArchiveEditors
             try
             {
                 var sndi = archiveEditor.archive.TableManager.GetSNDI();
-                soundSizeLabel.Text = ArchiveEditor.ConvertSize(asset.Data?.Length ?? 0);
-                if (sndi == null)
-                {
-                    propertyGridSoundData.SelectedObject = null;
-                    SetSoundLengthLabel(null);
-                    if (!progressCoordinator.IsRunning)
-                        importSoundStatusLabel.Text = "";
-                    propertyGridSoundData.Refresh();
-                    return;
-                }
-                switch (sndi)
-                {
-                    case AssetSNDI_PS2 ps2:
-                        {
-                            var entry = ps2.GetEntry(asset.assetID, asset.assetType);
-                            propertyGridSoundData.SelectedObject = new SoundInfoPs2Wrapper(entry, asset.Data, asset.assetType == AssetType.StreamingSound);
-                            CalculateSoundLength(entry);
-                        }
-                        break;
-                    case AssetSNDI_XBOX xbox:
-                        {
-                            var entry = xbox.GetEntry(asset.assetID, asset.assetType);
-                            propertyGridSoundData.SelectedObject = new SoundInfoXboxWrapper(entry);
-                            CalculateSoundLength(entry);
-                        }
-                        break;
-                    case AssetSNDI_GCN_V1 gcn1:
-                        {
-                            var entry = gcn1.GetEntry(asset.assetID, asset.assetType);
-                            propertyGridSoundData.SelectedObject = new SoundInfoGcn1Wrapper(entry);
-                            CalculateSoundLength(entry);
-                        }
-                        break;
-                    case AssetSNDI_GCN_V2 gcn2:
-                        {
-                            var entry = gcn2.GetEntry(asset.assetID);
-                            soundSizeLabel.Text = ArchiveEditor.ConvertSize(entry.LengthCompressedBytes);
-                            propertyGridSoundData.SelectedObject = entry.Clone();
-                            CalculateSoundLength(entry);
-                        }
-                        break;
-                }
+                var snapshot = SoundEditorCoordinator.BuildDisplaySnapshot(sndi, asset);
+                soundSizeLabel.Text = snapshot.SizeText;
+                propertyGridSoundData.SelectedObject = snapshot.SelectedObject;
+                SetSoundLengthLabel(snapshot.Duration);
                 if (!progressCoordinator.IsRunning)
                     importSoundStatusLabel.Text = "";
             }
@@ -107,31 +69,7 @@ namespace IndustrialPark.ArchiveEditors
             var sndi = archiveEditor.archive.TableManager.GetSNDI();
             using (archiveEditor.BeginTransactionScope())
             {
-                if (sndi != null)
-                {
-                    if (sndi is AssetSNDI_PS2 ps2)
-                    {
-                        ps2.SetEntry(((SoundInfoPs2Wrapper)propertyGridSoundData.SelectedObject).Entry, asset.assetType);
-                        asset.Data = ((SoundInfoPs2Wrapper)propertyGridSoundData.SelectedObject).SoundData;
-                        sndi.InvokePropertyChanged(false);
-                        asset.InvokePropertyChanged(false);
-                    }
-                    else if (sndi is AssetSNDI_XBOX xbox)
-                    {
-                        xbox.SetEntry(((SoundInfoXboxWrapper)propertyGridSoundData.SelectedObject).Entry, asset.assetType);
-                        xbox.InvokePropertyChanged(false);
-                    }
-                    else if (sndi is AssetSNDI_GCN_V1 gcn1)
-                    {
-                        gcn1.SetEntry(((SoundInfoGcn1Wrapper)propertyGridSoundData.SelectedObject).Entry, asset.assetType);
-                        gcn1.InvokePropertyChanged(false);
-                    }
-                    else if (sndi is AssetSNDI_GCN_V2 gcn2)
-                    {
-                        gcn2.SetEntry((FSB3_SampleHeader)propertyGridSoundData.SelectedObject);
-                        gcn2.InvokePropertyChanged(false);
-                    }
-                }
+                SoundEditorCoordinator.ApplySoundInfoEdit(sndi, asset, propertyGridSoundData.SelectedObject);
             }
             SoundUtility_vgmstream.ClearSound();
         }
@@ -215,11 +153,7 @@ namespace IndustrialPark.ArchiveEditors
             var platform = archiveEditor.archive.Platform;
             using SaveFileDialog saveFileDialog = new SaveFileDialog()
             {
-                FileName = asset.assetName + (
-                (platform == Platform.GameCube && asset.game < GameVersion.Incredibles) ? ".DSP" :
-                (platform == Platform.Xbox) ? ".WAV" :
-                (platform == Platform.PlayStation2) ? ".VAG" :
-                ""),
+                FileName = asset.assetName + SoundEditorCoordinator.GetRawExportExtension(asset.game, platform),
                 Filter = "All files|*"
             };
 
@@ -456,54 +390,25 @@ namespace IndustrialPark.ArchiveEditors
         }
 
         internal static int ResolveImportSampleRate(bool forceSampleRate, decimal numericValue) =>
-            forceSampleRate ? (int)numericValue : 0;
+            SoundEditorCoordinator.ResolveImportSampleRate(forceSampleRate, numericValue);
 
-        internal static TimeSpan? TryCalculateDuration(double numerator, double rate)
-        {
-            if (!double.IsFinite(numerator) || !double.IsFinite(rate) || numerator < 0 || rate <= 0)
-                return null;
-
-            double seconds = numerator / rate;
-            if (!double.IsFinite(seconds) || seconds < 0 || seconds > TimeSpan.MaxValue.TotalSeconds)
-                return null;
-
-            return TimeSpan.FromSeconds(seconds);
-        }
+        internal static TimeSpan? TryCalculateDuration(double numerator, double rate) =>
+            SoundEditorCoordinator.TryCalculateDuration(numerator, rate);
 
         internal static TimeSpan? CalculateSoundDuration(EntrySoundInfo_XBOX entry) =>
-            entry == null ? null : TryCalculateDuration(entry.dataSize, entry.nAvgBytesPerSec);
+            SoundEditorCoordinator.CalculateSoundDuration(entry);
 
         internal static TimeSpan? CalculateSoundDuration(EntrySoundInfo_PS2 entry) =>
-            entry == null ? null : TryCalculateDuration((entry.DataSize / 0x10) * 28.0, entry.SampleRate);
+            SoundEditorCoordinator.CalculateSoundDuration(entry);
 
         internal static TimeSpan? CalculateSoundDuration(EntrySoundInfo_GCN_V1 entry) =>
-            entry == null ? null : TryCalculateDuration(entry.num_samples, entry.sample_rate);
+            SoundEditorCoordinator.CalculateSoundDuration(entry);
 
         internal static TimeSpan? CalculateSoundDuration(FSB3_SampleHeader entry) =>
-            entry == null ? null : TryCalculateDuration(entry.LengthSamples, entry.Frequency);
+            SoundEditorCoordinator.CalculateSoundDuration(entry);
 
         internal static string FormatSoundLength(TimeSpan? duration) =>
-            duration.HasValue ? $"Length: {duration.Value:mm\\:ss\\.fff}" : "Length: Unknown";
-
-        private void CalculateSoundLength(EntrySoundInfo_XBOX entry)
-        {
-            SetSoundLengthLabel(CalculateSoundDuration(entry));
-        }
-
-        private void CalculateSoundLength(EntrySoundInfo_PS2 entry)
-        {
-            SetSoundLengthLabel(CalculateSoundDuration(entry));
-        }
-
-        private void CalculateSoundLength(EntrySoundInfo_GCN_V1 entry)
-        {
-            SetSoundLengthLabel(CalculateSoundDuration(entry));
-        }
-
-        private void CalculateSoundLength(FSB3_SampleHeader entry)
-        {
-            SetSoundLengthLabel(CalculateSoundDuration(entry));
-        }
+            SoundEditorCoordinator.FormatSoundLength(duration);
 
         private void SetSoundLengthLabel(TimeSpan? duration)
         {

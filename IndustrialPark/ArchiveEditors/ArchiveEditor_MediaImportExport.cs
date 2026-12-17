@@ -1,0 +1,422 @@
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using IndustrialPark.Async;
+using IndustrialPark.SoundUtility;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace IndustrialPark.ArchiveEditors;
+
+public partial class ArchiveEditor
+{
+    private async void importTexturesToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        if (asyncOperationHost.IsRunning || archive == null)
+            return;
+
+        await asyncOperationHost.RunGuardedAsync(async () =>
+        {
+            var (records, overwrite) = await ImportTextures.GetAssetsAsync(archive.Game, archive.Platform, this);
+
+            if (records != null && !IsDisposed && archive != null)
+            {
+                var (assets, layerIndex, newLayerCreated) = ArchiveEditorLayerAndImportHelper.ExecuteTextureImport(
+                    archive.AutoLayers,
+                    SelectedLayerIndex,
+                    archive.LayerCount,
+                    archive.GetLayerTypeGeneric,
+                    archive.CreateNewTextureLayer,
+                    BeginTransactionScope,
+                    targetLayerIndex => archive.ImportAssets(records, targetLayerIndex, overwrite),
+                    PopulateLayerComboBox,
+                    () => comboBoxLayers.Items.Count,
+                    targetLayerIndex => comboBoxLayers.Items[targetLayerIndex] = archive.LayerToString(targetLayerIndex));
+
+                if (!archive.AutoLayers &&
+                    ArchiveEditorLayerAndImportHelper.TryResolveSafeLayerSelectionIndex(
+                        archive.AutoLayers,
+                        layerIndex,
+                        comboBoxLayers.Items.Count,
+                        out int safeLayerIndex))
+                {
+                    refreshCoordinator.RequestedLayerIndex = safeLayerIndex;
+                    SelectedLayerIndex = safeLayerIndex;
+                }
+
+                OnEditorUpdate();
+                SetSelectedAssets(assets);
+                if (newLayerCreated)
+                    MessageBox.Show("Since your previously selected layer was not a texture layer, a new texture layer was created for the imported textures.", "New Layer Created", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        });
+    }
+
+    private async void exportAllTexturesToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        if (asyncOperationHost.IsRunning)
+            return;
+
+        using var saveFileDialog = new FolderBrowserDialog();
+        if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        var textures = archive.Assets.OfType<AssetRWTX>().ToList();
+        string outputFolder = saveFileDialog.SelectedPath;
+
+        AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
+            "Export All Textures",
+            (progress, ct) =>
+            {
+                TextureConverter.ExportTexturesAsPng(textures, outputFolder, progress, ct);
+                return Task.CompletedTask;
+            },
+            cancellable: true,
+            initialProgress: OperationProgress.Create(0, textures.Count, "Exporting textures..."));
+
+        if (outcome.Error != null && !IsDisposed)
+            MessageBox.Show($"Error exporting textures: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+    }
+
+    private async void exportTxdToolStripMenuItem_Click(object sender, EventArgs e) => await ExportTXDAsync();
+
+    private async void importTxdToolStripMenuItem_Click(object sender, EventArgs e) => await ImportTXDAsync();
+
+    private async void importAsSoundToolStripMenuItem_Click(object sender, EventArgs e) => await ImportSoundsAsync(false, AssetType.Sound);
+
+    private async void importAsSoundStreamToolStripMenuItem_Click(object sender, EventArgs e) => await ImportSoundsAsync(false, AssetType.StreamingSound);
+
+    private async void importRawSoundToolStripMenuItem_Click(object sender, EventArgs e) => await ImportSoundsAsync(true, AssetType.Sound);
+
+    private async void importRawSoundStreamToolStripMenuItem_Click(object sender, EventArgs e) => await ImportSoundsAsync(true, AssetType.StreamingSound);
+
+    private async void exportAllWavToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        if (asyncOperationHost.IsRunning)
+            return;
+
+        if (!archive.ContainsAssetWithType(AssetType.Sound) && !archive.ContainsAssetWithType(AssetType.StreamingSound))
+            return;
+
+        using var saveFileDialog = new FolderBrowserDialog();
+        if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        if (!SoundService.ConfirmVgmstreamToolsOnUiThread())
+            return;
+
+        var soundsToExport = archive.Assets
+            .OfType<AssetSound>()
+            .Select(asset => (asset.assetID, asset.assetName, Data: archive.GetSoundData(asset.assetID, asset.Data)))
+            .ToList();
+        string outputFolder = saveFileDialog.SelectedPath;
+
+        var errors = new List<string>();
+        AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
+            "Export All (Wav)",
+            async (progress, ct) =>
+            {
+                for (int i = 0; i < soundsToExport.Count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+
+                    var item = soundsToExport[i];
+                    progress.Report(OperationProgress.Create(i, soundsToExport.Count, item.assetName));
+
+                    try
+                    {
+                        await SoundUtility_vgmstream.ExportToFileAsync(
+                            item.Data,
+                            Path.Combine(outputFolder, item.assetName + ".wav"),
+                            progress,
+                            ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        errors.Add($"Unable to export [{item.assetID:X8}] {item.assetName}: {ex.Message}");
+                    }
+
+                    progress.Report(OperationProgress.Create(i + 1, soundsToExport.Count, item.assetName));
+                }
+            },
+            cancellable: true,
+            initialProgress: OperationProgress.Create(0, soundsToExport.Count, "Exporting sounds..."));
+
+        if (outcome.Error != null && !IsDisposed)
+            MessageBox.Show($"Error exporting sounds: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        else if (outcome.Succeeded && errors.Count > 0 && !IsDisposed)
+            MessageBox.Show(string.Join("\n", errors), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    }
+
+    private async void exportAllRawToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        if (ioCoordinator.IsRunning || archive == null)
+            return;
+
+        if (!archive.ContainsAssetWithType(AssetType.Sound) && !archive.ContainsAssetWithType(AssetType.StreamingSound))
+            return;
+
+        using var saveFileDialog = new FolderBrowserDialog();
+        if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        Platform platform = archive.Platform;
+        string outputFolder = saveFileDialog.SelectedPath;
+        var soundsToExport = archive.Assets
+            .OfType<AssetWithData>()
+            .Where(asset => asset.assetType == AssetType.Sound || asset.assetType == AssetType.StreamingSound)
+            .Select(asset => (
+                DisplayName: asset.ToString(),
+                FileName: ArchiveEditorMenuStateCoordinator.ResolveRawSoundExportFileName(asset.assetName, platform, asset.game),
+                Data: archive.GetSoundData(asset.assetID, asset.Data)))
+            .ToList();
+
+        var errors = new List<string>();
+        ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
+            "Export All (Raw)",
+            (progress, ct) =>
+            {
+                for (int i = 0; i < soundsToExport.Count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var item = soundsToExport[i];
+                    progress.Report(OperationProgress.Create(i, soundsToExport.Count, item.FileName));
+                    try
+                    {
+                        File.WriteAllBytes(Path.Combine(outputFolder, item.FileName), item.Data);
+                    }
+                    catch (Exception ex)
+                    {
+                        errors.Add($"Unable to export {item.DisplayName}: {ex.Message}");
+                    }
+                    progress.Report(OperationProgress.Create(i + 1, soundsToExport.Count, item.FileName));
+                }
+                return Task.CompletedTask;
+            },
+            cancellable: true,
+            initialProgress: OperationProgress.Create(0, soundsToExport.Count, "Exporting raw sounds..."));
+
+        if (outcome.Error != null && !IsDisposed)
+            MessageBox.Show($"Error exporting raw sounds: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        else if (errors.Count > 0 && !IsDisposed)
+            MessageBox.Show(string.Join("\n", errors), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    }
+
+    private async Task ImportTXDAsync()
+    {
+        if (ioCoordinator.IsRunning || archive == null)
+            return;
+
+        using OpenFileDialog openTXD = new OpenFileDialog() { Filter = "TXD archives|*.txd" };
+        if (openTXD.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        string fileName = openTXD.FileName;
+        GameVersion game = archive.Game;
+        ArchiveIoOutcome<List<AssetRWTX>> outcome = await ioCoordinator.RunAsync(
+            "Import TXD",
+            (_, _) => Task.FromResult(TextureConverter.ImportTXD(fileName, game)),
+            cancellable: false,
+            initialProgress: OperationProgress.Indeterminate($"Importing {Path.GetFileName(fileName)}..."));
+
+        if (!outcome.Executed || outcome.Canceled || IsDisposed || archive == null)
+            return;
+
+        if (outcome.Error != null)
+        {
+            MessageBox.Show($"Error importing TXD: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        using (BeginTransactionScope())
+        {
+            archive.AddMultipleAssets(outcome.Result, SelectedLayerIndex, true);
+        }
+
+        PopulateLayerComboBox();
+        SelectFirstLayer();
+        PopulateAssetListAndComboBox();
+        OnEditorUpdate();
+    }
+
+    private async Task ExportTXDAsync()
+    {
+        if (ioCoordinator.IsRunning || archive == null)
+            return;
+
+        using SaveFileDialog saveTXD = new SaveFileDialog() { Filter = "TXD archives|*.txd" };
+        if (saveTXD.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        string fileName = saveTXD.FileName;
+        var rwtxAssets = archive.Assets.OfType<AssetRWTX>().ToList();
+        var promptCollector = new CollectingPromptService();
+
+        ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
+            "Export TXD",
+            (_, _) =>
+            {
+                TextureConverter.ExportTXD(rwtxAssets, fileName, promptCollector);
+                return Task.CompletedTask;
+            },
+            cancellable: false,
+            initialProgress: OperationProgress.Indeterminate($"Exporting {Path.GetFileName(fileName)}..."));
+
+        if (outcome.Error != null && !IsDisposed)
+            MessageBox.Show($"Error exporting TXD: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        else if (promptCollector.Messages.Count > 0 && !IsDisposed)
+            MessageBox.Show(string.Join("\n", promptCollector.Messages), "Export TXD Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    }
+
+    private async Task ImportSoundsAsync(bool raw, AssetType assetType)
+    {
+        if (asyncOperationHost.IsRunning)
+            return;
+
+        using OpenFileDialog openFile = new OpenFileDialog()
+        {
+            Filter = "Audio files|*",
+            Multiselect = true
+        };
+
+        if (openFile.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        if (!raw && !SoundService.ConfirmRequiredEncodeToolsOnUiThread(archive.Game, archive.Platform))
+            return;
+
+        string[] fileNames = openFile.FileNames;
+        GameVersion game = archive.Game;
+        Platform platform = archive.Platform;
+        bool overwrite = overwriteSoundsOnImportToolStripMenuItem.Checked;
+
+        AsyncOperationOutcome<List<AssetSound>> outcome = await asyncOperationHost.RunWithProgressAsync(
+            "Import Sounds",
+            (progress, ct) => SoundService.CreateSoundsAsync(game, platform, assetType, raw, fileNames, progress, ct),
+            cancellable: true,
+            initialProgress: OperationProgress.Create(0, fileNames.Length, "Importing sounds..."));
+
+        if (outcome.Error != null && !IsDisposed)
+        {
+            MessageBox.Show($"Error importing sounds: {outcome.Error.Message}");
+            return;
+        }
+
+        if (outcome.Succeeded && !IsDisposed && archive != null)
+        {
+            IEnumerable<Asset> assets;
+            using (BeginTransactionScope())
+            {
+                assets = archive.ImportSounds(outcome.Result, overwrite);
+            }
+
+            if (assets.Any())
+            {
+                OnEditorUpdate();
+                if (!archive.AutoLayers)
+                {
+                    int sramLayerIndex = archive.GetOrCreateLayerOfType(LayerType.SRAM);
+                    if (comboBoxLayers.Items.Count != archive.LayerCount)
+                        PopulateLayerComboBox();
+                    if (ArchiveEditorLayerAndImportHelper.TryResolveSafeLayerSelectionIndex(
+                        archive.AutoLayers,
+                        sramLayerIndex,
+                        comboBoxLayers.Items.Count,
+                        out int safeLayerIndex))
+                    {
+                        comboBoxLayers.SelectedIndex = safeLayerIndex;
+                    }
+                }
+                SetSelectedAssets(assets);
+            }
+        }
+    }
+
+    private async void buttonExportRaw_Click(object sender, EventArgs e)
+    {
+        if (ioCoordinator.IsRunning || archive == null || listViewAssets.SelectedItems.Count == 0)
+            return;
+
+        var selected = selectionManager.SelectedHosts.ToList();
+        if (selected.Count == 0)
+            return;
+
+        Platform platform = archive.Platform;
+        if (selected.Count == 1)
+        {
+            var host = selected[0];
+            var assetFileName = ArchiveEditorMenuStateCoordinator.ResolveRawAssetExportFileName(host.AssetName, host.AssetFileName);
+
+            using SaveFileDialog saveFileDialog = new SaveFileDialog()
+            {
+                FileName = assetFileName
+            };
+            if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            string targetFileName = saveFileDialog.FileName;
+            ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
+                "Export Raw Asset",
+                (_, _) =>
+                {
+                    var data = host.ToAssetRecord(archive.Game, platform).Data;
+                    File.WriteAllBytes(targetFileName, data);
+                    return Task.CompletedTask;
+                },
+                cancellable: false,
+                initialProgress: OperationProgress.Indeterminate($"Exporting {assetFileName}..."));
+
+            if (outcome.Error != null && !IsDisposed)
+                MessageBox.Show("Unable to export asset raw data: " + outcome.Error.Message);
+        }
+        else
+        {
+            using FolderBrowserDialog folderBrowserDialog = new FolderBrowserDialog();
+            if (folderBrowserDialog.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            string outputFolder = folderBrowserDialog.SelectedPath;
+            var exportItems = selected.Select(host => (
+                Host: host,
+                FileName: ArchiveEditorMenuStateCoordinator.ResolveRawAssetExportFileName(host.AssetName, host.AssetFileName))).ToList();
+
+            var errors = new List<string>();
+            ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
+                "Export Raw Assets",
+                (progress, ct) =>
+                {
+                    for (int i = 0; i < exportItems.Count; i++)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var item = exportItems[i];
+                        progress.Report(OperationProgress.Create(i, exportItems.Count, item.FileName));
+                        try
+                        {
+                            var data = item.Host.ToAssetRecord(archive.Game, platform).Data;
+                            File.WriteAllBytes(Path.Combine(outputFolder, item.FileName), data);
+                        }
+                        catch (Exception ex)
+                        {
+                            errors.Add($"Unable to export {item.FileName}: {ex.Message}");
+                        }
+                        progress.Report(OperationProgress.Create(i + 1, exportItems.Count, item.FileName));
+                    }
+                    return Task.CompletedTask;
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Create(0, exportItems.Count, "Exporting raw assets..."));
+
+            if (outcome.Error != null && !IsDisposed)
+                MessageBox.Show("Unable to export asset raw data: " + outcome.Error.Message);
+            else if (errors.Count > 0 && !IsDisposed)
+                MessageBox.Show(string.Join("\n", errors), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+}

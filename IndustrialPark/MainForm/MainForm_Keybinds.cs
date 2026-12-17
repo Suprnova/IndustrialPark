@@ -204,36 +204,13 @@ public partial class MainForm
         if (!renderPanel.Focused || renderer.isDrawingUI)
             return;
 
-        if (PressedKeys.Contains(Keys.A) && PressedKeys.Contains(Keys.ControlKey))
-            renderer.Camera.AddYaw(-renderer.TransformScaleFactor);
-        else if (PressedKeys.Contains(Keys.A))
-            renderer.Camera.AddPositionSideways(renderer.TransformScaleFactor);
-        else if (PressedKeys.Contains(Keys.D) && PressedKeys.Contains(Keys.ControlKey))
-            renderer.Camera.AddYaw(renderer.TransformScaleFactor);
-        else if (PressedKeys.Contains(Keys.D))
-            renderer.Camera.AddPositionSideways(-renderer.TransformScaleFactor);
-
-        if (PressedKeys.Contains(Keys.W) && PressedKeys.Contains(Keys.ControlKey))
-            renderer.Camera.AddPitch(-renderer.TransformScaleFactor);
-        else if (PressedKeys.Contains(Keys.W) && PressedKeys.Contains(Keys.ShiftKey))
-            renderer.Camera.AddPositionUp(renderer.TransformScaleFactor);
-        else if (PressedKeys.Contains(Keys.W))
-            renderer.Camera.AddPositionForward(renderer.TransformScaleFactor);
-        else if (PressedKeys.Contains(Keys.S) && PressedKeys.Contains(Keys.ControlKey) && !PressedKeys.Contains(Keys.ShiftKey))
-            renderer.Camera.AddPitch(renderer.TransformScaleFactor);
-        else if (PressedKeys.Contains(Keys.S) && PressedKeys.Contains(Keys.ShiftKey) && !PressedKeys.Contains(Keys.ControlKey))
-            renderer.Camera.AddPositionUp(-renderer.TransformScaleFactor);
-        else if (PressedKeys.Contains(Keys.S) && !PressedKeys.Contains(Keys.ShiftKey) && !PressedKeys.Contains(Keys.ControlKey))
-            renderer.Camera.AddPositionForward(-renderer.TransformScaleFactor);
-
-        if (PressedKeys.Contains(Keys.Q) && PressedKeys.Contains(Keys.ControlKey))
-            renderer.Camera.AddRoll(renderer.TransformScaleFactor);
-        else if (PressedKeys.Contains(Keys.Q))
-            renderer.Camera.AddPositionUp(-renderer.TransformScaleFactor);
-        else if (PressedKeys.Contains(Keys.E) && PressedKeys.Contains(Keys.ControlKey))
-            renderer.Camera.AddRoll(-renderer.TransformScaleFactor);
-        else if (PressedKeys.Contains(Keys.E))
-            renderer.Camera.AddPositionUp(renderer.TransformScaleFactor);
+        var step = MainFormKeybindPresets.ComputeCameraKeyboardStep(PressedKeys, renderer.TransformScaleFactor);
+        if (step.YawDelta != 0f) renderer.Camera.AddYaw(step.YawDelta);
+        if (step.PitchDelta != 0f) renderer.Camera.AddPitch(step.PitchDelta);
+        if (step.RollDelta != 0f) renderer.Camera.AddRoll(step.RollDelta);
+        if (step.ForwardDelta != 0f) renderer.Camera.AddPositionForward(step.ForwardDelta);
+        if (step.SidewaysDelta != 0f) renderer.Camera.AddPositionSideways(step.SidewaysDelta);
+        if (step.UpDelta != 0f) renderer.Camera.AddPositionUp(step.UpDelta);
     }
 
     private HashSet<Keys> PressedKeys => _viewportInput.PressedKeys;
@@ -246,26 +223,20 @@ public partial class MainForm
         _viewportInput.OnKeyDown(e.KeyCode);
         _viewportInput.ReconcileModifiers(e.Modifiers);
 
-        Keys modifiers = e.Modifiers & (Keys.Control | Keys.Shift | Keys.Alt);
-
-        if ((e.KeyCode == Keys.Y && modifiers == Keys.Control) ||
-            (e.KeyCode == Keys.Z && modifiers == (Keys.Control | Keys.Shift)))
+        switch (MainFormKeybindPresets.ClassifyGlobalShortcut(e.KeyCode, e.Modifiers))
         {
-            Program.UndoBuffer.Redo();
-            e.Handled = true;
-            return;
-        }
-        else if (e.KeyCode == Keys.Z && modifiers == Keys.Control)
-        {
-            Program.UndoBuffer.Undo();
-            e.Handled = true;
-            return;
-        }
-        else if (e.KeyCode == Keys.S && modifiers == (Keys.Control | Keys.Shift))
-        {
-            saveAllOpenHIPsToolStripMenuItem.PerformClick();
-            e.Handled = true;
-            return;
+            case GlobalShortcutAction.Redo:
+                Program.UndoBuffer.Redo();
+                e.Handled = true;
+                return;
+            case GlobalShortcutAction.Undo:
+                Program.UndoBuffer.Undo();
+                e.Handled = true;
+                return;
+            case GlobalShortcutAction.SaveAllOpenHips:
+                saveAllOpenHIPsToolStripMenuItem.PerformClick();
+                e.Handled = true;
+                return;
         }
 
         if (!renderPanel.Focused)
@@ -279,25 +250,12 @@ public partial class MainForm
         }
 
         // Open archive editors with ctrl and 1-9
-        if (PressedKeys.Contains(Keys.ControlKey))
+        var archiveIndices = MainFormKeybindPresets.ResolveCtrlNumberArchiveIndices(PressedKeys, ArchiveEditors.Count);
+        if (archiveIndices.Count > 0)
         {
-            // in enum, Keys.D1 through Keys.D9 are numbers 49 to 57.
-            int numberKeyOffset = 49;
-            var editorsToShow = new List<ArchiveEditor>();
-
-            foreach (var item in PressedKeys)
-            {
-                if ((int)item >= numberKeyOffset
-                    && (int)item <= numberKeyOffset + 8
-                    && (int)item - numberKeyOffset < ArchiveEditors.Count)
-                {
-                    editorsToShow.Add(ArchiveEditors[(int)item - numberKeyOffset]);
-                    e.Handled = true;
-                }
-            }
-
-            foreach (var ae in editorsToShow)
-                Program.ArchiveManager.ShowArchiveEditor(ae, this);
+            e.Handled = true;
+            foreach (int index in archiveIndices)
+                Program.ArchiveManager.ShowArchiveEditor(ArchiveEditors[index], this);
         }
     }
 
@@ -504,95 +462,9 @@ public partial class MainForm
         }
     }
 
-    public static readonly List<(KeyboardAction Action, KeyBinding Binding)> IpPresetBindings = new()
-    {
-        (KeyboardAction.Copy, new KeyBinding(Keys.C, Keys.Control)),
-        (KeyboardAction.Copy, new KeyBinding(Keys.C, Keys.Control | Keys.Shift)),
-        (KeyboardAction.Paste, new KeyBinding(Keys.V, Keys.Control)),
-        (KeyboardAction.Delete, new KeyBinding(Keys.Delete)),
-        (KeyboardAction.NewArchiveEditor, new KeyBinding(Keys.N, Keys.Control)),
-        (KeyboardAction.OpenLevel, new KeyBinding(Keys.O, Keys.Control)),
+    public static List<(KeyboardAction Action, KeyBinding Binding)> IpPresetBindings => MainFormKeybindPresets.PresetBindings;
 
-        (KeyboardAction.None, new KeyBinding(Keys.W)),
-        (KeyboardAction.None, new KeyBinding(Keys.A)),
-        (KeyboardAction.None, new KeyBinding(Keys.S)),
-        (KeyboardAction.None, new KeyBinding(Keys.D)),
-        (KeyboardAction.None, new KeyBinding(Keys.E)),
-        (KeyboardAction.None, new KeyBinding(Keys.Q)),
-        (KeyboardAction.None, new KeyBinding(Keys.W, Keys.Control)),
-        (KeyboardAction.None, new KeyBinding(Keys.A, Keys.Control)),
-        (KeyboardAction.None, new KeyBinding(Keys.S, Keys.Control)),
-        (KeyboardAction.None, new KeyBinding(Keys.D, Keys.Control)),
-        (KeyboardAction.None, new KeyBinding(Keys.E, Keys.Control)),
-        (KeyboardAction.None, new KeyBinding(Keys.Q, Keys.Control)),
-        (KeyboardAction.None, new KeyBinding(Keys.W, Keys.Shift)),
-        (KeyboardAction.None, new KeyBinding(Keys.A, Keys.Shift)),
-        (KeyboardAction.None, new KeyBinding(Keys.S, Keys.Shift)),
-        (KeyboardAction.None, new KeyBinding(Keys.D, Keys.Shift)),
+    public static List<(KeyboardAction Action, KeyBinding Binding)> IpModernBindings => MainFormKeybindPresets.CreateModernBindings();
 
-        (KeyboardAction.None, new KeyBinding(Keys.Z, Keys.Control)),
-        (KeyboardAction.None, new KeyBinding(Keys.Z, Keys.Control | Keys.Shift)),
-        (KeyboardAction.None, new KeyBinding(Keys.Y, Keys.Control)),
-        (KeyboardAction.None, new KeyBinding(Keys.S, Keys.Control | Keys.Shift)),
-    };
-
-    public static List<(KeyboardAction Action, KeyBinding Binding)> IpModernBindings =>
-    [
-        (KeyboardAction.SnapToGrid, new KeyBinding(Keys.X)),
-        (KeyboardAction.SelectPreviousTemplate, new KeyBinding(Keys.Oemcomma)),
-        (KeyboardAction.SelectNextTemplate, new KeyBinding(Keys.OemPeriod)),
-        (KeyboardAction.OpenHeaderEditor, new KeyBinding(Keys.H, Keys.Control)),
-        (KeyboardAction.OpenInternalEditors, new KeyBinding(Keys.G, Keys.Control)),
-        (KeyboardAction.OpenSelectedAssetArchiveEditor, new KeyBinding(Keys.G, Keys.Alt)),
-        (KeyboardAction.CloseMostForms, new KeyBinding(Keys.H, Keys.Control | Keys.Shift)),
-        (KeyboardAction.HideSelectedAssets, new KeyBinding(Keys.H)),
-        (KeyboardAction.UnhideAllAssets, new KeyBinding(Keys.H, Keys.Alt)),
-        (KeyboardAction.DropSelectedAssets, new KeyBinding(Keys.B, Keys.Control)),
-        (KeyboardAction.CycleGizmoMode, new KeyBinding(Keys.Tab)),
-        (KeyboardAction.ToggleCulling, new KeyBinding(Keys.C)),
-        (KeyboardAction.ToggleFog, new KeyBinding(Keys.F)),
-        (KeyboardAction.ToggleWireframe, new KeyBinding(Keys.Y)),
-        (KeyboardAction.ToggleHideInvisibleMeshes, new KeyBinding(Keys.I)),
-        (KeyboardAction.ToggleLightKit, new KeyBinding(Keys.L)),
-        (KeyboardAction.ToggleVertexColors, new KeyBinding(Keys.V)),
-        (KeyboardAction.ToggleUIMode, new KeyBinding(Keys.U)),
-        (KeyboardAction.ToggleMovementPreview, new KeyBinding(Keys.M)),
-        (KeyboardAction.ToggleMouseMode, new KeyBinding(Keys.Z)),
-        (KeyboardAction.ToggleTextures, new KeyBinding(Keys.T)),
-        (KeyboardAction.ResetCamera, new KeyBinding(Keys.R)),
-        (KeyboardAction.ResetRoll, new KeyBinding(Keys.R, Keys.Control)),
-        (KeyboardAction.DecreaseCameraSpeed, new KeyBinding(Keys.D1)),
-        (KeyboardAction.IncreaseCameraSpeed, new KeyBinding(Keys.D2)),
-        (KeyboardAction.DecreaseRotationSpeed, new KeyBinding(Keys.D3)),
-        (KeyboardAction.IncreaseRotationSpeed, new KeyBinding(Keys.D4)),
-        (KeyboardAction.ViewControls, new KeyBinding(Keys.F1)),
-        (KeyboardAction.ViewConfig, new KeyBinding(Keys.F2)),
-        (KeyboardAction.ViewAbout, new KeyBinding(Keys.F3)),
-        (KeyboardAction.SaveAllOpenHIPs, new KeyBinding(Keys.F4)),
-        (KeyboardAction.RunGame, new KeyBinding(Keys.F5)),
-        (KeyboardAction.BuildAndRunPS2ISO, new KeyBinding(Keys.F6)),
-        (KeyboardAction.CreateGameCubeBanner, new KeyBinding(Keys.F7)),
-        (KeyboardAction.OpenScriptEditor, new KeyBinding(Keys.F8)),
-        (KeyboardAction.OpenNewScriptEditor, new KeyBinding(Keys.F8, Keys.Shift)),
-    ];
-
-    public static List<(KeyboardAction Action, KeyBinding Binding)> IpClassicBindings =>
-    [
-        (KeyboardAction.SelectPreviousTemplate, new KeyBinding(Keys.B)),
-        (KeyboardAction.SelectNextTemplate, new KeyBinding(Keys.N)),
-        (KeyboardAction.OpenInternalEditors, new KeyBinding(Keys.G)),
-        (KeyboardAction.OpenSelectedAssetArchiveEditor, new KeyBinding(Keys.G, Keys.Control)),
-        (KeyboardAction.CloseMostForms, new KeyBinding(Keys.H, Keys.Control | Keys.Shift)),
-        (KeyboardAction.DropSelectedAssets, new KeyBinding(Keys.H)),
-        (KeyboardAction.HideSelectedAssets, new KeyBinding(Keys.H, Keys.Control)),
-        (KeyboardAction.CycleGizmoMode, new KeyBinding(Keys.V)),
-        (KeyboardAction.ToggleCulling, new KeyBinding(Keys.C)),
-        (KeyboardAction.ToggleFog, new KeyBinding(Keys.F)),
-        (KeyboardAction.ToggleWireframe, new KeyBinding(Keys.Y)),
-        (KeyboardAction.ToggleLightKit, new KeyBinding(Keys.L)),
-        (KeyboardAction.ToggleVertexColors, new KeyBinding(Keys.P)),
-        (KeyboardAction.ToggleUIMode, new KeyBinding(Keys.U)),
-        (KeyboardAction.ToggleMouseMode, new KeyBinding(Keys.Z)),
-        (KeyboardAction.SnapToGrid, new KeyBinding(Keys.T)),
-    ];
+    public static List<(KeyboardAction Action, KeyBinding Binding)> IpClassicBindings => MainFormKeybindPresets.CreateClassicBindings();
 }

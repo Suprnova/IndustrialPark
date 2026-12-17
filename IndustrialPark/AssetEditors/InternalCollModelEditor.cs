@@ -51,7 +51,7 @@ namespace IndustrialPark.ArchiveEditors
             using SaveFileDialog a = new SaveFileDialog()
             {
                 FileName = asset.assetName,
-                Filter = format == null ? "RenderWare DFF|*.dff" : format.Description + "|*." + format.FileExtension,
+                Filter = ModelExportAndCollisionCoordinator.BuildExportDialogFilter(format),
             };
 
             if (a.ShowDialog() != DialogResult.OK)
@@ -59,17 +59,19 @@ namespace IndustrialPark.ArchiveEditors
 
             string fileName = a.FileName;
             byte[] assetData = asset.Data;
+            AssetType assetType = asset.assetType;
 
             await progressCoordinator.RunAsync(
                 "Exporting Collision Model",
-                async (_, ct) =>
-                {
-                    ct.ThrowIfCancellationRequested();
-                    if (format == null)
-                        await File.WriteAllBytesAsync(fileName, assetData, ct).ConfigureAwait(false);
-                    else
-                        ExportAssimp(Path.ChangeExtension(fileName, format.FileExtension), ReadFileMethods.ReadRenderWareFile(assetData), true, format, textureExtension, Matrix.Identity);
-                },
+                (p, ct) => ModelExportAndCollisionCoordinator.ExportModelAsync(
+                    fileName,
+                    assetData,
+                    assetType,
+                    format,
+                    textureExtension,
+                    allowBspToObj: false,
+                    progress: p,
+                    cancellationToken: ct),
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate($"Exporting {asset.assetName}..."),
                 onError: ex => MessageBox.Show($"Unable to export collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
@@ -93,11 +95,7 @@ namespace IndustrialPark.ArchiveEditors
 
             await progressCoordinator.RunAsync(
                 "Importing Collision Model",
-                (_, ct) =>
-                {
-                    ct.ThrowIfCancellationRequested();
-                    return Task.FromResult(ReadFileMethods.ExportRenderWareFile(CreateCollDFFFromAssimp(fileName), rwVersion));
-                },
+                (_, ct) => ModelExportAndCollisionCoordinator.ConvertCollisionModelAsync(fileName, rwVersion, ct),
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate($"Converting {Path.GetFileName(fileName)}..."),
                 onSuccess: newData =>
@@ -120,7 +118,7 @@ namespace IndustrialPark.ArchiveEditors
 
             await progressCoordinator.RunAsync(
                 "Building Collision Tree",
-                (_, ct) => Task.FromResult(AssetRenderWareModel.BuildCollisionTreeData(originalData, game, isNative, cancellationToken: ct)),
+                (_, ct) => ModelExportAndCollisionCoordinator.BuildCollisionTreeAsync(originalData, game, isNative, ct),
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate($"Building collision tree for {asset.assetName}..."),
                 onSuccess: result =>
@@ -140,8 +138,9 @@ namespace IndustrialPark.ArchiveEditors
         private void UpdateStats()
         {
             var model = Program.Renderer?.Assets?.GetModelFromRenderingDictionary(asset.assetID);
-            numVertsLabel.Text = (model?.vertexAmount ?? 0).ToString();
-            numTrisLabel.Text = (model?.triangleAmount ?? 0).ToString();
+            var stats = ModelExportAndCollisionCoordinator.FormatCollisionStats(model?.vertexAmount, model?.triangleAmount);
+            numVertsLabel.Text = stats.VertexCountText;
+            numTrisLabel.Text = stats.TriangleCountText;
         }
     }
 }

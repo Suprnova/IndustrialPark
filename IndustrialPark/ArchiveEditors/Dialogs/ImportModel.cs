@@ -36,78 +36,16 @@ public partial class ImportModel : Form
 
         AsyncProgressResult<List<List<AssetRecord>>> outcome = await coordinator.RunAsync(
             "Importing Models",
-            async (progress, ct) =>
-            {
-                ReadFileMethods.treatStuffAsByteArray = false;
-                var collections = new List<List<AssetRecord>>();
-
-                for (int i = 0; i < filePaths.Count; i++)
-                {
-                    ct.ThrowIfCancellationRequested();
-
-                    string filePath = filePaths[i];
-                    string assetName = Path.GetFileNameWithoutExtension(filePath);
-                    progress.Report(OperationProgress.Create(i, filePaths.Count, assetName));
-
-                    if (assetType == AssetType.JSP || assetType == AssetType.Model)
-                    {
-                        try
-                        {
-                            byte[] assetData = Path.GetExtension(filePath).ToLower().Equals(".dff")
-                                ? await File.ReadAllBytesAsync(filePath, ct).ConfigureAwait(false)
-                                : ReadFileMethods.ExportRenderWareFile(CreateDFFFromAssimp(filePath, settings), GetModelRenderWareVersion(game));
-
-                            ct.ThrowIfCancellationRequested();
-
-                            if (assetType == AssetType.JSP)
-                            {
-                                byte[][] clumps = splitClump
-                                    ? SplitClump(assetData).Select(c => ReadFileMethods.ExportRenderWareFile(c, GetModelRenderWareVersion(game))).ToArray()
-                                    : [assetData];
-
-                                var clumpRecords = clumps.Select((data, idx) => new AssetRecord($"{assetName}{idx}", assetType, AssetService.AssetFlagsFromAssetType(assetType), data, game, platform));
-                                collections.Add([.. clumpRecords]);
-                            }
-                            else
-                            {
-                                collections.Add([new AssetRecord(assetName, assetType, AssetService.AssetFlagsFromAssetType(assetType), assetData, game, platform)]);
-                            }
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            throw;
-                        }
-                        catch (Exception ex)
-                        {
-                            errors.Add($"Model {assetName} could not be imported:\n{ex.Message}");
-                        }
-                    }
-                    else // BSP
-                    {
-                        assetName += ".bsp";
-                        try
-                        {
-                            byte[] assetData = Path.GetExtension(filePath).ToLower().Equals(".bsp")
-                                ? await File.ReadAllBytesAsync(filePath, ct).ConfigureAwait(false)
-                                : ReadFileMethods.ExportRenderWareFile(CreateBSPFromAssimp(filePath, settings), GetModelRenderWareVersion(game));
-
-                            collections.Add([new AssetRecord(assetName, assetType, AssetService.AssetFlagsFromAssetType(assetType), assetData, game, platform)]);
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            throw;
-                        }
-                        catch (Exception ex)
-                        {
-                            errors.Add($"Model {assetName} could not be imported:\n{ex.Message}");
-                        }
-                    }
-
-                    progress.Report(OperationProgress.Create(i + 1, filePaths.Count, assetName));
-                }
-
-                return collections;
-            },
+            (progress, ct) => ImportModelCoordinator.BuildBatchModelCollectionsAsync(
+                game,
+                platform,
+                assetType,
+                filePaths,
+                settings,
+                splitClump,
+                errors,
+                progress,
+                ct),
             cancellable: true,
             initialProgress: OperationProgress.Create(0, filePaths.Count, "Preparing model import..."));
 
@@ -151,26 +89,7 @@ public partial class ImportModel : Form
 
         AsyncProgressResult<byte[]> outcome = await coordinator.RunAsync(
             "Importing Model",
-            async (_, ct) =>
-            {
-                ct.ThrowIfCancellationRequested();
-                ReadFileMethods.treatStuffAsByteArray = false;
-
-                if (assetType == AssetType.Model || assetType == AssetType.JSP)
-                {
-                    return Path.GetExtension(filePath).ToLower().Equals(".dff")
-                        ? await File.ReadAllBytesAsync(filePath, ct).ConfigureAwait(false)
-                        : ReadFileMethods.ExportRenderWareFile(CreateDFFFromAssimp(filePath, settings), GetModelRenderWareVersion(game));
-                }
-                if (assetType == AssetType.BSP)
-                {
-                    return Path.GetExtension(filePath).ToLower().Equals(".bsp")
-                        ? await File.ReadAllBytesAsync(filePath, ct).ConfigureAwait(false)
-                        : ReadFileMethods.ExportRenderWareFile(CreateBSPFromAssimp(filePath, settings), GetModelRenderWareVersion(game));
-                }
-
-                return null;
-            },
+            (_, ct) => ImportModelCoordinator.BuildSingleModelDataAsync(game, assetType, filePath, settings, ct),
             cancellable: true,
             initialProgress: OperationProgress.Indeterminate($"Converting {Path.GetFileName(filePath)}..."),
             onError: ex => MessageBox.Show(
@@ -194,11 +113,8 @@ public partial class ImportModel : Form
         buttonOK.Enabled = false;
         isReplacing = assetType != null;
 
-        comboBoxAssetTypes.Items.Add(AssetType.Model);
-        if (game is not GameVersion.N100F)
-            comboBoxAssetTypes.Items.Add(AssetType.JSP);
-        if (game is GameVersion.N100F or GameVersion.BFBB)
-            comboBoxAssetTypes.Items.Add(AssetType.BSP);
+        foreach (var availableType in ImportModelCoordinator.GetAvailableAssetTypes(game))
+            comboBoxAssetTypes.Items.Add(availableType);
 
         this.platform = platform;
 
@@ -344,35 +260,11 @@ public partial class ImportModel : Form
 
     internal static Dictionary<string, bool> ResolveRestoredOptions(
         IReadOnlyDictionary<string, bool> savedOptions,
-        IReadOnlyDictionary<string, (bool Enabled, bool DefaultChecked)> currentConstraints)
-    {
-        var resolved = new Dictionary<string, bool>(currentConstraints.Count);
-        foreach (var (name, constraint) in currentConstraints)
-        {
-            resolved[name] = constraint.Enabled && savedOptions != null && savedOptions.TryGetValue(name, out bool savedValue)
-                ? savedValue
-                : constraint.DefaultChecked;
-        }
-        return resolved;
-    }
+        IReadOnlyDictionary<string, (bool Enabled, bool DefaultChecked)> currentConstraints) =>
+        ImportModelCoordinator.ResolveRestoredOptions(savedOptions, currentConstraints);
 
-    internal static void ApplyDroppedFiles(List<string> targetFilePaths, IReadOnlyList<string> droppedFiles, bool isReplacing)
-    {
-        ArgumentNullException.ThrowIfNull(targetFilePaths);
-        if (droppedFiles == null || droppedFiles.Count == 0)
-            return;
-
-        if (isReplacing)
-        {
-            targetFilePaths.Clear();
-            targetFilePaths.Add(droppedFiles[0]);
-        }
-        else
-        {
-            foreach (string file in droppedFiles)
-                targetFilePaths.Add(file);
-        }
-    }
+    internal static void ApplyDroppedFiles(List<string> targetFilePaths, IReadOnlyList<string> droppedFiles, bool isReplacing) =>
+        ImportModelCoordinator.ApplyDroppedFiles(targetFilePaths, droppedFiles, isReplacing);
 
     private void SaveUserOptions()
     {
@@ -492,68 +384,11 @@ public partial class ImportModel : Form
         };
     }
 
-    public static RWVersion GetModelRenderWareVersion(GameVersion game)
-    {
-        return game switch
-        {
-            GameVersion.N100F => new RWVersion(3, 1),
-            _ => new RWVersion(3, 5)
-        };
-    }
+    public static RWVersion GetModelRenderWareVersion(GameVersion game) =>
+        ImportModelCoordinator.GetModelRenderWareVersion(game);
 
-    /// <summary>
-    /// Splits a single clump to 3 smaller ones with balanced geometry count. 
-    /// Very primitive and only guaranteed to work with imported JSP's.
-    /// </summary>
-    /// <param name="dff"></param>
-    /// <returns>3 <see cref="Clump_0010"/>s</returns>
-    /// <exception cref="Exception"></exception>
-    public static RWSection[] SplitClump(byte[] dff)
-    {
-        List<RWSection> clumps = new();
-
-        if (ReadFileMethods.ReadRenderWareFile(dff)[0] is Clump_0010 clump)
-        {
-            if (clump.geometryList.geometryList.Length < 3)
-                throw new Exception("Clump needs to have at least 3 geometries for splitting");
-
-            List<Frame> frames = new();
-            List<Geometry_000F> geometries = new();
-            List<Atomic_0014> atomics = new();
-
-            int start = 0;
-            for (int i = 0; i < 3; i++)
-            {
-                int step = (clump.atomicList.Length - start + (3 - i - 1)) / (3 - i);
-                int newIndex = 0;
-                for (int atomIndex = start; atomIndex < start + step; atomIndex++)
-                {
-                    Atomic_0014 atomic = clump.atomicList[atomIndex];
-
-                    frames.Add(clump.frameList.frameListStruct.frames[atomic.atomicStruct.frameIndex]);
-                    geometries.Add(clump.geometryList.geometryList[atomic.atomicStruct.geometryIndex]);
-
-                    atomic.atomicStruct.geometryIndex = atomic.atomicStruct.frameIndex = newIndex++;
-                    atomics.Add(atomic);
-                }
-
-                clumps.Add(new Clump_0010(
-                    frameList: new FrameList_000E(
-                        [.. frames],
-                        [.. Enumerable.Range(0, frames.Count).Select(_ => new Extension_0003())]
-                    ),
-                    geometryList: new GeometryList_001A([.. geometries]),
-                    atomicList: [.. atomics],
-                    clumpExtension: new Extension_0003()
-                ));
-                frames.Clear();
-                geometries.Clear();
-                atomics.Clear();
-                start += step;
-            }
-        }
-        return clumps.ToArray();
-    }
+    public static RWSection[] SplitClump(byte[] dff) =>
+        ImportModelCoordinator.SplitClump(dff);
 
     private void listBox1_DragEnter(object sender, DragEventArgs e)
     {

@@ -108,7 +108,7 @@ namespace IndustrialPark
                     continue;
 
                 string filePath = ae.GetCurrentFilePath();
-                string displayName = string.IsNullOrEmpty(filePath) ? ae.Text : Path.GetFileName(filePath);
+                string displayName = ToolbarStateCoordinator.ResolveArchiveDisplayName(filePath, ae.Text);
                 entries.Add(new ToolbarArchiveEntry(ae, displayName));
                 if (selectedIndex == -1 && ae.Targeted)
                     selectedIndex = entries.Count - 1;
@@ -172,15 +172,11 @@ namespace IndustrialPark
                 toolStripComboBoxLayer.Items.Clear();
 
                 var ae = ToolbarActiveArchiveEditor;
-                if (ae == null || ae.archive == null || ae.archive.AutoLayers)
+                var layerState = ToolbarStateCoordinator.ResolveLayerDropdownState(ae?.archive != null, ae?.archive?.AutoLayers ?? false);
+                toolStripComboBoxLayer.Enabled = layerState.Enabled;
+                toolStripComboBoxLayer.ToolTipText = layerState.ToolTipText;
+                if (layerState.Enabled)
                 {
-                    toolStripComboBoxLayer.Enabled = false;
-                    toolStripComboBoxLayer.ToolTipText = (ae?.archive?.AutoLayers ?? false) ? "This archive has no layers" : "No active archive";
-                }
-                else
-                {
-                    toolStripComboBoxLayer.Enabled = true;
-                    toolStripComboBoxLayer.ToolTipText = "Active layer of the target archive: templates and pasted assets are placed here";
                     toolStripComboBoxLayer.Items.AddRange(ae.LayerNames.ToArray());
                     toolStripComboBoxLayer.SelectedIndex = ae.SelectedLayerIndex;
                 }
@@ -242,14 +238,14 @@ namespace IndustrialPark
             if (updatingToolbar)
                 return;
 
-            if (sender.Targeted && ToolbarActiveArchiveEditor != sender)
-                UpdateToolbarArchives();
-            else if (ToolbarActiveArchiveEditor == sender)
+            switch (ToolbarStateCoordinator.DetermineArchiveUpdateKind(sender.Targeted, ToolbarActiveArchiveEditor == sender))
             {
-                if (sender.Targeted)
-                    UpdateToolbarLayers();
-                else
+                case ToolbarArchiveUpdateKind.RefreshArchives:
                     UpdateToolbarArchives();
+                    break;
+                case ToolbarArchiveUpdateKind.RefreshLayers:
+                    UpdateToolbarLayers();
+                    break;
             }
         }
 
@@ -278,31 +274,13 @@ namespace IndustrialPark
 
         #region Asset visibility
 
-        private const int MaxToolbarAssetTypes = 10;
-
-        private static readonly AssetKind[] DefaultToolbarAssetTypes =
-        {
-            AssetType.Trigger,
-            AssetType.Volume,
-            AssetType.MovePoint,
-            AssetType.SoundFX,
-            AssetType.SoundEffect,
-        };
+        private static AssetKind[] DefaultToolbarAssetTypes => ToolbarStateCoordinator.DefaultToolbarAssetTypes;
 
         // Asset types with a visibility button on the toolbar, in toolbar order
         private readonly List<AssetKind> toolbarAssetTypes = new List<AssetKind>();
 
-        /// <summary>
-        /// Converts saved asset type names to editor AssetKinds, dropping unknown names, types without a visibility toggle and duplicates.
-        /// Recognizes both legacy Industrial Park names (e.g. SFX, SDFX, TeleportBox) and canonical EvilHop names.
-        /// </summary>
-        internal static IEnumerable<AssetKind> ParseToolbarAssetTypes(IEnumerable<string> names, IAssetVisibilityRegistry registry = null)
-        {
-            var activeRegistry = registry ?? LegacyAssetVisibilityRegistry.Instance;
-            foreach (var name in names)
-                if (LegacyAssetNameTable.TryParse(name, out AssetKind assetKind) && activeRegistry.Contains(assetKind))
-                    yield return assetKind;
-        }
+        internal static IEnumerable<AssetKind> ParseToolbarAssetTypes(IEnumerable<string> names, IAssetVisibilityRegistry registry = null) =>
+            ToolbarStateCoordinator.ParseToolbarAssetTypes(names, registry);
 
         /// <summary>
         /// Replaces the toolbar's visibility buttons with one per asset type (up to MaxToolbarAssetTypes), placed after the type chooser.
@@ -310,7 +288,7 @@ namespace IndustrialPark
         private void SetToolbarAssetTypes(IEnumerable<AssetKind> assetTypes)
         {
             // Callers may pass a query over toolbarAssetTypes, which is cleared below, so evaluate it first
-            var newAssetTypes = assetTypes.Where(visibilityRegistry.Contains).Distinct().Take(MaxToolbarAssetTypes).ToList();
+            var newAssetTypes = ToolbarStateCoordinator.NormalizeToolbarAssetTypes(assetTypes, visibilityRegistry);
 
             toolStripMain.SuspendLayout();
 
@@ -423,11 +401,8 @@ namespace IndustrialPark
 
             var assetType = toolbarAssetTypeChoices[e.Index];
 
-            // New types go at the end so the existing buttons don't move
-            if (e.NewValue == CheckState.Unchecked)
-                SetToolbarAssetTypes(toolbarAssetTypes.Where(t => t != assetType));
-            else if (toolbarAssetTypes.Count < MaxToolbarAssetTypes)
-                SetToolbarAssetTypes(toolbarAssetTypes.Append(assetType));
+            if (ToolbarStateCoordinator.TryToggleToolbarAssetType(toolbarAssetTypes, assetType, e.NewValue != CheckState.Unchecked, out var updatedTypes))
+                SetToolbarAssetTypes(updatedTypes);
             else
                 e.NewValue = CheckState.Unchecked; // the toolbar is full
 
@@ -436,9 +411,7 @@ namespace IndustrialPark
 
         private void UpdateToolbarAssetTypeCountLabel()
         {
-            toolbarAssetTypeCountLabel.Text = toolbarAssetTypes.Count >= MaxToolbarAssetTypes
-                ? $"{MaxToolbarAssetTypes} of {MaxToolbarAssetTypes} selected (untick one to add another)"
-                : $"{toolbarAssetTypes.Count} of {MaxToolbarAssetTypes} selected";
+            toolbarAssetTypeCountLabel.Text = ToolbarStateCoordinator.FormatAssetTypeCountLabel(toolbarAssetTypes.Count);
         }
 
         private void toolStripButtonShow_Click(object sender, EventArgs e)
@@ -469,7 +442,7 @@ namespace IndustrialPark
                 string name = AssetTypeContainer.AssetTypeToString(entry.Value);
                 entry.Key.Text = name;
                 entry.Key.Checked = !isHidden;
-                entry.Key.ToolTipText = (isHidden ? "Show " : "Hide ") + name;
+                entry.Key.ToolTipText = ToolbarStateCoordinator.FormatVisibilityButtonTooltip(name, isHidden);
             }
         }
 
@@ -486,45 +459,6 @@ namespace IndustrialPark
         private void toolStripButtonSaveAll_Click(object sender, EventArgs e) => saveAllOpenHIPsToolStripMenuItem_Click(sender, e);
 
         private void toolStripButtonRunGame_Click(object sender, EventArgs e) => launchGameToolStripMenuItem_Click(sender, e);
-
-        private async void toolStripButtonSaveAllAndRun_Click(object sender, EventArgs e)
-        {
-            toolStripButtonSaveAllAndRun.Enabled = false;
-            try
-            {
-                // Save asynchronously before launching the game so all files are written first without blocking the UI
-                foreach (var ae in ArchiveEditors.ToList())
-                {
-                    if (IsDisposed || Disposing || formClosingCts.IsCancellationRequested)
-                        return;
-
-                    if (ae.UnsavedChanges && !await ae.SaveAsync(formClosingCts.Token))
-                    {
-                        if (!IsDisposed && !Disposing)
-                            MessageBox.Show($"{Path.GetFileName(ae.GetCurrentFilePath())} was not saved, so the game was not started.",
-                                "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                        return;
-                    }
-                }
-
-                if (!IsDisposed && !Disposing)
-                    launchGameToolStripMenuItem_Click(sender, e);
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception ex)
-            {
-                if (!IsDisposed && !Disposing)
-                    MessageBox.Show($"Failed to save archives before running game: {ex.Message}",
-                        "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            finally
-            {
-                if (!IsDisposed && !Disposing)
-                    toolStripButtonSaveAllAndRun.Enabled = true;
-            }
-        }
 
         #endregion
     }
