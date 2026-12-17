@@ -1,0 +1,264 @@
+using IndustrialPark;
+using SharpDX;
+using System.Drawing;
+using System.Windows.Forms;
+using Xunit;
+
+namespace IndustrialParkTest;
+
+public class ViewportInputControllerTests
+{
+    private sealed class FakeCursorHost : IViewportCursorHost
+    {
+        private System.Drawing.Point _cursorPosition;
+
+        public System.Drawing.Point CursorPosition
+        {
+            get => _cursorPosition;
+            set
+            {
+                _cursorPosition = value;
+                PositionSetCount++;
+            }
+        }
+
+        public int PositionSetCount { get; private set; }
+        public int HideCount { get; private set; }
+        public int ShowCount { get; private set; }
+        public ViewportCursorShape LastShape { get; private set; } = ViewportCursorShape.Default;
+
+        public void SetInitialCursorPosition(System.Drawing.Point position)
+        {
+            _cursorPosition = position;
+        }
+
+        public void SetCursorShape(ViewportCursorShape shape)
+        {
+            LastShape = shape;
+        }
+
+        public void HideCursor()
+        {
+            HideCount++;
+        }
+
+        public void ShowCursor()
+        {
+            ShowCount++;
+        }
+    }
+
+    [Fact]
+    public void ToggleFlyMode_WithHiddenCursor_BalancesHideAndShowCounts()
+    {
+        var host = new FakeCursorHost();
+        var controller = new ViewportInputController(host);
+        controller.SetFlyModeCursor(FlyModeCursor.Hide);
+
+        // Entering fly mode hides the cursor once
+        controller.ToggleFlyMode();
+        Assert.True(controller.IsFlyMode);
+        Assert.True(controller.IsCursorHidden);
+        Assert.Equal(1, host.HideCount);
+        Assert.Equal(0, host.ShowCount);
+
+        // Mouse move while hidden must not hide a second time
+        var center = new System.Drawing.Point(500, 500);
+        host.SetInitialCursorPosition(center);
+        controller.HandleMouseMove(100, 100, MouseButtons.None, Keys.None, isDrawingUi: false, center, new SharpCamera());
+        Assert.Equal(1, host.HideCount);
+        Assert.Equal(0, host.ShowCount);
+
+        // Toggling off restores cursor immediately once
+        controller.ToggleFlyMode();
+        Assert.False(controller.IsFlyMode);
+        Assert.False(controller.IsCursorHidden);
+        Assert.Equal(1, host.HideCount);
+        Assert.Equal(1, host.ShowCount);
+        Assert.Equal(ViewportCursorShape.Default, host.LastShape);
+
+        // Extra exits must never over-call ShowCursor
+        controller.ExitFlyMode();
+        Assert.Equal(1, host.ShowCount);
+    }
+
+    [Fact]
+    public void OnDeactivate_ExitsFlyMode_RestoresHiddenCursor_AndClearsPressedKeys()
+    {
+        var host = new FakeCursorHost();
+        var controller = new ViewportInputController(host);
+        controller.SetFlyModeCursor(FlyModeCursor.Hide);
+        controller.ToggleFlyMode();
+        controller.OnKeyDown(Keys.W);
+        controller.OnKeyDown(Keys.ShiftKey);
+
+        Assert.True(controller.IsFlyMode);
+        Assert.True(controller.IsCursorHidden);
+        Assert.Equal(1, host.HideCount);
+
+        controller.OnDeactivate();
+
+        Assert.False(controller.IsFlyMode);
+        Assert.False(controller.IsCursorHidden);
+        Assert.Empty(controller.PressedKeys);
+        Assert.Equal(1, host.ShowCount);
+        Assert.Equal(ViewportCursorShape.Default, host.LastShape);
+    }
+
+    [Fact]
+    public void ExitFlyMode_OnUiModeEntry_RestoresHiddenCursorImmediately()
+    {
+        var host = new FakeCursorHost();
+        var controller = new ViewportInputController(host);
+        controller.SetFlyModeCursor(FlyModeCursor.Hide);
+        controller.ToggleFlyMode();
+
+        Assert.True(controller.IsCursorHidden);
+        Assert.Equal(1, host.HideCount);
+
+        controller.ExitFlyMode();
+
+        Assert.False(controller.IsFlyMode);
+        Assert.False(controller.IsCursorHidden);
+        Assert.Equal(1, host.ShowCount);
+        Assert.Equal(ViewportCursorShape.Default, host.LastShape);
+
+        // Toggling fly mode while in UI mode keeps fly mode disabled and cursor visible
+        controller.ToggleFlyMode(isDrawingUi: true);
+        Assert.False(controller.IsFlyMode);
+        Assert.False(controller.IsCursorHidden);
+        Assert.Equal(1, host.HideCount);
+        Assert.Equal(1, host.ShowCount);
+    }
+
+    [Fact]
+    public void SetFlyModeCursor_LeavingHideWhileInFlyMode_RestoresCursorImmediately()
+    {
+        var host = new FakeCursorHost();
+        var controller = new ViewportInputController(host);
+        controller.SetFlyModeCursor(FlyModeCursor.Hide);
+        controller.ToggleFlyMode();
+
+        Assert.True(controller.IsCursorHidden);
+        Assert.Equal(1, host.HideCount);
+        Assert.Equal(0, host.ShowCount);
+
+        controller.SetFlyModeCursor(FlyModeCursor.Crosshair);
+
+        Assert.True(controller.IsFlyMode);
+        Assert.False(controller.IsCursorHidden);
+        Assert.Equal(1, host.ShowCount);
+        Assert.Equal(ViewportCursorShape.Crosshair, host.LastShape);
+
+        // Switching back to Hide hides once again
+        controller.SetFlyModeCursor(FlyModeCursor.Hide);
+        Assert.True(controller.IsCursorHidden);
+        Assert.Equal(2, host.HideCount);
+
+        // Switching to Default restores immediately
+        controller.SetFlyModeCursor(FlyModeCursor.Default);
+        Assert.False(controller.IsCursorHidden);
+        Assert.Equal(2, host.ShowCount);
+        Assert.Equal(ViewportCursorShape.Default, host.LastShape);
+    }
+
+    [Fact]
+    public void HandleMouseMove_InFlyMode_SuppressesZeroDeltaWarp_AndWarpsOnNonZeroDelta()
+    {
+        var host = new FakeCursorHost();
+        var controller = new ViewportInputController(host);
+        var camera = new SharpCamera();
+        var center = new System.Drawing.Point(400, 300);
+
+        controller.SetFlyMode(true);
+        host.SetInitialCursorPosition(center);
+
+        // Zero delta from MouseCenter must not warp Cursor.Position or rotate camera
+        controller.HandleMouseMove(200, 150, MouseButtons.None, Keys.None, isDrawingUi: false, center, camera);
+        Assert.Equal(0, host.PositionSetCount);
+        Assert.Equal(0f, camera.Yaw);
+        Assert.Equal(0f, camera.Pitch);
+
+        // Non-zero delta rotates camera with DEFAULT_MOUSE_SPEED_MULT and warps back to center
+        host.SetInitialCursorPosition(new System.Drawing.Point(412, 294));
+        controller.HandleMouseMove(212, 144, MouseButtons.None, Keys.None, isDrawingUi: false, center, camera);
+
+        Assert.Equal(1, host.PositionSetCount);
+        Assert.Equal(center, host.CursorPosition);
+
+        float expectedYaw = -SharpCamera.DEFAULT_SPEED_ROT * (12f * SharpCamera.DEFAULT_MOUSE_SPEED_MULT) / 60f;
+        float expectedPitch = -SharpCamera.DEFAULT_SPEED_ROT * (-6f * SharpCamera.DEFAULT_MOUSE_SPEED_MULT) / 60f;
+        Assert.Equal(expectedYaw, camera.Yaw, precision: 4);
+        Assert.Equal(expectedPitch, camera.Pitch, precision: 4);
+    }
+
+    [Fact]
+    public void ReconcileModifiers_ClearsStuckModifiersAfterSwallowedKeyUp_AndClearTransientModifiersResetsBeforePopup()
+    {
+        var host = new FakeCursorHost();
+        var controller = new ViewportInputController(host);
+
+        controller.OnKeyDown(Keys.ShiftKey);
+        controller.OnKeyDown(Keys.ControlKey);
+        controller.OnKeyDown(Keys.W);
+        Assert.True(controller.IsShiftPressed);
+        Assert.True(controller.IsControlPressed);
+        Assert.True(controller.SkipGizmos);
+
+        // Simulate popup opening while Shift/Ctrl held
+        controller.ClearTransientModifiers();
+        Assert.False(controller.IsShiftPressed);
+        Assert.False(controller.IsControlPressed);
+        Assert.False(controller.SkipGizmos);
+        Assert.Contains(Keys.W, controller.PressedKeys);
+
+        // Simulate KeyUp swallowed while Shift was stuck in PressedKeys
+        controller.OnKeyDown(Keys.ShiftKey);
+        Assert.True(controller.SkipGizmos);
+
+        controller.ReconcileModifiers(Keys.None);
+        Assert.False(controller.IsShiftPressed);
+        Assert.False(controller.IsControlPressed);
+        Assert.False(controller.SkipGizmos);
+
+        // Live modifier flags re-sync pressed state when held
+        controller.ReconcileModifiers(Keys.Control);
+        Assert.False(controller.IsShiftPressed);
+        Assert.True(controller.IsControlPressed);
+        Assert.True(controller.SkipGizmos);
+    }
+
+    [Fact]
+    public void HandleMouseWheel_MovesCameraWithoutFinishingGizmoDragOrOverwritingLastPointerPosition()
+    {
+        var host = new FakeCursorHost();
+        var controller = new ViewportInputController(host);
+        var camera = new SharpCamera();
+        var center = new System.Drawing.Point(400, 300);
+
+        // Establish panel-relative pointer position during an active left-button gizmo drag
+        var firstMove = controller.HandleMouseMove(120, 80, MouseButtons.Left, Keys.None, isDrawingUi: false, center, camera);
+        Assert.False(firstMove.ShouldFinishGizmoMovement);
+        Assert.Equal(new System.Drawing.Point(120, 80), controller.LastPointerPosition);
+
+        Vector3 positionBeforeWheel = camera.Position;
+
+        // Scroll wheel during gizmo drag
+        controller.HandleMouseWheel(120, isDrawingUi: false, camera);
+
+        Assert.NotEqual(positionBeforeWheel, camera.Position);
+        Assert.Equal(new System.Drawing.Point(120, 80), controller.LastPointerPosition);
+
+        // Subsequent drag movement preserves exact panel-relative delta from (120, 80)
+        var nextMove = controller.HandleMouseMove(135, 90, MouseButtons.Left, Keys.None, isDrawingUi: false, center, camera);
+        Assert.False(nextMove.ShouldFinishGizmoMovement);
+        Assert.Equal(15, nextMove.PointerDeltaX);
+        Assert.Equal(10, nextMove.PointerDeltaY);
+        Assert.Equal(new System.Drawing.Point(135, 90), controller.LastPointerPosition);
+
+        // Wheel in UI mode is a no-op
+        Vector3 positionBeforeUiWheel = camera.Position;
+        controller.HandleMouseWheel(120, isDrawingUi: true, camera);
+        Assert.Equal(positionBeforeUiWheel, camera.Position);
+    }
+}

@@ -1635,7 +1635,7 @@ namespace IndustrialPark
             DragEnter += MainForm_DragEnter;
             KeyDown += MainForm_KeyDown;
             KeyUp += MainForm_KeyUp;
-            MouseWheel += renderPanel_MouseMove;
+            MouseWheel += MainForm_MouseWheel;
             Move += ResetMouseCenter;
             menuStrip1.ResumeLayout(false);
             menuStrip1.PerformLayout();

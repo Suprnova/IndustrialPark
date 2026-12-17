@@ -81,6 +81,7 @@ public partial class MainForm : Form, IViewportHost
         this.visibilityRegistry = visibilityRegistry ?? LegacyAssetVisibilityRegistry.Instance;
         this.textureProvider = textureProvider ?? Program.TextureManager;
         this.archiveSessionsProvider = archiveSessionsProvider ?? (() => ArchiveEditors);
+        _viewportInput = new ViewportInputController(new MainFormCursorHost(this));
         InitializeComponent();
         statusStrip1.LayoutCompleted += (sender, e) =>
         {
@@ -559,7 +560,7 @@ public partial class MainForm : Form, IViewportHost
         renderer.isDrawingUI = uIModeToolStripMenuItem.Checked;
         SetUiAssetsVisibility(renderer.isDrawingUI);
         renderer.Camera.Reset();
-        mouseMode = false;
+        _viewportInput.ExitFlyMode();
     }
 
     private void toolStripMenuItem116_Click(object sender, EventArgs e)
@@ -584,6 +585,7 @@ public partial class MainForm : Form, IViewportHost
 
     private void resetColorsToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        _viewportInput.ReconcileModifiers(ModifierKeys);
         renderer.ResetColors();
         if (PressedKeys.Contains(Keys.ShiftKey))
             renderer.colors = RendererColors.Classic;
@@ -1473,7 +1475,7 @@ public partial class MainForm : Form, IViewportHost
         pcsx2Path = BuildISO.PCSX2Path,
         recentBuildIsoGamePaths = BuildISO.recentGameDirPaths,
         recentArchivePaths = recentArchivesToolStripMenuItem.DropDownItems.Cast<ToolStripMenuItem>().Select(x => x.Text).ToArray(),
-        flyModeCursor = (int)flyModeCursor,
+        flyModeCursor = (int)_viewportInput.FlyModeCursor,
         translucentEditor = TranslucentWhenOutOfFocus,
         showEditorsWhenLoadingProject = projectShowEditorsWhenLoadingToolStripMenuItem.Checked,
         ColorMode = SystemColorMode,
@@ -2024,7 +2026,7 @@ public partial class MainForm : Form, IViewportHost
 
     private void setFlyCursor(int flyModeCursor)
     {
-        this.flyModeCursor = (FlyModeCursor)flyModeCursor;
+        _viewportInput.SetFlyModeCursor((FlyModeCursor)flyModeCursor);
 
         // Updaate the toolstrip dropdown items
         foreach (ToolStripMenuItem item in cursorInFlyModeToolStripMenuItem.DropDownItems)
