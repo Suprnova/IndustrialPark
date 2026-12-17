@@ -1,5 +1,6 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Gizmos;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
@@ -18,7 +19,35 @@ public abstract class InternalEditor : OwnerFocusForm
     public bool IsDocked = false;
     public bool CanBeDocked => CanDockAssetEditor(assetHost);
     public static bool CanDockAssetEditor(Asset asset) => asset is not (AssetSound or AssetRenderWareModel);
-    public static bool CanDockAssetEditor(AssetHost host) => host?.LegacyAsset is not (AssetSound or AssetRenderWareModel);
+    public static bool CanDockAssetEditor(AssetHost host)
+    {
+        if (host == null)
+            return false;
+
+        if (host.LegacyAsset != null)
+            return CanDockAssetEditor(host.LegacyAsset);
+
+        return host.AssetType switch
+        {
+            AssetType.Sound or AssetType.StreamingSound or AssetType.Model or AssetType.BSP => false,
+            AssetType.JSP => host.AssetKind.IsJspInfo,
+            _ => true,
+        };
+    }
+
+    internal static bool CanViewAssetHost(AssetHost host)
+    {
+        if (host == null)
+            return false;
+
+        if (host.LegacyAsset != null)
+            return host.LegacyAsset is IPositionableAsset && host.LegacyAsset is not AssetSFX { PlayIn3D: false };
+
+        if (host.EvilHopAsset is EvilHop.Assets.SoundFXAsset { Positional: false })
+            return false;
+
+        return DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host)?.IsPositionable == true;
+    }
 
     public InternalEditor(AssetHost assetHost, ArchiveEditor archiveEditor)
     {
@@ -197,26 +226,70 @@ public abstract class InternalEditor : OwnerFocusForm
         OpenWikiPage();
     }
 
+    internal static bool TryEditHeader(AssetHost host, Func<AssetHost, AssetHost> editHeader, Action<AssetHost> openEditor)
+    {
+        if (host == null || editHeader == null)
+            return false;
+
+        if (editHeader(host) is AssetHost newHost)
+        {
+            openEditor?.Invoke(newHost);
+            return true;
+        }
+
+        return false;
+    }
+
+    internal static bool TryViewHost(AssetHost host, SharpCamera camera, AssetRenderer assetRenderer = null)
+    {
+        if (!CanViewAssetHost(host) || camera == null)
+            return false;
+
+        camera.ShowAssetOnViewport(host, assetRenderer);
+        return true;
+    }
+
+    internal static string SerializeHostForClipboard(AssetHost host, Archive archive)
+    {
+        if (host == null || archive == null)
+            return null;
+
+        var clipboard = AssetService.AssetHostsToClipboard([host], archive.Platform, archive.GetSoundData);
+        return JsonConvert.SerializeObject(clipboard, Formatting.None);
+    }
+
+    internal static string SerializeHostHierarchyForClipboard(AssetHost host, Archive archive, IArchiveWorkspaceHost workspace = null)
+    {
+        if (host == null || archive == null)
+            return null;
+
+        List<AssetHost> hosts = [.. AssetService.GetAssetHostsAndHierarchy([host], workspace)];
+        var clipboard = AssetService.AssetHostsToClipboard(hosts, archive.Platform, archive.GetSoundData);
+        return JsonConvert.SerializeObject(clipboard, Formatting.None);
+    }
+
     protected void editHeaderToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (asset != null && archiveEditor.EditHeader(asset) is Asset newAsset)
-            Program.EditorManager.OpenAssetEditor(newAsset, MousePosition);
+        TryEditHeader(
+            assetHost,
+            host => archiveEditor?.EditHeader(host),
+            newHost => Program.EditorManager.OpenAssetEditor(newHost, MousePosition));
     }
 
     protected void viewToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (asset is IPositionableAsset pos && asset is not AssetSFX { PlayIn3D: false })
-            Program.Renderer.Camera.ShowAssetOnViewport(pos, Program.Renderer.Assets);
+        TryViewHost(assetHost, Program.Renderer?.Camera, Program.Renderer?.Assets);
     }
 
     protected void copyToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (asset == null || archiveEditor?.archive == null)
+        if (assetHost == null || archiveEditor?.archive == null)
             return;
         try
         {
-            var clipboard = AssetService.AssetsToClipboard([asset], archiveEditor.archive.Platform, archiveEditor.archive.GetSoundData);
-            Clipboard.SetText(JsonConvert.SerializeObject(clipboard, Formatting.None));
+            var json = SerializeHostForClipboard(assetHost, archiveEditor.archive);
+            if (json != null)
+                Clipboard.SetText(json);
         }
         catch (Exception ex)
         {
@@ -226,14 +299,13 @@ public abstract class InternalEditor : OwnerFocusForm
 
     protected void copyHierarchyToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (asset == null || archiveEditor?.archive == null)
+        if (assetHost == null || archiveEditor?.archive == null)
             return;
         try
         {
-            List<Asset> assets = [asset];
-            assets = [.. AssetService.GetAssetsAndHierarchy(assets)];
-            var clipboard = AssetService.AssetsToClipboard(assets, archiveEditor.archive.Platform, archiveEditor.archive.GetSoundData);
-            Clipboard.SetText(JsonConvert.SerializeObject(clipboard, Formatting.None));
+            var json = SerializeHostHierarchyForClipboard(assetHost, archiveEditor.archive);
+            if (json != null)
+                Clipboard.SetText(json);
         }
         catch (Exception ex)
         {

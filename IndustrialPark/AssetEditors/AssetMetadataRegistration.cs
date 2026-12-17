@@ -226,6 +226,40 @@ public static class AssetMetadataRegistration
         registry.RegisterProperty(typeof(EvilEntityAsset), nameof(EvilEntityAsset.Angle), new PropertyMetadataOverride { Category = entityPlacement });
         registry.RegisterProperty(typeof(EvilEntityAsset), nameof(EvilEntityAsset.Scale), new PropertyMetadataOverride { Category = entityPlacement, Description = scaleDescription });
         registry.RegisterProperty(typeof(EvilEntityAsset), nameof(EvilEntityAsset.ColorMultiplier), new PropertyMetadataOverride { Category = entityColor });
-        registry.RegisterProperty(typeof(EvilEntityAsset), nameof(EvilEntityAsset.Physical), new PropertyMetadataOverride { IsBrowsable = false });
+        registry.RegisterProperty(typeof(EvilEntityAsset), nameof(EvilEntityAsset.Physical), new PropertyMetadataOverride
+        {
+            Category = entityReferences,
+            IsBrowsable = true,
+            TypeConverterType = typeof(ExpandableObjectConverter)
+        });
+
+        // EvilHop ScriptAsset & ProgressScriptAsset
+        registry.RegisterProperty(typeof(EvilHop.Assets.ScriptAsset), nameof(EvilHop.Assets.ScriptAsset.Events), new PropertyMetadataOverride
+        {
+            Category = "Timed Script",
+            EditorType = typeof(LinkListEditor),
+            EditorBaseType = typeof(UITypeEditor)
+        });
+        registry.RegisterProperty(typeof(EvilHop.Assets.ProgressScriptAsset), nameof(EvilHop.Assets.ProgressScriptAsset.Events), new PropertyMetadataOverride
+        {
+            Category = "Progress Script",
+            EditorType = typeof(LinkListEditor),
+            EditorBaseType = typeof(UITypeEditor)
+        });
+
+        // Concrete EvilHop DynamicAsset subclasses with typed Physical fields
+        var dynamicPhysicalOverride = new PropertyMetadataOverride
+        {
+            Category = "Dynamic",
+            IsBrowsable = true,
+            TypeConverterType = typeof(ExpandableObjectConverter)
+        };
+        registry.RegisterProperty(typeof(EvilHop.Assets.BusStopDynamicAsset), nameof(EvilHop.Assets.BusStopDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.RaceTimerDynamicAsset), nameof(EvilHop.Assets.RaceTimerDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.RingControlDynamicAsset), nameof(EvilHop.Assets.RingControlDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.RingDynamicAsset), nameof(EvilHop.Assets.RingDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.TalkBoxDynamicAsset), nameof(EvilHop.Assets.TalkBoxDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.TeleportDynamicAsset), nameof(EvilHop.Assets.TeleportDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EnemySBDynamicAsset), nameof(EvilHop.Assets.EnemySBDynamicAsset.Physical), dynamicPhysicalOverride);
     }
 }
