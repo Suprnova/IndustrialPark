@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -32,9 +32,9 @@ namespace IndustrialPark.Assets
                 writer.Write(i);
         }
 
-        public override void Verify(ref List<string> result)
+        public override void Verify(IAssetVerificationService verificationService, List<string> result)
         {
-            base.Verify(ref result);
+            base.Verify(verificationService, result);
 
             if (Animations.Length != 10)
                 result.Add("Animation List asset has a number of animation asset IDs different from 10");

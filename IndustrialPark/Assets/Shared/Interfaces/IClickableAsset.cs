@@ -1,15 +1,9 @@
-﻿using SharpDX;
+using SharpDX;
 
 namespace IndustrialPark.Assets
 {
-    public interface IClickableAsset
+    public interface IClickableAsset : IPositionableAsset
     {
-        AssetSingle PositionX { get; set; }
-        AssetSingle PositionY { get; set; }
-        AssetSingle PositionZ { get; set; }
-        uint assetID { get; }
-        bool isSelected { get; }
-
         float? GetIntersectionPosition(SharpRenderer renderer, Ray ray);
 
         BoundingBox GetBoundingBox();

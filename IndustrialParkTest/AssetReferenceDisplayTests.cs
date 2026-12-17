@@ -345,7 +345,6 @@ public class AssetReferenceDisplayTests
         {
             HexUIntTypeConverter.Legacy = legacy;
             Program.IsDarkMode = darkMode;
-            LinkListEditor.LinkType = LinkType.Normal;
             using var archiveEditor = CreateArchiveEditor();
             Program.ArchiveEditors.Add(archiveEditor);
             var present = new AssetCNTR("present");
@@ -417,9 +416,9 @@ public class AssetReferenceDisplayTests
     {
         RunOnSta(() =>
         {
-            LinkListEditor.LinkType = linkType;
             var original = new Link(GameVersion.BFBB)
             {
+                LinkType = linkType,
                 TargetAsset = "original_target",
                 ArgumentAsset = "original_argument",
                 SourceCheckAsset = "original_source",
@@ -639,7 +638,6 @@ public class AssetReferenceDisplayTests
             var names = Program.NameRepository;
             bool legacy = HexUIntTypeConverter.Legacy;
             bool darkMode = Program.IsDarkMode;
-            LinkType linkType = LinkListEditor.LinkType;
             try
             {
                 Program.ArchiveManager = new ArchiveEditorManager();
@@ -655,7 +653,6 @@ public class AssetReferenceDisplayTests
                 Program.NameRepository = names;
                 HexUIntTypeConverter.Legacy = legacy;
                 Program.IsDarkMode = darkMode;
-                LinkListEditor.LinkType = linkType;
             }
         });
         thread.SetApartmentState(ApartmentState.STA);

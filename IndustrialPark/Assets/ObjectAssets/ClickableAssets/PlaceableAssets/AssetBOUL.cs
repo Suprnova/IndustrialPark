@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using System.ComponentModel;
 
@@ -143,17 +143,6 @@ namespace IndustrialPark.Assets
         public static bool dontRender = false;
 
         public override bool DontRender => dontRender;
-
-        public override void Draw(SharpRenderer renderer)
-        {
-            Vector4 Color = _color;
-            Color.W = Color.W == 0f ? 1f : Color.W;
-
-            if (renderer.Assets.GetFromRenderingDictionary(_model) is IAssetWithModel value)
-                value.Draw(renderer, LocalWorld(), Color, UvAnimOffset, isSelected);
-            else
-                renderer.DrawCube(LocalWorld(), isSelected);
-        }
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {

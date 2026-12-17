@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets.Colors;
 using SharpDX;
@@ -300,14 +300,14 @@ namespace IndustrialPark.Assets
             SerializeLinks(writer);
         }
 
-        public override void Verify(ref List<string> result)
+        public override void Verify(IAssetVerificationService verificationService, List<string> result)
         {
-            base.Verify(ref result);
+            base.Verify(verificationService, result);
 
             if (game == GameVersion.N100F)
-                Verify(ParticleSystem, "ParticleSystem", true, ref result);
+                Verify(verificationService, ParticleSystem, "ParticleSystem", true, result);
             else
-                Verify(ParticleProperties, "ParticleProperties", true, ref result);
+                Verify(verificationService, ParticleProperties, "ParticleProperties", true, result);
         }
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)

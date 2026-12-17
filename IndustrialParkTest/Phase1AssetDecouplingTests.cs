@@ -1,0 +1,444 @@
+using EvilHop.Common;
+using HipHopFile;
+using IndustrialPark;
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using RenderWareFile;
+using SharpDX;
+using SharpDX.Direct3D11;
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Drawing.Design;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using Xunit;
+
+namespace IndustrialParkTest;
+
+public class Phase1AssetDecouplingTests
+{
+    private sealed class RecordingRenderContext : IRenderContext
+    {
+        public SharpDevice Device { get; set; }
+        public ShaderResourceView WhiteDefault { get; set; }
+        public ITextureProvider TextureProvider { get; set; }
+        public AssetFOG Fog { get; set; }
+
+        public SharpMesh Cone { get; set; }
+        public SharpMesh Pyramid { get; set; }
+        public SharpMesh Torus { get; set; }
+        public SharpMesh Cube { get; set; }
+
+        public List<Vector3> ConeVertices { get; set; }
+        public List<Triangle> ConeTriangles { get; set; }
+        public List<Vector3> PyramidVertices { get; set; }
+        public List<Triangle> PyramidTriangles { get; set; }
+        public List<Vector3> TorusVertices { get; set; }
+        public List<Triangle> TorusTriangles { get; set; }
+        public List<Vector3> CubeVertices { get; set; }
+        public List<Triangle> CubeTriangles { get; set; }
+
+        public List<IAssetRenderAdapter> CalculatedAdapters { get; } = new();
+        public List<Action<SharpRenderer>> SetupActions { get; } = new();
+
+        public void CalculateTransformation(IRenderableAsset asset) { }
+        public void SetupAsset(ISetupableAsset asset) { }
+
+        public void CalculateTransformation(IAssetRenderAdapter adapter) => CalculatedAdapters.Add(adapter);
+        public void SetupAsset(Action<SharpRenderer> setupAction) => SetupActions.Add(setupAction);
+    }
+
+    private sealed class FakeArchiveContext : IArchiveContext
+    {
+        private readonly Dictionary<uint, Asset> _assets = new();
+        private readonly Dictionary<uint, string> _names = new();
+
+        public void AddAsset(Asset asset, string name = null)
+        {
+            _assets[asset.assetID] = asset;
+            if (name != null)
+                _names[asset.assetID] = name;
+        }
+
+        public bool AssetExists(uint assetId) => _assets.ContainsKey(assetId);
+
+        public string GetAssetName(uint assetId) =>
+            _names.TryGetValue(assetId, out var name) ? name : $"0x{assetId:X8}";
+
+        public bool ContainsAssetInOpenArchives(uint assetId) => _assets.ContainsKey(assetId);
+
+        public bool TryGetAsset(uint assetId, out Asset asset) => _assets.TryGetValue(assetId, out asset);
+
+        public bool TryGetAsset<T>(uint assetId, out T asset) where T : Asset
+        {
+            if (_assets.TryGetValue(assetId, out var raw) && raw is T typed)
+            {
+                asset = typed;
+                return true;
+            }
+
+            asset = null;
+            return false;
+        }
+    }
+
+    private sealed class FakeEditorService : IAssetEditorService
+    {
+        public List<uint> OpenedAssetIds { get; } = new();
+
+        public void OpenAssetEditor(uint assetId)
+        {
+            OpenedAssetIds.Add(assetId);
+        }
+    }
+
+    private sealed class FakeLinkEditorService : ILinkEditorService
+    {
+        public LinkEditContext LastContext { get; private set; }
+        public Link[] ReturnLinks { get; set; }
+
+        public Link[] EditLinks(GameVersion game, Link[] currentLinks, LinkType linkType, uint ownerAssetID)
+        {
+            LastContext = new LinkEditContext(game, linkType, ownerAssetID);
+            return ReturnLinks ?? currentLinks;
+        }
+    }
+
+    private sealed class DictionaryServiceProvider : IServiceProvider
+    {
+        private readonly Dictionary<Type, object> _services = new();
+
+        public DictionaryServiceProvider Register<T>(T service)
+        {
+            _services[typeof(T)] = service;
+            return this;
+        }
+
+        public object GetService(Type serviceType) =>
+            _services.TryGetValue(serviceType, out var service) ? service : null;
+    }
+
+    private sealed class SimpleTypeDescriptorContext : ITypeDescriptorContext
+    {
+        public SimpleTypeDescriptorContext(object instance, PropertyDescriptor propertyDescriptor = null)
+        {
+            Instance = instance;
+            PropertyDescriptor = propertyDescriptor;
+        }
+
+        public IContainer Container => null;
+        public object Instance { get; }
+        public PropertyDescriptor PropertyDescriptor { get; }
+        public object GetService(Type serviceType) => null;
+        public bool OnComponentChanging() => true;
+        public void OnComponentChanged() { }
+    }
+
+    private static SharpRenderer CreateUninitializedSharpRenderer(AssetRenderer assetRenderer)
+    {
+        var sr = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
+        sr.Assets = assetRenderer;
+        sr.Camera = new SharpCamera();
+        sr.cubeVertices = new List<Vector3>
+        {
+            new(-0.5f, -0.5f, -0.5f),
+            new(0.5f, -0.5f, -0.5f),
+            new(0.5f, 0.5f, -0.5f),
+            new(-0.5f, 0.5f, -0.5f),
+            new(-0.5f, -0.5f, 0.5f),
+            new(0.5f, -0.5f, 0.5f),
+            new(0.5f, 0.5f, 0.5f),
+            new(-0.5f, 0.5f, 0.5f),
+        };
+        sr.cubeTriangles = new List<Triangle>
+        {
+            new() { vertex1 = 0, vertex2 = 1, vertex3 = 2 },
+            new() { vertex1 = 0, vertex2 = 2, vertex3 = 3 },
+            new() { vertex1 = 4, vertex2 = 6, vertex3 = 5 },
+            new() { vertex1 = 4, vertex2 = 7, vertex3 = 6 },
+            new() { vertex1 = 0, vertex2 = 4, vertex3 = 5 },
+            new() { vertex1 = 0, vertex2 = 5, vertex3 = 1 },
+            new() { vertex1 = 2, vertex2 = 6, vertex3 = 7 },
+            new() { vertex1 = 2, vertex2 = 7, vertex3 = 3 },
+            new() { vertex1 = 0, vertex2 = 3, vertex3 = 7 },
+            new() { vertex1 = 0, vertex2 = 7, vertex3 = 4 },
+            new() { vertex1 = 1, vertex2 = 5, vertex3 = 6 },
+            new() { vertex1 = 1, vertex2 = 6, vertex3 = 2 },
+        };
+        sr.pyramidVertices = sr.cubeVertices;
+        sr.pyramidTriangles = sr.cubeTriangles;
+        sr.planeVertices = sr.cubeVertices;
+        sr.planeTriangles = sr.cubeTriangles;
+        sr.sphereVertices = sr.cubeVertices;
+        sr.sphereTriangles = sr.cubeTriangles;
+        sr.cylinderVertices = sr.cubeVertices;
+        sr.cylinderTriangles = sr.cubeTriangles;
+        sr.frustum = new BoundingFrustum(Matrix.LookAtRH(new Vector3(0, 0, -10), Vector3.Zero, Vector3.Up) *
+            Matrix.PerspectiveFovRH(MathUtil.Pi / 3f, 1f, 0.1f, 1000f));
+        return sr;
+    }
+
+    [Fact]
+    public void EntityAssetAndDupc_DoNotImplementRenderableOrClickableInterfaces()
+    {
+        Assert.False(typeof(IRenderableAsset).IsAssignableFrom(typeof(EntityAsset)));
+        Assert.False(typeof(IClickableAsset).IsAssignableFrom(typeof(EntityAsset)));
+        Assert.True(typeof(IPositionableAsset).IsAssignableFrom(typeof(EntityAsset)));
+
+        Assert.False(typeof(IRenderableAsset).IsAssignableFrom(typeof(AssetDUPC)));
+        Assert.False(typeof(IClickableAsset).IsAssignableFrom(typeof(AssetDUPC)));
+        Assert.True(typeof(IPositionableAsset).IsAssignableFrom(typeof(AssetDUPC)));
+    }
+
+    [Fact]
+    public void AssetRenderer_RegistersEntityAndDupcViaSideTableAdapters_AndSupportsRayPicking()
+    {
+        var renderContext = new RecordingRenderContext();
+        var assetRenderer = new AssetRenderer(renderContext);
+        var sr = CreateUninitializedSharpRenderer(assetRenderer);
+
+        var plat = new AssetPLAT("TEST_PLAT", new Vector3(0f, 0f, 0f), AssetTemplate.Platform) { assetID = 0x1001u };
+        var dupc = new AssetDUPC("TEST_DUPC", new Vector3(10f, 0f, 0f)) { assetID = 0x1002u };
+
+        assetRenderer.AddAssetToRenderable(plat);
+        assetRenderer.AddAssetToRenderable(dupc);
+
+        Assert.True(assetRenderer.TryGetRenderAdapter(plat.assetID, out var platRender));
+        Assert.IsType<PlatEntityRenderAdapter>(platRender);
+        Assert.True(assetRenderer.TryGetPickAdapter(plat.assetID, out var platPick));
+        Assert.Same(platRender, platPick);
+
+        Assert.True(assetRenderer.TryGetRenderAdapter(dupc.assetID, out var dupcRender));
+        Assert.IsType<DupcRenderAdapter>(dupcRender);
+        Assert.True(assetRenderer.TryGetPickAdapter(dupc.assetID, out _));
+
+        platRender.CalculateTransformation(sr);
+        dupcRender.CalculateTransformation(sr);
+
+        Assert.True(assetRenderer.TryGetBoundingBox(plat.assetID, out var platBounds));
+        Assert.True(platBounds.Maximum.X > platBounds.Minimum.X);
+
+        var rayAtPlat = new Ray(new Vector3(0f, 0f, -5f), Vector3.UnitZ);
+        var clicked = assetRenderer.GetClickedAsset(sr, rayAtPlat, selectionFilter: null);
+        Assert.Same(plat, clicked);
+
+        assetRenderer.RemoveAssetFromRenderable(plat);
+        Assert.False(assetRenderer.TryGetRenderAdapter(plat.assetID, out _));
+        Assert.False(assetRenderer.TryGetPickAdapter(plat.assetID, out _));
+    }
+
+    [Fact]
+    public void RenderGeometryMath_ComputesBoundingBoxAndTriangleIntersection()
+    {
+        var vertices = new List<Vector3>
+        {
+            new(-1f, -1f, 0f),
+            new(1f, -1f, 0f),
+            new(0f, 1f, 0f),
+        };
+        var triangles = new List<Triangle>
+        {
+            new() { vertex1 = 0, vertex2 = 1, vertex3 = 2 },
+        };
+
+        var world = Matrix.Translation(5f, 0f, 0f);
+        var box = RenderGeometryMath.CreateBoundingBox(vertices, world);
+
+        Assert.Equal(4f, box.Minimum.X, 4);
+        Assert.Equal(6f, box.Maximum.X, 4);
+        Assert.Equal(-1f, box.Minimum.Y, 4);
+        Assert.Equal(1f, box.Maximum.Y, 4);
+
+        var hitRay = new Ray(new Vector3(5f, 0f, -5f), Vector3.UnitZ);
+        var distance = RenderGeometryMath.TriangleIntersection(hitRay, triangles, vertices, world);
+        Assert.NotNull(distance);
+        Assert.Equal(5f, distance.Value, 3);
+
+        var missRay = new Ray(new Vector3(20f, 0f, -5f), Vector3.UnitZ);
+        Assert.Null(RenderGeometryMath.TriangleIntersection(missRay, triangles, vertices, world));
+    }
+
+    [Fact]
+    public void MovementPreview_UsesInjectedArchiveContextWithoutProgramGlobals()
+    {
+        var fakeContext = new FakeArchiveContext();
+        var mvpt = new AssetMVPT("PATROL_MVPT", new Vector3(12f, 3f, 4f), GameVersion.BFBB, AssetTemplate.MovePoint)
+        {
+            assetID = 0x2001u,
+            ZoneRadius = 5f,
+            Delay = 0f,
+        };
+        fakeContext.AddAsset(mvpt, "PATROL_MVPT");
+
+        var motion = new Motion_MovePoint(GameVersion.BFBB, Vector3.Zero)
+        {
+            MovePoint = mvpt.assetID,
+            Speed = 10f,
+        };
+        motion.Reset(fakeContext);
+        var translated = motion.PlatLocalTranslation();
+        Assert.Equal(12f, translated.M41, 3);
+        Assert.Equal(3f, translated.M42, 3);
+        Assert.Equal(4f, translated.M43, 3);
+
+        var vil = new AssetVIL("TEST_VIL", Vector3.Zero, AssetTemplate.Fodder, mvpt.assetID) { assetID = 0x2002u };
+        var renderer = new AssetRenderer(null, null, null, fakeContext);
+        var vilAdapter = new VilEntityRenderAdapter(vil, renderer, fakeContext);
+
+        bool prevPreview = EntityRenderAdapter.MovementPreview;
+        try
+        {
+            EntityRenderAdapter.MovementPreview = true;
+            vilAdapter.ResetMovementPreview();
+            vilAdapter.UpdateMovementPreview(1.0);
+            Matrix world = vilAdapter.LocalWorld(null);
+            // At angle ~1 degree, X should be near mvpt.X + ZoneRadius (17), Y == mvpt.Y (3)
+            Assert.True(world.M41 > 16.5f);
+            Assert.Equal(3f, world.M42, 3);
+        }
+        finally
+        {
+            EntityRenderAdapter.MovementPreview = prevPreview;
+        }
+    }
+
+    [Fact]
+    public void VerificationService_VerifiesAssetsWithoutProgramGlobals()
+    {
+        var fakeContext = new FakeArchiveContext();
+        var existing = new AssetTEXT("EXISTING_TEXT") { assetID = 0x3001u, Text = "Hello" };
+        fakeContext.AddAsset(existing, "EXISTING_TEXT");
+
+        var verificationService = new DefaultAssetVerificationService(fakeContext);
+
+        // Missing reference reported through injected service
+        var missingResults = new List<string>();
+        verificationService.VerifyAssetReference(0xDEADBEEFu, "Model", validReferenceRequired: true, missingResults);
+        Assert.Single(missingResults);
+        Assert.Contains("0xDEADBEEF", missingResults[0]);
+
+        // Existing reference produces no error
+        var okResults = new List<string>();
+        verificationService.VerifyAssetReference(existing.assetID, "Text", validReferenceRequired: true, okResults);
+        Assert.Empty(okResults);
+
+        // AssetTEXT.Verify with injected service checks formatting tags cleanly
+        var badText = new AssetTEXT("BAD_TEXT") { assetID = 0x3002u, Text = "Unclosed {tag" };
+        var textResults = new List<string>();
+        badText.Verify(verificationService, textResults);
+        Assert.NotEmpty(textResults);
+    }
+
+    [Fact]
+    public void ExternalMetadataProvider_SuppliesConverterEditorAndPropertyDescriptors()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        // AssetID.cs no longer has WinForms attributes directly on the struct
+        Assert.Empty(typeof(AssetID).GetCustomAttributes(typeof(TypeConverterAttribute), inherit: false));
+        Assert.Empty(typeof(AssetID).GetCustomAttributes(typeof(EditorAttribute), inherit: false));
+
+        // Both AssetID and EvilHop.Common.AssetId resolve HexUIntTypeConverter & AssetIDEditor via TypeDescriptor
+        Assert.IsType<HexUIntTypeConverter>(TypeDescriptor.GetConverter(typeof(AssetID)));
+        Assert.IsType<AssetIDEditor>(TypeDescriptor.GetEditor(typeof(AssetID), typeof(UITypeEditor)));
+
+        Assert.IsType<HexUIntTypeConverter>(TypeDescriptor.GetConverter(typeof(AssetId)));
+        Assert.IsType<AssetIDEditor>(TypeDescriptor.GetEditor(typeof(AssetId), typeof(UITypeEditor)));
+
+        // HexUIntTypeConverter converts both AssetID and EvilHop.Common.AssetId
+        var converter = TypeDescriptor.GetConverter(typeof(AssetId));
+        var converted = converter.ConvertFrom("0x1234ABCD");
+        Assert.Equal(new AssetId(0x1234ABCDu), converted);
+
+        // BaseAsset & EntityAsset externalized metadata flows through DynamicTypeDescriptor
+        var plat = new AssetPLAT("META_PLAT", Vector3.Zero, AssetTemplate.Platform) { assetID = 0x4001u };
+        var descriptor = DynamicTypeDescriptor.Create(plat);
+        var props = TypeDescriptor.GetProperties(descriptor);
+
+        var linksProp = props["Links"];
+        Assert.NotNull(linksProp);
+        Assert.IsType<LinkListEditor>(linksProp.GetEditor(typeof(UITypeEditor)));
+
+        var assetIdProp = props["assetID"];
+        Assert.NotNull(assetIdProp);
+        Assert.False(assetIdProp.IsBrowsable);
+
+        var posXProp = props["PositionX"];
+        Assert.NotNull(posXProp);
+        Assert.Equal("\t\t\t\t\t\t\tEntity Placement", posXProp.Category);
+
+        // FlagBitmask still works through DynamicTypeDescriptor
+        var flagsProp = props["PlatformFlags"];
+        Assert.NotNull(flagsProp);
+        var bitmask = Assert.IsType<FlagBitmask>(flagsProp.GetValue(plat));
+        var flagSubProps = TypeDescriptor.GetProperties(bitmask);
+        Assert.True(flagSubProps.Count > 0);
+    }
+
+    [Fact]
+    public void Editors_ResolveServicesFromIServiceProviderWithoutStaticState()
+    {
+        var fakeEditorService = new FakeEditorService();
+        var fakeLinkService = new FakeLinkEditorService();
+        var provider = new DictionaryServiceProvider()
+            .Register<IAssetEditorService>(fakeEditorService)
+            .Register<ILinkEditorService>(fakeLinkService);
+
+        // AssetIDEditor with AssetID
+        var idEditor = new AssetIDEditor();
+        var assetIdValue = new AssetID(0xCAFEBABEu);
+        var editedId = idEditor.EditValue(new SimpleTypeDescriptorContext(null), provider, assetIdValue);
+        Assert.Equal(assetIdValue, editedId);
+        Assert.Contains(0xCAFEBABEu, fakeEditorService.OpenedAssetIds);
+
+        // AssetIDEditor with EvilHop.Common.AssetId
+        var commonIdValue = new AssetId(0xFEEDFACEu);
+        var editedCommonId = idEditor.EditValue(new SimpleTypeDescriptorContext(null), provider, commonIdValue);
+        Assert.Equal(commonIdValue, editedCommonId);
+        Assert.Contains(0xFEEDFACEu, fakeEditorService.OpenedAssetIds);
+
+        // LinkListEditor with DynamicTypeDescriptor-wrapped BaseAsset (no static fields!)
+        var plat = new AssetPLAT("LINK_PLAT", Vector3.Zero, AssetTemplate.Platform) { assetID = 0x5001u };
+        var wrapped = DynamicTypeDescriptor.Create(plat);
+        var newLinks = new[] { new Link(GameVersion.BFBB) };
+        fakeLinkService.ReturnLinks = newLinks;
+
+        var linkEditor = new LinkListEditor();
+        var linkProp = TypeDescriptor.GetProperties(wrapped)["Links"];
+        var resultLinks = linkEditor.EditValue(new SimpleTypeDescriptorContext(wrapped, linkProp), provider, plat.Links);
+
+        Assert.Same(newLinks, resultLinks);
+        Assert.Equal(LinkType.Normal, fakeLinkService.LastContext.LinkType);
+        Assert.Equal(0x5001u, fakeLinkService.LastContext.OwnerAssetID);
+        Assert.Equal(plat.game, fakeLinkService.LastContext.Game);
+
+        // LinkListEditor with AssetSCRP resolves LinkType.Timed from property name
+        var scrp = new AssetSCRP("LINK_SCRP") { assetID = 0x5002u };
+        var wrappedScrp = DynamicTypeDescriptor.Create(scrp);
+        var timedProp = TypeDescriptor.GetProperties(wrappedScrp)["TimedLinks"];
+        linkEditor.EditValue(new SimpleTypeDescriptorContext(wrappedScrp, timedProp), provider, scrp.TimedLinks);
+        Assert.Equal(LinkType.Timed, fakeLinkService.LastContext.LinkType);
+        Assert.Equal(0x5002u, fakeLinkService.LastContext.OwnerAssetID);
+    }
+
+    [Fact]
+    public void AssetReferencePropertyGrid_ExposesInjectedServicesViaSite()
+    {
+        var fakeEditorService = new FakeEditorService();
+        var fakeLinkService = new FakeLinkEditorService();
+        var fakeArchiveContext = new FakeArchiveContext();
+
+        using var grid = new AssetReferencePropertyGrid
+        {
+            AssetEditorService = fakeEditorService,
+            LinkEditorService = fakeLinkService,
+            ArchiveContext = fakeArchiveContext,
+        };
+
+        Assert.NotNull(grid.Site);
+        Assert.Same(fakeEditorService, grid.Site.GetService(typeof(IAssetEditorService)));
+        Assert.Same(fakeLinkService, grid.Site.GetService(typeof(ILinkEditorService)));
+        Assert.Same(fakeArchiveContext, grid.Site.GetService(typeof(IArchiveContext)));
+    }
+}

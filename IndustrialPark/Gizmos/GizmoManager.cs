@@ -40,14 +40,14 @@ public class GizmoManager
     private readonly IRenderContext renderContext;
     private readonly Func<IEnumerable<IArchiveSession>> getArchiveSessions;
     private readonly List<Asset> selectedAssets = [];
-    private readonly List<IClickableAsset> selectedClickableAssets = [];
+    private readonly List<IPositionableAsset> selectedClickableAssets = [];
     private readonly List<IRotatableAsset> selectedRotatableAssets = [];
     private readonly List<IScalableAsset> selectedScalableAssets = [];
     private readonly List<AssetCAM> selectedCameras = [];
     private readonly List<AssetVOLU> selectedVolumes = [];
     private readonly GizmoBase[] gizmoDrawBuffer = new GizmoBase[6];
 
-    private readonly List<IClickableAsset> currentlyMoving = [];
+    private readonly List<IPositionableAsset> currentlyMoving = [];
     private readonly List<IRotatableAsset> currentlyRotating = [];
     private readonly List<IScalableAsset> currentlyScaling = [];
     private readonly List<Asset> currentlyMovingBoxes = [];
@@ -135,8 +135,8 @@ public class GizmoManager
         {
             selectedAssets.Add(asset);
 
-            if (asset is IClickableAsset clickable)
-                selectedClickableAssets.Add(clickable);
+            if (asset is IPositionableAsset positionable)
+                selectedClickableAssets.Add(positionable);
             if (asset is IRotatableAsset rotatable)
                 selectedRotatableAssets.Add(rotatable);
             if (asset is IScalableAsset scalable)
@@ -171,7 +171,7 @@ public class GizmoManager
             case GizmoMode.Position:
                 {
                     int clickableCount = 0;
-                    IClickableAsset firstClickable = null;
+                    IPositionableAsset firstClickable = null;
                     BoundingBox boundingBox = default;
 
                     for (int i = 0; i < selectedClickableAssets.Count; i++)
@@ -183,11 +183,11 @@ public class GizmoManager
                         if (clickableCount == 0)
                         {
                             firstClickable = asset;
-                            boundingBox = asset.GetBoundingBox();
+                            boundingBox = GetAssetBoundingBox(asset);
                         }
                         else
                         {
-                            boundingBox = BoundingBox.Merge(boundingBox, asset.GetBoundingBox());
+                            boundingBox = BoundingBox.Merge(boundingBox, GetAssetBoundingBox(asset));
                         }
                         clickableCount++;
                     }
@@ -270,7 +270,7 @@ public class GizmoManager
                         if (primaryAsset is AssetTRIG { Shape: TriggerShape.Box } trigger)
                         {
                             TriggerGizmo = true;
-                            bbox = trigger.GetBoundingBox();
+                            bbox = GetAssetBoundingBox(trigger);
                             gizmoRotation = GetRotationMatrix(trigger.Yaw, trigger.Pitch, trigger.Roll);
                         }
                         else if (primaryAsset is IRotatableAsset rotatable)
@@ -285,7 +285,7 @@ public class GizmoManager
                     if (primaryAsset != null || firstBoxVolume != null)
                     {
                         var gizmoPosition = TriggerGizmo ? bbox.Center :
-                            primaryAsset is AssetSFX sfx && sfx.UseAttach && sfx.GetAttach?.Invoke(sfx.Attach) is IClickableAsset attachedAsset
+                            primaryAsset is AssetSFX sfx && sfx.UseAttach && sfx.GetAttach?.Invoke(sfx.Attach) is IPositionableAsset attachedAsset
                                 ? new Vector3(attachedAsset.PositionX, attachedAsset.PositionY, attachedAsset.PositionZ)
                                 : new Vector3(primaryAsset.PositionX, primaryAsset.PositionY, primaryAsset.PositionZ);
                         float distance = Vector3.Distance(cameraPosition, gizmoPosition);
@@ -297,7 +297,7 @@ public class GizmoManager
                 }
             case GizmoMode.PositionLocal:
                 {
-                    IClickableAsset asset = null;
+                    IPositionableAsset asset = null;
                     int clickableCount = 0;
                     for (int i = 0; i < selectedClickableAssets.Count; i++)
                     {
@@ -443,9 +443,25 @@ public class GizmoManager
     private static Matrix GetRotationMatrix(float Yaw, float Pitch, float Roll) =>
         Matrix.RotationYawPitchRoll(MathUtil.DegreesToRadians(Yaw), MathUtil.DegreesToRadians(Pitch), MathUtil.DegreesToRadians(Roll));
 
-    private void CreateTransformMatrix(IRenderableAsset asset)
+    private BoundingBox GetAssetBoundingBox(IPositionableAsset asset)
     {
-        renderContext?.CalculateTransformation(asset);
+        if (renderContext is SharpRenderer sr && sr.Assets != null && sr.Assets.TryGetBoundingBox(asset.assetID, out BoundingBox box))
+            return box;
+        if (asset is IClickableAsset clickable)
+            return clickable.GetBoundingBox();
+        if (asset is IVolumeAsset volume)
+            return volume.GetBoundingBox();
+
+        var pos = new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ);
+        return new BoundingBox(pos - new Vector3(0.5f), pos + new Vector3(0.5f));
+    }
+
+    private void CreateTransformMatrix(object asset)
+    {
+        if (asset is IRenderableAsset renderable)
+            renderContext?.CalculateTransformation(renderable);
+        else if (asset is Asset a)
+            renderContext?.CalculateTransformation(a);
     }
 
     private void CaptureDragDependentAssets()
@@ -456,7 +472,7 @@ public class GizmoManager
 
         void TrackAsset(Asset asset)
         {
-            if (asset is IClickableAsset)
+            if (asset is IPositionableAsset)
             {
                 dragMovedAssetIDs.Add(asset.assetID);
                 if (asset is AssetMRKR)
@@ -501,10 +517,10 @@ public class GizmoManager
             renderContext.CalculateTransformation(dragDependentAssets[i]);
     }
 
-    private static bool CanUsePositionGizmo(IClickableAsset asset) => asset switch
+    private static bool CanUsePositionGizmo(IPositionableAsset asset) => asset switch
     {
         AssetDTRK or AssetGRSM or AssetNGMS => false,
-        AssetSFX sfx => sfx.PlayIn3D && (!sfx.UseAttach || sfx.GetAttach?.Invoke(sfx.Attach) is not IClickableAsset),
+        AssetSFX sfx => sfx.PlayIn3D && (!sfx.UseAttach || sfx.GetAttach?.Invoke(sfx.Attach) is not IPositionableAsset),
         _ => true,
     };
 
@@ -941,12 +957,11 @@ public class GizmoManager
                     SetTriggerMinimum(roundTrig, gizmo.Type, newPosition);
             }
 
-            if (asset is IRenderableAsset ra)
-                CreateTransformMatrix(ra);
+            CreateTransformMatrix(asset);
         }
     }
 
-    private static float GetCurrentPosition(IClickableAsset asset, GizmoType axis)
+    private static float GetCurrentPosition(IPositionableAsset asset, GizmoType axis)
     {
         return axis switch
         {
@@ -956,7 +971,7 @@ public class GizmoManager
         };
     }
 
-    private static void SetPosition(IClickableAsset asset, GizmoType axis, float value)
+    private static void SetPosition(IPositionableAsset asset, GizmoType axis, float value)
     {
         switch (axis)
         {
@@ -1057,8 +1072,7 @@ public class GizmoManager
                     break;
             }
 
-            if (asset is IRenderableAsset ra)
-                CreateTransformMatrix(ra);
+            CreateTransformMatrix(asset);
         }
     }
 
@@ -1109,8 +1123,7 @@ public class GizmoManager
                 ra.Roll = MathUtil.RadiansToDegrees(roll);
             }
 
-            if (ra is IRenderableAsset ira)
-                CreateTransformMatrix(ira);
+            CreateTransformMatrix(ra);
         }
     }
 
@@ -1140,8 +1153,7 @@ public class GizmoManager
                     break;
             }
 
-            if (ra is IRenderableAsset ira)
-                CreateTransformMatrix(ira);
+            CreateTransformMatrix(ra);
         }
     }
 
@@ -1203,8 +1215,7 @@ public class GizmoManager
                     break;
             }
 
-            if (asset is IRenderableAsset ira)
-                CreateTransformMatrix(ira);
+            CreateTransformMatrix(asset);
         }
     }
 
@@ -1305,8 +1316,7 @@ public class GizmoManager
                 }
             }
 
-            if (asset is IRenderableAsset ira)
-                CreateTransformMatrix(ira);
+            CreateTransformMatrix(asset);
         }
     }
 
@@ -1339,8 +1349,7 @@ public class GizmoManager
                 trig.MinimumZ = trig.PositionZ;
             }
 
-            if (asset is IRenderableAsset ira)
-                CreateTransformMatrix(ira);
+            CreateTransformMatrix(asset);
         }
     }
 

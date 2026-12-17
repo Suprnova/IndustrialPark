@@ -1293,7 +1293,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private void buttonView_Click(object sender, EventArgs e)
     {
-        var assets = selectionManager.SelectedAssets.OfType<IClickableAsset>()
+        var assets = selectionManager.SelectedAssets.OfType<IPositionableAsset>()
             .Where(asset => asset is not AssetSFX { PlayIn3D: false })
             .ToArray();
         if (assets.Length == 0)
@@ -1301,7 +1301,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         currentView++;
         if (currentView >= assets.Length)
             currentView = 0;
-        Program.Renderer.Camera.ShowAssetOnViewport(assets[currentView]);
+        Program.Renderer.Camera.ShowAssetOnViewport(assets[currentView], Program.Renderer.Assets);
     }
 
     private void buttonExportRaw_Click(object sender, EventArgs e)
@@ -1518,8 +1518,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             Program.EditorManager.TryRebindAssetEditor(archive, asset);
             NotifyArchiveStateChanged(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Menus, asset.assetID, true);
             historyManager.AddAsset(asset);
-            if (asset is IClickableAsset clickableAsset)
-                RefreshReferencedTransformMatrices(clickableAsset);
+            if (asset is IPositionableAsset positionableAsset)
+                RefreshReferencedTransformMatrices(positionableAsset);
             asset.PropertyChanged += (hard) => AssetPropertyChanged(asset, hard);
         });
 
@@ -1628,8 +1628,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         historyManager.FlushChangesToUndoBuffer(this, asset, hard);
         if (asset is AssetRWTX rwtx)
             TextureConverter.EnableTextureForDisplay(rwtx);
-        if (asset is IClickableAsset clickableAsset)
-            RefreshReferencedTransformMatrices(clickableAsset);
+        if (asset is IPositionableAsset positionableAsset)
+            RefreshReferencedTransformMatrices(positionableAsset);
         UpdateListView(asset);
         NotifyArchiveStateChanged();
     }
@@ -1648,7 +1648,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             if (asset == null || !archive.ContainsAsset(asset.assetID))
                 continue;
 
-            if (updatedAssets.TryAdd(asset.assetID, asset) && asset is IClickableAsset)
+            if (updatedAssets.TryAdd(asset.assetID, asset) && asset is IPositionableAsset)
             {
                 movedAssetIDs.Add(asset.assetID);
                 if (asset is AssetMRKR)
@@ -1704,7 +1704,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             dependents[i].CalculateTransformation(Program.Renderer);
     }
 
-    internal void RefreshReferencedTransformMatrices(IClickableAsset asset)
+    internal void RefreshReferencedTransformMatrices(IPositionableAsset asset)
     {
         if (archive == null || Program.Renderer == null || asset == null)
             return;
@@ -2019,7 +2019,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         toolStripMenuItem_EditData.Enabled = buttonEditDataAsset.Enabled = canEditAsset;
         toolStripMenuItem_MultiEdit.Enabled = buttonMultiEditAsset.Enabled = canEditAsset;
         toolStripMenuItem_CreateGroup.Enabled = canEditAsset;
-        toolStripMenuItem_View.Enabled = buttonView.Enabled = canEditAsset && selectionManager.SelectedAssets.OfType<IClickableAsset>().Any(asset => asset is not AssetSFX { PlayIn3D: false });
+        toolStripMenuItem_View.Enabled = buttonView.Enabled = canEditAsset && selectionManager.SelectedAssets.OfType<IPositionableAsset>().Any(asset => asset is not AssetSFX { PlayIn3D: false });
 
         var canEditSingleAsset = listViewAssets.SelectedItems.Count == 1;
         toolStripMenuItem_EditHeader.Enabled = buttonEditAsset.Enabled = canEditSingleAsset;
@@ -2861,7 +2861,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             }
 
             assets = AssetService.ClipboardToAssets(archive.Platform, archive.Game, true, false, archive.ContainsAsset, true, clipboard);
-            AssetTransformer.SetAssetPositionsPreserveRelative(assets.OfType<IClickableAsset>(), position);
+            AssetTransformer.SetAssetPositionsPreserveRelative(assets.OfType<IPositionableAsset>(), position);
         }
         else
         {

@@ -69,7 +69,7 @@ namespace IndustrialPark.Assets
                     MathUtil.DegreesToRadians(_pitch),
                     MathUtil.DegreesToRadians(_roll)) * Matrix.Translation(_position);
 
-            boundingBox = CreateBoundingBox(vertexSource(renderer), world);
+            boundingBox = RenderGeometryMath.CreateBoundingBox(vertexSource(renderer), world);
         }
 
         public override AssetTransformation GetTransformation() => new AssetTransformation()

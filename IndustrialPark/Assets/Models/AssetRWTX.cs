@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using RenderWareFile;
 using RenderWareFile.Enums;
@@ -29,9 +29,9 @@ namespace IndustrialPark.Assets
             ReadDictionary(stream, data.Length);
         }
 
-        public override void Verify(ref List<string> result)
+        public override void Verify(IAssetVerificationService verificationService, List<string> result)
         {
-            base.Verify(ref result);
+            base.Verify(verificationService, result);
 
             if (!AssetService.HasWhoTargets(assetID))
                 result.Add("Texture appears unused; no references found.");

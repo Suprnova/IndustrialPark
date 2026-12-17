@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System;
@@ -296,52 +296,5 @@ namespace IndustrialPark.Assets
 
         [Category(categoryName), IgnoreReferenceDisplay]
         public AssetID PickupModel => AssetPICK.pickEntries.TryGetValue(PickReferenceID, out uint value) ? value : PickReferenceID;
-
-        protected override void CreateBoundingBox(SharpRenderer renderer)
-        {
-            var model = renderer.Assets.GetModelFromRenderingDictionary(PickupModel);
-            boundingBox = CreateBoundingBox(model?.vertexListG ?? renderer.cubeVertices, world, model != null ? 1f : 0.5f);
-        }
-
-        public override void Draw(SharpRenderer renderer)
-        {
-            if (renderer.Assets.GetFromRenderingDictionary(PickupModel) is IAssetWithModel value)
-                value.Draw(renderer, LocalWorld(), _color, UvAnimOffset, isSelected);
-            else
-                renderer.DrawCube(LocalWorld(), isSelected);
-        }
-
-        [Browsable(false)]
-        public override bool SpecialBlendMode(SharpRenderer renderer) =>
-            !AssetPICK.pickEntries.TryGetValue(PickReferenceID, out uint modelID) ||
-            renderer.Assets.GetFromRenderingDictionary(modelID) is not IAssetWithModel value ||
-            value.SpecialBlendMode(renderer);
-
-        public override Matrix PlatLocalRotation()
-        {
-            return Matrix.RotationY((float)localFrameCounter * MathUtil.Pi / 60f);
-        }
-
-        public override Matrix LocalWorld()
-        {
-            if (movementPreview)
-            {
-                if (driver != null)
-                {
-                    return PlatLocalRotation() * Matrix.Scaling(_scale)
-                        * Matrix.RotationYawPitchRoll(_yaw, _pitch, _roll)
-                        * Matrix.Translation(_position - new Vector3(driver.PositionX, driver.PositionY, driver.PositionZ))
-                        * (driverUseRotation ? driver.PlatLocalRotation() : Matrix.Identity)
-                        * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driver.LocalWorld()));
-                }
-
-                return PlatLocalRotation()
-                    * Matrix.Scaling(_scale)
-                    * Matrix.RotationYawPitchRoll(_yaw, _pitch, _roll)
-                    * Matrix.Translation(_position);
-            }
-
-            return world;
-        }
     }
 }

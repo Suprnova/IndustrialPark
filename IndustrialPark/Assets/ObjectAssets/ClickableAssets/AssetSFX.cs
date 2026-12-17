@@ -228,7 +228,7 @@ namespace IndustrialPark.Assets
         public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
         {
             if (ShouldDraw(renderer) && ray.Intersects(ref boundingSphere))
-                return TriangleIntersection(ray, renderer.sphereTriangles, renderer.sphereVertices, world);
+                return RenderGeometryMath.TriangleIntersection(ray, renderer.sphereTriangles, renderer.sphereVertices, world);
             return null;
         }
 

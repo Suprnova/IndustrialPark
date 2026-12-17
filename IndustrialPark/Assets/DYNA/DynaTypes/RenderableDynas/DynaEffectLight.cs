@@ -115,7 +115,7 @@ public class DynaEffectLight : RenderableDynaBase
     public override void CalculateTransformation(SharpRenderer renderer)
     {
         world = Matrix.Scaling(_radius * 2f) * Matrix.Translation(_position);
-        boundingBox = CreateBoundingBox(vertexSource(renderer), world);
+        boundingBox = RenderGeometryMath.CreateBoundingBox(vertexSource(renderer), world);
     }
 
     public override void Draw(SharpRenderer renderer) => renderer.DrawSphere(world, isSelected, renderer.trigColor);

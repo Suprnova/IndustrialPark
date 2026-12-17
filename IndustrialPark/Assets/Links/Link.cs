@@ -51,6 +51,8 @@ public class Link : GenericAssetDataContainer
     public float Time { get; set; } // only for progress, timed and timed rotu
     public int Flags { get; set; } // only for progress
     public bool Enabled { get; set; } = true; // only for timed rotu
+    [JsonIgnore]
+    public LinkType LinkType { get; set; } = LinkType.Normal;
 
     public EventScooby EventReceiveScooby
     {
@@ -118,6 +120,7 @@ public class Link : GenericAssetDataContainer
     public Link(EndianBinaryReader reader, LinkType type, GameVersion game)
     {
         _game = game;
+        LinkType = type;
 
         if (type == LinkType.Normal)
         {
@@ -222,15 +225,15 @@ public class Link : GenericAssetDataContainer
         }
 
         string assetName = HexUIntTypeConverter.StringFromAssetID(TargetAsset);
-        if (LinkListEditor.LinkType == LinkType.Normal)
+        if (LinkType == LinkType.Normal)
             return $"{recEvent} => {sndEvent} => {assetName}";
         else
-            return $"{(LinkListEditor.LinkType == LinkType.TimedRotu && Enabled == false ? "[DISABLED] " : "")}{Time.ToString()} => {sndEvent} => {assetName}";
+            return $"{(LinkType == LinkType.TimedRotu && Enabled == false ? "[DISABLED] " : "")}{Time.ToString()} => {sndEvent} => {assetName}";
     }
 
-    public override void Verify(ref List<string> result)
+    public override void Verify(IAssetVerificationService verificationService, List<string> result)
     {
-        base.Verify(ref result);
+        base.Verify(verificationService, result);
 
         var eventCount = Enum.GetValues(game == GameVersion.N100F ? typeof(EventScooby) : game == GameVersion.BFBB ? typeof(EventBFBB) : game.IsIncrediblesOrTssm() ? typeof(EventTSSM) : game == GameVersion.ROTU ? typeof(EventROTU) : typeof(EventRatProto)).Length;
 

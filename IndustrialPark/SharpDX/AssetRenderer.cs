@@ -18,12 +18,21 @@ public class AssetRenderer
 {
     private readonly IRenderContext renderContext;
     private readonly Func<uint, IEnumerable<Asset>> findWhoTargets;
+    private readonly IAssetAdapterFactory adapterFactory;
+    private readonly IArchiveContext archiveContext;
+    private readonly ConcurrentDictionary<uint, IModelResourceAdapter> modelAdapters;
     private readonly ConcurrentDictionary<uint, IAssetWithModel> renderingDictionary;
+    private readonly Dictionary<uint, IAssetRenderAdapter> renderAdapters;
+    private readonly Dictionary<uint, IAssetPickAdapter> pickAdapters;
     private readonly HashSet<IRenderableAsset> renderableAssets;
     private readonly LinkedList<AssetJSP> renderableJSPs;
     private readonly Dictionary<AssetJSP, LinkedListNode<AssetJSP>> renderableJspNodes;
+    private volatile IAssetRenderAdapter[] renderAdaptersSnapshot;
+    private volatile IAssetPickAdapter[] pickAdaptersSnapshot;
     private volatile IRenderableAsset[] renderableAssetsSnapshot;
     private volatile AssetJSP[] renderableJSPsSnapshot;
+    private volatile bool renderAdaptersDirty;
+    private volatile bool pickAdaptersDirty;
     private volatile bool renderableAssetsDirty;
     private volatile bool renderableJSPsDirty;
     private readonly HashSet<AssetLKIT> renderableLightKits;
@@ -34,18 +43,29 @@ public class AssetRenderer
     internal int RenderableJSPsSnapshotRebuilds { get; private set; }
 
     public AssetRenderer(IRenderContext renderContext = null)
-        : this(renderContext, null)
+        : this(renderContext, null, null, null)
     {
     }
 
-    internal AssetRenderer(IRenderContext renderContext, Func<uint, IEnumerable<Asset>> findWhoTargets)
+    internal AssetRenderer(
+        IRenderContext renderContext,
+        Func<uint, IEnumerable<Asset>> findWhoTargets,
+        IAssetAdapterFactory adapterFactory = null,
+        IArchiveContext archiveContext = null)
     {
         this.renderContext = renderContext;
         this.findWhoTargets = findWhoTargets ?? (static id => AssetService.FindWhoTargets(id));
+        this.adapterFactory = adapterFactory ?? DefaultAssetAdapterFactory.Instance;
+        this.archiveContext = archiveContext;
+        modelAdapters = new ConcurrentDictionary<uint, IModelResourceAdapter>();
         renderingDictionary = new ConcurrentDictionary<uint, IAssetWithModel>();
+        renderAdapters = new Dictionary<uint, IAssetRenderAdapter>();
+        pickAdapters = new Dictionary<uint, IAssetPickAdapter>();
         renderableAssets = new HashSet<IRenderableAsset>();
         renderableJSPs = new LinkedList<AssetJSP>();
         renderableJspNodes = new Dictionary<AssetJSP, LinkedListNode<AssetJSP>>();
+        renderAdaptersSnapshot = Array.Empty<IAssetRenderAdapter>();
+        pickAdaptersSnapshot = Array.Empty<IAssetPickAdapter>();
         renderableAssetsSnapshot = Array.Empty<IRenderableAsset>();
         renderableJSPsSnapshot = Array.Empty<AssetJSP>();
         renderableLightKits = new HashSet<AssetLKIT>();
@@ -53,43 +73,282 @@ public class AssetRenderer
         jspInfoNodeInfo = new ConcurrentDictionary<uint, xJSPNodeInfo[]>();
     }
 
+    public void AddRenderAdapter(IAssetRenderAdapter adapter, IAssetPickAdapter pickAdapter = null)
+    {
+        if (adapter == null)
+            return;
+
+        if (!PauseMatrixRecalculation)
+            renderContext?.CalculateTransformation(adapter);
+
+        if (adapter.IsJsp && adapter.TargetAsset is AssetJSP jsp)
+        {
+            AddJsp(jsp);
+            return;
+        }
+
+        lock (renderAdapters)
+        {
+            renderAdapters[adapter.AssetID] = adapter;
+            renderAdaptersDirty = true;
+        }
+
+        if (pickAdapter != null)
+        {
+            lock (pickAdapters)
+            {
+                pickAdapters[pickAdapter.AssetID] = pickAdapter;
+                pickAdaptersDirty = true;
+            }
+        }
+
+        if (adapter.TargetAsset is IRenderableAsset legacyRenderable)
+        {
+            lock (renderableAssets)
+            {
+                renderableAssets.Remove(legacyRenderable);
+                renderableAssets.Add(legacyRenderable);
+                renderableAssetsDirty = true;
+            }
+        }
+    }
+
+    public void RemoveRenderAdapter(uint assetID)
+    {
+        IAssetRenderAdapter removed = null;
+        lock (renderAdapters)
+        {
+            if (renderAdapters.Remove(assetID, out removed))
+                renderAdaptersDirty = true;
+        }
+
+        lock (pickAdapters)
+        {
+            if (pickAdapters.Remove(assetID))
+                pickAdaptersDirty = true;
+        }
+
+        if (removed?.TargetAsset is IRenderableAsset legacyRenderable)
+        {
+            lock (renderableAssets)
+            {
+                if (renderableAssets.Remove(legacyRenderable))
+                    renderableAssetsDirty = true;
+            }
+        }
+    }
+
+    public bool TryGetRenderAdapter(uint assetID, out IAssetRenderAdapter adapter)
+    {
+        lock (renderAdapters)
+            return renderAdapters.TryGetValue(assetID, out adapter);
+    }
+
+    public bool TryGetPickAdapter(uint assetID, out IAssetPickAdapter adapter)
+    {
+        lock (pickAdapters)
+            return pickAdapters.TryGetValue(assetID, out adapter);
+    }
+
+    public bool TryGetModelAdapter(uint assetID, out IModelResourceAdapter adapter) =>
+        modelAdapters.TryGetValue(assetID, out adapter);
+
+    public IModelResourceAdapter GetModelAdapter(uint assetID) =>
+        modelAdapters.TryGetValue(assetID, out var adapter) ? adapter : null;
+
+    public void SetupAssetById(Asset asset)
+    {
+        if (asset == null)
+            return;
+
+        var setupAction = adapterFactory.CreateSetupAction(asset);
+        if (setupAction == null)
+            return;
+
+        var effectiveContext = archiveContext ?? AssetServices.ArchiveContext;
+        var renderAdapter = TryGetRenderAdapter(asset.assetID, out var existingRender)
+            ? existingRender
+            : adapterFactory.CreateRenderAdapter(asset, this, effectiveContext);
+        var pickAdapter = TryGetPickAdapter(asset.assetID, out var existingPick)
+            ? existingPick
+            : (renderAdapter != null ? adapterFactory.CreatePickAdapter(asset, renderAdapter) : null);
+        var modelAdapter = TryGetModelAdapter(asset.assetID, out var existingModel)
+            ? existingModel
+            : adapterFactory.CreateModelAdapter(asset);
+
+        SetupAssetAdapter(asset, setupAction, renderAdapter, pickAdapter, modelAdapter);
+    }
+
+    public bool TryGetBoundingBox(uint assetID, out SharpDX.BoundingBox box)
+    {
+        if (TryGetPickAdapter(assetID, out var pickAdapter))
+        {
+            box = pickAdapter.GetBoundingBox();
+            return true;
+        }
+
+        box = default;
+        return false;
+    }
+
+    public void AddAssetToRenderable(Asset asset)
+    {
+        if (asset == null)
+            return;
+
+        if (asset is AssetJSP jsp)
+        {
+            if (!PauseMatrixRecalculation)
+                renderContext?.CalculateTransformation((IRenderableAsset)jsp);
+            AddJsp(jsp);
+            return;
+        }
+
+        var renderAdapter = adapterFactory.CreateRenderAdapter(asset, this, archiveContext ?? AssetServices.ArchiveContext);
+        if (renderAdapter == null)
+            return;
+
+        var pickAdapter = adapterFactory.CreatePickAdapter(asset, renderAdapter);
+        AddRenderAdapter(renderAdapter, pickAdapter);
+    }
+
+    public void RemoveAssetFromRenderable(Asset asset)
+    {
+        if (asset == null)
+            return;
+
+        if (asset is AssetJSP jsp)
+        {
+            RemoveJsp(jsp);
+            return;
+        }
+
+        RemoveRenderAdapter(asset.assetID);
+    }
+
     public void AddToRenderableAssets(IRenderableAsset renderable)
     {
+        if (renderable == null)
+            return;
+
         if (!PauseMatrixRecalculation)
             renderContext?.CalculateTransformation(renderable);
 
         if (renderable is AssetJSP jsp)
-            lock (renderableJSPs)
+        {
+            AddJsp(jsp);
+            return;
+        }
+
+        var legacyAdapter = new LegacyRenderableAssetAdapter(renderable);
+        lock (renderAdapters)
+        {
+            renderAdapters[legacyAdapter.AssetID] = legacyAdapter;
+            renderAdaptersDirty = true;
+        }
+
+        if (legacyAdapter.IsClickable)
+        {
+            lock (pickAdapters)
             {
-                if (renderableJspNodes.TryGetValue(jsp, out LinkedListNode<AssetJSP> existingNode))
-                    renderableJSPs.Remove(existingNode);
-                renderableJspNodes[jsp] = renderableJSPs.AddFirst(jsp);
-                renderableJSPsDirty = true;
+                pickAdapters[legacyAdapter.AssetID] = legacyAdapter;
+                pickAdaptersDirty = true;
             }
-        else
-            lock (renderableAssets)
-            {
-                renderableAssets.Remove(renderable);
-                renderableAssets.Add(renderable);
-                renderableAssetsDirty = true;
-            }
+        }
+
+        lock (renderableAssets)
+        {
+            renderableAssets.Remove(renderable);
+            renderableAssets.Add(renderable);
+            renderableAssetsDirty = true;
+        }
     }
 
     public void RemoveFromRenderableAssets(IRenderableAsset ra)
     {
+        if (ra == null)
+            return;
+
         if (ra is AssetJSP jsp)
-            lock (renderableJSPs)
+        {
+            RemoveJsp(jsp);
+            return;
+        }
+
+        lock (renderAdapters)
+        {
+            if (renderAdapters.Remove(ra.assetID))
+                renderAdaptersDirty = true;
+        }
+
+        lock (pickAdapters)
+        {
+            if (pickAdapters.Remove(ra.assetID))
+                pickAdaptersDirty = true;
+        }
+
+        lock (renderableAssets)
+            if (renderableAssets.Remove(ra))
+                renderableAssetsDirty = true;
+    }
+
+    private void AddJsp(AssetJSP jsp)
+    {
+        lock (renderableJSPs)
+        {
+            if (renderableJspNodes.TryGetValue(jsp, out LinkedListNode<AssetJSP> existingNode))
+                renderableJSPs.Remove(existingNode);
+            renderableJspNodes[jsp] = renderableJSPs.AddFirst(jsp);
+            renderableJSPsDirty = true;
+        }
+    }
+
+    private void RemoveJsp(AssetJSP jsp)
+    {
+        lock (renderableJSPs)
+        {
+            if (renderableJspNodes.Remove(jsp, out LinkedListNode<AssetJSP> existingNode))
             {
-                if (renderableJspNodes.Remove(jsp, out LinkedListNode<AssetJSP> existingNode))
+                renderableJSPs.Remove(existingNode);
+                renderableJSPsDirty = true;
+            }
+        }
+    }
+
+    private IAssetRenderAdapter[] GetRenderAdaptersArray()
+    {
+        if (renderAdaptersDirty)
+        {
+            lock (renderAdapters)
+            {
+                if (renderAdaptersDirty)
                 {
-                    renderableJSPs.Remove(existingNode);
-                    renderableJSPsDirty = true;
+                    renderAdaptersSnapshot = renderAdapters.Count == 0
+                        ? Array.Empty<IAssetRenderAdapter>()
+                        : renderAdapters.Values.ToArray();
+                    renderAdaptersDirty = false;
                 }
             }
-        else
-            lock (renderableAssets)
-                if (renderableAssets.Remove(ra))
-                    renderableAssetsDirty = true;
+        }
+        return renderAdaptersSnapshot;
+    }
+
+    private IAssetPickAdapter[] GetPickAdaptersArray()
+    {
+        if (pickAdaptersDirty)
+        {
+            lock (pickAdapters)
+            {
+                if (pickAdaptersDirty)
+                {
+                    pickAdaptersSnapshot = pickAdapters.Count == 0
+                        ? Array.Empty<IAssetPickAdapter>()
+                        : pickAdapters.Values.ToArray();
+                    pickAdaptersDirty = false;
+                }
+            }
+        }
+        return pickAdaptersSnapshot;
     }
 
     private IRenderableAsset[] GetRenderableAssetsArray()
@@ -135,6 +394,12 @@ public class AssetRenderer
         return renderableJSPsSnapshot;
     }
 
+    public ImmutableArray<IAssetRenderAdapter> GetRenderAdaptersSnapshot() =>
+        ImmutableCollectionsMarshal.AsImmutableArray(GetRenderAdaptersArray());
+
+    public ImmutableArray<IAssetPickAdapter> GetPickAdaptersSnapshot() =>
+        ImmutableCollectionsMarshal.AsImmutableArray(GetPickAdaptersArray());
+
     public ImmutableArray<IRenderableAsset> GetRenderableAssetsSnapshot() =>
         ImmutableCollectionsMarshal.AsImmutableArray(GetRenderableAssetsArray());
 
@@ -154,36 +419,97 @@ public class AssetRenderer
         if (PauseMatrixRecalculation)
             return;
 
-        foreach (var ra in GetRenderableAssetsSnapshot())
-            ra.CalculateTransformation(renderer);
+        foreach (var adapter in GetRenderAdaptersSnapshot())
+            adapter.CalculateTransformation(renderer);
         foreach (var jsp in GetRenderableJSPsSnapshot())
             jsp.CalculateTransformation(renderer);
     }
 
-    public void AddToRenderingDictionary(IAssetWithModel withModel)
+    public void RecalculateTransformation(uint assetID)
     {
-        renderingDictionary[withModel.assetID] = withModel;
-        if (withModel is Asset asset && asset.game >= GameVersion.Incredibles)
-            renderingDictionary[new AssetID(withModel.fileNameWithoutExtension)] = withModel;
+        if (PauseMatrixRecalculation)
+            return;
+
+        if (TryGetRenderAdapter(assetID, out var adapter))
+            renderContext?.CalculateTransformation(adapter);
+    }
+
+    public void ResetMovementPreviews()
+    {
+        foreach (var adapter in GetRenderAdaptersSnapshot())
+            adapter.ResetMovementPreview();
+    }
+
+    public void AddModelAdapter(IModelResourceAdapter modelAdapter, bool registerNameAlias = false)
+    {
+        if (modelAdapter == null)
+            return;
+
+        modelAdapters[modelAdapter.AssetID] = modelAdapter;
+        if (registerNameAlias && modelAdapter.FileNameWithoutExtension != null)
+            modelAdapters[new AssetID(modelAdapter.FileNameWithoutExtension)] = modelAdapter;
+
+        if (modelAdapter.TargetAsset is IAssetWithModel withModel)
+        {
+            renderingDictionary[withModel.assetID] = withModel;
+            if (registerNameAlias && withModel.fileNameWithoutExtension != null)
+                renderingDictionary[new AssetID(withModel.fileNameWithoutExtension)] = withModel;
+        }
 
         // recalculate matrices of assets which use me
         if (!PauseMatrixRecalculation)
-            foreach (var user in findWhoTargets(withModel.assetID).OfType<IRenderableAsset>())
-                renderContext?.CalculateTransformation(user);
+            foreach (var user in findWhoTargets(modelAdapter.AssetID))
+                if (TryGetRenderAdapter(user.assetID, out var userAdapter))
+                    renderContext?.CalculateTransformation(userAdapter);
+    }
+
+    public void RemoveModelAdapter(IModelResourceAdapter modelAdapter)
+    {
+        if (modelAdapter == null)
+            return;
+
+        modelAdapters.TryRemove(modelAdapter.AssetID, out _);
+        if (modelAdapter.FileNameWithoutExtension != null)
+            modelAdapters.TryRemove(new AssetID(modelAdapter.FileNameWithoutExtension), out _);
+
+        renderingDictionary.TryRemove(modelAdapter.AssetID, out _);
+        if (modelAdapter.FileNameWithoutExtension != null)
+            renderingDictionary.TryRemove(new AssetID(modelAdapter.FileNameWithoutExtension), out _);
+    }
+
+    public void AddToRenderingDictionary(IAssetWithModel withModel)
+    {
+        if (withModel == null)
+            return;
+
+        bool registerAlias = withModel is Asset asset && asset.game >= GameVersion.Incredibles;
+        AddModelAdapter(new LegacyModelResourceAdapter(withModel), registerAlias);
     }
 
     public void RemoveFromRenderingDictionary(IAssetWithModel withModel)
     {
+        if (withModel == null)
+            return;
+
+        modelAdapters.TryRemove(withModel.assetID, out _);
         renderingDictionary.TryRemove(withModel.assetID, out _);
         if (withModel.fileNameWithoutExtension != null)
-            renderingDictionary.TryRemove(new AssetID(withModel.fileNameWithoutExtension), out _);
+        {
+            var alias = new AssetID(withModel.fileNameWithoutExtension);
+            modelAdapters.TryRemove(alias, out _);
+            renderingDictionary.TryRemove(alias, out _);
+        }
     }
 
     public IAssetWithModel GetFromRenderingDictionary(uint assetID) =>
         renderingDictionary.TryGetValue(assetID, out IAssetWithModel value) ? value : null;
 
     public RenderWareModelFile GetModelFromRenderingDictionary(uint assetID) =>
-        renderingDictionary.TryGetValue(assetID, out IAssetWithModel value) ? value.GetRenderWareModelFile(this) : null;
+        modelAdapters.TryGetValue(assetID, out IModelResourceAdapter adapter)
+            ? adapter.GetRenderWareModelFile(this)
+            : renderingDictionary.TryGetValue(assetID, out IAssetWithModel value)
+                ? value.GetRenderWareModelFile(this)
+                : null;
 
     public void AddToRenderableLightKits(AssetLKIT lkit)
     {
@@ -291,25 +617,58 @@ public class AssetRenderer
         }
     }
 
+    private void SetupAssetAdapter(
+        Asset asset,
+        Action<SharpRenderer> setupAction,
+        IAssetRenderAdapter renderAdapter,
+        IAssetPickAdapter pickAdapter,
+        IModelResourceAdapter modelAdapter)
+    {
+        try
+        {
+            renderContext?.SetupAsset(setupAction);
+            if (renderAdapter != null)
+                AddRenderAdapter(renderAdapter, pickAdapter);
+            if (modelAdapter != null)
+                AddModelAdapter(modelAdapter, asset.game >= GameVersion.Incredibles);
+        }
+        catch
+        {
+            if (renderAdapter != null)
+                RemoveRenderAdapter(renderAdapter.AssetID);
+            if (modelAdapter != null)
+                RemoveModelAdapter(modelAdapter);
+        }
+    }
+
     public void RegisterSubscriptions(Archive archive)
     {
         archive.Subscriber.SubscribeToAssetAdded((asset) =>
         {
-            if (asset is IRenderableAsset renderable0)
-                asset.PropertyChanged += _ => renderContext?.CalculateTransformation(renderable0);
+            var effectiveContext = archiveContext ?? AssetServices.ArchiveContext;
+            var renderAdapter = adapterFactory.CreateRenderAdapter(asset, this, effectiveContext);
+            var pickAdapter = renderAdapter != null ? adapterFactory.CreatePickAdapter(asset, renderAdapter) : null;
+            var modelAdapter = adapterFactory.CreateModelAdapter(asset);
+            var setupAction = adapterFactory.CreateSetupAction(asset);
+
+            if (renderAdapter != null)
+                asset.PropertyChanged += _ => renderContext?.CalculateTransformation(renderAdapter);
+
+            if (setupAction != null)
+            {
+                asset.PropertyChanged += _ => SetupAssetAdapter(asset, setupAction, renderAdapter, pickAdapter, modelAdapter);
+                SetupAssetAdapter(asset, setupAction, renderAdapter, pickAdapter, modelAdapter);
+            }
+            else
+            {
+                if (modelAdapter != null)
+                    AddModelAdapter(modelAdapter, asset.game >= GameVersion.Incredibles);
+                if (renderAdapter != null)
+                    AddRenderAdapter(renderAdapter, pickAdapter);
+            }
 
             switch (asset)
             {
-                case ISetupableAsset setupable: // BSP, JSP, MODL, SPLN, WIRE
-                    asset.PropertyChanged += _ => SetupAsset(setupable);
-                    SetupAsset(setupable);
-                    break;
-                case IAssetWithModel withModel: // MINF
-                    AddToRenderingDictionary(withModel);
-                    break;
-                case IRenderableAsset renderable1:
-                    AddToRenderableAssets(renderable1);
-                    break;
                 case AssetPIPT PIPT:
                     PIPT.PipeInfoUpdate += isDisposing => PipeInfoUpdate(PIPT, isDisposing);
                     PipeInfoUpdate(PIPT, false);
@@ -330,14 +689,16 @@ public class AssetRenderer
 
         archive.Subscriber.SubscribeToAssetRemoved((asset, isDisposing) =>
         {
+            if (asset is AssetJSP jsp)
+                RemoveJsp(jsp);
+            else
+                RemoveRenderAdapter(asset.assetID);
+
+            if (modelAdapters.TryGetValue(asset.assetID, out var modelAdapter))
+                RemoveModelAdapter(modelAdapter);
+
             switch (asset)
             {
-                case IRenderableAsset ra:
-                    RemoveFromRenderableAssets(ra);
-                    break;
-                case IAssetWithModel iawm:
-                    RemoveFromRenderingDictionary(iawm);
-                    break;
                 case AssetJSP_INFO jspinfo:
                     RemoveFromJspNodeInfos(jspinfo.assetID);
                     break;
@@ -355,13 +716,35 @@ public class AssetRenderer
     {
         float? smallestDistance = null;
 
-        foreach (IRenderableAsset ra in GetRenderableAssetsSnapshot())
-            CheckRayIntersection(ra, renderer, ray, assetIdSkip, ref smallestDistance);
+        foreach (IAssetPickAdapter pickAdapter in GetPickAdaptersSnapshot())
+            CheckRayIntersection(pickAdapter, renderer, ray, assetIdSkip, ref smallestDistance);
+
+        foreach (IAssetRenderAdapter renderAdapter in GetRenderAdaptersSnapshot())
+        {
+            if (renderAdapter is IAssetPickAdapter)
+                continue;
+            if (renderAdapter is LegacyRenderableAssetAdapter legacy)
+                CheckRayIntersection(legacy, renderer, ray, assetIdSkip, ref smallestDistance);
+        }
 
         foreach (AssetJSP jsp in GetRenderableJSPsSnapshot())
             CheckRayIntersection(jsp, renderer, ray, assetIdSkip, ref smallestDistance);
 
         return ray.Position + Vector3.Normalize(ray.Direction) * (smallestDistance ?? 3f);
+    }
+
+    private static void CheckRayIntersection(IAssetPickAdapter adapter, SharpRenderer renderer, SharpDX.Ray ray, uint assetIdSkip, ref float? smallestDistance)
+    {
+        if (adapter.AssetID == assetIdSkip)
+            return;
+
+        try
+        {
+            float? distance = adapter.GetIntersectionPosition(renderer, ray);
+            if (distance != null && (smallestDistance == null || distance < smallestDistance))
+                smallestDistance = distance;
+        }
+        catch { }
     }
 
     private static void CheckRayIntersection(IRenderableAsset ra, SharpRenderer renderer, SharpDX.Ray ray, uint assetIdSkip, ref float? smallestDistance)
@@ -378,22 +761,22 @@ public class AssetRenderer
         catch { }
     }
 
-    public IClickableAsset GetClickedAsset(SharpRenderer renderer, SharpDX.Ray ray, bool? selectionFilter)
+    public IPositionableAsset GetClickedAsset(SharpRenderer renderer, SharpDX.Ray ray, bool? selectionFilter)
     {
         bool isDrawingUI = renderer.isDrawingUI;
         float smallestDistance = renderer.Camera.FarPlane + 1f;
-        IClickableAsset resultAsset = null;
+        IPositionableAsset resultAsset = null;
 
-        foreach (IRenderableAsset renderable in GetRenderableAssetsSnapshot())
+        foreach (IAssetPickAdapter pickAdapter in GetPickAdaptersSnapshot())
         {
-            if (renderable is not IClickableAsset asset)
+            if (pickAdapter.TargetAsset is not IPositionableAsset asset)
                 continue;
-            if (isDrawingUI && (asset is not Asset typedAsset || typedAsset.assetType is not (AssetType.UI or AssetType.UIFont)))
+            if (isDrawingUI && !pickAdapter.IsUIAsset)
                 continue;
-            if (selectionFilter.HasValue && selectionFilter.Value != asset.isSelected)
+            if (selectionFilter.HasValue && selectionFilter.Value != pickAdapter.IsSelected)
                 continue;
 
-            if (asset.GetIntersectionPosition(renderer, ray) is float distance && distance < smallestDistance)
+            if (pickAdapter.GetIntersectionPosition(renderer, ray) is float distance && distance < smallestDistance)
             {
                 smallestDistance = distance;
                 resultAsset = asset;
@@ -403,7 +786,7 @@ public class AssetRenderer
         return resultAsset;
     }
 
-    internal bool TryResolveExportableModel(IRenderableAsset v, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName)
+    internal bool TryResolveExportableModel(Asset v, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName)
     {
         modl = null;
         assetName = null;
@@ -428,7 +811,7 @@ public class AssetRenderer
                 modelAsset = (Asset)GetFromRenderingDictionary(entity.Model);
 
             assetName = entity.assetName;
-            world = entity.world;
+            world = TryGetRenderAdapter(entity.assetID, out var adapter) ? adapter.World : Matrix.Identity;
         }
         else if (v is DynaGObjectRing ring)
         {
@@ -500,7 +883,10 @@ public class AssetRenderer
                 MessageBox.Show($"Unable to export asset {v}: {e.Message}");
             }
 
-        foreach (var v in GetRenderableAssetsSnapshot())
+        foreach (var adapter in GetRenderAdaptersSnapshot())
+        {
+            if (adapter.TargetAsset is not Asset v)
+                continue;
             try
             {
                 if (!TryResolveExportableModel(v, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName))
@@ -520,6 +906,7 @@ public class AssetRenderer
             {
                 MessageBox.Show($"Unable to export asset {v}: {e.Message}");
             }
+        }
 
         if (skippedAssets.Count > 0)
             MessageBox.Show("Unable to export the following assets due to missing models:\n" + string.Join("\n", skippedAssets));

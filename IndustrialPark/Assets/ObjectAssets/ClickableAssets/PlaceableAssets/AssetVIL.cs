@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System;
@@ -211,9 +211,9 @@ namespace IndustrialPark.Assets
             SerializeLinks(writer);
         }
 
-        public override void Verify(ref List<string> result)
+        public override void Verify(IAssetVerificationService verificationService, List<string> result)
         {
-            base.Verify(ref result);
+            base.Verify(verificationService, result);
 
             if (game == GameVersion.BFBB && NpcType_BFBB.ToString() == NpcType.ToString())
                 result.Add("Unknown NpcType 0x" + NpcType.ToString("X8"));
@@ -239,63 +239,5 @@ namespace IndustrialPark.Assets
         public static bool dontRender = false;
 
         public override bool DontRender => dontRender;
-
-        public override void Draw(SharpRenderer renderer)
-        {
-            if (renderer.Assets.GetFromRenderingDictionary(_model) is IAssetWithModel value)
-                value.Draw(renderer, LocalWorld(), _color, UvAnimOffset, isSelected);
-            else
-                renderer.DrawCube(LocalWorld(), isSelected);
-        }
-
-        public override Matrix LocalWorld()
-        {
-            if (movementPreview && MovePoint != 0)
-            {
-                AssetMVPT driver = FindMVPT(out bool found);
-
-                if (found)
-                {
-                    return Matrix.Scaling(_scale)
-                        * Matrix.Translation(driver.PositionX, driver.PositionY, driver.PositionZ)
-                        * Matrix.Translation((float)(driver.ZoneRadius * Math.Cos(localFrameCounter * Math.PI / 180f)), 0f, (float)(driver.ZoneRadius * Math.Sin(localFrameCounter * Math.PI / 180f)));
-                }
-            }
-
-            return base.LocalWorld();
-        }
-
-        private AssetMVPT FindMVPT(out bool found)
-        {
-            var ae = Program.ArchiveManager.ArchiveEditorContainingAsset(MovePoint);
-            if (ae != null && ae.archive.GetAsset(MovePoint) is AssetMVPT MVPT)
-                return FindMVPTWithRadius(MVPT, out found, [MovePoint]);
-
-            found = false;
-            return null;
-        }
-
-        private AssetMVPT FindMVPTWithRadius(AssetMVPT MVPT, out bool found, List<uint> list)
-        {
-            if (MVPT != null)
-            {
-                if (MVPT.ZoneRadius != -1f)
-                {
-                    found = true;
-                    return MVPT;
-                }
-                foreach (AssetID assetID in MVPT.NextMovePoints)
-                {
-                    var ae = Program.ArchiveManager.ArchiveEditorContainingAsset(assetID);
-                    if (ae != null && ae.archive.GetAsset(assetID) is AssetMVPT MVPT2 && !list.Contains(MVPT2.assetID))
-                    {
-                        list.Add(MVPT2.assetID);
-                        return FindMVPTWithRadius(MVPT2, out found, list);
-                    }
-                }
-            }
-            found = false;
-            return null;
-        }
     }
 }

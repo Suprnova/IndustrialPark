@@ -1,11 +1,8 @@
 using Newtonsoft.Json;
 using System;
-using System.ComponentModel;
-using System.Drawing.Design;
 
 namespace IndustrialPark.Assets
 {
-    [TypeConverter(typeof(HexUIntTypeConverter)), Editor(typeof(AssetIDEditor), typeof(UITypeEditor))]
     public struct AssetID : IComparable<AssetID>, IEquatable<AssetID>
     {
         [JsonConstructor]

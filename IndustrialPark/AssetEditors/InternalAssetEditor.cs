@@ -74,7 +74,7 @@ public partial class InternalAssetEditor : InternalEditor
     protected override void OnAssetReplaced()
     {
         propertyGridAsset.SelectedObject = DynamicTypeDescriptor.Create(asset);
-        viewToolStripMenuItem.Visible = asset is IClickableAsset && asset is not AssetSFX { PlayIn3D: false };
+        viewToolStripMenuItem.Visible = asset is IPositionableAsset && asset is not AssetSFX { PlayIn3D: false };
     }
 
     public override void RefreshPropertyGrid()

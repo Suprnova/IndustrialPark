@@ -1,4 +1,4 @@
-﻿using IndustrialPark.Archives;
+using IndustrialPark.Archives;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
@@ -20,10 +20,10 @@ namespace IndustrialPark.Assets
         {
             if (value is string s)
             {
-                if (Legacy)
-                    return new AssetID(Convert.ToUInt32(s, 16));
-
-                return AssetIDFromString(s);
+                AssetID parsed = Legacy ? new AssetID(Convert.ToUInt32(s, 16)) : AssetIDFromString(s);
+                if (context?.PropertyDescriptor?.PropertyType == typeof(AssetId))
+                    return new AssetId((uint)parsed);
+                return parsed;
             }
 
             return base.ConvertFrom(context, culture, value);
@@ -49,23 +49,29 @@ namespace IndustrialPark.Assets
 
         public override bool CanConvertTo(ITypeDescriptorContext context, Type destinationType)
         {
-            return destinationType == typeof(AssetID);
+            return destinationType == typeof(AssetID) || destinationType == typeof(AssetId) || destinationType == typeof(string);
         }
 
         public override object ConvertTo(ITypeDescriptorContext context, CultureInfo culture, object value, Type destinationType)
         {
             if (destinationType == typeof(string) && value != null)
-                return StringFromAssetID((AssetID)value);
+            {
+                if (value is AssetID assetID)
+                    return StringFromAssetID(assetID);
+                if (value is AssetId evilHopAssetId)
+                    return StringFromAssetID(new AssetID(evilHopAssetId.Value));
+            }
 
             return base.ConvertTo(context, culture, value, destinationType);
         }
 
-        public static string StringFromAssetID(AssetID value)
+        public static string StringFromAssetID(AssetID value, IArchiveContext archiveContext = null)
         {
             if (Legacy)
                 return value.ToString("X8");
 
-            return Program.NameRepository.Get(value);
+            var context = archiveContext ?? AssetServices.ArchiveContext;
+            return context != null ? context.GetAssetName(value) : $"0x{(uint)value:X8}";
         }
     }
 }

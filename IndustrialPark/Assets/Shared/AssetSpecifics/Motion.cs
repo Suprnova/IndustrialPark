@@ -1,4 +1,4 @@
-﻿using DiscordRPC;
+using DiscordRPC;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -63,6 +63,11 @@ namespace IndustrialPark.Assets
         public virtual void Reset()
         {
             LocalFrameCounter = -1;
+        }
+
+        public virtual void Reset(IArchiveContext archiveContext)
+        {
+            Reset();
         }
 
         /// <param name="frames">Time since the previous update, in 60 fps frames</param>
@@ -336,14 +341,18 @@ namespace IndustrialPark.Assets
             writer.Write(Speed);
         }
 
+        private IArchiveContext _archiveContext;
         private AssetMVPT currentMVPT;
         private Vector3 initialPosition;
         private Vector3 oldPosition;
         private Vector3 targetPosition;
         private double delay;
 
-        public override void Reset()
+        public override void Reset() => Reset(AssetServices.ArchiveContext);
+
+        public override void Reset(IArchiveContext archiveContext)
         {
+            _archiveContext = archiveContext ?? AssetServices.ArchiveContext;
             currentMVPT = FindMVPT(MovePoint);
             if (currentMVPT != null)
             {
@@ -361,8 +370,8 @@ namespace IndustrialPark.Assets
         {
             if (assetID != 0)
             {
-                var ae = Program.ArchiveManager.ArchiveEditorContainingAsset(assetID);
-                if (ae != null && ae.archive.GetAsset(assetID) is AssetMVPT MVPT)
+                var context = _archiveContext ?? AssetServices.ArchiveContext;
+                if (context.TryGetAsset(assetID, out var asset) && asset is AssetMVPT MVPT)
                     return MVPT;
             }
             return null;

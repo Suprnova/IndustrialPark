@@ -4,10 +4,10 @@ namespace IndustrialPark.Assets;
 
 internal static class AssetReferenceDisplay
 {
-    internal static Color MissingBackColor => Program.IsDarkMode ? Color.FromArgb(110, 95, 0) : Color.Yellow;
-    internal static Color MissingForeColor => Program.IsDarkMode ? Color.White : Color.Black;
+    internal static Color MissingBackColor => (AssetServices.IsDarkModeProvider?.Invoke() ?? false) ? Color.FromArgb(110, 95, 0) : Color.Yellow;
+    internal static Color MissingForeColor => (AssetServices.IsDarkModeProvider?.Invoke() ?? false) ? Color.White : Color.Black;
     internal const string MissingToolTip = "Asset not found in open archives.";
 
     internal static bool IsMissing(AssetID assetID) =>
-        assetID != 0 && Program.ArchiveManager.ArchiveEditorContainingAsset((uint)assetID) == null;
+        assetID != 0 && !(AssetServices.ArchiveContext?.ContainsAssetInOpenArchives((uint)assetID) ?? false);
 }

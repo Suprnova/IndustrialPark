@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -240,7 +240,9 @@ namespace IndustrialPark.Assets
                 if (bytes.Length == 0)
                     continue;
 
-                var path = Path.Combine(folderName, $"[{cd.DataType.ToString()}] {Program.NameRepository.Get(cd.AssetID)}");
+                var context = AssetServices.ArchiveContext;
+                var assetName = context != null ? context.GetAssetName(cd.AssetID) : $"0x{cd.AssetID:X8}";
+                var path = Path.Combine(folderName, $"[{cd.DataType.ToString()}] {assetName}");
                 string newpath;
                 int k = 0;
                 do

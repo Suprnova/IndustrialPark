@@ -3,34 +3,27 @@ using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets.Colors;
 using SharpDX;
-using System.Collections.Generic;
-using System.ComponentModel;
 
 namespace IndustrialPark.Assets
 {
-    public abstract class EntityAsset : BaseAsset, IRenderableAsset, IClickableAsset, IRotatableAsset, IScalableAsset, IAssetCopyPasteTransformation
+    public abstract class EntityAsset : BaseAsset, IPositionableAsset, IRotatableAsset, IScalableAsset, IAssetCopyPasteTransformation
     {
         public override string AssetInfo => HexUIntTypeConverter.StringFromAssetID(Model);
 
         protected const string categoryNameReferences = "\t\t\t\tEntity References";
 
         protected uint _model;
-        [Category(categoryNameReferences), Description("Model or Model Info asset"), ValidReferenceRequired]
+        [ValidReferenceRequired]
         public virtual AssetID Model
         {
             get => _model;
             set => _model = value;
         }
 
-        [Category(categoryNameReferences)]
         public virtual AssetID Animation { get; set; }
 
-        [Category(categoryNameReferences)]
         public AssetID Surface { get; set; }
 
-        private const string categoryNameFlags = "\t\t\tEntity Flags";
-
-        [Category(categoryNameFlags)]
         public FlagBitmask VisibilityFlags { get; set; } = ByteFlagsDescriptor(
             "Visible",
             "Stackable",
@@ -39,11 +32,8 @@ namespace IndustrialPark.Assets
             null,
             null,
             "No Shadow");
-        [Category(categoryNameFlags)]
         public AssetByte TypeFlag { get; set; }
-        [Category(categoryNameFlags)]
         public FlagBitmask Flag0A { get; set; } = ByteFlagsDescriptor();
-        [Category(categoryNameFlags)]
         public FlagBitmask SolidityFlags { get; set; } = ByteFlagsDescriptor(
             "Translucent On",
             "Precise Collision",
@@ -57,19 +47,18 @@ namespace IndustrialPark.Assets
         protected const string categoryNamePlacement = "\t\tEntity Placement";
 
         protected Vector3 _position;
-        [Category(categoryNamePlacement)]
+        internal Vector3 PositionVector => _position;
+
         public virtual AssetSingle PositionX
         {
             get => _position.X;
             set => _position.X = value;
         }
-        [Category(categoryNamePlacement)]
         public virtual AssetSingle PositionY
         {
             get => _position.Y;
             set => _position.Y = value;
         }
-        [Category(categoryNamePlacement)]
         public virtual AssetSingle PositionZ
         {
             get => _position.Z;
@@ -77,7 +66,7 @@ namespace IndustrialPark.Assets
         }
 
         protected float _yaw;
-        [Category(categoryNamePlacement)]
+        internal float YawRadians => _yaw;
         public AssetSingle Yaw
         {
             get => MathUtil.RadiansToDegrees(_yaw);
@@ -85,7 +74,7 @@ namespace IndustrialPark.Assets
         }
 
         protected float _pitch;
-        [Category(categoryNamePlacement)]
+        internal float PitchRadians => _pitch;
         public AssetSingle Pitch
         {
             get => MathUtil.RadiansToDegrees(_pitch);
@@ -93,63 +82,55 @@ namespace IndustrialPark.Assets
         }
 
         protected float _roll;
-        [Category(categoryNamePlacement)]
+        internal float RollRadians => _roll;
         public AssetSingle Roll
         {
             get => MathUtil.RadiansToDegrees(_roll);
             set => _roll = MathUtil.DegreesToRadians(value);
         }
 
-        private const string scaleDescription = "(X, Y, Z) scale must be uniform on all 3 axes for solid objects, otherwise risking collision glitches. To circumvent this, use the 'Bake Scale' function to create a copy of the model with a non-uniform scale applied.";
         protected Vector3 _scale;
+        internal Vector3 ScaleVector => _scale;
 
-        [Category(categoryNamePlacement), Description(scaleDescription)]
         public virtual AssetSingle ScaleX
         {
             get => _scale.X;
             set => _scale.X = value;
         }
-        [Category(categoryNamePlacement), Description(scaleDescription)]
         public virtual AssetSingle ScaleY
         {
             get => _scale.Y;
             set => _scale.Y = value;
         }
-        [Category(categoryNamePlacement), Description(scaleDescription)]
         public virtual AssetSingle ScaleZ
         {
             get => _scale.Z;
             set => _scale.Z = value;
         }
 
-        private const string categoryNameColor = "\tEntity Color";
-
         protected Vector4 _color;
-        [Category(categoryNameColor), DisplayName("Red (0 - 1)")]
+        internal Vector4 ColorVector => _color;
+
         public AssetSingle ColorRed
         {
             get => _color.X;
             set => _color.X = value;
         }
-        [Category(categoryNameColor), DisplayName("Green (0 - 1)")]
         public AssetSingle ColorGreen
         {
             get => _color.Y;
             set => _color.Y = value;
         }
-        [Category(categoryNameColor), DisplayName("Blue (0 - 1)")]
         public AssetSingle ColorBlue
         {
             get => _color.Z;
             set => _color.Z = value;
         }
-        [Category(categoryNameColor), DisplayName("Alpha (0 - 1)"), Description("Alpha is turned off after the first player death on all games except Scooby. Use the SetOpacity event, with the opacity value as the first paramenter, to fix this.")]
         public AssetSingle ColorAlpha
         {
             get => _color.W;
             set => _color.W = value;
         }
-        [Category(categoryNameColor)]
         public AssetColor ColorRGBA
         {
             get => AssetColor.FromVector4(ColorRed, ColorGreen, ColorBlue, ColorAlpha);
@@ -162,7 +143,6 @@ namespace IndustrialPark.Assets
             }
         }
 
-        [Category(categoryNameColor)]
         public AssetSingle ColorAlphaSpeed { get; set; }
 
         public EntityAsset(string assetName, AssetType assetType, BaseAssetType baseAssetType, Vector3 position) : base(assetName, assetType, baseAssetType)
@@ -244,90 +224,12 @@ namespace IndustrialPark.Assets
             writer.Write(Animation);
         }
 
-        [Browsable(false)]
-        public Matrix world { get; protected set; }
-        protected BoundingBox boundingBox;
-
-        [Browsable(false)]
         public abstract bool DontRender { get; }
 
-        public virtual void CalculateTransformation(SharpRenderer renderer)
+        public static bool movementPreview
         {
-            world = ((renderer.Assets.GetFromRenderingDictionary(_model) is IAssetWithModel value) ? value.TransformMatrix : Matrix.Identity)
-                * Matrix.Scaling(_scale)
-                * Matrix.RotationYawPitchRoll(_yaw, _pitch, _roll)
-                * Matrix.Translation(_position);
-
-            CreateBoundingBox(renderer);
-            Reset();
-        }
-
-        protected virtual void CreateBoundingBox(SharpRenderer renderer)
-        {
-            var model = renderer.Assets.GetModelFromRenderingDictionary(_model);
-            boundingBox = CreateBoundingBox(model?.vertexListG ?? renderer.cubeVertices, world, model != null ? 1f : 0.5f);
-        }
-
-        public virtual bool ShouldDraw(SharpRenderer renderer)
-        {
-            if (isSelected)
-                return true;
-            if (DontRender)
-                return false;
-            if (isInvisible)
-                return false;
-            if (movementPreview)
-                return true;
-            if (AssetMODL.renderBasedOnLodt && GetDistanceFrom(renderer.Camera.Position) > AssetLODT.MaxDistanceTo(_model))
-                return false;
-
-            return renderer.frustum.Intersects(ref boundingBox);
-        }
-
-#if DEBUG
-        public void DrawDebug(SharpRenderer renderer)
-        {
-            renderer.DrawBoundingBox(boundingBox);
-            renderer.debugSelectedObjects.Add($"[{assetID:X8}] {assetName}");
-        }
-#endif
-
-        public virtual void Draw(SharpRenderer renderer)
-        {
-#if DEBUG
-            if (isSelected && !renderer.isDrawingSelectionMask)
-                DrawDebug(renderer);
-#endif
-            if (renderer.Assets.GetFromRenderingDictionary(_model) is IAssetWithModel value)
-                value.Draw(renderer, LocalWorld(), _color, UvAnimOffset, isSelected);
-            else
-                renderer.DrawCube(LocalWorld(), isSelected);
-        }
-
-        public virtual bool SpecialBlendMode(SharpRenderer renderer) => renderer.Assets.GetFromRenderingDictionary(_model) is not IAssetWithModel value || value.SpecialBlendMode(renderer);
-
-        public virtual float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
-        {
-            if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
-            {
-                var model = renderer.Assets.GetModelFromRenderingDictionary(_model);
-                return TriangleIntersection(ray, model?.triangleList ?? renderer.cubeTriangles, model?.vertexListG ?? renderer.cubeVertices, world);
-            }
-            return null;
-        }
-
-        public BoundingBox GetBoundingBox()
-        {
-            return boundingBox;
-        }
-
-        public virtual float GetDistanceFrom(Vector3 cameraPosition) =>
-            BoundingBoxMath.DistanceToBoundingBoxOrOrigin(cameraPosition, in boundingBox, _position);
-
-        public virtual float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward)
-        {
-            Vector3 center = (boundingBox.Minimum + boundingBox.Maximum) * 0.5f;
-            return Vector3.Dot(center - cameraPosition, cameraForward);
+            get => EntityRenderAdapter.MovementPreview;
+            set => EntityRenderAdapter.MovementPreview = value;
         }
 
         public void ApplyBakeRotation()
@@ -380,100 +282,5 @@ namespace IndustrialPark.Assets
                 _scale.Z = transformation._scaleZ;
             }
         }
-
-        public static bool movementPreview = false;
-
-        /// <summary>
-        /// Advances this entity's movement preview. Called once per frame while movement preview is enabled.
-        /// </summary>
-        /// <param name="frames">Time since the previous frame, in 60 fps frames</param>
-        public virtual void UpdateMovementPreview(double frames)
-        {
-            localFrameCounter += frames;
-        }
-
-        protected (EntityAsset driver, bool useRotation) FindDriverAsset()
-        {
-            foreach (var link in _links)
-            {
-                uint PlatID;
-                switch (link.EventSendBFBB)
-                {
-                    case EventBFBB.Drivenby:
-                        PlatID = link.TargetAsset;
-                        break;
-                    case EventBFBB.Mount when this is AssetPKUP:
-                        PlatID = link.ArgumentAsset;
-                        break;
-                    default:
-                        continue;
-                }
-                if (PlatID != 0)
-                {
-                    var ae = Program.ArchiveManager.ArchiveEditorContainingAsset(PlatID);
-                    if (ae != null && ae.archive.GetAsset(PlatID) is EntityAsset entity)
-                    {
-                        var useRotation = link.FloatParameter1 != 0 || link.EventSendBFBB == EventBFBB.Mount;
-                        return (entity, useRotation);
-                    }
-                }
-            }
-            return (null, false);
-        }
-
-        public virtual Matrix PlatLocalRotation()
-        {
-            return Matrix.Identity;
-        }
-
-        protected EntityAsset driver = null;
-        protected bool driverUseRotation;
-
-        public virtual Matrix LocalWorld()
-        {
-            if (movementPreview)
-            {
-                if (driver != null)
-                {
-                    return Matrix.Scaling(_scale)
-                        * Matrix.RotationYawPitchRoll(_yaw, _pitch, _roll)
-                        * Matrix.Translation(_position - driver._position)
-                        * (driverUseRotation ? driver.PlatLocalRotation() : Matrix.Identity)
-                        * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driver.LocalWorld()));
-                }
-            }
-
-            return world;
-        }
-
-        public virtual void Reset()
-        {
-            localFrameCounter = -1;
-            FindSurf();
-            (driver, driverUseRotation) = FindDriverAsset();
-        }
-
-        protected Vector3 uvTransSpeed;
-        /// <summary>
-        /// Time since the movement preview started, in 60 fps frames
-        /// </summary>
-        protected double localFrameCounter = -1;
-
-        private void FindSurf()
-        {
-            if (Surface != 0)
-            {
-                var ae = Program.ArchiveManager.ArchiveEditorContainingAsset(Surface);
-                if (ae != null && ae.archive.GetAsset(Surface) is AssetSURF SURF)
-                {
-                    uvTransSpeed = new Vector3(SURF.zSurfUVFX.TransSpeed_X, SURF.zSurfUVFX.TransSpeed_Y, SURF.zSurfUVFX.TransSpeed_Z);
-                    return;
-                }
-            }
-            uvTransSpeed = Vector3.Zero;
-        }
-
-        [Browsable(false)]
-        public Vector3 UvAnimOffset => movementPreview ? uvTransSpeed * (float)localFrameCounter / 60f : Vector3.Zero;
     }
 }

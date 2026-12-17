@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System.ComponentModel;
@@ -309,49 +309,9 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public override Matrix LocalWorld()
-        {
-            if (movementPreview)
-            {
-                if (isSkyBox)
-                {
-                    Vector3 skyTranslation = Program.Renderer.Camera.Position;
-                    if (!skyBoxUseY)
-                        skyTranslation.Y = PositionY;
-
-                    return base.LocalWorld() * Matrix.Translation(-_position) * Matrix.Translation(skyTranslation);
-                }
-
-                if (PlatformType == PlatType.MovePoint)
-                    return Matrix.Scaling(_scale)
-                        * Matrix.RotationYawPitchRoll(_yaw, _pitch, _roll)
-                        * PlatLocalTranslation();
-                return base.LocalWorld();
-            }
-
-            return world;
-        }
-
         [Category(categoryName), DisplayName("Type Settings")]
         public DynamicTypeDescriptor PlatformSpecificDescriptor => DynamicTypeDescriptor.Create(PlatformSpecific);
         [Browsable(false)]
         public PlatSpecific_Generic PlatformSpecific { get; set; }
-
-        private bool isSkyBox = false;
-        private bool skyBoxUseY = false;
-
-        public override void Reset()
-        {
-            isSkyBox = false;
-            skyBoxUseY = false;
-            foreach (Link link in _links)
-                if (link.EventSendBFBB == EventBFBB.SetasSkydome && link.TargetAsset.Equals(assetID))
-                {
-                    isSkyBox = true;
-                    if (link.FloatParameter2 == 1f)
-                        skyBoxUseY = true;
-                }
-            base.Reset();
-        }
     }
 }

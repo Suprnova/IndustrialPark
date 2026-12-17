@@ -183,8 +183,8 @@ namespace IndustrialPark.Assets
                 if (ray.Intersects(ref boundingSphere))
                 {
                     return DrawAsPoint
-                        ? TriangleIntersection(ray, renderer.pyramidTriangles, renderer.pyramidVertices, world)
-                        : TriangleIntersection(ray, renderer.sphereTriangles, renderer.sphereVertices, world);
+                        ? RenderGeometryMath.TriangleIntersection(ray, renderer.pyramidTriangles, renderer.pyramidVertices, world)
+                        : RenderGeometryMath.TriangleIntersection(ray, renderer.sphereTriangles, renderer.sphereVertices, world);
                 }
             return null;
         }

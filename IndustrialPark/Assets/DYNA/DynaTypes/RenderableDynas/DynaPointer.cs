@@ -22,7 +22,7 @@ namespace IndustrialPark.Assets
                 MathUtil.DegreesToRadians(Yaw),
                 MathUtil.DegreesToRadians(Pitch),
                 MathUtil.DegreesToRadians(Roll)) * Matrix.Translation(_position);
-            boundingBox = CreateBoundingBox(vertexSource(renderer), world);
+            boundingBox = RenderGeometryMath.CreateBoundingBox(vertexSource(renderer), world);
         }
 
         public override string TypeString => "pointer";

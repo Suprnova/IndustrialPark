@@ -47,7 +47,7 @@ namespace IndustrialPark.Assets
         public virtual void CalculateTransformation(SharpRenderer renderer)
         {
             world = Matrix.Translation(_position);
-            boundingBox = CreateBoundingBox(vertexSource(renderer), world);
+            boundingBox = RenderGeometryMath.CreateBoundingBox(vertexSource(renderer), world);
         }
 
         public abstract void Draw(SharpRenderer renderer);
@@ -65,7 +65,7 @@ namespace IndustrialPark.Assets
         public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
         {
             if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
-                return TriangleIntersection(ray, triangleSource(renderer), vertexSource(renderer), world);
+                return RenderGeometryMath.TriangleIntersection(ray, triangleSource(renderer), vertexSource(renderer), world);
             return null;
         }
 

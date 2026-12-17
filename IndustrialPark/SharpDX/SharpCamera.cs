@@ -280,4 +280,16 @@ public class SharpCamera
         else
             SetPosition(asset.GetBoundingBox().Center - (10 + asset.GetBoundingBox().Size) * Forward);
     }
+
+    public void ShowAssetOnViewport(IPositionableAsset asset, AssetRenderer assetRenderer = null)
+    {
+        if (asset is AssetCAM cam)
+            SetPositionCamera(cam);
+        else if (assetRenderer != null && assetRenderer.TryGetBoundingBox(asset.assetID, out BoundingBox box))
+            SetPosition(box.Center - (10 + box.Size) * Forward);
+        else if (asset is IClickableAsset clickable)
+            SetPosition(clickable.GetBoundingBox().Center - (10 + clickable.GetBoundingBox().Size) * Forward);
+        else
+            SetPosition(new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ) - 10f * Forward);
+    }
 }

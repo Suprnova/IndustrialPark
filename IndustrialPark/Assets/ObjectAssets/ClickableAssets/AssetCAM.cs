@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System.Collections.Generic;
@@ -260,9 +260,9 @@ public class AssetCAM : BaseAsset, IRenderableAsset, IClickableAsset
     [Browsable(false)]
     public bool SpecialBlendMode(SharpRenderer renderer) => true;
 
-    public override void Verify(ref List<string> result)
+    public override void Verify(IAssetVerificationService verificationService, List<string> result)
     {
-        base.Verify(ref result);
+        base.Verify(verificationService, result);
 
         Vector3 nForward = new Vector3(NormalizedForwardX, NormalizedForwardY, NormalizedForwardZ);
         if (!MathUtil.IsOne(nForward.Length()))
@@ -326,7 +326,7 @@ public class AssetCAM : BaseAsset, IRenderableAsset, IClickableAsset
     public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
     {
         if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
-            return TriangleIntersection(ray, renderer.pyramidTriangles, renderer.pyramidVertices, world);
+            return RenderGeometryMath.TriangleIntersection(ray, renderer.pyramidTriangles, renderer.pyramidVertices, world);
         return null;
     }
 
