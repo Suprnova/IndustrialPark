@@ -467,6 +467,17 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         Assert.Contains(diff.AssetsOnlyInDestination, c => c.DestinationHost.AssetID == 0x01000004u && c.DestinationAsset == null);
         Assert.Contains(diff.AssetsOnlyInDestination, c => c.DestinationHost.AssetID == legacyDestOnly.assetID && c.DestinationAsset == legacyDestOnly);
 
+        string report = ArchiveComparerCoordinator.BuildReport(diff);
+        Assert.Contains("Assets present in source but not destination (1)", report);
+        Assert.Contains("01000003 [CameraCurve] SRC_ONLY_CCRV", report);
+        Assert.Contains("Assets present in destination but not source (2)", report);
+        Assert.Contains("01000004 [CameraCurve] DST_ONLY_CCRV", report);
+        Assert.Contains($"{legacyDestOnly.assetID:X8} [{legacyDestOnly.assetType}] {legacyDestOnly.assetName}", report);
+        Assert.Contains("Assets present in both with modified data (1)", report);
+        Assert.Contains("01000002 [CameraCurve] MOD_CCRV", report);
+        Assert.Contains("Assets present in both with identical data (1)", report);
+        Assert.Contains("01000001 [CameraCurve] SAME_CCRV", report);
+
         Archive delta = ArchiveComparer.CreateDeltaArchive(source, destination);
         Assert.False(delta.ContainsAsset(0x01000001u));
         Assert.True(delta.ContainsAsset(0x01000002u));

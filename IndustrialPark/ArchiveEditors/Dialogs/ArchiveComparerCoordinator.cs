@@ -63,21 +63,30 @@ public static class ArchiveComparerCoordinator
         return $"{asset.assetID:X8} [{asset.assetType}] {asset.assetName}";
     }
 
+    public static string FormatAsset(AssetHost host)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        return $"{host.AssetID:X8} [{host.AssetType}] {host.AssetName}";
+    }
+
     public static string BuildReport(ArchiveComparisonResult comparison)
     {
         ArgumentNullException.ThrowIfNull(comparison);
 
         var report = new StringBuilder();
         AppendAssetSection(report, "Assets present in source but not destination", comparison.AssetsOnlyInSource,
-            entry => FormatAsset(entry.SourceAsset));
+            entry => FormatEntry(entry.SourceHost, entry.SourceAsset));
         AppendAssetSection(report, "Assets present in destination but not source", comparison.AssetsOnlyInDestination,
-            entry => FormatAsset(entry.DestinationAsset));
+            entry => FormatEntry(entry.DestinationHost, entry.DestinationAsset));
         AppendAssetSection(report, "Assets present in both with modified data", comparison.ModifiedAssets,
-            entry => FormatAsset(entry.SourceAsset));
+            entry => FormatEntry(entry.SourceHost, entry.SourceAsset));
         AppendAssetSection(report, "Assets present in both with identical data", comparison.IdenticalAssets,
-            entry => FormatAsset(entry.SourceAsset));
+            entry => FormatEntry(entry.SourceHost, entry.SourceAsset));
         return report.ToString();
     }
+
+    private static string FormatEntry(AssetHost host, Asset legacyAsset) =>
+        host != null ? FormatAsset(host) : FormatAsset(legacyAsset);
 
     private static void AppendAssetSection(
         StringBuilder report,
