@@ -390,9 +390,10 @@ public class InternalEditorsAndWrappersTests
 
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
             using var editor = new InternalTextEditor(asset, archiveEditor);
+            editor.Show();
             var textBox = GetPrivateField<RichTextBox>(editor, "richTextBoxAssetText");
 
-            // Constructor should not raise PropertyChanged.
+            // Constructor and Show should not raise PropertyChanged.
             Assert.Equal("hello", textBox.Text);
             Assert.Equal(0, changedCount);
 
@@ -437,6 +438,7 @@ public class InternalEditorsAndWrappersTests
             archiveEditor.archive.AddNewAsset(model, archiveEditor.archive.GetOrCreateLayerOfType(LayerType.Model));
 
             using var editor = new InternalModelEditor(model, archiveEditor);
+            editor.Show();
             var editButton = GetPrivateField<Button>(editor, "buttonEditAtomics");
             var atomicsPanel = GetPrivateField<TableLayoutPanel>(editor, "tableLayoutPanelAtomics");
 
@@ -556,6 +558,7 @@ public class InternalEditorsAndWrappersTests
 
                 using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
                 using var editor = new InternalFlyEditor(fly, archiveEditor);
+                editor.Show();
 
                 var buttonAdd = GetPrivateField<Button>(editor, "buttonAdd");
                 var buttonRecord = GetPrivateField<Button>(editor, "buttonRecord");
@@ -577,7 +580,6 @@ public class InternalEditorsAndWrappersTests
                 Assert.True(buttonAdd.Enabled);
 
                 // Closing editor with null Program.Renderer must not throw.
-                editor.Show();
                 Assert.Null(Record.Exception(() => editor.Close()));
             }
             finally

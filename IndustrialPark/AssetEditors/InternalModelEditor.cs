@@ -25,6 +25,7 @@ namespace IndustrialPark.ArchiveEditors
         private readonly SingleEntryTableController<EntryLODT> lodtController;
         private readonly ModelCollTableController collController;
         private readonly SingleEntryTableController<EntrySHDW> shdwController;
+        private bool atomicsEditorOpen;
 
         public InternalModelEditor(AssetRenderWareModel asset, ArchiveEditor archive) : base (asset, archive)
         {
@@ -135,13 +136,14 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonEditAtomics_Click(object sender, EventArgs e)
         {
+            atomicsEditorOpen = true;
             buttonEditAtomics.Visible = false;
             SetupAtomicsBox();
         }
 
         private void RefreshAtomicsBoxIfOpen()
         {
-            if (!buttonEditAtomics.Visible)
+            if (atomicsEditorOpen)
                 SetupAtomicsBox();
         }
 
