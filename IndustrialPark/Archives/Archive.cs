@@ -14,7 +14,7 @@ public class Archive
     protected readonly LayerRepository layerRepository;
     internal bool OwnsRepository(AssetRepository repository) => ReferenceEquals(assetRepository, repository);
 
-    private List<(uint JspAssetID, xJSPNodeInfo[] NodeInfo)> pendingJspNodeInfos;
+    private List<(AssetJSP_INFO JspInfo, AssetJSP[] JspAssets)> pendingJspInfos;
 
     public readonly ArchiveSubscriber Subscriber;
     public readonly ArchiveTransformer Transformer;
@@ -227,20 +227,17 @@ public class Archive
         }
 
         // TODO: fix this bad code
-        if (!subscriptions)
-            pendingJspNodeInfos = [];
-        foreach (var jspinfo in assetRepository.Assets.OfType<AssetJSP_INFO>())
+        if (subscriptions)
         {
-            var ni = jspinfo.SetJspAssets(GetJspAssets(jspinfo)).ToList();
-            if (subscriptions)
-            {
-                foreach (var (jspAssetID, nodeInfo) in ni)
+            foreach (var jspinfo in assetRepository.Assets.OfType<AssetJSP_INFO>())
+                foreach (var (jspAssetID, nodeInfo) in jspinfo.SetJspAssets(GetJspAssets(jspinfo)))
                     Host.Display.AddToJspNodeInfos(jspAssetID, nodeInfo);
-            }
-            else
-            {
-                pendingJspNodeInfos.AddRange(ni);
-            }
+        }
+        else
+        {
+            pendingJspInfos = [];
+            foreach (var jspinfo in assetRepository.Assets.OfType<AssetJSP_INFO>())
+                pendingJspInfos.Add((jspinfo, GetJspAssets(jspinfo)));
         }
 
         if ((container.Hipb?.HasNoLayers ?? 0) != 0)
@@ -255,11 +252,12 @@ public class Archive
         if (!Subscriber.AttachSubscriptionsAndDisplay(preDecodedTextures))
             return;
 
-        if (pendingJspNodeInfos != null)
+        if (pendingJspInfos != null)
         {
-            foreach (var (jspAssetID, nodeInfo) in pendingJspNodeInfos)
-                Host.Display.AddToJspNodeInfos(jspAssetID, nodeInfo);
-            pendingJspNodeInfos = null;
+            foreach (var (jspinfo, jspAssets) in pendingJspInfos)
+                foreach (var (jspAssetID, nodeInfo) in jspinfo.SetJspAssets(jspAssets))
+                    Host.Display.AddToJspNodeInfos(jspAssetID, nodeInfo);
+            pendingJspInfos = null;
         }
         else
         {
@@ -271,7 +269,7 @@ public class Archive
 
     public void Dispose()
     {
-        pendingJspNodeInfos = null;
+        pendingJspInfos = null;
         assetRepository.Dispose();
     }
 

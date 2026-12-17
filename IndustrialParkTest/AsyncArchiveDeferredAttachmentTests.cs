@@ -385,9 +385,12 @@ public class AsyncArchiveDeferredAttachmentTests
             var markerHost = openedArchive.Hosts.Single(h => h.AssetName == "ATTACH_MARKER");
             var sfxHost = openedArchive.Hosts.Single(h => h.AssetName == "TEST_SFX");
             var lodtHost = openedArchive.Hosts.Single(h => h.AssetName == "TEST_LODT");
+            var jspHost = openedArchive.Hosts.Single(h => h.AssetName == "TEST_JSP");
+            var jspInfoAsset = Assert.Single(openedArchive.Assets.OfType<AssetJSP_INFO>());
             Assert.False(rwtxHost.IsEvilHopBacked);
             Assert.False(sfxHost.IsEvilHopBacked);
             Assert.True(lodtHost.IsEvilHopBacked);
+            Assert.Null(jspInfoAsset.JSP_AssetIDs);
 
             // Attach subscriptions and upload pre-decoded textures on the UI thread.
             openedArchive.AttachSubscriptionsAndDisplay(openResult.PreDecodedTextures);
@@ -414,6 +417,7 @@ public class AsyncArchiveDeferredAttachmentTests
 
             // AssetJSP_INFO node infos were replayed on the UI thread.
             Assert.Single(displaySink.AddedJspNodeInfos);
+            Assert.Equal([(AssetID)jspHost.AssetID], jspInfoAsset.JSP_AssetIDs);
 
             // Legacy and EvilHop-backed hosts were attached to ArchiveSubscriber lookups, SceneStateService, AssetRenderer, and NameRepository.
             var legacySfx = Assert.IsType<AssetSFX>(sfxHost.LegacyAsset);
