@@ -1,10 +1,15 @@
+using IndustrialPark.Assets;
 using SharpDX;
 using System;
+using System.Collections.Generic;
 
 namespace IndustrialPark.Gizmos;
 
 public static class GizmoTransformMath
 {
+    private const float MinClipW = 1e-4f;
+    private const float MinProjectedDirectionLengthSq = 1e-12f;
+
     public static float ProjectScreenDeltaOntoAxis(
         Vector3 origin,
         Vector3 worldAxis,
@@ -12,12 +17,67 @@ public static class GizmoTransformMath
         int deltaX,
         int deltaY)
     {
-        Vector3 direction1 = Vector3.TransformCoordinate(origin, viewProjection);
-        Vector3 direction2 = Vector3.TransformCoordinate(origin + worldAxis, viewProjection);
-        Vector3 direction = direction2 - direction1;
-        direction.Z = 0f;
-        direction.Normalize();
-        return deltaX * direction.X - deltaY * direction.Y;
+        Vector4 clip1 = Vector3.Transform(origin, viewProjection);
+        Vector4 clip2 = Vector3.Transform(origin + worldAxis, viewProjection);
+
+        if (!float.IsFinite(clip1.X) || !float.IsFinite(clip1.Y) || !float.IsFinite(clip1.W) ||
+            !float.IsFinite(clip2.X) || !float.IsFinite(clip2.Y) || !float.IsFinite(clip2.W))
+            return 0f;
+
+        if (clip1.W <= MinClipW && clip2.W <= MinClipW)
+            return 0f;
+
+        if (clip1.W > MinClipW && clip2.W <= MinClipW)
+        {
+            float targetW = clip1.W * 0.5f;
+            float t = (clip1.W - targetW) / (clip1.W - clip2.W);
+            clip2 = Vector4.Lerp(clip1, clip2, t);
+        }
+        else if (clip1.W <= MinClipW && clip2.W > MinClipW)
+        {
+            float targetW = clip2.W * 0.5f;
+            float t = (targetW - clip1.W) / (clip2.W - clip1.W);
+            clip1 = Vector4.Lerp(clip1, clip2, t);
+        }
+
+        float invW1 = 1f / clip1.W;
+        float invW2 = 1f / clip2.W;
+        float dx = clip2.X * invW2 - clip1.X * invW1;
+        float dy = clip2.Y * invW2 - clip1.Y * invW1;
+        float lenSq = dx * dx + dy * dy;
+
+        if (!float.IsFinite(lenSq) || lenSq <= MinProjectedDirectionLengthSq)
+            return 0f;
+
+        float invLen = 1f / MathF.Sqrt(lenSq);
+        float result = deltaX * (dx * invLen) - deltaY * (dy * invLen);
+        return float.IsFinite(result) ? result : 0f;
+    }
+
+    public static void CollectReferencedTransformAssets(
+        IEnumerable<Asset> assets,
+        IReadOnlySet<uint> movedAssetIDs,
+        IReadOnlySet<uint> movedMarkerIDs,
+        ICollection<IRenderableAsset> destination)
+    {
+        if (assets == null || destination == null || movedAssetIDs == null || movedAssetIDs.Count == 0)
+            return;
+
+        bool hasMovedMarkers = movedMarkerIDs != null && movedMarkerIDs.Count > 0;
+
+        foreach (var asset in assets)
+        {
+            if (asset is AssetSFX sfx)
+            {
+                if (sfx.UseAttach && movedAssetIDs.Contains(sfx.Attach))
+                    destination.Add(sfx);
+            }
+            else if (hasMovedMarkers && asset is DynaGObjectTeleport teleport)
+            {
+                if (movedMarkerIDs.Contains(teleport.Marker))
+                    destination.Add(teleport);
+            }
+        }
     }
 
     public static Vector3 AccumulateAxisDistance(Vector3 totalDistanceMoved, GizmoType gizmoType, float delta)

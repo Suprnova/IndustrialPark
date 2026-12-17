@@ -58,6 +58,7 @@ public class GizmoManager
     public bool IsMovingGizmo { get; private set; } = false;
 
     private readonly Func<IEnumerable<Asset>> getSelectedAssets;
+    private readonly Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<IRenderableAsset>> collectDependentAssets;
     private readonly List<Asset> selectedAssets = [];
     private readonly List<IClickableAsset> selectedClickableAssets = [];
     private readonly List<IRotatableAsset> selectedRotatableAssets = [];
@@ -71,15 +72,23 @@ public class GizmoManager
     private readonly List<IScalableAsset> currentlyScaling = [];
     private readonly List<Asset> currentlyMovingBoxes = [];
     private readonly List<AssetCAM> currentlyRotatingCameras = [];
+    private readonly List<IRenderableAsset> dragDependentAssets = [];
+    private readonly HashSet<uint> dragMovedAssetIDs = [];
+    private readonly HashSet<uint> dragMovedMarkerIDs = [];
 
     private readonly Dictionary<uint, Vector3> originalPositions = new Dictionary<uint, Vector3>();
     private readonly Dictionary<uint, (Vector3 Maximum, Vector3 Minimum)> originalPositionsBoxes = new Dictionary<uint, (Vector3, Vector3)>();
     private readonly Dictionary<uint, (Vector3 Forward, Vector3 Up, Vector3 Left)> originalRotationsCameras = new();
 
+    private GizmoBase activeGizmo;
     private bool TriggerGizmo = false;
 
     private Vector3 totalDistanceMoved = Vector3.Zero;
+    private Vector3 totalScaleDistanceMoved = Vector3.Zero;
+    private Vector3 totalBoxScaleDistanceMoved = Vector3.Zero;
     private readonly float movementScale = 0.1f;
+
+    public IReadOnlyList<IRenderableAsset> DragDependentAssets => dragDependentAssets;
     public Vector3 Grid
     {
         get;
@@ -92,9 +101,13 @@ public class GizmoManager
         }
     }
 
-    public GizmoManager(Func<IEnumerable<Asset>> getSelectedAssets, Vector3? grid = null)
+    public GizmoManager(
+        Func<IEnumerable<Asset>> getSelectedAssets,
+        Vector3? grid = null,
+        Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<IRenderableAsset>> collectDependentAssets = null)
     {
         this.getSelectedAssets = getSelectedAssets;
+        this.collectDependentAssets = collectDependentAssets;
         RefreshSelectedAssets();
         Grid = grid ?? Vector3.One;
     }
@@ -424,9 +437,59 @@ public class GizmoManager
     {
         if (Program.Renderer != null)
             asset.CalculateTransformation(Program.Renderer);
-        if (asset is IClickableAsset clickableAsset && Program.ArchiveManager != null)
-            foreach (var archiveEditor in Program.ArchiveEditors)
-                archiveEditor.RefreshReferencedTransformMatrices(clickableAsset);
+    }
+
+    private void CaptureDragDependentAssets()
+    {
+        dragDependentAssets.Clear();
+        dragMovedAssetIDs.Clear();
+        dragMovedMarkerIDs.Clear();
+
+        void TrackAsset(Asset asset)
+        {
+            if (asset is IClickableAsset)
+            {
+                dragMovedAssetIDs.Add(asset.assetID);
+                if (asset is AssetMRKR)
+                    dragMovedMarkerIDs.Add(asset.assetID);
+            }
+        }
+
+        for (int i = 0; i < currentlyMoving.Count; i++)
+            TrackAsset((Asset)currentlyMoving[i]);
+        for (int i = 0; i < currentlyRotating.Count; i++)
+            TrackAsset((Asset)currentlyRotating[i]);
+        for (int i = 0; i < currentlyScaling.Count; i++)
+            TrackAsset((Asset)currentlyScaling[i]);
+        for (int i = 0; i < currentlyMovingBoxes.Count; i++)
+            TrackAsset(currentlyMovingBoxes[i]);
+        for (int i = 0; i < currentlyRotatingCameras.Count; i++)
+            TrackAsset(currentlyRotatingCameras[i]);
+
+        if (dragMovedAssetIDs.Count == 0)
+            return;
+
+        if (collectDependentAssets != null)
+        {
+            collectDependentAssets(dragMovedAssetIDs, dragMovedMarkerIDs, dragDependentAssets);
+            return;
+        }
+
+        if (Program.ArchiveManager == null)
+            return;
+
+        var editors = Program.ArchiveEditors;
+        for (int i = 0; i < editors.Count; i++)
+            editors[i].CollectReferencedTransformAssets(dragMovedAssetIDs, dragMovedMarkerIDs, dragDependentAssets);
+    }
+
+    private void RefreshDragDependentTransforms()
+    {
+        if (Program.Renderer == null || dragDependentAssets.Count == 0)
+            return;
+
+        for (int i = 0; i < dragDependentAssets.Count; i++)
+            dragDependentAssets[i].CalculateTransformation(Program.Renderer);
     }
 
     private static bool CanUsePositionGizmo(IClickableAsset asset) => asset switch
@@ -455,8 +518,7 @@ public class GizmoManager
                 {
                     SaveOriginalPositions();
                     SaveOriginalPositionsBoxes();
-                    posGizmo.isSelected = true;
-                    IsMovingGizmo = true;
+                    BeginDragSession(posGizmo);
                 }
                 break;
             case GizmoMode.Rotation:
@@ -464,8 +526,7 @@ public class GizmoManager
                 {
                     SaveOriginalRotations();
                     SaveOriginalRotationsCameras();
-                    rotGizmo.isSelected = true;
-                    IsMovingGizmo = true;
+                    BeginDragSession(rotGizmo);
                 }
                 break;
             case GizmoMode.Scale:
@@ -473,8 +534,7 @@ public class GizmoManager
                 {
                     SaveOriginalPositionsBoxes();
                     SaveOriginalScales();
-                    sclGizmo.isSelected = true;
-                    IsMovingGizmo = true;
+                    BeginDragSession(sclGizmo);
                 }
                 break;
             case GizmoMode.PositionLocal:
@@ -483,18 +543,27 @@ public class GizmoManager
                     if (GetIntersectedGizmo(triggerPositionGizmos, r) is BoxTrigPositionGizmo boxGizmo)
                     {
                         SaveOriginalPositionsBoxes();
-                        boxGizmo.isSelected = true;
-                        IsMovingGizmo = true;
+                        BeginDragSession(boxGizmo);
                     }
                 }
                 else if (GetIntersectedGizmo(positionGizmos, r) is PositionGizmo locPosGizmo)
                 {
                     SaveOriginalPositions();
-                    locPosGizmo.isSelected = true;
-                    IsMovingGizmo = true;
+                    BeginDragSession(locPosGizmo);
                 }
                 break;
         }
+    }
+
+    private void BeginDragSession(GizmoBase gizmo)
+    {
+        totalDistanceMoved = Vector3.Zero;
+        totalScaleDistanceMoved = Vector3.Zero;
+        totalBoxScaleDistanceMoved = Vector3.Zero;
+        activeGizmo = gizmo;
+        gizmo.isSelected = true;
+        IsMovingGizmo = true;
+        CaptureDragDependentAssets();
     }
 
     private static GizmoBase GetIntersectedGizmo(GizmoBase[] gizmos, Ray r)
@@ -587,74 +656,96 @@ public class GizmoManager
 
         IsMovingGizmo = false;
 
-        // deselect all gizmos, call asset property changed, clear caches
+        // deselect active gizmo, batch commit asset property changes, clear caches
 
         totalDistanceMoved = Vector3.Zero;
+        totalScaleDistanceMoved = Vector3.Zero;
+        totalBoxScaleDistanceMoved = Vector3.Zero;
 
-        var archives = Program.ArchiveEditors.Where(ae => ae.HasSelectedAssets);
-        foreach (var ae in archives)
-            ae.BeginTransaction();
+        var selectedGizmo = activeGizmo;
+        activeGizmo = null;
+        if (selectedGizmo != null)
+            selectedGizmo.isSelected = false;
 
-        switch (CurrentGizmoMode)
+        var movedAssets = new List<Asset>();
+        if (selectedGizmo != null)
         {
-            case GizmoMode.Position:
-            case GizmoMode.PositionLocal:
-                var posGizmo = positionGizmos.FirstOrDefault(g => g.isSelected);
-                if (posGizmo != null)
-                {
-                    posGizmo.isSelected = false;
-                    foreach (Asset a in currentlyMoving.Cast<Asset>())
-                        a.InvokePropertyChanged(false);
-                }
-                if (CurrentGizmoMode == GizmoMode.PositionLocal)
-                {
-                    var trgPosGizmo = triggerPositionGizmos.FirstOrDefault(g => g.isSelected);
-                    if (trgPosGizmo != null)
+            switch (CurrentGizmoMode)
+            {
+                case GizmoMode.Position:
+                    for (int i = 0; i < currentlyMoving.Count; i++)
+                        movedAssets.Add((Asset)currentlyMoving[i]);
+                    break;
+                case GizmoMode.PositionLocal:
+                    if (selectedGizmo is BoxTrigPositionGizmo)
                     {
-                        trgPosGizmo.isSelected = false;
-                        foreach (Asset a in currentlyMovingBoxes.Cast<Asset>())
-                            a.InvokePropertyChanged(false);
+                        for (int i = 0; i < currentlyMovingBoxes.Count; i++)
+                            movedAssets.Add(currentlyMovingBoxes[i]);
                     }
-                }
-                break;
-            case GizmoMode.Rotation:
-                var rotGizmo = rotationGizmos.FirstOrDefault(g => g.isSelected);
-                if (rotGizmo == null)
+                    else
+                    {
+                        for (int i = 0; i < currentlyMoving.Count; i++)
+                            movedAssets.Add((Asset)currentlyMoving[i]);
+                    }
                     break;
-                rotGizmo.isSelected = false;
-                foreach (Asset a in currentlyRotating.Cast<Asset>())
-                    a.InvokePropertyChanged(false);
-                foreach (var cam in currentlyRotatingCameras)
-                    cam.InvokePropertyChanged(false);
-                break;
-            case GizmoMode.Scale:
-                var scaleGizmo = scaleGizmos.FirstOrDefault(g => g.isSelected);
-                if (scaleGizmo == null)
+                case GizmoMode.Rotation:
+                    for (int i = 0; i < currentlyRotating.Count; i++)
+                        movedAssets.Add((Asset)currentlyRotating[i]);
+                    for (int i = 0; i < currentlyRotatingCameras.Count; i++)
+                        movedAssets.Add(currentlyRotatingCameras[i]);
                     break;
-                scaleGizmo.isSelected = false;
-                foreach (Asset a in currentlyScaling.Cast<Asset>())
-                    a.InvokePropertyChanged(false);
-                foreach (var a in currentlyMovingBoxes)
-                    a.InvokePropertyChanged(false);
-                break;
+                case GizmoMode.Scale:
+                    for (int i = 0; i < currentlyScaling.Count; i++)
+                        movedAssets.Add((Asset)currentlyScaling[i]);
+                    for (int i = 0; i < currentlyMovingBoxes.Count; i++)
+                        movedAssets.Add(currentlyMovingBoxes[i]);
+                    break;
+            }
         }
 
-        originalPositions.Clear();
-        currentlyMoving.Clear();
-        currentlyRotating.Clear();
-        currentlyScaling.Clear();
-        originalPositionsBoxes.Clear();
-        currentlyMovingBoxes.Clear();
-        originalRotationsCameras.Clear();
-        currentlyRotatingCameras.Clear();
+        var affectedArchives = Program.ArchiveManager != null
+            ? Program.ArchiveEditors.Where(ae => ae.HasSelectedAssets).ToList()
+            : [];
 
-        foreach (var ae in archives)
-            ae.EndTransaction();
+        int beganCount = 0;
+        try
+        {
+            for (int i = 0; i < affectedArchives.Count; i++)
+            {
+                affectedArchives[i].BeginTransaction();
+                beganCount++;
+            }
+
+            if (movedAssets.Count > 0)
+            {
+                for (int i = 0; i < affectedArchives.Count; i++)
+                    affectedArchives[i].CommitAssetPropertyChanges(movedAssets, false);
+
+                RefreshDragDependentTransforms();
+            }
+        }
+        finally
+        {
+            originalPositions.Clear();
+            currentlyMoving.Clear();
+            currentlyRotating.Clear();
+            currentlyScaling.Clear();
+            originalPositionsBoxes.Clear();
+            currentlyMovingBoxes.Clear();
+            originalRotationsCameras.Clear();
+            currentlyRotatingCameras.Clear();
+            dragDependentAssets.Clear();
+            dragMovedAssetIDs.Clear();
+            dragMovedMarkerIDs.Clear();
+
+            for (int i = 0; i < beganCount; i++)
+                affectedArchives[i].EndTransaction();
+        }
     }
 
     public void MouseMoveGizmos(Matrix viewProjection, int deltaX, int deltaY, bool grid)
     {
-        if (!IsMovingGizmo)
+        if (!IsMovingGizmo || activeGizmo == null)
             return;
 
         switch (CurrentGizmoMode)
@@ -664,15 +755,22 @@ public class GizmoManager
                     GizmoPositionMove(viewProjection, deltaX, deltaY, grid);
                 break;
             case GizmoMode.Rotation:
-                if (currentlyRotating.Count != 0)
+                if (activeGizmo is RotationGizmo rotGizmo &&
+                    (currentlyRotating.Count != 0 || currentlyRotatingCameras.Count != 0))
                 {
-                    if (RotationGizmoLocalAxis)
-                        GizmoRotationLocalAxisMove(deltaX, grid);
-                    else
-                        GizmoRotationSingleAxisMove(deltaX, grid);
+                    totalDistanceMoved = GizmoTransformMath.AccumulateAxisDistance(totalDistanceMoved, rotGizmo.Type, deltaX);
+                    float totalAngle = GizmoTransformMath.GetAxisComponent(totalDistanceMoved, rotGizmo.Type);
+
+                    if (currentlyRotating.Count != 0)
+                    {
+                        if (RotationGizmoLocalAxis)
+                            GizmoRotationLocalAxisMove(rotGizmo, totalAngle, grid);
+                        else
+                            GizmoRotationSingleAxisMove(rotGizmo, deltaX, totalAngle, grid);
+                    }
+                    if (currentlyRotatingCameras.Count != 0)
+                        GizmoRotationCameraMove(rotGizmo, totalAngle, grid, RotationGizmoLocalAxis);
                 }
-                if (currentlyRotatingCameras.Count != 0)
-                    GizmoRotationCameraMove(deltaX, grid, RotationGizmoLocalAxis);
                 break;
             case GizmoMode.Scale:
                 if (currentlyScaling.Count != 0)
@@ -687,12 +785,13 @@ public class GizmoManager
                     GizmoPositionLocalBoxesMove(viewProjection, deltaX, deltaY, grid);
                 break;
         }
+
+        RefreshDragDependentTransforms();
     }
 
     private void GizmoPositionMove(Matrix viewProjection, int distanceX, int distanceY, bool grid)
     {
-        var gizmo = positionGizmos.FirstOrDefault(pg => pg.isSelected);
-        if (gizmo == null)
+        if (activeGizmo is not PositionGizmo gizmo)
             return;
 
         float movement = GizmoTransformMath.ProjectScreenDeltaOntoAxis(gizmo.Position, gizmo.AxisVector, viewProjection, distanceX, distanceY);
@@ -704,8 +803,12 @@ public class GizmoManager
         foreach (var asset in currentlyMoving)
         {
             float assetMovement = scaledMovement;
+            float assetTotalMovement = totalAxisMovement;
             if (gizmo.Type == GizmoType.Y && asset is AssetUI)
+            {
                 assetMovement *= -1;
+                assetTotalMovement *= -1;
+            }
 
             uint assetID = ((Asset)asset).assetID;
 
@@ -819,7 +922,7 @@ public class GizmoManager
                     _ => originalPosition.Z
                 };
                 float newPosition = grid
-                    ? SnapToGrid(originalAxisPosition + totalAxisMovement, gizmo.Type)
+                    ? SnapToGrid(originalAxisPosition + assetTotalMovement, gizmo.Type)
                     : GetCurrentPosition(asset, gizmo.Type) + assetMovement;
 
                 SetPosition(asset, gizmo.Type, newPosition);
@@ -877,8 +980,7 @@ public class GizmoManager
 
     private void GizmoPositionLocalBoxesMove(Matrix viewProjection, int distanceX, int distanceY, bool grid)
     {
-        var gizmo = triggerPositionGizmos.FirstOrDefault(pg => pg.isSelected);
-        if (gizmo == null)
+        if (activeGizmo is not BoxTrigPositionGizmo gizmo)
             return;
 
         Vector3 movementDirection = Vector3.TransformCoordinate(gizmo.AxisVector, gizmo.Rotation);
@@ -950,15 +1052,8 @@ public class GizmoManager
         }
     }
 
-    private void GizmoRotationLocalAxisMove(int distanceX, bool grid)
+    private void GizmoRotationLocalAxisMove(RotationGizmo gizmo, float angle, bool grid)
     {
-        var gizmo = rotationGizmos.FirstOrDefault(pg => pg.isSelected);
-        if (gizmo == null)
-            return;
-
-        totalDistanceMoved = GizmoTransformMath.AccumulateAxisDistance(totalDistanceMoved, gizmo.Type, distanceX);
-        float angle = GizmoTransformMath.GetAxisComponent(totalDistanceMoved, gizmo.Type);
-
         Vector3 localAxis = gizmo.Type switch
         {
             GizmoType.Yaw => Vector3.UnitY,
@@ -1009,15 +1104,8 @@ public class GizmoManager
         }
     }
 
-    private void GizmoRotationSingleAxisMove(int distanceX, bool grid)
+    private void GizmoRotationSingleAxisMove(RotationGizmo gizmo, int distanceX, float totalAxisMovement, bool grid)
     {
-        var gizmo = rotationGizmos.FirstOrDefault(pg => pg.isSelected);
-        if (gizmo == null)
-            return;
-
-        totalDistanceMoved = GizmoTransformMath.AccumulateAxisDistance(totalDistanceMoved, gizmo.Type, distanceX);
-        float totalAxisMovement = GizmoTransformMath.GetAxisComponent(totalDistanceMoved, gizmo.Type);
-
         foreach (var ra in currentlyRotating)
         {
             switch (gizmo.Type)
@@ -1049,8 +1137,7 @@ public class GizmoManager
 
     private void GizmoScaleMove(Matrix viewProjection, int distanceX, int distanceY, bool grid)
     {
-        var gizmo = scaleGizmos.FirstOrDefault(pg => pg.isSelected);
-        if (gizmo == null)
+        if (activeGizmo is not ScaleGizmo gizmo)
             return;
 
         float movement;
@@ -1064,36 +1151,45 @@ public class GizmoManager
             movement = distanceX / 40f;
         }
 
+        totalScaleDistanceMoved = GizmoTransformMath.AccumulateAxisDistance(totalScaleDistanceMoved, gizmo.Type, movement);
+
         foreach (var asset in currentlyScaling)
         {
+            Vector3 originalScale = originalPositions[((Asset)asset).assetID];
             switch (gizmo.Type)
             {
                 case GizmoType.ScaleX:
-                    asset.ScaleX += movement;
-                    if (grid)
-                        asset.ScaleX = SnapToGrid(asset.ScaleX, GizmoType.X);
-                    totalDistanceMoved.X = asset.ScaleX - originalPositions[((Asset)asset).assetID].X;
+                    asset.ScaleX = grid
+                        ? SnapToGrid(originalScale.X + totalScaleDistanceMoved.X, GizmoType.ScaleX)
+                        : originalScale.X + totalScaleDistanceMoved.X;
                     break;
                 case GizmoType.ScaleY:
-                    asset.ScaleY += movement;
-                    if (grid)
-                        asset.ScaleY = SnapToGrid(asset.ScaleY, GizmoType.Y);
-                    totalDistanceMoved.Y = asset.ScaleY - originalPositions[((Asset)asset).assetID].Y;
+                    asset.ScaleY = grid
+                        ? SnapToGrid(originalScale.Y + totalScaleDistanceMoved.Y, GizmoType.ScaleY)
+                        : originalScale.Y + totalScaleDistanceMoved.Y;
                     break;
                 case GizmoType.ScaleZ:
-                    asset.ScaleZ += movement;
-                    if (grid)
-                        asset.ScaleZ = SnapToGrid(asset.ScaleZ, GizmoType.Z);
-                    totalDistanceMoved.Z = asset.ScaleZ - originalPositions[((Asset)asset).assetID].Z;
+                    asset.ScaleZ = grid
+                        ? SnapToGrid(originalScale.Z + totalScaleDistanceMoved.Z, GizmoType.ScaleZ)
+                        : originalScale.Z + totalScaleDistanceMoved.Z;
                     break;
                 case GizmoType.ScaleAll:
-                    float factor = MathF.Exp(movement / 10f);
-                    asset.ScaleX *= factor;
-                    asset.ScaleY *= factor;
-                    asset.ScaleZ *= factor;
-                    totalDistanceMoved.X = asset.ScaleX - originalPositions[((Asset)asset).assetID].X;
-                    totalDistanceMoved.Y = asset.ScaleY - originalPositions[((Asset)asset).assetID].Y;
-                    totalDistanceMoved.Z = asset.ScaleZ - originalPositions[((Asset)asset).assetID].Z;
+                    float factor = MathF.Exp(totalScaleDistanceMoved.X / 10f);
+                    float scaleX = originalScale.X * factor;
+                    float scaleY = originalScale.Y * factor;
+                    float scaleZ = originalScale.Z * factor;
+                    if (grid)
+                    {
+                        asset.ScaleX = SnapToGrid(scaleX, GizmoType.ScaleX);
+                        asset.ScaleY = SnapToGrid(scaleY, GizmoType.ScaleY);
+                        asset.ScaleZ = SnapToGrid(scaleZ, GizmoType.ScaleZ);
+                    }
+                    else
+                    {
+                        asset.ScaleX = scaleX;
+                        asset.ScaleY = scaleY;
+                        asset.ScaleZ = scaleZ;
+                    }
                     break;
             }
 
@@ -1104,8 +1200,7 @@ public class GizmoManager
 
     private void GizmoScaleBoxesMove(Matrix viewProjection, int distanceX, int distanceY, bool grid)
     {
-        var gizmo = scaleGizmos.FirstOrDefault(pg => pg.isSelected);
-        if (gizmo == null)
+        if (activeGizmo is not ScaleGizmo gizmo)
             return;
 
         float movement;
@@ -1120,7 +1215,7 @@ public class GizmoManager
         }
         float scaledMovement = movement * movementScale;
 
-        totalDistanceMoved = GizmoTransformMath.AccumulateAxisDistance(totalDistanceMoved, gizmo.Type, scaledMovement);
+        totalBoxScaleDistanceMoved = GizmoTransformMath.AccumulateAxisDistance(totalBoxScaleDistanceMoved, gizmo.Type, scaledMovement);
 
         foreach (var asset in currentlyMovingBoxes)
         {
@@ -1130,7 +1225,7 @@ public class GizmoManager
             if (gizmo.Type == GizmoType.ScaleAll)
             {
                 var (Maximum, Minimum) = originalPositionsBoxes[assetID];
-                float factor = MathF.Exp(totalDistanceMoved.X / 10f);
+                float factor = MathF.Exp(totalBoxScaleDistanceMoved.X / 10f);
                 float centerX = (Maximum.X + Minimum.X) / 2f;
                 float centerY = (Maximum.Y + Minimum.Y) / 2f;
                 float centerZ = (Maximum.Z + Minimum.Z) / 2f;
@@ -1168,16 +1263,16 @@ public class GizmoManager
                 switch (gizmo.Type)
                 {
                     case GizmoType.ScaleX:
-                        box.MaximumX = SnapToGrid(Maximum.X + totalDistanceMoved.X, GizmoType.X);
-                        box.MinimumX = SnapToGrid(Minimum.X - totalDistanceMoved.X, GizmoType.X);
+                        box.MaximumX = SnapToGrid(Maximum.X + totalBoxScaleDistanceMoved.X, GizmoType.X);
+                        box.MinimumX = SnapToGrid(Minimum.X - totalBoxScaleDistanceMoved.X, GizmoType.X);
                         break;
                     case GizmoType.ScaleY:
-                        box.MaximumY = SnapToGrid(Maximum.Y + totalDistanceMoved.Y, GizmoType.Y);
-                        box.MinimumY = SnapToGrid(Minimum.Y - totalDistanceMoved.Y, GizmoType.Y);
+                        box.MaximumY = SnapToGrid(Maximum.Y + totalBoxScaleDistanceMoved.Y, GizmoType.Y);
+                        box.MinimumY = SnapToGrid(Minimum.Y - totalBoxScaleDistanceMoved.Y, GizmoType.Y);
                         break;
                     case GizmoType.ScaleZ:
-                        box.MaximumZ = SnapToGrid(Maximum.Z + totalDistanceMoved.Z, GizmoType.Z);
-                        box.MinimumZ = SnapToGrid(Minimum.Z - totalDistanceMoved.Z, GizmoType.Z);
+                        box.MaximumZ = SnapToGrid(Maximum.Z + totalBoxScaleDistanceMoved.Z, GizmoType.Z);
+                        box.MinimumZ = SnapToGrid(Minimum.Z - totalBoxScaleDistanceMoved.Z, GizmoType.Z);
                         break;
                 }
             }
@@ -1207,28 +1302,25 @@ public class GizmoManager
 
     private void GizmoPositionLocalMove(Matrix viewProjection, int distanceX, int distanceY, bool grid)
     {
-        var gizmo = positionGizmos.FirstOrDefault(pg => pg.isSelected);
-        if (gizmo == null)
+        if (activeGizmo is not PositionGizmo gizmo)
             return;
 
-        Vector3 movementDirection = Vector3.TransformCoordinate(gizmo.AxisVector, gizmo.Rotation);
+        Vector3 movementDirection = Vector3.Normalize(Vector3.TransformNormal(gizmo.AxisVector, gizmo.Rotation));
         float movement = GizmoTransformMath.ProjectScreenDeltaOntoAxis(gizmo.Position, movementDirection, viewProjection, distanceX, distanceY);
-        float movementScale = grid ? 1f : this.movementScale;
+        float scaledMovement = movement * movementScale;
+
+        totalDistanceMoved = GizmoTransformMath.AccumulateAxisDistance(totalDistanceMoved, gizmo.Type, scaledMovement);
+        float totalAxisMovement = GizmoTransformMath.GetAxisComponent(totalDistanceMoved, gizmo.Type);
+        float offset = grid ? SnapToGrid(totalAxisMovement, gizmo.Type) : totalAxisMovement;
+        Vector3 displacement = movementDirection * offset;
 
         foreach (var asset in currentlyMoving)
         {
-            asset.PositionX += movementDirection.X * movement * movementScale;
-            asset.PositionY += movementDirection.Y * movement * movementScale;
-            asset.PositionZ += movementDirection.Z * movement * movementScale;
-
-            if (grid)
-            {
-                asset.PositionX = SnapToGrid(asset.PositionX, GizmoType.X);
-                asset.PositionY = SnapToGrid(asset.PositionY, GizmoType.Y);
-                asset.PositionZ = SnapToGrid(asset.PositionZ, GizmoType.Z);
-            }
-
-            totalDistanceMoved = originalPositions[((Asset)asset).assetID] - new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ);
+            Vector3 originalPosition = originalPositions[((Asset)asset).assetID];
+            Vector3 newPosition = originalPosition + displacement;
+            asset.PositionX = newPosition.X;
+            asset.PositionY = newPosition.Y;
+            asset.PositionZ = newPosition.Z;
 
             if (asset is AssetTRIG trig && trig.Shape != TriggerShape.Box)
             {
@@ -1242,16 +1334,9 @@ public class GizmoManager
         }
     }
 
-    private void GizmoRotationCameraMove(int distanceX, bool grid, bool localAxis)
+    private void GizmoRotationCameraMove(RotationGizmo gizmo, float totalAngle, bool grid, bool localAxis)
     {
-        var gizmo = rotationGizmos.FirstOrDefault(pg => pg.isSelected);
-        if (gizmo == null)
-            return;
-
-        totalDistanceMoved = GizmoTransformMath.AccumulateAxisDistance(totalDistanceMoved, gizmo.Type, distanceX);
-        float angle = GizmoTransformMath.GetAxisComponent(totalDistanceMoved, gizmo.Type);
-        if (grid)
-            angle = SnapToIncrement(angle);
+        float angle = grid ? SnapToIncrement(totalAngle) : totalAngle;
 
         foreach (var cam in currentlyRotatingCameras)
         {
@@ -1274,7 +1359,7 @@ public class GizmoManager
             }
 
             cam.ApplyRotation(Forward, Up, rotationAxis, angle);
-            
+
             CreateTransformMatrix(cam);
         }
     }

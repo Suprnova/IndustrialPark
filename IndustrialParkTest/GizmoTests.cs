@@ -1,3 +1,4 @@
+using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Gizmos;
@@ -365,5 +366,458 @@ public class GizmoTests
         gizmos = sphereManager.UpdateActiveGizmos(cameraPos, out _);
         Assert.NotNull(gizmos);
         Assert.Equal(40f, gizmos[3].Position.X, 3);
+    }
+
+    [Theory]
+    [InlineData(GizmoType.ScaleX, 0)]
+    [InlineData(GizmoType.ScaleY, 1)]
+    [InlineData(GizmoType.ScaleZ, 2)]
+    public void ScaleMode_SmallIncrementalMoves_GridSnapDoesNotStickOnDefaultGrid(GizmoType axis, int gizmoIndex)
+    {
+        var simp = new AssetSIMP("simp_scale_snap", Vector3.Zero, AssetTemplate.Null)
+        {
+            ScaleX = 1f, ScaleY = 1f, ScaleZ = 1f
+        };
+        var selected = new List<Asset> { simp };
+        var manager = new GizmoManager(() => selected, Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Scale
+        };
+
+        var gizmos = manager.UpdateActiveGizmos(new Vector3(0f, 0f, -16f), out _);
+        Assert.NotNull(gizmos);
+        var targetGizmo = gizmos[gizmoIndex];
+        Assert.Equal(axis, targetGizmo.Type);
+
+        var pickOrigin = axis == GizmoType.ScaleZ
+            ? targetGizmo.Position + new Vector3(-10f, 0f, 0f)
+            : targetGizmo.Position + new Vector3(0f, 0f, -10f);
+        var pickDir = Vector3.Normalize(targetGizmo.Position - pickOrigin);
+        manager.TrySelectGizmo(new Ray(pickOrigin, pickDir));
+        Assert.True(manager.IsMovingGizmo);
+
+        Matrix viewProjection = axis switch
+        {
+            GizmoType.ScaleX => Matrix.Identity,
+            GizmoType.ScaleY => Matrix.RotationZ(-MathUtil.PiOverTwo),
+            GizmoType.ScaleZ => Matrix.RotationY(MathUtil.PiOverTwo),
+            _ => Matrix.Identity
+        };
+
+        // 10 small moves of deltaX = 4 => 4/40 = 0.1 per move => 1.0 total (previously stuck at 1.0 forever)
+        for (int i = 0; i < 10; i++)
+            manager.MouseMoveGizmos(viewProjection, deltaX: 4, deltaY: 0, grid: true);
+
+        switch (axis)
+        {
+            case GizmoType.ScaleX:
+                Assert.Equal(2f, (float)simp.ScaleX, 3);
+                Assert.Equal(1f, (float)simp.ScaleY, 3);
+                Assert.Equal(1f, (float)simp.ScaleZ, 3);
+                break;
+            case GizmoType.ScaleY:
+                Assert.Equal(1f, (float)simp.ScaleX, 3);
+                Assert.Equal(2f, (float)simp.ScaleY, 3);
+                Assert.Equal(1f, (float)simp.ScaleZ, 3);
+                break;
+            case GizmoType.ScaleZ:
+                Assert.Equal(1f, (float)simp.ScaleX, 3);
+                Assert.Equal(1f, (float)simp.ScaleY, 3);
+                Assert.Equal(2f, (float)simp.ScaleZ, 3);
+                break;
+        }
+    }
+
+    [Fact]
+    public void ScaleMode_ScaleAll_FreeAndGridSnapped_AccumulatesFromOriginalScale()
+    {
+        var simp = new AssetSIMP("simp_scale_all", Vector3.Zero, AssetTemplate.Null)
+        {
+            ScaleX = 2f, ScaleY = 2f, ScaleZ = 2f
+        };
+        var selected = new List<Asset> { simp };
+        var manager = new GizmoManager(() => selected, Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Scale
+        };
+
+        var gizmos = manager.UpdateActiveGizmos(new Vector3(0f, 0f, -20f), out _);
+        Assert.NotNull(gizmos);
+        var scaleAllGizmo = gizmos[3];
+        Assert.Equal(GizmoType.ScaleAll, scaleAllGizmo.Type);
+
+        manager.TrySelectGizmo(new Ray(scaleAllGizmo.Position + new Vector3(0f, 0f, -10f), Vector3.UnitZ));
+        Assert.True(manager.IsMovingGizmo);
+
+        // 4 moves of deltaX = 100 => totalScaleDistanceMoved.X = 400 / 40 = 10 => factor = exp(1)
+        for (int i = 0; i < 4; i++)
+            manager.MouseMoveGizmos(Matrix.Identity, deltaX: 100, deltaY: 0, grid: false);
+
+        float expectedFree = 2f * MathF.Exp(1f);
+        Assert.Equal(expectedFree, (float)simp.ScaleX, 3);
+        Assert.Equal(expectedFree, (float)simp.ScaleY, 3);
+        Assert.Equal(expectedFree, (float)simp.ScaleZ, 3);
+
+        // Next move with grid: true should snap from originalScale * exp(1) (~5.436) -> 5
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 0, deltaY: 0, grid: true);
+        Assert.Equal(5f, (float)simp.ScaleX, 3);
+        Assert.Equal(5f, (float)simp.ScaleY, 3);
+        Assert.Equal(5f, (float)simp.ScaleZ, 3);
+    }
+
+    [Fact]
+    public void PositionLocalMode_RotatedAsset_SmallMovesWithGridSnap_AdvancesStrictlyAlongLocalAxis()
+    {
+        var simp = new AssetSIMP("simp_local_rot", new Vector3(1f, 2f, 3f), AssetTemplate.Null)
+        {
+            Yaw = 45f, Pitch = 0f, Roll = 0f
+        };
+        var selected = new List<Asset> { simp };
+        var manager = new GizmoManager(() => selected, Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.PositionLocal
+        };
+
+        var gizmos = manager.UpdateActiveGizmos(new Vector3(1f, 2f, -11f), out _);
+        Assert.NotNull(gizmos);
+        var xGizmo = gizmos[0];
+        Assert.Equal(GizmoType.X, xGizmo.Type);
+
+        var pickOrigin = xGizmo.Position + new Vector3(0f, 0f, -10f);
+        manager.TrySelectGizmo(new Ray(pickOrigin, Vector3.UnitZ));
+        Assert.True(manager.IsMovingGizmo);
+
+        // Local +X rotated by Yaw = 45 deg maps to (cos 45, 0, -sin 45)
+        Vector3 expectedAxis = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitX, xGizmo.Rotation));
+        // ViewProjection that maps expectedAxis to +screenX
+        Matrix viewProjection = Matrix.RotationY(-MathUtil.DegreesToRadians(45f));
+
+        // 5 small moves of deltaX = 2 => 0.2 per move => 1.0 total (previously stuck at 0 and drifted off-axis)
+        for (int i = 0; i < 5; i++)
+            manager.MouseMoveGizmos(viewProjection, deltaX: 2, deltaY: 0, grid: true);
+
+        Vector3 displacement = new Vector3(simp.PositionX, simp.PositionY, simp.PositionZ) - new Vector3(1f, 2f, 3f);
+        Assert.Equal(expectedAxis.X, displacement.X, 3);
+        Assert.Equal(expectedAxis.Y, displacement.Y, 3);
+        Assert.Equal(expectedAxis.Z, displacement.Z, 3);
+
+        // Displacement must be strictly parallel to expectedAxis (zero perpendicular component)
+        Vector3 cross = Vector3.Cross(displacement, expectedAxis);
+        Assert.True(cross.Length() < 1e-4f);
+    }
+
+    [Fact]
+    public void RotationLocalAxisMode_FreeAndGridSnapped_AppliesExpectedRotation()
+    {
+        var simp = new AssetSIMP("simp_rot_local", Vector3.Zero, AssetTemplate.Null)
+        {
+            Yaw = 0f, Pitch = 0f, Roll = 0f
+        };
+        var selected = new List<Asset> { simp };
+        var manager = new GizmoManager(() => selected, Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Rotation,
+            RotationGizmoLocalAxis = true
+        };
+
+        var gizmos = manager.UpdateActiveGizmos(new Vector3(0f, 0f, -12f), out _);
+        Assert.NotNull(gizmos);
+
+        float diag = 3f / MathF.Sqrt(2f);
+        manager.TrySelectGizmo(new Ray(new Vector3(diag, 5f, diag), new Vector3(0f, -1f, 0f)));
+        Assert.True(manager.IsMovingGizmo);
+
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 10, deltaY: 0, grid: false);
+        Assert.Equal(10f, (float)simp.Yaw, 2);
+        Assert.Equal(0f, (float)simp.Pitch, 2);
+        Assert.Equal(0f, (float)simp.Roll, 2);
+
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 10, deltaY: 0, grid: true);
+        // Accumulated 20 degrees snaps to 15 degrees
+        Assert.Equal(15f, (float)simp.Yaw, 2);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RotationCameraMode_LocalAndWorldAxis_RotatesCameraOrientation(bool localAxis)
+    {
+        var cam = new AssetCAM("cam_rot_only", Vector3.Zero, AssetTemplate.Null)
+        {
+            NormalizedForwardX = 0f, NormalizedForwardY = 0f, NormalizedForwardZ = 1f,
+            NormalizedUpX = 0f, NormalizedUpY = 1f, NormalizedUpZ = 0f,
+            NormalizedLeftX = 1f, NormalizedLeftY = 0f, NormalizedLeftZ = 0f
+        };
+        var selected = new List<Asset> { cam };
+        var manager = new GizmoManager(() => selected, Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Rotation,
+            RotationGizmoLocalAxis = localAxis
+        };
+
+        var gizmos = manager.UpdateActiveGizmos(new Vector3(0f, 0f, -12f), out _);
+        Assert.NotNull(gizmos);
+
+        float diag = 3f / MathF.Sqrt(2f);
+        manager.TrySelectGizmo(new Ray(new Vector3(diag, 5f, diag), new Vector3(0f, -1f, 0f)));
+        Assert.True(manager.IsMovingGizmo);
+
+        // Rotate 90 degrees around +Y (Yaw)
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 45, deltaY: 0, grid: false);
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 45, deltaY: 0, grid: true);
+
+        // Rotating +Z by +90 deg around +Y maps Forward to +X (or -X depending on handedness, matching ApplyRotation)
+        var referenceCam = new AssetCAM("cam_ref", Vector3.Zero, AssetTemplate.Null);
+        referenceCam.ApplyRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.UnitY, 90f);
+
+        Assert.Equal((float)referenceCam.NormalizedForwardX, (float)cam.NormalizedForwardX, 3);
+        Assert.Equal((float)referenceCam.NormalizedForwardY, (float)cam.NormalizedForwardY, 3);
+        Assert.Equal((float)referenceCam.NormalizedForwardZ, (float)cam.NormalizedForwardZ, 3);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void RotationMode_MixedRotatableAndCamera_DoesNotDoubleAccumulate(bool localAxis, bool grid)
+    {
+        var simp = new AssetSIMP("simp_mixed_rot", Vector3.Zero, AssetTemplate.Null)
+        {
+            Yaw = 0f, Pitch = 0f, Roll = 0f
+        };
+        var cam = new AssetCAM("cam_mixed_rot", Vector3.Zero, AssetTemplate.Null)
+        {
+            NormalizedForwardX = 0f, NormalizedForwardY = 0f, NormalizedForwardZ = 1f,
+            NormalizedUpX = 0f, NormalizedUpY = 1f, NormalizedUpZ = 0f,
+            NormalizedLeftX = 1f, NormalizedLeftY = 0f, NormalizedLeftZ = 0f
+        };
+        var selected = new List<Asset> { simp, cam };
+        var manager = new GizmoManager(() => selected, Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Rotation,
+            RotationGizmoLocalAxis = localAxis
+        };
+
+        var gizmos = manager.UpdateActiveGizmos(new Vector3(0f, 0f, -12f), out _);
+        Assert.NotNull(gizmos);
+
+        float diag = 3f / MathF.Sqrt(2f);
+        manager.TrySelectGizmo(new Ray(new Vector3(diag, 5f, diag), new Vector3(0f, -1f, 0f)));
+        Assert.True(manager.IsMovingGizmo);
+
+        // Two moves of 15 degrees => expected total is 30 degrees for BOTH simp and cam (previously 45 / 60)
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 15, deltaY: 0, grid: grid);
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 15, deltaY: 0, grid: grid);
+
+        Assert.Equal(30f, (float)simp.Yaw, 2);
+
+        var expectedCam = new AssetCAM("cam_expected", Vector3.Zero, AssetTemplate.Null);
+        expectedCam.ApplyRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.UnitY, 30f);
+
+        Assert.Equal((float)expectedCam.NormalizedForwardX, (float)cam.NormalizedForwardX, 3);
+        Assert.Equal((float)expectedCam.NormalizedForwardY, (float)cam.NormalizedForwardY, 3);
+        Assert.Equal((float)expectedCam.NormalizedForwardZ, (float)cam.NormalizedForwardZ, 3);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ScaleMode_MixedScalableAndBoxes_IsolatesAccumulators(bool grid)
+    {
+        var simp = new AssetSIMP("simp_mixed_scale", Vector3.Zero, AssetTemplate.Null)
+        {
+            ScaleX = 1f, ScaleY = 1f, ScaleZ = 1f
+        };
+        var trig = new AssetTRIG("trig_mixed_scale", Vector3.Zero, AssetTemplate.Box_Trigger)
+        {
+            MinimumX = -2f, MinimumY = -2f, MinimumZ = -2f,
+            MaximumX = 2f, MaximumY = 2f, MaximumZ = 2f
+        };
+        var volu = new AssetVOLU("volu_mixed_scale", Vector3.Zero, AssetTemplate.Volume_Box);
+        var vbox = (VolumeBox)volu.VolumeShape;
+        vbox.MinimumX = -4f; vbox.MinimumY = -4f; vbox.MinimumZ = -4f;
+        vbox.MaximumX = 4f; vbox.MaximumY = 4f; vbox.MaximumZ = 4f;
+
+        var selected = new List<Asset> { simp, trig, volu };
+        var manager = new GizmoManager(() => selected, Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Scale
+        };
+
+        var gizmos = manager.UpdateActiveGizmos(new Vector3(0f, 0f, -16f), out _);
+        Assert.NotNull(gizmos);
+
+        var scaleXGizmo = gizmos[0];
+        Assert.Equal(GizmoType.ScaleX, scaleXGizmo.Type);
+        manager.TrySelectGizmo(new Ray(scaleXGizmo.Position + new Vector3(0f, 0f, -10f), Vector3.UnitZ));
+        Assert.True(manager.IsMovingGizmo);
+
+        // Two moves of deltaX = 20 => total deltaX = 40
+        // SIMP: +40 / 40 = +1.0 => ScaleX = 2.0
+        // Boxes: +40 * 0.1 = +4.0 => trig MaxX = 6, MinX = -6; vbox MaxX = 8, MinX = -8
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 20, deltaY: 0, grid: grid);
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 20, deltaY: 0, grid: grid);
+
+        Assert.Equal(2f, (float)simp.ScaleX, 3);
+        Assert.Equal(6f, (float)trig.MaximumX, 3);
+        Assert.Equal(-6f, (float)trig.MinimumX, 3);
+        Assert.Equal(8f, (float)vbox.MaximumX, 3);
+        Assert.Equal(-8f, (float)vbox.MinimumX, 3);
+    }
+
+    [Fact]
+    public void PositionMode_AssetUI_YAxisInversionMatchesBetweenFreeAndGridSnapped()
+    {
+        var uiFree = new AssetUI("ui_y_free", new Vector3(10f, 100f, 0f));
+        var uiSnapped = new AssetUI("ui_y_snapped", new Vector3(10f, 100f, 0f));
+
+        var freeManager = new GizmoManager(() => [uiFree], Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Position
+        };
+        var snappedManager = new GizmoManager(() => [uiSnapped], Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Position
+        };
+
+        var freeGizmos = freeManager.UpdateActiveGizmos(new Vector3(10f, 100f, -12f), out _);
+        var snappedGizmos = snappedManager.UpdateActiveGizmos(new Vector3(10f, 100f, -12f), out _);
+        Assert.NotNull(freeGizmos);
+        Assert.NotNull(snappedGizmos);
+
+        var freeYGizmo = freeGizmos[1];
+        var snappedYGizmo = snappedGizmos[1];
+        Assert.Equal(GizmoType.Y, freeYGizmo.Type);
+        Assert.Equal(GizmoType.Y, snappedYGizmo.Type);
+
+        freeManager.TrySelectGizmo(new Ray(freeYGizmo.Position - Vector3.UnitZ * 5f, Vector3.UnitZ));
+        snappedManager.TrySelectGizmo(new Ray(snappedYGizmo.Position - Vector3.UnitZ * 5f, Vector3.UnitZ));
+        Assert.True(freeManager.IsMovingGizmo);
+        Assert.True(snappedManager.IsMovingGizmo);
+
+        // Identity viewProjection maps +Y to +NDC Y => deltaY = -10 gives positive projection (+10 * 0.1 = +1.0)
+        // AssetUI inverts Y so both free and snapped must move from 100 -> 99
+        freeManager.MouseMoveGizmos(Matrix.Identity, deltaX: 0, deltaY: -10, grid: false);
+        snappedManager.MouseMoveGizmos(Matrix.Identity, deltaX: 0, deltaY: -10, grid: true);
+
+        Assert.Equal(99f, (float)uiFree.PositionY, 3);
+        Assert.Equal(99f, (float)uiSnapped.PositionY, 3);
+    }
+
+    [Fact]
+    public void ProjectScreenDeltaOntoAxis_BehindCameraAndDegenerateCases_ReturnsFiniteExpectedSign()
+    {
+        // Left-handed perspective camera at origin looking along +Z (clip.W == z)
+        Matrix viewProjection = Matrix.PerspectiveFovLH(MathUtil.PiOverTwo, 1f, 0.1f, 100f);
+
+        // Origin in front of camera (z = 0.5), worldAxis pointing toward camera (-Z) so endpoint is behind camera (z = -0.5, W < 0)
+        // As point moves toward camera at x = 1, screen X increases (+X), so deltaX = +10 must yield +10
+        float behindCameraResult = GizmoTransformMath.ProjectScreenDeltaOntoAxis(
+            origin: new Vector3(1f, 0f, 0.5f),
+            worldAxis: new Vector3(0f, 0f, -1f),
+            viewProjection: viewProjection,
+            deltaX: 10,
+            deltaY: 0);
+        Assert.True(float.IsFinite(behindCameraResult));
+        Assert.Equal(10f, behindCameraResult, 3);
+
+        // Endpoint exactly on camera plane (z = 0, W == 0)
+        float onPlaneResult = GizmoTransformMath.ProjectScreenDeltaOntoAxis(
+            origin: new Vector3(1f, 0f, 0.5f),
+            worldAxis: new Vector3(0f, 0f, -0.5f),
+            viewProjection: viewProjection,
+            deltaX: 10,
+            deltaY: 0);
+        Assert.True(float.IsFinite(onPlaneResult));
+        Assert.Equal(10f, onPlaneResult, 3);
+
+        // Both endpoints behind camera (W <= 0) => returns 0
+        float bothBehindResult = GizmoTransformMath.ProjectScreenDeltaOntoAxis(
+            origin: new Vector3(1f, 0f, -1f),
+            worldAxis: new Vector3(0f, 0f, -1f),
+            viewProjection: viewProjection,
+            deltaX: 10,
+            deltaY: 0);
+        Assert.Equal(0f, bothBehindResult);
+
+        // Degenerate axis parallel to view ray at center of screen (dx == 0, dy == 0) => returns 0 instead of NaN
+        float degenerateResult = GizmoTransformMath.ProjectScreenDeltaOntoAxis(
+            origin: new Vector3(0f, 0f, 5f),
+            worldAxis: new Vector3(0f, 0f, 1f),
+            viewProjection: viewProjection,
+            deltaX: 10,
+            deltaY: 5);
+        Assert.Equal(0f, degenerateResult);
+    }
+
+    [Fact]
+    public void DragScopedDependentCollection_CapturesAttachedSfxAndMarkerTeleportsOncePerDrag()
+    {
+        var simp = new AssetSIMP("simp_attach_target", Vector3.Zero, AssetTemplate.Null);
+        var marker = new AssetMRKR("mrkr_teleport_target", new Vector3(5f, 0f, 0f));
+        var unrelated = new AssetSIMP("simp_unrelated", new Vector3(20f, 0f, 0f), AssetTemplate.Null);
+
+        var attachedSfx = new AssetSFX("sfx_attached", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+        {
+            UseAttach = true,
+            Attach = simp.assetID
+        };
+        var detachedSfx = new AssetSFX("sfx_detached", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+        {
+            UseAttach = false,
+            Attach = simp.assetID
+        };
+        var otherAttachedSfx = new AssetSFX("sfx_other", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+        {
+            UseAttach = true,
+            Attach = unrelated.assetID
+        };
+        var markerTeleport = new DynaGObjectTeleport("tele_marker", marker.assetID);
+        var nonMarkerTeleport = new DynaGObjectTeleport("tele_non_marker", simp.assetID);
+
+        var archiveAssets = new List<Asset>
+        {
+            simp, marker, unrelated, attachedSfx, detachedSfx, otherAttachedSfx, markerTeleport, nonMarkerTeleport
+        };
+
+        int collectCalls = 0;
+        var selected = new List<Asset> { simp, marker };
+        var manager = new GizmoManager(
+            () => selected,
+            Vector3.One,
+            (movedIDs, movedMarkerIDs, destination) =>
+            {
+                collectCalls++;
+                // Also verify null archive asset sequence is safely ignored
+                GizmoTransformMath.CollectReferencedTransformAssets(null, movedIDs, movedMarkerIDs, destination);
+                GizmoTransformMath.CollectReferencedTransformAssets(archiveAssets, movedIDs, movedMarkerIDs, destination);
+            })
+        {
+            CurrentGizmoMode = GizmoMode.Position
+        };
+
+        var gizmos = manager.UpdateActiveGizmos(new Vector3(0f, 0f, -12f), out _);
+        Assert.NotNull(gizmos);
+
+        manager.TrySelectGizmo(new Ray(gizmos[0].Position - Vector3.UnitZ * 5f, Vector3.UnitZ));
+        Assert.True(manager.IsMovingGizmo);
+        Assert.Equal(1, collectCalls);
+        Assert.Equal(2, manager.DragDependentAssets.Count);
+        Assert.Contains(attachedSfx, manager.DragDependentAssets);
+        Assert.Contains(markerTeleport, manager.DragDependentAssets);
+        Assert.DoesNotContain(detachedSfx, manager.DragDependentAssets);
+        Assert.DoesNotContain(otherAttachedSfx, manager.DragDependentAssets);
+        Assert.DoesNotContain(nonMarkerTeleport, manager.DragDependentAssets);
+
+        // Multiple mouse moves must not re-scan archive assets
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 5, deltaY: 0, grid: false);
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 5, deltaY: 0, grid: false);
+        Assert.Equal(1, collectCalls);
+
+        // Finishing drag clears cached dependents without throwing even when Program.ArchiveManager is null
+        manager.FinishGizmoMovement();
+        Assert.False(manager.IsMovingGizmo);
+        Assert.Empty(manager.DragDependentAssets);
     }
 }
