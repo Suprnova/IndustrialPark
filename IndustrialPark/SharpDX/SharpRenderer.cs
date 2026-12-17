@@ -63,6 +63,9 @@ public class SharpRenderer : IDisposable
         clientSize.Width <= 0 ||
         clientSize.Height <= 0;
 
+    internal static float ComputeSafeAspectRatio(int width, int height, float fallback = 1.0f) =>
+        width > 0 && height > 0 ? (float)width / height : fallback;
+
     private static bool ShouldPauseRendering(Control control)
     {
         if (control == null || control.IsDisposed)
@@ -111,7 +114,7 @@ public class SharpRenderer : IDisposable
         LoadModels();
 
         sharpFPS = new SharpFPS();
-        Camera.AspectRatio = (float)control.ClientSize.Width / control.ClientSize.Height;
+        Camera.AspectRatio = ComputeSafeAspectRatio(control.ClientSize.Width, control.ClientSize.Height);
         Camera.Reset();
         ResetColors();
         SetSharpShader();
@@ -144,72 +147,98 @@ public class SharpRenderer : IDisposable
     public SharpShader jspDualShader;
     public ConstantBuffer<JspRenderData> jspBuffer;
 
+    private void DisposeShaders()
+    {
+        Utilities.Dispose(ref basicBuffer);
+        Utilities.Dispose(ref basicShader);
+        Utilities.Dispose(ref tintedBuffer);
+        Utilities.Dispose(ref tintedShader);
+        Utilities.Dispose(ref fogLightBuffer);
+        Utilities.Dispose(ref fogLightShader);
+        Utilities.Dispose(ref fogLightDualShader);
+        Utilities.Dispose(ref jspBuffer);
+        Utilities.Dispose(ref jspShader);
+        Utilities.Dispose(ref jspDualShader);
+        Utilities.Dispose(ref outlineBuffer);
+        Utilities.Dispose(ref outlineVertexShader);
+        Utilities.Dispose(ref outlinePixelShader);
+    }
+
     public void SetSharpShader()
     {
-        basicShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_Basic.hlsl"),
-            new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
-            new InputElement[] {
-                    new InputElement("POSITION", 0, Format.R32G32B32_Float, 0, 0)
-            });
+        DisposeShaders();
+        try
+        {
+            basicShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_Basic.hlsl"),
+                new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
+                new InputElement[] {
+                        new InputElement("POSITION", 0, Format.R32G32B32_Float, 0, 0)
+                });
 
-        basicBuffer = new ConstantBuffer<DefaultRenderData>(device.Device);
+            basicBuffer = new ConstantBuffer<DefaultRenderData>(device.Device);
 
-        tintedShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_Tinted.hlsl"),
-            new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
-            new InputElement[] {
-                    new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
-                    new InputElement("COLOR", 0, Format.R8G8B8A8_UNorm, 16, 0),
-                    new InputElement("TEXCOORD", 0, Format.R32G32_Float, 20, 0)
-            });
+            tintedShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_Tinted.hlsl"),
+                new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
+                new InputElement[] {
+                        new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
+                        new InputElement("COLOR", 0, Format.R8G8B8A8_UNorm, 16, 0),
+                        new InputElement("TEXCOORD", 0, Format.R32G32_Float, 20, 0)
+                });
 
-        tintedBuffer = new ConstantBuffer<UvAnimRenderData>(device.Device);
+            tintedBuffer = new ConstantBuffer<UvAnimRenderData>(device.Device);
 
-        fogLightShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_FogLight.hlsl"),
-            new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
-            new InputElement[] {
-                    new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
-                    new InputElement("COLOR", 0, Format.R8G8B8A8_UNorm, 16, 0),
-                    new InputElement("TEXCOORD", 0, Format.R32G32_Float, 20, 0),
-                    new InputElement("NORMAL", 0, Format.R32G32B32_Float, 28, 0)
-            });
-        fogLightBuffer = new ConstantBuffer<FogLightRenderData>(device.Device);
+            fogLightShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_FogLight.hlsl"),
+                new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
+                new InputElement[] {
+                        new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
+                        new InputElement("COLOR", 0, Format.R8G8B8A8_UNorm, 16, 0),
+                        new InputElement("TEXCOORD", 0, Format.R32G32_Float, 20, 0),
+                        new InputElement("NORMAL", 0, Format.R32G32B32_Float, 28, 0)
+                });
+            fogLightBuffer = new ConstantBuffer<FogLightRenderData>(device.Device);
 
-        fogLightDualShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_FogLight.hlsl"),
-            new SharpShaderDescription() { VertexShaderFunction = "VS_Dual", PixelShaderFunction = "PS_Dual" },
-            new InputElement[] {
-                    new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
-                    new InputElement("COLOR", 0, Format.R8G8B8A8_UNorm, 16, 0),
-                    new InputElement("TEXCOORD", 0, Format.R32G32_Float, 20, 0),
-                    new InputElement("NORMAL", 0, Format.R32G32B32_Float, 28, 0),
-                    new InputElement("TEXCOORD", 1, Format.R32G32_Float, 40, 0)
-            });
+            fogLightDualShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_FogLight.hlsl"),
+                new SharpShaderDescription() { VertexShaderFunction = "VS_Dual", PixelShaderFunction = "PS_Dual" },
+                new InputElement[] {
+                        new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
+                        new InputElement("COLOR", 0, Format.R8G8B8A8_UNorm, 16, 0),
+                        new InputElement("TEXCOORD", 0, Format.R32G32_Float, 20, 0),
+                        new InputElement("NORMAL", 0, Format.R32G32B32_Float, 28, 0),
+                        new InputElement("TEXCOORD", 1, Format.R32G32_Float, 40, 0)
+                });
 
-        jspShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_JSP.hlsl"),
-            new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
-            new InputElement[] {
-                    new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
-                    new InputElement("COLOR", 0, Format.R8G8B8A8_UNorm, 16, 0),
-                    new InputElement("TEXCOORD", 0, Format.R32G32_Float, 20, 0),
-                    new InputElement("TEXCOORD", 1, Format.R32G32_Float, 40, 0),
-            });
-        jspBuffer = new ConstantBuffer<JspRenderData>(device.Device);
+            jspShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_JSP.hlsl"),
+                new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
+                new InputElement[] {
+                        new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
+                        new InputElement("COLOR", 0, Format.R8G8B8A8_UNorm, 16, 0),
+                        new InputElement("TEXCOORD", 0, Format.R32G32_Float, 20, 0),
+                        new InputElement("TEXCOORD", 1, Format.R32G32_Float, 40, 0),
+                });
+            jspBuffer = new ConstantBuffer<JspRenderData>(device.Device);
 
-        jspDualShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_JSP.hlsl"),
-            new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS_Dual" },
-            new InputElement[] {
-                    new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
-                    new InputElement("COLOR", 0, Format.R8G8B8A8_UNorm, 16, 0),
-                    new InputElement("TEXCOORD", 0, Format.R32G32_Float, 20, 0),
-                    new InputElement("TEXCOORD", 1, Format.R32G32_Float, 40, 0),
-            });
+            jspDualShader = new SharpShader(device, Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_JSP.hlsl"),
+                new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS_Dual" },
+                new InputElement[] {
+                        new InputElement("POSITION", 0, Format.R32G32B32A32_Float, 0, 0),
+                        new InputElement("COLOR", 0, Format.R8G8B8A8_UNorm, 16, 0),
+                        new InputElement("TEXCOORD", 0, Format.R32G32_Float, 20, 0),
+                        new InputElement("TEXCOORD", 1, Format.R32G32_Float, 40, 0),
+                });
 
-        // The outline is a fullscreen pass with no vertex input, so it doesn't use SharpShader (which needs an input layout)
-        string outlinePath = Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_Outline.hlsl");
-        using (var vsByteCode = SharpDX.D3DCompiler.ShaderBytecode.CompileFromFile(outlinePath, "VS", "vs_5_0"))
-            outlineVertexShader = new VertexShader(device.Device, vsByteCode);
-        using (var psByteCode = SharpDX.D3DCompiler.ShaderBytecode.CompileFromFile(outlinePath, "PS", "ps_5_0"))
-            outlinePixelShader = new PixelShader(device.Device, psByteCode);
-        outlineBuffer = new ConstantBuffer<OutlineRenderData>(device.Device);
+            // The outline is a fullscreen pass with no vertex input, so it doesn't use SharpShader (which needs an input layout)
+            string outlinePath = Path.Combine(Program.ResourcesFolder, "SharpDX", "Shader_Outline.hlsl");
+            using (var vsByteCode = SharpDX.D3DCompiler.ShaderBytecode.CompileFromFile(outlinePath, "VS", "vs_5_0"))
+                outlineVertexShader = new VertexShader(device.Device, vsByteCode);
+            using (var psByteCode = SharpDX.D3DCompiler.ShaderBytecode.CompileFromFile(outlinePath, "PS", "ps_5_0"))
+                outlinePixelShader = new PixelShader(device.Device, psByteCode);
+            outlineBuffer = new ConstantBuffer<OutlineRenderData>(device.Device);
+        }
+        catch
+        {
+            DisposeShaders();
+            throw;
+        }
     }
 
     /// <summary>
@@ -763,7 +792,7 @@ public class SharpRenderer : IDisposable
         if (device.MustResize)
         {
             device.Resize();
-            Camera.AspectRatio = (float)controlSize.Width / controlSize.Height;
+            Camera.AspectRatio = ComputeSafeAspectRatio(controlSize.Width, controlSize.Height);
         }
 
         // Calculate the time elapsed since the last frame
@@ -1033,20 +1062,7 @@ public class SharpRenderer : IDisposable
         Utilities.Dispose(ref arrowDefault);
         Utilities.Dispose(ref whiteDefault);
         DisposeModels();
-
-        basicBuffer?.Dispose();
-        basicShader?.Dispose();
-        tintedBuffer?.Dispose();
-        tintedShader?.Dispose();
-        fogLightBuffer?.Dispose();
-        fogLightShader?.Dispose();
-        fogLightDualShader?.Dispose();
-        jspBuffer?.Dispose();
-        jspShader?.Dispose();
-        jspDualShader?.Dispose();
-        outlineBuffer?.Dispose();
-        Utilities.Dispose(ref outlineVertexShader);
-        Utilities.Dispose(ref outlinePixelShader);
+        DisposeShaders();
 
         foreach (SharpMesh mesh in RenderWareModelFile.completeMeshList)
             mesh?.Dispose();

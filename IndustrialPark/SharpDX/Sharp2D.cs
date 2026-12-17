@@ -1,4 +1,3 @@
-#if DEBUG
 using System;
 using SharpDX;
 using SharpDX.DXGI;
@@ -40,8 +39,8 @@ public class Sharp2D : IDisposable
     private string _fontName = "Arial";
     private int _fontSize = 18;
     private Color _fontColor = Color.Red;
-    private readonly int initialWidth;
-    private readonly int initialHeight;
+    private int initialWidth;
+    private int initialHeight;
 
     /// <summary>
     /// Create a batch manager for drawing text and sprite
@@ -88,12 +87,16 @@ public class Sharp2D : IDisposable
     /// <param name="backBuffer">BackBuffer</param>
     internal void UpdateResources(SharpDX.Direct3D11.Texture2D backBuffer)
     {
+        Release();
 
-        var d2dFactory = new SharpDX.Direct2D1.Factory();
-        var d2dSurface = backBuffer.QueryInterface<Surface>();
+        using var d2dFactory = new SharpDX.Direct2D1.Factory();
+        using var d2dSurface = backBuffer.QueryInterface<Surface>();
         _direct2DRenderTarget = new SharpDX.Direct2D1.RenderTarget(d2dFactory, d2dSurface, new SharpDX.Direct2D1.RenderTargetProperties(new SharpDX.Direct2D1.PixelFormat(Format.Unknown, SharpDX.Direct2D1.AlphaMode.Premultiplied)));
-        d2dSurface.Dispose();
-        d2dFactory.Dispose();
+
+        if (initialWidth <= 0 && _direct2DRenderTarget.Size.Width > 0)
+            initialWidth = (int)_direct2DRenderTarget.Size.Width;
+        if (initialHeight <= 0 && _direct2DRenderTarget.Size.Height > 0)
+            initialHeight = (int)_direct2DRenderTarget.Size.Height;
 
         InitFont();
     }
@@ -126,6 +129,11 @@ public class Sharp2D : IDisposable
         _directWriteFontColor = new SharpDX.Direct2D1.SolidColorBrush(_direct2DRenderTarget, _fontColor);
     }
 
+    internal static float ScaleOverlayCoordinate(int coordinate, float targetExtent, int referenceExtent) =>
+        referenceExtent > 0 && targetExtent > 0f
+            ? coordinate * targetExtent / referenceExtent
+            : coordinate;
+
     /// <summary>
     /// Draw text
     /// </summary>
@@ -136,11 +144,16 @@ public class Sharp2D : IDisposable
     /// <param name="height">Max heigh</param>
     public void DrawString(string text, int x, int y)
     {
-        if ( (_direct2DRenderTarget == null))
+        if (_direct2DRenderTarget == null)
             return;
 
-        float scaledX = x * (float)_direct2DRenderTarget.Size.Width / initialWidth;
-        float scaledY = y * (float)_direct2DRenderTarget.Size.Height / initialHeight;
+        if (initialWidth <= 0 && _direct2DRenderTarget.Size.Width > 0)
+            initialWidth = (int)_direct2DRenderTarget.Size.Width;
+        if (initialHeight <= 0 && _direct2DRenderTarget.Size.Height > 0)
+            initialHeight = (int)_direct2DRenderTarget.Size.Height;
+
+        float scaledX = ScaleOverlayCoordinate(x, _direct2DRenderTarget.Size.Width, initialWidth);
+        float scaledY = ScaleOverlayCoordinate(y, _direct2DRenderTarget.Size.Height, initialHeight);
         _direct2DRenderTarget.DrawText(text, _directWriteTextFormat, new RawRectangleF(scaledX, scaledY, _direct2DRenderTarget.Size.Width, _direct2DRenderTarget.Size.Height), _directWriteFontColor);
     }
 
@@ -149,11 +162,8 @@ public class Sharp2D : IDisposable
     /// </summary>
     public void Dispose()
     {
-        Utilities.Dispose(ref _directWriteTextFormat);
-        Utilities.Dispose(ref _directWriteFontColor);
-        Utilities.Dispose(ref _direct2DRenderTarget);
+        Release();
     }
 
 
 }
-#endif

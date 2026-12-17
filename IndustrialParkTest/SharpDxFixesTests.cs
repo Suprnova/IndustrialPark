@@ -1,6 +1,7 @@
 using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Assets;
+using RenderWareFile;
 using SharpDX;
 using System;
 using System.Linq;
@@ -241,5 +242,82 @@ public class SharpDxFixesTests
         Assert.Same(modl, minfModl);
         Assert.Equal("MINF_OBJ", minfName);
         Assert.Null(minfSkipped);
+    }
+
+    [Theory]
+    [InlineData(0, 0, 1.0f)]
+    [InlineData(800, 0, 1.0f)]
+    [InlineData(0, 600, 1.0f)]
+    [InlineData(-800, 600, 1.0f)]
+    [InlineData(800, -600, 1.0f)]
+    [InlineData(-10, -20, 1.0f)]
+    [InlineData(1920, 1080, 1920f / 1080f)]
+    [InlineData(800, 600, 800f / 600f)]
+    public void ComputeSafeAspectRatio_HandlesZeroNegativeAndNormalSizes(int width, int height, float expected)
+    {
+        float actual = SharpRenderer.ComputeSafeAspectRatio(width, height);
+
+        Assert.False(float.IsNaN(actual));
+        Assert.False(float.IsInfinity(actual));
+        Assert.Equal(expected, actual, precision: 5);
+    }
+
+    [Fact]
+    public void ComputeSafeAspectRatio_ReturnsCustomFallbackForNonPositiveDimensions()
+    {
+        Assert.Equal(1.5f, SharpRenderer.ComputeSafeAspectRatio(0, 0, 1.5f), precision: 5);
+        Assert.Equal(1.5f, SharpRenderer.ComputeSafeAspectRatio(100, -5, 1.5f), precision: 5);
+    }
+
+    [Theory]
+    [InlineData(10, 800f, 0, 10f)]
+    [InlineData(25, 0f, 0, 25f)]
+    [InlineData(10, 800f, -100, 10f)]
+    [InlineData(10, 0f, 800, 10f)]
+    [InlineData(10, -200f, 800, 10f)]
+    [InlineData(10, 1600f, 800, 20f)]
+    [InlineData(10, 800f, 800, 10f)]
+    [InlineData(25, 400f, 800, 12.5f)]
+    public void ScaleOverlayCoordinate_HandlesZeroNegativeAndNormalSizes(int coordinate, float targetExtent, int referenceExtent, float expected)
+    {
+        float actual = Sharp2D.ScaleOverlayCoordinate(coordinate, targetExtent, referenceExtent);
+
+        Assert.False(float.IsNaN(actual));
+        Assert.False(float.IsInfinity(actual));
+        Assert.Equal(expected, actual, precision: 5);
+    }
+
+    [Fact]
+    public void RenderWareModelFile_ImplementsIDisposableAndDisposeIsIdempotent()
+    {
+        var model = new RenderWareModelFile(null, Array.Empty<RWSection>());
+
+        Assert.IsAssignableFrom<IDisposable>(model);
+
+        model.Dispose();
+        model.Dispose();
+
+        Assert.Empty(model.meshList);
+    }
+
+    [Fact]
+    public void RenderWareModelFile_AddToMeshListNull_PreservesMeshListSlotsWithoutPollutingCompleteMeshList()
+    {
+        RenderWareModelFile.completeMeshList.Remove(null);
+
+        using var model = new RenderWareModelFile(null, Array.Empty<RWSection>());
+        model.AddToMeshList(null);
+        model.AddToMeshList(null);
+
+        Assert.Equal(2, model.meshList.Count);
+        Assert.Null(model.meshList[0]);
+        Assert.Null(model.meshList[1]);
+        Assert.DoesNotContain(null, RenderWareModelFile.completeMeshList);
+
+        model.Dispose();
+        model.Dispose();
+
+        Assert.Empty(model.meshList);
+        Assert.DoesNotContain(null, RenderWareModelFile.completeMeshList);
     }
 }
