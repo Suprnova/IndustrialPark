@@ -281,7 +281,12 @@ public sealed class EvilHopRingDynaRenderAdapter : IAssetRenderAdapter, IAssetPi
             renderer.DrawCube(world, host.IsSelected);
     }
 
-    public bool SpecialBlendMode(SharpRenderer renderer) => true;
+    public bool SpecialBlendMode(SharpRenderer renderer)
+    {
+        var modelAdapter = renderer?.Assets?.GetModelAdapter(DynaGObjectRingControl.RingModelAssetID);
+        return modelAdapter == null || modelAdapter.SpecialBlendMode(renderer);
+    }
+
     public float GetDistanceFrom(Vector3 position) =>
         Vector3.Distance(position, new Vector3(ring.Physical.Location.X, ring.Physical.Location.Y, ring.Physical.Location.Z));
     public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward)
@@ -386,7 +391,11 @@ public sealed class EvilHopTeleportDynaRenderAdapter : IAssetRenderAdapter, IAss
             renderer.DrawPyramid(world, host.IsSelected);
     }
 
-    public bool SpecialBlendMode(SharpRenderer renderer) => true;
+    public bool SpecialBlendMode(SharpRenderer renderer)
+    {
+        var modelAdapter = renderer?.Assets?.GetModelAdapter(ModelAssetId);
+        return modelAdapter == null || modelAdapter.SpecialBlendMode(renderer);
+    }
     public float GetDistanceFrom(Vector3 position) => Vector3.Distance(position, ResolvePosition());
     public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward)
     {

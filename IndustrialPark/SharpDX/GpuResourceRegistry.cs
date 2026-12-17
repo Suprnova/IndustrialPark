@@ -2,6 +2,7 @@ using SharpDX;
 using SharpDX.Direct3D11;
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using Buffer = SharpDX.Direct3D11.Buffer;
 
 namespace IndustrialPark;
@@ -19,7 +20,12 @@ public sealed class GpuResourceRegistry : IDisposable
     private readonly Dictionary<uint, IDisposable> customResources = new();
     private readonly Dictionary<string, Buffer> sharedBuffers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IDisposable> sharedResources = new(StringComparer.Ordinal);
+    private int modelVersion;
+    private int modelLookupCount;
     private bool disposed;
+
+    public int ModelVersion => Volatile.Read(ref modelVersion);
+    internal int ModelLookupCount => Volatile.Read(ref modelLookupCount);
 
     public bool IsDisposed
     {
@@ -66,6 +72,7 @@ public sealed class GpuResourceRegistry : IDisposable
                 models[assetId] = model;
             else
                 models.Remove(assetId);
+            Interlocked.Increment(ref modelVersion);
         }
 
         previous?.Dispose();
@@ -74,20 +81,29 @@ public sealed class GpuResourceRegistry : IDisposable
     public RenderWareModelFile GetModel(uint assetId)
     {
         lock (syncLock)
+        {
+            modelLookupCount++;
             return models.TryGetValue(assetId, out var model) ? model : null;
+        }
     }
 
     public bool TryGetModel(uint assetId, out RenderWareModelFile model)
     {
         lock (syncLock)
+        {
+            modelLookupCount++;
             return models.TryGetValue(assetId, out model);
+        }
     }
 
     public void ReleaseModel(uint assetId)
     {
         RenderWareModelFile removed = null;
         lock (syncLock)
-            models.Remove(assetId, out removed);
+        {
+            if (models.Remove(assetId, out removed))
+                Interlocked.Increment(ref modelVersion);
+        }
         removed?.Dispose();
     }
 
@@ -320,7 +336,8 @@ public sealed class GpuResourceRegistry : IDisposable
 
         lock (syncLock)
         {
-            models.Remove(assetId, out removedModel);
+            if (models.Remove(assetId, out removedModel))
+                Interlocked.Increment(ref modelVersion);
             hadVb = vertexBuffers.Remove(assetId, out removedVb);
             meshes.Remove(assetId, out removedMesh);
             customResources.Remove(assetId, out removedCustom);
@@ -351,6 +368,8 @@ public sealed class GpuResourceRegistry : IDisposable
             foreach (var sharedRes in sharedResources.Values)
                 if (sharedRes != null) toDispose.Add(sharedRes);
 
+            if (models.Count > 0)
+                Interlocked.Increment(ref modelVersion);
             models.Clear();
             vertexBuffers.Clear();
             meshes.Clear();

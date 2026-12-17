@@ -1314,7 +1314,10 @@ public sealed class EvilHopSdfxRenderAdapter : IAssetRenderAdapter, IAssetPickAd
     private readonly SoundEffectAsset sdfx;
     private Matrix world = Matrix.Identity;
     private BoundingSphere boundingSphere;
+    private BoundingSphere outerBoundingSphere;
     private BoundingBox boundingBox;
+    private float innerRadius = 1f;
+    private float outerRadius = 1f;
 
     public EvilHopSdfxRenderAdapter(AssetHost host, SoundEffectAsset sdfx)
     {
@@ -1340,9 +1343,10 @@ public sealed class EvilHopSdfxRenderAdapter : IAssetRenderAdapter, IAssetPickAd
     public void CalculateTransformation(SharpRenderer renderer)
     {
         var position = new Vector3(sdfx.Position.X, sdfx.Position.Y, sdfx.Position.Z);
-        float innerRadius = ResolveRadii().InnerRadius;
+        (innerRadius, outerRadius) = ResolveRadii();
         world = Matrix.Scaling(innerRadius * 2f) * Matrix.Translation(position);
         boundingSphere = new BoundingSphere(position, innerRadius);
+        outerBoundingSphere = new BoundingSphere(position, outerRadius);
         boundingBox = BoundingBox.FromSphere(boundingSphere);
     }
 
@@ -1365,15 +1369,12 @@ public sealed class EvilHopSdfxRenderAdapter : IAssetRenderAdapter, IAssetPickAd
     {
         renderer.DrawSphere(boundingSphere, host.IsSelected, renderer.sfxColor);
         if (host.IsSelected)
-        {
-            var position = new Vector3(sdfx.Position.X, sdfx.Position.Y, sdfx.Position.Z);
-            renderer.DrawSphere(new BoundingSphere(position, ResolveRadii().OuterRadius), false, renderer.sfxColor);
-        }
+            renderer.DrawSphere(outerBoundingSphere, false, renderer.sfxColor);
     }
 
     public bool SpecialBlendMode(SharpRenderer renderer) => true;
     public float GetDistanceFrom(Vector3 position) =>
-        Vector3.Distance(position, new Vector3(sdfx.Position.X, sdfx.Position.Y, sdfx.Position.Z)) - ResolveRadii().InnerRadius;
+        Vector3.Distance(position, new Vector3(sdfx.Position.X, sdfx.Position.Y, sdfx.Position.Z)) - innerRadius;
     public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward)
     {
         if (boundingBox.Minimum != boundingBox.Maximum)

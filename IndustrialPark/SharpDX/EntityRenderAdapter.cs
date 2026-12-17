@@ -21,6 +21,10 @@ public class EntityRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
     protected bool driverUseRotation;
     protected Vector3 uvTransSpeed;
     protected double localFrameCounter = -1;
+    private AssetRenderer cachedDriverRenderer;
+    private int cachedDriverRendererVersion = -1;
+    private EntityAsset cachedDriverAsset;
+    private EntityRenderAdapter cachedDriverAdapter;
 
     public EntityRenderAdapter(EntityAsset entity, AssetRenderer assetRenderer = null, IArchiveContext archiveContext = null)
     {
@@ -188,10 +192,27 @@ public class EntityRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
             return null;
 
         var activeAssetRenderer = renderer?.Assets ?? assetRenderer;
-        if (activeAssetRenderer != null && activeAssetRenderer.TryGetRenderAdapter(driver.assetID, out var adapter) && adapter is EntityRenderAdapter entityAdapter)
-            return entityAdapter;
+        int version = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
 
-        return Create(driver, activeAssetRenderer, archiveContext);
+        if (ReferenceEquals(cachedDriverAsset, driver) &&
+            ReferenceEquals(cachedDriverRenderer, activeAssetRenderer) &&
+            cachedDriverRendererVersion == version &&
+            cachedDriverAdapter != null)
+        {
+            return cachedDriverAdapter;
+        }
+
+        EntityRenderAdapter resolved = activeAssetRenderer != null &&
+            activeAssetRenderer.TryGetRenderAdapter(driver.assetID, out var adapter) &&
+            adapter is EntityRenderAdapter entityAdapter
+            ? entityAdapter
+            : Create(driver, activeAssetRenderer, archiveContext);
+
+        cachedDriverAsset = driver;
+        cachedDriverRenderer = activeAssetRenderer;
+        cachedDriverRendererVersion = version;
+        cachedDriverAdapter = resolved;
+        return resolved;
     }
 
     protected bool TryBeginDriverTraversal(ref HashSet<uint> visited)
@@ -226,6 +247,10 @@ public class EntityRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
         localFrameCounter = -1;
         FindSurf();
         (driver, driverUseRotation) = FindDriverAsset();
+        cachedDriverAsset = null;
+        cachedDriverRenderer = null;
+        cachedDriverRendererVersion = -1;
+        cachedDriverAdapter = null;
     }
 
     protected (EntityAsset driver, bool useRotation) FindDriverAsset()
@@ -525,11 +550,43 @@ public sealed class NpcEntityRenderAdapter : EntityRenderAdapter
 public sealed class VilEntityRenderAdapter : EntityRenderAdapter
 {
     private readonly AssetVIL vil;
+    private bool cachedMvptInitialized;
+    private uint cachedMovePointId;
+    private bool hasCachedMvpt;
+    private Vector3 cachedMvptPosition;
+    private float cachedMvptZoneRadius;
 
     public VilEntityRenderAdapter(AssetVIL entity, AssetRenderer assetRenderer = null, IArchiveContext archiveContext = null)
         : base(entity, assetRenderer, archiveContext)
     {
         vil = entity;
+    }
+
+    public override void ResetMovementPreview()
+    {
+        base.ResetMovementPreview();
+        CacheMovePointParameters();
+    }
+
+    private void CacheMovePointParameters()
+    {
+        cachedMovePointId = vil.MovePoint;
+        cachedMvptInitialized = true;
+        if (vil.MovePoint != 0)
+        {
+            AssetMVPT mvpt = FindMVPT(out bool found);
+            if (found)
+            {
+                hasCachedMvpt = true;
+                cachedMvptPosition = new Vector3(mvpt.PositionX, mvpt.PositionY, mvpt.PositionZ);
+                cachedMvptZoneRadius = mvpt.ZoneRadius;
+                return;
+            }
+        }
+
+        hasCachedMvpt = false;
+        cachedMvptPosition = Vector3.Zero;
+        cachedMvptZoneRadius = 0f;
     }
 
     public override void Draw(SharpRenderer renderer)
@@ -545,15 +602,17 @@ public sealed class VilEntityRenderAdapter : EntityRenderAdapter
     {
         if (MovementPreview && vil.MovePoint != 0)
         {
-            AssetMVPT mvpt = FindMVPT(out bool found);
-            if (found)
+            if (!cachedMvptInitialized || cachedMovePointId != vil.MovePoint)
+                CacheMovePointParameters();
+
+            if (hasCachedMvpt)
             {
                 return Matrix.Scaling(vil.ScaleVector)
-                    * Matrix.Translation(mvpt.PositionX, mvpt.PositionY, mvpt.PositionZ)
+                    * Matrix.Translation(cachedMvptPosition)
                     * Matrix.Translation(
-                        (float)(mvpt.ZoneRadius * Math.Cos(localFrameCounter * Math.PI / 180f)),
+                        (float)(cachedMvptZoneRadius * Math.Cos(localFrameCounter * Math.PI / 180f)),
                         0f,
-                        (float)(mvpt.ZoneRadius * Math.Sin(localFrameCounter * Math.PI / 180f)));
+                        (float)(cachedMvptZoneRadius * Math.Sin(localFrameCounter * Math.PI / 180f)));
             }
         }
 

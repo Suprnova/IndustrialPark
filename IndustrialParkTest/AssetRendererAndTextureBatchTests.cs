@@ -615,4 +615,115 @@ public class AssetRendererAndTextureBatchTests
             renderContext.TrackedMeshes.Remove(mesh);
         }
     }
+
+    private sealed class CountingStubModelAdapter(uint id, bool specialBlendMode, RenderWareModelFile modelFile = null) : IModelResourceAdapter
+    {
+        public uint AssetID { get; } = id;
+        public object TargetAsset => null;
+        public string FileNameWithoutExtension => null;
+        public Matrix TransformMatrix => Matrix.Identity;
+        public bool IsSpecialBlendMode { get; set; } = specialBlendMode;
+        public RenderWareModelFile ModelFile { get; set; } = modelFile;
+
+        public void Draw(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected) { }
+        public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => ModelFile;
+        public bool SpecialBlendMode(SharpRenderer renderer) => IsSpecialBlendMode;
+        public void ApplyScale(Vector3 factor) { }
+    }
+
+    [Fact]
+    public void ModlModelResourceAdapter_CachesGpuModelLookupAndInvalidatesOnVersionChange()
+    {
+        var gpuResources = new GpuResourceRegistry();
+        var assetRenderer = new AssetRenderer(gpuResources: gpuResources) { PauseMatrixRecalculation = true };
+
+        var modl = (AssetMODL)RuntimeHelpers.GetUninitializedObject(typeof(AssetMODL));
+        modl.assetID = 0x7101u;
+        modl.assetName = "CACHED_MODL";
+
+        var adapter = new ModlModelResourceAdapter(modl, gpuResources);
+
+        var model1 = (RenderWareModelFile)RuntimeHelpers.GetUninitializedObject(typeof(RenderWareModelFile));
+        var model2 = (RenderWareModelFile)RuntimeHelpers.GetUninitializedObject(typeof(RenderWareModelFile));
+        gpuResources.SetModel(modl.assetID, model1);
+
+        int lookups0 = gpuResources.ModelLookupCount;
+        Assert.Same(model1, adapter.GetRenderWareModelFile(assetRenderer));
+        Assert.Equal(lookups0 + 1, gpuResources.ModelLookupCount);
+
+        // Subsequent calls reuse cached reference with zero GpuResourceRegistry locks.
+        for (int i = 0; i < 5; i++)
+            Assert.Same(model1, adapter.GetRenderWareModelFile(assetRenderer));
+        Assert.Equal(lookups0 + 1, gpuResources.ModelLookupCount);
+
+        // Replacing the model bumps ModelVersion and invalidates the cache.
+        gpuResources.SetModel(modl.assetID, model2);
+        Assert.Same(model2, adapter.GetRenderWareModelFile(assetRenderer));
+        Assert.Equal(lookups0 + 2, gpuResources.ModelLookupCount);
+
+        for (int i = 0; i < 5; i++)
+            Assert.Same(model2, adapter.GetRenderWareModelFile(assetRenderer));
+        Assert.Equal(lookups0 + 2, gpuResources.ModelLookupCount);
+
+        // Releasing the model bumps ModelVersion and returns null without further lookups.
+        gpuResources.ReleaseModel(modl.assetID);
+        Assert.Null(adapter.GetRenderWareModelFile(assetRenderer));
+        Assert.Equal(lookups0 + 3, gpuResources.ModelLookupCount);
+
+        for (int i = 0; i < 5; i++)
+            Assert.Null(adapter.GetRenderWareModelFile(assetRenderer));
+        Assert.Equal(lookups0 + 3, gpuResources.ModelLookupCount);
+    }
+
+    [Fact]
+    public void MinfModelResourceAdapter_CachesModelAdapterLookupsAndInvalidatesOnAddRemove()
+    {
+        const uint refModelId = 0x7201u;
+        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var sharpRenderer = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
+        sharpRenderer.Assets = assetRenderer;
+
+        var minf = (AssetMINF)RuntimeHelpers.GetUninitializedObject(typeof(AssetMINF));
+        minf.assetID = 0x7202u;
+        minf.References = [new MinfReference { Model = refModelId }];
+        var minfAdapter = new MinfModelResourceAdapter(minf);
+
+        // 1. Negative lookup cached across repeated SpecialBlendMode / GetRenderWareModelFile calls.
+        int lookups0 = assetRenderer.ModelAdapterLookupCount;
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.False(minfAdapter.SpecialBlendMode(sharpRenderer));
+            Assert.Null(minfAdapter.GetRenderWareModelFile(assetRenderer));
+        }
+        Assert.Equal(lookups0 + 1, assetRenderer.ModelAdapterLookupCount);
+
+        // 2. Adding referenced model adapter invalidates cache and resolves once.
+        var rwModel = (RenderWareModelFile)RuntimeHelpers.GetUninitializedObject(typeof(RenderWareModelFile));
+        var opaqueStub = new CountingStubModelAdapter(refModelId, specialBlendMode: false, rwModel);
+        assetRenderer.AddModelAdapter(opaqueStub);
+
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.False(minfAdapter.SpecialBlendMode(sharpRenderer));
+            Assert.Same(rwModel, minfAdapter.GetRenderWareModelFile(assetRenderer));
+        }
+        Assert.Equal(lookups0 + 2, assetRenderer.ModelAdapterLookupCount);
+
+        // 3. Replacing with a transparent model adapter invalidates cache.
+        var transparentStub = new CountingStubModelAdapter(refModelId, specialBlendMode: true, rwModel);
+        assetRenderer.AddModelAdapter(transparentStub);
+
+        for (int i = 0; i < 5; i++)
+            Assert.True(minfAdapter.SpecialBlendMode(sharpRenderer));
+        Assert.Equal(lookups0 + 3, assetRenderer.ModelAdapterLookupCount);
+
+        // 4. Removing model adapter invalidates cache and returns false / null.
+        assetRenderer.RemoveModelAdapter(transparentStub);
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.False(minfAdapter.SpecialBlendMode(sharpRenderer));
+            Assert.Null(minfAdapter.GetRenderWareModelFile(assetRenderer));
+        }
+        Assert.Equal(lookups0 + 4, assetRenderer.ModelAdapterLookupCount);
+    }
 }

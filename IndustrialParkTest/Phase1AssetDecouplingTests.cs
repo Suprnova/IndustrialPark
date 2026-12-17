@@ -55,6 +55,8 @@ public class Phase1AssetDecouplingTests
         private readonly Dictionary<uint, Asset> _assets = new();
         private readonly Dictionary<uint, string> _names = new();
 
+        public int TryGetAssetCalls { get; private set; }
+
         public void AddAsset(Asset asset, string name = null)
         {
             _assets[asset.assetID] = asset;
@@ -69,10 +71,15 @@ public class Phase1AssetDecouplingTests
 
         public bool ContainsAssetInOpenArchives(uint assetId) => _assets.ContainsKey(assetId);
 
-        public bool TryGetAsset(uint assetId, out Asset asset) => _assets.TryGetValue(assetId, out asset);
+        public bool TryGetAsset(uint assetId, out Asset asset)
+        {
+            TryGetAssetCalls++;
+            return _assets.TryGetValue(assetId, out asset);
+        }
 
         public bool TryGetAsset<T>(uint assetId, out T asset) where T : Asset
         {
+            TryGetAssetCalls++;
             if (_assets.TryGetValue(assetId, out var raw) && raw is T typed)
             {
                 asset = typed;
@@ -543,5 +550,130 @@ public class Phase1AssetDecouplingTests
 
         if (failure != null)
             ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private sealed class InspectableEntityRenderAdapter : EntityRenderAdapter
+    {
+        public InspectableEntityRenderAdapter(EntityAsset entity, AssetRenderer assetRenderer = null, IArchiveContext archiveContext = null)
+            : base(entity, assetRenderer, archiveContext)
+        {
+        }
+
+        public EntityRenderAdapter ResolveDriverForTest(SharpRenderer renderer) => ResolveDriverAdapter(renderer);
+    }
+
+    [Fact]
+    public void VilEntityRenderAdapter_CachesMovePointParametersAcrossFramesWithoutContextChurn()
+    {
+        var fakeContext = new FakeArchiveContext();
+        var childMvpt = new AssetMVPT("CHILD_MVPT", new Vector3(10f, 2f, 3f), GameVersion.BFBB, AssetTemplate.MovePoint)
+        {
+            assetID = 0x2102u,
+            ZoneRadius = 5f,
+            Delay = 0f,
+        };
+        var rootMvpt = new AssetMVPT("ROOT_MVPT", Vector3.Zero, GameVersion.BFBB, AssetTemplate.MovePoint)
+        {
+            assetID = 0x2101u,
+            ZoneRadius = -1f,
+            NextMovePoints = [new AssetID(childMvpt.assetID)],
+        };
+        fakeContext.AddAsset(rootMvpt, "ROOT_MVPT");
+        fakeContext.AddAsset(childMvpt, "CHILD_MVPT");
+
+        var vil = new AssetVIL("CACHED_VIL", Vector3.Zero, AssetTemplate.Fodder, rootMvpt.assetID) { assetID = 0x2103u };
+        var renderer = new AssetRenderer(null, null, null, fakeContext);
+        var vilAdapter = new VilEntityRenderAdapter(vil, renderer, fakeContext);
+
+        bool prevPreview = EntityRenderAdapter.MovementPreview;
+        try
+        {
+            EntityRenderAdapter.MovementPreview = true;
+            vilAdapter.ResetMovementPreview();
+            int callsAfterReset = fakeContext.TryGetAssetCalls;
+            Assert.True(callsAfterReset > 0);
+
+            // Repeated frames must reuse cached MVPT parameters with zero IArchiveContext traversals.
+            for (int frame = 0; frame < 10; frame++)
+            {
+                vilAdapter.UpdateMovementPreview(1.0);
+                Matrix m = vilAdapter.LocalWorld(null);
+                Assert.Equal(2f, m.M42, 3);
+            }
+
+            Assert.Equal(callsAfterReset, fakeContext.TryGetAssetCalls);
+
+            // Updating MVPT and calling ResetMovementPreview refreshes the cache.
+            childMvpt.ZoneRadius = 10f;
+            vilAdapter.ResetMovementPreview();
+            Assert.True(fakeContext.TryGetAssetCalls > callsAfterReset);
+
+            vilAdapter.UpdateMovementPreview(1.0);
+            Matrix updated = vilAdapter.LocalWorld(null);
+            // At angle 0 degrees (localFrameCounter == 0): X == 10 + 10 == 20.
+            Assert.Equal(20f, updated.M41, 2);
+        }
+        finally
+        {
+            EntityRenderAdapter.MovementPreview = prevPreview;
+        }
+    }
+
+    [Fact]
+    public void EntityRenderAdapter_ResolveDriverAdapter_CachesRegisteredAndFallbackAndInvalidatesOnRegistryChange()
+    {
+        var fakeContext = new FakeArchiveContext();
+        var driverPlat = new AssetPLAT("DRIVER_PLAT", new Vector3(5f, 0f, 0f), AssetTemplate.Platform)
+        {
+            assetID = 0x2201u,
+        };
+        var drivenSimp = new AssetSIMP("DRIVEN_SIMP", new Vector3(7f, 0f, 0f), AssetTemplate.Null)
+        {
+            assetID = 0x2202u,
+            Links =
+            [
+                new Link(GameVersion.BFBB)
+                {
+                    EventSendBFBB = EventBFBB.Drivenby,
+                    TargetAsset = driverPlat.assetID,
+                }
+            ],
+        };
+        fakeContext.AddAsset(driverPlat, "DRIVER_PLAT");
+        fakeContext.AddAsset(drivenSimp, "DRIVEN_SIMP");
+
+        var assetRenderer = new AssetRenderer(null, null, null, fakeContext) { PauseMatrixRecalculation = true };
+        var adapter = new InspectableEntityRenderAdapter(drivenSimp, assetRenderer, fakeContext);
+        adapter.ResetMovementPreview();
+
+        // 1. Driver not registered: fallback adapter is created once and reused across frames without extra lookups.
+        int lookups0 = assetRenderer.RenderAdapterLookupCount;
+        var fallback1 = adapter.ResolveDriverForTest(null);
+        Assert.NotNull(fallback1);
+        Assert.Equal(lookups0 + 1, assetRenderer.RenderAdapterLookupCount);
+
+        for (int i = 0; i < 5; i++)
+            Assert.Same(fallback1, adapter.ResolveDriverForTest(null));
+        Assert.Equal(lookups0 + 1, assetRenderer.RenderAdapterLookupCount);
+
+        // 2. Register driver adapter: version bumps, cache invalidates, registered adapter is returned and cached.
+        var registeredDriverAdapter = new PlatEntityRenderAdapter(driverPlat, assetRenderer, fakeContext);
+        assetRenderer.AddRenderAdapter(registeredDriverAdapter);
+
+        var resolved2 = adapter.ResolveDriverForTest(null);
+        Assert.Same(registeredDriverAdapter, resolved2);
+        int lookupsAfterRegister = assetRenderer.RenderAdapterLookupCount;
+        Assert.Equal(lookups0 + 2, lookupsAfterRegister);
+
+        for (int i = 0; i < 5; i++)
+            Assert.Same(registeredDriverAdapter, adapter.ResolveDriverForTest(null));
+        Assert.Equal(lookupsAfterRegister, assetRenderer.RenderAdapterLookupCount);
+
+        // 3. Remove driver adapter: version bumps, cache invalidates, falls back again without returning stale adapter.
+        assetRenderer.RemoveRenderAdapter(driverPlat.assetID);
+        var fallback3 = adapter.ResolveDriverForTest(null);
+        Assert.NotNull(fallback3);
+        Assert.NotSame(registeredDriverAdapter, fallback3);
+        Assert.Equal(lookupsAfterRegister + 1, assetRenderer.RenderAdapterLookupCount);
     }
 }

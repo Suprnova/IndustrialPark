@@ -478,4 +478,270 @@ public class Phase2NonEntityDecouplingTests
         Assert.Null(typeof(AssetMODL).GetField("renderBasedOnLodt", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic));
         Assert.Null(typeof(AssetMODL).GetField("renderBasedOnPipt", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic));
     }
+
+    // -------------------------------------------------------------------------
+    // 7. Adapter Caching & SpecialBlendMode Delegation
+    // -------------------------------------------------------------------------
+
+    private sealed class StubModelResourceAdapter(uint id, bool specialBlendMode) : IModelResourceAdapter
+    {
+        public uint AssetID { get; } = id;
+        public object TargetAsset => null;
+        public string FileNameWithoutExtension => null;
+        public Matrix TransformMatrix => Matrix.Identity;
+        public bool IsSpecialBlendMode { get; set; } = specialBlendMode;
+
+        public void Draw(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected) { }
+        public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => null;
+        public bool SpecialBlendMode(SharpRenderer renderer) => IsSpecialBlendMode;
+        public void ApplyScale(Vector3 factor) { }
+    }
+
+    private sealed class SimpleArchiveContext : IArchiveContext
+    {
+        private readonly Dictionary<uint, Asset> assets = new();
+        public void Add(Asset asset) => assets[asset.assetID] = asset;
+        public bool AssetExists(uint assetId) => assets.ContainsKey(assetId);
+        public string GetAssetName(uint assetId) => assetId.ToString("X8");
+        public bool ContainsAssetInOpenArchives(uint assetId) => assets.ContainsKey(assetId);
+        public bool TryGetAsset(uint assetId, out Asset asset) => assets.TryGetValue(assetId, out asset);
+        public bool TryGetAsset<T>(uint assetId, out T asset) where T : Asset
+        {
+            if (assets.TryGetValue(assetId, out var raw) && raw is T typed)
+            {
+                asset = typed;
+                return true;
+            }
+            asset = null;
+            return false;
+        }
+    }
+
+    private static SharpRenderer CreateHeadlessSharpRenderer(AssetRenderer assetRenderer)
+    {
+        var renderer = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
+        renderer.Assets = assetRenderer;
+        return renderer;
+    }
+
+    [Fact]
+    public void SdfxRenderAdapter_CachesSoundGroupRadiiInCalculateTransformation()
+    {
+        var sgrp = (AssetSGRP)RuntimeHelpers.GetUninitializedObject(typeof(AssetSGRP));
+        sgrp.InnerRadius = 4;
+        sgrp.OuterRadius = 12;
+
+        int callbackCount = 0;
+        var sdfx = Uninitialized<AssetSDFX>(0x5101u);
+        sdfx.PositionX = 10f;
+        sdfx.PositionY = 0f;
+        sdfx.PositionZ = 0f;
+        sdfx.SoundGroup = 0x5102u;
+        sdfx.GetSGRP = _ =>
+        {
+            callbackCount++;
+            return sgrp;
+        };
+
+        var adapter = new SdfxRenderAdapter(sdfx);
+        adapter.CalculateTransformation(null);
+
+        Assert.Equal(1, callbackCount);
+        Assert.Equal(new Vector3(6f, -4f, -4f), adapter.GetBoundingBox().Minimum);
+        Assert.Equal(new Vector3(14f, 4f, 4f), adapter.GetBoundingBox().Maximum);
+
+        // Repeated GetDistanceFrom calls must use cached innerRadius with zero GetSGRP callbacks.
+        for (int i = 0; i < 10; i++)
+        {
+            float dist = adapter.GetDistanceFrom(new Vector3(20f, 0f, 0f));
+            Assert.Equal(6f, dist, 3);
+        }
+
+        Assert.Equal(1, callbackCount);
+    }
+
+    [Fact]
+    public void DynaRingRenderAdapter_LocalWorld_CachesDriverLookupAndInvalidatesOnAddRemove()
+    {
+        var driver = new AssetPLAT("RING_DRIVER", new Vector3(1f, 2f, 3f), AssetTemplate.Platform)
+        {
+            assetID = 0x5201u,
+        };
+        var context = new SimpleArchiveContext();
+        context.Add(driver);
+
+        var ring = Uninitialized<DynaGObjectRing>(0x5202u);
+        ring.DriverPlatform = driver.assetID;
+        ring.PositionX = 4f;
+        ring.PositionY = 5f;
+        ring.PositionZ = 6f;
+        ring.ScaleX = 1f;
+        ring.ScaleY = 1f;
+        ring.ScaleZ = 1f;
+
+        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var sharpRenderer = CreateHeadlessSharpRenderer(assetRenderer);
+        var ringAdapter = new DynaRingRenderAdapter(ring, context);
+        ringAdapter.CalculateTransformation(null);
+
+        bool prevPreview = EntityRenderAdapter.MovementPreview;
+        try
+        {
+            EntityRenderAdapter.MovementPreview = true;
+
+            // Negative lookup (driver not yet registered) is cached until RenderAdaptersVersion changes.
+            int lookups0 = assetRenderer.RenderAdapterLookupCount;
+            for (int i = 0; i < 5; i++)
+                _ = ringAdapter.LocalWorld(sharpRenderer);
+            Assert.Equal(lookups0 + 1, assetRenderer.RenderAdapterLookupCount);
+
+            // Adding driver invalidates cache and resolves once across repeated frames.
+            var driverAdapter = new PlatEntityRenderAdapter(driver, assetRenderer, context);
+            driverAdapter.CalculateTransformation(null);
+            assetRenderer.AddRenderAdapter(driverAdapter);
+
+            for (int i = 0; i < 5; i++)
+                _ = ringAdapter.LocalWorld(sharpRenderer);
+            Assert.Equal(lookups0 + 2, assetRenderer.RenderAdapterLookupCount);
+
+            // Removing driver invalidates cache again.
+            assetRenderer.RemoveRenderAdapter(driver.assetID);
+            _ = ringAdapter.LocalWorld(sharpRenderer);
+            Assert.Equal(lookups0 + 3, assetRenderer.RenderAdapterLookupCount);
+        }
+        finally
+        {
+            EntityRenderAdapter.MovementPreview = prevPreview;
+        }
+    }
+
+    [Fact]
+    public void DynaRenderAdapters_SpecialBlendMode_DelegatesToModelAdapterForAllSixModelBackedSubclasses()
+    {
+        const uint opaqueModelId = 0x6001u;
+        const uint transparentModelId = 0x6002u;
+        const uint missingModelId = 0x6003u;
+        const uint teleportModelId = 0x6004u; // overridden below with actual teleportation_box_bind hash
+
+        uint actualTeleportModelId = new AssetID("teleportation_box_bind");
+        uint prevRingModelId = DynaGObjectRingControl.RingModelAssetID;
+        uint pickupHashOpaque = 0x6101u;
+        uint pickupHashTransparent = 0x6102u;
+        uint pickupHashMissing = 0x6103u;
+
+        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var sharpRenderer = CreateHeadlessSharpRenderer(assetRenderer);
+
+        var opaqueModel = new StubModelResourceAdapter(opaqueModelId, specialBlendMode: false);
+        var transparentModel = new StubModelResourceAdapter(transparentModelId, specialBlendMode: true);
+        assetRenderer.AddModelAdapter(opaqueModel);
+        assetRenderer.AddModelAdapter(transparentModel);
+
+        try
+        {
+            // 1. Ring
+            var ring = Uninitialized<DynaGObjectRing>(0x6201u);
+            var ringAdapter = new DynaRingRenderAdapter(ring);
+            DynaGObjectRingControl.RingModelAssetID = opaqueModelId;
+            Assert.False(ringAdapter.SpecialBlendMode(sharpRenderer));
+            DynaGObjectRingControl.RingModelAssetID = transparentModelId;
+            Assert.True(ringAdapter.SpecialBlendMode(sharpRenderer));
+            DynaGObjectRingControl.RingModelAssetID = missingModelId;
+            Assert.True(ringAdapter.SpecialBlendMode(sharpRenderer));
+
+            // 2. InPickup (both Model and PulseModel)
+            AssetTPIK.tpikEntries[pickupHashOpaque] = new EntryTPIK { PickupHash = pickupHashOpaque, Model = opaqueModelId, PulseModel = 0 };
+            AssetTPIK.tpikEntries[pickupHashTransparent] = new EntryTPIK { PickupHash = pickupHashTransparent, Model = opaqueModelId, PulseModel = transparentModelId };
+            AssetTPIK.tpikEntries[pickupHashMissing] = new EntryTPIK { PickupHash = pickupHashMissing, Model = missingModelId, PulseModel = 0 };
+
+            var inPickup = Uninitialized<DynaGObjectInPickup>(0x6202u);
+            var inPickupAdapter = new DynaInPickupRenderAdapter(inPickup);
+            inPickup.PickupHash = pickupHashOpaque;
+            Assert.False(inPickupAdapter.SpecialBlendMode(sharpRenderer));
+            inPickup.PickupHash = pickupHashTransparent;
+            Assert.True(inPickupAdapter.SpecialBlendMode(sharpRenderer));
+            inPickup.PickupHash = pickupHashMissing;
+            Assert.True(inPickupAdapter.SpecialBlendMode(sharpRenderer));
+
+            // 3. Teleport
+            var teleport = Uninitialized<DynaGObjectTeleport>(0x6203u);
+            var teleportAdapter = new DynaTeleportRenderAdapter(teleport);
+            Assert.True(teleportAdapter.SpecialBlendMode(sharpRenderer)); // missing model -> fallback pyramid
+            var teleportModel = new StubModelResourceAdapter(actualTeleportModelId, specialBlendMode: false);
+            assetRenderer.AddModelAdapter(teleportModel);
+            Assert.False(teleportAdapter.SpecialBlendMode(sharpRenderer));
+            teleportModel.IsSpecialBlendMode = true;
+            Assert.True(teleportAdapter.SpecialBlendMode(sharpRenderer));
+
+            // 4. FreezableObject
+            var freezable = Uninitialized<DynaGObjectFreezableObject>(0x6204u);
+            var freezableAdapter = new DynaFreezableObjectRenderAdapter(freezable);
+            freezable.Model = opaqueModelId;
+            Assert.False(freezableAdapter.SpecialBlendMode(sharpRenderer));
+            freezable.Model = transparentModelId;
+            Assert.True(freezableAdapter.SpecialBlendMode(sharpRenderer));
+            freezable.Model = missingModelId;
+            Assert.True(freezableAdapter.SpecialBlendMode(sharpRenderer));
+
+            // 5. SwitchLever
+            var lever = Uninitialized<DynaInteractionSwitchLever>(0x6205u);
+            var leverAdapter = new DynaSwitchLeverRenderAdapter(lever);
+            lever.Model = opaqueModelId;
+            Assert.False(leverAdapter.SpecialBlendMode(sharpRenderer));
+            lever.Model = transparentModelId;
+            Assert.True(leverAdapter.SpecialBlendMode(sharpRenderer));
+            lever.Model = missingModelId;
+            Assert.True(leverAdapter.SpecialBlendMode(sharpRenderer));
+
+            // 6. SpringBoard
+            var springBoard = Uninitialized<DynaCObjectSpringBoard>(0x6206u);
+            var springBoardAdapter = new DynaSpringBoardRenderAdapter(springBoard);
+            springBoard.ModelID = opaqueModelId;
+            Assert.False(springBoardAdapter.SpecialBlendMode(sharpRenderer));
+            springBoard.ModelID = transparentModelId;
+            Assert.True(springBoardAdapter.SpecialBlendMode(sharpRenderer));
+            springBoard.ModelID = missingModelId;
+            Assert.True(springBoardAdapter.SpecialBlendMode(sharpRenderer));
+
+            // Non-model DYNA stays transparent (true).
+            var pointerAdapter = new DynaPointerRenderAdapter(Uninitialized<DynaPointer>(0x6207u));
+            Assert.True(pointerAdapter.SpecialBlendMode(sharpRenderer));
+            _ = teleportModelId;
+        }
+        finally
+        {
+            DynaGObjectRingControl.RingModelAssetID = prevRingModelId;
+            AssetTPIK.tpikEntries.Remove(pickupHashOpaque);
+            AssetTPIK.tpikEntries.Remove(pickupHashTransparent);
+            AssetTPIK.tpikEntries.Remove(pickupHashMissing);
+        }
+    }
+
+    [Fact]
+    public void MinfModelResourceAdapter_SpecialBlendMode_ReturnsFalseWhenModelAdapterIsNull()
+    {
+        const uint modelId = 0x6301u;
+        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var sharpRenderer = CreateHeadlessSharpRenderer(assetRenderer);
+
+        var minf = Uninitialized<AssetMINF>(0x6302u);
+        minf.References = [new MinfReference { Model = modelId }];
+        var minfAdapter = new MinfModelResourceAdapter(minf);
+
+        // Missing model adapter must return false (not true).
+        Assert.False(minfAdapter.SpecialBlendMode(sharpRenderer));
+
+        // Opaque model adapter -> false.
+        var modelStub = new StubModelResourceAdapter(modelId, specialBlendMode: false);
+        assetRenderer.AddModelAdapter(modelStub);
+        Assert.False(minfAdapter.SpecialBlendMode(sharpRenderer));
+
+        // Transparent model adapter -> true.
+        modelStub.IsSpecialBlendMode = true;
+        Assert.True(minfAdapter.SpecialBlendMode(sharpRenderer));
+
+        // Removed model adapter -> false again.
+        assetRenderer.RemoveModelAdapter(modelStub);
+        Assert.False(minfAdapter.SpecialBlendMode(sharpRenderer));
+    }
 }
