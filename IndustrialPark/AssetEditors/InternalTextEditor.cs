@@ -1,14 +1,16 @@
-﻿using IndustrialPark.Assets;
+using IndustrialPark.Assets;
 using System;
 
 namespace IndustrialPark.ArchiveEditors
 {
     public partial class InternalTextEditor : InternalEditor
     {
+        private bool suppressTextChanged;
+
         public InternalTextEditor(AssetTEXT asset, ArchiveEditor archive) : base(asset, archive)
         {
             InitializeComponent();
-            richTextBoxAssetText.Text = this.asset.Text;
+            SetTextBoxValue(this.asset.Text);
 
             if (!EnableAssetToolButtons)
             {
@@ -18,8 +20,39 @@ namespace IndustrialPark.ArchiveEditors
             }
         }
 
+        private void SetTextBoxValue(string value)
+        {
+            suppressTextChanged = true;
+            try
+            {
+                richTextBoxAssetText.Text = value ?? string.Empty;
+            }
+            finally
+            {
+                suppressTextChanged = false;
+            }
+        }
+
         public override void RefreshPropertyGrid()
         {
+            if (IsDisposed || Disposing)
+                return;
+
+            if (InvokeRequired)
+            {
+                if (!IsHandleCreated)
+                    return;
+                Invoke(RefreshPropertyGrid);
+                return;
+            }
+
+            if (!suppressTextChanged)
+            {
+                string targetText = asset.Text ?? string.Empty;
+                if (richTextBoxAssetText.Text != targetText)
+                    SetTextBoxValue(targetText);
+            }
+
             richTextBoxAssetText.Refresh();
         }
 
@@ -27,12 +60,28 @@ namespace IndustrialPark.ArchiveEditors
 
         protected override void OnAssetReplaced()
         {
-            richTextBoxAssetText.Text = asset.Text;
+            SetTextBoxValue(asset.Text);
         }
 
         private void richTextBoxAssetText_TextChanged(object sender, EventArgs e)
         {
-            asset.Text = richTextBoxAssetText.Text;
+            if (suppressTextChanged)
+                return;
+
+            string newText = richTextBoxAssetText.Text;
+            if (asset.Text == newText)
+                return;
+
+            asset.Text = newText;
+            suppressTextChanged = true;
+            try
+            {
+                asset.InvokePropertyChanged(true);
+            }
+            finally
+            {
+                suppressTextChanged = false;
+            }
         }
     }
 }

@@ -32,13 +32,28 @@ namespace IndustrialPark.ArchiveEditors
 
         public override void RefreshPropertyGrid()
         {
+            if (IsDisposed || Disposing)
+                return;
+
+            if (InvokeRequired)
+            {
+                if (!IsHandleCreated)
+                    return;
+                Invoke(RefreshPropertyGrid);
+                return;
+            }
+
             try
             {
                 var sndi = archiveEditor.archive.TableManager.GetSNDI();
-                soundSizeLabel.Text = ArchiveEditor.ConvertSize(asset.Data.Length);
+                soundSizeLabel.Text = ArchiveEditor.ConvertSize(asset.Data?.Length ?? 0);
                 if (sndi == null)
                 {
                     propertyGridSoundData.SelectedObject = null;
+                    SetSoundLengthLabel(null);
+                    if (!progressCoordinator.IsRunning)
+                        importSoundStatusLabel.Text = "";
+                    propertyGridSoundData.Refresh();
                     return;
                 }
                 switch (sndi)
@@ -73,10 +88,14 @@ namespace IndustrialPark.ArchiveEditors
                         }
                         break;
                 }
+                if (!progressCoordinator.IsRunning)
+                    importSoundStatusLabel.Text = "";
             }
             catch (Exception e)
             {
-                MessageBox.Show(e.Message);
+                propertyGridSoundData.SelectedObject = null;
+                SetSoundLengthLabel(null);
+                importSoundStatusLabel.Text = e.Message;
             }
             propertyGridSoundData.Refresh();
         }
@@ -86,33 +105,34 @@ namespace IndustrialPark.ArchiveEditors
             if (propertyGridSoundData.SelectedObject == null)
                 return;
             var sndi = archiveEditor.archive.TableManager.GetSNDI();
-            archiveEditor.BeginTransaction();
-            if (sndi != null)
+            using (archiveEditor.BeginTransactionScope())
             {
-                if (sndi is AssetSNDI_PS2 ps2)
+                if (sndi != null)
                 {
-                    ps2.SetEntry(((SoundInfoPs2Wrapper)propertyGridSoundData.SelectedObject).Entry, asset.assetType);
-                    asset.Data = ((SoundInfoPs2Wrapper)propertyGridSoundData.SelectedObject).SoundData;
-                    sndi.InvokePropertyChanged(false);
-                    asset.InvokePropertyChanged(false);
-                }
-                else if (sndi is AssetSNDI_XBOX xbox)
-                {
-                    xbox.SetEntry(((SoundInfoXboxWrapper)propertyGridSoundData.SelectedObject).Entry, asset.assetType);
-                    xbox.InvokePropertyChanged(false);
-                }
-                else if (sndi is AssetSNDI_GCN_V1 gcn1)
-                {
-                    gcn1.SetEntry(((SoundInfoGcn1Wrapper)propertyGridSoundData.SelectedObject).Entry, asset.assetType);
-                    gcn1.InvokePropertyChanged(false);
-                }
-                else if (sndi is AssetSNDI_GCN_V2 gcn2)
-                {
-                    gcn2.SetEntry((FSB3_SampleHeader)propertyGridSoundData.SelectedObject);
-                    gcn2.InvokePropertyChanged(false);
+                    if (sndi is AssetSNDI_PS2 ps2)
+                    {
+                        ps2.SetEntry(((SoundInfoPs2Wrapper)propertyGridSoundData.SelectedObject).Entry, asset.assetType);
+                        asset.Data = ((SoundInfoPs2Wrapper)propertyGridSoundData.SelectedObject).SoundData;
+                        sndi.InvokePropertyChanged(false);
+                        asset.InvokePropertyChanged(false);
+                    }
+                    else if (sndi is AssetSNDI_XBOX xbox)
+                    {
+                        xbox.SetEntry(((SoundInfoXboxWrapper)propertyGridSoundData.SelectedObject).Entry, asset.assetType);
+                        xbox.InvokePropertyChanged(false);
+                    }
+                    else if (sndi is AssetSNDI_GCN_V1 gcn1)
+                    {
+                        gcn1.SetEntry(((SoundInfoGcn1Wrapper)propertyGridSoundData.SelectedObject).Entry, asset.assetType);
+                        gcn1.InvokePropertyChanged(false);
+                    }
+                    else if (sndi is AssetSNDI_GCN_V2 gcn2)
+                    {
+                        gcn2.SetEntry((FSB3_SampleHeader)propertyGridSoundData.SelectedObject);
+                        gcn2.InvokePropertyChanged(false);
+                    }
                 }
             }
-            archiveEditor.EndTransaction();
             SoundUtility_vgmstream.ClearSound();
         }
 
@@ -127,6 +147,42 @@ namespace IndustrialPark.ArchiveEditors
 
         private new AssetSound asset => (AssetSound)base.asset;
 
+        internal void ApplyRawImport(byte[] file, bool sendToSndi, bool ps2Looping, Action<Exception> onSndiError = null)
+        {
+            using (archiveEditor.BeginTransactionScope())
+            {
+                asset.Data = file;
+
+                if (sendToSndi)
+                {
+                    try
+                    {
+                        archiveEditor.archive.SoundManager.AddToSoundInfo(asset);
+
+                        var data = asset.Data;
+                        if (ps2Looping && data != null && data.Length >= 32)
+                        {
+                            EntrySoundInfo_PS2.SetLoopingRange(ref data);
+                            asset.Data = data;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        if (onSndiError != null)
+                            onSndiError(ex);
+                        else
+                            MessageBox.Show(ex.Message);
+                    }
+                }
+
+                asset.InvokePropertyChanged(false);
+                archiveEditor.archive.TableManager.GetSNDI()?.InvokePropertyChanged(false);
+            }
+
+            SoundUtility_vgmstream.ClearSound();
+            RefreshPropertyGrid();
+        }
+
         private void buttonImportRaw_Click(object sender, EventArgs e)
         {
             using OpenFileDialog openFileDialog = new OpenFileDialog()
@@ -136,32 +192,18 @@ namespace IndustrialPark.ArchiveEditors
 
             if (openFileDialog.ShowDialog() == DialogResult.OK)
             {
-                byte[] file = File.ReadAllBytes(openFileDialog.FileName);
-                asset.Data = file;
-
-                if (checkBoxSendToSNDI.Checked)
+                byte[] file;
+                try
                 {
-                    try
-                    {
-                        archiveEditor.archive.SoundManager.AddToSoundInfo(asset);
-
-                        var data = asset.Data;
-                        if (checkBoxPS2Looping.Checked)
-                            EntrySoundInfo_PS2.SetLoopingRange(ref data);
-                    }
-                    catch (Exception ex)
-                    {
-                        MessageBox.Show(ex.Message);
-                    }
+                    file = File.ReadAllBytes(openFileDialog.FileName);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Unable to read audio file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
                 }
 
-                archiveEditor.BeginTransaction();
-                asset.InvokePropertyChanged(false);
-                archiveEditor.archive.TableManager.GetSNDI()?.InvokePropertyChanged(false);
-                archiveEditor.EndTransaction();
-
-                SoundUtility_vgmstream.ClearSound();
-                RefreshPropertyGrid();
+                ApplyRawImport(file, checkBoxSendToSNDI.Checked, checkBoxPS2Looping.Checked);
             }
         }
 
@@ -179,7 +221,16 @@ namespace IndustrialPark.ArchiveEditors
             };
 
             if (saveFileDialog.ShowDialog() == DialogResult.OK)
-                File.WriteAllBytes(saveFileDialog.FileName, archiveEditor.archive.GetSoundData(asset.assetID, asset.Data));
+            {
+                try
+                {
+                    File.WriteAllBytes(saveFileDialog.FileName, archiveEditor.archive.GetSoundData(asset.assetID, asset.Data));
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Unable to export raw audio file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
         }
 
         private async void buttonExport_Click(object sender, EventArgs e)
@@ -244,7 +295,16 @@ namespace IndustrialPark.ArchiveEditors
             };
 
             if (openFileDialog.ShowDialog() == DialogResult.OK)
-                ApplyJawData(File.ReadAllBytes(openFileDialog.FileName));
+            {
+                try
+                {
+                    ApplyJawData(File.ReadAllBytes(openFileDialog.FileName));
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Unable to read JAW data file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
         }
 
         private void ApplyJawData(byte[] jawData)
@@ -317,7 +377,7 @@ namespace IndustrialPark.ArchiveEditors
             bool ps2Looping = checkBoxPS2Looping.Checked;
             bool compress = compressCheckBox.Checked;
             bool forceMono = forceMonoCheckBox.Checked;
-            int sampleRate = (int)samplerateNumeric.Value;
+            int sampleRate = ResolveImportSampleRate(forceSampleRateCheckbox.Checked, samplerateNumeric.Value);
 
             if (!SoundService.ConfirmRequiredEncodeToolsOnUiThread(game, platform, compress))
                 return;
@@ -382,6 +442,9 @@ namespace IndustrialPark.ArchiveEditors
         {
             samplerateNumeric.Enabled = forceSampleRateCheckbox.Checked;
         }
+
+        internal static int ResolveImportSampleRate(bool forceSampleRate, decimal numericValue) =>
+            forceSampleRate ? (int)numericValue : 0;
 
         internal static TimeSpan? TryCalculateDuration(double numerator, double rate)
         {

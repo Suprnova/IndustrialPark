@@ -15,6 +15,9 @@ namespace IndustrialPark.ArchiveEditors
 
         public override void RefreshPropertyGrid()
         {
+            if (IsDisposed || Disposing)
+                return;
+
             listBoxFlyEntries.Refresh();
             propertyGridSpecific.Refresh();
         }
@@ -35,7 +38,7 @@ namespace IndustrialPark.ArchiveEditors
             }
             else
             {
-                Program.Renderer.StopFly();
+                Program.Renderer?.StopFly();
             }
         }
 
@@ -124,23 +127,32 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonGetView_Click(object sender, EventArgs e)
         {
-            if (listBoxFlyEntries.SelectedIndex != -1)
-                SetFlyToView((FlyFrame)propertyGridSpecific.SelectedObject);
+            if (listBoxFlyEntries.SelectedIndex == -1 || propertyGridSpecific.SelectedObject is not FlyFrame flyFrame)
+                return;
+
+            if (!SetFlyToView(flyFrame))
+                return;
+
             asset.InvokePropertyChanged(true);
         }
 
-        private void SetFlyToView(FlyFrame entry)
+        private bool SetFlyToView(FlyFrame entry)
         {
-            entry.CameraPosition = Program.Renderer.Camera.Position;
-            entry.CameraNormalizedRight = Program.Renderer.Camera.Right;
-            entry.CameraNormalizedUp = Program.Renderer.Camera.Up;
-            entry.CameraNormalizedBackward = -Program.Renderer.Camera.Forward;
+            var camera = Program.Renderer?.Camera;
+            if (entry == null || camera == null)
+                return false;
+
+            entry.CameraPosition = camera.Position;
+            entry.CameraNormalizedRight = camera.Right;
+            entry.CameraNormalizedUp = camera.Up;
+            entry.CameraNormalizedBackward = -camera.Forward;
+            return true;
         }
 
         private void buttonView_Click(object sender, EventArgs e)
         {
             if (propertyGridSpecific.SelectedObject is FlyFrame flyEntry)
-                Program.Renderer.Camera.SetPositionFlyEntry(flyEntry);
+                Program.Renderer?.Camera?.SetPositionFlyEntry(flyEntry);
         }
 
         private bool playing = false;
@@ -171,7 +183,7 @@ namespace IndustrialPark.ArchiveEditors
                 buttonGetPos.Enabled = false;
                 buttonView.Enabled = false;
 
-                Program.Renderer.PlayFly(this);
+                Program.Renderer?.PlayFly(this);
             }
         }
 
@@ -186,6 +198,7 @@ namespace IndustrialPark.ArchiveEditors
                 buttonRecord.Text = "Start Recording";
                 UpdateAssetEntries();
 
+                buttonAdd.Enabled = true;
                 buttonRemove.Enabled = true;
                 buttonGetPos.Enabled = true;
                 buttonPlay.Enabled = true;
@@ -193,13 +206,14 @@ namespace IndustrialPark.ArchiveEditors
             }
             else
             {
+                buttonAdd.Enabled = false;
                 buttonRemove.Enabled = false;
                 buttonGetPos.Enabled = false;
                 buttonPlay.Enabled = false;
                 buttonView.Enabled = false;
 
                 recording = true;
-                Program.Renderer.RecordFly(this);
+                Program.Renderer?.RecordFly(this);
                 buttonRecord.Text = "Stop Recording";
             }
         }
@@ -211,7 +225,7 @@ namespace IndustrialPark.ArchiveEditors
 
             currentFrame = 0;
             labelFrame.Text = "";
-            Program.Renderer.StopFly();
+            Program.Renderer?.StopFly();
         }
 
         private int currentFrame = 0;
@@ -224,7 +238,7 @@ namespace IndustrialPark.ArchiveEditors
             {
                 if (entry.FrameNumber == currentFrame)
                 {
-                    Program.Renderer.Camera.SetPositionFlyEntry(entry);
+                    Program.Renderer?.Camera?.SetPositionFlyEntry(entry);
                     break;
                 }
             }

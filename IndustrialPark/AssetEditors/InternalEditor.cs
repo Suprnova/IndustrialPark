@@ -101,8 +101,9 @@ public abstract class InternalEditor : OwnerFocusForm
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        UnsubscribeAssetChanged();
         base.OnFormClosing(e);
+        if (!e.Cancel)
+            UnsubscribeAssetChanged();
     }
 
     public event EventHandler FormDropped;
@@ -145,6 +146,9 @@ public abstract class InternalEditor : OwnerFocusForm
 
     public static void SelectFirstProperty(GridItem gridItem)
     {
+        if (gridItem == null)
+            return;
+
         var root = gridItem;
         while (root.Parent != null)
             root = root.Parent;
@@ -153,6 +157,9 @@ public abstract class InternalEditor : OwnerFocusForm
 
     public static GridItem FindFirstPropertyRecursive(GridItem item)
     {
+        if (item?.GridItems == null)
+            return null;
+
         foreach (GridItem child in item.GridItems)
         {
             if (child.GridItemType == GridItemType.Property)
@@ -204,20 +211,34 @@ public abstract class InternalEditor : OwnerFocusForm
 
     protected void copyToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (asset == null)
+        if (asset == null || archiveEditor?.archive == null)
             return;
-        var clipboard = AssetService.AssetsToClipboard([asset], archiveEditor.archive.Platform, archiveEditor.archive.GetSoundData);
-        Clipboard.SetText(JsonConvert.SerializeObject(clipboard, Formatting.None));
+        try
+        {
+            var clipboard = AssetService.AssetsToClipboard([asset], archiveEditor.archive.Platform, archiveEditor.archive.GetSoundData);
+            Clipboard.SetText(JsonConvert.SerializeObject(clipboard, Formatting.None));
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Unable to copy asset to clipboard: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     protected void copyHierarchyToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (asset == null)
+        if (asset == null || archiveEditor?.archive == null)
             return;
-        List<Asset> assets = [asset];
-        assets = [.. AssetService.GetAssetsAndHierarchy(assets)];
-        var clipboard = AssetService.AssetsToClipboard(assets, archiveEditor.archive.Platform, archiveEditor.archive.GetSoundData);
-        Clipboard.SetText(JsonConvert.SerializeObject(clipboard, Formatting.None));
+        try
+        {
+            List<Asset> assets = [asset];
+            assets = [.. AssetService.GetAssetsAndHierarchy(assets)];
+            var clipboard = AssetService.AssetsToClipboard(assets, archiveEditor.archive.Platform, archiveEditor.archive.GetSoundData);
+            Clipboard.SetText(JsonConvert.SerializeObject(clipboard, Formatting.None));
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Unable to copy asset hierarchy to clipboard: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     protected void removeToolStripMenuItem_Click(object sender, EventArgs e)
@@ -225,9 +246,10 @@ public abstract class InternalEditor : OwnerFocusForm
         var result = MessageBox.Show($"Are you sure you want to delete asset [{assetHost.AssetID:X8}] {assetHost.AssetName} ({AssetTypeContainer.AssetTypeToString(assetHost.AssetType)})?", "Confirm asset removal", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
         if (result == DialogResult.Yes)
         {
-            archiveEditor.BeginTransaction();
-            archiveEditor.RemoveAssets([assetHost.AssetID]);
-            archiveEditor.EndTransaction();
+            using (archiveEditor.BeginTransactionScope())
+            {
+                archiveEditor.RemoveAssets([assetHost.AssetID]);
+            }
         }
     }
 }

@@ -48,7 +48,7 @@ namespace IndustrialPark.ArchiveEditors
             if (!ok)
                 return;
 
-            SaveFileDialog a = new SaveFileDialog()
+            using SaveFileDialog a = new SaveFileDialog()
             {
                 FileName = asset.assetName,
                 Filter = format == null ? "RenderWare DFF|*.dff" : format.Description + "|*." + format.FileExtension,
@@ -80,7 +80,7 @@ namespace IndustrialPark.ArchiveEditors
             if (progressCoordinator.IsRunning)
                 return;
 
-            OpenFileDialog openFile = new OpenFileDialog()
+            using OpenFileDialog openFile = new OpenFileDialog()
             {
                 Filter = GetImportFilter(),
             };

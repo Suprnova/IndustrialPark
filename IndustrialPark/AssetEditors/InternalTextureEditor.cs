@@ -243,6 +243,8 @@ namespace IndustrialPark.ArchiveEditors
             previewRefreshPending = false;
             previewRunner.Cancel();
             previewRunner.Dispose();
+            importCoordinator.Cancel();
+            importCoordinator.Dispose();
             importRunner.Cancel();
             importRunner.Dispose();
 
@@ -278,41 +280,48 @@ namespace IndustrialPark.ArchiveEditors
             };
             if (a.ShowDialog() == DialogResult.OK)
             {
-                string extension = Path.GetExtension(a.FileName).ToLower();
-                switch (extension)
+                try
                 {
-                    case ".txd":
-                        File.WriteAllBytes(a.FileName, asset.Serialize(archiveEditor.archive.Platform.Endianness()));
-                        break;
-                    case ".rwtex":
-                        ExportSingleTextureToRWTEX(asset.Native, a.FileName);
-                        break;
-                    case ".png":
-                    case ".bmp":
-                    case ".gif":
-                    case ".jpg":
-                    case ".jpeg":
-                    case ".tiff":
-                        if (b == null)
-                        {
-                            MessageBox.Show("Unable to export image: texture preview bitmap is not available.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                            return;
-                        }
+                    string extension = Path.GetExtension(a.FileName).ToLower();
+                    switch (extension)
+                    {
+                        case ".txd":
+                            File.WriteAllBytes(a.FileName, asset.Serialize(archiveEditor.archive.Platform.Endianness()));
+                            break;
+                        case ".rwtex":
+                            ExportSingleTextureToRWTEX(asset.Native, a.FileName);
+                            break;
+                        case ".png":
+                        case ".bmp":
+                        case ".gif":
+                        case ".jpg":
+                        case ".jpeg":
+                        case ".tiff":
+                            if (b == null)
+                            {
+                                MessageBox.Show("Unable to export image: texture preview bitmap is not available.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                                return;
+                            }
 
-                        ImageFormat format = extension switch
-                        {
-                            ".png" => ImageFormat.Png,
-                            ".bmp" => ImageFormat.Bmp,
-                            ".gif" => ImageFormat.Gif,
-                            ".jpg" or ".jpeg" => ImageFormat.Jpeg,
-                            ".tiff" => ImageFormat.Tiff,
-                            _ => ImageFormat.Png
-                        };
-                        b.Save(a.FileName, format);
-                        break;
-                    default:
-                        MessageBox.Show("Unknown image format", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        break;
+                            ImageFormat format = extension switch
+                            {
+                                ".png" => ImageFormat.Png,
+                                ".bmp" => ImageFormat.Bmp,
+                                ".gif" => ImageFormat.Gif,
+                                ".jpg" or ".jpeg" => ImageFormat.Jpeg,
+                                ".tiff" => ImageFormat.Tiff,
+                                _ => ImageFormat.Png
+                            };
+                            b.Save(a.FileName, format);
+                            break;
+                        default:
+                            MessageBox.Show("Unknown image format", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                            break;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Unable to export texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }
