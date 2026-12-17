@@ -1025,6 +1025,25 @@ public class SharpRenderer : IRenderContext, IDisposable
             return;
         disposed = true;
 
+        if (_additionalResourceOwners != null)
+        {
+            var ownersSnapshot = _additionalResourceOwners.ToArray();
+            _additionalResourceOwners.Clear();
+            foreach (var owner in ownersSnapshot)
+            {
+                if (owner == null || ReferenceEquals(owner, Assets) || ReferenceEquals(owner, textureProvider))
+                    continue;
+                try
+                {
+                    owner.ReleaseGpuResources();
+                }
+                catch (Exception ex)
+                {
+                    Trace.TraceWarning($"Ignoring exception while releasing GPU resource owner during dispose: {ex.Message}");
+                }
+            }
+        }
+
         Assets?.ReleaseGpuResources();
         if (textureProvider is IGpuResourceOwner textureOwner)
             textureOwner.ReleaseGpuResources();

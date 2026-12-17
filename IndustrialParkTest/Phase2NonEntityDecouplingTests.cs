@@ -744,4 +744,64 @@ public class Phase2NonEntityDecouplingTests
         assetRenderer.RemoveModelAdapter(modelStub);
         Assert.False(minfAdapter.SpecialBlendMode(sharpRenderer));
     }
+
+    private sealed class GpuOwnerRenderAdapter(uint assetId) : IAssetRenderAdapter, IGpuResourceOwner
+    {
+        public uint AssetID { get; } = assetId;
+        public object TargetAsset => null;
+        public bool IsSelected => false;
+        public bool IsJsp => false;
+        public bool IsWidget => false;
+        public bool IsUI => false;
+        public float UiSortZ => 0f;
+        public bool IsUIAsset => false;
+        public Matrix World => Matrix.Identity;
+
+        public int ReleaseCalls { get; private set; }
+        public int RebuildCalls { get; private set; }
+
+        public void CalculateTransformation(SharpRenderer renderer) { }
+        public bool ShouldDraw(SharpRenderer renderer) => true;
+        public void Draw(SharpRenderer renderer) { }
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public float GetDistanceFrom(Vector3 position) => 0f;
+        public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => 0f;
+        public void UpdateMovementPreview(double frames) { }
+        public void ResetMovementPreview() { }
+        public void ReleaseGpuResources() => ReleaseCalls++;
+        public void RebuildGpuResources(SharpRenderer renderer) => RebuildCalls++;
+    }
+
+    [Fact]
+    public void AssetRenderer_RemoveRenderAdapter_ReleasesIGpuResourceOwnerAdapterAndPreservesVersionCounters()
+    {
+        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var ownerAdapter = new GpuOwnerRenderAdapter(0x7001u);
+        var replacementAdapter = new GpuOwnerRenderAdapter(0x7001u);
+
+        int version0 = assetRenderer.RenderAdaptersVersion;
+        assetRenderer.AddRenderAdapter(ownerAdapter);
+        Assert.Equal(version0 + 1, assetRenderer.RenderAdaptersVersion);
+        Assert.Equal(0, ownerAdapter.ReleaseCalls);
+
+        // Replacing an adapter with a new instance releases the previous IGpuResourceOwner.
+        assetRenderer.AddRenderAdapter(replacementAdapter);
+        Assert.Equal(version0 + 2, assetRenderer.RenderAdaptersVersion);
+        Assert.Equal(1, ownerAdapter.ReleaseCalls);
+        Assert.Equal(0, replacementAdapter.ReleaseCalls);
+
+        // Removing the active adapter releases its GPU resources and bumps RenderAdaptersVersion.
+        assetRenderer.RemoveRenderAdapter(0x7001u);
+        Assert.Equal(version0 + 3, assetRenderer.RenderAdaptersVersion);
+        Assert.Equal(1, replacementAdapter.ReleaseCalls);
+        Assert.False(assetRenderer.TryGetRenderAdapter(0x7001u, out _));
+
+        // UiEntityRenderAdapter also implements IGpuResourceOwner and releases safely on removal.
+        var ui = Uninitialized<AssetUIFT>(0x7002u);
+        var uiAdapter = new UiEntityRenderAdapter(ui, assetRenderer);
+        Assert.IsAssignableFrom<IGpuResourceOwner>(uiAdapter);
+        assetRenderer.AddRenderAdapter(uiAdapter);
+        assetRenderer.RemoveRenderAdapter(ui.assetID);
+        Assert.False(assetRenderer.TryGetRenderAdapter(ui.assetID, out _));
+    }
 }
