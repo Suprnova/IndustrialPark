@@ -1,0 +1,394 @@
+using EvilHop.Assets;
+using EvilHop.Serialization;
+using IndustrialPark;
+using IndustrialPark.Archives;
+using IndustrialPark.Archives.Container;
+using IndustrialPark.Assets;
+using IndustrialPark.Randomizer;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using Xunit;
+using EvilArchive = EvilHop.Archive;
+
+namespace IndustrialParkTest;
+
+[Collection("Asset reference display")]
+public sealed class RandomizerEvilHopPortTests : IDisposable
+{
+    private readonly string tempRoot = Path.Combine(Path.GetTempPath(), $"ip_rand_evilhop_{Guid.NewGuid():N}");
+
+    public RandomizerEvilHopPortTests()
+    {
+        Directory.CreateDirectory(tempRoot);
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(tempRoot))
+            Directory.Delete(tempRoot, true);
+    }
+
+    [Fact]
+    public void RandomizableArchive_PortedBfbbPasses_MutateAndRoundTripThroughEvilHop070()
+    {
+        var sourcePath = Path.Combine(tempRoot, "bb01.hip");
+        var outputPath = Path.Combine(tempRoot, "bb01_out.hip");
+
+        var timer = new AssetTIMR("PORT_TIMER") { Time = 10.0f };
+        var surf = new AssetSURF("PORT_SURF", GameVersion.BFBB);
+        surf.zSurfUVFX.TransSpeed_X = 2.0f;
+        surf.zSurfUVFX.TransSpeed_Y = 3.0f;
+
+        var fly = new AssetFLY("PORT_FLY")
+        {
+            Frames =
+            [
+                new FlyFrame { FrameNumber = 0 },
+                new FlyFrame { FrameNumber = 1 }
+            ]
+        };
+
+        var boulder = new AssetBOUL("PORT_BOUL", new SharpDX.Vector3(1f, 2f, 3f))
+        {
+            Gravity = 9.8f,
+            Mass = 5.0f,
+            BounceFactor = 0.5f,
+            Friction = 0.4f,
+            StartFriction = 0.3f,
+            MaxLinearVelocity = 20.0f,
+            MaxAngularVelocity = 10.0f,
+            Stickiness = 0.2f,
+            BounceDamp = 0.1f,
+            KillTimer = 15.0f,
+            InnerRadius = 1.0f,
+            OuterRadius = 2.0f
+        };
+
+        var pickup1 = new AssetPKUP("PORT_PKUP_01", GameVersion.BFBB, new SharpDX.Vector3(10f, 20f, 30f), AssetTemplate.Shiny_Red);
+        var pickup2 = new AssetPKUP("PORT_PKUP_02", GameVersion.BFBB, new SharpDX.Vector3(40f, 50f, 60f), AssetTemplate.Shiny_Blue);
+        var mvpt = new AssetMVPT("PORT_MVPT", new SharpDX.Vector3(5f, 6f, 7f), GameVersion.BFBB, AssetTemplate.MovePoint)
+        {
+            ArenaRadius = 8.0f,
+            ZoneRadius = 4.0f,
+            Delay = 2.0f
+        };
+        var cam1 = new AssetCAM("PORT_CAM_01", new SharpDX.Vector3(1f, 2f, 3f), AssetTemplate.Camera);
+        var cam2 = new AssetCAM("PORT_CAM_02", new SharpDX.Vector3(4f, 5f, 6f), AssetTemplate.Camera);
+        var busStop = new DynaGObjectBusStop("PORT_BUSSTOP", 0u, 0u, 0u);
+        var lodt = new AssetLODT("PORT_LODT")
+        {
+            Entries =
+            [
+                new EntryLODT(GameVersion.BFBB)
+                {
+                    BaseModel = new AssetID("MODEL_A"),
+                    MaxDistance = 100f,
+                    LOD1_MinDistance = 20f,
+                    LOD2_MinDistance = 40f,
+                    LOD3_MinDistance = 60f
+                }
+            ]
+        };
+        var portal = new AssetPORT("PORT_WARP")
+        {
+            DestinationLevel = "JF01",
+            Rotation = 45f
+        };
+
+        WriteSyntheticHip(
+            sourcePath,
+            GameVersion.BFBB,
+            Platform.GameCube,
+            [timer, surf, fly, boulder, pickup1, pickup2, mvpt, cam1, cam2, busStop, lodt, portal]);
+
+        var archive = RandomizableArchive.Open(
+            sourcePath,
+            new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                Host = HeadlessArchiveHost.Instance,
+                KnownGame = GameVersion.BFBB,
+                KnownPlatform = Platform.GameCube
+            },
+            new Random(1337),
+            tempRoot);
+
+        // Verify AssetHost reports EvilHop-backed Typed support for all ported assets.
+        foreach (var host in archive.GetAssetHosts())
+        {
+            Assert.True(host.IsEvilHopBacked, $"Expected {host.AssetName} ({host.AssetKind}) to be EvilHop-backed.");
+            Assert.Equal(SupportState.Typed, host.SupportState);
+        }
+
+        var settings = new RandomizerSettings();
+        settings.SetAllFalse();
+        settings.Timers = true;
+        settings.timerMin = 2.0f;
+        settings.timerMax = 2.0f;
+        settings.Texture_Animations = true;
+        settings.surfMin = 2.0f;
+        settings.surfMax = 2.0f;
+        settings.disableFlythroughs = true;
+        settings.BoulderSettings = true;
+        settings.boulderMin = 2.0f;
+        settings.boulderMax = 2.0f;
+        settings.Pickups = true;
+        settings.MovePoint_Radius = true;
+        settings.mvptMin = 2.0f;
+        settings.mvptMax = 2.0f;
+        settings.Cameras = true;
+        settings.PlayerCharacters = true;
+
+        Assert.True(archive.Randomize(settings));
+        Assert.True(archive.MultiplyLODT(2.5f));
+
+        var warpNames = new List<string> { "GL01" };
+        var warpOutput = new List<(string, string, string)>();
+        var markerNames = new Dictionary<string, List<string>> { ["gl01"] = ["FROMHB01"] };
+        Assert.Equal(["JF01"], archive.GetWarpNames([]));
+        Assert.True(archive.SetWarpNames([], ref warpNames, ref warpOutput, ["GL01"], ref markerNames));
+
+        archive.Save(outputPath);
+
+        // Read back directly using EvilHop 0.7.0's Archive.Load + ReadAssets() to confirm on-disk validity.
+        using var fs = File.OpenRead(outputPath);
+        var evilArchive = EvilArchive.Load(fs, Serializer.Create(GameVersion.BFBB, Platform.GameCube));
+        var view = evilArchive.ReadAssets();
+        var allAssets = view.Layers.SelectMany(l => l.Assets).ToList();
+
+        var savedTimer = Assert.Single(allAssets.OfType<TimerAsset>());
+        Assert.Equal(20.0f, savedTimer.Seconds, 3);
+
+        var savedSurf = Assert.Single(allAssets.OfType<SurfaceAsset>());
+        Assert.Equal(4.0f, savedSurf.Uvfxs[0].TranslationSpeed.X, 3);
+        Assert.Equal(6.0f, savedSurf.Uvfxs[0].TranslationSpeed.Y, 3);
+
+        var savedFly = Assert.Single(allAssets.OfType<FlyAsset>());
+        Assert.Single(savedFly.Keys);
+
+        var savedBoulder = Assert.Single(allAssets.OfType<BoulderAsset>());
+        Assert.Equal(19.6f, savedBoulder.Gravity, 3);
+        Assert.Equal(10.0f, savedBoulder.Mass, 3);
+
+        var savedMvpt = Assert.Single(allAssets.OfType<MovePointAsset>());
+        Assert.Equal(16.0f, savedMvpt.ArenaRadius, 3);
+        Assert.Equal(8.0f, savedMvpt.ZoneRadius, 3);
+        Assert.Equal(4.0f, savedMvpt.Delay, 3);
+
+        var savedLodt = Assert.Single(allAssets.OfType<LODTableAsset>());
+        Assert.Equal("lodt_doubled", savedLodt.FileName);
+        Assert.Equal(250f, savedLodt.Entries[0].NoRenderDistance, 3);
+        Assert.Equal(50f, savedLodt.Entries[0].Lod1Distance, 3);
+
+        var savedPortal = Assert.Single(allAssets.OfType<PortalAsset>());
+        Assert.Equal("GL01", savedPortal.SceneId);
+        Assert.Equal(BKDRHash.Calculate("FROMHB01"), savedPortal.MarkerId.Value);
+    }
+
+    [Fact]
+    public void RandomizableArchive_TssmEnemySBDynamicsAndRingsAndCounters_UseEvilHop070Models()
+    {
+        var sourcePath = Path.Combine(tempRoot, "am01.hip");
+        var outputPath = Path.Combine(tempRoot, "am01_out.hip");
+
+        var crate = new DynaEnemySupplyCrate("TEST_CRATE", AssetTemplate.Wood_Crate, new SharpDX.Vector3(1f, 2f, 3f));
+        var enemy = new DynaEnemyStandard("TEST_ENEMY", AssetTemplate.Fogger_GoofyGoober, new SharpDX.Vector3(4f, 5f, 6f), 0u);
+        var ring = new DynaGObjectRing("TEST_RING", new SharpDX.Vector3(7f, 8f, 9f))
+        {
+            ScaleX = 2f,
+            ScaleY = 2f,
+            ScaleZ = 2f,
+            Radius = 5f
+        };
+
+        // Pre-populate MINF markers so ImportCrateType / ImportDynaEnemyTypes do not require external EditorFiles.
+        var crateMinf = new AssetMINF("crate_explode_bind.MINF");
+        var enemyMinf = new AssetMINF("spinner_v1_bind.MINF");
+
+        var counters = new[]
+        {
+            new AssetCNTR("WAVE_1_COUNTER_01") { Count = 5 },
+            new AssetCNTR("WAVE_1_DONE_COUNTER_01") { Count = 5 },
+            new AssetCNTR("WAVE_2_COUNTER_01") { Count = 5 },
+            new AssetCNTR("WAVE_2_DONE_COUNTER_01") { Count = 5 },
+            new AssetCNTR("WAVE_3_COUNTER_01") { Count = 5 },
+            new AssetCNTR("WAVE_3_DONE_COUNTER_01") { Count = 5 },
+        };
+
+        var assets = new List<IndustrialPark.Assets.Asset> { crate, enemy, ring, crateMinf, enemyMinf };
+        assets.AddRange(counters);
+
+        WriteSyntheticHip(sourcePath, GameVersion.TSSM, Platform.GameCube, assets);
+
+        var archive = RandomizableArchive.Open(
+            sourcePath,
+            new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                Host = HeadlessArchiveHost.Instance,
+                KnownGame = GameVersion.TSSM,
+                KnownPlatform = Platform.GameCube
+            },
+            new Random(2026),
+            tempRoot);
+
+        // Confirm TSSM Enemy:SB dynamics are hosted directly by EvilHop 0.7.0's new typed models.
+        var crateHost = archive.GetAssetHost(crate.assetID);
+        Assert.True(crateHost.IsEvilHopBacked);
+        Assert.True(crateHost.TryGetEvilHopAsset<EnemySBSupplyCrateDynamicAsset>(out _));
+
+        var enemyHost = archive.GetAssetHost(enemy.assetID);
+        Assert.True(enemyHost.IsEvilHopBacked);
+        Assert.True(enemyHost.TryGetEvilHopAsset<EnemySBStandardDynamicAsset>(out _));
+
+        var settings = new RandomizerSettings();
+        settings.SetAllFalse();
+        settings.Tiki_Types = true;
+        settings.TikiProbabilities.WoodenTiki = 0;
+        settings.TikiProbabilities.FloatingTiki = 0;
+        settings.TikiProbabilities.ThunderTiki = 1; // crate_explode_bind
+        settings.TikiProbabilities.ShhhTiki = 0;
+        settings.TikiProbabilities.StoneTiki = 0;
+
+        settings.Enemy_Types = true;
+        settings.Enemies_Allow_Any_Type = true;
+        settings.EnemyProbabilitiesMovie = new EnemyProbabilitiesMovie
+        {
+            Fogger_Goofy = 0,
+            Fogger_Desert = -1,
+            Fogger_Thug = -1,
+            Fogger_Trench = -1,
+            Fogger_Junk = -1,
+            Fogger_Plankton = -1,
+            Fogger_Arena1 = -1,
+            Fogger_Arena2 = -1,
+            Fogger_Arena3 = -1,
+            Slammer_Goofy = -1,
+            Slammer_Desert = -1,
+            Slammer_Thug = -1,
+            Flinger_Desert = -1,
+            Flinger_Trench = -1,
+            Flinger_Junk = -1,
+            Spinner_Thug = 1, // spinner_v1_bind
+            Spinner_Junk = -1,
+            Spinner_Plankton = -1,
+            Popper_Trench = -1,
+            Popper_Plankton = -1,
+            Minimerv = -1,
+            Mervyn = -1
+        };
+
+        settings.RingSizes = true;
+        settings.ringScaleMin = 2.0f;
+        settings.ringScaleMax = 2.0f;
+        settings.CombatArenaCounts = true;
+        settings.combatMin = 12;
+        settings.combatMax = 12;
+
+        Assert.True(archive.Randomize(settings));
+        archive.Save(outputPath);
+
+        using var fs = File.OpenRead(outputPath);
+        var evilArchive = EvilArchive.Load(fs, Serializer.Create(GameVersion.TSSM, Platform.GameCube));
+        var view = evilArchive.ReadAssets();
+        var allAssets = view.Layers.SelectMany(l => l.Assets).ToList();
+
+        var savedCrate = Assert.Single(allAssets.OfType<EnemySBSupplyCrateDynamicAsset>());
+        Assert.Equal((uint)EnemySupplyCrateType.crate_explode_bind, savedCrate.Physical.ModelId.Value);
+
+        var savedEnemy = Assert.Single(allAssets.OfType<EnemySBStandardDynamicAsset>());
+        Assert.Equal((uint)EnemyStandardType.spinner_v1_bind, savedEnemy.Physical.ModelId.Value);
+        Assert.Equal(12u, savedEnemy.Physical.EnemyFlags);
+
+        var savedRing = Assert.Single(allAssets.OfType<RingDynamicAsset>());
+        Assert.Equal(new Vector3(4f, 4f, 4f), savedRing.Physical.Scale);
+        Assert.Equal(20f, savedRing.Physical.Radius, 3);
+
+        var savedCounters = allAssets.OfType<CounterAsset>().ToList();
+        Assert.Equal(6, savedCounters.Count);
+        Assert.All(savedCounters, c => Assert.Equal((short)12, c.InitialValue));
+    }
+
+    [Fact]
+    public void RandomizableArchive_ScoobySnackGatesAndFood_UseEvilHopPickupAsset()
+    {
+        var sourcePath = Path.Combine(tempRoot, "b001.hip");
+        var outputPath = Path.Combine(tempRoot, "b001_out.hip");
+
+        var snackGate = new AssetPKUP("SNACK_GATE_01", GameVersion.N100F, new SharpDX.Vector3(1f, 2f, 3f), AssetTemplate.Snack_Gate)
+        {
+            PickReferenceID = (uint)PickupReference.Snack_Gate,
+            PickupValue = 50
+        };
+        var foodPickup = new AssetPKUP("FOOD_01", GameVersion.N100F, new SharpDX.Vector3(4f, 5f, 6f), AssetTemplate.Shiny_Red)
+        {
+            PickReferenceID = (uint)PickupReference.Sandwich
+        };
+
+        WriteSyntheticHip(sourcePath, GameVersion.N100F, Platform.GameCube, [snackGate, foodPickup]);
+
+        var archive = RandomizableArchive.Open(
+            sourcePath,
+            new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                Host = HeadlessArchiveHost.Instance,
+                KnownGame = GameVersion.N100F,
+                KnownPlatform = Platform.GameCube
+            },
+            new Random(99),
+            tempRoot);
+
+        var settings = new RandomizerSettings();
+        settings.SetAllFalse();
+        settings.SnackGates = true;
+        settings.snackReqMin = 2.0f;
+        settings.snackReqMax = 2.0f;
+        settings.Food = true;
+
+        Assert.True(archive.Randomize(settings));
+        archive.Save(outputPath);
+
+        using var fs = File.OpenRead(outputPath);
+        var evilArchive = EvilArchive.Load(fs, Serializer.Create(GameVersion.N100F, Platform.GameCube));
+        var pickups = evilArchive.ReadAssets().Layers.SelectMany(l => l.Assets).OfType<PickupAsset>().ToList();
+
+        var savedGate = pickups.Single(p => p.Name == "SNACK_GATE_01");
+        Assert.Equal((short)100, savedGate.PickupValue);
+
+        var savedFood = pickups.Single(p => p.Name == "FOOD_01");
+        Assert.Contains((PickupReference)savedFood.PickupHash, RandomizerHelper.Food);
+    }
+
+    private static void WriteSyntheticHip(
+        string path,
+        GameVersion game,
+        Platform platform,
+        IReadOnlyList<IndustrialPark.Assets.Asset> assets)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+
+        var package = ArchiveService.GeneratePackage(platform, game, new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc), "2025-01-01");
+        var records = new List<AssetRecord>(assets.Count);
+        foreach (var asset in assets)
+        {
+            asset.SetGame(game);
+            records.Add(AssetService.BuildAssetRecord(asset, platform));
+        }
+
+        var layers = LayerService.BuildLayers(assets, game).Select(l => l.ToLayerEntry()).ToList();
+        var hipb = new ArchiveHipbMetadata
+        {
+            HasNoLayers = 0,
+            ScoobyPlatform = platform,
+            IncrediblesGame = game,
+            LayerNames = []
+        };
+
+        var container = new ArchiveContainer(game, platform, package, records, layers, hipb);
+        new EvilHopContainerAdapter().Save(container, path, includeHipb: true);
+    }
+}

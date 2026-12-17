@@ -519,15 +519,18 @@ namespace IndustrialPark.Randomizer
             }
         }
 
-        public static bool PortInToSkip(GameVersion game, string LevelName, AssetPORT port, List<string> toSkip)
+        public static bool PortInToSkip(GameVersion game, string LevelName, AssetPORT port, List<string> toSkip) =>
+            PortInToSkip(game, LevelName, port.assetName, port.DestinationLevel, toSkip);
+
+        public static bool PortInToSkip(GameVersion game, string LevelName, string portAssetName, string destinationLevel, List<string> toSkip)
         {
-            string dest = port.DestinationLevel.ToLower();
+            string dest = (destinationLevel ?? "").ToLower();
 
             if (game == GameVersion.BFBB)
                 switch (LevelName)
                 {
                     case "bb01":
-                        if (port.assetName == "TOHB01")
+                        if (portAssetName == "TOHB01")
                             return true;
                         else if (dest == "bb03")
                             return true;
@@ -543,17 +546,17 @@ namespace IndustrialPark.Randomizer
                     case "hb01":
                         if (dest == "tl01")
                             return true;
-                        else if (port.assetName == "TOJF01")
+                        else if (portAssetName == "TOJF01")
                             return true;
-                        else if (port.assetName == "TOBB01")
+                        else if (portAssetName == "TOBB01")
                             return true;
-                        else if (port.assetName == "TOGL01")
+                        else if (portAssetName == "TOGL01")
                             return true;
-                        else if (port.assetName == "TOBC01")
+                        else if (portAssetName == "TOBC01")
                             return true;
                         break;
                     case "jf01":
-                        if (port.assetName == "TAXISTAND_PORTAL_01")
+                        if (portAssetName == "TAXISTAND_PORTAL_01")
                             return true;
                         break;
                     case "jf02":
@@ -567,11 +570,11 @@ namespace IndustrialPark.Randomizer
                             return true;
                         break;
                     case "rb01":
-                        if (port.assetName == "TOHUB_PORTAL")
+                        if (portAssetName == "TOHUB_PORTAL")
                             return true;
                         break;
                     case "sm01":
-                        if (port.assetName == "TOHB01")
+                        if (portAssetName == "TOHB01")
                             return true;
                         break;
                 }
@@ -592,7 +595,7 @@ namespace IndustrialPark.Randomizer
                             return true;
                         break;
                     case "i001":
-                        if (new string[] { "TOS005", "TOE001", "T0F001" }.Contains(port.assetName))
+                        if (new string[] { "TOS005", "TOE001", "T0F001" }.Contains(portAssetName))
                             return true;
                         break;
                     case "i020":
@@ -604,7 +607,7 @@ namespace IndustrialPark.Randomizer
                             return true;
                         break;
                     case "i006":
-                        if (dest == "i004" || port.assetName == "TOR001A")
+                        if (dest == "i004" || portAssetName == "TOR001A")
                             return true;
                         break;
                     case "o006":
@@ -616,15 +619,15 @@ namespace IndustrialPark.Randomizer
                             return true;
                         break;
                     case "p004":
-                        if (port.assetName == "TOP005A")
+                        if (portAssetName == "TOP005A")
                             return true;
                         break;
                     case "p005":
-                        if (port.assetName == "TOP004A")
+                        if (portAssetName == "TOP004A")
                             return true;
                         break;
                     case "r001":
-                        if (port.assetName == "TOI005A")
+                        if (portAssetName == "TOI005A")
                             return true;
                         break;
                     case "r020":
@@ -647,36 +650,36 @@ namespace IndustrialPark.Randomizer
                 switch (LevelName)
                 {
                     case "b402":
-                        if (port.assetName == "B402_PORTAL")
+                        if (portAssetName == "B402_PORTAL")
                             return true;
                         break;
                     case "jk01":
-                        if (port.assetName == "FB03_PORTAL")
+                        if (portAssetName == "FB03_PORTAL")
                             return true;
                         break;
                     case "jk02":
-                        if (port.assetName == "MINDY_PORTAL_01")
+                        if (portAssetName == "MINDY_PORTAL_01")
                             return true;
-                        if (port.assetName == "RINGRACE_PORTAL")
+                        if (portAssetName == "RINGRACE_PORTAL")
                             return true;
                         break;
                     case "pt01":
-                        if (port.assetName == "PT02_PORTAL_01")
+                        if (portAssetName == "PT02_PORTAL_01")
                             return true;
                         break;
                     case "pt02":
-                        if (port.assetName == "PORTAL_TO_PT01")
+                        if (portAssetName == "PORTAL_TO_PT01")
                             return true;
                         break;
                     case "sc02":
                     case "tr01":
-                        if (port.assetName == "TO_FINISH_PORTAL")
+                        if (portAssetName == "TO_FINISH_PORTAL")
                             return true;
-                        if (port.assetName == "TO_MINDY_PORTAL")
+                        if (portAssetName == "TO_MINDY_PORTAL")
                             return true;
-                        if (port.assetName == "TO_NEUTRAL_PORTAL")
+                        if (portAssetName == "TO_NEUTRAL_PORTAL")
                             return true;
-                        if (port.assetName == "TO_START_PORTAL")
+                        if (portAssetName == "TO_START_PORTAL")
                             return true;
                         break;
                 }
