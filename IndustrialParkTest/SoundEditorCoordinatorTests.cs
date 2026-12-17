@@ -1,6 +1,9 @@
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -60,5 +63,92 @@ public class SoundEditorCoordinatorTests
     {
         Assert.Equal("Length: Unknown", SoundEditorCoordinator.FormatSoundLength(null));
         Assert.Equal("Length: 01:05.250", SoundEditorCoordinator.FormatSoundLength(TimeSpan.FromMilliseconds(65250)));
+    }
+
+    [Fact]
+    public void TrySnapshotRawSoundData_ReturnsTrueWithBytes_AndCapturesErrorOnException()
+    {
+        byte[] expected = [0x10, 0x20, 0x30, 0x40];
+        bool ok = SoundEditorCoordinator.TrySnapshotRawSoundData(() => expected, out byte[] actual, out Exception error);
+        Assert.True(ok);
+        Assert.Same(expected, actual);
+        Assert.Null(error);
+
+        bool failed = SoundEditorCoordinator.TrySnapshotRawSoundData(
+            () => throw new InvalidOperationException("snapshot failed"),
+            out byte[] failedBytes,
+            out Exception failedError);
+        Assert.False(failed);
+        Assert.Null(failedBytes);
+        var invalidOp = Assert.IsType<InvalidOperationException>(failedError);
+        Assert.Equal("snapshot failed", invalidOp.Message);
+    }
+
+    [Fact]
+    public async Task ExportRawSoundAsync_SnapshotsSynchronouslyOnCallerThreadBeforeAsyncWrite()
+    {
+        int callerThreadId = Environment.CurrentManagedThreadId;
+        int snapshotThreadId = -1;
+        int snapshotCallCount = 0;
+        bool snapshotCompletedBeforeWriteStarted = false;
+        Exception capturedError = null;
+        byte[] expectedBytes = [1, 2, 3, 4, 5, 6, 7, 8];
+
+        string tempFile = Path.Combine(Path.GetTempPath(), $"ip_raw_sound_export_{Guid.NewGuid():N}.bin");
+        try
+        {
+            var ct = TestContext.Current.CancellationToken;
+            bool exported = await SoundEditorCoordinator.ExportRawSoundAsync(
+                () =>
+                {
+                    snapshotCallCount++;
+                    snapshotThreadId = Environment.CurrentManagedThreadId;
+                    return expectedBytes;
+                },
+                async (bytes, token) =>
+                {
+                    snapshotCompletedBeforeWriteStarted = snapshotCallCount == 1;
+                    await Task.Run(async () =>
+                    {
+                        await File.WriteAllBytesAsync(tempFile, bytes, token).ConfigureAwait(false);
+                    }, token).ConfigureAwait(false);
+                },
+                onError: ex => capturedError = ex,
+                cancellationToken: ct);
+
+            Assert.True(exported);
+            Assert.Null(capturedError);
+            Assert.Equal(1, snapshotCallCount);
+            Assert.Equal(callerThreadId, snapshotThreadId);
+            Assert.True(snapshotCompletedBeforeWriteStarted);
+            Assert.Equal(expectedBytes, await File.ReadAllBytesAsync(tempFile, ct));
+        }
+        finally
+        {
+            if (File.Exists(tempFile))
+                File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public async Task ExportRawSoundAsync_WhenSnapshotThrows_InvokesOnErrorAndSkipsAsyncWrite()
+    {
+        bool writeCalled = false;
+        Exception capturedError = null;
+
+        bool exported = await SoundEditorCoordinator.ExportRawSoundAsync(
+            () => throw new InvalidOperationException("SNDI entry missing"),
+            (_, _) =>
+            {
+                writeCalled = true;
+                return Task.CompletedTask;
+            },
+            onError: ex => capturedError = ex,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(exported);
+        Assert.False(writeCalled);
+        var invalidOp = Assert.IsType<InvalidOperationException>(capturedError);
+        Assert.Equal("SNDI entry missing", invalidOp.Message);
     }
 }

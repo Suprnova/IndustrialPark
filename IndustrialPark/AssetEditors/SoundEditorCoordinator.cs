@@ -4,6 +4,8 @@ using IndustrialPark.Assets;
 using System;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Asset = IndustrialPark.Assets.Asset;
 
 namespace IndustrialPark.ArchiveEditors
@@ -36,6 +38,45 @@ namespace IndustrialPark.ArchiveEditors
             (platform == Platform.Xbox) ? ".WAV" :
             (platform == Platform.PlayStation2) ? ".VAG" :
             "";
+
+        public static bool TrySnapshotRawSoundData(
+            Func<byte[]> snapshotSoundData,
+            out byte[] soundData,
+            out Exception error)
+        {
+            ArgumentNullException.ThrowIfNull(snapshotSoundData);
+            try
+            {
+                soundData = snapshotSoundData();
+                error = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                soundData = null;
+                error = ex;
+                return false;
+            }
+        }
+
+        public static async Task<bool> ExportRawSoundAsync(
+            Func<byte[]> snapshotSoundData,
+            Func<byte[], CancellationToken, Task> writeSoundDataAsync,
+            Action<Exception> onError = null,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(snapshotSoundData);
+            ArgumentNullException.ThrowIfNull(writeSoundDataAsync);
+
+            if (!TrySnapshotRawSoundData(snapshotSoundData, out byte[] soundData, out Exception snapshotError))
+            {
+                onError?.Invoke(snapshotError);
+                return false;
+            }
+
+            await writeSoundDataAsync(soundData, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
 
         public static int ResolveImportSampleRate(bool forceSampleRate, decimal numericValue) =>
             forceSampleRate ? (int)numericValue : 0;

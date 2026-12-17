@@ -400,6 +400,72 @@ public class WinFormsLifecycleAndThreadingTests
         });
     }
 
+    [Theory]
+    [InlineData(false, false, false, false, PropertyGridRefreshAction.Skip)]
+    [InlineData(false, false, false, true, PropertyGridRefreshAction.Skip)]
+    [InlineData(false, false, true, false, PropertyGridRefreshAction.RefreshDirect)]
+    [InlineData(false, false, true, true, PropertyGridRefreshAction.InvokeOnUiThread)]
+    [InlineData(false, true, false, false, PropertyGridRefreshAction.Skip)]
+    [InlineData(false, true, false, true, PropertyGridRefreshAction.Skip)]
+    [InlineData(false, true, true, false, PropertyGridRefreshAction.Skip)]
+    [InlineData(false, true, true, true, PropertyGridRefreshAction.Skip)]
+    [InlineData(true, false, false, false, PropertyGridRefreshAction.Skip)]
+    [InlineData(true, false, false, true, PropertyGridRefreshAction.Skip)]
+    [InlineData(true, false, true, false, PropertyGridRefreshAction.Skip)]
+    [InlineData(true, false, true, true, PropertyGridRefreshAction.Skip)]
+    [InlineData(true, true, false, false, PropertyGridRefreshAction.Skip)]
+    [InlineData(true, true, false, true, PropertyGridRefreshAction.Skip)]
+    [InlineData(true, true, true, false, PropertyGridRefreshAction.Skip)]
+    [InlineData(true, true, true, true, PropertyGridRefreshAction.Skip)]
+    public void InternalModelEditor_EvaluateRefreshAction_CoversAllLifecycleAndThreadingCombinations(
+        bool isDisposed,
+        bool disposing,
+        bool isHandleCreated,
+        bool invokeRequired,
+        PropertyGridRefreshAction expected)
+    {
+        var actual = InternalModelEditor.EvaluateRefreshAction(isDisposed, disposing, isHandleCreated, invokeRequired);
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void InternalFlyEditor_ForceClose_StopsPlaybackAndCloses_AndNoOpsWhenAlreadyDisposed()
+    {
+        RunOnSta(() =>
+        {
+            var fly = new EvilHop.Assets.FlyAsset { Id = new AssetId(0x12345678u), Name = "fly_force_close" };
+            var host = AssetHost.FromEvilHop(fly, GameVersion.BFBB, Platform.GameCube);
+            var editor = new InternalFlyEditor(host, null);
+            try
+            {
+                editor.Show();
+
+                var playingField = typeof(InternalFlyEditor).GetField("playing", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.NotNull(playingField);
+                playingField.SetValue(editor, true);
+
+                // Standard user Close() while playing should cancel and keep the editor open.
+                editor.Close();
+                Assert.False(editor.IsDisposed);
+                Assert.True((bool)playingField.GetValue(editor));
+
+                // ForceClose() should stop playback and close/dispose the editor.
+                editor.ForceClose();
+                Application.DoEvents();
+                Assert.True(editor.IsDisposed);
+                Assert.False((bool)playingField.GetValue(editor));
+
+                // Calling ForceClose() again on an already-disposed editor must no-op without throwing.
+                editor.ForceClose();
+            }
+            finally
+            {
+                if (!editor.IsDisposed)
+                    editor.Dispose();
+            }
+        });
+    }
+
     private static void RunOnSta(Action action, TimeSpan? timeout = null)
     {
         Exception failure = null;

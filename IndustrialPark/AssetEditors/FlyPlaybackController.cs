@@ -1,10 +1,33 @@
 using IndustrialPark.Assets;
 using System.Collections.Generic;
+using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors
 {
+    public enum FlyEditorCloseAction
+    {
+        AllowClose,
+        StopAndClose,
+        CancelClose,
+    }
+
     internal sealed class FlyPlaybackController
     {
+        public static FlyEditorCloseAction EvaluateCloseAction(
+            bool isPlaying,
+            bool isRecording,
+            CloseReason closeReason,
+            bool forceClose)
+        {
+            if (!isPlaying && !isRecording)
+                return FlyEditorCloseAction.AllowClose;
+
+            if (!forceClose && closeReason == CloseReason.UserClosing)
+                return FlyEditorCloseAction.CancelClose;
+
+            return FlyEditorCloseAction.StopAndClose;
+        }
+
         private readonly Dictionary<int, FlyFrame> framesByNumber = new();
 
         public int CurrentFrame { get; private set; }
