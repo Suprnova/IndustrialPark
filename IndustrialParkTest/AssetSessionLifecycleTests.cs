@@ -304,7 +304,7 @@ public class AssetSessionLifecycleTests : IDisposable
                             hasNormals = 0,
                             hasVertices = 1,
                             sphereCenter = new Vertex3(0.5f, 0.5f, 0f),
-                            sphereRadius = 1f,
+                            radius = 1f,
                             vertices = vertices
                         }
                     ]
