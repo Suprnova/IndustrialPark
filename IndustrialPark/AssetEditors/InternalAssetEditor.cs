@@ -264,7 +264,7 @@ public partial class InternalAssetEditor : InternalEditor
     }
 
     internal static IWin32Window ResolveToolTipTarget(Button button, ToolStripMenuItem menuItem, IWin32Window fallbackWindow) =>
-        (IWin32Window)button ?? menuItem?.GetCurrentParent() ?? fallbackWindow;
+        (IWin32Window)button ?? menuItem?.GetCurrentParent() ?? menuItem?.Owner ?? fallbackWindow;
 
     private void SetupForBakeScaleRot()
     {
