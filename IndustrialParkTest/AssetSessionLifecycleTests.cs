@@ -406,9 +406,9 @@ public class AssetSessionLifecycleTests : IDisposable
             archive.AddNewAssetHost(evilHost, layer);
 
             // 2. Legacy-backed asset
-            byte[] legacyBytes = [0x10, 0x20, 0x30, 0x40, 0x50, 0x60];
-            var legacyRecord = new AssetRecord("legacy_blob", AssetType.Text, AssetFlags.SourceFile, legacyBytes, GameVersion.BFBB, Platform.PlayStation2);
-            archive.AddNewAsset(legacyRecord, layer);
+            var legacyText = new AssetTEXT("legacy_blob") { Text = "legacy_payload" };
+            byte[] legacyBytes = legacyText.Serialize(HipHopFile.Endianness.Little);
+            archive.AddNewAsset(legacyText, layer);
 
             // 3. Custom FourCC asset
             var customType = EvilHopExtensions.AssetTypeFromCode("X;Z ");
@@ -425,7 +425,7 @@ public class AssetSessionLifecycleTests : IDisposable
             Assert.Equal(AssetType.PickupTable, loadedPick.AssetType);
             Assert.Equal(expectedPickBytes, loadedPick.Data);
 
-            var loadedLegacy = Assert.Single(reloaded.Assets, a => a.AssetID == legacyRecord.AssetID);
+            var loadedLegacy = Assert.Single(reloaded.Assets, a => a.AssetID == legacyText.assetID);
             Assert.Equal(legacyBytes, loadedLegacy.Data);
 
             var loadedCustom = Assert.Single(reloaded.Assets, a => a.AssetID == customRecord.AssetID);
@@ -455,7 +455,8 @@ public class AssetSessionLifecycleTests : IDisposable
         {
             int l0 = archive.AddLayer(LayerType.Default);
             archive.RenameLayer(l0, "FirstLayer");
-            var asset1 = new AssetRecord("a1", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.BFBB, Platform.PlayStation2);
+            var asset1 = new AssetTEXT("a1") { Text = "legacy_save_text" };
+            byte[] expectedAsset1Bytes = asset1.Serialize(HipHopFile.Endianness.Little);
             archive.AddNewAsset(asset1, l0);
 
             // 1. LegacySave = true omits HIPB block
@@ -467,7 +468,7 @@ public class AssetSessionLifecycleTests : IDisposable
             Assert.DoesNotContain("HIPB", System.Text.Encoding.ASCII.GetString(legacyBytes));
             var loadedLegacy = ArchiveContainerAdapter.Default.Load(legacyPath);
             Assert.Null(loadedLegacy.Hipb.GetLayerName(0));
-            Assert.Equal(asset1.Data, Assert.Single(loadedLegacy.Assets).Data);
+            Assert.Equal(expectedAsset1Bytes, Assert.Single(loadedLegacy.Assets).Data);
 
             // Live AssetSession should be reopened after first save so further edits work
             Assert.NotNull(archive.LiveAssetSession);
@@ -506,7 +507,9 @@ public class AssetSessionLifecycleTests : IDisposable
         try
         {
             int layer = seed.AddLayer(LayerType.Default);
-            seed.AddNewAsset(new AssetRecord("seed_text", AssetType.Text, AssetFlags.SourceFile, [9, 8, 7, 6], GameVersion.BFBB, Platform.PlayStation2), layer);
+            var seedText = new AssetTEXT("seed_text") { Text = "auto_layers_seed" };
+            byte[] expectedSeedBytes = seedText.Serialize(HipHopFile.Endianness.Little);
+            seed.AddNewAsset(seedText, layer);
             seed.Save(seedPath);
 
             // Switching to AutoLayers disposes live session
@@ -541,7 +544,7 @@ public class AssetSessionLifecycleTests : IDisposable
             var reloaded = ArchiveContainerAdapter.Default.Load(randomizedPath);
             Assert.Equal(1, reloaded.Hipb.HasNoLayers);
             var reloadedAsset = Assert.Single(reloaded.Assets);
-            Assert.Equal([9, 8, 7, 6], reloadedAsset.Data);
+            Assert.Equal(new AssetTEXT("seed_text") { Text = "auto_layers_seed" }.Serialize(HipHopFile.Endianness.Little), reloadedAsset.Data);
         }
         finally
         {
