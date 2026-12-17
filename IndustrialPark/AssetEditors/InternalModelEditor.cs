@@ -75,6 +75,8 @@ namespace IndustrialPark.ArchiveEditors
             buttonExport.Enabled = !(asset.IsNativeData && archiveEditor.archive.Platform == Platform.PlayStation2);
         }
 
+        internal static readonly object[] CachedAtomicFlags = Enum.GetValues(typeof(AtomicFlags)).Cast<object>().ToArray();
+
         private static void ClearAndDisposeControls(Control.ControlCollection controls)
         {
             if (controls.Count == 0)
@@ -89,9 +91,21 @@ namespace IndustrialPark.ArchiveEditors
 
         private void SetupTexturesBox()
         {
-            ClearAndDisposeControls(flowLayoutPanelTextures.Controls);
-            foreach (var s in asset.Textures.OrderBy(s => s))
-                flowLayoutPanelTextures.Controls.Add(new Label() { Text = $"- {s}", Height = 16, AutoSize = true });
+            flowLayoutPanelTextures.SuspendLayout();
+            try
+            {
+                ClearAndDisposeControls(flowLayoutPanelTextures.Controls);
+                var labels = asset.Textures
+                    .OrderBy(s => s)
+                    .Select(s => (Control)new Label() { Text = $"- {s}", Height = 16, AutoSize = true })
+                    .ToArray();
+                if (labels.Length > 0)
+                    flowLayoutPanelTextures.Controls.AddRange(labels);
+            }
+            finally
+            {
+                flowLayoutPanelTextures.ResumeLayout(true);
+            }
         }
 
         private void buttonEditAtomics_Click(object sender, EventArgs e)
@@ -102,19 +116,27 @@ namespace IndustrialPark.ArchiveEditors
 
         private void SetupAtomicsBox()
         {
-            ClearAndDisposeControls(tableLayoutPanelAtomics.Controls);
-            var atomics = asset.AtomicFlags;
-            tableLayoutPanelAtomics.RowCount = atomics.Length;
-            for (int i = 0; i < atomics.Length; i++)
+            tableLayoutPanelAtomics.SuspendLayout();
+            try
             {
-                tableLayoutPanelAtomics.Controls.Add(new Label()
+                ClearAndDisposeControls(tableLayoutPanelAtomics.Controls);
+                var atomics = asset.AtomicFlags;
+                tableLayoutPanelAtomics.RowCount = atomics.Length;
+                for (int i = 0; i < atomics.Length; i++)
                 {
-                    Text = i.ToString(),
-                    AutoSize = true,
-                    Dock = DockStyle.Fill,
-                    TextAlign = System.Drawing.ContentAlignment.MiddleLeft
-                }, 0, i);
-                tableLayoutPanelAtomics.Controls.Add(CreateComboBox(atomics[i], i), 1, i);
+                    tableLayoutPanelAtomics.Controls.Add(new Label()
+                    {
+                        Text = i.ToString(),
+                        AutoSize = true,
+                        Dock = DockStyle.Fill,
+                        TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+                    }, 0, i);
+                    tableLayoutPanelAtomics.Controls.Add(CreateComboBox(atomics[i], i), 1, i);
+                }
+            }
+            finally
+            {
+                tableLayoutPanelAtomics.ResumeLayout(true);
             }
         }
 
@@ -124,8 +146,7 @@ namespace IndustrialPark.ArchiveEditors
             {
                 Width = 134
             };
-            foreach (var af in Enum.GetValues(typeof(AtomicFlags)))
-                cb.Items.Add(af);
+            cb.Items.AddRange(CachedAtomicFlags);
             cb.SelectedItem = a;
             cb.SelectedIndexChanged += (object sender, EventArgs e) =>
             {
