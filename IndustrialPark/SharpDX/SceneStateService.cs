@@ -60,22 +60,44 @@ public readonly record struct PickupTableEntry(uint PickupHash, uint ModelAssetI
 
 public readonly record struct LodTableEntry(uint BaseModelAssetId, float MaxDistance);
 
+public readonly record struct PiptStateDiff(
+    IReadOnlyDictionary<uint, List<PipeInfo>> ApplyModelEntries,
+    IReadOnlyCollection<uint> ResetModelIds)
+{
+    public static PiptStateDiff Empty { get; } = new(
+        new Dictionary<uint, List<PipeInfo>>(),
+        Array.Empty<uint>());
+}
+
 public sealed class SceneStateService
 {
+    private readonly record struct EnvLightKitClaim(SceneLightKitState State, AssetLKIT Legacy);
+
     public static SceneStateService Default { get; } = new();
 
     private readonly object lightKitLock = new();
     private readonly object fogLock = new();
     private readonly object pickLock = new();
     private readonly object lodLock = new();
+    private readonly object piptLock = new();
 
     private readonly List<SceneLightKitState> lightKitStates = new();
     private readonly Dictionary<uint, AssetLKIT> legacyLightKits = new();
     private readonly Dictionary<AssetLKIT, LightKitLight[]> normalizedLightKits = new();
+    private readonly List<object> envLightKitOrder = new();
+    private readonly Dictionary<object, EnvLightKitClaim> envLightKits = new();
     private readonly List<SceneFogState> fogStates = new();
     private readonly Dictionary<uint, AssetFOG> legacyFogs = new();
     private readonly Dictionary<uint, uint> pickEntries = new();
+    private readonly Dictionary<uint, uint> unscopedPickEntries = new();
+    private readonly List<object> pickSourceOrder = new();
+    private readonly Dictionary<object, PickupTableEntry[]> pickSources = new();
     private readonly Dictionary<uint, float> lodMaxDistances = new();
+    private readonly Dictionary<uint, float> unscopedLodMaxDistances = new();
+    private readonly List<object> lodSourceOrder = new();
+    private readonly Dictionary<object, LodTableEntry[]> lodSources = new();
+    private readonly List<object> piptSourceOrder = new();
+    private readonly Dictionary<object, Dictionary<uint, List<PipeInfo>>> piptSources = new();
 
     private AssetLKIT _sceneLightKit;
     private SceneLightKitState _activeLightKitState;
@@ -169,15 +191,83 @@ public sealed class SceneStateService
 
         lock (lightKitLock)
         {
-            normalizedLightKits.Remove(lkit);
-            RemoveLightKitLocked(lkit.assetID);
+            RemoveLightKitLocked(lkit.assetID, lkit);
         }
     }
 
     public void RemoveLightKit(uint assetId)
     {
         lock (lightKitLock)
-            RemoveLightKitLocked(assetId);
+            RemoveLightKitLocked(assetId, null);
+    }
+
+    public void SetEnvironmentLightKit(object source, AssetLKIT lkit)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        if (lkit == null)
+        {
+            SetEnvironmentLightKit(source, (SceneLightKitState)null);
+            return;
+        }
+
+        LightKitLight[] normalizedLights = AssetRenderer.NormalizeLightKitLights(lkit.Lights);
+        SceneLightKitState state = SceneLightKitState.FromLegacy(lkit);
+        lock (lightKitLock)
+        {
+            envLightKits.TryGetValue(source, out EnvLightKitClaim previousClaim);
+            if (!envLightKits.ContainsKey(source))
+                envLightKitOrder.Add(source);
+
+            normalizedLightKits[lkit] = normalizedLights;
+            envLightKits[source] = new EnvLightKitClaim(state, lkit);
+
+            if (previousClaim.Legacy != null && !ReferenceEquals(previousClaim.Legacy, lkit))
+                RemoveUnusedNormalizedLightKitLocked(previousClaim.Legacy);
+
+            ReevaluateActiveLightKitLocked();
+        }
+    }
+
+    public void SetEnvironmentLightKit(object source, SceneLightKitState state)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        SceneLightKitState normalizedState = state != null ? NormalizeLightKitState(state) : null;
+        lock (lightKitLock)
+        {
+            envLightKits.TryGetValue(source, out EnvLightKitClaim previousClaim);
+            if (!envLightKits.ContainsKey(source))
+                envLightKitOrder.Add(source);
+
+            AssetLKIT legacy = normalizedState != null && legacyLightKits.TryGetValue(normalizedState.AssetID, out AssetLKIT foundLegacy)
+                ? foundLegacy
+                : null;
+            envLightKits[source] = new EnvLightKitClaim(normalizedState, legacy);
+
+            if (previousClaim.Legacy != null && !ReferenceEquals(previousClaim.Legacy, legacy))
+                RemoveUnusedNormalizedLightKitLocked(previousClaim.Legacy);
+
+            ReevaluateActiveLightKitLocked();
+        }
+    }
+
+    public void RemoveEnvironmentLightKit(object source)
+    {
+        if (source == null)
+            return;
+
+        lock (lightKitLock)
+        {
+            if (!envLightKits.Remove(source, out EnvLightKitClaim removedClaim))
+                return;
+
+            envLightKitOrder.Remove(source);
+            if (removedClaim.Legacy != null)
+                RemoveUnusedNormalizedLightKitLocked(removedClaim.Legacy);
+
+            ReevaluateActiveLightKitLocked();
+        }
     }
 
     private void RemoveLightKitStateLocked(uint assetId)
@@ -189,11 +279,66 @@ public sealed class SceneStateService
         }
     }
 
-    private void RemoveLightKitLocked(uint assetId)
+    private void RemoveLightKitLocked(uint assetId, AssetLKIT explicitLegacy)
     {
         RemoveLightKitStateLocked(assetId);
-        if (legacyLightKits.Remove(assetId, out AssetLKIT removedLegacy))
-            normalizedLightKits.Remove(removedLegacy);
+        legacyLightKits.Remove(assetId, out AssetLKIT removedLegacy);
+
+        List<AssetLKIT> clearedEnvLegacies = null;
+        for (int i = 0; i < envLightKitOrder.Count; i++)
+        {
+            object source = envLightKitOrder[i];
+            EnvLightKitClaim claim = envLightKits[source];
+            if (claim.State?.AssetID == assetId || (explicitLegacy != null && ReferenceEquals(claim.Legacy, explicitLegacy)))
+            {
+                if (claim.Legacy != null)
+                {
+                    clearedEnvLegacies ??= new List<AssetLKIT>();
+                    clearedEnvLegacies.Add(claim.Legacy);
+                }
+                envLightKits[source] = new EnvLightKitClaim(null, null);
+            }
+        }
+
+        if (explicitLegacy != null)
+            RemoveUnusedNormalizedLightKitLocked(explicitLegacy);
+        if (removedLegacy != null && !ReferenceEquals(removedLegacy, explicitLegacy))
+            RemoveUnusedNormalizedLightKitLocked(removedLegacy);
+        if (clearedEnvLegacies != null)
+        {
+            foreach (AssetLKIT envLegacy in clearedEnvLegacies)
+                RemoveUnusedNormalizedLightKitLocked(envLegacy);
+        }
+
+        ReevaluateActiveLightKitLocked();
+    }
+
+    private void RemoveUnusedNormalizedLightKitLocked(AssetLKIT lkit)
+    {
+        if (lkit == null)
+            return;
+
+        if (legacyLightKits.TryGetValue(lkit.assetID, out AssetLKIT registeredLegacy) && ReferenceEquals(registeredLegacy, lkit))
+            return;
+
+        foreach (EnvLightKitClaim claim in envLightKits.Values)
+        {
+            if (ReferenceEquals(claim.Legacy, lkit))
+                return;
+        }
+
+        normalizedLightKits.Remove(lkit);
+    }
+
+    private void ReevaluateActiveLightKitLocked()
+    {
+        if (envLightKitOrder.Count > 0)
+        {
+            EnvLightKitClaim activeClaim = envLightKits[envLightKitOrder[^1]];
+            _activeLightKitState = activeClaim.State;
+            _sceneLightKit = activeClaim.Legacy ?? (activeClaim.State != null && legacyLightKits.TryGetValue(activeClaim.State.AssetID, out AssetLKIT envLegacy) ? envLegacy : null);
+            return;
+        }
 
         if (lightKitStates.Count > 0)
         {
@@ -323,13 +468,34 @@ public sealed class SceneStateService
         lock (pickLock)
         {
             if (clearExisting)
-                pickEntries.Clear();
+                unscopedPickEntries.Clear();
 
-            if (entries == null)
-                return;
+            if (entries != null)
+            {
+                foreach (PickupTableEntry entry in entries)
+                    unscopedPickEntries[entry.PickupHash] = entry.ModelAssetId;
+            }
 
-            foreach (PickupTableEntry entry in entries)
-                pickEntries[entry.PickupHash] = entry.ModelAssetId;
+            RebuildPickEntriesLocked();
+        }
+    }
+
+    public void RegisterPickEntries(object source, IEnumerable<EntryPICK> entries) =>
+        RegisterPickEntries(
+            source,
+            entries?.Select(e => new PickupTableEntry(e.PickupHash, e.Model)));
+
+    public void RegisterPickEntries(object source, IEnumerable<PickupTableEntry> entries)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        PickupTableEntry[] snapshot = entries != null ? entries.ToArray() : Array.Empty<PickupTableEntry>();
+        lock (pickLock)
+        {
+            if (!pickSources.ContainsKey(source))
+                pickSourceOrder.Add(source);
+            pickSources[source] = snapshot;
+            RebuildPickEntriesLocked();
         }
     }
 
@@ -344,20 +510,62 @@ public sealed class SceneStateService
         lock (pickLock)
         {
             foreach (PickupTableEntry entry in entries)
-                pickEntries.Remove(entry.PickupHash);
+                unscopedPickEntries.Remove(entry.PickupHash);
+
+            RebuildPickEntriesLocked();
+        }
+    }
+
+    public void UnregisterPickEntries(object source)
+    {
+        if (source == null)
+            return;
+
+        lock (pickLock)
+        {
+            if (!pickSources.Remove(source))
+                return;
+
+            pickSourceOrder.Remove(source);
+            RebuildPickEntriesLocked();
         }
     }
 
     public void SetPickEntry(uint pickupHash, uint modelId)
     {
         lock (pickLock)
-            pickEntries[pickupHash] = modelId;
+        {
+            unscopedPickEntries[pickupHash] = modelId;
+            RebuildPickEntriesLocked();
+        }
     }
 
     public void ClearPickEntries()
     {
         lock (pickLock)
+        {
+            unscopedPickEntries.Clear();
+            pickSources.Clear();
+            pickSourceOrder.Clear();
             pickEntries.Clear();
+        }
+    }
+
+    private void RebuildPickEntriesLocked()
+    {
+        pickEntries.Clear();
+        foreach (KeyValuePair<uint, uint> pair in unscopedPickEntries)
+            pickEntries[pair.Key] = pair.Value;
+
+        for (int i = 0; i < pickSourceOrder.Count; i++)
+        {
+            PickupTableEntry[] sourceEntries = pickSources[pickSourceOrder[i]];
+            for (int j = 0; j < sourceEntries.Length; j++)
+            {
+                PickupTableEntry entry = sourceEntries[j];
+                pickEntries[entry.PickupHash] = entry.ModelAssetId;
+            }
+        }
     }
 
     public bool TryGetPickupModel(uint pickupHash, out uint modelId)
@@ -383,7 +591,28 @@ public sealed class SceneStateService
         lock (lodLock)
         {
             foreach (LodTableEntry entry in entries)
-                lodMaxDistances[entry.BaseModelAssetId] = entry.MaxDistance;
+                unscopedLodMaxDistances[entry.BaseModelAssetId] = entry.MaxDistance;
+
+            RebuildLodEntriesLocked();
+        }
+    }
+
+    public void RegisterLodEntries(object source, IEnumerable<EntryLODT> entries) =>
+        RegisterLodEntries(
+            source,
+            entries?.Select(e => new LodTableEntry(e.BaseModel, e.MaxDistance)));
+
+    public void RegisterLodEntries(object source, IEnumerable<LodTableEntry> entries)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        LodTableEntry[] snapshot = entries != null ? entries.ToArray() : Array.Empty<LodTableEntry>();
+        lock (lodLock)
+        {
+            if (!lodSources.ContainsKey(source))
+                lodSourceOrder.Add(source);
+            lodSources[source] = snapshot;
+            RebuildLodEntriesLocked();
         }
     }
 
@@ -399,27 +628,171 @@ public sealed class SceneStateService
         {
             foreach (LodTableEntry entry in entries)
             {
-                if (lodMaxDistances.TryGetValue(entry.BaseModelAssetId, out float distance) && distance == entry.MaxDistance)
-                    lodMaxDistances.Remove(entry.BaseModelAssetId);
+                if (unscopedLodMaxDistances.TryGetValue(entry.BaseModelAssetId, out float distance) && distance == entry.MaxDistance)
+                    unscopedLodMaxDistances.Remove(entry.BaseModelAssetId);
             }
+
+            RebuildLodEntriesLocked();
+        }
+    }
+
+    public void UnregisterLodEntries(object source)
+    {
+        if (source == null)
+            return;
+
+        lock (lodLock)
+        {
+            if (!lodSources.Remove(source))
+                return;
+
+            lodSourceOrder.Remove(source);
+            RebuildLodEntriesLocked();
         }
     }
 
     public void SetLodMaxDistance(uint modelId, float maxDistance)
     {
         lock (lodLock)
-            lodMaxDistances[modelId] = maxDistance;
+        {
+            unscopedLodMaxDistances[modelId] = maxDistance;
+            RebuildLodEntriesLocked();
+        }
     }
 
     public void ClearLodEntries()
     {
         lock (lodLock)
+        {
+            unscopedLodMaxDistances.Clear();
+            lodSources.Clear();
+            lodSourceOrder.Clear();
             lodMaxDistances.Clear();
+        }
+    }
+
+    private void RebuildLodEntriesLocked()
+    {
+        lodMaxDistances.Clear();
+        foreach (KeyValuePair<uint, float> pair in unscopedLodMaxDistances)
+            lodMaxDistances[pair.Key] = pair.Value;
+
+        for (int i = 0; i < lodSourceOrder.Count; i++)
+        {
+            LodTableEntry[] sourceEntries = lodSources[lodSourceOrder[i]];
+            for (int j = 0; j < sourceEntries.Length; j++)
+            {
+                LodTableEntry entry = sourceEntries[j];
+                lodMaxDistances[entry.BaseModelAssetId] = entry.MaxDistance;
+            }
+        }
     }
 
     public float GetMaxDistance(uint modelId, float defaultDistance = SharpRenderer.DefaultLODTDistance)
     {
         lock (lodLock)
             return lodMaxDistances.TryGetValue(modelId, out float maxDistance) ? maxDistance : defaultDistance;
+    }
+
+    public PiptStateDiff RegisterPiptEntries(object source, IReadOnlyDictionary<uint, List<PipeInfo>> entries)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        var snapshot = new Dictionary<uint, List<PipeInfo>>();
+        if (entries != null)
+        {
+            foreach (KeyValuePair<uint, List<PipeInfo>> pair in entries)
+            {
+                if (pair.Value != null && pair.Value.Count > 0)
+                    snapshot[pair.Key] = new List<PipeInfo>(pair.Value);
+            }
+        }
+
+        lock (piptLock)
+        {
+            var affectedModelIds = new HashSet<uint>();
+            if (piptSources.TryGetValue(source, out Dictionary<uint, List<PipeInfo>> previous))
+            {
+                foreach (uint modelId in previous.Keys)
+                    affectedModelIds.Add(modelId);
+            }
+            else
+            {
+                piptSourceOrder.Add(source);
+            }
+
+            foreach (uint modelId in snapshot.Keys)
+                affectedModelIds.Add(modelId);
+
+            piptSources[source] = snapshot;
+            return ComputePiptDiffLocked(affectedModelIds);
+        }
+    }
+
+    public PiptStateDiff UnregisterPiptEntries(object source)
+    {
+        if (source == null)
+            return PiptStateDiff.Empty;
+
+        lock (piptLock)
+        {
+            if (!piptSources.Remove(source, out Dictionary<uint, List<PipeInfo>> removed))
+                return PiptStateDiff.Empty;
+
+            piptSourceOrder.Remove(source);
+            if (removed.Count == 0)
+                return PiptStateDiff.Empty;
+
+            var affectedModelIds = new HashSet<uint>(removed.Keys);
+            return ComputePiptDiffLocked(affectedModelIds);
+        }
+    }
+
+    public bool TryGetEffectivePiptEntries(uint modelId, out IReadOnlyList<PipeInfo> entries)
+    {
+        lock (piptLock)
+        {
+            List<PipeInfo> effective = FindEffectivePiptEntriesLocked(modelId);
+            if (effective != null)
+            {
+                entries = new List<PipeInfo>(effective);
+                return true;
+            }
+
+            entries = null;
+            return false;
+        }
+    }
+
+    private PiptStateDiff ComputePiptDiffLocked(HashSet<uint> affectedModelIds)
+    {
+        if (affectedModelIds.Count == 0)
+            return PiptStateDiff.Empty;
+
+        var applyEntries = new Dictionary<uint, List<PipeInfo>>();
+        var resetModelIds = new List<uint>();
+
+        foreach (uint modelId in affectedModelIds)
+        {
+            List<PipeInfo> effective = FindEffectivePiptEntriesLocked(modelId);
+            if (effective != null)
+                applyEntries[modelId] = new List<PipeInfo>(effective);
+            else
+                resetModelIds.Add(modelId);
+        }
+
+        return new PiptStateDiff(applyEntries, resetModelIds);
+    }
+
+    private List<PipeInfo> FindEffectivePiptEntriesLocked(uint modelId)
+    {
+        for (int i = piptSourceOrder.Count - 1; i >= 0; i--)
+        {
+            Dictionary<uint, List<PipeInfo>> sourceEntries = piptSources[piptSourceOrder[i]];
+            if (sourceEntries.TryGetValue(modelId, out List<PipeInfo> list))
+                return list;
+        }
+
+        return null;
     }
 }

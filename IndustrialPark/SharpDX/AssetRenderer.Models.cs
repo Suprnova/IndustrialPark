@@ -116,7 +116,27 @@ public partial class AssetRenderer
             : null;
     }
 
-    internal void UpdateModelBlendModes(Dictionary<uint, List<PipeInfo>> blendModes)
+    internal void RegisterPiptEntries(object source, IReadOnlyDictionary<uint, List<PipeInfo>> blendModes)
+    {
+        PiptStateDiff diff = SceneState.RegisterPiptEntries(source, blendModes);
+        ApplyPiptDiff(diff);
+    }
+
+    internal void UnregisterPiptEntries(object source)
+    {
+        PiptStateDiff diff = SceneState.UnregisterPiptEntries(source);
+        ApplyPiptDiff(diff);
+    }
+
+    private void ApplyPiptDiff(PiptStateDiff diff)
+    {
+        if (diff.ResetModelIds.Count > 0)
+            ResetModelBlendModes(diff.ResetModelIds);
+        if (diff.ApplyModelEntries.Count > 0)
+            UpdateModelBlendModes(diff.ApplyModelEntries);
+    }
+
+    internal void UpdateModelBlendModes(IReadOnlyDictionary<uint, List<PipeInfo>> blendModes)
     {
         if (blendModes == null)
             return;

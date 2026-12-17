@@ -138,14 +138,14 @@ public class ArchiveSubscriber
 
             switch (removedHost.EvilHopAsset)
             {
-                case PickupTableAsset pick:
-                    SceneStateService.Default.UnregisterPickEntries(ToPickupTableEntries(pick));
+                case PickupTableAsset:
+                    SceneStateService.Default.UnregisterPickEntries(removedHost);
                     break;
                 case PickupTypesAsset tpik:
                     UnregisterEvilHopTpikGlobalEntries(removedHost.AssetID, tpik);
                     break;
-                case LODTableAsset lodt:
-                    SceneStateService.Default.UnregisterLodEntries(ToLodTableEntries(lodt));
+                case LODTableAsset:
+                    SceneStateService.Default.UnregisterLodEntries(removedHost);
                     break;
             }
         });
@@ -156,8 +156,11 @@ public class ArchiveSubscriber
 
     private void RegisterEvilHopPickGlobalEntries(AssetHost addedHost, PickupTableAsset pick)
     {
-        SceneStateService.Default.RegisterPickEntries(ToPickupTableEntries(pick));
-        Action<bool> handler = _ => SceneStateService.Default.RegisterPickEntries(ToPickupTableEntries(pick));
+        if (globalTablePropertyHandlers.Remove(addedHost.AssetID, out Action<bool> previousHandler))
+            addedHost.AssetPropertyChanged -= previousHandler;
+
+        SceneStateService.Default.RegisterPickEntries(addedHost, ToPickupTableEntries(pick));
+        Action<bool> handler = _ => SceneStateService.Default.RegisterPickEntries(addedHost, ToPickupTableEntries(pick));
         globalTablePropertyHandlers[addedHost.AssetID] = handler;
         addedHost.AssetPropertyChanged += handler;
     }
@@ -228,8 +231,11 @@ public class ArchiveSubscriber
 
     private void RegisterEvilHopLodtGlobalEntries(AssetHost addedHost, LODTableAsset lodt)
     {
-        SceneStateService.Default.RegisterLodEntries(ToLodTableEntries(lodt));
-        Action<bool> handler = _ => SceneStateService.Default.RegisterLodEntries(ToLodTableEntries(lodt));
+        if (globalTablePropertyHandlers.Remove(addedHost.AssetID, out Action<bool> previousHandler))
+            addedHost.AssetPropertyChanged -= previousHandler;
+
+        SceneStateService.Default.RegisterLodEntries(addedHost, ToLodTableEntries(lodt));
+        Action<bool> handler = _ => SceneStateService.Default.RegisterLodEntries(addedHost, ToLodTableEntries(lodt));
         globalTablePropertyHandlers[addedHost.AssetID] = handler;
         addedHost.AssetPropertyChanged += handler;
     }
