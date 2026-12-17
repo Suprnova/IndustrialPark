@@ -643,35 +643,87 @@ public class ArchiveTransformer
     {
         List<string> result = new List<string>();
 
-        List<Asset> ordered = assetRepository.Assets
-            .OrderBy(f => f.assetName)
-            .OrderBy(f => f.assetType.ToString())
+        List<AssetHost> ordered = assetRepository.Hosts
+            .OrderBy(f => f.AssetName)
+            .OrderBy(f => f.AssetType.ToString())
             .ToList();
 
         int total = ordered.Count;
         progress?.Report(IndustrialPark.Async.OperationProgress.Create(0, Math.Max(1, total), "Preparing verification..."));
 
+        IAssetVerificationService verificationService = null;
+
         for (int i = 0; i < ordered.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            Asset asset = ordered[i];
+            AssetHost assetHost = ordered[i];
             try
             {
                 var resultAsset = new List<string>();
-                asset.Verify(ref resultAsset);
+                if (assetHost.IsEvilHopBacked)
+                {
+                    verificationService ??= CreateVerificationService();
+                    verificationService.VerifyAsset(assetHost.EvilHopAsset, resultAsset);
+                }
+                else if (assetHost.LegacyAsset != null)
+                {
+                    assetHost.LegacyAsset.Verify(ref resultAsset);
+                }
+                else if (assetHost.EvilHopAsset != null)
+                {
+                    verificationService ??= CreateVerificationService();
+                    verificationService.VerifyAsset(assetHost.EvilHopAsset, resultAsset);
+                }
+
                 foreach (string s in resultAsset)
-                    result.Add($"[{AssetTypeContainer.AssetTypeToString(asset.assetType)}] {asset.assetName}: " + s);
+                    result.Add($"[{AssetTypeContainer.AssetTypeToString(assetHost.AssetType)}] {assetHost.AssetName}: " + s);
             }
             catch (Exception e)
             {
-                result.Add($"Failed verification on [{asset.assetType}] {asset.assetName}: " + e.Message);
+                result.Add($"Failed verification on [{assetHost.AssetType}] {assetHost.AssetName}: " + e.Message);
             }
 
-            progress?.Report(IndustrialPark.Async.OperationProgress.Create(i + 1, total, asset.assetName));
+            progress?.Report(IndustrialPark.Async.OperationProgress.Create(i + 1, total, assetHost.AssetName));
         }
 
         return string.Join("\n", result);
+    }
+
+    private DefaultAssetVerificationService CreateVerificationService() =>
+        new DefaultAssetVerificationService(new RepositoryArchiveContext(assetRepository, AssetServices.ArchiveContext));
+
+    private sealed class RepositoryArchiveContext(AssetRepository repository, IArchiveContext fallback) : IArchiveContext
+    {
+        public bool AssetExists(uint assetID) =>
+            repository.Contains(assetID) || (fallback?.AssetExists(assetID) ?? false);
+
+        public string GetAssetName(uint assetID) =>
+            repository.TryGetHost(assetID, out var host)
+                ? host.AssetName
+                : fallback?.GetAssetName(assetID);
+
+        public bool TryGetAsset(uint assetID, out Asset asset)
+        {
+            if (repository.TryGet(assetID, out asset))
+                return true;
+            if (fallback != null && fallback.TryGetAsset(assetID, out asset))
+                return true;
+            asset = null;
+            return false;
+        }
+
+        public bool TryGetAsset<T>(uint assetID, out T asset) where T : Asset
+        {
+            if (repository.TryGet(assetID, out asset))
+                return true;
+            if (fallback != null && fallback.TryGetAsset(assetID, out asset))
+                return true;
+            asset = null;
+            return false;
+        }
+
+        public bool ContainsAssetInOpenArchives(uint assetID) => AssetExists(assetID);
     }
 
     private sealed class ProgressAdapter(IProgressBar progressBar) : IProgress<IndustrialPark.Async.OperationProgress>

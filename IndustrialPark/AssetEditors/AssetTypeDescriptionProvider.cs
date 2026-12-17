@@ -1,10 +1,14 @@
 using IndustrialPark.Assets;
+using IndustrialPark.Assets.Colors;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
 using System.Threading;
+using EvilAsset = EvilHop.Assets.Asset;
+using EvilBaseAsset = EvilHop.Assets.BaseAsset;
+using EvilEntityAsset = EvilHop.Assets.EntityAsset;
 
 namespace IndustrialPark;
 
@@ -330,7 +334,12 @@ public static class AssetMetadataRegistration
         RegisterDefaultMetadata(AssetMetadataRegistry.Default);
         RegisterProviderForType(typeof(AssetID));
         RegisterProviderForType(typeof(AssetId));
+        RegisterProviderForType(typeof(AssetColor));
         RegisterProviderForType(typeof(GenericAssetDataContainer));
+        RegisterProviderForType(typeof(CutsceneDataData));
+        RegisterProviderForType(typeof(EvilAsset));
+        RegisterProviderForType(typeof(EvilBaseAsset));
+        RegisterProviderForType(typeof(EvilEntityAsset));
     }
 
     public static void RegisterProviderForType(Type type, AssetMetadataRegistry registry = null)
@@ -348,9 +357,22 @@ public static class AssetMetadataRegistration
 
     private static void RegisterDefaultMetadata(AssetMetadataRegistry registry)
     {
-        // Core ID types mapped to HexUIntTypeConverter & AssetIDEditor in the UI descriptor layer
+        // Core ID & Color types mapped to converters & editors in the UI descriptor layer
         registry.RegisterType(typeof(AssetID), typeof(HexUIntTypeConverter), typeof(AssetIDEditor), typeof(UITypeEditor));
         registry.RegisterType(typeof(AssetId), typeof(AssetIdHexUIntTypeConverter), typeof(AssetIDEditor), typeof(UITypeEditor));
+        registry.RegisterType(typeof(AssetColor), typeof(AssetColorTypeConverter), typeof(AssetColorEditor), typeof(UITypeEditor));
+
+        // CutsceneDataData relocated ByteArrayEditor bindings
+        registry.RegisterProperty(typeof(CutsceneDataData), nameof(CutsceneDataData.ExportData), new PropertyMetadataOverride
+        {
+            EditorType = typeof(ByteArrayEditor),
+            EditorBaseType = typeof(UITypeEditor)
+        });
+        registry.RegisterProperty(typeof(CutsceneDataData), nameof(CutsceneDataData.ImportData), new PropertyMetadataOverride
+        {
+            EditorType = typeof(ByteArrayEditor),
+            EditorBaseType = typeof(UITypeEditor)
+        });
 
         // GenericAssetDataContainer
         registry.RegisterType(typeof(GenericAssetDataContainer), typeof(ExpandableObjectConverter));
@@ -464,5 +486,56 @@ public static class AssetMetadataRegistration
             EditorType = typeof(LinkListEditor),
             EditorBaseType = typeof(UITypeEditor)
         });
+
+        // EvilHop.Assets.Asset
+        const string evilAssetCategory = "\t\t\t\t\t\tAsset";
+        registry.RegisterProperty(typeof(EvilAsset), nameof(EvilAsset.Id), new PropertyMetadataOverride { Category = evilAssetCategory, IsReadOnly = true });
+        registry.RegisterProperty(typeof(EvilAsset), nameof(EvilAsset.Type), new PropertyMetadataOverride { Category = evilAssetCategory, IsReadOnly = true });
+        registry.RegisterProperty(typeof(EvilAsset), nameof(EvilAsset.Name), new PropertyMetadataOverride { Category = evilAssetCategory, IsReadOnly = true });
+        registry.RegisterProperty(typeof(EvilAsset), nameof(EvilAsset.FileName), new PropertyMetadataOverride { Category = evilAssetCategory, IsReadOnly = true });
+        registry.RegisterProperty(typeof(EvilAsset), nameof(EvilAsset.Support), new PropertyMetadataOverride { Category = evilAssetCategory, IsReadOnly = true });
+        registry.RegisterProperty(typeof(EvilAsset), nameof(EvilAsset.Layer), new PropertyMetadataOverride { IsBrowsable = false });
+        registry.RegisterProperty(typeof(EvilAsset), nameof(EvilAsset.Physical), new PropertyMetadataOverride { IsBrowsable = false });
+
+        // EvilHop.Assets.BaseAsset
+        registry.RegisterProperty(typeof(EvilBaseAsset), nameof(EvilBaseAsset.IsEnabled), new PropertyMetadataOverride
+        {
+            Category = baseCategory,
+            DisplayName = "Enabled On Start",
+            Description = "If true, asset is enabled on start. If false, it starts disabled. Enabled assets can send and receive events. Disabled assets cannot. Use the Enable and Disable events to control this at runtime."
+        });
+        registry.RegisterProperty(typeof(EvilBaseAsset), nameof(EvilBaseAsset.IsPersistent), new PropertyMetadataOverride
+        {
+            Category = baseCategory,
+            DisplayName = "Persistent",
+            Description = "Asset state, such as Enabled/Disabled and certain other fields for specific types, is saved to the save file and persists after deaths and reloads. All non persistent assets are reset on loads and player respawns."
+        });
+        registry.RegisterProperty(typeof(EvilBaseAsset), nameof(EvilBaseAsset.VisibleDuringCutscenes), new PropertyMetadataOverride
+        {
+            Category = baseCategory,
+            DisplayName = "Visible During Cutscenes",
+            Description = "Applies to visible assets."
+        });
+        registry.RegisterProperty(typeof(EvilBaseAsset), nameof(EvilBaseAsset.ReceivesShadows), new PropertyMetadataOverride
+        {
+            Category = baseCategory,
+            DisplayName = "Receive Shadows",
+            Description = "Applies to visible assets."
+        });
+        registry.RegisterProperty(typeof(EvilBaseAsset), nameof(EvilBaseAsset.Links), new PropertyMetadataOverride
+        {
+            Category = baseCategory,
+            EditorType = typeof(LinkListEditor),
+            EditorBaseType = typeof(UITypeEditor)
+        });
+        registry.RegisterProperty(typeof(EvilBaseAsset), nameof(EvilBaseAsset.Physical), new PropertyMetadataOverride { IsBrowsable = false });
+
+        // EvilHop.Assets.EntityAsset
+        registry.RegisterProperty(typeof(EvilEntityAsset), nameof(EvilEntityAsset.EntityFlags), new PropertyMetadataOverride { Category = entityFlags });
+        registry.RegisterProperty(typeof(EvilEntityAsset), nameof(EvilEntityAsset.Position), new PropertyMetadataOverride { Category = entityPlacement });
+        registry.RegisterProperty(typeof(EvilEntityAsset), nameof(EvilEntityAsset.Angle), new PropertyMetadataOverride { Category = entityPlacement });
+        registry.RegisterProperty(typeof(EvilEntityAsset), nameof(EvilEntityAsset.Scale), new PropertyMetadataOverride { Category = entityPlacement, Description = scaleDescription });
+        registry.RegisterProperty(typeof(EvilEntityAsset), nameof(EvilEntityAsset.ColorMultiplier), new PropertyMetadataOverride { Category = entityColor });
+        registry.RegisterProperty(typeof(EvilEntityAsset), nameof(EvilEntityAsset.Physical), new PropertyMetadataOverride { IsBrowsable = false });
     }
 }

@@ -1,4 +1,4 @@
-﻿using IndustrialPark.Assets;
+using IndustrialPark.Assets;
 
 namespace IndustrialPark.Undo;
 
@@ -16,7 +16,9 @@ public class AssetDataSwappedAction : IReversibleAction
     {
         this.Archive = archive;
         this.AssetID = assetID;
-        this.AssetName = archive.TryGetAsset(assetID, out Asset asset) ? asset.assetName : null;
+        this.AssetName = archive.TryGetHost(assetID, out var host)
+            ? host.AssetName
+            : (archive.TryGetAsset(assetID, out Asset asset) ? asset.assetName : null);
         this.PreviousData = removedAssetData;
         this.NewData = addedAssetData;
         this.Game = game;
@@ -25,12 +27,18 @@ public class AssetDataSwappedAction : IReversibleAction
 
     public void Undo()
     {
-        Program.EditorManager.SetAssetData(Archive, AssetID, PreviousData, Game, Platform);
+        if (Program.EditorManager != null)
+            Program.EditorManager.SetAssetData(Archive, AssetID, PreviousData, Game, Platform);
+        else
+            Archive.SetAssetData(AssetID, PreviousData, Game, Platform);
     }
 
     public void Redo()
     {
-        Program.EditorManager.SetAssetData(Archive, AssetID, NewData, Game, Platform);
+        if (Program.EditorManager != null)
+            Program.EditorManager.SetAssetData(Archive, AssetID, NewData, Game, Platform);
+        else
+            Archive.SetAssetData(AssetID, NewData, Game, Platform);
     }
 
     public override string ToString() => $"[{AssetID:X8}] {AssetName ?? ""} property changed";

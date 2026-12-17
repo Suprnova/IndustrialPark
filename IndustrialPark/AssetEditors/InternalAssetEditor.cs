@@ -11,48 +11,56 @@ namespace IndustrialPark.ArchiveEditors;
 
 public partial class InternalAssetEditor : InternalEditor
 {
-    public InternalAssetEditor(Asset asset, ArchiveEditor archive) : base(asset, archive)
+    public InternalAssetEditor(Asset asset, ArchiveEditor archive)
+        : this(ResolveAssetHost(asset, archive), archive)
+    {
+    }
+
+    public InternalAssetEditor(AssetHost assetHost, ArchiveEditor archive) : base(assetHost, archive)
     {
         InitializeComponent();
 
-        SetAsset(asset);
+        SetAsset(assetHost);
 
-        switch (asset)
+        if (asset != null)
         {
-            case AssetCAM:
-                SetupForCam();
-                break;
-            case AssetCSN:
-                SetupForCsn();
-                break;
-            case IAssetAddSelected:
-                SetupForAddSelected();
-                break;
-            case AssetSCRP:
-                SetupForScrp();
-                break;
-            case AssetWIRE:
-                SetupForWire();
-                break;
-            case AssetFOG:
-                SetupForFog();
-                break;
-            case AssetJSP_INFO:
-                SetupForJSPInfo();
-                break;
+            switch (asset)
+            {
+                case AssetCAM:
+                    SetupForCam();
+                    break;
+                case AssetCSN:
+                    SetupForCsn();
+                    break;
+                case IAssetAddSelected:
+                    SetupForAddSelected();
+                    break;
+                case AssetSCRP:
+                    SetupForScrp();
+                    break;
+                case AssetWIRE:
+                    SetupForWire();
+                    break;
+                case AssetFOG:
+                    SetupForFog();
+                    break;
+                case AssetJSP_INFO:
+                    SetupForJSPInfo();
+                    break;
+            }
+
+            if (asset is IAssetCopyPasteTransformation)
+                SetupForCopyPasteTransformation();
+
+            if (asset is EntityAsset && !new AssetType[] {
+                AssetType.Trigger,
+                AssetType.Pickup,
+                AssetType.Player,
+                AssetType.UI,
+                AssetType.UIFont
+            }.Contains(asset.assetType))
+                SetupForBakeScaleRot();
         }
-
-        if (asset is IAssetCopyPasteTransformation)
-            SetupForCopyPasteTransformation();
-
-        if (asset is EntityAsset entity && !new AssetType[] {
-            AssetType.Trigger,
-            AssetType.Pickup,
-            AssetType.Player,
-            AssetType.UI,
-            AssetType.UIFont
-        }.Contains(asset.assetType))
-            SetupForBakeScaleRot();
 
         AddRow();
 
@@ -73,7 +81,10 @@ public partial class InternalAssetEditor : InternalEditor
 
     protected override void OnAssetReplaced()
     {
-        propertyGridAsset.SelectedObject = DynamicTypeDescriptor.Create(asset);
+        object editableTarget = (object)assetHost.EvilHopAsset ?? asset;
+        if (propertyGridAsset is AssetReferencePropertyGrid refGrid)
+            refGrid.LinkContextProvider = new HostLinkContextProvider(assetHost);
+        propertyGridAsset.SelectedObject = editableTarget != null ? DynamicTypeDescriptor.Create(editableTarget) : null;
         viewToolStripMenuItem.Visible = asset is IPositionableAsset && asset is not AssetSFX { PlayIn3D: false };
     }
 
@@ -84,7 +95,24 @@ public partial class InternalAssetEditor : InternalEditor
 
     private void propertyGridAsset_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
     {
-        asset.InvokePropertyChanged(true);
+        if (asset != null)
+            asset.InvokePropertyChanged(true);
+        else
+            assetHost.NotifyAssetChanged(true);
+    }
+
+    private sealed class HostLinkContextProvider(AssetHost host) : ILinkContextProvider
+    {
+        public LinkEditContext GetLinkEditContext(string propertyName)
+        {
+            if (host.LegacyAsset is AssetSCRP && propertyName == nameof(AssetSCRP.TimedLinks))
+                return new LinkEditContext(host.Game, host.Game >= GameVersion.ROTU ? LinkType.TimedRotu : LinkType.Timed, host.AssetID);
+
+            if (host.LegacyAsset is AssetPGRS && propertyName == nameof(AssetPGRS.ProgressLinks))
+                return new LinkEditContext(host.Game, LinkType.Progress, host.AssetID);
+
+            return new LinkEditContext(host.Game, LinkType.Normal, host.AssetID);
+        }
     }
 
     private readonly List<int> RowSizes = new List<int>() { -1 };

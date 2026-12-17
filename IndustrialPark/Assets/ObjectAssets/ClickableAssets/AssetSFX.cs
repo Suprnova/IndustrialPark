@@ -5,7 +5,6 @@ using Newtonsoft.Json;
 using SharpDX;
 using System;
 using System.ComponentModel;
-using System.Windows.Forms;
 
 namespace IndustrialPark.Assets
 {

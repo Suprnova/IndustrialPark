@@ -48,6 +48,15 @@ public class ArchiveEditorManager
 
     public ArchiveEditor ArchiveEditorContainingAsset(Asset asset) => ArchiveEditors.FirstOrDefault(ae => ae.archive?.ContainsAsset(asset) ?? false);
 
+    public ArchiveEditor ArchiveEditorContainingAsset(AssetHost host) =>
+        host == null
+            ? null
+            : ArchiveEditors.FirstOrDefault(ae =>
+                ae.archive != null &&
+                ae.archive.TryGetHost(host.AssetID, out var found) &&
+                ReferenceEquals(found, host))
+              ?? ArchiveEditorContainingAsset(host.AssetID);
+
     public ArchiveEditor ArchiveEditorContainingAsset(uint asset) => ArchiveEditors.FirstOrDefault(ae => ae.archive?.ContainsAsset(asset) ?? false);
 
     public void SetSelectedAssets(List<uint> assetIDs, bool clearIfEmpty = true)

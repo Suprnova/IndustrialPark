@@ -216,7 +216,26 @@ public partial class MainForm
         foreach (TabPage page in tabControlRight.TabPages.Cast<TabPage>().ToList())
         {
             InternalEditor editor = (InternalEditor)page.Controls[0];
-            if (!except.Contains(editor.GetAsset()))
+            var editorAsset = editor.GetAsset();
+            if (editorAsset == null || !except.Contains(editorAsset))
+                editor.Close();
+        }
+        collapse = true;
+    }
+
+    public void ClearDockedAssetEditors(System.Collections.Generic.IEnumerable<IndustrialPark.Archives.AssetHost> except)
+    {
+        var exceptList = except.ToList();
+        collapse = false;
+        foreach (TabPage page in tabControlRight.TabPages.Cast<TabPage>().ToList())
+        {
+            InternalEditor editor = (InternalEditor)page.Controls[0];
+            var editorHost = editor.GetAssetHost();
+            bool keep = exceptList.Any(h =>
+                ReferenceEquals(h, editorHost) ||
+                (h.LegacyAsset != null && ReferenceEquals(h.LegacyAsset, editor.GetAsset())) ||
+                (h.EvilHopAsset != null && ReferenceEquals(h.EvilHopAsset, editorHost?.EvilHopAsset)));
+            if (!keep)
                 editor.Close();
         }
         collapse = true;

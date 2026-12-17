@@ -10,18 +10,27 @@ namespace IndustrialPark.ArchiveEditors;
 public class AssetHistoryManager : IDisposable
 {
     private readonly Archive archive;
+    private readonly UndoBuffer undoBuffer;
     private readonly Dictionary<uint, byte[]> history;
 
-    public AssetHistoryManager(Archive archive)
+    public AssetHistoryManager(Archive archive, UndoBuffer undoBuffer = null)
     {
         this.archive = archive;
+        this.undoBuffer = undoBuffer ?? Program.UndoBuffer;
         history = new Dictionary<uint, byte[]>();
-        Program.UndoBuffer.ActionAdded += UndoBuffer_ActionAdded;
+        if (this.undoBuffer != null)
+            this.undoBuffer.ActionAdded += UndoBuffer_ActionAdded;
     }
 
     public void AddAsset(Asset asset)
     {
         history[asset.assetID] = asset.Serialize(archive.Platform.Endianness());
+    }
+
+    public void AddAsset(AssetHost host)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        history[host.AssetID] = SerializeHost(host);
     }
 
     public void AddAsset(uint assetID, byte[] data)
@@ -44,17 +53,44 @@ public class AssetHistoryManager : IDisposable
         if (Enumerable.SequenceEqual(previous, next))
             return;
 
-        var action = new AssetDataSwappedAction(archive, asset.assetID, previous, next, asset.game, archive.Platform);
+        RecordSwapAction(archiveEditor, asset.assetID, previous, next, asset.game, hard);
+    }
+
+    public void FlushChangesToUndoBuffer(ArchiveEditor archiveEditor, AssetHost host, bool hard = false)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        if (!history.TryGetValue(host.AssetID, out byte[] previous))
+            return;
+
+        var next = SerializeHost(host);
+
+        if (Enumerable.SequenceEqual(previous, next))
+            return;
+
+        RecordSwapAction(archiveEditor, host.AssetID, previous, next, host.Game, hard);
+    }
+
+    private byte[] SerializeHost(AssetHost host) =>
+        archive != null
+            ? host.ToAssetRecord(archive.Game, archive.Platform).Data
+            : host.ToAssetRecord().Data;
+
+    private void RecordSwapAction(ArchiveEditor archiveEditor, uint assetID, byte[] previous, byte[] next, GameVersion game, bool hard)
+    {
+        if (undoBuffer == null)
+            return;
+
+        var action = new AssetDataSwappedAction(archive, assetID, previous, next, game, archive.Platform);
 
         if (hard)
-            Program.UndoBuffer.AddAction(new MultiAction(archiveEditor, [action]));
+            undoBuffer.AddAction(new MultiAction(archiveEditor, [action]));
         else
-            Program.UndoBuffer.AddActionToTransaction(archiveEditor, action);
+            undoBuffer.AddActionToTransaction(archiveEditor, action);
     }
 
     private void UndoBuffer_ActionAdded(MultiAction action)
     {
-        if (action.archiveEditor.archive != archive)
+        if (action.archiveEditor != null && action.archiveEditor.archive != archive)
             return;
 
         foreach (var a in action.GetActions)
@@ -68,6 +104,7 @@ public class AssetHistoryManager : IDisposable
 
     public void Dispose()
     {
-        Program.UndoBuffer.ActionAdded -= UndoBuffer_ActionAdded;
+        if (undoBuffer != null)
+            undoBuffer.ActionAdded -= UndoBuffer_ActionAdded;
     }
 }
