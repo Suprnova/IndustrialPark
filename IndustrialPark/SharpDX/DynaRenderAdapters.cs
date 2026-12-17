@@ -200,7 +200,7 @@ public class RenderableDynaRenderAdapter : IAssetRenderAdapter, IAssetPickAdapte
 
     public virtual void Draw(SharpRenderer renderer) => renderer.DrawCube(world, dyna.isSelected);
 
-    public bool SpecialBlendMode(SharpRenderer renderer) => true;
+    public virtual bool SpecialBlendMode(SharpRenderer renderer) => true;
 
     public float GetDistanceFrom(Vector3 cameraPosition) =>
         Vector3.Distance(cameraPosition, new Vector3(dyna.PositionX, dyna.PositionY, dyna.PositionZ));
@@ -434,6 +434,10 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
 {
     private readonly DynaGObjectRing ring;
     private EntityAsset driver;
+    private AssetRenderer cachedDriverRenderer;
+    private int cachedDriverRendererVersion = -1;
+    private EntityAsset cachedDriverAsset;
+    private EntityRenderAdapter cachedDriverAdapter;
 
     public DynaRingRenderAdapter(DynaGObjectRing ring, IArchiveContext archiveContext = null)
         : base(ring, archiveContext)
@@ -493,6 +497,12 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
             renderer.DrawCube(drawWorld, ring.isSelected);
     }
 
+    public override bool SpecialBlendMode(SharpRenderer renderer)
+    {
+        var modelAdapter = renderer?.Assets?.GetModelAdapter(DynaGObjectRingControl.RingModelAssetID);
+        return modelAdapter == null || modelAdapter.SpecialBlendMode(renderer);
+    }
+
     public override void ResetMovementPreview()
     {
         var context = archiveContext ?? AssetServices.ArchiveContext;
@@ -500,13 +510,42 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
             (context?.TryGetAsset<EntityAsset>(ring.DriverPlatform, out var entity) ?? false)
             ? entity
             : null;
+        cachedDriverAsset = null;
+        cachedDriverRenderer = null;
+        cachedDriverRendererVersion = -1;
+        cachedDriverAdapter = null;
     }
 
-    private Matrix LocalWorld(SharpRenderer renderer)
+    private EntityRenderAdapter ResolveDriverAdapter(SharpRenderer renderer)
     {
-        if (EntityRenderAdapter.MovementPreview && driver != null &&
-            renderer?.Assets?.TryGetRenderAdapter(driver.assetID, out var adapter) == true &&
-            adapter is EntityRenderAdapter driverAdapter)
+        if (driver == null)
+            return null;
+
+        var activeAssetRenderer = renderer?.Assets;
+        if (activeAssetRenderer == null)
+            return null;
+
+        int version = activeAssetRenderer.RenderAdaptersVersion;
+        if (ReferenceEquals(cachedDriverAsset, driver) &&
+            ReferenceEquals(cachedDriverRenderer, activeAssetRenderer) &&
+            cachedDriverRendererVersion == version)
+        {
+            return cachedDriverAdapter;
+        }
+
+        cachedDriverAdapter = activeAssetRenderer.TryGetRenderAdapter(driver.assetID, out var adapter) &&
+            adapter is EntityRenderAdapter entityAdapter
+            ? entityAdapter
+            : null;
+        cachedDriverAsset = driver;
+        cachedDriverRenderer = activeAssetRenderer;
+        cachedDriverRendererVersion = version;
+        return cachedDriverAdapter;
+    }
+
+    internal Matrix LocalWorld(SharpRenderer renderer)
+    {
+        if (EntityRenderAdapter.MovementPreview && ResolveDriverAdapter(renderer) is EntityRenderAdapter driverAdapter)
         {
             Vector3 pos = new Vector3(ring.PositionX, ring.PositionY, ring.PositionZ);
             return Matrix.Scaling(ring.ScaleX, ring.ScaleY, ring.ScaleZ)
@@ -604,6 +643,21 @@ public sealed class DynaInPickupRenderAdapter : RenderableDynaRenderAdapter
         if (!drew)
             renderer.DrawCube(world, inPickup.isSelected);
     }
+
+    public override bool SpecialBlendMode(SharpRenderer renderer)
+    {
+        if (AssetTPIK.tpikEntries.TryGetValue(inPickup.PickupHash, out var tpikEntry))
+        {
+            var modelAdapter = tpikEntry.Model != 0 ? renderer?.Assets?.GetModelAdapter(tpikEntry.Model) : null;
+            var pulseAdapter = tpikEntry.PulseModel != 0 ? renderer?.Assets?.GetModelAdapter(tpikEntry.PulseModel) : null;
+            if (modelAdapter != null || pulseAdapter != null)
+            {
+                return (modelAdapter?.SpecialBlendMode(renderer) ?? false) ||
+                       (pulseAdapter?.SpecialBlendMode(renderer) ?? false);
+            }
+        }
+        return true;
+    }
 }
 
 public sealed class DynaTeleportRenderAdapter : RenderableDynaRenderAdapter
@@ -646,6 +700,12 @@ public sealed class DynaTeleportRenderAdapter : RenderableDynaRenderAdapter
         else
             renderer.DrawPyramid(world, teleport.isSelected);
     }
+
+    public override bool SpecialBlendMode(SharpRenderer renderer)
+    {
+        var modelAdapter = renderer?.Assets?.GetModelAdapter(ModelAssetId);
+        return modelAdapter == null || modelAdapter.SpecialBlendMode(renderer);
+    }
 }
 
 public sealed class DynaFreezableObjectRenderAdapter : RenderableDynaRenderAdapter
@@ -678,6 +738,12 @@ public sealed class DynaFreezableObjectRenderAdapter : RenderableDynaRenderAdapt
         else
             renderer.DrawCube(world, freezable.isSelected);
     }
+
+    public override bool SpecialBlendMode(SharpRenderer renderer)
+    {
+        var modelAdapter = renderer?.Assets?.GetModelAdapter(freezable.Model);
+        return modelAdapter == null || modelAdapter.SpecialBlendMode(renderer);
+    }
 }
 
 public sealed class DynaSwitchLeverRenderAdapter : DynaRotatableCubeRenderAdapter
@@ -709,6 +775,12 @@ public sealed class DynaSwitchLeverRenderAdapter : DynaRotatableCubeRenderAdapte
             modelAdapter.Draw(renderer, world, Vector4.One, Vector3.Zero, lever.isSelected);
         else
             renderer.DrawPyramid(world, lever.isSelected);
+    }
+
+    public override bool SpecialBlendMode(SharpRenderer renderer)
+    {
+        var modelAdapter = renderer?.Assets?.GetModelAdapter(lever.Model);
+        return modelAdapter == null || modelAdapter.SpecialBlendMode(renderer);
     }
 }
 
@@ -769,5 +841,11 @@ public sealed class DynaSpringBoardRenderAdapter : DynaRotatableCubeRenderAdapte
             modelAdapter.Draw(renderer, world, Vector4.One, Vector3.Zero, springBoard.isSelected);
         else
             renderer.DrawPyramid(world, springBoard.isSelected);
+    }
+
+    public override bool SpecialBlendMode(SharpRenderer renderer)
+    {
+        var modelAdapter = renderer?.Assets?.GetModelAdapter(springBoard.ModelID);
+        return modelAdapter == null || modelAdapter.SpecialBlendMode(renderer);
     }
 }

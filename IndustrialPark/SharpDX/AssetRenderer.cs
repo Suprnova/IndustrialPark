@@ -11,6 +11,7 @@ using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace IndustrialPark;
 
@@ -44,11 +45,22 @@ public class AssetRenderer : IGpuResourceOwner
     private volatile bool pickAdaptersDirty;
     private volatile bool renderableAssetsDirty;
     private volatile bool renderableJSPsDirty;
+    private int renderAdaptersVersion;
+    private int modelAdaptersVersion;
+    private int renderAdapterLookupCount;
+    private int jspRenderAdapterLookupCount;
+    private int modelAdapterLookupCount;
     private readonly ConcurrentDictionary<uint, xJSPNodeInfo[]> jspInfoNodeInfo;
 
     public AssetVisibilityState Visibility { get; }
     public SceneStateService SceneState { get; }
     public GpuResourceRegistry GpuResources { get; }
+    public int RenderAdaptersVersion => Volatile.Read(ref renderAdaptersVersion);
+    public int ModelAdaptersVersion => Volatile.Read(ref modelAdaptersVersion);
+
+    internal int RenderAdapterLookupCount => Volatile.Read(ref renderAdapterLookupCount);
+    internal int JspRenderAdapterLookupCount => Volatile.Read(ref jspRenderAdapterLookupCount);
+    internal int ModelAdapterLookupCount => Volatile.Read(ref modelAdapterLookupCount);
 
     internal int RenderableAssetsSnapshotRebuilds { get; private set; }
     internal int RenderableJSPsSnapshotRebuilds { get; private set; }
@@ -115,6 +127,7 @@ public class AssetRenderer : IGpuResourceOwner
         {
             renderAdapters[adapter.AssetID] = adapter;
             renderAdaptersDirty = true;
+            Interlocked.Increment(ref renderAdaptersVersion);
         }
 
         if (pickAdapter != null)
@@ -143,7 +156,10 @@ public class AssetRenderer : IGpuResourceOwner
         lock (renderAdapters)
         {
             if (renderAdapters.Remove(assetID, out removed))
+            {
                 renderAdaptersDirty = true;
+                Interlocked.Increment(ref renderAdaptersVersion);
+            }
         }
 
         lock (pickAdapters)
@@ -166,6 +182,7 @@ public class AssetRenderer : IGpuResourceOwner
     {
         lock (renderAdapters)
         {
+            renderAdapterLookupCount++;
             if (renderAdapters.TryGetValue(assetID, out adapter))
                 return true;
         }
@@ -190,10 +207,12 @@ public class AssetRenderer : IGpuResourceOwner
 
         lock (jspRenderAdapters)
         {
+            jspRenderAdapterLookupCount++;
             if (!jspRenderAdapters.TryGetValue(jsp.assetID, out var adapter))
             {
                 adapter = new JspRenderAdapter(jsp);
                 jspRenderAdapters[jsp.assetID] = adapter;
+                Interlocked.Increment(ref renderAdaptersVersion);
             }
             return adapter;
         }
@@ -205,11 +224,17 @@ public class AssetRenderer : IGpuResourceOwner
             return pickAdapters.TryGetValue(assetID, out adapter);
     }
 
-    public bool TryGetModelAdapter(uint assetID, out IModelResourceAdapter adapter) =>
-        modelAdapters.TryGetValue(assetID, out adapter);
+    public bool TryGetModelAdapter(uint assetID, out IModelResourceAdapter adapter)
+    {
+        Interlocked.Increment(ref modelAdapterLookupCount);
+        return modelAdapters.TryGetValue(assetID, out adapter);
+    }
 
-    public IModelResourceAdapter GetModelAdapter(uint assetID) =>
-        modelAdapters.TryGetValue(assetID, out var adapter) ? adapter : null;
+    public IModelResourceAdapter GetModelAdapter(uint assetID)
+    {
+        Interlocked.Increment(ref modelAdapterLookupCount);
+        return modelAdapters.TryGetValue(assetID, out var adapter) ? adapter : null;
+    }
 
     public void SetupAssetById(Asset asset)
     {
@@ -348,6 +373,7 @@ public class AssetRenderer : IGpuResourceOwner
         {
             renderAdapters[bridge.AssetID] = bridge;
             renderAdaptersDirty = true;
+            Interlocked.Increment(ref renderAdaptersVersion);
         }
 
         if (bridge.IsClickable)
@@ -381,7 +407,10 @@ public class AssetRenderer : IGpuResourceOwner
         lock (renderAdapters)
         {
             if (renderAdapters.Remove(ra.assetID))
+            {
                 renderAdaptersDirty = true;
+                Interlocked.Increment(ref renderAdaptersVersion);
+            }
         }
 
         lock (pickAdapters)
@@ -398,7 +427,10 @@ public class AssetRenderer : IGpuResourceOwner
     private void AddJsp(AssetJSP jsp, JspRenderAdapter adapter)
     {
         lock (jspRenderAdapters)
+        {
             jspRenderAdapters[jsp.assetID] = adapter;
+            Interlocked.Increment(ref renderAdaptersVersion);
+        }
 
         lock (renderableJSPs)
         {
@@ -412,7 +444,10 @@ public class AssetRenderer : IGpuResourceOwner
     private void RemoveJsp(AssetJSP jsp)
     {
         lock (jspRenderAdapters)
-            jspRenderAdapters.Remove(jsp.assetID);
+        {
+            if (jspRenderAdapters.Remove(jsp.assetID))
+                Interlocked.Increment(ref renderAdaptersVersion);
+        }
 
         lock (renderableJSPs)
         {
@@ -683,6 +718,7 @@ public class AssetRenderer : IGpuResourceOwner
         modelAdapters[modelAdapter.AssetID] = modelAdapter;
         if (registerNameAlias && modelAdapter.FileNameWithoutExtension != null)
             modelAdapters[new AssetID(modelAdapter.FileNameWithoutExtension)] = modelAdapter;
+        Interlocked.Increment(ref modelAdaptersVersion);
 
         if (modelAdapter.TargetAsset is IAssetWithModel withModel)
         {
@@ -707,9 +743,11 @@ public class AssetRenderer : IGpuResourceOwner
         if (modelAdapter == null)
             return;
 
-        modelAdapters.TryRemove(modelAdapter.AssetID, out _);
+        bool removed = modelAdapters.TryRemove(modelAdapter.AssetID, out _);
         if (modelAdapter.FileNameWithoutExtension != null)
-            modelAdapters.TryRemove(new AssetID(modelAdapter.FileNameWithoutExtension), out _);
+            removed |= modelAdapters.TryRemove(new AssetID(modelAdapter.FileNameWithoutExtension), out _);
+        if (removed)
+            Interlocked.Increment(ref modelAdaptersVersion);
 
         renderingDictionary.TryRemove(modelAdapter.AssetID, out _);
         if (modelAdapter.FileNameWithoutExtension != null)
@@ -738,14 +776,16 @@ public class AssetRenderer : IGpuResourceOwner
         if (withModel == null)
             return;
 
-        modelAdapters.TryRemove(withModel.assetID, out _);
+        bool removed = modelAdapters.TryRemove(withModel.assetID, out _);
         renderingDictionary.TryRemove(withModel.assetID, out _);
         if (withModel.fileNameWithoutExtension != null)
         {
             var alias = new AssetID(withModel.fileNameWithoutExtension);
-            modelAdapters.TryRemove(alias, out _);
+            removed |= modelAdapters.TryRemove(alias, out _);
             renderingDictionary.TryRemove(alias, out _);
         }
+        if (removed)
+            Interlocked.Increment(ref modelAdaptersVersion);
     }
 
     public IAssetWithModel GetFromRenderingDictionary(uint assetID) =>

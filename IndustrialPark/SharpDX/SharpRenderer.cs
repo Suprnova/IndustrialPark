@@ -17,7 +17,13 @@ namespace IndustrialPark;
 
 public class SharpRenderer : IRenderContext, IDisposable
 {
-    public readonly record struct JspRenderNode(AssetJSP Asset, int AtomicIndex, xJSPNodeInfo[] NodeInfos, int Sequence);
+    public readonly record struct JspRenderNode(
+        AssetJSP Asset,
+        int AtomicIndex,
+        xJSPNodeInfo[] NodeInfos,
+        int Sequence,
+        JspRenderAdapter Adapter = null,
+        RenderWareModelFile Model = null);
     public readonly record struct TransparentRenderEntry(IRenderableAsset Asset, float Depth);
     public readonly record struct TransparentAdapterEntry(IAssetRenderAdapter Adapter, float Depth);
     private readonly record struct UiRenderEntry(IAssetRenderAdapter Adapter, float PositionZ, int Sequence);
@@ -753,7 +759,7 @@ public class SharpRenderer : IRenderContext, IDisposable
                                 continue;
                             if (!ShouldDrawAtomic(ref frustum, model.atomicBounds, i, a.isSelected))
                                 continue;
-                            _jspNodes.Add(new JspRenderNode(a, i, nodeInfos, _jspNodes.Count));
+                            _jspNodes.Add(new JspRenderNode(a, i, nodeInfos, _jspNodes.Count, jspAdapter, model));
                         }
                     }
                     else
@@ -765,7 +771,7 @@ public class SharpRenderer : IRenderContext, IDisposable
                 {
                     var node = _jspNodes[i];
                     if (node.NodeInfos[node.AtomicIndex].sortOrder < 2)
-                        Assets.GetJspRenderAdapter(node.Asset).DrawNode(this, node.AtomicIndex, node.NodeInfos);
+                        node.Adapter.DrawNode(this, node.Model, node.AtomicIndex, node.NodeInfos);
                 }
                 device.SetPixelShaderResource(1, null);
 
@@ -796,7 +802,7 @@ public class SharpRenderer : IRenderContext, IDisposable
                 {
                     var node = _jspNodes[i];
                     if (node.NodeInfos[node.AtomicIndex].sortOrder >= 2)
-                        Assets.GetJspRenderAdapter(node.Asset).DrawNode(this, node.AtomicIndex, node.NodeInfos);
+                        node.Adapter.DrawNode(this, node.Model, node.AtomicIndex, node.NodeInfos);
                 }
                 device.SetPixelShaderResource(1, null);
 

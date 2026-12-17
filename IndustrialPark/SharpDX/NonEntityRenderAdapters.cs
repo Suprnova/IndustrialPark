@@ -101,10 +101,14 @@ public sealed class JspRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter, I
         model?.RenderJsp(renderer, Matrix.Identity, jsp.isSelected, jsp.DontDrawMeshNumber, nodeInfos);
     }
 
+    public void DrawNode(SharpRenderer renderer, RenderWareModelFile model, int atomicIndex, xJSPNodeInfo[] nodeInfos)
+    {
+        model?.RenderJsp(renderer, Matrix.Identity, jsp.isSelected, jsp.DontDrawMeshNumber, nodeInfos, atomicIndex);
+    }
+
     public void DrawNode(SharpRenderer renderer, int atomicIndex, xJSPNodeInfo[] nodeInfos)
     {
-        var model = renderer?.GpuResources?.GetModel(jsp.assetID);
-        model?.RenderJsp(renderer, Matrix.Identity, jsp.isSelected, jsp.DontDrawMeshNumber, nodeInfos, atomicIndex);
+        DrawNode(renderer, renderer?.GpuResources?.GetModel(jsp.assetID), atomicIndex, nodeInfos);
     }
 
     public RenderWareModelFile GetRenderWareModelFile(AssetRenderer assetRenderer) =>
@@ -1357,7 +1361,10 @@ public sealed class SdfxRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
     private readonly AssetSDFX sdfx;
     private Matrix world = Matrix.Identity;
     private BoundingSphere boundingSphere;
+    private BoundingSphere outerBoundingSphere;
     private BoundingBox boundingBox;
+    private float innerRadius = 1f;
+    private float outerRadius = 1f;
 
     public SdfxRenderAdapter(AssetSDFX sdfx)
     {
@@ -1374,30 +1381,15 @@ public sealed class SdfxRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
     public bool IsUIAsset => false;
     public Matrix World => world;
 
-    private float InnerRadius
-    {
-        get
-        {
-            var soundGroup = sdfx.GetSGRP?.Invoke(sdfx.SoundGroup);
-            return soundGroup == null ? 1f : (float)soundGroup.InnerRadius;
-        }
-    }
-
-    private float OuterRadius
-    {
-        get
-        {
-            var soundGroup = sdfx.GetSGRP?.Invoke(sdfx.SoundGroup);
-            return soundGroup == null ? 1f : (float)soundGroup.OuterRadius;
-        }
-    }
-
     public void CalculateTransformation(SharpRenderer renderer)
     {
         Vector3 position = new Vector3(sdfx.PositionX, sdfx.PositionY, sdfx.PositionZ);
-        float radius = InnerRadius;
-        world = Matrix.Scaling(radius * 2f) * Matrix.Translation(position);
-        boundingSphere = new BoundingSphere(position, radius);
+        var soundGroup = sdfx.GetSGRP?.Invoke(sdfx.SoundGroup);
+        innerRadius = soundGroup == null ? 1f : (float)soundGroup.InnerRadius;
+        outerRadius = soundGroup == null ? 1f : (float)soundGroup.OuterRadius;
+        world = Matrix.Scaling(innerRadius * 2f) * Matrix.Translation(position);
+        boundingSphere = new BoundingSphere(position, innerRadius);
+        outerBoundingSphere = new BoundingSphere(position, outerRadius);
         boundingBox = BoundingBox.FromSphere(boundingSphere);
     }
 
@@ -1420,15 +1412,12 @@ public sealed class SdfxRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
     {
         renderer.DrawSphere(boundingSphere, sdfx.isSelected, renderer.sfxColor);
         if (sdfx.isSelected)
-        {
-            Vector3 position = new Vector3(sdfx.PositionX, sdfx.PositionY, sdfx.PositionZ);
-            renderer.DrawSphere(new BoundingSphere(position, OuterRadius), false, renderer.sfxColor);
-        }
+            renderer.DrawSphere(outerBoundingSphere, false, renderer.sfxColor);
     }
 
     public bool SpecialBlendMode(SharpRenderer renderer) => true;
     public float GetDistanceFrom(Vector3 position) =>
-        Vector3.Distance(position, new Vector3(sdfx.PositionX, sdfx.PositionY, sdfx.PositionZ)) - InnerRadius;
+        Vector3.Distance(position, new Vector3(sdfx.PositionX, sdfx.PositionY, sdfx.PositionZ)) - innerRadius;
     public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward)
     {
         if (boundingBox.Minimum != boundingBox.Maximum)

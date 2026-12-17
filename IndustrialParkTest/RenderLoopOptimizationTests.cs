@@ -7,6 +7,8 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using Xunit;
 
@@ -256,5 +258,121 @@ public class RenderLoopOptimizationTests
     private sealed class InlineProgress(Action<ArchiveSoakProgress> callback) : IProgress<ArchiveSoakProgress>
     {
         public void Report(ArchiveSoakProgress value) => callback(value);
+    }
+
+    private sealed class DummyModelAdapter(uint id) : IModelResourceAdapter
+    {
+        public uint AssetID { get; } = id;
+        public object TargetAsset => null;
+        public string FileNameWithoutExtension => null;
+        public Matrix TransformMatrix => Matrix.Identity;
+        public void Draw(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected) { }
+        public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => null;
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public void ApplyScale(Vector3 factor) { }
+    }
+
+    private static SharpRenderer CreateHeadlessSharpRenderer(AssetRenderer assetRenderer, GpuResourceRegistry gpuResources)
+    {
+        var renderer = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
+        renderer.Assets = assetRenderer;
+        typeof(SharpRenderer)
+            .GetField("<GpuResources>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(renderer, gpuResources);
+        return renderer;
+    }
+
+    [Fact]
+    public void JspRenderNode_CarriesResolvedAdapterAndModel_DrawNodeSkipsRegistryLookups()
+    {
+        var gpuResources = new GpuResourceRegistry();
+        var assetRenderer = new AssetRenderer(gpuResources: gpuResources) { PauseMatrixRecalculation = true };
+        var sharpRenderer = CreateHeadlessSharpRenderer(assetRenderer, gpuResources);
+
+        var jsp = (AssetJSP)RuntimeHelpers.GetUninitializedObject(typeof(AssetJSP));
+        jsp.assetID = 0x4001u;
+        jsp.assetName = "TEST_JSP";
+        jsp.assetType = AssetType.JSP;
+
+        var model = (RenderWareModelFile)RuntimeHelpers.GetUninitializedObject(typeof(RenderWareModelFile));
+        gpuResources.SetModel(jsp.assetID, model);
+
+        assetRenderer.AddToRenderableAssets(jsp);
+        var jspAdapter = assetRenderer.GetJspRenderAdapter(jsp);
+        var resolvedModel = gpuResources.GetModel(jsp.assetID);
+
+        var nodeInfos = new[] { new xJSPNodeInfo { sortOrder = 0, nodeFlags = 0 } };
+        var node = new SharpRenderer.JspRenderNode(jsp, 0, nodeInfos, 0, jspAdapter, resolvedModel);
+
+        Assert.Same(jspAdapter, node.Adapter);
+        Assert.Same(model, node.Model);
+
+        int jspLookupsBefore = assetRenderer.JspRenderAdapterLookupCount;
+        int modelLookupsBefore = gpuResources.ModelLookupCount;
+
+        // Passing the resolved model (here null so RenderJsp is a no-op without D3D) must not lock either registry.
+        node.Adapter.DrawNode(sharpRenderer, model: null, node.AtomicIndex, node.NodeInfos);
+
+        Assert.Equal(jspLookupsBefore, assetRenderer.JspRenderAdapterLookupCount);
+        Assert.Equal(modelLookupsBefore, gpuResources.ModelLookupCount);
+
+        // Contrast: legacy overload without resolved model queries GpuResourceRegistry.GetModel.
+        gpuResources.ReleaseModel(jsp.assetID);
+        node.Adapter.DrawNode(sharpRenderer, node.AtomicIndex, node.NodeInfos);
+        Assert.Equal(modelLookupsBefore + 1, gpuResources.ModelLookupCount);
+    }
+
+    [Fact]
+    public void RegistryVersionCounters_IncrementOnlyOnMutationsAndRemainStableOnReads()
+    {
+        var gpuResources = new GpuResourceRegistry();
+        var assetRenderer = new AssetRenderer(gpuResources: gpuResources) { PauseMatrixRecalculation = true };
+
+        int renderVer0 = assetRenderer.RenderAdaptersVersion;
+        int modelAdapterVer0 = assetRenderer.ModelAdaptersVersion;
+        int gpuModelVer0 = gpuResources.ModelVersion;
+
+        // Reads do not bump versions.
+        _ = assetRenderer.TryGetRenderAdapter(0x1u, out _);
+        _ = assetRenderer.GetModelAdapter(0x1u);
+        _ = gpuResources.GetModel(0x1u);
+
+        Assert.Equal(renderVer0, assetRenderer.RenderAdaptersVersion);
+        Assert.Equal(modelAdapterVer0, assetRenderer.ModelAdaptersVersion);
+        Assert.Equal(gpuModelVer0, gpuResources.ModelVersion);
+
+        // Render adapter add/remove bumps RenderAdaptersVersion.
+        var dummyRenderable = new DummyRenderableAsset(0x10u);
+        assetRenderer.AddToRenderableAssets(dummyRenderable);
+        int renderVer1 = assetRenderer.RenderAdaptersVersion;
+        Assert.True(renderVer1 > renderVer0);
+
+        assetRenderer.RemoveFromRenderableAssets(dummyRenderable);
+        int renderVer2 = assetRenderer.RenderAdaptersVersion;
+        Assert.True(renderVer2 > renderVer1);
+
+        // Model adapter add/remove bumps ModelAdaptersVersion.
+        var dummyModel = new DummyModelAdapter(0x20u);
+        assetRenderer.AddModelAdapter(dummyModel);
+        int modelAdapterVer1 = assetRenderer.ModelAdaptersVersion;
+        Assert.True(modelAdapterVer1 > modelAdapterVer0);
+
+        assetRenderer.RemoveModelAdapter(dummyModel);
+        int modelAdapterVer2 = assetRenderer.ModelAdaptersVersion;
+        Assert.True(modelAdapterVer2 > modelAdapterVer1);
+
+        // GpuResourceRegistry SetModel / ReleaseModel bumps ModelVersion.
+        var rwModel = (RenderWareModelFile)RuntimeHelpers.GetUninitializedObject(typeof(RenderWareModelFile));
+        gpuResources.SetModel(0x30u, rwModel);
+        int gpuModelVer1 = gpuResources.ModelVersion;
+        Assert.True(gpuModelVer1 > gpuModelVer0);
+
+        // Setting the exact same reference is a no-op.
+        gpuResources.SetModel(0x30u, rwModel);
+        Assert.Equal(gpuModelVer1, gpuResources.ModelVersion);
+
+        gpuResources.ReleaseModel(0x30u);
+        int gpuModelVer2 = gpuResources.ModelVersion;
+        Assert.True(gpuModelVer2 > gpuModelVer1);
     }
 }
