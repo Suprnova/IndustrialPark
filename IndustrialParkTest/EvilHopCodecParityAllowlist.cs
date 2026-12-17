@@ -118,7 +118,14 @@ public static class EvilHopCodecParityAllowlist
             Game: GameVersion.Ratatouille,
             Platform: null,
             ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetPARS serializes 4 extra bytes before Links on Ratatouille compared to EvilHop ParticleSystemAsset (68 vs 64 bytes).")
+            "AssetPARS serializes 4 extra bytes before Links on Ratatouille compared to EvilHop ParticleSystemAsset (68 vs 64 bytes)."),
+
+        new(
+            AssetType.Subtitles,
+            Game: null,
+            Platform: null,
+            ParityDivergenceCategory.KnownLayoutDivergence,
+            "AssetSUBT writes ByteCount as string-pool length only and forces little-endian subtitle payloads on GameCube, whereas EvilHop SubtitlesAsset includes the 12-byte line descriptors in ByteCount and uses platform endianness.")
     ];
 
     public static IReadOnlyList<DynamicKindDivergence> DynamicKindDivergences { get; } =
