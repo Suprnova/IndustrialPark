@@ -390,7 +390,12 @@ namespace IndustrialPark.Assets
         {
             if (delay <= 0 && currentMVPT != null)
             {
-                Vector3 newPosition = Vector3.Lerp(oldPosition, targetPosition, (float)Math.Min(1f, LocalFrameCounter / (Vector3.Distance(oldPosition, targetPosition) / (Math.Abs(Speed) / 60f))));
+                float distance = Vector3.Distance(oldPosition, targetPosition);
+                float speedPerFrame = Math.Abs(Speed) / 60f;
+                float t = distance <= 0f || speedPerFrame <= 0f
+                    ? 1f
+                    : (float)Math.Min(1.0, LocalFrameCounter / (distance / speedPerFrame));
+                Vector3 newPosition = Vector3.Lerp(oldPosition, targetPosition, t);
 
                 if (Vector3.Distance(newPosition, targetPosition) < 0.05f)
                 {
@@ -404,7 +409,7 @@ namespace IndustrialPark.Assets
                         delay = currentMVPT.Delay * 60;
                     }
                     else
-                        Reset();
+                        Reset(_archiveContext);
                 }
 
                 return Matrix.Translation(newPosition);

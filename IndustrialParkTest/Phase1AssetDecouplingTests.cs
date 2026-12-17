@@ -12,6 +12,8 @@ using System.ComponentModel;
 using System.Drawing.Design;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
+using System.Threading;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -140,6 +142,7 @@ public class Phase1AssetDecouplingTests
         var sr = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
         sr.Assets = assetRenderer;
         sr.Camera = new SharpCamera();
+        sr.Camera.Reset();
         sr.cubeVertices = new List<Vector3>
         {
             new(-0.5f, -0.5f, -0.5f),
@@ -361,7 +364,8 @@ public class Phase1AssetDecouplingTests
         Assert.NotNull(linksProp);
         Assert.IsType<LinkListEditor>(linksProp.GetEditor(typeof(UITypeEditor)));
 
-        var assetIdProp = props["assetID"];
+        Assert.Null(props["assetID"]);
+        var assetIdProp = descriptor.OriginalProperties["assetID"];
         Assert.NotNull(assetIdProp);
         Assert.False(assetIdProp.IsBrowsable);
 
@@ -426,20 +430,45 @@ public class Phase1AssetDecouplingTests
     [Fact]
     public void AssetReferencePropertyGrid_ExposesInjectedServicesViaSite()
     {
-        var fakeEditorService = new FakeEditorService();
-        var fakeLinkService = new FakeLinkEditorService();
-        var fakeArchiveContext = new FakeArchiveContext();
-
-        using var grid = new AssetReferencePropertyGrid
+        RunOnSta(() =>
         {
-            AssetEditorService = fakeEditorService,
-            LinkEditorService = fakeLinkService,
-            ArchiveContext = fakeArchiveContext,
-        };
+            var fakeEditorService = new FakeEditorService();
+            var fakeLinkService = new FakeLinkEditorService();
+            var fakeArchiveContext = new FakeArchiveContext();
 
-        Assert.NotNull(grid.Site);
-        Assert.Same(fakeEditorService, grid.Site.GetService(typeof(IAssetEditorService)));
-        Assert.Same(fakeLinkService, grid.Site.GetService(typeof(ILinkEditorService)));
-        Assert.Same(fakeArchiveContext, grid.Site.GetService(typeof(IArchiveContext)));
+            using var grid = new AssetReferencePropertyGrid
+            {
+                AssetEditorService = fakeEditorService,
+                LinkEditorService = fakeLinkService,
+                ArchiveContext = fakeArchiveContext,
+            };
+
+            Assert.NotNull(grid.Site);
+            Assert.Same(fakeEditorService, grid.Site.GetService(typeof(IAssetEditorService)));
+            Assert.Same(fakeLinkService, grid.Site.GetService(typeof(ILinkEditorService)));
+            Assert.Same(fakeArchiveContext, grid.Site.GetService(typeof(IArchiveContext)));
+        });
+    }
+
+    private static void RunOnSta(Action action)
+    {
+        Exception failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (failure != null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
     }
 }
