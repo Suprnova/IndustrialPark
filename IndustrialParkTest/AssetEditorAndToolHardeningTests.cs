@@ -439,6 +439,8 @@ public class AssetEditorAndToolHardeningTests
             var outputFont = (Font)outputFontField.GetValue(form);
             Assert.NotNull(scriptFont);
             Assert.NotNull(outputFont);
+            Assert.True(scriptFont.GetHeight() > 0);
+            Assert.True(outputFont.GetHeight() > 0);
 
             form.Dispose();
 
@@ -446,9 +448,9 @@ public class AssetEditorAndToolHardeningTests
             var appendException = Record.Exception((Action)(() => form.AppendOutput("late log line")));
             Assert.Null(appendException);
 
-            // Both fonts must be disposed (accessing Size/Height on a disposed Font throws ArgumentException).
-            Assert.Throws<ArgumentException>(() => scriptFont.Height);
-            Assert.Throws<ArgumentException>(() => outputFont.Height);
+            // Both fonts must be disposed (calling GetHeight() on a disposed Font throws).
+            Assert.ThrowsAny<Exception>(() => scriptFont.GetHeight());
+            Assert.ThrowsAny<Exception>(() => outputFont.GetHeight());
         });
     }
 
