@@ -20,6 +20,9 @@ public interface IArchiveSession
     int SelectedLayerIndex { get; set; }
 
     IEnumerable<Asset> Assets { get; }
+    IEnumerable<AssetHost> Hosts => (Assets ?? Enumerable.Empty<Asset>())
+        .Where(a => a != null)
+        .Select(a => AssetHost.FromLegacy(a, Platform, a.alignment));
     IEnumerable<AssetType> AssetTypes { get; }
     IEnumerable<Asset> SelectedAssets { get; }
     IEnumerable<AssetHost> SelectedHosts => SelectedAssets

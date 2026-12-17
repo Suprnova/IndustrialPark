@@ -44,6 +44,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     public Platform Platform => archive?.Platform ?? default;
     public bool AutoLayers => archive?.AutoLayers ?? false;
     public IEnumerable<Asset> Assets => archive?.Assets ?? Enumerable.Empty<Asset>();
+    public IEnumerable<AssetHost> Hosts => archive?.Hosts ?? Enumerable.Empty<AssetHost>();
     IEnumerable<AssetType> IArchiveSession.AssetTypes => archive?.AssetTypes ?? Enumerable.Empty<AssetType>();
 
     public bool ContainsAsset(uint assetID) => archive?.ContainsAsset(assetID) ?? false;

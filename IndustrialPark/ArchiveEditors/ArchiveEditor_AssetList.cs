@@ -117,12 +117,8 @@ public partial class ArchiveEditor
         if (host == null)
             return (string.Empty, "-");
 
-        string assetInfo = host.LegacyAsset?.AssetInfo ?? "";
-        string assetInfoLinks = host.LegacyAsset != null
-            ? host.LegacyAsset.AssetInfoLinks
-            : host.EvilHopAsset is EvilHop.Assets.BaseAsset evilBase
-                ? evilBase.Links.Count.ToString()
-                : "-";
+        string assetInfo = AssetHostDisplayMetadata.FormatInfo(host, id => HexUIntTypeConverter.StringFromAssetID(id));
+        string assetInfoLinks = AssetHostDisplayMetadata.FormatLinkCount(host);
 
         return (AssetListController.TruncateInfo(assetInfo), assetInfoLinks);
     }
