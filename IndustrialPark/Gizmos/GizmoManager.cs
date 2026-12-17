@@ -122,6 +122,11 @@ public class GizmoManager
         placementCalculator.RefreshSelectedHosts(getSelectedHosts?.Invoke());
     }
 
+    public void InvalidatePlacementCache()
+    {
+        placementCalculator.InvalidatePlacementCache();
+    }
+
     public void RenderGizmos(SharpRenderer renderer)
     {
         if (SkipGizmos && !IsMovingGizmo)

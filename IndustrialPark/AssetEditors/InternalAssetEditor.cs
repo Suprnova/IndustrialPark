@@ -541,6 +541,8 @@ public partial class InternalAssetEditor : InternalEditor
             asset.InvokePropertyChanged(true);
         else
             assetHost.NotifyAssetChanged(true);
+
+        Program.MainForm?.gizmoManager?.InvalidatePlacementCache();
     }
 
     internal static ILinkContextProvider CreateLinkContextProvider(AssetHost host) =>

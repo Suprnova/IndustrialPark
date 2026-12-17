@@ -63,6 +63,7 @@ public partial class MainForm
         archiveEditorToolStripMenuItem.DropDownItems.Add(tempMenuItem);
 
         ae.ChangesMade += UpdateTitleBar;
+        ae.ChangesMade += gizmoManager.InvalidatePlacementCache;
         ae.SubscribeToSelectionChanged(UpdateSelectedAssetStatusBarItem);
         ae.SubscribeToSelectionChanged(gizmoManager.RefreshSelectedAssets);
         ae.EditorUpdate += EditorUpdate;
@@ -139,6 +140,7 @@ public partial class MainForm
     public void CloseArchiveEditor(ArchiveEditor sender)
     {
         sender.ChangesMade -= UpdateTitleBar;
+        sender.ChangesMade -= gizmoManager.InvalidatePlacementCache;
         sender.EditorUpdate -= EditorUpdate;
         sender.ToolbarStateChanged -= ArchiveEditor_ToolbarStateChanged;
         sender.UnsubscribeFromSelectionChanged(UpdateSelectedAssetStatusBarItem);

@@ -150,6 +150,7 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
             host => Program.ArchiveManager?.ArchiveEditorContainingAsset(host),
             ae => ae.BeginTransactionScope());
 
+        Program.MainForm?.gizmoManager?.InvalidatePlacementCache();
         propertyGridAsset.Refresh();
     }
 

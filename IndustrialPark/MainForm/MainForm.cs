@@ -125,6 +125,11 @@ public partial class MainForm : Form, IViewportHost
             () => ArchiveEditors.SelectMany(ae => ae.SelectedHosts),
             renderContext: renderer,
             getArchiveSessions: this.archiveSessionsProvider);
+        if (Program.UndoBuffer != null)
+        {
+            Program.UndoBuffer.ActionUndone += OnUndoOrRedoAction;
+            Program.UndoBuffer.ActionRedone += OnUndoOrRedoAction;
+        }
         markerConnector = new ConnectMarkers(() => ArchiveEditors.SelectMany(ae => ae.SelectedHosts).Where(h => Archives.EvilHopHostLookups.TryExtractMarkerPosition(h, out _)));
 
         SetupToolbar();
@@ -228,6 +233,8 @@ public partial class MainForm : Form, IViewportHost
         if (Program.UndoBuffer != null)
         {
             Program.UndoBuffer.Changed -= UpdateToolbarUndoButtons;
+            Program.UndoBuffer.ActionUndone -= OnUndoOrRedoAction;
+            Program.UndoBuffer.ActionRedone -= OnUndoOrRedoAction;
             if (undoBoxChangedHandler != null)
             {
                 Program.UndoBuffer.Changed -= undoBoxChangedHandler;
@@ -255,6 +262,8 @@ public partial class MainForm : Form, IViewportHost
             loggerBox = null;
         }
     }
+
+    private void OnUndoOrRedoAction(Undo.MultiAction _) => gizmoManager?.InvalidatePlacementCache();
 
     private void MainForm_DragEnter(object sender, DragEventArgs e)
     {
