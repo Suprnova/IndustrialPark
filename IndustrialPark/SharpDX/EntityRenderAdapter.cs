@@ -194,16 +194,28 @@ public class EntityRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
         return Create(driver, activeAssetRenderer, archiveContext);
     }
 
-    public virtual Matrix LocalWorld(SharpRenderer renderer = null)
+    protected bool TryBeginDriverTraversal(ref HashSet<uint> visited)
     {
-        if (MovementPreview && driver != null)
+        if (driver == null)
+            return false;
+
+        visited ??= new HashSet<uint>();
+        visited.Add(entity.assetID);
+        return !visited.Contains(driver.assetID);
+    }
+
+    public Matrix LocalWorld(SharpRenderer renderer = null) => LocalWorld(renderer, null);
+
+    protected internal virtual Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited)
+    {
+        if (MovementPreview && TryBeginDriverTraversal(ref visited))
         {
             var driverAdapter = ResolveDriverAdapter(renderer);
             return Matrix.Scaling(entity.ScaleVector)
                 * Matrix.RotationYawPitchRoll(entity.YawRadians, entity.PitchRadians, entity.RollRadians)
                 * Matrix.Translation(entity.PositionVector - driver.PositionVector)
                 * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
-                * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer)));
+                * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
         }
 
         return world;
@@ -283,11 +295,11 @@ public class MotionEntityRenderAdapter : EntityRenderAdapter
 
     public override Matrix PlatLocalRotation() => motionEntity.Motion?.PlatLocalRotation() ?? Matrix.Identity;
 
-    public override Matrix LocalWorld(SharpRenderer renderer = null)
+    protected internal override Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited)
     {
         if (MovementPreview)
         {
-            if (driver != null)
+            if (TryBeginDriverTraversal(ref visited))
             {
                 var driverAdapter = ResolveDriverAdapter(renderer);
                 return Matrix.Scaling(entity.ScaleVector)
@@ -295,7 +307,7 @@ public class MotionEntityRenderAdapter : EntityRenderAdapter
                     * Matrix.RotationYawPitchRoll(entity.YawRadians, entity.PitchRadians, entity.RollRadians)
                     * Matrix.Translation(entity.PositionVector - new Vector3(driver.PositionX, driver.PositionY, driver.PositionZ))
                     * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
-                    * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer)));
+                    * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
             }
 
             if (motionEntity.Motion is Motion_ExtendRetract)
@@ -344,7 +356,7 @@ public sealed class PlatEntityRenderAdapter : MotionEntityRenderAdapter
         base.ResetMovementPreview();
     }
 
-    public override Matrix LocalWorld(SharpRenderer renderer = null)
+    protected internal override Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited)
     {
         if (MovementPreview)
         {
@@ -354,7 +366,7 @@ public sealed class PlatEntityRenderAdapter : MotionEntityRenderAdapter
                 if (!skyBoxUseY)
                     skyTranslation.Y = plat.PositionY;
 
-                return base.LocalWorld(renderer) * Matrix.Translation(-plat.PositionVector) * Matrix.Translation(skyTranslation);
+                return base.LocalWorld(renderer, visited) * Matrix.Translation(-plat.PositionVector) * Matrix.Translation(skyTranslation);
             }
 
             if (plat.PlatformType == PlatType.MovePoint)
@@ -362,7 +374,7 @@ public sealed class PlatEntityRenderAdapter : MotionEntityRenderAdapter
                     * Matrix.RotationYawPitchRoll(plat.YawRadians, plat.PitchRadians, plat.RollRadians)
                     * PlatLocalTranslation();
 
-            return base.LocalWorld(renderer);
+            return base.LocalWorld(renderer, visited);
         }
 
         return world;
@@ -434,18 +446,18 @@ public sealed class PickupEntityRenderAdapter : EntityRenderAdapter
     public override Matrix PlatLocalRotation() =>
         Matrix.RotationY((float)localFrameCounter * MathUtil.Pi / 60f);
 
-    public override Matrix LocalWorld(SharpRenderer renderer = null)
+    protected internal override Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited)
     {
         if (MovementPreview)
         {
-            if (driver != null)
+            if (TryBeginDriverTraversal(ref visited))
             {
                 var driverAdapter = ResolveDriverAdapter(renderer);
                 return PlatLocalRotation() * Matrix.Scaling(pkup.ScaleVector)
                     * Matrix.RotationYawPitchRoll(pkup.YawRadians, pkup.PitchRadians, pkup.RollRadians)
                     * Matrix.Translation(pkup.PositionVector - new Vector3(driver.PositionX, driver.PositionY, driver.PositionZ))
                     * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
-                    * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer)));
+                    * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
             }
 
             return PlatLocalRotation()
@@ -529,7 +541,7 @@ public sealed class VilEntityRenderAdapter : EntityRenderAdapter
             renderer.DrawCube(LocalWorld(renderer), vil.isSelected);
     }
 
-    public override Matrix LocalWorld(SharpRenderer renderer = null)
+    protected internal override Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited)
     {
         if (MovementPreview && vil.MovePoint != 0)
         {
@@ -545,7 +557,7 @@ public sealed class VilEntityRenderAdapter : EntityRenderAdapter
             }
         }
 
-        return base.LocalWorld(renderer);
+        return base.LocalWorld(renderer, visited);
     }
 
     private AssetMVPT FindMVPT(out bool found)
@@ -558,7 +570,7 @@ public sealed class VilEntityRenderAdapter : EntityRenderAdapter
         return null;
     }
 
-    private static AssetMVPT FindMVPTWithRadius(IArchiveContext context, AssetMVPT mvpt, out bool found, List<uint> visited)
+    internal static AssetMVPT FindMVPTWithRadius(IArchiveContext context, AssetMVPT mvpt, out bool found, List<uint> visited)
     {
         if (mvpt != null)
         {
@@ -567,12 +579,17 @@ public sealed class VilEntityRenderAdapter : EntityRenderAdapter
                 found = true;
                 return mvpt;
             }
-            foreach (AssetID assetID in mvpt.NextMovePoints)
+            if (mvpt.NextMovePoints != null)
             {
-                if (context.TryGetAsset<AssetMVPT>(assetID, out var nextMvpt) && !visited.Contains(nextMvpt.assetID))
+                foreach (AssetID assetID in mvpt.NextMovePoints)
                 {
-                    visited.Add(nextMvpt.assetID);
-                    return FindMVPTWithRadius(context, nextMvpt, out found, visited);
+                    if (context.TryGetAsset<AssetMVPT>(assetID, out var nextMvpt) && !visited.Contains(nextMvpt.assetID))
+                    {
+                        visited.Add(nextMvpt.assetID);
+                        var result = FindMVPTWithRadius(context, nextMvpt, out found, visited);
+                        if (found)
+                            return result;
+                    }
                 }
             }
         }

@@ -207,10 +207,16 @@ public sealed class WidgetMeshRenderer : IDisposable
     }
 #endif
 
+    internal static Vector4 ResolveWidgetColor(Vector4 selectedColor, Vector4 normalColor, float widgetAlpha, bool isSelected, Vector4? color = null)
+    {
+        var widgetColor = isSelected ? selectedColor : (color ?? normalColor);
+        widgetColor.W = widgetAlpha - (isSelected ? 0.1f : 0);
+        return widgetColor;
+    }
+
     public void DrawCube(SharpRenderer renderer, Matrix world, bool isSelected, float multiplier = 0.5f, Vector4? color = null)
     {
-        var widgetColor = color ?? (isSelected ? renderer.selectedColor : renderer.normalColor);
-        widgetColor.W = renderer.WidgetAlpha - (isSelected ? 0.1f : 0);
+        var widgetColor = ResolveWidgetColor(renderer.selectedColor, renderer.normalColor, renderer.WidgetAlpha, isSelected, color);
 
         DrawWidgetMesh(
             renderer,
@@ -221,8 +227,7 @@ public sealed class WidgetMeshRenderer : IDisposable
 
     public void DrawPyramid(SharpRenderer renderer, Matrix world, bool isSelected, float multiplier = 0.5f, Vector4? color = null)
     {
-        var widgetColor = isSelected ? renderer.selectedColor : (color ?? renderer.normalColor);
-        widgetColor.W = renderer.WidgetAlpha - (isSelected ? 0.1f : 0);
+        var widgetColor = ResolveWidgetColor(renderer.selectedColor, renderer.normalColor, renderer.WidgetAlpha, isSelected, color);
 
         DrawWidgetMesh(
             renderer,

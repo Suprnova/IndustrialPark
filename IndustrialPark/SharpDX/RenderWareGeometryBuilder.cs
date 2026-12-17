@@ -5,6 +5,7 @@ using SharpDX;
 using SharpDX.Direct3D11;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 
 namespace IndustrialPark;
@@ -70,7 +71,7 @@ public sealed class RenderWareGeometryBuilder
             AddPlane(device, pl, materialList, w);
         }
         else
-            throw new Exception();
+            throw new InvalidDataException($"Unsupported RenderWare plane sector left child section: {planeSection.leftSection?.GetType().Name ?? "null"}.");
 
         if (planeSection.rightSection is AtomicSector_0009 ar)
         {
@@ -81,7 +82,7 @@ public sealed class RenderWareGeometryBuilder
             AddPlane(device, pr, materialList, w);
         }
         else
-            throw new Exception();
+            throw new InvalidDataException($"Unsupported RenderWare plane sector right child section: {planeSection.rightSection?.GetType().Name ?? "null"}.");
     }
 
     private void AddAtomic(SharpDevice device, AtomicSector_0009 atomicSector, List<Material_0007> materialList, World_000B world)
@@ -416,11 +417,21 @@ public sealed class RenderWareGeometryBuilder
         else if (nativeps2 != null)
             AddPS2NativeData(device, extension, materialStream, transformMatrix, nativeps2, geo);
         else
-            throw new Exception();
+            throw new InvalidDataException("RenderWare native data section did not contain supported GameCube or PS2 native geometry data.");
+    }
+
+    internal static Material_0007 GetMaterialAt(List<Material_0007> materialStream, int materialIndex, string context)
+    {
+        if (materialStream == null || materialStream.Count == 0)
+            throw new InvalidDataException($"RenderWare {context} has no materials (material stream is null or empty).");
+        if (materialIndex < 0 || materialIndex >= materialStream.Count)
+            throw new InvalidDataException($"RenderWare {context} references out-of-range material index {materialIndex} (material count: {materialStream.Count}).");
+        return materialStream[materialIndex];
     }
 
     public void AddPS2NativeData(SharpDevice device, Extension_0003 extension, List<Material_0007> materialStream, Matrix transformMatrix, NativeDataPS2 nativeps2, RWSection geo)
     {
+        Material_0007 material = GetMaterialAt(materialStream, 0, "PS2 native data");
         int vertexStart = _model.vertexListG.Count;
         int triangleStart = _model.triangleList.Count;
 
@@ -471,15 +482,15 @@ public sealed class RenderWareGeometryBuilder
             }
         }
 
-        var (dualTexture, jspDualTexture) = GetDualTextureEffects(materialStream[0]);
+        var (dualTexture, jspDualTexture) = GetDualTextureEffects(material);
         subSetList.Add(new SharpSubSet(
             previousAmount,
             vertexList.Count - previousAmount,
-            _textureProvider?.GetTextureFromDictionary(materialStream[0]),
-            modulateMaterialColor && materialStream[0] != null && (geo is not World_000B || materialStream[0].texture != null) ? ((AssetColor)materialStream[0].materialStruct.color).ToVector4() : Vector4.One,
-            materialStream[0]?.texture?.DiffuseTextureName ?? DefaultTexture,
-            materialStream[0]?.materialStruct.diffuse ?? 1f,
-            materialStream[0]?.materialStruct.ambient ?? 1f,
+            _textureProvider?.GetTextureFromDictionary(material),
+            modulateMaterialColor && material != null && (geo is not World_000B || material.texture != null) ? ((AssetColor)material.materialStruct.color).ToVector4() : Vector4.One,
+            material?.texture?.DiffuseTextureName ?? DefaultTexture,
+            material?.materialStruct.diffuse ?? 1f,
+            material?.materialStruct.ambient ?? 1f,
             usePrelight,
             useLights)
         {
@@ -662,7 +673,7 @@ public sealed class RenderWareGeometryBuilder
                 subsetVertexCount,
                 triangleIndexOffset);
 
-            Material_0007 material = materialStream[materialIndex];
+            Material_0007 material = GetMaterialAt(materialStream, materialIndex, "GameCube native data");
             var (dualTexture, jspDualTexture) = GetDualTextureEffects(material);
             string lightmapName = GetJspLightmapName(material, hasLightmapCoords);
             subSetList.Add(new SharpSubSet(

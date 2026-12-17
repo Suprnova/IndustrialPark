@@ -174,8 +174,8 @@ public class RenderableDynaRenderAdapter : IAssetRenderAdapter, IAssetPickAdapte
     public bool IsUIAsset => false;
     public Matrix World => world;
 
-    protected virtual List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.cubeVertices;
-    protected virtual List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.cubeTriangles;
+    protected internal virtual List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.cubeVertices;
+    protected internal virtual List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.cubeTriangles;
 
     public virtual void CalculateTransformation(SharpRenderer renderer)
     {
@@ -265,8 +265,8 @@ public sealed class DynaPyramidRenderAdapter : DynaRotatableCubeRenderAdapter
     {
     }
 
-    protected override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.pyramidVertices;
-    protected override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.pyramidTriangles;
+    protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.pyramidVertices;
+    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.pyramidTriangles;
     public override void Draw(SharpRenderer renderer) => renderer.DrawPyramid(world, dyna.isSelected);
 }
 
@@ -277,8 +277,8 @@ public sealed class DynaOrientedPyramidRenderAdapter : DynaRotatableCubeRenderAd
     {
     }
 
-    protected override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.pyramidVertices;
-    protected override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.pyramidTriangles;
+    protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.pyramidVertices;
+    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.pyramidTriangles;
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {
@@ -305,6 +305,9 @@ public sealed class DynaPointerRenderAdapter : RenderableDynaRenderAdapter
         this.pointer = pointer;
     }
 
+    protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.pyramidVertices;
+    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.pyramidTriangles;
+
     public override void CalculateTransformation(SharpRenderer renderer)
     {
         world = Matrix.RotationYawPitchRoll(
@@ -329,8 +332,8 @@ public sealed class DynaEffectLightRenderAdapter : RenderableDynaRenderAdapter
     }
 
     public override bool IsWidget => true;
-    protected override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.sphereVertices;
-    protected override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.sphereTriangles;
+    protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.sphereVertices;
+    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.sphereTriangles;
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {
@@ -353,8 +356,8 @@ public sealed class DynaScreenWarpRenderAdapter : RenderableDynaRenderAdapter
     }
 
     public override bool IsWidget => true;
-    protected override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.sphereVertices;
-    protected override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.sphereTriangles;
+    protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.sphereVertices;
+    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.sphereTriangles;
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {
@@ -378,8 +381,8 @@ public sealed class DynaRumbleSphereRenderAdapter : RenderableDynaRenderAdapter
         this.rumble = rumble;
     }
 
-    protected override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.sphereVertices;
-    protected override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.sphereTriangles;
+    protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.sphereVertices;
+    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.sphereTriangles;
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {
@@ -403,10 +406,10 @@ public sealed class DynaLightningRenderAdapter : RenderableDynaRenderAdapter
         this.lightning = lightning;
     }
 
-    protected override List<Vector3> GetVertexSource(SharpRenderer renderer) =>
+    protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer) =>
         lightning.SimpleObject1 == 0 ? renderer?.cubeVertices : new List<Vector3>();
 
-    protected override List<Triangle> GetTriangleSource(SharpRenderer renderer) =>
+    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) =>
         lightning.SimpleObject1 == 0 ? renderer?.cubeTriangles : new List<Triangle>();
 
     public override void CalculateTransformation(SharpRenderer renderer)
@@ -438,13 +441,13 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
         this.ring = ring;
     }
 
-    protected override List<Vector3> GetVertexSource(SharpRenderer renderer)
+    protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer)
     {
         var model = renderer?.Assets?.GetModelFromRenderingDictionary(DynaGObjectRingControl.RingModelAssetID);
         return model?.vertexListG ?? renderer?.cubeVertices;
     }
 
-    protected override List<Triangle> GetTriangleSource(SharpRenderer renderer)
+    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer)
     {
         var model = renderer?.Assets?.GetModelFromRenderingDictionary(DynaGObjectRingControl.RingModelAssetID);
         return model?.triangleList ?? renderer?.cubeTriangles;
@@ -557,15 +560,23 @@ public sealed class DynaInPickupRenderAdapter : RenderableDynaRenderAdapter
 
     public override bool ShouldDraw(SharpRenderer renderer)
     {
+        if (inPickup.isSelected)
+            return true;
+        if (inPickup.isInvisible)
+            return false;
+        if (renderer?.Visibility?.IsHidden(inPickup.Type) ?? false)
+            return false;
         if (renderer?.SceneState?.RenderBasedOnLodt ?? false)
         {
             if (AssetTPIK.tpikEntries.TryGetValue(inPickup.PickupHash, out var tpikEntry))
             {
-                if (GetDistanceFrom(renderer.Camera.Position) < renderer.SceneState.GetMaxDistance(tpikEntry.Model))
-                    return renderer.frustum.Intersects(ref boundingBox);
+                if (GetDistanceFrom(renderer.Camera.Position) > renderer.SceneState.GetMaxDistance(tpikEntry.Model))
+                    return false;
             }
-
-            return base.ShouldDraw(renderer);
+            else if (GetDistanceFrom(renderer.Camera.Position) > SharpRenderer.DefaultLODTDistance)
+            {
+                return false;
+            }
         }
 
         return renderer.frustum.Intersects(ref boundingBox);
@@ -606,13 +617,13 @@ public sealed class DynaTeleportRenderAdapter : RenderableDynaRenderAdapter
         this.teleport = teleport;
     }
 
-    protected override List<Vector3> GetVertexSource(SharpRenderer renderer)
+    protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer)
     {
         var model = renderer?.Assets?.GetModelFromRenderingDictionary(ModelAssetId);
         return model?.vertexListG ?? renderer?.pyramidVertices;
     }
 
-    protected override List<Triangle> GetTriangleSource(SharpRenderer renderer)
+    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer)
     {
         var model = renderer?.Assets?.GetModelFromRenderingDictionary(ModelAssetId);
         return model?.triangleList ?? renderer?.pyramidTriangles;
@@ -647,13 +658,13 @@ public sealed class DynaFreezableObjectRenderAdapter : RenderableDynaRenderAdapt
         this.freezable = freezable;
     }
 
-    protected override List<Vector3> GetVertexSource(SharpRenderer renderer)
+    protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer)
     {
         var model = renderer?.Assets?.GetModelFromRenderingDictionary(freezable.Model);
         return model?.vertexListG ?? renderer?.cubeVertices;
     }
 
-    protected override List<Triangle> GetTriangleSource(SharpRenderer renderer)
+    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer)
     {
         var model = renderer?.Assets?.GetModelFromRenderingDictionary(freezable.Model);
         return model?.triangleList ?? renderer?.cubeTriangles;
@@ -679,13 +690,13 @@ public sealed class DynaSwitchLeverRenderAdapter : DynaRotatableCubeRenderAdapte
         this.lever = lever;
     }
 
-    protected override List<Vector3> GetVertexSource(SharpRenderer renderer)
+    protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer)
     {
         var model = renderer?.Assets?.GetModelFromRenderingDictionary(lever.Model);
         return model?.vertexListG ?? renderer?.pyramidVertices;
     }
 
-    protected override List<Triangle> GetTriangleSource(SharpRenderer renderer)
+    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer)
     {
         var model = renderer?.Assets?.GetModelFromRenderingDictionary(lever.Model);
         return model?.triangleList ?? renderer?.pyramidTriangles;
@@ -711,13 +722,13 @@ public sealed class DynaSpringBoardRenderAdapter : DynaRotatableCubeRenderAdapte
         this.springBoard = springBoard;
     }
 
-    protected override List<Vector3> GetVertexSource(SharpRenderer renderer)
+    protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer)
     {
         var model = renderer?.Assets?.GetModelFromRenderingDictionary(springBoard.ModelID);
         return model?.vertexListG ?? renderer?.pyramidVertices;
     }
 
-    protected override List<Triangle> GetTriangleSource(SharpRenderer renderer)
+    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer)
     {
         var model = renderer?.Assets?.GetModelFromRenderingDictionary(springBoard.ModelID);
         return model?.triangleList ?? renderer?.pyramidTriangles;
@@ -757,6 +768,6 @@ public sealed class DynaSpringBoardRenderAdapter : DynaRotatableCubeRenderAdapte
         if (modelAdapter != null)
             modelAdapter.Draw(renderer, world, Vector4.One, Vector3.Zero, springBoard.isSelected);
         else
-            renderer.DrawCube(world, springBoard.isSelected);
+            renderer.DrawPyramid(world, springBoard.isSelected);
     }
 }
