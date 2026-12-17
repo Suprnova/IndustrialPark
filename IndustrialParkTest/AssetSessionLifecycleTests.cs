@@ -407,7 +407,7 @@ public class AssetSessionLifecycleTests : IDisposable
 
             // 2. Legacy-backed asset
             var legacyText = new AssetTEXT("legacy_blob") { Text = "legacy_payload" };
-            byte[] legacyBytes = legacyText.Serialize(HipHopFile.Endianness.Little);
+            byte[] legacyBytes = legacyText.Serialize(Endianness.Little);
             archive.AddNewAsset(legacyText, layer);
 
             // 3. Custom FourCC asset
@@ -456,7 +456,7 @@ public class AssetSessionLifecycleTests : IDisposable
             int l0 = archive.AddLayer(LayerType.Default);
             archive.RenameLayer(l0, "FirstLayer");
             var asset1 = new AssetTEXT("a1") { Text = "legacy_save_text" };
-            byte[] expectedAsset1Bytes = asset1.Serialize(HipHopFile.Endianness.Little);
+            byte[] expectedAsset1Bytes = asset1.Serialize(Endianness.Little);
             archive.AddNewAsset(asset1, l0);
 
             // 1. LegacySave = true omits HIPB block
@@ -496,6 +496,7 @@ public class AssetSessionLifecycleTests : IDisposable
     {
         // 1. Create a standard archive and save it
         string seedPath = Path.Combine(directory, "seed.hip");
+        byte[] expectedSeedBytes;
         var seed = new Archive(
             Platform.PlayStation2,
             GameVersion.BFBB,
@@ -508,7 +509,7 @@ public class AssetSessionLifecycleTests : IDisposable
         {
             int layer = seed.AddLayer(LayerType.Default);
             var seedText = new AssetTEXT("seed_text") { Text = "auto_layers_seed" };
-            byte[] expectedSeedBytes = seedText.Serialize(HipHopFile.Endianness.Little);
+            expectedSeedBytes = seedText.Serialize(Endianness.Little);
             seed.AddNewAsset(seedText, layer);
             seed.Save(seedPath);
 
@@ -544,7 +545,7 @@ public class AssetSessionLifecycleTests : IDisposable
             var reloaded = ArchiveContainerAdapter.Default.Load(randomizedPath);
             Assert.Equal(1, reloaded.Hipb.HasNoLayers);
             var reloadedAsset = Assert.Single(reloaded.Assets);
-            Assert.Equal(new AssetTEXT("seed_text") { Text = "auto_layers_seed" }.Serialize(HipHopFile.Endianness.Little), reloadedAsset.Data);
+            Assert.Equal(expectedSeedBytes, reloadedAsset.Data);
         }
         finally
         {
