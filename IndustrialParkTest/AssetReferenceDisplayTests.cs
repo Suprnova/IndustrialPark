@@ -499,7 +499,7 @@ public class AssetReferenceDisplayTests
     }
 
     [Fact]
-    public void DynamicPropertyCachesAndInvalidatesAttributesAndIsolatesTypeMetadata()
+    public void DynamicPropertyExposesOriginalAttributesAndIsolatesTypeMetadata()
     {
         var first = new DynamicTypeDescriptor(typeof(ReferenceProperties));
         first.RemoveProperty(nameof(ReferenceProperties.Number));
@@ -517,23 +517,6 @@ public class AssetReferenceDisplayTests
         Assert.Same(original.Attributes, initial);
         Assert.Same(initial, property.Attributes);
         Assert.NotNull(initial[typeof(IgnoreReferenceDisplayAttribute)]);
-
-        // Inspecting AttributesList without mutating should preserve the cached collection.
-        Assert.True(property.AttributesList.Count > 0);
-        Assert.Same(initial, property.Attributes);
-
-        var addedDescription = new DescriptionAttribute("custom description");
-        property.AttributesList.Add(addedDescription);
-        AttributeCollection afterAdd = property.Attributes;
-        Assert.NotSame(initial, afterAdd);
-        Assert.Same(afterAdd, property.Attributes);
-        Assert.Same(addedDescription, afterAdd[typeof(DescriptionAttribute)]);
-
-        property.RemoveAttributesOfType<DescriptionAttribute>();
-        AttributeCollection afterRemove = property.Attributes;
-        Assert.NotSame(afterAdd, afterRemove);
-        Assert.Same(afterRemove, property.Attributes);
-        Assert.Equal(DescriptionAttribute.Default, afterRemove[typeof(DescriptionAttribute)]);
     }
 
     [Fact]

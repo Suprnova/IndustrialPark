@@ -9,7 +9,34 @@ namespace IndustrialPark.Assets
 
         public AssetWithMotion(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader) { }
 
-        public DynamicTypeDescriptor MotionDescriptor => DynamicTypeDescriptor.Create(Motion);
-        public Motion Motion { get; set; }
+        private Motion _motion;
+        private DynamicTypeDescriptor _motionDescriptor;
+
+        public DynamicTypeDescriptor MotionDescriptor
+        {
+            get
+            {
+                if (_motion == null)
+                    return null;
+
+                if (_motionDescriptor == null || !ReferenceEquals(_motionDescriptor.Component, _motion))
+                    _motionDescriptor = DynamicTypeDescriptor.Create(_motion);
+
+                return _motionDescriptor;
+            }
+        }
+
+        public Motion Motion
+        {
+            get => _motion;
+            set
+            {
+                if (!ReferenceEquals(_motion, value))
+                {
+                    _motion = value;
+                    _motionDescriptor = null;
+                }
+            }
+        }
     }
 }
