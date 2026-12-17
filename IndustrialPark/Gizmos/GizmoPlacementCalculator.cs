@@ -1,34 +1,49 @@
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace IndustrialPark.Gizmos;
 
 public sealed class GizmoPlacementCalculator
 {
     private readonly IRenderContext renderContext;
+    private readonly IAssetTransformAdapterFactory transformAdapterFactory;
     private readonly PositionGizmo[] positionGizmos;
     private readonly BoxTrigPositionGizmo[] triggerPositionGizmos;
     private readonly RotationGizmo[] rotationGizmos;
     private readonly ScaleGizmo[] scaleGizmos;
 
-    private readonly List<Asset> selectedAssets = [];
-    private readonly List<IPositionableAsset> selectedClickableAssets = [];
-    private readonly List<IRotatableAsset> selectedRotatableAssets = [];
-    private readonly List<IScalableAsset> selectedScalableAssets = [];
-    private readonly List<AssetCAM> selectedCameras = [];
-    private readonly List<AssetVOLU> selectedVolumes = [];
+    private readonly List<AssetHost> selectedHosts = [];
+    private readonly List<IAssetTransformAdapter> selectedTargets = [];
+    private readonly List<IAssetTransformAdapter> selectedMovableTargets = [];
+    private readonly List<IAssetTransformAdapter> selectedRotatableTargets = [];
+    private readonly List<IAssetTransformAdapter> selectedScalableTargets = [];
+    private readonly List<IAssetTransformAdapter> selectedCameraTargets = [];
+    private readonly List<IAssetTransformAdapter> selectedBoxBoundTargets = [];
 
-    public IReadOnlyList<Asset> SelectedAssets => selectedAssets;
-    public IReadOnlyList<IPositionableAsset> SelectedClickableAssets => selectedClickableAssets;
-    public IReadOnlyList<IRotatableAsset> SelectedRotatableAssets => selectedRotatableAssets;
-    public IReadOnlyList<IScalableAsset> SelectedScalableAssets => selectedScalableAssets;
-    public IReadOnlyList<AssetCAM> SelectedCameras => selectedCameras;
-    public IReadOnlyList<AssetVOLU> SelectedVolumes => selectedVolumes;
+    public IReadOnlyList<AssetHost> SelectedHosts => selectedHosts;
+    public IReadOnlyList<IAssetTransformAdapter> SelectedTargets => selectedTargets;
+    public IReadOnlyList<IAssetTransformAdapter> SelectedMovableTargets => selectedMovableTargets;
+    public IReadOnlyList<IAssetTransformAdapter> SelectedRotatableTargets => selectedRotatableTargets;
+    public IReadOnlyList<IAssetTransformAdapter> SelectedScalableTargets => selectedScalableTargets;
+    public IReadOnlyList<IAssetTransformAdapter> SelectedCameraTargets => selectedCameraTargets;
+    public IReadOnlyList<IAssetTransformAdapter> SelectedBoxBoundTargets => selectedBoxBoundTargets;
+
+    // Legacy projection properties preserved for backward compatibility with existing callers/tests.
+    public IReadOnlyList<Asset> SelectedAssets => selectedHosts.Select(h => h.LegacyAsset).Where(a => a != null).ToList();
+    public IReadOnlyList<IPositionableAsset> SelectedClickableAssets => selectedHosts.Select(h => h.LegacyAsset).OfType<IPositionableAsset>().ToList();
+    public IReadOnlyList<IRotatableAsset> SelectedRotatableAssets => selectedHosts.Select(h => h.LegacyAsset).OfType<IRotatableAsset>().ToList();
+    public IReadOnlyList<IScalableAsset> SelectedScalableAssets => selectedHosts.Select(h => h.LegacyAsset).OfType<IScalableAsset>().ToList();
+    public IReadOnlyList<AssetCAM> SelectedCameras => selectedHosts.Select(h => h.LegacyAsset).OfType<AssetCAM>().ToList();
+    public IReadOnlyList<AssetVOLU> SelectedVolumes => selectedHosts.Select(h => h.LegacyAsset).OfType<AssetVOLU>().ToList();
 
     public bool IsTriggerGizmo { get; private set; }
 
-    public GizmoPlacementCalculator(IRenderContext renderContext = null)
+    public GizmoPlacementCalculator(
+        IRenderContext renderContext = null,
+        IAssetTransformAdapterFactory transformAdapterFactory = null)
         : this(
             [
                 new PositionGizmo(GizmoType.X, renderContext),
@@ -54,7 +69,8 @@ public sealed class GizmoPlacementCalculator
                 new ScaleGizmo(GizmoType.ScaleZ, renderContext),
                 new ScaleGizmo(GizmoType.ScaleAll, renderContext)
             ],
-            renderContext)
+            renderContext,
+            transformAdapterFactory)
     {
     }
 
@@ -63,45 +79,67 @@ public sealed class GizmoPlacementCalculator
         BoxTrigPositionGizmo[] triggerPositionGizmos,
         RotationGizmo[] rotationGizmos,
         ScaleGizmo[] scaleGizmos,
-        IRenderContext renderContext = null)
+        IRenderContext renderContext = null,
+        IAssetTransformAdapterFactory transformAdapterFactory = null)
     {
         this.renderContext = renderContext;
+        this.transformAdapterFactory = transformAdapterFactory ?? DefaultAssetTransformAdapterFactory.Instance;
         this.positionGizmos = positionGizmos;
         this.triggerPositionGizmos = triggerPositionGizmos;
         this.rotationGizmos = rotationGizmos;
         this.scaleGizmos = scaleGizmos;
     }
 
-    public void RefreshSelectedAssets(IEnumerable<Asset> assets)
+    public void RefreshSelectedHosts(IEnumerable<AssetHost> hosts)
     {
-        selectedAssets.Clear();
-        selectedClickableAssets.Clear();
-        selectedRotatableAssets.Clear();
-        selectedScalableAssets.Clear();
-        selectedCameras.Clear();
-        selectedVolumes.Clear();
+        selectedHosts.Clear();
+        selectedTargets.Clear();
+        selectedMovableTargets.Clear();
+        selectedRotatableTargets.Clear();
+        selectedScalableTargets.Clear();
+        selectedCameraTargets.Clear();
+        selectedBoxBoundTargets.Clear();
 
-        if (assets == null)
+        if (hosts == null)
             return;
 
-        foreach (var asset in assets)
+        foreach (var host in hosts)
         {
-            if (asset == null)
+            if (host == null)
                 continue;
 
-            selectedAssets.Add(asset);
+            selectedHosts.Add(host);
 
-            if (asset is IPositionableAsset clickable)
-                selectedClickableAssets.Add(clickable);
-            if (asset is IRotatableAsset rotatable)
-                selectedRotatableAssets.Add(rotatable);
-            if (asset is IScalableAsset scalable)
-                selectedScalableAssets.Add(scalable);
-            if (asset is AssetCAM cam)
-                selectedCameras.Add(cam);
-            if (asset is AssetVOLU volu)
-                selectedVolumes.Add(volu);
+            var adapter = transformAdapterFactory.CreateTransformAdapter(host);
+            if (adapter == null)
+                continue;
+
+            selectedTargets.Add(adapter);
+
+            if (adapter.CanMove)
+                selectedMovableTargets.Add(adapter);
+            if (adapter.CanRotate)
+                selectedRotatableTargets.Add(adapter);
+            if (adapter.CanScale)
+                selectedScalableTargets.Add(adapter);
+            if (adapter.IsCamera)
+                selectedCameraTargets.Add(adapter);
+            if (adapter.HasBoxBounds)
+                selectedBoxBoundTargets.Add(adapter);
         }
+    }
+
+    public void RefreshSelectedAssets(IEnumerable<Asset> assets)
+    {
+        if (assets == null)
+        {
+            RefreshSelectedHosts(null);
+            return;
+        }
+
+        RefreshSelectedHosts(assets
+            .Where(a => a != null)
+            .Select(a => AssetHost.FromLegacy(a, Platform.GameCube, a.alignment)));
     }
 
     public GizmoBase[] UpdateActiveGizmos(GizmoMode mode, Vector3 cameraPosition, out bool sortByCameraDistance)
@@ -152,68 +190,50 @@ public sealed class GizmoPlacementCalculator
         return result;
     }
 
-    public static bool CanUsePositionGizmo(IPositionableAsset asset) => asset switch
-    {
-        AssetDTRK or AssetGRSM or AssetNGMS => false,
-        AssetSFX sfx => sfx.PlayIn3D && (!sfx.UseAttach || sfx.GetAttach?.Invoke(sfx.Attach) is not IPositionableAsset),
-        _ => true,
-    };
-
-    public static bool CanUseScaleGizmo(IScalableAsset asset) => asset switch
-    {
-        AssetSFX sfx => sfx.PlayIn3D,
-        _ => true,
-    };
-
     public static Matrix GetRotationMatrix(float yaw, float pitch, float roll) =>
         Matrix.RotationYawPitchRoll(
             MathUtil.DegreesToRadians(yaw),
             MathUtil.DegreesToRadians(pitch),
             MathUtil.DegreesToRadians(roll));
 
-    private BoundingBox GetAssetBoundingBox(IPositionableAsset asset)
+    private BoundingBox GetAssetBoundingBox(IAssetTransformAdapter target)
     {
-        if (renderContext is SharpRenderer sr && sr.Assets != null && sr.Assets.TryGetBoundingBox(asset.assetID, out BoundingBox box))
+        if (renderContext is SharpRenderer sr && sr.Assets != null && sr.Assets.TryGetBoundingBox(target.AssetID, out BoundingBox box))
             return box;
-        if (asset is IClickableAsset clickable)
-            return clickable.GetBoundingBox();
-        if (asset is IVolumeAsset volume)
-            return volume.GetBoundingBox();
 
-        var pos = new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ);
-        return new BoundingBox(pos - new Vector3(0.5f), pos + new Vector3(0.5f));
+        return target.GetFallbackBoundingBox();
     }
 
     private GizmoBase[] UpdatePositionGizmos(Vector3 cameraPosition)
     {
-        int clickableCount = 0;
-        IPositionableAsset firstClickable = null;
+        int movableCount = 0;
+        IAssetTransformAdapter firstMovable = null;
         BoundingBox boundingBox = default;
 
-        for (int i = 0; i < selectedClickableAssets.Count; i++)
+        for (int i = 0; i < selectedMovableTargets.Count; i++)
         {
-            var asset = selectedClickableAssets[i];
-            if (!CanUsePositionGizmo(asset))
+            var target = selectedMovableTargets[i];
+            if (!target.CanMove)
                 continue;
 
-            if (clickableCount == 0)
+            if (movableCount == 0)
             {
-                firstClickable = asset;
-                boundingBox = GetAssetBoundingBox(asset);
+                firstMovable = target;
+                boundingBox = GetAssetBoundingBox(target);
             }
             else
             {
-                boundingBox = BoundingBox.Merge(boundingBox, GetAssetBoundingBox(asset));
+                boundingBox = BoundingBox.Merge(boundingBox, GetAssetBoundingBox(target));
             }
-            clickableCount++;
+            movableCount++;
         }
 
-        if (clickableCount == 0)
+        if (movableCount == 0)
             return null;
 
-        var gizmoPosition = clickableCount > 1
+        var gizmoPosition = movableCount > 1
             ? boundingBox.Center
-            : new Vector3(firstClickable.PositionX, firstClickable.PositionY, firstClickable.PositionZ);
+            : firstMovable.Position;
         float distance = Vector3.Distance(cameraPosition, gizmoPosition);
 
         for (int i = 0; i < positionGizmos.Length; i++)
@@ -228,20 +248,20 @@ public sealed class GizmoPlacementCalculator
         Vector3 gizmoPosition;
         Matrix gizmoRotation;
 
-        if (selectedCameras.Count != 0)
+        if (selectedCameraTargets.Count != 0)
         {
-            var asset = selectedCameras[0];
-            gizmoRotation = asset.GetCameraRotationMatrix();
-            gizmoPosition = new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ);
+            var target = selectedCameraTargets[0];
+            gizmoRotation = target.GetRotationMatrix();
+            gizmoPosition = target.Position;
         }
         else
         {
-            if (selectedRotatableAssets.Count == 0)
+            if (selectedRotatableTargets.Count == 0)
                 return null;
 
-            var asset = selectedRotatableAssets[0];
-            gizmoRotation = GetRotationMatrix(asset.Yaw, asset.Pitch, asset.Roll);
-            gizmoPosition = new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ);
+            var target = selectedRotatableTargets[0];
+            gizmoRotation = target.GetRotationMatrix();
+            gizmoPosition = target.Position;
         }
 
         float distance = Vector3.Distance(cameraPosition, gizmoPosition);
@@ -259,42 +279,25 @@ public sealed class GizmoPlacementCalculator
 
         // Resolve a single consistent primary target in selection order so center
         // and rotation always belong to the same entity.
-        for (int i = 0; i < selectedAssets.Count; i++)
+        for (int i = 0; i < selectedTargets.Count; i++)
         {
-            var asset = selectedAssets[i];
+            var target = selectedTargets[i];
 
-            if (asset is AssetVOLU { VolumeShape: VolumeBox volumeBox })
+            if (target.HasBoxBounds)
             {
                 IsTriggerGizmo = true;
-                Vector3 gizmoPosition = volumeBox.GetBoundingBox().Center;
+                Vector3 gizmoPosition = GetAssetBoundingBox(target).Center;
+                Matrix gizmoRotation = target.GetRotationMatrix();
                 float distance = Vector3.Distance(cameraPosition, gizmoPosition);
                 for (int g = 0; g < scaleGizmos.Length; g++)
-                    scaleGizmos[g].SetPosition(gizmoPosition, distance, Matrix.Identity);
+                    scaleGizmos[g].SetPosition(gizmoPosition, distance, gizmoRotation);
                 return scaleGizmos;
             }
 
-            if (asset is IScalableAsset scalable && CanUseScaleGizmo(scalable))
+            if (target.CanScale)
             {
-                Vector3 gizmoPosition;
-                Matrix gizmoRotation;
-
-                if (scalable is AssetTRIG { Shape: TriggerShape.Box } trigger)
-                {
-                    IsTriggerGizmo = true;
-                    gizmoPosition = GetAssetBoundingBox(trigger).Center;
-                    gizmoRotation = GetRotationMatrix(trigger.Yaw, trigger.Pitch, trigger.Roll);
-                }
-                else
-                {
-                    gizmoPosition = scalable is AssetSFX sfx && sfx.UseAttach && sfx.GetAttach?.Invoke(sfx.Attach) is IPositionableAsset attachedAsset
-                        ? new Vector3(attachedAsset.PositionX, attachedAsset.PositionY, attachedAsset.PositionZ)
-                        : new Vector3(scalable.PositionX, scalable.PositionY, scalable.PositionZ);
-
-                    gizmoRotation = scalable is IRotatableAsset rotatable
-                        ? GetRotationMatrix(rotatable.Yaw, rotatable.Pitch, rotatable.Roll)
-                        : Matrix.Identity;
-                }
-
+                Vector3 gizmoPosition = target.GetScaleGizmoPosition();
+                Matrix gizmoRotation = target.CanRotate ? target.GetRotationMatrix() : Matrix.Identity;
                 float distance = Vector3.Distance(cameraPosition, gizmoPosition);
                 for (int g = 0; g < scaleGizmos.Length; g++)
                     scaleGizmos[g].SetPosition(gizmoPosition, distance, gizmoRotation);
@@ -307,57 +310,31 @@ public sealed class GizmoPlacementCalculator
 
     private GizmoBase[] UpdatePositionLocalGizmos(Vector3 cameraPosition)
     {
-        IPositionableAsset asset = null;
-        int clickableCount = 0;
-        for (int i = 0; i < selectedClickableAssets.Count; i++)
+        IAssetTransformAdapter target = null;
+        int movableCount = 0;
+        for (int i = 0; i < selectedMovableTargets.Count; i++)
         {
-            var candidate = selectedClickableAssets[i];
-            if (!CanUsePositionGizmo(candidate))
+            var candidate = selectedMovableTargets[i];
+            if (!candidate.CanMove)
                 continue;
 
-            asset = candidate;
-            clickableCount++;
-            if (clickableCount > 1)
+            target = candidate;
+            movableCount++;
+            if (movableCount > 1)
                 return null;
         }
 
-        if (clickableCount != 1)
+        if (movableCount != 1)
             return null;
 
-        Matrix gizmoRotation;
-        IsTriggerGizmo = false;
-        IVolumeAsset volume = null;
-
-        switch (asset)
-        {
-            case AssetTRIG { Shape: TriggerShape.Box } trigger:
-                IsTriggerGizmo = true;
-                gizmoRotation = GetRotationMatrix(trigger.Yaw, trigger.Pitch, trigger.Roll);
-                volume = trigger;
-                break;
-            case AssetVOLU { VolumeShape: VolumeBox box }:
-                IsTriggerGizmo = true;
-                gizmoRotation = Matrix.Identity;
-                volume = box;
-                break;
-            case AssetCAM cam:
-                gizmoRotation = cam.GetCameraRotationMatrix();
-                break;
-            case IRotatableAsset ra:
-                gizmoRotation = GetRotationMatrix(ra.Yaw, ra.Pitch, ra.Roll);
-                break;
-            default:
-                gizmoRotation = Matrix.Identity;
-                break;
-        }
+        IsTriggerGizmo = target.HasBoxBounds;
+        Matrix gizmoRotation = target.GetRotationMatrix();
 
         if (IsTriggerGizmo)
         {
-            Vector3 halfExtents = new Vector3(
-                volume.MaximumX - volume.MinimumX,
-                volume.MaximumY - volume.MinimumY,
-                volume.MaximumZ - volume.MinimumZ) / 2f;
-            Vector3 center = volume.GetBoundingBox().Center;
+            var (min, max) = target.BoxBounds;
+            Vector3 halfExtents = (max - min) / 2f;
+            Vector3 center = GetAssetBoundingBox(target).Center;
             float distance = Vector3.Distance(cameraPosition, center);
 
             for (int i = 0; i < triggerPositionGizmos.Length; i++)
@@ -366,7 +343,7 @@ public sealed class GizmoPlacementCalculator
         }
         else
         {
-            var gizmoPosition = new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ);
+            Vector3 gizmoPosition = target.Position;
             float distance = Vector3.Distance(cameraPosition, gizmoPosition);
 
             for (int i = 0; i < positionGizmos.Length; i++)

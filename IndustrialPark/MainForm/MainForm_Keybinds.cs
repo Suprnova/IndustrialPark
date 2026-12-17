@@ -1,4 +1,5 @@
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Gizmos;
 using SharpDX;
@@ -156,17 +157,22 @@ public partial class MainForm
             // asset previous selection state must be equal to this, ignored if null
             bool? alreadySelectedFilter = removeFromSelection ? true : addToSelection ? false : null;
 
-            var asset = (Asset)renderer.Assets.GetClickedAsset(renderer, ray, alreadySelectedFilter);
-            var archive = Program.ArchiveManager.ArchiveEditorContainingAsset(asset);
+            uint? clickedAssetID = renderer.Assets.GetClickedAssetID(renderer, ray, alreadySelectedFilter);
+            ArchiveEditor archive = clickedAssetID.HasValue
+                ? Program.ArchiveManager.ArchiveEditorContainingAsset(clickedAssetID.Value)
+                : null;
+            AssetHost clickedHost = null;
+            if (clickedAssetID.HasValue && archive?.archive != null)
+                archive.archive.TryGetHost(clickedAssetID.Value, out clickedHost);
 
-            if (asset == null && (addToSelection || toggleSelection))
+            if (!clickedAssetID.HasValue && (addToSelection || toggleSelection))
                 return;
 
             foreach (ArchiveEditor ae in ArchiveEditors)
                 if (removeFromSelection)
-                    ae.RemoveFromSelection(ae == archive ? asset.assetID : null);
+                    ae.RemoveFromSelection(ae == archive ? clickedAssetID : null);
                 else
-                    ae.SetSelectedAsset(ae == archive ? asset : null, addToSelection, toggleSelection);
+                    ae.SetSelectedHost(ae == archive ? clickedHost : null, addToSelection, toggleSelection);
             if (Program.EditorManager.AutoDockSelectedAssetEditors)
                 renderPanel.Focus();
         }

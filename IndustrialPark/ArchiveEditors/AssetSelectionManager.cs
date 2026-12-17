@@ -8,6 +8,7 @@ namespace IndustrialPark.ArchiveEditors;
 
 public class AssetSelectionManager
 {
+    private readonly Dictionary<uint, AssetHost> selectedHostsById = new();
     private readonly HashSet<AssetHost> selectedHosts = new();
     private readonly HashSet<Asset> selectedLegacyAssets = new();
 
@@ -17,29 +18,42 @@ public class AssetSelectionManager
 
     public event Action SelectionChanged;
 
-    public IEnumerable<uint> SelectedAssetIDs => selectedHosts.Select(h => h.AssetID);
+    public IEnumerable<uint> SelectedAssetIDs => selectedHostsById.Keys;
 
-    public int SelectedAssetCount => selectedHosts.Count;
+    public int SelectedAssetCount => selectedHostsById.Count;
 
     public AssetSelectionManager()
     {
     }
+
+    private static string GetTextureSelectionKey(AssetHost host) =>
+        (host.AssetName ?? string.Empty).Replace(".rw3", "", StringComparison.InvariantCultureIgnoreCase);
 
     private bool SelectHostCore(AssetHost host)
     {
         if (host == null)
             return false;
 
+        if (selectedHostsById.TryGetValue(host.AssetID, out var existing))
+        {
+            if (ReferenceEquals(existing, host))
+            {
+                host.IsSelected = true;
+                return false;
+            }
+
+            UnselectHostCore(existing);
+        }
+
         host.IsSelected = true;
-        if (!selectedHosts.Add(host))
-            return false;
+        selectedHostsById[host.AssetID] = host;
+        selectedHosts.Add(host);
 
         if (host.LegacyAsset != null)
-        {
             selectedLegacyAssets.Add(host.LegacyAsset);
-            if (host.LegacyAsset is AssetRWTX rwtx)
-                Program.TextureManager?.SelectedTextures.Add(rwtx.assetName.Replace(".rw3", "", StringComparison.InvariantCultureIgnoreCase));
-        }
+
+        if (host.AssetType == AssetType.Texture)
+            Program.TextureManager?.SelectedTextures.Add(GetTextureSelectionKey(host));
 
         return true;
     }
@@ -98,15 +112,21 @@ public class AssetSelectionManager
         if (host == null)
             return false;
 
-        host.IsSelected = false;
-        if (host.LegacyAsset != null)
-        {
-            selectedLegacyAssets.Remove(host.LegacyAsset);
-            if (host.LegacyAsset is AssetRWTX rwtx)
-                Program.TextureManager?.SelectedTextures.Remove(rwtx.assetName.Replace(".rw3", "", StringComparison.InvariantCultureIgnoreCase));
-        }
+        AssetHost tracked = host;
+        if (selectedHostsById.TryGetValue(host.AssetID, out var existing))
+            tracked = existing;
 
-        return selectedHosts.Remove(host);
+        host.IsSelected = false;
+        tracked.IsSelected = false;
+
+        if (tracked.LegacyAsset != null)
+            selectedLegacyAssets.Remove(tracked.LegacyAsset);
+
+        if (tracked.AssetType == AssetType.Texture)
+            Program.TextureManager?.SelectedTextures.Remove(GetTextureSelectionKey(tracked));
+
+        selectedHosts.Remove(tracked);
+        return selectedHostsById.Remove(tracked.AssetID);
     }
 
     public void Unselect(params IEnumerable<AssetHost> hosts)
@@ -117,7 +137,7 @@ public class AssetSelectionManager
         bool changed = false;
         foreach (var host in hosts)
         {
-            if (host != null && (host.IsSelected || selectedHosts.Contains(host)))
+            if (host != null && (host.IsSelected || selectedHostsById.ContainsKey(host.AssetID)))
                 changed |= UnselectHostCore(host);
         }
 
@@ -135,7 +155,7 @@ public class AssetSelectionManager
             return;
 
         List<AssetHost> toRemove = null;
-        foreach (var host in selectedHosts)
+        foreach (var host in selectedHostsById.Values)
         {
             if (host.LegacyAsset != null && assetSet.Contains(host.LegacyAsset))
             {
@@ -160,11 +180,11 @@ public class AssetSelectionManager
 
     private bool UnselectAllCore(HashSet<uint> except)
     {
-        if (selectedHosts.Count == 0)
+        if (selectedHostsById.Count == 0)
             return false;
 
         List<AssetHost> toRemove = null;
-        foreach (var host in selectedHosts)
+        foreach (var host in selectedHostsById.Values)
         {
             if (except == null || !except.Contains(host.AssetID))
             {

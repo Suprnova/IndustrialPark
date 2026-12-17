@@ -1138,6 +1138,36 @@ public class AssetRenderer : IGpuResourceOwner
         return resultAsset;
     }
 
+    public uint? GetClickedAssetID(SharpRenderer renderer, SharpDX.Ray ray, bool? selectionFilter)
+    {
+        if (!PickingMath.TryNormalizeRay(ray, out SharpDX.Ray normalizedRay))
+            return null;
+
+        bool isDrawingUI = renderer?.isDrawingUI ?? false;
+        float smallestDistance = PickingMath.GetMaxPickDistance(isDrawingUI, renderer?.Camera?.FarPlane ?? 10000f);
+        uint? resultAssetID = null;
+
+        foreach (IAssetPickAdapter pickAdapter in GetPickAdaptersSnapshot())
+        {
+            if (isDrawingUI && !pickAdapter.IsUIAsset)
+                continue;
+            if (selectionFilter.HasValue && selectionFilter.Value != pickAdapter.IsSelected)
+                continue;
+
+            SharpDX.BoundingBox box = pickAdapter.GetBoundingBox();
+            if (PickingMath.CanPruneBoundingBox(normalizedRay, in box, smallestDistance))
+                continue;
+
+            if (pickAdapter.GetIntersectionPosition(renderer, normalizedRay) is float distance && distance < smallestDistance)
+            {
+                smallestDistance = distance;
+                resultAssetID = pickAdapter.AssetID;
+            }
+        }
+
+        return resultAssetID;
+    }
+
     public bool TryGetClickedHost(SharpRenderer renderer, SharpDX.Ray ray, bool? selectionFilter, out uint assetId, out AssetHost host)
     {
         assetId = 0;

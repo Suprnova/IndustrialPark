@@ -1,4 +1,5 @@
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Gizmos;
 using IndustrialPark.RenderData;
@@ -288,6 +289,12 @@ public class SharpRenderer : IRenderContext, IDisposable
     public void CalculateTransformation(IRenderableAsset asset) => asset?.CalculateTransformation(this);
     public void SetupAsset(ISetupableAsset asset) => asset?.Setup(this);
     public void CalculateTransformation(IAssetRenderAdapter adapter) => adapter?.CalculateTransformation(this);
+    public void CalculateTransformation(uint assetID) => Assets?.RecalculateTransformation(assetID);
+    public void CalculateTransformation(AssetHost host)
+    {
+        if (host != null)
+            Assets?.RecalculateTransformation(host.AssetID);
+    }
     public void CalculateTransformation(Asset asset)
     {
         if (asset != null)

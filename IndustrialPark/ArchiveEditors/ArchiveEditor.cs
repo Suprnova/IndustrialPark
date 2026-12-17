@@ -56,8 +56,11 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     public bool IsSameArchive(Archive other) => ReferenceEquals(archive, other);
     IDisposable IArchiveSession.BeginTransactionScope() => BeginTransactionScope();
     void IArchiveSession.CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard) => CommitAssetPropertyChanges(assets, hard);
+    void IArchiveSession.CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard) => CommitAssetPropertyChanges(hosts, hard);
     void IArchiveSession.CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<Asset> destination) =>
         CollectReferencedTransformAssets(movedAssetIDs, movedMarkerIDs, destination);
+    void IArchiveSession.CollectReferencedTransformHosts(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<AssetHost> destination) =>
+        CollectReferencedTransformHosts(movedAssetIDs, movedMarkerIDs, destination);
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool UnsavedChanges
@@ -1811,35 +1814,58 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (archive == null || assets == null)
             return;
 
-        var updatedAssets = new Dictionary<uint, Asset>();
-        var movedAssetIDs = new HashSet<uint>();
-        var movedMarkerIDs = new HashSet<uint>();
-
+        var hosts = new List<AssetHost>();
         foreach (var asset in assets)
         {
             if (asset == null || !archive.ContainsAsset(asset.assetID))
                 continue;
 
-            if (updatedAssets.TryAdd(asset.assetID, asset) && asset is IPositionableAsset)
+            hosts.Add(archive.TryGetHost(asset.assetID, out var existingHost)
+                ? existingHost
+                : AssetHost.FromLegacy(asset, archive.Platform, asset.alignment));
+        }
+
+        CommitAssetPropertyChanges(hosts, hard);
+    }
+
+    internal void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard = false)
+    {
+        if (archive == null || hosts == null)
+            return;
+
+        var updatedHosts = new Dictionary<uint, AssetHost>();
+        var movedAssetIDs = new HashSet<uint>();
+        var movedMarkerIDs = new HashSet<uint>();
+
+        foreach (var host in hosts)
+        {
+            if (host == null || !archive.ContainsAsset(host.AssetID))
+                continue;
+
+            if (updatedHosts.TryAdd(host.AssetID, host))
             {
-                movedAssetIDs.Add(asset.assetID);
-                if (asset is AssetMRKR)
-                    movedMarkerIDs.Add(asset.assetID);
+                var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
+                if (adapter != null && adapter.IsPositionable)
+                {
+                    movedAssetIDs.Add(host.AssetID);
+                    if (adapter.IsMarker)
+                        movedMarkerIDs.Add(host.AssetID);
+                }
             }
         }
 
-        if (updatedAssets.Count == 0)
+        if (updatedHosts.Count == 0)
             return;
 
         suppressAssetPropertyChanged = true;
         try
         {
-            foreach (var asset in updatedAssets.Values)
+            foreach (var host in updatedHosts.Values)
             {
-                historyManager?.FlushChangesToUndoBuffer(this, asset, hard);
-                if (asset is AssetRWTX rwtx)
+                historyManager?.FlushChangesToUndoBuffer(this, host, hard);
+                if (host.LegacyAsset is AssetRWTX rwtx)
                     TextureConverter.EnableTextureForDisplay(rwtx);
-                asset.InvokePropertyChanged(hard);
+                host.NotifyAssetChanged(hard);
             }
         }
         finally
@@ -1850,7 +1876,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (movedAssetIDs.Count > 0)
             RefreshReferencedTransformMatrices(movedAssetIDs, movedMarkerIDs);
 
-        UpdateListView(updatedAssets.Values);
+        UpdateListView(updatedHosts.Values);
         NotifyArchiveStateChanged();
     }
 
@@ -1865,15 +1891,26 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         GizmoTransformMath.CollectReferencedTransformAssets(archive.Assets, movedAssetIDs, movedMarkerIDs, destination);
     }
 
+    internal void CollectReferencedTransformHosts(
+        IReadOnlySet<uint> movedAssetIDs,
+        IReadOnlySet<uint> movedMarkerIDs,
+        ICollection<AssetHost> destination)
+    {
+        if (archive == null)
+            return;
+
+        GizmoTransformMath.CollectReferencedTransformHosts(archive.Hosts, movedAssetIDs, movedMarkerIDs, destination);
+    }
+
     internal void RefreshReferencedTransformMatrices(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs)
     {
         if (archive == null || Program.Renderer == null || movedAssetIDs == null || movedAssetIDs.Count == 0)
             return;
 
-        var dependents = new List<Asset>();
-        GizmoTransformMath.CollectReferencedTransformAssets(archive.Assets, movedAssetIDs, movedMarkerIDs, dependents);
+        var dependents = new List<AssetHost>();
+        GizmoTransformMath.CollectReferencedTransformHosts(archive.Hosts, movedAssetIDs, movedMarkerIDs, dependents);
         for (int i = 0; i < dependents.Count; i++)
-            Program.Renderer.Assets.RecalculateTransformation(dependents[i].assetID);
+            Program.Renderer.Assets.RecalculateTransformation(dependents[i].AssetID);
     }
 
     internal void RefreshReferencedTransformMatrices(IPositionableAsset asset)
@@ -2578,6 +2615,40 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
                 item.SubItems[4].Text = asset.AssetInfoLinks;
                 return;
             }
+        }
+    }
+
+    public void UpdateListView(IEnumerable<AssetHost> hosts)
+    {
+        if (hosts == null)
+            return;
+
+        var hostsByID = new Dictionary<uint, AssetHost>();
+        foreach (var host in hosts)
+        {
+            if (host != null)
+                hostsByID.TryAdd(host.AssetID, host);
+        }
+
+        if (hostsByID.Count == 0)
+            return;
+
+        listViewAssets.BeginUpdate();
+        try
+        {
+            foreach (ListViewItem item in listViewAssets.Items)
+            {
+                uint id = (uint)item.Tag;
+                if (hostsByID.TryGetValue(id, out var host) && host.LegacyAsset != null)
+                {
+                    item.SubItems[3].Text = TreatInfo(host.LegacyAsset.AssetInfo);
+                    item.SubItems[4].Text = host.LegacyAsset.AssetInfoLinks;
+                }
+            }
+        }
+        finally
+        {
+            listViewAssets.EndUpdate();
         }
     }
 
