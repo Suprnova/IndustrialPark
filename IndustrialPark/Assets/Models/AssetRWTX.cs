@@ -17,6 +17,7 @@ namespace IndustrialPark.Assets
         private const string categoryName = "\t\t\tTexture";
 
         private TextureDictionary_0016 dictionary;
+        private byte[] trailingBytes = [];
 
         public AssetRWTX(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
         {
@@ -73,14 +74,31 @@ namespace IndustrialPark.Assets
             if ((RenderWareFile.Section)reader.ReadInt32() != RenderWareFile.Section.TextureDictionary)
                 throw new InvalidDataException("Texture asset does not contain a texture dictionary.");
             var parsed = new TextureDictionary_0016(reader);
-            if (parsed.textureNativeList.Count == 0 || stream.Position - start != length)
+            long consumed = stream.Position - start;
+            if (parsed.textureNativeList.Count == 0 || parsed.sectionSize < 0 || consumed < 12 || consumed > length)
                 throw new InvalidDataException("Texture asset must contain one non-empty texture dictionary.");
+
+            int trailingLength = checked((int)(length - consumed));
+            byte[] trailing;
+            if (trailingLength > 0)
+            {
+                trailing = new byte[trailingLength];
+                stream.ReadExactly(trailing);
+            }
+            else
+            {
+                trailing = [];
+            }
+
             dictionary = parsed;
+            trailingBytes = trailing;
         }
 
         public override void Serialize(EndianBinaryWriter writer)
         {
             writer.Write(dictionary.GetBytes(RenderWareVersion));
+            if (trailingBytes.Length > 0)
+                writer.Write(trailingBytes);
         }
 
         [Category(categoryName)]

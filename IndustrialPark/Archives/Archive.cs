@@ -206,9 +206,13 @@ public class Archive
         displaySink?.BeginTextureUpdates();
         try
         {
+            var loadedAssetIds = new HashSet<uint>(container.Assets.Count);
             for (int i = 0; i < layerRepository.LayerCount; i++)
                 foreach (var u in layerRepository.GetLayerAssetIDs(i))
                 {
+                    if (!loadedAssetIds.Add(u))
+                        continue;
+
                     var record = recordDictionary[u];
                     if (record.Game != game || record.Platform != platform)
                         record = record with { Game = game, Platform = platform };
