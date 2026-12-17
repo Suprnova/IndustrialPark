@@ -92,8 +92,15 @@ public class ArchiveHostInjectionTests
         Assert.Single(imported);
         Assert.Empty(prompts.Messages);
 
-        // Passing an out-of-range layer index triggers the catch path and reports via Host.Prompts.ShowMessage.
-        var failed = archive.ImportAssets([validRecord], layerIndex: 99, overwrite: true);
+        // A malformed texture record fails during conversion (fallbackToGeneric=false) and reports via Host.Prompts.ShowMessage.
+        var badRecord = validRecord with
+        {
+            AssetName = "BAD_IMPORT_TEX",
+            AssetID = AssetRecord.BKDRHash("BAD_IMPORT_TEX"),
+            AssetKind = AssetType.Texture,
+            Data = []
+        };
+        var failed = archive.ImportAssets([badRecord], layerIndex, overwrite: true);
         Assert.Empty(failed);
         Assert.Single(prompts.Messages);
         Assert.Contains("Unable to import asset", prompts.Messages[0].Message);
