@@ -363,6 +363,314 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
         Assert.Contains((PickupReference)savedFood.PickupHash, RandomizerHelper.Food);
     }
 
+    [Fact]
+    public void RandomizableArchive_IncrediblesPickupPositions_FallsBackToLegacyAssetPkupAndRoundTrips()
+    {
+        var sourcePath = Path.Combine(tempRoot, "bb01.hip");
+        var outputPath = Path.Combine(tempRoot, "bb01_out.hip");
+
+        var pickup1 = new AssetPKUP("IN_PKUP_01", GameVersion.Incredibles, new SharpDX.Vector3(10f, 20f, 30f), AssetTemplate.Manliness_Red);
+        var pickup2 = new AssetPKUP("IN_PKUP_02", GameVersion.Incredibles, new SharpDX.Vector3(40f, 50f, 60f), AssetTemplate.Manliness_Blue);
+        var pickup3 = new AssetPKUP("IN_PKUP_03", GameVersion.Incredibles, new SharpDX.Vector3(70f, 80f, 90f), AssetTemplate.Manliness_Green);
+        var token = new AssetPKUP("IN_TOKEN_01", GameVersion.Incredibles, new SharpDX.Vector3(100f, 110f, 120f), AssetTemplate.Goofy_Goober_Token);
+
+        var originalRegularPositions = new HashSet<Vector3>
+        {
+            new(pickup1.PositionX, pickup1.PositionY, pickup1.PositionZ),
+            new(pickup2.PositionX, pickup2.PositionY, pickup2.PositionZ),
+            new(pickup3.PositionX, pickup3.PositionY, pickup3.PositionZ),
+        };
+        var originalTokenPosition = new Vector3(token.PositionX, token.PositionY, token.PositionZ);
+
+        WriteSyntheticHip(sourcePath, GameVersion.Incredibles, Platform.GameCube, [pickup1, pickup2, pickup3, token]);
+
+        var archive = RandomizableArchive.Open(
+            sourcePath,
+            new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                Host = HeadlessArchiveHost.Instance,
+                KnownGame = GameVersion.Incredibles,
+                KnownPlatform = Platform.GameCube
+            },
+            new Random(42),
+            tempRoot);
+
+        // EvilHop 0.7.0 marks Pickup as Untyped on Incredibles, so hosts must fall back to legacy AssetPKUP.
+        var host1 = archive.GetAssetHost(pickup1.assetID);
+        Assert.False(host1.IsEvilHopBacked);
+        Assert.True(host1.IsTransitionalLegacyBacked);
+        Assert.True(host1.TryGetLegacyAsset<AssetPKUP>(out _));
+
+        var settings = new RandomizerSettings();
+        settings.SetAllFalse();
+        settings.Pickups = true;
+
+        Assert.True(archive.Randomize(settings));
+        archive.Save(outputPath);
+
+        var reopened = RandomizableArchive.Open(
+            outputPath,
+            new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                Host = HeadlessArchiveHost.Instance,
+                KnownGame = GameVersion.Incredibles,
+                KnownPlatform = Platform.GameCube
+            },
+            new Random(1),
+            tempRoot);
+
+        var saved1 = Assert.IsType<AssetPKUP>(reopened.GetAsset(pickup1.assetID));
+        var saved2 = Assert.IsType<AssetPKUP>(reopened.GetAsset(pickup2.assetID));
+        var saved3 = Assert.IsType<AssetPKUP>(reopened.GetAsset(pickup3.assetID));
+        var savedToken = Assert.IsType<AssetPKUP>(reopened.GetAsset(token.assetID));
+
+        var savedRegularPositions = new HashSet<Vector3>
+        {
+            new(saved1.PositionX, saved1.PositionY, saved1.PositionZ),
+            new(saved2.PositionX, saved2.PositionY, saved2.PositionZ),
+            new(saved3.PositionX, saved3.PositionY, saved3.PositionZ),
+        };
+
+        // Regular pickups keep the exact shuffled set of positions, while the excluded movie token stays in place.
+        Assert.Equal(originalRegularPositions, savedRegularPositions);
+        Assert.Equal(originalTokenPosition, new Vector3(savedToken.PositionX, savedToken.PositionY, savedToken.PositionZ));
+    }
+
+    [Fact]
+    public void RandomizableArchive_N100FUntypedPasses_MutateLegacyAssetsAndNotifyListeners()
+    {
+        var sourcePath = Path.Combine(tempRoot, "f001.hip");
+        var outputPath = Path.Combine(tempRoot, "f001_out.hip");
+
+        var fly = new AssetFLY("SCOOBY_FLY")
+        {
+            Frames =
+            [
+                new FlyFrame { FrameNumber = 0 },
+                new FlyFrame { FrameNumber = 1 }
+            ]
+        };
+
+        var boulder = new AssetBOUL("SCOOBY_BOUL", new SharpDX.Vector3(1f, 2f, 3f))
+        {
+            Gravity = 9.8f,
+            Mass = 5.0f,
+            BounceFactor = 0.5f,
+            Friction = 0.4f,
+            MaxLinearVelocity = 20.0f,
+            MaxAngularVelocity = 10.0f,
+            Stickiness = 0.2f,
+            BounceDamp = 0.1f,
+            KillTimer = 15.0f
+        };
+
+        var lodt = new AssetLODT("SCOOBY_LODT")
+        {
+            Entries =
+            [
+                new EntryLODT(GameVersion.N100F)
+                {
+                    BaseModel = new AssetID("MODEL_SCOOBY"),
+                    MaxDistance = 100f,
+                    LOD1_MinDistance = 20f,
+                    LOD2_MinDistance = 40f,
+                    LOD3_MinDistance = 60f
+                }
+            ]
+        };
+
+        WriteSyntheticHip(sourcePath, GameVersion.N100F, Platform.GameCube, [fly, boulder, lodt]);
+
+        var archive = RandomizableArchive.Open(
+            sourcePath,
+            new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                Host = HeadlessArchiveHost.Instance,
+                KnownGame = GameVersion.N100F,
+                KnownPlatform = Platform.GameCube
+            },
+            new Random(777),
+            tempRoot);
+
+        // Confirm Fly, Boulder, and LODTable fall back to legacy models on N100F.
+        foreach (var id in new[] { fly.assetID, boulder.assetID, lodt.assetID })
+        {
+            var host = archive.GetAssetHost(id);
+            Assert.False(host.IsEvilHopBacked);
+            Assert.True(host.IsTransitionalLegacyBacked);
+        }
+
+        // Verify CommitAssetHost notifies listeners for legacy-backed hosts.
+        var legacyFlyHost = archive.GetAssetHost(fly.assetID);
+        int hostNotified = 0;
+        int legacyNotified = 0;
+        legacyFlyHost.AssetPropertyChanged += _ => hostNotified++;
+        legacyFlyHost.LegacyAsset.PropertyChanged += _ => legacyNotified++;
+        archive.CommitAssetHost(legacyFlyHost);
+        Assert.Equal(1, hostNotified);
+        Assert.Equal(1, legacyNotified);
+
+        var settings = new RandomizerSettings();
+        settings.SetAllFalse();
+        settings.disableFlythroughs = true;
+        settings.BoulderSettings = true;
+        settings.boulderMin = 2.0f;
+        settings.boulderMax = 2.0f;
+
+        Assert.True(archive.Randomize(settings));
+        Assert.True(archive.MultiplyLODT(2.5f));
+        // Second call sees AssetFileName == "lodt_doubled" and must return false.
+        Assert.False(archive.MultiplyLODT(2.5f));
+
+        archive.Save(outputPath);
+
+        var reopened = RandomizableArchive.Open(
+            outputPath,
+            new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                Host = HeadlessArchiveHost.Instance,
+                KnownGame = GameVersion.N100F,
+                KnownPlatform = Platform.GameCube
+            },
+            new Random(1),
+            tempRoot);
+
+        var savedFly = Assert.IsType<AssetFLY>(reopened.GetAsset(fly.assetID));
+        Assert.Single(savedFly.Frames);
+
+        var savedBoulder = Assert.IsType<AssetBOUL>(reopened.GetAsset(boulder.assetID));
+        Assert.Equal(19.6f, (float)savedBoulder.Gravity, 3);
+        Assert.Equal(10.0f, (float)savedBoulder.Mass, 3);
+        Assert.Equal(1.0f, (float)savedBoulder.BounceFactor, 3);
+        Assert.Equal(0.8f, (float)savedBoulder.Friction, 3);
+        Assert.Equal(40.0f, (float)savedBoulder.MaxLinearVelocity, 3);
+        Assert.Equal(20.0f, (float)savedBoulder.MaxAngularVelocity, 3);
+        Assert.Equal(0.4f, (float)savedBoulder.Stickiness, 3);
+        Assert.Equal(0.2f, (float)savedBoulder.BounceDamp, 3);
+        Assert.Equal(30.0f, (float)savedBoulder.KillTimer, 3);
+
+        var savedLodt = Assert.IsType<AssetLODT>(reopened.GetAsset(lodt.assetID));
+        Assert.Equal("lodt_doubled", savedLodt.assetFileName);
+        Assert.Equal(250f, (float)savedLodt.Entries[0].MaxDistance, 3);
+        Assert.Equal(50f, (float)savedLodt.Entries[0].LOD1_MinDistance, 3);
+        Assert.Equal(100f, (float)savedLodt.Entries[0].LOD2_MinDistance, 3);
+        Assert.Equal(150f, (float)savedLodt.Entries[0].LOD3_MinDistance, 3);
+    }
+
+    [Fact]
+    public void RandomizableArchive_MultiplyLODT_ReturnsFalseWhenNoLodTablesOrAlreadyDoubled()
+    {
+        var emptySourcePath = Path.Combine(tempRoot, "empty_lodt.hip");
+        var timer = new AssetTIMR("ONLY_TIMER") { Time = 5.0f };
+        WriteSyntheticHip(emptySourcePath, GameVersion.BFBB, Platform.GameCube, [timer]);
+
+        var emptyArchive = RandomizableArchive.Open(
+            emptySourcePath,
+            new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                Host = HeadlessArchiveHost.Instance,
+                KnownGame = GameVersion.BFBB,
+                KnownPlatform = Platform.GameCube
+            },
+            new Random(1),
+            tempRoot);
+
+        Assert.False(emptyArchive.MultiplyLODT(2.0f));
+
+        var doubledSourcePath = Path.Combine(tempRoot, "already_doubled.hip");
+        var doubledLodt = new AssetLODT("ALREADY_DOUBLED")
+        {
+            assetFileName = "lodt_doubled",
+            Entries =
+            [
+                new EntryLODT(GameVersion.BFBB)
+                {
+                    BaseModel = new AssetID("MODEL_X"),
+                    MaxDistance = 100f
+                }
+            ]
+        };
+        WriteSyntheticHip(doubledSourcePath, GameVersion.BFBB, Platform.GameCube, [doubledLodt]);
+
+        var doubledArchive = RandomizableArchive.Open(
+            doubledSourcePath,
+            new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                Host = HeadlessArchiveHost.Instance,
+                KnownGame = GameVersion.BFBB,
+                KnownPlatform = Platform.GameCube
+            },
+            new Random(1),
+            tempRoot);
+
+        Assert.False(doubledArchive.MultiplyLODT(2.0f));
+        var unchanged = Assert.IsType<AssetLODT>(doubledArchive.GetAsset(doubledLodt.assetID));
+        Assert.Equal(100f, (float)unchanged.Entries[0].MaxDistance, 3);
+    }
+
+    [Fact]
+    public void RandomizableArchive_PreservesAlignmentAcrossOpenCommitAndSave()
+    {
+        var sourcePath = Path.Combine(tempRoot, "align_in.hip");
+        var outputPath = Path.Combine(tempRoot, "align_out.hip");
+
+        // BinkVideo is EvilHop Payload-backed and preserves custom Alignment = 64 on save;
+        // DynaEnemyStandard on Incredibles is Untyped (legacy-backed) and carries Alignment = -1 in HIP files.
+        var enemy = new DynaEnemyStandard("ALIGNED_ENEMY", AssetTemplate.Fogger_GoofyGoober, default, 0u) { alignment = -1 };
+        var bink = new AssetGeneric(
+            new HipHopFile.Section_AHDR(
+                BKDRHash.Calculate("ALIGNED_BINK"),
+                HipHopFile.AssetType.BinkVideo,
+                HipHopFile.AHDRFlags.SOURCE_FILE,
+                new HipHopFile.Section_ADBG(64, "ALIGNED_BINK", "", 0),
+                [0x42, 0x49, 0x4B, 0x69],
+                HipHopFile.Game.Incredibles,
+                HipHopFile.Platform.GameCube));
+
+        WriteSyntheticHip(sourcePath, GameVersion.Incredibles, Platform.GameCube, [enemy, bink]);
+
+        var archive = RandomizableArchive.Open(
+            sourcePath,
+            new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                Host = HeadlessArchiveHost.Instance,
+                KnownGame = GameVersion.Incredibles,
+                KnownPlatform = Platform.GameCube
+            },
+            new Random(5),
+            tempRoot);
+
+        // EvilHop-backed asset keeps custom Alignment = 64 across Open, GetAssetHost, CommitAssetHost, and Save.
+        var binkHost = archive.GetAssetHost(bink.assetID);
+        Assert.True(binkHost.IsEvilHopBacked);
+        Assert.Equal(64, binkHost.Alignment);
+        archive.CommitAssetHost(binkHost);
+        Assert.Equal(64, archive.GetAsset(bink.assetID).alignment);
+
+        // Legacy-backed asset keeps Alignment = -1 across Open, GetAssetHost, CommitAssetHost, and Save.
+        var enemyHost = archive.GetAssetHost(enemy.assetID);
+        Assert.False(enemyHost.IsEvilHopBacked);
+        Assert.True(enemyHost.IsTransitionalLegacyBacked);
+        Assert.Equal(-1, enemyHost.Alignment);
+        archive.CommitAssetHost(enemyHost);
+        Assert.Equal(-1, archive.GetAsset(enemy.assetID).alignment);
+
+        archive.Save(outputPath);
+
+        var savedContainer = new EvilHopContainerAdapter().Load(outputPath);
+        var savedEnemyRecord = Assert.Single(savedContainer.Assets, r => r.AssetID == enemy.assetID);
+        var savedBinkRecord = Assert.Single(savedContainer.Assets, r => r.AssetID == bink.assetID);
+        Assert.Equal(-1, savedEnemyRecord.Alignment);
+        Assert.Equal(64, savedBinkRecord.Alignment);
+    }
+
     private static void WriteSyntheticHip(
         string path,
         GameVersion game,

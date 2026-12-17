@@ -68,7 +68,10 @@ namespace IndustrialPark.Randomizer
             ArgumentNullException.ThrowIfNull(host);
 
             if (!host.IsEvilHopBacked)
+            {
+                host.NotifyAssetChanged();
                 return;
+            }
 
             var record = host.ToAssetRecord();
             var updated = AssetService.ConvertRecordToAsset(record, testBuild: false, out _);
@@ -94,6 +97,20 @@ namespace IndustrialPark.Randomizer
                 var host = CreateAssetHost(legacy);
                 if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out T typed))
                     result.Add((host, typed));
+            }
+
+            return result;
+        }
+
+        private List<AssetHost> GetHostsByType(AssetType assetType)
+        {
+            var result = new List<AssetHost>();
+            foreach (var legacy in assetRepository.Assets)
+            {
+                if (legacy.assetType != assetType)
+                    continue;
+
+                result.Add(CreateAssetHost(legacy));
             }
 
             return result;
@@ -153,24 +170,38 @@ namespace IndustrialPark.Randomizer
 
         private bool DisableFlys()
         {
-            var flys = GetEvilHopHostsByType<FlyAsset>(AssetType.Fly)
-                .Where(f => f.Asset.Keys.Count > 1)
-                .ToList();
-
-            foreach (var (_, fly) in flys)
+            var committed = new List<AssetHost>();
+            foreach (var host in GetHostsByType(AssetType.Fly))
             {
-                var firstKey = fly.Keys[0];
-                fly.Keys.Clear();
-                fly.Keys.Add(firstKey);
+                if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out FlyAsset fly))
+                {
+                    if (fly.Keys.Count <= 1)
+                        continue;
+
+                    var firstKey = fly.Keys[0];
+                    fly.Keys.Clear();
+                    fly.Keys.Add(firstKey);
+                    committed.Add(host);
+                }
+                else if (host.TryGetLegacyAsset(out AssetFLY legacyFly))
+                {
+                    if (legacyFly.Frames == null || legacyFly.Frames.Length <= 1)
+                        continue;
+
+                    legacyFly.Frames = [legacyFly.Frames[0]];
+                    committed.Add(host);
+                }
             }
 
-            CommitAssetHosts(flys.Select(f => f.Host));
-            return flys.Count > 0;
+            CommitAssetHosts(committed);
+            return committed.Count > 0;
         }
 
         public bool RandomizePickupPositions(bool skipSprings)
         {
-            var pickups = GetEvilHopHostsByType<PickupAsset>(AssetType.Pickup);
+            var pickups = GetHostsByType(AssetType.Pickup)
+                .Where(IsSupportedPickupHost)
+                .ToList();
 
             if (pickups.Count < 2)
                 return false;
@@ -182,20 +213,104 @@ namespace IndustrialPark.Randomizer
             else if (Game == GameVersion.N100F)
                 VerifyPickupsScooby(ref pickups, skipSprings);
 
-            var positions = pickups.Select(p => p.Asset.Position).ToList();
+            var positions = new List<Vector3>(pickups.Count);
+            foreach (var host in pickups)
+            {
+                if (TryGetPickupPosition(host, out var position))
+                    positions.Add(position);
+            }
 
-            foreach (var (host, pickup) in pickups)
+            foreach (var host in pickups)
             {
                 int value = random.Next(0, positions.Count);
-                pickup.Position = positions[value];
+                SetPickupPosition(host, positions[value]);
                 positions.RemoveAt(value);
 
                 if (Game.IsIncrediblesOrTssm())
                     RemoveFromVolume(host.AssetID);
             }
 
-            CommitAssetHosts(pickups.Select(p => p.Host));
+            CommitAssetHosts(pickups);
             return true;
+        }
+
+        private static bool IsSupportedPickupHost(AssetHost host) =>
+            (host.IsEvilHopBacked && host.TryGetEvilHopAsset<PickupAsset>(out _)) ||
+            host.TryGetLegacyAsset<AssetPKUP>(out _);
+
+        private static bool TryGetPickupPosition(AssetHost host, out Vector3 position)
+        {
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out PickupAsset evilPickup))
+            {
+                position = evilPickup.Position;
+                return true;
+            }
+
+            if (host.TryGetLegacyAsset(out AssetPKUP legacyPickup))
+            {
+                position = new Vector3(legacyPickup.PositionX, legacyPickup.PositionY, legacyPickup.PositionZ);
+                return true;
+            }
+
+            position = default;
+            return false;
+        }
+
+        private static void SetPickupPosition(AssetHost host, Vector3 position)
+        {
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out PickupAsset evilPickup))
+            {
+                evilPickup.Position = position;
+            }
+            else if (host.TryGetLegacyAsset(out AssetPKUP legacyPickup))
+            {
+                legacyPickup.PositionX = position.X;
+                legacyPickup.PositionY = position.Y;
+                legacyPickup.PositionZ = position.Z;
+            }
+        }
+
+        private static bool TryGetPickupHash(AssetHost host, out uint pickupHash)
+        {
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out PickupAsset evilPickup))
+            {
+                pickupHash = evilPickup.PickupHash;
+                return true;
+            }
+
+            if (host.TryGetLegacyAsset(out AssetPKUP legacyPickup))
+            {
+                pickupHash = legacyPickup.PickReferenceID;
+                return true;
+            }
+
+            pickupHash = 0;
+            return false;
+        }
+
+        private static bool HasBfbbMountLink(AssetHost host)
+        {
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out PickupAsset evilPickup))
+                return evilPickup.Links.Any(link => link.DestinationEvent == (short)EventBFBB.Mount);
+
+            if (host.TryGetLegacyAsset(out AssetPKUP legacyPickup))
+                return legacyPickup.Links.Any(link => link.EventSendBFBB == EventBFBB.Mount);
+
+            return false;
+        }
+
+        private static void EnableAndShowPickup(AssetHost host)
+        {
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out PickupAsset evilPickup))
+            {
+                evilPickup.Flags = PickupAsset.Behavior.EnabledOnStart;
+                evilPickup.EntityFlags = EntityFlags.Visible;
+            }
+            else if (host.TryGetLegacyAsset(out AssetPKUP legacyPickup))
+            {
+                legacyPickup.PickupFlags = EPickupFlags.InitiallyVisible;
+                legacyPickup.VisibilityFlags.FlagValueByte = 1;
+            }
         }
 
         public bool RandomizeFood()
@@ -239,29 +354,29 @@ namespace IndustrialPark.Randomizer
             return true;
         }
 
-        private static void RemovePickupHostsByName(ref List<(AssetHost Host, PickupAsset Asset)> assets, params string[] names)
+        private static void RemovePickupHostsByName(ref List<AssetHost> assets, params string[] names)
         {
             for (int i = 0; i < assets.Count; i++)
                 foreach (string s in names)
-                    if (assets[i].Host.AssetName.Equals(s))
+                    if (assets[i].AssetName.Equals(s))
                     {
                         assets.RemoveAt(i--);
                         break;
                     }
         }
 
-        private static void RemovePickupHostsByContains(ref List<(AssetHost Host, PickupAsset Asset)> assets, params string[] names)
+        private static void RemovePickupHostsByContains(ref List<AssetHost> assets, params string[] names)
         {
             for (int i = 0; i < assets.Count; i++)
                 foreach (string s in names)
-                    if (assets[i].Host.AssetName.Contains(s))
+                    if (assets[i].AssetName.Contains(s))
                     {
                         assets.RemoveAt(i--);
                         break;
                     }
         }
 
-        private void VerifyPickupsBFBB(ref List<(AssetHost Host, PickupAsset Asset)> assets)
+        private void VerifyPickupsBFBB(ref List<AssetHost> assets)
         {
             switch (LevelName)
             {
@@ -271,9 +386,9 @@ namespace IndustrialPark.Randomizer
                     break;
                 case "hb02":
                     for (int i = 0; i < assets.Count; i++)
-                        if (assets[i].Host.AssetName.Contains("RED"))
+                        if (assets[i].AssetName.Contains("RED"))
                         {
-                            int shinyNum = Convert.ToInt32(assets[i].Host.AssetName.Split('_')[2]);
+                            int shinyNum = Convert.ToInt32(assets[i].AssetName.Split('_')[2]);
                             if (shinyNum >= 32 && shinyNum <= 47 && shinyNum != 42)
                             {
                                 assets.RemoveAt(i);
@@ -287,34 +402,38 @@ namespace IndustrialPark.Randomizer
                 case "gl01":
                     RemovePickupHostsByName(ref assets, "SHINY_YELLOW_004");
                     uint goldenSpatulaId = BKDRHash.Calculate("GOLDENSPATULA_04");
-                    var existingSpatula = assets.FirstOrDefault(p => p.Host.AssetID == goldenSpatulaId);
-                    if (existingSpatula.Asset != null)
+                    var existingSpatula = assets.FirstOrDefault(p => p.AssetID == goldenSpatulaId);
+                    if (existingSpatula != null && TryGetPickupPosition(existingSpatula, out var existingPos))
                     {
-                        var pos = existingSpatula.Asset.Position;
-                        existingSpatula.Asset.Position = new Vector3(pos.X, pos.Y + 2f, pos.Z);
+                        SetPickupPosition(existingSpatula, new Vector3(existingPos.X, existingPos.Y + 2f, existingPos.Z));
                     }
-                    else if (TryGetEvilHopHost(goldenSpatulaId, out var spatulaHost, out PickupAsset goldenSpatula04))
+                    else if (assetRepository.Contains(goldenSpatulaId))
                     {
-                        var pos = goldenSpatula04.Position;
-                        goldenSpatula04.Position = new Vector3(pos.X, pos.Y + 2f, pos.Z);
-                        CommitAssetHost(spatulaHost);
+                        var spatulaHost = GetAssetHost(goldenSpatulaId);
+                        if (IsSupportedPickupHost(spatulaHost) && TryGetPickupPosition(spatulaHost, out var pos))
+                        {
+                            SetPickupPosition(spatulaHost, new Vector3(pos.X, pos.Y + 2f, pos.Z));
+                            CommitAssetHost(spatulaHost);
+                        }
                     }
                     break;
                 case "gl03":
                     if (TryGetAsset(new AssetID(0x0B48E8AC), out AssetDYNA dyna))
                     {
                         dyna.Links = [];
-                        var targetEntry = assets.FirstOrDefault(p => p.Host.AssetID == 0xF70F6FEEu);
-                        if (targetEntry.Asset != null)
+                        var targetEntry = assets.FirstOrDefault(p => p.AssetID == 0xF70F6FEEu);
+                        if (targetEntry != null)
                         {
-                            targetEntry.Asset.Flags = PickupAsset.Behavior.EnabledOnStart;
-                            targetEntry.Asset.EntityFlags = EntityFlags.Visible;
+                            EnableAndShowPickup(targetEntry);
                         }
-                        else if (TryGetEvilHopHost(0xF70F6FEEu, out var targetHost, out PickupAsset targetPickup))
+                        else if (assetRepository.Contains(0xF70F6FEEu))
                         {
-                            targetPickup.Flags = PickupAsset.Behavior.EnabledOnStart;
-                            targetPickup.EntityFlags = EntityFlags.Visible;
-                            CommitAssetHost(targetHost);
+                            var targetHost = GetAssetHost(0xF70F6FEEu);
+                            if (IsSupportedPickupHost(targetHost))
+                            {
+                                EnableAndShowPickup(targetHost);
+                                CommitAssetHost(targetHost);
+                            }
                         }
                     }
                     break;
@@ -327,19 +446,17 @@ namespace IndustrialPark.Randomizer
                 case "sm01":
                     for (int i = 0; i < assets.Count; i++)
                     {
-                        foreach (var link in assets[i].Asset.Links)
-                            if (link.DestinationEvent == (short)EventBFBB.Mount)
-                            {
-                                assets.RemoveAt(i);
-                                i--;
-                                break;
-                            }
+                        if (HasBfbbMountLink(assets[i]))
+                        {
+                            assets.RemoveAt(i);
+                            i--;
+                        }
                     }
                     break;
             }
         }
 
-        private void VerifyPickupsMovie(ref List<(AssetHost Host, PickupAsset Asset)> assets)
+        private void VerifyPickupsMovie(ref List<AssetHost> assets)
         {
             switch (LevelName)
             {
@@ -360,13 +477,13 @@ namespace IndustrialPark.Randomizer
                 case "tr01":
                 case "tt02":
                     for (int i = 0; i < assets.Count; i++)
-                        if (assets[i].Asset.PickupHash == 0x60F808B7u)
+                        if (TryGetPickupHash(assets[i], out var pickupHash) && pickupHash == 0x60F808B7u)
                             assets.RemoveAt(i--);
                     break;
             }
         }
 
-        private void VerifyPickupsScooby(ref List<(AssetHost Host, PickupAsset Asset)> assets, bool skipSprings)
+        private void VerifyPickupsScooby(ref List<AssetHost> assets, bool skipSprings)
         {
             switch (LevelName)
             {
@@ -388,7 +505,7 @@ namespace IndustrialPark.Randomizer
                     break;
             }
             if (DontRandomizeKeys.Contains(LevelName))
-                assets.RemoveAll(entry => entry.Asset.PickupHash == 0x6F24CBD8u); // keys
+                assets.RemoveAll(entry => TryGetPickupHash(entry, out var pickupHash) && pickupHash == 0x6F24CBD8u); // keys
         }
 
         private bool ShuffleCameras()
@@ -681,26 +798,45 @@ namespace IndustrialPark.Randomizer
             float min = settings.boulderMin;
             float max = settings.boulderMax;
 
-            var boulders = GetEvilHopHostsByType<BoulderAsset>(AssetType.Boulder);
-
-            foreach (var (_, boul) in boulders)
+            var committed = new List<AssetHost>();
+            foreach (var host in GetHostsByType(AssetType.Boulder))
             {
-                boul.Gravity *= NextRandomFloat(min, max);
-                boul.Mass *= NextRandomFloat(min, max);
-                boul.Bounce *= NextRandomFloat(min, max);
-                boul.Friction *= NextRandomFloat(min, max);
-                boul.StaticFriction *= NextRandomFloat(min, max);
-                boul.MaxVelocity *= NextRandomFloat(min, max);
-                boul.MaxAngularVelocity *= NextRandomFloat(min, max);
-                boul.Stickiness *= NextRandomFloat(min, max);
-                boul.BounceDamping *= NextRandomFloat(min, max);
-                boul.KillTimer *= NextRandomFloat(min, max);
-                boul.InnerRadius *= NextRandomFloat(min, max);
-                boul.OuterRadius *= NextRandomFloat(min, max);
+                if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out BoulderAsset boul))
+                {
+                    boul.Gravity *= NextRandomFloat(min, max);
+                    boul.Mass *= NextRandomFloat(min, max);
+                    boul.Bounce *= NextRandomFloat(min, max);
+                    boul.Friction *= NextRandomFloat(min, max);
+                    boul.StaticFriction *= NextRandomFloat(min, max);
+                    boul.MaxVelocity *= NextRandomFloat(min, max);
+                    boul.MaxAngularVelocity *= NextRandomFloat(min, max);
+                    boul.Stickiness *= NextRandomFloat(min, max);
+                    boul.BounceDamping *= NextRandomFloat(min, max);
+                    boul.KillTimer *= NextRandomFloat(min, max);
+                    boul.InnerRadius *= NextRandomFloat(min, max);
+                    boul.OuterRadius *= NextRandomFloat(min, max);
+                    committed.Add(host);
+                }
+                else if (host.TryGetLegacyAsset(out AssetBOUL legacyBoul))
+                {
+                    legacyBoul.Gravity *= NextRandomFloat(min, max);
+                    legacyBoul.Mass *= NextRandomFloat(min, max);
+                    legacyBoul.BounceFactor *= NextRandomFloat(min, max);
+                    legacyBoul.Friction *= NextRandomFloat(min, max);
+                    legacyBoul.StartFriction *= NextRandomFloat(min, max);
+                    legacyBoul.MaxLinearVelocity *= NextRandomFloat(min, max);
+                    legacyBoul.MaxAngularVelocity *= NextRandomFloat(min, max);
+                    legacyBoul.Stickiness *= NextRandomFloat(min, max);
+                    legacyBoul.BounceDamp *= NextRandomFloat(min, max);
+                    legacyBoul.KillTimer *= NextRandomFloat(min, max);
+                    legacyBoul.InnerRadius *= NextRandomFloat(min, max);
+                    legacyBoul.OuterRadius *= NextRandomFloat(min, max);
+                    committed.Add(host);
+                }
             }
 
-            CommitAssetHosts(boulders.Select(b => b.Host));
-            return boulders.Count > 0;
+            CommitAssetHosts(committed);
+            return committed.Count > 0;
         }
 
         private bool RandomizeMovePointRadius(RandomizerSettings settings)
@@ -783,29 +919,46 @@ namespace IndustrialPark.Randomizer
 
         public bool MultiplyLODT(float value)
         {
-            var lodTables = GetEvilHopHostsByType<LODTableAsset>(AssetType.LODTable);
+            var lodTables = GetHostsByType(AssetType.LODTable);
             var committed = new List<AssetHost>();
 
-            foreach (var (host, lodt) in lodTables)
+            foreach (var host in lodTables)
             {
                 if (host.AssetFileName == "lodt_doubled")
                     continue;
 
-                host.AssetFileName = "lodt_doubled";
-
-                foreach (var entry in lodt.Entries)
+                if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out LODTableAsset lodt))
                 {
-                    entry.NoRenderDistance *= value;
-                    entry.Lod1Distance *= value;
-                    entry.Lod2Distance *= value;
-                    entry.Lod3Distance *= value;
-                }
+                    host.AssetFileName = "lodt_doubled";
 
-                committed.Add(host);
+                    foreach (var entry in lodt.Entries)
+                    {
+                        entry.NoRenderDistance *= value;
+                        entry.Lod1Distance *= value;
+                        entry.Lod2Distance *= value;
+                        entry.Lod3Distance *= value;
+                    }
+
+                    committed.Add(host);
+                }
+                else if (host.TryGetLegacyAsset(out AssetLODT legacyLodt))
+                {
+                    host.AssetFileName = "lodt_doubled";
+
+                    foreach (var entry in legacyLodt.Entries)
+                    {
+                        entry.MaxDistance *= value;
+                        entry.LOD1_MinDistance *= value;
+                        entry.LOD2_MinDistance *= value;
+                        entry.LOD3_MinDistance *= value;
+                    }
+
+                    committed.Add(host);
+                }
             }
 
             CommitAssetHosts(committed);
-            return true;
+            return committed.Count > 0;
         }
     }
 }
