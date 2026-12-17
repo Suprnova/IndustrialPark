@@ -1893,7 +1893,16 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
         Program.UndoBuffer.RemoveActionsOfArchive(this);
 
-        archive.Dispose();
+        var textureManager = Program.TextureManager;
+        textureManager?.BeginTextureUpdates();
+        try
+        {
+            archive.Dispose();
+        }
+        finally
+        {
+            textureManager?.EndTextureUpdates();
+        }
         archive = null;
         historyManager?.Dispose();
         historyManager = null;
