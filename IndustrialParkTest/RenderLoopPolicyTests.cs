@@ -128,22 +128,6 @@ public class RenderLoopPolicyTests
             RenderLoopPolicy.ShouldProbeOcclusion(isOccluded, isDeviceLost, isWindowPaused, elapsedSinceLastProbeMs));
     }
 
-    [Theory]
-    [InlineData(0.0, 16.0, 16)]
-    [InlineData(5.2, 16.0, 11)]
-    [InlineData(15.9, 16.0, 1)]
-    [InlineData(16.0, 16.0, 0)]
-    [InlineData(25.0, 16.0, 0)]
-    [InlineData(-5.0, 16.0, 16)]
-    [InlineData(0.0, 0.0, 0)]
-    public void ComputeVSyncOffDelayMs_ReturnsExpectedBoundedWait(
-        double elapsedSinceLastFrameMs,
-        double targetFrameIntervalMs,
-        int expectedDelayMs)
-    {
-        Assert.Equal(expectedDelayMs, RenderLoopPolicy.ComputeVSyncOffDelayMs(elapsedSinceLastFrameMs, targetFrameIntervalMs));
-    }
-
     [Fact]
     public void ComputeNextWakeupDelayMs_HandlesAllRenderStates()
     {
@@ -152,8 +136,6 @@ public class RenderLoopPolicyTests
             isDeviceLost: true,
             isWindowPaused: false,
             isOccluded: false,
-            vSyncEnabled: true,
-            elapsedSinceLastFrameMs: 0,
             elapsedSinceLastProbeMs: 0));
 
         // Window minimized/hidden/zero-sized: coarse poll interval.
@@ -161,8 +143,6 @@ public class RenderLoopPolicyTests
             isDeviceLost: false,
             isWindowPaused: true,
             isOccluded: false,
-            vSyncEnabled: true,
-            elapsedSinceLastFrameMs: 0,
             elapsedSinceLastProbeMs: 0));
 
         // Occluded: wait remaining probe interval, then 0 when due.
@@ -170,44 +150,19 @@ public class RenderLoopPolicyTests
             isDeviceLost: false,
             isWindowPaused: false,
             isOccluded: true,
-            vSyncEnabled: true,
-            elapsedSinceLastFrameMs: 0,
             elapsedSinceLastProbeMs: 100));
 
         Assert.Equal(0, RenderLoopPolicy.ComputeNextWakeupDelayMs(
             isDeviceLost: false,
             isWindowPaused: false,
             isOccluded: true,
-            vSyncEnabled: true,
-            elapsedSinceLastFrameMs: 0,
             elapsedSinceLastProbeMs: RenderLoopPolicy.OcclusionProbeIntervalMs));
 
-        // VSync off: pace to target frame interval.
-        Assert.Equal(10, RenderLoopPolicy.ComputeNextWakeupDelayMs(
-            isDeviceLost: false,
-            isWindowPaused: false,
-            isOccluded: false,
-            vSyncEnabled: false,
-            elapsedSinceLastFrameMs: 6.5,
-            elapsedSinceLastProbeMs: 0,
-            targetVSyncOffIntervalMs: 16.0));
-
+        // Visible: render immediately (Present paces when VSync is on).
         Assert.Equal(0, RenderLoopPolicy.ComputeNextWakeupDelayMs(
             isDeviceLost: false,
             isWindowPaused: false,
             isOccluded: false,
-            vSyncEnabled: false,
-            elapsedSinceLastFrameMs: 20.0,
-            elapsedSinceLastProbeMs: 0,
-            targetVSyncOffIntervalMs: 16.0));
-
-        // VSync on: render immediately (Present blocks on VSync).
-        Assert.Equal(0, RenderLoopPolicy.ComputeNextWakeupDelayMs(
-            isDeviceLost: false,
-            isWindowPaused: false,
-            isOccluded: false,
-            vSyncEnabled: true,
-            elapsedSinceLastFrameMs: 0,
             elapsedSinceLastProbeMs: 0));
     }
 

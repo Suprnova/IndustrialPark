@@ -119,7 +119,6 @@ public class SharpRenderer : IDisposable
     private readonly List<IRenderableAsset> _selectedOutlineAssets = new();
 
     private bool disposed;
-    private long _lastFrameTimestamp;
     private long _lastOcclusionProbeTimestamp;
 
     public bool IsDisposed => disposed;
@@ -1097,8 +1096,6 @@ public class SharpRenderer : IDisposable
                     isDeviceLost: false,
                     isWindowPaused: false,
                     isOccluded: true,
-                    vSyncEnabled: device.VSync,
-                    elapsedSinceLastFrameMs: 0,
                     elapsedSinceLastProbeMs: elapsedSinceProbeMs);
             }
 
@@ -1120,14 +1117,6 @@ public class SharpRenderer : IDisposable
             }
         }
 
-        if (!device.VSync && _lastFrameTimestamp != 0)
-        {
-            double elapsedSinceFrameMs = Stopwatch.GetElapsedTime(_lastFrameTimestamp, now).TotalMilliseconds;
-            int pacingDelayMs = RenderLoopPolicy.ComputeVSyncOffDelayMs(elapsedSinceFrameMs);
-            if (pacingDelayMs > 0)
-                return pacingDelayMs;
-        }
-
         PresentOutcome presentOutcome;
         try
         {
@@ -1145,7 +1134,6 @@ public class SharpRenderer : IDisposable
         }
 
         long afterPresent = Stopwatch.GetTimestamp();
-        _lastFrameTimestamp = afterPresent;
 
         var transition = RenderLoopPolicy.ApplyPresentOutcome(IsOccluded, presentOutcome);
         if (transition.IsDeviceLost)
@@ -1164,9 +1152,7 @@ public class SharpRenderer : IDisposable
         }
 
         IsOccluded = false;
-        return device.VSync
-            ? 0
-            : RenderLoopPolicy.ComputeVSyncOffDelayMs(0);
+        return 0;
     }
 
     private void DisposeModels()

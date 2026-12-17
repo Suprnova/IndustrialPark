@@ -29,11 +29,10 @@ public readonly record struct RenderLoopPresentTransition(
 
 /// <summary>
 /// Pure, UI-free policy helpers for render loop pause decisions, DXGI occlusion probing,
-/// VSync-off frame pacing, and DXGI device-loss classification.
+/// wakeup scheduling, and DXGI device-loss classification.
 /// </summary>
 public static class RenderLoopPolicy
 {
-    public const double DefaultVSyncOffFrameIntervalMs = 1000.0 / 60.0;
     public const int OcclusionProbeIntervalMs = 250;
     public const int PausedPollIntervalMs = 100;
     public const int DxgiStatusOccludedCode = (int)DXGIStatus.Occluded;
@@ -142,31 +141,11 @@ public static class RenderLoopPolicy
         return elapsedSinceLastProbeMs >= probeIntervalMs;
     }
 
-    public static int ComputeVSyncOffDelayMs(
-        double elapsedSinceLastFrameMs,
-        double targetFrameIntervalMs = DefaultVSyncOffFrameIntervalMs)
-    {
-        if (targetFrameIntervalMs <= 0)
-            return 0;
-
-        if (elapsedSinceLastFrameMs < 0)
-            return (int)Math.Ceiling(targetFrameIntervalMs);
-
-        double remainingMs = targetFrameIntervalMs - elapsedSinceLastFrameMs;
-        if (remainingMs <= 0)
-            return 0;
-
-        return Math.Max(1, (int)Math.Ceiling(remainingMs));
-    }
-
     public static int? ComputeNextWakeupDelayMs(
         bool isDeviceLost,
         bool isWindowPaused,
         bool isOccluded,
-        bool vSyncEnabled,
-        double elapsedSinceLastFrameMs,
         double elapsedSinceLastProbeMs,
-        double targetVSyncOffIntervalMs = DefaultVSyncOffFrameIntervalMs,
         int occlusionProbeIntervalMs = OcclusionProbeIntervalMs,
         int pausedPollIntervalMs = PausedPollIntervalMs)
     {
@@ -187,9 +166,6 @@ public static class RenderLoopPolicy
 
             return Math.Max(1, (int)Math.Ceiling(remainingProbeMs));
         }
-
-        if (!vSyncEnabled)
-            return ComputeVSyncOffDelayMs(elapsedSinceLastFrameMs, targetVSyncOffIntervalMs);
 
         return 0;
     }
