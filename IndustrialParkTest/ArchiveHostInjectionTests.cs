@@ -3,12 +3,14 @@ using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using RenderWareFile;
+using RenderWareFile.Enums;
 using RenderWareFile.Sections;
 using SharpDX;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -48,7 +50,8 @@ public class ArchiveHostInjectionTests
             var openResult = Archive.Open(tempFile, new ArchiveOpenOptions
             {
                 Subscriptions = false,
-                KnownPlatform = Platform.GameCube
+                KnownPlatform = Platform.GameCube,
+                ResolveUnknownGame = () => GameVersion.BFBB
             });
 
             Assert.NotNull(openResult.Archive);
@@ -285,13 +288,36 @@ public class ArchiveHostInjectionTests
         var sink = new RecordingDisplaySink();
         var prompts = new RecordingPromptService();
 
-        // Invalid/empty texture triggers error handling via prompt service without touching WinForms.
-        var badTexture = new AssetRWTX("BAD_TEX", []);
-        TextureConverter.SetupTextureDisplay([badTexture], sink, prompts);
+        var validTexData = ReadFileMethods.ExportRenderWareFile(
+            new TextureDictionary_0016(new TextureNative_0015
+            {
+                textureNativeStruct = new TextureNativeStruct_0001
+                {
+                    platformType = TexturePlatformID.PCD3D8,
+                    textureName = "GOOD_TEX",
+                    alphaName = "",
+                    width = 1,
+                    height = 1,
+                    bitDepth = 32,
+                    mipMapCount = 1,
+                    type = 4,
+                    rasterFormatFlags = TextureRasterFormat.RASTER_C8888,
+                    mipMaps = [new MipMapEntry(4, [1, 2, 3, 255])]
+                },
+                textureNativeExtension = new Extension_0003()
+            }),
+            new RWVersion(3, 5, 0, 0));
+
+        var goodTexture = new AssetRWTX("GOOD_TEX.RW3", validTexData);
+
+        var badTexture = (AssetRWTX)RuntimeHelpers.GetUninitializedObject(typeof(AssetRWTX));
+        badTexture.assetName = "BAD_TEX";
+
+        TextureConverter.SetupTextureDisplay([goodTexture, badTexture], sink, prompts);
 
         Assert.Equal(1, sink.BeginCount);
         Assert.Equal(1, sink.EndCount);
-        Assert.Empty(sink.AddedTextures);
+        Assert.Equal(["GOOD_TEX"], sink.AddedTextures);
         Assert.Single(prompts.Messages);
         Assert.Contains("Unable to add BAD_TEX to texture display", prompts.Messages[0].Message);
     }
