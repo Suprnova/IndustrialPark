@@ -743,18 +743,40 @@ public partial class MainForm : Form, IViewportHost
         SaveAllChanges();
     }
 
-    private void launchGameToolStripMenuItem_Click(object sender, EventArgs e)
+    private bool isLaunchingGame;
+
+    private async void launchGameToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (isLaunchingGame || IsDisposed || Disposing)
+            return;
+
         var ae = ArchiveEditors.FirstOrDefault(ae => ae.archive?.LevelName.Length == 4 && ae.archive?.LevelName is not ("boot" or "font" or "plat"));
+        if (ae == null)
+        {
+            MessageBox.Show("Failed to run game:\nNo Archive Editor containing a stage found.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        var game = ae.archive.Game;
+        var platform = ae.archive.Platform;
+        var filePath = ae.GetCurrentFilePath();
+
+        isLaunchingGame = true;
         try
         {
-            if (ae == null)
-                throw new Exception("No Archive Editor containing a stage found.");
-            RemoteControl.RunGame(ae.archive.Game, ae.archive.Platform, ae.GetCurrentFilePath());
+            await Task.Run(() => RemoteControl.RunGameAsync(game, platform, filePath));
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (Exception ex)
         {
-            MessageBox.Show("Failed to run game:\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (!IsDisposed && !Disposing)
+                MessageBox.Show("Failed to run game:\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            isLaunchingGame = false;
         }
     }
 

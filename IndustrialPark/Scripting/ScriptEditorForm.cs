@@ -1,4 +1,5 @@
 using HipHopFile;
+using IndustrialPark.Async;
 using Microsoft.CodeAnalysis.CSharp.Scripting;
 using Microsoft.CodeAnalysis.Scripting;
 using RenderWareFile;
@@ -15,6 +16,10 @@ public sealed class ScriptEditorForm : OwnerFocusForm
     private readonly RichTextBox scriptEditor;
     private readonly RichTextBox output;
     private readonly Button runButton;
+    private readonly Button cancelButton;
+    private readonly Font scriptEditorFont;
+    private readonly Font outputFont;
+    private readonly AsyncOperationRunner scriptRunner = new();
     private string currentFilePath;
 
     public ScriptEditorForm()
@@ -49,6 +54,8 @@ public sealed class ScriptEditorForm : OwnerFocusForm
         saveButton.Click += SaveScript;
         runButton = new Button { Text = "Run", AutoSize = true };
         runButton.Click += RunScript;
+        cancelButton = new Button { Text = "Cancel", AutoSize = true, Enabled = false };
+        cancelButton.Click += (_, _) => scriptRunner.Cancel();
         var warning = new Label
         {
             Text = "Only run trusted scripts; C# scripts have full process permissions.",
@@ -58,21 +65,24 @@ public sealed class ScriptEditorForm : OwnerFocusForm
         toolbar.Controls.Add(openButton);
         toolbar.Controls.Add(saveButton);
         toolbar.Controls.Add(runButton);
+        toolbar.Controls.Add(cancelButton);
         toolbar.Controls.Add(warning);
 
+        scriptEditorFont = new Font(FontFamily.GenericMonospace, 10);
         scriptEditor = new RichTextBox
         {
             Dock = DockStyle.Fill,
-            Font = new Font(FontFamily.GenericMonospace, 10),
+            Font = scriptEditorFont,
             AcceptsTab = true,
             WordWrap = false,
             Text = "Log(\"Hello from Industrial Park!\");"
         };
 
+        outputFont = new Font(FontFamily.GenericMonospace, 9);
         output = new RichTextBox
         {
             Dock = DockStyle.Fill,
-            Font = new Font(FontFamily.GenericMonospace, 9),
+            Font = outputFont,
             ReadOnly = true,
             WordWrap = false
         };
@@ -129,16 +139,28 @@ public sealed class ScriptEditorForm : OwnerFocusForm
 
     private async void RunScript(object sender, EventArgs e)
     {
+        if (scriptRunner.IsRunning || IsDisposed || Disposing)
+            return;
+
+        string code = scriptEditor.Text;
+        string scriptLabel = Path.GetFileName(currentFilePath) ?? "script";
+
         runButton.Enabled = false;
-        AppendOutput($"Running {Path.GetFileName(currentFilePath) ?? "script"}...");
+        cancelButton.Enabled = true;
+        AppendOutput($"Running {scriptLabel}...");
 
         try
         {
             ScriptGlobals globals = new ScriptGlobals(AppendOutput);
-            var state = await CreateScript(scriptEditor.Text).RunAsync(globals);
-            if (state.ReturnValue != null)
+            var state = await scriptRunner.RunAsync(
+                async (_, ct) => await CreateScript(code).RunAsync(globals, ct).ConfigureAwait(false));
+            if (state?.ReturnValue != null)
                 AppendOutput(state.ReturnValue.ToString());
             AppendOutput("Script completed.");
+        }
+        catch (OperationCanceledException)
+        {
+            AppendOutput("Script canceled.");
         }
         catch (CompilationErrorException ex)
         {
@@ -150,7 +172,11 @@ public sealed class ScriptEditorForm : OwnerFocusForm
         }
         finally
         {
-            runButton.Enabled = true;
+            if (!IsDisposed && !Disposing)
+            {
+                runButton.Enabled = true;
+                cancelButton.Enabled = false;
+            }
         }
     }
 
@@ -202,14 +228,52 @@ public sealed class ScriptEditorForm : OwnerFocusForm
         }
     }
 
-    private void AppendOutput(string text)
+    internal void AppendOutput(string text)
     {
+        if (IsDisposed || Disposing || output.IsDisposed)
+            return;
+
         if (InvokeRequired)
         {
-            BeginInvoke(new Action<string>(AppendOutput), text);
+            if (!IsHandleCreated)
+                return;
+
+            try
+            {
+                BeginInvoke(new Action<string>(AppendOutput), text);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
+            }
             return;
         }
 
         output.AppendText(text + Environment.NewLine);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        scriptRunner.Cancel();
+        base.OnFormClosing(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            scriptRunner.Cancel();
+            scriptRunner.Dispose();
+        }
+
+        base.Dispose(disposing);
+
+        if (disposing)
+        {
+            scriptEditorFont?.Dispose();
+            outputFont?.Dispose();
+        }
     }
 }

@@ -209,7 +209,7 @@ public partial class InternalAssetEditor : InternalEditor
 
         AddTool("Import", (_, _) =>
         {
-            OpenFileDialog openFile = new OpenFileDialog
+            using OpenFileDialog openFile = new OpenFileDialog
             {
                 Filter = "OBJ Files|*.obj|All files|*.*",
             };
@@ -224,7 +224,7 @@ public partial class InternalAssetEditor : InternalEditor
 
         AddTool("Export", (_, _) =>
         {
-            SaveFileDialog saveFile = new SaveFileDialog()
+            using SaveFileDialog saveFile = new SaveFileDialog()
             {
                 Filter = "OBJ Files|*.obj|All files|*.*",
                 FileName = GetCurrentAsset<AssetWIRE>().assetName
@@ -263,6 +263,9 @@ public partial class InternalAssetEditor : InternalEditor
         });
     }
 
+    internal static IWin32Window ResolveToolTipTarget(Button button, ToolStripMenuItem menuItem, IWin32Window fallbackWindow) =>
+        (IWin32Window)button ?? menuItem?.GetCurrentParent() ?? fallbackWindow;
+
     private void SetupForBakeScaleRot()
     {
         AddRow();
@@ -279,8 +282,17 @@ public partial class InternalAssetEditor : InternalEditor
                 currentAsset.InvokePropertyChanged(true);
             }
         });
-        button?.MouseHover += (_, _) => toolTip.Show(Resources.BakeRotationDescription, button);
-        menuItem?.MouseHover += (_, _) => toolTip.Show(Resources.BakeRotationDescription, button);
+        var bakeRotationButton = button;
+        var bakeRotationMenuItem = menuItem;
+        if (bakeRotationButton != null)
+            bakeRotationButton.MouseHover += (_, _) => toolTip.Show(Resources.BakeRotationDescription, bakeRotationButton);
+        if (bakeRotationMenuItem != null)
+            bakeRotationMenuItem.MouseHover += (_, _) =>
+            {
+                var target = ResolveToolTipTarget(bakeRotationButton, bakeRotationMenuItem, this);
+                if (target != null)
+                    toolTip.Show(Resources.BakeRotationDescription, target);
+            };
 
         (button, menuItem) = AddTool("Bake Scale", (_, _) =>
         {
@@ -292,8 +304,17 @@ public partial class InternalAssetEditor : InternalEditor
                 currentAsset.InvokePropertyChanged(true);
             }
         });
-        button?.MouseHover += (_, _) => toolTip.Show(Resources.BakeScaleDescription, button);
-        menuItem?.MouseHover += (_, _) => toolTip.Show(Resources.BakeScaleDescription, button);
+        var bakeScaleButton = button;
+        var bakeScaleMenuItem = menuItem;
+        if (bakeScaleButton != null)
+            bakeScaleButton.MouseHover += (_, _) => toolTip.Show(Resources.BakeScaleDescription, bakeScaleButton);
+        if (bakeScaleMenuItem != null)
+            bakeScaleMenuItem.MouseHover += (_, _) =>
+            {
+                var target = ResolveToolTipTarget(bakeScaleButton, bakeScaleMenuItem, this);
+                if (target != null)
+                    toolTip.Show(Resources.BakeScaleDescription, target);
+            };
     }
 
     private T GetCurrentAsset<T>() where T : Asset => (T)asset;
