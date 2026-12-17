@@ -41,10 +41,10 @@ internal sealed class ClipboardAssetTypeJsonConverter : JsonConverter<AssetType>
             string s = token.Value<string>();
             if (!string.IsNullOrEmpty(s))
             {
-                if (s.Length <= 4)
-                    return new AssetKind(EvilHopExtensions.AssetTypeFromCode(s));
                 if (LegacyAssetNameTable.TryParse(s, out var kind))
                     return kind;
+                if (s.Length <= 4)
+                    return new AssetKind(EvilHopExtensions.AssetTypeFromCode(s));
             }
         }
         else if (token.Type == JTokenType.Integer)
@@ -326,7 +326,7 @@ public class Section_AHDR_Clipboard
         platform = record.Platform;
     }
 
-    internal AssetRecord ToAssetRecord()
+    internal AssetRecord ToAssetRecord(Platform? defaultPlatform = null, GameVersion? defaultGame = null)
     {
         AssetType resolvedType = assetType;
         string resolvedCustomCode = null;
@@ -341,10 +341,13 @@ public class Section_AHDR_Clipboard
             resolvedCustomCode = resolvedType.GetCode();
         }
 
+        Platform? resolvedPlatform = platform ?? defaultPlatform;
+        GameVersion? resolvedGame = game ?? defaultGame;
+
         DynamicKind? dynaKind = null;
         if (resolvedType == AssetType.Dynamic && data != null && data.Length >= 12)
         {
-            uint hash = platform == Platform.GameCube
+            uint hash = resolvedPlatform == Platform.GameCube
                 ? BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(8, 4))
                 : BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(8, 4));
             dynaKind = (DynamicKind)hash;
@@ -361,8 +364,8 @@ public class Section_AHDR_Clipboard
             Checksum = checksum,
             CustomAssetTypeCode = resolvedCustomCode,
             Data = data ?? [],
-            Game = game,
-            Platform = platform,
+            Game = resolvedGame,
+            Platform = resolvedPlatform,
             FileSize = data?.Length ?? 0
         };
     }

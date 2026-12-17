@@ -252,6 +252,23 @@ public static class LegacyAssetNameTable
     }
 
     /// <summary>
+    /// Returns the canonical EvilHop name for an editor AssetKind only when that name is not
+    /// already claimed as the legacy Industrial Park name of a different AssetKind.
+    /// </summary>
+    public static bool TryGetUnambiguousCanonicalName(AssetKind kind, out string canonicalName)
+    {
+        string candidate = GetCanonicalName(kind);
+        if (LegacyNameToKind.TryGetValue(candidate, out AssetKind owner) && owner != kind)
+        {
+            canonicalName = null;
+            return false;
+        }
+
+        canonicalName = candidate;
+        return true;
+    }
+
+    /// <summary>
     /// Parses a saved setting or Config.ini asset type name into an editor AssetKind.
     /// Legacy Industrial Park names take precedence (preserving the NPC/Villain swap for
     /// existing ProjectJson, IPSettings, and icon pack Config.ini files), with canonical

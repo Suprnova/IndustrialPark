@@ -575,7 +575,7 @@ public static class AssetService
 
         for (int i = 0; i < clipboard.Count; i++)
         {
-            AssetRecord record = clipboard[i].AHDR.ToAssetRecord();
+            AssetRecord record = clipboard[i].AHDR.ToAssetRecord(sessionPlatform, sessionGame);
 
             if (IsRenderWareStream(record.AssetKind) && RwVersionUtility.IsVersionMismatch(sessionPlatform, sessionGame, record.AssetType, clipboard[i].rwVersion))
             {
