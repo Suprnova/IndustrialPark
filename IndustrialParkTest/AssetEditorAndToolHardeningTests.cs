@@ -480,7 +480,7 @@ public class AssetEditorAndToolHardeningTests
 
     private static TextureNative_0015 CreateFallbackXboxTexture(string name)
     {
-        return new TextureNative_0015
+        var raw = new TextureNative_0015
         {
             textureNativeStruct = new TextureNativeStruct_0001
             {
@@ -489,16 +489,21 @@ public class AssetEditorAndToolHardeningTests
                 alphaName = "",
                 width = 4,
                 height = 4,
+                bitDepth = 4,
+                mipMapCount = 1,
+                type = 4,
                 compression = 13,
                 mipMaps = [new MipMapEntry(16, new byte[16])]
             },
             textureNativeExtension = new Extension_0003()
         };
+        return new TextureNative_0015(raw.GetBytes(new RWVersion(3, 5, 0, 0)));
     }
 
     private static bool HasTickSubscribers(System.Windows.Forms.Timer timer)
     {
-        var field = typeof(System.Windows.Forms.Timer).GetField("onTimer", BindingFlags.Instance | BindingFlags.NonPublic);
+        var field = typeof(System.Windows.Forms.Timer).GetField("_onTimer", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? typeof(System.Windows.Forms.Timer).GetField("onTimer", BindingFlags.Instance | BindingFlags.NonPublic);
         if (field == null)
             return false;
         return field.GetValue(timer) != null;
