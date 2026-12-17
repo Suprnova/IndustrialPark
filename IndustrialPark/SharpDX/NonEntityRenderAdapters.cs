@@ -11,14 +11,16 @@ using Color = SharpDX.Color;
 
 namespace IndustrialPark;
 
-public sealed class JspRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
+public sealed class JspRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter, IGpuResourceOwner
 {
     private readonly AssetJSP jsp;
+    private GpuResourceRegistry gpuResources;
     private BoundingBox boundingBox;
 
-    public JspRenderAdapter(AssetJSP jsp)
+    public JspRenderAdapter(AssetJSP jsp, GpuResourceRegistry gpuResources = null)
     {
         this.jsp = jsp ?? throw new ArgumentNullException(nameof(jsp));
+        this.gpuResources = gpuResources;
     }
 
     public AssetJSP JspAsset => jsp;
@@ -37,6 +39,7 @@ public sealed class JspRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
         if (renderer == null)
             return;
 
+        gpuResources = renderer.GpuResources ?? gpuResources;
         byte[] currentData = jsp.Data;
         RWSection[] sections = jsp.ModelAsRWSections;
         if (renderer.device == null)
@@ -48,7 +51,7 @@ public sealed class JspRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
         RenderWareModelFile modelFile = null;
         try
         {
-            modelFile = new RenderWareModelFile(renderer.device, sections);
+            modelFile = new RenderWareModelFile(renderer.device, sections, renderer.TextureProvider, renderer.completeMeshList);
             jsp.SetNativeDataFlag(modelFile.isNativeData);
             jsp.SetupAtomicFlagsForRender(sections, currentData, modelFile.meshList?.Count ?? 0);
             renderer.GpuResources.SetModel(jsp.assetID, modelFile);
@@ -59,6 +62,17 @@ public sealed class JspRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
             renderer.GpuResources.ReleaseModel(jsp.assetID);
             throw;
         }
+    }
+
+    public void ReleaseGpuResources()
+    {
+        gpuResources?.ReleaseModel(jsp.assetID);
+    }
+
+    public void RebuildGpuResources(SharpRenderer renderer)
+    {
+        Setup(renderer);
+        CalculateTransformation(renderer);
     }
 
     public void CalculateTransformation(SharpRenderer renderer)
@@ -207,13 +221,15 @@ public sealed class CamRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
     public BoundingBox GetBoundingBox() => boundingBox;
 }
 
-public sealed class WireRenderAdapter : IAssetRenderAdapter
+public sealed class WireRenderAdapter : IAssetRenderAdapter, IGpuResourceOwner
 {
     private readonly AssetWIRE wire;
+    private GpuResourceRegistry gpuResources;
 
-    public WireRenderAdapter(AssetWIRE wire)
+    public WireRenderAdapter(AssetWIRE wire, GpuResourceRegistry gpuResources = null)
     {
         this.wire = wire ?? throw new ArgumentNullException(nameof(wire));
+        this.gpuResources = gpuResources;
     }
 
     public uint AssetID => wire.assetID;
@@ -230,6 +246,7 @@ public sealed class WireRenderAdapter : IAssetRenderAdapter
         if (renderer?.device == null)
             return;
 
+        gpuResources = renderer.GpuResources ?? gpuResources;
         List<Vector3> lineList = new List<Vector3>();
         foreach (var l in wire.Lines)
         {
@@ -245,6 +262,16 @@ public sealed class WireRenderAdapter : IAssetRenderAdapter
 
         var buffer = Buffer.Create(renderer.device.Device, BindFlags.VertexBuffer, lineList.ToArray());
         renderer.GpuResources.SetVertexBuffer(wire.assetID, buffer, lineList.Count);
+    }
+
+    public void ReleaseGpuResources()
+    {
+        gpuResources?.ReleaseVertexBuffer(wire.assetID);
+    }
+
+    public void RebuildGpuResources(SharpRenderer renderer)
+    {
+        Setup(renderer);
     }
 
     public void CalculateTransformation(SharpRenderer renderer) { }
@@ -266,14 +293,16 @@ public sealed class WireRenderAdapter : IAssetRenderAdapter
     public void ResetMovementPreview() { }
 }
 
-public sealed class SplnRenderAdapter : IAssetRenderAdapter
+public sealed class SplnRenderAdapter : IAssetRenderAdapter, IGpuResourceOwner
 {
     private readonly AssetSPLN spln;
+    private GpuResourceRegistry gpuResources;
     private BoundingBox boundingBox;
 
-    public SplnRenderAdapter(AssetSPLN spln)
+    public SplnRenderAdapter(AssetSPLN spln, GpuResourceRegistry gpuResources = null)
     {
         this.spln = spln ?? throw new ArgumentNullException(nameof(spln));
+        this.gpuResources = gpuResources;
     }
 
     public uint AssetID => spln.assetID;
@@ -290,6 +319,7 @@ public sealed class SplnRenderAdapter : IAssetRenderAdapter
         if (renderer?.device == null)
             return;
 
+        gpuResources = renderer.GpuResources ?? gpuResources;
         var points = spln.Points;
         if (points == null || points.Length == 0)
         {
@@ -303,6 +333,17 @@ public sealed class SplnRenderAdapter : IAssetRenderAdapter
 
         var buffer = Buffer.Create(renderer.device.Device, BindFlags.VertexBuffer, vertices);
         renderer.GpuResources.SetVertexBuffer(spln.assetID, buffer, points.Length);
+    }
+
+    public void ReleaseGpuResources()
+    {
+        gpuResources?.ReleaseVertexBuffer(spln.assetID);
+    }
+
+    public void RebuildGpuResources(SharpRenderer renderer)
+    {
+        Setup(renderer);
+        CalculateTransformation(renderer);
     }
 
     public void CalculateTransformation(SharpRenderer renderer)
@@ -355,17 +396,19 @@ public sealed class SplnRenderAdapter : IAssetRenderAdapter
     public void ResetMovementPreview() { }
 }
 
-public sealed class NgmsRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
+public sealed class NgmsRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter, IGpuResourceOwner
 {
     private readonly AssetNGMS ngms;
+    private GpuResourceRegistry gpuResources;
     private BoundingBox boundingBox;
     private List<WireVector> vertices = new();
     private List<int> indices = new();
     private RenderData.UvAnimRenderData renderData;
 
-    public NgmsRenderAdapter(AssetNGMS ngms)
+    public NgmsRenderAdapter(AssetNGMS ngms, GpuResourceRegistry gpuResources = null)
     {
         this.ngms = ngms ?? throw new ArgumentNullException(nameof(ngms));
+        this.gpuResources = gpuResources;
     }
 
     public uint AssetID => ngms.assetID;
@@ -417,6 +460,7 @@ public sealed class NgmsRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
 
         if (renderer?.device != null)
         {
+            gpuResources = renderer.GpuResources ?? gpuResources;
             if (indices.Count != 0)
             {
                 var mesh = SharpMesh.Create(renderer.device, coloredVertices.ToArray(), indices.ToArray(),
@@ -429,6 +473,16 @@ public sealed class NgmsRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
                 renderer.GpuResources.ReleaseMesh(ngms.assetID);
             }
         }
+    }
+
+    public void ReleaseGpuResources()
+    {
+        gpuResources?.ReleaseMesh(ngms.assetID);
+    }
+
+    public void RebuildGpuResources(SharpRenderer renderer)
+    {
+        CalculateTransformation(renderer);
     }
 
     public bool ShouldDraw(SharpRenderer renderer)
@@ -495,17 +549,19 @@ public sealed class NgmsRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
     public BoundingBox GetBoundingBox() => boundingBox;
 }
 
-public sealed class GrsmRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
+public sealed class GrsmRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter, IGpuResourceOwner
 {
     private readonly AssetGRSM grsm;
+    private GpuResourceRegistry gpuResources;
     private BoundingBox boundingBox;
     private List<Vector3> vertices;
     private List<Triangle> triangles;
     private RenderData.UvAnimRenderData renderData;
 
-    public GrsmRenderAdapter(AssetGRSM grsm)
+    public GrsmRenderAdapter(AssetGRSM grsm, GpuResourceRegistry gpuResources = null)
     {
         this.grsm = grsm ?? throw new ArgumentNullException(nameof(grsm));
+        this.gpuResources = gpuResources;
     }
 
     public uint AssetID => grsm.assetID;
@@ -566,6 +622,7 @@ public sealed class GrsmRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
 
         if (renderer?.device != null)
         {
+            gpuResources = renderer.GpuResources ?? gpuResources;
             if (triangles.Count > 0 && verticesCT.Count > 0)
             {
                 var indices = new List<int>(triangles.Count * 3);
@@ -586,6 +643,16 @@ public sealed class GrsmRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
                 renderer.GpuResources.ReleaseMesh(grsm.assetID);
             }
         }
+    }
+
+    public void ReleaseGpuResources()
+    {
+        gpuResources?.ReleaseMesh(grsm.assetID);
+    }
+
+    public void RebuildGpuResources(SharpRenderer renderer)
+    {
+        CalculateTransformation(renderer);
     }
 
     public bool ShouldDraw(SharpRenderer renderer)
@@ -644,17 +711,19 @@ public sealed class GrsmRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
     public BoundingBox GetBoundingBox() => boundingBox;
 }
 
-public sealed class DtrkRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
+public sealed class DtrkRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter, IGpuResourceOwner
 {
     private readonly AssetDTRK dtrk;
+    private GpuResourceRegistry gpuResources;
     private BoundingBox boundingBox;
     private List<Vector3> vertices;
     private List<Triangle> triangles;
     private RenderData.UvAnimRenderData renderData;
 
-    public DtrkRenderAdapter(AssetDTRK dtrk)
+    public DtrkRenderAdapter(AssetDTRK dtrk, GpuResourceRegistry gpuResources = null)
     {
         this.dtrk = dtrk ?? throw new ArgumentNullException(nameof(dtrk));
+        this.gpuResources = gpuResources;
     }
 
     public uint AssetID => dtrk.assetID;
@@ -770,6 +839,7 @@ public sealed class DtrkRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
 
         if (renderer?.device != null)
         {
+            gpuResources = renderer.GpuResources ?? gpuResources;
             if (triangles.Count > 0 && verticesCT.Count > 0)
             {
                 var indices = new List<int>(triangles.Count * 3);
@@ -790,6 +860,16 @@ public sealed class DtrkRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
                 renderer.GpuResources.ReleaseMesh(dtrk.assetID);
             }
         }
+    }
+
+    public void ReleaseGpuResources()
+    {
+        gpuResources?.ReleaseMesh(dtrk.assetID);
+    }
+
+    public void RebuildGpuResources(SharpRenderer renderer)
+    {
+        CalculateTransformation(renderer);
     }
 
     public bool ShouldDraw(SharpRenderer renderer)

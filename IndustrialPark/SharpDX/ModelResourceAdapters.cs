@@ -6,15 +6,17 @@ using System.Collections.Generic;
 
 namespace IndustrialPark;
 
-public sealed class ModlModelResourceAdapter : IModelResourceAdapter
+public sealed class ModlModelResourceAdapter : IModelResourceAdapter, IGpuResourceOwner
 {
     private readonly AssetMODL modl;
+    private GpuResourceRegistry gpuResources;
     private Dictionary<uint, PipeInfo> pipeEntries;
     private bool specialBlendMode;
 
-    public ModlModelResourceAdapter(AssetMODL modl)
+    public ModlModelResourceAdapter(AssetMODL modl, GpuResourceRegistry gpuResources = null)
     {
         this.modl = modl ?? throw new ArgumentNullException(nameof(modl));
+        this.gpuResources = gpuResources;
     }
 
     public AssetMODL ModelAsset => modl;
@@ -28,6 +30,7 @@ public sealed class ModlModelResourceAdapter : IModelResourceAdapter
         if (renderer == null)
             return;
 
+        gpuResources = renderer.GpuResources ?? gpuResources;
         byte[] currentData = modl.Data;
         RWSection[] sections = modl.ModelAsRWSections;
         if (renderer.device == null)
@@ -39,7 +42,7 @@ public sealed class ModlModelResourceAdapter : IModelResourceAdapter
         RenderWareModelFile modelFile = null;
         try
         {
-            modelFile = new RenderWareModelFile(renderer.device, sections);
+            modelFile = new RenderWareModelFile(renderer.device, sections, renderer.TextureProvider, renderer.completeMeshList);
             modl.SetNativeDataFlag(modelFile.isNativeData);
             modl.SetupAtomicFlagsForRender(sections, currentData, modelFile.meshList?.Count ?? 0);
             renderer.GpuResources.SetModel(modl.assetID, modelFile);
@@ -50,6 +53,16 @@ public sealed class ModlModelResourceAdapter : IModelResourceAdapter
             renderer.GpuResources.ReleaseModel(modl.assetID);
             throw;
         }
+    }
+
+    public void ReleaseGpuResources()
+    {
+        gpuResources?.ReleaseModel(modl.assetID);
+    }
+
+    public void RebuildGpuResources(SharpRenderer renderer)
+    {
+        Setup(renderer);
     }
 
     public void SetPipeline(IEnumerable<PipeInfo> piptEntries)

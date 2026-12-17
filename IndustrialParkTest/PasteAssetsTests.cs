@@ -1,9 +1,11 @@
-using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using SharpDX;
 using System;
+using System.Collections.Generic;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -65,5 +67,155 @@ public class PasteAssetsTests
         Assert.Equal(replaceExisting ? 2 : 3, archive.AssetCount);
         if (!replaceExisting)
             Assert.Same(existing, archive.GetAsset(existing.assetID));
+    }
+
+    [Theory]
+    [InlineData("NPC", AssetType.Villain)]
+    [InlineData("Fog", AssetType.Fog)]
+    [InlineData("Text", AssetType.Text)]
+    [InlineData("Fly", AssetType.Fly)]
+    [InlineData("SIMP", AssetType.SimpleObject)]
+    [InlineData("NPC ", AssetType.NPC)]
+    [InlineData("JSP ", AssetType.JSP)]
+    [InlineData("VIL ", AssetType.Villain)]
+    [InlineData("FOG ", AssetType.Fog)]
+    public void ClipboardAssetTypeParser_ResolvesShortLegacyNamesAndFourLetterCodes(string rawType, AssetType expected)
+    {
+        AssetKind parsed = ClipboardAssetTypeJsonConverter.ParseAssetKind(new JValue(rawType));
+        Assert.Equal(new AssetKind(expected), parsed);
+
+        string json = $$"""
+        [
+            {
+                "AHDR": {
+                    "assetID": 12345,
+                    "assetType": {{JsonConvert.SerializeObject(rawType)}},
+                    "flags": 0,
+                    "assetName": "sample",
+                    "assetFileName": "",
+                    "checksum": 0,
+                    "data": "AQID",
+                    "game": "BFBB",
+                    "platform": "GameCube"
+                }
+            }
+        ]
+        """;
+
+        var clipboard = JsonConvert.DeserializeObject<List<AssetClipboard>>(json);
+        Assert.NotNull(clipboard);
+        Assert.Single(clipboard);
+        Assert.Equal(expected, clipboard[0].AHDR.assetType);
+    }
+
+    [Theory]
+    [InlineData("Ring", DynamicKind.Ring)]
+    [InlineData("Taxi", DynamicKind.Taxi)]
+    [InlineData("Vent", DynamicKind.Vent)]
+    [InlineData("Rat", DynamicKind.Unknown3)]
+    public void ClipboardAssetTypeParser_ResolvesShortLegacyDynamicNames(string rawType, DynamicKind expected)
+    {
+        AssetKind parsed = ClipboardAssetTypeJsonConverter.ParseAssetKind(new JValue(rawType));
+        Assert.Equal(AssetKind.FromDynamic(expected), parsed);
+    }
+
+    [Theory]
+    [InlineData("null", "null")]
+    [InlineData("\"Unknown\"", "\"Unknown\"")]
+    [InlineData("0", "0")]
+    public void ClipboardToAssets_CoalescesMissingGameAndPlatformToSessionDefaults(string rawGame, string rawPlatform)
+    {
+        string json = $$"""
+        [
+            {
+                "AHDR": {
+                    "assetID": 424242,
+                    "assetType": "RAW ",
+                    "flags": 0,
+                    "assetName": "missing_meta_asset",
+                    "assetFileName": "",
+                    "checksum": 0,
+                    "data": "AQID",
+                    "game": {{rawGame}},
+                    "platform": {{rawPlatform}}
+                }
+            }
+        ]
+        """;
+
+        var clipboard = JsonConvert.DeserializeObject<List<AssetClipboard>>(json);
+        Assert.NotNull(clipboard);
+        Assert.Single(clipboard);
+        Assert.Null(clipboard[0].AHDR.game);
+        Assert.Null(clipboard[0].AHDR.platform);
+
+        var pasted = AssetService.ClipboardToAssets(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            updateRefs: false,
+            replaceExisting: true,
+            exists: _ => false,
+            isTemplate: false,
+            clipboard: clipboard);
+
+        Assert.Single(pasted);
+        Assert.Equal(GameVersion.BFBB, pasted[0].game);
+        Assert.Equal(AssetType.RawImage, pasted[0].assetType);
+    }
+
+    [Theory]
+    [InlineData("null", "null")]
+    [InlineData("\"Unknown\"", "\"Unknown\"")]
+    [InlineData("0", "0")]
+    public void ClipboardToAssets_DecodesGameCubeDynaHashUsingSessionPlatformWhenClipboardPlatformIsNull(string rawGame, string rawPlatform)
+    {
+        var source = new DynaPointer("GC_POINTER", new Vector3(1f, 2f, 3f));
+        source.SetGame(GameVersion.BFBB);
+        byte[] gcData = source.Serialize(Endianness.Big);
+
+        string json = $$"""
+        [
+            {
+                "AHDR": {
+                    "assetID": {{source.assetID}},
+                    "assetType": "DYNA",
+                    "flags": 0,
+                    "assetName": "GC_POINTER",
+                    "assetFileName": "",
+                    "checksum": 0,
+                    "data": {{JsonConvert.SerializeObject(Convert.ToBase64String(gcData))}},
+                    "game": {{rawGame}},
+                    "platform": {{rawPlatform}}
+                }
+            }
+        ]
+        """;
+
+        var clipboard = JsonConvert.DeserializeObject<List<AssetClipboard>>(json);
+        Assert.NotNull(clipboard);
+        Assert.Single(clipboard);
+        Assert.Null(clipboard[0].AHDR.platform);
+        Assert.Null(clipboard[0].AHDR.game);
+
+        var record = clipboard[0].AHDR.ToAssetRecord(Platform.GameCube, GameVersion.BFBB);
+        Assert.Equal(Platform.GameCube, record.Platform);
+        Assert.Equal(GameVersion.BFBB, record.Game);
+        Assert.Equal(AssetKind.FromDynamic(DynamicKind.Pointer), record.AssetKind);
+
+        var pasted = AssetService.ClipboardToAssets(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            updateRefs: false,
+            replaceExisting: true,
+            exists: _ => false,
+            isTemplate: false,
+            clipboard: clipboard);
+
+        var pastedPointer = Assert.IsType<DynaPointer>(Assert.Single(pasted));
+        Assert.Equal(AssetKind.FromDynamic(DynamicKind.Pointer), pastedPointer.AssetKind);
+        Assert.Equal(GameVersion.BFBB, pastedPointer.game);
+        Assert.Equal(1f, (float)pastedPointer.PositionX);
+        Assert.Equal(2f, (float)pastedPointer.PositionY);
+        Assert.Equal(3f, (float)pastedPointer.PositionZ);
     }
 }

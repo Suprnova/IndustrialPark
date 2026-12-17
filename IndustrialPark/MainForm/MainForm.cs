@@ -40,8 +40,9 @@ public partial class MainForm : Form, IViewportHost
     private bool hasUiCursorPosition;
     private bool rendererStarted;
     private bool isRenderingFrame;
-    private bool deviceLossNoticeShown;
     private bool isCheckingForUpdates;
+    private ToolStripStatusLabel toolStripStatusResetDeviceLink;
+    private ToolStripMenuItem reset3DDeviceToolStripMenuItem;
     private ScrollableMessageBox undoBox;
     private string currentProjectPath;
     private int lastProjectStatusLabelWidth = -1;
@@ -85,6 +86,7 @@ public partial class MainForm : Form, IViewportHost
         this.archiveSessionsProvider = archiveSessionsProvider ?? (() => ArchiveEditors);
         _viewportInput = new ViewportInputController(new MainFormCursorHost(this));
         InitializeComponent();
+        InitializeDeviceRecoveryUi();
         ioCoordinator = new ArchiveIoCoordinator(
             setUiInteractive: enabled =>
             {
@@ -1277,7 +1279,7 @@ public partial class MainForm : Form, IViewportHost
 
         if (renderer.IsDeviceLost)
         {
-            SetToolStripStatusLabel(RenderLoopPolicy.GetDeviceLossStatusMessage(renderer.DeviceLossReason));
+            SetToolStripStatusLabel(RenderLoopPolicy.GetRecoveryStatusMessage(renderer.RecoveryState));
             return;
         }
 
@@ -1336,6 +1338,7 @@ public partial class MainForm : Form, IViewportHost
 
         rendererStarted = true;
         renderer.DeviceLost += OnRendererDeviceLost;
+        renderer.RecoveryStateChanged += OnRendererRecoveryStateChanged;
         Application.Idle += OnApplicationIdle;
         ScheduleRenderWakeup(1);
     }
@@ -1350,7 +1353,10 @@ public partial class MainForm : Form, IViewportHost
         rendererStarted = false;
         Application.Idle -= OnApplicationIdle;
         if (renderer != null)
+        {
             renderer.DeviceLost -= OnRendererDeviceLost;
+            renderer.RecoveryStateChanged -= OnRendererRecoveryStateChanged;
+        }
     }
 
     private void StopAndDisposeRenderer()
@@ -1406,25 +1412,90 @@ public partial class MainForm : Form, IViewportHost
         }
     }
 
+    private void InitializeDeviceRecoveryUi()
+    {
+        toolStripStatusResetDeviceLink = new ToolStripStatusLabel("Reset 3D Device")
+        {
+            Name = "toolStripStatusResetDeviceLink",
+            IsLink = true,
+            Visible = false,
+            ToolTipText = "Recreate the Direct3D 11 device and reload open archive resources.",
+        };
+        toolStripStatusResetDeviceLink.Click += (_, _) => Reset3DDevice();
+
+        int mainLabelIndex = statusStrip1.Items.IndexOf(toolStripStatusLabelMain);
+        if (mainLabelIndex >= 0)
+            statusStrip1.Items.Insert(mainLabelIndex + 1, toolStripStatusResetDeviceLink);
+        else
+            statusStrip1.Items.Add(toolStripStatusResetDeviceLink);
+
+        reset3DDeviceToolStripMenuItem = new ToolStripMenuItem("Reset 3D Device")
+        {
+            Name = "reset3DDeviceToolStripMenuItem",
+            ToolTipText = "Recreate the Direct3D 11 device and reload textures and models from open archives.",
+        };
+        reset3DDeviceToolStripMenuItem.Click += (_, _) => Reset3DDevice();
+
+        int refreshIndex = displayToolStripMenuItem.DropDownItems.IndexOf(refreshTexturesAndModelsToolStripMenuItem);
+        if (refreshIndex >= 0)
+            displayToolStripMenuItem.DropDownItems.Insert(refreshIndex + 1, reset3DDeviceToolStripMenuItem);
+        else
+            displayToolStripMenuItem.DropDownItems.Add(reset3DDeviceToolStripMenuItem);
+    }
+
+    private void Reset3DDevice()
+    {
+        if (IsDisposed || Disposing || renderer == null || renderer.IsDisposed)
+            return;
+
+        renderer.RequestManualDeviceReset();
+        ScheduleRenderWakeup(1);
+    }
+
     private void OnRendererDeviceLost(DxgiDeviceLossKind reason)
     {
-        renderWakeupTimer?.Stop();
+        lastStatusBarSnapshot = null;
+
+        if (IsDisposed || Disposing || renderer == null)
+            return;
+
+        var recoveryState = renderer.RecoveryState;
+        SetToolStripStatusLabel(RenderLoopPolicy.GetRecoveryStatusMessage(recoveryState));
+
+        if (recoveryState.NextRetryDelayMs is int retryDelayMs)
+            ScheduleRenderWakeup(retryDelayMs);
+    }
+
+    private void OnRendererRecoveryStateChanged(DeviceRecoverySnapshot state)
+    {
         lastStatusBarSnapshot = null;
 
         if (IsDisposed || Disposing)
             return;
 
-        SetToolStripStatusLabel(RenderLoopPolicy.GetDeviceLossStatusMessage(reason));
+        switch (state.State)
+        {
+            case DeviceRecoveryState.Active:
+                if (toolStripStatusResetDeviceLink != null)
+                    toolStripStatusResetDeviceLink.Visible = false;
+                ScheduleRenderWakeup(1);
+                break;
 
-        if (deviceLossNoticeShown)
-            return;
+            case DeviceRecoveryState.Recovering:
+                if (toolStripStatusResetDeviceLink != null)
+                    toolStripStatusResetDeviceLink.Visible = false;
+                SetToolStripStatusLabel(RenderLoopPolicy.GetRecoveryStatusMessage(state));
+                if (state.NextRetryDelayMs is int retryDelayMs)
+                    ScheduleRenderWakeup(retryDelayMs);
+                break;
 
-        deviceLossNoticeShown = true;
-        MessageBox.Show(
-            RenderLoopPolicy.GetDeviceLossNoticeMessage(reason),
-            "3D Device Lost",
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Warning);
+            case DeviceRecoveryState.RecoveryFailed:
+                renderWakeupTimer?.Stop();
+                SetToolStripStatusLabel(RenderLoopPolicy.GetRecoveryStatusMessage(state));
+                if (toolStripStatusResetDeviceLink != null)
+                    toolStripStatusResetDeviceLink.Visible = true;
+                break;
+        }
     }
 
     private void ApplyIPSettings(IPSettings settings)
@@ -1726,9 +1797,7 @@ public partial class MainForm : Form, IViewportHost
         if (IsDisposed)
             return;
 
-        if (project.hiddenAssets.Count != 0)
-            foreach (var ae in this.ArchiveEditors)
-                ae.HideAssets(project.hiddenAssets);
+        ApplyProjectHiddenAssets(this.ArchiveEditors, project.hiddenAssets);
 
         renderer.Camera.SetPosition(project.CamPos);
         renderer.Camera.Yaw = project.Yaw;
@@ -1754,6 +1823,16 @@ public partial class MainForm : Form, IViewportHost
             }
 
         UpdateToolbarVisibilityButtons();
+    }
+
+    internal static void ApplyProjectHiddenAssets(IEnumerable<ArchiveEditor> editors, IReadOnlyCollection<uint> hiddenAssetIDs)
+    {
+        if (editors == null || hiddenAssetIDs == null || hiddenAssetIDs.Count == 0)
+            return;
+
+        foreach (var ae in editors)
+            if (ae?.archive != null)
+                ae.HideAssets(hiddenAssetIDs);
     }
 
     private void SetProjectToolStripStatusLabel()
@@ -1887,6 +1966,8 @@ public partial class MainForm : Form, IViewportHost
             }
             ArchiveEditors.RemoveAt(index);
         }
+
+        Program.ArchiveManager?.OnArchiveEditorClosed(sender);
 
         UpdateSelectedAssetStatusBarItem();
         gizmoManager.RefreshSelectedAssets();

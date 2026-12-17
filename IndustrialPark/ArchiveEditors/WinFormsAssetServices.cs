@@ -1,6 +1,7 @@
 using IndustrialPark.Assets;
 using System;
 using System.Runtime.CompilerServices;
+using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors;
 
@@ -101,7 +102,8 @@ internal static class WinFormsAssetServicesInitializer
             editorService: WinFormsAssetEditorService.Instance,
             linkEditorService: WinFormsLinkEditorService.Instance,
             renderInvalidator: WinFormsAssetRenderInvalidator.Instance,
-            isDarkModeProvider: static () => Program.IsDarkMode);
+            isDarkModeProvider: static () => Program.IsDarkMode,
+            warningNotifier: static message => MessageBox.Show(message));
 
         AssetMetadataRegistration.EnsureRegistered();
     }

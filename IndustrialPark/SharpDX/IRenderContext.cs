@@ -19,6 +19,10 @@ public interface IRenderContext
     SharpMesh Torus { get; }
     SharpMesh Cube { get; }
 
+    ISet<SharpMesh> TrackedMeshes => null;
+    SharpDX.Direct3D11.Buffer GizmoVertexBuffer => null;
+    SharpDX.Direct3D11.Buffer CamVertexBuffer => null;
+
     List<Vector3> ConeVertices { get; }
     List<Triangle> ConeTriangles { get; }
     List<Vector3> PyramidVertices { get; }

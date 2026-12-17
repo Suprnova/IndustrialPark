@@ -148,6 +148,44 @@ public class ArchiveEditorHelpersTests
     }
 
     [Fact]
+    public void AssetIconPackLoader_ResolveImageKey_BlocksCollidingCanonicalFallbacksAndPreservesNonColliding()
+    {
+        // All five colliding pairs: when only the colliding canonical name and "Default" exist,
+        // ResolveImageKey must fall back to "Default" instead of picking the other kind's legacy icon.
+        Assert.Equal("Default", AssetIconPackLoader.ResolveImageKey(
+            AssetType.NPC, null, null, null, key => key is "NPC" or "Default"));
+
+        Assert.Equal("Default", AssetIconPackLoader.ResolveImageKey(
+            AssetType.Villain, null, null, null, key => key is "Villain" or "Default"));
+
+        Assert.Equal("Default", AssetIconPackLoader.ResolveImageKey(
+            DynamicKind.Flythrough, null, null, null, key => key is "Flythrough" or "Default"));
+
+        Assert.Equal("Default", AssetIconPackLoader.ResolveImageKey(
+            DynamicKind.Hangable, null, null, null, key => key is "Hangable" or "Default"));
+
+        Assert.Equal("Default", AssetIconPackLoader.ResolveImageKey(
+            DynamicKind.Turret, null, null, null, key => key is "Turret" or "Default"));
+
+        // Legacy names still resolve to their true owners.
+        Assert.Equal("NPC", AssetIconPackLoader.ResolveImageKey(
+            AssetType.Villain, null, null, null, key => key is "NPC" or "Default"));
+
+        Assert.Equal("Villain", AssetIconPackLoader.ResolveImageKey(
+            AssetType.NPC, null, null, null, key => key is "Villain" or "Default"));
+
+        // Non-colliding canonical fallbacks still work when the legacy name is absent.
+        Assert.Equal("UI", AssetIconPackLoader.ResolveImageKey(
+            AssetType.UI, null, null, null, key => key is "UI" or "Default"));
+
+        Assert.Equal("SoundFX", AssetIconPackLoader.ResolveImageKey(
+            AssetType.SoundFX, null, null, null, key => key is "SoundFX" or "Default"));
+
+        Assert.Equal("Teleport", AssetIconPackLoader.ResolveImageKey(
+            DynamicKind.Teleport, null, null, null, key => key is "Teleport" or "Default"));
+    }
+
+    [Fact]
     public void ArchiveRefreshCoordinator_CoalescesMultipleRequestsAndBatchesAssetMutations()
     {
         Action scheduledAction = null;

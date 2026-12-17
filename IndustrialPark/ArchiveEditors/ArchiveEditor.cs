@@ -29,6 +29,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private readonly ArchiveEditorDockingController dockingController = new();
     private readonly ArchiveRefreshCoordinator refreshCoordinator;
     private bool programIsChangingStuff = false;
+    private UiMutationScope BeginUiMutation() => UiMutationScope.Enter(ref programIsChangingStuff);
     private bool isClosingEditor = false;
     public bool Targeted => checkBoxTemplateFocus.Checked;
 
@@ -2408,12 +2409,9 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (archive.AutoLayers)
             return;
 
-        programIsChangingStuff = true;
-
+        using var _ = BeginUiMutation();
         comboBoxLayerTypes.Items.Clear();
         comboBoxLayerTypes.Items.AddRange(GetLayerTypesForGame(archive.Game).Cast<object>().ToArray());
-
-        programIsChangingStuff = false;
     }
 
     public void PopulateLayerComboBox()
@@ -2421,15 +2419,18 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (archive.AutoLayers)
             return;
 
-        programIsChangingStuff = true;
-
+        using var _ = BeginUiMutation();
         comboBoxLayers.BeginUpdate();
-        comboBoxLayers.Items.Clear();
-        for (int i = 0; i < archive.LayerCount; i++)
-            comboBoxLayers.Items.Add(archive.LayerToString(i));
-        comboBoxLayers.EndUpdate();
-
-        programIsChangingStuff = false;
+        try
+        {
+            comboBoxLayers.Items.Clear();
+            for (int i = 0; i < archive.LayerCount; i++)
+                comboBoxLayers.Items.Add(archive.LayerToString(i));
+        }
+        finally
+        {
+            comboBoxLayers.EndUpdate();
+        }
     }
 
     private void RefreshLayerLabels()
@@ -2437,18 +2438,18 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (archive.AutoLayers)
             return;
 
-        bool previousChanging = programIsChangingStuff;
-        programIsChangingStuff = true;
-        comboBoxLayers.BeginUpdate();
-        try
+        using (BeginUiMutation())
         {
-            for (int i = 0; i < archive.LayerCount && i < comboBoxLayers.Items.Count; i++)
-                comboBoxLayers.Items[i] = archive.LayerToString(i);
-        }
-        finally
-        {
-            comboBoxLayers.EndUpdate();
-            programIsChangingStuff = previousChanging;
+            comboBoxLayers.BeginUpdate();
+            try
+            {
+                for (int i = 0; i < archive.LayerCount && i < comboBoxLayers.Items.Count; i++)
+                    comboBoxLayers.Items[i] = archive.LayerToString(i);
+            }
+            finally
+            {
+                comboBoxLayers.EndUpdate();
+            }
         }
 
         if (SelectedLayerIndex >= 0)
@@ -2469,12 +2470,9 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     public void PopulateAssetListAndComboBox()
     {
-        programIsChangingStuff = true;
-
+        using var _ = BeginUiMutation();
         PopulateAssetTypeComboBox(true);
         PopulateAssetList();
-
-        programIsChangingStuff = false;
     }
 
     private void PopulateAssetTypeComboBox(bool selectAllOption)
@@ -2579,19 +2577,19 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (ids.Count == 0)
             return;
 
-        bool prevChanging = programIsChangingStuff;
-        programIsChangingStuff = true;
-        listViewAssets.BeginUpdate();
-        try
+        using (BeginUiMutation())
         {
-            for (int i = listViewAssets.Items.Count - 1; i >= 0; i--)
-                if (ids.Contains((uint)listViewAssets.Items[i].Tag))
-                    listViewAssets.Items.RemoveAt(i);
-        }
-        finally
-        {
-            listViewAssets.EndUpdate();
-            programIsChangingStuff = prevChanging;
+            listViewAssets.BeginUpdate();
+            try
+            {
+                for (int i = listViewAssets.Items.Count - 1; i >= 0; i--)
+                    if (ids.Contains((uint)listViewAssets.Items[i].Tag))
+                        listViewAssets.Items.RemoveAt(i);
+            }
+            finally
+            {
+                listViewAssets.EndUpdate();
+            }
         }
 
         toolStripStatusLabelSelectionCount.Text = $"{listViewAssets.SelectedItems.Count}/{listViewAssets.Items.Count} assets selected";
@@ -2815,19 +2813,22 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     public void RemoveAssets(IEnumerable<uint> assetIDs)
     {
-        programIsChangingStuff = true;
-        var types = assetIDs.Select(u => archive.GetAsset(u).assetType).ToHashSet();
+        if (archive == null || assetIDs == null)
+            return;
 
-        archive.RemoveAssets(assetIDs);
+        var ids = assetIDs as HashSet<uint> ?? assetIDs.ToHashSet();
+        if (ids.Count == 0)
+            return;
 
-        if (!archive.AutoLayers && SelectedLayerIndex != -1)
-            comboBoxLayers.Items[SelectedLayerIndex] = archive.LayerToString(SelectedLayerIndex);
+        using (BeginUiMutation())
+        {
+            archive.RemoveAssets(ids);
 
-        listViewAssets.BeginUpdate();
-        foreach (ListViewItem v in listViewAssets.SelectedItems)
-            listViewAssets.Items.Remove(v);
-        listViewAssets.EndUpdate();
-        programIsChangingStuff = false;
+            if (!archive.AutoLayers && SelectedLayerIndex != -1)
+                comboBoxLayers.Items[SelectedLayerIndex] = archive.LayerToString(SelectedLayerIndex);
+
+            ClearListItems(ids);
+        }
     }
 
     public Asset EditHeader(Asset asset)
@@ -3524,9 +3525,35 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     public void HideAssets(IEnumerable<uint> assetIDs)
     {
+        if (archive == null || assetIDs == null)
+            return;
+
+        HashSet<uint> hiddenIDs = null;
         foreach (var u in assetIDs)
-            if (archive.TryGetAsset(u, out Asset asset) && !asset.isInvisible)
-                asset.isInvisible = true;
+        {
+            if (archive.TryGetAsset(u, out Asset asset))
+            {
+                if (!asset.isInvisible)
+                    asset.isInvisible = true;
+                (hiddenIDs ??= []).Add(u);
+            }
+        }
+
+        if (hiddenIDs == null || hiddenIDs.Count == 0)
+            return;
+
+        using var _ = BeginUiMutation();
+        listViewAssets.BeginUpdate();
+        try
+        {
+            foreach (ListViewItem item in listViewAssets.Items)
+                if (item.Checked && hiddenIDs.Contains((uint)item.Tag))
+                    item.Checked = false;
+        }
+        finally
+        {
+            listViewAssets.EndUpdate();
+        }
     }
 
     public bool UnhideAllAssets()

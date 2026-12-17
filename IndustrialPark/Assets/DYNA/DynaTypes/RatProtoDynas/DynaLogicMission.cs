@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -28,7 +28,7 @@ namespace IndustrialPark.Assets
             {
                 List<AssetID> list = value.ToList();
                 if (list.Count != 4)
-                    MessageBox.Show("Array of RequiredMission AssetID's must have exactly 4 entries!");
+                    AssetServices.NotifyWarning("Array of RequiredMission AssetID's must have exactly 4 entries!");
                 while (list.Count < 4)
                     list.Add(new AssetID(0));
                 while (list.Count > 4)
@@ -51,7 +51,7 @@ namespace IndustrialPark.Assets
             {
                 List<AssetID> list = value.ToList();
                 if (list.Count != 16)
-                    MessageBox.Show("Array of Task AssetID's must have exactly 16 entries!");
+                    AssetServices.NotifyWarning("Array of Task AssetID's must have exactly 16 entries!");
                 while (list.Count < 16)
                     list.Add(new AssetID(0));
                 while (list.Count > 16)

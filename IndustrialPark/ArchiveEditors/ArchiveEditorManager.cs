@@ -188,15 +188,56 @@ public class ArchiveEditorManager
 
     public void HideSelectedAssets()
     {
-        var assets = ArchiveEditors.SelectMany(ae => ae.SelectedAssets).ToHashSet();
+        ToggleHideSelectedAssets(
+            ArchiveEditors,
+            ref latestHiddenAssets,
+            ae => ae.SelectedAssets,
+            (ae, asset) => ae.archive?.ContainsAsset(asset) ?? false,
+            (ae, assets) => ae.HideAssets(assets),
+            (ae, assets) => ae.Unhide(assets),
+            (ae, assets) => ae.SetSelectedAssets(assets, false));
+    }
+
+    public void OnArchiveEditorClosed(ArchiveEditor closedEditor)
+    {
+        PruneClosedEditorHiddenAssets(
+            ArchiveEditors,
+            closedEditor,
+            ref latestHiddenAssets,
+            (ae, asset) => ae.archive?.ContainsAsset(asset) ?? false);
+    }
+
+    internal static void ToggleHideSelectedAssets<TArchive>(
+        IReadOnlyList<TArchive> editors,
+        ref HashSet<Asset> latestHiddenAssets,
+        Func<TArchive, IEnumerable<Asset>> getSelectedAssets,
+        Func<TArchive, Asset, bool> containsAsset,
+        Action<TArchive, HashSet<Asset>> hideAssets,
+        Action<TArchive, HashSet<Asset>> unhideAssets,
+        Action<TArchive, IReadOnlyList<Asset>> setSelectedAssets)
+        where TArchive : class
+    {
+        ArgumentNullException.ThrowIfNull(editors);
+        ArgumentNullException.ThrowIfNull(getSelectedAssets);
+        ArgumentNullException.ThrowIfNull(containsAsset);
+        ArgumentNullException.ThrowIfNull(hideAssets);
+        ArgumentNullException.ThrowIfNull(unhideAssets);
+        ArgumentNullException.ThrowIfNull(setSelectedAssets);
+
+        var assets = editors
+            .Where(ae => ae != null)
+            .SelectMany(ae => getSelectedAssets(ae) ?? Enumerable.Empty<Asset>())
+            .Where(a => a != null)
+            .ToHashSet();
 
         if (assets.Count > 0)
         {
             // hide assets
             foreach (var asset in assets)
                 asset.isInvisible = true;
-            foreach (var ae in ArchiveEditors)
-                ae.HideAssets(assets);
+            foreach (var ae in editors)
+                if (ae != null)
+                    hideAssets(ae, assets);
 
             latestHiddenAssets = assets;
         }
@@ -205,13 +246,45 @@ public class ArchiveEditorManager
             // unhide latest hidden assets
             foreach (var asset in latestHiddenAssets)
                 asset.isInvisible = false;
-            foreach (var ae in ArchiveEditors)
+            foreach (var ae in editors)
             {
-                ae.Unhide(latestHiddenAssets);
-                ae.SetSelectedAssets(assets, false);
+                if (ae == null)
+                    continue;
+
+                unhideAssets(ae, latestHiddenAssets);
+                var matchingAssets = latestHiddenAssets.Where(asset => containsAsset(ae, asset)).ToList();
+                if (matchingAssets.Count > 0)
+                    setSelectedAssets(ae, matchingAssets);
             }
             latestHiddenAssets = null;
         }
+    }
+
+    internal static void PruneClosedEditorHiddenAssets<TArchive>(
+        IReadOnlyList<TArchive> openEditors,
+        TArchive closedEditor,
+        ref HashSet<Asset> latestHiddenAssets,
+        Func<TArchive, Asset, bool> containsAsset)
+        where TArchive : class
+    {
+        ArgumentNullException.ThrowIfNull(containsAsset);
+
+        if (latestHiddenAssets == null || latestHiddenAssets.Count == 0)
+            return;
+
+        if (openEditors == null || openEditors.Count == 0)
+        {
+            latestHiddenAssets = null;
+            return;
+        }
+
+        latestHiddenAssets.RemoveWhere(asset =>
+            asset == null ||
+            (closedEditor != null && containsAsset(closedEditor, asset)) ||
+            !openEditors.Any(ae => ae != null && !ReferenceEquals(ae, closedEditor) && containsAsset(ae, asset)));
+
+        if (latestHiddenAssets.Count == 0)
+            latestHiddenAssets = null;
     }
 
     public bool UnhideAllAssets()

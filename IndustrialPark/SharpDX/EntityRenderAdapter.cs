@@ -752,7 +752,7 @@ public sealed class BoulEntityRenderAdapter : EntityRenderAdapter
     }
 }
 
-public sealed class UiEntityRenderAdapter : EntityRenderAdapter
+public sealed class UiEntityRenderAdapter : EntityRenderAdapter, IGpuResourceOwner
 {
     private readonly AssetUI ui;
 #if DEBUG
@@ -813,18 +813,20 @@ public sealed class UiEntityRenderAdapter : EntityRenderAdapter
             var context = ResolveArchiveContext();
             if (context != null && context.TryGetAsset<AssetTEXT>(uift.Text, out var assetText))
             {
+                found = true;
                 var newText = assetText.Text;
-                if (newText != text)
+                if (newText != text || image == null || image.IsDisposed)
                 {
                     text = newText;
-                    image?.Dispose();
-                    image = null;
+                    Utilities.Dispose(ref image);
                     image = TextureRenderer.CreateTextureFromBitmap(renderer.device.Device, DrawBitmapFromText(uift, text));
-                    found = true;
                 }
             }
             if (!found)
-                image = null;
+            {
+                Utilities.Dispose(ref image);
+                text = null;
+            }
 
             renderer.DrawPlaneText(world, uift.isSelected, UvAnimOffset, image);
             return;
@@ -872,6 +874,23 @@ public sealed class UiEntityRenderAdapter : EntityRenderAdapter
         if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
             return RenderGeometryMath.TriangleIntersection(ray, renderer?.planeTriangles, renderer?.planeVertices, world);
         return null;
+    }
+
+    public void ReleaseGpuResources()
+    {
+#if DEBUG
+        Utilities.Dispose(ref image);
+        text = null;
+#endif
+    }
+
+    public void RebuildGpuResources(SharpRenderer renderer)
+    {
+#if DEBUG
+        // Clear cached text so the debug UIFT texture is recreated lazily on the new device.
+        Utilities.Dispose(ref image);
+        text = null;
+#endif
     }
 }
 

@@ -14,7 +14,7 @@ using System.Runtime.InteropServices;
 
 namespace IndustrialPark;
 
-public class AssetRenderer
+public class AssetRenderer : IGpuResourceOwner
 {
     private readonly IRenderContext renderContext;
     private readonly Func<uint, IEnumerable<Asset>> findWhoTargets;
@@ -514,6 +514,132 @@ public class AssetRenderer
             adapter.ResetMovementPreview();
     }
 
+    public void ReleaseGpuResources()
+    {
+        var released = new HashSet<object>(ReferenceEqualityComparer.Instance);
+
+        foreach (var adapter in GetRenderAdaptersSnapshot())
+            ReleaseTarget(adapter, released);
+
+        foreach (var jsp in GetRenderableJSPsSnapshot())
+            ReleaseTarget(GetJspRenderAdapter(jsp), released);
+
+        foreach (var modelAdapter in modelAdapters.Values)
+            ReleaseTarget(modelAdapter, released);
+
+        GpuResources.DisposeAll();
+    }
+
+    public void RebuildGpuResources(SharpRenderer renderer)
+    {
+        if (renderer == null)
+            return;
+
+        var rebuilt = new HashSet<object>(ReferenceEqualityComparer.Instance);
+
+        // Rebuild model assets and JSPs first so entities referencing them see rebuilt meshes.
+        foreach (var modelAdapter in modelAdapters.Values)
+            RebuildTarget(modelAdapter, renderer, rebuilt);
+
+        foreach (var jsp in GetRenderableJSPsSnapshot())
+            RebuildTarget(GetJspRenderAdapter(jsp), renderer, rebuilt);
+
+        foreach (var adapter in GetRenderAdaptersSnapshot())
+            RebuildTarget(adapter, renderer, rebuilt);
+    }
+
+    private static void ReleaseTarget(IAssetRenderAdapter adapter, HashSet<object> released)
+    {
+        if (adapter == null)
+            return;
+
+        if (adapter is IGpuResourceOwner adapterOwner && released.Add(adapter))
+            SafeRelease(adapterOwner.ReleaseGpuResources);
+
+        ReleaseObject(adapter.TargetAsset, released);
+    }
+
+    private static void ReleaseTarget(IModelResourceAdapter adapter, HashSet<object> released)
+    {
+        if (adapter == null)
+            return;
+
+        if (adapter is IGpuResourceOwner adapterOwner && released.Add(adapter))
+            SafeRelease(adapterOwner.ReleaseGpuResources);
+
+        ReleaseObject(adapter.TargetAsset, released);
+    }
+
+    private static void ReleaseObject(object target, HashSet<object> released)
+    {
+        if (target == null || !released.Add(target))
+            return;
+
+        if (target is IGpuResourceOwner owner)
+            SafeRelease(owner.ReleaseGpuResources);
+        else if (target is IDisposableAsset disposable)
+            SafeRelease(disposable.Dispose);
+    }
+
+    private static void SafeRelease(Action releaseAction)
+    {
+        try
+        {
+            releaseAction();
+        }
+        catch
+        {
+        }
+    }
+
+    private static void RebuildTarget(IAssetRenderAdapter adapter, SharpRenderer renderer, HashSet<object> rebuilt)
+    {
+        if (adapter == null)
+            return;
+
+        if (adapter is IGpuResourceOwner adapterOwner && rebuilt.Add(adapter))
+            InvokeRebuild(() => adapterOwner.RebuildGpuResources(renderer));
+
+        RebuildObject(adapter.TargetAsset, renderer, rebuilt);
+    }
+
+    private static void RebuildTarget(IModelResourceAdapter adapter, SharpRenderer renderer, HashSet<object> rebuilt)
+    {
+        if (adapter == null)
+            return;
+
+        if (adapter is IGpuResourceOwner adapterOwner && rebuilt.Add(adapter))
+            InvokeRebuild(() => adapterOwner.RebuildGpuResources(renderer));
+
+        RebuildObject(adapter.TargetAsset, renderer, rebuilt);
+    }
+
+    private static void RebuildObject(object target, SharpRenderer renderer, HashSet<object> rebuilt)
+    {
+        if (target == null || !rebuilt.Add(target))
+            return;
+
+        if (target is IGpuResourceOwner owner)
+            InvokeRebuild(() => owner.RebuildGpuResources(renderer));
+        else if (target is ISetupableAsset setupable)
+            InvokeRebuild(() => setupable.Setup(renderer));
+    }
+
+    private static void InvokeRebuild(Action rebuildAction)
+    {
+        try
+        {
+            rebuildAction();
+        }
+        catch (SharpDXException ex) when (RenderLoopPolicy.IsDeviceLost(ex))
+        {
+            throw;
+        }
+        catch
+        {
+        }
+    }
+
     public void AddModelAdapter(IModelResourceAdapter modelAdapter, bool registerNameAlias = false)
     {
         if (modelAdapter == null)
@@ -602,22 +728,6 @@ public class AssetRenderer
         if (lkit == null)
             return;
 
-        if (lkit.Lights != null)
-        {
-            foreach (var light in lkit.Lights)
-            {
-                if (light.ColorRed > 1f || light.ColorGreen > 1f || light.ColorBlue > 1f)
-                {
-                    float s = Math.Max(light.ColorRed, Math.Max(light.ColorGreen, light.ColorBlue));
-                    s = Math.Max(s, 0.00001f);
-                    s = 1f / s;
-
-                    light.ColorRed *= s;
-                    light.ColorGreen *= s;
-                    light.ColorBlue *= s;
-                }
-            }
-        }
         SceneState.AddLightKit(lkit);
     }
 

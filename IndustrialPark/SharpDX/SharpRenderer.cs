@@ -128,26 +128,131 @@ public class SharpRenderer : IRenderContext, IDisposable
 
     private bool disposed;
     private long _lastOcclusionProbeTimestamp;
+    private long _lastRecoveryAttemptTimestamp;
+    private DeviceRecoverySnapshot _recoveryState;
+    private List<IGpuResourceOwner> _additionalResourceOwners;
+
+    internal Func<bool> RecoveryAttemptOverride { get; set; }
 
     public bool IsDisposed => disposed;
     public bool IsOccluded { get; private set; }
-    public bool IsDeviceLost { get; private set; }
-    public DxgiDeviceLossKind DeviceLossReason { get; private set; } = DxgiDeviceLossKind.None;
+    public DeviceRecoverySnapshot RecoveryState => _recoveryState;
+    public bool IsDeviceLost => _recoveryState.IsDeviceLost;
+    public DxgiDeviceLossKind DeviceLossReason => _recoveryState.DeviceLossKind;
 
     public event Action<DxgiDeviceLossKind> DeviceLost;
+    public event Action<DeviceRecoverySnapshot> RecoveryStateChanged;
+
+    public void RegisterGpuResourceOwner(IGpuResourceOwner owner)
+    {
+        if (owner == null)
+            return;
+
+        _additionalResourceOwners ??= new List<IGpuResourceOwner>();
+        if (!_additionalResourceOwners.Contains(owner))
+            _additionalResourceOwners.Add(owner);
+    }
+
+    public void UnregisterGpuResourceOwner(IGpuResourceOwner owner)
+    {
+        if (owner == null || _additionalResourceOwners == null)
+            return;
+
+        _additionalResourceOwners.Remove(owner);
+    }
 
     internal void HandleDeviceLoss(DxgiDeviceLossKind reason)
     {
         if (reason == DxgiDeviceLossKind.None || IsDeviceLost)
             return;
 
-        IsDeviceLost = true;
-        DeviceLossReason = reason;
+        _recoveryState = RenderLoopPolicy.BeginDeviceRecovery(_recoveryState, reason);
+        _lastRecoveryAttemptTimestamp = Stopwatch.GetTimestamp();
         IsOccluded = false;
         if (stopwatch != null && stopwatch.IsRunning)
             stopwatch.Reset();
 
         DeviceLost?.Invoke(reason);
+        RecoveryStateChanged?.Invoke(_recoveryState);
+    }
+
+    public void RequestManualDeviceReset()
+    {
+        if (disposed)
+            return;
+
+        _recoveryState = RenderLoopPolicy.RequestManualRecovery(_recoveryState);
+        _lastRecoveryAttemptTimestamp = 0;
+        IsOccluded = false;
+        if (stopwatch != null && stopwatch.IsRunning)
+            stopwatch.Reset();
+
+        RecoveryStateChanged?.Invoke(_recoveryState);
+    }
+
+    public bool TryRecoverDevice()
+    {
+        if (disposed)
+            return false;
+
+        if (RecoveryAttemptOverride != null)
+            return RecoveryAttemptOverride();
+
+        if (device == null)
+            return false;
+
+        var textureOwner = textureProvider as IGpuResourceOwner;
+        bool recovered = DeviceRecoveryCoordinator.TryRecover(
+            renderer: this,
+            releaseOwners: _additionalResourceOwners,
+            releaseShaders: DisposeShaders,
+            releaseDefaultTextures: DisposeDefaultTextures,
+            releaseWidgetMeshes: DisposeModels,
+            releaseTrackedBuffers: DisposeTrackedBuffers,
+            recreateDevice: () =>
+            {
+                device.RecreateDevice();
+                device.TextureProvider = textureProvider;
+                device.MeshRegistry = completeMeshList;
+            },
+            rebuildDefaultTextures: LoadTexture,
+            rebuildShaders: SetSharpShader,
+            rebuildWidgetMeshes: LoadModels,
+            textureOwner: textureOwner,
+            assetOwner: Assets,
+            additionalRebuildOwners: _additionalResourceOwners);
+
+        if (recovered && device.Control != null && !device.Control.IsDisposed)
+            Camera.AspectRatio = ComputeSafeAspectRatio(device.Control.ClientSize.Width, device.Control.ClientSize.Height);
+
+        return recovered;
+    }
+
+    private void DisposeDefaultTextures()
+    {
+        Utilities.Dispose(ref arrowDefault);
+        Utilities.Dispose(ref whiteDefault);
+        if (device != null)
+            device.WhiteDefault = null;
+    }
+
+    private void DisposeTrackedBuffers()
+    {
+        if (completeMeshList != null)
+        {
+            foreach (SharpMesh mesh in completeMeshList)
+                mesh?.Dispose();
+            completeMeshList.Clear();
+        }
+
+        if (completeVertexBufferList != null)
+        {
+            foreach (var buffer in completeVertexBufferList)
+                buffer?.Dispose();
+            completeVertexBufferList.Clear();
+        }
+
+        GpuResources?.DisposeAll();
     }
 
     private readonly ITextureProvider textureProvider;
@@ -170,6 +275,9 @@ public class SharpRenderer : IRenderContext, IDisposable
     SharpMesh IRenderContext.Pyramid => Pyramid;
     SharpMesh IRenderContext.Torus => Torus;
     SharpMesh IRenderContext.Cube => Cube;
+    ISet<SharpMesh> IRenderContext.TrackedMeshes => completeMeshList;
+    SharpDX.Direct3D11.Buffer IRenderContext.GizmoVertexBuffer => GizmoVertexBuffer;
+    SharpDX.Direct3D11.Buffer IRenderContext.CamVertexBuffer => CamVertexBuffer;
     List<Vector3> IRenderContext.ConeVertices => coneVertices;
     List<RenderWareFile.Triangle> IRenderContext.ConeTriangles => coneTriangles;
     List<Vector3> IRenderContext.PyramidVertices => pyramidVertices;
@@ -210,6 +318,7 @@ public class SharpRenderer : IRenderContext, IDisposable
 #endif
             device = new SharpDevice(control, false);
             device.TextureProvider = textureProvider;
+            device.MeshRegistry = completeMeshList;
 #if !DEBUG
     }
         catch (Exception e)
@@ -507,6 +616,9 @@ public class SharpRenderer : IRenderContext, IDisposable
     public SharpMesh Plane { get; private set; }
     public SharpMesh Torus { get; private set; }
     public SharpMesh Cone { get; private set; }
+    public SharpDX.Direct3D11.Buffer GizmoVertexBuffer { get; private set; }
+    public SharpDX.Direct3D11.Buffer CamVertexBuffer => GpuResources?.GetSharedBuffer(GpuResourceRegistry.CameraLineBufferKey);
+    public HashSet<SharpMesh> completeMeshList { get; } = new HashSet<SharpMesh>();
     private SharpMesh cubeWireframe;
     private SharpMesh cylinderWireframe;
     private SharpMesh sphereWireframe;
@@ -552,7 +664,7 @@ public class SharpRenderer : IRenderContext, IDisposable
 #if DEBUG
             CreateBoundingBoxMesh();
 #endif
-            GizmoBase.VertexBuffer = SharpDX.Direct3D11.Buffer.Create(device.Device, BindFlags.VertexBuffer, [Vector3.Zero, Vector3.ForwardLH]);
+            GizmoVertexBuffer = SharpDX.Direct3D11.Buffer.Create(device.Device, BindFlags.VertexBuffer, [Vector3.Zero, Vector3.ForwardLH]);
             GpuResources.SetSharedBuffer(
                 GpuResourceRegistry.CameraLineBufferKey,
                 SharpDX.Direct3D11.Buffer.Create(device.Device, BindFlags.VertexBuffer, [Vector3.Zero, Vector3.Up * 0.8f]));
@@ -1177,21 +1289,56 @@ public class SharpRenderer : IRenderContext, IDisposable
     /// </summary>
     public int? StepFrame(Control control)
     {
-        if (disposed || IsDeviceLost || device == null)
+        if (disposed || (device == null && RecoveryAttemptOverride == null))
         {
-            if (stopwatch.IsRunning)
+            if (stopwatch != null && stopwatch.IsRunning)
+                stopwatch.Reset();
+            return null;
+        }
+
+        if (_recoveryState.State == DeviceRecoveryState.RecoveryFailed)
+        {
+            if (stopwatch != null && stopwatch.IsRunning)
                 stopwatch.Reset();
             return null;
         }
 
         if (IsWindowPaused(control))
         {
-            if (stopwatch.IsRunning)
+            if (stopwatch != null && stopwatch.IsRunning)
                 stopwatch.Reset();
             return RenderLoopPolicy.PausedPollIntervalMs;
         }
 
         long now = Stopwatch.GetTimestamp();
+
+        if (_recoveryState.State == DeviceRecoveryState.Recovering)
+        {
+            double elapsedSinceAttemptMs = _lastRecoveryAttemptTimestamp == 0
+                ? (_recoveryState.NextRetryDelayMs ?? 0)
+                : Stopwatch.GetElapsedTime(_lastRecoveryAttemptTimestamp, now).TotalMilliseconds;
+
+            if (!RenderLoopPolicy.ShouldAttemptRecovery(_recoveryState, isWindowPaused: false, elapsedSinceAttemptMs))
+            {
+                return RenderLoopPolicy.ComputeNextWakeupDelayMs(
+                    _recoveryState,
+                    isWindowPaused: false,
+                    isOccluded: false,
+                    elapsedSinceLastEventMs: elapsedSinceAttemptMs);
+            }
+
+            _lastRecoveryAttemptTimestamp = now;
+            bool recovered = TryRecoverDevice();
+            _recoveryState = RenderLoopPolicy.ApplyRecoveryAttemptResult(_recoveryState, recovered);
+            RecoveryStateChanged?.Invoke(_recoveryState);
+
+            if (recovered)
+                return 0;
+
+            if (stopwatch != null && stopwatch.IsRunning)
+                stopwatch.Reset();
+            return _recoveryState.NextRetryDelayMs;
+        }
 
         if (IsOccluded)
         {
@@ -1214,7 +1361,7 @@ public class SharpRenderer : IRenderContext, IDisposable
             if (probeTransition.IsDeviceLost)
             {
                 HandleDeviceLoss(probeTransition.DeviceLossKind);
-                return null;
+                return _recoveryState.NextRetryDelayMs;
             }
 
             IsOccluded = probeTransition.IsOccluded;
@@ -1237,7 +1384,7 @@ public class SharpRenderer : IRenderContext, IDisposable
             if (loss != DxgiDeviceLossKind.None)
             {
                 HandleDeviceLoss(loss);
-                return null;
+                return _recoveryState.NextRetryDelayMs;
             }
             throw;
         }
@@ -1248,7 +1395,7 @@ public class SharpRenderer : IRenderContext, IDisposable
         if (transition.IsDeviceLost)
         {
             HandleDeviceLoss(transition.DeviceLossKind);
-            return null;
+            return _recoveryState.NextRetryDelayMs;
         }
 
         if (transition.IsOccluded)
@@ -1266,8 +1413,9 @@ public class SharpRenderer : IRenderContext, IDisposable
 
     private void DisposeModels()
     {
-        Utilities.Dispose(ref GizmoBase.VertexBuffer);
-        GpuResources.ReleaseSharedBuffer(GpuResourceRegistry.CameraLineBufferKey);
+        GizmoVertexBuffer?.Dispose();
+        GizmoVertexBuffer = null;
+        GpuResources?.ReleaseSharedBuffer(GpuResourceRegistry.CameraLineBufferKey);
 
         Cube?.Dispose();
         Cube = null;
@@ -1286,9 +1434,12 @@ public class SharpRenderer : IRenderContext, IDisposable
         Utilities.Dispose(ref cubeWireframe);
         Utilities.Dispose(ref cylinderWireframe);
         Utilities.Dispose(ref sphereWireframe);
-        foreach (var mesh in detectionSectors.Values)
-            mesh.Dispose();
-        detectionSectors.Clear();
+        if (detectionSectors != null)
+        {
+            foreach (var mesh in detectionSectors.Values)
+                mesh.Dispose();
+            detectionSectors.Clear();
+        }
 #if DEBUG
         BoundingBox?.Dispose();
         BoundingBox = null;
@@ -1302,19 +1453,16 @@ public class SharpRenderer : IRenderContext, IDisposable
         disposed = true;
 
         SoundUtility_vgmstream.Dispose();
-        textureProvider?.DisposeTextures();
-        Utilities.Dispose(ref arrowDefault);
-        Utilities.Dispose(ref whiteDefault);
+        Assets?.ReleaseGpuResources();
+        if (textureProvider is IGpuResourceOwner textureOwner)
+            textureOwner.ReleaseGpuResources();
+        else
+            textureProvider?.DisposeTextures();
+
+        DisposeDefaultTextures();
         DisposeModels();
         DisposeShaders();
-
-        foreach (SharpMesh mesh in RenderWareModelFile.completeMeshList)
-            mesh?.Dispose();
-        RenderWareModelFile.completeMeshList.Clear();
-
-        foreach (var buffer in completeVertexBufferList)
-            buffer?.Dispose();
-        completeVertexBufferList.Clear();
+        DisposeTrackedBuffers();
 
         GpuResources.Dispose();
         device?.Dispose();

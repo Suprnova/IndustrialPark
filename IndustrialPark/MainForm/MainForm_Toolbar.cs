@@ -80,6 +80,46 @@ namespace IndustrialPark
 
         #region Archive and layer
 
+        internal sealed class ToolbarArchiveEntry
+        {
+            public ArchiveEditor Editor { get; }
+            public string DisplayName { get; }
+
+            public ToolbarArchiveEntry(ArchiveEditor editor, string displayName)
+            {
+                Editor = editor ?? throw new ArgumentNullException(nameof(editor));
+                DisplayName = displayName ?? string.Empty;
+            }
+
+            public override string ToString() => DisplayName;
+        }
+
+        internal static (List<ToolbarArchiveEntry> Entries, int SelectedIndex) BuildToolbarArchiveEntries(IEnumerable<ArchiveEditor> editors)
+        {
+            var entries = new List<ToolbarArchiveEntry>();
+            int selectedIndex = -1;
+
+            if (editors == null)
+                return (entries, selectedIndex);
+
+            foreach (var ae in editors)
+            {
+                if (ae?.archive == null)
+                    continue;
+
+                string filePath = ae.GetCurrentFilePath();
+                string displayName = string.IsNullOrEmpty(filePath) ? ae.Text : Path.GetFileName(filePath);
+                entries.Add(new ToolbarArchiveEntry(ae, displayName));
+                if (selectedIndex == -1 && ae.Targeted)
+                    selectedIndex = entries.Count - 1;
+            }
+
+            return (entries, selectedIndex);
+        }
+
+        internal static ArchiveEditor ResolveToolbarActiveArchiveEditor(object selectedItem) =>
+            selectedItem is ToolbarArchiveEntry entry ? entry.Editor : null;
+
         /// <summary>
         /// Rebuilds the archive dropdown from the open archive editors and selects the one with Target.
         /// </summary>
@@ -89,22 +129,26 @@ namespace IndustrialPark
                 return;
 
             updatingToolbar = true;
+            try
+            {
+                var (entries, selectedIndex) = BuildToolbarArchiveEntries(ArchiveEditors);
+                toolStripComboBoxArchive.Items.Clear();
+                foreach (var entry in entries)
+                    toolStripComboBoxArchive.Items.Add(entry);
 
-            toolStripComboBoxArchive.Items.Clear();
-            foreach (var ae in ArchiveEditors)
-                if (ae.archive != null)
-                    toolStripComboBoxArchive.Items.Add(Path.GetFileName(ae.GetCurrentFilePath()));
-
-            toolStripComboBoxArchive.SelectedIndex = ArchiveEditors.FindIndex(ae => ae.Targeted);
-            toolStripComboBoxArchive.Enabled = ArchiveEditors.Count > 0;
-
-            updatingToolbar = false;
+                toolStripComboBoxArchive.SelectedIndex = selectedIndex;
+                toolStripComboBoxArchive.Enabled = toolStripComboBoxArchive.Items.Count > 0;
+            }
+            finally
+            {
+                updatingToolbar = false;
+            }
 
             UpdateToolbarLayers();
         }
 
         private ArchiveEditor ToolbarActiveArchiveEditor =>
-            toolStripComboBoxArchive.SelectedIndex == -1 ? null : ArchiveEditors[toolStripComboBoxArchive.SelectedIndex];
+            ResolveToolbarActiveArchiveEditor(toolStripComboBoxArchive.SelectedItem);
 
         /// <summary>
         /// Rebuilds the layer dropdown from the active archive. Disabled when there is no active archive or it has no layers.
@@ -115,24 +159,28 @@ namespace IndustrialPark
                 return;
 
             updatingToolbar = true;
-
-            toolStripComboBoxLayer.Items.Clear();
-
-            var ae = ToolbarActiveArchiveEditor;
-            if (ae == null || ae.archive == null || ae.archive.AutoLayers)
+            try
             {
-                toolStripComboBoxLayer.Enabled = false;
-                toolStripComboBoxLayer.ToolTipText = (ae?.archive?.AutoLayers ?? false) ? "This archive has no layers" : "No active archive";
-            }
-            else
-            {
-                toolStripComboBoxLayer.Enabled = true;
-                toolStripComboBoxLayer.ToolTipText = "Active layer of the target archive: templates and pasted assets are placed here";
-                toolStripComboBoxLayer.Items.AddRange(ae.LayerNames.ToArray());
-                toolStripComboBoxLayer.SelectedIndex = ae.SelectedLayerIndex;
-            }
+                toolStripComboBoxLayer.Items.Clear();
 
-            updatingToolbar = false;
+                var ae = ToolbarActiveArchiveEditor;
+                if (ae == null || ae.archive == null || ae.archive.AutoLayers)
+                {
+                    toolStripComboBoxLayer.Enabled = false;
+                    toolStripComboBoxLayer.ToolTipText = (ae?.archive?.AutoLayers ?? false) ? "This archive has no layers" : "No active archive";
+                }
+                else
+                {
+                    toolStripComboBoxLayer.Enabled = true;
+                    toolStripComboBoxLayer.ToolTipText = "Active layer of the target archive: templates and pasted assets are placed here";
+                    toolStripComboBoxLayer.Items.AddRange(ae.LayerNames.ToArray());
+                    toolStripComboBoxLayer.SelectedIndex = ae.SelectedLayerIndex;
+                }
+            }
+            finally
+            {
+                updatingToolbar = false;
+            }
         }
 
         private void toolStripComboBoxArchive_SelectedIndexChanged(object sender, EventArgs e)
@@ -157,11 +205,17 @@ namespace IndustrialPark
                 return;
 
             var ae = ToolbarActiveArchiveEditor;
-            if (ae != null && !ae.archive.AutoLayers)
+            if (ae != null && ae.archive != null && !ae.archive.AutoLayers)
             {
                 updatingToolbar = true;
-                ae.SelectedLayerIndex = toolStripComboBoxLayer.SelectedIndex;
-                updatingToolbar = false;
+                try
+                {
+                    ae.SelectedLayerIndex = toolStripComboBoxLayer.SelectedIndex;
+                }
+                finally
+                {
+                    updatingToolbar = false;
+                }
             }
             renderPanel.Focus();
         }

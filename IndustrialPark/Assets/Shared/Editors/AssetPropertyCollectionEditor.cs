@@ -1,4 +1,4 @@
-﻿using IndustrialPark.ArchiveEditors;
+using IndustrialPark.ArchiveEditors;
 using System;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -32,28 +32,52 @@ public class AssetPropertyCollectionEditor : UITypeEditor
         return UITypeEditorEditStyle.Modal;
     }
 
+    internal static GameVersion ResolveGameVersion(object instance)
+    {
+        object target = instance is DynamicTypeDescriptor dtd ? dtd.Component : instance;
+        return target is GenericAssetDataContainer container ? container.game : default;
+    }
+
+    internal static Array WrapForEditing(Array array)
+    {
+        Type elementType = array?.GetType().GetElementType();
+        if (elementType == typeof(AssetID))
+            return array.Cast<AssetID>().Select(x => new AssetIdWrapper(x)).ToArray();
+        if (elementType == typeof(AssetId))
+            return array.Cast<AssetId>().Select(x => new AssetIdWrapper(x.Value)).ToArray();
+        return array;
+    }
+
+    internal static object UnwrapEditedResult(Array result, Type originalElementType, object originalValue)
+    {
+        if (result == null)
+            return originalValue;
+
+        if (result.GetType().GetElementType() == typeof(AssetIdWrapper))
+        {
+            if (originalElementType == typeof(AssetId))
+                return result.Cast<AssetIdWrapper>().Select(x => new AssetId((uint)x.Value)).ToArray();
+            return result.Cast<AssetIdWrapper>().Select(x => x.Value).ToArray();
+        }
+
+        return result;
+    }
+
     public override object EditValue(ITypeDescriptorContext context, IServiceProvider provider, object value)
     {
         AssetPropertyCollectionOptionsAttribute options = null;
         if (context?.PropertyDescriptor?.Attributes[typeof(AssetPropertyCollectionOptionsAttribute)] is AssetPropertyCollectionOptionsAttribute options1)
             options = options1;
 
-        var array = value as Array;
+        if (value is not Array array)
+            return value;
 
-        var parent = context.Instance is DynamicTypeDescriptor dtd ?
-            (GenericAssetDataContainer)dtd.Component :
-            (GenericAssetDataContainer)context.Instance;
+        GameVersion game = ResolveGameVersion(context?.Instance);
+        Type originalElementType = array.GetType().GetElementType();
+        Array editableArray = WrapForEditing(array);
 
-        // use wrapper for asset ids
-        if (array.GetType().GetElementType().Equals(typeof(AssetID)))
-            array = array.Cast<AssetID>().Select(x => new AssetIdWrapper(x)).ToArray();
+        var result = CollectionEditor.Get(game, editableArray.GetType().GetElementType(), editableArray, options);
 
-        var result = CollectionEditor.Get(parent.game, array.GetType().GetElementType(), array, options);
-
-        // use wrapper for asset ids
-        if (result != null && result is Array resultArray && resultArray.GetType().GetElementType().Equals(typeof(AssetIdWrapper)))
-            return resultArray.Cast<AssetIdWrapper>().Select(x => x.Value).ToArray();
-
-        return result ?? value;
+        return UnwrapEditedResult(result, originalElementType, value);
     }
 }

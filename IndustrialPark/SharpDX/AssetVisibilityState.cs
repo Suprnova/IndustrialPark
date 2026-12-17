@@ -198,10 +198,10 @@ public sealed class AssetVisibilityState : IAssetVisibilityRegistry
         {
             AssetKind kind = orderedKinds[i];
             string legacyKey = LegacyAssetNameTable.GetLegacyName(kind);
-            string canonicalKey = LegacyAssetNameTable.GetCanonicalName(kind);
 
             bool value = dontRenderFlags.TryGetValue(legacyKey, out bool v) ? v
-                : dontRenderFlags.TryGetValue(canonicalKey, out v) ? v
+                : LegacyAssetNameTable.TryGetUnambiguousCanonicalName(kind, out string canonicalKey)
+                  && dontRenderFlags.TryGetValue(canonicalKey, out v) ? v
                 : defaultHidden;
 
             SetHidden(kind, value);
