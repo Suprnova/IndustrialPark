@@ -214,6 +214,14 @@ public static class EvilHopCodecParityFixtures
                 // EvilHop v0.7.0 leaves the trailing 0x43-byte OneLiner trailer unmodeled (README.md).
                 oneLiner.SetUnparsedTail(new byte[0x43]);
                 break;
+            case PendulumAsset pendulum:
+                pendulum.Motion.PendulumFlags = 1;
+                pendulum.Motion.Plane = 2;
+                pendulum.Motion.Length = 10.5f;
+                pendulum.Motion.Range = 1.25f;
+                pendulum.Motion.Period = 3.5f;
+                pendulum.Motion.Phase = 0.75f;
+                break;
             case SplineAsset spline:
                 spline.Degree = 3;
                 spline.ControlPoints.Add(new Vector3(0f, 0f, 0f));
