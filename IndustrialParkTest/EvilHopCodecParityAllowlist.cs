@@ -76,49 +76,7 @@ public static class EvilHopCodecParityAllowlist
             Game: null,
             Platform: null,
             ParityDivergenceCategory.KnownEvilHopSerializationLimitation,
-            "EvilHop v0.7.0 CutsceneAsset leaves chunked media data unmodeled; synthetic default CutsceneAsset lacks header/chunk tables required by AssetCSN."),
-
-        new(
-            AssetType.CutsceneManager,
-            Game: GameVersion.ROTU,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetCSNM serializes 4 extra bytes before Links on ROTU compared to EvilHop CutsceneManagerAsset (236 vs 232 bytes)."),
-
-        new(
-            AssetType.DashTrack,
-            Game: GameVersion.Incredibles,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetDTRK reads 12 trailing bytes (LastTriangle, LastPositionX, LastPositionY) that EvilHop DashTrackAsset does not serialize."),
-
-        new(
-            AssetType.DiscoFloor,
-            Game: null,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetDSCO computes prefix string offsets without accounting for the 32-byte BaseAsset link section, differing by 0x20 per link from EvilHop DiscoFloorAsset."),
-
-        new(
-            AssetType.ParticleSystem,
-            Game: GameVersion.TSSM,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetPARS serializes 4 extra bytes before Links on TSSM compared to EvilHop ParticleSystemAsset (68 vs 64 bytes)."),
-
-        new(
-            AssetType.ParticleSystem,
-            Game: GameVersion.ROTU,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetPARS serializes 4 extra bytes before Links on ROTU compared to EvilHop ParticleSystemAsset (68 vs 64 bytes)."),
-
-        new(
-            AssetType.ParticleSystem,
-            Game: GameVersion.Ratatouille,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetPARS serializes 4 extra bytes before Links on Ratatouille compared to EvilHop ParticleSystemAsset (68 vs 64 bytes).")
+            "EvilHop v0.7.0 CutsceneAsset leaves chunked media data unmodeled; synthetic default CutsceneAsset lacks header/chunk tables required by AssetCSN.")
     ];
 
     public static IReadOnlyList<DynamicKindDivergence> DynamicKindDivergences { get; } =

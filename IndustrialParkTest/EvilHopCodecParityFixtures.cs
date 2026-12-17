@@ -73,6 +73,7 @@ public static class EvilHopCodecParityFixtures
     }
 
     private static bool SupportsSerializedLinksInEvilHop(AssetType assetType) => assetType is not (
+        AssetType.DashTrack or
         AssetType.GrassMesh or
         AssetType.NavigationMesh or
         AssetType.PickupTypes or

@@ -76,16 +76,24 @@ namespace IndustrialPark.Assets
             Patterns = new DiscoPattern[0];
         }
 
+        private const int BaseHeaderSize = 0x08;
+        private const int DscoHeaderSize = 0x24;
+
+        protected override int linkStartPosition(long streamLength, int linkCount) =>
+            BaseHeaderSize + DscoHeaderSize;
+
         public AssetDSCO(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
         {
+            var dscoDataStartPosition = reader.BaseStream.Position;
+
             Flags.FlagValueInt = reader.ReadUInt32();
             TimeYellow = reader.ReadSingle();
             TimeRed = reader.ReadSingle();
-            int OffPrefixOffset = reader.ReadInt32() + 8;
-            int TransitionPrefixOffset = reader.ReadInt32() + 8;
-            int OnPrefixOffset = reader.ReadInt32() + 8;
+            long OffPrefixOffset = reader.ReadInt32() + dscoDataStartPosition;
+            long TransitionPrefixOffset = reader.ReadInt32() + dscoDataStartPosition;
+            long OnPrefixOffset = reader.ReadInt32() + dscoDataStartPosition;
             AmountOfTiles = reader.ReadInt32();
-            int StatesOffset = reader.ReadInt32() + 8;
+            long StatesOffset = reader.ReadInt32() + dscoDataStartPosition;
             int AmountOfPhases = reader.ReadInt32();
 
             reader.BaseStream.Position = OffPrefixOffset;
@@ -98,9 +106,9 @@ namespace IndustrialPark.Assets
             TileName_FirstRed = ReadString(reader);
 
             reader.BaseStream.Position = StatesOffset;
-            int[] PhaseOffsets = new int[AmountOfPhases];
+            long[] PhaseOffsets = new long[AmountOfPhases];
             for (int i = 0; i < PhaseOffsets.Length; i++)
-                PhaseOffsets[i] = reader.ReadInt32() + 8;
+                PhaseOffsets[i] = reader.ReadInt32() + dscoDataStartPosition;
 
             Patterns = new DiscoPattern[AmountOfPhases];
             for (int i = 0; i < Patterns.Length; i++)
@@ -127,9 +135,7 @@ namespace IndustrialPark.Assets
 
         public override void Serialize(EndianBinaryWriter writer)
         {
-            byte fillerByte = 0;
-            if (game >= GameVersion.Incredibles)
-                fillerByte = 0xCD;
+            const byte fillerByte = 0;
 
             base.Serialize(writer);
 
@@ -138,14 +144,16 @@ namespace IndustrialPark.Assets
             for (int i = 0; i < 9; i++)
                 writer.Write(0);
 
+            SerializeLinks(writer);
+
             int OffPrefixOffset = (int)writer.BaseStream.Position - dscoDataStartPosition;
-            WriteString(TileName_FirstWhite, writer, fillerByte);
+            WriteString(TileName_FirstWhite ?? "", writer, fillerByte);
 
             int TransitionPrefixOffset = (int)writer.BaseStream.Position - dscoDataStartPosition;
-            WriteString(TileName_FirstYellow, writer, fillerByte);
+            WriteString(TileName_FirstYellow ?? "", writer, fillerByte);
 
             int OnPrefixOffset = (int)writer.BaseStream.Position - dscoDataStartPosition;
-            WriteString(TileName_FirstRed, writer, fillerByte);
+            WriteString(TileName_FirstRed ?? "", writer, fillerByte);
 
             int StatesOffset = (int)writer.BaseStream.Position - dscoDataStartPosition;
 
@@ -173,7 +181,7 @@ namespace IndustrialPark.Assets
             while (writer.BaseStream.Position % 4 != 0)
                 writer.Write(fillerByte);
 
-            var linksPosition = writer.BaseStream.Position;
+            var endPosition = writer.BaseStream.Position;
 
             writer.BaseStream.Position = dscoDataStartPosition;
             writer.Write(Flags.FlagValueInt);
@@ -191,8 +199,7 @@ namespace IndustrialPark.Assets
             for (int i = 0; i < PhaseOffsets.Length; i++)
                 writer.Write(PhaseOffsets[i]);
 
-            writer.BaseStream.Position = linksPosition;
-            SerializeLinks(writer);
+            writer.BaseStream.Position = endPosition;
         }
 
         private string ReadString(EndianBinaryReader reader)
@@ -215,7 +222,7 @@ namespace IndustrialPark.Assets
                 writer.Write(i);
 
             writer.Write((byte)0);
-            while (writer.BaseStream.Length % 4 != 0)
+            while (writer.BaseStream.Position % 4 != 0)
                 writer.Write(fillerByte);
         }
 
