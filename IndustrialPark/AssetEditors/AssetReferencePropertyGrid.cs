@@ -30,7 +30,7 @@ public class AssetReferencePropertyGrid : PropertyGrid
         Site = new PropertyGridServiceSite(this);
     }
 
-    protected override object GetService(Type service)
+    private object ResolveInjectedService(Type service)
     {
         if (service == typeof(IAssetEditorService))
             return AssetEditorService ?? AssetServices.EditorService;
@@ -38,7 +38,12 @@ public class AssetReferencePropertyGrid : PropertyGrid
             return LinkEditorService ?? AssetServices.LinkEditorService;
         if (service == typeof(IArchiveContext))
             return ArchiveContext ?? AssetServices.ArchiveContext;
-        return base.GetService(service);
+        return null;
+    }
+
+    protected override object GetService(Type service)
+    {
+        return ResolveInjectedService(service) ?? base.GetService(service);
     }
 
     private sealed class PropertyGridServiceSite : ISite
@@ -55,7 +60,7 @@ public class AssetReferencePropertyGrid : PropertyGrid
         public bool DesignMode => false;
         public string Name { get; set; }
 
-        public object GetService(Type serviceType) => _owner.GetService(serviceType);
+        public object GetService(Type serviceType) => _owner.ResolveInjectedService(serviceType);
     }
 
     protected override void OnHandleCreated(EventArgs e)
