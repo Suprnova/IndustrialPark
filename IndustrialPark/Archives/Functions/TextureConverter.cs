@@ -79,6 +79,47 @@ public sealed class PreDecodedTextureBatch
     }
 }
 
+internal readonly record struct TexturePngExportEntry(string Name, TextureNative_0015 Native);
+
+public sealed class TexturePngExportSnapshot
+{
+    private readonly IReadOnlyList<TexturePngExportEntry> entries;
+    private readonly IReadOnlyList<string> warnings;
+
+    internal TexturePngExportSnapshot(
+        IReadOnlyList<TexturePngExportEntry> entries,
+        IReadOnlyList<string> warnings)
+    {
+        this.entries = entries ?? [];
+        this.warnings = warnings ?? [];
+    }
+
+    public int Count => entries.Count;
+    public IReadOnlyList<string> Warnings => warnings;
+    internal IReadOnlyList<TexturePngExportEntry> Entries => entries;
+}
+
+public sealed class TextureTxdExportSnapshot
+{
+    private readonly IReadOnlyList<TextureNative_0015> textures;
+    private readonly IReadOnlyList<string> warnings;
+
+    internal TextureTxdExportSnapshot(
+        IReadOnlyList<TextureNative_0015> textures,
+        int fileVersion,
+        IReadOnlyList<string> warnings)
+    {
+        this.textures = textures ?? [];
+        FileVersion = fileVersion;
+        this.warnings = warnings ?? [];
+    }
+
+    public int Count => textures.Count;
+    public int FileVersion { get; }
+    public IReadOnlyList<string> Warnings => warnings;
+    internal IReadOnlyList<TextureNative_0015> Textures => textures;
+}
+
 public static class TextureConverter
 {
     private readonly record struct NamedTexture(string Name, TextureNative_0015 Native);
@@ -264,36 +305,62 @@ public static class TextureConverter
         return isRw3 ? name.Substring(0, name.Length - 4) : name;
     }
     
-    public static void ExportTXD(IEnumerable<AssetRWTX> assets, string fileName, IArchivePromptService promptService = null)
+    public static TextureTxdExportSnapshot CaptureTxdExportSnapshot(IEnumerable<AssetRWTX> assets)
     {
-        promptService ??= ArchiveHostDefaults.Current.Prompts;
         List<TextureNative_0015> textNativeList = new List<TextureNative_0015>();
-
+        List<string> warnings = new List<string>();
         int fileVersion = 0;
 
-        foreach (var asset in assets)
-            try
+        if (assets != null)
+        {
+            foreach (var asset in assets)
             {
-                foreach (var native in asset.Natives)
+                if (asset == null)
+                    continue;
+
+                try
                 {
-                    var texture = CloneTexture(native);
-                    fileVersion = texture.renderWareVersion;
-                    texture.textureNativeStruct.textureName = DisplayTextureName(asset.assetName, out bool isRw3);
-                    if (isRw3)
-                        texture.textureNativeStruct.textureName += ".RW3";
-                    textNativeList.Add(texture);
+                    var natives = asset.Natives ?? throw new InvalidDataException("Texture asset has no native entries.");
+                    foreach (var native in natives)
+                    {
+                        var texture = CloneTexture(native);
+                        fileVersion = texture.renderWareVersion;
+                        texture.textureNativeStruct.textureName = DisplayTextureName(asset.assetName, out bool isRw3);
+                        if (isRw3)
+                            texture.textureNativeStruct.textureName += ".RW3";
+                        textNativeList.Add(texture);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    warnings.Add($"Unable to add {asset.assetName} to TXD archive: {ex.Message}");
                 }
             }
-            catch (Exception ex)
-            {
-                promptService.ShowMessage($"Unable to add {asset.assetName} to TXD archive: {ex.Message}");
-            }
+        }
 
-        TextureDictionary_0016 rws = new TextureDictionary_0016(textNativeList);
+        return new TextureTxdExportSnapshot(textNativeList, fileVersion, warnings);
+    }
 
-        rws.textureNativeList = rws.textureNativeList.OrderBy(f => f.textureNativeStruct.textureName).ToList();
+    public static void ExportTXD(IEnumerable<AssetRWTX> assets, string fileName, IArchivePromptService promptService = null)
+    {
+        var snapshot = CaptureTxdExportSnapshot(assets);
+        ExportTXD(snapshot, fileName, promptService);
+    }
 
-        File.WriteAllBytes(fileName, ReadFileMethods.ExportRenderWareFile(rws, fileVersion));
+    public static void ExportTXD(TextureTxdExportSnapshot snapshot, string fileName, IArchivePromptService promptService = null)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        promptService ??= ArchiveHostDefaults.Current.Prompts;
+
+        foreach (var warning in snapshot.Warnings)
+            promptService.ShowMessage(warning);
+
+        var orderedTextures = snapshot.Textures
+            .OrderBy(f => f.textureNativeStruct.textureName)
+            .ToList();
+        TextureDictionary_0016 rws = new TextureDictionary_0016(orderedTextures);
+
+        File.WriteAllBytes(fileName, ReadFileMethods.ExportRenderWareFile(rws, snapshot.FileVersion));
     }
 
     public static List<AssetRWTX> ImportTXD(string fileName, GameVersion game)
@@ -351,8 +418,11 @@ public static class TextureConverter
         return CreateBitmap(decoded.Value);
     }
 
-    private static TextureNative_0015 CloneTexture(TextureNative_0015 texture) =>
-        new TextureNative_0015(texture.GetBytes(texture.renderWareVersion));
+    private static TextureNative_0015 CloneTexture(TextureNative_0015 texture)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        return new TextureNative_0015(texture.GetBytes(texture.renderWareVersion));
+    }
 
     private static DecodedTexture? DecodeNative(TextureNative_0015 texture, bool allMipmaps)
     {
@@ -600,6 +670,98 @@ public static class TextureConverter
                 bitmap.Dispose();
             throw;
         }
+    }
+
+    public static TexturePngExportSnapshot CapturePngExportSnapshot(IEnumerable<AssetRWTX> assets)
+    {
+        var entries = new List<TexturePngExportEntry>();
+        var warnings = new List<string>();
+
+        if (assets != null)
+        {
+            foreach (var asset in assets)
+            {
+                if (asset == null)
+                    continue;
+
+                try
+                {
+                    var cloned = CloneTexture(asset.Native);
+                    entries.Add(new TexturePngExportEntry(asset.assetName, cloned));
+                }
+                catch (Exception ex)
+                {
+                    warnings.Add($"Unable to export texture {asset.assetName}: {ex.Message}");
+                }
+            }
+        }
+
+        return new TexturePngExportSnapshot(entries, warnings);
+    }
+
+    public static TexturePngExportSnapshot CapturePngExportSnapshot(
+        IEnumerable<Archive> archives,
+        IEnumerable<string> textureNames)
+    {
+        var entries = new List<TexturePngExportEntry>();
+        var warnings = new List<string>();
+
+        if (archives == null || textureNames == null)
+            return new TexturePngExportSnapshot(entries, warnings);
+
+        var names = textureNames as IList<string> ?? textureNames.ToList();
+        if (names.Count == 0)
+            return new TexturePngExportSnapshot(entries, warnings);
+
+        var seenNames = new HashSet<string>();
+        foreach (var archive in archives)
+        {
+            if (archive == null)
+                continue;
+
+            foreach (string t in names)
+            {
+                if (t == null || seenNames.Contains(t))
+                    continue;
+
+                AssetRWTX rwtx;
+                uint assetID = new AssetID(t + ".RW3");
+                if (archive.TryGetAsset(assetID, out Asset asset) && asset is AssetRWTX rwtx1)
+                    rwtx = rwtx1;
+                else
+                {
+                    assetID = new AssetID(t);
+                    if (archive.TryGetAsset(assetID, out asset) && asset is AssetRWTX rwtx2)
+                        rwtx = rwtx2;
+                    else
+                        continue;
+                }
+
+                try
+                {
+                    var cloned = CloneTexture(rwtx.Native);
+                    entries.Add(new TexturePngExportEntry(t, cloned));
+                    seenNames.Add(t);
+                }
+                catch (Exception ex)
+                {
+                    warnings.Add($"Unable to export texture {t}: {ex.Message}");
+                }
+            }
+        }
+
+        return new TexturePngExportSnapshot(entries, warnings);
+    }
+
+    public static void ExportTexturesAsPng(
+        TexturePngExportSnapshot snapshot,
+        string folder,
+        IProgress<IndustrialPark.Async.OperationProgress> progress = null,
+        System.Threading.CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        var textures = snapshot.Entries.Select(entry => new NamedTexture(entry.Name, entry.Native)).ToList();
+        ExportTexturesAsPng(textures, folder, progress, cancellationToken);
     }
 
     public static void ExportTexturesAsPng(IEnumerable<AssetRWTX> assets, string folder) =>
