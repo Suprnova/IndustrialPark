@@ -165,23 +165,25 @@ public class FlagBitmaskAndDescriptorTests
     public void DynamicTypeDescriptor_InPlaceRemovalHandlesSingleAndCategoryRemovals()
     {
         var descriptor = new DynamicTypeDescriptor(typeof(CategorizedHost));
-        Assert.NotNull(descriptor.Properties[nameof(CategorizedHost.Alpha1)]);
-        Assert.NotNull(descriptor.Properties[nameof(CategorizedHost.Alpha2)]);
-        Assert.NotNull(descriptor.Properties[nameof(CategorizedHost.Beta1)]);
-        Assert.NotNull(descriptor.Properties[nameof(CategorizedHost.Beta2)]);
+        Assert.Equal(4, descriptor.Properties.Count);
 
         descriptor.RemoveProperty("DoesNotExist");
+        Assert.Equal(4, descriptor.Properties.Count);
+
         descriptor.RemoveProperty(nameof(CategorizedHost.Beta1));
+        Assert.Equal(3, descriptor.Properties.Count);
         Assert.Null(descriptor.Properties[nameof(CategorizedHost.Beta1)]);
         Assert.NotNull(descriptor.Properties[nameof(CategorizedHost.Beta2)]);
 
         descriptor.RemovePropertiesByCategory("Alpha");
+        Assert.Equal(1, descriptor.Properties.Count);
         Assert.Null(descriptor.Properties[nameof(CategorizedHost.Alpha1)]);
         Assert.Null(descriptor.Properties[nameof(CategorizedHost.Alpha2)]);
         Assert.NotNull(descriptor.Properties[nameof(CategorizedHost.Beta2)]);
 
         // Metadata cache must remain isolated for subsequent instances.
         var fresh = new DynamicTypeDescriptor(typeof(CategorizedHost));
+        Assert.Equal(4, fresh.Properties.Count);
         Assert.NotNull(fresh.Properties[nameof(CategorizedHost.Alpha1)]);
         Assert.NotNull(fresh.Properties[nameof(CategorizedHost.Beta1)]);
     }
