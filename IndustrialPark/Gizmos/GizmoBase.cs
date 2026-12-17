@@ -182,36 +182,8 @@ namespace IndustrialPark.Gizmos
             return Vector3.Distance(ray.Position, worldHitPoint);
         }
 
-        private static bool TryTransformRayToLocal(Ray worldRay, Matrix worldTransform, out Ray localRay)
-        {
-            float determinant = worldTransform.Determinant();
-            if (!float.IsFinite(determinant) || MathF.Abs(determinant) <= 1e-24f)
-            {
-                localRay = default;
-                return false;
-            }
-
-            Matrix.Invert(ref worldTransform, out Matrix inverseTransform);
-            if (!float.IsFinite(inverseTransform.M11) || !float.IsFinite(inverseTransform.M22) ||
-                !float.IsFinite(inverseTransform.M33) || !float.IsFinite(inverseTransform.M44))
-            {
-                localRay = default;
-                return false;
-            }
-
-            Vector3 localOrigin = Vector3.TransformCoordinate(worldRay.Position, inverseTransform);
-            Vector3 localDirection = Vector3.TransformNormal(worldRay.Direction, inverseTransform);
-            float dirLengthSquared = localDirection.LengthSquared();
-            if (!float.IsFinite(dirLengthSquared) || dirLengthSquared <= 1e-24f)
-            {
-                localRay = default;
-                return false;
-            }
-
-            localDirection /= MathF.Sqrt(dirLengthSquared);
-            localRay = new Ray(localOrigin, localDirection);
-            return true;
-        }
+        private static bool TryTransformRayToLocal(Ray worldRay, Matrix worldTransform, out Ray localRay) =>
+            PickingMath.TryTransformRayToLocal(worldRay, worldTransform, out localRay);
 
         public float GetDistance(Vector3 other) => Vector3.Distance(Position, other);
     }

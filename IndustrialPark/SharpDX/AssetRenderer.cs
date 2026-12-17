@@ -720,47 +720,79 @@ public class AssetRenderer
 
     public Vector3 GetRayIntersectionPosition(SharpRenderer renderer, SharpDX.Ray ray, uint assetIdSkip = 0)
     {
+        if (!PickingMath.TryNormalizeRay(ray, out SharpDX.Ray normalizedRay))
+            return ray.Position + Vector3.Normalize(ray.Direction) * 3f;
+
         float? smallestDistance = null;
 
         foreach (IAssetPickAdapter pickAdapter in GetPickAdaptersSnapshot())
-            CheckRayIntersection(pickAdapter, renderer, ray, assetIdSkip, ref smallestDistance);
+            CheckRayIntersection(pickAdapter, renderer, normalizedRay, assetIdSkip, ref smallestDistance);
 
         foreach (IAssetRenderAdapter renderAdapter in GetRenderAdaptersSnapshot())
         {
             if (renderAdapter is IAssetPickAdapter)
                 continue;
             if (renderAdapter is LegacyRenderableAssetAdapter legacy)
-                CheckRayIntersection(legacy, renderer, ray, assetIdSkip, ref smallestDistance);
+                CheckRayIntersection(legacy, renderer, normalizedRay, assetIdSkip, ref smallestDistance);
         }
 
         foreach (AssetJSP jsp in GetRenderableJSPsSnapshot())
-            CheckRayIntersection(jsp, renderer, ray, assetIdSkip, ref smallestDistance);
+            CheckRayIntersection(jsp, renderer, normalizedRay, assetIdSkip, ref smallestDistance);
 
-        return ray.Position + Vector3.Normalize(ray.Direction) * (smallestDistance ?? 3f);
+        return normalizedRay.Position + normalizedRay.Direction * (smallestDistance ?? 3f);
     }
 
-    private static void CheckRayIntersection(IAssetPickAdapter adapter, SharpRenderer renderer, SharpDX.Ray ray, uint assetIdSkip, ref float? smallestDistance)
+    private static void CheckRayIntersection(IAssetPickAdapter adapter, SharpRenderer renderer, SharpDX.Ray normalizedRay, uint assetIdSkip, ref float? smallestDistance)
     {
         if (adapter.AssetID == assetIdSkip)
             return;
 
+        SharpDX.BoundingBox box = adapter.GetBoundingBox();
+        if (PickingMath.CanPruneBoundingBox(normalizedRay, in box, smallestDistance))
+            return;
+
         try
         {
-            float? distance = adapter.GetIntersectionPosition(renderer, ray);
+            float? distance = adapter.GetIntersectionPosition(renderer, normalizedRay);
             if (distance != null && (smallestDistance == null || distance < smallestDistance))
                 smallestDistance = distance;
         }
         catch { }
     }
 
-    private static void CheckRayIntersection(IRenderableAsset ra, SharpRenderer renderer, SharpDX.Ray ray, uint assetIdSkip, ref float? smallestDistance)
+    private static void CheckRayIntersection(AssetJSP jsp, SharpRenderer renderer, SharpDX.Ray normalizedRay, uint assetIdSkip, ref float? smallestDistance)
     {
-        if (ra.assetID == assetIdSkip)
+        if (jsp.assetID == assetIdSkip)
+            return;
+
+        SharpDX.BoundingBox box = jsp.GetBoundingBox();
+        if (PickingMath.CanPruneBoundingBox(normalizedRay, in box, smallestDistance))
             return;
 
         try
         {
-            float? distance = ra.GetIntersectionPosition(renderer, ray);
+            float? distance = jsp.GetIntersectionPosition(renderer, normalizedRay);
+            if (distance != null && (smallestDistance == null || distance < smallestDistance))
+                smallestDistance = distance;
+        }
+        catch { }
+    }
+
+    private static void CheckRayIntersection(IRenderableAsset ra, SharpRenderer renderer, SharpDX.Ray normalizedRay, uint assetIdSkip, ref float? smallestDistance)
+    {
+        if (ra.assetID == assetIdSkip)
+            return;
+
+        if (ra is IClickableAsset clickable)
+        {
+            SharpDX.BoundingBox box = clickable.GetBoundingBox();
+            if (PickingMath.CanPruneBoundingBox(normalizedRay, in box, smallestDistance))
+                return;
+        }
+
+        try
+        {
+            float? distance = ra.GetIntersectionPosition(renderer, normalizedRay);
             if (distance != null && (smallestDistance == null || distance < smallestDistance))
                 smallestDistance = distance;
         }
@@ -769,8 +801,11 @@ public class AssetRenderer
 
     public IPositionableAsset GetClickedAsset(SharpRenderer renderer, SharpDX.Ray ray, bool? selectionFilter)
     {
+        if (!PickingMath.TryNormalizeRay(ray, out SharpDX.Ray normalizedRay))
+            return null;
+
         bool isDrawingUI = renderer.isDrawingUI;
-        float smallestDistance = renderer.Camera.FarPlane + 1f;
+        float smallestDistance = PickingMath.GetMaxPickDistance(isDrawingUI, renderer.Camera.FarPlane);
         IPositionableAsset resultAsset = null;
 
         foreach (IAssetPickAdapter pickAdapter in GetPickAdaptersSnapshot())
@@ -782,7 +817,11 @@ public class AssetRenderer
             if (selectionFilter.HasValue && selectionFilter.Value != pickAdapter.IsSelected)
                 continue;
 
-            if (pickAdapter.GetIntersectionPosition(renderer, ray) is float distance && distance < smallestDistance)
+            SharpDX.BoundingBox box = pickAdapter.GetBoundingBox();
+            if (PickingMath.CanPruneBoundingBox(normalizedRay, in box, smallestDistance))
+                continue;
+
+            if (pickAdapter.GetIntersectionPosition(renderer, normalizedRay) is float distance && distance < smallestDistance)
             {
                 smallestDistance = distance;
                 resultAsset = asset;
