@@ -228,12 +228,12 @@ public class EditorUiStateSyncTests
         using (UiMutationScope.Enter(ref mutating))
         {
             Assert.True(mutating);
-            Assert.Throws<InvalidOperationException>(() =>
+            Assert.Throws<InvalidOperationException>((Action)(() =>
             {
                 using var inner = UiMutationScope.Enter(ref mutating);
                 Assert.True(mutating);
                 throw new InvalidOperationException("simulated failure");
-            });
+            }));
             Assert.True(mutating);
         }
         Assert.False(mutating);
