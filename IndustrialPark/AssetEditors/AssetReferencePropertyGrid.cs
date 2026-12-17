@@ -12,6 +12,7 @@ namespace IndustrialPark;
 
 public class AssetReferencePropertyGrid : PropertyGrid
 {
+    private readonly AssetReferenceStateCache referenceStateCache = new();
     private ReferenceGridWindow gridWindow;
     private bool refreshPending;
 
@@ -82,8 +83,36 @@ public class AssetReferencePropertyGrid : PropertyGrid
         base.OnHandleDestroyed(e);
     }
 
+    protected override void OnSelectedObjectsChanged(EventArgs e)
+    {
+        referenceStateCache.InvalidateSelection();
+        gridWindow?.InvalidateVisibleItems();
+        base.OnSelectedObjectsChanged(e);
+    }
+
+    protected override void OnPropertyValueChanged(PropertyValueChangedEventArgs e)
+    {
+        referenceStateCache.InvalidatePropertyValues();
+        gridWindow?.InvalidateVisibleItems();
+        base.OnPropertyValueChanged(e);
+    }
+
+    protected override void OnPropertySortChanged(EventArgs e)
+    {
+        gridWindow?.InvalidateVisibleItems();
+        base.OnPropertySortChanged(e);
+    }
+
+    public override void Refresh()
+    {
+        referenceStateCache.InvalidatePropertyValues();
+        gridWindow?.InvalidateVisibleItems();
+        base.Refresh();
+    }
+
     private void ReferencesChanged()
     {
+        referenceStateCache.InvalidateReferences();
         if (refreshPending || !IsHandleCreated || IsDisposed)
             return;
         refreshPending = true;
@@ -137,7 +166,7 @@ public class AssetReferencePropertyGrid : PropertyGrid
         required && assetID == 0 ? ReferenceState.RequiredZero :
         AssetReferenceDisplay.IsMissing(assetID) ? ReferenceState.NotLoaded : ReferenceState.Normal;
 
-    private static bool IsValidReferenceRequired(PropertyDescriptor property, AttributeCollection attributes)
+    internal static bool IsValidReferenceRequired(PropertyDescriptor property, AttributeCollection attributes)
     {
         if (attributes[typeof(ValidReferenceRequiredAttribute)] == null)
             return false;
@@ -207,12 +236,8 @@ public class AssetReferencePropertyGrid : PropertyGrid
         if (TryGetAssetIdValue(item.Value, out _))
             return ResolveReferenceState(itemProperty, item.Value, propertyPath: null, selectedObjects: null);
 
-        var path = new Stack<string>();
-        for (GridItem current = item; current != null; current = current.Parent)
-            if (current.PropertyDescriptor != null)
-                path.Push(current.PropertyDescriptor.Name);
-
-        return ResolveReferenceState(itemProperty, item.Value, path, SelectedObjects);
+        IReadOnlyList<string> path = referenceStateCache.BuildPropertyPath(item);
+        return referenceStateCache.GetOrResolve(itemProperty, path, SelectedObjects);
     }
 
     private sealed class ReferenceGridWindow : NativeWindow, IDisposable
@@ -223,6 +248,9 @@ public class AssetReferencePropertyGrid : PropertyGrid
         private readonly ToolTip referenceToolTip = new();
         private readonly List<Rectangle> missingBounds = [];
         private readonly List<GridItem> visibleItems = [];
+        private GridItem cachedRoot;
+        private int cachedAccessibleChildCount = -1;
+        private bool visibleItemsDirty = true;
         private Point? mouseLocation;
         private TextBox editControl;
         private SolidBrush missingBrush;
@@ -257,7 +285,15 @@ public class AssetReferencePropertyGrid : PropertyGrid
             boldFontSource = null;
             editControl = null;
             visibleItems.Clear();
+            cachedRoot = null;
+            cachedAccessibleChildCount = -1;
+            visibleItemsDirty = true;
             ReleaseHandle();
+        }
+
+        internal void InvalidateVisibleItems()
+        {
+            visibleItemsDirty = true;
         }
 
         private TextBox GetEditControl()
@@ -330,6 +366,9 @@ public class AssetReferencePropertyGrid : PropertyGrid
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg is 0x0201 or 0x0203 or 0x0100) // WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_KEYDOWN
+                visibleItemsDirty = true;
+
             base.WndProc(ref m);
             if (m.Msg == 0x000F)
             {
@@ -349,14 +388,24 @@ public class AssetReferencePropertyGrid : PropertyGrid
             GridItem root = owner.SelectedGridItem;
             if (root == null)
             {
+                cachedRoot = null;
+                cachedAccessibleChildCount = -1;
+                visibleItemsDirty = true;
                 UpdateToolTip();
                 return;
             }
             while (root.Parent != null)
                 root = root.Parent;
-            visibleItems.Clear();
-            CollectVisibleItems(root, visibleItems);
             AccessibleObject accessible = view.AccessibilityObject;
+            int accessibleChildCount = accessible.GetChildCount();
+            if (visibleItemsDirty || !ReferenceEquals(cachedRoot, root) || cachedAccessibleChildCount != accessibleChildCount)
+            {
+                visibleItems.Clear();
+                CollectVisibleItems(root, visibleItems);
+                cachedRoot = root;
+                cachedAccessibleChildCount = accessibleChildCount;
+                visibleItemsDirty = false;
+            }
             int valueLeft = getLabelWidth();
             TextBox edit = GetEditControl();
 
@@ -385,6 +434,7 @@ public class AssetReferencePropertyGrid : PropertyGrid
             if (owner.RightToLeft == RightToLeft.Yes)
                 format |= TextFormatFlags.RightToLeft | TextFormatFlags.Right;
 
+            Rectangle clientRect = view.ClientRectangle;
             for (int index = 0; index < visibleItems.Count; index++)
             {
                 GridItem item = visibleItems[index];
@@ -393,7 +443,11 @@ public class AssetReferencePropertyGrid : PropertyGrid
                 if (screenBounds.IsEmpty)
                     continue;
                 Rectangle row = view.RectangleToClient(screenBounds);
-                var valueBounds = Rectangle.Intersect(view.ClientRectangle,
+                if (row.Top >= clientRect.Bottom)
+                    break;
+                if (row.Bottom <= clientRect.Top)
+                    continue;
+                var valueBounds = Rectangle.Intersect(clientRect,
                     Rectangle.FromLTRB(valueLeft + 1, row.Top, row.Right, row.Bottom));
                 if (valueBounds.IsEmpty)
                     continue;

@@ -137,6 +137,23 @@ public class EvilHopContainerAdapterTests : IDisposable
 
         var hipFileBytes = new HipFile(hipGame, hipPlatform, pack, dict, hipb).ToBytes();
 
+        var ahdrsById = dict.ATOC.AHDRList.ToDictionary(a => a.assetID);
+        int expectedMaxAssetSize = dict.ATOC.AHDRList.Max(a => a.fileSize);
+        int expectedMaxLayerSize = dict.LTOC.LHDRList.Max(l => l.assetIDlist.Sum(id => ahdrsById[id].fileSize + ahdrsById[id].plusValue));
+        int expectedMaxXFormAssetSize = dict.ATOC.AHDRList
+            .Where(a => (a.flags & AHDRFlags.READ_TRANSFORM) != 0)
+            .Select(a => a.fileSize)
+            .DefaultIfEmpty(0)
+            .Max();
+        PatchOraclePcnt(
+            hipFileBytes,
+            new Section_PCNT(
+                dict.ATOC.AHDRList.Count,
+                dict.LTOC.LHDRList.Count,
+                expectedMaxAssetSize,
+                expectedMaxLayerSize,
+                expectedMaxXFormAssetSize));
+
         var textRecord = new AssetRecord("sample_text", AssetType.Text, AssetFlags.SourceFile, [0x01, 0x02, 0x03, 0x04, 0x05], game, platform);
         var customRecord = new AssetRecord("custom_asset", customType, AssetFlags.SourceFile, [0xAA, 0xBB, 0xCC], game, platform);
         var layers = new List<ArchiveLayerEntry>
@@ -167,6 +184,9 @@ public class EvilHopContainerAdapterTests : IDisposable
         Assert.Equal(platform, loaded.Platform);
         Assert.Equal("MainLayer", loaded.Hipb.GetLayerName(0));
         Assert.Equal(2, loaded.Assets.Count);
+        Assert.Equal((uint)expectedMaxAssetSize, loaded.Package.MaxAssetSize);
+        Assert.Equal((uint)expectedMaxLayerSize, loaded.Package.MaxLayerSize);
+        Assert.Equal((uint)expectedMaxXFormAssetSize, loaded.Package.MaxXFormAssetSize);
 
         var loadedCustom = Assert.Single(loaded.Assets, a => a.AssetID == customRecord.AssetID);
         Assert.Equal(customType, loadedCustom.AssetType);
@@ -1140,5 +1160,216 @@ public class EvilHopContainerAdapterTests : IDisposable
         });
         Assert.Equal(GameVersion.TSSM, reopened.Archive.Game);
         Assert.All(reopened.Archive.Assets, a => Assert.Equal(GameVersion.TSSM, a.game));
+    }
+
+    private static void PatchOraclePcnt(byte[] hipBytes, Section_PCNT pcnt)
+    {
+        byte[] pcntTag = System.Text.Encoding.ASCII.GetBytes("PCNT");
+        int pcntIndex = hipBytes.AsSpan().IndexOf(pcntTag);
+        Assert.True(pcntIndex >= 0, "Oracle HIP bytes are missing a PCNT block.");
+
+        using var writer = new BigEndianBinaryWriter();
+        pcnt.Serialize(Game.BFBB, HipPlatform.PS2, writer);
+        byte[] payload = writer.ToArray();
+        Assert.Equal(20, payload.Length);
+        Buffer.BlockCopy(payload, 0, hipBytes, pcntIndex + 8, payload.Length);
+    }
+
+    [Fact]
+    public void SavePopulatesPackageMaxSizesIncludingPaddingAndReadTransform()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+
+        // Layer 0: two assets where the first gets 16-byte alignment padding (PlusValue).
+        // Unpadded sum = 5 + 40 = 45 (< 50), padded sum = (5 + 11) + 40 = 56 (> 50) or (40 + 8) + 5 = 53 (> 50).
+        // Layer 1: one large non-ReadTransform asset (50 bytes) -> Layer 1 = 50.
+        // Layer 2: one ReadTransform asset (19 bytes) + padding + tail (3 bytes) -> Layer 2 < 50.
+        var assetA = new AssetRecord("asset_a", AssetType.Text, AssetFlags.SourceFile | AssetFlags.ReadTransform, new byte[5], GameVersion.BFBB, Platform.PlayStation2);
+        var assetB = new AssetRecord("asset_b", AssetType.Text, AssetFlags.SourceFile, new byte[40], GameVersion.BFBB, Platform.PlayStation2);
+        var assetLarge = new AssetRecord("asset_large", AssetType.Text, AssetFlags.SourceFile, new byte[50], GameVersion.BFBB, Platform.PlayStation2);
+        var assetXForm = new AssetRecord("asset_xform", AssetType.Text, AssetFlags.SourceFile | AssetFlags.ReadTransform, new byte[19], GameVersion.BFBB, Platform.PlayStation2);
+        var assetTail = new AssetRecord("asset_tail", AssetType.Text, AssetFlags.SourceFile, new byte[3], GameVersion.BFBB, Platform.PlayStation2);
+
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [assetA.AssetID, assetB.AssetID], DebugValue = -1 },
+            new() { Type = LayerType.Default, AssetIds = [assetLarge.AssetID], DebugValue = -1 },
+            new() { Type = LayerType.Default, AssetIds = [assetXForm.AssetID, assetTail.AssetID], DebugValue = -1 }
+        };
+
+        var container = new ArchiveContainer(
+            GameVersion.BFBB,
+            Platform.PlayStation2,
+            package,
+            [assetA, assetB, assetLarge, assetXForm, assetTail],
+            layers,
+            hipb: new ArchiveHipbMetadata());
+
+        byte[] saved = adapter.SaveToBytes(container, includeHipb: false);
+
+        // Compute expected max layer size from the saved records' actual FileSize + PlusValue.
+        var byId = container.Assets.ToDictionary(a => a.AssetID);
+        uint expectedMaxLayerSize = container.Layers
+            .Select(l => (uint)l.AssetIds.Sum(id => byId[id].FileSize + byId[id].PlusValue))
+            .Max();
+
+        Assert.Equal(5u, container.Package.AssetCount);
+        Assert.Equal(3u, container.Package.LayerCount);
+        Assert.Equal(50u, container.Package.MaxAssetSize);
+        Assert.Equal(expectedMaxLayerSize, container.Package.MaxLayerSize);
+        Assert.Equal(19u, container.Package.MaxXFormAssetSize);
+
+        // Verify padding caused Layer 0 (FileSize + PlusValue) to exceed Layer 1's 50-byte asset.
+        Assert.True(expectedMaxLayerSize > 50u);
+        Assert.True(byId[assetA.AssetID].PlusValue > 0 || byId[assetB.AssetID].PlusValue > 0);
+
+        using var ms = new MemoryStream(saved);
+        var loaded = adapter.Load(ms);
+        Assert.Equal(5u, loaded.Package.AssetCount);
+        Assert.Equal(3u, loaded.Package.LayerCount);
+        Assert.Equal(50u, loaded.Package.MaxAssetSize);
+        Assert.Equal(expectedMaxLayerSize, loaded.Package.MaxLayerSize);
+        Assert.Equal(19u, loaded.Package.MaxXFormAssetSize);
+    }
+
+    [Fact]
+    public void SaveComputesMaxLayerSizeIncludingPaddingAndRepeatedAssetIds()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+
+        // 5-byte asset listed twice in a single layer:
+        // First listing: FileSize = 5, PlusValue = 11 (aligned to 16) -> 16 bytes
+        // Second listing: FileSize = 5, PlusValue = 0 (last data asset in layer) -> 5 bytes
+        // Total layer size = 16 + 5 = 21 bytes (greater than distinct asset size 5).
+        var repeated = new AssetRecord("repeated_text", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4, 5], GameVersion.BFBB, Platform.PlayStation2);
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [repeated.AssetID, repeated.AssetID], DebugValue = -1 }
+        };
+
+        var container = new ArchiveContainer(
+            GameVersion.BFBB,
+            Platform.PlayStation2,
+            package,
+            [repeated],
+            layers,
+            hipb: new ArchiveHipbMetadata());
+
+        byte[] saved = adapter.SaveToBytes(container, includeHipb: false);
+
+        Assert.Equal(1u, container.Package.AssetCount);
+        Assert.Equal(1u, container.Package.LayerCount);
+        Assert.Equal(5u, container.Package.MaxAssetSize);
+        Assert.Equal(21u, container.Package.MaxLayerSize);
+        Assert.Equal(0u, container.Package.MaxXFormAssetSize);
+
+        using var ms = new MemoryStream(saved);
+        var loaded = adapter.Load(ms);
+        Assert.Equal(5u, loaded.Package.MaxAssetSize);
+        Assert.Equal(21u, loaded.Package.MaxLayerSize);
+        Assert.Equal(0u, loaded.Package.MaxXFormAssetSize);
+    }
+
+    [Fact]
+    public void SaveEmptyArchiveRecordsZeroPackageMaxSizes()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+
+        var container = new ArchiveContainer(
+            GameVersion.BFBB,
+            Platform.PlayStation2,
+            package,
+            [],
+            [],
+            hipb: new ArchiveHipbMetadata());
+
+        byte[] saved = adapter.SaveToBytes(container, includeHipb: false);
+
+        Assert.Equal(0u, container.Package.AssetCount);
+        Assert.Equal(0u, container.Package.LayerCount);
+        Assert.Equal(0u, container.Package.MaxAssetSize);
+        Assert.Equal(0u, container.Package.MaxLayerSize);
+        Assert.Equal(0u, container.Package.MaxXFormAssetSize);
+
+        using var ms = new MemoryStream(saved);
+        var loaded = adapter.Load(ms);
+        Assert.Equal(0u, loaded.Package.AssetCount);
+        Assert.Equal(0u, loaded.Package.LayerCount);
+        Assert.Equal(0u, loaded.Package.MaxAssetSize);
+        Assert.Equal(0u, loaded.Package.MaxLayerSize);
+        Assert.Equal(0u, loaded.Package.MaxXFormAssetSize);
+        Assert.Empty(loaded.Assets);
+        Assert.Empty(loaded.Layers);
+    }
+
+    [Fact]
+    public void LoadHandlesZeroLengthAssetAndThrowsInvalidDataExceptionWhenSliceIsOutOfRange()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+
+        var emptyAsset = new AssetRecord("empty_text", AssetType.Text, AssetFlags.SourceFile, [], GameVersion.BFBB, Platform.PlayStation2);
+        var validAsset = new AssetRecord("valid_text", AssetType.Text, AssetFlags.SourceFile, [0x10, 0x20, 0x30, 0x40], GameVersion.BFBB, Platform.PlayStation2);
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [emptyAsset.AssetID, validAsset.AssetID], DebugValue = -1 }
+        };
+
+        var container = new ArchiveContainer(
+            GameVersion.BFBB,
+            Platform.PlayStation2,
+            package,
+            [emptyAsset, validAsset],
+            layers,
+            hipb: new ArchiveHipbMetadata());
+
+        byte[] saved = adapter.SaveToBytes(container, includeHipb: false);
+
+        // 1. Valid archive with a 0-byte asset loads cleanly via MeasureAssetData/TryGetBytes.
+        using (var validStream = new MemoryStream(saved))
+        {
+            var loaded = adapter.Load(validStream);
+            var loadedEmpty = Assert.Single(loaded.Assets, a => a.AssetID == emptyAsset.AssetID);
+            Assert.Empty(loadedEmpty.Data);
+            var loadedValid = Assert.Single(loaded.Assets, a => a.AssetID == validAsset.AssetID);
+            Assert.Equal(validAsset.Data, loadedValid.Data);
+        }
+
+        // Locate validAsset's AHDR block: "AHDR" (4) + blockSize (4) + assetID (4) + type (4) + offset (4) + size (4)
+        int ahdrIndex = -1;
+        for (int i = 0; i <= saved.Length - 24; i++)
+        {
+            if (saved[i] == (byte)'A' && saved[i + 1] == (byte)'H' && saved[i + 2] == (byte)'D' && saved[i + 3] == (byte)'R')
+            {
+                uint id = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(saved.AsSpan(i + 8, 4));
+                if (id == validAsset.AssetID)
+                {
+                    ahdrIndex = i;
+                    break;
+                }
+            }
+        }
+        Assert.True(ahdrIndex >= 0, "Could not locate AHDR for validAsset.");
+
+        // 2. Offset past the end of DPAK throws InvalidDataException mentioning the asset ID.
+        byte[] pastEnd = (byte[])saved.Clone();
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(pastEnd.AsSpan(ahdrIndex + 16, 4), (uint)(pastEnd.Length + 0x1000));
+        using (var pastEndStream = new MemoryStream(pastEnd))
+        {
+            var ex = Assert.Throws<InvalidDataException>(() => adapter.Load(pastEndStream));
+            Assert.Contains($"{validAsset.AssetID:X8}", ex.Message);
+        }
+
+        // 3. Offset before DPAK start throws InvalidDataException mentioning the asset ID.
+        byte[] beforeStart = (byte[])saved.Clone();
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(beforeStart.AsSpan(ahdrIndex + 16, 4), 4u);
+        using (var beforeStartStream = new MemoryStream(beforeStart))
+        {
+            var ex = Assert.Throws<InvalidDataException>(() => adapter.Load(beforeStartStream));
+            Assert.Contains($"{validAsset.AssetID:X8}", ex.Message);
+        }
     }
 }

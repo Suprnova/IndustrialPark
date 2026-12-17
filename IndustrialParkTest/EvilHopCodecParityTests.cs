@@ -119,6 +119,111 @@ public class EvilHopCodecParityTests
             .Where(d => !typedDynamicKindSet.Contains(d.DynamicKind))
             .ToList();
         Assert.Empty(orphanDynamicAllowlist);
+
+        // Verify all priority variable-length codecs carry non-empty payloads.
+        AssertPriorityVariableLengthFixturesArePopulated();
+
+        // Verify all typed DynamicKind fixtures carry populated non-default payloads.
+        AssertTypedDynamicKindFixturesArePopulated(typedDynamicKinds);
+
+        // Verify secondary concrete subclasses are registered (at least the 5 secondary CameraAsset subclasses).
+        Assert.True(
+            EvilHopCodecParityFixtures.RegisteredSecondarySubclasses.Count >= 5,
+            $"Expected at least 5 secondary concrete subclasses, found {EvilHopCodecParityFixtures.RegisteredSecondarySubclasses.Count}.");
+    }
+
+    private static void AssertPriorityVariableLengthFixturesArePopulated()
+    {
+        var pars = Assert.IsType<ParticleSystemAsset>(EvilHopCodecParityFixtures.CreateAsset(AssetType.ParticleSystem, GameVersion.BFBB, Platform.PlayStation2));
+        Assert.NotEqual(0u, pars.ParentId.Value);
+        Assert.NotEqual(0u, pars.TextureId.Value);
+        Assert.NotEqual(ParticleSystemAsset.Behavior.None, pars.Flags);
+        Assert.NotEmpty(pars.Physical.CommandData);
+
+        var subtitles = Assert.IsType<SubtitlesAsset>(EvilHopCodecParityFixtures.CreateAsset(AssetType.Subtitles, GameVersion.Incredibles, Platform.PlayStation2));
+        Assert.NotEmpty(subtitles.Lines);
+
+        var destructible = Assert.IsType<DestructibleAsset>(EvilHopCodecParityFixtures.CreateAsset(AssetType.DestructibleAsset, GameVersion.Incredibles, Platform.PlayStation2));
+        Assert.NotEmpty(destructible.States);
+        Assert.Contains(destructible.States, s => s.AnimationIds.Count > 0);
+
+        var camCurve = Assert.IsType<CameraCurveAsset>(EvilHopCodecParityFixtures.CreateAsset(AssetType.CameraCurve, GameVersion.TSSM, Platform.PlayStation2));
+        Assert.NotEmpty(camCurve.Beads);
+
+        var splinePath = Assert.IsType<SplinePathAsset>(EvilHopCodecParityFixtures.CreateAsset(AssetType.SplinePath, GameVersion.TSSM, Platform.PlayStation2));
+        Assert.NotEmpty(splinePath.ForwardAssetIds);
+        Assert.NotEmpty(splinePath.BackwardAssetIds);
+
+        var collTable = Assert.IsType<CollisionTableAsset>(EvilHopCodecParityFixtures.CreateAsset(AssetType.CollisionTable, GameVersion.BFBB, Platform.PlayStation2));
+        Assert.NotEmpty(collTable.Entries);
+
+        var lodTable = Assert.IsType<LODTableAsset>(EvilHopCodecParityFixtures.CreateAsset(AssetType.LODTable, GameVersion.BFBB, Platform.PlayStation2));
+        Assert.NotEmpty(lodTable.Entries);
+
+        var pipeTable = Assert.IsType<PipeInfoTableAsset>(EvilHopCodecParityFixtures.CreateAsset(AssetType.PipeInfoTable, GameVersion.BFBB, Platform.PlayStation2));
+        Assert.NotEmpty(pipeTable.Entries);
+
+        var shadowTable = Assert.IsType<SimpleShadowTableAsset>(EvilHopCodecParityFixtures.CreateAsset(AssetType.SimpleShadowTable, GameVersion.BFBB, Platform.PlayStation2));
+        Assert.NotEmpty(shadowTable.Entries);
+
+        var pickupTable = Assert.IsType<PickupTableAsset>(EvilHopCodecParityFixtures.CreateAsset(AssetType.PickupTable, GameVersion.BFBB, Platform.PlayStation2));
+        Assert.NotEmpty(pickupTable.Entries);
+
+        var script = Assert.IsType<ScriptAsset>(EvilHopCodecParityFixtures.CreateAsset(AssetType.Script, GameVersion.BFBB, Platform.PlayStation2));
+        Assert.NotEmpty(script.Events);
+
+        var animTable = Assert.IsType<AnimationTableAsset>(EvilHopCodecParityFixtures.CreateAsset(AssetType.AnimationTable, GameVersion.BFBB, Platform.PlayStation2));
+        Assert.NotEmpty(animTable.Files);
+        Assert.NotEmpty(animTable.States);
+
+        var credits = Assert.IsType<CreditsAsset>(EvilHopCodecParityFixtures.CreateAsset(AssetType.Credits, GameVersion.BFBB, Platform.PlayStation2));
+        Assert.NotEmpty(credits.Sections);
+
+        var progressScript = Assert.IsType<ProgressScriptAsset>(EvilHopCodecParityFixtures.CreateAsset(AssetType.ProgressScript, GameVersion.TSSM, Platform.PlayStation2));
+        Assert.NotEmpty(progressScript.Events);
+    }
+
+    private static void AssertTypedDynamicKindFixturesArePopulated(IReadOnlyList<DynamicKind> typedDynamicKinds)
+    {
+        foreach (var dynamicKind in typedDynamicKinds)
+        {
+            var match = AllGames
+                .SelectMany(g => Enumerable.Range(0, MaxDynamicVersionScan + 1)
+                    .Where(v => AssetSupport.Of(dynamicKind, g, (short)v) == SupportState.Typed)
+                    .Select(v => (Game: g, Version: (short)v)))
+                .First();
+
+            var fixture = EvilHopCodecParityFixtures.CreateDynamicAsset(dynamicKind, match.Game, match.Version, Platform.PlayStation2);
+            var populatedBytes = CommitAndExtractBytes(fixture, match.Game, Platform.PlayStation2);
+
+            // Build an uncustomized default instance of the exact same DynamicAsset subclass for comparison.
+            var defaultInstance = (DynamicAsset)Activator.CreateInstance(fixture.GetType())!;
+            defaultInstance.Physical.Version = match.Version;
+            defaultInstance.Name = fixture.Name;
+            defaultInstance.CalculateId();
+            defaultInstance.IsEnabled = fixture.IsEnabled;
+            defaultInstance.IsPersistent = fixture.IsPersistent;
+            defaultInstance.VisibleDuringCutscenes = fixture.VisibleDuringCutscenes;
+            defaultInstance.ReceivesShadows = fixture.ReceivesShadows;
+            foreach (var link in fixture.Links)
+                defaultInstance.Links.Add(link);
+            var defaultBytes = CommitAndExtractBytes(defaultInstance, match.Game, Platform.PlayStation2);
+
+            Assert.False(
+                populatedBytes.AsSpan().SequenceEqual(defaultBytes),
+                $"DynamicKind.{dynamicKind} fixture serialized identically to a default uncustomized instance.");
+
+            if (fixture is RingControlDynamicAsset ringControl)
+            {
+                Assert.NotEmpty(ringControl.Rings);
+                Assert.False(ringControl.Physical.Sounds.IsDefaultOrEmpty);
+            }
+            else if (fixture is TaskBoxDynamicAsset taskBox)
+            {
+                Assert.False(taskBox.Stages.IsDefaultOrEmpty);
+                Assert.Contains(taskBox.Stages, id => id.Value != 0u);
+            }
+        }
     }
 
     [Theory]
@@ -157,34 +262,41 @@ public class EvilHopCodecParityTests
             divergenceReason: divergence?.Reason);
     }
 
-    public static IEnumerable<object[]> AllCameraGamesAndPlatforms()
+    public static IEnumerable<object[]> SecondaryAssetSubclassMatrix()
     {
-        foreach (var game in AllGames)
+        foreach (var (assetType, variantName) in EvilHopCodecParityFixtures.RegisteredSecondarySubclasses)
         {
-            if (AssetSupport.Of(AssetType.Camera, game) != SupportState.Typed)
-                continue;
+            foreach (var game in AllGames)
+            {
+                if (AssetSupport.Of(assetType, game) != SupportState.Typed)
+                    continue;
 
-            foreach (var platform in BothEndianPlatforms)
-                yield return [game, platform];
+                foreach (var platform in BothEndianPlatforms)
+                    yield return [assetType, variantName, game, platform];
+            }
         }
     }
 
     [Theory]
-    [MemberData(nameof(AllCameraGamesAndPlatforms))]
-    public void AllCameraAssetSubclassesMatchEvilHopBidirectionally(GameVersion game, Platform platform)
+    [MemberData(nameof(SecondaryAssetSubclassMatrix))]
+    public void AllSecondaryAssetSubclassesMatchEvilHopBidirectionally(
+        AssetType assetType,
+        string variantName,
+        GameVersion game,
+        Platform platform)
     {
-        foreach (var (variantName, cameraFixture) in EvilHopCodecParityFixtures.CreateAllCameraVariants(game, platform))
-        {
-            RunBidirectionalParityCheck(
-                codecLabel: $"AssetType.Camera({variantName})",
-                fixture: cameraFixture,
-                assetType: AssetType.Camera,
-                dynamicKind: null,
-                game: game,
-                platform: platform,
-                divergenceCategory: null,
-                divergenceReason: null);
-        }
+        var divergence = EvilHopCodecParityAllowlist.FindMatch(assetType, game, platform);
+        var fixture = EvilHopCodecParityFixtures.CreateAssetVariant(assetType, variantName, game, platform);
+
+        RunBidirectionalParityCheck(
+            codecLabel: $"AssetType.{assetType}({variantName})",
+            fixture: fixture,
+            assetType: assetType,
+            dynamicKind: null,
+            game: game,
+            platform: platform,
+            divergenceCategory: divergence?.Category,
+            divergenceReason: divergence?.Reason);
     }
 
     [Fact]

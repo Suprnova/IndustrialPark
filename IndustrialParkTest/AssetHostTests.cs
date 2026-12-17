@@ -205,4 +205,68 @@ public sealed class AssetHostTests
 
         Assert.Empty(forbidden);
     }
+
+    [Fact]
+    public void FromRecord_DegradedSupportedAssetWithoutLegacyFallback_ReusesInitialDecodedAssetAndDiagnostic()
+    {
+        var truncatedTimerRecord = new AssetRecord
+        {
+            AssetID = BKDRHash.Calculate("BROKEN_TIMER"),
+            AssetKind = new AssetKind(AssetType.Timer),
+            Flags = AssetFlags.SourceVirtual,
+            AssetName = "BROKEN_TIMER",
+            AssetFileName = "",
+            Checksum = 0,
+            Data = [0x01, 0x02],
+            Game = GameVersion.BFBB,
+            Platform = Platform.GameCube,
+            Alignment = 16,
+            FileSize = 2
+        };
+
+        Assert.True(AssetHost.IsEvilHopSupported(truncatedTimerRecord, GameVersion.BFBB, Platform.GameCube));
+
+        var hostWithNullFallback = AssetHost.FromRecord(truncatedTimerRecord, preferEvilHop: true, legacyFallback: null);
+        Assert.NotNull(hostWithNullFallback.EvilHopAsset);
+        Assert.False(hostWithNullFallback.IsEvilHopBacked);
+        Assert.False(hostWithNullFallback.IsTransitionalLegacyBacked);
+        Assert.Equal(SupportState.Untyped, hostWithNullFallback.SupportState);
+        Assert.NotNull(hostWithNullFallback.LoadDiagnostic);
+        Assert.Equal(16, hostWithNullFallback.Alignment);
+
+        var hostWithNullReturningFallback = AssetHost.FromRecord(truncatedTimerRecord, preferEvilHop: true, legacyFallback: _ => null);
+        Assert.NotNull(hostWithNullReturningFallback.EvilHopAsset);
+        Assert.NotNull(hostWithNullReturningFallback.LoadDiagnostic);
+
+        // When preferEvilHop is false and legacyFallback is null, decoded is null so the fallback decode path executes once.
+        var hostPreferFalse = AssetHost.FromRecord(truncatedTimerRecord, preferEvilHop: false, legacyFallback: null);
+        Assert.NotNull(hostPreferFalse.EvilHopAsset);
+        Assert.NotNull(hostPreferFalse.LoadDiagnostic);
+    }
+
+    [Fact]
+    public void Alignment_PreservedAcrossAssetBuildAHDR_AssetServiceAndAssetHostRoundTrip()
+    {
+        var legacyTimer = new AssetTIMR("ALIGN_TIMER")
+        {
+            Time = 5.5f,
+            alignment = 128
+        };
+        legacyTimer.SetGame(GameVersion.BFBB);
+
+        var ahdr = legacyTimer.BuildAHDR(Platform.GameCube);
+        Assert.Equal(128, ahdr.ADBG.alignment);
+
+        var record = AssetService.BuildAssetRecord(legacyTimer, Platform.GameCube);
+        Assert.Equal(128, record.Alignment);
+
+        var converted = AssetService.ConvertRecordToAsset(record, testBuild: false, out _);
+        Assert.Equal(128, converted.alignment);
+
+        var host = AssetHost.FromRecord(record, preferEvilHop: true);
+        Assert.Equal(128, host.Alignment);
+
+        var roundTrippedRecord = host.ToAssetRecord();
+        Assert.Equal(128, roundTrippedRecord.Alignment);
+    }
 }

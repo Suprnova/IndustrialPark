@@ -26,6 +26,7 @@ public static class AssetService
             Data = data,
             Game = asset.game,
             Platform = platform,
+            Alignment = asset.alignment,
             FileSize = data.Length
         };
     }
