@@ -79,13 +79,6 @@ public static class EvilHopCodecParityAllowlist
             "EvilHop v0.6.0 CutsceneAsset leaves chunked media data unmodeled; synthetic default CutsceneAsset lacks header/chunk tables required by AssetCSN."),
 
         new(
-            AssetType.CameraCurve,
-            Game: null,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetCCRV.Serialize does not call SerializeLinks, omitting the 32-byte BaseAsset link table emitted by EvilHop CameraCurveAsset."),
-
-        new(
             AssetType.CutsceneManager,
             Game: GameVersion.ROTU,
             Platform: null,
@@ -160,28 +153,7 @@ public static class EvilHopCodecParityAllowlist
             Game: GameVersion.Ratatouille,
             Platform: null,
             ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetPEND omits 12 bytes emitted by EvilHop PendulumAsset on Ratatouille (160 vs 172 bytes)."),
-
-        new(
-            AssetType.SplinePath,
-            Game: GameVersion.Incredibles,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetSPLP.Serialize does not call SerializeLinks, omitting the 32-byte BaseAsset link table emitted by EvilHop SplinePathAsset."),
-
-        new(
-            AssetType.Subtitles,
-            Game: GameVersion.Incredibles,
-            Platform: Platform.GameCube,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetSUBT.Serialize writes little-endian bytes even when targeting big-endian GameCube."),
-
-        new(
-            AssetType.Subtitles,
-            Game: GameVersion.ROTU,
-            Platform: Platform.GameCube,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetSUBT.Serialize writes little-endian bytes even when targeting big-endian GameCube.")
+            "AssetPEND omits 12 bytes emitted by EvilHop PendulumAsset on Ratatouille (160 vs 172 bytes).")
     ];
 
     public static IReadOnlyList<DynamicKindDivergence> DynamicKindDivergences { get; } =

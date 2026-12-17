@@ -1,6 +1,4 @@
 using HipHopFile;
-using IndustrialPark.Archives.Mappers;
-using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Drawing.Design;
 using System.IO;
@@ -77,42 +75,55 @@ public class AssetSUBT : BaseAsset
 
     public AssetSUBT(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
     {
+        Endianness oldEndian = reader.endianness;
         reader.endianness = Endianness.Little;
-
-        if (AHDR.Platform.Endianness() == Endianness.Big)
-            BaseFlags = BinaryPrimitives.ReverseEndianness(BaseFlags);
-
-        int count = reader.ReadUInt16();
-        int stringTableLength = reader.ReadUInt16();
-
-        long headerTableStart = reader.BaseStream.Position;
-        long stringTableStart = reader.BaseStream.Position + count * 12L;
-
-        Lines = new SubtitleLine[count];
-        for (int i = 0; i < Lines.Length; i++)
+        try
         {
-            reader.BaseStream.Position = headerTableStart + i * 12L;
-            Lines[i] = new SubtitleLine(reader, stringTableStart, stringTableLength);
+            int count = reader.ReadUInt16();
+            int stringTableLength = reader.ReadUInt16();
+
+            long headerTableStart = reader.BaseStream.Position;
+            long stringTableStart = reader.BaseStream.Position + count * 12L;
+
+            Lines = new SubtitleLine[count];
+            for (int i = 0; i < Lines.Length; i++)
+            {
+                reader.BaseStream.Position = headerTableStart + i * 12L;
+                Lines[i] = new SubtitleLine(reader, stringTableStart, stringTableLength);
+            }
+        }
+        finally
+        {
+            reader.endianness = oldEndian;
         }
     }
 
     public override void Serialize(EndianBinaryWriter writer)
     {
-        writer.endianness = Endianness.Little;
-
         ushort stringTableLength = (ushort)Lines.Sum(line => line.Text.Length + 1);
 
         base.Serialize(writer);
-        writer.Write((ushort)Lines.Length);
-        writer.Write(stringTableLength);
-        uint offset = 0;
-        foreach (var line in Lines)
+
+        Endianness oldEndian = writer.endianness;
+        writer.endianness = Endianness.Little;
+        try
         {
-            line.WriteRecord(writer, offset);
-            offset += (uint)line.Text.Length + 1;
+            writer.Write((ushort)Lines.Length);
+            writer.Write(stringTableLength);
+            uint offset = 0;
+            foreach (var line in Lines)
+            {
+                line.WriteRecord(writer, offset);
+                offset += (uint)line.Text.Length + 1;
+            }
+            foreach (var line in Lines)
+                line.WriteText(writer);
         }
-        foreach (var line in Lines)
-            line.WriteText(writer);
+        finally
+        {
+            writer.endianness = oldEndian;
+        }
+
         SerializeLinks(writer);
     }
 }
