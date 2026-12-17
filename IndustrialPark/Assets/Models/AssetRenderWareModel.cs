@@ -31,8 +31,10 @@ namespace IndustrialPark.Assets
             model?.Dispose();
             try
             {
-                model = new RenderWareModelFile(renderer.device, ModelAsRWSections);
-                SetupAtomicFlagsForRender();
+                byte[] currentData = Data;
+                RWSection[] sections = ModelAsRWSections;
+                model = new RenderWareModelFile(renderer.device, sections);
+                SetupAtomicFlagsForRender(sections, currentData);
             }
             catch
             {
@@ -175,22 +177,24 @@ namespace IndustrialPark.Assets
         private RWVersion renderWareVersion;
         public RWVersion RenderWareVersion => renderWareVersion;
 
+        protected virtual RWSection[] ReadModelSections()
+        {
+            try
+            {
+                ReadFileMethods.treatStuffAsByteArray = false;
+                RWSection[] sections = ReadFileMethods.ReadRenderWareFile(Data);
+                renderWareVersion = sections[0].renderWareVersion;
+                return sections;
+            }
+            catch
+            {
+                return new RWSection[0];
+            }
+        }
+
         public RWSection[] ModelAsRWSections
         {
-            get
-            {
-                try
-                {
-                    ReadFileMethods.treatStuffAsByteArray = false;
-                    RWSection[] sections = ReadFileMethods.ReadRenderWareFile(Data);
-                    renderWareVersion = sections[0].renderWareVersion;
-                    return sections;
-                }
-                catch
-                {
-                    return new RWSection[0];
-                }
-            }
+            get => ReadModelSections();
             set
             {
                 ReadFileMethods.treatStuffAsByteArray = false;
@@ -283,20 +287,59 @@ namespace IndustrialPark.Assets
         }
 
         protected bool[] _dontDrawMeshNumber = new bool[0];
+        private byte[] _cachedAtomicFlagsData;
+        private AtomicFlags[] _cachedAtomicFlags;
+
+        public static AtomicFlags[] ExtractAtomicFlags(RWSection[] sections)
+        {
+            if (sections == null || sections.Length == 0)
+                return Array.Empty<AtomicFlags>();
+
+            List<AtomicFlags> flags = new List<AtomicFlags>();
+            foreach (RWSection rws in sections)
+                if (rws is Clump_0010 clump && clump.atomicList != null)
+                    foreach (var atomic in clump.atomicList)
+                        flags.Add(atomic.atomicStruct.flags);
+
+            return flags.ToArray();
+        }
+
+        public static bool[] BuildDontDrawMeshFlags(AtomicFlags[] flags, int meshCount)
+        {
+            if (meshCount < 0)
+                meshCount = 0;
+
+            int flagCount = flags?.Length ?? 0;
+            int length = Math.Max(flagCount, meshCount);
+            bool[] result = new bool[length];
+
+            for (int j = 0; j < flagCount; j++)
+                result[j] = (flags[j] & RenderWareFile.Sections.AtomicFlags.Render) == 0;
+
+            return result;
+        }
+
+        private AtomicFlags[] GetCachedAtomicFlags()
+        {
+            byte[] currentData = Data;
+            if (_cachedAtomicFlags != null && ReferenceEquals(_cachedAtomicFlagsData, currentData))
+                return _cachedAtomicFlags;
+
+            AtomicFlags[] extracted = ExtractAtomicFlags(ModelAsRWSections);
+            _cachedAtomicFlagsData = currentData;
+            _cachedAtomicFlags = extracted;
+            return extracted;
+        }
+
+        internal int AtomicCount => GetCachedAtomicFlags().Length;
 
         [Category("Model Data")]
         public AtomicFlags[] AtomicFlags
         {
             get
             {
-                List<AtomicFlags> flags = new List<AtomicFlags>();
-
-                foreach (RWSection rws in ModelAsRWSections)
-                    if (rws is Clump_0010 clump)
-                        foreach (var atomic in clump.atomicList)
-                            flags.Add(atomic.atomicStruct.flags);
-
-                return flags.ToArray();
+                AtomicFlags[] cached = GetCachedAtomicFlags();
+                return cached.Length == 0 ? Array.Empty<AtomicFlags>() : (AtomicFlags[])cached.Clone();
             }
 
             set
@@ -316,25 +359,16 @@ namespace IndustrialPark.Assets
                         }
 
                 ModelAsRWSections = sections;
-                SetupAtomicFlagsForRender();
+                SetupAtomicFlagsForRender(sections, Data);
             }
         }
 
-        private void SetupAtomicFlagsForRender()
+        internal void SetupAtomicFlagsForRender(RWSection[] sections, byte[] dataSnapshot)
         {
-            var value = AtomicFlags;
-            if (value.Length == 0)
-            {
-                _dontDrawMeshNumber = new bool[model.meshList.Count];
-                for (int j = 0; j < value.Length; j++)
-                    _dontDrawMeshNumber[j] = false;
-            }
-            else
-            {
-                _dontDrawMeshNumber = new bool[value.Length];
-                for (int j = 0; j < value.Length; j++)
-                    _dontDrawMeshNumber[j] = !((value[j] & RenderWareFile.Sections.AtomicFlags.Render) != 0);
-            }
+            AtomicFlags[] flags = ExtractAtomicFlags(sections);
+            _cachedAtomicFlagsData = dataSnapshot;
+            _cachedAtomicFlags = flags;
+            _dontDrawMeshNumber = BuildDontDrawMeshFlags(flags, model?.meshList?.Count ?? 0);
         }
 
         public void ApplyVertexColors(Func<Vector4, Vector4> getColor)
