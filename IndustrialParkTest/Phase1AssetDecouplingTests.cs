@@ -451,6 +451,79 @@ public class Phase1AssetDecouplingTests
         });
     }
 
+    [Fact]
+    public void AssetSFX_AttachUsesIPositionableAssetForEntityAssets()
+    {
+        var plat = new AssetPLAT("ATTACH_PLAT", new Vector3(12f, 24f, 36f), AssetTemplate.Platform)
+        {
+            assetID = 0x6001u,
+        };
+        var sfx = new AssetSFX("ATTACH_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.SFX_OnRadius)
+        {
+            assetID = 0x6002u,
+            PlayIn3D = true,
+            UseAttach = true,
+            Attach = plat.assetID,
+            InnerRadius = 2f,
+            GetAttach = id => id == plat.assetID ? plat : null,
+        };
+
+        sfx.CalculateTransformation(null);
+        var box = sfx.GetBoundingBox();
+        Assert.Equal(new Vector3(12f, 24f, 36f), box.Center);
+    }
+
+    private sealed class CustomSampleConverter : TypeConverter { }
+    private sealed class CustomSampleEditor : UITypeEditor { }
+    private sealed class OverrideSampleConverter : TypeConverter { }
+    private sealed class OverrideSampleEditor : UITypeEditor { }
+
+    private sealed class PrecedenceSampleComponent
+    {
+        public AssetID DefaultId { get; set; }
+
+        [TypeConverter(typeof(CustomSampleConverter))]
+        [Editor(typeof(CustomSampleEditor), typeof(UITypeEditor))]
+        public AssetID PropertyAttributedId { get; set; }
+
+        [TypeConverter(typeof(CustomSampleConverter))]
+        [Editor(typeof(CustomSampleEditor), typeof(UITypeEditor))]
+        public AssetID RegistryOverriddenId { get; set; }
+    }
+
+    [Fact]
+    public void MetadataOverlayPropertyDescriptor_RespectsPropertyDeclaredAttributePrecedence()
+    {
+        var registry = new AssetMetadataRegistry();
+        registry.RegisterType(typeof(AssetID), typeof(HexUIntTypeConverter), typeof(AssetIDEditor), typeof(UITypeEditor));
+        registry.RegisterProperty(
+            typeof(PrecedenceSampleComponent),
+            nameof(PrecedenceSampleComponent.RegistryOverriddenId),
+            new PropertyMetadataOverride
+            {
+                TypeConverterType = typeof(OverrideSampleConverter),
+                EditorType = typeof(OverrideSampleEditor),
+                EditorBaseType = typeof(UITypeEditor),
+            });
+
+        var provider = new AssetTypeDescriptionProvider(
+            TypeDescriptor.GetProvider(typeof(PrecedenceSampleComponent)),
+            registry);
+        var props = provider.GetTypeDescriptor(typeof(PrecedenceSampleComponent)).GetProperties();
+
+        var defaultProp = props[nameof(PrecedenceSampleComponent.DefaultId)];
+        Assert.IsType<HexUIntTypeConverter>(defaultProp.Converter);
+        Assert.IsType<AssetIDEditor>(defaultProp.GetEditor(typeof(UITypeEditor)));
+
+        var declaredProp = props[nameof(PrecedenceSampleComponent.PropertyAttributedId)];
+        Assert.IsType<CustomSampleConverter>(declaredProp.Converter);
+        Assert.IsType<CustomSampleEditor>(declaredProp.GetEditor(typeof(UITypeEditor)));
+
+        var overriddenProp = props[nameof(PrecedenceSampleComponent.RegistryOverriddenId)];
+        Assert.IsType<OverrideSampleConverter>(overriddenProp.Converter);
+        Assert.IsType<OverrideSampleEditor>(overriddenProp.GetEditor(typeof(UITypeEditor)));
+    }
+
     private static void RunOnSta(Action action)
     {
         Exception failure = null;
