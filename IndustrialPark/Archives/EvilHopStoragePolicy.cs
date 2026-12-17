@@ -8,7 +8,7 @@ namespace IndustrialPark.Archives;
 /// Explicit opt-in policy governing which asset types are stored natively as EvilHop-backed
 /// <see cref="AssetHost"/> instances in <see cref="AssetRepository"/>.
 ///
-/// Only non-rendered, parity-verified EvilHop v0.7.0 <see cref="SupportState.Typed"/> types
+/// Only non-rendered, parity-verified EvilHop v0.8.0 <see cref="SupportState.Typed"/> types
 /// (starting with <see cref="AssetType.MorphTarget"/>, <see cref="AssetType.SceneSettings"/>,
 /// and <see cref="AssetType.SlideProperty"/>) are opted in. Types with known layout divergences,
 /// serialization limitations, renderer hooks, or WinForms/subscriber dependencies remain hosted

@@ -14,7 +14,7 @@ using EvilLink = EvilHop.Assets.Link;
 namespace IndustrialParkTest;
 
 /// <summary>
-/// Deterministic synthetic fixture builders for every EvilHop v0.7.0 Typed AssetType and DynamicKind.
+/// Deterministic synthetic fixture builders for every EvilHop v0.8.0 Typed AssetType and DynamicKind.
 /// Zero proprietary game archives or ROM data are required.
 /// </summary>
 public static class EvilHopCodecParityFixtures
@@ -271,7 +271,7 @@ public static class EvilHopCodecParityFixtures
                 });
                 break;
             case OneLinerAsset oneLiner:
-                // EvilHop v0.7.0 leaves the trailing 0x43-byte OneLiner trailer unmodeled (README.md).
+                // EvilHop v0.8.0 leaves the trailing 0x43-byte OneLiner trailer unmodeled (README.md).
                 oneLiner.SetUnparsedTail(new byte[0x43]);
                 break;
             case PendulumAsset pendulum:
@@ -526,7 +526,7 @@ public static class EvilHopCodecParityFixtures
                 });
                 break;
             case AnimationTableAsset animTable:
-                // EvilHop v0.7.0 preserves the trailing RawData index matrix via unparsed tail;
+                // EvilHop v0.8.0 preserves the trailing RawData index matrix via unparsed tail;
                 // place a 1x1 raw index (0) immediately after the structured header/raw/files/states.
                 uint rawDataOffset = game == GameVersion.N100F ? 80u : 88u;
                 animTable.ConstructFunc = 1u;
