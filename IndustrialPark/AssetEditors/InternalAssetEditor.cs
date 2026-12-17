@@ -125,19 +125,8 @@ public partial class InternalAssetEditor : InternalEditor
             assetHost.NotifyAssetChanged(true);
     }
 
-    private sealed class HostLinkContextProvider(AssetHost host) : ILinkContextProvider
-    {
-        public LinkEditContext GetLinkEditContext(string propertyName)
-        {
-            if (host.LegacyAsset is AssetSCRP && propertyName == nameof(AssetSCRP.TimedLinks))
-                return new LinkEditContext(host.Game, host.Game >= GameVersion.ROTU ? LinkType.TimedRotu : LinkType.Timed, host.AssetID);
-
-            if (host.LegacyAsset is AssetPGRS && propertyName == nameof(AssetPGRS.ProgressLinks))
-                return new LinkEditContext(host.Game, LinkType.Progress, host.AssetID);
-
-            return new LinkEditContext(host.Game, LinkType.Normal, host.AssetID);
-        }
-    }
+    internal static ILinkContextProvider CreateLinkContextProvider(AssetHost host) =>
+        new HostLinkContextProvider(host);
 
     private readonly List<int> RowSizes = new List<int>() { -1 };
     private const int ButtonSize = 28;

@@ -644,4 +644,254 @@ public class HostSelectionAndTransformAdapterTests
         Assert.NotNull(redoneAdapter);
         Assert.Equal(new Vector3(10f, 20f, 30f), redoneAdapter.Position);
     }
+
+    // -------------------------------------------------------------------------
+    // 6. Camera rotation guards, box Position writes, radius clamping & CanScale
+    // -------------------------------------------------------------------------
+
+    private static void AssertFiniteVector(Vector3 v)
+    {
+        Assert.True(float.IsFinite(v.X));
+        Assert.True(float.IsFinite(v.Y));
+        Assert.True(float.IsFinite(v.Z));
+    }
+
+    [Fact]
+    public void CameraTransformAdapters_GuardZeroLengthAndCollinearVectors_AndPreserveValidRotations()
+    {
+        var factory = DefaultAssetTransformAdapterFactory.Instance;
+
+        // EvilHop CameraAsset
+        var evilCamHost = CreateEvilHopHost(AssetType.Camera, 0x60000001u, "EVIL_GUARD_CAM");
+        var evilCam = (CameraAsset)evilCamHost.EvilHopAsset;
+        var evilAdapter = factory.CreateTransformAdapter(evilCamHost);
+        Assert.NotNull(evilAdapter);
+
+        // Zero-length forward -> GetRotationMatrix returns Identity and ApplyCameraRotation leaves orientation unchanged
+        evilCam.Forward = NumVector3.Zero;
+        evilCam.Up = new NumVector3(0f, 1f, 0f);
+        evilCam.Left = new NumVector3(1f, 0f, 0f);
+        Assert.Equal(Matrix.Identity, evilAdapter.GetRotationMatrix());
+        evilAdapter.ApplyCameraRotation(Vector3.Zero, Vector3.UnitY, Vector3.UnitY, 45f);
+        Assert.Equal(NumVector3.Zero, evilCam.Forward);
+        Assert.Equal(new NumVector3(0f, 1f, 0f), evilCam.Up);
+        Assert.Equal(new NumVector3(1f, 0f, 0f), evilCam.Left);
+
+        // Collinear forward and up -> GetRotationMatrix returns Identity and ApplyCameraRotation leaves orientation unchanged
+        evilCam.Forward = new NumVector3(0f, 1f, 0f);
+        evilCam.Up = new NumVector3(0f, -1f, 0f);
+        evilCam.Left = new NumVector3(1f, 0f, 0f);
+        Assert.Equal(Matrix.Identity, evilAdapter.GetRotationMatrix());
+        evilAdapter.ApplyCameraRotation(Vector3.UnitY, -Vector3.UnitY, Vector3.UnitX, 30f);
+        Assert.Equal(new NumVector3(0f, 1f, 0f), evilCam.Forward);
+        Assert.Equal(new NumVector3(0f, -1f, 0f), evilCam.Up);
+        Assert.Equal(new NumVector3(1f, 0f, 0f), evilCam.Left);
+
+        // Valid camera with degenerate axis or non-finite angle -> leaves orientation unchanged
+        evilCam.Forward = new NumVector3(0f, 0f, 1f);
+        evilCam.Up = new NumVector3(0f, 1f, 0f);
+        evilCam.Left = new NumVector3(1f, 0f, 0f);
+        evilAdapter.ApplyCameraRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.Zero, 90f);
+        evilAdapter.ApplyCameraRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.UnitY, float.NaN);
+        evilAdapter.ApplyCameraRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.UnitY, float.PositiveInfinity);
+        Assert.Equal(new NumVector3(0f, 0f, 1f), evilCam.Forward);
+        Assert.Equal(new NumVector3(0f, 1f, 0f), evilCam.Up);
+        Assert.Equal(new NumVector3(1f, 0f, 0f), evilCam.Left);
+
+        // Valid rotation still works
+        evilAdapter.ApplyCameraRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.UnitY, 90f);
+        var (evilForward, evilUp, evilLeft) = evilAdapter.GetCameraOrientation();
+        AssertFiniteVector(evilForward);
+        AssertFiniteVector(evilUp);
+        AssertFiniteVector(evilLeft);
+        Assert.InRange(MathF.Abs(evilForward.Z), 0f, 1e-3f);
+        Assert.InRange(MathF.Abs(MathF.Abs(evilForward.X) - 1f), 0f, 1e-3f);
+
+        // Legacy AssetCAM via LegacyAssetTransformAdapter
+        var legacyCam = new AssetCAM("LEGACY_GUARD_CAM", Vector3.Zero, AssetTemplate.Null);
+        var legacyCamHost = AssetHost.FromLegacy(legacyCam, Platform.GameCube);
+        var legacyAdapter = factory.CreateTransformAdapter(legacyCamHost);
+        Assert.NotNull(legacyAdapter);
+
+        // Zero-length forward -> Identity & unchanged
+        legacyCam.NormalizedForwardX = 0f;
+        legacyCam.NormalizedForwardY = 0f;
+        legacyCam.NormalizedForwardZ = 0f;
+        legacyCam.NormalizedUpX = 0f;
+        legacyCam.NormalizedUpY = 1f;
+        legacyCam.NormalizedUpZ = 0f;
+        legacyCam.NormalizedLeftX = 1f;
+        legacyCam.NormalizedLeftY = 0f;
+        legacyCam.NormalizedLeftZ = 0f;
+        Assert.Equal(Matrix.Identity, legacyAdapter.GetRotationMatrix());
+        legacyAdapter.ApplyCameraRotation(Vector3.Zero, Vector3.UnitY, Vector3.UnitY, 45f);
+        Assert.Equal((Vector3.Zero, Vector3.UnitY, Vector3.UnitX), legacyAdapter.GetCameraOrientation());
+
+        // Collinear forward and up -> Identity & unchanged
+        legacyCam.NormalizedForwardX = 0f;
+        legacyCam.NormalizedForwardY = 1f;
+        legacyCam.NormalizedForwardZ = 0f;
+        legacyCam.NormalizedUpX = 0f;
+        legacyCam.NormalizedUpY = 1f;
+        legacyCam.NormalizedUpZ = 0f;
+        Assert.Equal(Matrix.Identity, legacyAdapter.GetRotationMatrix());
+        legacyAdapter.ApplyCameraRotation(Vector3.UnitY, Vector3.UnitY, Vector3.UnitX, 30f);
+        Assert.Equal((Vector3.UnitY, Vector3.UnitY, Vector3.UnitX), legacyAdapter.GetCameraOrientation());
+
+        // Valid legacy camera with zero axis or NaN angle -> unchanged
+        legacyCam.NormalizedForwardX = 0f;
+        legacyCam.NormalizedForwardY = 0f;
+        legacyCam.NormalizedForwardZ = 1f;
+        legacyCam.NormalizedUpX = 0f;
+        legacyCam.NormalizedUpY = 1f;
+        legacyCam.NormalizedUpZ = 0f;
+        legacyCam.NormalizedLeftX = 1f;
+        legacyCam.NormalizedLeftY = 0f;
+        legacyCam.NormalizedLeftZ = 0f;
+        legacyAdapter.ApplyCameraRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.Zero, 90f);
+        legacyAdapter.ApplyCameraRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.UnitY, float.NaN);
+        Assert.Equal((Vector3.UnitZ, Vector3.UnitY, Vector3.UnitX), legacyAdapter.GetCameraOrientation());
+
+        // Valid rotation still works and matches EvilHop
+        legacyAdapter.ApplyCameraRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.UnitY, 90f);
+        var (legacyForward, legacyUp, legacyLeft) = legacyAdapter.GetCameraOrientation();
+        AssertFiniteVector(legacyForward);
+        AssertFiniteVector(legacyUp);
+        AssertFiniteVector(legacyLeft);
+        Assert.Equal(evilForward.X, legacyForward.X, 4);
+        Assert.Equal(evilForward.Y, legacyForward.Y, 4);
+        Assert.Equal(evilForward.Z, legacyForward.Z, 4);
+        Assert.Equal(evilUp.X, legacyUp.X, 4);
+        Assert.Equal(evilUp.Y, legacyUp.Y, 4);
+        Assert.Equal(evilUp.Z, legacyUp.Z, 4);
+        Assert.Equal(evilLeft.X, legacyLeft.X, 4);
+        Assert.Equal(evilLeft.Y, legacyLeft.Y, 4);
+        Assert.Equal(evilLeft.Z, legacyLeft.Z, 4);
+    }
+
+    [Fact]
+    public void EvilHopAssetTransformAdapter_VolumeBoxPositionSetter_TranslatesBoundsPreservingDimensions()
+    {
+        var voluHost = CreateEvilHopHost(AssetType.Volume, 0x60000002u, "EVIL_VOLU_BOX_MOVE");
+        var volu = (VolumeAsset)voluHost.EvilHopAsset;
+        var box = new VolumeAsset.Bound.Box
+        {
+            Lower = new NumVector3(-2f, -1f, 0f),
+            Upper = new NumVector3(4f, 3f, 6f)
+        };
+        volu.Shape = box;
+
+        var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(voluHost);
+        Assert.NotNull(adapter);
+        Assert.Equal(new Vector3(1f, 1f, 3f), adapter.Position);
+
+        NumVector3 originalSize = box.Upper - box.Lower;
+        adapter.Position = new Vector3(10f, -5f, 8f);
+
+        Assert.Equal(new Vector3(10f, -5f, 8f), adapter.Position);
+        Assert.Equal(new NumVector3(7f, -7f, 5f), box.Lower);
+        Assert.Equal(new NumVector3(13f, -3f, 11f), box.Upper);
+        Assert.Equal(originalSize, box.Upper - box.Lower);
+    }
+
+    [Fact]
+    public void EvilHopAssetTransformAdapter_Scale_ClampsNegativeRadiiForSoundTriggerAndMovePoint()
+    {
+        var factory = DefaultAssetTransformAdapterFactory.Instance;
+
+        // 1. SoundFXAsset: InnerRadius clamps to 0f and OuterRadius uses applied delta and clamps to >= 0f
+        var sfxHost = CreateEvilHopHost(AssetType.SoundFX, 0x60000003u, "EVIL_SFX_CLAMP");
+        var sfx = (SoundFXAsset)sfxHost.EvilHopAsset;
+        sfx.Positional = true;
+        sfx.InnerRadius = 2f;
+        sfx.OuterRadius = 5f;
+        var sfxAdapter = factory.CreateTransformAdapter(sfxHost);
+        Assert.NotNull(sfxAdapter);
+
+        sfxAdapter.Scale = new Vector3(-4f, 2f, 2f);
+        Assert.Equal(0f, sfx.InnerRadius, 4);
+        Assert.Equal(3f, sfx.OuterRadius, 4);
+
+        // When OuterRadius < InnerRadius initially, OuterRadius also clamps at 0f
+        sfx.InnerRadius = 5f;
+        sfx.OuterRadius = 2f;
+        sfxAdapter.Scale = new Vector3(-1f, 5f, 5f);
+        Assert.Equal(0f, sfx.InnerRadius, 4);
+        Assert.Equal(0f, sfx.OuterRadius, 4);
+
+        // 2. TriggerAsset (Sphere): radius clamps to >= 0f
+        var sphereTrigHost = CreateEvilHopHost(AssetType.Trigger, 0x60000004u, "EVIL_TRIG_SPHERE_CLAMP");
+        var sphereTrig = (TriggerAsset)sphereTrigHost.EvilHopAsset;
+        sphereTrig.Kind = TriggerAsset.Shape.Sphere;
+        sphereTrig.TriggerPosition1 = new NumVector3(3f, 0f, 0f);
+        var sphereAdapter = factory.CreateTransformAdapter(sphereTrigHost);
+        Assert.NotNull(sphereAdapter);
+
+        sphereAdapter.Scale = new Vector3(-2f, 3f, 3f);
+        Assert.Equal(0f, sphereTrig.TriggerPosition1.X, 4);
+
+        // 3. TriggerAsset (Cylinder): radius and height clamp to >= 0f
+        var cylTrigHost = CreateEvilHopHost(AssetType.Trigger, 0x60000005u, "EVIL_TRIG_CYL_CLAMP");
+        var cylTrig = (TriggerAsset)cylTrigHost.EvilHopAsset;
+        cylTrig.Kind = TriggerAsset.Shape.Cylinder;
+        cylTrig.TriggerPosition1 = new NumVector3(3f, 4f, 0f);
+        var cylAdapter = factory.CreateTransformAdapter(cylTrigHost);
+        Assert.NotNull(cylAdapter);
+
+        cylAdapter.Scale = new Vector3(-2f, -5f, 3f);
+        Assert.Equal(0f, cylTrig.TriggerPosition1.X, 4);
+        Assert.Equal(0f, cylTrig.TriggerPosition1.Y, 4);
+
+        // 4. MovePointAsset: ArenaRadius clamps to small positive floor (0.001f) and stays scalable
+        bool previousDrawAllAsPoints = AssetMVPT.DrawAllAsPoints;
+        try
+        {
+            AssetMVPT.DrawAllAsPoints = false;
+            var mvptHost = CreateEvilHopHost(AssetType.MovePoint, 0x60000006u, "EVIL_MVPT_CLAMP");
+            var mvpt = (MovePointAsset)mvptHost.EvilHopAsset;
+            mvpt.ArenaRadius = 3f;
+            var mvptAdapter = factory.CreateTransformAdapter(mvptHost);
+            Assert.NotNull(mvptAdapter);
+            Assert.True(mvptAdapter.CanScale);
+
+            mvptAdapter.Scale = new Vector3(-5f, 3f, 3f);
+            Assert.Equal(0.001f, mvpt.ArenaRadius, 5);
+            Assert.True(mvptAdapter.CanScale);
+        }
+        finally
+        {
+            AssetMVPT.DrawAllAsPoints = previousDrawAllAsPoints;
+        }
+    }
+
+    [Fact]
+    public void EvilHopAssetTransformAdapter_MovePointCanScale_ReflectsArenaRadiusAndDrawAllAsPoints()
+    {
+        bool previousDrawAllAsPoints = AssetMVPT.DrawAllAsPoints;
+        try
+        {
+            var mvptHost = CreateEvilHopHost(AssetType.MovePoint, 0x60000007u, "EVIL_MVPT_CANSCALE");
+            var mvpt = (MovePointAsset)mvptHost.EvilHopAsset;
+            var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(mvptHost);
+            Assert.NotNull(adapter);
+
+            AssetMVPT.DrawAllAsPoints = false;
+            mvpt.ArenaRadius = 2.5f;
+            Assert.True(adapter.CanScale);
+
+            mvpt.ArenaRadius = 0f;
+            Assert.False(adapter.CanScale);
+
+            mvpt.ArenaRadius = -1f;
+            Assert.False(adapter.CanScale);
+
+            mvpt.ArenaRadius = 2.5f;
+            AssetMVPT.DrawAllAsPoints = true;
+            Assert.False(adapter.CanScale);
+        }
+        finally
+        {
+            AssetMVPT.DrawAllAsPoints = previousDrawAllAsPoints;
+        }
+    }
 }

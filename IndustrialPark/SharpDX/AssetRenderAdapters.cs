@@ -63,6 +63,18 @@ public interface IModelResourceAdapter
     void SetPipeline(IEnumerable<PipeInfo> piptEntries) { }
     void ResetPipeline() { }
     AssetMODL ResolveExportableModl(AssetRenderer renderer) => null;
+
+    internal void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected, HashSet<uint> visited) =>
+        Draw(renderer, worldViewProjection, color, uvAnimOffset, isSelected);
+
+    internal RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA, HashSet<uint> visited) =>
+        GetRenderWareModelFile(rendererA);
+
+    internal bool SpecialBlendMode(SharpRenderer renderer, HashSet<uint> visited) =>
+        SpecialBlendMode(renderer);
+
+    internal AssetMODL ResolveExportableModl(AssetRenderer renderer, HashSet<uint> visited) =>
+        ResolveExportableModl(renderer);
 }
 
 public interface IAssetAdapterFactory
