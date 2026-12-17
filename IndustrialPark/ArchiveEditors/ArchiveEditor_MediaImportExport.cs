@@ -64,21 +64,24 @@ public partial class ArchiveEditor
         if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
             return;
 
-        var textures = archive.Assets.OfType<AssetRWTX>().ToList();
+        TexturePngExportSnapshot textureSnapshot = TextureConverter.CapturePngExportSnapshot(
+            archive.Assets.OfType<AssetRWTX>());
         string outputFolder = saveFileDialog.SelectedPath;
 
         AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
             "Export All Textures",
             (progress, ct) =>
             {
-                TextureConverter.ExportTexturesAsPng(textures, outputFolder, progress, ct);
+                TextureConverter.ExportTexturesAsPng(textureSnapshot, outputFolder, progress, ct);
                 return Task.CompletedTask;
             },
             cancellable: true,
-            initialProgress: OperationProgress.Create(0, textures.Count, "Exporting textures..."));
+            initialProgress: OperationProgress.Create(0, textureSnapshot.Count, "Exporting textures..."));
 
         if (outcome.Error != null && !IsDisposed)
             MessageBox.Show($"Error exporting textures: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        else if (outcome.Succeeded && textureSnapshot.Warnings.Count > 0 && !IsDisposed)
+            MessageBox.Show(string.Join("\n", textureSnapshot.Warnings), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     private async void exportTxdToolStripMenuItem_Click(object sender, EventArgs e) => await ExportTXDAsync();
@@ -256,14 +259,15 @@ public partial class ArchiveEditor
             return;
 
         string fileName = saveTXD.FileName;
-        var rwtxAssets = archive.Assets.OfType<AssetRWTX>().ToList();
+        TextureTxdExportSnapshot txdSnapshot = TextureConverter.CaptureTxdExportSnapshot(
+            archive.Assets.OfType<AssetRWTX>());
         var promptCollector = new CollectingPromptService();
 
         ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
             "Export TXD",
             (_, _) =>
             {
-                TextureConverter.ExportTXD(rwtxAssets, fileName, promptCollector);
+                TextureConverter.ExportTXD(txdSnapshot, fileName, promptCollector);
                 return Task.CompletedTask;
             },
             cancellable: false,

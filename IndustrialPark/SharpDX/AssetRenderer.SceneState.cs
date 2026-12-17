@@ -181,6 +181,18 @@ public partial class AssetRenderer
         return TryResolveExportableModel(renderAdapter, out modl, out assetName, out world, out skippedAssetName);
     }
 
+    public SceneExportSnapshot CaptureSceneExportSnapshot() =>
+        SceneExportService.CaptureSceneExportSnapshot(this, modelAdapters);
+
+    public SceneExportResult ExportScene(
+        SceneExportSnapshot snapshot,
+        string folderName,
+        ExportFormatDescription format,
+        string textureExtension,
+        IProgress<IndustrialPark.Async.OperationProgress> progress = null,
+        CancellationToken cancellationToken = default) =>
+        SceneExportService.ExportScene(snapshot, folderName, format, textureExtension, progress, cancellationToken);
+
     public SceneExportResult ExportScene(string folderName, ExportFormatDescription format, string textureExtension, out string[] textureNames)
     {
         SceneExportResult result = ExportScene(folderName, format, textureExtension, progress: null, cancellationToken: default);

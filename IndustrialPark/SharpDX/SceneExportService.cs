@@ -19,6 +19,33 @@ public sealed record SceneExportResult(
     IReadOnlyList<string> SkippedAssets,
     IReadOnlyList<string> Warnings);
 
+public sealed record SceneExportItem(
+    string AssetName,
+    string DisplayName,
+    byte[] Data,
+    string[] TextureNames,
+    Matrix World);
+
+public sealed class SceneExportSnapshot
+{
+    public SceneExportSnapshot(
+        IReadOnlyList<SceneExportItem> items,
+        IReadOnlyList<string> failedAssets,
+        IReadOnlyList<string> skippedAssets,
+        IReadOnlyList<string> warnings)
+    {
+        Items = items ?? [];
+        FailedAssets = failedAssets ?? [];
+        SkippedAssets = skippedAssets ?? [];
+        Warnings = warnings ?? [];
+    }
+
+    public IReadOnlyList<SceneExportItem> Items { get; }
+    public IReadOnlyList<string> FailedAssets { get; }
+    public IReadOnlyList<string> SkippedAssets { get; }
+    public IReadOnlyList<string> Warnings { get; }
+}
+
 internal static class SceneExportService
 {
     public static bool TryResolveExportableModel(
@@ -66,6 +93,78 @@ internal static class SceneExportService
             _ => adapter != null ? adapter.AssetID.ToString("X8") : string.Empty
         };
 
+    public static SceneExportSnapshot CaptureSceneExportSnapshot(
+        AssetRenderer owner,
+        ConcurrentDictionary<uint, IModelResourceAdapter> modelAdapters)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(modelAdapters);
+
+        List<SceneExportItem> items = new List<SceneExportItem>();
+        List<string> failedAssets = new List<string>();
+        List<string> skippedAssets = new List<string>();
+        List<string> warnings = new List<string>();
+
+        bool previousTreatStuffAsByteArray = ReadFileMethods.treatStuffAsByteArray;
+        try
+        {
+            var jsps = owner.GetRenderableJSPsSnapshot().ToList();
+            var adapters = owner.GetRenderAdaptersSnapshot().ToList();
+
+            foreach (var v in jsps)
+            {
+                if (v == null)
+                    continue;
+
+                string displayName = v.ToString();
+                try
+                {
+                    string[] textures = v.Textures != null ? v.Textures.ToArray() : [];
+                    byte[] dataCopy = v.Data != null
+                        ? v.Data.ToArray()
+                        : throw new InvalidDataException("JSP asset data is null.");
+                    items.Add(new SceneExportItem(v.assetName, displayName, dataCopy, textures, Matrix.Identity));
+                }
+                catch (Exception e)
+                {
+                    failedAssets.Add(displayName);
+                    warnings.Add($"Unable to export asset {displayName}: {e.Message}");
+                }
+            }
+
+            foreach (var adapter in adapters)
+            {
+                string displayName = GetAdapterDisplayName(adapter);
+                try
+                {
+                    if (!TryResolveExportableModel(owner, modelAdapters, adapter, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName))
+                    {
+                        if (skippedAssetName != null)
+                            skippedAssets.Add(skippedAssetName);
+                        continue;
+                    }
+
+                    string[] textures = modl.Textures != null ? modl.Textures.ToArray() : [];
+                    byte[] dataCopy = modl.Data != null
+                        ? modl.Data.ToArray()
+                        : throw new InvalidDataException("Model asset data is null.");
+                    items.Add(new SceneExportItem(assetName, displayName, dataCopy, textures, world));
+                }
+                catch (Exception e)
+                {
+                    failedAssets.Add(displayName);
+                    warnings.Add($"Unable to export asset {displayName}: {e.Message}");
+                }
+            }
+        }
+        finally
+        {
+            ReadFileMethods.treatStuffAsByteArray = previousTreatStuffAsByteArray;
+        }
+
+        return new SceneExportSnapshot(items, failedAssets, skippedAssets, warnings);
+    }
+
     public static SceneExportResult ExportScene(
         AssetRenderer owner,
         ConcurrentDictionary<uint, IModelResourceAdapter> modelAdapters,
@@ -75,62 +174,51 @@ internal static class SceneExportService
         IProgress<IndustrialPark.Async.OperationProgress> progress,
         CancellationToken cancellationToken)
     {
-        List<string> textureNamesList = new List<string>();
-        List<string> failedAssets = new List<string>();
-        List<string> skippedAssets = new List<string>();
-        List<string> warnings = new List<string>();
+        SceneExportSnapshot snapshot = CaptureSceneExportSnapshot(owner, modelAdapters);
+        return ExportScene(snapshot, folderName, format, textureExtension, progress, cancellationToken);
+    }
 
-        var jsps = owner.GetRenderableJSPsSnapshot().ToList();
-        var adapters = owner.GetRenderAdaptersSnapshot().ToList();
-        int total = jsps.Count + adapters.Count;
+    public static SceneExportResult ExportScene(
+        SceneExportSnapshot snapshot,
+        string folderName,
+        ExportFormatDescription format,
+        string textureExtension,
+        IProgress<IndustrialPark.Async.OperationProgress> progress,
+        CancellationToken cancellationToken,
+        Action<string, RWSection[], Matrix> exportModel = null)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        List<string> textureNamesList = new List<string>();
+        List<string> failedAssets = new List<string>(snapshot.FailedAssets);
+        List<string> skippedAssets = new List<string>(snapshot.SkippedAssets);
+        List<string> warnings = new List<string>(snapshot.Warnings);
+
+        int total = snapshot.Items.Count;
         int completed = 0;
 
-        foreach (var v in jsps)
+        foreach (var item in snapshot.Items)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, v.assetName));
+            string progressLabel = !string.IsNullOrEmpty(item.AssetName) ? item.AssetName : item.DisplayName;
+            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, progressLabel));
             try
             {
-                textureNamesList.AddRange(v.Textures);
-                Assimp_IO.ExportAssimp(
-                    Path.Combine(folderName, v.assetName + "." + format.FileExtension),
-                    ReadFileMethods.ReadRenderWareFile(v.Data), true, format, textureExtension, Matrix.Identity);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception e)
-            {
-                failedAssets.Add(v.ToString());
-                warnings.Add($"Unable to export asset {v}: {e.Message}");
-            }
-
-            completed++;
-            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, v.assetName));
-        }
-
-        foreach (var adapter in adapters)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            string displayName = GetAdapterDisplayName(adapter);
-            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, displayName));
-            try
-            {
-                if (!TryResolveExportableModel(owner, modelAdapters, adapter, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName))
+                textureNamesList.AddRange(item.TextureNames);
+                RWSection[] sections = ReadFileMethods.ReadRenderWareFile(item.Data);
+                if (exportModel != null)
                 {
-                    if (skippedAssetName != null)
-                        skippedAssets.Add(skippedAssetName);
-                    completed++;
-                    progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, displayName));
-                    continue;
+                    string filePath = format != null
+                        ? Path.Combine(folderName, item.AssetName + "." + format.FileExtension)
+                        : Path.Combine(folderName, item.AssetName);
+                    exportModel(filePath, sections, item.World);
                 }
-
-                textureNamesList.AddRange(modl.Textures);
-
-                Assimp_IO.ExportAssimp(
-                    Path.Combine(folderName, assetName + "." + format.FileExtension),
-                    ReadFileMethods.ReadRenderWareFile(modl.Data), true, format, textureExtension, world);
+                else
+                {
+                    Assimp_IO.ExportAssimp(
+                        Path.Combine(folderName, item.AssetName + "." + format.FileExtension),
+                        sections, true, format, textureExtension, item.World);
+                }
             }
             catch (OperationCanceledException)
             {
@@ -138,12 +226,12 @@ internal static class SceneExportService
             }
             catch (Exception e)
             {
-                failedAssets.Add(displayName);
-                warnings.Add($"Unable to export asset {displayName}: {e.Message}");
+                failedAssets.Add(item.DisplayName);
+                warnings.Add($"Unable to export asset {item.DisplayName}: {e.Message}");
             }
 
             completed++;
-            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, displayName));
+            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, progressLabel));
         }
 
         if (skippedAssets.Count > 0)
