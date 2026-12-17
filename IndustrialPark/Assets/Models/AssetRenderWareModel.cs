@@ -33,7 +33,7 @@ namespace IndustrialPark.Assets
             {
                 byte[] currentData = Data;
                 RWSection[] sections = ModelAsRWSections;
-                model = new RenderWareModelFile(renderer.device, sections);
+                model = new RenderWareModelFile(renderer.device, sections, renderer.TextureProvider, renderer.completeMeshList);
                 SetupAtomicFlagsForRender(sections, currentData);
             }
             catch

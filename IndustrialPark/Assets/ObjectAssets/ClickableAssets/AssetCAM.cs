@@ -348,12 +348,11 @@ public class AssetCAM : BaseAsset, IRenderableAsset, IClickableAsset
         return false;
     }
 
-    public static SharpDX.Direct3D11.Buffer CamVertexBuffer;
-
     public void Draw(SharpRenderer renderer) 
     {
         renderer.DrawPyramid(world, isSelected, 1f, renderer.colors.camColor);
-        renderer.DrawSpline(CamVertexBuffer, 2, world, isSelected ? Vector4.One : renderer.colors.camColor, true);
+        if (renderer.CamVertexBuffer != null)
+            renderer.DrawSpline(renderer.CamVertexBuffer, 2, world, isSelected ? Vector4.One : renderer.colors.camColor, true);
     }
 
     public BoundingBox GetBoundingBox() => boundingBox;

@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using SharpDX.Direct3D11;
 using System;
@@ -154,21 +154,36 @@ namespace IndustrialPark.Assets
         }
 
         private SharpDX.Direct3D11.Buffer vertexBuffer;
+        private List<SharpDX.Direct3D11.Buffer> registeredBufferList;
         private int vertexCount;
+
+        internal void AttachVertexBufferForTest(SharpDX.Direct3D11.Buffer buffer, List<SharpDX.Direct3D11.Buffer> bufferList, int count = 2)
+        {
+            Dispose();
+            vertexBuffer = buffer;
+            registeredBufferList = bufferList;
+            vertexCount = count;
+            if (buffer != null && bufferList != null && !bufferList.Contains(buffer))
+                bufferList.Add(buffer);
+        }
 
         public void Setup(SharpRenderer renderer)
         {
-            renderer.completeVertexBufferList.Remove(vertexBuffer);
-            if (vertexBuffer != null)
-                vertexBuffer.Dispose();
+            Dispose();
+
             List<Vector3> lineList = new List<Vector3>();
             foreach (Line l in Lines)
             {
                 lineList.Add(Points[l.Vertex0]);
                 lineList.Add(Points[l.Vertex1]);
             }
+
+            if (lineList.Count == 0)
+                return;
+
             vertexBuffer = SharpDX.Direct3D11.Buffer.Create(renderer.device.Device, BindFlags.VertexBuffer, lineList.ToArray());
-            renderer.completeVertexBufferList.Add(vertexBuffer);
+            registeredBufferList = renderer.completeVertexBufferList;
+            registeredBufferList.Add(vertexBuffer);
             vertexCount = lineList.Count;
         }
 
@@ -176,6 +191,9 @@ namespace IndustrialPark.Assets
 
         public void Draw(SharpRenderer renderer)
         {
+            if (vertexBuffer == null || vertexCount == 0)
+                return;
+
             renderer.DrawSpline(vertexBuffer, vertexCount, Matrix.Identity, Color.YellowGreen.ToVector4(), true);
         }
 
@@ -183,7 +201,15 @@ namespace IndustrialPark.Assets
 
         public void Dispose()
         {
-            vertexBuffer.Dispose();
+            if (vertexBuffer != null)
+            {
+                registeredBufferList?.Remove(vertexBuffer);
+                vertexBuffer.Dispose();
+                vertexBuffer = null;
+            }
+
+            registeredBufferList = null;
+            vertexCount = 0;
         }
 
         public void CalculateTransformation(SharpRenderer renderer)

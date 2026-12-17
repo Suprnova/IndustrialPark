@@ -47,7 +47,7 @@ namespace IndustrialPark.Assets
         }
     }
 
-    public class AssetGRSM : BaseAsset, IRenderableAsset, IClickableAsset, IDisposableAsset
+    public class AssetGRSM : BaseAsset, IRenderableAsset, IClickableAsset, IDisposableAsset, IGpuResourceOwner
     {
         private const string categoryName = "Grass Mesh";
 
@@ -161,7 +161,8 @@ namespace IndustrialPark.Assets
             foreach (var v in verticesCT)
                 vertices.Add((Vector3)v.Position);
 
-            Setup(renderer, verticesCT);
+            if (renderer?.device != null)
+                Setup(renderer, verticesCT);
         }
 
         private void Setup(SharpRenderer renderer, List<VertexColoredTextured> vertices)
@@ -206,6 +207,9 @@ namespace IndustrialPark.Assets
 
         public void Draw(SharpRenderer renderer)
         {
+            if (mesh == null)
+                return;
+
             renderData.worldViewProjection = renderer.viewProjection;
             renderData.UvAnimOffset = Vector4.Zero;
             if (isSelected)
@@ -230,11 +234,21 @@ namespace IndustrialPark.Assets
             return null;
         }
 
+        public void ReleaseGpuResources() => Dispose();
+
+        public void RebuildGpuResources(SharpRenderer renderer)
+        {
+            if (renderer?.device != null)
+                CalculateTransformation(renderer);
+        }
+
         public void Dispose()
         {
-            RenderWareModelFile.completeMeshList.Remove(mesh);
             if (mesh != null)
+            {
                 mesh.Dispose();
+                mesh = null;
+            }
         }
 
         public BoundingBox GetBoundingBox() => boundingBox;

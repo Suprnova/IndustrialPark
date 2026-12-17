@@ -208,7 +208,7 @@ public class NavigationMeshSubMesh
         $"{Vertices.Length} vertices, {Triangles.Length} triangles, {Exits.Length} exits";
 }
 
-public class AssetNGMS : BaseAsset, IRenderableAsset, IClickableAsset, IDisposableAsset
+public class AssetNGMS : BaseAsset, IRenderableAsset, IClickableAsset, IDisposableAsset, IGpuResourceOwner
 {
     private uint subMeshesPointer;
     private uint circleListPointer;
@@ -305,7 +305,7 @@ public class AssetNGMS : BaseAsset, IRenderableAsset, IClickableAsset, IDisposab
         vertices = newVertices;
         indices = newIndices;
         boundingBox = vertices.Count == 0 ? new BoundingBox() : new BoundingBox(min, max);
-        if (indices.Count != 0)
+        if (indices.Count != 0 && renderer?.device != null)
             mesh = SharpMesh.Create(renderer.device, coloredVertices.ToArray(), indices.ToArray(),
                 new List<SharpSubSet> { new SharpSubSet(0, indices.Count, renderer.whiteDefault) },
                 SharpDX.Direct3D.PrimitiveTopology.TriangleList);
@@ -348,11 +348,18 @@ public class AssetNGMS : BaseAsset, IRenderableAsset, IClickableAsset, IDisposab
         return closest;
     }
 
+    public void ReleaseGpuResources() => Dispose();
+
+    public void RebuildGpuResources(SharpRenderer renderer)
+    {
+        if (renderer?.device != null)
+            CalculateTransformation(renderer);
+    }
+
     public void Dispose()
     {
         if (mesh == null)
             return;
-        RenderWareModelFile.completeMeshList.Remove(mesh);
         mesh.Dispose();
         mesh = null;
     }

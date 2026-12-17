@@ -28,7 +28,7 @@ public class RenderWareModelFile : IDisposable
         meshList.Add(mesh);
         atomicBounds.Add(bounds);
         if (mesh != null)
-            completeMeshList.Add(mesh);
+            meshRegistry?.Add(mesh);
     }
 
     public static AtomicBounds ComputeAtomicBounds(
@@ -43,7 +43,6 @@ public class RenderWareModelFile : IDisposable
     }
 
     public BoundingBox ComputeBoundingBox() => BoundingBoxMath.ComputeBoundingBox(vertexListG);
-    public static HashSet<SharpMesh> completeMeshList = new HashSet<SharpMesh>();
 
     public uint vertexAmount;
     public uint triangleAmount;
@@ -53,11 +52,17 @@ public class RenderWareModelFile : IDisposable
     private int triangleListOffset;
 
     private readonly ITextureProvider textureProvider;
+    private readonly ISet<SharpMesh> meshRegistry;
     public int highlightAtomic = -1;
 
-    public RenderWareModelFile(SharpDevice device, RWSection[] rwSectionArray, ITextureProvider textureProvider = null)
+    public RenderWareModelFile(
+        SharpDevice device,
+        RWSection[] rwSectionArray,
+        ITextureProvider textureProvider = null,
+        ISet<SharpMesh> meshRegistry = null)
     {
         this.textureProvider = textureProvider ?? device?.TextureProvider;
+        this.meshRegistry = meshRegistry ?? device?.MeshRegistry;
         meshList = new List<SharpMesh>();
         atomicBounds = new List<AtomicBounds>();
 
@@ -1103,7 +1108,7 @@ public class RenderWareModelFile : IDisposable
         {
             if (m != null)
             {
-                completeMeshList.Remove(m);
+                meshRegistry?.Remove(m);
                 m.Dispose();
             }
         }

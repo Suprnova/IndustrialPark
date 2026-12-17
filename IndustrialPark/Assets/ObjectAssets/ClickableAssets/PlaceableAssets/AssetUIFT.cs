@@ -7,7 +7,7 @@ using System.Drawing;
 
 namespace IndustrialPark.Assets
 {
-    public class AssetUIFT : AssetUI
+    public class AssetUIFT : AssetUI, IGpuResourceOwner
     {
         private const string categoryName = "User Interface Font";
 
@@ -107,5 +107,13 @@ namespace IndustrialPark.Assets
         public static new bool dontRender = false;
 
         public override bool DontRender => dontRender;
+
+        public void ReleaseGpuResources()
+        {
+        }
+
+        public void RebuildGpuResources(SharpRenderer renderer)
+        {
+        }
     }
 }
