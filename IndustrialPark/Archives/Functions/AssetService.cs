@@ -19,7 +19,7 @@ public static class AssetService
         {
             AssetID = asset.assetID,
             AssetKind = asset.AssetKind,
-            Flags = (AssetFlags)(uint)asset.flags,
+            Flags = asset.flags,
             AssetName = asset.assetName,
             AssetFileName = asset.assetFileName,
             Checksum = asset.checksum,
@@ -53,7 +53,7 @@ public static class AssetService
         return new Section_AHDR(
             record.AssetID,
             hipType,
-            (AHDRFlags)(uint)record.Flags,
+            Mappers.HipHopFileEnumMapper.ToHipHop(record.Flags),
             new Section_ADBG(record.Alignment, record.AssetName ?? "", record.AssetFileName ?? "", record.Checksum),
             data,
             Mappers.HipHopFileEnumMapper.ToHipHop(record.Game),
@@ -71,7 +71,7 @@ public static class AssetService
         {
             AssetID = ahdr.assetID,
             AssetKind = Mappers.HipHopFileEnumMapper.KindFromAHDR(ahdr),
-            Flags = (AssetFlags)(uint)ahdr.flags,
+            Flags = Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.flags),
             AssetName = ahdr.ADBG?.assetName ?? "",
             AssetFileName = ahdr.ADBG?.assetFileName ?? "",
             Checksum = ahdr.ADBG?.checksum ?? 0,
@@ -469,7 +469,7 @@ public static class AssetService
                 assetName += $"{separator}{candidateNumber.ToString($"D{len}")}";
             }
 
-            assetID = Functions.BKDRHash(assetName + suffix);
+            assetID = BKDRHash.Calculate(assetName + suffix);
         }
 
         return assetName + suffix;
@@ -494,7 +494,7 @@ public static class AssetService
             var assetName = GetUniqueAssetName(AHDR.ADBG.assetName, AHDR.assetID, false, false, exists);
             if (assetName != AHDR.ADBG.assetName || AHDR.assetID == 0 || string.IsNullOrEmpty(AHDR.ADBG.assetName))
             {
-                AHDR.assetID = Functions.BKDRHash(assetName);
+                AHDR.assetID = BKDRHash.Calculate(assetName ?? "");
                 AHDR.ADBG.assetName = assetName;
             }
 
@@ -660,9 +660,6 @@ public static class AssetService
             _ => AssetFlags.None,
         };
     }
-
-    public static AHDRFlags AHDRFlagsFromAssetType(AssetKind assetKind) =>
-        (AHDRFlags)(uint)AssetFlagsFromAssetType(assetKind);
 
     public static List<Asset> FindWhoTargets(uint assetID) =>
         [.. Program.ArchiveEditors.SelectMany(ae => ae.archive?.FindWhoTargets(assetID) ?? [])];

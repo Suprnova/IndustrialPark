@@ -1,5 +1,4 @@
-﻿using HipHopFile;
-using IndustrialPark.ArchiveEditors;
+﻿using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;

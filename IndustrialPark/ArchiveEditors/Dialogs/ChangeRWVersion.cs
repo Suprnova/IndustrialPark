@@ -8,7 +8,6 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using RenderWareFile;
-using HipHopFile;
 using RenderWareFile.Sections;
 
 namespace IndustrialPark.ArchiveEditors

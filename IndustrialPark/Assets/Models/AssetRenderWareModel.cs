@@ -145,7 +145,7 @@ namespace IndustrialPark.Assets
         }
 
         public override bool HasReference(uint assetID) =>
-            Textures.Any(s => Functions.BKDRHash(s + ".RW3") == assetID || Functions.BKDRHash(s) == assetID) ||
+            Textures.Any(s => BKDRHash.Calculate(s + ".RW3") == assetID || BKDRHash.Calculate(s ?? "") == assetID) ||
             base.HasReference(assetID);
 
         public override void Verify(ref List<string> result)
@@ -166,8 +166,8 @@ namespace IndustrialPark.Assets
         public override List<uint> GetHierarchy()
         {
             var result = base.GetHierarchy();
-            result.AddRange(Textures.Select(s => Functions.BKDRHash(s + ".RW3")));
-            result.AddRange(Textures.Select(s => Functions.BKDRHash(s)));
+            result.AddRange(Textures.Select(s => BKDRHash.Calculate(s + ".RW3")));
+            result.AddRange(Textures.Select(s => BKDRHash.Calculate(s ?? "")));
             return result;
         }
 

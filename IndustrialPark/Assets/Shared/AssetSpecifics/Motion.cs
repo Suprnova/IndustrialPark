@@ -1,5 +1,4 @@
 ﻿using DiscordRPC;
-using HipHopFile;
 using SharpDX;
 using System;
 using System.Collections.Generic;

@@ -1,5 +1,4 @@
-﻿using HipHopFile;
-using Newtonsoft.Json;
+﻿using Newtonsoft.Json;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;

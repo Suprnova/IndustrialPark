@@ -3,7 +3,6 @@ using IndustrialPark.Assets;
 using IndustrialPark.Gizmos;
 using IndustrialPark.RenderData;
 using IndustrialPark.SoundUtility;
-using HipHopFile;
 using SharpDX;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;

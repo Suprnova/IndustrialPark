@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using RenderWareFile.Sections;
@@ -313,7 +312,7 @@ public class TextureManager : ITextureProvider
 
     private void AddTextureNameToHashIndex(string textureName)
     {
-        uint hash = Functions.BKDRHash(textureName);
+        uint hash = BKDRHash.Calculate(textureName ?? "");
         if (!textureNamesByHash.TryGetValue(hash, out List<string> names))
         {
             names = new List<string>(1);
@@ -326,7 +325,7 @@ public class TextureManager : ITextureProvider
 
     private void RemoveTextureNameFromHashIndex(string textureName)
     {
-        uint hash = Functions.BKDRHash(textureName);
+        uint hash = BKDRHash.Calculate(textureName ?? "");
         if (textureNamesByHash.TryGetValue(hash, out List<string> names))
         {
             names.Remove(textureName);

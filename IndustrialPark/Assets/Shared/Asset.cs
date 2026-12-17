@@ -21,7 +21,7 @@ public abstract class Asset : GenericAssetDataContainer
     public string assetName;
     public string assetFileName;
     public AssetType assetType;
-    public AHDRFlags flags;
+    public AssetFlags flags;
     public int checksum;
 
     [Browsable(false)]
@@ -45,7 +45,7 @@ public abstract class Asset : GenericAssetDataContainer
         this.assetName = assetName;
         assetID = new AssetID(assetName);
         assetFileName = "";
-        flags = AssetService.AHDRFlagsFromAssetType(new AssetKind(assetType));
+        flags = AssetService.AssetFlagsFromAssetType(new AssetKind(assetType));
     }
 
     public Asset(Section_AHDR AHDR)
@@ -56,7 +56,7 @@ public abstract class Asset : GenericAssetDataContainer
         assetName = AHDR.ADBG.assetName;
         assetFileName = AHDR.ADBG.assetFileName;
         assetType = HipHopFileEnumMapper.FromHipHop(AHDR.assetType, AHDR.customAssetTypeCode);
-        flags = AHDR.flags;
+        flags = HipHopFileEnumMapper.FromHipHop(AHDR.flags);
         checksum = AHDR.ADBG.checksum;
     }
 
@@ -67,7 +67,7 @@ public abstract class Asset : GenericAssetDataContainer
         HipHopFileEnumMapper.CreateAHDR(
             assetID,
             AssetKind,
-            flags,
+            HipHopFileEnumMapper.ToHipHop(flags),
             new Section_ADBG(0, assetName, assetFileName, checksum),
             Serialize(platform.Endianness()),
             game,

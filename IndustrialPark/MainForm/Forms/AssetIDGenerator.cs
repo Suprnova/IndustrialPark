@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Windows.Forms;
 
 namespace IndustrialPark
@@ -26,7 +26,7 @@ namespace IndustrialPark
             richTextBox2.Clear();
             foreach (string s in richTextBox1.Lines)
             {
-                richTextBox2.Text += HipHopFile.Functions.BKDRHash(s).ToString("X8") + '\r' + '\n';
+                richTextBox2.Text += BKDRHash.Calculate(s ?? "").ToString("X8") + '\r' + '\n';
             }
         }
     }

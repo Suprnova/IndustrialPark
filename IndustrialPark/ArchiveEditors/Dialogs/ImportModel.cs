@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Async;
 using RenderWareFile;

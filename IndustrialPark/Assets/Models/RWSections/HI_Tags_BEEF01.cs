@@ -1,5 +1,4 @@
-﻿using HipHopFile;
-using System;
+﻿using System;
 using System.ComponentModel;
 using System.Drawing.Design;
 

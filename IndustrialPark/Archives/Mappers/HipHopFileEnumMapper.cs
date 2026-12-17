@@ -165,6 +165,11 @@ public static class HipHopFileEnumMapper
     public static DynamicKind FromHipHop(HipHopFile.DynaType dynaType) => (DynamicKind)(uint)dynaType;
     public static HipHopFile.DynaType ToHipHop(DynamicKind dynamicKind) => (HipHopFile.DynaType)(uint)dynamicKind;
 
+    public static AssetFlags FromHipHop(HipHopFile.AHDRFlags flags) => (AssetFlags)unchecked((uint)flags);
+    public static HipHopFile.AHDRFlags ToHipHop(AssetFlags flags) => (HipHopFile.AHDRFlags)unchecked((int)(uint)flags);
+
+    public static Endianness Endianness(this HipHopFile.Platform platform) => FromHipHop(platform).Endianness();
+
     public static HipHopFile.Game ToHipHopFile(this GameVersion game) => ToHipHop(game);
     public static HipHopFile.Game ToHipHopFile(this GameVersion? game) => ToHipHop(game);
     public static HipHopFile.Platform ToHipHopFile(this Platform platform) => ToHipHop(platform);

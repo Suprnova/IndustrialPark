@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using RenderWareFile;
@@ -2361,9 +2360,9 @@ namespace IndustrialPark.Randomizer
             bool done = false;
 
             uint[] keepvisible = new uint[] {
-                            Functions.BKDRHash("fruit_throw.MINF"),
-                            Functions.BKDRHash("fruit_freezy_bind.MINF"),
-                            Functions.BKDRHash("trailer_hitch")
+                            BKDRHash.Calculate("fruit_throw.MINF"),
+                            BKDRHash.Calculate("fruit_freezy_bind.MINF"),
+                            BKDRHash.Calculate("trailer_hitch")
                         };
 
             foreach (var asset in assetRepository.Assets)

@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;

@@ -1,6 +1,5 @@
 using DiscordRPC;
 using DiscordRPC.Logging;
-using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using System;
 using System.Collections.Generic;

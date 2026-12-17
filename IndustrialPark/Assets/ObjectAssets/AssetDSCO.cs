@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -220,9 +220,9 @@ namespace IndustrialPark.Assets
         }
 
         public override bool HasReference(uint assetID) =>
-            Functions.BKDRHash(TileName_FirstWhite) == assetID ||
-            Functions.BKDRHash(TileName_FirstYellow) == assetID ||
-            Functions.BKDRHash(TileName_FirstRed) == assetID ||
+            BKDRHash.Calculate(TileName_FirstWhite ?? "") == assetID ||
+            BKDRHash.Calculate(TileName_FirstYellow ?? "") == assetID ||
+            BKDRHash.Calculate(TileName_FirstRed ?? "") == assetID ||
             base.HasReference(assetID);
     }
 }
