@@ -148,10 +148,10 @@ public static class ArchiveSoak
 
                 result.Opened = true;
                 result.LayerCount = archive.LayerCount;
-                foreach (var asset in archive.Assets)
+                foreach (var host in archive.Hosts)
                 {
                     result.AssetCount++;
-                    result.AssetsPerType[asset.AssetKind] = result.AssetsPerType.GetValueOrDefault(asset.AssetKind) + 1;
+                    result.AssetsPerType[host.AssetKind] = result.AssetsPerType.GetValueOrDefault(host.AssetKind) + 1;
                 }
 
                 foreach (var error in errors)
@@ -159,7 +159,7 @@ public static class ArchiveSoak
                     var assetError = new SoakAssetError
                     {
                         Error = error,
-                        AssetType = archive.TryGetAsset(error.assetID, out Asset asset) ? asset.AssetKind :
+                        AssetType = archive.TryGetHost(error.assetID, out AssetHost host) ? host.AssetKind :
                             assetTypes.TryGetValue(error.assetID, out var manifestKind) ? manifestKind : (AssetKind?)null
                     };
                     if (error.reason == ErrorReason.NoData)

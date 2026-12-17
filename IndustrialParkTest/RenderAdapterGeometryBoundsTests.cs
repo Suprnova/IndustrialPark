@@ -29,6 +29,12 @@ public class RenderAdapterGeometryBoundsTests
         public string GetAssetName(uint assetID) =>
             assets.TryGetValue(assetID, out var asset) ? asset.assetName : $"0x{assetID:X8}";
 
+        public bool TryGetHost(uint assetID, out IndustrialPark.Archives.AssetHost host)
+        {
+            host = null;
+            return false;
+        }
+
         public bool TryGetAsset(uint assetID, out Asset asset) => assets.TryGetValue(assetID, out asset);
 
         public bool TryGetAsset<T>(uint assetID, out T asset) where T : Asset

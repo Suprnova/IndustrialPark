@@ -399,12 +399,9 @@ public partial class ArchiveEditor
         if (archive == null || Program.Renderer == null || asset == null)
             return;
 
-        foreach (var sfx in archive.Assets.OfType<AssetSFX>().Where(sfx => sfx.UseAttach && sfx.Attach == asset.assetID))
-            Program.Renderer.Assets.RecalculateTransformation(sfx.assetID);
-
-        if (asset is AssetMRKR marker)
-            foreach (var teleport in archive.Assets.OfType<DynaGObjectTeleport>().Where(teleport => teleport.Marker == marker.assetID))
-                Program.Renderer.Assets.RecalculateTransformation(teleport.assetID);
+        var movedAssetIDs = new HashSet<uint> { asset.assetID };
+        var movedMarkerIDs = asset is AssetMRKR ? new HashSet<uint> { asset.assetID } : new HashSet<uint>();
+        RefreshReferencedTransformMatrices(movedAssetIDs, movedMarkerIDs);
     }
 
     public void SubscribeToSelectionChanged(Action action) => selectionManager.SelectionChanged += action;

@@ -11,6 +11,7 @@ public interface IArchiveContext
 {
     bool AssetExists(uint assetID);
     string GetAssetName(uint assetID);
+    bool TryGetHost(uint assetID, out Archives.AssetHost host);
     bool TryGetAsset(uint assetID, out Asset asset);
     bool TryGetAsset<T>(uint assetID, out T asset) where T : Asset;
     bool ContainsAssetInOpenArchives(uint assetID);
@@ -56,6 +57,12 @@ public sealed class HeadlessArchiveContext : IArchiveContext
     public bool AssetExists(uint assetID) => false;
 
     public string GetAssetName(uint assetID) => $"0x{assetID:X8}";
+
+    public bool TryGetHost(uint assetID, out Archives.AssetHost host)
+    {
+        host = null;
+        return false;
+    }
 
     public bool TryGetAsset(uint assetID, out Asset asset)
     {

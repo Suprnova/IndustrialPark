@@ -586,7 +586,7 @@ public sealed class AssetHost : INotifyPropertyChanged
         if (EvilHopAsset == null)
             return false;
 
-        var visited = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        var visited = new HashSet<VisitKey>(VisitKeyComparer.Instance);
         return HasReferenceInObject(EvilHopAsset, assetID, visited);
     }
 
@@ -600,7 +600,7 @@ public sealed class AssetHost : INotifyPropertyChanged
             return hierarchy;
 
         var seenIds = new HashSet<uint>();
-        var visited = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        var visited = new HashSet<VisitKey>(VisitKeyComparer.Instance);
         CollectHierarchyFromObject(EvilHopAsset, hierarchy, seenIds, visited);
         return hierarchy;
     }
@@ -613,13 +613,52 @@ public sealed class AssetHost : INotifyPropertyChanged
         if (EvilHopAsset == null || oldAssetId == 0 || oldAssetId == newAssetId)
             return false;
 
-        var visited = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        var visited = new HashSet<VisitKey>(VisitKeyComparer.Instance);
         return ReplaceReferencesInObject(EvilHopAsset, oldAssetId, newAssetId, visited);
     }
 
     public override string ToString() => $"{AssetName} [{AssetID:X8}]";
 
-    private static bool HasReferenceInObject(object instance, uint targetAssetId, HashSet<object> visited)
+    private readonly record struct VisitKey(object Instance, Type ViewType);
+
+    private sealed class VisitKeyComparer : IEqualityComparer<VisitKey>
+    {
+        public static VisitKeyComparer Instance { get; } = new();
+
+        public bool Equals(VisitKey x, VisitKey y) =>
+            ReferenceEquals(x.Instance, y.Instance) && x.ViewType == y.ViewType;
+
+        public int GetHashCode(VisitKey obj) =>
+            HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj.Instance), obj.ViewType);
+    }
+
+    private static IEnumerable<PropertyInfo> GetPropertiesForView(Type viewType)
+    {
+        if (!viewType.IsInterface)
+            return viewType.GetProperties(BindingFlags.Public | BindingFlags.Instance);
+
+        var props = new List<PropertyInfo>();
+        var seen = new HashSet<PropertyInfo>();
+        foreach (var p in viewType.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (seen.Add(p))
+                props.Add(p);
+        }
+        foreach (var iface in viewType.GetInterfaces())
+        {
+            foreach (var p in iface.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            {
+                if (seen.Add(p))
+                    props.Add(p);
+            }
+        }
+        return props;
+    }
+
+    private static Type ResolveNestedViewType(PropertyInfo prop) =>
+        prop.Name == "Physical" && prop.PropertyType.IsInterface ? prop.PropertyType : null;
+
+    private static bool HasReferenceInObject(object instance, uint targetAssetId, HashSet<VisitKey> visited, Type viewType = null)
     {
         if (instance == null)
             return false;
@@ -627,21 +666,24 @@ public sealed class AssetHost : INotifyPropertyChanged
         if (instance is AssetId directId)
             return directId.Value == targetAssetId;
 
-        Type type = instance.GetType();
-        if (IsSkippedReferenceTraversalType(type))
+        Type runtimeType = instance.GetType();
+        if (IsSkippedReferenceTraversalType(runtimeType))
             return false;
 
-        if (!type.IsValueType && !visited.Add(instance))
+        if (!runtimeType.IsValueType && !visited.Add(new VisitKey(instance, viewType)))
             return false;
 
-        if (instance is IHasModel hasModel && hasModel.ModelId.Value == targetAssetId)
-            return true;
-        if (instance is IHasSurface hasSurface && hasSurface.SurfaceId.Value == targetAssetId)
-            return true;
-        if (instance is IHasAnimList hasAnimList && hasAnimList.AnimListId.Value == targetAssetId)
-            return true;
+        if (viewType == null)
+        {
+            if (instance is IHasModel hasModel && hasModel.ModelId.Value == targetAssetId)
+                return true;
+            if (instance is IHasSurface hasSurface && hasSurface.SurfaceId.Value == targetAssetId)
+                return true;
+            if (instance is IHasAnimList hasAnimList && hasAnimList.AnimListId.Value == targetAssetId)
+                return true;
+        }
 
-        foreach (PropertyInfo prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        foreach (PropertyInfo prop in GetPropertiesForView(viewType ?? runtimeType))
         {
             if (ShouldSkipProperty(instance, prop))
                 continue;
@@ -682,7 +724,7 @@ public sealed class AssetHost : INotifyPropertyChanged
                 continue;
             }
 
-            if (HasReferenceInObject(propValue, targetAssetId, visited))
+            if (HasReferenceInObject(propValue, targetAssetId, visited, ResolveNestedViewType(prop)))
                 return true;
         }
 
@@ -693,7 +735,8 @@ public sealed class AssetHost : INotifyPropertyChanged
         object instance,
         List<uint> hierarchy,
         HashSet<uint> seenIds,
-        HashSet<object> visited)
+        HashSet<VisitKey> visited,
+        Type viewType = null)
     {
         if (instance == null)
             return;
@@ -705,21 +748,24 @@ public sealed class AssetHost : INotifyPropertyChanged
             return;
         }
 
-        Type type = instance.GetType();
-        if (IsSkippedReferenceTraversalType(type))
+        Type runtimeType = instance.GetType();
+        if (IsSkippedReferenceTraversalType(runtimeType))
             return;
 
-        if (!type.IsValueType && !visited.Add(instance))
+        if (!runtimeType.IsValueType && !visited.Add(new VisitKey(instance, viewType)))
             return;
 
-        if (instance is IHasModel hasModel && seenIds.Add(hasModel.ModelId.Value))
-            hierarchy.Add(hasModel.ModelId.Value);
-        if (instance is IHasSurface hasSurface && seenIds.Add(hasSurface.SurfaceId.Value))
-            hierarchy.Add(hasSurface.SurfaceId.Value);
-        if (instance is IHasAnimList hasAnimList && seenIds.Add(hasAnimList.AnimListId.Value))
-            hierarchy.Add(hasAnimList.AnimListId.Value);
+        if (viewType == null)
+        {
+            if (instance is IHasModel hasModel && seenIds.Add(hasModel.ModelId.Value))
+                hierarchy.Add(hasModel.ModelId.Value);
+            if (instance is IHasSurface hasSurface && seenIds.Add(hasSurface.SurfaceId.Value))
+                hierarchy.Add(hasSurface.SurfaceId.Value);
+            if (instance is IHasAnimList hasAnimList && seenIds.Add(hasAnimList.AnimListId.Value))
+                hierarchy.Add(hasAnimList.AnimListId.Value);
+        }
 
-        foreach (PropertyInfo prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        foreach (PropertyInfo prop in GetPropertiesForView(viewType ?? runtimeType))
         {
             if (ShouldSkipProperty(instance, prop))
                 continue;
@@ -760,7 +806,7 @@ public sealed class AssetHost : INotifyPropertyChanged
                 continue;
             }
 
-            CollectHierarchyFromObject(propValue, hierarchy, seenIds, visited);
+            CollectHierarchyFromObject(propValue, hierarchy, seenIds, visited, ResolveNestedViewType(prop));
         }
     }
 
@@ -768,37 +814,41 @@ public sealed class AssetHost : INotifyPropertyChanged
         object instance,
         uint oldAssetId,
         uint newAssetId,
-        HashSet<object> visited)
+        HashSet<VisitKey> visited,
+        Type viewType = null)
     {
         if (instance == null)
             return false;
 
-        Type type = instance.GetType();
-        if (IsSkippedReferenceTraversalType(type))
+        Type runtimeType = instance.GetType();
+        if (IsSkippedReferenceTraversalType(runtimeType))
             return false;
 
-        if (!type.IsValueType && !visited.Add(instance))
+        if (!runtimeType.IsValueType && !visited.Add(new VisitKey(instance, viewType)))
             return false;
 
         bool replaced = false;
 
-        if (instance is IHasModel hasModel && hasModel.ModelId.Value == oldAssetId)
+        if (viewType == null)
         {
-            hasModel.ModelId = new AssetId(newAssetId);
-            replaced = true;
-        }
-        if (instance is IHasSurface hasSurface && hasSurface.SurfaceId.Value == oldAssetId)
-        {
-            hasSurface.SurfaceId = new AssetId(newAssetId);
-            replaced = true;
-        }
-        if (instance is IHasAnimList hasAnimList && hasAnimList.AnimListId.Value == oldAssetId)
-        {
-            hasAnimList.AnimListId = new AssetId(newAssetId);
-            replaced = true;
+            if (instance is IHasModel hasModel && hasModel.ModelId.Value == oldAssetId)
+            {
+                hasModel.ModelId = new AssetId(newAssetId);
+                replaced = true;
+            }
+            if (instance is IHasSurface hasSurface && hasSurface.SurfaceId.Value == oldAssetId)
+            {
+                hasSurface.SurfaceId = new AssetId(newAssetId);
+                replaced = true;
+            }
+            if (instance is IHasAnimList hasAnimList && hasAnimList.AnimListId.Value == oldAssetId)
+            {
+                hasAnimList.AnimListId = new AssetId(newAssetId);
+                replaced = true;
+            }
         }
 
-        foreach (PropertyInfo prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        foreach (PropertyInfo prop in GetPropertiesForView(viewType ?? runtimeType))
         {
             if (ShouldSkipProperty(instance, prop))
                 continue;
@@ -900,7 +950,7 @@ public sealed class AssetHost : INotifyPropertyChanged
                 continue;
             }
 
-            if (ReplaceReferencesInObject(propValue, oldAssetId, newAssetId, visited))
+            if (ReplaceReferencesInObject(propValue, oldAssetId, newAssetId, visited, ResolveNestedViewType(prop)))
             {
                 replaced = true;
                 if (propValue.GetType().IsValueType && prop.CanWrite)
@@ -918,7 +968,7 @@ public sealed class AssetHost : INotifyPropertyChanged
         Type elementType,
         uint oldAssetId,
         uint newAssetId,
-        HashSet<object> visited)
+        HashSet<VisitKey> visited)
     {
         if (immutableArrayObj is not IEnumerable enumerable)
             return false;
@@ -959,9 +1009,6 @@ public sealed class AssetHost : INotifyPropertyChanged
         if (!prop.CanRead || prop.GetGetMethod(nonPublic: false) == null || prop.GetIndexParameters().Length != 0)
             return true;
 
-        if (prop.Name == "Physical")
-            return true;
-
         if (instance is EvilAsset && prop.Name is nameof(EvilAsset.Id)
             or nameof(EvilAsset.Type)
             or nameof(EvilAsset.Name)
@@ -969,6 +1016,23 @@ public sealed class AssetHost : INotifyPropertyChanged
             or nameof(EvilAsset.Layer)
             or nameof(EvilAsset.Support)
             or "ComputedChecksum")
+            return true;
+
+        if (instance is EvilHop.Assets.Physical.IAsset && prop.Name is
+            nameof(EvilHop.Assets.Physical.IAsset.Type)
+            or nameof(EvilHop.Assets.Physical.IAsset.Alignment)
+            or nameof(EvilHop.Assets.Physical.IAsset.Flags)
+            or nameof(EvilHop.Assets.Physical.IAsset.Checksum)
+            or nameof(EvilHop.Assets.Physical.IBaseAsset.BaseId)
+            or nameof(EvilHop.Assets.Physical.IDuplicatorAsset.TemplateBaseId)
+            or nameof(EvilHop.Assets.Physical.IEnemySBDynamicAsset.EntityBaseId)
+            or nameof(EvilHop.Assets.Physical.ISoundInfoAsset.SoundInfoId)
+            or nameof(EvilHop.Assets.Physical.ICreditsAsset.CreditsId)
+            or nameof(EvilHop.Assets.Physical.IShrapnelAsset.ShrapnelId)
+            or nameof(EvilHop.Assets.Physical.ISurfaceMapperAsset.SelfId))
+            return true;
+
+        if (instance is EvilHop.Assets.Physical.ICutsceneHeader && prop.Name == nameof(EvilHop.Assets.Physical.ICutsceneHeader.AssetId))
             return true;
 
         return false;

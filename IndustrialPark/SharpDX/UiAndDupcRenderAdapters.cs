@@ -58,10 +58,9 @@ public sealed class UiEntityRenderAdapter : EntityRenderAdapter, IGpuResourceOwn
         {
             bool found = false;
             var context = ResolveArchiveContext();
-            if (context != null && context.TryGetAsset<AssetTEXT>(uift.Text, out var assetText))
+            if (EntityRenderAdapterHelpers.TryResolveText(context, uift.Text, out var newText))
             {
                 found = true;
-                var newText = assetText.Text;
                 if (newText != text || image == null || image.IsDisposed)
                 {
                     text = newText;

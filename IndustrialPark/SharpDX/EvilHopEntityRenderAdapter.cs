@@ -3,17 +3,30 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
+using System.Collections.Generic;
 
 namespace IndustrialPark;
 
-public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
+public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, IDriverEntityRenderAdapter
 {
     protected readonly AssetHost host;
     protected readonly EvilHop.Assets.EntityAsset entity;
     protected readonly AssetRenderer assetRenderer;
     protected readonly IArchiveContext archiveContext;
 
+    protected DriverEntityReference? driver;
+    protected bool driverUseRotation;
+    protected Vector3 uvTransSpeed;
     protected double localFrameCounter = -1;
+    private AssetRenderer cachedDriverRenderer;
+    private int cachedDriverRendererVersion = -1;
+    private uint cachedDriverAssetId;
+    private IDriverEntityRenderAdapter cachedDriverAdapter;
+    private uint cachedMovePointId;
+    private bool cachedMvptInitialized;
+    private bool hasCachedMvpt;
+    private Vector3 cachedMvptPosition;
+    private float cachedMvptZoneRadius;
 
     public EvilHopEntityRenderAdapter(
         AssetHost host,
@@ -44,12 +57,16 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
             _ => new EvilHopEntityRenderAdapter(host, entity, assetRenderer, archiveContext)
         };
 
+    protected IArchiveContext ResolveArchiveContext() => archiveContext ?? AssetServices.ArchiveContext;
+
     public AssetHost Host => host;
     public EvilHop.Assets.EntityAsset EvilHopEntity => entity;
     public override uint AssetID => host.AssetID;
     public override object TargetAsset => host;
     public override bool IsSelected => host.IsSelected;
     public override bool IsUIAsset => host.AssetType is AssetType.UI or AssetType.UIFont;
+
+    public Vector3 UvAnimOffset => EntityRenderAdapter.MovementPreview ? uvTransSpeed * (float)localFrameCounter / 60f : Vector3.Zero;
 
     protected virtual uint ModelAssetId => entity.Physical.ModelId.Value;
     protected Vector3 PositionVector => new(entity.Position.X, entity.Position.Y, entity.Position.Z);
@@ -119,7 +136,7 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
             ResolveRenderModelId(renderer),
             LocalWorld(renderer),
             ColorVector,
-            Vector3.Zero,
+            UvAnimOffset,
             host.IsSelected);
     }
 
@@ -149,7 +166,169 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
     public override void ResetMovementPreview()
     {
         localFrameCounter = -1;
+        FindSurf();
+        (driver, driverUseRotation) = FindDriverAsset();
+        cachedDriverAssetId = 0;
+        cachedDriverRenderer = null;
+        cachedDriverRendererVersion = -1;
+        cachedDriverAdapter = null;
+        if (entity is VillainAsset villain)
+            CacheMovePointParameters(villain);
     }
 
-    public virtual Matrix LocalWorld(SharpRenderer renderer = null) => world;
+    private void CacheMovePointParameters(VillainAsset villain)
+    {
+        uint movePointId = villain.MovePointId.Value;
+        cachedMovePointId = movePointId;
+        cachedMvptInitialized = true;
+        if (movePointId != 0 &&
+            EntityRenderAdapterHelpers.TryResolveMovePointWithRadius(
+                ResolveArchiveContext(),
+                movePointId,
+                out var mvptPosition,
+                out var mvptZoneRadius))
+        {
+            hasCachedMvpt = true;
+            cachedMvptPosition = mvptPosition;
+            cachedMvptZoneRadius = mvptZoneRadius;
+            return;
+        }
+
+        hasCachedMvpt = false;
+        cachedMvptPosition = Vector3.Zero;
+        cachedMvptZoneRadius = 0f;
+    }
+
+    public virtual Matrix PlatLocalRotation() => Matrix.Identity;
+
+    Matrix IDriverEntityRenderAdapter.LocalWorld(SharpRenderer renderer, HashSet<uint> visited) =>
+        LocalWorld(renderer, visited);
+
+    private protected IDriverEntityRenderAdapter ResolveDriverAdapter(SharpRenderer renderer)
+    {
+        if (!driver.HasValue)
+            return null;
+
+        var driverRef = driver.Value;
+        var activeAssetRenderer = renderer?.Assets ?? assetRenderer;
+        int version = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
+
+        if (cachedDriverAssetId == driverRef.AssetID &&
+            ReferenceEquals(cachedDriverRenderer, activeAssetRenderer) &&
+            cachedDriverRendererVersion == version &&
+            cachedDriverAdapter != null)
+        {
+            return cachedDriverAdapter;
+        }
+
+        IDriverEntityRenderAdapter resolved = activeAssetRenderer != null &&
+            activeAssetRenderer.TryGetRenderAdapter(driverRef.AssetID, out var adapter) &&
+            adapter is IDriverEntityRenderAdapter driverAdapter
+            ? driverAdapter
+            : driverRef.CreateFallbackAdapter(activeAssetRenderer, archiveContext);
+
+        cachedDriverAssetId = driverRef.AssetID;
+        cachedDriverRenderer = activeAssetRenderer;
+        cachedDriverRendererVersion = version;
+        cachedDriverAdapter = resolved;
+        return resolved;
+    }
+
+    protected bool TryBeginDriverTraversal(ref HashSet<uint> visited)
+    {
+        if (!driver.HasValue)
+            return false;
+
+        visited ??= new HashSet<uint>();
+        visited.Add(host.AssetID);
+        return !visited.Contains(driver.Value.AssetID);
+    }
+
+    public virtual Matrix LocalWorld(SharpRenderer renderer = null) => LocalWorld(renderer, null);
+
+    protected internal virtual Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited)
+    {
+        if (EntityRenderAdapter.MovementPreview && entity is VillainAsset villain)
+        {
+            uint movePointId = villain.MovePointId.Value;
+            if (movePointId != 0)
+            {
+                if (!cachedMvptInitialized || cachedMovePointId != movePointId)
+                    CacheMovePointParameters(villain);
+
+                if (hasCachedMvpt)
+                {
+                    return Matrix.Scaling(ScaleVector)
+                        * Matrix.Translation(cachedMvptPosition)
+                        * Matrix.Translation(
+                            (float)(cachedMvptZoneRadius * Math.Cos(localFrameCounter * Math.PI / 180f)),
+                            0f,
+                            (float)(cachedMvptZoneRadius * Math.Sin(localFrameCounter * Math.PI / 180f)));
+                }
+            }
+        }
+
+        if (EntityRenderAdapter.MovementPreview && TryBeginDriverTraversal(ref visited))
+        {
+            var driverAdapter = ResolveDriverAdapter(renderer);
+            if (driverAdapter != null)
+            {
+                return Matrix.Scaling(ScaleVector)
+                    * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z)
+                    * Matrix.Translation(PositionVector - driver.Value.Position)
+                    * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
+                    * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
+            }
+        }
+
+        return world;
+    }
+
+    protected (DriverEntityReference? driver, bool useRotation) FindDriverAsset()
+    {
+        var context = ResolveArchiveContext();
+        if (context == null || entity.Links == null)
+            return (null, false);
+
+        foreach (var link in entity.Links)
+        {
+            if (link == null)
+                continue;
+
+            var eventSend = (EventBFBB)unchecked((ushort)link.DestinationEvent);
+            uint platID;
+            switch (eventSend)
+            {
+                case EventBFBB.Drivenby:
+                    platID = link.DestinationAssetId.Value;
+                    break;
+                case EventBFBB.Mount when entity is PickupAsset:
+                    platID = link.ParamWidgetAssetId.Value;
+                    break;
+                default:
+                    continue;
+            }
+
+            if (platID != 0 && EntityRenderAdapterHelpers.TryResolveDriverEntity(context, platID, out var driverRef))
+            {
+                var useRotation = EntityRenderAdapterHelpers.IsEvilHopLinkParamNonZero(link.Params, 0) || eventSend == EventBFBB.Mount;
+                return (driverRef, useRotation);
+            }
+        }
+
+        return (null, false);
+    }
+
+    private void FindSurf()
+    {
+        var context = ResolveArchiveContext();
+        uint surfaceId = entity.Physical.SurfaceId.Value;
+        if (surfaceId != 0 && EntityRenderAdapterHelpers.TryResolveSurfaceUvSpeed(context, surfaceId, out var speed))
+        {
+            uvTransSpeed = speed;
+            return;
+        }
+
+        uvTransSpeed = Vector3.Zero;
+    }
 }

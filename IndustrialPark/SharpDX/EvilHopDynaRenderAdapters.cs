@@ -211,13 +211,20 @@ public sealed class EvilHopRingDynaRenderAdapter : IAssetRenderAdapter, IAssetPi
 {
     private readonly AssetHost host;
     private readonly RingDynamicAsset ring;
+    private readonly IArchiveContext archiveContext;
     private Matrix world = Matrix.Identity;
     private BoundingBox boundingBox;
+    private DriverEntityReference? driver;
+    private AssetRenderer cachedDriverRenderer;
+    private int cachedDriverRendererVersion = -1;
+    private uint cachedDriverAssetId;
+    private IDriverEntityRenderAdapter cachedDriverAdapter;
 
-    public EvilHopRingDynaRenderAdapter(AssetHost host, RingDynamicAsset ring)
+    public EvilHopRingDynaRenderAdapter(AssetHost host, RingDynamicAsset ring, IArchiveContext archiveContext = null)
     {
         this.host = host ?? throw new ArgumentNullException(nameof(host));
         this.ring = ring ?? throw new ArgumentNullException(nameof(ring));
+        this.archiveContext = archiveContext;
     }
 
     public uint AssetID => host.AssetID;
@@ -255,6 +262,7 @@ public sealed class EvilHopRingDynaRenderAdapter : IAssetRenderAdapter, IAssetPi
             * Matrix.Translation(phys.Location.X, phys.Location.Y, phys.Location.Z);
 
         boundingBox = RenderGeometryMath.CreateBoundingBox(GetVertexSource(renderer), world);
+        ResetMovementPreview();
     }
 
     public bool ShouldDraw(SharpRenderer renderer)
@@ -274,11 +282,12 @@ public sealed class EvilHopRingDynaRenderAdapter : IAssetRenderAdapter, IAssetPi
 
     public void Draw(SharpRenderer renderer)
     {
+        var drawWorld = LocalWorld(renderer);
         var modelAdapter = renderer?.Assets?.GetModelAdapter(DynaGObjectRingControl.RingModelAssetID);
         if (modelAdapter != null)
-            modelAdapter.Draw(renderer, world, Vector4.One, Vector3.Zero, host.IsSelected);
+            modelAdapter.Draw(renderer, drawWorld, Vector4.One, Vector3.Zero, host.IsSelected);
         else
-            renderer.DrawCube(world, host.IsSelected);
+            renderer.DrawCube(drawWorld, host.IsSelected);
     }
 
     public bool SpecialBlendMode(SharpRenderer renderer)
@@ -299,7 +308,67 @@ public sealed class EvilHopRingDynaRenderAdapter : IAssetRenderAdapter, IAssetPi
         return GetDistanceFrom(cameraPosition);
     }
     public void UpdateMovementPreview(double frames) { }
-    public void ResetMovementPreview() { }
+
+    public void ResetMovementPreview()
+    {
+        var context = archiveContext ?? AssetServices.ArchiveContext;
+        uint drivenById = ring.Physical.DrivenById.Value;
+        driver = drivenById != 0 &&
+            EntityRenderAdapterHelpers.TryResolveDriverEntity(context, drivenById, out var driverRef)
+            ? driverRef
+            : null;
+        cachedDriverAssetId = 0;
+        cachedDriverRenderer = null;
+        cachedDriverRendererVersion = -1;
+        cachedDriverAdapter = null;
+    }
+
+    private IDriverEntityRenderAdapter ResolveDriverAdapter(SharpRenderer renderer)
+    {
+        if (!driver.HasValue)
+            return null;
+
+        var driverRef = driver.Value;
+        var activeAssetRenderer = renderer?.Assets;
+        if (activeAssetRenderer == null)
+            return null;
+
+        int version = activeAssetRenderer.RenderAdaptersVersion;
+        if (cachedDriverAssetId == driverRef.AssetID &&
+            ReferenceEquals(cachedDriverRenderer, activeAssetRenderer) &&
+            cachedDriverRendererVersion == version)
+        {
+            return cachedDriverAdapter;
+        }
+
+        cachedDriverAdapter = activeAssetRenderer.TryGetRenderAdapter(driverRef.AssetID, out var adapter) &&
+            adapter is IDriverEntityRenderAdapter driverAdapter
+            ? driverAdapter
+            : null;
+        cachedDriverAssetId = driverRef.AssetID;
+        cachedDriverRenderer = activeAssetRenderer;
+        cachedDriverRendererVersion = version;
+        return cachedDriverAdapter;
+    }
+
+    internal Matrix LocalWorld(SharpRenderer renderer)
+    {
+        if (EntityRenderAdapter.MovementPreview && driver.HasValue && ResolveDriverAdapter(renderer) is IDriverEntityRenderAdapter driverAdapter)
+        {
+            var phys = ring.Physical;
+            Vector3 pos = new Vector3(phys.Location.X, phys.Location.Y, phys.Location.Z);
+            return Matrix.Scaling(phys.Scale.X, phys.Scale.Y, phys.Scale.Z)
+                * Matrix.RotationYawPitchRoll(
+                    MathUtil.DegreesToRadians(phys.Direction.X),
+                    MathUtil.DegreesToRadians(phys.Direction.Y),
+                    MathUtil.DegreesToRadians(phys.Direction.Z))
+                * Matrix.Translation(pos - driver.Value.Position)
+                * driverAdapter.PlatLocalRotation()
+                * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, null)));
+        }
+
+        return world;
+    }
 
     public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
     {

@@ -696,6 +696,16 @@ public class ArchiveTransformer
                 ? host.AssetName
                 : fallback?.GetAssetName(assetID);
 
+        public bool TryGetHost(uint assetID, out AssetHost host)
+        {
+            if (repository.TryGetHost(assetID, out host))
+                return true;
+            if (fallback != null && fallback.TryGetHost(assetID, out host))
+                return true;
+            host = null;
+            return false;
+        }
+
         public bool TryGetAsset(uint assetID, out Asset asset)
         {
             if (repository.TryGet(assetID, out asset))

@@ -8,11 +8,11 @@ namespace IndustrialPark;
 public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
 {
     private readonly DynaGObjectRing ring;
-    private EntityAsset driver;
+    private DriverEntityReference? driver;
     private AssetRenderer cachedDriverRenderer;
     private int cachedDriverRendererVersion = -1;
-    private EntityAsset cachedDriverAsset;
-    private EntityRenderAdapter cachedDriverAdapter;
+    private uint cachedDriverAssetId;
+    private IDriverEntityRenderAdapter cachedDriverAdapter;
 
     public DynaRingRenderAdapter(DynaGObjectRing ring, IArchiveContext archiveContext = null)
         : base(ring, archiveContext)
@@ -75,37 +75,38 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
     {
         var context = archiveContext ?? AssetServices.ArchiveContext;
         driver = ring.DriverPlatform != 0 &&
-            (context?.TryGetAsset<EntityAsset>(ring.DriverPlatform, out var entity) ?? false)
-            ? entity
+            EntityRenderAdapterHelpers.TryResolveDriverEntity(context, ring.DriverPlatform, out var driverRef)
+            ? driverRef
             : null;
-        cachedDriverAsset = null;
+        cachedDriverAssetId = 0;
         cachedDriverRenderer = null;
         cachedDriverRendererVersion = -1;
         cachedDriverAdapter = null;
     }
 
-    private EntityRenderAdapter ResolveDriverAdapter(SharpRenderer renderer)
+    private IDriverEntityRenderAdapter ResolveDriverAdapter(SharpRenderer renderer)
     {
-        if (driver == null)
+        if (!driver.HasValue)
             return null;
 
+        var driverRef = driver.Value;
         var activeAssetRenderer = renderer?.Assets;
         if (activeAssetRenderer == null)
             return null;
 
         int version = activeAssetRenderer.RenderAdaptersVersion;
-        if (ReferenceEquals(cachedDriverAsset, driver) &&
+        if (cachedDriverAssetId == driverRef.AssetID &&
             ReferenceEquals(cachedDriverRenderer, activeAssetRenderer) &&
             cachedDriverRendererVersion == version)
         {
             return cachedDriverAdapter;
         }
 
-        cachedDriverAdapter = activeAssetRenderer.TryGetRenderAdapter(driver.assetID, out var adapter) &&
-            adapter is EntityRenderAdapter entityAdapter
-            ? entityAdapter
+        cachedDriverAdapter = activeAssetRenderer.TryGetRenderAdapter(driverRef.AssetID, out var adapter) &&
+            adapter is IDriverEntityRenderAdapter driverAdapter
+            ? driverAdapter
             : null;
-        cachedDriverAsset = driver;
+        cachedDriverAssetId = driverRef.AssetID;
         cachedDriverRenderer = activeAssetRenderer;
         cachedDriverRendererVersion = version;
         return cachedDriverAdapter;
@@ -113,7 +114,7 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
 
     internal Matrix LocalWorld(SharpRenderer renderer)
     {
-        if (EntityRenderAdapter.MovementPreview && ResolveDriverAdapter(renderer) is EntityRenderAdapter driverAdapter)
+        if (EntityRenderAdapter.MovementPreview && driver.HasValue && ResolveDriverAdapter(renderer) is IDriverEntityRenderAdapter driverAdapter)
         {
             Vector3 pos = new Vector3(ring.PositionX, ring.PositionY, ring.PositionZ);
             return Matrix.Scaling(ring.ScaleX, ring.ScaleY, ring.ScaleZ)
@@ -121,9 +122,9 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
                     MathUtil.DegreesToRadians(ring.Yaw),
                     MathUtil.DegreesToRadians(ring.Pitch),
                     MathUtil.DegreesToRadians(ring.Roll))
-                * Matrix.Translation(pos - new Vector3(driver.PositionX, driver.PositionY, driver.PositionZ))
+                * Matrix.Translation(pos - driver.Value.Position)
                 * driverAdapter.PlatLocalRotation()
-                * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer)));
+                * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, null)));
         }
 
         return world;

@@ -40,9 +40,12 @@ public partial class AssetRenderer
         if (!PauseMatrixRecalculation)
             foreach (var user in findWhoTargets(modelAdapter.AssetID))
             {
-                if (TryGetRenderAdapter(user.assetID, out var userAdapter))
+                if (user == null)
+                    continue;
+
+                if (TryGetRenderAdapter(user.AssetID, out var userAdapter))
                     renderContext?.CalculateTransformation(userAdapter);
-                else if (user is IRenderableAsset ra)
+                else if (user.LegacyAsset is IRenderableAsset ra)
                     renderContext?.CalculateTransformation(ra);
             }
     }

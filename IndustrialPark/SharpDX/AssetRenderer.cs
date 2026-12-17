@@ -35,7 +35,7 @@ public partial class AssetRenderer : IGpuResourceOwner
     }
 
     private readonly IRenderContext renderContext;
-    private readonly Func<uint, IEnumerable<Asset>> findWhoTargets;
+    private readonly Func<uint, IEnumerable<AssetHost>> findWhoTargets;
     private readonly IAssetAdapterFactory adapterFactory;
     private readonly IArchiveContext archiveContext;
     private readonly ConcurrentDictionary<uint, IModelResourceAdapter> modelAdapters;
@@ -87,7 +87,20 @@ public partial class AssetRenderer : IGpuResourceOwner
 
     internal AssetRenderer(
         IRenderContext renderContext,
-        Func<uint, IEnumerable<Asset>> findWhoTargets,
+        Func<uint, IEnumerable<Asset>> findWhoTargets)
+        : this(
+            renderContext,
+            findWhoTargets != null
+                ? (Func<uint, IEnumerable<AssetHost>>)(id => findWhoTargets(id)?.Select(static a => a != null ? AssetHost.FromLegacy(a, Platform.GameCube) : null) ?? [])
+                : null,
+            adapterFactory: null,
+            archiveContext: null)
+    {
+    }
+
+    internal AssetRenderer(
+        IRenderContext renderContext,
+        Func<uint, IEnumerable<AssetHost>> findWhoTargets,
         IAssetAdapterFactory adapterFactory = null,
         IArchiveContext archiveContext = null,
         AssetVisibilityState visibility = null,
@@ -95,7 +108,7 @@ public partial class AssetRenderer : IGpuResourceOwner
         GpuResourceRegistry gpuResources = null)
     {
         this.renderContext = renderContext;
-        this.findWhoTargets = findWhoTargets ?? (static id => AssetService.FindWhoTargets(id));
+        this.findWhoTargets = findWhoTargets ?? (static id => AssetService.FindWhoTargetsHosts(id));
         this.adapterFactory = adapterFactory ?? DefaultAssetAdapterFactory.Instance;
         this.archiveContext = archiveContext;
         Visibility = visibility ?? AssetVisibilityState.Default;

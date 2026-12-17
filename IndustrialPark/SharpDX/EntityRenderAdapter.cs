@@ -5,7 +5,7 @@ using System.Collections.Generic;
 
 namespace IndustrialPark;
 
-public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
+public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, IDriverEntityRenderAdapter
 {
     public static bool MovementPreview { get; set; }
 
@@ -13,14 +13,14 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
     protected readonly AssetRenderer assetRenderer;
     protected readonly IArchiveContext archiveContext;
 
-    protected EntityAsset driver;
+    protected DriverEntityReference? driver;
     protected bool driverUseRotation;
     protected Vector3 uvTransSpeed;
     protected double localFrameCounter = -1;
     private AssetRenderer cachedDriverRenderer;
     private int cachedDriverRendererVersion = -1;
-    private EntityAsset cachedDriverAsset;
-    private EntityRenderAdapter cachedDriverAdapter;
+    private uint cachedDriverAssetId;
+    private IDriverEntityRenderAdapter cachedDriverAdapter;
 
     public EntityRenderAdapter(EntityAsset entity, AssetRenderer assetRenderer = null, IArchiveContext archiveContext = null)
     {
@@ -149,15 +149,22 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
 
     public virtual Matrix PlatLocalRotation() => Matrix.Identity;
 
-    protected EntityRenderAdapter ResolveDriverAdapter(SharpRenderer renderer)
+    Matrix IDriverEntityRenderAdapter.LocalWorld(SharpRenderer renderer, HashSet<uint> visited) =>
+        LocalWorld(renderer, visited);
+
+    protected EntityRenderAdapter ResolveDriverAdapter(SharpRenderer renderer) =>
+        ResolveDriverEntityAdapter(renderer) as EntityRenderAdapter;
+
+    private protected IDriverEntityRenderAdapter ResolveDriverEntityAdapter(SharpRenderer renderer)
     {
-        if (driver == null)
+        if (!driver.HasValue)
             return null;
 
+        var driverRef = driver.Value;
         var activeAssetRenderer = renderer?.Assets ?? assetRenderer;
         int version = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
 
-        if (ReferenceEquals(cachedDriverAsset, driver) &&
+        if (cachedDriverAssetId == driverRef.AssetID &&
             ReferenceEquals(cachedDriverRenderer, activeAssetRenderer) &&
             cachedDriverRendererVersion == version &&
             cachedDriverAdapter != null)
@@ -165,13 +172,13 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
             return cachedDriverAdapter;
         }
 
-        EntityRenderAdapter resolved = activeAssetRenderer != null &&
-            activeAssetRenderer.TryGetRenderAdapter(driver.assetID, out var adapter) &&
-            adapter is EntityRenderAdapter entityAdapter
-            ? entityAdapter
-            : Create(driver, activeAssetRenderer, archiveContext);
+        IDriverEntityRenderAdapter resolved = activeAssetRenderer != null &&
+            activeAssetRenderer.TryGetRenderAdapter(driverRef.AssetID, out var adapter) &&
+            adapter is IDriverEntityRenderAdapter driverAdapter
+            ? driverAdapter
+            : driverRef.CreateFallbackAdapter(activeAssetRenderer, archiveContext);
 
-        cachedDriverAsset = driver;
+        cachedDriverAssetId = driverRef.AssetID;
         cachedDriverRenderer = activeAssetRenderer;
         cachedDriverRendererVersion = version;
         cachedDriverAdapter = resolved;
@@ -180,12 +187,12 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
 
     protected bool TryBeginDriverTraversal(ref HashSet<uint> visited)
     {
-        if (driver == null)
+        if (!driver.HasValue)
             return false;
 
         visited ??= new HashSet<uint>();
         visited.Add(entity.assetID);
-        return !visited.Contains(driver.assetID);
+        return !visited.Contains(driver.Value.AssetID);
     }
 
     public Matrix LocalWorld(SharpRenderer renderer = null) => LocalWorld(renderer, null);
@@ -194,12 +201,15 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
     {
         if (MovementPreview && TryBeginDriverTraversal(ref visited))
         {
-            var driverAdapter = ResolveDriverAdapter(renderer);
-            return Matrix.Scaling(entity.ScaleVector)
-                * Matrix.RotationYawPitchRoll(entity.YawRadians, entity.PitchRadians, entity.RollRadians)
-                * Matrix.Translation(entity.PositionVector - driver.PositionVector)
-                * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
-                * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
+            var driverAdapter = ResolveDriverEntityAdapter(renderer);
+            if (driverAdapter != null)
+            {
+                return Matrix.Scaling(entity.ScaleVector)
+                    * Matrix.RotationYawPitchRoll(entity.YawRadians, entity.PitchRadians, entity.RollRadians)
+                    * Matrix.Translation(entity.PositionVector - driver.Value.Position)
+                    * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
+                    * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
+            }
         }
 
         return world;
@@ -210,13 +220,13 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
         localFrameCounter = -1;
         FindSurf();
         (driver, driverUseRotation) = FindDriverAsset();
-        cachedDriverAsset = null;
+        cachedDriverAssetId = 0;
         cachedDriverRenderer = null;
         cachedDriverRendererVersion = -1;
         cachedDriverAdapter = null;
     }
 
-    protected (EntityAsset driver, bool useRotation) FindDriverAsset()
+    protected (DriverEntityReference? driver, bool useRotation) FindDriverAsset()
     {
         var context = ResolveArchiveContext();
         if (context == null || entity.RawLinks == null)
@@ -236,10 +246,10 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
                 default:
                     continue;
             }
-            if (platID != 0 && context.TryGetAsset<EntityAsset>(platID, out var driverEntity))
+            if (platID != 0 && EntityRenderAdapterHelpers.TryResolveDriverEntity(context, platID, out var driverRef))
             {
                 var useRotation = link.FloatParameter1 != 0 || link.EventSendBFBB == EventBFBB.Mount;
-                return (driverEntity, useRotation);
+                return (driverRef, useRotation);
             }
         }
         return (null, false);
@@ -248,9 +258,9 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
     private void FindSurf()
     {
         var context = ResolveArchiveContext();
-        if (entity.Surface != 0 && context != null && context.TryGetAsset<AssetSURF>(entity.Surface, out var surf))
+        if (entity.Surface != 0 && EntityRenderAdapterHelpers.TryResolveSurfaceUvSpeed(context, entity.Surface, out var speed))
         {
-            uvTransSpeed = new Vector3(surf.zSurfUVFX.TransSpeed_X, surf.zSurfUVFX.TransSpeed_Y, surf.zSurfUVFX.TransSpeed_Z);
+            uvTransSpeed = speed;
             return;
         }
         uvTransSpeed = Vector3.Zero;
@@ -289,13 +299,16 @@ public class MotionEntityRenderAdapter : EntityRenderAdapter
         {
             if (TryBeginDriverTraversal(ref visited))
             {
-                var driverAdapter = ResolveDriverAdapter(renderer);
-                return Matrix.Scaling(entity.ScaleVector)
-                    * PlatLocalRotation() * PlatLocalTranslation()
-                    * Matrix.RotationYawPitchRoll(entity.YawRadians, entity.PitchRadians, entity.RollRadians)
-                    * Matrix.Translation(entity.PositionVector - new Vector3(driver.PositionX, driver.PositionY, driver.PositionZ))
-                    * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
-                    * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
+                var driverAdapter = ResolveDriverEntityAdapter(renderer);
+                if (driverAdapter != null)
+                {
+                    return Matrix.Scaling(entity.ScaleVector)
+                        * PlatLocalRotation() * PlatLocalTranslation()
+                        * Matrix.RotationYawPitchRoll(entity.YawRadians, entity.PitchRadians, entity.RollRadians)
+                        * Matrix.Translation(entity.PositionVector - driver.Value.Position)
+                        * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
+                        * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
+                }
             }
 
             if (motionEntity.Motion is Motion_ExtendRetract)
