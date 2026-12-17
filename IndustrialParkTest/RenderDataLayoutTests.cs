@@ -9,6 +9,7 @@ using IndustrialPark.RenderData;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using SharpDX;
+using SharpDX.Direct3D11;
 using Xunit;
 
 namespace IndustrialParkTest
@@ -32,6 +33,90 @@ namespace IndustrialParkTest
             Assert.Equal(0, Unsafe.SizeOf<OutlineRenderData>() % 16);
             Assert.Equal(0, Unsafe.SizeOf<JspRenderData>() % 16);
             Assert.Equal(0, Unsafe.SizeOf<FogLightRenderData>() % 16);
+            Assert.Equal(0, Unsafe.SizeOf<FrameRenderData>() % 16);
+            Assert.Equal(0, Unsafe.SizeOf<FogLightObjectRenderData>() % 16);
+            Assert.Equal(0, Unsafe.SizeOf<FogLightSubsetRenderData>() % 16);
+            Assert.Equal(0, Unsafe.SizeOf<JspObjectRenderData>() % 16);
+            Assert.Equal(0, Unsafe.SizeOf<JspSubsetRenderData>() % 16);
+        }
+
+        [Fact]
+        public void TieredRenderDataLayouts_MatchExpectedShaderSizesAndOffsets()
+        {
+            Assert.Equal(0x130, Unsafe.SizeOf<FrameRenderData>());
+            Assert.Equal(0x90, Unsafe.SizeOf<FogLightObjectRenderData>());
+            Assert.Equal(0x40, Unsafe.SizeOf<FogLightSubsetRenderData>());
+            Assert.Equal(0x40, Unsafe.SizeOf<JspObjectRenderData>());
+            Assert.Equal(0x30, Unsafe.SizeOf<JspSubsetRenderData>());
+
+            FrameRenderData frame = default;
+            Assert.Equal(0x00, ByteOffset(ref frame, ref frame.FogColor));
+            Assert.Equal(0x10, ByteOffset(ref frame, ref frame.FogStart));
+            Assert.Equal(0x14, ByteOffset(ref frame, ref frame.FogEnd));
+            Assert.Equal(0x1C, ByteOffset(ref frame, ref frame.DirectionalLightCount));
+            Assert.Equal(0x20, ByteOffset(ref frame, ref frame.DirectionalLights));
+            Assert.Equal(0x120, ByteOffset(ref frame, ref frame.AmbientColor));
+            frame.FogEnable = true;
+            Assert.Equal(1, ReadInt32At(ref frame, 0x18));
+            frame.FogEnable = false;
+            Assert.Equal(0, ReadInt32At(ref frame, 0x18));
+
+            FogLightObjectRenderData fogObj = default;
+            Assert.Equal(0x00, ByteOffset(ref fogObj, ref fogObj.worldViewProjection));
+            Assert.Equal(0x40, ByteOffset(ref fogObj, ref fogObj.world));
+            Assert.Equal(0x80, ByteOffset(ref fogObj, ref fogObj.UvAnimOffset));
+
+            FogLightSubsetRenderData fogSub = default;
+            Assert.Equal(0x00, ByteOffset(ref fogSub, ref fogSub.MaterialColor));
+            Assert.Equal(0x10, ByteOffset(ref fogSub, ref fogSub.SelectedObjectColor));
+            Assert.Equal(0x20, ByteOffset(ref fogSub, ref fogSub.DiffuseMult));
+            Assert.Equal(0x24, ByteOffset(ref fogSub, ref fogSub.AmbientMult));
+            Assert.Equal(0x28, ByteOffset(ref fogSub, ref fogSub.AlphaDiscard));
+            fogSub.VertexColorEnable = true;
+            fogSub.LightingEnable = true;
+            fogSub.IgnoreFog = true;
+            Assert.Equal(1, ReadInt32At(ref fogSub, 0x2C));
+            Assert.Equal(1, ReadInt32At(ref fogSub, 0x30));
+            Assert.Equal(1, ReadInt32At(ref fogSub, 0x34));
+            fogSub.IgnoreFog = false;
+            Assert.Equal(0, ReadInt32At(ref fogSub, 0x34));
+
+            JspObjectRenderData jspObj = default;
+            Assert.Equal(0x00, ByteOffset(ref jspObj, ref jspObj.worldViewProjection));
+
+            JspSubsetRenderData jspSub = default;
+            Assert.Equal(0x00, ByteOffset(ref jspSub, ref jspSub.MaterialColor));
+            Assert.Equal(0x10, ByteOffset(ref jspSub, ref jspSub.SelectedObjectColor));
+            Assert.Equal(0x20, ByteOffset(ref jspSub, ref jspSub.AlphaDiscard));
+            jspSub.VertexColorEnable = true;
+            jspSub.LightmapEnable = true;
+            Assert.Equal(1, ReadInt32At(ref jspSub, 0x24));
+            Assert.Equal(1, ReadInt32At(ref jspSub, 0x28));
+            jspSub.LightmapEnable = false;
+            Assert.Equal(0, ReadInt32At(ref jspSub, 0x28));
+
+            FogLightSubsetRenderData fogSubCopy = fogSub;
+            Assert.True(fogSub.Equals(fogSubCopy));
+            fogSubCopy.IgnoreFog = true;
+            Assert.False(fogSub.Equals(fogSubCopy));
+
+            JspSubsetRenderData jspSubCopy = jspSub;
+            Assert.True(jspSub.Equals(jspSubCopy));
+            jspSubCopy.AlphaDiscard = 0.5f;
+            Assert.False(jspSub.Equals(jspSubCopy));
+        }
+
+        [Fact]
+        public void ConstantBufferDescription_UsesDynamicWriteDiscardLayout()
+        {
+            BufferDescription desc = ConstantBuffer<FogLightSubsetRenderData>.CreateBufferDescription(Unsafe.SizeOf<FogLightSubsetRenderData>());
+            Assert.Equal(ResourceUsage.Dynamic, desc.Usage);
+            Assert.Equal(BindFlags.ConstantBuffer, desc.BindFlags);
+            Assert.Equal(CpuAccessFlags.Write, desc.CpuAccessFlags);
+            Assert.Equal(0x40, desc.SizeInBytes);
+
+            BufferDescription unaligned = ConstantBuffer<int>.CreateBufferDescription(4);
+            Assert.Equal(16, unaligned.SizeInBytes);
         }
 
         [Fact]
@@ -121,6 +206,12 @@ namespace IndustrialParkTest
             Assert.Equal(1, renderData.DirectionalLightCount);
             Assert.Equal(snapshot.DirectionalLights[0].Direction, renderData.DirectionalLights[0].Direction);
             Assert.Equal(snapshot.AmbientColor, renderData.AmbientColor);
+
+            FrameRenderData frameData = snapshot.ToFrameRenderData();
+            Assert.Equal(snapshot.FogEnable, frameData.FogEnable);
+            Assert.Equal(snapshot.DirectionalLightCount, frameData.DirectionalLightCount);
+            Assert.Equal(snapshot.DirectionalLights[0].Direction, frameData.DirectionalLights[0].Direction);
+            Assert.Equal(snapshot.AmbientColor, frameData.AmbientColor);
 
             var disabledSnapshot = FrameLightingData.Create(null, true, lkit, true);
             Assert.False(disabledSnapshot.FogEnable);

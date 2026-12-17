@@ -1,14 +1,22 @@
-﻿cbuffer data : register(b0)
+cbuffer FrameData : register(b0)
 {
-    float4x4 WorldViewProj;
-    float4 MaterialColor;
     float4 FogColor;
     float FogStart;
     float FogEnd;
     bool FogEnable;
-    bool VertexColorEnable;
+};
+
+cbuffer ObjectData : register(b1)
+{
+    float4x4 WorldViewProj;
+};
+
+cbuffer SubsetData : register(b2)
+{
+    float4 MaterialColor;
     float4 SelectedColor;
     float AlphaDiscard;
+    bool VertexColorEnable;
     bool LightmapEnable;
 };
 
