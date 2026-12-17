@@ -13,6 +13,9 @@ using System.ComponentModel;
 using System.Drawing.Design;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
+using System.Threading;
+using System.Windows.Forms;
 using Xunit;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
@@ -62,147 +65,156 @@ public sealed class AssetEditorHostMigrationTests
     [Fact]
     public void CreateAssetEditor_DispatchesSpecializedEditorsForEvilHopTextAndFlyHosts()
     {
-        AssetMetadataRegistration.EnsureRegistered();
+        RunOnSta(() =>
+        {
+            AssetMetadataRegistration.EnsureRegistered();
 
-        var evilTextHost = AssetHost.FromEvilHop(
-            new TextAsset { Id = new AssetId(0x70000001u), Name = "EVIL_TEXT", Text = "Hello" },
-            GameVersion.BFBB,
-            Platform.GameCube);
-        using (var editor = AssetEditorManager.CreateAssetEditor(evilTextHost, null))
-            Assert.IsType<InternalTextEditor>(editor);
+            var evilTextHost = AssetHost.FromEvilHop(
+                new TextAsset { Id = new AssetId(0x70000001u), Name = "EVIL_TEXT", Text = "Hello" },
+                GameVersion.BFBB,
+                Platform.GameCube);
+            using (var editor = AssetEditorManager.CreateAssetEditor(evilTextHost, null))
+                Assert.IsType<InternalTextEditor>(editor);
 
-        var evilFlyHost = AssetHost.FromEvilHop(
-            new FlyAsset { Id = new AssetId(0x70000002u), Name = "EVIL_FLY" },
-            GameVersion.BFBB,
-            Platform.GameCube);
-        using (var editor = AssetEditorManager.CreateAssetEditor(evilFlyHost, null))
-            Assert.IsType<InternalFlyEditor>(editor);
+            var evilFlyHost = AssetHost.FromEvilHop(
+                new FlyAsset { Id = new AssetId(0x70000002u), Name = "EVIL_FLY" },
+                GameVersion.BFBB,
+                Platform.GameCube);
+            using (var editor = AssetEditorManager.CreateAssetEditor(evilFlyHost, null))
+                Assert.IsType<InternalFlyEditor>(editor);
 
-        var evilMarkerHost = AssetHost.FromEvilHop(
-            new MarkerAsset { Id = new AssetId(0x70000003u), Name = "EVIL_MRKR" },
-            GameVersion.BFBB,
-            Platform.GameCube);
-        using (var editor = AssetEditorManager.CreateAssetEditor(evilMarkerHost, null))
-            Assert.IsType<InternalAssetEditor>(editor);
+            var evilMarkerHost = AssetHost.FromEvilHop(
+                new MarkerAsset { Id = new AssetId(0x70000003u), Name = "EVIL_MRKR" },
+                GameVersion.BFBB,
+                Platform.GameCube);
+            using (var editor = AssetEditorManager.CreateAssetEditor(evilMarkerHost, null))
+                Assert.IsType<InternalAssetEditor>(editor);
 
-        var legacyText = new AssetTEXT("LEGACY_TEXT") { Text = "Legacy" };
-        using (var editor = AssetEditorManager.CreateAssetEditor(AssetHost.FromLegacy(legacyText, Platform.GameCube), null))
-            Assert.IsType<InternalTextEditor>(editor);
+            var legacyText = new AssetTEXT("LEGACY_TEXT") { Text = "Legacy" };
+            using (var editor = AssetEditorManager.CreateAssetEditor(AssetHost.FromLegacy(legacyText, Platform.GameCube), null))
+                Assert.IsType<InternalTextEditor>(editor);
 
-        var legacyFly = new AssetFLY("LEGACY_FLY");
-        using (var editor = AssetEditorManager.CreateAssetEditor(AssetHost.FromLegacy(legacyFly, Platform.GameCube), null))
-            Assert.IsType<InternalFlyEditor>(editor);
+            var legacyFly = new AssetFLY("LEGACY_FLY");
+            using (var editor = AssetEditorManager.CreateAssetEditor(AssetHost.FromLegacy(legacyFly, Platform.GameCube), null))
+                Assert.IsType<InternalFlyEditor>(editor);
+        });
     }
 
     [Fact]
     public void InternalTextEditor_EvilHopHost_EditsTextFiresNotifyAndSurvivesSetAssetRebind()
     {
-        var text1 = new TextAsset { Id = new AssetId(0x71000001u), Name = "TEXT_REBIND", Text = "Initial" };
-        var host1 = AssetHost.FromEvilHop(text1, GameVersion.BFBB, Platform.GameCube);
-
-        int host1Notifies = 0;
-        bool lastHard = false;
-        host1.AssetPropertyChanged += hard =>
+        RunOnSta(() =>
         {
-            host1Notifies++;
-            lastHard = hard;
-        };
+            var text1 = new TextAsset { Id = new AssetId(0x71000001u), Name = "TEXT_REBIND", Text = "Initial" };
+            var host1 = AssetHost.FromEvilHop(text1, GameVersion.BFBB, Platform.GameCube);
 
-        using var editor = new InternalTextEditor(host1, null);
-        Assert.Equal("Initial", editor.GetText());
-        Assert.Equal("Initial", editor.EditorText);
+            int host1Notifies = 0;
+            bool lastHard = false;
+            host1.AssetPropertyChanged += hard =>
+            {
+                host1Notifies++;
+                lastHard = hard;
+            };
 
-        editor.ApplyTextEdit("Updated text");
-        Assert.Equal("Updated text", text1.Text);
-        Assert.Equal(1, host1Notifies);
-        Assert.True(lastHard);
+            using var editor = new InternalTextEditor(host1, null);
+            Assert.Equal("Initial", editor.GetText());
+            Assert.Equal("Initial", editor.EditorText);
 
-        // No-op edit does not fire again
-        editor.ApplyTextEdit("Updated text");
-        Assert.Equal(1, host1Notifies);
+            editor.ApplyTextEdit("Updated text");
+            Assert.Equal("Updated text", text1.Text);
+            Assert.Equal(1, host1Notifies);
+            Assert.True(lastHard);
 
-        // Rebind via SetAsset (simulating undo / data swap)
-        var text2 = new TextAsset { Id = new AssetId(0x71000001u), Name = "TEXT_REBIND", Text = "Undone" };
-        var host2 = AssetHost.FromEvilHop(text2, GameVersion.BFBB, Platform.GameCube);
-        int host2Notifies = 0;
-        host2.AssetPropertyChanged += _ => host2Notifies++;
+            // No-op edit does not fire again
+            editor.ApplyTextEdit("Updated text");
+            Assert.Equal(1, host1Notifies);
 
-        editor.SetAsset(host2);
-        Assert.Equal("Undone", editor.GetText());
-        Assert.Equal("Undone", editor.EditorText);
-        Assert.Equal(1, host1Notifies);
-        Assert.Equal(0, host2Notifies);
+            // Rebind via SetAsset (simulating undo / data swap)
+            var text2 = new TextAsset { Id = new AssetId(0x71000001u), Name = "TEXT_REBIND", Text = "Undone" };
+            var host2 = AssetHost.FromEvilHop(text2, GameVersion.BFBB, Platform.GameCube);
+            int host2Notifies = 0;
+            host2.AssetPropertyChanged += _ => host2Notifies++;
 
-        editor.ApplyTextEdit("Redone");
-        Assert.Equal("Redone", text2.Text);
-        Assert.Equal("Updated text", text1.Text);
-        Assert.Equal(1, host1Notifies);
-        Assert.Equal(1, host2Notifies);
+            editor.SetAsset(host2);
+            Assert.Equal("Undone", editor.GetText());
+            Assert.Equal("Undone", editor.EditorText);
+            Assert.Equal(1, host1Notifies);
+            Assert.Equal(0, host2Notifies);
+
+            editor.ApplyTextEdit("Redone");
+            Assert.Equal("Redone", text2.Text);
+            Assert.Equal("Updated text", text1.Text);
+            Assert.Equal(1, host1Notifies);
+            Assert.Equal(1, host2Notifies);
+        });
     }
 
     [Fact]
     public void InternalFlyEditor_EvilHopHost_RoundTripsKeysFiresNotifyAndSurvivesSetAssetRebind()
     {
-        var fly1 = new FlyAsset { Id = new AssetId(0x72000001u), Name = "FLY_REBIND" };
-        fly1.Keys.Add(new FlyAsset.Key
+        RunOnSta(() =>
         {
-            Frame = 0,
-            Right = new NumVector3(1f, 0f, 0f),
-            Up = new NumVector3(0f, 1f, 0f),
-            At = new NumVector3(0f, 0f, 1f),
-            Position = new NumVector3(10f, 20f, 30f),
-            Aperture = new NumVector2(0.98f, 0.735f),
-            FocalLength = 26.5f
+            var fly1 = new FlyAsset { Id = new AssetId(0x72000001u), Name = "FLY_REBIND" };
+            fly1.Keys.Add(new FlyAsset.Key
+            {
+                Frame = 0,
+                Right = new NumVector3(1f, 0f, 0f),
+                Up = new NumVector3(0f, 1f, 0f),
+                At = new NumVector3(0f, 0f, 1f),
+                Position = new NumVector3(10f, 20f, 30f),
+                Aperture = new NumVector2(0.98f, 0.735f),
+                FocalLength = 26.5f
+            });
+            var host1 = AssetHost.FromEvilHop(fly1, GameVersion.BFBB, Platform.GameCube);
+
+            int host1Notifies = 0;
+            host1.AssetPropertyChanged += hard =>
+            {
+                if (hard)
+                    host1Notifies++;
+            };
+
+            using var editor = new InternalFlyEditor(host1, null);
+            Assert.Equal(1, editor.EditorFrameCount);
+            var initialFrames = editor.GetFrames();
+            Assert.Single(initialFrames);
+            Assert.Equal(0, initialFrames[0].FrameNumber);
+            Assert.Equal(10f, (float)initialFrames[0].CameraPosition.X);
+            Assert.Equal(26.5f, (float)initialFrames[0].Focal);
+
+            var addedFrame = new FlyFrame
+            {
+                FrameNumber = 99,
+                CameraNormalizedRight = new WireVector(0f, 1f, 0f),
+                CameraNormalizedUp = new WireVector(0f, 0f, 1f),
+                CameraNormalizedBackward = new WireVector(1f, 0f, 0f),
+                CameraPosition = new WireVector(40f, 50f, 60f),
+                ApertureX = 1.2f,
+                ApertureY = 0.8f,
+                Focal = 35f
+            };
+            editor.SaveFrames([initialFrames[0], addedFrame], renumber: true);
+
+            Assert.Equal(2, fly1.Keys.Count);
+            Assert.Equal(0, fly1.Keys[0].Frame);
+            Assert.Equal(1, fly1.Keys[1].Frame);
+            Assert.Equal(new NumVector3(40f, 50f, 60f), fly1.Keys[1].Position);
+            Assert.Equal(new NumVector2(1.2f, 0.8f), fly1.Keys[1].Aperture);
+            Assert.Equal(35f, fly1.Keys[1].FocalLength);
+            Assert.Equal(1, host1Notifies);
+
+            // Rebind via SetAsset
+            var fly2 = new FlyAsset { Id = new AssetId(0x72000001u), Name = "FLY_REBIND" };
+            fly2.Keys.Add(new FlyAsset.Key { Frame = 0, Position = new NumVector3(1f, 2f, 3f) });
+            fly2.Keys.Add(new FlyAsset.Key { Frame = 1, Position = new NumVector3(4f, 5f, 6f) });
+            fly2.Keys.Add(new FlyAsset.Key { Frame = 2, Position = new NumVector3(7f, 8f, 9f) });
+            var host2 = AssetHost.FromEvilHop(fly2, GameVersion.BFBB, Platform.GameCube);
+
+            editor.SetAsset(host2);
+            Assert.Equal(3, editor.EditorFrameCount);
+            Assert.Equal(3, editor.GetFrames().Length);
+            Assert.Equal(7f, (float)editor.GetFrames()[2].CameraPosition.X);
         });
-        var host1 = AssetHost.FromEvilHop(fly1, GameVersion.BFBB, Platform.GameCube);
-
-        int host1Notifies = 0;
-        host1.AssetPropertyChanged += hard =>
-        {
-            if (hard)
-                host1Notifies++;
-        };
-
-        using var editor = new InternalFlyEditor(host1, null);
-        Assert.Equal(1, editor.EditorFrameCount);
-        var initialFrames = editor.GetFrames();
-        Assert.Single(initialFrames);
-        Assert.Equal(0, initialFrames[0].FrameNumber);
-        Assert.Equal(10f, (float)initialFrames[0].CameraPosition.X);
-        Assert.Equal(26.5f, (float)initialFrames[0].Focal);
-
-        var addedFrame = new FlyFrame
-        {
-            FrameNumber = 99,
-            CameraNormalizedRight = new WireVector(0f, 1f, 0f),
-            CameraNormalizedUp = new WireVector(0f, 0f, 1f),
-            CameraNormalizedBackward = new WireVector(1f, 0f, 0f),
-            CameraPosition = new WireVector(40f, 50f, 60f),
-            ApertureX = 1.2f,
-            ApertureY = 0.8f,
-            Focal = 35f
-        };
-        editor.SaveFrames([initialFrames[0], addedFrame], renumber: true);
-
-        Assert.Equal(2, fly1.Keys.Count);
-        Assert.Equal(0, fly1.Keys[0].Frame);
-        Assert.Equal(1, fly1.Keys[1].Frame);
-        Assert.Equal(new NumVector3(40f, 50f, 60f), fly1.Keys[1].Position);
-        Assert.Equal(new NumVector2(1.2f, 0.8f), fly1.Keys[1].Aperture);
-        Assert.Equal(35f, fly1.Keys[1].FocalLength);
-        Assert.Equal(1, host1Notifies);
-
-        // Rebind via SetAsset
-        var fly2 = new FlyAsset { Id = new AssetId(0x72000001u), Name = "FLY_REBIND" };
-        fly2.Keys.Add(new FlyAsset.Key { Frame = 0, Position = new NumVector3(1f, 2f, 3f) });
-        fly2.Keys.Add(new FlyAsset.Key { Frame = 1, Position = new NumVector3(4f, 5f, 6f) });
-        fly2.Keys.Add(new FlyAsset.Key { Frame = 2, Position = new NumVector3(7f, 8f, 9f) });
-        var host2 = AssetHost.FromEvilHop(fly2, GameVersion.BFBB, Platform.GameCube);
-
-        editor.SetAsset(host2);
-        Assert.Equal(3, editor.EditorFrameCount);
-        Assert.Equal(3, editor.GetFrames().Length);
-        Assert.Equal(7f, (float)editor.GetFrames()[2].CameraPosition.X);
     }
 
     [Fact]
@@ -624,6 +636,42 @@ public sealed class AssetEditorHostMigrationTests
         var textPhysical = TypeDescriptor.GetProperties(typeof(TextAsset))[nameof(EvilAsset.Physical)];
         Assert.NotNull(textPhysical);
         Assert.False(textPhysical.IsBrowsable);
+    }
+
+    private static void RunOnSta(Action action, TimeSpan? timeout = null)
+    {
+        Exception failure = null;
+        var thread = new Thread(() =>
+        {
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException, threadScope: true);
+
+            var previousArchiveManager = Program.ArchiveManager;
+            var previousNameRepository = Program.NameRepository;
+            var previousUndoBuffer = Program.UndoBuffer;
+            try
+            {
+                Program.ArchiveManager = new ArchiveEditorManager();
+                Program.NameRepository = new NameRepository();
+                Program.UndoBuffer = new UndoBuffer();
+                action();
+            }
+            catch (Exception exception)
+            {
+                failure = exception;
+            }
+            finally
+            {
+                Program.ArchiveManager = previousArchiveManager;
+                Program.NameRepository = previousNameRepository;
+                Program.UndoBuffer = previousUndoBuffer;
+            }
+        });
+        thread.IsBackground = true;
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(timeout ?? TimeSpan.FromSeconds(30)), "STA test did not complete within timeout.");
+        if (failure != null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
     private sealed class TestPayloadAsset(EvilHop.Common.AssetType type) : PayloadAsset(type)
