@@ -477,4 +477,61 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
             Assert.Equal("Default", iconKey);
         }
     }
+
+    [Fact]
+    public void AssetHost_MetadataProperties_ReflectDirectMutationsOnLegacyAndEvilHopAssets()
+    {
+        var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "direct_mutation_test", false, false, false);
+        int layer = archive.AddLayer();
+        var legacy = new AssetTRIG("trig_old_name", Vector3.Zero, AssetTemplate.Box_Trigger);
+        archive.AddNewAsset(legacy, layer);
+
+        AssetHost legacyHost = archive.GetHost(legacy.assetID);
+        Assert.Equal("trig_old_name", legacyHost.AssetName);
+        Assert.False(legacyHost.IsInvisible);
+        Assert.False(legacyHost.IsSelected);
+
+        // Mutate the underlying legacy asset directly (as UiBatchingOptimizationTests and legacy UI code do).
+        legacy.assetName = "trig_new_name";
+        legacy.assetFileName = "trig_new.dat";
+        legacy.isInvisible = true;
+        legacy.isSelected = true;
+        legacy.flags = AssetFlags.SourceVirtual;
+        legacy.checksum = 0x12345678;
+
+        Assert.Equal("trig_new_name", legacyHost.AssetName);
+        Assert.Equal("trig_new.dat", legacyHost.AssetFileName);
+        Assert.True(legacyHost.IsInvisible);
+        Assert.True(legacyHost.IsSelected);
+        Assert.Equal(AssetFlags.SourceVirtual, legacyHost.Flags);
+        Assert.Equal(0x12345678, legacyHost.Checksum);
+
+        // Round-tripping via ToAssetRecord must preserve the direct legacy mutation rather than clobbering it.
+        AssetRecord legacyRecord = legacyHost.ToAssetRecord(GameVersion.BFBB, Platform.GameCube);
+        Assert.Equal("trig_new_name", legacyRecord.AssetName);
+        Assert.Equal("trig_new.dat", legacyRecord.AssetFileName);
+
+        // Also verify direct mutations on an EvilHop-backed asset are reflected immediately.
+        var evilTimer = new TimerAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate("EVIL_OLD_NAME")),
+            Name = "EVIL_OLD_NAME",
+            FileName = "old.dat",
+            Seconds = 5f
+        };
+        var evilHost = AssetHost.FromEvilHop(evilTimer, GameVersion.BFBB, Platform.GameCube);
+        evilTimer.Name = "EVIL_NEW_NAME";
+        evilTimer.FileName = "new.dat";
+        evilTimer.Physical.Flags = AssetFlags.SourceFile;
+        evilTimer.Physical.Checksum = 0x55667788u;
+
+        Assert.Equal("EVIL_NEW_NAME", evilHost.AssetName);
+        Assert.Equal("new.dat", evilHost.AssetFileName);
+        Assert.Equal(AssetFlags.SourceFile, evilHost.Flags);
+        Assert.Equal(0x55667788, evilHost.Checksum);
+
+        AssetRecord evilRecord = evilHost.ToAssetRecord(GameVersion.BFBB, Platform.GameCube);
+        Assert.Equal("EVIL_NEW_NAME", evilRecord.AssetName);
+        Assert.Equal("new.dat", evilRecord.AssetFileName);
+    }
 }
