@@ -133,11 +133,12 @@ public class EvilHopBkdrHashAndAssetFlagsTests
     [Fact]
     public void AssetServiceDefaultFlagsHandleJspInfoAndUnknownCustomTypes()
     {
-        Assert.Equal(AssetFlags.SourceVirtual, AssetService.AssetFlagsFromAssetType(AssetKind.JspInfo));
+        var expectedJspInfoFlags = AssetFlags.SourceVirtual | AssetFlags.ReadTransform;
+        Assert.Equal(expectedJspInfoFlags, AssetService.AssetFlagsFromAssetType(AssetKind.JspInfo));
         Assert.Equal(AssetFlags.None, AssetService.AssetFlagsFromAssetType(EvilHopExtensions.AssetTypeFromCode("Q1W2")));
 
         var jspInfo = new AssetJSP_INFO("test_jspinfo", GameVersion.BFBB, Platform.GameCube);
-        Assert.Equal(AssetFlags.SourceVirtual, jspInfo.flags);
+        Assert.Equal(expectedJspInfoFlags, jspInfo.flags);
     }
 
     [Fact]
