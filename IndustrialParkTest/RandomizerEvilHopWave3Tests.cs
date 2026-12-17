@@ -213,7 +213,7 @@ public sealed class RandomizerEvilHopWave3Tests : IDisposable
             {
                 geometryFlags = GeometryFlags.rpGEOMETRYPOSITIONS | GeometryFlags.rpGEOMETRYMODULATEMATERIALCOLOR,
                 numTriangles = 0,
-                numVertices = 0,
+                numVertices = 1,
                 numMorphTargets = 1,
                 ambient = 1f,
                 specular = 1f,
@@ -225,8 +225,9 @@ public sealed class RandomizerEvilHopWave3Tests : IDisposable
                     {
                         sphereCenter = new Vertex3(0f, 0f, 0f),
                         radius = 1f,
-                        hasVertices = 0,
-                        hasNormals = 0
+                        hasVertices = 1,
+                        hasNormals = 0,
+                        vertices = [new Vertex3(0f, 0f, 0f)]
                     }
                 ]
             },
