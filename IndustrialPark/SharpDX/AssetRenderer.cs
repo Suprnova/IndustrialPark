@@ -32,6 +32,7 @@ public class AssetRenderer : IGpuResourceOwner
     private readonly Dictionary<uint, IAssetPickAdapter> pickAdapters;
     private readonly Dictionary<uint, JspRenderAdapter> jspRenderAdapters;
     private readonly Dictionary<uint, ISceneDescriptor> sceneDescriptors;
+    private readonly Dictionary<uint, Action> propertyUnsubscribers;
     private readonly HashSet<IRenderableAsset> renderableAssets;
     private readonly LinkedList<AssetJSP> renderableJSPs;
     private readonly Dictionary<AssetJSP, LinkedListNode<AssetJSP>> renderableJspNodes;
@@ -84,6 +85,7 @@ public class AssetRenderer : IGpuResourceOwner
         pickAdapters = new Dictionary<uint, IAssetPickAdapter>();
         jspRenderAdapters = new Dictionary<uint, JspRenderAdapter>();
         sceneDescriptors = new Dictionary<uint, ISceneDescriptor>();
+        propertyUnsubscribers = new Dictionary<uint, Action>();
         renderableAssets = new HashSet<IRenderableAsset>();
         renderableJSPs = new LinkedList<AssetJSP>();
         renderableJspNodes = new Dictionary<AssetJSP, LinkedListNode<AssetJSP>>();
@@ -266,6 +268,19 @@ public class AssetRenderer : IGpuResourceOwner
         AddRenderAdapter(renderAdapter, pickAdapter);
     }
 
+    public void AddHostToRenderable(AssetHost host)
+    {
+        if (host == null)
+            return;
+
+        var renderAdapter = adapterFactory.CreateRenderAdapter(host, this, archiveContext ?? AssetServices.ArchiveContext);
+        if (renderAdapter == null)
+            return;
+
+        var pickAdapter = adapterFactory.CreatePickAdapter(host, renderAdapter);
+        AddRenderAdapter(renderAdapter, pickAdapter);
+    }
+
     public void RemoveAssetFromRenderable(Asset asset)
     {
         if (asset == null)
@@ -278,6 +293,20 @@ public class AssetRenderer : IGpuResourceOwner
         }
 
         RemoveRenderAdapter(asset.assetID);
+    }
+
+    public void RemoveHostFromRenderable(AssetHost host)
+    {
+        if (host == null)
+            return;
+
+        if (!host.IsEvilHopBacked && host.LegacyAsset is AssetJSP jsp)
+        {
+            RemoveJsp(jsp);
+            return;
+        }
+
+        RemoveRenderAdapter(host.AssetID);
     }
 
     public void AddToRenderableAssets(AssetJSP jsp)
@@ -737,12 +766,25 @@ public class AssetRenderer : IGpuResourceOwner
         SceneState.AddLightKit(lkit);
     }
 
+    public void AddToRenderableLightKits(SceneLightKitState lightKit)
+    {
+        if (lightKit == null)
+            return;
+
+        SceneState.AddLightKit(lightKit);
+    }
+
     public void RemoveFromRenderableLightKits(AssetLKIT lkit)
     {
         if (lkit == null)
             return;
 
         SceneState.RemoveLightKit(lkit);
+    }
+
+    public void RemoveFromRenderableLightKits(uint assetId)
+    {
+        SceneState.RemoveLightKit(assetId);
     }
 
     internal IReadOnlyList<LightKitLight> GetNormalizedLights(AssetLKIT lkit) =>
@@ -803,8 +845,13 @@ public class AssetRenderer : IGpuResourceOwner
             return;
 
         SceneState.AddFog(fog);
-        if (renderContext != null)
-            renderContext.Fog = SceneState.ActiveFog;
+        SyncRenderContextFog();
+    }
+
+    public void AddToRenderableFOGs(SceneFogState fog)
+    {
+        SceneState.AddFog(fog);
+        SyncRenderContextFog();
     }
 
     public void RemoveFromRenderableFOGs(AssetFOG fog)
@@ -813,8 +860,29 @@ public class AssetRenderer : IGpuResourceOwner
             return;
 
         SceneState.RemoveFog(fog);
-        if (renderContext != null)
+        SyncRenderContextFog();
+    }
+
+    public void RemoveFromRenderableFOGs(uint assetId)
+    {
+        SceneState.RemoveFog(assetId);
+        SyncRenderContextFog();
+    }
+
+    private void SyncRenderContextFog()
+    {
+        if (renderContext == null)
+            return;
+
+        if (SceneState.ActiveFog != null)
+        {
             renderContext.Fog = SceneState.ActiveFog;
+        }
+        else
+        {
+            renderContext.Fog = null;
+            renderContext.ActiveFogState = SceneState.ActiveFogState;
+        }
     }
 
     public void AddToJspNodeInfos(uint id, xJSPNodeInfo[] info) =>
@@ -891,29 +959,80 @@ public class AssetRenderer : IGpuResourceOwner
         }
     }
 
+    private void SetupHostAdapter(
+        AssetHost host,
+        Action<SharpRenderer> setupAction,
+        IAssetRenderAdapter renderAdapter,
+        IAssetPickAdapter pickAdapter,
+        IModelResourceAdapter modelAdapter)
+    {
+        try
+        {
+            renderContext?.SetupAsset(setupAction);
+            if (renderAdapter != null)
+                AddRenderAdapter(renderAdapter, pickAdapter);
+            if (modelAdapter != null)
+                AddModelAdapter(modelAdapter, host.Game >= GameVersion.Incredibles);
+        }
+        catch
+        {
+            if (!host.IsEvilHopBacked && host.LegacyAsset is AssetJSP jsp)
+                RemoveJsp(jsp);
+            else if (renderAdapter != null)
+                RemoveRenderAdapter(renderAdapter.AssetID);
+            if (modelAdapter != null)
+                RemoveModelAdapter(modelAdapter);
+        }
+    }
+
     public void RegisterSubscriptions(Archive archive)
     {
-        archive.Subscriber.SubscribeToAssetAdded((asset) =>
+        archive.Subscriber.SubscribeToHostAdded((host) =>
         {
-            var effectiveContext = archiveContext ?? AssetServices.ArchiveContext;
-            var renderAdapter = adapterFactory.CreateRenderAdapter(asset, this, effectiveContext);
-            var pickAdapter = renderAdapter != null ? adapterFactory.CreatePickAdapter(asset, renderAdapter) : null;
-            var modelAdapter = adapterFactory.CreateModelAdapter(asset);
-            var setupAction = adapterFactory.CreateSetupAction(asset);
-            var sceneDescriptor = adapterFactory.CreateSceneDescriptor(asset);
+            if (host == null)
+                return;
 
-            if (renderAdapter != null)
-                asset.PropertyChanged += _ => renderContext?.CalculateTransformation(renderAdapter);
+            var effectiveContext = archiveContext ?? AssetServices.ArchiveContext;
+            var renderAdapter = adapterFactory.CreateRenderAdapter(host, this, effectiveContext);
+            var pickAdapter = renderAdapter != null ? adapterFactory.CreatePickAdapter(host, renderAdapter) : null;
+            var modelAdapter = adapterFactory.CreateModelAdapter(host);
+            var setupAction = adapterFactory.CreateSetupAction(host);
+            var sceneDescriptor = adapterFactory.CreateSceneDescriptor(host);
+
+            Action<bool> propertyChangedHandler = null;
+            if (renderAdapter != null || setupAction != null)
+            {
+                propertyChangedHandler = _ =>
+                {
+                    if (renderAdapter != null)
+                        renderContext?.CalculateTransformation(renderAdapter);
+                    if (setupAction != null)
+                        SetupHostAdapter(host, setupAction, renderAdapter, pickAdapter, modelAdapter);
+                };
+
+                if (host.IsEvilHopBacked)
+                {
+                    host.AssetPropertyChanged += propertyChangedHandler;
+                    lock (propertyUnsubscribers)
+                        propertyUnsubscribers[host.AssetID] = () => host.AssetPropertyChanged -= propertyChangedHandler;
+                }
+                else if (host.LegacyAsset != null)
+                {
+                    Asset legacyAsset = host.LegacyAsset;
+                    legacyAsset.PropertyChanged += propertyChangedHandler;
+                    lock (propertyUnsubscribers)
+                        propertyUnsubscribers[host.AssetID] = () => legacyAsset.PropertyChanged -= propertyChangedHandler;
+                }
+            }
 
             if (setupAction != null)
             {
-                asset.PropertyChanged += _ => SetupAssetAdapter(asset, setupAction, renderAdapter, pickAdapter, modelAdapter);
-                SetupAssetAdapter(asset, setupAction, renderAdapter, pickAdapter, modelAdapter);
+                SetupHostAdapter(host, setupAction, renderAdapter, pickAdapter, modelAdapter);
             }
             else
             {
                 if (modelAdapter != null)
-                    AddModelAdapter(modelAdapter, asset.game >= GameVersion.Incredibles);
+                    AddModelAdapter(modelAdapter, host.Game >= GameVersion.Incredibles);
                 if (renderAdapter != null)
                     AddRenderAdapter(renderAdapter, pickAdapter);
             }
@@ -921,27 +1040,35 @@ public class AssetRenderer : IGpuResourceOwner
             if (sceneDescriptor != null)
             {
                 lock (sceneDescriptors)
-                    sceneDescriptors[asset.assetID] = sceneDescriptor;
+                    sceneDescriptors[host.AssetID] = sceneDescriptor;
                 sceneDescriptor.OnAdded(this, archive);
             }
         });
 
-        archive.Subscriber.SubscribeToAssetRemoved((asset, isDisposing) =>
+        archive.Subscriber.SubscribeToHostRemoved((host, isDisposing) =>
         {
-            if (asset is AssetJSP jsp)
+            if (host == null)
+                return;
+
+            Action unsubscribe = null;
+            lock (propertyUnsubscribers)
+                propertyUnsubscribers.Remove(host.AssetID, out unsubscribe);
+            unsubscribe?.Invoke();
+
+            if (!host.IsEvilHopBacked && host.LegacyAsset is AssetJSP jsp)
                 RemoveJsp(jsp);
             else
-                RemoveRenderAdapter(asset.assetID);
+                RemoveRenderAdapter(host.AssetID);
 
-            if (modelAdapters.TryGetValue(asset.assetID, out var modelAdapter))
+            if (modelAdapters.TryGetValue(host.AssetID, out var modelAdapter))
                 RemoveModelAdapter(modelAdapter);
 
             ISceneDescriptor descriptor = null;
             lock (sceneDescriptors)
-                sceneDescriptors.Remove(asset.assetID, out descriptor);
+                sceneDescriptors.Remove(host.AssetID, out descriptor);
             descriptor?.OnRemoved(this, isDisposing);
 
-            GpuResources.ReleaseAsset(asset.assetID);
+            GpuResources.ReleaseAsset(host.AssetID);
         });
     }
 
@@ -1011,6 +1138,89 @@ public class AssetRenderer : IGpuResourceOwner
         return resultAsset;
     }
 
+    public bool TryGetClickedHost(SharpRenderer renderer, SharpDX.Ray ray, bool? selectionFilter, out uint assetId, out AssetHost host)
+    {
+        assetId = 0;
+        host = null;
+
+        if (!PickingMath.TryNormalizeRay(ray, out SharpDX.Ray normalizedRay))
+            return false;
+
+        bool isDrawingUI = renderer?.isDrawingUI ?? false;
+        float smallestDistance = PickingMath.GetMaxPickDistance(isDrawingUI, renderer?.Camera?.FarPlane ?? 10000f);
+        bool found = false;
+
+        foreach (IAssetPickAdapter pickAdapter in GetPickAdaptersSnapshot())
+        {
+            if (pickAdapter.TargetAsset is not AssetHost && pickAdapter.TargetAsset is not IPositionableAsset)
+                continue;
+            if (isDrawingUI && !pickAdapter.IsUIAsset)
+                continue;
+            if (selectionFilter.HasValue && selectionFilter.Value != pickAdapter.IsSelected)
+                continue;
+
+            SharpDX.BoundingBox box = pickAdapter.GetBoundingBox();
+            if (PickingMath.CanPruneBoundingBox(normalizedRay, in box, smallestDistance))
+                continue;
+
+            if (pickAdapter.GetIntersectionPosition(renderer, normalizedRay) is float distance && distance < smallestDistance)
+            {
+                smallestDistance = distance;
+                assetId = pickAdapter.AssetID;
+                host = pickAdapter.TargetAsset as AssetHost;
+                found = true;
+            }
+        }
+
+        return found;
+    }
+
+    internal bool TryResolveExportableModel(IAssetRenderAdapter renderAdapter, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName)
+    {
+        modl = null;
+        assetName = null;
+        world = Matrix.Identity;
+        skippedAssetName = null;
+
+        if (renderAdapter == null || !renderAdapter.TryGetExportableModel(this, out uint modelAssetId, out assetName, out world))
+            return false;
+
+        string fallbackName = !string.IsNullOrEmpty(assetName)
+            ? assetName
+            : GetAdapterDisplayName(renderAdapter);
+
+        if (!modelAdapters.TryGetValue(modelAssetId, out var modelAdapter))
+        {
+            skippedAssetName = fallbackName;
+            return false;
+        }
+
+        modl = modelAdapter.ResolveExportableModl(this);
+        if (modl == null)
+        {
+            skippedAssetName = fallbackName;
+            return false;
+        }
+
+        return true;
+    }
+
+    internal bool TryResolveExportableModel(AssetHost host, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName)
+    {
+        modl = null;
+        assetName = null;
+        world = Matrix.Identity;
+        skippedAssetName = null;
+
+        if (host == null)
+            return false;
+
+        if (!TryGetRenderAdapter(host.AssetID, out var renderAdapter))
+            renderAdapter = adapterFactory.CreateRenderAdapter(host, this, archiveContext ?? AssetServices.ArchiveContext);
+
+        return TryResolveExportableModel(renderAdapter, out modl, out assetName, out world, out skippedAssetName);
+    }
+
     internal bool TryResolveExportableModel(Asset v, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName)
     {
         modl = null;
@@ -1024,24 +1234,16 @@ public class AssetRenderer : IGpuResourceOwner
         if (!TryGetRenderAdapter(v.assetID, out var renderAdapter))
             renderAdapter = adapterFactory.CreateRenderAdapter(v, this, archiveContext ?? AssetServices.ArchiveContext);
 
-        if (renderAdapter == null || !renderAdapter.TryGetExportableModel(this, out uint modelAssetId, out assetName, out world))
-            return false;
-
-        if (!modelAdapters.TryGetValue(modelAssetId, out var modelAdapter))
-        {
-            skippedAssetName = string.IsNullOrEmpty(assetName) ? v.ToString() : assetName;
-            return false;
-        }
-
-        modl = modelAdapter.ResolveExportableModl(this);
-        if (modl == null)
-        {
-            skippedAssetName = string.IsNullOrEmpty(assetName) ? v.ToString() : assetName;
-            return false;
-        }
-
-        return true;
+        return TryResolveExportableModel(renderAdapter, out modl, out assetName, out world, out skippedAssetName);
     }
+
+    private static string GetAdapterDisplayName(IAssetRenderAdapter adapter) =>
+        adapter?.TargetAsset switch
+        {
+            AssetHost host => !string.IsNullOrEmpty(host.AssetName) ? host.AssetName : host.AssetID.ToString("X8"),
+            Asset asset => !string.IsNullOrEmpty(asset.assetName) ? asset.assetName : asset.ToString(),
+            _ => adapter != null ? adapter.AssetID.ToString("X8") : string.Empty
+        };
 
     public SceneExportResult ExportScene(string folderName, ExportFormatDescription format, string textureExtension, out string[] textureNames)
     {
@@ -1095,22 +1297,16 @@ public class AssetRenderer : IGpuResourceOwner
         foreach (var adapter in adapters)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (adapter.TargetAsset is not Asset v)
-            {
-                completed++;
-                progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, string.Empty));
-                continue;
-            }
-
-            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, v.assetName));
+            string displayName = GetAdapterDisplayName(adapter);
+            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, displayName));
             try
             {
-                if (!TryResolveExportableModel(v, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName))
+                if (!TryResolveExportableModel(adapter, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName))
                 {
                     if (skippedAssetName != null)
                         skippedAssets.Add(skippedAssetName);
                     completed++;
-                    progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, v.assetName));
+                    progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, displayName));
                     continue;
                 }
 
@@ -1126,12 +1322,12 @@ public class AssetRenderer : IGpuResourceOwner
             }
             catch (Exception e)
             {
-                failedAssets.Add(v.ToString());
-                warnings.Add($"Unable to export asset {v}: {e.Message}");
+                failedAssets.Add(displayName);
+                warnings.Add($"Unable to export asset {displayName}: {e.Message}");
             }
 
             completed++;
-            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, v.assetName));
+            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, displayName));
         }
 
         if (skippedAssets.Count > 0)

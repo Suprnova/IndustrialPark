@@ -120,14 +120,21 @@ public struct FrameLightingData
         return (r, g, b);
     }
 
-    public static FrameLightingData Create(AssetFOG fog, bool fogDontRender, AssetLKIT sceneLightKit, bool lightKitDontRender)
+    public static FrameLightingData Create(AssetFOG fog, bool fogDontRender, AssetLKIT sceneLightKit, bool lightKitDontRender) =>
+        Create(
+            fog != null ? SceneFogState.FromLegacy(fog) : null,
+            fogDontRender,
+            sceneLightKit != null ? SceneLightKitState.FromLegacy(sceneLightKit) : null,
+            lightKitDontRender);
+
+    public static FrameLightingData Create(SceneFogState? fog, bool fogDontRender, SceneLightKitState sceneLightKit, bool lightKitDontRender)
     {
         var snapshot = new FrameLightingData
         {
-            FogColor = fog?.FogColor.ToVector4() ?? Vector4.Zero,
+            FogColor = fog?.FogColor ?? Vector4.Zero,
             FogStart = fog?.StartDistance ?? 0f,
             FogEnd = fog?.EndDistance ?? 0f,
-            FogEnable = fog != null && !fogDontRender,
+            FogEnable = fog.HasValue && !fogDontRender,
             AmbientColor = new Vector4(0f, 0f, 0f, 1f),
             HasSceneLightKit = sceneLightKit != null,
             LightingAllowed = !lightKitDontRender && sceneLightKit != null
@@ -138,16 +145,13 @@ public struct FrameLightingData
         {
             foreach (var light in sceneLightKit.Lights)
             {
-                if (light == null)
-                    continue;
-
                 var (r, g, b) = NormalizeLightColor(light.ColorRed, light.ColorGreen, light.ColorBlue);
 
                 if (light.Type == 2)
                 {
                     if (directionalLightCount < AssetLKIT.MAX_DIRECTIONAL_LIGHTS)
                     {
-                        Vector3 dir = light.DirectionVector;
+                        Vector3 dir = light.Direction;
                         float lengthSquared = dir.LengthSquared();
                         if (lengthSquared > 0f && float.IsFinite(lengthSquared))
                         {

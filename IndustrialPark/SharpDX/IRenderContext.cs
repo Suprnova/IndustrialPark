@@ -13,6 +13,11 @@ public interface IRenderContext
     ShaderResourceView WhiteDefault { get; }
     ITextureProvider TextureProvider { get; }
     AssetFOG Fog { get; set; }
+    SceneFogState? ActiveFogState
+    {
+        get => Fog != null ? SceneFogState.FromLegacy(Fog) : null;
+        set { }
+    }
 
     SharpMesh Cone { get; }
     SharpMesh Pyramid { get; }

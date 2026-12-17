@@ -1,6 +1,11 @@
+using EvilHop.Assets;
 using IndustrialPark.Assets;
 using IndustrialPark.Undo;
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using Asset = IndustrialPark.Assets.Asset;
 
 namespace IndustrialPark.Archives;
 
@@ -11,6 +16,8 @@ public class ArchiveSubscriber
     private readonly AssetRepository assetRepository;
     private readonly LayerRepository layerRepository;
     private readonly IArchiveHost host;
+    private readonly Dictionary<uint, Action<bool>> globalTablePropertyHandlers = new();
+    private readonly Dictionary<uint, uint[]> registeredPickupTypeHashes = new();
 
     public ArchiveSubscriber(
         Archive archive,
@@ -82,9 +89,160 @@ public class ArchiveSubscriber
                 ida.Dispose();
         });
 
+        SubscribeToHostAdded(addedHost =>
+        {
+            if (addedHost == null || !addedHost.IsEvilHopBacked)
+                return;
+
+            switch (addedHost.EvilHopAsset)
+            {
+                case SoundFXAsset:
+                    EvilHopHostLookups.SetAttachPositionLookup(addedHost, attachId =>
+                        archive.TryGetHost(attachId, out AssetHost target) && EvilHopHostLookups.TryExtractWorldPosition(target, out Vector3 pos)
+                            ? pos
+                            : null);
+                    break;
+                case SoundEffectAsset:
+                    EvilHopHostLookups.SetSoundGroupRadiiLookup(addedHost, sgrpId =>
+                        archive.TryGetHost(sgrpId, out AssetHost target) && EvilHopHostLookups.TryExtractSoundGroupRadii(target, out float inner, out float outer)
+                            ? (inner, outer)
+                            : null);
+                    break;
+                case TeleportDynamicAsset:
+                    EvilHopHostLookups.SetMarkerPositionLookup(addedHost, markerId =>
+                        archive.TryGetHost(markerId, out AssetHost target) && EvilHopHostLookups.TryExtractMarkerPosition(target, out Vector3 pos)
+                            ? pos
+                            : null);
+                    break;
+                case PickupTableAsset pick:
+                    RegisterEvilHopPickGlobalEntries(addedHost, pick);
+                    break;
+                case PickupTypesAsset tpik:
+                    RegisterEvilHopTpikGlobalEntries(addedHost, tpik);
+                    break;
+                case LODTableAsset lodt:
+                    RegisterEvilHopLodtGlobalEntries(addedHost, lodt);
+                    break;
+            }
+        });
+
+        SubscribeToHostRemoved((removedHost, _) =>
+        {
+            if (removedHost == null || !removedHost.IsEvilHopBacked)
+                return;
+
+            EvilHopHostLookups.Clear(removedHost);
+
+            if (globalTablePropertyHandlers.Remove(removedHost.AssetID, out Action<bool> propertyHandler))
+                removedHost.AssetPropertyChanged -= propertyHandler;
+
+            switch (removedHost.EvilHopAsset)
+            {
+                case PickupTableAsset pick:
+                    SceneStateService.Default.UnregisterPickEntries(ToPickupTableEntries(pick));
+                    break;
+                case PickupTypesAsset tpik:
+                    UnregisterEvilHopTpikGlobalEntries(removedHost.AssetID, tpik);
+                    break;
+                case LODTableAsset lodt:
+                    SceneStateService.Default.UnregisterLodEntries(ToLodTableEntries(lodt));
+                    break;
+            }
+        });
+
         host.Display.RegisterArchiveSubscriptions(archive);
         host.Workspace.RegisterArchiveSubscriptions(archive);
     }
+
+    private void RegisterEvilHopPickGlobalEntries(AssetHost addedHost, PickupTableAsset pick)
+    {
+        SceneStateService.Default.RegisterPickEntries(ToPickupTableEntries(pick));
+        Action<bool> handler = _ => SceneStateService.Default.RegisterPickEntries(ToPickupTableEntries(pick));
+        globalTablePropertyHandlers[addedHost.AssetID] = handler;
+        addedHost.AssetPropertyChanged += handler;
+    }
+
+    private void RegisterEvilHopTpikGlobalEntries(AssetHost addedHost, PickupTypesAsset tpik)
+    {
+        ApplyEvilHopTpikEntries(addedHost.AssetID, tpik);
+        Action<bool> handler = _ => ApplyEvilHopTpikEntries(addedHost.AssetID, tpik);
+        globalTablePropertyHandlers[addedHost.AssetID] = handler;
+        addedHost.AssetPropertyChanged += handler;
+    }
+
+    private void ApplyEvilHopTpikEntries(uint hostAssetId, PickupTypesAsset tpik)
+    {
+        AssetTPIK.tpikEntries.Clear();
+        if (tpik?.Entries == null || tpik.Entries.Count == 0)
+        {
+            registeredPickupTypeHashes[hostAssetId] = Array.Empty<uint>();
+            return;
+        }
+
+        uint[] hashes = new uint[tpik.Entries.Count];
+        for (int i = 0; i < tpik.Entries.Count; i++)
+        {
+            PickupTypesAsset.Entry entry = tpik.Entries[i];
+            uint hash = entry.TypeHash.Value;
+            hashes[i] = hash;
+            AssetTPIK.tpikEntries[hash] = new EntryTPIK
+            {
+                PickupHash = hash,
+                Model = entry.ModelId.Value,
+                PulseModel = entry.PulseModelId.Value,
+                PulseTime = entry.PulseTime,
+                PulseAddScale = entry.PulseAddScale,
+                PulseMoveDown = entry.PulseMoveDown,
+                ColorRed = entry.ColorMultiplier.R,
+                ColorGreen = entry.ColorMultiplier.G,
+                ColorBlue = entry.ColorMultiplier.B,
+                Color = (uint)entry.Color,
+                FlyingSoundGroup = entry.FlyingSoundGroupId.Value,
+                PickupSoundGroup = entry.UsedSoundGroupId.Value,
+                DeniedSoundGroup = entry.CantUseSoundGroupId.Value,
+                HealthValue = entry.HealthGain,
+                PowerValue = entry.PowerGain,
+                SaveFlag = entry.SaveFlag,
+                BInitialized = (byte)entry.Initialized
+            };
+        }
+
+        registeredPickupTypeHashes[hostAssetId] = hashes;
+    }
+
+    private void UnregisterEvilHopTpikGlobalEntries(uint hostAssetId, PickupTypesAsset tpik)
+    {
+        if (registeredPickupTypeHashes.Remove(hostAssetId, out uint[] hashes))
+        {
+            foreach (uint hash in hashes)
+                AssetTPIK.tpikEntries.Remove(hash);
+            return;
+        }
+
+        if (tpik?.Entries == null)
+            return;
+
+        foreach (PickupTypesAsset.Entry entry in tpik.Entries)
+            AssetTPIK.tpikEntries.Remove(entry.TypeHash.Value);
+    }
+
+    private void RegisterEvilHopLodtGlobalEntries(AssetHost addedHost, LODTableAsset lodt)
+    {
+        SceneStateService.Default.RegisterLodEntries(ToLodTableEntries(lodt));
+        Action<bool> handler = _ => SceneStateService.Default.RegisterLodEntries(ToLodTableEntries(lodt));
+        globalTablePropertyHandlers[addedHost.AssetID] = handler;
+        addedHost.AssetPropertyChanged += handler;
+    }
+
+    internal static IEnumerable<PickupTableEntry> ToPickupTableEntries(PickupTableAsset pick) =>
+        pick?.Entries == null
+            ? Array.Empty<PickupTableEntry>()
+            : pick.Entries.Select(e => new PickupTableEntry(e.PickupHash, e.ModelId.Value));
+
+    internal static IEnumerable<LodTableEntry> ToLodTableEntries(LODTableAsset lodt) =>
+        lodt?.Entries == null
+            ? Array.Empty<LodTableEntry>()
+            : lodt.Entries.Select(e => new LodTableEntry(e.BaseModelId.Value, e.NoRenderDistance));
 
     public void SetupUndoBuffer(object owner, IUndoTransactionHost undoHost)
     {

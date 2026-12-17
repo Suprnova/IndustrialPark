@@ -1,0 +1,204 @@
+using EvilHop.Assets;
+using IndustrialPark.Assets;
+using System;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+
+namespace IndustrialPark.Archives;
+
+public static class EvilHopHostLookups
+{
+    private sealed class HostLookupState
+    {
+        public Func<uint, Vector3?> AttachPositionLookup;
+        public Func<uint, (float InnerRadius, float OuterRadius)?> SoundGroupRadiiLookup;
+        public Func<uint, Vector3?> MarkerPositionLookup;
+    }
+
+    private static readonly ConditionalWeakTable<AssetHost, HostLookupState> States = new();
+
+    public static void SetAttachPositionLookup(AssetHost host, Func<uint, Vector3?> lookup)
+    {
+        if (host == null)
+            return;
+
+        States.GetOrCreateValue(host).AttachPositionLookup = lookup;
+    }
+
+    public static bool TryGetAttachPosition(AssetHost host, uint attachId, out Vector3 position)
+    {
+        position = default;
+        if (host == null || attachId == 0)
+            return false;
+
+        if (!States.TryGetValue(host, out HostLookupState state) || state.AttachPositionLookup == null)
+            return false;
+
+        Vector3? resolved = state.AttachPositionLookup(attachId);
+        if (!resolved.HasValue)
+            return false;
+
+        position = resolved.Value;
+        return true;
+    }
+
+    public static void SetSoundGroupRadiiLookup(AssetHost host, Func<uint, (float InnerRadius, float OuterRadius)?> lookup)
+    {
+        if (host == null)
+            return;
+
+        States.GetOrCreateValue(host).SoundGroupRadiiLookup = lookup;
+    }
+
+    public static bool TryGetSoundGroupRadii(AssetHost host, uint soundGroupId, out float innerRadius, out float outerRadius)
+    {
+        innerRadius = 0f;
+        outerRadius = 0f;
+        if (host == null || soundGroupId == 0)
+            return false;
+
+        if (!States.TryGetValue(host, out HostLookupState state) || state.SoundGroupRadiiLookup == null)
+            return false;
+
+        (float InnerRadius, float OuterRadius)? resolved = state.SoundGroupRadiiLookup(soundGroupId);
+        if (!resolved.HasValue)
+            return false;
+
+        innerRadius = resolved.Value.InnerRadius;
+        outerRadius = resolved.Value.OuterRadius;
+        return true;
+    }
+
+    public static void SetMarkerPositionLookup(AssetHost host, Func<uint, Vector3?> lookup)
+    {
+        if (host == null)
+            return;
+
+        States.GetOrCreateValue(host).MarkerPositionLookup = lookup;
+    }
+
+    public static bool TryGetMarkerPosition(AssetHost host, uint markerId, out Vector3 position)
+    {
+        position = default;
+        if (host == null || markerId == 0)
+            return false;
+
+        if (!States.TryGetValue(host, out HostLookupState state) || state.MarkerPositionLookup == null)
+            return false;
+
+        Vector3? resolved = state.MarkerPositionLookup(markerId);
+        if (!resolved.HasValue)
+            return false;
+
+        position = resolved.Value;
+        return true;
+    }
+
+    public static void Clear(AssetHost host)
+    {
+        if (host != null)
+            States.Remove(host);
+    }
+
+    public static bool TryExtractWorldPosition(AssetHost host, out Vector3 position)
+    {
+        position = default;
+        if (host == null)
+            return false;
+
+        if (host.IsEvilHopBacked)
+        {
+            switch (host.EvilHopAsset)
+            {
+                case EvilHop.Assets.EntityAsset entity:
+                    position = entity.Position;
+                    return true;
+                case MarkerAsset marker:
+                    position = marker.Position;
+                    return true;
+                case MovePointAsset movePoint:
+                    position = movePoint.Position;
+                    return true;
+                case CameraAsset camera:
+                    position = camera.Position;
+                    return true;
+                case LightAsset light:
+                    position = light.Position;
+                    return true;
+                case SoundFXAsset sfx:
+                    position = sfx.Position;
+                    return true;
+                case SoundEffectAsset sdfx:
+                    position = sdfx.Position;
+                    return true;
+                case DuplicatorAsset duplicator:
+                    position = duplicator.Template.Position;
+                    return true;
+                case EnemySBDynamicAsset enemy:
+                    position = enemy.Position;
+                    return true;
+                case PointerDynamicAsset pointer:
+                    position = pointer.Position;
+                    return true;
+                case RingDynamicAsset ring:
+                    position = ring.Physical.Location;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        if (host.LegacyAsset is IClickableAsset clickable)
+        {
+            position = new Vector3(clickable.PositionX, clickable.PositionY, clickable.PositionZ);
+            return true;
+        }
+
+        return false;
+    }
+
+    public static bool TryExtractSoundGroupRadii(AssetHost host, out float innerRadius, out float outerRadius)
+    {
+        innerRadius = 0f;
+        outerRadius = 0f;
+        if (host == null)
+            return false;
+
+        if (host.IsEvilHopBacked && host.EvilHopAsset is SoundGroupAsset sgrp)
+        {
+            innerRadius = sgrp.InnerRadius;
+            outerRadius = sgrp.OuterRadius;
+            return true;
+        }
+
+        if (host.LegacyAsset is AssetSGRP legacySgrp)
+        {
+            innerRadius = legacySgrp.InnerRadius;
+            outerRadius = legacySgrp.OuterRadius;
+            return true;
+        }
+
+        return false;
+    }
+
+    public static bool TryExtractMarkerPosition(AssetHost host, out Vector3 position)
+    {
+        position = default;
+        if (host == null)
+            return false;
+
+        if (host.IsEvilHopBacked && host.EvilHopAsset is MarkerAsset marker)
+        {
+            position = marker.Position;
+            return true;
+        }
+
+        if (host.LegacyAsset is AssetMRKR legacyMarker)
+        {
+            position = new Vector3(legacyMarker.PositionX, legacyMarker.PositionY, legacyMarker.PositionZ);
+            return true;
+        }
+
+        return false;
+    }
+}

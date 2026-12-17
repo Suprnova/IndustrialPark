@@ -145,6 +145,20 @@ public sealed class AssetVisibilityState : IAssetVisibilityRegistry
         return IsHidden(kind);
     }
 
+    public bool IsHidden(AssetHost host)
+    {
+        if (host == null)
+            return false;
+
+        if (host.AssetType == AssetType.Fog)
+            return FogHidden;
+
+        if (host.AssetType == AssetType.LightKit)
+            return LightKitHidden;
+
+        return IsHidden(host.AssetKind);
+    }
+
     public bool IsVisible(AssetKind assetKind) => !IsHidden(assetKind);
 
     public void SetHidden(AssetKind assetKind, bool hidden)
