@@ -302,7 +302,7 @@ public static class AssetMetadataRegistration
     {
         // Core ID types mapped to HexUIntTypeConverter & AssetIDEditor in the UI descriptor layer
         registry.RegisterType(typeof(AssetID), typeof(HexUIntTypeConverter), typeof(AssetIDEditor), typeof(UITypeEditor));
-        registry.RegisterType(typeof(AssetId), typeof(HexUIntTypeConverter), typeof(AssetIDEditor), typeof(UITypeEditor));
+        registry.RegisterType(typeof(AssetId), typeof(AssetIdHexUIntTypeConverter), typeof(AssetIDEditor), typeof(UITypeEditor));
 
         // GenericAssetDataContainer
         registry.RegisterType(typeof(GenericAssetDataContainer), typeof(ExpandableObjectConverter));

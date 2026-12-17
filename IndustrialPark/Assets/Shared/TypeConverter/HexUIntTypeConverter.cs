@@ -74,4 +74,15 @@ namespace IndustrialPark.Assets
             return context != null ? context.GetAssetName(value) : $"0x{(uint)value:X8}";
         }
     }
+
+    public class AssetIdHexUIntTypeConverter : HexUIntTypeConverter
+    {
+        public override object ConvertFrom(ITypeDescriptorContext context, CultureInfo culture, object value)
+        {
+            object converted = base.ConvertFrom(context, culture, value);
+            if (converted is AssetID assetID)
+                return new AssetId((uint)assetID);
+            return converted;
+        }
+    }
 }

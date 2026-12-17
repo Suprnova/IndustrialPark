@@ -941,7 +941,7 @@ public class SharpRenderer : IRenderContext, IDisposable
 #endif
 
         if (!AssetFOG.DontRender && Fog != null)
-            Camera.FarPlane = (float)Fog.EndDistance;
+            Camera.FarPlane = SharpCamera.ClampFarPlane((float)Fog.EndDistance);
 
         frameLighting = FrameLightingData.Create(Fog, AssetFOG.DontRender, AssetLKIT.SceneLightKit, AssetLKIT.DontRender);
         frameBuffer.UpdateValue(frameLighting.ToFrameRenderData());

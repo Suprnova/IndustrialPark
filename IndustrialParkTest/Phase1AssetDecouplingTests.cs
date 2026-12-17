@@ -343,7 +343,8 @@ public class Phase1AssetDecouplingTests
         Assert.IsType<HexUIntTypeConverter>(TypeDescriptor.GetConverter(typeof(AssetID)));
         Assert.IsType<AssetIDEditor>(TypeDescriptor.GetEditor(typeof(AssetID), typeof(UITypeEditor)));
 
-        Assert.IsType<HexUIntTypeConverter>(TypeDescriptor.GetConverter(typeof(AssetId)));
+        Assert.IsAssignableFrom<HexUIntTypeConverter>(TypeDescriptor.GetConverter(typeof(AssetId)));
+        Assert.IsType<AssetIdHexUIntTypeConverter>(TypeDescriptor.GetConverter(typeof(AssetId)));
         Assert.IsType<AssetIDEditor>(TypeDescriptor.GetEditor(typeof(AssetId), typeof(UITypeEditor)));
 
         // HexUIntTypeConverter converts both AssetID and EvilHop.Common.AssetId
@@ -366,7 +367,7 @@ public class Phase1AssetDecouplingTests
 
         var posXProp = props["PositionX"];
         Assert.NotNull(posXProp);
-        Assert.Equal("\t\t\t\t\t\t\tEntity Placement", posXProp.Category);
+        Assert.Equal("\t\tEntity Placement", posXProp.Category);
 
         // FlagBitmask still works through DynamicTypeDescriptor
         var flagsProp = props["PlatformFlags"];

@@ -110,6 +110,9 @@ namespace IndustrialPark
 
         private void NumericFOV_ValueChanged(object sender, EventArgs e)
         {
+            if (ProgramIsUpdatingValues)
+                return;
+
             if (NumericFOV.Value < 1)
                 NumericFOV.Value = 1;
             Program.Renderer.Camera.FieldOfView = MathUtil.DegreesToRadians((float)NumericFOV.Value);
@@ -154,28 +157,33 @@ namespace IndustrialPark
             }
 
             ProgramIsUpdatingValues = true;
-            NumericFOV.Value = (decimal)MathUtil.RadiansToDegrees(camera.FieldOfView);
-            NumericDrawD.Value = (decimal)camera.FarPlane;
-            NumericInterval.Value = (decimal)camera.Speed;
-            NumericIntervalRotation.Value = (decimal)camera.SpeedRot;
-            NumericCameraX.Value = (decimal)camera.Position.X;
-            NumericCameraY.Value = (decimal)camera.Position.Y;
-            NumericCameraZ.Value = (decimal)camera.Position.Z;
-
-            NumericCameraYaw.Value = (decimal)camera.Yaw;
-            NumericCameraPitch.Value = (decimal)camera.Pitch;
-            NumericCameraRoll.Value = (decimal)camera.Roll;
-
-            var gizmoManager = Program.MainForm?.gizmoManager;
-            if (gizmoManager != null)
+            try
             {
-                numericGridX.Value = (decimal)gizmoManager.Grid.X;
-                numericGridY.Value = (decimal)gizmoManager.Grid.Y;
-                numericGridZ.Value = (decimal)gizmoManager.Grid.Z;
-            }
+                NumericFOV.Value = ViewConfigValueMapper.MapFieldOfViewDegrees(camera.FieldOfView, NumericFOV.Minimum, NumericFOV.Maximum);
+                NumericDrawD.Value = ViewConfigValueMapper.MapDrawDistance(camera.FarPlane, NumericDrawD.Minimum, NumericDrawD.Maximum);
+                NumericInterval.Value = ViewConfigValueMapper.ToClampedDecimal(camera.Speed, NumericInterval.Minimum, NumericInterval.Maximum, SharpCamera.DEFAULT_SPEED);
+                NumericIntervalRotation.Value = ViewConfigValueMapper.ToClampedDecimal(camera.SpeedRot, NumericIntervalRotation.Minimum, NumericIntervalRotation.Maximum, SharpCamera.DEFAULT_SPEED_ROT);
+                NumericCameraX.Value = ViewConfigValueMapper.ToClampedDecimal(camera.Position.X, NumericCameraX.Minimum, NumericCameraX.Maximum, 0f);
+                NumericCameraY.Value = ViewConfigValueMapper.ToClampedDecimal(camera.Position.Y, NumericCameraY.Minimum, NumericCameraY.Maximum, 0f);
+                NumericCameraZ.Value = ViewConfigValueMapper.ToClampedDecimal(camera.Position.Z, NumericCameraZ.Minimum, NumericCameraZ.Maximum, 0f);
 
-            ProgramIsUpdatingValues = false;
-            _invalidCameraValues = false;
+                NumericCameraYaw.Value = ViewConfigValueMapper.ToClampedDecimal(camera.Yaw, NumericCameraYaw.Minimum, NumericCameraYaw.Maximum, 0f);
+                NumericCameraPitch.Value = ViewConfigValueMapper.ToClampedDecimal(camera.Pitch, NumericCameraPitch.Minimum, NumericCameraPitch.Maximum, 0f);
+                NumericCameraRoll.Value = ViewConfigValueMapper.ToClampedDecimal(camera.Roll, NumericCameraRoll.Minimum, NumericCameraRoll.Maximum, 0f);
+
+                var gizmoManager = Program.MainForm?.gizmoManager;
+                if (gizmoManager != null)
+                {
+                    numericGridX.Value = ViewConfigValueMapper.MapGridSize(gizmoManager.Grid.X, numericGridX.Minimum, numericGridX.Maximum);
+                    numericGridY.Value = ViewConfigValueMapper.MapGridSize(gizmoManager.Grid.Y, numericGridY.Minimum, numericGridY.Maximum);
+                    numericGridZ.Value = ViewConfigValueMapper.MapGridSize(gizmoManager.Grid.Z, numericGridZ.Minimum, numericGridZ.Maximum);
+                }
+            }
+            finally
+            {
+                ProgramIsUpdatingValues = false;
+                _invalidCameraValues = false;
+            }
         }
 
         private void buttonViewControls_Click(object sender, EventArgs e)

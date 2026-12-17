@@ -8,7 +8,17 @@ public class SharpCamera
 {
     public const float DEFAULT_FOV = 60f;
     public const float DEFAULT_FAR_PLANE = 10000f;
+    public const float MIN_FAR_PLANE = 1f;
+    public const float MAX_FAR_PLANE = 1000000f;
     public const float DEFAULT_NEAR_PLANE = 0.1f;
+
+    public static float ClampFarPlane(float distance)
+    {
+        if (!float.IsFinite(distance))
+            return DEFAULT_FAR_PLANE;
+
+        return Math.Clamp(distance, MIN_FAR_PLANE, MAX_FAR_PLANE);
+    }
 
     public const float MAX_PITCH = 89.99f;
 
@@ -234,11 +244,26 @@ public class SharpCamera
     public override string ToString() => string.Format("Position: [{0:0.0000}, {1:0.0000}, {2:0.0000}] Rotation: [{3:0.0000}, {4:0.0000}, {5:0.0000}]",
             Position.X, Position.Y, Position.Z, Yaw, Pitch, Roll);
 
+    private static bool IsFinite(Vector3 v) =>
+        float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+
+    private static Vector3 SanitizeFinite(Vector3 v) =>
+        new(
+            float.IsFinite(v.X) ? v.X : 0f,
+            float.IsFinite(v.Y) ? v.Y : 0f,
+            float.IsFinite(v.Z) ? v.Z : 0f);
+
     private void SetCameraRotationFromVectors()
     {
         _pitch = MathUtil.RadiansToDegrees((float)Math.Asin(Math.Clamp(Forward.Y, -1f, 1f)));
+        if (!float.IsFinite(_pitch))
+            _pitch = 0f;
+
         _yaw = 270f - MathUtil.RadiansToDegrees((float)Math.Atan2(Forward.Z, Forward.X));
         _yaw %= 360f;
+        if (!float.IsFinite(_yaw))
+            _yaw = 0f;
+
         Matrix yawPitch = Matrix.RotationYawPitchRoll(
             MathUtil.DegreesToRadians(_yaw),
             MathUtil.DegreesToRadians(_pitch),
@@ -249,14 +274,42 @@ public class SharpCamera
                 Vector3.Dot(Forward, Vector3.Cross(Up, expectedUp)),
                 Vector3.Dot(expectedUp, Up)));
         _roll %= 360f;
+        if (!float.IsFinite(_roll))
+            _roll = 0f;
     }
 
     public void SetPositionCamera(AssetCAM cam)
     {
-        Position = new Vector3(cam.PositionX, cam.PositionY, cam.PositionZ);
-        Forward = new Vector3(cam.NormalizedForwardX, cam.NormalizedForwardY, cam.NormalizedForwardZ);
-        Up = new Vector3(cam.NormalizedUpX, cam.NormalizedUpY, cam.NormalizedUpZ);
-        Right = Vector3.Normalize(Vector3.Cross(Forward, Up));
+        ArgumentNullException.ThrowIfNull(cam);
+
+        const float minLengthSquared = 1e-12f;
+
+        Position = SanitizeFinite(new Vector3(cam.PositionX, cam.PositionY, cam.PositionZ));
+
+        Vector3 forward = new(cam.NormalizedForwardX, cam.NormalizedForwardY, cam.NormalizedForwardZ);
+        if (!IsFinite(forward) || forward.LengthSquared() < minLengthSquared)
+            forward = Vector3.ForwardRH;
+        else
+            forward = Vector3.Normalize(forward);
+
+        Vector3 up = new(cam.NormalizedUpX, cam.NormalizedUpY, cam.NormalizedUpZ);
+        if (!IsFinite(up) || up.LengthSquared() < minLengthSquared)
+            up = Vector3.Up;
+        else
+            up = Vector3.Normalize(up);
+
+        Vector3 right = Vector3.Cross(forward, up);
+        if (!IsFinite(right) || right.LengthSquared() < minLengthSquared)
+        {
+            Vector3 fallbackUp = MathF.Abs(Vector3.Dot(forward, Vector3.Up)) < 0.999f
+                ? Vector3.Up
+                : Vector3.UnitZ;
+            right = Vector3.Cross(forward, fallbackUp);
+        }
+
+        Forward = forward;
+        Right = Vector3.Normalize(right);
+        Up = Vector3.Normalize(Vector3.Cross(Right, Forward));
         SetCameraRotationFromVectors();
         _rotationDirty = false;
         RaiseCameraChangedEvent();
