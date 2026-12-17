@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System;
@@ -14,7 +14,7 @@ namespace IndustrialPark.Assets
         Cylinder_DoesntWork = 3,
     }
 
-    public class AssetVOLU : BaseAsset, IRenderableAsset, IClickableAsset
+    public class AssetVOLU : BaseAsset, IPositionableAsset
     {
         private const string categoryName = "Volume";
 
@@ -210,25 +210,6 @@ namespace IndustrialPark.Assets
         public AssetSingle PositionY { get => VolumeShape.CenterY; set => VolumeShape.CenterY = value; }
         [Browsable(false)]
         public AssetSingle PositionZ { get => VolumeShape.CenterZ; set => VolumeShape.CenterZ = value; }
-
-        [Browsable(false)]
-        public bool SpecialBlendMode(SharpRenderer renderer) => true;
-
-        public static bool dontRender = false;
-
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
-        {
-            if (!ShouldDraw(renderer))
-                return null;
-
-            return VolumeShape.GetIntersectionPosition(renderer, ray);
-        }
-
-        public BoundingBox GetBoundingBox() => VolumeShape.GetBoundingBox();
-        public void CalculateTransformation(SharpRenderer renderer) => VolumeShape.CalculateTransformation(renderer);
-        public float GetDistanceFrom(Vector3 position) => VolumeShape.GetDistanceFrom(position);
-        public bool ShouldDraw(SharpRenderer renderer) => VolumeShape.ShouldDraw(renderer, isSelected, dontRender, isInvisible);
-        public void Draw(SharpRenderer renderer) => VolumeShape.Draw(renderer, isSelected);
 
         public void ApplyScale(Vector3 factor, float singleFactor)
         {

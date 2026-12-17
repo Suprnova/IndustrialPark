@@ -189,7 +189,8 @@ public static class ArchiveModelTransformer
         int count = 0;
 
         foreach (var archive in host.Workspace.OpenArchives)
-            if (archive != null && archive.TryGetAsset(modelAssetId, out Asset asset) && asset is IAssetWithModel)
+            if (archive != null && archive.TryGetAsset(modelAssetId, out Asset asset) &&
+                (asset is AssetMODL || asset is AssetMINF || asset is IAssetWithModel))
             {
                 bsmc = (archive, asset);
                 count++;
@@ -225,7 +226,12 @@ public static class ArchiveModelTransformer
             var layerIndex = archive.GetLayerFromAssetID(model.assetID);
 
             var newModel = archive.AddNewAsset(record, layerIndex);
-            ((IAssetWithModel)newModel).ApplyScale(scale);
+            if (newModel is AssetMODL modl)
+                modl.ApplyScale(scale);
+            else if (newModel is AssetMINF minf)
+                minf.ApplyScale(scale);
+            else if (newModel is IAssetWithModel withModel)
+                withModel.ApplyScale(scale);
         }
 
         return newAssetId;

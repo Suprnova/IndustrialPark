@@ -51,9 +51,9 @@ public sealed class WidgetMeshRenderer : IDisposable
 
     private DefaultRenderData _renderData;
 
-    public void LoadModels(SharpDevice device)
+    public void LoadModels(SharpDevice device, GpuResourceRegistry gpuResources = null)
     {
-        DisposeModels();
+        DisposeModels(gpuResources);
         try
         {
             Cube = CreateShapeMesh(device, WidgetShapes.Box(), out CubeVertices, out CubeTriangles, out _cubeWireframe);
@@ -69,11 +69,15 @@ public sealed class WidgetMeshRenderer : IDisposable
             CreateBoundingBoxMesh(device);
 #endif
             GizmoVertexBuffer = SharpDX.Direct3D11.Buffer.Create(device.Device, BindFlags.VertexBuffer, [Vector3.Zero, Vector3.ForwardLH]);
-            CamVertexBuffer = SharpDX.Direct3D11.Buffer.Create(device.Device, BindFlags.VertexBuffer, [Vector3.Zero, Vector3.Up * 0.8f]);
+            var camBuffer = SharpDX.Direct3D11.Buffer.Create(device.Device, BindFlags.VertexBuffer, [Vector3.Zero, Vector3.Up * 0.8f]);
+            if (gpuResources != null)
+                gpuResources.SetSharedBuffer(GpuResourceRegistry.CameraLineBufferKey, camBuffer);
+            else
+                CamVertexBuffer = camBuffer;
         }
         catch
         {
-            DisposeModels();
+            DisposeModels(gpuResources);
             throw;
         }
     }
@@ -332,10 +336,12 @@ public sealed class WidgetMeshRenderer : IDisposable
         renderer.device.DeviceContext.Draw(vertexCount, 0);
     }
 
-    public void DisposeModels()
+    public void DisposeModels(GpuResourceRegistry gpuResources = null)
     {
         GizmoVertexBuffer?.Dispose();
         GizmoVertexBuffer = null;
+        if (gpuResources != null)
+            gpuResources.ReleaseSharedBuffer(GpuResourceRegistry.CameraLineBufferKey);
         CamVertexBuffer?.Dispose();
         CamVertexBuffer = null;
 

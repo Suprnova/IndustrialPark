@@ -14,7 +14,7 @@ public sealed class GizmoDragSession
     private readonly List<IScalableAsset> currentlyScaling = [];
     private readonly List<Asset> currentlyMovingBoxes = [];
     private readonly List<AssetCAM> currentlyRotatingCameras = [];
-    private readonly List<IRenderableAsset> dragDependentAssets = [];
+    private readonly List<Asset> dragDependentAssets = [];
     private readonly HashSet<uint> dragMovedAssetIDs = [];
     private readonly HashSet<uint> dragMovedMarkerIDs = [];
 
@@ -36,7 +36,7 @@ public sealed class GizmoDragSession
     public IReadOnlyList<IScalableAsset> CurrentlyScaling => currentlyScaling;
     public IReadOnlyList<Asset> CurrentlyMovingBoxes => currentlyMovingBoxes;
     public IReadOnlyList<AssetCAM> CurrentlyRotatingCameras => currentlyRotatingCameras;
-    public IReadOnlyList<IRenderableAsset> DragDependentAssets => dragDependentAssets;
+    public IReadOnlyList<Asset> DragDependentAssets => dragDependentAssets;
 
     public IReadOnlyDictionary<uint, Vector3> OriginalPositions => originalPositions;
     public IReadOnlyDictionary<uint, (Vector3 Maximum, Vector3 Minimum)> OriginalBoxBounds => originalBoxBounds;
@@ -46,7 +46,7 @@ public sealed class GizmoDragSession
         GizmoMode mode,
         GizmoBase gizmo,
         GizmoPlacementCalculator placement,
-        Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<IRenderableAsset>> collectDependentAssets = null,
+        Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<Asset>> collectDependentAssets = null,
         Func<IEnumerable<IArchiveSession>> getArchiveSessions = null)
     {
         if (gizmo == null || placement == null)
@@ -279,7 +279,7 @@ public sealed class GizmoDragSession
     }
 
     private void CaptureDragDependentAssets(
-        Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<IRenderableAsset>> collectDependentAssets,
+        Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<Asset>> collectDependentAssets,
         Func<IEnumerable<IArchiveSession>> getArchiveSessions)
     {
         dragDependentAssets.Clear();

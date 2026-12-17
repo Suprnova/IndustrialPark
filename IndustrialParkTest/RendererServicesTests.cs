@@ -146,68 +146,62 @@ public class RendererServicesTests
     [Fact]
     public void AssetRenderer_AddToRenderableLightKits_NormalizesCopyWithoutMutatingAsset()
     {
-        var originalSceneLightKit = AssetLKIT.SceneLightKit;
-        try
-        {
-            var assetRenderer = new AssetRenderer();
-            var lkit = (AssetLKIT)RuntimeHelpers.GetUninitializedObject(typeof(AssetLKIT));
-            lkit.Lights =
-            [
-                new LightKitLight
-                {
-                    Type = 2,
-                    ColorRed = 2.0f,
-                    ColorGreen = 1.0f,
-                    ColorBlue = 0.5f,
-                    ColorAlpha = 1.0f,
-                    Direction_X = 0f,
-                    Direction_Y = -1f,
-                    Direction_Z = 0f,
-                },
-                new LightKitLight
-                {
-                    Type = 1,
-                    ColorRed = 4.0f,
-                    ColorGreen = 2.0f,
-                    ColorBlue = 0.0f,
-                    ColorAlpha = 0.5f,
-                },
-            ];
+        var assetRenderer = new AssetRenderer();
+        var lkit = (AssetLKIT)RuntimeHelpers.GetUninitializedObject(typeof(AssetLKIT));
+        lkit.Lights =
+        [
+            new LightKitLight
+            {
+                Type = 2,
+                ColorRed = 2.0f,
+                ColorGreen = 1.0f,
+                ColorBlue = 0.5f,
+                ColorAlpha = 1.0f,
+                Direction_X = 0f,
+                Direction_Y = -1f,
+                Direction_Z = 0f,
+            },
+            new LightKitLight
+            {
+                Type = 1,
+                ColorRed = 4.0f,
+                ColorGreen = 2.0f,
+                ColorBlue = 0.0f,
+                ColorAlpha = 0.5f,
+            },
+        ];
 
-            assetRenderer.AddToRenderableLightKits(lkit);
+        assetRenderer.AddToRenderableLightKits(lkit);
+        Assert.Same(lkit, assetRenderer.SceneState.SceneLightKit);
 
-            // Original asset data must remain untouched!
-            Assert.Equal(2.0f, (float)lkit.Lights[0].ColorRed, precision: 5);
-            Assert.Equal(1.0f, (float)lkit.Lights[0].ColorGreen, precision: 5);
-            Assert.Equal(0.5f, (float)lkit.Lights[0].ColorBlue, precision: 5);
-            Assert.Equal(4.0f, (float)lkit.Lights[1].ColorRed, precision: 5);
-            Assert.Equal(2.0f, (float)lkit.Lights[1].ColorGreen, precision: 5);
+        // Original asset data must remain untouched!
+        Assert.Equal(2.0f, (float)lkit.Lights[0].ColorRed, precision: 5);
+        Assert.Equal(1.0f, (float)lkit.Lights[0].ColorGreen, precision: 5);
+        Assert.Equal(0.5f, (float)lkit.Lights[0].ColorBlue, precision: 5);
+        Assert.Equal(4.0f, (float)lkit.Lights[1].ColorRed, precision: 5);
+        Assert.Equal(2.0f, (float)lkit.Lights[1].ColorGreen, precision: 5);
 
-            // Renderer-side normalized copy has RGB scaled into [0, 1]
-            var normalized = assetRenderer.GetNormalizedLights(lkit);
-            Assert.Equal(2, normalized.Count);
-            Assert.Equal(1.0f, (float)normalized[0].ColorRed, precision: 5);
-            Assert.Equal(0.5f, (float)normalized[0].ColorGreen, precision: 5);
-            Assert.Equal(0.25f, (float)normalized[0].ColorBlue, precision: 5);
-            Assert.Equal(1.0f, (float)normalized[1].ColorRed, precision: 5);
-            Assert.Equal(0.5f, (float)normalized[1].ColorGreen, precision: 5);
-            Assert.Equal(0.0f, (float)normalized[1].ColorBlue, precision: 5);
+        // Renderer-side normalized copy has RGB scaled into [0, 1]
+        var normalized = assetRenderer.GetNormalizedLights(lkit);
+        Assert.Equal(2, normalized.Count);
+        Assert.Equal(1.0f, (float)normalized[0].ColorRed, precision: 5);
+        Assert.Equal(0.5f, (float)normalized[0].ColorGreen, precision: 5);
+        Assert.Equal(0.25f, (float)normalized[0].ColorBlue, precision: 5);
+        Assert.Equal(1.0f, (float)normalized[1].ColorRed, precision: 5);
+        Assert.Equal(0.5f, (float)normalized[1].ColorGreen, precision: 5);
+        Assert.Equal(0.0f, (float)normalized[1].ColorBlue, precision: 5);
 
-            // FrameLightingData.Create also produces normalized lighting without mutating AssetLKIT
-            FrameLightingData frameLighting = FrameLightingData.Create(null, fogDontRender: true, lkit, lightKitDontRender: false);
-            Assert.Equal(1, frameLighting.DirectionalLightCount);
-            Assert.Equal(0.5f, frameLighting.AmbientColor.X, precision: 4);
-            Assert.Equal(0.25f, frameLighting.AmbientColor.Y, precision: 4);
-            Assert.Equal(0.0f, frameLighting.AmbientColor.Z, precision: 4);
-            Assert.Equal(4.0f, (float)lkit.Lights[1].ColorRed, precision: 5);
+        // FrameLightingData.Create also produces normalized lighting without mutating AssetLKIT
+        FrameLightingData frameLighting = FrameLightingData.Create(null, fogDontRender: true, lkit, lightKitDontRender: false);
+        Assert.Equal(1, frameLighting.DirectionalLightCount);
+        Assert.Equal(0.5f, frameLighting.AmbientColor.X, precision: 4);
+        Assert.Equal(0.25f, frameLighting.AmbientColor.Y, precision: 4);
+        Assert.Equal(0.0f, frameLighting.AmbientColor.Z, precision: 4);
+        Assert.Equal(4.0f, (float)lkit.Lights[1].ColorRed, precision: 5);
 
-            assetRenderer.RemoveFromRenderableLightKits(lkit);
-            Assert.Empty(assetRenderer.GetNormalizedLights(lkit));
-        }
-        finally
-        {
-            AssetLKIT.SceneLightKit = originalSceneLightKit;
-        }
+        assetRenderer.RemoveFromRenderableLightKits(lkit);
+        Assert.Null(assetRenderer.SceneState.SceneLightKit);
+        Assert.Empty(assetRenderer.GetNormalizedLights(lkit));
     }
 
     [Fact]

@@ -18,8 +18,6 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID Checkpoint { get; set; }
 
-        public static bool dontRender = false;
-        protected override bool DontRender => dontRender;
 
         public DynaCameraPreset(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CameraPreset, reader)
         {
@@ -45,10 +43,7 @@ namespace IndustrialPark.Assets
             writer.Write(_roll);
         }
 
-        protected override List<Vector3> vertexSource(SharpRenderer renderer) => renderer.pyramidVertices;
 
-        protected override List<RenderWareFile.Triangle> triangleSource(SharpRenderer renderer) => renderer.pyramidTriangles;
 
-        public override void Draw(SharpRenderer renderer) => renderer.DrawPyramid(world, isSelected);
     }
 }

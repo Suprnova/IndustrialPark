@@ -55,28 +55,4 @@ public class DynaGObjectFreezableObject : RenderableDynaBase
         writer.Write(TimeToFreeze);
         writer.Write(IceScaleMin);
     }
-
-    public static bool dontRender = false;
-
-    protected override bool DontRender => dontRender;
-
-    protected override List<Vector3> vertexSource(SharpRenderer renderer)
-    {
-        var model = renderer.Assets.GetModelFromRenderingDictionary(Model);
-        return model?.vertexListG ?? renderer.cubeVertices;
-    }
-
-    protected override List<RenderWareFile.Triangle> triangleSource(SharpRenderer renderer)
-    {
-        var model = renderer.Assets.GetModelFromRenderingDictionary(Model);
-        return model?.triangleList ?? renderer.cubeTriangles;
-    }
-
-    public override void Draw(SharpRenderer renderer)
-    {
-        if (renderer.Assets.GetFromRenderingDictionary(Model) is IAssetWithModel value)
-            value.Draw(renderer, world, Vector4.One, Vector3.Zero, isSelected);
-        else
-            renderer.DrawCube(world, isSelected);
-    }
 }

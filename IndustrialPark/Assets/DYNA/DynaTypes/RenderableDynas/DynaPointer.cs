@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -15,15 +15,6 @@ namespace IndustrialPark.Assets
         public AssetSingle Pitch { get; set; }
         [Category(dynaCategoryName1)]
         public AssetSingle Roll { get; set; }
-
-        public override void CalculateTransformation(SharpRenderer renderer)
-        {
-            world = Matrix.RotationYawPitchRoll(
-                MathUtil.DegreesToRadians(Yaw),
-                MathUtil.DegreesToRadians(Pitch),
-                MathUtil.DegreesToRadians(Roll)) * Matrix.Translation(_position);
-            boundingBox = RenderGeometryMath.CreateBoundingBox(vertexSource(renderer), world);
-        }
 
         public override string TypeString => "pointer";
 
@@ -50,17 +41,5 @@ namespace IndustrialPark.Assets
             writer.Write(Pitch);
             writer.Write(Roll);
         }
-
-        protected override List<Vector3> vertexSource(SharpRenderer renderer) => renderer.cubeVertices;
-
-        protected override List<RenderWareFile.Triangle> triangleSource(SharpRenderer renderer) => renderer.cubeTriangles;
-
-        public override void Draw(SharpRenderer renderer)
-        {
-            renderer.DrawPyramid(world, isSelected, 1f);
-        }
-
-        public static bool dontRender = false;
-        protected override bool DontRender => dontRender;
     }
 }

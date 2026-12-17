@@ -30,6 +30,8 @@ public class AssetRenderer : IGpuResourceOwner
     private readonly ConcurrentDictionary<uint, IAssetWithModel> renderingDictionary;
     private readonly Dictionary<uint, IAssetRenderAdapter> renderAdapters;
     private readonly Dictionary<uint, IAssetPickAdapter> pickAdapters;
+    private readonly Dictionary<uint, JspRenderAdapter> jspRenderAdapters;
+    private readonly Dictionary<uint, ISceneDescriptor> sceneDescriptors;
     private readonly HashSet<IRenderableAsset> renderableAssets;
     private readonly LinkedList<AssetJSP> renderableJSPs;
     private readonly Dictionary<AssetJSP, LinkedListNode<AssetJSP>> renderableJspNodes;
@@ -41,16 +43,21 @@ public class AssetRenderer : IGpuResourceOwner
     private volatile bool pickAdaptersDirty;
     private volatile bool renderableAssetsDirty;
     private volatile bool renderableJSPsDirty;
-    private readonly HashSet<AssetLKIT> renderableLightKits;
-    private readonly Dictionary<AssetLKIT, LightKitLight[]> normalizedLightKits;
-    private readonly HashSet<AssetFOG> renderableFOGs;
     private readonly ConcurrentDictionary<uint, xJSPNodeInfo[]> jspInfoNodeInfo;
+
+    public AssetVisibilityState Visibility { get; }
+    public SceneStateService SceneState { get; }
+    public GpuResourceRegistry GpuResources { get; }
 
     internal int RenderableAssetsSnapshotRebuilds { get; private set; }
     internal int RenderableJSPsSnapshotRebuilds { get; private set; }
 
-    public AssetRenderer(IRenderContext renderContext = null)
-        : this(renderContext, null, null, null)
+    public AssetRenderer(
+        IRenderContext renderContext = null,
+        AssetVisibilityState visibility = null,
+        SceneStateService sceneState = null,
+        GpuResourceRegistry gpuResources = null)
+        : this(renderContext, null, null, null, visibility, sceneState, gpuResources)
     {
     }
 
@@ -58,16 +65,25 @@ public class AssetRenderer : IGpuResourceOwner
         IRenderContext renderContext,
         Func<uint, IEnumerable<Asset>> findWhoTargets,
         IAssetAdapterFactory adapterFactory = null,
-        IArchiveContext archiveContext = null)
+        IArchiveContext archiveContext = null,
+        AssetVisibilityState visibility = null,
+        SceneStateService sceneState = null,
+        GpuResourceRegistry gpuResources = null)
     {
         this.renderContext = renderContext;
         this.findWhoTargets = findWhoTargets ?? (static id => AssetService.FindWhoTargets(id));
         this.adapterFactory = adapterFactory ?? DefaultAssetAdapterFactory.Instance;
         this.archiveContext = archiveContext;
+        Visibility = visibility ?? AssetVisibilityState.Default;
+        SceneState = sceneState ?? new SceneStateService();
+        GpuResources = gpuResources ?? new GpuResourceRegistry();
+
         modelAdapters = new ConcurrentDictionary<uint, IModelResourceAdapter>();
         renderingDictionary = new ConcurrentDictionary<uint, IAssetWithModel>();
         renderAdapters = new Dictionary<uint, IAssetRenderAdapter>();
         pickAdapters = new Dictionary<uint, IAssetPickAdapter>();
+        jspRenderAdapters = new Dictionary<uint, JspRenderAdapter>();
+        sceneDescriptors = new Dictionary<uint, ISceneDescriptor>();
         renderableAssets = new HashSet<IRenderableAsset>();
         renderableJSPs = new LinkedList<AssetJSP>();
         renderableJspNodes = new Dictionary<AssetJSP, LinkedListNode<AssetJSP>>();
@@ -75,9 +91,6 @@ public class AssetRenderer : IGpuResourceOwner
         pickAdaptersSnapshot = Array.Empty<IAssetPickAdapter>();
         renderableAssetsSnapshot = Array.Empty<IRenderableAsset>();
         renderableJSPsSnapshot = Array.Empty<AssetJSP>();
-        renderableLightKits = new HashSet<AssetLKIT>();
-        normalizedLightKits = new Dictionary<AssetLKIT, LightKitLight[]>();
-        renderableFOGs = new HashSet<AssetFOG>();
         jspInfoNodeInfo = new ConcurrentDictionary<uint, xJSPNodeInfo[]>();
     }
 
@@ -91,7 +104,8 @@ public class AssetRenderer : IGpuResourceOwner
 
         if (adapter.IsJsp && adapter.TargetAsset is AssetJSP jsp)
         {
-            AddJsp(jsp);
+            var jspAdapter = adapter as JspRenderAdapter ?? new JspRenderAdapter(jsp);
+            AddJsp(jsp, jspAdapter);
             return;
         }
 
@@ -149,7 +163,38 @@ public class AssetRenderer : IGpuResourceOwner
     public bool TryGetRenderAdapter(uint assetID, out IAssetRenderAdapter adapter)
     {
         lock (renderAdapters)
-            return renderAdapters.TryGetValue(assetID, out adapter);
+        {
+            if (renderAdapters.TryGetValue(assetID, out adapter))
+                return true;
+        }
+
+        lock (jspRenderAdapters)
+        {
+            if (jspRenderAdapters.TryGetValue(assetID, out var jspAdapter))
+            {
+                adapter = jspAdapter;
+                return true;
+            }
+        }
+
+        adapter = null;
+        return false;
+    }
+
+    public JspRenderAdapter GetJspRenderAdapter(AssetJSP jsp)
+    {
+        if (jsp == null)
+            return null;
+
+        lock (jspRenderAdapters)
+        {
+            if (!jspRenderAdapters.TryGetValue(jsp.assetID, out var adapter))
+            {
+                adapter = new JspRenderAdapter(jsp);
+                jspRenderAdapters[jsp.assetID] = adapter;
+            }
+            return adapter;
+        }
     }
 
     public bool TryGetPickAdapter(uint assetID, out IAssetPickAdapter adapter)
@@ -195,6 +240,15 @@ public class AssetRenderer : IGpuResourceOwner
             return true;
         }
 
+        lock (jspRenderAdapters)
+        {
+            if (jspRenderAdapters.TryGetValue(assetID, out var jspAdapter))
+            {
+                box = jspAdapter.GetBoundingBox();
+                return true;
+            }
+        }
+
         box = default;
         return false;
     }
@@ -203,14 +257,6 @@ public class AssetRenderer : IGpuResourceOwner
     {
         if (asset == null)
             return;
-
-        if (asset is AssetJSP jsp)
-        {
-            if (!PauseMatrixRecalculation)
-                renderContext?.CalculateTransformation((IRenderableAsset)jsp);
-            AddJsp(jsp);
-            return;
-        }
 
         var renderAdapter = adapterFactory.CreateRenderAdapter(asset, this, archiveContext ?? AssetServices.ArchiveContext);
         if (renderAdapter == null)
@@ -234,6 +280,26 @@ public class AssetRenderer : IGpuResourceOwner
         RemoveRenderAdapter(asset.assetID);
     }
 
+    public void AddToRenderableAssets(AssetJSP jsp)
+    {
+        if (jsp == null)
+            return;
+
+        var jspAdapter = new JspRenderAdapter(jsp);
+        if (!PauseMatrixRecalculation)
+            renderContext?.CalculateTransformation(jspAdapter);
+
+        AddJsp(jsp, jspAdapter);
+    }
+
+    public void RemoveFromRenderableAssets(AssetJSP jsp)
+    {
+        if (jsp == null)
+            return;
+
+        RemoveJsp(jsp);
+    }
+
     public void AddToRenderableAssets(IRenderableAsset renderable)
     {
         if (renderable == null)
@@ -244,22 +310,22 @@ public class AssetRenderer : IGpuResourceOwner
 
         if (renderable is AssetJSP jsp)
         {
-            AddJsp(jsp);
+            AddJsp(jsp, new JspRenderAdapter(jsp));
             return;
         }
 
-        var legacyAdapter = new LegacyRenderableAssetAdapter(renderable);
+        var bridge = new DirectRenderableBridge(renderable);
         lock (renderAdapters)
         {
-            renderAdapters[legacyAdapter.AssetID] = legacyAdapter;
+            renderAdapters[bridge.AssetID] = bridge;
             renderAdaptersDirty = true;
         }
 
-        if (legacyAdapter.IsClickable)
+        if (bridge.IsClickable)
         {
             lock (pickAdapters)
             {
-                pickAdapters[legacyAdapter.AssetID] = legacyAdapter;
+                pickAdapters[bridge.AssetID] = bridge;
                 pickAdaptersDirty = true;
             }
         }
@@ -300,8 +366,11 @@ public class AssetRenderer : IGpuResourceOwner
                 renderableAssetsDirty = true;
     }
 
-    private void AddJsp(AssetJSP jsp)
+    private void AddJsp(AssetJSP jsp, JspRenderAdapter adapter)
     {
+        lock (jspRenderAdapters)
+            jspRenderAdapters[jsp.assetID] = adapter;
+
         lock (renderableJSPs)
         {
             if (renderableJspNodes.TryGetValue(jsp, out LinkedListNode<AssetJSP> existingNode))
@@ -313,6 +382,9 @@ public class AssetRenderer : IGpuResourceOwner
 
     private void RemoveJsp(AssetJSP jsp)
     {
+        lock (jspRenderAdapters)
+            jspRenderAdapters.Remove(jsp.assetID);
+
         lock (renderableJSPs)
         {
             if (renderableJspNodes.Remove(jsp, out LinkedListNode<AssetJSP> existingNode))
@@ -430,7 +502,7 @@ public class AssetRenderer : IGpuResourceOwner
         foreach (var adapter in GetRenderAdaptersSnapshot())
             adapter.CalculateTransformation(renderer);
         foreach (var jsp in GetRenderableJSPsSnapshot())
-            jsp.CalculateTransformation(renderer);
+            GetJspRenderAdapter(jsp).CalculateTransformation(renderer);
     }
 
     public void RecalculateTransformation(uint assetID)
@@ -456,10 +528,12 @@ public class AssetRenderer : IGpuResourceOwner
             ReleaseTarget(adapter, released);
 
         foreach (var jsp in GetRenderableJSPsSnapshot())
-            ReleaseObject(jsp, released);
+            ReleaseTarget(GetJspRenderAdapter(jsp), released);
 
         foreach (var modelAdapter in modelAdapters.Values)
             ReleaseTarget(modelAdapter, released);
+
+        GpuResources.DisposeAll();
     }
 
     public void RebuildGpuResources(SharpRenderer renderer)
@@ -474,23 +548,7 @@ public class AssetRenderer : IGpuResourceOwner
             RebuildTarget(modelAdapter, renderer, rebuilt);
 
         foreach (var jsp in GetRenderableJSPsSnapshot())
-        {
-            if (jsp == null || !rebuilt.Add(jsp))
-                continue;
-
-            try
-            {
-                jsp.Setup(renderer);
-                jsp.CalculateTransformation(renderer);
-            }
-            catch (SharpDXException ex) when (RenderLoopPolicy.IsDeviceLost(ex))
-            {
-                throw;
-            }
-            catch
-            {
-            }
-        }
+            RebuildTarget(GetJspRenderAdapter(jsp), renderer, rebuilt);
 
         foreach (var adapter in GetRenderAdaptersSnapshot())
             RebuildTarget(adapter, renderer, rebuilt);
@@ -629,13 +687,21 @@ public class AssetRenderer : IGpuResourceOwner
             renderingDictionary.TryRemove(new AssetID(modelAdapter.FileNameWithoutExtension), out _);
     }
 
-    public void AddToRenderingDictionary(IAssetWithModel withModel)
+    public void AddToRenderingDictionary(object asset)
     {
-        if (withModel == null)
+        if (asset == null)
             return;
 
-        bool registerAlias = withModel is Asset asset && asset.game >= GameVersion.Incredibles;
-        AddModelAdapter(new LegacyModelResourceAdapter(withModel), registerAlias);
+        if (asset is Asset concreteAsset)
+        {
+            var modelAdapter = adapterFactory.CreateModelAdapter(concreteAsset);
+            if (modelAdapter != null)
+                AddModelAdapter(modelAdapter, concreteAsset.game >= GameVersion.Incredibles);
+            return;
+        }
+
+        if (asset is IAssetWithModel withModel)
+            AddModelAdapter(new DirectModelResourceBridge(withModel), false);
     }
 
     public void RemoveFromRenderingDictionary(IAssetWithModel withModel)
@@ -668,13 +734,7 @@ public class AssetRenderer : IGpuResourceOwner
         if (lkit == null)
             return;
 
-        LightKitLight[] normalizedLights = NormalizeLightKitLights(lkit.Lights);
-        lock (renderableLightKits)
-        {
-            renderableLightKits.Add(lkit);
-            normalizedLightKits[lkit] = normalizedLights;
-        }
-        AssetLKIT.SceneLightKit = lkit;
+        SceneState.AddLightKit(lkit);
     }
 
     public void RemoveFromRenderableLightKits(AssetLKIT lkit)
@@ -682,24 +742,11 @@ public class AssetRenderer : IGpuResourceOwner
         if (lkit == null)
             return;
 
-        lock (renderableLightKits)
-        {
-            renderableLightKits.Remove(lkit);
-            normalizedLightKits.Remove(lkit);
-            AssetLKIT.SceneLightKit = renderableLightKits.LastOrDefault();
-        }
+        SceneState.RemoveLightKit(lkit);
     }
 
-    internal IReadOnlyList<LightKitLight> GetNormalizedLights(AssetLKIT lkit)
-    {
-        if (lkit == null)
-            return Array.Empty<LightKitLight>();
-
-        lock (renderableLightKits)
-            return normalizedLightKits.TryGetValue(lkit, out LightKitLight[] lights)
-                ? lights
-                : Array.Empty<LightKitLight>();
-    }
+    internal IReadOnlyList<LightKitLight> GetNormalizedLights(AssetLKIT lkit) =>
+        SceneState.GetNormalizedLights(lkit);
 
     internal static LightKitLight[] NormalizeLightKitLights(LightKitLight[] lights)
     {
@@ -752,20 +799,22 @@ public class AssetRenderer : IGpuResourceOwner
 
     public void AddToRenderableFOGs(AssetFOG fog)
     {
-        lock (renderableFOGs)
-            renderableFOGs.Add(fog);
+        if (fog == null)
+            return;
+
+        SceneState.AddFog(fog);
         if (renderContext != null)
-            renderContext.Fog = fog;
+            renderContext.Fog = SceneState.ActiveFog;
     }
 
     public void RemoveFromRenderableFOGs(AssetFOG fog)
     {
-        lock (renderableFOGs)
-        {
-            renderableFOGs.Remove(fog);
-            if (renderContext != null)
-                renderContext.Fog = renderableFOGs.LastOrDefault();
-        }
+        if (fog == null)
+            return;
+
+        SceneState.RemoveFog(fog);
+        if (renderContext != null)
+            renderContext.Fog = SceneState.ActiveFog;
     }
 
     public void AddToJspNodeInfos(uint id, xJSPNodeInfo[] info) =>
@@ -777,33 +826,24 @@ public class AssetRenderer : IGpuResourceOwner
     public xJSPNodeInfo[] GetFromJspNodeInfos(uint id) =>
         jspInfoNodeInfo.TryGetValue(id, out xJSPNodeInfo[] info) ? info : null;
 
-    private void PipeInfoUpdate(AssetPIPT PIPT, bool isDisposing)
+    internal void UpdateModelBlendModes(Dictionary<uint, List<PipeInfo>> blendModes)
     {
-        if (isDisposing)
-            ResetModelBlendModes(PIPT.Entries.Select(e => (uint)e.Model));
-        else
-            UpdateModelBlendModes(PIPT.GetEntryDictionary());
+        if (blendModes == null)
+            return;
+
+        foreach (var pair in blendModes)
+            if (modelAdapters.TryGetValue(pair.Key, out var modelAdapter))
+                modelAdapter.SetPipeline(pair.Value);
     }
 
-    private void UpdateModelBlendModes(Dictionary<uint, List<PipeInfo>> blendModes)
+    internal void ResetModelBlendModes(IEnumerable<uint> assetIDs)
     {
-        foreach (var k in blendModes.Keys)
-            if (GetFromRenderingDictionary(k) is AssetMODL MODL)
-                MODL.SetPipeline(blendModes[k]);
-    }
+        if (assetIDs == null)
+            return;
 
-    private void ResetModelBlendModes(IEnumerable<uint> assetIDs)
-    {
-        var models = assetIDs.Select(GetFromRenderingDictionary).OfType<AssetMODL>().ToList();
-        foreach (var MODL in models)
-            MODL.ResetPipeline();
-    }
-
-    private void LightKitUpdate(Archive archive, uint lkitID)
-    {
-        AssetLKIT.SceneLightKit = null;
-        if (archive.TryGetAsset(lkitID, out AssetLKIT lkit))
-            AddToRenderableLightKits(lkit);
+        foreach (uint assetID in assetIDs)
+            if (modelAdapters.TryGetValue(assetID, out var modelAdapter))
+                modelAdapter.ResetPipeline();
     }
 
     public void SetupAsset(ISetupableAsset setupable)
@@ -860,6 +900,7 @@ public class AssetRenderer : IGpuResourceOwner
             var pickAdapter = renderAdapter != null ? adapterFactory.CreatePickAdapter(asset, renderAdapter) : null;
             var modelAdapter = adapterFactory.CreateModelAdapter(asset);
             var setupAction = adapterFactory.CreateSetupAction(asset);
+            var sceneDescriptor = adapterFactory.CreateSceneDescriptor(asset);
 
             if (renderAdapter != null)
                 asset.PropertyChanged += _ => renderContext?.CalculateTransformation(renderAdapter);
@@ -877,23 +918,11 @@ public class AssetRenderer : IGpuResourceOwner
                     AddRenderAdapter(renderAdapter, pickAdapter);
             }
 
-            switch (asset)
+            if (sceneDescriptor != null)
             {
-                case AssetPIPT PIPT:
-                    PIPT.PipeInfoUpdate += isDisposing => PipeInfoUpdate(PIPT, isDisposing);
-                    PipeInfoUpdate(PIPT, false);
-                    break;
-                case AssetENV ENV:
-                    ENV.UpdateLightKit += lkitID => LightKitUpdate(archive, lkitID);
-                    LightKitUpdate(archive, ENV.Object_LightKit);
-                    break;
-                case AssetFOG FOG:
-                    if (FOG.Links.Any(l => l.EventSendBFBB == EventBFBB.On))
-                        AddToRenderableFOGs(FOG);
-                    break;
-                case AssetLKIT LKIT:
-                    AddToRenderableLightKits(LKIT);
-                    break;
+                lock (sceneDescriptors)
+                    sceneDescriptors[asset.assetID] = sceneDescriptor;
+                sceneDescriptor.OnAdded(this, archive);
             }
         });
 
@@ -907,18 +936,12 @@ public class AssetRenderer : IGpuResourceOwner
             if (modelAdapters.TryGetValue(asset.assetID, out var modelAdapter))
                 RemoveModelAdapter(modelAdapter);
 
-            switch (asset)
-            {
-                case AssetJSP_INFO jspinfo:
-                    RemoveFromJspNodeInfos(jspinfo.assetID);
-                    break;
-                case AssetFOG fog:
-                    RemoveFromRenderableFOGs(fog);
-                    break;
-                case AssetLKIT lkit:
-                    RemoveFromRenderableLightKits(lkit);
-                    break;
-            }
+            ISceneDescriptor descriptor = null;
+            lock (sceneDescriptors)
+                sceneDescriptors.Remove(asset.assetID, out descriptor);
+            descriptor?.OnRemoved(this, isDisposing);
+
+            GpuResources.ReleaseAsset(asset.assetID);
         });
     }
 
@@ -932,16 +955,8 @@ public class AssetRenderer : IGpuResourceOwner
         foreach (IAssetPickAdapter pickAdapter in GetPickAdaptersSnapshot())
             CheckRayIntersection(pickAdapter, renderer, normalizedRay, assetIdSkip, ref smallestDistance);
 
-        foreach (IAssetRenderAdapter renderAdapter in GetRenderAdaptersSnapshot())
-        {
-            if (renderAdapter is IAssetPickAdapter)
-                continue;
-            if (renderAdapter is LegacyRenderableAssetAdapter legacy)
-                CheckRayIntersection(legacy, renderer, normalizedRay, assetIdSkip, ref smallestDistance);
-        }
-
         foreach (AssetJSP jsp in GetRenderableJSPsSnapshot())
-            CheckRayIntersection(jsp, renderer, normalizedRay, assetIdSkip, ref smallestDistance);
+            CheckRayIntersection(GetJspRenderAdapter(jsp), renderer, normalizedRay, assetIdSkip, ref smallestDistance);
 
         return normalizedRay.Position + normalizedRay.Direction * (smallestDistance ?? 3f);
     }
@@ -958,45 +973,6 @@ public class AssetRenderer : IGpuResourceOwner
         try
         {
             float? distance = adapter.GetIntersectionPosition(renderer, normalizedRay);
-            if (distance != null && (smallestDistance == null || distance < smallestDistance))
-                smallestDistance = distance;
-        }
-        catch { }
-    }
-
-    private static void CheckRayIntersection(AssetJSP jsp, SharpRenderer renderer, SharpDX.Ray normalizedRay, uint assetIdSkip, ref float? smallestDistance)
-    {
-        if (jsp.assetID == assetIdSkip)
-            return;
-
-        SharpDX.BoundingBox box = jsp.GetBoundingBox();
-        if (PickingMath.CanPruneBoundingBox(normalizedRay, in box, smallestDistance))
-            return;
-
-        try
-        {
-            float? distance = jsp.GetIntersectionPosition(renderer, normalizedRay);
-            if (distance != null && (smallestDistance == null || distance < smallestDistance))
-                smallestDistance = distance;
-        }
-        catch { }
-    }
-
-    private static void CheckRayIntersection(IRenderableAsset ra, SharpRenderer renderer, SharpDX.Ray normalizedRay, uint assetIdSkip, ref float? smallestDistance)
-    {
-        if (ra.assetID == assetIdSkip)
-            return;
-
-        if (ra is IClickableAsset clickable)
-        {
-            SharpDX.BoundingBox box = clickable.GetBoundingBox();
-            if (PickingMath.CanPruneBoundingBox(normalizedRay, in box, smallestDistance))
-                return;
-        }
-
-        try
-        {
-            float? distance = ra.GetIntersectionPosition(renderer, normalizedRay);
             if (distance != null && (smallestDistance == null || distance < smallestDistance))
                 smallestDistance = distance;
         }
@@ -1042,76 +1018,29 @@ public class AssetRenderer : IGpuResourceOwner
         world = Matrix.Identity;
         skippedAssetName = null;
 
-        Asset modelAsset;
-
-        if (v is EntityAsset entity)
-        {
-            if (entity.isInvisible || entity.DontRender || entity is AssetTRIG)
-                return false;
-
-            if (entity is AssetPKUP pkup)
-            {
-                if (AssetPICK.pickEntries.ContainsKey(pkup.PickReferenceID))
-                    modelAsset = (Asset)GetFromRenderingDictionary(pkup.PickReferenceID);
-                else
-                    return false;
-            }
-            else
-                modelAsset = (Asset)GetFromRenderingDictionary(entity.Model);
-
-            assetName = entity.assetName;
-            world = TryGetRenderAdapter(entity.assetID, out var adapter) ? adapter.World : Matrix.Identity;
-        }
-        else if (v is DynaGObjectRing ring)
-        {
-            if (ring.isInvisible || DynaGObjectRing.dontRender)
-                return false;
-
-            modelAsset = (Asset)GetFromRenderingDictionary(DynaGObjectRingControl.RingModelAssetID);
-            world = ring.world;
-            assetName = ring.assetName;
-        }
-        else if (v is DynaEnemy enemySb)
-        {
-            if (enemySb.isInvisible || enemySb.DontRender)
-                return false;
-
-            modelAsset = (Asset)GetFromRenderingDictionary(enemySb.Model);
-            world = enemySb.world;
-            assetName = enemySb.assetName;
-        }
-        else
+        if (v == null)
             return false;
 
-        if (modelAsset == null)
+        if (!TryGetRenderAdapter(v.assetID, out var renderAdapter))
+            renderAdapter = adapterFactory.CreateRenderAdapter(v, this, archiveContext ?? AssetServices.ArchiveContext);
+
+        if (renderAdapter == null || !renderAdapter.TryGetExportableModel(this, out uint modelAssetId, out assetName, out world))
+            return false;
+
+        if (!modelAdapters.TryGetValue(modelAssetId, out var modelAdapter))
         {
             skippedAssetName = string.IsNullOrEmpty(assetName) ? v.ToString() : assetName;
             return false;
         }
 
-        if (modelAsset is AssetMINF minf)
+        modl = modelAdapter.ResolveExportableModl(this);
+        if (modl == null)
         {
-            if (minf.References == null || minf.References.Length == 0)
-            {
-                skippedAssetName = string.IsNullOrEmpty(assetName) ? v.ToString() : assetName;
-                return false;
-            }
-
-            modelAsset = (Asset)GetFromRenderingDictionary(minf.References[0].Model);
-            if (modelAsset == null)
-            {
-                skippedAssetName = string.IsNullOrEmpty(assetName) ? v.ToString() : assetName;
-                return false;
-            }
+            skippedAssetName = string.IsNullOrEmpty(assetName) ? v.ToString() : assetName;
+            return false;
         }
 
-        if (modelAsset is AssetMODL resolvedModel)
-        {
-            modl = resolvedModel;
-            return true;
-        }
-
-        return false;
+        return true;
     }
 
     public SceneExportResult ExportScene(string folderName, ExportFormatDescription format, string textureExtension, out string[] textureNames)
@@ -1211,10 +1140,73 @@ public class AssetRenderer : IGpuResourceOwner
         return new SceneExportResult(textureNamesList.ToArray(), failedAssets, skippedAssets, warnings);
     }
 
-    internal IEnumerable<IRenderableAsset> GetSelectedJSPs()
+    internal IEnumerable<AssetJSP> GetSelectedJSPs()
     {
         foreach (var jsp in GetRenderableJSPsSnapshot())
             if (jsp.isSelected)
                 yield return jsp;
+    }
+
+    private sealed class DirectRenderableBridge : IAssetRenderAdapter, IAssetPickAdapter
+    {
+        private readonly IRenderableAsset renderable;
+        private readonly IClickableAsset clickable;
+        private readonly Asset asset;
+
+        public DirectRenderableBridge(IRenderableAsset renderable)
+        {
+            this.renderable = renderable;
+            clickable = renderable as IClickableAsset;
+            asset = renderable as Asset;
+        }
+
+        public uint AssetID => renderable.assetID;
+        public object TargetAsset => renderable;
+        public bool IsSelected => asset?.isSelected ?? clickable?.isSelected ?? false;
+        public bool IsJsp => false;
+        public bool IsWidget => false;
+        public bool IsUI => false;
+        public float UiSortZ => 0f;
+        public bool IsUIAsset => asset != null && asset.assetType is AssetType.UI or AssetType.UIFont;
+        public Matrix World => Matrix.Identity;
+        public bool IsClickable => clickable != null;
+
+        public void CalculateTransformation(SharpRenderer renderer) => renderable.CalculateTransformation(renderer);
+        public bool ShouldDraw(SharpRenderer renderer) => renderable.ShouldDraw(renderer);
+        public void Draw(SharpRenderer renderer) => renderable.Draw(renderer);
+        public bool SpecialBlendMode(SharpRenderer renderer) => renderable.SpecialBlendMode(renderer);
+        public float GetDistanceFrom(Vector3 position) => renderable.GetDistanceFrom(position);
+        public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => renderable.GetDistanceFrom(cameraPosition);
+        public void UpdateMovementPreview(double frames) { }
+        public void ResetMovementPreview() { }
+        public float? GetIntersectionPosition(SharpRenderer renderer, SharpDX.Ray ray) => renderable.GetIntersectionPosition(renderer, ray);
+        public SharpDX.BoundingBox GetBoundingBox() => clickable != null ? clickable.GetBoundingBox() : default;
+    }
+
+    private sealed class DirectModelResourceBridge : IModelResourceAdapter
+    {
+        private readonly IAssetWithModel modelAsset;
+
+        public DirectModelResourceBridge(IAssetWithModel modelAsset)
+        {
+            this.modelAsset = modelAsset;
+        }
+
+        public uint AssetID => modelAsset.assetID;
+        public object TargetAsset => modelAsset;
+        public string FileNameWithoutExtension => modelAsset.fileNameWithoutExtension;
+        public Matrix TransformMatrix => modelAsset.TransformMatrix;
+
+        public void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected) =>
+            modelAsset.Draw(renderer, worldViewProjection, color, uvAnimOffset, isSelected);
+
+        public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) =>
+            modelAsset.GetRenderWareModelFile(rendererA);
+
+        public bool SpecialBlendMode(SharpRenderer renderer) =>
+            modelAsset.SpecialBlendMode(renderer);
+
+        public void ApplyScale(Vector3 factor) =>
+            modelAsset.ApplyScale(factor);
     }
 }

@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 namespace IndustrialPark.Assets
 {
-    public class AssetSFX : BaseAsset, IRenderableAsset, IClickableAsset, IScalableAsset, IAssetCopyPasteTransformation
+    public class AssetSFX : BaseAsset, IPositionableAsset, IScalableAsset, IAssetCopyPasteTransformation
     {
         private const string categoryName = "SFX";
         public override string AssetInfo => HexUIntTypeConverter.StringFromAssetID(Sound);
@@ -181,84 +181,6 @@ namespace IndustrialPark.Assets
             writer.Write(_radius2);
             SerializeLinks(writer);
         }
-
-        private Matrix world;
-        private BoundingBox boundingBox;
-
-        public static bool dontRender = false;
-
-        [Browsable(false)]
-        public bool SpecialBlendMode(SharpRenderer renderer) => true;
-
-        private BoundingSphere boundingSphere;
-        private BoundingSphere boundingSphere2;
-
-        public void CalculateTransformation(SharpRenderer renderer)
-        {
-            if (PlayIn3D)
-            {
-                var position = (UseAttach && GetAttach?.Invoke(Attach) is IPositionableAsset ipa) ?
-                    new Vector3(ipa.PositionX, ipa.PositionY, ipa.PositionZ) : _position;
-                world = Matrix.Scaling(_radius * 2f) * Matrix.Translation(position);
-                CreateBoundingBox(position);
-            }
-            else
-            {
-                world = Matrix.Identity;
-                CreateBoundingBox(null);
-            }
-        }
-
-        protected void CreateBoundingBox(Vector3? position)
-        {
-            if (position.HasValue)
-            {
-                boundingSphere = new BoundingSphere(position.Value, _radius);
-                boundingSphere2 = new BoundingSphere(position.Value, _radius2);
-                boundingBox = BoundingBox.FromSphere(boundingSphere);
-            }
-            else
-            {
-                boundingSphere = new BoundingSphere();
-                boundingSphere2 = new BoundingSphere();
-                boundingBox = new BoundingBox();
-            }
-        }
-
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
-        {
-            if (ShouldDraw(renderer) && ray.Intersects(ref boundingSphere))
-                return RenderGeometryMath.TriangleIntersection(ray, renderer.sphereTriangles, renderer.sphereVertices, world);
-            return null;
-        }
-
-        public bool ShouldDraw(SharpRenderer renderer)
-        {
-            if (isSelected)
-                return true;
-            if (dontRender)
-                return false;
-            if (isInvisible)
-                return false;
-            if (!PlayIn3D)
-                return false;
-            if (AssetMODL.renderBasedOnLodt && GetDistanceFrom(renderer.Camera.Position) > SharpRenderer.DefaultLODTDistance)
-                return false;
-
-            return renderer.frustum.Intersects(ref boundingSphere);
-        }
-
-        public void Draw(SharpRenderer renderer)
-        {
-            renderer.DrawSphere(boundingSphere, isSelected, renderer.sfxColor);
-
-            if (isSelected && game != GameVersion.N100F)
-                renderer.DrawSphere(boundingSphere2, false, renderer.sfxColor);
-        }
-
-        public BoundingBox GetBoundingBox() => boundingBox;
-
-        public float GetDistanceFrom(Vector3 cameraPosition) => Vector3.Distance(cameraPosition, _position) - _radius;
 
         [Browsable(false)]
         public AssetSingle ScaleX

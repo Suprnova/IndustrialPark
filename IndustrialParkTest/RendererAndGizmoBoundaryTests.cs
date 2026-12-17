@@ -106,7 +106,7 @@ public class RendererAndGizmoBoundaryTests
         public void CollectReferencedTransformAssets(
             IReadOnlySet<uint> movedAssetIDs,
             IReadOnlySet<uint> movedMarkerIDs,
-            ICollection<IRenderableAsset> destination)
+            ICollection<Asset> destination)
         {
             CollectReferencedTransformCount++;
         }

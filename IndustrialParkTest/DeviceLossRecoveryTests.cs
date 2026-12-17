@@ -124,7 +124,7 @@ public class DeviceLossRecoveryTests
         public void EndTransaction() { }
         public IDisposable BeginTransactionScope() => null;
         public void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard) { }
-        public void CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<IRenderableAsset> destination) { }
+        public void CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<Asset> destination) { }
         public void HideAssets(IEnumerable<uint> assetIDs) { }
         public void CloseArchiveEditor() { }
     }
@@ -324,51 +324,59 @@ public class DeviceLossRecoveryTests
     }
 
     [Fact]
-    public void AssetSPLN_Dispose_HandlesNullAndNonNullVertexBuffersIdempotently()
+    public void SplnRenderAdapter_ReleaseGpuResources_HandlesNullAndNonNullVertexBuffersIdempotently()
     {
         var spln = (AssetSPLN)RuntimeHelpers.GetUninitializedObject(typeof(AssetSPLN));
+        spln.assetID = 0x3001u;
+        using var registry = new GpuResourceRegistry();
+        var adapter = new SplnRenderAdapter(spln, registry);
 
-        // Disposing before any buffer is allocated must not throw.
-        spln.Dispose();
+        // Releasing before any buffer is allocated must not throw.
+        adapter.ReleaseGpuResources();
 
-        var bufferList = new List<Buffer>();
         var fakeBuffer = new FakeBuffer(101);
-        spln.AttachVertexBufferForTest(fakeBuffer, bufferList, count: 4);
+        registry.SetVertexBuffer(spln.assetID, fakeBuffer, vertexCount: 4);
 
-        Assert.Contains(fakeBuffer, bufferList);
+        Assert.True(registry.TryGetVertexBuffer(spln.assetID, out var stored, out int count));
+        Assert.Same(fakeBuffer, stored);
+        Assert.Equal(4, count);
         Assert.False(fakeBuffer.IsDisposed);
 
-        spln.Dispose();
+        adapter.ReleaseGpuResources();
         Assert.True(fakeBuffer.IsDisposed);
-        Assert.DoesNotContain(fakeBuffer, bufferList);
+        Assert.False(registry.TryGetVertexBuffer(spln.assetID, out _, out _));
 
-        // Second dispose is idempotent.
-        spln.Dispose();
-        Assert.Empty(bufferList);
+        // Second release is idempotent and registry remains usable.
+        adapter.ReleaseGpuResources();
+        Assert.False(registry.IsDisposed);
     }
 
     [Fact]
-    public void AssetWIRE_Dispose_HandlesNullAndNonNullVertexBuffersIdempotently()
+    public void WireRenderAdapter_ReleaseGpuResources_HandlesNullAndNonNullVertexBuffersIdempotently()
     {
         var wire = (AssetWIRE)RuntimeHelpers.GetUninitializedObject(typeof(AssetWIRE));
+        wire.assetID = 0x3002u;
+        using var registry = new GpuResourceRegistry();
+        var adapter = new WireRenderAdapter(wire, registry);
 
-        // Disposing before any buffer is allocated must not throw.
-        wire.Dispose();
+        // Releasing before any buffer is allocated must not throw.
+        adapter.ReleaseGpuResources();
 
-        var bufferList = new List<Buffer>();
         var fakeBuffer = new FakeBuffer(102);
-        wire.AttachVertexBufferForTest(fakeBuffer, bufferList, count: 6);
+        registry.SetVertexBuffer(wire.assetID, fakeBuffer, vertexCount: 6);
 
-        Assert.Contains(fakeBuffer, bufferList);
+        Assert.True(registry.TryGetVertexBuffer(wire.assetID, out var stored, out int count));
+        Assert.Same(fakeBuffer, stored);
+        Assert.Equal(6, count);
         Assert.False(fakeBuffer.IsDisposed);
 
-        wire.Dispose();
+        adapter.ReleaseGpuResources();
         Assert.True(fakeBuffer.IsDisposed);
-        Assert.DoesNotContain(fakeBuffer, bufferList);
+        Assert.False(registry.TryGetVertexBuffer(wire.assetID, out _, out _));
 
-        // Second dispose is idempotent.
-        wire.Dispose();
-        Assert.Empty(bufferList);
+        // Second release is idempotent and registry remains usable.
+        adapter.ReleaseGpuResources();
+        Assert.False(registry.IsDisposed);
     }
 
     [Fact]
@@ -382,32 +390,78 @@ public class DeviceLossRecoveryTests
         assetRenderer.AddToRenderableAssets(lifecycleAsset);
         assetRenderer.AddToRenderableAssets(setupDisposeAsset);
 
+        var trackedBuffer = new FakeBuffer(103);
+        var sharedCamBuffer = new FakeBuffer(104);
+        assetRenderer.GpuResources.SetVertexBuffer(0x1003u, trackedBuffer, 2);
+        assetRenderer.GpuResources.SetSharedBuffer(GpuResourceRegistry.CameraLineBufferKey, sharedCamBuffer);
+
         assetRenderer.ReleaseGpuResources();
         Assert.Equal(1, lifecycleAsset.ReleaseCalls);
         Assert.Equal(1, setupDisposeAsset.DisposeCalls);
+        Assert.True(trackedBuffer.IsDisposed);
+        Assert.True(sharedCamBuffer.IsDisposed);
+        Assert.Equal(0, assetRenderer.GpuResources.TrackedAssetResourceCount);
+        Assert.Equal(0, assetRenderer.GpuResources.TrackedSharedResourceCount);
+        Assert.False(assetRenderer.GpuResources.IsDisposed);
+
+        // Registry remains usable after device reset so rebuilt resources can be registered.
+        using var rebuiltCamBuffer = new FakeBuffer(105);
+        assetRenderer.GpuResources.SetSharedBuffer(GpuResourceRegistry.CameraLineBufferKey, rebuiltCamBuffer);
+        Assert.Same(rebuiltCamBuffer, assetRenderer.GpuResources.GetSharedBuffer(GpuResourceRegistry.CameraLineBufferKey));
 
         assetRenderer.RebuildGpuResources(renderer);
         Assert.Equal(1, lifecycleAsset.RebuildCalls);
         Assert.Equal(1, setupDisposeAsset.SetupCalls);
+
+        assetRenderer.GpuResources.Dispose();
     }
 
     [Fact]
     public void AssetGpuResourceOwners_ImplementIGpuResourceOwnerAndReleaseSafely()
     {
+        using var registry = new GpuResourceRegistry();
+
         var ngms = (AssetNGMS)RuntimeHelpers.GetUninitializedObject(typeof(AssetNGMS));
+        ngms.assetID = 0x4001u;
         var dtrk = (AssetDTRK)RuntimeHelpers.GetUninitializedObject(typeof(AssetDTRK));
+        dtrk.assetID = 0x4002u;
         var grsm = (AssetGRSM)RuntimeHelpers.GetUninitializedObject(typeof(AssetGRSM));
+        grsm.assetID = 0x4003u;
+        var wire = (AssetWIRE)RuntimeHelpers.GetUninitializedObject(typeof(AssetWIRE));
+        wire.assetID = 0x4004u;
+        var spln = (AssetSPLN)RuntimeHelpers.GetUninitializedObject(typeof(AssetSPLN));
+        spln.assetID = 0x4005u;
+        var jsp = (AssetJSP)RuntimeHelpers.GetUninitializedObject(typeof(AssetJSP));
+        jsp.assetID = 0x4006u;
+        var modl = (AssetMODL)RuntimeHelpers.GetUninitializedObject(typeof(AssetMODL));
+        modl.assetID = 0x4007u;
         var uift = (AssetUIFT)RuntimeHelpers.GetUninitializedObject(typeof(AssetUIFT));
 
-        Assert.IsAssignableFrom<IGpuResourceOwner>(ngms);
-        Assert.IsAssignableFrom<IGpuResourceOwner>(dtrk);
-        Assert.IsAssignableFrom<IGpuResourceOwner>(grsm);
+        var ngmsAdapter = new NgmsRenderAdapter(ngms, registry);
+        var dtrkAdapter = new DtrkRenderAdapter(dtrk, registry);
+        var grsmAdapter = new GrsmRenderAdapter(grsm, registry);
+        var wireAdapter = new WireRenderAdapter(wire, registry);
+        var splnAdapter = new SplnRenderAdapter(spln, registry);
+        var jspAdapter = new JspRenderAdapter(jsp, registry);
+        var modlAdapter = new ModlModelResourceAdapter(modl, registry);
+
+        Assert.IsAssignableFrom<IGpuResourceOwner>(ngmsAdapter);
+        Assert.IsAssignableFrom<IGpuResourceOwner>(dtrkAdapter);
+        Assert.IsAssignableFrom<IGpuResourceOwner>(grsmAdapter);
+        Assert.IsAssignableFrom<IGpuResourceOwner>(wireAdapter);
+        Assert.IsAssignableFrom<IGpuResourceOwner>(splnAdapter);
+        Assert.IsAssignableFrom<IGpuResourceOwner>(jspAdapter);
+        Assert.IsAssignableFrom<IGpuResourceOwner>(modlAdapter);
         Assert.IsAssignableFrom<IGpuResourceOwner>(uift);
 
         // Releasing with null/uninitialized GPU resources must not throw.
-        ngms.ReleaseGpuResources();
-        dtrk.ReleaseGpuResources();
-        grsm.ReleaseGpuResources();
+        ngmsAdapter.ReleaseGpuResources();
+        dtrkAdapter.ReleaseGpuResources();
+        grsmAdapter.ReleaseGpuResources();
+        wireAdapter.ReleaseGpuResources();
+        splnAdapter.ReleaseGpuResources();
+        jspAdapter.ReleaseGpuResources();
+        modlAdapter.ReleaseGpuResources();
         uift.ReleaseGpuResources();
     }
 

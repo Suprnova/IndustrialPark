@@ -140,7 +140,7 @@ public class MinfParam : GenericAssetDataContainer
     public override string ToString() => $"[{Type_Enum}] " + Value;
 }
 
-public class AssetMINF : Asset, IAssetWithModel
+public class AssetMINF : Asset
 {
     private const string categoryName = "Model Info";
     public override string AssetInfo => string.Join(", ", References.Select(r => HexUIntTypeConverter.StringFromAssetID(r.Model)));
@@ -252,31 +252,6 @@ public class AssetMINF : Asset, IAssetWithModel
 
 
     public static bool drawOnlyFirst = false;
-
-    public void Draw(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected)
-    {
-        bool noneDrawn = true;
-        foreach (var reference in References)
-        {
-            uint _model = reference.Model;
-            if (renderer.Assets.GetFromRenderingDictionary(_model) is IAssetWithModel value)
-            {
-                value.Draw(renderer, world, color, uvAnimOffset, isSelected || this.isSelected);
-                noneDrawn = false;
-            }
-            if (drawOnlyFirst)
-                break;
-        }
-        if (noneDrawn)
-            renderer.DrawCube(world, isSelected || this.isSelected);
-    }
-
-    private uint _model => References.Length > 0 ? References[0].Model : 0;
-
-    [Browsable(false)]
-    public bool SpecialBlendMode(SharpRenderer renderer) => renderer.Assets.GetFromRenderingDictionary(_model) is not IAssetWithModel value || value.SpecialBlendMode(renderer);
-
-    public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => rendererA.GetModelFromRenderingDictionary(_model);
 
     [Browsable(false)]
     public Matrix TransformMatrix { get; private set; }

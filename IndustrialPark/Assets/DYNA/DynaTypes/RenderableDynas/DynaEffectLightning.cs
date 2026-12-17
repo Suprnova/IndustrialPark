@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using SharpDX;
 using System.Collections.Generic;
@@ -101,29 +101,4 @@ public class DynaEffectLightning : RenderableDynaBase
         writer.Write(SimpleObject2);
         writer.Write(DamagePlayer ? 1 : 0);
     }
-
-    private Matrix world2;
-
-    public override void CalculateTransformation(SharpRenderer renderer)
-    {
-        world2 = Matrix.Translation(_positionEnd);
-        base.CalculateTransformation(renderer);
-    }
-
-    protected override List<Vector3> vertexSource(SharpRenderer renderer) => SimpleObject1 == 0 ? renderer.cubeVertices : [];
-
-    protected override List<RenderWareFile.Triangle> triangleSource(SharpRenderer renderer) => SimpleObject1 == 0 ? renderer.cubeTriangles : [];
-
-    public override void Draw(SharpRenderer renderer)
-    {
-        if (SimpleObject1 == 0)
-            renderer.DrawCube(world, isSelected);
-        if (isSelected && SimpleObject2 == 0)
-            renderer.DrawCube(world2, true);
-    }
-
-    public override bool ShouldDraw(SharpRenderer renderer) => (SimpleObject1 == 0) && base.ShouldDraw(renderer);
-
-    public static bool dontRender = false;
-    protected override bool DontRender => dontRender;
 }

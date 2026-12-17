@@ -36,10 +36,15 @@ public class GizmoDecompositionTests
         public List<Vector3> CubeVertices { get; set; }
         public List<Triangle> CubeTriangles { get; set; }
 
-        public List<IRenderableAsset> CalculatedTransformAssets { get; } = [];
+        public List<Asset> CalculatedTransformAssets { get; } = [];
         public List<ISetupableAsset> SetupAssets { get; } = [];
 
-        public void CalculateTransformation(IRenderableAsset asset) => CalculatedTransformAssets.Add(asset);
+        public void CalculateTransformation(IRenderableAsset asset)
+        {
+            if (asset is Asset a)
+                CalculatedTransformAssets.Add(a);
+        }
+        public void CalculateTransformation(Asset asset) => CalculatedTransformAssets.Add(asset);
         public void SetupAsset(ISetupableAsset asset) => SetupAssets.Add(asset);
     }
 
@@ -51,7 +56,7 @@ public class GizmoDecompositionTests
         public int EndTransactionCount { get; private set; }
         public List<(IReadOnlyList<Asset> Assets, bool Hard)> Commits { get; } = [];
         public int CollectReferencedTransformCount { get; private set; }
-        public List<IRenderableAsset> DependentAssetsToReturn { get; } = [];
+        public List<Asset> DependentAssetsToReturn { get; } = [];
 
         public bool HasArchive { get; set; } = true;
         public string CurrentFilePath { get; set; } = "test.hip";
@@ -88,7 +93,7 @@ public class GizmoDecompositionTests
         public void CollectReferencedTransformAssets(
             IReadOnlySet<uint> movedAssetIDs,
             IReadOnlySet<uint> movedMarkerIDs,
-            ICollection<IRenderableAsset> destination)
+            ICollection<Asset> destination)
         {
             CollectReferencedTransformCount++;
             foreach (var dep in DependentAssetsToReturn)

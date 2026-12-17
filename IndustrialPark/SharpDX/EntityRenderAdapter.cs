@@ -84,16 +84,33 @@ public class EntityRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
     {
         if (entity.isSelected)
             return true;
-        if (entity.DontRender)
+        if (renderer?.Visibility?.IsHidden(entity) ?? AssetVisibilityState.Default.IsHidden(entity))
             return false;
         if (entity.isInvisible)
             return false;
         if (MovementPreview)
             return true;
-        if (AssetMODL.renderBasedOnLodt && GetDistanceFrom(renderer.Camera.Position) > AssetLODT.MaxDistanceTo(entity.Model))
+        var sceneState = renderer?.SceneState;
+        if (sceneState != null && sceneState.RenderBasedOnLodt && GetDistanceFrom(renderer.Camera.Position) > sceneState.GetMaxDistance(entity.Model))
             return false;
 
         return renderer.frustum.Intersects(ref boundingBox);
+    }
+
+    public virtual bool TryGetExportableModel(AssetRenderer renderer, out uint modelAssetId, out string assetName, out Matrix world)
+    {
+        modelAssetId = 0;
+        assetName = null;
+        world = Matrix.Identity;
+
+        var visibility = renderer?.Visibility ?? AssetVisibilityState.Default;
+        if (entity.isInvisible || visibility.IsHidden(entity))
+            return false;
+
+        modelAssetId = entity.Model;
+        assetName = entity.assetName;
+        world = this.world;
+        return true;
     }
 
 #if DEBUG
@@ -362,9 +379,15 @@ public sealed class PickupEntityRenderAdapter : EntityRenderAdapter
         pkup = entity;
     }
 
+    private uint ResolvePickupModel(SharpRenderer renderer)
+    {
+        var sceneState = renderer?.SceneState ?? SceneStateService.Default;
+        return sceneState.TryGetPickupModel(pkup.PickReferenceID, out uint modelId) ? modelId : 0;
+    }
+
     protected override void CreateBoundingBox(SharpRenderer renderer)
     {
-        var model = renderer?.Assets?.GetModelFromRenderingDictionary(pkup.PickupModel);
+        var model = renderer?.Assets?.GetModelFromRenderingDictionary(ResolvePickupModel(renderer));
         boundingBox = RenderGeometryMath.CreateBoundingBox(
             model?.vertexListG ?? renderer?.cubeVertices,
             world,
@@ -373,17 +396,40 @@ public sealed class PickupEntityRenderAdapter : EntityRenderAdapter
 
     public override void Draw(SharpRenderer renderer)
     {
-        var modelAdapter = renderer.Assets.GetModelAdapter(pkup.PickupModel);
+        var modelAdapter = renderer.Assets.GetModelAdapter(ResolvePickupModel(renderer));
         if (modelAdapter != null)
             modelAdapter.Draw(renderer, LocalWorld(renderer), pkup.ColorVector, UvAnimOffset, pkup.isSelected);
         else
             renderer.DrawCube(LocalWorld(renderer), pkup.isSelected);
     }
 
-    public override bool SpecialBlendMode(SharpRenderer renderer) =>
-        !AssetPICK.pickEntries.TryGetValue(pkup.PickReferenceID, out uint modelID) ||
-        renderer?.Assets?.GetModelAdapter(modelID) is not IModelResourceAdapter value ||
-        value.SpecialBlendMode(renderer);
+    public override bool SpecialBlendMode(SharpRenderer renderer)
+    {
+        var sceneState = renderer?.SceneState ?? SceneStateService.Default;
+        return !sceneState.TryGetPickupModel(pkup.PickReferenceID, out uint modelID) ||
+            renderer?.Assets?.GetModelAdapter(modelID) is not IModelResourceAdapter value ||
+            value.SpecialBlendMode(renderer);
+    }
+
+    public override bool TryGetExportableModel(AssetRenderer renderer, out uint modelAssetId, out string assetName, out Matrix world)
+    {
+        modelAssetId = 0;
+        assetName = null;
+        world = Matrix.Identity;
+
+        var visibility = renderer?.Visibility ?? AssetVisibilityState.Default;
+        if (pkup.isInvisible || visibility.IsHidden(pkup))
+            return false;
+
+        var sceneState = renderer?.SceneState ?? SceneStateService.Default;
+        if (!sceneState.TryGetPickupModel(pkup.PickReferenceID, out uint resolvedModelId))
+            return false;
+
+        modelAssetId = resolvedModelId;
+        assetName = pkup.assetName;
+        world = this.world;
+        return true;
+    }
 
     public override Matrix PlatLocalRotation() =>
         Matrix.RotationY((float)localFrameCounter * MathUtil.Pi / 60f);
@@ -645,6 +691,14 @@ public sealed class TrigEntityRenderAdapter : EntityRenderAdapter
 
     public override bool SpecialBlendMode(SharpRenderer renderer) => true;
 
+    public override bool TryGetExportableModel(AssetRenderer renderer, out uint modelAssetId, out string assetName, out Matrix world)
+    {
+        modelAssetId = 0;
+        assetName = null;
+        world = Matrix.Identity;
+        return false;
+    }
+
     public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
     {
         if (!ShouldDraw(renderer))
@@ -800,7 +854,7 @@ public sealed class UiEntityRenderAdapter : EntityRenderAdapter, IGpuResourceOwn
     {
         if (ui.isSelected)
             return true;
-        if (ui.DontRender)
+        if (renderer?.Visibility?.IsHidden(ui) ?? AssetVisibilityState.Default.IsHidden(ui))
             return false;
         if (ui.isInvisible)
             return false;

@@ -47,7 +47,7 @@ namespace IndustrialPark.Assets
         }
     }
 
-    public class AssetGRSM : BaseAsset, IRenderableAsset, IClickableAsset, IDisposableAsset, IGpuResourceOwner
+    public class AssetGRSM : BaseAsset, IPositionableAsset
     {
         private const string categoryName = "Grass Mesh";
 
@@ -67,9 +67,6 @@ namespace IndustrialPark.Assets
         public GrassMeshVertex[] Vertices { get; set; }
         [Category(categoryName), Editor(typeof(AssetPropertyCollectionEditor), typeof(UITypeEditor))]
         public DashTrackPortal[] Triangles { get; set; }
-
-        [Browsable(false)]
-        public bool SpecialBlendMode(SharpRenderer renderer) => true;
 
         public AssetGRSM(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
         {
@@ -113,145 +110,6 @@ namespace IndustrialPark.Assets
 
             SerializeLinks(writer);
         }
-
-        public void CalculateTransformation(SharpRenderer renderer)
-        {
-            if (Vertices.Length == 0)
-                boundingBox = new BoundingBox();
-            else
-                boundingBox = new BoundingBox(
-                    new Vector3(Vertices[0].X, Vertices[0].Y, Vertices[0].Z),
-                    new Vector3(Vertices[0].X, Vertices[0].Y, Vertices[0].Z));
-
-            var verticesCT = new List<VertexColoredTextured>(Vertices.Length);
-
-            foreach (var v in Vertices)
-            {
-                if (v.X > boundingBox.Maximum.X)
-                    boundingBox.Maximum.X = v.X;
-                if (v.Y > boundingBox.Maximum.Y)
-                    boundingBox.Maximum.Y = v.Y;
-                if (v.Z > boundingBox.Maximum.Z)
-                    boundingBox.Maximum.Z = v.Z;
-                if (v.X < boundingBox.Minimum.X)
-                    boundingBox.Minimum.X = v.X;
-                if (v.Y < boundingBox.Minimum.Y)
-                    boundingBox.Minimum.Y = v.Y;
-                if (v.Z < boundingBox.Minimum.Z)
-                    boundingBox.Minimum.Z = v.Z;
-
-                verticesCT.Add(new VertexColoredTextured(
-                    new Vector3(v.X, v.Y, v.Z),
-                    new Vector2(0, 0),
-                    //new Vector3(v.NormalX, v.NormalY, v.NormalZ),
-                    new Color(v.Color.R, v.Color.G, v.Color.B, v.Color.A)));
-            }
-
-            triangles = new List<RenderWareFile.Triangle>(Triangles.Length);
-
-            foreach (var T in Triangles)
-                triangles.Add(new RenderWareFile.Triangle
-                {
-                    vertex1 = T.Vertex1,
-                    vertex2 = T.Vertex2,
-                    vertex3 = T.Vertex3,
-                });
-
-            vertices = new List<Vector3>(Vertices.Length);
-            foreach (var v in verticesCT)
-                vertices.Add((Vector3)v.Position);
-
-            if (renderer?.device != null)
-                Setup(renderer, verticesCT);
-        }
-
-        private void Setup(SharpRenderer renderer, List<VertexColoredTextured> vertices)
-        {
-            Dispose();
-
-            var indices = new List<int>(triangles.Count * 3);
-            foreach (var t in triangles)
-            {
-                indices.Add(t.vertex1);
-                indices.Add(t.vertex2);
-                indices.Add(t.vertex3);
-            }
-
-            mesh = SharpMesh.Create(renderer.device, vertices.ToArray(), indices.ToArray(),
-                new List<SharpSubSet>() { new SharpSubSet(0, indices.Count, renderer.whiteDefault) }, SharpDX.Direct3D.PrimitiveTopology.TriangleList);
-        }
-
-        public float GetDistanceFrom(Vector3 position) => Vector3.Distance(position, boundingBox.Center);
-
-        public static bool dontRender = false;
-
-        private SharpMesh mesh;
-        private BoundingBox boundingBox;
-
-        private List<Vector3> vertices;
-        private List<RenderWareFile.Triangle> triangles;
-
-        public bool ShouldDraw(SharpRenderer renderer)
-        {
-            if (isSelected)
-                return true;
-            if (dontRender)
-                return false;
-            if (isInvisible)
-                return false;
-
-            return renderer.frustum.Intersects(ref boundingBox);
-        }
-
-        private RenderData.UvAnimRenderData renderData;
-
-        public void Draw(SharpRenderer renderer)
-        {
-            if (mesh == null)
-                return;
-
-            renderData.worldViewProjection = renderer.viewProjection;
-            renderData.UvAnimOffset = Vector4.Zero;
-            if (isSelected)
-                renderData.Color = renderer.selectedObjectColor;
-            else
-                renderData.Color = Vector4.One;
-
-            renderer.tintedBuffer.UpdateValue(renderData);
-            renderer.device.SetVertexShaderConstantBuffer(renderer.tintedBuffer.Buffer);
-            renderer.tintedShader.Apply();
-
-            renderer.device.SetBlendStateAlphaBlend();
-            renderer.device.UpdateAllStates();
-
-            renderer.device.DrawOverlayMesh(mesh, false);
-        }
-
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
-        {
-            if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
-                return RenderGeometryMath.TriangleIntersection(ray, triangles, vertices, Matrix.Identity);
-            return null;
-        }
-
-        public void ReleaseGpuResources() => Dispose();
-
-        public void RebuildGpuResources(SharpRenderer renderer)
-        {
-            if (renderer?.device != null)
-                CalculateTransformation(renderer);
-        }
-
-        public void Dispose()
-        {
-            if (mesh != null)
-            {
-                mesh.Dispose();
-                mesh = null;
-            }
-        }
-
-        public BoundingBox GetBoundingBox() => boundingBox;
 
         [Browsable(false)]
         public AssetSingle PositionX { get => 0; set { } }

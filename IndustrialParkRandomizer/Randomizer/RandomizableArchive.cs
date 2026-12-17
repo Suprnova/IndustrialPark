@@ -1420,10 +1420,10 @@ namespace IndustrialPark.Randomizer
 
         private bool ShufflePositionAssets(bool markers, bool pointers, bool teleBox)
         {
-            var assets = new List<IClickableAsset>();
+            var assets = new List<IPositionableAsset>();
 
             if (markers && Game == GameVersion.BFBB)
-                assets.AddRange(GetMarkerNamesBfbb(LevelName).Select(name => GetAsset(new AssetID(name))).Cast<IClickableAsset>());
+                assets.AddRange(GetMarkerNamesBfbb(LevelName).Select(name => GetAsset(new AssetID(name))).Cast<IPositionableAsset>());
 
             if (Game == GameVersion.BFBB && LevelName == "sm02")
             {
@@ -1441,7 +1441,7 @@ namespace IndustrialPark.Randomizer
 
             List<Vector3> positions = (from asset in assets select (new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ))).ToList();
 
-            foreach (IClickableAsset a in assets)
+            foreach (IPositionableAsset a in assets)
             {
                 int value = random.Next(0, positions.Count);
 

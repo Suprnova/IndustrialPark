@@ -34,7 +34,7 @@ public interface IArchiveSession
     void CollectReferencedTransformAssets(
         IReadOnlySet<uint> movedAssetIDs,
         IReadOnlySet<uint> movedMarkerIDs,
-        ICollection<IRenderableAsset> destination);
+        ICollection<Asset> destination);
 
     void HideAssets(IEnumerable<uint> assetIDs);
     void CloseArchiveEditor();

@@ -2,52 +2,14 @@ using HipHopFile;
 using RenderWareFile;
 using SharpDX;
 using System.Collections.Generic;
-using System.ComponentModel;
 
 namespace IndustrialPark.Assets;
 
-public class AssetJSP : AssetRenderWareModel, IRenderableAsset
+public class AssetJSP : AssetRenderWareModel
 {
-    private BoundingBox boundingBox;
-
-    public static bool dontRender = false;
-
     public AssetJSP(string assetName, AssetType assetType, byte[] data) : base(assetName, assetType, data) { }
 
     public AssetJSP(Section_AHDR AHDR) : base(AHDR) { }
-
-    public void CalculateTransformation(SharpRenderer renderer)
-    {
-        if (model != null)
-            boundingBox = model.ComputeBoundingBox();
-    }
-
-    public BoundingBox GetBoundingBox() => boundingBox;
-
-    public float GetDistanceFrom(Vector3 cameraPosition) => 0;
-
-    public bool ShouldDraw(SharpRenderer renderer)
-    {
-        if (isSelected)
-            return true;
-        if (dontRender)
-            return false;
-        if (isInvisible)
-            return false;
-
-        return renderer.frustum.Intersects(ref boundingBox);
-    }
-
-    public void Draw(SharpRenderer renderer)
-    {
-        xJSPNodeInfo[] nodeInfos = renderer.Assets.GetFromJspNodeInfos(assetID);
-        model?.RenderJsp(renderer, Matrix.Identity, isSelected, _dontDrawMeshNumber, nodeInfos);
-    }
-
-    public void DrawNode(SharpRenderer renderer, int atomicIndex, xJSPNodeInfo[] nodeInfos)
-    {
-        model?.RenderJsp(renderer, Matrix.Identity, isSelected, _dontDrawMeshNumber, nodeInfos, atomicIndex);
-    }
 
     public static float? RaycastAtomics(
         Ray ray,
@@ -113,15 +75,4 @@ public class AssetJSP : AssetRenderWareModel, IRenderableAsset
 
         return smallestDistance;
     }
-
-    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
-    {
-        if (!ShouldDraw(renderer) || model == null)
-            return null;
-
-        return RaycastAtomics(ray, ref boundingBox, model.vertexListG, model.triangleList, model.atomicBounds);
-    }
-
-    [Browsable(false)]
-    public bool SpecialBlendMode(SharpRenderer renderer) => false;
 }

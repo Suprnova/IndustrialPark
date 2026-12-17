@@ -30,6 +30,4 @@ public class DynaEnemyRATSWaiter : DynaEnemyRATS
     }
 
 
-    public static bool dontRender = false;
-    public override bool DontRender => dontRender;
 }

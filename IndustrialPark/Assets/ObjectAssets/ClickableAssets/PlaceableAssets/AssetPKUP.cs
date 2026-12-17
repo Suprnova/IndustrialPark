@@ -295,6 +295,6 @@ namespace IndustrialPark.Assets
         public override bool DontRender => dontRender;
 
         [Category(categoryName), IgnoreReferenceDisplay]
-        public AssetID PickupModel => AssetPICK.pickEntries.TryGetValue(PickReferenceID, out uint value) ? value : PickReferenceID;
+        public AssetID PickupModel => SceneStateService.Default.TryGetPickupModel(PickReferenceID, out uint value) ? value : PickReferenceID;
     }
 }

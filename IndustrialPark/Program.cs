@@ -74,7 +74,7 @@ public static class Program
         IsDarkMode = GetIsDarkMode(ipSettings.ColorMode);
         Application.SetColorMode(IsDarkMode ? SystemColorMode.Dark : SystemColorMode.Classic);
 
-        var visibilityRegistry = LegacyAssetVisibilityRegistry.Instance;
+        var visibilityRegistry = AssetVisibilityState.Default;
         ArchiveManager = new ArchiveEditorManager();
         Func<IEnumerable<IArchiveSession>> archiveSessionsProvider = () => ArchiveManager.ArchiveEditors;
         TextureManager = new TextureManager(archiveSessionsProvider: archiveSessionsProvider);
@@ -89,7 +89,7 @@ public static class Program
             archiveSessionsProvider,
             (renderControl, viewportHost) =>
             {
-                var renderer = new SharpRenderer(renderControl, TextureManager, viewportHost);
+                var renderer = new SharpRenderer(renderControl, TextureManager, viewportHost, visibilityRegistry);
                 TextureManager.AttachRenderContext(renderer);
                 Renderer = renderer;
                 return renderer;

@@ -122,38 +122,5 @@ namespace IndustrialPark.Assets
                 _position.Z = value;
             }
         }
-
-        protected override List<Vector3> vertexSource(SharpRenderer renderer)
-        {
-            var model = renderer.Assets.GetModelFromRenderingDictionary(_modelAssetID);
-            return model?.vertexListG ?? renderer.pyramidVertices;
-        }
-
-        protected override List<RenderWareFile.Triangle> triangleSource(SharpRenderer renderer)
-        {
-            var model = renderer.Assets.GetModelFromRenderingDictionary(_modelAssetID);
-            return model?.triangleList ?? renderer.pyramidTriangles;
-        }
-
-        private static readonly uint _modelAssetID = new AssetID("teleportation_box_bind");
-
-        public override void CalculateTransformation(SharpRenderer renderer)
-        {
-            world = Matrix.RotationY(MathUtil.DegreesToRadians(LaunchAngle)) * Matrix.Translation(PositionX, PositionY, PositionZ);
-
-            var model = renderer.Assets.GetModelFromRenderingDictionary(_modelAssetID);
-            boundingBox = RenderGeometryMath.CreateBoundingBox(model?.vertexListG ?? renderer.pyramidVertices, world, model == null ? 0.5f : 1f);
-        }
-
-        public override void Draw(SharpRenderer renderer)
-        {
-            if ((renderer.Assets.GetFromRenderingDictionary(_modelAssetID) is IAssetWithModel value))
-                value.Draw(renderer, world, Vector4.One, Vector3.Zero, isSelected);
-            else
-                renderer.DrawPyramid(world, isSelected);
-        }
-
-        public static bool dontRender = false;
-        protected override bool DontRender => dontRender;
     }
 }

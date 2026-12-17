@@ -1,0 +1,377 @@
+using SharpDX;
+using SharpDX.Direct3D11;
+using System;
+using System.Collections.Generic;
+using Buffer = SharpDX.Direct3D11.Buffer;
+
+namespace IndustrialPark;
+
+public sealed class GpuResourceRegistry : IDisposable
+{
+    public const string CameraLineBufferKey = "CameraLine";
+
+    public readonly record struct VertexBufferEntry(Buffer Buffer, int VertexCount);
+
+    private readonly object syncLock = new();
+    private readonly Dictionary<uint, RenderWareModelFile> models = new();
+    private readonly Dictionary<uint, VertexBufferEntry> vertexBuffers = new();
+    private readonly Dictionary<uint, SharpMesh> meshes = new();
+    private readonly Dictionary<uint, IDisposable> customResources = new();
+    private readonly Dictionary<string, Buffer> sharedBuffers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IDisposable> sharedResources = new(StringComparer.Ordinal);
+    private bool disposed;
+
+    public bool IsDisposed
+    {
+        get
+        {
+            lock (syncLock)
+                return disposed;
+        }
+    }
+
+    public int TrackedAssetResourceCount
+    {
+        get
+        {
+            lock (syncLock)
+                return models.Count + vertexBuffers.Count + meshes.Count + customResources.Count;
+        }
+    }
+
+    public int TrackedSharedResourceCount
+    {
+        get
+        {
+            lock (syncLock)
+                return sharedBuffers.Count + sharedResources.Count;
+        }
+    }
+
+    public void SetModel(uint assetId, RenderWareModelFile model)
+    {
+        RenderWareModelFile previous = null;
+        lock (syncLock)
+        {
+            if (disposed)
+            {
+                model?.Dispose();
+                throw new ObjectDisposedException(nameof(GpuResourceRegistry));
+            }
+
+            if (models.TryGetValue(assetId, out previous) && ReferenceEquals(previous, model))
+                return;
+
+            if (model != null)
+                models[assetId] = model;
+            else
+                models.Remove(assetId);
+        }
+
+        previous?.Dispose();
+    }
+
+    public RenderWareModelFile GetModel(uint assetId)
+    {
+        lock (syncLock)
+            return models.TryGetValue(assetId, out var model) ? model : null;
+    }
+
+    public bool TryGetModel(uint assetId, out RenderWareModelFile model)
+    {
+        lock (syncLock)
+            return models.TryGetValue(assetId, out model);
+    }
+
+    public void ReleaseModel(uint assetId)
+    {
+        RenderWareModelFile removed = null;
+        lock (syncLock)
+            models.Remove(assetId, out removed);
+        removed?.Dispose();
+    }
+
+    public void SetVertexBuffer(uint assetId, Buffer buffer, int vertexCount)
+    {
+        Buffer previous = null;
+        lock (syncLock)
+        {
+            if (disposed)
+            {
+                buffer?.Dispose();
+                throw new ObjectDisposedException(nameof(GpuResourceRegistry));
+            }
+
+            if (vertexBuffers.TryGetValue(assetId, out var existing))
+            {
+                if (ReferenceEquals(existing.Buffer, buffer))
+                {
+                    vertexBuffers[assetId] = new VertexBufferEntry(buffer, vertexCount);
+                    return;
+                }
+                previous = existing.Buffer;
+            }
+
+            if (buffer != null)
+                vertexBuffers[assetId] = new VertexBufferEntry(buffer, vertexCount);
+            else
+                vertexBuffers.Remove(assetId);
+        }
+
+        previous?.Dispose();
+    }
+
+    public bool TryGetVertexBuffer(uint assetId, out Buffer buffer, out int vertexCount)
+    {
+        lock (syncLock)
+        {
+            if (vertexBuffers.TryGetValue(assetId, out var entry))
+            {
+                buffer = entry.Buffer;
+                vertexCount = entry.VertexCount;
+                return buffer != null;
+            }
+        }
+
+        buffer = null;
+        vertexCount = 0;
+        return false;
+    }
+
+    public void ReleaseVertexBuffer(uint assetId)
+    {
+        VertexBufferEntry removed = default;
+        bool found;
+        lock (syncLock)
+            found = vertexBuffers.Remove(assetId, out removed);
+        if (found)
+            removed.Buffer?.Dispose();
+    }
+
+    public void SetMesh(uint assetId, SharpMesh mesh)
+    {
+        SharpMesh previous = null;
+        lock (syncLock)
+        {
+            if (disposed)
+            {
+                mesh?.Dispose();
+                throw new ObjectDisposedException(nameof(GpuResourceRegistry));
+            }
+
+            if (meshes.TryGetValue(assetId, out previous) && ReferenceEquals(previous, mesh))
+                return;
+
+            if (mesh != null)
+                meshes[assetId] = mesh;
+            else
+                meshes.Remove(assetId);
+        }
+
+        previous?.Dispose();
+    }
+
+    public SharpMesh GetMesh(uint assetId)
+    {
+        lock (syncLock)
+            return meshes.TryGetValue(assetId, out var mesh) ? mesh : null;
+    }
+
+    public bool TryGetMesh(uint assetId, out SharpMesh mesh)
+    {
+        lock (syncLock)
+            return meshes.TryGetValue(assetId, out mesh);
+    }
+
+    public void ReleaseMesh(uint assetId)
+    {
+        SharpMesh removed = null;
+        lock (syncLock)
+            meshes.Remove(assetId, out removed);
+        removed?.Dispose();
+    }
+
+    public void SetResource(uint assetId, IDisposable resource)
+    {
+        IDisposable previous = null;
+        lock (syncLock)
+        {
+            if (disposed)
+            {
+                resource?.Dispose();
+                throw new ObjectDisposedException(nameof(GpuResourceRegistry));
+            }
+
+            if (customResources.TryGetValue(assetId, out previous) && ReferenceEquals(previous, resource))
+                return;
+
+            if (resource != null)
+                customResources[assetId] = resource;
+            else
+                customResources.Remove(assetId);
+        }
+
+        previous?.Dispose();
+    }
+
+    public T GetResource<T>(uint assetId) where T : class, IDisposable
+    {
+        lock (syncLock)
+            return customResources.TryGetValue(assetId, out var resource) ? resource as T : null;
+    }
+
+    public void SetSharedBuffer(string key, Buffer buffer)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+
+        Buffer previous = null;
+        lock (syncLock)
+        {
+            if (disposed)
+            {
+                buffer?.Dispose();
+                throw new ObjectDisposedException(nameof(GpuResourceRegistry));
+            }
+
+            if (sharedBuffers.TryGetValue(key, out previous) && ReferenceEquals(previous, buffer))
+                return;
+
+            if (buffer != null)
+                sharedBuffers[key] = buffer;
+            else
+                sharedBuffers.Remove(key);
+        }
+
+        previous?.Dispose();
+    }
+
+    public Buffer GetSharedBuffer(string key)
+    {
+        if (string.IsNullOrEmpty(key))
+            return null;
+
+        lock (syncLock)
+            return sharedBuffers.TryGetValue(key, out var buffer) ? buffer : null;
+    }
+
+    public void ReleaseSharedBuffer(string key)
+    {
+        if (string.IsNullOrEmpty(key))
+            return;
+
+        Buffer removed = null;
+        lock (syncLock)
+            sharedBuffers.Remove(key, out removed);
+        removed?.Dispose();
+    }
+
+    public void SetSharedResource(string key, IDisposable resource)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+
+        IDisposable previous = null;
+        lock (syncLock)
+        {
+            if (disposed)
+            {
+                resource?.Dispose();
+                throw new ObjectDisposedException(nameof(GpuResourceRegistry));
+            }
+
+            if (sharedResources.TryGetValue(key, out previous) && ReferenceEquals(previous, resource))
+                return;
+
+            if (resource != null)
+                sharedResources[key] = resource;
+            else
+                sharedResources.Remove(key);
+        }
+
+        previous?.Dispose();
+    }
+
+    public T GetSharedResource<T>(string key) where T : class, IDisposable
+    {
+        if (string.IsNullOrEmpty(key))
+            return null;
+
+        lock (syncLock)
+            return sharedResources.TryGetValue(key, out var resource) ? resource as T : null;
+    }
+
+    public void ReleaseSharedResource(string key)
+    {
+        if (string.IsNullOrEmpty(key))
+            return;
+
+        IDisposable removed = null;
+        lock (syncLock)
+            sharedResources.Remove(key, out removed);
+        removed?.Dispose();
+    }
+
+    public void ReleaseAsset(uint assetId)
+    {
+        RenderWareModelFile removedModel = null;
+        VertexBufferEntry removedVb = default;
+        bool hadVb;
+        SharpMesh removedMesh = null;
+        IDisposable removedCustom = null;
+
+        lock (syncLock)
+        {
+            models.Remove(assetId, out removedModel);
+            hadVb = vertexBuffers.Remove(assetId, out removedVb);
+            meshes.Remove(assetId, out removedMesh);
+            customResources.Remove(assetId, out removedCustom);
+        }
+
+        removedModel?.Dispose();
+        if (hadVb)
+            removedVb.Buffer?.Dispose();
+        removedMesh?.Dispose();
+        removedCustom?.Dispose();
+    }
+
+    public void DisposeAll()
+    {
+        List<IDisposable> toDispose = new();
+        lock (syncLock)
+        {
+            foreach (var model in models.Values)
+                if (model != null) toDispose.Add(model);
+            foreach (var vb in vertexBuffers.Values)
+                if (vb.Buffer != null) toDispose.Add(vb.Buffer);
+            foreach (var mesh in meshes.Values)
+                if (mesh != null) toDispose.Add(mesh);
+            foreach (var custom in customResources.Values)
+                if (custom != null) toDispose.Add(custom);
+            foreach (var shared in sharedBuffers.Values)
+                if (shared != null) toDispose.Add(shared);
+            foreach (var sharedRes in sharedResources.Values)
+                if (sharedRes != null) toDispose.Add(sharedRes);
+
+            models.Clear();
+            vertexBuffers.Clear();
+            meshes.Clear();
+            customResources.Clear();
+            sharedBuffers.Clear();
+            sharedResources.Clear();
+        }
+
+        for (int i = 0; i < toDispose.Count; i++)
+            toDispose[i].Dispose();
+    }
+
+    public void Dispose()
+    {
+        lock (syncLock)
+        {
+            if (disposed)
+                return;
+            disposed = true;
+        }
+
+        DisposeAll();
+    }
+}

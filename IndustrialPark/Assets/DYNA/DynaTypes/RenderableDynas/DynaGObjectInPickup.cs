@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System.Collections.Generic;
@@ -24,9 +24,6 @@ namespace IndustrialPark.Assets
 
         [Category(dynaCategoryName)]
         public AssetID PickupHash { get; set; }
-
-        public static bool dontRender = false;
-        protected override bool DontRender => dontRender;
 
         public DynaGObjectInPickup(string assetName, Vector3 position, AssetTemplate template) : base(assetName, DynamicKind.INPickup, position)
         {
@@ -65,57 +62,6 @@ namespace IndustrialPark.Assets
             writer.Write(_position.X);
             writer.Write(_position.Y);
             writer.Write(_position.Z);
-        }
-
-        protected override List<Vector3> vertexSource(SharpRenderer renderer) => renderer.cubeVertices;
-
-        protected override List<RenderWareFile.Triangle> triangleSource(SharpRenderer renderer) => renderer.cubeTriangles;
-
-        public override void CalculateTransformation(SharpRenderer renderer)
-        {
-            world = Matrix.Translation(_position);
-
-            var model = AssetTPIK.tpikEntries.ContainsKey(PickupHash) ? renderer.Assets.GetModelFromRenderingDictionary(AssetTPIK.tpikEntries[PickupHash].Model) : null;
-            boundingBox = RenderGeometryMath.CreateBoundingBox(model?.vertexListG ?? renderer.cubeVertices, world, model != null ? 1f : 0.5f);
-        }
-
-        public override bool ShouldDraw(SharpRenderer renderer)
-        {
-            if (AssetMODL.renderBasedOnLodt)
-            {
-                if (AssetTPIK.tpikEntries.ContainsKey(PickupHash))
-                {
-                    var tpikEntry = AssetTPIK.tpikEntries[PickupHash].Model;
-                    if (GetDistanceFrom(renderer.Camera.Position) < AssetLODT.MaxDistanceTo(tpikEntry))
-                        return renderer.frustum.Intersects(ref boundingBox);
-                }
-
-                return base.ShouldDraw(renderer);
-            }
-
-            return renderer.frustum.Intersects(ref boundingBox);
-        }
-
-        public override void Draw(SharpRenderer renderer)
-        {
-            bool drew = false;
-            if (AssetTPIK.tpikEntries.ContainsKey(PickupHash))
-            {
-                var tpikEntry = AssetTPIK.tpikEntries[PickupHash];
-                if (renderer.Assets.GetFromRenderingDictionary(tpikEntry.Model) is IAssetWithModel value)
-                {
-                    value.Draw(renderer, world, Vector4.One, Vector3.Zero, isSelected);
-                    drew = true;
-                }
-                if (renderer.Assets.GetFromRenderingDictionary(tpikEntry.PulseModel) is IAssetWithModel pulseValue)
-                {
-                    var color = new Vector4(tpikEntry.ColorRed, tpikEntry.ColorGreen, tpikEntry.ColorBlue, 1f);
-                    pulseValue.Draw(renderer, world, color, Vector3.Zero, isSelected);
-                    drew = true;
-                }
-            }
-            if (!drew)
-                renderer.DrawCube(world, isSelected);
         }
     }
 }
