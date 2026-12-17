@@ -242,9 +242,10 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
         var reusedHostAssets = new List<(EvilHop.Assets.Asset Asset, uint OriginalChecksum)>();
         bool layersRecreated;
+        bool hasDuplicateListings;
         try
         {
-            layersRecreated = SyncSessionLayersAndAssets(assetSession, container.Layers, assetDictionary, hostById, reusedHostAssets);
+            (layersRecreated, hasDuplicateListings) = SyncSessionLayersAndAssets(assetSession, container.Layers, assetDictionary, hostById, reusedHostAssets);
             assetSession.Commit();
         }
         finally
@@ -271,6 +272,9 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             dictBlock.AssetTable.Inf.Value = unchecked((uint)container.AssetTableInf);
         if (dictBlock.LayerTable.Inf != null)
             dictBlock.LayerTable.Inf.Value = unchecked((uint)container.LayerTableInf);
+
+        if (hasDuplicateListings)
+            RestoreDuplicateLayerListings(evilArchive, packageBlock, dictBlock, container.Layers, platform);
 
         UpdateContainerFromCommittedBlocks(container, packageBlock, dictBlock, assetIndexById);
 
@@ -850,7 +854,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         }
     }
 
-    private static bool SyncSessionLayersAndAssets(
+    private static (bool LayersRecreated, bool HasDuplicateListings) SyncSessionLayersAndAssets(
         AssetSession assetSession,
         List<ArchiveLayerEntry> layers,
         Dictionary<uint, AssetRecord> assetDictionary,
@@ -895,13 +899,21 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                 existingLayer.Remove(existingLayer.Assets[existingLayer.Assets.Count - 1]);
         }
 
+        var addedAssetIds = new HashSet<uint>();
         var usedEvilAssets = new HashSet<EvilHop.Assets.Asset>(ReferenceEqualityComparer.Instance);
+        bool hasDuplicateListings = false;
 
         for (int i = 0; i < layers.Count; i++)
         {
             var evilLayer = assetSession.Layers[i];
             foreach (uint assetId in layers[i].AssetIds)
             {
+                if (!addedAssetIds.Add(assetId))
+                {
+                    hasDuplicateListings = true;
+                    continue;
+                }
+
                 EvilHop.Assets.Asset evilAsset = null;
 
                 if (hostById != null &&
@@ -942,7 +954,78 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             }
         }
 
-        return !layersMatch;
+        return (!layersMatch, hasDuplicateListings);
+    }
+
+    private static void RestoreDuplicateLayerListings(
+        EvilHop.Archive evilArchive,
+        Package packageBlock,
+        Dictionary dictBlock,
+        List<ArchiveLayerEntry> layers,
+        Platform? platform)
+    {
+        long oldDataStart = evilArchive.MeasureAssetData().Start;
+
+        var evilLayerHeaders = dictBlock.LayerTable.Headers.ToList();
+        for (int i = 0; i < layers.Count && i < evilLayerHeaders.Count; i++)
+        {
+            var layerIds = layers[i].AssetIds.ToList();
+            evilLayerHeaders[i].AssetIds = layerIds;
+            evilLayerHeaders[i].AssetCount = (uint)layerIds.Count;
+        }
+
+        var streamData = evilArchive.Roots.OfType<AssetStream>().FirstOrDefault()?.Data;
+        long newDataStart;
+        if (streamData != null && streamData.PaddingAmount.HasValue)
+        {
+            long unadjustedNewDataStart = evilArchive.MeasureAssetData().Start;
+            long prePaddingPos = unadjustedNewDataStart - streamData.PaddingAmount.Value;
+            var resolvedPlatform = platform ?? evilArchive.Serializer.Profile.Platform ?? Platform.PlayStation2;
+            int dataAlignment = resolvedPlatform == Platform.GameCube ? 0x20 : 0x800;
+            uint newPaddingAmount = (uint)((dataAlignment - (prePaddingPos % dataAlignment)) % dataAlignment);
+
+            byte padByte = streamData.Padding is { Length: > 0 } ? streamData.Padding[0] : (byte)0x33;
+            byte[] newPadding = new byte[newPaddingAmount];
+            Array.Fill(newPadding, padByte);
+
+            streamData.PaddingAmount = newPaddingAmount;
+            streamData.Padding = newPadding;
+            newDataStart = prePaddingPos + newPaddingAmount;
+        }
+        else
+        {
+            newDataStart = evilArchive.MeasureAssetData().Start;
+        }
+
+        long offsetDelta = newDataStart - oldDataStart;
+        if (offsetDelta != 0)
+        {
+            foreach (var header in dictBlock.AssetTable.Headers)
+            {
+                if (header.Size > 0)
+                    header.Offset = checked((uint)(header.Offset + offsetDelta));
+            }
+        }
+
+        var headerById = new Dictionary<uint, AssetHeader>();
+        foreach (var header in dictBlock.AssetTable.Headers)
+            headerById[header.Id] = header;
+
+        uint maxLayerSize = 0;
+        foreach (var evilLayerHeader in evilLayerHeaders)
+        {
+            ulong layerSize = 0;
+            foreach (uint id in evilLayerHeader.AssetIds)
+            {
+                if (headerById.TryGetValue(id, out var header))
+                    layerSize += (ulong)header.Size + header.Plus;
+            }
+
+            if (layerSize > maxLayerSize)
+                maxLayerSize = checked((uint)layerSize);
+        }
+
+        packageBlock.Counts.MaxLayerSize = maxLayerSize;
     }
 
     private static void UpdateContainerFromCommittedBlocks(
