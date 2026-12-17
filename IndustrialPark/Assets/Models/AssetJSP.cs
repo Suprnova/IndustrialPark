@@ -22,6 +22,8 @@ public class AssetJSP : AssetRenderWareModel, IRenderableAsset
             boundingBox = model.ComputeBoundingBox();
     }
 
+    public BoundingBox GetBoundingBox() => boundingBox;
+
     public float GetDistanceFrom(Vector3 cameraPosition) => 0;
 
     public bool ShouldDraw(SharpRenderer renderer)

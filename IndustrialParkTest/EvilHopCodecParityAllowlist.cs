@@ -42,7 +42,7 @@ public sealed record DynamicKindDivergence(
 }
 
 /// <summary>
-/// Explicit, audited allowlist of known divergences between EvilHop v0.6.0 and legacy IndustrialPark codecs.
+/// Explicit, audited allowlist of known divergences between EvilHop v0.7.0 and legacy IndustrialPark codecs.
 /// Every entry must carry a concrete category and reason so coverage gaps are never silent, and the harness
 /// verifies each entry still reproduces so fixed codecs are promoted to full byte-parity enforcement.
 /// </summary>
@@ -76,14 +76,7 @@ public static class EvilHopCodecParityAllowlist
             Game: null,
             Platform: null,
             ParityDivergenceCategory.KnownEvilHopSerializationLimitation,
-            "EvilHop v0.6.0 CutsceneAsset leaves chunked media data unmodeled; synthetic default CutsceneAsset lacks header/chunk tables required by AssetCSN."),
-
-        new(
-            AssetType.CameraCurve,
-            Game: null,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetCCRV.Serialize does not call SerializeLinks, omitting the 32-byte BaseAsset link table emitted by EvilHop CameraCurveAsset."),
+            "EvilHop v0.7.0 CutsceneAsset leaves chunked media data unmodeled; synthetic default CutsceneAsset lacks header/chunk tables required by AssetCSN."),
 
         new(
             AssetType.CutsceneManager,
@@ -160,33 +153,12 @@ public static class EvilHopCodecParityAllowlist
             Game: GameVersion.Ratatouille,
             Platform: null,
             ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetPEND omits 12 bytes emitted by EvilHop PendulumAsset on Ratatouille (160 vs 172 bytes)."),
-
-        new(
-            AssetType.SplinePath,
-            Game: GameVersion.Incredibles,
-            Platform: null,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetSPLP.Serialize does not call SerializeLinks, omitting the 32-byte BaseAsset link table emitted by EvilHop SplinePathAsset."),
-
-        new(
-            AssetType.Subtitles,
-            Game: GameVersion.Incredibles,
-            Platform: Platform.GameCube,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetSUBT.Serialize writes little-endian bytes even when targeting big-endian GameCube."),
-
-        new(
-            AssetType.Subtitles,
-            Game: GameVersion.ROTU,
-            Platform: Platform.GameCube,
-            ParityDivergenceCategory.KnownLayoutDivergence,
-            "AssetSUBT.Serialize writes little-endian bytes even when targeting big-endian GameCube.")
+            "AssetPEND omits 12 bytes emitted by EvilHop PendulumAsset on Ratatouille (160 vs 172 bytes).")
     ];
 
     public static IReadOnlyList<DynamicKindDivergence> DynamicKindDivergences { get; } =
     [
-        // All 9 EvilHop v0.6.0 Typed DynamicKinds currently achieve full bidirectional byte parity.
+        // All 19 EvilHop v0.7.0 Typed DynamicKinds currently achieve full bidirectional byte parity.
     ];
 
     public static AssetTypeDivergence? FindMatch(AssetType assetType, GameVersion game, Platform platform) =>

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
@@ -27,7 +27,7 @@ namespace IndustrialPark
             return filenameWithoutExtension.Substring(filenameWithoutExtension.Length - 2) + ".png";
         }
 
-        private void btnImport_Click(object sender, EventArgs e)
+        private async void btnImport_Click(object sender, EventArgs e)
         {
             // Check for duplicates and warn as necessary
             List<string> files = new List<string>();
@@ -56,68 +56,53 @@ namespace IndustrialPark
                 }
             }
 
-            bool importSuccessful = true;
-
+            var toOpen = new List<(string FilePath, string Label, bool UpdateCloseAll)>();
             if (chkHIP.Checked && txtHIP.TextLength > 0)
-            {
-                try
-                {
-                    Program.MainForm.AddArchiveEditor(txtHIP.Text, recalculateMatrices: false);
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show("HIP could not be opened: " + ex.Message, "Open failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    importSuccessful = false;
-                }
-            }
-
-            Program.MainForm.SetCloseAllArchivesEnabled(importSuccessful);
-
+                toOpen.Add((txtHIP.Text, "HIP", true));
             if (chkHOP.Checked && txtHOP.TextLength > 0)
-            {
-                try
-                {
-                    Program.MainForm.AddArchiveEditor(txtHOP.Text, recalculateMatrices: false);
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show("HOP could not be opened: " + ex.Message, "Open failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    importSuccessful = false;
-                }
-            }
-
+                toOpen.Add((txtHOP.Text, "HOP", false));
             if (chkBOOT.Checked && txtBOOT.TextLength > 0)
-            {
-                try
-                {
-                    Program.MainForm.AddArchiveEditor(txtBOOT.Text, recalculateMatrices: false);
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show("BOOT.HIP could not be opened: " + ex.Message, "Open failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    importSuccessful = false;
-                }
-            }
+                toOpen.Add((txtBOOT.Text, "BOOT.HIP", false));
+            foreach (var item in lvwLocalization.CheckedItems)
+                toOpen.Add((((ListViewItem)item).Text, "Localization file", false));
 
-            if (lvwLocalization.CheckedItems.Count > 0)
+            bool importSuccessful = true;
+            bool previousPause = Program.Renderer.Assets.PauseMatrixRecalculation;
+            Program.Renderer.Assets.PauseMatrixRecalculation = true;
+            Enabled = false;
+            try
             {
-                foreach (var item in lvwLocalization.CheckedItems)
+                foreach (var entry in toOpen)
                 {
+                    if (IsDisposed)
+                        return;
+
                     try
                     {
-                        Program.MainForm.AddArchiveEditor(((ListViewItem)item).Text, recalculateMatrices: false);
+                        await Program.MainForm.AddArchiveEditorAsync(entry.FilePath, recalculateMatrices: false);
                     }
                     catch (Exception ex)
                     {
-                        MessageBox.Show("Localization file could not be opened: " + ex.Message, "Open failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show($"{entry.Label} could not be opened: " + ex.Message, "Open failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
                         importSuccessful = false;
                     }
+
+                    if (entry.UpdateCloseAll)
+                        Program.MainForm.SetCloseAllArchivesEnabled(importSuccessful);
                 }
+
+                if (toOpen.All(e => !e.UpdateCloseAll))
+                    Program.MainForm.SetCloseAllArchivesEnabled(importSuccessful);
+            }
+            finally
+            {
+                Program.Renderer.Assets.PauseMatrixRecalculation = previousPause;
+                Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
+                if (!IsDisposed)
+                    Enabled = true;
             }
 
-            Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
-
-            if (importSuccessful)
+            if (importSuccessful && !IsDisposed)
             {
                 Close();
             }

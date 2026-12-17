@@ -93,7 +93,7 @@ public sealed class WinFormsAssetRenderInvalidator : IAssetRenderInvalidator
 
 internal static class WinFormsAssetServicesInitializer
 {
-    [ModuleInitializer]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     internal static void Initialize()
     {
         AssetServices.Configure(

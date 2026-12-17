@@ -35,9 +35,11 @@ public static class Program
     public static bool IsDarkMode;
 
     [ModuleInitializer]
-    internal static void InitializeAssemblyResolver()
+    internal static void InitializeModule()
     {
+        // Dependencies are staged in Library\, so the resolver must be registered before anything touches them.
         AssemblyLoadContext.Default.Resolving += ResolveDependencyAssembly;
+        WinFormsAssetServicesInitializer.Initialize();
     }
 
     private static Assembly ResolveDependencyAssembly(AssemblyLoadContext context, AssemblyName assemblyName)

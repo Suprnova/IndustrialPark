@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using SharpDX;
 using System;
@@ -280,7 +280,17 @@ namespace IndustrialPark.Assets
             if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
             {
                 var model = renderer.Assets.GetModelFromRenderingDictionary(_model);
-                return RenderGeometryMath.TriangleIntersection(ray, model?.triangleList ?? renderer.cubeTriangles, model?.vertexListG ?? renderer.cubeVertices, world);
+                if (model != null)
+                {
+                    return PickingMath.RaycastTransformedAtomics(
+                        ray,
+                        world,
+                        model.vertexListG,
+                        model.triangleList,
+                        model.atomicBounds);
+                }
+
+                return RenderGeometryMath.TriangleIntersection(ray, renderer.cubeTriangles, renderer.cubeVertices, world);
             }
             return null;
         }

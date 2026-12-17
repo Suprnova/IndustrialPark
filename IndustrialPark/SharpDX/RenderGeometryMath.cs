@@ -28,16 +28,9 @@ public static class RenderGeometryMath
         if (triangles == null || vertices == null || triangles.Count == 0 || vertices.Count == 0)
             return null;
 
-        Matrix.Invert(ref world, out Matrix invWorld);
-
-        Vector3 localOrigin = Vector3.TransformCoordinate(r.Position, invWorld);
-        Vector3 localDir = Vector3.TransformNormal(r.Direction, invWorld);
-        float dirLength = localDir.Length();
-        if (dirLength == 0f)
+        if (!PickingMath.TryTransformRayToLocal(r, world, out Ray localRay))
             return null;
-        localDir /= dirLength;
 
-        Ray localRay = new Ray(localOrigin, localDir);
         float? smallestLocalDist = null;
 
         for (int i = 0; i < triangles.Count; i++)
@@ -55,8 +48,9 @@ public static class RenderGeometryMath
             return null;
 
         // Convert local hit distance back to accurate world-space distance
-        Vector3 localHit = localOrigin + localDir * smallestLocalDist.Value;
+        Vector3 localHit = localRay.Position + localRay.Direction * smallestLocalDist.Value;
         Vector3 worldHit = Vector3.TransformCoordinate(localHit, world);
-        return Vector3.Distance(r.Position, worldHit);
+        float worldDistance = Vector3.Distance(r.Position, worldHit);
+        return float.IsFinite(worldDistance) ? worldDistance : null;
     }
 }

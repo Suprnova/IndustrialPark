@@ -153,6 +153,8 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
         private readonly PropertyDescriptor inner;
         private readonly PropertyMetadataOverride propOverride;
         private readonly TypeMetadataOverride propTypeOverride;
+        private readonly bool hasDeclaredTypeConverter;
+        private readonly bool hasDeclaredEditor;
         private readonly AttributeCollection mergedAttributes;
         private TypeConverter cachedConverter;
 
@@ -165,14 +167,46 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
             this.inner = inner;
             this.propOverride = propOverride;
             this.propTypeOverride = propTypeOverride;
-            mergedAttributes = BuildMergedAttributes(inner.Attributes, propOverride, propTypeOverride);
+            hasDeclaredTypeConverter = HasDeclaredPropertyAttribute(inner.ComponentType, inner.Name, typeof(TypeConverterAttribute));
+            hasDeclaredEditor = HasDeclaredPropertyAttribute(inner.ComponentType, inner.Name, typeof(EditorAttribute));
+            mergedAttributes = BuildMergedAttributes(
+                inner.Attributes,
+                propOverride,
+                propTypeOverride,
+                hasDeclaredTypeConverter,
+                hasDeclaredEditor);
+        }
+
+        private static bool HasDeclaredPropertyAttribute(Type componentType, string propertyName, Type attributeType)
+        {
+            const System.Reflection.BindingFlags Flags =
+                System.Reflection.BindingFlags.DeclaredOnly |
+                System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.Public |
+                System.Reflection.BindingFlags.NonPublic;
+
+            for (Type current = componentType; current != null; current = current.BaseType)
+            {
+                var propInfo = current.GetProperty(propertyName, Flags);
+                if (propInfo != null)
+                    return propInfo.IsDefined(attributeType, inherit: true);
+            }
+
+            return false;
         }
 
         private static AttributeCollection BuildMergedAttributes(
             AttributeCollection baseAttrs,
             PropertyMetadataOverride propOverride,
-            TypeMetadataOverride propTypeOverride)
+            TypeMetadataOverride propTypeOverride,
+            bool hasDeclaredTypeConverter,
+            bool hasDeclaredEditor)
         {
+            bool applyTypeConverterOverride = propOverride?.TypeConverterType != null ||
+                (!hasDeclaredTypeConverter && propTypeOverride?.TypeConverterType != null);
+            bool applyEditorOverride = propOverride?.EditorType != null ||
+                (!hasDeclaredEditor && propTypeOverride?.EditorType != null);
+
             var attrs = new List<Attribute>(baseAttrs.Count + 6);
             foreach (Attribute attr in baseAttrs)
             {
@@ -181,8 +215,8 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
                 if (propOverride?.Description != null && attr is DescriptionAttribute) continue;
                 if (propOverride?.IsBrowsable != null && attr is BrowsableAttribute) continue;
                 if (propOverride?.IsReadOnly != null && attr is ReadOnlyAttribute) continue;
-                if ((propOverride?.TypeConverterType != null || propTypeOverride?.TypeConverterType != null) && attr is TypeConverterAttribute) continue;
-                if ((propOverride?.EditorType != null || propTypeOverride?.EditorType != null) && attr is EditorAttribute) continue;
+                if (applyTypeConverterOverride && attr is TypeConverterAttribute) continue;
+                if (applyEditorOverride && attr is EditorAttribute) continue;
                 attrs.Add(attr);
             }
 
@@ -197,16 +231,22 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
             if (propOverride?.IsReadOnly != null)
                 attrs.Add(new ReadOnlyAttribute(propOverride.IsReadOnly.Value));
 
-            Type converterType = propOverride?.TypeConverterType ?? propTypeOverride?.TypeConverterType;
-            if (converterType != null)
-                attrs.Add(new TypeConverterAttribute(converterType));
+            if (applyTypeConverterOverride)
+            {
+                Type converterType = propOverride?.TypeConverterType ?? propTypeOverride?.TypeConverterType;
+                if (converterType != null)
+                    attrs.Add(new TypeConverterAttribute(converterType));
+            }
 
-            Type editorType = propOverride?.EditorType ?? propTypeOverride?.EditorType;
-            Type editorBaseType = propOverride?.EditorType != null
-                ? (propOverride.EditorBaseType ?? typeof(UITypeEditor))
-                : (propTypeOverride?.EditorBaseType ?? typeof(UITypeEditor));
-            if (editorType != null)
-                attrs.Add(new EditorAttribute(editorType, editorBaseType));
+            if (applyEditorOverride)
+            {
+                Type editorType = propOverride?.EditorType ?? propTypeOverride?.EditorType;
+                Type editorBaseType = propOverride?.EditorType != null
+                    ? (propOverride.EditorBaseType ?? typeof(UITypeEditor))
+                    : (propTypeOverride?.EditorBaseType ?? typeof(UITypeEditor));
+                if (editorType != null)
+                    attrs.Add(new EditorAttribute(editorType, editorBaseType));
+            }
 
             if (propOverride?.AdditionalAttributes != null)
                 attrs.AddRange(propOverride.AdditionalAttributes);
@@ -230,7 +270,8 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
                 if (cachedConverter != null)
                     return cachedConverter;
 
-                Type converterType = propOverride?.TypeConverterType ?? propTypeOverride?.TypeConverterType;
+                Type converterType = propOverride?.TypeConverterType ??
+                    (!hasDeclaredTypeConverter ? propTypeOverride?.TypeConverterType : null);
                 if (converterType != null)
                 {
                     cachedConverter = (TypeConverter)Activator.CreateInstance(converterType);
@@ -249,6 +290,13 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
                     editorBaseType.IsAssignableFrom(propOverride.EditorBaseType ?? typeof(UITypeEditor)))
                 {
                     return Activator.CreateInstance(propOverride.EditorType);
+                }
+
+                if (hasDeclaredEditor)
+                {
+                    var declaredEditor = inner.GetEditor(editorBaseType);
+                    if (declaredEditor != null)
+                        return declaredEditor;
                 }
 
                 if (propTypeOverride?.EditorType != null &&

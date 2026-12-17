@@ -53,8 +53,6 @@ public class RenderWareModelFile : IDisposable
     private int triangleListOffset;
 
     private readonly ITextureProvider textureProvider;
-    public FogLightRenderData renderData;
-    public JspRenderData jspRenderData;
     public int highlightAtomic = -1;
 
     public RenderWareModelFile(SharpDevice device, RWSection[] rwSectionArray, ITextureProvider textureProvider = null)
@@ -810,6 +808,13 @@ public class RenderWareModelFile : IDisposable
         return (model, jsp);
     }
 
+    public static SharpDevice.SamplerSettings ResolveSamplerSettings(ShaderResourceView texture) =>
+        texture?.Tag is SharpDevice.SamplerSettings settings
+            ? settings
+            : new SharpDevice.SamplerSettings(
+                SharpDX.Direct3D11.TextureAddressMode.Wrap,
+                SharpDX.Direct3D11.TextureAddressMode.Wrap);
+
     private static void DrawDualTexturePass(SharpRenderer renderer, SharpMesh mesh, int subsetIndex, SharpShader dualShader, SharpShader baseShader, bool isJsp = false)
     {
         var subset = mesh.SubSets[subsetIndex];
@@ -819,10 +824,7 @@ public class RenderWareModelFile : IDisposable
             return;
 
         renderer.device.SetPixelShaderResource(1, texture);
-        var sampler = texture.Tag is SharpDevice.SamplerSettings settings
-            ? settings
-            : new SharpDevice.SamplerSettings(SharpDX.Direct3D11.TextureAddressMode.Wrap, SharpDX.Direct3D11.TextureAddressMode.Wrap);
-        renderer.device.SetSamplerState(1, sampler);
+        renderer.device.SetSamplerState(1, ResolveSamplerSettings(texture));
         dualShader.Apply();
         try
         {
@@ -886,8 +888,7 @@ public class RenderWareModelFile : IDisposable
 
                 renderer.UpdateFogLightSubsetBuffer(in subsetData);
 
-                if (subset.DiffuseMap.Tag is SharpDevice.SamplerSettings sdss)
-                    renderer.device.SetSamplerState(sdss);
+                renderer.device.SetSamplerState(ResolveSamplerSettings(subset.DiffuseMap));
                 renderer.device.UpdateAllStates();
 
                 meshList[i].Draw(renderer.device, j);
@@ -899,7 +900,6 @@ public class RenderWareModelFile : IDisposable
             SharpRenderer.TotalAtomicsDrawn++;
 #endif
         }
-        renderer.device.SetPixelShaderResource(1, null);
     }
 
     public void RenderJsp(SharpRenderer renderer, Matrix world, bool isSelected, bool[] atomicFlags, xJSPNodeInfo[] nodeinfos,
@@ -909,7 +909,7 @@ public class RenderWareModelFile : IDisposable
         {
             worldViewProjection = world * renderer.viewProjection
         };
-        renderer.jspObjectBuffer.UpdateValue(in objectData);
+        renderer.UpdateJspObjectBuffer(in objectData);
 
         renderer.device.SetBlendStateAlphaBlend();
 
@@ -961,16 +961,12 @@ public class RenderWareModelFile : IDisposable
                 };
 
                 renderer.UpdateJspSubsetBuffer(in subsetData);
-                if (subset.DiffuseMap.Tag is SharpDevice.SamplerSettings sdss)
-                    renderer.device.SetSamplerState(sdss);
+                renderer.device.SetSamplerState(ResolveSamplerSettings(subset.DiffuseMap));
                 if (lightmapEnable)
                 {
                     var lightmap = subset.Lightmap ?? renderer.whiteDefault;
                     renderer.device.SetPixelShaderResource(1, lightmap);
-                    var sampler = lightmap != null && lightmap.Tag is SharpDevice.SamplerSettings lightmapSampler
-                        ? lightmapSampler
-                        : new SharpDevice.SamplerSettings(SharpDX.Direct3D11.TextureAddressMode.Wrap, SharpDX.Direct3D11.TextureAddressMode.Wrap);
-                    renderer.device.SetSamplerState(1, sampler);
+                    renderer.device.SetSamplerState(1, ResolveSamplerSettings(lightmap));
                 }
                 renderer.device.UpdateAllStates();
 
@@ -983,7 +979,6 @@ public class RenderWareModelFile : IDisposable
             SharpRenderer.TotalAtomicsDrawn++;
 #endif
         }
-        renderer.device.SetPixelShaderResource(1, null);
     }
 
     public void RenderPipt(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected, bool[] atomicFlags, Dictionary<uint, PipeInfo> pipeEntries)
@@ -1074,8 +1069,7 @@ public class RenderWareModelFile : IDisposable
 
                 renderer.UpdateFogLightSubsetBuffer(in subsetData);
 
-                if (subset.DiffuseMap.Tag is SharpDevice.SamplerSettings sdss)
-                    renderer.device.SetSamplerState(sdss);
+                renderer.device.SetSamplerState(ResolveSamplerSettings(subset.DiffuseMap));
 
                 renderer.device.UpdateAllStates();
 
@@ -1098,7 +1092,6 @@ public class RenderWareModelFile : IDisposable
                 goto Draw;
             }
         }
-        renderer.device.SetPixelShaderResource(1, null);
     }
 
     public void Dispose()

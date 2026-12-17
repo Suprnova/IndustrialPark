@@ -13,7 +13,7 @@ using EvilLink = EvilHop.Assets.Link;
 namespace IndustrialParkTest;
 
 /// <summary>
-/// Deterministic synthetic fixture builders for every EvilHop v0.6.0 Typed AssetType and DynamicKind.
+/// Deterministic synthetic fixture builders for every EvilHop v0.7.0 Typed AssetType and DynamicKind.
 /// Zero proprietary game archives or ROM data are required.
 /// </summary>
 public static class EvilHopCodecParityFixtures
@@ -211,7 +211,7 @@ public static class EvilHopCodecParityFixtures
                 });
                 break;
             case OneLinerAsset oneLiner:
-                // EvilHop v0.6.0 leaves the trailing 0x43-byte OneLiner trailer unmodeled (README.md).
+                // EvilHop v0.7.0 leaves the trailing 0x43-byte OneLiner trailer unmodeled (README.md).
                 oneLiner.SetUnparsedTail(new byte[0x43]);
                 break;
             case SplineAsset spline:

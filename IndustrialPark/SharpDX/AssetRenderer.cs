@@ -638,7 +638,9 @@ public class AssetRenderer
         }
         catch
         {
-            if (renderAdapter != null)
+            if (asset is AssetJSP jsp)
+                RemoveJsp(jsp);
+            else if (renderAdapter != null)
                 RemoveRenderAdapter(renderAdapter.AssetID);
             if (modelAdapter != null)
                 RemoveModelAdapter(modelAdapter);
@@ -718,47 +720,79 @@ public class AssetRenderer
 
     public Vector3 GetRayIntersectionPosition(SharpRenderer renderer, SharpDX.Ray ray, uint assetIdSkip = 0)
     {
+        if (!PickingMath.TryNormalizeRay(ray, out SharpDX.Ray normalizedRay))
+            return ray.Position + Vector3.Normalize(ray.Direction) * 3f;
+
         float? smallestDistance = null;
 
         foreach (IAssetPickAdapter pickAdapter in GetPickAdaptersSnapshot())
-            CheckRayIntersection(pickAdapter, renderer, ray, assetIdSkip, ref smallestDistance);
+            CheckRayIntersection(pickAdapter, renderer, normalizedRay, assetIdSkip, ref smallestDistance);
 
         foreach (IAssetRenderAdapter renderAdapter in GetRenderAdaptersSnapshot())
         {
             if (renderAdapter is IAssetPickAdapter)
                 continue;
             if (renderAdapter is LegacyRenderableAssetAdapter legacy)
-                CheckRayIntersection(legacy, renderer, ray, assetIdSkip, ref smallestDistance);
+                CheckRayIntersection(legacy, renderer, normalizedRay, assetIdSkip, ref smallestDistance);
         }
 
         foreach (AssetJSP jsp in GetRenderableJSPsSnapshot())
-            CheckRayIntersection(jsp, renderer, ray, assetIdSkip, ref smallestDistance);
+            CheckRayIntersection(jsp, renderer, normalizedRay, assetIdSkip, ref smallestDistance);
 
-        return ray.Position + Vector3.Normalize(ray.Direction) * (smallestDistance ?? 3f);
+        return normalizedRay.Position + normalizedRay.Direction * (smallestDistance ?? 3f);
     }
 
-    private static void CheckRayIntersection(IAssetPickAdapter adapter, SharpRenderer renderer, SharpDX.Ray ray, uint assetIdSkip, ref float? smallestDistance)
+    private static void CheckRayIntersection(IAssetPickAdapter adapter, SharpRenderer renderer, SharpDX.Ray normalizedRay, uint assetIdSkip, ref float? smallestDistance)
     {
         if (adapter.AssetID == assetIdSkip)
             return;
 
+        SharpDX.BoundingBox box = adapter.GetBoundingBox();
+        if (PickingMath.CanPruneBoundingBox(normalizedRay, in box, smallestDistance))
+            return;
+
         try
         {
-            float? distance = adapter.GetIntersectionPosition(renderer, ray);
+            float? distance = adapter.GetIntersectionPosition(renderer, normalizedRay);
             if (distance != null && (smallestDistance == null || distance < smallestDistance))
                 smallestDistance = distance;
         }
         catch { }
     }
 
-    private static void CheckRayIntersection(IRenderableAsset ra, SharpRenderer renderer, SharpDX.Ray ray, uint assetIdSkip, ref float? smallestDistance)
+    private static void CheckRayIntersection(AssetJSP jsp, SharpRenderer renderer, SharpDX.Ray normalizedRay, uint assetIdSkip, ref float? smallestDistance)
     {
-        if (ra.assetID == assetIdSkip)
+        if (jsp.assetID == assetIdSkip)
+            return;
+
+        SharpDX.BoundingBox box = jsp.GetBoundingBox();
+        if (PickingMath.CanPruneBoundingBox(normalizedRay, in box, smallestDistance))
             return;
 
         try
         {
-            float? distance = ra.GetIntersectionPosition(renderer, ray);
+            float? distance = jsp.GetIntersectionPosition(renderer, normalizedRay);
+            if (distance != null && (smallestDistance == null || distance < smallestDistance))
+                smallestDistance = distance;
+        }
+        catch { }
+    }
+
+    private static void CheckRayIntersection(IRenderableAsset ra, SharpRenderer renderer, SharpDX.Ray normalizedRay, uint assetIdSkip, ref float? smallestDistance)
+    {
+        if (ra.assetID == assetIdSkip)
+            return;
+
+        if (ra is IClickableAsset clickable)
+        {
+            SharpDX.BoundingBox box = clickable.GetBoundingBox();
+            if (PickingMath.CanPruneBoundingBox(normalizedRay, in box, smallestDistance))
+                return;
+        }
+
+        try
+        {
+            float? distance = ra.GetIntersectionPosition(renderer, normalizedRay);
             if (distance != null && (smallestDistance == null || distance < smallestDistance))
                 smallestDistance = distance;
         }
@@ -767,8 +801,11 @@ public class AssetRenderer
 
     public IPositionableAsset GetClickedAsset(SharpRenderer renderer, SharpDX.Ray ray, bool? selectionFilter)
     {
+        if (!PickingMath.TryNormalizeRay(ray, out SharpDX.Ray normalizedRay))
+            return null;
+
         bool isDrawingUI = renderer.isDrawingUI;
-        float smallestDistance = renderer.Camera.FarPlane + 1f;
+        float smallestDistance = PickingMath.GetMaxPickDistance(isDrawingUI, renderer.Camera.FarPlane);
         IPositionableAsset resultAsset = null;
 
         foreach (IAssetPickAdapter pickAdapter in GetPickAdaptersSnapshot())
@@ -780,7 +817,11 @@ public class AssetRenderer
             if (selectionFilter.HasValue && selectionFilter.Value != pickAdapter.IsSelected)
                 continue;
 
-            if (pickAdapter.GetIntersectionPosition(renderer, ray) is float distance && distance < smallestDistance)
+            SharpDX.BoundingBox box = pickAdapter.GetBoundingBox();
+            if (PickingMath.CanPruneBoundingBox(normalizedRay, in box, smallestDistance))
+                continue;
+
+            if (pickAdapter.GetIntersectionPosition(renderer, normalizedRay) is float distance && distance < smallestDistance)
             {
                 smallestDistance = distance;
                 resultAsset = asset;
@@ -871,10 +912,32 @@ public class AssetRenderer
 
     public void ExportScene(string folderName, ExportFormatDescription format, string textureExtension, out string[] textureNames)
     {
+        var (exportedTextures, warnings) = ExportScene(folderName, format, textureExtension, progress: null, cancellationToken: default);
+        foreach (string warning in warnings)
+            MessageBox.Show(warning);
+        textureNames = exportedTextures;
+    }
+
+    public (string[] TextureNames, List<string> Warnings) ExportScene(
+        string folderName,
+        ExportFormatDescription format,
+        string textureExtension,
+        IProgress<IndustrialPark.Async.OperationProgress> progress,
+        System.Threading.CancellationToken cancellationToken)
+    {
         List<string> textureNamesList = new List<string>();
         List<string> skippedAssets = new List<string>();
+        List<string> warnings = new List<string>();
 
-        foreach (var v in GetRenderableJSPsSnapshot())
+        var jsps = GetRenderableJSPsSnapshot().ToList();
+        var adapters = GetRenderAdaptersSnapshot().ToList();
+        int total = jsps.Count + adapters.Count;
+        int completed = 0;
+
+        foreach (var v in jsps)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, v.assetName));
             try
             {
                 textureNamesList.AddRange(v.Textures);
@@ -882,21 +945,38 @@ public class AssetRenderer
                     Path.Combine(folderName, v.assetName + "." + format.FileExtension),
                     ReadFileMethods.ReadRenderWareFile(v.Data), true, format, textureExtension, Matrix.Identity);
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch (Exception e)
             {
-                MessageBox.Show($"Unable to export asset {v}: {e.Message}");
+                warnings.Add($"Unable to export asset {v}: {e.Message}");
             }
 
-        foreach (var adapter in GetRenderAdaptersSnapshot())
+            completed++;
+            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, v.assetName));
+        }
+
+        foreach (var adapter in adapters)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (adapter.TargetAsset is not Asset v)
+            {
+                completed++;
+                progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, string.Empty));
                 continue;
+            }
+
+            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, v.assetName));
             try
             {
                 if (!TryResolveExportableModel(v, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName))
                 {
                     if (skippedAssetName != null)
                         skippedAssets.Add(skippedAssetName);
+                    completed++;
+                    progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, v.assetName));
                     continue;
                 }
 
@@ -906,16 +986,23 @@ public class AssetRenderer
                     Path.Combine(folderName, assetName + "." + format.FileExtension),
                     ReadFileMethods.ReadRenderWareFile(modl.Data), true, format, textureExtension, world);
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch (Exception e)
             {
-                MessageBox.Show($"Unable to export asset {v}: {e.Message}");
+                warnings.Add($"Unable to export asset {v}: {e.Message}");
             }
+
+            completed++;
+            progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, v.assetName));
         }
 
         if (skippedAssets.Count > 0)
-            MessageBox.Show("Unable to export the following assets due to missing models:\n" + string.Join("\n", skippedAssets));
+            warnings.Add("Unable to export the following assets due to missing models:\n" + string.Join("\n", skippedAssets));
 
-        textureNames = textureNamesList.ToArray();
+        return (textureNamesList.ToArray(), warnings);
     }
 
     internal IEnumerable<IRenderableAsset> GetSelectedJSPs()

@@ -65,12 +65,21 @@ namespace IndustrialPark.Assets
         {
             JSP_AssetIDs = [.. jspAssets.Select(j => (AssetID)j.assetID)];
 
-            int done = 0;
-            if (jspAssets.Sum(j => j.AtomicFlags.Length) == Section2.jspNodeList.Length)
+            int[] atomicCounts = new int[jspAssets.Length];
+            int totalAtomics = 0;
+            for (int i = 0; i < jspAssets.Length; i++)
             {
-                foreach (AssetJSP jsp in jspAssets.Reverse())
+                atomicCounts[i] = jspAssets[i].AtomicCount;
+                totalAtomics += atomicCounts[i];
+            }
+
+            int done = 0;
+            if (totalAtomics == Section2.jspNodeList.Length)
+            {
+                for (int j = jspAssets.Length - 1; j >= 0; j--)
                 {
-                    xJSPNodeInfo[] entries = new xJSPNodeInfo[jsp.AtomicFlags.Length];
+                    AssetJSP jsp = jspAssets[j];
+                    xJSPNodeInfo[] entries = new xJSPNodeInfo[atomicCounts[j]];
                     for (int i = 0; i < entries.Length; i++)
                         entries[i] = Section2.jspNodeList[done + i];
                     done += entries.Length;

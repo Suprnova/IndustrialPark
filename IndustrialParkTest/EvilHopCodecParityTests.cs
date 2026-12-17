@@ -99,7 +99,7 @@ public class EvilHopCodecParityTests
             .OrderBy(dk => dk.ToString(), StringComparer.Ordinal)
             .ToList();
 
-        Assert.True(typedDynamicKinds.Count >= 8, $"Expected at least 8 Typed DynamicKinds, found {typedDynamicKinds.Count}.");
+        Assert.True(typedDynamicKinds.Count >= 19, $"Expected at least 19 Typed DynamicKinds, found {typedDynamicKinds.Count}.");
 
         var missingDynamicBuilders = typedDynamicKinds
             .Where(dk => !EvilHopCodecParityFixtures.HasDynamicKindBuilder(dk))
@@ -222,7 +222,7 @@ public class EvilHopCodecParityTests
     {
         if (divergenceCategory == ParityDivergenceCategory.KnownEvilHopSerializationLimitation)
         {
-            // EvilHop v0.6.0 partial serialization (e.g., CutsceneAsset) cannot be committed cleanly from a synthetic fixture.
+            // EvilHop v0.7.0 partial serialization (e.g., CutsceneAsset) cannot be committed cleanly from a synthetic fixture.
             Assert.False(string.IsNullOrWhiteSpace(divergenceReason));
             return;
         }
@@ -295,7 +295,7 @@ public class EvilHopCodecParityTests
     {
         if (category == ParityDivergenceCategory.KnownEvilHopSerializationLimitation)
         {
-            // EvilHop v0.6.0 partial serialization (e.g., CutsceneAsset) cannot round-trip through AssetCSN.
+            // EvilHop v0.7.0 partial serialization (e.g., CutsceneAsset) cannot round-trip through AssetCSN.
             return;
         }
 

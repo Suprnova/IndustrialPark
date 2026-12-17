@@ -13,6 +13,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -24,6 +25,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private readonly System.Drawing.Color defaultColor;
     private readonly AsyncOperationRunner operationRunner = new();
+    private readonly ArchiveIoCoordinator ioCoordinator;
     private readonly ArchiveEditorDockingController dockingController = new();
     private readonly ArchiveRefreshCoordinator refreshCoordinator;
     private bool programIsChangingStuff = false;
@@ -98,6 +100,14 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     public ArchiveEditor(string filePath, Platform? scoobyPlatform)
     {
         InitializeComponent();
+        ioCoordinator = new ArchiveIoCoordinator(
+            setUiInteractive: enabled =>
+            {
+                if (!IsDisposed)
+                    Enabled = enabled;
+            },
+            createProgressSession: (title, cancellable) => new WinFormsProgressSession(this, title, cancellable),
+            sharedRunner: operationRunner);
         refreshCoordinator = new ArchiveRefreshCoordinator(
             action => BeginInvoke(action),
             () => !IsDisposed && IsHandleCreated,
@@ -332,24 +342,27 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         }
     }
 
-    private void openToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void openToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (ioCoordinator.IsRunning)
+            return;
+
         if (UnsavedChanges)
         {
             DialogResult result = MessageBox.Show("You have unsaved changes. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
 
             if (result == DialogResult.Cancel)
                 return;
-            if (result == DialogResult.Yes && !Save())
+            if (result == DialogResult.Yes && !await SaveAsync())
                 return;
         }
 
-        OpenFileDialog openFile = new OpenFileDialog()
+        using OpenFileDialog openFile = new OpenFileDialog()
         {
             Filter = "HIP/HOP Files|*.hip;*.hop",
             Title = "Please choose a HIP or HOP file"
         };
-        if (openFile.ShowDialog() == DialogResult.OK)
+        if (openFile.ShowDialog(this) == DialogResult.OK)
         {
             bool shouldOpenFile = true;
 
@@ -370,32 +383,39 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             }
 
             if (shouldOpenFile)
-                OpenFile(openFile.FileName);
-            _updateFilesizeStatusBarItem();
+                await OpenFileAsync(openFile.FileName);
+            if (!IsDisposed)
+                _updateFilesizeStatusBarItem();
         }
     }
 
-    private void saveToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void saveToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        Save();
+        await SaveAsync();
     }
 
-    private void saveAsToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void saveAsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        SaveAs();
+        await SaveAsAsync();
     }
 
-    private void closeToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void closeToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (ioCoordinator.IsRunning)
+            return;
+
         if (UnsavedChanges)
         {
             DialogResult result = MessageBox.Show("You have unsaved changes. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
 
             if (result == DialogResult.Cancel)
                 return;
-            if (result == DialogResult.Yes && !Save())
+            if (result == DialogResult.Yes && !await SaveAsync())
                 return;
         }
+
+        if (IsDisposed)
+            return;
 
         CloseArchiveEditor();
         Program.MainForm.Activate();
@@ -470,46 +490,116 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         renameLayerToolStripMenuItem.Enabled = !isLegacy;
     }
 
-    private void importHIPArchiveToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void importHIPArchiveToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        OpenFileDialog openFile = new OpenFileDialog()
+        if (ioCoordinator.IsRunning || archive == null)
+            return;
+
+        using OpenFileDialog openFile = new OpenFileDialog()
         {
             Filter = "All supported file types|*.hip;*.hop;*.ini|HIP archives|*.hip|HOP archives|*.hop|HipHopTool INI|*.ini",
             Multiselect = true
         };
 
-        if (openFile.ShowDialog() == DialogResult.OK)
+        if (openFile.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        string[] fileNames = openFile.FileNames;
+        foreach (var fileName in fileNames)
         {
-            var assetTypes = new List<AssetKind>();
-            foreach (var fileName in openFile.FileNames)
+            if (!Archive.IsSupportedArchiveImportExtension(fileName))
             {
-                if (!Archive.IsSupportedArchiveImportExtension(fileName))
-                {
-                    MessageBox.Show("Invalid file: " + fileName);
-                    return;
-                }
-
-                assetTypes.AddRange(Archive.InspectManifest(fileName).Select(entry => entry.AssetType));
-            }
-
-            if (!ConfirmAssetTypes(assetTypes))
+                MessageBox.Show("Invalid file: " + fileName);
                 return;
-
-            Enabled = false;
-            BeginTransaction();
-            foreach (var fileName in openFile.FileNames)
-                archive.Transformer.ImportHip(fileName, overwriteAssetsOnImportToolStripMenuItem.Checked);
-            EndTransaction();
-            OnEditorUpdate();
-            Enabled = true;
+            }
         }
+
+        ArchiveIoOutcome<List<AssetKind>> inspectOutcome = await ioCoordinator.RunAsync(
+            "Inspecting Archives",
+            (progress, ct) =>
+            {
+                var types = new List<AssetKind>();
+                for (int i = 0; i < fileNames.Length; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string fileName = fileNames[i];
+                    progress.Report(OperationProgress.Create(i, fileNames.Length, Path.GetFileName(fileName)));
+                    types.AddRange(Archive.InspectManifest(fileName).Select(entry => entry.AssetType));
+                    progress.Report(OperationProgress.Create(i + 1, fileNames.Length, Path.GetFileName(fileName)));
+                }
+                return Task.FromResult(types);
+            },
+            cancellable: true,
+            initialProgress: OperationProgress.Create(0, fileNames.Length, "Inspecting archives..."));
+
+        if (!inspectOutcome.Executed || inspectOutcome.Canceled || IsDisposed || archive == null)
+            return;
+
+        if (inspectOutcome.Error != null)
+        {
+            MessageBox.Show($"Error inspecting archive: {inspectOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        if (!ConfirmAssetTypes(inspectOutcome.Result))
+            return;
+
+        bool overwrite = overwriteAssetsOnImportToolStripMenuItem.Checked;
+        BeginTransaction();
+        ArchiveIoOutcome<bool> importOutcome;
+        try
+        {
+            importOutcome = await ioCoordinator.RunAsync(
+                "Importing Archives",
+                (progress, ct) =>
+                {
+                    for (int i = 0; i < fileNames.Length; i++)
+                    {
+                        string fileName = fileNames[i];
+                        progress.Report(OperationProgress.Create(i, fileNames.Length, Path.GetFileName(fileName)));
+                        archive.Transformer.ImportHip(fileName, overwrite);
+                        progress.Report(OperationProgress.Create(i + 1, fileNames.Length, Path.GetFileName(fileName)));
+                    }
+                    return Task.CompletedTask;
+                },
+                cancellable: false,
+                initialProgress: OperationProgress.Create(0, fileNames.Length, "Importing archives..."));
+        }
+        finally
+        {
+            if (!IsDisposed)
+                EndTransaction();
+        }
+
+        if (importOutcome.Error != null && !IsDisposed)
+            MessageBox.Show($"Error importing archive: {importOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+
+        if (!IsDisposed)
+            OnEditorUpdate();
     }
 
-    private void exportAssetsIniToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void exportAssetsIniToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (ioCoordinator.IsRunning || archive == null)
+            return;
+
         using var openFile = new FolderBrowserDialog();
-        if (openFile.ShowDialog() == DialogResult.OK)
-            archive.ExportToIni(openFile.SelectedPath);
+        if (openFile.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        string outputPath = openFile.SelectedPath;
+        ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
+            "Export Assets (INI)",
+            (_, _) =>
+            {
+                archive.ExportToIni(outputPath);
+                return Task.CompletedTask;
+            },
+            cancellable: false,
+            initialProgress: OperationProgress.Indeterminate("Exporting assets to INI..."));
+
+        if (outcome.Error != null && !IsDisposed)
+            MessageBox.Show($"Error exporting INI: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
     private async void importTexturesToolStripMenuItem_Click(object sender, EventArgs e)
@@ -591,14 +681,14 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         }
     }
 
-    private void exportTxdToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void exportTxdToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        ExportTXD();
+        await ExportTXDAsync();
     }
 
-    private void importTxdToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void importTxdToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        ImportTXD();
+        await ImportTXDAsync();
     }
 
     private async void importAsSoundToolStripMenuItem_Click(object sender, EventArgs e)
@@ -699,35 +789,68 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         }
     }
 
-    private void exportAllRawToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void exportAllRawToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (ioCoordinator.IsRunning || archive == null)
+            return;
+
         if (!archive.ContainsAssetWithType(AssetType.Sound) && !archive.ContainsAssetWithType(AssetType.StreamingSound))
             return;
 
         using var saveFileDialog = new FolderBrowserDialog();
-        if (saveFileDialog.ShowDialog() == DialogResult.OK)
-        {
-            foreach (var asset in archive.Assets.OfType<AssetWithData>().Where(asset => asset.assetType == AssetType.Sound || asset.assetType == AssetType.StreamingSound))
-                try
-                {
-                    string extension =
-                        (archive.Platform == Platform.GameCube && asset.game < GameVersion.Incredibles) ? ".DSP" :
-                        (archive.Platform == Platform.Xbox) ? ".WAV" :
-                        (archive.Platform == Platform.PlayStation2) ? ".VAG" :
-                        "";
+        if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
+            return;
 
-                    string filename = (extension != "" && asset.assetName.ToLower().Contains(extension.ToLower())) ?
-                        asset.assetName :
-                        asset.assetName + extension;
+        Platform platform = archive.Platform;
+        string outputFolder = saveFileDialog.SelectedPath;
+        var soundsToExport = archive.Assets
+            .OfType<AssetWithData>()
+            .Where(asset => asset.assetType == AssetType.Sound || asset.assetType == AssetType.StreamingSound)
+            .Select(asset =>
+            {
+                string extension =
+                    (platform == Platform.GameCube && asset.game < GameVersion.Incredibles) ? ".DSP" :
+                    (platform == Platform.Xbox) ? ".WAV" :
+                    (platform == Platform.PlayStation2) ? ".VAG" :
+                    "";
 
-                    File.WriteAllBytes(Path.Combine(saveFileDialog.SelectedPath, filename),
-                        archive.GetSoundData(asset.assetID, asset.Data));
-                }
-                catch (Exception ex)
+                string filename = (extension != "" && asset.assetName.ToLower().Contains(extension.ToLower())) ?
+                    asset.assetName :
+                    asset.assetName + extension;
+
+                return (DisplayName: asset.ToString(), FileName: filename, Data: archive.GetSoundData(asset.assetID, asset.Data));
+            })
+            .ToList();
+
+        var errors = new List<string>();
+        ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
+            "Export All (Raw)",
+            (progress, ct) =>
+            {
+                for (int i = 0; i < soundsToExport.Count; i++)
                 {
-                    MessageBox.Show("Unable to export " + asset + ": " + ex.Message);
+                    ct.ThrowIfCancellationRequested();
+                    var item = soundsToExport[i];
+                    progress.Report(OperationProgress.Create(i, soundsToExport.Count, item.FileName));
+                    try
+                    {
+                        File.WriteAllBytes(Path.Combine(outputFolder, item.FileName), item.Data);
+                    }
+                    catch (Exception ex)
+                    {
+                        errors.Add($"Unable to export {item.DisplayName}: {ex.Message}");
+                    }
+                    progress.Report(OperationProgress.Create(i + 1, soundsToExport.Count, item.FileName));
                 }
-        }
+                return Task.CompletedTask;
+            },
+            cancellable: true,
+            initialProgress: OperationProgress.Create(0, soundsToExport.Count, "Exporting raw sounds..."));
+
+        if (outcome.Error != null && !IsDisposed)
+            MessageBox.Show($"Error exporting raw sounds: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        else if (errors.Count > 0 && !IsDisposed)
+            MessageBox.Show(string.Join("\n", errors), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     private async void importModelsToolStripMenuItem_Click(object sender, EventArgs e)
@@ -1304,56 +1427,93 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         Program.Renderer.Camera.ShowAssetOnViewport(assets[currentView], Program.Renderer.Assets);
     }
 
-    private void buttonExportRaw_Click(object sender, EventArgs e)
+    private async void buttonExportRaw_Click(object sender, EventArgs e)
     {
-        if (listViewAssets.SelectedItems.Count == 0)
+        if (ioCoordinator.IsRunning || archive == null || listViewAssets.SelectedItems.Count == 0)
             return;
 
-        var selected = selectionManager.SelectedAssets;
+        var selected = selectionManager.SelectedAssets.ToList();
+        if (selected.Count == 0)
+            return;
+
+        Platform platform = archive.Platform;
         if (selected.Count == 1)
         {
-            var asset = selected.First();
+            var asset = selected[0];
             var assetFileName = asset.assetName;
 
             // Check to see if the extension is '.anm' and use 'assetFileName'
             if (Path.GetExtension(asset.assetFileName).ToLower().Equals(".anm") && !string.IsNullOrWhiteSpace(asset.assetFileName))
                 assetFileName = Path.GetFileName(asset.assetFileName);
 
-            SaveFileDialog saveFileDialog = new SaveFileDialog()
+            using SaveFileDialog saveFileDialog = new SaveFileDialog()
             {
                 FileName = assetFileName
             };
-            if (saveFileDialog.ShowDialog() == DialogResult.OK)
-                try
+            if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            string targetFileName = saveFileDialog.FileName;
+            ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
+                "Export Raw Asset",
+                (_, _) =>
                 {
-                    var AHDR = asset.BuildAHDR(archive.Platform);
-                    File.WriteAllBytes(saveFileDialog.FileName, AHDR.data);
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show("Unable to export asset raw data: " + ex.Message);
-                }
+                    var AHDR = asset.BuildAHDR(platform);
+                    File.WriteAllBytes(targetFileName, AHDR.data);
+                    return Task.CompletedTask;
+                },
+                cancellable: false,
+                initialProgress: OperationProgress.Indeterminate($"Exporting {assetFileName}..."));
+
+            if (outcome.Error != null && !IsDisposed)
+                MessageBox.Show("Unable to export asset raw data: " + outcome.Error.Message);
         }
         else
         {
-            FolderBrowserDialog folderBrowserDialog = new FolderBrowserDialog();
-            if (folderBrowserDialog.ShowDialog() == DialogResult.OK)
-                foreach (var asset in selected)
-                    try
-                    {
-                        var assetFileName = asset.assetName;
+            using FolderBrowserDialog folderBrowserDialog = new FolderBrowserDialog();
+            if (folderBrowserDialog.ShowDialog(this) != DialogResult.OK)
+                return;
 
-                        // Check to see if the extension is '.anm' and use 'assetFileName'
-                        if (Path.GetExtension(asset.assetFileName).ToLower().Equals(".anm") && !string.IsNullOrWhiteSpace(asset.assetFileName))
-                            assetFileName = Path.GetFileName(asset.assetFileName);
+            string outputFolder = folderBrowserDialog.SelectedPath;
+            var exportItems = selected.Select(asset =>
+            {
+                var assetFileName = asset.assetName;
+                // Check to see if the extension is '.anm' and use 'assetFileName'
+                if (Path.GetExtension(asset.assetFileName).ToLower().Equals(".anm") && !string.IsNullOrWhiteSpace(asset.assetFileName))
+                    assetFileName = Path.GetFileName(asset.assetFileName);
+                return (Asset: asset, FileName: assetFileName);
+            }).ToList();
 
-                        var AHDR = asset.BuildAHDR(archive.Platform);
-                        File.WriteAllBytes(Path.Combine(folderBrowserDialog.SelectedPath, assetFileName), AHDR.data);
-                    }
-                    catch (Exception ex)
+            var errors = new List<string>();
+            ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
+                "Export Raw Assets",
+                (progress, ct) =>
+                {
+                    for (int i = 0; i < exportItems.Count; i++)
                     {
-                        MessageBox.Show("Unable to export asset raw data: " + ex.Message);
+                        ct.ThrowIfCancellationRequested();
+                        var item = exportItems[i];
+                        progress.Report(OperationProgress.Create(i, exportItems.Count, item.FileName));
+                        try
+                        {
+                            var AHDR = item.Asset.BuildAHDR(platform);
+                            File.WriteAllBytes(Path.Combine(outputFolder, item.FileName), AHDR.data);
+                        }
+                        catch (Exception ex)
+                        {
+                            errors.Add($"Unable to export {item.FileName}: {ex.Message}");
+                        }
+                        progress.Report(OperationProgress.Create(i + 1, exportItems.Count, item.FileName));
                     }
+                    return Task.CompletedTask;
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Create(0, exportItems.Count, "Exporting raw assets..."));
+
+            if (outcome.Error != null && !IsDisposed)
+                MessageBox.Show("Unable to export asset raw data: " + outcome.Error.Message);
+            else if (errors.Count > 0 && !IsDisposed)
+                MessageBox.Show(string.Join("\n", errors), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 
@@ -1488,14 +1648,14 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     public event Action TransactionEnd;
     public void EndTransaction() => TransactionEnd?.Invoke();
     public TransactionScope BeginTransactionScope() => new(BeginTransaction, EndTransaction);
-    private void AddToCustomSource(Asset asset) => textBoxFindAsset.AutoCompleteCustomSource.Add(asset.assetName);
-    private void RemoveFromCustomSource(Asset asset, bool isDisposing) => textBoxFindAsset.AutoCompleteCustomSource.Remove(asset.assetName);
 
     internal event Action<ArchiveRefreshKind> ArchiveStateChanged;
 
     private void ArchiveSubscriptions()
     {
-        textBoxFindAsset.AutoCompleteCustomSource = [.. archive.Assets.Select(a => a.assetName)];
+        var initialAutocomplete = new AutoCompleteStringCollection();
+        initialAutocomplete.AddRange(archive.Assets.Select(a => a.assetName).ToArray());
+        textBoxFindAsset.AutoCompleteCustomSource = initialAutocomplete;
 
         archive.Subscriber.SubscribeToArchiveHeaderSet((_, _, _, _) => NotifyArchiveStateChanged(ArchiveRefreshKind.None));
         archive.Subscriber.SubscribeToModDateSet((_) => NotifyArchiveStateChanged(ArchiveRefreshKind.None));
@@ -1510,13 +1670,10 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         archive.Subscriber.SubscribeToLayerAssetAdded((_, assetID) => NotifyArchiveStateChanged(ArchiveRefreshKind.LayerMetadata, assetID, true));
         archive.Subscriber.SubscribeToLayerAssetRemoved((_, assetID) => NotifyArchiveStateChanged(ArchiveRefreshKind.LayerMetadata, assetID, false));
 
-        archive.Subscriber.SubscribeToAssetAdded(AddToCustomSource);
-        archive.Subscriber.SubscribeToAssetRemoved(RemoveFromCustomSource);
-
         archive.Subscriber.SubscribeToAssetAdded((asset) =>
         {
-            Program.EditorManager.TryRebindAssetEditor(archive, asset);
-            NotifyArchiveStateChanged(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Menus, asset.assetID, true);
+            RunOnUiThreadIfNeeded(() => Program.EditorManager.TryRebindAssetEditor(archive, asset));
+            NotifyArchiveStateChanged(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus, asset.assetID, true, asset.assetName);
             historyManager.AddAsset(asset);
             if (asset is IPositionableAsset positionableAsset)
                 RefreshReferencedTransformMatrices(positionableAsset);
@@ -1525,13 +1682,13 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
         archive.Subscriber.SubscribeToAssetRemoved((asset, _) =>
         {
-            NotifyArchiveStateChanged(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Menus, asset.assetID, false);
+            NotifyArchiveStateChanged(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus, asset.assetID, false, asset.assetName);
             historyManager.RemoveAsset(asset.assetID);
             if (asset is AssetRWTX rwtx)
                 Program.TextureManager.RemoveTexture(rwtx.Name, archive, rwtx.assetID);
             selectionManager.Unselect(asset);
             if (!Program.EditorManager.IsAssetDataSwap(archive, asset))
-                Program.EditorManager.CloseEditor(asset);
+                RunOnUiThreadIfNeeded(() => Program.EditorManager.CloseEditor(asset));
         });
 
         foreach (var asset in archive.Assets)
@@ -1546,9 +1703,32 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         Program.ArchiveManager.NotifyAssetReferencesChanged();
     }
 
-    internal void NotifyArchiveStateChanged(ArchiveRefreshKind refreshKind = ArchiveRefreshKind.Menus, uint? assetID = null, bool? added = null)
+    private void RunOnUiThreadIfNeeded(Action action)
     {
-        refreshCoordinator.RecordAssetMutation(assetID, added);
+        if (IsDisposed)
+            return;
+
+        if (InvokeRequired)
+        {
+            if (IsHandleCreated)
+                BeginInvoke(action);
+            return;
+        }
+
+        action();
+    }
+
+    private T InvokeOnUiThread<T>(Func<T> func)
+    {
+        if (!InvokeRequired)
+            return func();
+
+        return (T)Invoke(func);
+    }
+
+    internal void NotifyArchiveStateChanged(ArchiveRefreshKind refreshKind = ArchiveRefreshKind.Menus, uint? assetID = null, bool? added = null, string assetName = null)
+    {
+        refreshCoordinator.RecordAssetMutation(assetID, added, assetName);
 
         ArchiveStateChanged?.Invoke(refreshKind);
         LinkEditor.InvalidateAutocompleteCache();
@@ -1569,10 +1749,18 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         refreshCoordinator.RequestRefresh(refreshKind);
     }
 
-    private void RefreshArchiveView(ArchiveRefreshKind refreshKind, IEnumerable<uint> addedAssetIDs, IEnumerable<uint> removedAssetIDs)
+    private void RefreshArchiveView(
+        ArchiveRefreshKind refreshKind,
+        IReadOnlyList<uint> addedAssetIDs,
+        IReadOnlyList<uint> removedAssetIDs,
+        IReadOnlyList<string> addedAutocompleteNames,
+        IReadOnlyList<string> removedAutocompleteNames)
     {
         if (archive == null || IsDisposed)
             return;
+
+        if (refreshKind.HasFlag(ArchiveRefreshKind.Autocomplete))
+            RefreshAutocompleteSource(addedAutocompleteNames, removedAutocompleteNames);
 
         bool refreshSelection = refreshKind.HasFlag(ArchiveRefreshKind.LayerList)
             || refreshKind.HasFlag(ArchiveRefreshKind.AssetMutations)
@@ -1616,6 +1804,24 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             SetupAssetVisibilityButtons();
         if (refreshKind.HasFlag(ArchiveRefreshKind.Menus) || refreshSelection || refreshKind.HasFlag(ArchiveRefreshKind.Layout))
             SetMenuItemsEnabled();
+    }
+
+    private void RefreshAutocompleteSource(
+        IReadOnlyList<string> addedAutocompleteNames,
+        IReadOnlyList<string> removedAutocompleteNames)
+    {
+        if (addedAutocompleteNames.Count == 0 && removedAutocompleteNames.Count == 0)
+            return;
+
+        if (removedAutocompleteNames.Count == 0)
+        {
+            textBoxFindAsset.AutoCompleteCustomSource.AddRange(addedAutocompleteNames.ToArray());
+            return;
+        }
+
+        var updatedSource = new AutoCompleteStringCollection();
+        updatedSource.AddRange(archive.Assets.Select(a => a.assetName).ToArray());
+        textBoxFindAsset.AutoCompleteCustomSource = updatedSource;
     }
 
     private bool suppressAssetPropertyChanged = false;
@@ -1740,6 +1946,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     {
         DisposeArchive(true);
         var progressBar = new ProgressBar("Opening " + Path.GetFileName(fileName));
+        bool previousPause = Program.Renderer.Assets.PauseMatrixRecalculation;
         try
         {
             progressBar.Show(this);
@@ -1756,33 +1963,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
                 Host = WinFormsArchiveHost.Instance
             });
 
-            if (openResult.VersionMismatchWarning is { } mismatch)
-                MessageBox.Show($"Expected: {mismatch.ExpectedVersion}\nGot: {mismatch.ActualVersion}\nAdditional data will be skipped", "Newer HIPB version detected", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-
-            archive = openResult.Archive;
-            var errors = openResult.Errors.Where(e => !errorsToIgnore.Contains(e.reason)).ToList();
-
-            if (errors.Count != 0)
-                Program.Logger?.Log(this,
-                    $"{errors.Count} asset(s) could not be fully interpreted. You can still edit the archive; these assets use a generic editor for binary data instead of a dedicated property editor.\n{string.Join("\n", errors)}",
-                    true);
-
-            historyManager?.Dispose();
-            historyManager = new AssetHistoryManager(archive);
-            foreach (var (assetID, data) in openResult.InitialAssetBytes)
-                historyManager.AddAsset(assetID, data);
-
-            ArchiveSubscriptions();
-
-            UpdateFilePathStatus();
-            Text = Path.GetFileName(fileName);
-
-            SetMenuItemsEnabled();
-            SetAutoLayers();
-            SelectFirstLayer();
-
-            Program.MainForm.SetToolStripItemName(this, Text);
-            Program.MainForm.SetRecentOpenedArchives(fileName);
+            ApplyOpenResult(fileName, openResult);
         }
         catch (Exception e)
         {
@@ -1790,10 +1971,106 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         }
         finally
         {
-            Program.Renderer.Assets.PauseMatrixRecalculation = false;
+            Program.Renderer.Assets.PauseMatrixRecalculation = previousPause;
             OnEditorUpdate();
             progressBar.Close();
         }
+    }
+
+    public async Task<bool> OpenFileAsync(
+        string fileName,
+        Platform? knownPlatform = null,
+        bool notifyEditorUpdate = true,
+        bool showErrorDialog = true,
+        CancellationToken cancellationToken = default)
+    {
+        if (ioCoordinator.IsRunning)
+            return false;
+
+        DisposeArchive(true);
+        bool previousPause = Program.Renderer.Assets.PauseMatrixRecalculation;
+        Program.Renderer.Assets.PauseMatrixRecalculation = true;
+
+        try
+        {
+            string displayName = Path.GetFileName(fileName);
+            ArchiveIoOutcome<ArchiveOpenResult> outcome = await ioCoordinator.RunAsync(
+                "Opening " + displayName,
+                (progress, ct) =>
+                {
+                    var progressAdapter = ArchiveIoCoordinator.CreateProgressBarAdapter(progress, ct, displayName);
+                    var result = Archive.Open(fileName, new ArchiveOpenOptions
+                    {
+                        Subscriptions = true,
+                        KnownPlatform = knownPlatform,
+                        ResolveUnknownGame = () => InvokeOnUiThread(ChooseGame.GetGame),
+                        ResolveUnknownPlatform = () => InvokeOnUiThread(ChoosePlatformDialog.GetPlatform),
+                        ProgressBar = progressAdapter,
+                        Host = WinFormsArchiveHost.Instance
+                    });
+                    return Task.FromResult(result);
+                },
+                cancellable: false,
+                initialProgress: OperationProgress.Indeterminate($"Opening {displayName}..."),
+                cancellationToken: cancellationToken);
+
+            if (!outcome.Executed || outcome.Canceled)
+                return false;
+
+            if (outcome.Error != null)
+            {
+                if (showErrorDialog && !IsDisposed)
+                    MessageBox.Show($"There was an error opening the archive: {outcome.Error.Message}");
+                return false;
+            }
+
+            if (IsDisposed)
+            {
+                outcome.Result?.Archive?.Dispose();
+                return false;
+            }
+
+            ApplyOpenResult(fileName, outcome.Result);
+            return true;
+        }
+        finally
+        {
+            Program.Renderer.Assets.PauseMatrixRecalculation = previousPause;
+            if (notifyEditorUpdate && !IsDisposed)
+                OnEditorUpdate();
+        }
+    }
+
+    private void ApplyOpenResult(string fileName, ArchiveOpenResult openResult)
+    {
+        if (openResult.VersionMismatchWarning is { } mismatch)
+            MessageBox.Show($"Expected: {mismatch.ExpectedVersion}\nGot: {mismatch.ActualVersion}\nAdditional data will be skipped", "Newer HIPB version detected", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+        archive = openResult.Archive;
+        var errors = openResult.Errors.Where(e => !errorsToIgnore.Contains(e.reason)).ToList();
+
+        if (errors.Count != 0)
+            Program.Logger?.Log(this,
+                $"{errors.Count} asset(s) could not be fully interpreted. You can still edit the archive; these assets use a generic editor for binary data instead of a dedicated property editor.\n{string.Join("\n", errors)}",
+                true);
+
+        historyManager?.Dispose();
+        historyManager = new AssetHistoryManager(archive);
+        foreach (var (assetID, data) in openResult.InitialAssetBytes)
+            historyManager.AddAsset(assetID, data);
+
+        ArchiveSubscriptions();
+
+        UpdateFilePathStatus();
+        Text = Path.GetFileName(fileName);
+
+        SetMenuItemsEnabled();
+        SetAutoLayers();
+        SelectFirstLayer();
+        _updateFilesizeStatusBarItem();
+
+        Program.MainForm.SetToolStripItemName(this, Text);
+        Program.MainForm.SetRecentOpenedArchives(fileName);
     }
 
     public bool Save()
@@ -1814,9 +2091,31 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         return true;
     }
 
+    public async Task<bool> SaveAsync(CancellationToken cancellationToken = default)
+    {
+        if (archive == null || ioCoordinator.IsRunning)
+            return false;
+
+        SoundUtility_vgmstream.StopSound();
+
+        if (archive.CurrentFilePath == null)
+            return await SaveAsAsync(cancellationToken);
+
+        if (!await SaveArchiveAsync(cancellationToken: cancellationToken))
+            return false;
+
+        if (!IsDisposed)
+        {
+            UnsavedChanges = false;
+            _updateFilesizeStatusBarItem();
+        }
+
+        return true;
+    }
+
     private bool SaveAs()
     {
-        SaveFileDialog saveFileDialog = new SaveFileDialog()
+        using SaveFileDialog saveFileDialog = new SaveFileDialog()
         {
             FileName = archive.CurrentFilePath,
             Filter = "HIP/HOP Files|*.hip;*.hop",
@@ -1827,30 +2126,59 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             if (!SaveArchive(saveFileDialog.FileName))
                 return false;
 
-            UnsavedChanges = false;
-
-            Text = Path.GetFileName(saveFileDialog.FileName);
-            Program.MainForm.SetToolStripItemName(this, Text);
-            Program.MainForm.SetRecentOpenedArchives(saveFileDialog.FileName);
-            UpdateFilePathStatus();
-            _updateFilesizeStatusBarItem();
+            ApplySaveAsUiUpdate(saveFileDialog.FileName);
             return true;
         }
 
         return false;
     }
 
-    private bool SaveArchive(string path = null)
+    private async Task<bool> SaveAsAsync(CancellationToken cancellationToken = default)
     {
+        if (archive == null || ioCoordinator.IsRunning)
+            return false;
+
+        using SaveFileDialog saveFileDialog = new SaveFileDialog()
+        {
+            FileName = archive.CurrentFilePath,
+            Filter = "HIP/HOP Files|*.hip;*.hop",
+            Title = "Please choose a HIP or HOP file to save as"
+        };
+        if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
+            return false;
+
+        if (!await SaveArchiveAsync(saveFileDialog.FileName, cancellationToken))
+            return false;
+
+        if (!IsDisposed)
+            ApplySaveAsUiUpdate(saveFileDialog.FileName);
+        return true;
+    }
+
+    private void ApplySaveAsUiUpdate(string fileName)
+    {
+        UnsavedChanges = false;
+        Text = Path.GetFileName(fileName);
+        Program.MainForm.SetToolStripItemName(this, Text);
+        Program.MainForm.SetRecentOpenedArchives(fileName);
+        UpdateFilePathStatus();
+        _updateFilesizeStatusBarItem();
+    }
+
+    private bool TryResolveSaveTargetAndBackup(string path, out string target, out bool createBackup)
+    {
+        target = null;
+        createBackup = false;
+
         if (archive == null)
             return false;
 
-        string target = path ?? archive.CurrentFilePath;
-        bool? createBackup = CreateBackupWhenSaving;
+        target = path ?? archive.CurrentFilePath;
+        bool? shouldCreateBackup = CreateBackupWhenSaving;
         if (!File.Exists(target))
-            createBackup ??= false;
+            shouldCreateBackup ??= false;
 
-        if (!createBackup.HasValue)
+        if (!shouldCreateBackup.HasValue)
         {
             string localFileName = Path.GetFileName(target);
             var result = System.Windows.Forms.MessageBox.Show(this,
@@ -1858,12 +2186,21 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
                 "Create Backup", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button3);
             if (result != DialogResult.Yes && result != DialogResult.No)
                 return false;
-            createBackup = result == DialogResult.Yes;
+            shouldCreateBackup = result == DialogResult.Yes;
         }
+
+        createBackup = shouldCreateBackup.Value;
+        return true;
+    }
+
+    private bool SaveArchive(string path = null)
+    {
+        if (!TryResolveSaveTargetAndBackup(path, out string target, out bool createBackup))
+            return false;
 
         try
         {
-            archive.Save(target, createBackup.Value);
+            archive.Save(target, createBackup);
             return true;
         }
         catch (Exception ex)
@@ -1871,6 +2208,32 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             MessageBox.Show($"Error saving archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
+    }
+
+    private async Task<bool> SaveArchiveAsync(string path = null, CancellationToken cancellationToken = default)
+    {
+        if (!TryResolveSaveTargetAndBackup(path, out string target, out bool createBackup))
+            return false;
+
+        string fileName = Path.GetFileName(target);
+        ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
+            $"Saving {fileName}",
+            (_, _) =>
+            {
+                archive.Save(target, createBackup);
+                return Task.CompletedTask;
+            },
+            cancellable: false,
+            initialProgress: OperationProgress.Indeterminate($"Saving {fileName}..."),
+            cancellationToken: cancellationToken);
+
+        if (outcome.Error != null && !IsDisposed)
+        {
+            MessageBox.Show($"Error saving archive: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
+
+        return outcome.Succeeded;
     }
 
     public void DisposeArchive(bool showProgressBar = false)
@@ -1889,8 +2252,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             archive.Subscriber.SubscribeToAssetRemoved((assetID, _) => progressBar.PerformStep());
         }
 
-        archive.Subscriber.UnsubscribeFromAssetAdded(AddToCustomSource);
-        archive.Subscriber.UnsubscribeFromAssetRemoved(RemoveFromCustomSource);
+        refreshCoordinator.ClearPending();
         textBoxFindAsset.AutoCompleteCustomSource.Clear();
 
         Program.UndoBuffer.RemoveActionsOfArchive(this);
@@ -1915,6 +2277,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     public void CloseArchiveEditor()
     {
+        ioCoordinator.Cancel();
+        ioCoordinator.Dispose();
         operationRunner.Cancel();
         operationRunner.Dispose();
 
@@ -2073,10 +2437,19 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (archive.AutoLayers)
             return;
 
+        bool previousChanging = programIsChangingStuff;
         programIsChangingStuff = true;
-        for (int i = 0; i < archive.LayerCount && i < comboBoxLayers.Items.Count; i++)
-            comboBoxLayers.Items[i] = archive.LayerToString(i);
-        programIsChangingStuff = false;
+        comboBoxLayers.BeginUpdate();
+        try
+        {
+            for (int i = 0; i < archive.LayerCount && i < comboBoxLayers.Items.Count; i++)
+                comboBoxLayers.Items[i] = archive.LayerToString(i);
+        }
+        finally
+        {
+            comboBoxLayers.EndUpdate();
+            programIsChangingStuff = previousChanging;
+        }
 
         if (SelectedLayerIndex >= 0)
             ShowSelectedLayerType();
@@ -2883,32 +3256,100 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             Program.MainForm.DockAssetList(this);
     }
 
-    private void ImportTXD()
+    private async Task ImportTXDAsync()
     {
-        OpenFileDialog openTXD = new OpenFileDialog() { Filter = "TXD archives|*.txd" };
+        if (ioCoordinator.IsRunning || archive == null)
+            return;
 
-        if (openTXD.ShowDialog() == DialogResult.OK)
+        using OpenFileDialog openTXD = new OpenFileDialog() { Filter = "TXD archives|*.txd" };
+        if (openTXD.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        string fileName = openTXD.FileName;
+        GameVersion game = archive.Game;
+        ArchiveIoOutcome<List<AssetRWTX>> outcome = await ioCoordinator.RunAsync(
+            "Import TXD",
+            (_, _) => Task.FromResult(TextureConverter.ImportTXD(fileName, game)),
+            cancellable: false,
+            initialProgress: OperationProgress.Indeterminate($"Importing {Path.GetFileName(fileName)}..."));
+
+        if (!outcome.Executed || outcome.Canceled || IsDisposed || archive == null)
+            return;
+
+        if (outcome.Error != null)
         {
-            BeginTransaction();
-
-            var assets = TextureConverter.ImportTXD(openTXD.FileName, archive.Game);
-            archive.AddMultipleAssets(assets, SelectedLayerIndex, true);
-
-            EndTransaction();
-
-            PopulateLayerComboBox();
-            SelectFirstLayer();
-            PopulateAssetListAndComboBox();
-            OnEditorUpdate();
+            MessageBox.Show($"Error importing TXD: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
         }
+
+        BeginTransaction();
+        try
+        {
+            archive.AddMultipleAssets(outcome.Result, SelectedLayerIndex, true);
+        }
+        finally
+        {
+            EndTransaction();
+        }
+
+        PopulateLayerComboBox();
+        SelectFirstLayer();
+        PopulateAssetListAndComboBox();
+        OnEditorUpdate();
     }
 
-    private void ExportTXD()
+    private async Task ExportTXDAsync()
     {
-        SaveFileDialog saveTXD = new SaveFileDialog() { Filter = "TXD archives|*.txd" };
+        if (ioCoordinator.IsRunning || archive == null)
+            return;
 
-        if (saveTXD.ShowDialog() == DialogResult.OK)
-            TextureConverter.ExportTXD(archive.Assets.OfType<AssetRWTX>(), saveTXD.FileName);
+        using SaveFileDialog saveTXD = new SaveFileDialog() { Filter = "TXD archives|*.txd" };
+        if (saveTXD.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        string fileName = saveTXD.FileName;
+        var rwtxAssets = archive.Assets.OfType<AssetRWTX>().ToList();
+        var promptCollector = new CollectingPromptService();
+
+        ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
+            "Export TXD",
+            (_, _) =>
+            {
+                TextureConverter.ExportTXD(rwtxAssets, fileName, promptCollector);
+                return Task.CompletedTask;
+            },
+            cancellable: false,
+            initialProgress: OperationProgress.Indeterminate($"Exporting {Path.GetFileName(fileName)}..."));
+
+        if (outcome.Error != null && !IsDisposed)
+            MessageBox.Show($"Error exporting TXD: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        else if (promptCollector.Messages.Count > 0 && !IsDisposed)
+            MessageBox.Show(string.Join("\n", promptCollector.Messages), "Export TXD Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    }
+
+    private sealed class CollectingPromptService : IArchivePromptService
+    {
+        public List<string> Messages { get; } = [];
+
+        public void ShowMessage(string message, string title = null, ArchivePromptIcon icon = ArchivePromptIcon.None)
+        {
+            if (!string.IsNullOrEmpty(message))
+                Messages.Add(message);
+        }
+
+        public bool Confirm(string message, string title = null, ArchivePromptIcon icon = ArchivePromptIcon.Question) => false;
+
+        public ArchiveHeaderEditResult? PromptEditArchiveHeader(
+            Platform currentPlatform,
+            GameVersion currentGame,
+            int currentCreatedDate,
+            string currentCreatedDateString) => null;
+
+        public byte[] PromptChangeRenderWareVersion(
+            string assetName,
+            byte[] data,
+            ref RenderWareFile.RWVersion? targetVersion,
+            ref bool rememberForAll) => data;
     }
 
     /// <summary>
