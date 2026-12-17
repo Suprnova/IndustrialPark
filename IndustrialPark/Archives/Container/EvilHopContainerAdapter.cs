@@ -133,7 +133,6 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         var (assets, layers, assetTableInf, layerTableInf) = MapDictionaryFromEvilHop(
             dictBlock,
             assetData,
-            effectiveGameVersion,
             containerGame,
             platform);
 
@@ -673,7 +672,6 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
     private static (List<AssetRecord> Assets, List<ArchiveLayerEntry> Layers, int AssetTableInf, int LayerTableInf) MapDictionaryFromEvilHop(
         Dictionary dictBlock,
         AssetData assetData,
-        GameVersion effectiveGameVersion,
         GameVersion? containerGame,
         Platform? platform)
     {
@@ -685,10 +683,9 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
         foreach (var evilLayer in dictBlock.LayerTable.Headers)
         {
-            int specificLayerType = LayerService.LayerTypeGenericToSpecific(evilLayer.Type, effectiveGameVersion);
             var assetIds = evilLayer.AssetIds.ToList();
 
-            if (evilLayer.Type == LayerType.JSPInfo || specificLayerType > 9)
+            if (evilLayer.Type == LayerType.JSPInfo)
             {
                 foreach (uint id in assetIds)
                     jspInfoAssetIds.Add(id);

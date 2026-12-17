@@ -9,7 +9,6 @@ using EvilHop;
 using EvilHop.Assets;
 using EvilHop.Primitives;
 using EvilHop.Serialization;
-using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;

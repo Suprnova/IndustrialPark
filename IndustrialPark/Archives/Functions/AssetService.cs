@@ -276,7 +276,7 @@ public static class AssetService
 
             AssetType.Sound or AssetType.StreamingSound => new AssetSound(AHDR),
             AssetType.SlideProperty or AssetType.SceneSettings => new AssetGenericBase(AHDR, reader),
-            AssetType.BinkVideo or AssetType.CutsceneStreamingSound or AssetType.MorphTarget or AssetType.RawImage or EvilHopExtensions.AssetTypeUIFN or AssetType.SoundInfo => new AssetGeneric(AHDR),
+            AssetType.BinkVideo or AssetType.CutsceneStreamingSound or AssetType.MorphTarget or AssetType.RawImage or EvilHopExtensions.AssetTypeUIFN => new AssetGeneric(AHDR),
             _ => new AssetGeneric(AHDR),
         };
     }
