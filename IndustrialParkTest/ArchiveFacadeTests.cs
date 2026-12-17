@@ -104,7 +104,8 @@ public class ArchiveFacadeTests : IDisposable
             AssetTypeFilter = type => type == AssetType.Counter
         });
 
-        Assert.Single(result.Archive.Assets);
+        Assert.Single(result.Archive.Hosts);
+        Assert.True(result.Archive.GetHost(counter.assetID).IsEvilHopBacked);
         Assert.True(result.Archive.ContainsAsset(counter.assetID));
         Assert.False(result.Archive.ContainsAsset(timer.assetID));
         Assert.Single(result.InitialAssetBytes);
@@ -253,7 +254,9 @@ public class ArchiveFacadeTests : IDisposable
 
         action.Redo();
         Assert.True(repository.Contains(counter.assetID));
-        Assert.Equal(12, repository.Get<AssetCNTR>(counter.assetID).Count);
+        var restoredHost = repository.GetHost(counter.assetID);
+        Assert.True(restoredHost.IsEvilHopBacked);
+        Assert.Equal(12, Assert.IsType<EvilHop.Assets.CounterAsset>(restoredHost.EvilHopAsset).InitialValue);
     }
 
     [Fact]
