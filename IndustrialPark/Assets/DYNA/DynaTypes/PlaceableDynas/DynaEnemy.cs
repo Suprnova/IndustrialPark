@@ -243,7 +243,7 @@ namespace IndustrialPark.Assets
                 * Matrix.Translation(_position);
 
             var model = renderer.Assets.GetModelFromRenderingDictionary(Model);
-            boundingBox = CreateBoundingBox(model?.vertexListG ?? renderer.cubeVertices, world);
+            boundingBox = RenderGeometryMath.CreateBoundingBox(model?.vertexListG ?? renderer.cubeVertices, world);
         }
 
         [Browsable(false)]
@@ -280,7 +280,7 @@ namespace IndustrialPark.Assets
             if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
             {
                 var model = renderer.Assets.GetModelFromRenderingDictionary(_model);
-                return TriangleIntersection(ray, model?.triangleList ?? renderer.cubeTriangles, model?.vertexListG ?? renderer.cubeVertices, world);
+                return RenderGeometryMath.TriangleIntersection(ray, model?.triangleList ?? renderer.cubeTriangles, model?.vertexListG ?? renderer.cubeVertices, world);
             }
             return null;
         }

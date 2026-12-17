@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using Newtonsoft.Json;
@@ -223,104 +223,10 @@ namespace IndustrialPark.Assets
 
         public override bool DontRender => dontRender;
 
-        public BoundingSphere boundingSphere;
-        private Matrix pivotWorld;
-
-        public override void CalculateTransformation(SharpRenderer renderer)
-        {
-            if (Shape == TriggerShape.Box)
-            {
-                Vector3 boxSize = _maximum - _minimum;
-                Vector3 midPos = (_minimum + _maximum) / 2f;
-
-                world = Matrix.Scaling(boxSize) *
-                    Matrix.Translation(midPos) *
-                    Matrix.Translation(-_position) *
-                    Matrix.RotationYawPitchRoll(_yaw, _pitch, _roll) *
-                    Matrix.Translation(_position);
-            }
-            else if (Shape == TriggerShape.Sphere)
-            {
-                world = Matrix.Scaling(Radius * 2f) *
-                    Matrix.Translation(_minimum) *
-                    Matrix.Translation(-_position) *
-                    Matrix.RotationYawPitchRoll(_yaw, _pitch, _roll) *
-                    Matrix.Translation(_position);
-            }
-            else
-            {
-                world = Matrix.Scaling(Radius * 2f, Height * 2f, Radius * 2f) *
-                    Matrix.Translation(_minimum) *
-                    Matrix.Translation(-_position) *
-                    Matrix.RotationYawPitchRoll(_yaw, _pitch, _roll) *
-                    Matrix.Translation(_position);
-            }
-
-            pivotWorld = Matrix.Translation(_position);
-
-            CreateBoundingBox(renderer);
-        }
-
-        protected override void CreateBoundingBox(SharpRenderer renderer)
-        {
-            if (Shape == TriggerShape.Sphere)
-            {
-                boundingSphere = new BoundingSphere(_minimum, Radius);
-                boundingBox = BoundingBox.FromSphere(boundingSphere);
-            }
-            else
-            {
-                boundingBox = CreateBoundingBox(Shape == TriggerShape.Box ? renderer.cubeVertices : renderer.cylinderVertices, world);
-            }
-        }
-
-        public override void Draw(SharpRenderer renderer)
-        {
-            if (Shape == TriggerShape.Box)
-                renderer.DrawCube(world, isSelected, 1f);
-            else if (Shape == TriggerShape.Sphere)
-                renderer.DrawSphere(boundingSphere, isSelected, renderer.trigColor);
-            else
-                renderer.DrawCylinder(world, isSelected, renderer.trigColor);
-
-            if (isSelected)
-                renderer.DrawCube(pivotWorld, isSelected);
-        }
-
-        [Browsable(false)]
-        public override bool SpecialBlendMode(SharpRenderer renderer) => true;
-
-        public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
-        {
-            if (!ShouldDraw(renderer))
-                return null;
-
-            if (Shape == TriggerShape.Box)
-            {
-                if (ray.Intersects(ref boundingBox))
-                    return TriangleIntersection(ray, renderer.cubeTriangles, renderer.cubeVertices, world);
-            }
-            else if (Shape == TriggerShape.Sphere)
-            {
-                if (ray.Intersects(ref boundingSphere))
-                    return TriangleIntersection(ray, renderer.sphereTriangles, renderer.sphereVertices, world);
-            }
-            else
-            {
-                if (ray.Intersects(ref boundingBox))
-                    return TriangleIntersection(ray, renderer.cylinderTriangles, renderer.cylinderVertices, world);
-            }
-
-            return null;
-        }
-
-        public override float GetDistanceFrom(Vector3 cameraPosition)
-        {
-            if (Shape == TriggerShape.Sphere)
-                return Vector3.Distance(cameraPosition, boundingSphere.Center) - boundingSphere.Radius;
-
-            return base.GetDistanceFrom(cameraPosition);
-        }
+        public BoundingBox GetBoundingBox() =>
+            Shape == TriggerShape.Sphere
+                ? BoundingBox.FromSphere(new BoundingSphere(_minimum, Radius))
+                : new BoundingBox(_minimum, _maximum);
 
         public void FixPosition()
         {

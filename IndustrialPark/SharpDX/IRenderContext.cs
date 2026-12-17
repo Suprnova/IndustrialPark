@@ -2,6 +2,7 @@ using IndustrialPark.Assets;
 using RenderWareFile;
 using SharpDX;
 using SharpDX.Direct3D11;
+using System;
 using System.Collections.Generic;
 
 namespace IndustrialPark;
@@ -29,4 +30,20 @@ public interface IRenderContext
 
     void CalculateTransformation(IRenderableAsset asset);
     void SetupAsset(ISetupableAsset asset);
+
+    void CalculateTransformation(IAssetRenderAdapter adapter)
+    {
+        if (adapter is LegacyRenderableAssetAdapter legacy)
+            CalculateTransformation(legacy.Renderable);
+    }
+
+    void CalculateTransformation(Asset asset)
+    {
+        if (asset is IRenderableAsset renderable)
+            CalculateTransformation(renderable);
+    }
+
+    void SetupAsset(Action<SharpRenderer> setupAction)
+    {
+    }
 }

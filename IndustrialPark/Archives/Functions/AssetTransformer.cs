@@ -7,7 +7,7 @@ namespace IndustrialPark.Archives;
 
 public static class AssetTransformer
 {
-    public static void SetAssetPositionsPreserveRelative(IEnumerable<IClickableAsset> assets, Vector3 position)
+    public static void SetAssetPositionsPreserveRelative(IEnumerable<IPositionableAsset> assets, Vector3 position)
     {
         if (assets == null || !assets.Any())
             return;
@@ -66,7 +66,10 @@ public static class AssetTransformer
         }
     }
 
-    public static void DropAssets(IRaycastProvider raycastProvider, IUndoTransactionHost undoHost, List<IClickableAsset> assets)
+    public static void DropAssets(IRaycastProvider raycastProvider, IUndoTransactionHost undoHost, List<IClickableAsset> assets) =>
+        DropAssets(raycastProvider, undoHost, (IEnumerable<IPositionableAsset>)assets);
+
+    public static void DropAssets(IRaycastProvider raycastProvider, IUndoTransactionHost undoHost, IEnumerable<IPositionableAsset> assets)
     {
         var beganTransaction = new HashSet<object>();
 

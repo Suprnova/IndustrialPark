@@ -169,7 +169,7 @@ namespace IndustrialPark.Assets
         public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
         {
             if (ray.Intersects(ref boundingBox))
-                return TriangleIntersection(ray, renderer.cubeTriangles, renderer.cubeVertices, world);
+                return RenderGeometryMath.TriangleIntersection(ray, renderer.cubeTriangles, renderer.cubeVertices, world);
             return null;
         }
 
@@ -253,7 +253,7 @@ namespace IndustrialPark.Assets
         public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
         {
             if (ray.Intersects(ref boundingSphere))
-                return TriangleIntersection(ray, renderer.sphereTriangles, renderer.sphereVertices, world);
+                return RenderGeometryMath.TriangleIntersection(ray, renderer.sphereTriangles, renderer.sphereVertices, world);
             return null;
         }
 
@@ -303,7 +303,7 @@ namespace IndustrialPark.Assets
         public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
         {
             if (ray.Intersects(ref boundingBox))
-                return TriangleIntersection(ray, renderer.cylinderTriangles, renderer.cylinderVertices, world);
+                return RenderGeometryMath.TriangleIntersection(ray, renderer.cylinderTriangles, renderer.cylinderVertices, world);
             return null;
         }
 

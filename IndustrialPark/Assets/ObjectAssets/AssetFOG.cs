@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System.ComponentModel;
 
@@ -18,8 +18,7 @@ namespace IndustrialPark.Assets
             set
             {
                 _backgroundColor = value;
-                if (Program.Renderer.Fog == this)
-                    Program.Renderer.backgroundColor = new SharpDX.Color4(value.ToVector4());
+                AssetServices.RenderInvalidator?.NotifyFogBackgroundColorChanged(this);
             }
         }
         [Category(categoryName)]

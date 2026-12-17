@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System;
@@ -399,46 +399,9 @@ namespace IndustrialPark.Assets
 
         public override bool DontRender => dontRender;
 
-        private Matrix detectionWorld;
-        private float detectionFov;
-        private bool hasDetectionVolume;
-
         internal static Matrix DetectionVolumeWorld(Vector3 position, float yaw, float radius, float height, float offset) =>
             Matrix.Scaling(Math.Abs(radius), height, Math.Abs(radius))
             * Matrix.RotationY(yaw)
             * Matrix.Translation(position + new Vector3(0, offset, 0));
-
-        public override void CalculateTransformation(SharpRenderer renderer)
-        {
-            base.CalculateTransformation(renderer);
-
-            float fov = ActivateFOV;
-            float height = DetectHeight;
-            float offset = DetectHeightOffset;
-            hasDetectionVolume = float.IsFinite(fov) && fov > 0 &&
-                float.IsFinite(_activateRadius) && _activateRadius != 0 &&
-                float.IsFinite(height) && height > 0 && float.IsFinite(offset) &&
-                float.IsFinite(_yaw) && float.IsFinite(_position.X) &&
-                float.IsFinite(_position.Y) && float.IsFinite(_position.Z);
-            if (hasDetectionVolume)
-            {
-                detectionFov = Math.Min(fov, 360f);
-                detectionWorld = DetectionVolumeWorld(_position, _yaw, _activateRadius, height, offset);
-            }
-        }
-
-        public override void Draw(SharpRenderer renderer)
-        {
-            Vector4 Color = _color;
-            Color.W = Color.W == 0f ? 1f : Color.W;
-
-            if (renderer.Assets.GetFromRenderingDictionary(_model) is IAssetWithModel value)
-                value.Draw(renderer, LocalWorld(), Color, UvAnimOffset, isSelected);
-            else
-                renderer.DrawCube(LocalWorld(), isSelected);
-
-            if (isSelected && !renderer.isDrawingSelectionMask && hasDetectionVolume)
-                renderer.DrawDetectionSector(detectionWorld, detectionFov);
-        }
     }
 }

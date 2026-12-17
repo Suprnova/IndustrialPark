@@ -104,7 +104,7 @@ namespace IndustrialPark.Assets
                 * Matrix.RotationYawPitchRoll(_yaw, _pitch, _roll)
                 * Matrix.Translation(PositionX, PositionY, PositionZ);
 
-            boundingBox = CreateBoundingBox(vertexSource(renderer), world);
+            boundingBox = RenderGeometryMath.CreateBoundingBox(vertexSource(renderer), world);
         }
 
         public override void Draw(SharpRenderer renderer)

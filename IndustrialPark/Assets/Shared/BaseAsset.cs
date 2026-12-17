@@ -1,13 +1,9 @@
-﻿using HipHopFile;
-using System.ComponentModel;
-using System.Drawing.Design;
+using HipHopFile;
 
 namespace IndustrialPark.Assets
 {
     public abstract class BaseAsset : Asset
     {
-        private const string categoryName = "\t\t\t\t\tBase";
-
         public override string AssetInfoLinks => _links.Length.ToString();
 
         protected string ItemsString(int count, string name)
@@ -17,13 +13,10 @@ namespace IndustrialPark.Assets
             return $"{count} {name}s";
         }
 
-        [Category(categoryName), ReadOnly(true)]
         public BaseAssetType BaseAssetType { get; private set; }
 
-        [Category(categoryName), Browsable(false)]
         public ushort BaseFlags { get; set; }
 
-        [Category(categoryName), DisplayName("Enabled On Start"), Description("If true, asset is enabled on start. If false, it starts disabled. Enabled assets can send and receive events. Disabled assets cannot. Use the Enable and Disable events to control this at runtime.")]
         public bool EnabledOnStart
         {
             get => (BaseFlags & 1) != 0;
@@ -35,7 +28,7 @@ namespace IndustrialPark.Assets
                     BaseFlags &= ushort.MaxValue - 1;
             }
         }
-        [Category(categoryName), DisplayName("Persistent"), Description("Asset state, such as Enabled/Disabled and certain other fields for specific types, is saved to the save file and persists after deaths and reloads. All non persistent assets are reset on loads and player respawns.")]
+
         public bool StateIsPersistent
         {
             get => (BaseFlags & 2) != 0;
@@ -47,7 +40,7 @@ namespace IndustrialPark.Assets
                     BaseFlags &= ushort.MaxValue - 2;
             }
         }
-        [Category(categoryName), DisplayName("Unknown"), Description("Always true")]
+
         public bool UnknownAlwaysTrue
         {
             get => (BaseFlags & 4) != 0;
@@ -59,7 +52,7 @@ namespace IndustrialPark.Assets
                     BaseFlags &= ushort.MaxValue - 4;
             }
         }
-        [Category(categoryName), DisplayName("Visible During Cutscenes"), Description("Applies to visible assets.")]
+
         public bool VisibleDuringCutscenes
         {
             get => (BaseFlags & 8) != 0;
@@ -71,7 +64,7 @@ namespace IndustrialPark.Assets
                     BaseFlags &= ushort.MaxValue - 8;
             }
         }
-        [Category(categoryName), DisplayName("Receive Shadows"), Description("Applies to visible assets.")]
+
         public bool ReceiveShadows
         {
             get => (BaseFlags & 16) != 0;
@@ -85,21 +78,12 @@ namespace IndustrialPark.Assets
         }
 
         protected Link[] _links;
-        [Category(categoryName), Editor(typeof(LinkListEditor), typeof(UITypeEditor))]
+        internal Link[] RawLinks => _links;
+
         public Link[] Links
         {
-            get
-            {
-                LinkListEditor.LinkType = LinkType.Normal;
-                LinkListEditor.ThisAssetID = assetID;
-                LinkListEditor.Game = game;
-
-                return _links;
-            }
-            set
-            {
-                _links = value;
-            }
+            get => _links;
+            set => _links = value;
         }
 
         protected int linkStartPosition(long streamLength, int linkCount) =>

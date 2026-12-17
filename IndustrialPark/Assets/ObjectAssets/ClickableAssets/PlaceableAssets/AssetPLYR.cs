@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using System.ComponentModel;
 
@@ -49,22 +49,5 @@ public class AssetPLYR : EntityAsset
             dt.RemoveProperty("LightKit");
 
         base.SetDynamicProperties(dt);
-    }
-
-    protected override void CreateBoundingBox(SharpRenderer renderer)
-    {
-        var model = renderer.Assets.GetModelFromRenderingDictionary(_model);
-        boundingBox = CreateBoundingBox(model == null ? renderer.pyramidVertices : model.vertexListG, world);
-    }
-
-    public override void Draw(SharpRenderer renderer)
-    {
-        Vector4 Color = _color;
-        Color.W = Color.W == 0f ? 1f : Color.W;
-
-        if (renderer.Assets.GetFromRenderingDictionary(_model) is IAssetWithModel value)
-            value.Draw(renderer, LocalWorld(), Color, UvAnimOffset, isSelected);
-        else
-            renderer.DrawPyramid(LocalWorld(), isSelected, 1f);
     }
 }

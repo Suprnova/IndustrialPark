@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using SharpDX;
 using SharpDX.Direct3D11;
@@ -107,71 +107,5 @@ namespace IndustrialPark.Assets
         public static new bool dontRender = false;
 
         public override bool DontRender => dontRender;
-
-#if DEBUG
-
-        public override void Draw(SharpRenderer renderer)
-        {
-            bool found = false;
-            var ae = Program.ArchiveManager.ArchiveEditorContainingAsset(Text);
-            if (ae != null && ae.archive.GetAsset(Text) is AssetTEXT assetText)
-            {
-                var newText = assetText.Text;
-                if (newText != text)
-                {
-                    text = newText;
-                    image?.Dispose();
-                    image = null;
-                    image = TextureRenderer.CreateTextureFromBitmap(renderer.device.Device, DrawBitmapFromText());
-                    found = true;
-                }
-            }
-            if (!found)
-                image = null;
-
-            renderer.DrawPlaneText(world, isSelected, UvAnimOffset, image);
-        }
-
-        private ShaderResourceView image;
-        private string text = "";
-
-        private Bitmap DrawBitmapFromText()
-        {
-            var font = new Font(FontFamily.GenericMonospace, Char_Width, FontStyle.Regular, GraphicsUnit.Pixel);
-
-            var img = new Bitmap(Width, Height);
-            Graphics graphics = Graphics.FromImage(img);
-
-            if ((UIFontFlags.FlagValueInt & 8) != 0)
-                graphics.Clear(System.Drawing.Color.FromArgb(BackgroundColor.GetARGB()));
-            else
-                graphics.Clear(System.Drawing.Color.FromArgb(0));
-
-            Brush textBrush = new SolidBrush(System.Drawing.Color.FromArgb(FontColor.GetARGB()));
-
-            var fmt = new StringFormat();
-            //fmt.Alignment =
-            //    ((UIFontFlags.FlagValueInt & 1) != 0) ? StringAlignment.Near :
-            //    ((UIFontFlags.FlagValueInt & 2) != 0) ? StringAlignment.Center :
-            //    ((UIFontFlags.FlagValueInt & 4) != 0) ? StringAlignment.Far : 0;
-
-            var x = 0;
-            var y = 0;
-
-            foreach (var c in text)
-            {
-                graphics.DrawString(c.ToString(), font, textBrush, x, y, fmt);
-                x += Spacing_Horizontal / 2;
-            }
-
-            graphics.Save();
-
-            textBrush.Dispose();
-            graphics.Dispose();
-            fmt.Dispose();
-
-            return img;
-        }
-#endif
     }
 }

@@ -145,8 +145,7 @@ public sealed class GizmoTransformEngine
                     SetTriggerMinimum(roundTrig, gizmo.Type, newPosition);
             }
 
-            if (asset is IRenderableAsset ra)
-                renderContext?.CalculateTransformation(ra);
+            CalculateTransformation(renderContext, asset);
         }
 
         return scaledMovement != 0f;
@@ -221,8 +220,7 @@ public sealed class GizmoTransformEngine
             float draggedBound = EvaluateAxisValue(originalDragged, totalAxisMovement, gizmo.Type, grid, gridSize);
             SetNormalizedAxisBounds(box, axis, stationaryAnchor, draggedBound);
 
-            if (asset is IRenderableAsset ra)
-                renderContext?.CalculateTransformation(ra);
+            CalculateTransformation(renderContext, asset);
         }
 
         return scaledMovement != 0f;
@@ -268,8 +266,7 @@ public sealed class GizmoTransformEngine
                 trig.MinimumZ = trig.PositionZ;
             }
 
-            if (asset is IRenderableAsset ira)
-                renderContext?.CalculateTransformation(ira);
+            CalculateTransformation(renderContext, asset);
         }
 
         return scaledMovement != 0f;
@@ -323,8 +320,7 @@ public sealed class GizmoTransformEngine
             ra.Pitch = grid ? GizmoTransformMath.SnapToIncrement(pitchDeg) : pitchDeg;
             ra.Roll = grid ? GizmoTransformMath.SnapToIncrement(rollDeg) : rollDeg;
 
-            if (ra is IRenderableAsset ira)
-                renderContext?.CalculateTransformation(ira);
+            CalculateTransformation(renderContext, ra);
         }
     }
 
@@ -362,8 +358,7 @@ public sealed class GizmoTransformEngine
                     }
             }
 
-            if (ra is IRenderableAsset ira)
-                renderContext?.CalculateTransformation(ira);
+            CalculateTransformation(renderContext, ra);
         }
     }
 
@@ -392,7 +387,7 @@ public sealed class GizmoTransformEngine
                 : gizmo.AxisVector;
 
             cam.ApplyRotation(forward, up, rotationAxis, angle);
-            renderContext?.CalculateTransformation(cam);
+            CalculateTransformation(renderContext, cam);
         }
     }
 
@@ -451,8 +446,7 @@ public sealed class GizmoTransformEngine
                     break;
             }
 
-            if (asset is IRenderableAsset ira)
-                renderContext?.CalculateTransformation(ira);
+            CalculateTransformation(renderContext, asset);
         }
 
         return movement != 0f;
@@ -542,11 +536,21 @@ public sealed class GizmoTransformEngine
                 }
             }
 
-            if (asset is IRenderableAsset ira)
-                renderContext?.CalculateTransformation(ira);
+            CalculateTransformation(renderContext, asset);
         }
 
         return scaledMovement != 0f;
+    }
+
+    private static void CalculateTransformation(IRenderContext renderContext, object asset)
+    {
+        if (renderContext == null)
+            return;
+
+        if (asset is IRenderableAsset renderable)
+            renderContext.CalculateTransformation(renderable);
+        else if (asset is Asset a)
+            renderContext.CalculateTransformation(a);
     }
 
     public static float EvaluateAxisValue(float original, float totalDelta, GizmoType axis, bool grid, Vector3 gridSize)
@@ -562,7 +566,7 @@ public sealed class GizmoTransformEngine
         _ => vector.Z
     };
 
-    private static void SetPosition(IClickableAsset asset, GizmoType axis, float value)
+    private static void SetPosition(IPositionableAsset asset, GizmoType axis, float value)
     {
         switch (axis)
         {

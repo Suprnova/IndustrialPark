@@ -9,7 +9,7 @@ namespace IndustrialPark.Archives;
 public static class ArchiveModelTransformer
 {
     public static IEnumerable<AssetType> ScalableAssetTypesOnArchive(Archive archive) => archive.Assets.Where(asset =>
-        asset is IClickableAsset ||
+        asset is IPositionableAsset ||
         (archive.Game == GameVersion.BFBB && asset is AssetJSP) ||
         (archive.Game == GameVersion.BFBB && asset is AssetJSP_INFO) ||
         asset is AssetLODT ||
@@ -130,7 +130,7 @@ public static class ArchiveModelTransformer
                 //if (bakeEntityUnproportionalScales)
                 //    tcar.Model = ApplyBakeScale(tcar.Model, factor);
             }
-            else if (a is IClickableAsset ica && a is not DynaGObjectTeleport)
+            else if (a is IPositionableAsset ica && a is not DynaGObjectTeleport)
             {
                 ica.PositionX *= factor.X;
                 ica.PositionY *= factor.Y;

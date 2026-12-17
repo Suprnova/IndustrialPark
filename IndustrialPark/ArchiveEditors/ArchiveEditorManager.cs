@@ -176,7 +176,7 @@ public class ArchiveEditorManager
             AssetTransformer.DropAssets(
                 WinFormsArchiveHost.Instance.Raycast,
                 WinFormsArchiveHost.Instance.Undo,
-                [.. ArchiveEditors.SelectMany(ae => ae.SelectedAssets.OfType<IClickableAsset>())]);
+                ArchiveEditors.SelectMany(ae => ae.SelectedAssets.OfType<IPositionableAsset>()));
         }
         catch (Exception ex)
         {
@@ -230,11 +230,10 @@ public class ArchiveEditorManager
 
     public void ResetMovementPreview()
     {
+        Program.Renderer?.Assets?.ResetMovementPreviews();
         foreach (ArchiveEditor ae in ArchiveEditors)
             if (ae.archive != null)
             {
-                foreach (EntityAsset p in ae.archive.Assets.OfType<EntityAsset>())
-                    p.Reset();
                 foreach (DynaGObjectRing ring in ae.archive.Assets.OfType<DynaGObjectRing>())
                     ring.Reset();
             }

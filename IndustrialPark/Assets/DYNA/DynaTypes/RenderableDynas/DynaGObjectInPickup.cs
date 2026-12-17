@@ -76,7 +76,7 @@ namespace IndustrialPark.Assets
             world = Matrix.Translation(_position);
 
             var model = AssetTPIK.tpikEntries.ContainsKey(PickupHash) ? renderer.Assets.GetModelFromRenderingDictionary(AssetTPIK.tpikEntries[PickupHash].Model) : null;
-            boundingBox = CreateBoundingBox(model?.vertexListG ?? renderer.cubeVertices, world, model != null ? 1f : 0.5f);
+            boundingBox = RenderGeometryMath.CreateBoundingBox(model?.vertexListG ?? renderer.cubeVertices, world, model != null ? 1f : 0.5f);
         }
 
         public override bool ShouldDraw(SharpRenderer renderer)

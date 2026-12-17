@@ -277,7 +277,7 @@ namespace IndustrialPark.Assets
 
             this.vertices = vertices.Select(v => (Vector3)v.Position).ToList();
 
-            Setup(Program.Renderer, vertices);
+            AssetServices.RenderInvalidator?.SetupAsset(this);
         }
 
         private void Setup(SharpRenderer renderer, List<VertexColoredTextured> vertices)
@@ -343,7 +343,7 @@ namespace IndustrialPark.Assets
         public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
         {
             if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
-                return TriangleIntersection(ray, triangles, vertices, Matrix.Identity);
+                return RenderGeometryMath.TriangleIntersection(ray, triangles, vertices, Matrix.Identity);
             return null;
         }
 

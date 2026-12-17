@@ -11,10 +11,16 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
 {
     public static DynamicTypeDescriptor Create(object item)
     {
+        IndustrialPark.AssetMetadataRegistration.EnsureRegistered();
         DynamicTypeDescriptor dt = new DynamicTypeDescriptor(item.GetType());
         if (item is GenericAssetDataContainer gadc)
             gadc.SetDynamicProperties(dt);
         return dt.FromComponent(item);
+    }
+
+    public static void ClearTypeMetadataCache()
+    {
+        _typeMetadataCache.Clear();
     }
 
     private Type _type;
@@ -88,6 +94,7 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
         if (type == null)
             throw new ArgumentNullException("type");
 
+        IndustrialPark.AssetMetadataRegistration.EnsureRegistered();
         TypeMetadata metadata = _typeMetadataCache.GetOrAdd(type, static t => new TypeMetadata(t));
 
         _type = type;
@@ -168,6 +175,7 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
         private readonly PropertyDescriptor _existing;
         private readonly DynamicTypeDescriptor _descriptor;
         private Dictionary<Type, object> _editors;
+        private TypeConverter _typeConverter;
         private bool? _readOnly;
         private bool? _browsable;
         private string _displayName;
@@ -514,6 +522,25 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
             return false;
         }
 
+        public override TypeConverter Converter
+        {
+            get
+            {
+                if (_typeConverter != null)
+                    return _typeConverter;
+
+                if (_existing != null)
+                    return _existing.Converter;
+
+                return base.Converter;
+            }
+        }
+
+        public void SetTypeConverter(TypeConverter converter)
+        {
+            _typeConverter = converter;
+        }
+
         public override object GetEditor(Type editorBaseType)
         {
             if (editorBaseType == null)
@@ -525,6 +552,8 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
                 if ((_editors.TryGetValue(editorBaseType, out type)) && (type != null))
                     return type;
             }
+            if (_existing != null)
+                return _existing.GetEditor(editorBaseType);
             return base.GetEditor(editorBaseType);
         }
 

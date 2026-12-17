@@ -79,7 +79,8 @@ namespace IndustrialPark.Assets
                 var MRKR = GetMRKR?.Invoke(Marker);
                 MRKR?.PositionX = value;
                 MRKR?.isInvisible = true;
-                MRKR?.CalculateTransformation(Program.Renderer);
+                if (MRKR != null)
+                    AssetServices.RenderInvalidator?.RecalculateTransformation(MRKR);
                 _position.X = value;
             }
         }
@@ -97,7 +98,8 @@ namespace IndustrialPark.Assets
                 var MRKR = GetMRKR?.Invoke(Marker);
                 MRKR?.PositionY = value;
                 MRKR?.isInvisible = true;
-                MRKR?.CalculateTransformation(Program.Renderer);
+                if (MRKR != null)
+                    AssetServices.RenderInvalidator?.RecalculateTransformation(MRKR);
                 _position.Y = value;
             }
         }
@@ -115,7 +117,8 @@ namespace IndustrialPark.Assets
                 var MRKR = GetMRKR?.Invoke(Marker);
                 MRKR?.PositionZ = value;
                 MRKR?.isInvisible = true;
-                MRKR?.CalculateTransformation(Program.Renderer);
+                if (MRKR != null)
+                    AssetServices.RenderInvalidator?.RecalculateTransformation(MRKR);
                 _position.Z = value;
             }
         }
@@ -139,7 +142,7 @@ namespace IndustrialPark.Assets
             world = Matrix.RotationY(MathUtil.DegreesToRadians(LaunchAngle)) * Matrix.Translation(PositionX, PositionY, PositionZ);
 
             var model = renderer.Assets.GetModelFromRenderingDictionary(_modelAssetID);
-            boundingBox = CreateBoundingBox(model?.vertexListG ?? renderer.pyramidVertices, world, model == null ? 0.5f : 1f);
+            boundingBox = RenderGeometryMath.CreateBoundingBox(model?.vertexListG ?? renderer.pyramidVertices, world, model == null ? 0.5f : 1f);
         }
 
         public override void Draw(SharpRenderer renderer)

@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -15,21 +15,10 @@ namespace IndustrialPark.Assets
         [Category(categoryName)]
         public bool Loop { get; set; }
         private Link[] _timedLinks;
-        [Category(categoryName), Editor(typeof(LinkListEditor), typeof(UITypeEditor))]
         public Link[] TimedLinks
         {
-            get
-            {
-                LinkListEditor.LinkType = (game >= GameVersion.ROTU) ? LinkType.TimedRotu : LinkType.Timed;
-                LinkListEditor.ThisAssetID = assetID;
-                LinkListEditor.Game = game;
-
-                return _timedLinks;
-            }
-            set
-            {
-                _timedLinks = value;
-            }
+            get => _timedLinks;
+            set => _timedLinks = value;
         }
 
         public AssetSCRP(string assetName) : base(assetName, AssetType.Script, BaseAssetType.Script)

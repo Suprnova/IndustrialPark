@@ -1,19 +1,14 @@
-﻿using Newtonsoft.Json;
-using SharpDX;
+using Newtonsoft.Json;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Linq;
-using System.Reflection;
 
 namespace IndustrialPark.Assets
 {
-    [TypeConverter(typeof(ExpandableObjectConverter))]
     public abstract class GenericAssetDataContainer
     {
         [JsonProperty]
         protected GameVersion _game;
 
-        [Browsable(false)]
         public GameVersion game => _game;
 
         public void SetGame(GameVersion game)
@@ -169,34 +164,22 @@ namespace IndustrialPark.Assets
 
         public virtual void Verify(ref List<string> result)
         {
-            var typeProperties = GetType().GetProperties();
+            Verify(AssetServices.VerificationService, result);
+        }
 
-            foreach (var prop in typeProperties.Where(prop => prop.PropertyType.Equals(typeof(AssetID))))
-                if (prop.GetCustomAttribute(typeof(IgnoreVerificationAttribute)) == null)
-                    Verify((AssetID)prop.GetValue(this), prop.Name, prop.GetCustomAttribute(typeof(ValidReferenceRequiredAttribute)) != null, ref result);
-
-            foreach (var gadc in typeProperties.Where(prop => typeof(GenericAssetDataContainer).IsAssignableFrom(prop.PropertyType)).Select(prop => (GenericAssetDataContainer)prop.GetValue(this)))
-                gadc?.Verify(ref result);
-
-            foreach (var prop in typeProperties.Where(prop => prop.PropertyType.Equals(typeof(AssetID[]))))
-                if (prop.GetCustomAttribute(typeof(IgnoreVerificationAttribute)) == null)
-                {
-                    var array = (AssetID[])prop.GetValue(this);
-                    foreach (var assetID in array)
-                        Verify(assetID, prop.Name, prop.GetCustomAttribute(typeof(ValidReferenceRequiredAttribute)) != null, ref result);
-                }
-
-            foreach (var gadcs in typeProperties.Where(prop => prop.PropertyType.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition().Equals(typeof(IEnumerable<>)) && typeof(GenericAssetDataContainer).IsAssignableFrom(i.GenericTypeArguments[0]))).Select(prop => (IEnumerable<GenericAssetDataContainer>)prop.GetValue(this)))
-                foreach (var gadc in gadcs)
-                    gadc?.Verify(ref result);
+        public virtual void Verify(IAssetVerificationService verificationService, List<string> result)
+        {
+            (verificationService ?? AssetServices.VerificationService).VerifyAsset(this, result);
         }
 
         protected static void Verify(uint assetID, string propName, bool validReferenceRequired, ref List<string> result)
         {
-            if (assetID != 0 && !Program.NameRepository.AssetExists(assetID))
-                result.Add($"Asset 0x{assetID:X8} referenced in {propName} was not found in any open archive.");
-            if (validReferenceRequired && assetID == 0)
-                result.Add($"{propName} is 0");
+            AssetServices.VerificationService.VerifyAssetReference(assetID, propName, validReferenceRequired, result);
+        }
+
+        protected static void Verify(IAssetVerificationService verificationService, uint assetID, string propName, bool validReferenceRequired, List<string> result)
+        {
+            (verificationService ?? AssetServices.VerificationService).VerifyAssetReference(assetID, propName, validReferenceRequired, result);
         }
 
         public virtual void SetDynamicProperties(DynamicTypeDescriptor dt)
@@ -214,58 +197,6 @@ namespace IndustrialPark.Assets
             var dt = new FlagBitmask(typeof(FlagField));
             var ff = new FlagField(bitSize, flagNames, dt);
             return dt.DFD_FromComponent(ff);
-        }
-
-        protected static BoundingBox CreateBoundingBox(List<Vector3> vertexList, Matrix world, float multiplier = 1f)
-        {
-            if (vertexList == null || vertexList.Count == 0)
-                return new BoundingBox();
-
-            var min = new Vector3(float.MaxValue);
-            var max = new Vector3(float.MinValue);
-
-            for (int i = 0; i < vertexList.Count; i++)
-            {
-                var transformed = Vector3.TransformCoordinate(vertexList[i] * multiplier, world);
-                min = Vector3.Min(min, transformed);
-                max = Vector3.Max(max, transformed);
-            }
-
-            return new BoundingBox(min, max);
-        }
-
-        protected static float? TriangleIntersection(Ray r, List<RenderWareFile.Triangle> triangles, List<Vector3> vertices, Matrix world)
-        {
-            Matrix.Invert(ref world, out Matrix invWorld);
-
-            Vector3 localOrigin = Vector3.TransformCoordinate(r.Position, invWorld);
-            Vector3 localDir = Vector3.TransformNormal(r.Direction, invWorld);
-            float dirLength = localDir.Length();
-            if (dirLength == 0f)
-                return null;
-            localDir /= dirLength;
-
-            Ray localRay = new Ray(localOrigin, localDir);
-            float? smallestLocalDist = null;
-
-            for (int i = 0; i < triangles.Count; i++)
-            {
-                var t = triangles[i];
-                Vector3 v1 = vertices[t.vertex1];
-                Vector3 v2 = vertices[t.vertex2];
-                Vector3 v3 = vertices[t.vertex3];
-
-                if (localRay.Intersects(ref v1, ref v2, ref v3, out float distance) && (smallestLocalDist == null || distance < smallestLocalDist))
-                    smallestLocalDist = distance;
-            }
-
-            if (smallestLocalDist == null)
-                return null;
-
-            // Convert local hit distance back to accurate world-space distance
-            Vector3 localHit = localOrigin + localDir * smallestLocalDist.Value;
-            Vector3 worldHit = Vector3.TransformCoordinate(localHit, world);
-            return Vector3.Distance(r.Position, worldHit);
         }
     }
 }

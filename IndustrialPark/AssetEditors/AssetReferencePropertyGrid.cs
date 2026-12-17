@@ -15,6 +15,54 @@ public class AssetReferencePropertyGrid : PropertyGrid
     private ReferenceGridWindow gridWindow;
     private bool refreshPending;
 
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public IAssetEditorService AssetEditorService { get; set; }
+
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public ILinkEditorService LinkEditorService { get; set; }
+
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public IArchiveContext ArchiveContext { get; set; }
+
+    public AssetReferencePropertyGrid()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+        Site = new PropertyGridServiceSite(this);
+    }
+
+    private object ResolveInjectedService(Type service)
+    {
+        if (service == typeof(IAssetEditorService))
+            return AssetEditorService ?? AssetServices.EditorService;
+        if (service == typeof(ILinkEditorService))
+            return LinkEditorService ?? AssetServices.LinkEditorService;
+        if (service == typeof(IArchiveContext))
+            return ArchiveContext ?? AssetServices.ArchiveContext;
+        return null;
+    }
+
+    protected override object GetService(Type service)
+    {
+        return ResolveInjectedService(service) ?? base.GetService(service);
+    }
+
+    private sealed class PropertyGridServiceSite : ISite
+    {
+        private readonly AssetReferencePropertyGrid _owner;
+
+        public PropertyGridServiceSite(AssetReferencePropertyGrid owner)
+        {
+            _owner = owner;
+        }
+
+        public IComponent Component => _owner;
+        public IContainer Container => null;
+        public bool DesignMode => false;
+        public string Name { get; set; }
+
+        public object GetService(Type serviceType) => _owner.ResolveInjectedService(serviceType);
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);

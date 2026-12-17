@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -390,9 +390,9 @@ namespace IndustrialPark.Assets
             SerializeLinks(writer);
         }
 
-        public override void Verify(ref List<string> result)
+        public override void Verify(IAssetVerificationService verificationService, List<string> result)
         {
-            base.Verify(ref result);
+            base.Verify(verificationService, result);
 
             if ((int)Operation > 6)
                 result.Add("Unknown operation type: " + Operation.ToString());

@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using System.ComponentModel;
 
@@ -126,69 +126,4 @@ public class AssetUI : EntityAsset
     public static bool dontRender = false;
 
     public override bool DontRender => dontRender;
-
-    public override void CalculateTransformation(SharpRenderer renderer)
-    {
-        world = (renderer.Assets.GetFromRenderingDictionary(_model) is IAssetWithModel value) ? value.TransformMatrix : Matrix.Identity;
-
-        if (this is not AssetUIFT && Texture == 0)
-        {
-            world *= Matrix.Scaling(_scale) * Matrix.Scaling(Width, Height, 1f)
-                * Matrix.RotationYawPitchRoll(_yaw, _pitch, _roll)
-                * Matrix.Translation(PositionX, -PositionY, -PositionZ);
-        }
-        else
-        {
-            world *= Matrix.Scaling(Width, Height, 1f)
-                * Matrix.Translation(PositionX, -PositionY, -PositionZ);
-        }
-
-        CreateBoundingBox(renderer);
-    }
-
-    protected override void CreateBoundingBox(SharpRenderer renderer)
-    {
-        if (this is not AssetUIFT && Texture == 0)
-            base.CreateBoundingBox(renderer);
-        else
-        {
-            var model = renderer.Assets.GetModelFromRenderingDictionary(_model);
-            boundingBox = CreateBoundingBox(model?.vertexListG ?? renderer.planeVertices, world);
-        }
-    }
-
-    public override void Draw(SharpRenderer renderer)
-    {
-        if (this is not AssetUIFT && Texture == 0)
-            base.Draw(renderer);
-        else
-            renderer.DrawPlane(world, isSelected, Texture, UvAnimOffset);
-    }
-
-    public override bool ShouldDraw(SharpRenderer renderer)
-    {
-        if (isSelected)
-            return true;
-        if (DontRender)
-            return false;
-        if (isInvisible)
-            return false;
-        if (renderer.isDrawingUI)
-            return true;
-
-        return renderer.frustum.Intersects(ref boundingBox);
-    }
-
-    [Browsable(false)]
-    public override bool SpecialBlendMode(SharpRenderer renderer) => true;
-
-    public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
-    {
-        if (this is not AssetUIFT && Texture == 0)
-            return base.GetIntersectionPosition(renderer, ray);
-
-        if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
-            return TriangleIntersection(ray, renderer.planeTriangles, renderer.planeVertices, world);
-        return null;
-    }
 }

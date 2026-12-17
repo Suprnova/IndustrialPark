@@ -37,11 +37,23 @@ public class RendererAndGizmoBoundaryTests
         public List<Triangle> CubeTriangles { get; set; }
 
         public List<IRenderableAsset> CalculatedTransformAssets { get; } = [];
+        public List<IAssetRenderAdapter> CalculatedTransformAdapters { get; } = [];
+        public List<Asset> CalculatedAssets { get; } = [];
         public List<ISetupableAsset> SetupAssets { get; } = [];
 
         public void CalculateTransformation(IRenderableAsset asset)
         {
             CalculatedTransformAssets.Add(asset);
+        }
+
+        public void CalculateTransformation(IAssetRenderAdapter adapter)
+        {
+            CalculatedTransformAdapters.Add(adapter);
+        }
+
+        public void CalculateTransformation(Asset asset)
+        {
+            CalculatedAssets.Add(asset);
         }
 
         public void SetupAsset(ISetupableAsset asset)
@@ -135,7 +147,7 @@ public class RendererAndGizmoBoundaryTests
         gizmoManager.MouseMoveGizmos(Matrix.Identity, deltaX: 10, deltaY: 0, grid: true);
         Assert.Equal(1f, (float)trigger.PositionX, 3);
         Assert.True(session.CollectReferencedTransformCount > 0);
-        Assert.Contains(trigger, renderContext.CalculatedTransformAssets);
+        Assert.Contains(trigger, renderContext.CalculatedAssets);
 
         gizmoManager.FinishGizmoMovement();
 
@@ -198,13 +210,13 @@ public class RendererAndGizmoBoundaryTests
         var assetRenderer = new AssetRenderer(renderContext);
 
         var trigger = new AssetTRIG("renderer_boundary_trig", new Vector3(1f, 2f, 3f), AssetTemplate.Box_Trigger);
-        assetRenderer.AddToRenderableAssets(trigger);
+        assetRenderer.AddAssetToRenderable(trigger);
 
-        Assert.Contains(trigger, renderContext.CalculatedTransformAssets);
-        Assert.Contains(trigger, assetRenderer.GetRenderableAssetsSnapshot());
+        Assert.Contains(renderContext.CalculatedTransformAdapters, a => ReferenceEquals(a.TargetAsset, trigger));
+        Assert.Contains(assetRenderer.GetRenderAdaptersSnapshot(), a => ReferenceEquals(a.TargetAsset, trigger));
 
-        assetRenderer.RemoveFromRenderableAssets(trigger);
-        Assert.DoesNotContain(trigger, assetRenderer.GetRenderableAssetsSnapshot());
+        assetRenderer.RemoveAssetFromRenderable(trigger);
+        Assert.DoesNotContain(assetRenderer.GetRenderAdaptersSnapshot(), a => ReferenceEquals(a.TargetAsset, trigger));
 
         var fog = new AssetFOG("boundary_fog");
         assetRenderer.AddToRenderableFOGs(fog);

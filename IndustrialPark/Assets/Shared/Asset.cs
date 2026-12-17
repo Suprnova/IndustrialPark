@@ -1,5 +1,4 @@
 using HipHopFile;
-using System.ComponentModel;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Mappers;
 using System;
@@ -9,14 +8,11 @@ namespace IndustrialPark.Assets;
 
 public abstract class Asset : GenericAssetDataContainer
 {
-    [Browsable(false)]
     public bool isSelected { get; set; }
     public bool isInvisible = false;
 
-    [Browsable(false)]
     public virtual bool SkipBuildTesting => false;
 
-    [Browsable(false)]
     public uint assetID { get; set; }
     public string assetName;
     public string assetFileName;
@@ -24,17 +20,12 @@ public abstract class Asset : GenericAssetDataContainer
     public AssetFlags flags;
     public int checksum;
 
-    [Browsable(false)]
     public virtual AssetKind AssetKind => new(assetType);
 
-    [Browsable(false)]
     public virtual bool IsJspInfo => false;
 
-    [Browsable(false)]
     public virtual string AssetInfo => "";
-    [Browsable(false)]
     public virtual string AssetInfoLinks => "-";
-    [Browsable(false)]
     public virtual string TypeString => AssetTypeContainer.AssetTypeToString(AssetKind);
 
     public Asset(string assetName, AssetType assetType)

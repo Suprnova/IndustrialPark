@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -117,7 +117,7 @@ public class DynaGObjectRing : RenderableRotatableDynaBase
             * Matrix.RotationYawPitchRoll(_yaw, _pitch, _roll)
             * Matrix.Translation(_position);
 
-        boundingBox = CreateBoundingBox(vertexSource(renderer), world);
+        boundingBox = RenderGeometryMath.CreateBoundingBox(vertexSource(renderer), world);
         Reset();
     }
 
@@ -150,7 +150,7 @@ public class DynaGObjectRing : RenderableRotatableDynaBase
 
     public override void Draw(SharpRenderer renderer)
     {
-        var world = LocalWorld();
+        var world = LocalWorld(renderer);
 
         if (renderer.Assets.GetFromRenderingDictionary(DynaGObjectRingControl.RingModelAssetID) is IAssetWithModel value)
             value.Draw(renderer, world, Vector4.One, Vector3.Zero, isSelected);
@@ -161,22 +161,23 @@ public class DynaGObjectRing : RenderableRotatableDynaBase
     public void Reset()
     {
         driver = DriverPlatform != 0 &&
-            Program.ArchiveManager.ArchiveEditorContainingAsset(DriverPlatform) is ArchiveEditors.ArchiveEditor ae &&
-            ae.archive.GetAsset(DriverPlatform) is EntityAsset entity ?
+            (AssetServices.ArchiveContext?.TryGetAsset<EntityAsset>(DriverPlatform, out var entity) ?? false) ?
             entity : null;
     }
 
     protected EntityAsset driver = null;
 
-    private Matrix LocalWorld()
+    private Matrix LocalWorld(SharpRenderer renderer)
     {
-        if (EntityAsset.movementPreview && driver != null)
+        if (EntityRenderAdapter.MovementPreview && driver != null &&
+            renderer?.Assets?.TryGetRenderAdapter(driver.assetID, out var adapter) == true &&
+            adapter is EntityRenderAdapter driverAdapter)
         {
             return Matrix.Scaling(_scale)
                 * Matrix.RotationYawPitchRoll(_yaw, _pitch, _roll)
                 * Matrix.Translation(_position - new Vector3(driver.PositionX, driver.PositionY, driver.PositionZ))
-                * driver.PlatLocalRotation()
-                * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driver.LocalWorld()));
+                * driverAdapter.PlatLocalRotation()
+                * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer)));
         }
 
         return world;

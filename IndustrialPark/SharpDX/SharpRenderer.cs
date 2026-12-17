@@ -19,7 +19,8 @@ public class SharpRenderer : IRenderContext, IDisposable
 {
     public readonly record struct JspRenderNode(AssetJSP Asset, int AtomicIndex, xJSPNodeInfo[] NodeInfos, int Sequence);
     public readonly record struct TransparentRenderEntry(IRenderableAsset Asset, float Depth);
-    private readonly record struct UiRenderEntry(AssetUI Asset, float PositionZ, int Sequence);
+    public readonly record struct TransparentAdapterEntry(IAssetRenderAdapter Adapter, float Depth);
+    private readonly record struct UiRenderEntry(IAssetRenderAdapter Adapter, float PositionZ, int Sequence);
 
     private static readonly IComparer<JspRenderNode> JspNodeComparer = Comparer<JspRenderNode>.Create(static (a, b) =>
     {
@@ -40,6 +41,14 @@ public class SharpRenderer : IRenderContext, IDisposable
         if (depthComparison != 0)
             return depthComparison;
         return a.Asset.assetID.CompareTo(b.Asset.assetID);
+    });
+
+    private static readonly IComparer<TransparentAdapterEntry> TransparentAdapterDepthComparer = Comparer<TransparentAdapterEntry>.Create(static (a, b) =>
+    {
+        int depthComparison = b.Depth.CompareTo(a.Depth);
+        if (depthComparison != 0)
+            return depthComparison;
+        return a.Adapter.AssetID.CompareTo(b.Adapter.AssetID);
     });
 
     private static readonly IComparer<UiRenderEntry> UiAssetComparer = Comparer<UiRenderEntry>.Create(static (a, b) =>
@@ -111,11 +120,11 @@ public class SharpRenderer : IRenderContext, IDisposable
             .ThenBy(n => n.NodeInfos[n.AtomicIndex].DisableZBufferWrite);
 
     private readonly List<JspRenderNode> _jspNodes = new();
-    private readonly List<IRenderableAsset> _visibleAssets = new();
-    private readonly List<TransparentRenderEntry> _transparentAssets = new();
-    private readonly List<TransparentRenderEntry> _widgetAssets = new();
+    private readonly List<IAssetRenderAdapter> _visibleAssets = new();
+    private readonly List<TransparentAdapterEntry> _transparentAssets = new();
+    private readonly List<TransparentAdapterEntry> _widgetAssets = new();
     private readonly List<UiRenderEntry> _uiAssets = new();
-    private readonly List<IRenderableAsset> _selectedOutlineAssets = new();
+    private readonly List<IAssetRenderAdapter> _selectedOutlineAssets = new();
 
     private bool disposed;
     private long _lastOcclusionProbeTimestamp;
@@ -169,6 +178,13 @@ public class SharpRenderer : IRenderContext, IDisposable
 
     public void CalculateTransformation(IRenderableAsset asset) => asset?.CalculateTransformation(this);
     public void SetupAsset(ISetupableAsset asset) => asset?.Setup(this);
+    public void CalculateTransformation(IAssetRenderAdapter adapter) => adapter?.CalculateTransformation(this);
+    public void CalculateTransformation(Asset asset)
+    {
+        if (asset != null)
+            Assets?.RecalculateTransformation(asset.assetID);
+    }
+    public void SetupAsset(Action<SharpRenderer> setupAction) => setupAction?.Invoke(this);
 
     public SharpRenderer(Control control, ITextureProvider textureProvider = null, IViewportHost viewportHost = null)
     {
@@ -362,7 +378,7 @@ public class SharpRenderer : IRenderContext, IDisposable
     /// <summary>
     /// Draws the selected assets into an offscreen mask, then draws an outline around the mask onto the back buffer.
     /// </summary>
-    private void DrawSelectionOutline(List<IRenderableAsset> assets)
+    private void DrawSelectionOutline(List<IAssetRenderAdapter> assets)
     {
         if (assets.Count == 0)
             return;
@@ -845,27 +861,6 @@ public class SharpRenderer : IRenderContext, IDisposable
     public bool WireframeWidgets = false;
     public float WidgetAlpha;
 
-    private float GetTransparentRenderDepth(IRenderableAsset asset)
-    {
-        if (asset is EntityAsset entity)
-            return entity.GetCameraDepth(Camera.Position, Camera.Forward);
-
-        BoundingBox bounds = asset switch
-        {
-            AssetVOLU volume => volume.GetBoundingBox(),
-            AssetSFX sfx => sfx.GetBoundingBox(),
-            AssetSDFX sdfx => sdfx.GetBoundingBox(),
-            AssetMVPT mvpt => mvpt.GetBoundingBox(),
-            RenderableDynaBase dyna => dyna.GetBoundingBox(),
-            _ => default,
-        };
-
-        if (bounds.Minimum != bounds.Maximum)
-            return Vector3.Dot(bounds.Center - Camera.Position, Camera.Forward);
-
-        return asset.GetDistanceFrom(Camera.Position);
-    }
-
     private AssetFOG _fog;
     public AssetFOG Fog
     {
@@ -958,13 +953,13 @@ public class SharpRenderer : IRenderContext, IDisposable
                 viewProjection = Matrix.OrthoOffCenterRH(0, 640, -480, 0, -Camera.FarPlane, Camera.FarPlane);
 
                 _uiAssets.Clear();
-                foreach (IRenderableAsset a in Assets.GetRenderableAssetsSnapshot())
-                    if (a is AssetUI ui && ui.ShouldDraw(this))
-                        _uiAssets.Add(new UiRenderEntry(ui, ui.PositionZ, _uiAssets.Count));
+                foreach (IAssetRenderAdapter a in Assets.GetRenderAdaptersSnapshot())
+                    if (a.IsUI && a.ShouldDraw(this))
+                        _uiAssets.Add(new UiRenderEntry(a, a.UiSortZ, _uiAssets.Count));
 
                 _uiAssets.Sort(UiAssetComparer);
                 for (int i = 0; i < _uiAssets.Count; i++)
-                    _uiAssets[i].Asset.Draw(this);
+                    _uiAssets[i].Adapter.Draw(this);
             }
             else
             {
@@ -1017,12 +1012,12 @@ public class SharpRenderer : IRenderContext, IDisposable
                 }
 
                 _visibleAssets.Clear();
-                foreach (IRenderableAsset a in Assets.GetRenderableAssetsSnapshot())
+                foreach (IAssetRenderAdapter a in Assets.GetRenderAdaptersSnapshot())
                 {
                     if (a.ShouldDraw(this))
                         _visibleAssets.Add(a);
-                    if (EntityAsset.movementPreview && a is EntityAsset entity)
-                        entity.UpdateMovementPreview(movementPreviewFrames);
+                    if (EntityRenderAdapter.MovementPreview)
+                        a.UpdateMovementPreview(movementPreviewFrames);
                 }
 
                 _transparentAssets.Clear();
@@ -1030,11 +1025,11 @@ public class SharpRenderer : IRenderContext, IDisposable
 
                 for (int i = 0; i < _visibleAssets.Count; i++)
                 {
-                    IRenderableAsset a = _visibleAssets[i];
-                    if (a is AssetTRIG or AssetVOLU or AssetSFX or AssetSDFX or DynaEffectLight or DynaEffectScreenWarp or AssetMVPT { DrawAsPoint: false })
-                        _widgetAssets.Add(new TransparentRenderEntry(a, GetTransparentRenderDepth(a)));
+                    IAssetRenderAdapter a = _visibleAssets[i];
+                    if (a.IsWidget)
+                        _widgetAssets.Add(new TransparentAdapterEntry(a, a.GetCameraDepth(Camera.Position, Camera.Forward)));
                     else if (a.SpecialBlendMode(this))
-                        _transparentAssets.Add(new TransparentRenderEntry(a, GetTransparentRenderDepth(a)));
+                        _transparentAssets.Add(new TransparentAdapterEntry(a, a.GetCameraDepth(Camera.Position, Camera.Forward)));
                     else
                         a.Draw(this);
                 }
@@ -1046,17 +1041,17 @@ public class SharpRenderer : IRenderContext, IDisposable
                         node.Asset.DrawNode(this, node.AtomicIndex, node.NodeInfos);
                 }
 
-                SortTransparentEntries(_transparentAssets);
+                _transparentAssets.Sort(TransparentAdapterDepthComparer);
                 for (int i = 0; i < _transparentAssets.Count; i++)
-                    _transparentAssets[i].Asset.Draw(this);
+                    _transparentAssets[i].Adapter.Draw(this);
 
-                SortTransparentEntries(_widgetAssets);
+                _widgetAssets.Sort(TransparentAdapterDepthComparer);
                 if (WireframeWidgets)
                 {
                     for (int i = 0; i < _widgetAssets.Count; i++)
                     {
-                        IRenderableAsset a = _widgetAssets[i].Asset;
-                        if (((Asset)a).isSelected)
+                        IAssetRenderAdapter a = _widgetAssets[i].Adapter;
+                        if (a.IsSelected)
                         {
                             WidgetAlpha = 0.4f;
                             device.SetFillModeSolid();
@@ -1079,7 +1074,7 @@ public class SharpRenderer : IRenderContext, IDisposable
                 {
                     WidgetAlpha = 0.3f;
                     for (int i = 0; i < _widgetAssets.Count; i++)
-                        _widgetAssets[i].Asset.Draw(this);
+                        _widgetAssets[i].Adapter.Draw(this);
                 }
 
                 if (showSelectionOutline)
@@ -1087,9 +1082,9 @@ public class SharpRenderer : IRenderContext, IDisposable
                     _selectedOutlineAssets.Clear();
                     foreach (var jsp in jspSnapshot)
                         if (jsp.isSelected)
-                            _selectedOutlineAssets.Add(jsp);
+                            _selectedOutlineAssets.Add(new LegacyRenderableAssetAdapter(jsp));
                     for (int i = 0; i < _visibleAssets.Count; i++)
-                        if (((Asset)_visibleAssets[i]).isSelected)
+                        if (_visibleAssets[i].IsSelected)
                             _selectedOutlineAssets.Add(_visibleAssets[i]);
                     if (_selectedOutlineAssets.Count > 0)
                         DrawSelectionOutline(_selectedOutlineAssets);

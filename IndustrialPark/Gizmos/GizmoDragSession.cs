@@ -9,7 +9,7 @@ namespace IndustrialPark.Gizmos;
 
 public sealed class GizmoDragSession
 {
-    private readonly List<IClickableAsset> currentlyMoving = [];
+    private readonly List<IPositionableAsset> currentlyMoving = [];
     private readonly List<IRotatableAsset> currentlyRotating = [];
     private readonly List<IScalableAsset> currentlyScaling = [];
     private readonly List<Asset> currentlyMovingBoxes = [];
@@ -31,7 +31,7 @@ public sealed class GizmoDragSession
     public Vector3 TotalScaleDistanceMoved { get; set; } = Vector3.Zero;
     public Vector3 TotalBoxScaleDistanceMoved { get; set; } = Vector3.Zero;
 
-    public IReadOnlyList<IClickableAsset> CurrentlyMoving => currentlyMoving;
+    public IReadOnlyList<IPositionableAsset> CurrentlyMoving => currentlyMoving;
     public IReadOnlyList<IRotatableAsset> CurrentlyRotating => currentlyRotating;
     public IReadOnlyList<IScalableAsset> CurrentlyScaling => currentlyScaling;
     public IReadOnlyList<Asset> CurrentlyMovingBoxes => currentlyMovingBoxes;
@@ -207,7 +207,7 @@ public sealed class GizmoDragSession
         return movedAssets;
     }
 
-    private void SaveOriginalPositions(IReadOnlyList<IClickableAsset> clickableAssets)
+    private void SaveOriginalPositions(IReadOnlyList<IPositionableAsset> clickableAssets)
     {
         currentlyMoving.Clear();
         for (int i = 0; i < clickableAssets.Count; i++)
@@ -288,7 +288,7 @@ public sealed class GizmoDragSession
 
         void TrackAsset(Asset asset)
         {
-            if (asset is IClickableAsset)
+            if (asset is IPositionableAsset)
             {
                 dragMovedAssetIDs.Add(asset.assetID);
                 if (asset is AssetMRKR)

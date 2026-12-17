@@ -6,20 +6,21 @@ namespace IndustrialPark.Gizmos;
 
 public sealed class GizmoPlacementCalculator
 {
+    private readonly IRenderContext renderContext;
     private readonly PositionGizmo[] positionGizmos;
     private readonly BoxTrigPositionGizmo[] triggerPositionGizmos;
     private readonly RotationGizmo[] rotationGizmos;
     private readonly ScaleGizmo[] scaleGizmos;
 
     private readonly List<Asset> selectedAssets = [];
-    private readonly List<IClickableAsset> selectedClickableAssets = [];
+    private readonly List<IPositionableAsset> selectedClickableAssets = [];
     private readonly List<IRotatableAsset> selectedRotatableAssets = [];
     private readonly List<IScalableAsset> selectedScalableAssets = [];
     private readonly List<AssetCAM> selectedCameras = [];
     private readonly List<AssetVOLU> selectedVolumes = [];
 
     public IReadOnlyList<Asset> SelectedAssets => selectedAssets;
-    public IReadOnlyList<IClickableAsset> SelectedClickableAssets => selectedClickableAssets;
+    public IReadOnlyList<IPositionableAsset> SelectedClickableAssets => selectedClickableAssets;
     public IReadOnlyList<IRotatableAsset> SelectedRotatableAssets => selectedRotatableAssets;
     public IReadOnlyList<IScalableAsset> SelectedScalableAssets => selectedScalableAssets;
     public IReadOnlyList<AssetCAM> SelectedCameras => selectedCameras;
@@ -52,7 +53,8 @@ public sealed class GizmoPlacementCalculator
                 new ScaleGizmo(GizmoType.ScaleY, renderContext),
                 new ScaleGizmo(GizmoType.ScaleZ, renderContext),
                 new ScaleGizmo(GizmoType.ScaleAll, renderContext)
-            ])
+            ],
+            renderContext)
     {
     }
 
@@ -60,8 +62,10 @@ public sealed class GizmoPlacementCalculator
         PositionGizmo[] positionGizmos,
         BoxTrigPositionGizmo[] triggerPositionGizmos,
         RotationGizmo[] rotationGizmos,
-        ScaleGizmo[] scaleGizmos)
+        ScaleGizmo[] scaleGizmos,
+        IRenderContext renderContext = null)
     {
+        this.renderContext = renderContext;
         this.positionGizmos = positionGizmos;
         this.triggerPositionGizmos = triggerPositionGizmos;
         this.rotationGizmos = rotationGizmos;
@@ -87,7 +91,7 @@ public sealed class GizmoPlacementCalculator
 
             selectedAssets.Add(asset);
 
-            if (asset is IClickableAsset clickable)
+            if (asset is IPositionableAsset clickable)
                 selectedClickableAssets.Add(clickable);
             if (asset is IRotatableAsset rotatable)
                 selectedRotatableAssets.Add(rotatable);
@@ -148,10 +152,10 @@ public sealed class GizmoPlacementCalculator
         return result;
     }
 
-    public static bool CanUsePositionGizmo(IClickableAsset asset) => asset switch
+    public static bool CanUsePositionGizmo(IPositionableAsset asset) => asset switch
     {
         AssetDTRK or AssetGRSM or AssetNGMS => false,
-        AssetSFX sfx => sfx.PlayIn3D && (!sfx.UseAttach || sfx.GetAttach?.Invoke(sfx.Attach) is not IClickableAsset),
+        AssetSFX sfx => sfx.PlayIn3D && (!sfx.UseAttach || sfx.GetAttach?.Invoke(sfx.Attach) is not IPositionableAsset),
         _ => true,
     };
 
@@ -167,10 +171,23 @@ public sealed class GizmoPlacementCalculator
             MathUtil.DegreesToRadians(pitch),
             MathUtil.DegreesToRadians(roll));
 
+    private BoundingBox GetAssetBoundingBox(IPositionableAsset asset)
+    {
+        if (renderContext is SharpRenderer sr && sr.Assets != null && sr.Assets.TryGetBoundingBox(asset.assetID, out BoundingBox box))
+            return box;
+        if (asset is IClickableAsset clickable)
+            return clickable.GetBoundingBox();
+        if (asset is IVolumeAsset volume)
+            return volume.GetBoundingBox();
+
+        var pos = new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ);
+        return new BoundingBox(pos - new Vector3(0.5f), pos + new Vector3(0.5f));
+    }
+
     private GizmoBase[] UpdatePositionGizmos(Vector3 cameraPosition)
     {
         int clickableCount = 0;
-        IClickableAsset firstClickable = null;
+        IPositionableAsset firstClickable = null;
         BoundingBox boundingBox = default;
 
         for (int i = 0; i < selectedClickableAssets.Count; i++)
@@ -182,11 +199,11 @@ public sealed class GizmoPlacementCalculator
             if (clickableCount == 0)
             {
                 firstClickable = asset;
-                boundingBox = asset.GetBoundingBox();
+                boundingBox = GetAssetBoundingBox(asset);
             }
             else
             {
-                boundingBox = BoundingBox.Merge(boundingBox, asset.GetBoundingBox());
+                boundingBox = BoundingBox.Merge(boundingBox, GetAssetBoundingBox(asset));
             }
             clickableCount++;
         }
@@ -264,12 +281,12 @@ public sealed class GizmoPlacementCalculator
                 if (scalable is AssetTRIG { Shape: TriggerShape.Box } trigger)
                 {
                     IsTriggerGizmo = true;
-                    gizmoPosition = trigger.GetBoundingBox().Center;
+                    gizmoPosition = GetAssetBoundingBox(trigger).Center;
                     gizmoRotation = GetRotationMatrix(trigger.Yaw, trigger.Pitch, trigger.Roll);
                 }
                 else
                 {
-                    gizmoPosition = scalable is AssetSFX sfx && sfx.UseAttach && sfx.GetAttach?.Invoke(sfx.Attach) is IClickableAsset attachedAsset
+                    gizmoPosition = scalable is AssetSFX sfx && sfx.UseAttach && sfx.GetAttach?.Invoke(sfx.Attach) is IPositionableAsset attachedAsset
                         ? new Vector3(attachedAsset.PositionX, attachedAsset.PositionY, attachedAsset.PositionZ)
                         : new Vector3(scalable.PositionX, scalable.PositionY, scalable.PositionZ);
 
@@ -290,7 +307,7 @@ public sealed class GizmoPlacementCalculator
 
     private GizmoBase[] UpdatePositionLocalGizmos(Vector3 cameraPosition)
     {
-        IClickableAsset asset = null;
+        IPositionableAsset asset = null;
         int clickableCount = 0;
         for (int i = 0; i < selectedClickableAssets.Count; i++)
         {

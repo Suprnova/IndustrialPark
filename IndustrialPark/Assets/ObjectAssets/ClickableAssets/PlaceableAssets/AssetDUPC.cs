@@ -1,11 +1,11 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
 {
-    public class AssetDUPC : BaseAsset, IRenderableAsset, IClickableAsset, IRotatableAsset, IScalableAsset
+    public class AssetDUPC : BaseAsset, IPositionableAsset, IRotatableAsset, IScalableAsset
     {
         public override string AssetInfo => NPC.AssetInfo;
 
@@ -97,25 +97,6 @@ namespace IndustrialPark.Assets
 
             SerializeLinks(writer);
         }
-
-        public void CalculateTransformation(SharpRenderer renderer) => NPC.CalculateTransformation(renderer);
-        public float GetDistanceFrom(Vector3 position) => NPC.GetDistanceFrom(position);
-        public bool ShouldDraw(SharpRenderer renderer)
-        {
-            NPC.isInvisible = isInvisible;
-            NPC.isSelected = isSelected;
-            return NPC.ShouldDraw(renderer);
-        }
-        public void Draw(SharpRenderer renderer)
-        {
-            NPC.isInvisible = isInvisible;
-            NPC.isSelected = isSelected;
-            NPC.Draw(renderer);
-        }
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => NPC.GetIntersectionPosition(renderer, ray);
-        public BoundingBox GetBoundingBox() => NPC.GetBoundingBox();
-        [Browsable(false)]
-        public bool SpecialBlendMode(SharpRenderer renderer) => NPC.SpecialBlendMode(renderer);
 
         [Category(categoryName2), ReadOnly(true)]
         public AssetSingle PositionX { get => NPC.PositionX; set => NPC.PositionX = value; }

@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.ComponentModel;
 using System.Drawing.Design;
 
@@ -10,21 +10,10 @@ namespace IndustrialPark.Assets
         public override string AssetInfo => ItemsString(_progressLinks.Length, "progress link");
 
         public Link[] _progressLinks;
-        [Category(categoryName), Editor(typeof(LinkListEditor), typeof(UITypeEditor))]
         public Link[] ProgressLinks
         {
-            get
-            {
-                LinkListEditor.LinkType = LinkType.Progress;
-                LinkListEditor.ThisAssetID = assetID;
-                LinkListEditor.Game = game;
-
-                return _progressLinks;
-            }
-            set
-            {
-                _progressLinks = value;
-            }
+            get => _progressLinks;
+            set => _progressLinks = value;
         }
 
         public AssetPGRS(string assetName) : base(assetName, AssetType.ProgressScript, BaseAssetType.ProgressScript)

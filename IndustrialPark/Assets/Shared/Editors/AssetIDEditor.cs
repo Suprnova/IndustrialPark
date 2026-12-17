@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -14,8 +14,19 @@ namespace IndustrialPark.Assets
 
         public override object EditValue(ITypeDescriptorContext context, IServiceProvider provider, object value)
         {
-            if (value is AssetID assetID && assetID != 0)
-                Program.EditorManager.OpenInternalEditor(assetID);
+            uint rawId = value switch
+            {
+                AssetID assetID => assetID,
+                AssetId evilHopAssetId => evilHopAssetId.Value,
+                _ => 0
+            };
+
+            if (rawId != 0)
+            {
+                var editorService = provider?.GetService(typeof(IAssetEditorService)) as IAssetEditorService
+                    ?? AssetServices.EditorService;
+                editorService?.OpenAssetEditor(rawId);
+            }
 
             return value;
         }

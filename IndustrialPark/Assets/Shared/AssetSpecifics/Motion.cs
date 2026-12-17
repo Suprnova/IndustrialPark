@@ -1,4 +1,4 @@
-﻿using DiscordRPC;
+using DiscordRPC;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -63,6 +63,11 @@ namespace IndustrialPark.Assets
         public virtual void Reset()
         {
             LocalFrameCounter = -1;
+        }
+
+        public virtual void Reset(IArchiveContext archiveContext)
+        {
+            Reset();
         }
 
         /// <param name="frames">Time since the previous update, in 60 fps frames</param>
@@ -336,14 +341,18 @@ namespace IndustrialPark.Assets
             writer.Write(Speed);
         }
 
+        private IArchiveContext _archiveContext;
         private AssetMVPT currentMVPT;
         private Vector3 initialPosition;
         private Vector3 oldPosition;
         private Vector3 targetPosition;
         private double delay;
 
-        public override void Reset()
+        public override void Reset() => Reset(AssetServices.ArchiveContext);
+
+        public override void Reset(IArchiveContext archiveContext)
         {
+            _archiveContext = archiveContext ?? AssetServices.ArchiveContext;
             currentMVPT = FindMVPT(MovePoint);
             if (currentMVPT != null)
             {
@@ -361,8 +370,8 @@ namespace IndustrialPark.Assets
         {
             if (assetID != 0)
             {
-                var ae = Program.ArchiveManager.ArchiveEditorContainingAsset(assetID);
-                if (ae != null && ae.archive.GetAsset(assetID) is AssetMVPT MVPT)
+                var context = _archiveContext ?? AssetServices.ArchiveContext;
+                if (context.TryGetAsset(assetID, out var asset) && asset is AssetMVPT MVPT)
                     return MVPT;
             }
             return null;
@@ -381,7 +390,12 @@ namespace IndustrialPark.Assets
         {
             if (delay <= 0 && currentMVPT != null)
             {
-                Vector3 newPosition = Vector3.Lerp(oldPosition, targetPosition, (float)Math.Min(1f, LocalFrameCounter / (Vector3.Distance(oldPosition, targetPosition) / (Math.Abs(Speed) / 60f))));
+                float distance = Vector3.Distance(oldPosition, targetPosition);
+                float speedPerFrame = Math.Abs(Speed) / 60f;
+                float t = distance <= 0f || speedPerFrame <= 0f
+                    ? 1f
+                    : (float)Math.Min(1.0, LocalFrameCounter / (distance / speedPerFrame));
+                Vector3 newPosition = Vector3.Lerp(oldPosition, targetPosition, t);
 
                 if (Vector3.Distance(newPosition, targetPosition) < 0.05f)
                 {
@@ -395,7 +409,7 @@ namespace IndustrialPark.Assets
                         delay = currentMVPT.Delay * 60;
                     }
                     else
-                        Reset();
+                        Reset(_archiveContext);
                 }
 
                 return Matrix.Translation(newPosition);

@@ -36,12 +36,13 @@ namespace IndustrialPark.Assets
             AssetNamesInText.Any(s => BKDRHash.Calculate(s ?? "") == assetID || BKDRHash.Calculate(s + ".RW3") == assetID) ||
             base.HasReference(assetID);
 
-        public override void Verify(ref List<string> result)
+        public override void Verify(IAssetVerificationService verificationService, List<string> result)
         {
-            base.Verify(ref result);
+            base.Verify(verificationService, result);
 
+            var service = verificationService ?? AssetServices.VerificationService;
             foreach (string s in AssetNamesInText)
-                if (!(Program.NameRepository.AssetExists(new AssetID(s)) || Program.NameRepository.AssetExists(new AssetID(s + ".RW3"))))
+                if (!(service.AssetExists(new AssetID(s)) || service.AssetExists(new AssetID(s + ".RW3"))))
                     result.Add("No open archive contains asset " + s + ", which is referenced in this asset.");
         }
 

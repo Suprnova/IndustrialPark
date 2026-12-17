@@ -149,8 +149,8 @@ public abstract class InternalEditor : OwnerFocusForm
 
     protected void viewToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (asset is IClickableAsset ica && asset is not AssetSFX { PlayIn3D: false })
-            Program.Renderer.Camera.ShowAssetOnViewport(ica);
+        if (asset is IPositionableAsset pos && asset is not AssetSFX { PlayIn3D: false })
+            Program.Renderer.Camera.ShowAssetOnViewport(pos, Program.Renderer.Assets);
     }
 
     protected void copyToolStripMenuItem_Click(object sender, EventArgs e)
