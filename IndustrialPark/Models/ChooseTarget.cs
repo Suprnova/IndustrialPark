@@ -16,9 +16,17 @@ public partial class ChooseTarget : Form
 
     private void ChooseTarget_Load(object sender, EventArgs e)
     {
-        comboBoxFormat.Items.Add("RenderWare Stream (raw BSP/DFF)");
-        foreach (ExportFormatDescription f in formats)
-            comboBoxFormat.Items.Add(f.Description);
+        comboBoxFormat.BeginUpdate();
+        try
+        {
+            comboBoxFormat.Items.Add("RenderWare Stream (raw BSP/DFF)");
+            foreach (ExportFormatDescription f in formats)
+                comboBoxFormat.Items.Add(f.Description);
+        }
+        finally
+        {
+            comboBoxFormat.EndUpdate();
+        }
 
         comboBoxFormat.SelectedIndex = 0;
     }

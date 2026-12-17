@@ -55,6 +55,45 @@ internal sealed class AssetReferenceStateCache
         return pathBuffer;
     }
 
+    public AssetReferencePropertyGrid.ReferenceState GetOrResolveSingleValue(
+        PropertyDescriptor itemProperty,
+        IReadOnlyList<string> propertyPath,
+        object itemValue)
+    {
+        return GetOrResolveSingleValue(itemProperty, propertyPath, itemValue, out _);
+    }
+
+    public AssetReferencePropertyGrid.ReferenceState GetOrResolveSingleValue(
+        PropertyDescriptor itemProperty,
+        IReadOnlyList<string> propertyPath,
+        object itemValue,
+        out bool cacheHit)
+    {
+        cacheHit = false;
+
+        if (itemProperty == null || !AssetReferencePropertyGrid.IsAssetReferenceType(itemProperty.PropertyType))
+            return AssetReferencePropertyGrid.ReferenceState.Normal;
+
+        AttributeCollection attributes = itemProperty.Attributes;
+        if (attributes[typeof(IgnoreReferenceDisplayAttribute)] != null)
+            return AssetReferencePropertyGrid.ReferenceState.Normal;
+
+        if (!AssetReferencePropertyGrid.TryGetAssetIdValue(itemValue, out uint rawId))
+            return AssetReferencePropertyGrid.ReferenceState.Normal;
+
+        bool required = AssetReferencePropertyGrid.IsValidReferenceRequired(itemProperty, attributes);
+        string cacheKey = BuildSingleValueCacheKey(itemProperty, required, propertyPath, rawId);
+        if (cache.TryGetValue(cacheKey, out AssetReferencePropertyGrid.ReferenceState cachedState))
+        {
+            cacheHit = true;
+            return cachedState;
+        }
+
+        AssetReferencePropertyGrid.ReferenceState resolved = stateResolver(rawId, required);
+        cache[cacheKey] = resolved;
+        return resolved;
+    }
+
     public AssetReferencePropertyGrid.ReferenceState GetOrResolve(
         PropertyDescriptor itemProperty,
         IReadOnlyList<string> propertyPath,
@@ -132,6 +171,29 @@ internal sealed class AssetReferenceStateCache
         }
 
         return state;
+    }
+
+    private string BuildSingleValueCacheKey(PropertyDescriptor itemProperty, bool required, IReadOnlyList<string> propertyPath, uint rawId)
+    {
+        keyBuilder.Clear();
+        keyBuilder.Append('S');
+        keyBuilder.Append('\u001F');
+        keyBuilder.Append(itemProperty.ComponentType?.FullName ?? string.Empty);
+        keyBuilder.Append('\u001F');
+        keyBuilder.Append(itemProperty.Name ?? string.Empty);
+        keyBuilder.Append('\u001F');
+        keyBuilder.Append(required ? '1' : '0');
+        keyBuilder.Append('\u001F');
+        keyBuilder.Append(rawId);
+        if (propertyPath != null)
+        {
+            for (int i = 0; i < propertyPath.Count; i++)
+            {
+                keyBuilder.Append('\u001F');
+                keyBuilder.Append(propertyPath[i]);
+            }
+        }
+        return keyBuilder.ToString();
     }
 
     private string BuildCacheKey(PropertyDescriptor itemProperty, bool required, IReadOnlyList<string> propertyPath)

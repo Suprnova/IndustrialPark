@@ -32,6 +32,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private readonly AssetClipboardAndTemplateCoordinator clipboardAndTemplateCoordinator;
     private readonly ArchiveEditorDockingController dockingController = new();
     private readonly ArchiveRefreshCoordinator refreshCoordinator;
+    private readonly Dictionary<uint, ListViewItem> listViewItemsByAssetId = new();
     private bool programIsChangingStuff = false;
     private UiMutationScope BeginUiMutation() => UiMutationScope.Enter(ref programIsChangingStuff);
     private bool isClosingEditor = false;
@@ -929,9 +930,31 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         }
     }
 
-    private void generateToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void generateToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        ArchiveTransformer.GenerateReportTxt(archive, UnsavedChanges);
+        if (asyncOperationHost.IsRunning || archive == null)
+            return;
+
+        if (string.IsNullOrEmpty(archive.CurrentFilePath))
+        {
+            MessageBox.Show("No file is currently open.");
+            return;
+        }
+
+        bool unsaved = UnsavedChanges;
+        AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
+            "Generating Report",
+            (_, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                ArchiveTransformer.GenerateReportTxt(archive, unsaved);
+                return Task.FromResult(true);
+            },
+            cancellable: true,
+            initialProgress: OperationProgress.Indeterminate("Generating archive report..."));
+
+        if (outcome.Error != null && !IsDisposed)
+            MessageBox.Show($"Error generating report: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
     private async void verifyArchiveToolStripMenuItem_Click(object sender, EventArgs e)
@@ -2290,10 +2313,11 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
         long filesizeBytes = new FileInfo(GetCurrentFilePath()).Length;
 
-        toolStripStatusLabelFileSize.Text = ConvertSize((int)filesizeBytes);
+        toolStripStatusLabelFileSize.Text = ConvertSize(filesizeBytes);
     }
 
     public static string ConvertSize(int size) => ArchiveSizeFormatter.FormatSize(size);
+    public static string ConvertSize(long size) => ArchiveSizeFormatter.FormatSize(size);
 
     internal void SetMenuItemsEnabled()
     {
@@ -2467,6 +2491,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         {
             listViewAssets.ListViewItemSorter = null;
             listViewAssets.Items.Clear();
+            listViewItemsByAssetId.Clear();
 
             var hostList = hosts != null
                 ? (hosts as IReadOnlyCollection<AssetHost> ?? hosts.ToList())
@@ -2481,7 +2506,11 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             var items = new ListViewItem[hostList.Count];
             int k = 0;
             foreach (var host in hostList)
-                items[k++] = ListViewItemFromHost(host, selectionSet != null && selectionSet.Contains(host));
+            {
+                ListViewItem item = ListViewItemFromHost(host, selectionSet != null && selectionSet.Contains(host));
+                items[k++] = item;
+                listViewItemsByAssetId[host.AssetID] = item;
+            }
 
             listViewAssets.Items.AddRange(items);
 
@@ -2555,8 +2584,14 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             try
             {
                 for (int i = listViewAssets.Items.Count - 1; i >= 0; i--)
-                    if (ids.Contains((uint)listViewAssets.Items[i].Tag))
+                {
+                    uint id = (uint)listViewAssets.Items[i].Tag;
+                    if (ids.Contains(id))
+                    {
                         listViewAssets.Items.RemoveAt(i);
+                        listViewItemsByAssetId.Remove(id);
+                    }
+                }
             }
             finally
             {
@@ -2570,14 +2605,13 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     public void UpdateListView(Asset asset)
     {
-        foreach (ListViewItem item in listViewAssets.Items)
+        if (asset == null)
+            return;
+
+        if (listViewItemsByAssetId.TryGetValue(asset.assetID, out ListViewItem item))
         {
-            if ((uint)item.Tag == asset.assetID)
-            {
-                item.SubItems[3].Text = TreatInfo(asset.AssetInfo);
-                item.SubItems[4].Text = asset.AssetInfoLinks;
-                return;
-            }
+            item.SubItems[3].Text = TreatInfo(asset.AssetInfo);
+            item.SubItems[4].Text = asset.AssetInfoLinks;
         }
     }
 
@@ -2586,29 +2620,24 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (assets == null)
             return;
 
-        var assetIDs = new HashSet<uint>();
-        var assetsByID = new Dictionary<uint, Asset>();
+        var updates = new List<(ListViewItem Item, Asset Asset)>();
+        var seen = new HashSet<uint>();
         foreach (var asset in assets)
         {
-            if (asset != null && assetIDs.Add(asset.assetID))
-                assetsByID[asset.assetID] = asset;
+            if (asset != null && seen.Add(asset.assetID) && listViewItemsByAssetId.TryGetValue(asset.assetID, out ListViewItem item))
+                updates.Add((item, asset));
         }
 
-        if (assetIDs.Count == 0)
+        if (updates.Count == 0)
             return;
 
         listViewAssets.BeginUpdate();
         try
         {
-            foreach (ListViewItem item in listViewAssets.Items)
+            foreach (var (item, asset) in updates)
             {
-                uint id = (uint)item.Tag;
-                if (assetIDs.Contains(id))
-                {
-                    var asset = assetsByID[id];
-                    item.SubItems[3].Text = TreatInfo(asset.AssetInfo);
-                    item.SubItems[4].Text = asset.AssetInfoLinks;
-                }
+                item.SubItems[3].Text = TreatInfo(asset.AssetInfo);
+                item.SubItems[4].Text = asset.AssetInfoLinks;
             }
         }
         finally
@@ -2850,6 +2879,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
                 if ((uint)listViewAssets.Items[i].Tag == oldAssetID)
                 {
                     listViewAssets.Items.RemoveAt(i);
+                    listViewItemsByAssetId.Remove(oldAssetID);
                     break;
                 }
 
@@ -3018,15 +3048,15 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private void AddHostRows(IEnumerable<AssetHost> hosts, HashSet<uint> selectedIDs)
     {
-        var existingIDs = new HashSet<uint>(listViewAssets.Items.Count);
-        foreach (ListViewItem item in listViewAssets.Items)
-            existingIDs.Add((uint)item.Tag);
-
         var itemsToAdd = new List<ListViewItem>();
         foreach (var host in hosts)
         {
-            if (existingIDs.Add(host.AssetID))
-                itemsToAdd.Add(ListViewItemFromHost(host, selectedIDs.Contains(host.AssetID)));
+            if (!listViewItemsByAssetId.ContainsKey(host.AssetID))
+            {
+                ListViewItem item = ListViewItemFromHost(host, selectedIDs.Contains(host.AssetID));
+                listViewItemsByAssetId[host.AssetID] = item;
+                itemsToAdd.Add(item);
+            }
         }
 
         if (itemsToAdd.Count == 0)

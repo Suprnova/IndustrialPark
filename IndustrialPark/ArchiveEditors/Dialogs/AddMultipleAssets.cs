@@ -91,10 +91,18 @@ namespace IndustrialPark.ArchiveEditors
 
         private void UpdateListBox()
         {
-            listBox1.Items.Clear();
+            listBox1.BeginUpdate();
+            try
+            {
+                listBox1.Items.Clear();
 
-            foreach (string s in state.AssetNames)
-                listBox1.Items.Add(s);
+                foreach (string s in state.AssetNames)
+                    listBox1.Items.Add(s);
+            }
+            finally
+            {
+                listBox1.EndUpdate();
+            }
 
             buttonOK.Enabled = state.CanConfirm;
         }

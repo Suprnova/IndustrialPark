@@ -238,10 +238,10 @@ public class AssetReferencePropertyGrid : PropertyGrid
         if (itemProperty == null || !IsAssetReferenceType(itemProperty.PropertyType))
             return ReferenceState.Normal;
 
-        if (TryGetAssetIdValue(item.Value, out _))
-            return ResolveReferenceState(itemProperty, item.Value, propertyPath: null, selectedObjects: null);
-
         IReadOnlyList<string> path = referenceStateCache.BuildPropertyPath(item);
+        if (TryGetAssetIdValue(item.Value, out _))
+            return referenceStateCache.GetOrResolveSingleValue(itemProperty, path, item.Value);
+
         return referenceStateCache.GetOrResolve(itemProperty, path, SelectedObjects);
     }
 
@@ -363,8 +363,20 @@ public class AssetReferencePropertyGrid : PropertyGrid
 
         private void UpdateToolTip()
         {
-            string text = mouseLocation is Point location && missingBounds.Any(bounds => bounds.Contains(location))
-                ? AssetReferenceDisplay.MissingToolTip : "";
+            bool overMissing = false;
+            if (mouseLocation is Point location)
+            {
+                for (int i = 0; i < missingBounds.Count; i++)
+                {
+                    if (missingBounds[i].Contains(location))
+                    {
+                        overMissing = true;
+                        break;
+                    }
+                }
+            }
+
+            string text = overMissing ? AssetReferenceDisplay.MissingToolTip : "";
             if (referenceToolTip.GetToolTip(view) != text)
                 referenceToolTip.SetToolTip(view, text);
         }

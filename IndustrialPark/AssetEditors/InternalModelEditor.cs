@@ -300,7 +300,7 @@ namespace IndustrialPark.ArchiveEditors
                     {
                         p.Report(OperationProgress.Indeterminate("Exporting textures..."));
                         string folderName = Path.GetDirectoryName(fileName);
-                        TextureConverter.ExportTexturesAsPng([archive], textureNames, folderName);
+                        TextureConverter.ExportTexturesAsPng([archive], textureNames, folderName, p, ct);
                     }
                 },
                 cancellable: true,

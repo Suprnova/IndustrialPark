@@ -55,8 +55,16 @@ namespace IndustrialPark.ArchiveEditors
 
         private ApplyScale(IEnumerable<AssetTypeContainer> assetTypes) : this(true)
         {
-            foreach (var assetType in assetTypes)
-                checkedListBoxAssetTypes.Items.Add(assetType, true);
+            checkedListBoxAssetTypes.BeginUpdate();
+            try
+            {
+                foreach (var assetType in assetTypes)
+                    checkedListBoxAssetTypes.Items.Add(assetType, true);
+            }
+            finally
+            {
+                checkedListBoxAssetTypes.EndUpdate();
+            }
         }
 
         public static Vector3? GetVector(bool isRotation)

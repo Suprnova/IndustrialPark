@@ -122,6 +122,39 @@ public partial class MainForm
         }
     }
 
+    internal static int? TryClampSplitterDistance(int desired, int totalSize, int splitterWidth, int panel1MinSize, int panel2MinSize)
+    {
+        int minDistance = Math.Max(0, panel1MinSize);
+        int maxDistance = totalSize - splitterWidth - Math.Max(0, panel2MinSize);
+        if (maxDistance < minDistance)
+            return null;
+
+        return Math.Clamp(desired, minDistance, maxDistance);
+    }
+
+    internal static bool TrySetClampedSplitterDistance(SplitContainer container, int desired)
+    {
+        if (container == null || container.IsDisposed)
+            return false;
+
+        int totalSize = container.Orientation == Orientation.Vertical
+            ? container.ClientSize.Width
+            : container.ClientSize.Height;
+
+        int? clamped = TryClampSplitterDistance(
+            desired,
+            totalSize,
+            container.SplitterWidth,
+            container.Panel1MinSize,
+            container.Panel2MinSize);
+
+        if (!clamped.HasValue)
+            return false;
+
+        container.SplitterDistance = clamped.Value;
+        return true;
+    }
+
     public void DockAssetEditor(InternalEditor editor)
     {
         if (!editor.CanBeDocked)
@@ -134,7 +167,7 @@ public partial class MainForm
         {
             rightOpenFirst = true;
             if (dockRightSizeInit > 0)
-                splitContainer2.SplitterDistance = splitContainer2.ClientSize.Width - splitContainer2.SplitterWidth - dockRightSizeInit;
+                TrySetClampedSplitterDistance(splitContainer2, splitContainer2.ClientSize.Width - splitContainer2.SplitterWidth - dockRightSizeInit);
         }
 
         var page = new TabPage(editor.Text);
@@ -148,11 +181,24 @@ public partial class MainForm
         tabControlRight.TabPages.Add(page);
         tabControlRight.SelectedTab = page;
 
-        while (dockedEditorsCount > MaxDockedEditors)
+        EvictOverflowDockedEditors(tabControlRight, MaxDockedEditors);
+    }
+
+    internal static void EvictOverflowDockedEditors(TabControl tabControl, int maxDockedEditors)
+    {
+        if (tabControl == null || maxDockedEditors < 0)
+            return;
+
+        while (tabControl.TabPages.Count > maxDockedEditors)
         {
-            var pageOld = tabControlRight.TabPages[0];
-            InternalEditor editorOld = (InternalEditor)pageOld.Controls[0];
+            int countBefore = tabControl.TabPages.Count;
+            var pageOld = tabControl.TabPages[0];
+            if (pageOld.Controls.Count == 0 || pageOld.Controls[0] is not Form editorOld)
+                break;
+
             editorOld.Close();
+            if (tabControl.TabPages.Count >= countBefore)
+                break;
         }
     }
 
@@ -296,7 +342,7 @@ public partial class MainForm
         {
             leftOpenFirst = true;
             if (dockLeftSizeInit > 0)
-                splitContainer1.SplitterDistance = dockLeftSizeInit;
+                TrySetClampedSplitterDistance(splitContainer1, dockLeftSizeInit);
         }
     }
 

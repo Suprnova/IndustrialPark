@@ -17,7 +17,9 @@ namespace IndustrialPark
         public static string[] recentGameDirPaths;
         private FileSystemWatcher fileSystemWatcher;
         private readonly System.Windows.Forms.Timer statusClearTimer;
-        private string[] lastCheckedNodes = [];
+        private readonly System.Windows.Forms.Timer fsWatcherDebounceTimer;
+        private FileSystemRefreshKind pendingFsRefresh = FileSystemRefreshKind.None;
+        private HashSet<string> lastCheckedNodes = new(StringComparer.OrdinalIgnoreCase);
         private DirectoryInfo currentDirectory;
         private bool isBuildingIso;
 
@@ -33,12 +35,16 @@ namespace IndustrialPark
                     toolStripStatusLabel1.Text = "";
             };
 
+            fsWatcherDebounceTimer = new System.Windows.Forms.Timer(components) { Interval = 150 };
+            fsWatcherDebounceTimer.Tick += FsWatcherDebounceTimer_Tick;
+
             pcsx2PathTextBox.Text = PCSX2Path;
             if (recentGameDirPaths != null)
                 gameDirBox.Items.AddRange(recentGameDirPaths);
         }
 
-        private string GetAbsoluteFilePathFromNode(TreeNode node) => Path.Combine(Directory.GetParent(gameDirBox.Text).FullName, node.FullPath);
+        private string GetAbsoluteFilePathFromNode(TreeNode node) =>
+            BuildISOHelper.ResolveNodeAbsolutePath(currentDirectory?.FullName ?? gameDirBox.Text, node);
 
         private void button1_Click(object sender, EventArgs e)
         {
@@ -66,6 +72,9 @@ namespace IndustrialPark
 
         private void DisposeFileSystemWatcher()
         {
+            pendingFsRefresh = FileSystemRefreshKind.None;
+            fsWatcherDebounceTimer?.Stop();
+
             if (fileSystemWatcher == null)
                 return;
 
@@ -121,34 +130,51 @@ namespace IndustrialPark
             recentGameDirPaths = gameDirBox.Items.Cast<string>().ToArray();
 
             if (sameDirectory)
-                lastCheckedNodes = GetCheckedNodes(treeView1.Nodes).Select(node => node.Text).ToArray();
+                lastCheckedNodes = new HashSet<string>(
+                    GetCheckedNodes(treeView1.Nodes)
+                        .Select(node => node.Tag as string)
+                        .Where(key => key != null),
+                    StringComparer.OrdinalIgnoreCase);
             else
-                lastCheckedNodes = [];
+                lastCheckedNodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             currentDirectory = new DirectoryInfo(normalizedPath);
 
             treeView1.BeginUpdate();
-            treeView1.Nodes.Clear();
-            treeView1.Nodes.Add(CreateDirectoryNode(currentDirectory));
-            treeView1.TopNode?.Expand();
-            treeView1.EndUpdate();
+            try
+            {
+                treeView1.Nodes.Clear();
+                treeView1.Nodes.Add(CreateDirectoryNode(currentDirectory, normalizedPath));
+                treeView1.TopNode?.Expand();
+            }
+            finally
+            {
+                treeView1.EndUpdate();
+            }
 
             CalculateTotalISOSize();
         }
 
-        private TreeNode CreateDirectoryNode(DirectoryInfo directoryInfo)
+        private TreeNode CreateDirectoryNode(DirectoryInfo directoryInfo, string rootDirectory)
         {
+            string dirRelativeKey = BuildISOHelper.GetRelativePathKey(rootDirectory, directoryInfo.FullName);
             var directoryNode = new TreeNode(directoryInfo.Name)
-            { 
-                Checked = lastCheckedNodes.Contains(directoryInfo.Name) || !lastCheckedNodes.Any(), 
-                ImageIndex = 0, 
-                SelectedImageIndex = 0 
+            {
+                Tag = dirRelativeKey,
+                Checked = lastCheckedNodes.Contains(dirRelativeKey) || lastCheckedNodes.Count == 0,
+                ImageIndex = 0,
+                SelectedImageIndex = 0
             };
 
             foreach (var directory in directoryInfo.GetDirectories())
-                directoryNode.Nodes.Add(CreateDirectoryNode(directory));
+                directoryNode.Nodes.Add(CreateDirectoryNode(directory, rootDirectory));
             foreach (var file in directoryInfo.GetFiles())
             {
-                var fileNode = new TreeNode(file.Name) { Checked = lastCheckedNodes.Contains(file.Name) || !lastCheckedNodes.Any() };
+                string fileRelativeKey = BuildISOHelper.GetRelativePathKey(rootDirectory, file.FullName);
+                var fileNode = new TreeNode(file.Name)
+                {
+                    Tag = fileRelativeKey,
+                    Checked = lastCheckedNodes.Contains(fileRelativeKey) || lastCheckedNodes.Count == 0
+                };
                 if (!imageList1.Images.ContainsKey(file.Extension))
                 {
                     using Icon icon = Icon.ExtractAssociatedIcon(file.FullName);
@@ -198,13 +224,26 @@ namespace IndustrialPark
             foreach (TreeNode node in GetCheckedNodes(treeView1.Nodes, true))
                 if (node.ImageIndex != 0)
                 {
-                    long fileSize = new FileInfo(GetAbsoluteFilePathFromNode(node)).Length;
-                    totalISOSize += fileSize;
-                    if (node.Checked)
-                        totalISOSizeChecked += fileSize;
+                    string filePath = GetAbsoluteFilePathFromNode(node);
+                    if (!File.Exists(filePath))
+                        continue;
+
+                    try
+                    {
+                        long fileSize = new FileInfo(filePath).Length;
+                        totalISOSize += fileSize;
+                        if (node.Checked)
+                            totalISOSizeChecked += fileSize;
+                    }
+                    catch (IOException)
+                    {
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                    }
                 }
 
-            toolStripStatusLabel2.Text = $"{ArchiveEditors.ArchiveEditor.ConvertSize((int)totalISOSizeChecked)}/{ArchiveEditors.ArchiveEditor.ConvertSize((int)totalISOSize)}";
+            toolStripStatusLabel2.Text = BuildISOHelper.FormatIsoSizeSummary(totalISOSizeChecked, totalISOSize);
         }
 
         private async void buttonRunButton_Click(object sender, EventArgs e)
@@ -227,9 +266,15 @@ namespace IndustrialPark
                 CreateNoWindow = true,
             };
 
-            Process process = new Process() { StartInfo = startInfo };
-            process.Start();
-            process.Dispose();
+            try
+            {
+                using Process process = new Process() { StartInfo = startInfo };
+                process.Start();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Failed to start PCSX2: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void button4_Click(object sender, EventArgs e)
@@ -375,29 +420,68 @@ namespace IndustrialPark
             CreateDirectoryNodeTree(gameDirBox.Text);
         }
 
+        private void ScheduleFileSystemRefresh(FileSystemRefreshKind kind)
+        {
+            if (IsDisposed || Disposing || kind == FileSystemRefreshKind.None)
+                return;
+
+            if (kind > pendingFsRefresh)
+                pendingFsRefresh = kind;
+
+            fsWatcherDebounceTimer.Stop();
+            fsWatcherDebounceTimer.Start();
+        }
+
+        private void FsWatcherDebounceTimer_Tick(object sender, EventArgs e)
+        {
+            fsWatcherDebounceTimer.Stop();
+            FileSystemRefreshKind refreshKind = pendingFsRefresh;
+            pendingFsRefresh = FileSystemRefreshKind.None;
+
+            if (IsDisposed || Disposing || refreshKind == FileSystemRefreshKind.None)
+                return;
+
+            if (refreshKind == FileSystemRefreshKind.FullRebuild)
+            {
+                string targetPath = currentDirectory?.FullName ?? gameDirBox.Text;
+                if (!string.IsNullOrEmpty(targetPath) && Directory.Exists(targetPath))
+                    CreateDirectoryNodeTree(targetPath);
+            }
+            else if (refreshKind == FileSystemRefreshKind.SizeOnly)
+            {
+                CalculateTotalISOSize();
+            }
+        }
+
         private void OnFileRenamed(object sender, RenamedEventArgs e)
         {
-            foreach (TreeNode node in GetCheckedNodes(treeView1.Nodes, true))
-                if (node.Text == e.OldName)
-                    node.Text = e.Name;
+            if (IsDisposed || Disposing)
+                return;
+
+            if (!BuildISOHelper.TryRenameNodeByRelativePath(treeView1.Nodes, e.OldName, e.Name))
+                ScheduleFileSystemRefresh(FileSystemRefreshKind.FullRebuild);
         }
 
         private void OnFileDeleted(object sender, FileSystemEventArgs e)
         {
-            foreach (TreeNode node in GetCheckedNodes(treeView1.Nodes, true))
-                if (node.Text == Path.GetFileName(e.Name))
-                    node.Remove();
+            if (IsDisposed || Disposing)
+                return;
+
+            if (BuildISOHelper.TryDeleteNodeByRelativePath(treeView1.Nodes, e.Name))
+                ScheduleFileSystemRefresh(FileSystemRefreshKind.SizeOnly);
+            else
+                ScheduleFileSystemRefresh(FileSystemRefreshKind.FullRebuild);
         }
 
         private void OnFileChanged(object sender, FileSystemEventArgs e)
         {
             if (e.ChangeType != WatcherChangeTypes.Renamed)
-                CalculateTotalISOSize();
+                ScheduleFileSystemRefresh(FileSystemRefreshKind.SizeOnly);
         }
 
         private void OnFileCreated(object sender, FileSystemEventArgs e)
         {
-            CreateDirectoryNodeTree(gameDirBox.Text);
+            ScheduleFileSystemRefresh(FileSystemRefreshKind.FullRebuild);
         }
 
         private void OnFileSystemError(object sender, ErrorEventArgs e)

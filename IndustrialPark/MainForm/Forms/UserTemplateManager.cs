@@ -34,10 +34,18 @@ namespace IndustrialPark
 
         private void UpdateListBox()
         {
-            listBoxTemplates.Items.Clear();
+            listBoxTemplates.BeginUpdate();
+            try
+            {
+                listBoxTemplates.Items.Clear();
 
-            foreach (string s in Directory.GetFiles(UserTemplatesFolder))
-                listBoxTemplates.Items.Add(Path.GetFileName(s));
+                foreach (string s in Directory.GetFiles(UserTemplatesFolder))
+                    listBoxTemplates.Items.Add(Path.GetFileName(s));
+            }
+            finally
+            {
+                listBoxTemplates.EndUpdate();
+            }
 
             Program.MainForm.UpdateUserTemplateComboBox();
         }

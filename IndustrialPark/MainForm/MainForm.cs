@@ -45,6 +45,8 @@ public partial class MainForm : Form, IViewportHost
     private ToolStripStatusLabel toolStripStatusResetDeviceLink;
     private ToolStripMenuItem reset3DDeviceToolStripMenuItem;
     private ScrollableMessageBox undoBox;
+    private Action undoBoxChangedHandler;
+    private Logger.OutputHandler loggerOutputHandler;
     private string currentProjectPath;
     private int lastProjectStatusLabelWidth = -1;
     public SharpRenderer renderer { get; }
@@ -228,9 +230,43 @@ public partial class MainForm : Form, IViewportHost
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        CleanupMainFormSubscriptionsAndWindows();
         StopAndDisposeRenderer();
         SoundUtility_vgmstream.Dispose();
         base.OnFormClosed(e);
+    }
+
+    internal void CleanupMainFormSubscriptionsAndWindows()
+    {
+        if (Program.UndoBuffer != null)
+        {
+            Program.UndoBuffer.Changed -= UpdateToolbarUndoButtons;
+            if (undoBoxChangedHandler != null)
+            {
+                Program.UndoBuffer.Changed -= undoBoxChangedHandler;
+                undoBoxChangedHandler = null;
+            }
+        }
+
+        if (Program.Logger != null && loggerOutputHandler != null)
+        {
+            Program.Logger.Unsubscribe(loggerOutputHandler);
+            loggerOutputHandler = null;
+        }
+
+        if (undoBox != null)
+        {
+            if (!undoBox.IsDisposed)
+                undoBox.Dispose();
+            undoBox = null;
+        }
+
+        if (loggerBox != null)
+        {
+            if (!loggerBox.IsDisposed)
+                loggerBox.Dispose();
+            loggerBox = null;
+        }
     }
 
     private void MainForm_DragEnter(object sender, DragEventArgs e)
@@ -1035,6 +1071,9 @@ public partial class MainForm : Form, IViewportHost
 
     private void viewLogToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (loggerBox == null || loggerBox.IsDisposed)
+            return;
+
         if (!loggerBox.Visible)
             loggerBox.Show(this);
         loggerBox.Activate();
@@ -1042,15 +1081,46 @@ public partial class MainForm : Form, IViewportHost
 
     private void viewUndoBufferToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (undoBox == null)
+        if (undoBox == null || undoBox.IsDisposed)
         {
             undoBox = new ScrollableMessageBox("Undo Buffer", Program.UndoBuffer.ToString(), true);
-            Program.UndoBuffer.Changed += () => undoBox.richTextBox1.Text = Program.UndoBuffer.ToString();
+            if (undoBoxChangedHandler != null)
+                Program.UndoBuffer.Changed -= undoBoxChangedHandler;
+            undoBoxChangedHandler = OnUndoBufferChanged;
+            Program.UndoBuffer.Changed += undoBoxChangedHandler;
         }
         if (!undoBox.Visible)
             undoBox.Show(this);
         undoBox.Activate();
         undoBox.richTextBox1.Text = Program.UndoBuffer.ToString();
+    }
+
+    private void OnUndoBufferChanged()
+    {
+        if (IsDisposed || Disposing || undoBox == null || undoBox.IsDisposed)
+            return;
+
+        string text = Program.UndoBuffer.ToString();
+        if (InvokeRequired)
+        {
+            try
+            {
+                BeginInvoke(() =>
+                {
+                    if (!IsDisposed && !Disposing && undoBox != null && !undoBox.IsDisposed)
+                        undoBox.richTextBox1.Text = text;
+                });
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
+            }
+            return;
+        }
+
+        undoBox.richTextBox1.Text = text;
     }
 
     private void assetIDGeneratorToolStripMenuItem_Click(object sender, EventArgs e)
@@ -1097,6 +1167,14 @@ public partial class MainForm : Form, IViewportHost
                 progressBar.Close();
             if (!IsDisposed && !Disposing && !formClosingCts.IsCancellationRequested)
                 new ScrollableMessageBox("Soak Results", result).Show(this);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed && !Disposing)
+                MessageBox.Show($"Soak failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {
@@ -1534,9 +1612,28 @@ public partial class MainForm : Form, IViewportHost
 
     private async Task ApplyProjectAsync(string projectPath, bool showEditors = true)
     {
-        currentProjectPath = projectPath;
-        SetProjectToolStripStatusLabel();
-        await ApplyProjectAsync(JsonConvert.DeserializeObject<ProjectJson>(File.ReadAllText(projectPath)), showEditors);
+        try
+        {
+            string json = await File.ReadAllTextAsync(projectPath, formClosingCts.Token);
+            if (IsDisposed || Disposing || formClosingCts.IsCancellationRequested)
+                return;
+
+            ProjectJson project = JsonConvert.DeserializeObject<ProjectJson>(json);
+            if (project == null)
+                throw new InvalidDataException("Project file is empty or invalid.");
+
+            currentProjectPath = projectPath;
+            SetProjectToolStripStatusLabel();
+            await ApplyProjectAsync(project, showEditors);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed && !Disposing)
+                MessageBox.Show($"Failed to load project \"{projectPath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void ApplyProject(string projectPath, bool showEditors = true)
@@ -2094,7 +2191,10 @@ public partial class MainForm : Form, IViewportHost
 
     public void SetToolStripItemName(ArchiveEditor sender, string newName)
     {
-        archiveEditorToolStripMenuItem.DropDownItems[ArchiveEditors.IndexOf(sender) + 5].Text = newName;
+        int index = ArchiveEditors.IndexOf(sender);
+        int menuItemIndex = index + 5;
+        if (index >= 0 && menuItemIndex < archiveEditorToolStripMenuItem.DropDownItems.Count)
+            archiveEditorToolStripMenuItem.DropDownItems[menuItemIndex].Text = newName;
         UpdateToolbarArchives();
     }
 
@@ -2103,16 +2203,29 @@ public partial class MainForm : Form, IViewportHost
         if (!recentArchivesToolStripMenuItem.DropDownItems.Cast<ToolStripMenuItem>().Any(x => x.Text == filepath))
         {
             ToolStripMenuItem item = new ToolStripMenuItem(filepath);
-            item.Click += (s, e) =>
+            item.Click += async (s, e) =>
             {
                 recentArchivesToolStripMenuItem.DropDownItems.Remove(item);
                 if (File.Exists(filepath))
                 {
                     recentArchivesToolStripMenuItem.DropDownItems.Add(item);
-                    AddArchiveEditor(filepath);
+                    try
+                    {
+                        await AddArchiveEditorAsync(filepath);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                    catch (Exception ex)
+                    {
+                        if (!IsDisposed && !Disposing)
+                            MessageBox.Show($"Unable to open archive \"{filepath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
                 }
                 else
+                {
                     MessageBox.Show("File does not exist", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
             };
             recentArchivesToolStripMenuItem.DropDownItems.Add(item);
         }
@@ -2334,12 +2447,16 @@ public partial class MainForm : Form, IViewportHost
     {
         if (CurrentAssetTemplate == AssetTemplate.User_Template)
         {
-            if (toolStripComboBoxUserTemplate.SelectedIndex == 0)
-                toolStripComboBoxUserTemplate.SelectedIndex = toolStripComboBoxUserTemplate.Items.Count - 1;
+            int count = toolStripComboBoxUserTemplate.Items.Count;
+            if (count == 0)
+                return;
+
+            if (toolStripComboBoxUserTemplate.SelectedIndex <= 0)
+                toolStripComboBoxUserTemplate.SelectedIndex = count - 1;
             else
                 toolStripComboBoxUserTemplate.SelectedIndex -= 1;
         }
-        else
+        else if (templateButtons != null && templateButtons.Count > 0)
         {
             for (int i = 1; i < templateButtons.Count; i++)
             {
@@ -2357,12 +2474,16 @@ public partial class MainForm : Form, IViewportHost
     {
         if (CurrentAssetTemplate == AssetTemplate.User_Template)
         {
-            if (toolStripComboBoxUserTemplate.SelectedIndex == toolStripComboBoxUserTemplate.Items.Count - 1)
+            int count = toolStripComboBoxUserTemplate.Items.Count;
+            if (count == 0)
+                return;
+
+            if (toolStripComboBoxUserTemplate.SelectedIndex < 0 || toolStripComboBoxUserTemplate.SelectedIndex >= count - 1)
                 toolStripComboBoxUserTemplate.SelectedIndex = 0;
             else
                 toolStripComboBoxUserTemplate.SelectedIndex += 1;
         }
-        else
+        else if (templateButtons != null && templateButtons.Count > 0)
         {
             for (int i = 0; i < templateButtons.Count - 1; i++)
             {
@@ -2391,14 +2512,23 @@ public partial class MainForm : Form, IViewportHost
 
     public void UpdateUserTemplateComboBox()
     {
-        toolStripComboBoxUserTemplate.Items.Clear();
-
-        foreach (string s in Directory.GetFiles(UserTemplateManager.UserTemplatesFolder))
+        toolStripComboBoxUserTemplate.BeginUpdate();
+        try
         {
-            toolStripComboBoxUserTemplate.Items.Add(Path.GetFileName(s));
+            toolStripComboBoxUserTemplate.Items.Clear();
 
-            if (toolStripComboBoxUserTemplate.Size.Width < 8 * Path.GetFileName(s).Length)
-                toolStripComboBoxUserTemplate.Size = new System.Drawing.Size(8 * Path.GetFileName(s).Length, toolStripComboBoxUserTemplate.Size.Height);
+            foreach (string s in Directory.GetFiles(UserTemplateManager.UserTemplatesFolder))
+            {
+                string fileName = Path.GetFileName(s);
+                toolStripComboBoxUserTemplate.Items.Add(fileName);
+
+                if (toolStripComboBoxUserTemplate.Size.Width < 8 * fileName.Length)
+                    toolStripComboBoxUserTemplate.Size = new System.Drawing.Size(8 * fileName.Length, toolStripComboBoxUserTemplate.Size.Height);
+            }
+        }
+        finally
+        {
+            toolStripComboBoxUserTemplate.EndUpdate();
         }
     }
 
@@ -2455,14 +2585,51 @@ public partial class MainForm : Form, IViewportHost
 
     private ScrollableMessageBox loggerBox;
 
+    internal static void MarshalToUiThread(Control control, Action action)
+    {
+        if (control == null || action == null || control.IsDisposed || control.Disposing)
+            return;
+
+        if (control.InvokeRequired)
+        {
+            if (!control.IsHandleCreated)
+                return;
+
+            try
+            {
+                control.BeginInvoke(() =>
+                {
+                    if (!control.IsDisposed && !control.Disposing)
+                        action();
+                });
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
+            }
+            return;
+        }
+
+        action();
+    }
+
     private void SetupLogger()
     {
         loggerBox = new ScrollableMessageBox("Log", "", true);
-        Program.Logger.Subscribe((text, important) =>
+        loggerOutputHandler = (text, important) =>
         {
-            loggerBox.richTextBox1.Text = text;
-            if (important)
-                viewLogToolStripMenuItem.PerformClick();
-        });
+            MarshalToUiThread(this, () =>
+            {
+                if (loggerBox == null || loggerBox.IsDisposed)
+                    return;
+
+                loggerBox.richTextBox1.Text = text;
+                if (important)
+                    viewLogToolStripMenuItem.PerformClick();
+            });
+        };
+        Program.Logger.Subscribe(loggerOutputHandler);
     }
 }

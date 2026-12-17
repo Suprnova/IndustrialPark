@@ -163,4 +163,43 @@ public class AssetReferenceStateCacheTests
         Assert.Equal(0, resolverCalls);
         Assert.Equal(0, cache.CachedEntryCount);
     }
+
+    [Fact]
+    public void GetOrResolveSingleValue_CachesSingleObjectStateUntilInvalidated()
+    {
+        int resolverCalls = 0;
+        var missingIds = new HashSet<uint> { 0xDEAD0010u };
+        var cache = new AssetReferenceStateCache((id, required) =>
+        {
+            resolverCalls++;
+            if (required && id == 0)
+                return AssetReferencePropertyGrid.ReferenceState.RequiredZero;
+            return missingIds.Contains(id)
+                ? AssetReferencePropertyGrid.ReferenceState.NotLoaded
+                : AssetReferencePropertyGrid.ReferenceState.Normal;
+        });
+
+        PropertyDescriptor optionalProp = TypeDescriptor.GetProperties(typeof(SampleTarget))[nameof(SampleTarget.OptionalRef)];
+        string[] path = [nameof(SampleTarget.OptionalRef)];
+        object value = new AssetID(0xDEAD0010u);
+
+        AssetReferencePropertyGrid.ReferenceState first = cache.GetOrResolveSingleValue(optionalProp, path, value, out bool firstHit);
+        Assert.False(firstHit);
+        Assert.Equal(AssetReferencePropertyGrid.ReferenceState.NotLoaded, first);
+        Assert.Equal(1, resolverCalls);
+        Assert.Equal(1, cache.CachedEntryCount);
+
+        AssetReferencePropertyGrid.ReferenceState second = cache.GetOrResolveSingleValue(optionalProp, path, value, out bool secondHit);
+        Assert.True(secondHit);
+        Assert.Equal(AssetReferencePropertyGrid.ReferenceState.NotLoaded, second);
+        Assert.Equal(1, resolverCalls);
+
+        // InvalidateReferences clears single-object cached entries and reflects new state.
+        missingIds.Clear();
+        cache.InvalidateReferences();
+        AssetReferencePropertyGrid.ReferenceState third = cache.GetOrResolveSingleValue(optionalProp, path, value, out bool thirdHit);
+        Assert.False(thirdHit);
+        Assert.Equal(AssetReferencePropertyGrid.ReferenceState.Normal, third);
+        Assert.Equal(2, resolverCalls);
+    }
 }
