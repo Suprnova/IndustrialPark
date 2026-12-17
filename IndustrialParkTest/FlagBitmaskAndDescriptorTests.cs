@@ -45,10 +45,11 @@ public class FlagBitmaskAndDescriptorTests
     {
         var plat = new AssetPLAT("LAZY_PLAT", Vector3.Zero, AssetTemplate.Platform);
 
-        Assert.Null(FlagBitmaskPropertiesField.GetValue(plat.BaseFlags));
         Assert.Null(FlagBitmaskPropertiesField.GetValue(plat.VisibilityFlags));
+        Assert.Null(FlagBitmaskPropertiesField.GetValue(plat.Flag0A));
         Assert.Null(FlagBitmaskPropertiesField.GetValue(plat.SolidityFlags));
         Assert.Null(FlagBitmaskPropertiesField.GetValue(plat.PlatformFlags));
+        Assert.Null(FlagBitmaskPropertiesField.GetValue(plat.Motion.MotionFlags));
         Assert.False(typeof(DynamicTypeDescriptor).IsAssignableFrom(typeof(FlagBitmask)));
     }
 
