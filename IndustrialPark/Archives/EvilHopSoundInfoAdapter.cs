@@ -689,7 +689,7 @@ internal static class EvilHopSoundInfoAdapter
             StreamInterleaveSize = BinaryPrimitives.ReadUInt32LittleEndian(unknownBytes.AsSpan(0, 4)),
             StreamInterleaveCount = BinaryPrimitives.ReadUInt32LittleEndian(unknownBytes.AsSpan(4, 4)),
             reserved2 = BinaryPrimitives.ReadUInt32LittleEndian(unknownBytes.AsSpan(8, 4)),
-            TrackName = Encoding.ASCII.GetString(nameBytes).TrimEnd('\0')
+            TrackName = Encoding.Latin1.GetString(nameBytes).TrimEnd('\0')
         };
     }
 
@@ -717,7 +717,7 @@ internal static class EvilHopSoundInfoAdapter
         foreach (byte b in unknownBytes)
             vag.Unknown.Add(b);
 
-        byte[] nameBytes = Encoding.ASCII.GetBytes((entry.TrackName ?? "").PadRight(16, '\0'));
+        byte[] nameBytes = Encoding.Latin1.GetBytes((entry.TrackName ?? "").PadRight(16, '\0'));
         vag.Name.Clear();
         for (int i = 0; i < 16; i++)
             vag.Name.Add(i < nameBytes.Length ? nameBytes[i] : (byte)0);

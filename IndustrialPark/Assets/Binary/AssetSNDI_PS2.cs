@@ -50,7 +50,7 @@ namespace IndustrialPark.Assets
             StreamInterleaveSize = reader.ReadUInt32();
             StreamInterleaveCount = reader.ReadUInt32();
             reserved2 = reader.ReadUInt32();
-            TrackName = Encoding.ASCII.GetString(reader.ReadBytes(16)).TrimEnd('\0');
+            TrackName = Encoding.Latin1.GetString(reader.ReadBytes(16)).TrimEnd('\0');
         }
 
         public EntrySoundInfo_PS2(byte[] data)
@@ -81,7 +81,10 @@ namespace IndustrialPark.Assets
             writer.Write(StreamInterleaveSize);
             writer.Write(StreamInterleaveCount);
             writer.Write(reserved2);
-            writer.Write(Encoding.ASCII.GetBytes(TrackName.PadRight(16, '\0')));
+            byte[] nameBytes = new byte[16];
+            byte[] encoded = Encoding.Latin1.GetBytes(TrackName ?? "");
+            Buffer.BlockCopy(encoded, 0, nameBytes, 0, Math.Min(encoded.Length, nameBytes.Length));
+            writer.Write(nameBytes);
         }
 
         public byte[] SoundHeader

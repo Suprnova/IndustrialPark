@@ -23,8 +23,8 @@ namespace IndustrialPark.Assets
             get;
             set
             {
-                if (value == null || value.Length != 4 || value.Any(c => c > 127))
-                    throw new ArgumentException("Value must contain exactly 4 ASCII characters.");
+                if (value == null || value.Length != 4 || value.Any(c => c > 0xFF))
+                    throw new ArgumentException("Value must contain exactly 4 Latin-1 characters.");
                 field = value;
             }
         }
@@ -44,7 +44,7 @@ namespace IndustrialPark.Assets
             var chars = reader.ReadBytes(4);
             if (DestinationLevelIsBackwards(game, reader.endianness))
                 Array.Reverse(chars);
-            DestinationLevel = Encoding.ASCII.GetString(chars);
+            DestinationLevel = Encoding.Latin1.GetString(chars);
         }
 
         public override void Serialize(EndianBinaryWriter writer)
@@ -54,7 +54,7 @@ namespace IndustrialPark.Assets
             writer.Write(DestinationMarker);
             writer.Write(Rotation);
 
-            var chars = Encoding.ASCII.GetBytes(DestinationLevel);
+            var chars = Encoding.Latin1.GetBytes(DestinationLevel);
             if (DestinationLevelIsBackwards(game, writer.endianness))
                 Array.Reverse(chars);
             writer.Write(chars);
