@@ -101,6 +101,10 @@ public static class ArchiveService
                 if (host.LegacyAsset is AssetSNDI_PS2 sndips2)
                     sndips2.OrderEntries();
             }
+            else if (host.EvilHopAsset is EvilHop.Assets.SoundInfoAsset evilSndi)
+            {
+                EvilHopSoundInfoAdapter.NormalizeEntryOrder(evilSndi, session.Game, session.Platform);
+            }
 
             assetRecords.Add(host.ToAssetRecord(session.Game, session.Platform));
         }

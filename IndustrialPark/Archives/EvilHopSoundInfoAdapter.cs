@@ -22,6 +22,27 @@ internal static class EvilHopSoundInfoAdapter
     public static bool IsGcnV1(GameVersion game, Platform platform) =>
         platform == Platform.GameCube && game < GameVersion.Incredibles;
 
+    public static void NormalizeEntryOrder(SoundInfoAsset soundInfo, GameVersion game, Platform platform)
+    {
+        ArgumentNullException.ThrowIfNull(soundInfo);
+
+        if (platform == Platform.PlayStation2)
+        {
+            SortSoundHeaders(soundInfo.Effects);
+            SortSoundHeaders(soundInfo.Streams);
+        }
+        else if (IsGcnV2(game, platform))
+        {
+            if (soundInfo.Sounds.Count <= 1)
+                return;
+
+            var sorted = soundInfo.Sounds.OrderBy(s => s.SoundAssetId.Value).ToList();
+            soundInfo.Sounds.Clear();
+            foreach (var s in sorted)
+                soundInfo.Sounds.Add(s);
+        }
+    }
+
     public static void AddEntry(
         SoundInfoAsset soundInfo,
         GameVersion game,
@@ -37,7 +58,7 @@ internal static class EvilHopSoundInfoAdapter
         }
         else if (IsGcnV2(game, platform))
         {
-            AddGcnV2Entry(soundInfo, sound);
+            AddGcnV2Entry(soundInfo, game, sound);
         }
         else if (platform == Platform.Xbox)
         {
@@ -45,7 +66,7 @@ internal static class EvilHopSoundInfoAdapter
         }
         else if (platform == Platform.PlayStation2)
         {
-            AddPs2Entry(soundInfo, sound);
+            AddPs2Entry(soundInfo, game, sound);
         }
         else
         {
@@ -253,7 +274,7 @@ internal static class EvilHopSoundInfoAdapter
         sound.Data = sound.Data.Skip(0x60).ToArray();
     }
 
-    private static void AddGcnV2Entry(SoundInfoAsset soundInfo, AssetSound sound)
+    private static void AddGcnV2Entry(SoundInfoAsset soundInfo, GameVersion game, AssetSound sound)
     {
         RemoveGcnV2Entry(soundInfo, sound.assetID);
 
@@ -306,7 +327,7 @@ internal static class EvilHopSoundInfoAdapter
             });
         }
 
-        SortGcnV2Sounds(soundInfo);
+        NormalizeEntryOrder(soundInfo, game, Platform.GameCube);
         sound.Data = [];
     }
 
@@ -452,7 +473,7 @@ internal static class EvilHopSoundInfoAdapter
         sound.Data = sound.Data.Skip((int)reader.BaseStream.Position).ToArray();
     }
 
-    private static void AddPs2Entry(SoundInfoAsset soundInfo, AssetSound sound)
+    private static void AddPs2Entry(SoundInfoAsset soundInfo, GameVersion game, AssetSound sound)
     {
         var target = sound.assetType == AssetType.Sound ? soundInfo.Effects : soundInfo.Streams;
         RemoveHeadersById(target, sound.assetID);
@@ -483,6 +504,7 @@ internal static class EvilHopSoundInfoAdapter
         };
 
         target.Add(FromLegacyPs2Entry(legacyEntry));
+        NormalizeEntryOrder(soundInfo, game, Platform.PlayStation2);
         sound.Data = payload;
     }
 
@@ -507,12 +529,15 @@ internal static class EvilHopSoundInfoAdapter
         return found;
     }
 
-    private static void SortGcnV2Sounds(SoundInfoAsset soundInfo)
+    private static void SortSoundHeaders(ICollection<SoundInfoAsset.SoundHeader> headers)
     {
-        var sorted = soundInfo.Sounds.OrderBy(s => s.SoundAssetId.Value).ToList();
-        soundInfo.Sounds.Clear();
-        foreach (var s in sorted)
-            soundInfo.Sounds.Add(s);
+        if (headers.Count <= 1)
+            return;
+
+        var sorted = headers.OrderBy(h => h.SoundAssetId.Value).ToList();
+        headers.Clear();
+        foreach (var header in sorted)
+            headers.Add(header);
     }
 
     private static byte[] SerializeDspHeader(SoundInfoAsset.DspHeader dsp) =>
