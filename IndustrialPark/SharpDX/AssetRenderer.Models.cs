@@ -1,0 +1,192 @@
+using IndustrialPark.Assets;
+using SharpDX;
+using System.Collections.Generic;
+using System.Threading;
+
+namespace IndustrialPark;
+
+public partial class AssetRenderer
+{
+    public bool TryGetModelAdapter(uint assetID, out IModelResourceAdapter adapter)
+    {
+        Interlocked.Increment(ref modelAdapterLookupCount);
+        return modelAdapters.TryGetValue(assetID, out adapter);
+    }
+
+    public IModelResourceAdapter GetModelAdapter(uint assetID)
+    {
+        Interlocked.Increment(ref modelAdapterLookupCount);
+        return modelAdapters.TryGetValue(assetID, out var adapter) ? adapter : null;
+    }
+
+    public void AddModelAdapter(IModelResourceAdapter modelAdapter, bool registerNameAlias = false)
+    {
+        if (modelAdapter == null)
+            return;
+
+        modelAdapters[modelAdapter.AssetID] = modelAdapter;
+        if (registerNameAlias && modelAdapter.FileNameWithoutExtension != null)
+            modelAdapters[new AssetID(modelAdapter.FileNameWithoutExtension)] = modelAdapter;
+        Interlocked.Increment(ref modelAdaptersVersion);
+
+        if (modelAdapter.TargetAsset is IAssetWithModel withModel)
+        {
+            renderingDictionary[withModel.assetID] = withModel;
+            if (registerNameAlias && withModel.fileNameWithoutExtension != null)
+                renderingDictionary[new AssetID(withModel.fileNameWithoutExtension)] = withModel;
+        }
+
+        // Recalculate matrices of assets which use this model
+        if (!PauseMatrixRecalculation)
+            foreach (var user in findWhoTargets(modelAdapter.AssetID))
+            {
+                if (TryGetRenderAdapter(user.assetID, out var userAdapter))
+                    renderContext?.CalculateTransformation(userAdapter);
+                else if (user is IRenderableAsset ra)
+                    renderContext?.CalculateTransformation(ra);
+            }
+    }
+
+    public void RemoveModelAdapter(IModelResourceAdapter modelAdapter)
+    {
+        if (modelAdapter == null)
+            return;
+
+        bool removed = modelAdapters.TryRemove(modelAdapter.AssetID, out _);
+        if (modelAdapter.FileNameWithoutExtension != null)
+            removed |= modelAdapters.TryRemove(new AssetID(modelAdapter.FileNameWithoutExtension), out _);
+        if (removed)
+            Interlocked.Increment(ref modelAdaptersVersion);
+
+        renderingDictionary.TryRemove(modelAdapter.AssetID, out _);
+        if (modelAdapter.FileNameWithoutExtension != null)
+            renderingDictionary.TryRemove(new AssetID(modelAdapter.FileNameWithoutExtension), out _);
+    }
+
+    public void AddToRenderingDictionary(object asset)
+    {
+        if (asset == null)
+            return;
+
+        if (asset is Asset concreteAsset)
+        {
+            var modelAdapter = adapterFactory.CreateModelAdapter(concreteAsset);
+            if (modelAdapter != null)
+                AddModelAdapter(modelAdapter, concreteAsset.game >= GameVersion.Incredibles);
+            return;
+        }
+
+        if (asset is IAssetWithModel withModel)
+            AddModelAdapter(new DirectModelResourceBridge(withModel), false);
+    }
+
+    public void RemoveFromRenderingDictionary(IAssetWithModel withModel)
+    {
+        if (withModel == null)
+            return;
+
+        bool removed = modelAdapters.TryRemove(withModel.assetID, out _);
+        renderingDictionary.TryRemove(withModel.assetID, out _);
+        if (withModel.fileNameWithoutExtension != null)
+        {
+            var alias = new AssetID(withModel.fileNameWithoutExtension);
+            removed |= modelAdapters.TryRemove(alias, out _);
+            renderingDictionary.TryRemove(alias, out _);
+        }
+        if (removed)
+            Interlocked.Increment(ref modelAdaptersVersion);
+    }
+
+    public IAssetWithModel GetFromRenderingDictionary(uint assetID) =>
+        renderingDictionary.TryGetValue(assetID, out IAssetWithModel value) ? value : null;
+
+    public RenderWareModelFile GetModelFromRenderingDictionary(uint assetID) =>
+        modelAdapters.TryGetValue(assetID, out IModelResourceAdapter adapter)
+            ? adapter.GetRenderWareModelFile(this)
+            : renderingDictionary.TryGetValue(assetID, out IAssetWithModel value)
+                ? value.GetRenderWareModelFile(this)
+                : null;
+
+    internal void UpdateModelBlendModes(Dictionary<uint, List<PipeInfo>> blendModes)
+    {
+        if (blendModes == null)
+            return;
+
+        foreach (var pair in blendModes)
+            if (modelAdapters.TryGetValue(pair.Key, out var modelAdapter))
+                modelAdapter.SetPipeline(pair.Value);
+    }
+
+    internal void ResetModelBlendModes(IEnumerable<uint> assetIDs)
+    {
+        if (assetIDs == null)
+            return;
+
+        foreach (uint assetID in assetIDs)
+            if (modelAdapters.TryGetValue(assetID, out var modelAdapter))
+                modelAdapter.ResetPipeline();
+    }
+
+    private sealed class DirectRenderableBridge : IAssetRenderAdapter, IAssetPickAdapter
+    {
+        private readonly IRenderableAsset renderable;
+        private readonly IClickableAsset clickable;
+        private readonly Asset asset;
+
+        public DirectRenderableBridge(IRenderableAsset renderable)
+        {
+            this.renderable = renderable;
+            clickable = renderable as IClickableAsset;
+            asset = renderable as Asset;
+        }
+
+        public uint AssetID => renderable.assetID;
+        public object TargetAsset => renderable;
+        public bool IsSelected => asset?.isSelected ?? clickable?.isSelected ?? false;
+        public bool IsJsp => false;
+        public bool IsWidget => false;
+        public bool IsUI => false;
+        public float UiSortZ => 0f;
+        public bool IsUIAsset => asset != null && asset.assetType is AssetType.UI or AssetType.UIFont;
+        public Matrix World => Matrix.Identity;
+        public bool IsClickable => clickable != null;
+
+        public void CalculateTransformation(SharpRenderer renderer) => renderable.CalculateTransformation(renderer);
+        public bool ShouldDraw(SharpRenderer renderer) => renderable.ShouldDraw(renderer);
+        public void Draw(SharpRenderer renderer) => renderable.Draw(renderer);
+        public bool SpecialBlendMode(SharpRenderer renderer) => renderable.SpecialBlendMode(renderer);
+        public float GetDistanceFrom(Vector3 position) => renderable.GetDistanceFrom(position);
+        public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => renderable.GetDistanceFrom(cameraPosition);
+        public void UpdateMovementPreview(double frames) { }
+        public void ResetMovementPreview() { }
+        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => renderable.GetIntersectionPosition(renderer, ray);
+        public BoundingBox GetBoundingBox() => clickable != null ? clickable.GetBoundingBox() : default;
+    }
+
+    private sealed class DirectModelResourceBridge : IModelResourceAdapter
+    {
+        private readonly IAssetWithModel modelAsset;
+
+        public DirectModelResourceBridge(IAssetWithModel modelAsset)
+        {
+            this.modelAsset = modelAsset;
+        }
+
+        public uint AssetID => modelAsset.assetID;
+        public object TargetAsset => modelAsset;
+        public string FileNameWithoutExtension => modelAsset.fileNameWithoutExtension;
+        public Matrix TransformMatrix => modelAsset.TransformMatrix;
+
+        public void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected) =>
+            modelAsset.Draw(renderer, worldViewProjection, color, uvAnimOffset, isSelected);
+
+        public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) =>
+            modelAsset.GetRenderWareModelFile(rendererA);
+
+        public bool SpecialBlendMode(SharpRenderer renderer) =>
+            modelAsset.SpecialBlendMode(renderer);
+
+        public void ApplyScale(Vector3 factor) =>
+            modelAsset.ApplyScale(factor);
+    }
+}

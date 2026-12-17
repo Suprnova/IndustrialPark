@@ -1,0 +1,249 @@
+using IndustrialPark.Assets;
+using SharpDX;
+using System;
+using System.Collections.Generic;
+
+namespace IndustrialPark;
+
+/// <summary>
+/// Shared transform, bounding-box, picking, and fallback draw helpers used by both legacy
+/// and EvilHop entity render adapters.
+/// </summary>
+public static class EntityRenderAdapterHelpers
+{
+    public static Matrix ComputeEntityWorld(
+        SharpRenderer renderer,
+        uint modelId,
+        Vector3 scale,
+        float yawRadians,
+        float pitchRadians,
+        float rollRadians,
+        Vector3 position)
+    {
+        var modelAdapter = renderer?.Assets?.GetModelAdapter(modelId);
+        return (modelAdapter != null ? modelAdapter.TransformMatrix : Matrix.Identity)
+            * Matrix.Scaling(scale)
+            * Matrix.RotationYawPitchRoll(yawRadians, pitchRadians, rollRadians)
+            * Matrix.Translation(position);
+    }
+
+    public static BoundingBox CreateEntityBoundingBox(
+        SharpRenderer renderer,
+        uint modelId,
+        Matrix world,
+        List<Vector3> fallbackVertices = null,
+        float? fallbackScale = 0.5f)
+    {
+        var model = renderer?.Assets?.GetModelFromRenderingDictionary(modelId);
+        if (model != null)
+            return RenderGeometryMath.CreateBoundingBox(model.vertexListG, world, 1f);
+
+        return RenderGeometryMath.CreateBoundingBox(
+            fallbackVertices ?? renderer?.cubeVertices,
+            world,
+            fallbackScale ?? 1f);
+    }
+
+    public static Vector4 EnsureOpaqueAlpha(Vector4 color)
+    {
+        if (color.W == 0f)
+            color.W = 1f;
+        return color;
+    }
+
+    public static void DrawModelOrCube(
+        SharpRenderer renderer,
+        uint modelId,
+        Matrix world,
+        Vector4 color,
+        Vector3 uvAnimOffset,
+        bool isSelected,
+        bool ensureOpaqueAlpha = false)
+    {
+        if (ensureOpaqueAlpha)
+            color = EnsureOpaqueAlpha(color);
+
+        var modelAdapter = renderer.Assets.GetModelAdapter(modelId);
+        if (modelAdapter != null)
+            modelAdapter.Draw(renderer, world, color, uvAnimOffset, isSelected);
+        else
+            renderer.DrawCube(world, isSelected);
+    }
+
+    public static void DrawModelOrPyramid(
+        SharpRenderer renderer,
+        uint modelId,
+        Matrix world,
+        Vector4 color,
+        Vector3 uvAnimOffset,
+        bool isSelected,
+        bool ensureOpaqueAlpha = false)
+    {
+        if (ensureOpaqueAlpha)
+            color = EnsureOpaqueAlpha(color);
+
+        var modelAdapter = renderer.Assets.GetModelAdapter(modelId);
+        if (modelAdapter != null)
+            modelAdapter.Draw(renderer, world, color, uvAnimOffset, isSelected);
+        else
+            renderer.DrawPyramid(world, isSelected, 1f);
+    }
+
+    public static bool HasSpecialBlendMode(SharpRenderer renderer, uint modelId)
+    {
+        var modelAdapter = renderer?.Assets?.GetModelAdapter(modelId);
+        return modelAdapter == null || modelAdapter.SpecialBlendMode(renderer);
+    }
+
+    public static float? RaycastModelOrCube(
+        SharpRenderer renderer,
+        Ray ray,
+        uint modelId,
+        Matrix world,
+        ref BoundingBox boundingBox,
+        bool shouldDraw)
+    {
+        if (!shouldDraw || !ray.Intersects(ref boundingBox))
+            return null;
+
+        var model = renderer?.Assets?.GetModelFromRenderingDictionary(modelId);
+        if (model != null)
+        {
+            return PickingMath.RaycastTransformedAtomics(
+                ray,
+                world,
+                model.vertexListG,
+                model.triangleList,
+                model.atomicBounds);
+        }
+
+        return RenderGeometryMath.TriangleIntersection(
+            ray,
+            renderer?.cubeTriangles,
+            renderer?.cubeVertices,
+            world);
+    }
+
+    public static bool TryComputeNpcDetectionVolume(
+        Vector3 position,
+        float yawRadians,
+        float fov,
+        float radius,
+        float height,
+        float offset,
+        out Matrix detectionWorld,
+        out float detectionFov)
+    {
+        bool valid = float.IsFinite(fov) && fov > 0 &&
+            float.IsFinite(radius) && radius != 0 &&
+            float.IsFinite(height) && height > 0 &&
+            float.IsFinite(offset) &&
+            float.IsFinite(yawRadians) &&
+            float.IsFinite(position.X) &&
+            float.IsFinite(position.Y) &&
+            float.IsFinite(position.Z);
+
+        if (valid)
+        {
+            detectionFov = Math.Min(fov, 360f);
+            detectionWorld = AssetNPC.DetectionVolumeWorld(position, yawRadians, radius, height, offset);
+            return true;
+        }
+
+        detectionFov = 0f;
+        detectionWorld = Matrix.Identity;
+        return false;
+    }
+
+    public static Matrix ComputeTriggerWorld(
+        TriggerShape shape,
+        Vector3 min,
+        Vector3 max,
+        float radius,
+        float height,
+        Vector3 position,
+        float yawRadians,
+        float pitchRadians,
+        float rollRadians)
+    {
+        if (shape == TriggerShape.Box)
+        {
+            Vector3 boxSize = max - min;
+            Vector3 midPos = (min + max) / 2f;
+
+            return Matrix.Scaling(boxSize)
+                * Matrix.Translation(midPos)
+                * Matrix.Translation(-position)
+                * Matrix.RotationYawPitchRoll(yawRadians, pitchRadians, rollRadians)
+                * Matrix.Translation(position);
+        }
+
+        if (shape == TriggerShape.Sphere)
+        {
+            return Matrix.Scaling(radius * 2f)
+                * Matrix.Translation(min)
+                * Matrix.Translation(-position)
+                * Matrix.RotationYawPitchRoll(yawRadians, pitchRadians, rollRadians)
+                * Matrix.Translation(position);
+        }
+
+        return Matrix.Scaling(radius * 2f, height * 2f, radius * 2f)
+            * Matrix.Translation(min)
+            * Matrix.Translation(-position)
+            * Matrix.RotationYawPitchRoll(yawRadians, pitchRadians, rollRadians)
+            * Matrix.Translation(position);
+    }
+
+    public static Matrix ComputeUiWorld(
+        SharpRenderer renderer,
+        uint modelId,
+        bool isModelUi,
+        Vector3 scale,
+        float width,
+        float height,
+        float yawRadians,
+        float pitchRadians,
+        float rollRadians,
+        Vector3 position)
+    {
+        var modelAdapter = renderer?.Assets?.GetModelAdapter(modelId);
+        Matrix world = modelAdapter != null ? modelAdapter.TransformMatrix : Matrix.Identity;
+
+        if (isModelUi)
+        {
+            world *= Matrix.Scaling(scale)
+                * Matrix.Scaling(width, height, 1f)
+                * Matrix.RotationYawPitchRoll(yawRadians, pitchRadians, rollRadians)
+                * Matrix.Translation(position.X, -position.Y, -position.Z);
+        }
+        else
+        {
+            world *= Matrix.Scaling(width, height, 1f)
+                * Matrix.Translation(position.X, -position.Y, -position.Z);
+        }
+
+        return world;
+    }
+
+    public static Matrix ComputeCameraWidgetWorld(
+        Vector3 left,
+        Vector3 up,
+        Vector3 forward,
+        Vector3 position)
+    {
+        left.Normalize();
+        up.Normalize();
+        forward.Normalize();
+
+        var rotation = new Matrix(
+            left.X, left.Y, left.Z, 0,
+            up.X, up.Y, up.Z, 0,
+            forward.X, forward.Y, forward.Z, 0,
+            0, 0, 0, 1);
+
+        return Matrix.Translation(0f, 0f, -0.5f)
+            * Matrix.Scaling(new Vector3(4f, 3f, 3f) / 8f)
+            * rotation
+            * Matrix.Translation(position);
+    }
+}
