@@ -17,12 +17,7 @@ namespace IndustrialPark.ArchiveEditors
             editor.ShowDialog();
 
             if (editor.OK)
-            {
-                Array result = Array.CreateInstance(editor.type, editor.allItems.Count);
-                for (int i = 0; i < editor.allItems.Count; i++)
-                    result.SetValue(editor.isGenericAssetData ? ((DynamicTypeDescriptor)editor.allItems[i]).Component : editor.allItems[i], i);
-                return result;
-            }
+                return BuildResultArray(editor.type, editor.allItems);
             return null;
         }
 
@@ -91,8 +86,9 @@ namespace IndustrialPark.ArchiveEditors
             try
             {
                 listBoxItems.Items.Clear();
-                foreach (var item in items)
-                    allItems.Add(WrapItemIfNeeded(item, isGenericAssetData));
+                if (items != null)
+                    foreach (var item in items)
+                        allItems.Add(WrapItemIfNeeded(item, isGenericAssetData));
                 if (allItems.Count > 0)
                     listBoxItems.Items.AddRange(allItems.ToArray());
             }
@@ -178,33 +174,14 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonCopy_Click(object sender, EventArgs e)
         {
-            object[] items = isGenericAssetData ?
-                listBoxItems.SelectedItems.Cast<DynamicTypeDescriptor>().Select(x => ((GenericAssetDataContainer)x.Component).Serialize(Endianness.Little)).ToArray() :
-                listBoxItems.SelectedItems.Cast<object>().ToArray();
-            Clipboard.SetText(JsonConvert.SerializeObject(items));
+            Clipboard.SetText(SerializeItemsForClipboard(type, listBoxItems.SelectedItems.Cast<object>()));
         }
 
         private void buttonPaste_Click(object sender, EventArgs e)
         {
             try
             {
-                var pastedItems = new List<object>();
-                if (isGenericAssetData)
-                {
-                    var clipboard = JsonConvert.DeserializeObject<byte[][]>(Clipboard.GetText());
-                    if (clipboard == null)
-                        throw new InvalidOperationException("Clipboard does not contain valid items.");
-                    foreach (var item in clipboard)
-                        pastedItems.Add(WrapItemIfNeeded(CreatePastedInstance(item), true));
-                }
-                else
-                {
-                    var clipboard = (IEnumerable)JsonConvert.DeserializeObject(Clipboard.GetText(), typeof(IEnumerable<>).MakeGenericType(type));
-                    if (clipboard == null)
-                        throw new InvalidOperationException("Clipboard does not contain valid items.");
-                    foreach (var item in clipboard)
-                        pastedItems.Add(item);
-                }
+                var pastedItems = DeserializeItemsFromClipboard(type, game, Clipboard.GetText());
 
                 programaticallyChangingSelection = true;
                 listBoxItems.BeginUpdate();
@@ -423,6 +400,17 @@ namespace IndustrialPark.ArchiveEditors
                 return constructor.Invoke(args);
             }
 
+            if (!isGenericAssetData)
+            {
+                ConstructorInfo optionalCtor = type.GetConstructors()
+                    .FirstOrDefault(c => c.GetParameters().All(p => p.HasDefaultValue));
+                if (optionalCtor != null)
+                {
+                    object[] args = optionalCtor.GetParameters().Select(p => p.DefaultValue).ToArray();
+                    return optionalCtor.Invoke(args);
+                }
+            }
+
             if (type.IsValueType)
                 return Activator.CreateInstance(type);
 
@@ -430,11 +418,54 @@ namespace IndustrialPark.ArchiveEditors
         }
 
         internal static object WrapItemIfNeeded(object item, bool isGenericAssetData) =>
-            isGenericAssetData ? DynamicTypeDescriptor.Create(item) : item;
+            isGenericAssetData && item != null ? DynamicTypeDescriptor.Create(item) : item;
+
+        internal static object UnwrapItemIfNeeded(object item) =>
+            item is DynamicTypeDescriptor descriptor ? descriptor.Component : item;
+
+        internal static Array BuildResultArray(Type type, IReadOnlyList<object> items)
+        {
+            Array result = Array.CreateInstance(type, items.Count);
+            for (int i = 0; i < items.Count; i++)
+                result.SetValue(UnwrapItemIfNeeded(items[i]), i);
+            return result;
+        }
+
+        internal static string SerializeItemsForClipboard(Type type, IEnumerable<object> selectedItems)
+        {
+            bool isGenericAssetData = typeof(GenericAssetDataContainer).IsAssignableFrom(type);
+            object[] items = isGenericAssetData
+                ? selectedItems.Select(x => ((GenericAssetDataContainer)UnwrapItemIfNeeded(x)).Serialize(Endianness.Little)).ToArray()
+                : selectedItems.Select(UnwrapItemIfNeeded).ToArray();
+            return JsonConvert.SerializeObject(items);
+        }
+
+        internal static List<object> DeserializeItemsFromClipboard(Type type, GameVersion game, string clipboardText)
+        {
+            bool isGenericAssetData = typeof(GenericAssetDataContainer).IsAssignableFrom(type);
+            var pastedItems = new List<object>();
+            if (isGenericAssetData)
+            {
+                var clipboard = JsonConvert.DeserializeObject<byte[][]>(clipboardText);
+                if (clipboard == null)
+                    throw new InvalidOperationException("Clipboard does not contain valid items.");
+                foreach (var item in clipboard)
+                    pastedItems.Add(WrapItemIfNeeded(CreatePastedInstance(type, game, item), true));
+            }
+            else
+            {
+                var clipboard = (IEnumerable)JsonConvert.DeserializeObject(clipboardText, typeof(IEnumerable<>).MakeGenericType(type));
+                if (clipboard == null)
+                    throw new InvalidOperationException("Clipboard does not contain valid items.");
+                foreach (var item in clipboard)
+                    pastedItems.Add(item);
+            }
+            return pastedItems;
+        }
 
         private object CreateNewInstanceDefault() => CreateDefaultItem(type, game);
 
-        private object CreatePastedInstance(byte[] item)
+        private static object CreatePastedInstance(Type type, GameVersion game, byte[] item)
         {
             using (var reader = new EndianBinaryReader(item, Endianness.Little))
             {

@@ -1,5 +1,7 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 
@@ -20,6 +22,7 @@ public interface IAssetVerificationService
     bool HasReferencesTo(uint assetID);
     void VerifyAssetReference(uint assetID, string propName, bool validReferenceRequired, List<string> result);
     void VerifyAsset(GenericAssetDataContainer container, List<string> result);
+    void VerifyAsset(object asset, List<string> result);
 }
 
 public interface IAssetEditorService
@@ -97,47 +100,253 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
             result.Add($"{propName} is 0");
     }
 
+    [ThreadStatic]
+    private static HashSet<object> activeVisited;
+
     public void VerifyAsset(GenericAssetDataContainer container, List<string> result)
     {
         if (container == null || result == null)
             return;
 
-        var typeProperties = container.GetType().GetProperties();
+        if (activeVisited != null)
+        {
+            VerifyObjectProperties(container, result, activeVisited);
+            return;
+        }
 
-        foreach (var prop in typeProperties.Where(prop => prop.PropertyType.Equals(typeof(AssetID))))
-            if (prop.GetCustomAttribute(typeof(IgnoreVerificationAttribute)) == null)
-                VerifyAssetReference(
-                    (AssetID)prop.GetValue(container),
-                    prop.Name,
-                    prop.GetCustomAttribute(typeof(ValidReferenceRequiredAttribute)) != null,
-                    result);
+        var previousVisited = activeVisited;
+        var visited = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        activeVisited = visited;
+        try
+        {
+            VerifyObjectProperties(container, result, visited);
+        }
+        finally
+        {
+            activeVisited = previousVisited;
+        }
+    }
 
-        foreach (var gadc in typeProperties
-            .Where(prop => typeof(GenericAssetDataContainer).IsAssignableFrom(prop.PropertyType))
-            .Select(prop => (GenericAssetDataContainer)prop.GetValue(container)))
-            gadc?.Verify(this, result);
+    public void VerifyAsset(object asset, List<string> result)
+    {
+        if (asset == null || result == null)
+            return;
 
-        foreach (var prop in typeProperties.Where(prop => prop.PropertyType.Equals(typeof(AssetID[]))))
-            if (prop.GetCustomAttribute(typeof(IgnoreVerificationAttribute)) == null)
+        if (activeVisited != null)
+        {
+            if (asset is GenericAssetDataContainer nestedContainer)
             {
-                var array = (AssetID[])prop.GetValue(container);
-                if (array != null)
-                {
-                    bool required = prop.GetCustomAttribute(typeof(ValidReferenceRequiredAttribute)) != null;
-                    foreach (var assetID in array)
-                        VerifyAssetReference(assetID, prop.Name, required, result);
-                }
+                if (!activeVisited.Contains(nestedContainer))
+                    nestedContainer.Verify(this, result);
+            }
+            else
+            {
+                VerifyObjectProperties(asset, result, activeVisited);
+            }
+            return;
+        }
+
+        var previousVisited = activeVisited;
+        var visited = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        activeVisited = visited;
+        try
+        {
+            if (asset is GenericAssetDataContainer container)
+                container.Verify(this, result);
+            else
+                VerifyObjectProperties(asset, result, visited);
+        }
+        finally
+        {
+            activeVisited = previousVisited;
+        }
+    }
+
+    private void VerifyObjectProperties(object instance, List<string> result, HashSet<object> visited)
+    {
+        if (instance == null)
+            return;
+
+        Type type = instance.GetType();
+        if (IsPrimitiveOrIgnoredType(type))
+            return;
+
+        if (!type.IsValueType && !visited.Add(instance))
+            return;
+
+        PropertyInfo[] typeProperties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance);
+        foreach (PropertyInfo prop in typeProperties)
+        {
+            if (!prop.CanRead || prop.GetGetMethod(nonPublic: false) == null || prop.GetIndexParameters().Length != 0)
+                continue;
+
+            if (prop.GetCustomAttribute<IgnoreVerificationAttribute>() != null)
+                continue;
+
+            Type propType = prop.PropertyType;
+            Type unwrappedType = Nullable.GetUnderlyingType(propType) ?? propType;
+            bool required = prop.GetCustomAttribute<ValidReferenceRequiredAttribute>() != null;
+
+            if (unwrappedType == typeof(AssetID))
+            {
+                object raw = prop.GetValue(instance);
+                if (raw is AssetID assetID)
+                    VerifyAssetReference(assetID, prop.Name, required, result);
+                continue;
             }
 
-        foreach (var gadcs in typeProperties
-            .Where(prop => prop.PropertyType.GetInterfaces().Any(i =>
-                i.IsGenericType &&
-                i.GetGenericTypeDefinition().Equals(typeof(IEnumerable<>)) &&
-                typeof(GenericAssetDataContainer).IsAssignableFrom(i.GenericTypeArguments[0])))
-            .Select(prop => (IEnumerable<GenericAssetDataContainer>)prop.GetValue(container)))
-            if (gadcs != null)
-                foreach (var gadc in gadcs)
-                    gadc?.Verify(this, result);
+            if (unwrappedType == typeof(AssetId))
+            {
+                object raw = prop.GetValue(instance);
+                if (raw is AssetId evilHopAssetId)
+                    VerifyAssetReference(evilHopAssetId.Value, prop.Name, required, result);
+                continue;
+            }
+
+            if (typeof(GenericAssetDataContainer).IsAssignableFrom(propType))
+            {
+                if (prop.GetValue(instance) is GenericAssetDataContainer gadc && !visited.Contains(gadc))
+                    gadc.Verify(this, result);
+                continue;
+            }
+
+            if (propType == typeof(string))
+                continue;
+
+            if (TryGetEnumerableElementType(propType, out Type elementType))
+            {
+                Type unwrappedElementType = Nullable.GetUnderlyingType(elementType) ?? elementType;
+                if (unwrappedElementType == typeof(AssetID))
+                {
+                    if (prop.GetValue(instance) is IEnumerable<AssetID> assetIds)
+                        foreach (AssetID assetID in assetIds)
+                            VerifyAssetReference(assetID, prop.Name, required, result);
+                    continue;
+                }
+
+                if (unwrappedElementType == typeof(AssetId))
+                {
+                    if (prop.GetValue(instance) is IEnumerable<AssetId> evilHopAssetIds)
+                        foreach (AssetId evilHopAssetId in evilHopAssetIds)
+                            VerifyAssetReference(evilHopAssetId.Value, prop.Name, required, result);
+                    continue;
+                }
+
+                if (unwrappedElementType != typeof(object) && IsPrimitiveOrIgnoredType(unwrappedElementType))
+                    continue;
+
+                if (prop.GetValue(instance) is IEnumerable enumerable)
+                {
+                    foreach (object item in enumerable)
+                    {
+                        if (item == null)
+                            continue;
+                        if (item is AssetID id)
+                            VerifyAssetReference(id, prop.Name, required, result);
+                        else if (item is AssetId evilHopId)
+                            VerifyAssetReference(evilHopId.Value, prop.Name, required, result);
+                        else if (item is GenericAssetDataContainer gadc)
+                        {
+                            if (!visited.Contains(gadc))
+                                gadc.Verify(this, result);
+                        }
+                        else if (!IsPrimitiveOrIgnoredType(item.GetType()))
+                            VerifyObjectProperties(item, result, visited);
+                    }
+                }
+                continue;
+            }
+
+            if (typeof(IEnumerable).IsAssignableFrom(propType))
+            {
+                if (prop.GetValue(instance) is IEnumerable enumerable)
+                {
+                    foreach (object item in enumerable)
+                    {
+                        if (item == null)
+                            continue;
+                        if (item is AssetID id)
+                            VerifyAssetReference(id, prop.Name, required, result);
+                        else if (item is AssetId evilHopId)
+                            VerifyAssetReference(evilHopId.Value, prop.Name, required, result);
+                        else if (item is GenericAssetDataContainer gadc)
+                        {
+                            if (!visited.Contains(gadc))
+                                gadc.Verify(this, result);
+                        }
+                        else if (!IsPrimitiveOrIgnoredType(item.GetType()))
+                            VerifyObjectProperties(item, result, visited);
+                    }
+                }
+                continue;
+            }
+
+            if (IsPrimitiveOrIgnoredType(unwrappedType))
+                continue;
+
+            object nestedValue = prop.GetValue(instance);
+            if (nestedValue == null)
+                continue;
+
+            if (nestedValue is GenericAssetDataContainer nestedGadc)
+            {
+                if (!visited.Contains(nestedGadc))
+                    nestedGadc.Verify(this, result);
+            }
+            else if (!IsPrimitiveOrIgnoredType(nestedValue.GetType()))
+            {
+                VerifyObjectProperties(nestedValue, result, visited);
+            }
+        }
+    }
+
+    private static bool TryGetEnumerableElementType(Type type, out Type elementType)
+    {
+        if (type.IsArray)
+        {
+            elementType = type.GetElementType();
+            return elementType != null;
+        }
+
+        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+        {
+            elementType = type.GenericTypeArguments[0];
+            return true;
+        }
+
+        foreach (Type iface in type.GetInterfaces())
+        {
+            if (iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+            {
+                elementType = iface.GenericTypeArguments[0];
+                return true;
+            }
+        }
+
+        elementType = null;
+        return false;
+    }
+
+    private static bool IsPrimitiveOrIgnoredType(Type type)
+    {
+        if (type == null)
+            return true;
+
+        type = Nullable.GetUnderlyingType(type) ?? type;
+
+        if (type.IsPrimitive || type.IsEnum || type == typeof(string) || type == typeof(decimal)
+            || type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(TimeSpan) || type == typeof(Guid))
+            return true;
+
+        if (typeof(Delegate).IsAssignableFrom(type) || typeof(MemberInfo).IsAssignableFrom(type) || typeof(Stream).IsAssignableFrom(type))
+            return true;
+
+        string ns = type.Namespace;
+        if (ns != null && (ns == "System" || ns.StartsWith("System.", StringComparison.Ordinal)
+            || ns == "SharpDX" || ns.StartsWith("SharpDX.", StringComparison.Ordinal)))
+            return true;
+
+        return false;
     }
 }
 
@@ -145,6 +354,7 @@ public static class AssetServices
 {
     private static IArchiveContext archiveContext = HeadlessArchiveContext.Instance;
     private static IAssetVerificationService verificationService;
+    private static Action<string> warningNotifier = static _ => { };
 
     public static IArchiveContext ArchiveContext
     {
@@ -170,13 +380,22 @@ public static class AssetServices
 
     public static Func<bool> IsDarkModeProvider { get; set; } = static () => false;
 
+    public static Action<string> WarningNotifier
+    {
+        get => warningNotifier;
+        set => warningNotifier = value ?? (static _ => { });
+    }
+
+    public static void NotifyWarning(string message) => warningNotifier(message);
+
     public static void Configure(
         IArchiveContext archiveContext = null,
         IAssetVerificationService verificationService = null,
         IAssetEditorService editorService = null,
         ILinkEditorService linkEditorService = null,
         IAssetRenderInvalidator renderInvalidator = null,
-        Func<bool> isDarkModeProvider = null)
+        Func<bool> isDarkModeProvider = null,
+        Action<string> warningNotifier = null)
     {
         if (archiveContext != null)
             ArchiveContext = archiveContext;
@@ -190,5 +409,7 @@ public static class AssetServices
             RenderInvalidator = renderInvalidator;
         if (isDarkModeProvider != null)
             IsDarkModeProvider = isDarkModeProvider;
+        if (warningNotifier != null)
+            WarningNotifier = warningNotifier;
     }
 }

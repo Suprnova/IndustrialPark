@@ -107,14 +107,33 @@ public class AssetReferencePropertyGrid : PropertyGrid
         }
     }
 
-    private enum ReferenceState
+    internal enum ReferenceState
     {
         Normal,
         NotLoaded,
         RequiredZero,
     }
 
-    private static ReferenceState GetReferenceState(AssetID assetID, bool required) =>
+    internal static bool IsAssetReferenceType(Type propertyType) =>
+        propertyType == typeof(AssetID) || propertyType == typeof(AssetId);
+
+    internal static bool TryGetAssetIdValue(object value, out uint rawId)
+    {
+        switch (value)
+        {
+            case AssetID assetID:
+                rawId = assetID;
+                return true;
+            case AssetId evilHopAssetId:
+                rawId = evilHopAssetId.Value;
+                return true;
+            default:
+                rawId = 0;
+                return false;
+        }
+    }
+
+    internal static ReferenceState GetReferenceState(uint assetID, bool required) =>
         required && assetID == 0 ? ReferenceState.RequiredZero :
         AssetReferenceDisplay.IsMissing(assetID) ? ReferenceState.NotLoaded : ReferenceState.Normal;
 
@@ -129,10 +148,13 @@ public class AssetReferencePropertyGrid : PropertyGrid
             || declaration.IsDefined(typeof(ValidReferenceRequiredAttribute), inherit: false));
     }
 
-    private ReferenceState GetReferenceState(GridItem item)
+    internal static ReferenceState ResolveReferenceState(
+        PropertyDescriptor itemProperty,
+        object itemValue,
+        IEnumerable<string> propertyPath,
+        IEnumerable<object> selectedObjects)
     {
-        PropertyDescriptor itemProperty = item?.PropertyDescriptor;
-        if (itemProperty == null || itemProperty.PropertyType != typeof(AssetID))
+        if (itemProperty == null || !IsAssetReferenceType(itemProperty.PropertyType))
             return ReferenceState.Normal;
 
         AttributeCollection attributes = itemProperty.Attributes;
@@ -140,19 +162,17 @@ public class AssetReferencePropertyGrid : PropertyGrid
             return ReferenceState.Normal;
 
         bool required = IsValidReferenceRequired(itemProperty, attributes);
-        if (item.Value is AssetID assetID)
-            return GetReferenceState(assetID, required);
+        if (TryGetAssetIdValue(itemValue, out uint rawId))
+            return GetReferenceState(rawId, required);
 
-        var path = new Stack<string>();
-        for (GridItem current = item; current != null; current = current.Parent)
-            if (current.PropertyDescriptor != null)
-                path.Push(current.PropertyDescriptor.Name);
+        if (selectedObjects == null || propertyPath == null)
+            return ReferenceState.Normal;
 
         ReferenceState state = ReferenceState.Normal;
-        foreach (object selected in SelectedObjects)
+        foreach (object selected in selectedObjects)
         {
             object value = selected;
-            foreach (string name in path)
+            foreach (string name in propertyPath)
             {
                 if (value == null)
                     break;
@@ -166,7 +186,7 @@ public class AssetReferencePropertyGrid : PropertyGrid
                 object owner = value is ICustomTypeDescriptor descriptor ? descriptor.GetPropertyOwner(property) : value;
                 value = property.GetValue(owner);
             }
-            if (value is AssetID reference)
+            if (TryGetAssetIdValue(value, out uint reference))
             {
                 ReferenceState currentState = GetReferenceState(reference, required);
                 if (currentState == ReferenceState.RequiredZero)
@@ -176,6 +196,23 @@ public class AssetReferencePropertyGrid : PropertyGrid
             }
         }
         return state;
+    }
+
+    private ReferenceState GetReferenceState(GridItem item)
+    {
+        PropertyDescriptor itemProperty = item?.PropertyDescriptor;
+        if (itemProperty == null || !IsAssetReferenceType(itemProperty.PropertyType))
+            return ReferenceState.Normal;
+
+        if (TryGetAssetIdValue(item.Value, out _))
+            return ResolveReferenceState(itemProperty, item.Value, propertyPath: null, selectedObjects: null);
+
+        var path = new Stack<string>();
+        for (GridItem current = item; current != null; current = current.Parent)
+            if (current.PropertyDescriptor != null)
+                path.Push(current.PropertyDescriptor.Name);
+
+        return ResolveReferenceState(itemProperty, item.Value, path, SelectedObjects);
     }
 
     private sealed class ReferenceGridWindow : NativeWindow, IDisposable
