@@ -769,35 +769,16 @@ public static class AssetService
         return result;
     }
 
-    public static AssetFlags AssetFlagsFromAssetType(AssetKind assetKind)
+    public static AssetFlags AssetFlagsFromAssetType(AssetKind assetKind) =>
+        AssetFlagsFromAssetType(assetKind, GameVersion.BFBB, Platform.GameCube);
+
+    public static AssetFlags AssetFlagsFromAssetType(AssetKind assetKind, GameVersion game, Platform platform)
     {
         if (assetKind.IsDynamic)
-            return AssetFlags.SourceVirtual;
+            return EvilHop.Assets.AssetDefaults.FlagsOf(AssetType.Dynamic, game, platform);
         if (assetKind.IsJspInfo)
-            return AssetFlags.SourceVirtual | AssetFlags.ReadTransform;
-        return assetKind.AssetType switch
-        {
-            AssetType.AnimationList or AssetType.Boulder or AssetType.Button or AssetType.Camera or AssetType.Counter or AssetType.CollisionTable or
-            AssetType.Conditional or AssetType.CutsceneManager or AssetType.CutsceneTable or AssetType.Dispatcher or AssetType.DiscoFloor or
-            AssetType.DestructibleObject or AssetType.ElectricArcGenerator or AssetType.Environment or AssetType.Fog or AssetType.Hangable or
-            AssetType.Group or AssetType.JawDataTable or AssetType.LODTable or AssetType.SurfaceMapper or AssetType.ModelInfo or
-            AssetType.Marker or AssetType.MovePoint or AssetType.ParticleEmitter or AssetType.ParticleEmitterProperty or AssetType.ParticleSystem or
-            AssetType.Pendulum or AssetType.PickupTable or AssetType.PipeInfoTable or AssetType.Pickup or AssetType.Platform or AssetType.Player or
-            AssetType.Portal or AssetType.SoundFX or AssetType.SimpleShadowTable or AssetType.Shrapnel or AssetType.SimpleObject or AssetType.SoundInfo or
-            AssetType.Surface or AssetType.Text or AssetType.Timer or AssetType.Trigger or AssetType.UI or AssetType.UIFont or
-            AssetType.Villain or AssetType.VillainProperties => AssetFlags.SourceVirtual,
-
-            AssetType.Cutscene or AssetType.Fly or AssetType.RawImage => AssetFlags.SourceFile,
-
-            AssetType.Animation or AssetType.Credits or AssetType.Sound or AssetType.StreamingSound => AssetFlags.SourceFile | AssetFlags.WriteTransform,
-
-            AssetType.BSP or AssetType.Model => AssetFlags.SourceFile | AssetFlags.ReadTransform,
-
-            AssetType.AnimationTable or AssetType.JSP or AssetType.Texture or AssetType.StreamingTexture => AssetFlags.SourceVirtual | AssetFlags.ReadTransform,
-
-            AssetType.LightKit => AssetFlags.SourceFile | AssetFlags.ReadTransform | AssetFlags.WriteTransform,
-            _ => AssetFlags.None,
-        };
+            return EvilHop.Assets.AssetDefaults.FlagsOf(AssetType.JSP, game, platform);
+        return EvilHop.Assets.AssetDefaults.FlagsOf(assetKind.AssetType, game, platform);
     }
 
     public static List<Asset> FindWhoTargets(uint assetID, IArchiveWorkspaceHost workspace = null) =>

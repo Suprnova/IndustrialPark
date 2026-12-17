@@ -269,4 +269,100 @@ public sealed class AssetHostTests
         var roundTrippedRecord = host.ToAssetRecord();
         Assert.Equal(128, roundTrippedRecord.Alignment);
     }
+
+    [Fact]
+    public void FromEvilHop_DefaultsFlagsFromAssetDefaultsWhenOmittedAndPhysicalFlagsAreNone()
+    {
+        var timer = new TimerAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate("DEFAULT_FLAGS_TIMER")),
+            Name = "DEFAULT_FLAGS_TIMER"
+        };
+        Assert.Equal(AssetFlags.None, timer.Physical.Flags);
+
+        var timerHost = AssetHost.FromEvilHop(timer, GameVersion.BFBB, Platform.GameCube);
+        AssetFlags expectedTimerFlags = AssetDefaults.FlagsOf(AssetType.Timer, GameVersion.BFBB, Platform.GameCube);
+        Assert.Equal(expectedTimerFlags, timerHost.Flags);
+        Assert.Equal(expectedTimerFlags, timer.Physical.Flags);
+
+        // Game/platform-specific SoundInfo flags on TSSM GameCube.
+        var tssmSndi = new SoundInfoAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate("TSSM_SNDI")),
+            Name = "TSSM_SNDI"
+        };
+        Assert.Equal(AssetFlags.None, tssmSndi.Physical.Flags);
+
+        var tssmSndiHost = AssetHost.FromEvilHop(tssmSndi, GameVersion.TSSM, Platform.GameCube);
+        AssetFlags expectedTssmSndiFlags = AssetDefaults.FlagsOf(AssetType.SoundInfo, GameVersion.TSSM, Platform.GameCube);
+        Assert.Equal(expectedTssmSndiFlags, tssmSndiHost.Flags);
+        Assert.Equal(expectedTssmSndiFlags, tssmSndi.Physical.Flags);
+
+        // Game/platform-specific BSP flags on N100F GameCube (includes 0x80000000 bit).
+        const AssetFlags n100fGameCubeBit = (AssetFlags)0x80000000u;
+        var n100fBsp = new SimpleObjectAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate("N100F_BSP")),
+            Name = "N100F_BSP"
+        };
+        Assert.Equal(AssetFlags.None, n100fBsp.Physical.Flags);
+
+        var n100fBspHost = AssetHost.FromEvilHop(
+            n100fBsp,
+            GameVersion.N100F,
+            Platform.GameCube,
+            assetKindOverride: new AssetKind(AssetType.BSP));
+        AssetFlags expectedN100fBspFlags = AssetDefaults.FlagsOf(AssetType.BSP, GameVersion.N100F, Platform.GameCube);
+        Assert.Equal(expectedN100fBspFlags, n100fBspHost.Flags);
+        Assert.Equal(expectedN100fBspFlags, n100fBsp.Physical.Flags);
+        Assert.NotEqual(AssetFlags.None, n100fBspHost.Flags & n100fGameCubeBit);
+    }
+
+    [Fact]
+    public void FromEvilHop_HonorsExplicitFlagsIncludingNone_AndPreservesExistingNonNonePhysicalFlags()
+    {
+        // Explicit AssetFlags.None must NOT be overwritten with defaults.
+        var explicitNoneTimer = new TimerAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate("EXPLICIT_NONE_TIMER")),
+            Name = "EXPLICIT_NONE_TIMER"
+        };
+        var explicitNoneHost = AssetHost.FromEvilHop(
+            explicitNoneTimer,
+            GameVersion.BFBB,
+            Platform.GameCube,
+            flags: AssetFlags.None);
+        Assert.Equal(AssetFlags.None, explicitNoneHost.Flags);
+        Assert.Equal(AssetFlags.None, explicitNoneTimer.Physical.Flags);
+
+        // Explicit non-None override replaces both default and existing physical flags.
+        var explicitOverrideTimer = new TimerAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate("EXPLICIT_OVERRIDE_TIMER")),
+            Name = "EXPLICIT_OVERRIDE_TIMER"
+        };
+        explicitOverrideTimer.Physical.Flags = AssetFlags.SourceFile;
+        var overrideFlags = AssetFlags.SourceFile | AssetFlags.WriteTransform;
+        var explicitOverrideHost = AssetHost.FromEvilHop(
+            explicitOverrideTimer,
+            GameVersion.BFBB,
+            Platform.GameCube,
+            flags: overrideFlags);
+        Assert.Equal(overrideFlags, explicitOverrideHost.Flags);
+        Assert.Equal(overrideFlags, explicitOverrideTimer.Physical.Flags);
+
+        // Existing non-None Physical.Flags are preserved when flags argument is omitted.
+        var existingFlagsTimer = new TimerAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate("EXISTING_FLAGS_TIMER")),
+            Name = "EXISTING_FLAGS_TIMER"
+        };
+        existingFlagsTimer.Physical.Flags = AssetFlags.SourceFile | AssetFlags.ReadTransform;
+        var existingFlagsHost = AssetHost.FromEvilHop(
+            existingFlagsTimer,
+            GameVersion.BFBB,
+            Platform.GameCube);
+        Assert.Equal(AssetFlags.SourceFile | AssetFlags.ReadTransform, existingFlagsHost.Flags);
+        Assert.Equal(AssetFlags.SourceFile | AssetFlags.ReadTransform, existingFlagsTimer.Physical.Flags);
+    }
 }
