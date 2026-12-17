@@ -1,4 +1,5 @@
 using HipHopFile;
+using IndustrialPark.Archives.Mappers;
 using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Drawing.Design;

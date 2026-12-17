@@ -1,5 +1,4 @@
 using Assimp;
-using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Models;

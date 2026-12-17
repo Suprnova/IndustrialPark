@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
     <LangVersion>preview</LangVersion>
@@ -23,7 +23,6 @@
     <Copyright>Copyright ©  2019</Copyright>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\HipHopTool\HipHopFile\HipHopFile.csproj" />
     <ProjectReference Include="..\IndustrialPark\IndustrialPark.csproj" />
     <ProjectReference Include="..\RenderWareFile\RenderWareFile\RenderWareFile.csproj" />
   </ItemGroup>

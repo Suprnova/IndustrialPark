@@ -4,7 +4,6 @@ using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.Windows.Forms;
-using static HipHopFile.Functions;
 
 namespace IndustrialPark.ArchiveEditors;
 

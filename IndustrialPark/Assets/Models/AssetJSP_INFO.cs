@@ -1,4 +1,5 @@
 using HipHopFile;
+using IndustrialPark.Archives.Mappers;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -49,7 +50,7 @@ namespace IndustrialPark.Assets
         public AssetJSP_INFO(string assetName, GameVersion game, Platform platform) : base(assetName, AssetType.JSP)
         {
             _game = game;
-            flags = Archives.AssetService.AHDRFlagsFromAssetType(Archives.AssetKind.JspInfo);
+            flags = Archives.AssetService.AssetFlagsFromAssetType(Archives.AssetKind.JspInfo);
             Section1 = new HI_Tags_BEEF01(game);
             Section2 = new HI_Tags_BEEF02();
 

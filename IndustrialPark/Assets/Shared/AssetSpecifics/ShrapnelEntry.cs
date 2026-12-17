@@ -1,5 +1,4 @@
 using DiscordRPC;
-using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System;
 using System.ComponentModel;

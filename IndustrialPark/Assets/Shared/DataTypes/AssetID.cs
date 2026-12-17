@@ -1,4 +1,4 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 using System;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -34,7 +34,7 @@ namespace IndustrialPark.Assets
             if (obj is int integer)
                 return integer == value;
             if (obj is string str)
-                return HipHopFile.Functions.BKDRHash(str) == value;
+                return BKDRHash.Calculate(str) == value;
             if (obj is ushort usinteger)
                 return usinteger == value;
             if (obj is short sinteger)
@@ -50,12 +50,12 @@ namespace IndustrialPark.Assets
 
         public AssetID(string value)
         {
-            this.value = HipHopFile.Functions.BKDRHash(value);
+            this.value = BKDRHash.Calculate(value ?? "");
         }
 
         public string ToString(string v) => value.ToString(v);
 
-        public static implicit operator AssetID(string value) => HipHopFile.Functions.BKDRHash(value);
+        public static implicit operator AssetID(string value) => BKDRHash.Calculate(value ?? "");
 
         public int CompareTo(AssetID aid)
         {

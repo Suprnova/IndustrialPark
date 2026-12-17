@@ -203,7 +203,7 @@ namespace IndustrialPark.ArchiveEditors
             else
             {
                 assetName = textBoxAssetName.Text;
-                textBoxAssetID.Text = "0x" + AssetRecord.BKDRHash(assetName).ToString("X8");
+                textBoxAssetID.Text = "0x" + BKDRHash.Calculate(assetName ?? "").ToString("X8");
             }
         }
 

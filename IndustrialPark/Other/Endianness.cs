@@ -27,8 +27,6 @@ public class EndianBinaryReader : BinaryReader
 
     public EndianBinaryReader(byte[] data, Platform platform) : this(data, platform.Endianness()) { }
 
-    public EndianBinaryReader(byte[] data, HipHopFile.Platform platform) : this(data, Archives.Mappers.HipHopFileEnumMapper.FromHipHop(platform).Endianness()) { }
-
     public override float ReadSingle()
     {
         if (endianness == Endianness.Little)

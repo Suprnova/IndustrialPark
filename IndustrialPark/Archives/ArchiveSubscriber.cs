@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Assets;
 using IndustrialPark.Undo;

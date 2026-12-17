@@ -56,15 +56,8 @@ public sealed record AssetRecord
         FileSize = Data.Length;
     }
 
-    public static uint BKDRHash(string str)
-    {
-        str = (str ?? "").ToUpper();
-        const uint seed = 131;
-        uint hash = 0;
-        for (int i = 0; i < str.Length; i++)
-            hash = (hash * seed) + str[i];
-        return hash;
-    }
+    public static uint BKDRHash(string str) =>
+        EvilHop.Common.BKDRHash.Calculate(str ?? "");
 
     public string GetAssetTypeCode()
     {

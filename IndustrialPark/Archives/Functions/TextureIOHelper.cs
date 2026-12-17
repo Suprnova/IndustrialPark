@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Async;
 using RenderWareFile;
 using RenderWareFile.Sections;
@@ -12,7 +11,6 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using static HipHopFile.Functions;
 
 namespace IndustrialPark.Archives;
 

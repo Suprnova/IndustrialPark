@@ -1,4 +1,4 @@
-﻿using RenderWareFile.Sections;
+using RenderWareFile.Sections;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -150,17 +150,17 @@ namespace IndustrialPark.RenderWare
         /// <param name="flipUV">Flip uv coords</param>
         /// <param name="collTree">True if collision tree should be generated</param>
         /// <returns>BSP as byte array</returns>
-        internal static byte[] PerformBSPConversion(string modelPath, HipHopFile.Game game, 
+        internal static byte[] PerformBSPConversion(string modelPath, GameVersion game, 
             bool normals, bool vertexColor, bool uvCoords, bool triStrip, bool ignoreMatColor, bool noMaterials, bool flipUV, bool collTree)
         {
             byte[] bsp;
-            if (game == HipHopFile.Game.Scooby)
+            if (game == GameVersion.N100F)
             {
                 if (!IsRw31Installed)
                     throw new Exception($"Make sure \"RenderWare31.exe\", \"RW31.dll\" and \"assimp-vc143-mtd.dll\" exist in {RwPath}");
                 Write31ConfigIni(normals, vertexColor, uvCoords, triStrip, ignoreMatColor, noMaterials, flipUV, collTree);
             }
-            else if (game == HipHopFile.Game.BFBB)
+            else if (game == GameVersion.BFBB)
             {
                 if (!IsRw35Installed)
                     throw new Exception($"Make sure \"RenderWare35.exe\" and \"assimp-vc143-mtd.dll\" exist in {RwPath}");
@@ -173,7 +173,7 @@ namespace IndustrialPark.RenderWare
 
             ProcessStartInfo startInfo = new ProcessStartInfo()
             {
-                FileName = game == HipHopFile.Game.Scooby ? Rw31ExePath : Rw35ExePath,
+                FileName = game == GameVersion.N100F ? Rw31ExePath : Rw35ExePath,
                 WorkingDirectory = RwPath,
                 Arguments = $"-i \"{modelPath}\"",
                 UseShellExecute = false,

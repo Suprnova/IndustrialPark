@@ -1,5 +1,4 @@
-﻿using HipHopFile;
-using RenderWareFile;
+﻿using RenderWareFile;
 using RenderWareFile.Sections;
 using SharpDX;
 using System;

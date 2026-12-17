@@ -1,4 +1,5 @@
-﻿using HipHopFile;
+using HipHopFile;
+using IndustrialPark.Archives.Mappers;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;

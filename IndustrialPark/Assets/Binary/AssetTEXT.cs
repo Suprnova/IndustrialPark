@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -33,7 +33,7 @@ namespace IndustrialPark.Assets
         }
 
         public override bool HasReference(uint assetID) =>
-            AssetNamesInText.Any(s => Functions.BKDRHash(s) == assetID || Functions.BKDRHash(s + ".RW3") == assetID) ||
+            AssetNamesInText.Any(s => BKDRHash.Calculate(s ?? "") == assetID || BKDRHash.Calculate(s + ".RW3") == assetID) ||
             base.HasReference(assetID);
 
         public override void Verify(ref List<string> result)
@@ -48,8 +48,8 @@ namespace IndustrialPark.Assets
         public override List<uint> GetHierarchy()
         {
             var result = base.GetHierarchy();
-            result.AddRange(AssetNamesInText.Select(s => Functions.BKDRHash(s + ".RW3")));
-            result.AddRange(AssetNamesInText.Select(s => Functions.BKDRHash(s)));
+            result.AddRange(AssetNamesInText.Select(s => BKDRHash.Calculate(s + ".RW3")));
+            result.AddRange(AssetNamesInText.Select(s => BKDRHash.Calculate(s ?? "")));
             return result;
         }
 

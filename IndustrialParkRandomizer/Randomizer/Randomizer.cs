@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
@@ -7,7 +6,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using static HipHopFile.Functions;
 
 namespace IndustrialPark.Randomizer
 {
@@ -41,7 +39,7 @@ namespace IndustrialPark.Randomizer
         public void SetSeed(string seed)
         {
             seedText = seed;
-            this.seed = uint.TryParse(seed, out uint result) ? result : BKDRHash(seed);
+            this.seed = uint.TryParse(seed, out uint result) ? result : BKDRHash.Calculate(seed ?? "");
         }
 
         public void RandomSeed()

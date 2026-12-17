@@ -460,7 +460,7 @@ public class Archive
         {
             AssetID = asset.assetID,
             AssetKind = asset.AssetKind,
-            Flags = (AssetFlags)(uint)asset.flags,
+            Flags = asset.flags,
             AssetName = asset.assetName,
             AssetFileName = asset.assetFileName,
             Checksum = asset.checksum,

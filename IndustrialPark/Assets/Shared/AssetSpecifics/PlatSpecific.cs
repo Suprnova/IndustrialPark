@@ -1,5 +1,4 @@
-﻿using HipHopFile;
-using IndustrialPark.Archives;
+﻿using IndustrialPark.Archives;
 using SharpDX;
 
 namespace IndustrialPark.Assets
