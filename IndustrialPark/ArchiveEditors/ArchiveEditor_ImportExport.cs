@@ -1,0 +1,384 @@
+using IndustrialPark.Archives;
+using IndustrialPark.Archives.Container;
+using IndustrialPark.Assets;
+using IndustrialPark.Async;
+using IndustrialPark.Models;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace IndustrialPark.ArchiveEditors;
+
+public partial class ArchiveEditor
+{
+    private void convertArchiveToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        bool converted;
+        IEnumerable<string> unconvertable;
+        using (BeginTransactionScope())
+        {
+            converted = archive.Transformer.EditPack(out unconvertable);
+        }
+
+        if (converted)
+        {
+            OnEditorUpdate();
+
+            if (unconvertable != null && unconvertable.Any())
+            {
+                var text = "The following asset types could not be converted. You might need to re-create them or replace them with the appropriate version on the game and/or platform.\n\n" + string.Join("\n", unconvertable.OrderBy(x => x));
+                new ScrollableMessageBox($"[{Path.GetFileName(archive.CurrentFilePath)}] Unconvertable assets", text).Show(Program.MainForm);
+            }
+        }
+    }
+
+    private async void importHIPArchiveToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        if (asyncOperationHost.IsRunning || archive == null)
+            return;
+
+        using OpenFileDialog openFile = new OpenFileDialog()
+        {
+            Filter = "All supported file types|*.hip;*.hop;*.ini|HIP archives|*.hip|HOP archives|*.hop|HipHopTool INI|*.ini",
+            Multiselect = true
+        };
+
+        if (openFile.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        string[] fileNames = openFile.FileNames;
+        foreach (var fileName in fileNames)
+        {
+            if (!Archive.IsSupportedArchiveImportExtension(fileName))
+            {
+                MessageBox.Show("Invalid file: " + fileName);
+                return;
+            }
+        }
+
+        AsyncOperationOutcome<List<AssetKind>> inspectOutcome = await asyncOperationHost.RunWithProgressAsync(
+            "Inspecting Archives",
+            (progress, ct) =>
+            {
+                var types = new List<AssetKind>();
+                for (int i = 0; i < fileNames.Length; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string fileName = fileNames[i];
+                    progress.Report(OperationProgress.Create(i, fileNames.Length, Path.GetFileName(fileName)));
+                    types.AddRange(Archive.InspectManifest(fileName).Select(entry => entry.AssetType));
+                    progress.Report(OperationProgress.Create(i + 1, fileNames.Length, Path.GetFileName(fileName)));
+                }
+                return Task.FromResult(types);
+            },
+            cancellable: true,
+            initialProgress: OperationProgress.Create(0, fileNames.Length, "Inspecting archives..."));
+
+        if (!inspectOutcome.Executed || inspectOutcome.Canceled || IsDisposed || archive == null)
+            return;
+
+        if (inspectOutcome.Error != null)
+        {
+            MessageBox.Show($"Error inspecting archive: {inspectOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        if (!ConfirmAssetTypes(inspectOutcome.Result))
+            return;
+
+        bool overwrite = overwriteAssetsOnImportToolStripMenuItem.Checked;
+        AsyncOperationOutcome<List<ArchiveContainer>> loadOutcome = await asyncOperationHost.RunWithProgressAsync(
+            "Importing Archives",
+            (progress, ct) => Task.FromResult(
+                ArchiveEditorLayerAndImportHelper.LoadArchiveContainersForImport(
+                    fileNames,
+                    progress: progress,
+                    cancellationToken: ct)),
+            cancellable: true,
+            initialProgress: OperationProgress.Create(0, fileNames.Length, "Importing archives..."));
+
+        if (!loadOutcome.Executed || loadOutcome.Canceled || IsDisposed || archive == null)
+            return;
+
+        if (loadOutcome.Error != null)
+        {
+            MessageBox.Show($"Error importing archive: {loadOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        try
+        {
+            using (BeginTransactionScope())
+            {
+                ArchiveEditorLayerAndImportHelper.ApplyImportedHipContainers(
+                    loadOutcome.Result,
+                    container => archive.Transformer.ImportHip(container, overwrite));
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+                MessageBox.Show($"Error importing archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
+        if (!IsDisposed)
+            OnEditorUpdate();
+    }
+
+    private async void exportAssetsIniToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        if (ioCoordinator.IsRunning || archive == null)
+            return;
+
+        using var openFile = new FolderBrowserDialog();
+        if (openFile.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        string outputPath = openFile.SelectedPath;
+        ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
+            "Export Assets (INI)",
+            (_, _) =>
+            {
+                archive.ExportToIni(outputPath);
+                return Task.CompletedTask;
+            },
+            cancellable: false,
+            initialProgress: OperationProgress.Indeterminate("Exporting assets to INI..."));
+
+        if (outcome.Error != null && !IsDisposed)
+            MessageBox.Show($"Error exporting INI: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+    }
+
+    private async void importModelsToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        if (asyncOperationHost.IsRunning || archive == null)
+            return;
+
+        await asyncOperationHost.RunGuardedAsync(async () =>
+        {
+            ImportModelResult result = await ImportModel.GetImportDataAsync(archive.Game, archive.Platform, this);
+
+            if (result == null || IsDisposed || archive == null)
+                return;
+
+            List<Asset> assets;
+            using (BeginTransactionScope())
+            {
+                if (result.AssetType == AssetType.JSP)
+                {
+                    if (archive.Game == GameVersion.BFBB)
+                    {
+                        var assetsToRemove = archive.Assets
+                            .Where(a => a.assetType is AssetType.BSP or AssetType.JSP)
+                            .Select(a => a.assetID);
+                        RemoveAssets(assetsToRemove);
+                        if (!archive.AutoLayers)
+                        {
+                            archive.RemoveLayerOfType(LayerType.BSP);
+                            archive.RemoveLayerOfType(LayerType.JSPInfo);
+                        }
+                    }
+                    assets = archive.Transformer.CreateJSPInfoAndBSPLayers(result.AssetCollections, result.Overwrite, archive.ContainsAsset);
+                }
+                else
+                {
+                    var layerIndex = SelectedLayerIndex;
+                    var requiredType = result.AssetType == AssetType.Model ? LayerType.Model : LayerType.BSP;
+                    if (!archive.AutoLayers && archive.GetLayerTypeGeneric(layerIndex) != requiredType)
+                    {
+                        MessageBox.Show($"You do not have a {requiredType} layer selected! Moving imported assets to a {requiredType} layer.");
+                        layerIndex = archive.GetOrCreateLayerOfType(requiredType);
+                    }
+
+                    assets = archive.ImportAssets([.. result.AssetCollections.SelectMany(list => list)], layerIndex, result.Overwrite);
+
+                    if (result.AssetType == AssetType.Model)
+                    {
+                        if (result.PiptVColors)
+                            archive.Transformer.MakePiptVcolors(assets);
+                        if (result.GenerateSimps)
+                            assets.AddRange(archive.Transformer.MakeSimps(assets, result.VisibleSimps, result.SolidSimps, result.LedgeGrabSimps));
+                    }
+                }
+            }
+
+            SetSelectedAssets(assets);
+            OnEditorUpdate();
+        });
+    }
+
+    private void importMultipleAssetsToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        (List<AssetRecord> records, bool overwrite) = ArchiveEditors.AddMultipleAssets.GetAssets(archive.Game, archive.Platform);
+
+        if (records != null && ConfirmAssetTypes(records.Select(record => record.AssetKind)))
+        {
+            List<Asset> assets;
+            using (BeginTransactionScope())
+            {
+                assets = archive.ImportAssets(records, SelectedLayerIndex, overwrite);
+            }
+
+            OnEditorUpdate();
+            SetSelectedAssets(assets);
+        }
+    }
+
+    private async void generateToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        if (asyncOperationHost.IsRunning || archive == null)
+            return;
+
+        if (string.IsNullOrEmpty(archive.CurrentFilePath))
+        {
+            MessageBox.Show("No file is currently open.");
+            return;
+        }
+
+        bool unsaved = UnsavedChanges;
+        AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
+            "Generating Report",
+            (_, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                ArchiveTransformer.GenerateReportTxt(archive, unsaved);
+                return Task.FromResult(true);
+            },
+            cancellable: true,
+            initialProgress: OperationProgress.Indeterminate("Generating archive report..."));
+
+        if (outcome.Error != null && !IsDisposed)
+            MessageBox.Show($"Error generating report: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+    }
+
+    private async void verifyArchiveToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        if (asyncOperationHost.IsRunning)
+            return;
+
+        if (verifyResult != null)
+            if (!verifyResult.IsDisposed)
+                verifyResult.Close();
+
+        AsyncOperationOutcome<string> outcome = await asyncOperationHost.RunWithProgressAsync(
+            "Verify Archive",
+            (progress, ct) => Task.FromResult(archive.Transformer.VerifyArchive(progress, ct)),
+            cancellable: true,
+            initialProgress: OperationProgress.Indeterminate("Verifying archive..."));
+
+        if (outcome.Error != null && !IsDisposed)
+            MessageBox.Show($"Error verifying archive: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        else if (outcome.Succeeded && !IsDisposed)
+        {
+            verifyResult = new ScrollableMessageBox("Verify results on " + Text, outcome.Result);
+            verifyResult.Show(Program.MainForm);
+        }
+    }
+
+    private void applyScaleToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        var assetTypes = ArchiveModelTransformer.ScalableAssetTypesOnArchive(archive).Select(a => new AssetTypeContainer(a)).OrderBy(t => t.ToString());
+        var applyScale = ApplyScale.GetScaleWithAssets(assetTypes);
+        if (applyScale.HasValue)
+        {
+            using (BeginTransactionScope())
+            {
+                ArchiveModelTransformer.ApplyScale(archive, applyScale.Value.Item1, applyScale.Value.Item2, applyScale.Value.Item3, applyScale.Value.Item4);
+            }
+            Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
+        }
+    }
+
+    private void mergeSimilarAssetsToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        using (BeginTransactionScope())
+        {
+            archive.TableManager.MergeTableAssets();
+        }
+    }
+
+    private async void BuildCollTree(object sender, EventArgs e)
+    {
+        if (asyncOperationHost.IsRunning)
+            return;
+
+        Enum.TryParse(((ToolStripMenuItem)sender).Tag.ToString(), out CollTreeVersion collVer);
+        var models = archive.Assets
+            .OfType<AssetMODL>()
+            .Select(m => (Asset: m, Name: m.assetName, Data: m.Data, Game: m.game, IsNativeData: m.IsNativeData))
+            .ToList();
+
+        AsyncOperationOutcome<(List<(AssetMODL Asset, byte[] Data)> BuiltResults, List<string> Skipped)> outcome =
+            await asyncOperationHost.RunWithProgressAsync(
+                "Building Collision PLG...",
+                (progress, ct) =>
+                {
+                    var results = new List<(AssetMODL Asset, byte[] Data)>(models.Count);
+                    var skippedModels = new List<string>();
+
+                    for (int i = 0; i < models.Count; i++)
+                    {
+                        ct.ThrowIfCancellationRequested();
+
+                        var item = models[i];
+                        progress.Report(OperationProgress.Create(i, models.Count, item.Name));
+
+                        try
+                        {
+                            var (newData, _) = AssetRenderWareModel.BuildCollisionTreeData(item.Data, item.Game, item.IsNativeData, collVer, ct);
+                            results.Add((item.Asset, newData));
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (NotSupportedException)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            skippedModels.Add($"{item.Name} | Reason: {ex.Message}");
+                        }
+
+                        progress.Report(OperationProgress.Create(i + 1, models.Count, item.Name));
+                    }
+
+                    return Task.FromResult((results, skippedModels));
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Create(0, models.Count, "Building collision trees..."));
+
+        if (outcome.Error is NotSupportedException notSupportedEx && !IsDisposed)
+        {
+            MessageBox.Show(notSupportedEx.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+            return;
+        }
+
+        if (outcome.Error != null && !IsDisposed)
+        {
+            MessageBox.Show($"Error building collision tree: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        if (outcome.Succeeded && !IsDisposed && archive != null)
+        {
+            var (builtResults, skipped) = outcome.Result;
+            using (BeginTransactionScope())
+            {
+                foreach (var (asset, newData) in builtResults)
+                {
+                    asset.Data = newData;
+                    asset.InvokePropertyChanged(false);
+                }
+            }
+
+            PopulateAssetListAndComboBox();
+            if (skipped.Any())
+                MessageBox.Show($"Following models were skipped:\n{string.Join("\n", skipped)}", $"{skipped.Count} models skipped", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+        }
+    }
+}

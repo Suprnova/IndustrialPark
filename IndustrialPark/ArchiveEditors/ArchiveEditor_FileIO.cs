@@ -1,0 +1,467 @@
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using IndustrialPark.Async;
+using IndustrialPark.SoundUtility;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace IndustrialPark.ArchiveEditors;
+
+public partial class ArchiveEditor
+{
+    private static readonly HashSet<ErrorReason> errorsToIgnore = [ErrorReason.NoError, ErrorReason.NoData, ErrorReason.SkipBuildTesting];
+
+    private void newToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        if (UnsavedChanges)
+        {
+            DialogResult result = MessageBox.Show("You have unsaved changes. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+
+            if (result == DialogResult.Cancel)
+                return;
+            if (result == DialogResult.Yes && !Save())
+                return;
+        }
+
+        var getNewArchive = NewArchive.GetNewArchive();
+
+        if (getNewArchive.HasValue)
+        {
+            DisposeArchive(true);
+
+            archive = new Archive(
+                getNewArchive.Value.platform,
+                getNewArchive.Value.game,
+                getNewArchive.Value.fileDate,
+                getNewArchive.Value.dateString,
+                getNewArchive.Value.autoLayers,
+                getNewArchive.Value.addDefaultAssets,
+                host: WinFormsArchiveHost.Instance
+            );
+
+            historyManager?.Dispose();
+            historyManager = new AssetHistoryManager(archive);
+            foreach (var (assetID, data) in archive.Hosts.Select(h => (h.AssetID, h.ToAssetRecord(archive.Game, archive.Platform).Data)))
+                historyManager.AddAsset(assetID, data);
+
+            ArchiveSubscriptions();
+            SetMenuItemsEnabled();
+            SetAutoLayers();
+            SetupAssetVisibilityButtons();
+        }
+    }
+
+    private async void openToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        if (ioCoordinator.IsRunning)
+            return;
+
+        if (UnsavedChanges)
+        {
+            DialogResult result = MessageBox.Show("You have unsaved changes. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+
+            if (result == DialogResult.Cancel)
+                return;
+            if (result == DialogResult.Yes && !await SaveAsync())
+                return;
+        }
+
+        using OpenFileDialog openFile = new OpenFileDialog()
+        {
+            Filter = "HIP/HOP Files|*.hip;*.hop",
+            Title = "Please choose a HIP or HOP file"
+        };
+        if (openFile.ShowDialog(this) == DialogResult.OK)
+        {
+            bool shouldOpenFile = true;
+
+            foreach (var archiveEditor in Program.ArchiveEditors)
+            {
+                if (Path.GetFileName(archiveEditor.GetCurrentFilePath()) ==
+                    Path.GetFileName(openFile.FileName))
+                {
+                    var result = MessageBox.Show(
+                                    $"A file named {Path.GetFileName(openFile.FileName)} is already open. Would you still like to open it?",
+                                    "Duplicate file detected",
+                                    MessageBoxButtons.YesNo,
+                                    MessageBoxIcon.Warning);
+
+                    if (result != DialogResult.Yes)
+                        shouldOpenFile = false;
+                }
+            }
+
+            if (shouldOpenFile)
+                await OpenFileAsync(openFile.FileName);
+            if (!IsDisposed)
+                _updateFilesizeStatusBarItem();
+        }
+    }
+
+    private async void saveToolStripMenuItem_Click(object sender, EventArgs e) => await SaveAsync();
+
+    private async void saveAsToolStripMenuItem_Click(object sender, EventArgs e) => await SaveAsAsync();
+
+    private async void closeToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        if (ioCoordinator.IsRunning)
+            return;
+
+        if (UnsavedChanges)
+        {
+            DialogResult result = MessageBox.Show("You have unsaved changes. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+
+            if (result == DialogResult.Cancel)
+                return;
+            if (result == DialogResult.Yes && !await SaveAsync())
+                return;
+        }
+
+        if (IsDisposed)
+            return;
+
+        CloseArchiveEditor();
+        Program.MainForm.Activate();
+    }
+
+    /// <summary>
+    /// Opens a HIP file from the specified path.
+    /// </summary>
+    private void OpenFile(string fileName, Platform? knownPlatform = null)
+    {
+        DisposeArchive(true);
+        var progressBar = new ProgressBar("Opening " + Path.GetFileName(fileName));
+        bool previousPause = Program.Renderer.Assets.PauseMatrixRecalculation;
+        try
+        {
+            progressBar.Show(this);
+
+            Program.Renderer.Assets.PauseMatrixRecalculation = true;
+
+            var openResult = Archive.Open(fileName, new ArchiveOpenOptions
+            {
+                Subscriptions = true,
+                KnownPlatform = knownPlatform,
+                ResolveUnknownGame = ChooseGame.GetGame,
+                ResolveUnknownPlatform = ChoosePlatformDialog.GetPlatform,
+                ProgressBar = progressBar,
+                Host = WinFormsArchiveHost.Instance
+            });
+
+            ApplyOpenResult(fileName, openResult);
+        }
+        catch (Exception e)
+        {
+            MessageBox.Show($"There was an error opening the archive: {e.Message}");
+        }
+        finally
+        {
+            Program.Renderer.Assets.PauseMatrixRecalculation = previousPause;
+            OnEditorUpdate();
+            progressBar.Close();
+        }
+    }
+
+    public async Task<bool> OpenFileAsync(
+        string fileName,
+        Platform? knownPlatform = null,
+        bool notifyEditorUpdate = true,
+        bool showErrorDialog = true,
+        CancellationToken cancellationToken = default)
+    {
+        if (ioCoordinator.IsRunning)
+            return false;
+
+        DisposeArchive(true);
+        bool previousPause = Program.Renderer.Assets.PauseMatrixRecalculation;
+        Program.Renderer.Assets.PauseMatrixRecalculation = true;
+
+        try
+        {
+            string displayName = Path.GetFileName(fileName);
+            ArchiveIoOutcome<ArchiveOpenResult> outcome = await ioCoordinator.RunAsync(
+                "Opening " + displayName,
+                (progress, ct) =>
+                {
+                    var progressAdapter = ArchiveIoCoordinator.CreateProgressBarAdapter(progress, ct, displayName);
+                    var result = Archive.Open(fileName, new ArchiveOpenOptions
+                    {
+                        Subscriptions = true,
+                        KnownPlatform = knownPlatform,
+                        ResolveUnknownGame = () => InvokeOnUiThread(ChooseGame.GetGame),
+                        ResolveUnknownPlatform = () => InvokeOnUiThread(ChoosePlatformDialog.GetPlatform),
+                        ProgressBar = progressAdapter,
+                        Host = WinFormsArchiveHost.Instance
+                    });
+                    return Task.FromResult(result);
+                },
+                cancellable: false,
+                initialProgress: OperationProgress.Indeterminate($"Opening {displayName}..."),
+                cancellationToken: cancellationToken);
+
+            if (!outcome.Executed || outcome.Canceled)
+                return false;
+
+            if (outcome.Error != null)
+            {
+                if (showErrorDialog && !IsDisposed)
+                    MessageBox.Show($"There was an error opening the archive: {outcome.Error.Message}");
+                return false;
+            }
+
+            if (IsDisposed)
+            {
+                outcome.Result?.Archive?.Dispose();
+                return false;
+            }
+
+            ApplyOpenResult(fileName, outcome.Result);
+            return true;
+        }
+        finally
+        {
+            Program.Renderer.Assets.PauseMatrixRecalculation = previousPause;
+            if (notifyEditorUpdate && !IsDisposed)
+                OnEditorUpdate();
+        }
+    }
+
+    private void ApplyOpenResult(string fileName, ArchiveOpenResult openResult)
+    {
+        if (openResult.VersionMismatchWarning is { } mismatch)
+            MessageBox.Show($"Expected: {mismatch.ExpectedVersion}\nGot: {mismatch.ActualVersion}\nAdditional data will be skipped", "Newer HIPB version detected", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+        archive = openResult.Archive;
+        var errors = openResult.Errors.Where(e => !errorsToIgnore.Contains(e.reason)).ToList();
+
+        if (errors.Count != 0)
+            Program.Logger?.Log(this,
+                $"{errors.Count} asset(s) could not be fully interpreted. You can still edit the archive; these assets use a generic editor for binary data instead of a dedicated property editor.\n{string.Join("\n", errors)}",
+                true);
+
+        historyManager?.Dispose();
+        historyManager = new AssetHistoryManager(archive);
+        foreach (var (assetID, data) in openResult.InitialAssetBytes)
+            historyManager.AddAsset(assetID, data);
+
+        ArchiveSubscriptions();
+
+        UpdateFilePathStatus();
+        Text = Path.GetFileName(fileName);
+
+        SetMenuItemsEnabled();
+        SetAutoLayers();
+        SelectFirstLayer();
+        _updateFilesizeStatusBarItem();
+
+        Program.MainForm.SetToolStripItemName(this, Text);
+        Program.MainForm.SetRecentOpenedArchives(fileName);
+    }
+
+    public bool Save()
+    {
+        SoundUtility_vgmstream.StopSound();
+
+        if (archive.CurrentFilePath == null)
+            return SaveAs();
+        else
+        {
+            if (!SaveArchive())
+                return false;
+
+            UnsavedChanges = false;
+            _updateFilesizeStatusBarItem();
+        }
+
+        return true;
+    }
+
+    public async Task<bool> SaveAsync(CancellationToken cancellationToken = default)
+    {
+        if (archive == null || ioCoordinator.IsRunning)
+            return false;
+
+        SoundUtility_vgmstream.StopSound();
+
+        if (archive.CurrentFilePath == null)
+            return await SaveAsAsync(cancellationToken);
+
+        if (!await SaveArchiveAsync(cancellationToken: cancellationToken))
+            return false;
+
+        if (!IsDisposed)
+        {
+            UnsavedChanges = false;
+            _updateFilesizeStatusBarItem();
+        }
+
+        return true;
+    }
+
+    private bool SaveAs()
+    {
+        using SaveFileDialog saveFileDialog = new SaveFileDialog()
+        {
+            FileName = archive.CurrentFilePath,
+            Filter = "HIP/HOP Files|*.hip;*.hop",
+            Title = "Please choose a HIP or HOP file to save as"
+        };
+        if (saveFileDialog.ShowDialog() == DialogResult.OK)
+        {
+            if (!SaveArchive(saveFileDialog.FileName))
+                return false;
+
+            ApplySaveAsUiUpdate(saveFileDialog.FileName);
+            return true;
+        }
+
+        return false;
+    }
+
+    private async Task<bool> SaveAsAsync(CancellationToken cancellationToken = default)
+    {
+        if (archive == null || ioCoordinator.IsRunning)
+            return false;
+
+        using SaveFileDialog saveFileDialog = new SaveFileDialog()
+        {
+            FileName = archive.CurrentFilePath,
+            Filter = "HIP/HOP Files|*.hip;*.hop",
+            Title = "Please choose a HIP or HOP file to save as"
+        };
+        if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
+            return false;
+
+        if (!await SaveArchiveAsync(saveFileDialog.FileName, cancellationToken))
+            return false;
+
+        if (!IsDisposed)
+            ApplySaveAsUiUpdate(saveFileDialog.FileName);
+        return true;
+    }
+
+    private void ApplySaveAsUiUpdate(string fileName)
+    {
+        UnsavedChanges = false;
+        Text = Path.GetFileName(fileName);
+        Program.MainForm.SetToolStripItemName(this, Text);
+        Program.MainForm.SetRecentOpenedArchives(fileName);
+        UpdateFilePathStatus();
+        _updateFilesizeStatusBarItem();
+    }
+
+    private bool TryResolveSaveTargetAndBackup(string path, out string target, out bool createBackup)
+    {
+        target = null;
+        createBackup = false;
+
+        if (archive == null)
+            return false;
+
+        target = path ?? archive.CurrentFilePath;
+        bool? shouldCreateBackup = CreateBackupWhenSaving;
+        if (!File.Exists(target))
+            shouldCreateBackup ??= false;
+
+        if (!shouldCreateBackup.HasValue)
+        {
+            string localFileName = Path.GetFileName(target);
+            var result = System.Windows.Forms.MessageBox.Show(this,
+                $"Saving {localFileName}.\nWould you like to create a backup as {localFileName}.bak?\nYou can change the default behavior in Options.",
+                "Create Backup", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button3);
+            if (result != DialogResult.Yes && result != DialogResult.No)
+                return false;
+            shouldCreateBackup = result == DialogResult.Yes;
+        }
+
+        createBackup = shouldCreateBackup.Value;
+        return true;
+    }
+
+    private bool SaveArchive(string path = null)
+    {
+        if (!TryResolveSaveTargetAndBackup(path, out string target, out bool createBackup))
+            return false;
+
+        try
+        {
+            archive.Save(target, createBackup);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Error saving archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
+    }
+
+    private async Task<bool> SaveArchiveAsync(string path = null, CancellationToken cancellationToken = default)
+    {
+        if (!TryResolveSaveTargetAndBackup(path, out string target, out bool createBackup))
+            return false;
+
+        string fileName = Path.GetFileName(target);
+        ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
+            $"Saving {fileName}",
+            (_, _) =>
+            {
+                archive.Save(target, createBackup);
+                return Task.CompletedTask;
+            },
+            cancellable: false,
+            initialProgress: OperationProgress.Indeterminate($"Saving {fileName}..."),
+            cancellationToken: cancellationToken);
+
+        if (outcome.Error != null && !IsDisposed)
+        {
+            MessageBox.Show($"Error saving archive: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
+
+        return outcome.Succeeded;
+    }
+
+    public void DisposeArchive(bool showProgressBar = false)
+    {
+        findAssetDebounceTimer.Stop();
+        CancelPendingSelectionUpdate();
+
+        if (archive == null)
+            return;
+        ProgressBar progressBar = null;
+        if (showProgressBar)
+        {
+            progressBar = new ProgressBar("Closing Archive");
+            progressBar.SetProgressBar(0, archive.AssetCount, 1);
+            progressBar.Show(this);
+            archive.Subscriber.SubscribeToAssetRemoved((assetID, _) => progressBar.PerformStep());
+        }
+
+        refreshCoordinator.ClearPending();
+        textBoxFindAsset.AutoCompleteCustomSource.Clear();
+
+        Program.UndoBuffer.RemoveActionsOfArchive(this);
+
+        var textureManager = Program.TextureManager;
+        textureManager?.BeginTextureUpdates();
+        try
+        {
+            archive.Dispose();
+        }
+        finally
+        {
+            textureManager?.EndTextureUpdates();
+        }
+        archive = null;
+        historyManager?.Dispose();
+        historyManager = null;
+        UpdateFilePathStatus();
+        Program.ArchiveManager.NotifyAssetReferencesChanged();
+        progressBar?.Close();
+    }
+}

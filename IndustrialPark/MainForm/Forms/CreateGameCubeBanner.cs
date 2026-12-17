@@ -129,22 +129,15 @@ namespace IndustrialPark
             }
         }
         
-        private bool IsSupportedImageFile(string extension)
-        {
-            // List of image file extensions
-            string[] imageExtensions = { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tiff", ".tif" };
-            return Array.Exists(imageExtensions, ext => ext == extension);
-        }
-
         private void metadataTextChanged(object sender, EventArgs e)
         {
             // Enable save button if all metadata fields are filled
-            saveButton.Enabled = !string.IsNullOrWhiteSpace(titleTextBox.Text) &&
-                                 !string.IsNullOrWhiteSpace(creatorTextBox.Text) &&
-                                 !string.IsNullOrWhiteSpace(titleFullTextBox.Text) &&
-                                 !string.IsNullOrWhiteSpace(creatorFullTextBox.Text) &&
-                                 !string.IsNullOrWhiteSpace(descriptionTextBox.Text);
-                                 
+            saveButton.Enabled = GameCubeBannerDialogHelper.CanSaveMetadata(
+                titleTextBox.Text,
+                creatorTextBox.Text,
+                titleFullTextBox.Text,
+                creatorFullTextBox.Text,
+                descriptionTextBox.Text);
         }
 
         private void importBnrButton_Click(object sender, EventArgs e)
@@ -166,19 +159,10 @@ namespace IndustrialPark
         private void CreateGameCubeBanner_DragEnter(object sender, DragEventArgs e)
         {
             if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true &&
-                e.Data.GetData(DataFormats.FileDrop) is string[] files &&
-                files.Length > 0 &&
-                !string.IsNullOrEmpty(files[0]))
+                GameCubeBannerDialogHelper.TryExtractFirstFileDrop(e.Data.GetData(DataFormats.FileDrop) as string[], out string filePath) &&
+                GameCubeBannerDialogHelper.ClassifyDroppedFile(filePath) != BannerDropKind.None)
             {
-                string extension = Path.GetExtension(files[0]).ToLowerInvariant();
-                if (IsSupportedImageFile(extension) || extension == GameCubeBanner.DEFAULT_FILE_EXTENSION)
-                {
-                    e.Effect = DragDropEffects.Copy;
-                }
-                else
-                {
-                    e.Effect = DragDropEffects.None;
-                }
+                e.Effect = DragDropEffects.Copy;
             }
             else
             {
@@ -189,28 +173,23 @@ namespace IndustrialPark
         private void CreateGameCubeBanner_DragDrop(object sender, DragEventArgs e)
         {
             if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true &&
-                e.Data.GetData(DataFormats.FileDrop) is string[] files &&
-                files.Length > 0 &&
-                !string.IsNullOrEmpty(files[0]))
+                GameCubeBannerDialogHelper.TryExtractFirstFileDrop(e.Data.GetData(DataFormats.FileDrop) as string[], out string filePath))
             {
-                string filePath = files[0];
-                string extension = Path.GetExtension(filePath).ToLowerInvariant();
-
                 try
                 {
-                    if (IsSupportedImageFile(extension))
+                    switch (GameCubeBannerDialogHelper.ClassifyDroppedFile(filePath))
                     {
-                        using var image = System.Drawing.Image.FromFile(filePath);
-                        SetBannerImage(new Bitmap(image));
-                        imagePathTextBox.Text = filePath;
-                    }
-                    else if (extension == GameCubeBanner.DEFAULT_FILE_EXTENSION)
-                    {
-                        UpdateFieldsFromBanner(filePath);
-                    }
-                    else
-                    {
-                        MessageBox.Show("Unsupported file type. Must be a supported image or GameCube Banner file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        case BannerDropKind.Image:
+                            using (var image = System.Drawing.Image.FromFile(filePath))
+                                SetBannerImage(new Bitmap(image));
+                            imagePathTextBox.Text = filePath;
+                            break;
+                        case BannerDropKind.Banner:
+                            UpdateFieldsFromBanner(filePath);
+                            break;
+                        default:
+                            MessageBox.Show("Unsupported file type. Must be a supported image or GameCube Banner file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                            break;
                     }
                 }
                 catch (Exception ex)

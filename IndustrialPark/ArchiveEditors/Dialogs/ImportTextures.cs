@@ -88,62 +88,17 @@ namespace IndustrialPark.ArchiveEditors
 
             AsyncProgressResult<List<AssetRecord>> outcome = await coordinator.RunAsync(
                 "Importing Textures",
-                async (progress, ct) =>
-                {
-                    List<AssetRecord> result = new List<AssetRecord>();
-                    List<string> forBitmap = new List<string>();
-
-                    for (int i = 0; i < filePaths.Count; i++)
-                    {
-                        ct.ThrowIfCancellationRequested();
-
-                        if (Path.GetExtension(filePaths[i]).ToLower().Equals(".rwtex"))
-                        {
-                            progress.Report(OperationProgress.Create(i, filePaths.Count, Path.GetFileName(filePaths[i])));
-                            byte[] rawBytes = await File.ReadAllBytesAsync(filePaths[i], ct).ConfigureAwait(false);
-                            byte[] data = ReadFileMethods.ExportRenderWareFile(
-                                new TextureDictionary_0016(new TextureNative_0015(rawBytes)),
-                                currentTextureVersion(game, platform));
-
-                            string assetName = Path.GetFileNameWithoutExtension(filePaths[i]) + (appendRw3 ? ".RW3" : "");
-                            result.Add(new AssetRecord(assetName, AssetType.Texture, AssetService.AssetFlagsFromAssetType(AssetType.Texture), data, game, platform));
-                        }
-                        else
-                        {
-                            forBitmap.Add(filePaths[i]);
-                        }
-                    }
-
-                    if (forBitmap.Count > 0)
-                    {
-                        result.AddRange(await CreateRWTXsFromBitmapsAsync(
-                            game,
-                            platform,
-                            forBitmap,
-                            appendRw3,
-                            flip,
-                            mipmaps,
-                            compress,
-                            transFix,
-                            progress,
-                            ct).ConfigureAwait(false));
-                    }
-
-                    if (game == GameVersion.N100F)
-                    {
-                        for (int i = 0; i < result.Count; i++)
-                        {
-                            ct.ThrowIfCancellationRequested();
-                            byte[] data = result[i].Data;
-                            FixTextureForScooby(ref data);
-                            if (platform == Platform.GameCube) // TEMP FIX
-                                data[0x8E] = 0x1;
-                            result[i] = result[i] with { Data = data };
-                        }
-                    }
-
-                    return result;
-                },
+                (progress, ct) => ImportTexturesCoordinator.ImportTexturesAsync(
+                    game,
+                    platform,
+                    filePaths,
+                    appendRw3,
+                    flip,
+                    mipmaps,
+                    compress,
+                    transFix,
+                    progress,
+                    ct),
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate("Preparing texture import..."),
                 onError: ex => MessageBox.Show($"Unable to import textures: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
@@ -151,59 +106,22 @@ namespace IndustrialPark.ArchiveEditors
             return outcome.Succeeded ? (outcome.Value, overwrite) : (null, false);
         }
 
-        public static (List<AssetRecord> Records, bool overwrite) GetAssets(GameVersion game, Platform platform)
-        {
-            using ImportTextures a = new ImportTextures();
-            if (a.ShowDialog() == DialogResult.OK)
-            {
-                List<AssetRecord> records = new List<AssetRecord>();
-                List<string> forBitmap = new List<string>();
-
-                for (int i = 0; i < a.filePaths.Count; i++)
-                {
-                    if (Path.GetExtension(a.filePaths[i]).ToLower().Equals(".rwtex"))
-                    {
-                        byte[] data = ReadFileMethods.ExportRenderWareFile(
-                            new TextureDictionary_0016(new TextureNative_0015(File.ReadAllBytes(a.filePaths[i]))), currentTextureVersion(game, platform));
-
-                        string assetName = Path.GetFileNameWithoutExtension(a.filePaths[i]) + (a.checkBoxRW3.Checked ? ".RW3" : "");
-
-                        records.Add(new AssetRecord(assetName, AssetType.Texture, AssetService.AssetFlagsFromAssetType(AssetType.Texture), data, game, platform));
-                    }
-                    else
-                    {
-                        forBitmap.Add(a.filePaths[i]);
-                    }
-                }
-
-                records.AddRange(CreateRWTXsFromBitmaps(game, platform, forBitmap, a.checkBoxRW3.Checked, a.checkBoxFlipTextures.Checked,
-                    a.checkBoxMipmaps.Checked, a.checkBoxCompress.Checked, a.checkBoxTransFix.Checked));
-
-                if (game == GameVersion.N100F)
-                    for (int i = 0; i < records.Count; i++)
-                    {
-                        byte[] data = records[i].Data;
-                        FixTextureForScooby(ref data);
-                        if (platform == Platform.GameCube) // TEMP FIX
-                            data[0x8E] = 0x1;
-                        records[i] = records[i] with { Data = data };
-                    }
-
-                return (records, a.checkBoxOverwrite.Checked);
-            }
-            return (null, false);
-        }
-
         private void checkBoxTransFix_CheckedChanged(object sender, EventArgs e)
         {
-            if (checkBoxTransFix.Checked)
-                checkBoxCompress.Checked = false;
+            var flags = ImportTexturesCoordinator.ReconcileCompressionFlags(
+                checkBoxTransFix.Checked,
+                checkBoxCompress.Checked,
+                transFixChanged: true);
+            checkBoxCompress.Checked = flags.Compress;
         }
 
         private void checkBoxCompress_CheckedChanged(object sender, EventArgs e)
         {
-            if (checkBoxCompress.Checked)
-                checkBoxTransFix.Checked = false;
+            var flags = ImportTexturesCoordinator.ReconcileCompressionFlags(
+                checkBoxTransFix.Checked,
+                checkBoxCompress.Checked,
+                transFixChanged: false);
+            checkBoxTransFix.Checked = flags.TransFix;
         }
 
         private void listBox1_DragEnter(object sender, DragEventArgs e)
@@ -223,23 +141,14 @@ namespace IndustrialPark.ArchiveEditors
 
         private void AddFiles(string[] files)
         {
-            var skipped = new List<string>();
-            foreach (string file in files)
-                if (Path.GetFileNameWithoutExtension(file).Length < 32)
-                    filePaths.Add(file);
-                else
-                    skipped.Add(file);
+            var partition = ImportTexturesCoordinator.PartitionFilesByNameLength(files);
+            filePaths.AddRange(partition.Accepted);
 
             UpdateListBox();
 
-            if (skipped.Count == 1)
-            {
-                MessageBox.Show($"Unable to add texture {skipped[0]}: name must not exceed 31 characters.");
-            }
-            else if (skipped.Count > 1)
-            {
-                MessageBox.Show($"Unable to add {skipped.Count} textures: names must not exceed 31 characters.");
-            }
+            string warning = ImportTexturesCoordinator.FormatSkippedTexturesWarning(partition.Skipped);
+            if (warning != null)
+                MessageBox.Show(warning);
         }
     }
 }

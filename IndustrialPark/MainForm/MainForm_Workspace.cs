@@ -1,0 +1,443 @@
+using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using IndustrialPark.Gizmos;
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace IndustrialPark;
+
+public partial class MainForm
+{
+    public ArchiveEditor AddArchiveEditor(string filePath = null, Platform? scoobyPlatform = null, bool show = true, bool recalculateMatrices = true)
+    {
+        var ae = new ArchiveEditor(filePath, scoobyPlatform);
+        RegisterArchiveEditor(ae, filePath != null, show, recalculateMatrices);
+        return ae;
+    }
+
+    public async Task<ArchiveEditor> AddArchiveEditorAsync(
+        string filePath = null,
+        Platform? scoobyPlatform = null,
+        bool show = true,
+        bool recalculateMatrices = true,
+        CancellationToken cancellationToken = default)
+    {
+        var ae = new ArchiveEditor(null, null);
+        RegisterArchiveEditor(ae, hasFilePath: false, show: show, recalculateMatrices: false);
+
+        if (!string.IsNullOrWhiteSpace(filePath))
+        {
+            await ae.OpenFileAsync(filePath, scoobyPlatform, notifyEditorUpdate: false, cancellationToken: cancellationToken);
+            if (!IsDisposed)
+            {
+                UpdateTitleBar();
+                SetupAssetVisibilityButtons();
+                UpdateToolbarArchives();
+            }
+        }
+
+        if (recalculateMatrices && !IsDisposed)
+            Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
+
+        return ae;
+    }
+
+    private void RegisterArchiveEditor(ArchiveEditor ae, bool hasFilePath, bool show, bool recalculateMatrices)
+    {
+        ArchiveEditors.Add(ae);
+        Program.ArchiveManager.NotifyAssetReferencesChanged();
+        gizmoManager.RefreshSelectedAssets();
+
+        ToolStripMenuItem tempMenuItem = new ToolStripMenuItem(Path.GetFileName(ae.GetCurrentFilePath()));
+        tempMenuItem.Click += new EventHandler((object sender, EventArgs e) =>
+        {
+            Program.ArchiveManager.ShowArchiveEditor(ae, this);
+        });
+        archiveEditorToolStripMenuItem.DropDownItems.Add(tempMenuItem);
+
+        ae.ChangesMade += UpdateTitleBar;
+        ae.SubscribeToSelectionChanged(UpdateSelectedAssetStatusBarItem);
+        ae.SubscribeToSelectionChanged(gizmoManager.RefreshSelectedAssets);
+        ae.EditorUpdate += EditorUpdate;
+        ae.ToolbarStateChanged += ArchiveEditor_ToolbarStateChanged;
+        if (hasFilePath)
+        {
+            UpdateTitleBar();
+            SetupAssetVisibilityButtons();
+        }
+        closeAllEditorsToolStripMenuItem.Enabled = true;
+        UpdateToolbarArchives();
+
+        ae.Show(this);
+
+        // Cannot select assets if the editor isn't shown first?
+        if (!show)
+            ae.Hide();
+
+        if (recalculateMatrices)
+            Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
+    }
+
+    public void EditorUpdate()
+    {
+        closeAllEditorsToolStripMenuItem.Enabled = ArchiveEditors.Count > 0;
+        Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
+        SetupAssetVisibilityButtons();
+    }
+
+    public void SetToolStripItemName(ArchiveEditor sender, string newName)
+    {
+        int index = ArchiveEditors.IndexOf(sender);
+        int menuItemIndex = index + 5;
+        if (index >= 0 && menuItemIndex < archiveEditorToolStripMenuItem.DropDownItems.Count)
+            archiveEditorToolStripMenuItem.DropDownItems[menuItemIndex].Text = newName;
+        UpdateToolbarArchives();
+    }
+
+    public void SetRecentOpenedArchives(string filepath)
+    {
+        if (!recentArchivesToolStripMenuItem.DropDownItems.Cast<ToolStripMenuItem>().Any(x => x.Text == filepath))
+        {
+            ToolStripMenuItem item = new ToolStripMenuItem(filepath);
+            item.Click += async (s, e) =>
+            {
+                recentArchivesToolStripMenuItem.DropDownItems.Remove(item);
+                if (File.Exists(filepath))
+                {
+                    recentArchivesToolStripMenuItem.DropDownItems.Add(item);
+                    try
+                    {
+                        await AddArchiveEditorAsync(filepath);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                    catch (Exception ex)
+                    {
+                        if (!IsDisposed && !Disposing)
+                            MessageBox.Show($"Unable to open archive \"{filepath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                }
+                else
+                {
+                    MessageBox.Show("File does not exist", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            };
+            recentArchivesToolStripMenuItem.DropDownItems.Add(item);
+        }
+        while (recentArchivesToolStripMenuItem.DropDownItems.Count > MainFormWorkspaceCoordinator.MaxRecentArchives)
+            recentArchivesToolStripMenuItem.DropDownItems.RemoveAt(0);
+    }
+
+    public void CloseArchiveEditor(ArchiveEditor sender)
+    {
+        sender.ChangesMade -= UpdateTitleBar;
+        sender.EditorUpdate -= EditorUpdate;
+        sender.ToolbarStateChanged -= ArchiveEditor_ToolbarStateChanged;
+        sender.UnsubscribeFromSelectionChanged(UpdateSelectedAssetStatusBarItem);
+        sender.UnsubscribeFromSelectionChanged(gizmoManager.RefreshSelectedAssets);
+
+        int index = ArchiveEditors.IndexOf(sender);
+        if (index >= 0)
+        {
+            int menuItemIndex = index + 5;
+            if (menuItemIndex < archiveEditorToolStripMenuItem.DropDownItems.Count)
+            {
+                var menuItem = archiveEditorToolStripMenuItem.DropDownItems[menuItemIndex];
+                archiveEditorToolStripMenuItem.DropDownItems.RemoveAt(menuItemIndex);
+                menuItem.Dispose();
+            }
+            ArchiveEditors.RemoveAt(index);
+        }
+
+        Program.ArchiveManager?.OnArchiveEditorClosed(sender);
+
+        UpdateSelectedAssetStatusBarItem();
+        gizmoManager.RefreshSelectedAssets();
+        UpdateToolbarArchives();
+        EditorUpdate();
+    }
+
+    public void SetCloseAllArchivesEnabled(bool enabled)
+    {
+        closeAllEditorsToolStripMenuItem.Enabled = enabled;
+    }
+
+    private bool UnsavedChanges()
+    {
+        foreach (ArchiveEditor ae in ArchiveEditors)
+            if (ae.UnsavedChanges)
+                return true;
+
+        return false;
+    }
+
+    private bool SaveAllChanges()
+    {
+        foreach (var ae in ArchiveEditors)
+            if (ae.UnsavedChanges && !ae.Save())
+                return false;
+        return true;
+    }
+
+    private async Task<bool> SaveAllChangesAsync()
+    {
+        foreach (var ae in ArchiveEditors.ToList())
+        {
+            if (IsDisposed)
+                return false;
+            if (ae.UnsavedChanges && !await ae.SaveAsync(formClosingCts.Token))
+                return false;
+        }
+        return true;
+    }
+
+    // Close all forms that are not Archive Editors
+    private static void CloseMostForms()
+    {
+        var openForms = Application.OpenForms;
+        var formsToClose = new List<Form>();
+
+        for (int i = 0; i < openForms.Count; i++)
+            if (openForms[i].GetType() != typeof(MainForm) && openForms[i].GetType() != typeof(ArchiveEditor))
+                formsToClose.Add(openForms[i]);
+
+        foreach (Form form in formsToClose)
+            form.Close();
+    }
+
+    /// <summary>
+    /// Updates the status bar to show the number of selected assets.
+    /// </summary>
+    private void UpdateSelectedAssetStatusBarItem()
+    {
+        toolStripStatusLabelNumSelected.Text = $"{Program.ArchiveManager.GetNumberOfSelectedAssets()} selected";
+    }
+
+    private bool autoShowDropDowns = true;
+
+    private void ShowDropDowns()
+    {
+        UpdateToolbarVisibilityButtons();
+
+        if (autoShowDropDowns)
+            BeginInvoke(() =>
+            {
+                displayToolStripMenuItem.ShowDropDown();
+                assetTypesToolStripMenuItem.ShowDropDown();
+            });
+    }
+
+    public void SetupAssetVisibilityButtons()
+    {
+        var itemsToDispose = new List<ToolStripItem>();
+        foreach (ToolStripItem item in assetTypesToolStripMenuItem.DropDownItems)
+        {
+            if (item != enableAllToolStripMenuItem &&
+                item != disableAllToolStripMenuItem &&
+                item != toolStripSeparatorAssetTypes)
+                itemsToDispose.Add(item);
+        }
+
+        assetTypesToolStripMenuItem.DropDownItems.Clear();
+        foreach (var item in itemsToDispose)
+            item.Dispose();
+
+        assetTypesToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] {
+            enableAllToolStripMenuItem,
+            disableAllToolStripMenuItem,
+            toolStripSeparatorAssetTypes
+        });
+
+        var assetTypes = new HashSet<AssetKind>();
+        foreach (var session in archiveSessionsProvider().Where(s => s.HasArchive))
+            foreach (var assetType in session.AssetTypes)
+                assetTypes.Add(assetType);
+
+        assetViewToolStripMenuItems = GetAssetViewToolStripMenuItems(assetTypes);
+        assetTypesToolStripMenuItem.DropDownItems.AddRange(assetViewToolStripMenuItems);
+    }
+
+    private ToolStripMenuItem[] assetViewToolStripMenuItems;
+
+    private ToolStripMenuItem[] GetAssetViewToolStripMenuItems(IEnumerable<AssetKind> assetTypes)
+    {
+        var entries = MainFormWorkspaceCoordinator.BuildVisibilityMenuEntries(assetTypes, visibilityRegistry);
+        var items = new List<ToolStripMenuItem>(entries.Count);
+
+        foreach (var entry in entries)
+        {
+            ToolStripMenuItem item = new ToolStripMenuItem(entry.Label)
+            {
+                Checked = entry.IsVisible,
+                CheckState = entry.IsVisible ? CheckState.Checked : CheckState.Unchecked,
+                Tag = entry.Kind
+            };
+            item.Click += (object sender, EventArgs e) =>
+            {
+                item.Checked = !item.Checked;
+                visibilityRegistry.SetVisible(entry.Kind, item.Checked);
+                ShowDropDowns();
+            };
+            items.Add(item);
+        }
+
+        return items.ToArray();
+    }
+
+    private void SetAllAssetTypesVisible()
+    {
+        visibilityRegistry.SetAllVisible();
+        UpdateToolbarVisibilityButtons();
+    }
+
+    private void SetUiAssetsVisibility(bool value)
+    {
+        autoShowDropDowns = false;
+
+        visibilityRegistry.SetVisible(AssetType.UI, value);
+        visibilityRegistry.SetVisible(AssetType.UIFont, value);
+
+        var clickThis = new AssetKind[] { AssetType.UI, AssetType.UIFont };
+        if (assetViewToolStripMenuItems != null)
+            foreach (var item in assetViewToolStripMenuItems)
+                if (clickThis.Contains((AssetKind)item.Tag))
+                    item.Checked = visibilityRegistry.IsVisible((AssetKind)item.Tag);
+                else if (item.Checked == value)
+                    item.PerformClick();
+        autoShowDropDowns = true;
+    }
+
+    private void SetViewAspect(float aspect)
+    {
+        ClientSize = new Size((int)(renderPanel.Height * aspect), ClientSize.Height);
+    }
+
+    private void UnselectTemplateButtons()
+    {
+        foreach (var i in templateButtons)
+            i.Checked = false;
+    }
+
+    private void SelectPreviousTemplate()
+    {
+        if (CurrentAssetTemplate == AssetTemplate.User_Template)
+        {
+            int nextIndex = MainFormWorkspaceCoordinator.GetPreviousTemplateIndex(
+                toolStripComboBoxUserTemplate.SelectedIndex,
+                toolStripComboBoxUserTemplate.Items.Count);
+            if (nextIndex >= 0)
+                toolStripComboBoxUserTemplate.SelectedIndex = nextIndex;
+        }
+        else if (templateButtons != null && templateButtons.Count > 0)
+        {
+            int checkedIndex = templateButtons.FindIndex(b => b.Checked);
+            int targetIndex = MainFormWorkspaceCoordinator.GetPreviousTemplateIndex(checkedIndex, templateButtons.Count);
+            if (targetIndex >= 0)
+                templateButtons[targetIndex].PerformClick();
+        }
+    }
+
+    private void SelectNextTemplate()
+    {
+        if (CurrentAssetTemplate == AssetTemplate.User_Template)
+        {
+            int nextIndex = MainFormWorkspaceCoordinator.GetNextTemplateIndex(
+                toolStripComboBoxUserTemplate.SelectedIndex,
+                toolStripComboBoxUserTemplate.Items.Count);
+            if (nextIndex >= 0)
+                toolStripComboBoxUserTemplate.SelectedIndex = nextIndex;
+        }
+        else if (templateButtons != null && templateButtons.Count > 0)
+        {
+            int checkedIndex = templateButtons.FindIndex(b => b.Checked);
+            int targetIndex = MainFormWorkspaceCoordinator.GetNextTemplateIndex(checkedIndex, templateButtons.Count);
+            if (targetIndex >= 0)
+                templateButtons[targetIndex].PerformClick();
+        }
+    }
+
+    private void TemplateToolStripItemClick(object sender, EventArgs e)
+    {
+        var item = (ToolStripMenuItem)sender;
+        var template = (AssetTemplate)item.Tag;
+
+        UnselectTemplateButtons();
+
+        CurrentAssetTemplate = template;
+        toolStripStatusLabelTemplate.Text = "Template: " + item.Text;
+        toolStripComboBoxUserTemplate.SelectedItem = null;
+        item.Checked = true;
+    }
+
+    public void UpdateUserTemplateComboBox()
+    {
+        toolStripComboBoxUserTemplate.BeginUpdate();
+        try
+        {
+            toolStripComboBoxUserTemplate.Items.Clear();
+
+            foreach (string s in Directory.GetFiles(UserTemplateManager.UserTemplatesFolder))
+            {
+                string fileName = Path.GetFileName(s);
+                toolStripComboBoxUserTemplate.Items.Add(fileName);
+
+                if (toolStripComboBoxUserTemplate.Size.Width < 8 * fileName.Length)
+                    toolStripComboBoxUserTemplate.Size = new Size(8 * fileName.Length, toolStripComboBoxUserTemplate.Size.Height);
+            }
+        }
+        finally
+        {
+            toolStripComboBoxUserTemplate.EndUpdate();
+        }
+    }
+
+    private void SetTemplateCase(TemplateNameCase templateCase)
+    {
+        AssetFactory.TemplateCase = templateCase;
+        foreach (ToolStripMenuItem item in templateCaseToolStripMenuItem.DropDownItems)
+            item.Checked = (TemplateNameCase)item.Tag == templateCase;
+    }
+
+    private void SetGizmoMode(GizmoMode mode)
+    {
+        gizmoManager.CurrentGizmoMode = mode;
+        mode = gizmoManager.CurrentGizmoMode;
+
+        positionToolStripMenuItem.Checked = mode == GizmoMode.Position;
+        rotationToolStripMenuItem.Checked = mode == GizmoMode.Rotation;
+        scaleToolStripMenuItem.Checked = mode == GizmoMode.Scale;
+        positionLocalToolStripMenuItem.Checked = mode == GizmoMode.PositionLocal;
+        noneToolStripMenuItem.Checked = mode == GizmoMode.None;
+        UpdateToolbarGizmoButtons(mode);
+    }
+
+    public void RefreshTexturesAndModels()
+    {
+        var textures = ArchiveEditors.SelectMany(ae => ae.archive?.Assets.OfType<AssetRWTX>() ?? []).ToList();
+        Program.TextureManager.ClearTextures();
+        TextureConverter.SetupTextureDisplay(textures);
+        Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
+    }
+
+    public void UnhideAllAssets()
+    {
+        bool unhid = Program.ArchiveManager.UnhideAllAssets();
+        if (!unhid)
+        {
+            autoShowDropDowns = false;
+            if (assetViewToolStripMenuItems != null)
+                foreach (var item in assetViewToolStripMenuItems)
+                    if (!item.Checked)
+                        item.PerformClick();
+            autoShowDropDowns = true;
+        }
+    }
+}

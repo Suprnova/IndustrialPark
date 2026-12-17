@@ -1,0 +1,253 @@
+using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using Newtonsoft.Json;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace IndustrialPark;
+
+public partial class MainForm
+{
+    private void updateReferencesToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        updateReferencesToolStripMenuItem.Checked = !updateReferencesToolStripMenuItem.Checked;
+        ArchiveEditor.UpdateReferencesOnCopy = updateReferencesToolStripMenuItem.Checked;
+    }
+
+    private void createBackupWhenSavingToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        bool? value = sender == alwaysCreateBackupToolStripMenuItem ? true :
+            sender == neverCreateBackupToolStripMenuItem ? false : null;
+        SetCreateBackupWhenSaving(value);
+    }
+
+    private void replaceAssetsOnPasteToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        bool? value = sender == alwaysReplaceAssetsOnPasteToolStripMenuItem ? true :
+            sender == neverReplaceAssetsOnPasteToolStripMenuItem ? false : null;
+        SetReplaceAssetsOnPaste(value);
+    }
+
+    private void useLegacyAssetTypeFormatToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        useLegacyAssetTypeFormatToolStripMenuItem.Checked = !useLegacyAssetTypeFormatToolStripMenuItem.Checked;
+        AssetTypeContainer.LegacyAssetNameFormat = useLegacyAssetTypeFormatToolStripMenuItem.Checked;
+        SetupAssetVisibilityButtons();
+        UpdateToolbarVisibilityButtons();
+        foreach (var ae in ArchiveEditors)
+            ae.PopulateAssetListAndComboBox();
+    }
+
+    private void useLegacyAssetIDFormatToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        useLegacyAssetIDFormatToolStripMenuItem.Checked = !useLegacyAssetIDFormatToolStripMenuItem.Checked;
+        HexUIntTypeConverter.Legacy = useLegacyAssetIDFormatToolStripMenuItem.Checked;
+    }
+
+    private void persistentAssetNameRepositoryToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        persistentAssetNameRepositoryToolStripMenuItem.Checked = !persistentAssetNameRepositoryToolStripMenuItem.Checked;
+        Program.NameRepository.Persistent = persistentAssetNameRepositoryToolStripMenuItem.Checked;
+        if (!Program.NameRepository.Persistent)
+            Program.NameRepository.Reset();
+    }
+
+    private void clearStaleAssetNamesToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        Program.NameRepository.Reset();
+    }
+
+    private void defaultToAllAssetsToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        defaultToAllAssetsToolStripMenuItem.Checked = !defaultToAllAssetsToolStripMenuItem.Checked;
+        ArchiveEditor.AlwaysListAllAssets = defaultToAllAssetsToolStripMenuItem.Checked;
+    }
+
+    private void dockTargetArchiveEditorToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        dockTargetArchiveEditorToolStripMenuItem.Checked = !dockTargetArchiveEditorToolStripMenuItem.Checked;
+        AutoDockArchiveEditors = dockTargetArchiveEditorToolStripMenuItem.Checked;
+
+        RefreshAssetListDock();
+    }
+
+    private void dockNewAssetEditorsToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        dockNewAssetEditorsToolStripMenuItem.Checked = !dockNewAssetEditorsToolStripMenuItem.Checked;
+        Program.EditorManager.AutoDockAssetEditors = dockNewAssetEditorsToolStripMenuItem.Checked;
+    }
+
+    private void openDockedEditorOnSelectionToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        openDockedEditorOnSelectionToolStripMenuItem.Checked = !openDockedEditorOnSelectionToolStripMenuItem.Checked;
+        Program.EditorManager.AutoDockSelectedAssetEditors = openDockedEditorOnSelectionToolStripMenuItem.Checked;
+    }
+
+    private void enableAssetToolButtonsToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        enableAssetToolButtonsToolStripMenuItem.Checked = !enableAssetToolButtonsToolStripMenuItem.Checked;
+        InternalEditor.EnableAssetToolButtons = enableAssetToolButtonsToolStripMenuItem.Checked;
+    }
+
+    private void translucentToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        translucentToolStripMenuItem.Checked = !translucentToolStripMenuItem.Checked;
+        TranslucentWhenOutOfFocus = translucentToolStripMenuItem.Checked;
+
+        foreach (var ae in ArchiveEditors)
+        {
+            ae.Opacity = (TranslucentWhenOutOfFocus && !ae.OwnedForms.Any() && !ae.Focused) ? 0.5f : 1f;
+        }
+        Program.EditorManager.SetAllOpacity(TranslucentWhenOutOfFocus);
+    }
+
+    private void rotationGizmoLocalAxisToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        rotationGizmoLocalAxisToolStripMenuItem.Checked = !rotationGizmoLocalAxisToolStripMenuItem.Checked;
+        gizmoManager.RotationGizmoLocalAxis = rotationGizmoLocalAxisToolStripMenuItem.Checked;
+    }
+
+    private void templatesPersistentShiniesToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        templatesPersistentShiniesToolStripMenuItem.Checked = !templatesPersistentShiniesToolStripMenuItem.Checked;
+        AssetPKUP.persistentShinies = templatesPersistentShiniesToolStripMenuItem.Checked;
+    }
+
+    private void templatesChainPointMVPTsToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        templatesChainPointMVPTsToolStripMenuItem.Checked = !templatesChainPointMVPTsToolStripMenuItem.Checked;
+        AssetMVPT.chainPointMVPTs = templatesChainPointMVPTsToolStripMenuItem.Checked;
+    }
+
+    private void manageUserTemplatesToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        if (!Program.UserTemplateManager.Visible)
+            Program.UserTemplateManager.Show(this);
+        Program.UserTemplateManager.Activate();
+    }
+
+    private void templateCaseToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        SetTemplateCase((TemplateNameCase)((ToolStripMenuItem)sender).Tag);
+    }
+
+    public void checkForUpdatesDailyToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        Program.AboutBox.SetCheckForUpdatesOnStartup(checkForUpdatesDailyToolStripMenuItem.Checked);
+    }
+
+    public void discordRichPresenceToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        discordRichPresenceToolStripMenuItem.Checked = !discordRichPresenceToolStripMenuItem.Checked;
+        DiscordRPCController.ToggleDiscordRichPresence(discordRichPresenceToolStripMenuItem.Checked);
+    }
+
+    private void ApplyIPSettings(IPSettings settings)
+    {
+        settingsAndProjectCoordinator.ApplySettings(
+            settings,
+            new MainFormSettingsWorkspaceTarget(this),
+            Environment.GetCommandLineArgs(),
+            File.Exists,
+            ApplyProject);
+    }
+
+    private IPSettings SettingsFromCurrentInstance() =>
+        settingsAndProjectCoordinator.CaptureSettings(new MainFormSettingsWorkspaceTarget(this));
+
+    internal void SetCheckForUpdatesOnStartup(bool value)
+    {
+        if (checkForUpdatesDailyToolStripMenuItem.Checked != value)
+            checkForUpdatesDailyToolStripMenuItem.Checked = value;
+    }
+
+    private void SetCreateBackupWhenSaving(bool? value)
+    {
+        ArchiveEditor.CreateBackupWhenSaving = value;
+        alwaysCreateBackupToolStripMenuItem.Checked = value == true;
+        neverCreateBackupToolStripMenuItem.Checked = value == false;
+        askCreateBackupToolStripMenuItem.Checked = !value.HasValue;
+    }
+
+    private void SetReplaceAssetsOnPaste(bool? value)
+    {
+        ArchiveEditor.ReplaceAssetsOnPaste = value;
+        alwaysReplaceAssetsOnPasteToolStripMenuItem.Checked = value == true;
+        neverReplaceAssetsOnPasteToolStripMenuItem.Checked = value == false;
+        askReplaceAssetsOnPasteToolStripMenuItem.Checked = !value.HasValue;
+    }
+
+    private void SaveProject(string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+            fileName = PathToDefaultProject;
+        currentProjectPath = fileName;
+        SaveProject();
+    }
+
+    private void SaveProject()
+    {
+        File.WriteAllText(currentProjectPath, JsonConvert.SerializeObject(FromCurrentInstance(), Formatting.Indented));
+        SetProjectToolStripStatusLabel();
+    }
+
+    public ProjectJson FromCurrentInstance() =>
+        settingsAndProjectCoordinator.CaptureProject(new MainFormProjectWorkspaceTarget(this));
+
+    private async Task ApplyProjectAsync(string projectPath, bool showEditors = true)
+    {
+        try
+        {
+            string json = await File.ReadAllTextAsync(projectPath, formClosingCts.Token);
+            if (IsDisposed || Disposing || formClosingCts.IsCancellationRequested)
+                return;
+
+            ProjectJson project = JsonConvert.DeserializeObject<ProjectJson>(json);
+            if (project == null)
+                throw new InvalidDataException("Project file is empty or invalid.");
+
+            currentProjectPath = projectPath;
+            SetProjectToolStripStatusLabel();
+            await ApplyProjectAsync(project, showEditors);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed && !Disposing)
+                MessageBox.Show($"Failed to load project \"{projectPath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ApplyProject(string projectPath, bool showEditors = true)
+    {
+        _ = ApplyProjectAsync(projectPath, showEditors);
+    }
+
+    private async Task ApplyProjectAsync(ProjectJson project, bool showEditors = true)
+    {
+        await settingsAndProjectCoordinator.ApplyProjectAsync(
+            project,
+            new MainFormProjectWorkspaceTarget(this),
+            showEditors,
+            File.Exists,
+            formClosingCts.Token);
+    }
+
+    internal static void ApplyProjectHiddenAssets(IEnumerable<ArchiveEditor> editors, IReadOnlyCollection<uint> hiddenAssetIDs)
+    {
+        SettingsAndProjectCoordinator.ApplyHiddenAssets(editors, hiddenAssetIDs);
+    }
+
+    private void SetProjectToolStripStatusLabel()
+    {
+        lastProjectStatusLabelWidth = toolStripStatusLabelProject.Width;
+        StatusPathText.Set(toolStripStatusLabelProject, "Project: ", currentProjectPath);
+    }
+}

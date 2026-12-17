@@ -42,15 +42,14 @@ public partial class ArchiveComparerForm : Form
         comboBoxSource.Items.AddRange(editors);
         comboBoxDestination.Items.AddRange(editors.Select(item => new ArchiveEditorItem(item.Editor)).ToArray());
 
-        if (comboBoxSource.Items.Count > 0)
-            comboBoxSource.SelectedIndex = 0;
-        if (comboBoxDestination.Items.Count > 1)
-            comboBoxDestination.SelectedIndex = 1;
-        else if (comboBoxDestination.Items.Count > 0)
-            comboBoxDestination.SelectedIndex = 0;
+        var defaults = ArchiveComparerCoordinator.ComputeSelectionDefaults(editors.Length);
+        if (defaults.SourceIndex >= 0)
+            comboBoxSource.SelectedIndex = defaults.SourceIndex;
+        if (defaults.DestinationIndex >= 0)
+            comboBoxDestination.SelectedIndex = defaults.DestinationIndex;
 
-        buttonGenerate.Enabled = comboBoxSource.Items.Count > 1;
-        buttonSaveDelta.Enabled = comboBoxSource.Items.Count > 1;
+        buttonGenerate.Enabled = defaults.ActionsEnabled;
+        buttonSaveDelta.Enabled = defaults.ActionsEnabled;
     }
 
     private async void buttonGenerate_Click(object sender, EventArgs e)
@@ -68,7 +67,7 @@ public partial class ArchiveComparerForm : Form
                 ct.ThrowIfCancellationRequested();
                 var comparison = new ArchiveComparer(source, destination).Compare();
                 ct.ThrowIfCancellationRequested();
-                return Task.FromResult(BuildReport(comparison));
+                return Task.FromResult(ArchiveComparerCoordinator.BuildReport(comparison));
             },
             cancellable: true,
             initialProgress: OperationProgress.Indeterminate("Comparing archives..."),
@@ -88,12 +87,13 @@ public partial class ArchiveComparerForm : Form
         if (!TryGetSelectedArchives(out var source, out var destination))
             return;
 
+        var saveDefaults = ArchiveComparerCoordinator.BuildDeltaSaveDefaults(destination.CurrentFilePath, destination.LevelName);
         using var saveFileDialog = new SaveFileDialog
         {
             AddExtension = true,
-            DefaultExt = Path.GetExtension(destination.CurrentFilePath).Trim('.'),
+            DefaultExt = saveDefaults.DefaultExtension,
             Filter = "HIP/HOP files|*.hip;*.hop|All files|*.*",
-            FileName = $"{destination.LevelName}_delta"
+            FileName = saveDefaults.FileName
         };
 
         if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
@@ -128,50 +128,15 @@ public partial class ArchiveComparerForm : Form
         source = (comboBoxSource.SelectedItem as ArchiveEditorItem)?.Editor.archive;
         destination = (comboBoxDestination.SelectedItem as ArchiveEditorItem)?.Editor.archive;
 
-        if (source == null || destination == null)
+        var validation = ArchiveComparerCoordinator.ValidateSelection(source, destination);
+        if (!validation.IsValid)
         {
-            System.Windows.Forms.MessageBox.Show(this, "Select both a source archive and a destination archive.", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return false;
-        }
-
-        if (ReferenceEquals(source, destination))
-        {
-            System.Windows.Forms.MessageBox.Show(this, "The source and destination archives must be different.", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            System.Windows.Forms.MessageBox.Show(this, validation.WarningMessage, "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
         }
 
         return true;
     }
-
-    private static string BuildReport(ArchiveComparisonResult comparison)
-    {
-        var report = new StringBuilder();
-        AppendAssetSection(report, "Assets present in source but not destination", comparison.AssetsOnlyInSource,
-            entry => FormatAsset(entry.SourceAsset));
-        AppendAssetSection(report, "Assets present in destination but not source", comparison.AssetsOnlyInDestination,
-            entry => FormatAsset(entry.DestinationAsset));
-        AppendAssetSection(report, "Assets present in both with modified data", comparison.ModifiedAssets,
-            entry => FormatAsset(entry.SourceAsset));
-        AppendAssetSection(report, "Assets present in both with identical data", comparison.IdenticalAssets,
-            entry => FormatAsset(entry.SourceAsset));
-        return report.ToString();
-    }
-
-    private static void AppendAssetSection(
-        StringBuilder report,
-        string title,
-        IEnumerable<ArchiveAssetComparison> assets,
-        Func<ArchiveAssetComparison, string> format)
-    {
-        var entries = assets.ToArray();
-        report.AppendLine($"{title} ({entries.Length})");
-        report.AppendLine(new string('-', title.Length + entries.Length.ToString().Length + 3));
-        foreach (var entry in entries)
-            report.AppendLine(format(entry));
-        report.AppendLine();
-    }
-
-    private static string FormatAsset(Asset asset) => $"{asset.assetID:X8} [{asset.assetType}] {asset.assetName}";
 
     private sealed class ArchiveEditorItem
     {
@@ -179,6 +144,6 @@ public partial class ArchiveComparerForm : Form
 
         public ArchiveEditorItem(ArchiveEditor editor) => Editor = editor;
 
-        public override string ToString() => $"[{Editor.archive.LevelName}] { Editor.archive.CurrentFilePath ?? "" }";
+        public override string ToString() => ArchiveComparerCoordinator.FormatArchiveLabel(Editor.archive.LevelName, Editor.archive.CurrentFilePath);
     }
 }

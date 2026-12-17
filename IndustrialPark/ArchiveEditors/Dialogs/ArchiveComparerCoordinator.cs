@@ -1,0 +1,95 @@
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+namespace IndustrialPark.ArchiveEditors;
+
+public readonly record struct ArchiveComparerSelectionDefaults(
+    int SourceIndex,
+    int DestinationIndex,
+    bool ActionsEnabled);
+
+public readonly record struct ArchiveComparerValidationResult(
+    bool IsValid,
+    string WarningMessage);
+
+public readonly record struct DeltaSaveDialogDefaults(
+    string DefaultExtension,
+    string FileName);
+
+public static class ArchiveComparerCoordinator
+{
+    public static ArchiveComparerSelectionDefaults ComputeSelectionDefaults(int archiveCount)
+    {
+        if (archiveCount <= 0)
+            return new ArchiveComparerSelectionDefaults(-1, -1, false);
+
+        if (archiveCount == 1)
+            return new ArchiveComparerSelectionDefaults(0, 0, false);
+
+        return new ArchiveComparerSelectionDefaults(0, 1, true);
+    }
+
+    public static ArchiveComparerValidationResult ValidateSelection(object source, object destination)
+    {
+        if (source == null || destination == null)
+            return new ArchiveComparerValidationResult(false, "Select both a source archive and a destination archive.");
+
+        if (ReferenceEquals(source, destination))
+            return new ArchiveComparerValidationResult(false, "The source and destination archives must be different.");
+
+        return new ArchiveComparerValidationResult(true, null);
+    }
+
+    public static DeltaSaveDialogDefaults BuildDeltaSaveDefaults(string currentFilePath, string levelName)
+    {
+        string defaultExt = string.IsNullOrEmpty(currentFilePath)
+            ? string.Empty
+            : Path.GetExtension(currentFilePath).Trim('.');
+        string safeLevelName = string.IsNullOrEmpty(levelName) ? "archive" : levelName;
+        return new DeltaSaveDialogDefaults(defaultExt, $"{safeLevelName}_delta");
+    }
+
+    public static string FormatArchiveLabel(string levelName, string currentFilePath) =>
+        $"[{levelName}] {currentFilePath ?? ""}";
+
+    public static string FormatAsset(Asset asset)
+    {
+        ArgumentNullException.ThrowIfNull(asset);
+        return $"{asset.assetID:X8} [{asset.assetType}] {asset.assetName}";
+    }
+
+    public static string BuildReport(ArchiveComparisonResult comparison)
+    {
+        ArgumentNullException.ThrowIfNull(comparison);
+
+        var report = new StringBuilder();
+        AppendAssetSection(report, "Assets present in source but not destination", comparison.AssetsOnlyInSource,
+            entry => FormatAsset(entry.SourceAsset));
+        AppendAssetSection(report, "Assets present in destination but not source", comparison.AssetsOnlyInDestination,
+            entry => FormatAsset(entry.DestinationAsset));
+        AppendAssetSection(report, "Assets present in both with modified data", comparison.ModifiedAssets,
+            entry => FormatAsset(entry.SourceAsset));
+        AppendAssetSection(report, "Assets present in both with identical data", comparison.IdenticalAssets,
+            entry => FormatAsset(entry.SourceAsset));
+        return report.ToString();
+    }
+
+    private static void AppendAssetSection(
+        StringBuilder report,
+        string title,
+        IEnumerable<ArchiveAssetComparison> assets,
+        Func<ArchiveAssetComparison, string> format)
+    {
+        var entries = assets.ToArray();
+        report.AppendLine($"{title} ({entries.Length})");
+        report.AppendLine(new string('-', title.Length + entries.Length.ToString().Length + 3));
+        foreach (var entry in entries)
+            report.AppendLine(format(entry));
+        report.AppendLine();
+    }
+}

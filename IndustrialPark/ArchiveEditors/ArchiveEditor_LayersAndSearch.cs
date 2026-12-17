@@ -1,0 +1,350 @@
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using System;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace IndustrialPark.ArchiveEditors;
+
+public partial class ArchiveEditor
+{
+    private bool autoLayersForGroupBox = false;
+
+    private void autoLayersToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        using (BeginTransactionScope())
+        {
+            archive.Transformer.SetAutoLayers(!autoLayersToolStripMenuItem.Checked);
+        }
+    }
+
+    private void buildLayersToolStripMenuItem_Click(object sender, EventArgs e) => BuildLayersClick(false);
+
+    private void buildLegacyToolStripMenuItem_Click(object sender, EventArgs e) => BuildLayersClick(true);
+
+    private void BuildLayersClick(bool legacy)
+    {
+        if (archive.AutoLayers)
+            return;
+
+        bool built;
+        using (BeginTransactionScope())
+        {
+            built = archive.Transformer.BuildLayers(legacy);
+        }
+
+        if (built)
+        {
+            PopulateLayerComboBox();
+            SelectFirstLayer();
+            PopulateAssetListAndComboBox();
+        }
+    }
+
+    private void renameLayerToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        if (SelectedLayerIndex == -1)
+            return;
+
+        var index = SelectedLayerIndex;
+        var renameLayer = new RenameLayer(archive.GetLayerName(index));
+        if (renameLayer.ShowDialog() == DialogResult.OK)
+        {
+            var name = string.IsNullOrWhiteSpace(renameLayer.LayerName) ? null : renameLayer.LayerName;
+            using (BeginTransactionScope())
+            {
+                archive.RenameLayer(index, name);
+            }
+        }
+    }
+
+    private void legacySaveToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        bool isLegacy = ((ToolStripMenuItem)sender).Checked;
+        archive.LegacySave = isLegacy;
+
+        using (BeginTransactionScope())
+        {
+            if (isLegacy && archive.AutoLayers)
+                archive.Transformer.SetAutoLayers(false);
+        }
+
+        autoLayersToolStripMenuItem.Enabled = !isLegacy;
+        renameLayerToolStripMenuItem.Enabled = !isLegacy;
+    }
+
+    private void comboBoxLayers_SelectedIndexChanged(object sender, EventArgs e)
+    {
+        if (programIsChangingStuff || archive.AutoLayers)
+            return;
+
+        findAssetDebounceTimer.Stop();
+
+        bool prevChanging = programIsChangingStuff;
+        programIsChangingStuff = true;
+        try
+        {
+            if (SelectedLayerIndex == -1 && !archive.AutoLayers)
+            {
+                comboBoxLayerTypes.SelectedItem = null;
+
+                comboBoxAssetTypes.Items.Clear();
+                comboBoxAssetTypes.SelectedIndex = -1;
+                PopulateAssetList();
+            }
+            else
+            {
+                ShowSelectedLayerType();
+                PopulateAssetListAndComboBox();
+            }
+        }
+        finally
+        {
+            programIsChangingStuff = prevChanging;
+        }
+    }
+
+    private void comboBoxLayerTypes_SelectedIndexChanged(object sender, EventArgs e)
+    {
+        if (programIsChangingStuff || SelectedLayerIndex == -1)
+            return;
+
+        using (BeginTransactionScope())
+        {
+            archive.SetLayerType(SelectedLayerIndex, (LayerType)comboBoxLayerTypes.SelectedItem);
+            comboBoxLayers.Items[SelectedLayerIndex] = archive.LayerToString(SelectedLayerIndex);
+        }
+    }
+
+    private void buttonAddLayer_Click(object sender, EventArgs e)
+    {
+        try
+        {
+            int index;
+            using (BeginTransactionScope())
+            {
+                index = archive.AddLayer();
+            }
+
+            Invoke(() => SelectedLayerIndex = index);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Unable to add layer: " + ex.Message);
+        }
+    }
+
+    private void buttonRemoveLayer_Click(object sender, EventArgs e)
+    {
+        if (SelectedLayerIndex < 0 || SelectedLayerIndex >= archive.LayerCount)
+            return;
+
+        int cnt = archive.GetLayerAssetIDs(SelectedLayerIndex).Count();
+        if (cnt > 0 &&
+            MessageBox.Show($"Are you sure you want to delete this layer with {cnt} assets?", "Warning",
+            MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.No)
+            return;
+
+        var index = SelectedLayerIndex;
+        using (BeginTransactionScope())
+        {
+            archive.RemoveLayer(index);
+        }
+
+        int nextLayerIndex = ArchiveEditorLayerAndImportHelper.ClampLayerSelectionAfterRemoval(index, archive.LayerCount);
+        refreshCoordinator.RequestedLayerIndex = nextLayerIndex;
+        Invoke(() =>
+        {
+            if (nextLayerIndex == -1)
+                SelectedLayerIndex = -1;
+            else if (ArchiveEditorLayerAndImportHelper.TryResolveSafeLayerSelectionIndex(
+                archive.AutoLayers,
+                nextLayerIndex,
+                comboBoxLayers.Items.Count,
+                out int safeLayerIndex))
+                SelectedLayerIndex = safeLayerIndex;
+        });
+    }
+
+    private void buttonArrowUp_Click(object sender, EventArgs e)
+    {
+        using (BeginTransactionScope())
+        {
+            var selected = SelectedLayerIndex;
+            if (archive.MoveLayerUp(selected))
+                Invoke(() => SelectedLayerIndex = selected - 1);
+        }
+    }
+
+    private void buttonArrowDown_Click(object sender, EventArgs e)
+    {
+        using (BeginTransactionScope())
+        {
+            var selected = SelectedLayerIndex;
+            if (archive.MoveLayerDown(selected))
+                Invoke(() => SelectedLayerIndex = selected + 1);
+        }
+    }
+
+    private void comboBoxAssetTypes_SelectedIndexChanged(object sender, EventArgs e)
+    {
+        if (!programIsChangingStuff && comboBoxAssetTypes.SelectedIndex != -1)
+            PopulateAssetList(((AssetTypeContainer)comboBoxAssetTypes.SelectedItem).assetType);
+    }
+
+    private void textBoxFindAsset_TextChanged(object sender, EventArgs e)
+    {
+        if (archive == null)
+            return;
+
+        findAssetDebounceTimer.Stop();
+        findAssetDebounceTimer.Start();
+    }
+
+    private void FindAssetDebounceTimer_Tick(object sender, EventArgs e)
+    {
+        findAssetDebounceTimer.Stop();
+        ApplyAssetSearchFilter();
+    }
+
+    private void ApplyAssetSearchFilter()
+    {
+        if (archive == null)
+            return;
+
+        AssetHostSearchResult searchResult = AssetListController.FilterHosts(
+            textBoxFindAsset.Text,
+            archive.Hosts,
+            archive.ContainsAsset,
+            archive.GetHost,
+            GetAssetTypeDisplayName);
+
+        if (searchResult.IsEmptyQuery)
+        {
+            textBoxFindAsset.BackColor = defaultColor;
+            PopulateAssetList();
+            return;
+        }
+
+        textBoxFindAsset.BackColor = searchResult.HasInvalidAssetId ? Color.Red : defaultColor;
+
+        bool prevChanging = programIsChangingStuff;
+        programIsChangingStuff = true;
+        try
+        {
+            if (!archive.AutoLayers && searchResult.Hosts.Count != 0)
+                comboBoxLayers.SelectedIndex = -1;
+
+            if (comboBoxAssetTypes.Items.Count > 0)
+                comboBoxAssetTypes.SelectedIndex = 0;
+        }
+        finally
+        {
+            programIsChangingStuff = prevChanging;
+        }
+
+        PopulateAssetList(null, searchResult.Hosts);
+    }
+
+    private void PopulateLayerTypeComboBox()
+    {
+        if (archive.AutoLayers)
+            return;
+
+        using var _ = BeginUiMutation();
+        comboBoxLayerTypes.Items.Clear();
+        comboBoxLayerTypes.Items.AddRange(GetLayerTypesForGame(archive.Game).Cast<object>().ToArray());
+    }
+
+    public void PopulateLayerComboBox()
+    {
+        if (archive.AutoLayers)
+            return;
+
+        using var _ = BeginUiMutation();
+        comboBoxLayers.BeginUpdate();
+        try
+        {
+            comboBoxLayers.Items.Clear();
+            for (int i = 0; i < archive.LayerCount; i++)
+                comboBoxLayers.Items.Add(archive.LayerToString(i));
+        }
+        finally
+        {
+            comboBoxLayers.EndUpdate();
+        }
+    }
+
+    private void RefreshLayerLabels()
+    {
+        if (archive.AutoLayers)
+            return;
+
+        using (BeginUiMutation())
+        {
+            comboBoxLayers.BeginUpdate();
+            try
+            {
+                for (int i = 0; i < archive.LayerCount && i < comboBoxLayers.Items.Count; i++)
+                    comboBoxLayers.Items[i] = archive.LayerToString(i);
+            }
+            finally
+            {
+                comboBoxLayers.EndUpdate();
+            }
+        }
+
+        if (SelectedLayerIndex >= 0)
+            ShowSelectedLayerType();
+    }
+
+    private void ShowSelectedLayerType()
+    {
+        comboBoxLayerTypes.SelectedItem = archive.GetLayerTypeGeneric(SelectedLayerIndex);
+        if (!archive.LegacySave)
+            renameLayerToolStripMenuItem.Enabled = true;
+    }
+
+    private void SelectFirstLayer()
+    {
+        comboBoxLayers.SelectedIndex = archive.GetFirstActiveLayerIndex();
+    }
+
+    internal void SetAutoLayers()
+    {
+        if (archive.AutoLayers)
+        {
+            autoLayersToolStripMenuItem.Checked = true;
+            renameLayerToolStripMenuItem.Enabled = false;
+
+            groupBoxLayers.Visible = false;
+
+            if (!autoLayersForGroupBox)
+            {
+                groupBoxAssets.Location = new Point(groupBoxAssets.Location.X, groupBoxAssets.Location.Y - 53);
+                groupBoxAssets.Size = new Size(groupBoxAssets.Size.Width, groupBoxAssets.Size.Height + 53);
+                autoLayersForGroupBox = true;
+            }
+        }
+        else
+        {
+            autoLayersToolStripMenuItem.Checked = false;
+
+            groupBoxLayers.Visible = true;
+
+            if (autoLayersForGroupBox)
+            {
+                groupBoxAssets.Location = new Point(groupBoxAssets.Location.X, groupBoxAssets.Location.Y + 53);
+                groupBoxAssets.Size = new Size(groupBoxAssets.Size.Width, groupBoxAssets.Size.Height - 53);
+                autoLayersForGroupBox = false;
+            }
+
+            PopulateLayerTypeComboBox();
+            PopulateLayerComboBox();
+            SelectFirstLayer();
+        }
+
+        PopulateAssetListAndComboBox();
+    }
+}
