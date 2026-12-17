@@ -6,7 +6,6 @@ using SharpDX;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Windows.Forms;
 
 namespace IndustrialPark.Assets
 {
@@ -345,7 +344,7 @@ namespace IndustrialPark.Assets
         {
             if (Shape == TriggerShape.Box)
             {
-                MessageBox.Show("Cannot copy transformation for box triggers");
+                AssetServices.NotifyWarning("Cannot copy transformation for box triggers");
                 return null;
             }
 
@@ -372,7 +371,7 @@ namespace IndustrialPark.Assets
         {
             if (Shape == TriggerShape.Box)
             {
-                MessageBox.Show("Cannot paste transformation for box triggers");
+                AssetServices.NotifyWarning("Cannot paste transformation for box triggers");
                 return;
             }
 

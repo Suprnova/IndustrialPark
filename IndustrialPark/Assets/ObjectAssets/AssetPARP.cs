@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -112,7 +112,7 @@ namespace IndustrialPark.Assets
             {
                 List<StructPARP> list = value.ToList();
                 if (list.Count != 14)
-                    MessageBox.Show("Array of PARP structs must have exactly 14 entries!");
+                    AssetServices.NotifyWarning("Array of PARP structs must have exactly 14 entries!");
                 while (list.Count < 14)
                     list.Add(new StructPARP(list.Count));
                 while (list.Count > 14)
