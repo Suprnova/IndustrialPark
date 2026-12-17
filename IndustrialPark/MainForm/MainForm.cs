@@ -34,6 +34,7 @@ public partial class MainForm : Form, IViewportHost
     private readonly System.Windows.Forms.Timer renderWakeupTimer;
     private readonly CancellationTokenSource formClosingCts = new();
     private readonly ArchiveIoCoordinator ioCoordinator;
+    private readonly SettingsAndProjectCoordinator settingsAndProjectCoordinator = new();
     private StatusBarSnapshot? lastStatusBarSnapshot;
     private float uiCursorX;
     private float uiCursorY;
@@ -1500,176 +1501,16 @@ public partial class MainForm : Form, IViewportHost
 
     private void ApplyIPSettings(IPSettings settings)
     {
-        SystemColorMode = settings.ColorMode;
-        SetCreateBackupWhenSaving(settings.CreateBackupWhenSaving);
-        SetReplaceAssetsOnPaste(settings.ReplaceAssetsOnPaste);
-
-        projectAutoSaveOnClosingToolStripMenuItem.Checked = settings.AutosaveOnClose;
-        projetcAutoLoadOnStartupToolStripMenuItem.Checked = settings.AutoloadOnStartup;
-
-        checkForUpdatesDailyToolStripMenuItem.Checked = settings.CheckForUpdatesOnStartup;
-        AutomaticUpdater.LastCheckedForUpdate = settings.LastCheckedForUpdate;
-
-        drawOnlyFirstMINFReferenceToolStripMenuItem.Checked = settings.drawOnlyFirstMinf;
-        AssetMINF.drawOnlyFirst = settings.drawOnlyFirstMinf;
-
-        useLODTForRenderingToolStripMenuItem.Checked = settings.renderBasedOnLodt;
-        AssetMODL.renderBasedOnLodt = settings.renderBasedOnLodt;
-
-        usePIPTForRenderingToolStripMenuItem.Checked = settings.renderBasedOnPipt;
-        AssetMODL.renderBasedOnPipt = settings.renderBasedOnPipt;
-
-        allMovePointsArePointsToolStripMenuItem.Checked = settings.drawMvptsAsPoints;
-        AssetMVPT.DrawAllAsPoints = settings.drawMvptsAsPoints;
-
-        hideInvisibleGeometryToolStripMenuItem.Checked = settings.dontDrawInvisible;
-        RenderWareModelFile.dontDrawInvisible = settings.dontDrawInvisible;
-
-        SetToolbarVisible(settings.showToolbar);
-        if (settings.toolbarAssetTypes != null)
-            SetToolbarAssetTypes(ParseToolbarAssetTypes(settings.toolbarAssetTypes));
-
-        templatesPersistentShiniesToolStripMenuItem.Checked = settings.persistentShinies;
-        AssetPKUP.persistentShinies = settings.persistentShinies;
-        SetTemplateCase(settings.TemplateCase);
-
-        useLegacyAssetIDFormatToolStripMenuItem.Checked = settings.LegacyAssetIDFormat;
-        HexUIntTypeConverter.Legacy = settings.LegacyAssetIDFormat;
-
-        useLegacyAssetTypeFormatToolStripMenuItem.Checked = settings.LegacyAssetTypeFormat;
-        AssetTypeContainer.LegacyAssetNameFormat = settings.LegacyAssetTypeFormat;
-
-        discordRichPresenceToolStripMenuItem.Checked = settings.discordRichPresence;
-        DiscordRPCController.ToggleDiscordRichPresence(discordRichPresenceToolStripMenuItem.Checked);
-
-        ArchiveEditor.AlwaysListAllAssets = settings.AlwaysListAllAssets;
-        defaultToAllAssetsToolStripMenuItem.Checked = settings.AlwaysListAllAssets;
-
-        gizmoManager.RotationGizmoLocalAxis = settings.RotationGizmoLocalAxis;
-        rotationGizmoLocalAxisToolStripMenuItem.Checked = settings.RotationGizmoLocalAxis;
-
-        enableAssetToolButtonsToolStripMenuItem.Checked = settings.EnableAssetToolButtons;
-        InternalEditor.EnableAssetToolButtons = settings.EnableAssetToolButtons;
-
-        AutoDockArchiveEditors = settings.AutoDockArchiveEditor;
-        dockTargetArchiveEditorToolStripMenuItem.Checked = ShowToolbar && AutoDockArchiveEditors;
-
-        dockNewAssetEditorsToolStripMenuItem.Checked = settings.AutoDockAssetEditors;
-        Program.EditorManager.AutoDockAssetEditors = settings.AutoDockAssetEditors;
-
-        openDockedEditorOnSelectionToolStripMenuItem.Checked = settings.AutoDockSelectedAssetEditors;
-        Program.EditorManager.AutoDockSelectedAssetEditors = settings.AutoDockSelectedAssetEditors;
-
-        gizmoConesToolStripMenuItem.Checked = settings.GizmoCones;
-        GizmoBase.UseCones = settings.GizmoCones;
-
-        wireframeWidgetsToolStripMenuItem.Checked = settings.WireframeWidgets;
-        renderer.WireframeWidgets = settings.WireframeWidgets;
-
-        fogToolStripMenuItem.Checked = settings.fog;
-        AssetFOG.DontRender = !settings.fog;
-
-        renderer.colors = settings.Colors;
-
-        dockLeftSizeInit = settings.dockLeftSize;
-        dockRightSizeInit = settings.dockRightSize;
-
-        BuildISO.PCSX2Path = settings.pcsx2Path;
-        BuildISO.recentGameDirPaths = settings.recentBuildIsoGamePaths;
-        RemoteControl.DolphinPath = settings.DolphinPath;
-
-        renderer.Camera.Speed = settings.Speed > 0 ? settings.Speed : SharpCamera.DEFAULT_SPEED;
-        renderer.Camera.SpeedRot = settings.SpeedRot > 0 ? settings.SpeedRot : SharpCamera.DEFAULT_SPEED_ROT;
-
-        bool showEditorsWhenLoadingProject = settings.showEditorsWhenLoadingProject;
-        projectShowEditorsWhenLoadingToolStripMenuItem.Checked = showEditorsWhenLoadingProject;
-
-        setFlyCursor(settings.flyModeCursor);
-        TranslucentWhenOutOfFocus = settings.translucentEditor;
-        translucentToolStripMenuItem.Checked = TranslucentWhenOutOfFocus;
-
-        Program.NameRepository.Persistent = settings.PersistentNameRepository;
-        persistentAssetNameRepositoryToolStripMenuItem.Checked = Program.NameRepository.Persistent;
-        Program.NameRepository.Load();
-
-        var keybinds = settings.UserKeyBindings;
-        if (keybinds == null || keybinds.Count == 0)
-            keybinds = [.. IpModernBindings];
-        foreach (var kb in keybinds)
-            SetKeyBind(kb.Action, kb.Binding, false);
-
-        if (settings.recentArchivePaths != null)
-            foreach (string filepath in settings.recentArchivePaths)
-                SetRecentOpenedArchives(filepath);
-
-        string[] args = Environment.GetCommandLineArgs();
-        if (args.Length > 1)
-        {
-            if (Path.GetExtension(args[1]).ToLower() == ".hip" || Path.GetExtension(args[1]).ToLower() == ".hop")
-            {
-                AddArchiveEditor(args[1]);
-                SetProjectToolStripStatusLabel();
-                return;
-            }
-            if (Path.GetExtension(args[1]).ToLower() == GameCubeBanner.DEFAULT_FILE_EXTENSION)
-            {
-                CreateGameCubeBanner b = new CreateGameCubeBanner(args[1]);
-                b.Show(this);
-                return;
-            }
-        }
-
-        if (settings.AutoloadOnStartup && !string.IsNullOrEmpty(settings.LastProjectPath) && File.Exists(settings.LastProjectPath))
-            ApplyProject(settings.LastProjectPath, showEditorsWhenLoadingProject);
+        settingsAndProjectCoordinator.ApplySettings(
+            settings,
+            new MainFormSettingsWorkspaceTarget(this),
+            Environment.GetCommandLineArgs(),
+            File.Exists,
+            ApplyProject);
     }
 
-    private IPSettings SettingsFromCurrentInstance() => new IPSettings
-    {
-        ShowAboutOnStartup = Program.AboutBox.ShowOnStartup,
-        AutosaveOnClose = projectAutoSaveOnClosingToolStripMenuItem.Checked,
-        AutoloadOnStartup = projetcAutoLoadOnStartupToolStripMenuItem.Checked,
-        LastProjectPath = currentProjectPath,
-        CreateBackupWhenSaving = ArchiveEditor.CreateBackupWhenSaving,
-        ReplaceAssetsOnPaste = ArchiveEditor.ReplaceAssetsOnPaste,
-        CheckForUpdatesOnStartup = checkForUpdatesDailyToolStripMenuItem.Checked,
-        LastCheckedForUpdate = AutomaticUpdater.LastCheckedForUpdate,
-        drawOnlyFirstMinf = AssetMINF.drawOnlyFirst,
-        renderBasedOnLodt = AssetMODL.renderBasedOnLodt,
-        renderBasedOnPipt = AssetMODL.renderBasedOnPipt,
-        drawMvptsAsPoints = AssetMVPT.DrawAllAsPoints,
-        discordRichPresence = discordRichPresenceToolStripMenuItem.Checked,
-        dontDrawInvisible = RenderWareModelFile.dontDrawInvisible,
-        showToolbar = showToolbarToolStripMenuItem.Checked,
-        toolbarAssetTypes = toolbarAssetTypes.Select(t => t.ToString()).ToArray(),
-        persistentShinies = AssetPKUP.persistentShinies,
-        TemplateCase = AssetFactory.TemplateCase,
-        LegacyAssetIDFormat = HexUIntTypeConverter.Legacy,
-        LegacyAssetTypeFormat = AssetTypeContainer.LegacyAssetNameFormat,
-        pcsx2Path = BuildISO.PCSX2Path,
-        recentBuildIsoGamePaths = BuildISO.recentGameDirPaths,
-        recentArchivePaths = recentArchivesToolStripMenuItem.DropDownItems.Cast<ToolStripMenuItem>().Select(x => x.Text).ToArray(),
-        flyModeCursor = (int)_viewportInput.FlyModeCursor,
-        translucentEditor = TranslucentWhenOutOfFocus,
-        showEditorsWhenLoadingProject = projectShowEditorsWhenLoadingToolStripMenuItem.Checked,
-        ColorMode = SystemColorMode,
-        AlwaysListAllAssets = ArchiveEditor.AlwaysListAllAssets,
-        RotationGizmoLocalAxis = gizmoManager.RotationGizmoLocalAxis,
-        EnableAssetToolButtons = InternalEditor.EnableAssetToolButtons,
-        AutoDockArchiveEditor = AutoDockArchiveEditors,
-        AutoDockAssetEditors = Program.EditorManager.AutoDockAssetEditors,
-        AutoDockSelectedAssetEditors = Program.EditorManager.AutoDockSelectedAssetEditors,
-        GizmoCones = GizmoBase.UseCones,
-        WireframeWidgets = renderer.WireframeWidgets,
-        dockLeftSize = dockLeftSizeSave,
-        dockRightSize = dockRightSizeSave,
-        Speed = renderer.Camera.Speed,
-        SpeedRot = renderer.Camera.SpeedRot,
-        fog = !AssetFOG.DontRender,
-        DolphinPath = RemoteControl.DolphinPath,
-        Colors = renderer.colors,
-        UserKeyBindings = _keybindRegistry.GetUserBindings(),
-        PersistentNameRepository = Program.NameRepository.Persistent,
-    };
+    private IPSettings SettingsFromCurrentInstance() =>
+        settingsAndProjectCoordinator.CaptureSettings(new MainFormSettingsWorkspaceTarget(this));
 
     internal void SetCheckForUpdatesOnStartup(bool value)
     {
@@ -1707,39 +1548,8 @@ public partial class MainForm : Form, IViewportHost
         SetProjectToolStripStatusLabel();
     }
 
-    public ProjectJson FromCurrentInstance()
-    {
-        List<string> hips = new List<string>();
-        List<Platform?> platforms = new List<Platform?>();
-        List<uint> hiddenAssets = new List<uint>();
-
-        foreach (IArchiveSession session in archiveSessionsProvider())
-            if (session.HasArchive && !string.IsNullOrEmpty(session.CurrentFilePath))
-            {
-                hips.Add(session.CurrentFilePath);
-                platforms.Add(session.Platform);
-                hiddenAssets.AddRange(session.Assets.Where(a => a.isInvisible).Select(a => a.assetID));
-            }
-
-        var dontRender = visibilityRegistry.ExportDontRenderFlags();
-
-        return new ProjectJson()
-        {
-            hipPaths = hips,
-            scoobyPlatforms = platforms,
-            CamPos = renderer.Camera.Position,
-            Yaw = renderer.Camera.Yaw,
-            Pitch = renderer.Camera.Pitch,
-            FieldOfView = renderer.Camera.FieldOfView,
-            FarPlane = renderer.Camera.FarPlane,
-            BackgroundColor = Program.Renderer.backgroundColor,
-            Colors = renderer.colors,
-            hiddenAssets = hiddenAssets,
-            isDrawingUI = renderer.isDrawingUI,
-            Grid = gizmoManager.Grid,
-            dontRender = dontRender,
-        };
-    }
+    public ProjectJson FromCurrentInstance() =>
+        settingsAndProjectCoordinator.CaptureProject(new MainFormProjectWorkspaceTarget(this));
 
     private async Task ApplyProjectAsync(string projectPath, bool showEditors = true)
     {
@@ -1755,84 +1565,467 @@ public partial class MainForm : Form, IViewportHost
 
     private async Task ApplyProjectAsync(ProjectJson project, bool showEditors = true)
     {
-        if (project.version != ProjectJson.getCurrentVersion)
-            MessageBox.Show("You are trying to open a project file made with a different version of Industrial Park. The program will attempt to load the project, but there is a chance it will not load properly.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-
-        Program.TextureManager.ClearTextures();
-
-        List<ArchiveEditor> existingEditors = [.. this.ArchiveEditors];
-        foreach (ArchiveEditor ae in existingEditors)
-            ae.CloseArchiveEditor();
-
-        bool previousPause = Program.Renderer.Assets.PauseMatrixRecalculation;
-        Program.Renderer.Assets.PauseMatrixRecalculation = true;
-        try
-        {
-            for (int i = 0; i < project.hipPaths.Count; i++)
-            {
-                if (IsDisposed)
-                    return;
-
-                if (project.hipPaths[i] == "Empty")
-                    continue;
-
-                if (File.Exists(project.hipPaths[i]))
-                    await AddArchiveEditorAsync(project.hipPaths[i], project.scoobyPlatforms[i], showEditors, recalculateMatrices: false, cancellationToken: formClosingCts.Token);
-                else
-                {
-                    MessageBox.Show("Error opening " + project.hipPaths[i] + ": file not found",
-                        "File not Found",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Error);
-                }
-            }
-        }
-        finally
-        {
-            Program.Renderer.Assets.PauseMatrixRecalculation = previousPause;
-            if (!IsDisposed)
-                Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
-        }
-
-        if (IsDisposed)
-            return;
-
-        ApplyProjectHiddenAssets(this.ArchiveEditors, project.hiddenAssets);
-
-        renderer.Camera.SetPosition(project.CamPos);
-        renderer.Camera.Yaw = project.Yaw;
-        renderer.Camera.Pitch = project.Pitch;
-        renderer.Camera.FieldOfView = project.FieldOfView;
-        renderer.Camera.FarPlane = project.FarPlane;
-        gizmoManager.Grid = project.Grid;
-
-        renderer.backgroundColor = project.BackgroundColor;
-
-        renderer.colors = project.Colors;
-
-        uIModeToolStripMenuItem.Checked = project.isDrawingUI;
-        renderer.isDrawingUI = project.isDrawingUI;
-
-        visibilityRegistry.ImportDontRenderFlags(project.dontRender);
-
-        if (assetViewToolStripMenuItems != null)
-            for (int i = 0; i < assetViewToolStripMenuItems.Length; i++)
-            {
-                AssetKind kind = (AssetKind)assetViewToolStripMenuItems[i].Tag;
-                assetViewToolStripMenuItems[i].Checked = visibilityRegistry.IsVisible(kind);
-            }
-
-        UpdateToolbarVisibilityButtons();
+        await settingsAndProjectCoordinator.ApplyProjectAsync(
+            project,
+            new MainFormProjectWorkspaceTarget(this),
+            showEditors,
+            File.Exists,
+            formClosingCts.Token);
     }
 
     internal static void ApplyProjectHiddenAssets(IEnumerable<ArchiveEditor> editors, IReadOnlyCollection<uint> hiddenAssetIDs)
     {
-        if (editors == null || hiddenAssetIDs == null || hiddenAssetIDs.Count == 0)
-            return;
+        SettingsAndProjectCoordinator.ApplyHiddenAssets(editors, hiddenAssetIDs);
+    }
 
-        foreach (var ae in editors)
-            if (ae?.archive != null)
-                ae.HideAssets(hiddenAssetIDs);
+    private sealed class MainFormSettingsWorkspaceTarget(MainForm form) : ISettingsWorkspaceTarget
+    {
+        public bool ShowAboutOnStartup => Program.AboutBox.ShowOnStartup;
+
+        public bool AutosaveOnClose
+        {
+            get => form.projectAutoSaveOnClosingToolStripMenuItem.Checked;
+            set => form.projectAutoSaveOnClosingToolStripMenuItem.Checked = value;
+        }
+
+        public bool AutoloadOnStartup
+        {
+            get => form.projetcAutoLoadOnStartupToolStripMenuItem.Checked;
+            set => form.projetcAutoLoadOnStartupToolStripMenuItem.Checked = value;
+        }
+
+        public string CurrentProjectPath => form.currentProjectPath;
+
+        public bool? CreateBackupWhenSaving
+        {
+            get => ArchiveEditor.CreateBackupWhenSaving;
+            set => form.SetCreateBackupWhenSaving(value);
+        }
+
+        public bool? ReplaceAssetsOnPaste
+        {
+            get => ArchiveEditor.ReplaceAssetsOnPaste;
+            set => form.SetReplaceAssetsOnPaste(value);
+        }
+
+        public bool CheckForUpdatesOnStartup
+        {
+            get => form.checkForUpdatesDailyToolStripMenuItem.Checked;
+            set => form.checkForUpdatesDailyToolStripMenuItem.Checked = value;
+        }
+
+        public DateTime LastCheckedForUpdate
+        {
+            get => AutomaticUpdater.LastCheckedForUpdate;
+            set => AutomaticUpdater.LastCheckedForUpdate = value;
+        }
+
+        public bool DrawOnlyFirstMinf
+        {
+            get => AssetMINF.drawOnlyFirst;
+            set
+            {
+                form.drawOnlyFirstMINFReferenceToolStripMenuItem.Checked = value;
+                AssetMINF.drawOnlyFirst = value;
+            }
+        }
+
+        public bool RenderBasedOnLodt
+        {
+            get => AssetMODL.renderBasedOnLodt;
+            set
+            {
+                form.useLODTForRenderingToolStripMenuItem.Checked = value;
+                AssetMODL.renderBasedOnLodt = value;
+            }
+        }
+
+        public bool RenderBasedOnPipt
+        {
+            get => AssetMODL.renderBasedOnPipt;
+            set
+            {
+                form.usePIPTForRenderingToolStripMenuItem.Checked = value;
+                AssetMODL.renderBasedOnPipt = value;
+            }
+        }
+
+        public bool DrawMvptsAsPoints
+        {
+            get => AssetMVPT.DrawAllAsPoints;
+            set
+            {
+                form.allMovePointsArePointsToolStripMenuItem.Checked = value;
+                AssetMVPT.DrawAllAsPoints = value;
+            }
+        }
+
+        public bool DontDrawInvisible
+        {
+            get => RenderWareModelFile.dontDrawInvisible;
+            set
+            {
+                form.hideInvisibleGeometryToolStripMenuItem.Checked = value;
+                RenderWareModelFile.dontDrawInvisible = value;
+            }
+        }
+
+        public bool ShowToolbar
+        {
+            get => form.showToolbarToolStripMenuItem.Checked;
+            set => form.SetToolbarVisible(value);
+        }
+
+        public string[] ToolbarAssetTypes => form.toolbarAssetTypes.Select(t => t.ToString()).ToArray();
+
+        public void ApplyToolbarAssetTypes(string[] toolbarAssetTypes) =>
+            form.SetToolbarAssetTypes(ParseToolbarAssetTypes(toolbarAssetTypes));
+
+        public bool PersistentShinies
+        {
+            get => AssetPKUP.persistentShinies;
+            set
+            {
+                form.templatesPersistentShiniesToolStripMenuItem.Checked = value;
+                AssetPKUP.persistentShinies = value;
+            }
+        }
+
+        public TemplateNameCase TemplateCase
+        {
+            get => AssetFactory.TemplateCase;
+            set => form.SetTemplateCase(value);
+        }
+
+        public bool LegacyAssetIDFormat
+        {
+            get => HexUIntTypeConverter.Legacy;
+            set
+            {
+                form.useLegacyAssetIDFormatToolStripMenuItem.Checked = value;
+                HexUIntTypeConverter.Legacy = value;
+            }
+        }
+
+        public bool LegacyAssetTypeFormat
+        {
+            get => AssetTypeContainer.LegacyAssetNameFormat;
+            set
+            {
+                form.useLegacyAssetTypeFormatToolStripMenuItem.Checked = value;
+                AssetTypeContainer.LegacyAssetNameFormat = value;
+            }
+        }
+
+        public bool DiscordRichPresence
+        {
+            get => form.discordRichPresenceToolStripMenuItem.Checked;
+            set
+            {
+                form.discordRichPresenceToolStripMenuItem.Checked = value;
+                DiscordRPCController.ToggleDiscordRichPresence(value);
+            }
+        }
+
+        public bool AlwaysListAllAssets
+        {
+            get => ArchiveEditor.AlwaysListAllAssets;
+            set
+            {
+                ArchiveEditor.AlwaysListAllAssets = value;
+                form.defaultToAllAssetsToolStripMenuItem.Checked = value;
+            }
+        }
+
+        public bool RotationGizmoLocalAxis
+        {
+            get => form.gizmoManager.RotationGizmoLocalAxis;
+            set
+            {
+                form.gizmoManager.RotationGizmoLocalAxis = value;
+                form.rotationGizmoLocalAxisToolStripMenuItem.Checked = value;
+            }
+        }
+
+        public bool EnableAssetToolButtons
+        {
+            get => InternalEditor.EnableAssetToolButtons;
+            set
+            {
+                form.enableAssetToolButtonsToolStripMenuItem.Checked = value;
+                InternalEditor.EnableAssetToolButtons = value;
+            }
+        }
+
+        public bool AutoDockArchiveEditors
+        {
+            get => form.AutoDockArchiveEditors;
+            set
+            {
+                form.AutoDockArchiveEditors = value;
+                form.dockTargetArchiveEditorToolStripMenuItem.Checked = form.ShowToolbar && form.AutoDockArchiveEditors;
+            }
+        }
+
+        public bool AutoDockAssetEditors
+        {
+            get => Program.EditorManager.AutoDockAssetEditors;
+            set
+            {
+                form.dockNewAssetEditorsToolStripMenuItem.Checked = value;
+                Program.EditorManager.AutoDockAssetEditors = value;
+            }
+        }
+
+        public bool AutoDockSelectedAssetEditors
+        {
+            get => Program.EditorManager.AutoDockSelectedAssetEditors;
+            set
+            {
+                form.openDockedEditorOnSelectionToolStripMenuItem.Checked = value;
+                Program.EditorManager.AutoDockSelectedAssetEditors = value;
+            }
+        }
+
+        public bool GizmoCones
+        {
+            get => GizmoBase.UseCones;
+            set
+            {
+                form.gizmoConesToolStripMenuItem.Checked = value;
+                GizmoBase.UseCones = value;
+            }
+        }
+
+        public bool WireframeWidgets
+        {
+            get => form.renderer.WireframeWidgets;
+            set
+            {
+                form.wireframeWidgetsToolStripMenuItem.Checked = value;
+                form.renderer.WireframeWidgets = value;
+            }
+        }
+
+        public bool Fog
+        {
+            get => !AssetFOG.DontRender;
+            set
+            {
+                form.fogToolStripMenuItem.Checked = value;
+                AssetFOG.DontRender = !value;
+            }
+        }
+
+        public RendererColors Colors
+        {
+            get => form.renderer.colors;
+            set => form.renderer.colors = value;
+        }
+
+        public int DockLeftSizeInit { set => form.dockLeftSizeInit = value; }
+        public int DockRightSizeInit { set => form.dockRightSizeInit = value; }
+        public int DockLeftSizeSave => form.dockLeftSizeSave;
+        public int DockRightSizeSave => form.dockRightSizeSave;
+
+        public string Pcsx2Path
+        {
+            get => BuildISO.PCSX2Path;
+            set => BuildISO.PCSX2Path = value;
+        }
+
+        public string[] RecentBuildIsoGamePaths
+        {
+            get => BuildISO.recentGameDirPaths;
+            set => BuildISO.recentGameDirPaths = value;
+        }
+
+        public string DolphinPath
+        {
+            get => RemoteControl.DolphinPath;
+            set => RemoteControl.DolphinPath = value;
+        }
+
+        public float CameraSpeed
+        {
+            get => form.renderer.Camera.Speed;
+            set => form.renderer.Camera.Speed = value;
+        }
+
+        public float CameraSpeedRot
+        {
+            get => form.renderer.Camera.SpeedRot;
+            set => form.renderer.Camera.SpeedRot = value;
+        }
+
+        public bool ShowEditorsWhenLoadingProject
+        {
+            get => form.projectShowEditorsWhenLoadingToolStripMenuItem.Checked;
+            set => form.projectShowEditorsWhenLoadingToolStripMenuItem.Checked = value;
+        }
+
+        public int FlyModeCursor
+        {
+            get => (int)form._viewportInput.FlyModeCursor;
+            set => form.setFlyCursor(value);
+        }
+
+        public bool TranslucentWhenOutOfFocus
+        {
+            get => form.TranslucentWhenOutOfFocus;
+            set
+            {
+                form.TranslucentWhenOutOfFocus = value;
+                form.translucentToolStripMenuItem.Checked = form.TranslucentWhenOutOfFocus;
+            }
+        }
+
+        public SystemColorMode ColorMode
+        {
+            get => form.SystemColorMode;
+            set => form.SystemColorMode = value;
+        }
+
+        public bool PersistentNameRepository
+        {
+            get => Program.NameRepository.Persistent;
+            set
+            {
+                Program.NameRepository.Persistent = value;
+                form.persistentAssetNameRepositoryToolStripMenuItem.Checked = Program.NameRepository.Persistent;
+            }
+        }
+
+        public void LoadNameRepository() => Program.NameRepository.Load();
+
+        public IReadOnlyList<(KeyboardAction Action, KeyBinding Binding)> DefaultKeyBindings => IpModernBindings;
+
+        public List<(KeyboardAction Action, KeyBinding Binding)> GetUserKeyBindings() => form._keybindRegistry.GetUserBindings();
+
+        public void SetKeyBinding(KeyboardAction action, KeyBinding binding) => form.SetKeyBind(action, binding, false);
+
+        public string[] RecentArchivePaths =>
+            form.recentArchivesToolStripMenuItem.DropDownItems.Cast<ToolStripMenuItem>().Select(x => x.Text).ToArray();
+
+        public void AddRecentArchivePath(string path) => form.SetRecentOpenedArchives(path);
+
+        public void OpenStartupArchive(string archivePath)
+        {
+            form.AddArchiveEditor(archivePath);
+            form.SetProjectToolStripStatusLabel();
+        }
+
+        public void OpenStartupBanner(string bannerPath)
+        {
+            CreateGameCubeBanner b = new CreateGameCubeBanner(bannerPath);
+            b.Show(form);
+        }
+    }
+
+    private sealed class MainFormProjectWorkspaceTarget(MainForm form) : IProjectWorkspaceTarget
+    {
+        public IEnumerable<IArchiveSession> OpenSessions => form.archiveSessionsProvider();
+        public IAssetVisibilityRegistry VisibilityRegistry => form.visibilityRegistry;
+        public bool IsDisposed => form.IsDisposed;
+
+        public void ClearTextures() => Program.TextureManager.ClearTextures();
+
+        public bool PauseMatrixRecalculation
+        {
+            get => Program.Renderer.Assets.PauseMatrixRecalculation;
+            set => Program.Renderer.Assets.PauseMatrixRecalculation = value;
+        }
+
+        public void RecalculateAllMatrices() => Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
+
+        public Task OpenArchiveAsync(string path, Platform? scoobyPlatform, bool showEditors, CancellationToken cancellationToken) =>
+            form.AddArchiveEditorAsync(path, scoobyPlatform, showEditors, recalculateMatrices: false, cancellationToken: cancellationToken);
+
+        public void OnProjectVersionMismatch(int projectVersion, int currentVersion) =>
+            MessageBox.Show(
+                "You are trying to open a project file made with a different version of Industrial Park. The program will attempt to load the project, but there is a chance it will not load properly.",
+                "Warning",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+
+        public void OnArchiveFileNotFound(string path) =>
+            MessageBox.Show(
+                "Error opening " + path + ": file not found",
+                "File not Found",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+
+        public SharpDX.Vector3 CameraPosition
+        {
+            get => form.renderer.Camera.Position;
+            set => form.renderer.Camera.SetPosition(value);
+        }
+
+        public float CameraYaw
+        {
+            get => form.renderer.Camera.Yaw;
+            set => form.renderer.Camera.Yaw = value;
+        }
+
+        public float CameraPitch
+        {
+            get => form.renderer.Camera.Pitch;
+            set => form.renderer.Camera.Pitch = value;
+        }
+
+        public float CameraFieldOfView
+        {
+            get => form.renderer.Camera.FieldOfView;
+            set => form.renderer.Camera.FieldOfView = value;
+        }
+
+        public float CameraFarPlane
+        {
+            get => form.renderer.Camera.FarPlane;
+            set => form.renderer.Camera.FarPlane = value;
+        }
+
+        public SharpDX.Color4 BackgroundColor
+        {
+            get => Program.Renderer.backgroundColor;
+            set => form.renderer.backgroundColor = value;
+        }
+
+        public RendererColors Colors
+        {
+            get => form.renderer.colors;
+            set => form.renderer.colors = value;
+        }
+
+        public SharpDX.Vector3 Grid
+        {
+            get => form.gizmoManager.Grid;
+            set => form.gizmoManager.Grid = value;
+        }
+
+        public bool IsDrawingUI
+        {
+            get => form.renderer.isDrawingUI;
+            set
+            {
+                form.uIModeToolStripMenuItem.Checked = value;
+                form.renderer.isDrawingUI = value;
+            }
+        }
+
+        public void SyncVisibilityUi()
+        {
+            if (form.assetViewToolStripMenuItems != null)
+            {
+                for (int i = 0; i < form.assetViewToolStripMenuItems.Length; i++)
+                {
+                    AssetKind kind = (AssetKind)form.assetViewToolStripMenuItems[i].Tag;
+                    form.assetViewToolStripMenuItems[i].Checked = form.visibilityRegistry.IsVisible(kind);
+                }
+            }
+
+            form.UpdateToolbarVisibilityButtons();
+        }
     }
 
     private void SetProjectToolStripStatusLabel()
