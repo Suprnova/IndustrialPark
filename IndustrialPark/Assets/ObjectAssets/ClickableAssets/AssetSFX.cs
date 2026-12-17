@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using Newtonsoft.Json;
@@ -197,8 +197,8 @@ namespace IndustrialPark.Assets
         {
             if (PlayIn3D)
             {
-                var position = (UseAttach && GetAttach?.Invoke(Attach) is IClickableAsset ica) ?
-                    new Vector3(ica.PositionX, ica.PositionY, ica.PositionZ) : _position;
+                var position = (UseAttach && GetAttach?.Invoke(Attach) is IPositionableAsset ipa) ?
+                    new Vector3(ipa.PositionX, ipa.PositionY, ipa.PositionZ) : _position;
                 world = Matrix.Scaling(_radius * 2f) * Matrix.Translation(position);
                 CreateBoundingBox(position);
             }

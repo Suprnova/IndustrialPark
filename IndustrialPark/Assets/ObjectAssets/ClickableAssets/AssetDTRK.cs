@@ -277,7 +277,8 @@ namespace IndustrialPark.Assets
 
             this.vertices = vertices.Select(v => (Vector3)v.Position).ToList();
 
-            AssetServices.RenderInvalidator?.SetupAsset(this);
+            if (renderer?.device != null)
+                Setup(renderer, vertices);
         }
 
         private void Setup(SharpRenderer renderer, List<VertexColoredTextured> vertices)

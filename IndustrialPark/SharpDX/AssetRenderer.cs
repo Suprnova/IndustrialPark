@@ -638,7 +638,9 @@ public class AssetRenderer
         }
         catch
         {
-            if (renderAdapter != null)
+            if (asset is AssetJSP jsp)
+                RemoveJsp(jsp);
+            else if (renderAdapter != null)
                 RemoveRenderAdapter(renderAdapter.AssetID);
             if (modelAdapter != null)
                 RemoveModelAdapter(modelAdapter);
