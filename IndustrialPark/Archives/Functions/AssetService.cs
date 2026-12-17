@@ -238,7 +238,7 @@ public static class AssetService
             AssetType.OneLiner => new AssetONEL(AHDR, reader),
             AssetType.ParticleEmitter => new AssetPARE(AHDR, reader),
             AssetType.ParticleEmitterProperty => new AssetPARP(AHDR, reader),
-            AssetType.ParticleSystem => new AssetPARS(AHDR, reader),
+            AssetType.ParticleSystem => new AssetPARS(AHDR, reader, game),
             AssetType.Pendulum => new AssetPEND(AHDR, reader),
             AssetType.ProgressScript => new AssetPGRS(AHDR, reader),
             AssetType.PickupTable => new AssetPICK(AHDR, reader),

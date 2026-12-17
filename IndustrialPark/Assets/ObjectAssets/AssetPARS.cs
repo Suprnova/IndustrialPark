@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -33,8 +33,13 @@ namespace IndustrialPark.Assets
         public ParticleCommand[] Commands { get; set; }
         [Category(categoryName)]
         public FlagBitmask ParFlags { get; set; } = IntFlagsDescriptor();
-        public AssetPARS(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetPARS(Section_AHDR AHDR, EndianBinaryReader reader) : this(AHDR, reader, null) { }
+
+        public AssetPARS(Section_AHDR AHDR, EndianBinaryReader reader, GameVersion? gameOverride) : base(AHDR, reader)
         {
+            if (gameOverride.HasValue)
+                _game = gameOverride.Value;
+
             Type = reader.ReadInt32();
             ParticleSystem = reader.ReadUInt32();
             Texture = reader.ReadUInt32();
@@ -47,7 +52,7 @@ namespace IndustrialPark.Assets
             int cmdCount = reader.ReadByte();
             int cmdSize = reader.ReadInt32();
 
-            if (game >= GameVersion.Incredibles)
+            if (game == GameVersion.Incredibles)
                 ParFlags.FlagValueInt = reader.ReadUInt32();
 
             Commands = new ParticleCommand[cmdCount];
@@ -112,7 +117,7 @@ namespace IndustrialPark.Assets
             writer.Write((byte)Commands.Length);
             var cmdSizeStart = writer.BaseStream.Position;
             writer.Write(0);
-            if (game >= GameVersion.Incredibles)
+            if (game == GameVersion.Incredibles)
                 writer.Write(ParFlags.FlagValueInt);
 
             var cmdStart = writer.BaseStream.Position;
@@ -129,10 +134,11 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game < GameVersion.Incredibles)
+            if (game != GameVersion.Incredibles)
             {
                 dt.RemoveProperty("ParFlags");
             }
+            base.SetDynamicProperties(dt);
         }
 
         public static ParticleCommand CreateEntry(ParticleCommandType type, GameVersion game) => type switch

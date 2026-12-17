@@ -126,10 +126,6 @@ namespace IndustrialPark.Assets
             Portals = new DashTrackPortal[numTriangles];
             for (int i = 0; i < Portals.Length; i++)
                 Portals[i] = new DashTrackPortal(reader);
-
-            LastTriangle = reader.ReadUInt32();
-            LastPositionX = reader.ReadSingle();
-            LastPositionY = reader.ReadSingle();
         }
 
         public override void Serialize(EndianBinaryWriter writer)
@@ -156,10 +152,15 @@ namespace IndustrialPark.Assets
             foreach (var p in Portals)
                 p.Serialize(writer);
 
-            writer.Write(LastTriangle);
-            writer.Write(LastPositionX);
-            writer.Write(LastPositionY);
             SerializeLinks(writer);
+        }
+
+        public override void SetDynamicProperties(DynamicTypeDescriptor dt)
+        {
+            dt.RemoveProperty("LastTriangle");
+            dt.RemoveProperty("LastPositionX");
+            dt.RemoveProperty("LastPositionY");
+            base.SetDynamicProperties(dt);
         }
 
         [Browsable(false)]

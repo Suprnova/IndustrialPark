@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -110,12 +110,14 @@ namespace IndustrialPark.Assets
         [Category(categoryName)]
         public AssetID Emitter15 { get; set; }
 
+        private bool HasSubtitles => game >= GameVersion.Incredibles && game != GameVersion.ROTU;
+
         public AssetCSNM(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
         {
             Cutscene = reader.ReadUInt32();
             Flags.FlagValueInt = reader.ReadUInt32();
             InterpSpeed = reader.ReadSingle();
-            if (game >= GameVersion.Incredibles)
+            if (HasSubtitles)
                 Subtitles = reader.ReadUInt32();
 
             StartTime1 = reader.ReadSingle();
@@ -174,7 +176,7 @@ namespace IndustrialPark.Assets
             writer.Write(Flags.FlagValueInt);
             writer.Write(InterpSpeed);
 
-            if (game >= GameVersion.Incredibles)
+            if (HasSubtitles)
                 writer.Write(Subtitles);
 
             writer.Write(StartTime1);
@@ -229,7 +231,7 @@ namespace IndustrialPark.Assets
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {
-            if (game < GameVersion.Incredibles)
+            if (!HasSubtitles)
                 dt.RemoveProperty("Subtitles");
             base.SetDynamicProperties(dt);
         }
