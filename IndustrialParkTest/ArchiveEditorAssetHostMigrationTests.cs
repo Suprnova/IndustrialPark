@@ -412,7 +412,7 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
     }
 
     [Fact]
-    public void AllElevenEvilHopStoragePolicyTypes_OpenBrowseSearchAndResolveIconsWithoutExceptions()
+    public void AllEvilHopStoragePolicyOptInTypes_OpenBrowseSearchAndResolveIconsWithoutExceptions()
     {
         GameVersion[] allGames =
         [
@@ -424,13 +424,14 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
             GameVersion.Ratatouille
         ];
 
-        Assert.Equal(11, EvilHopStoragePolicy.OptInAssetTypes.Count);
+        Assert.Equal(12, EvilHopStoragePolicy.OptInAssetTypes.Count);
+        Assert.Contains(AssetType.Subtitles, EvilHopStoragePolicy.OptInAssetTypes);
 
         foreach (AssetType assetType in EvilHopStoragePolicy.OptInAssetTypes)
         {
             GameVersion game = allGames.First(g => AssetSupport.Of(assetType, g) == SupportState.Typed);
             Platform platform = Platform.GameCube;
-            string hipPath = Path.Combine(tempRoot, $"all11_{assetType}_{game}.hip");
+            string hipPath = Path.Combine(tempRoot, $"optin_{assetType}_{game}.hip");
 
             var record = CreateNativeRecord(assetType, game, platform, $"NATIVE_{assetType}");
             var package = ArchiveService.GeneratePackage(platform, game, new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc), "2025-01-01");
