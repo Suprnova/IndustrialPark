@@ -422,7 +422,14 @@ public sealed class RandomizerHeadlessTests : IDisposable
                     AssetIds = records.Select(r => r.AssetID).ToList(),
                     DebugValue = -1
                 }
-            ]);
+            ],
+            hipb: includeHipb
+                ? new ArchiveHipbMetadata
+                {
+                    ScoobyPlatform = platform,
+                    IncrediblesGame = game
+                }
+                : null);
 
         new EvilHopContainerAdapter().Save(container, path, includeHipb: includeHipb);
     }

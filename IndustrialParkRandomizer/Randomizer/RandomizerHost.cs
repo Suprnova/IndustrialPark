@@ -40,14 +40,14 @@ namespace IndustrialPark.Randomizer
         private readonly ConcurrentQueue<RandomizerDiagnostic> diagnostics = new();
         private readonly UpdateStatus editorFilesUpdateStatus;
         private readonly Func<Platform?> resolveUnknownPlatform;
-        private readonly Platform? defaultUnknownPlatform;
+        private readonly Platform defaultUnknownPlatform;
 
         public HeadlessRandomizerHost(
             IArchiveHost archiveHost = null,
             string editorFilesFolder = null,
             UpdateStatus editorFilesUpdateStatus = UpdateStatus.AlreadyUpToDate,
             Func<Platform?> resolveUnknownPlatform = null,
-            Platform? defaultUnknownPlatform = null)
+            Platform defaultUnknownPlatform = Platform.GameCube)
         {
             ArchiveHost = archiveHost ?? HeadlessArchiveHost.Instance;
             EditorFilesFolder = string.IsNullOrEmpty(editorFilesFolder)
@@ -73,9 +73,7 @@ namespace IndustrialPark.Randomizer
 
         public UpdateStatus CheckForUpdatesOnEditorFiles() => editorFilesUpdateStatus;
 
-        public Platform? ResolveUnknownPlatform() => resolveUnknownPlatform != null
-            ? resolveUnknownPlatform()
-            : defaultUnknownPlatform;
+        public Platform? ResolveUnknownPlatform() => resolveUnknownPlatform?.Invoke() ?? defaultUnknownPlatform;
 
         public void ReportDiagnostic(RandomizerDiagnostic diagnostic)
         {
