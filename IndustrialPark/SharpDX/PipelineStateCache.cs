@@ -1,4 +1,6 @@
+using SharpDX.Direct3D;
 using SharpDX.Direct3D11;
+using SharpDX.DXGI;
 using Buffer11 = SharpDX.Direct3D11.Buffer;
 
 namespace IndustrialPark;
@@ -17,6 +19,10 @@ internal interface IPipelineStateBinder
     void SetHullShader(HullShader shader);
     void SetVertexConstantBuffer(int slot, Buffer11 buffer);
     void SetPixelConstantBuffer(int slot, Buffer11 buffer);
+    void SetPixelShaderResource(int slot, ShaderResourceView resource);
+    void SetPrimitiveTopology(PrimitiveTopology topology);
+    void SetVertexBuffer(Buffer11 buffer, int stride, int offset);
+    void SetIndexBuffer(Buffer11 buffer, Format format, int offset);
 }
 
 internal struct PipelineStateCache
@@ -57,8 +63,39 @@ internal struct PipelineStateCache
     private Buffer11 _vertexConstantBuffer0;
     private bool _vertexConstantBuffer0Known;
 
+    private Buffer11 _vertexConstantBuffer1;
+    private bool _vertexConstantBuffer1Known;
+
+    private Buffer11 _vertexConstantBuffer2;
+    private bool _vertexConstantBuffer2Known;
+
     private Buffer11 _pixelConstantBuffer0;
     private bool _pixelConstantBuffer0Known;
+
+    private Buffer11 _pixelConstantBuffer1;
+    private bool _pixelConstantBuffer1Known;
+
+    private Buffer11 _pixelConstantBuffer2;
+    private bool _pixelConstantBuffer2Known;
+
+    private ShaderResourceView _pixelShaderResource0;
+    private bool _pixelShaderResource0Known;
+
+    private ShaderResourceView _pixelShaderResource1;
+    private bool _pixelShaderResource1Known;
+
+    private PrimitiveTopology _primitiveTopology;
+    private bool _primitiveTopologyKnown;
+
+    private Buffer11 _vertexBuffer;
+    private int _vertexBufferStride;
+    private int _vertexBufferOffset;
+    private bool _vertexBufferKnown;
+
+    private Buffer11 _indexBuffer;
+    private Format _indexBufferFormat;
+    private int _indexBufferOffset;
+    private bool _indexBufferKnown;
 
     public static PipelineStateCache CreateInitial() => new()
     {
@@ -187,23 +224,136 @@ internal struct PipelineStateCache
         return true;
     }
 
-    public bool TrySetVertexConstantBuffer0(Buffer11 buffer)
-    {
-        if (_vertexConstantBuffer0Known && ReferenceEquals(_vertexConstantBuffer0, buffer))
-            return false;
+    public bool TrySetVertexConstantBuffer0(Buffer11 buffer) => TrySetVertexConstantBuffer(0, buffer);
 
-        _vertexConstantBuffer0 = buffer;
-        _vertexConstantBuffer0Known = true;
+    public bool TrySetVertexConstantBuffer(int slot, Buffer11 buffer)
+    {
+        if (slot == 0)
+        {
+            if (_vertexConstantBuffer0Known && ReferenceEquals(_vertexConstantBuffer0, buffer))
+                return false;
+
+            _vertexConstantBuffer0 = buffer;
+            _vertexConstantBuffer0Known = true;
+            return true;
+        }
+
+        if (slot == 1)
+        {
+            if (_vertexConstantBuffer1Known && ReferenceEquals(_vertexConstantBuffer1, buffer))
+                return false;
+
+            _vertexConstantBuffer1 = buffer;
+            _vertexConstantBuffer1Known = true;
+            return true;
+        }
+
+        if (slot == 2)
+        {
+            if (_vertexConstantBuffer2Known && ReferenceEquals(_vertexConstantBuffer2, buffer))
+                return false;
+
+            _vertexConstantBuffer2 = buffer;
+            _vertexConstantBuffer2Known = true;
+            return true;
+        }
+
         return true;
     }
 
-    public bool TrySetPixelConstantBuffer0(Buffer11 buffer)
+    public bool TrySetPixelConstantBuffer0(Buffer11 buffer) => TrySetPixelConstantBuffer(0, buffer);
+
+    public bool TrySetPixelConstantBuffer(int slot, Buffer11 buffer)
     {
-        if (_pixelConstantBuffer0Known && ReferenceEquals(_pixelConstantBuffer0, buffer))
+        if (slot == 0)
+        {
+            if (_pixelConstantBuffer0Known && ReferenceEquals(_pixelConstantBuffer0, buffer))
+                return false;
+
+            _pixelConstantBuffer0 = buffer;
+            _pixelConstantBuffer0Known = true;
+            return true;
+        }
+
+        if (slot == 1)
+        {
+            if (_pixelConstantBuffer1Known && ReferenceEquals(_pixelConstantBuffer1, buffer))
+                return false;
+
+            _pixelConstantBuffer1 = buffer;
+            _pixelConstantBuffer1Known = true;
+            return true;
+        }
+
+        if (slot == 2)
+        {
+            if (_pixelConstantBuffer2Known && ReferenceEquals(_pixelConstantBuffer2, buffer))
+                return false;
+
+            _pixelConstantBuffer2 = buffer;
+            _pixelConstantBuffer2Known = true;
+            return true;
+        }
+
+        return true;
+    }
+
+    public bool TrySetPixelShaderResource(int slot, ShaderResourceView resource)
+    {
+        if (slot == 0)
+        {
+            if (_pixelShaderResource0Known && ReferenceEquals(_pixelShaderResource0, resource))
+                return false;
+
+            _pixelShaderResource0 = resource;
+            _pixelShaderResource0Known = true;
+            return true;
+        }
+
+        if (slot == 1)
+        {
+            if (_pixelShaderResource1Known && ReferenceEquals(_pixelShaderResource1, resource))
+                return false;
+
+            _pixelShaderResource1 = resource;
+            _pixelShaderResource1Known = true;
+            return true;
+        }
+
+        return true;
+    }
+
+    public bool TrySetPrimitiveTopology(PrimitiveTopology topology)
+    {
+        if (_primitiveTopologyKnown && _primitiveTopology == topology)
             return false;
 
-        _pixelConstantBuffer0 = buffer;
-        _pixelConstantBuffer0Known = true;
+        _primitiveTopology = topology;
+        _primitiveTopologyKnown = true;
+        return true;
+    }
+
+    public bool TrySetVertexBuffer(Buffer11 buffer, int stride, int offset)
+    {
+        if (_vertexBufferKnown && ReferenceEquals(_vertexBuffer, buffer) && _vertexBufferStride == stride && _vertexBufferOffset == offset)
+            return false;
+
+        _vertexBuffer = buffer;
+        _vertexBufferStride = stride;
+        _vertexBufferOffset = offset;
+        _vertexBufferKnown = true;
+        return true;
+    }
+
+    public bool TrySetIndexBuffer(Buffer11 buffer, Format format, int offset)
+    {
+        if (_indexBufferKnown && ReferenceEquals(_indexBuffer, buffer) && _indexBufferFormat == format && _indexBufferOffset == offset)
+            return false;
+
+        _indexBuffer = buffer;
+        _indexBufferFormat = format;
+        _indexBufferOffset = offset;
+        _indexBufferKnown = true;
         return true;
     }
 }

@@ -6,26 +6,34 @@ struct DirectionalLight
     float4 Color;
 };
 
-cbuffer data :register(b0)
+cbuffer FrameData : register(b0)
 {
-	float4x4 WorldViewProj;
-    float4x4 World;
-	float4 Color;
-    float4 MaterialColor;
-	float4 UVAnim;
     float4 FogColor;
     float FogStart;
     float FogEnd;
     bool FogEnable;
-    bool VertexColorEnable;
-    DirectionalLight Lights[8];
+    int DirectionalLightCount;
+    DirectionalLight Lights[MAX_DIRECTIONAL_LIGHTS];
     float4 AmbientColor;
-    bool LightingEnable;
+};
+
+cbuffer ObjectData : register(b1)
+{
+    float4x4 WorldViewProj;
+    float4x4 World;
+    float4 UVAnim;
+};
+
+cbuffer SubsetData : register(b2)
+{
+    float4 MaterialColor;
+    float4 SelectedColor;
     float DiffuseMult;
     float AmbientMult;
-    int DirectionalLightCount;
-    float4 SelectedColor;
     float AlphaDiscard;
+    bool VertexColorEnable;
+    bool LightingEnable;
+    bool IgnoreFog;
 };
 
 
@@ -139,7 +147,7 @@ float4 FinishPS(float4 color, float fogfactor, float4 texel)
     //if (!(finalColor.a > AlphaDiscard))
     //    discard;
 
-    if (FogEnable)
+    if (FogEnable && !IgnoreFog)
         finalColor.rgb = fogfactor * finalColor.rgb + (1.0 - fogfactor) * FogColor.rgb;
 	
     return finalColor;
@@ -156,7 +164,7 @@ float4 PS_Dual(PS_DUAL_IN input) : SV_Target
     if (dot(baseColor, baseColor) == 0)
         discard;
     float4 color = dualTexture.Sample(dualSampler, input.dualCoord);
-    if (FogEnable)
+    if (FogEnable && !IgnoreFog)
         color.rgb = input.fogfactor * color.rgb + (1.0 - input.fogfactor) * FogColor.rgb;
     return color;
 }

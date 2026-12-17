@@ -378,7 +378,7 @@ public class SharpDevice : IDisposable
     /// </summary>
     public void SetSelectionMaskTarget()
     {
-        DeviceContext.PixelShader.SetShaderResource(0, null);
+        SetPixelShaderResource(0, null);
         DeviceContext.OutputMerger.SetTargets((DepthStencilView)null, _selectionMaskView);
         DeviceContext.ClearRenderTargetView(_selectionMaskView, new Color4(0, 0, 0, 0));
     }
@@ -794,26 +794,74 @@ public class SharpDevice : IDisposable
         _stateCache.Invalidate();
     }
 
-    public void SetVertexShaderConstantBuffer(Buffer11 buffer)
+    public void SetVertexShaderConstantBuffer(Buffer11 buffer) => SetVertexShaderConstantBuffer(0, buffer);
+
+    public void SetVertexShaderConstantBuffer(int slot, Buffer11 buffer)
     {
-        if (!_stateCache.TrySetVertexConstantBuffer0(buffer))
+        if (!_stateCache.TrySetVertexConstantBuffer(slot, buffer))
             return;
 
         if (_testBinder != null)
-            _testBinder.SetVertexConstantBuffer(0, buffer);
+            _testBinder.SetVertexConstantBuffer(slot, buffer);
         else
-            DeviceContext.VertexShader.SetConstantBuffer(0, buffer);
+            DeviceContext.VertexShader.SetConstantBuffer(slot, buffer);
     }
 
-    public void SetPixelShaderConstantBuffer(Buffer11 buffer)
+    public void SetPixelShaderConstantBuffer(Buffer11 buffer) => SetPixelShaderConstantBuffer(0, buffer);
+
+    public void SetPixelShaderConstantBuffer(int slot, Buffer11 buffer)
     {
-        if (!_stateCache.TrySetPixelConstantBuffer0(buffer))
+        if (!_stateCache.TrySetPixelConstantBuffer(slot, buffer))
             return;
 
         if (_testBinder != null)
-            _testBinder.SetPixelConstantBuffer(0, buffer);
+            _testBinder.SetPixelConstantBuffer(slot, buffer);
         else
-            DeviceContext.PixelShader.SetConstantBuffer(0, buffer);
+            DeviceContext.PixelShader.SetConstantBuffer(slot, buffer);
+    }
+
+    public void SetPixelShaderResource(int slot, ShaderResourceView resource)
+    {
+        if (!_stateCache.TrySetPixelShaderResource(slot, resource))
+            return;
+
+        if (_testBinder != null)
+            _testBinder.SetPixelShaderResource(slot, resource);
+        else
+            DeviceContext.PixelShader.SetShaderResource(slot, resource);
+    }
+
+    public void SetPrimitiveTopology(PrimitiveTopology topology)
+    {
+        if (!_stateCache.TrySetPrimitiveTopology(topology))
+            return;
+
+        if (_testBinder != null)
+            _testBinder.SetPrimitiveTopology(topology);
+        else
+            DeviceContext.InputAssembler.PrimitiveTopology = topology;
+    }
+
+    public void SetVertexBuffer(Buffer11 buffer, int stride, int offset = 0)
+    {
+        if (!_stateCache.TrySetVertexBuffer(buffer, stride, offset))
+            return;
+
+        if (_testBinder != null)
+            _testBinder.SetVertexBuffer(buffer, stride, offset);
+        else
+            DeviceContext.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(buffer, stride, offset));
+    }
+
+    public void SetIndexBuffer(Buffer11 buffer, Format format = Format.R32_UInt, int offset = 0)
+    {
+        if (!_stateCache.TrySetIndexBuffer(buffer, format, offset))
+            return;
+
+        if (_testBinder != null)
+            _testBinder.SetIndexBuffer(buffer, format, offset);
+        else
+            DeviceContext.InputAssembler.SetIndexBuffer(buffer, format, offset);
     }
 
     internal void ApplyShader(SharpShader shader)

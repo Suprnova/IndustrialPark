@@ -10,7 +10,6 @@ public class ConstantBuffer<T> : IDisposable where T : unmanaged
 {
     private readonly Device _device;
     private Buffer _buffer;
-    private DataStream _dataStream;
     private readonly int _dataSize;
 
     public Buffer Buffer
@@ -18,39 +17,45 @@ public class ConstantBuffer<T> : IDisposable where T : unmanaged
         get { return _buffer; }
     }
 
+    internal static BufferDescription CreateBufferDescription(int dataSize)
+    {
+        int bufferSize = (dataSize + 15) & ~15;
+        return new BufferDescription
+        {
+            Usage = ResourceUsage.Dynamic,
+            BindFlags = BindFlags.ConstantBuffer,
+            SizeInBytes = bufferSize,
+            CpuAccessFlags = CpuAccessFlags.Write,
+            OptionFlags = ResourceOptionFlags.None,
+            StructureByteStride = 0
+        };
+    }
+
     public ConstantBuffer(Device device)
     {
         _device = device;
-
         _dataSize = Unsafe.SizeOf<T>();
-        int bufferSize = (_dataSize + 15) & ~15;
-
-        _buffer = new Buffer(device, new BufferDescription
-        {
-            Usage = ResourceUsage.Default,
-            BindFlags = BindFlags.ConstantBuffer,
-            SizeInBytes = bufferSize,
-            CpuAccessFlags = CpuAccessFlags.None,
-            OptionFlags = ResourceOptionFlags.None,
-            StructureByteStride = 0
-        });
-
-        _dataStream = new DataStream(bufferSize, true, true);
+        _buffer = new Buffer(device, CreateBufferDescription(_dataSize));
     }
 
     public void UpdateValue(in T value)
     {
-        ObjectDisposedException.ThrowIf(_buffer == null || _dataStream == null, this);
+        ObjectDisposedException.ThrowIf(_buffer == null, this);
 
-        Utilities.Write(_dataStream.DataPointer, ref Unsafe.AsRef(in value));
-
-        var dataBox = new DataBox(_dataStream.DataPointer, 0, 0);
-        _device.ImmediateContext.UpdateSubresource(dataBox, _buffer, 0);
+        var context = _device.ImmediateContext;
+        DataBox dataBox = context.MapSubresource(_buffer, 0, MapMode.WriteDiscard, MapFlags.None);
+        try
+        {
+            Utilities.Write(dataBox.DataPointer, ref Unsafe.AsRef(in value));
+        }
+        finally
+        {
+            context.UnmapSubresource(_buffer, 0);
+        }
     }
 
     public void Dispose()
     {
-        Utilities.Dispose(ref _dataStream);
         Utilities.Dispose(ref _buffer);
     }
 }
