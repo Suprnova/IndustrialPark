@@ -176,18 +176,15 @@ public sealed class LegacyAssetVisibilityRegistry : IAssetVisibilityRegistry
 
     public bool IsHidden(AssetKind assetKind)
     {
-        if (!accessors.TryGetValue(assetKind, out var accessor))
-            throw new KeyNotFoundException($"Asset kind '{assetKind}' is not registered in the visibility registry.");
-        return accessor.GetHidden();
+        return accessors.TryGetValue(assetKind, out var accessor) && accessor.GetHidden();
     }
 
     public bool IsVisible(AssetKind assetKind) => !IsHidden(assetKind);
 
     public void SetHidden(AssetKind assetKind, bool hidden)
     {
-        if (!accessors.TryGetValue(assetKind, out var accessor))
-            throw new KeyNotFoundException($"Asset kind '{assetKind}' is not registered in the visibility registry.");
-        accessor.SetHidden(hidden);
+        if (accessors.TryGetValue(assetKind, out var accessor))
+            accessor.SetHidden(hidden);
     }
 
     public void SetVisible(AssetKind assetKind, bool visible) => SetHidden(assetKind, !visible);
@@ -195,7 +192,7 @@ public sealed class LegacyAssetVisibilityRegistry : IAssetVisibilityRegistry
     public bool ToggleHidden(AssetKind assetKind)
     {
         if (!accessors.TryGetValue(assetKind, out var accessor))
-            throw new KeyNotFoundException($"Asset kind '{assetKind}' is not registered in the visibility registry.");
+            return false;
         bool nextHidden = !accessor.GetHidden();
         accessor.SetHidden(nextHidden);
         return nextHidden;
