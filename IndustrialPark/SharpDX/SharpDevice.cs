@@ -43,16 +43,9 @@ public class SharpDevice : IDisposable
 
     private PipelineStateCache _stateCache = PipelineStateCache.CreateInitial();
     private readonly IPipelineStateBinder _testBinder;
-    private readonly Func<BlendStateDescription, bool, BlendState> _blendStateFactory;
-
-    private readonly Dictionary<(bool SelectionMask, bool Enabled, BlendOperation Operation, BlendOption Source, BlendOption Destination, BlendOperation AlphaOperation, BlendOption SourceAlpha, BlendOption DestinationAlpha, ColorWriteMaskFlags WriteMask), BlendState> _blendStates = new();
-
-    private readonly Dictionary<(CullMode Cull, FillMode Fill, bool GraphicsMode), RasterizerState> _rasterStates = new();
-    private readonly Dictionary<(RasterizerState BaseState, bool GraphicsMode, bool Wireframe), RasterizerState> _overlayRasterStates = new();
+    private readonly D3D11StateCache _d3d11StateCache;
 
     public readonly record struct SamplerSettings(TextureAddressMode AddressU, TextureAddressMode AddressV);
-
-    private readonly Dictionary<(SamplerSettings Settings, bool Anisotropic, int MaximumAnisotropy), SamplerState> _samplerStates = new();
 
     /// <summary>
     /// Device
@@ -127,6 +120,7 @@ public class SharpDevice : IDisposable
     {
         Control = control ?? throw new ArgumentNullException(nameof(control));
         _debug = debug;
+        _d3d11StateCache = new D3D11StateCache();
 
         // Setup handler on resize form once for the lifetime of this SharpDevice.
         Control.Resize += OnControlResize;
@@ -209,33 +203,7 @@ public class SharpDevice : IDisposable
         Font = null;
 #endif
 
-        if (_blendStates != null)
-        {
-            foreach (var state in _blendStates.Values)
-                state?.Dispose();
-            _blendStates.Clear();
-        }
-
-        if (_samplerStates != null)
-        {
-            foreach (var state in _samplerStates.Values)
-                state?.Dispose();
-            _samplerStates.Clear();
-        }
-
-        if (_rasterStates != null)
-        {
-            foreach (var state in _rasterStates.Values)
-                state?.Dispose();
-            _rasterStates.Clear();
-        }
-
-        if (_overlayRasterStates != null)
-        {
-            foreach (var state in _overlayRasterStates.Values)
-                state?.Dispose();
-            _overlayRasterStates.Clear();
-        }
+        _d3d11StateCache?.Dispose();
 
         Utilities.Dispose(ref _defaultDepthState);
         Utilities.Dispose(ref _noDepthState);
@@ -297,7 +265,7 @@ public class SharpDevice : IDisposable
         Func<BlendStateDescription, bool, BlendState> blendStateFactory = null)
     {
         _testBinder = testBinder;
-        _blendStateFactory = blendStateFactory;
+        _d3d11StateCache = new D3D11StateCache(blendStateFactory);
 
         _defaultBlendState = defaultBlendState;
         _alphaBlendState = alphaBlendState;
@@ -318,22 +286,16 @@ public class SharpDevice : IDisposable
     internal BlendState CurrentBlendState => _blendState;
     internal DepthStencilState CurrentDepthState => _depthState;
     internal RasterizerState CurrentRasterState => _rasterState;
-    internal int CachedBlendStateCount => _blendStates.Count;
+    internal int CachedBlendStateCount => _d3d11StateCache.CachedBlendStateCount;
 
-    internal void RegisterCachedRasterState(CullMode cull, FillMode fill, bool graphicsMode, RasterizerState state)
-    {
-        _rasterStates[(cull, fill, graphicsMode)] = state;
-    }
+    internal void RegisterCachedRasterState(CullMode cull, FillMode fill, bool graphicsMode, RasterizerState state) =>
+        _d3d11StateCache.RegisterCachedRasterState(cull, fill, graphicsMode, state);
 
-    internal void RegisterCachedOverlayRasterState(RasterizerState baseState, bool graphicsMode, bool wireframe, RasterizerState overlayState)
-    {
-        _overlayRasterStates[(baseState, graphicsMode, wireframe)] = overlayState;
-    }
+    internal void RegisterCachedOverlayRasterState(RasterizerState baseState, bool graphicsMode, bool wireframe, RasterizerState overlayState) =>
+        _d3d11StateCache.RegisterCachedOverlayRasterState(baseState, graphicsMode, wireframe, overlayState);
 
-    internal void RegisterCachedSamplerState(SamplerSettings settings, bool anisotropic, int maximumAnisotropy, SamplerState state)
-    {
-        _samplerStates[(settings, anisotropic, maximumAnisotropy)] = state;
-    }
+    internal void RegisterCachedSamplerState(SamplerSettings settings, bool anisotropic, int maximumAnisotropy, SamplerState state) =>
+        _d3d11StateCache.RegisterCachedSamplerState(settings, anisotropic, maximumAnisotropy, state);
 
     private void InitializeDepthStates()
     {
@@ -565,45 +527,13 @@ public class SharpDevice : IDisposable
     /// </summary>
     public void ApplyRasterState()
     {
-        var key = (currentCullMode, currentFillMode, currentMode);
-
-        if (!_rasterStates.TryGetValue(key, out var state))
-        {
-            state = new RasterizerState(Device, new RasterizerStateDescription()
-            {
-                CullMode = currentCullMode,
-                FillMode = currentFillMode,
-                IsFrontCounterClockwise = true,
-                DepthBias = 0,
-                DepthBiasClamp = 0,
-                IsAntialiasedLineEnabled = currentMode,
-                SlopeScaledDepthBias = 0,
-                IsDepthClipEnabled = currentMode,
-                IsScissorEnabled = false,
-                IsMultisampleEnabled = currentMode
-            });
-
-            _rasterStates.Add(key, state);
-        }
-
-        _rasterState = state;
+        _rasterState = _d3d11StateCache.GetOrCreateRasterState(Device, currentCullMode, currentFillMode, currentMode);
         SetRasterizerState(_rasterState);
     }
 
     public void DrawOverlayMesh(SharpMesh mesh, bool wireframe)
     {
-        var key = (_rasterState, currentMode, wireframe);
-        if (!_overlayRasterStates.TryGetValue(key, out var overlayState))
-        {
-            var description = _rasterState.Description;
-            if (wireframe)
-                description.FillMode = FillMode.Wireframe;
-            description.DepthBias = -8;
-            description.SlopeScaledDepthBias = -0.1f;
-            description.DepthBiasClamp = -0.0001f;
-            overlayState = new RasterizerState(Device, description);
-            _overlayRasterStates.Add(key, overlayState);
-        }
+        var overlayState = _d3d11StateCache.GetOrCreateOverlayRasterState(Device, _rasterState, currentMode, wireframe);
 
         try
         {
@@ -685,34 +615,8 @@ public class SharpDevice : IDisposable
     /// </summary>
     public bool SelectionMaskMode { get; set; }
 
-    private BlendState CreateBlendState(BlendStateDescription description, bool selectionMaskMode)
-    {
-        if (selectionMaskMode)
-        {
-            // A mask pixel counts as selected if any channel is non-zero, and it must mean "this pixel is visible", which depends on the blend mode:
-            // an opaque or additive blend shows the pixel even if its texture alpha is 0 (some models use alpha for other data).
-            // Shaders discard pixels where all channels are zero, so accumulating the raw output marks every drawn pixel,
-            // while alpha-driven blends only add colour weighted by alpha, so fully transparent texels stay out of the mask.
-            var target = description.RenderTarget[0];
-            var source = target.IsBlendEnabled ? target.SourceBlend : BlendOption.One;
-            bool usesSourceAlpha = source == BlendOption.SourceAlpha || source == BlendOption.SourceAlphaSaturate;
-
-            target.IsBlendEnabled = true;
-            target.BlendOperation = BlendOperation.Add;
-            target.AlphaBlendOperation = BlendOperation.Add;
-            target.SourceBlend = source == BlendOption.Zero ? BlendOption.Zero : usesSourceAlpha ? BlendOption.SourceAlpha : BlendOption.One;
-            target.SourceAlphaBlend = source == BlendOption.Zero ? BlendOption.Zero : BlendOption.One;
-            target.DestinationBlend = BlendOption.One;
-            target.DestinationAlphaBlend = BlendOption.One;
-            target.RenderTargetWriteMask = ColorWriteMaskFlags.All;
-            description.RenderTarget[0] = target;
-        }
-
-        if (_blendStateFactory != null)
-            return _blendStateFactory(description, selectionMaskMode);
-
-        return new BlendState(Device, description);
-    }
+    private BlendState CreateBlendState(BlendStateDescription description, bool selectionMaskMode) =>
+        _d3d11StateCache.CreateBlendState(Device, description, selectionMaskMode);
 
     public void SetDefaultBlendState()
     {
@@ -721,51 +625,8 @@ public class SharpDevice : IDisposable
 
     public void SetBlend(BlendOperation operation, BlendOption source, BlendOption destination, bool blendAlpha = false)
     {
-        var sourceAlpha = blendAlpha ? AlphaBlendOption(source) : BlendOption.One;
-        var destinationAlpha = blendAlpha ? AlphaBlendOption(destination) : BlendOption.Zero;
-
-        var key = (
-            SelectionMaskMode,
-            true,
-            operation,
-            source,
-            destination,
-            BlendOperation.Add,
-            sourceAlpha,
-            destinationAlpha,
-            ColorWriteMaskFlags.All
-        );
-
-        if (!_blendStates.TryGetValue(key, out var state))
-        {
-            var description = BlendStateDescription.Default();
-            var target = description.RenderTarget[0];
-
-            target.BlendOperation = operation;
-            target.SourceBlend = source;
-            target.DestinationBlend = destination;
-            target.IsBlendEnabled = true;
-            target.SourceAlphaBlend = sourceAlpha;
-            target.DestinationAlphaBlend = destinationAlpha;
-
-            description.RenderTarget[0] = target;
-
-            state = CreateBlendState(description, SelectionMaskMode);
-            _blendStates.Add(key, state);
-        }
-
-        _blendState = state;
+        _blendState = _d3d11StateCache.GetOrCreateBlendState(Device, SelectionMaskMode, operation, source, destination, blendAlpha);
     }
-
-    private static BlendOption AlphaBlendOption(BlendOption option) => option switch
-    {
-        BlendOption.SourceColor => BlendOption.SourceAlpha,
-        BlendOption.InverseSourceColor => BlendOption.InverseSourceAlpha,
-        BlendOption.DestinationColor => BlendOption.DestinationAlpha,
-        BlendOption.InverseDestinationColor => BlendOption.InverseDestinationAlpha,
-        BlendOption.SourceAlphaSaturate => BlendOption.One,
-        _ => option
-    };
 
     public void SetBlendStateAlphaBlend()
     {
@@ -834,31 +695,8 @@ public class SharpDevice : IDisposable
         SetPixelSampler(slot, sampler);
     }
 
-    private SamplerState GetOrCreateSamplerState(SamplerSettings settings, bool anisotropic, int maximumAnisotropy)
-    {
-        var key = (settings, anisotropic, maximumAnisotropy);
-        if (!_samplerStates.TryGetValue(key, out SamplerState sampler))
-        {
-            var description = new SamplerStateDescription()
-            {
-                Filter = anisotropic ? Filter.Anisotropic : Filter.MinMagMipLinear,
-                AddressU = settings.AddressU,
-                AddressV = settings.AddressV,
-                AddressW = TextureAddressMode.Wrap,
-                MipLodBias = 0,
-                MaximumAnisotropy = maximumAnisotropy,
-                ComparisonFunction = Comparison.Never,
-                BorderColor = Color4.Black,
-                MinimumLod = 0,
-                MaximumLod = float.MaxValue
-            };
-
-            sampler = new SamplerState(Device, description);
-            _samplerStates.Add(key, sampler);
-        }
-
-        return sampler;
-    }
+    private SamplerState GetOrCreateSamplerState(SamplerSettings settings, bool anisotropic, int maximumAnisotropy) =>
+        _d3d11StateCache.GetOrCreateSamplerState(Device, settings, anisotropic, maximumAnisotropy);
 
     /// <summary>
     /// Set current states inside context

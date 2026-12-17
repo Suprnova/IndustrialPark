@@ -108,10 +108,9 @@ public class PickingMathAndPruningTests
 
     private static SharpRenderer CreateHeadlessSharpRenderer(float farPlane = 100f, bool isDrawingUI = false, AssetRenderer assets = null)
     {
-        var renderer = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
+        var renderer = new SharpRenderer(assets ?? new AssetRenderer());
         renderer.Camera = new SharpCamera { FarPlane = farPlane };
         renderer.isDrawingUI = isDrawingUI;
-        renderer.Assets = assets ?? new AssetRenderer();
 
         // Standard UI quad geometry matching SharpRenderer.CreatePlaneMesh()
         renderer.planeVertices =

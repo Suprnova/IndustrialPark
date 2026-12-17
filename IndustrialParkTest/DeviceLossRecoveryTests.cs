@@ -286,7 +286,7 @@ public class DeviceLossRecoveryTests
     [Fact]
     public void SharpRenderer_RecoveryTransitions_SupportManualResetAndOverride()
     {
-        var renderer = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
+        var renderer = new SharpRenderer();
         var stateHistory = new List<DeviceRecoverySnapshot>();
         renderer.RecoveryStateChanged += stateHistory.Add;
 
@@ -377,7 +377,7 @@ public class DeviceLossRecoveryTests
         var lifecycleAsset = new FakeLifecycleRenderableAsset { assetID = 0x1001u };
         var setupDisposeAsset = new FakeSetupAndDisposeRenderableAsset { assetID = 0x1002u };
 
-        var renderer = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
+        var renderer = new SharpRenderer();
         var assetRenderer = new AssetRenderer();
         assetRenderer.AddToRenderableAssets(lifecycleAsset);
         assetRenderer.AddToRenderableAssets(setupDisposeAsset);

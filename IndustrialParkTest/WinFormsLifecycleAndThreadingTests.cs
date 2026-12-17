@@ -164,7 +164,7 @@ public class WinFormsLifecycleAndThreadingTests
             var previousMainForm = Program.MainForm;
             try
             {
-                var renderer = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
+                var renderer = new SharpRenderer();
                 renderer.Camera = new SharpCamera();
                 renderer.Camera.Reset();
                 Program.Renderer = renderer;

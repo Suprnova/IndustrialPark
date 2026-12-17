@@ -112,7 +112,7 @@ public class JspAndModelOptimizationTests
         Assert.False(data1.Equals((object)data2));
         Assert.False(data1.Equals((object)null));
 
-        var renderer = CreateStub<SharpRenderer>();
+        var renderer = new SharpRenderer();
         var uploads = new List<JspObjectRenderData>();
 
         Assert.True(renderer.TryUpdateJspObjectBuffer(in data1, uploads.Add));

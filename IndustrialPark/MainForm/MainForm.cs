@@ -229,6 +229,7 @@ public partial class MainForm : Form, IViewportHost
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         StopAndDisposeRenderer();
+        SoundUtility_vgmstream.Dispose();
         base.OnFormClosed(e);
     }
 
@@ -882,7 +883,7 @@ public partial class MainForm : Form, IViewportHost
             return;
 
         string outputFolder = a.SelectedPath;
-        ArchiveIoOutcome<(string[] TextureNames, List<string> Warnings)> sceneOutcome = await ioCoordinator.RunAsync(
+        ArchiveIoOutcome<SceneExportResult> sceneOutcome = await ioCoordinator.RunAsync(
             "Export Scene",
             (progress, ct) => Task.FromResult(
                 Program.Renderer.Assets.ExportScene(outputFolder, format, textureExtension, progress, ct)),

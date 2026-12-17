@@ -188,7 +188,7 @@ public class RenderLoopPolicyTests
     [Fact]
     public void SharpRenderer_HandleDeviceLoss_IsIdempotentAndNotifiesOnce()
     {
-        var renderer = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
+        var renderer = new SharpRenderer();
         var notifications = new List<DxgiDeviceLossKind>();
         renderer.DeviceLost += notifications.Add;
 
