@@ -1,4 +1,3 @@
-﻿using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Assets;
 using SharpDX;
 using System.Collections.Generic;
@@ -67,29 +66,34 @@ public static class AssetTransformer
         }
     }
 
-    public static void DropAssets(SharpRenderer renderer, List<IClickableAsset> assets)
+    public static void DropAssets(IRaycastProvider raycastProvider, IUndoTransactionHost undoHost, List<IClickableAsset> assets)
     {
-        var beganTransaction = new HashSet<ArchiveEditor>();
+        var beganTransaction = new HashSet<object>();
 
-        foreach (var asset in assets.OrderBy(a => (float)a.PositionY))
+        try
         {
-            if (asset is AssetTRIG || asset is AssetVOLU)
-                continue;
+            foreach (var asset in assets.OrderBy(a => (float)a.PositionY))
+            {
+                if (asset is AssetTRIG || asset is AssetVOLU)
+                    continue;
 
-            var position = renderer.Assets.GetRayIntersectionPosition(renderer,
-                new Ray(new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ), new Vector3(0f, -1f, 0f)),
-                asset.assetID);
+                var position = raycastProvider.GetRayIntersectionPosition(
+                    new Ray(new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ), new Vector3(0f, -1f, 0f)),
+                    asset.assetID);
 
-            asset.PositionY = position.Y;
+                asset.PositionY = position.Y;
 
-            var assetasset = (Asset)asset;
-            var ae = Program.ArchiveManager.ArchiveEditorContainingAsset(assetasset);
-            if (beganTransaction.Add(ae))
-                ae.BeginTransaction();
-            assetasset.InvokePropertyChanged(false);
+                var assetasset = (Asset)asset;
+                var owner = undoHost?.GetTransactionOwner(assetasset);
+                if (owner != null && beganTransaction.Add(owner))
+                    undoHost.BeginTransaction(owner);
+                assetasset.InvokePropertyChanged(false);
+            }
         }
-
-        foreach (var ae in beganTransaction)
-            ae.EndTransaction();
+        finally
+        {
+            foreach (var owner in beganTransaction)
+                undoHost.EndTransaction(owner);
+        }
     }
 }

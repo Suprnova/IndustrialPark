@@ -77,42 +77,8 @@ namespace IndustrialPark.ArchiveEditors
         /// <param name="type"></param>
         /// <param name="ver"></param>
         /// <returns></returns>
-        public static bool IsVersionMismatch(Platform platform, GameVersion game, AssetType type, RWVersion? ver)
-        {
-            if (ver == null || ver == RWVersion.Undefined) return false;
-
-            if (type == AssetType.Texture || type == AssetType.StreamingTexture)
-            {
-                switch (platform)
-                {
-                    case Platform.GameCube when game >= GameVersion.Incredibles && ver < (3, 5):
-                    case Platform.GameCube when game == GameVersion.BFBB && !ver.Value.InRange((3, 4, 0, 3), (3, 5)):
-                    case Platform.GameCube when game == GameVersion.N100F && ver != (3, 3, 0, 2):
-                    case Platform.PlayStation2 when game == GameVersion.N100F && ver != (3, 1):
-                    case Platform.PlayStation2 when game == GameVersion.ROTU && ver < (3, 7, 0, 2):
-                    case Platform.PlayStation2 when game >= GameVersion.BFBB && game < GameVersion.ROTU && ver != (3, 5):
-                    case Platform.Xbox when game == GameVersion.N100F && ver != (3, 4, 0, 5):
-                    case Platform.Xbox when game == GameVersion.BFBB && ver != (3, 5):
-                    case Platform.Xbox when game >= GameVersion.Incredibles && ver < (3, 5):
-                        return true;
-                    default:
-                        return false;
-                }
-            }
-            else if (type == AssetType.Model || type == AssetType.JSP)
-            {
-                switch (platform)
-                {
-                    case Platform.GameCube when game >= GameVersion.Incredibles && ver < (3, 5):
-                    case Platform.GameCube when game == GameVersion.BFBB && !ver.Value.InRange((3, 4, 0, 2), (3, 5)):
-                        return true;
-                    default:
-                        return false; // Havent tested everything else
-                }
-            }
-            return false;
-
-        }
+        public static bool IsVersionMismatch(Platform platform, GameVersion game, AssetType type, RWVersion? ver) =>
+            IndustrialPark.Archives.RwVersionUtility.IsVersionMismatch(platform, game, type, ver);
 
     }
 }

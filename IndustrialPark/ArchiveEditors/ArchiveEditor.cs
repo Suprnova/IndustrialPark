@@ -109,7 +109,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
         defaultColor = textBoxFindAsset.BackColor;
 
-        AssetFactoryService.PopulateTemplateMenusAt(addTemplateToolStripMenuItem, TemplateToolStripMenuItem_Click, false);
+        TemplateMenuBuilder.PopulateTemplateMenusAt(addTemplateToolStripMenuItem, TemplateToolStripMenuItem_Click, false);
 
         comboBoxLayers.SelectedIndexChanged += (s, e) => ToolbarStateChanged?.Invoke(this);
         checkBoxTemplateFocus.CheckedChanged += (s, e) => ToolbarStateChanged?.Invoke(this);
@@ -316,7 +316,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
                 getNewArchive.Value.fileDate,
                 getNewArchive.Value.dateString,
                 getNewArchive.Value.autoLayers,
-                getNewArchive.Value.addDefaultAssets
+                getNewArchive.Value.addDefaultAssets,
+                host: WinFormsArchiveHost.Instance
             );
 
             historyManager?.Dispose();
@@ -1541,7 +1542,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         TransactionBegin += () => Program.UndoBuffer.BeginTransaction(this);
         TransactionEnd += () => Program.UndoBuffer.EndTransaction(this);
 
-        archive.Subscriber.SetupUndoBuffer(this, Program.UndoBuffer);
+        archive.Subscriber.SetupUndoBuffer(this, WinFormsArchiveHost.Instance.Undo);
         Program.ArchiveManager.NotifyAssetReferencesChanged();
     }
 
@@ -1751,7 +1752,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
                 KnownPlatform = knownPlatform,
                 ResolveUnknownGame = ChooseGame.GetGame,
                 ResolveUnknownPlatform = ChoosePlatformDialog.GetPlatform,
-                ProgressBar = progressBar
+                ProgressBar = progressBar,
+                Host = WinFormsArchiveHost.Instance
             });
 
             if (openResult.VersionMismatchWarning is { } mismatch)
@@ -1959,18 +1961,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         toolStripStatusLabelFileSize.Text = ConvertSize((int)filesizeBytes);
     }
 
-    public static string ConvertSize(int size)
-    {
-        if (size <= 1024)
-            return $"{size} B";
-
-        string[] name = new string[] { "B", "KiB", "MiB", "GiB" };
-
-        double i = Math.Floor(Math.Log(size, 1024));
-        double s = Math.Round(size / Math.Pow(1024, i), 2);
-
-        return $"{s} {name[(int)i]}";
-    }
+    public static string ConvertSize(int size) => ArchiveSizeFormatter.FormatSize(size);
 
     internal void SetMenuItemsEnabled()
     {

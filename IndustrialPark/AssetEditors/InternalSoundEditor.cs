@@ -437,15 +437,8 @@ namespace IndustrialPark.ArchiveEditors
             SoundUtility_vgmstream.StopSound();
         }
 
-        public static void VagHeaderToLittleEndian(ref byte[] data)
-        {
-            if (BitConverter.ToInt32(data, 4) > 32)
-            {
-                Array.Reverse(data, 4, 4);
-                Array.Reverse(data, 12, 4);
-                Array.Reverse(data, 16, 4);
-            }
-        }
+        public static void VagHeaderToLittleEndian(ref byte[] data) =>
+            VagUtility.VagHeaderToLittleEndian(ref data);
 
         private void checkBox1_CheckedChanged(object sender, EventArgs e)
         {

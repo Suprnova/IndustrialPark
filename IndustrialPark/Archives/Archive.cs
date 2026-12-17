@@ -4,7 +4,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Windows.Forms;
 
 namespace IndustrialPark.Archives;
 
@@ -18,6 +17,7 @@ public class Archive
     public readonly ArchiveTransformer Transformer;
     public readonly SoundManager SoundManager;
     public readonly TableAssetManager TableManager;
+    public IArchiveHost Host { get; }
 
     public GameVersion Game => session.Game;
     public Platform Platform => session.Platform;
@@ -34,14 +34,17 @@ public class Archive
         string dateString,
         bool autoLayers,
         bool addDefaultAssets,
-        bool subscriptions = true)
+        bool subscriptions = true,
+        IArchiveHost host = null)
     {
+        Host = host ?? (subscriptions ? ArchiveHostDefaults.Current : HeadlessArchiveHost.Instance);
+
         session = new ArchiveSession(platform, game, fileDate, dateString);
         assetRepository = new AssetRepository();
         layerRepository = new LayerRepository(autoLayers);
 
-        Subscriber = new ArchiveSubscriber(this, session, assetRepository, layerRepository);
-        Transformer = new ArchiveTransformer(session, assetRepository, layerRepository);
+        Subscriber = new ArchiveSubscriber(this, session, assetRepository, layerRepository, Host);
+        Transformer = new ArchiveTransformer(session, assetRepository, layerRepository, Host);
         SoundManager = new SoundManager(session, assetRepository, layerRepository);
         TableManager = new TableAssetManager(session, assetRepository, layerRepository);
 
@@ -116,7 +119,7 @@ public class Archive
         options.OnAssetCountKnown?.Invoke(assetCount);
         options.ProgressBar?.SetProgressBar(0, assetCount, 1);
 
-        var context = new ArchiveLoadContext(container, path, options.Subscriptions, options.ProgressBar);
+        var context = new ArchiveLoadContext(container, path, options.Subscriptions, options.ProgressBar, options.Host);
         var archive = factory(context, out List<AssetError> errors);
 
         return new ArchiveOpenResult
@@ -155,7 +158,7 @@ public class Archive
     }
 
     protected Archive(ArchiveLoadContext context, out List<AssetError> errors)
-        : this(context.Container, context.FilePath, context.Subscriptions, out errors, context.ProgressBar)
+        : this(context.Container, context.FilePath, context.Subscriptions, out errors, context.ProgressBar, context.Host)
     {
     }
 
@@ -165,8 +168,11 @@ public class Archive
         string fileName,
         bool subscriptions,
         out List<AssetError> errors,
-        IProgressBar progressBar = null)
+        IProgressBar progressBar = null,
+        IArchiveHost host = null)
     {
+        Host = host ?? (subscriptions ? ArchiveHostDefaults.Current : HeadlessArchiveHost.Instance);
+
         var game = container.Game
             ?? throw new InvalidDataException($"Unable to determine game for archive: {fileName}");
         var platform = container.Platform
@@ -175,8 +181,8 @@ public class Archive
         layerRepository = new LayerRepository(container.Layers, i => container.Hipb?.GetLayerName(i));
         assetRepository = new AssetRepository();
 
-        Subscriber = new ArchiveSubscriber(this, session, assetRepository, layerRepository);
-        Transformer = new ArchiveTransformer(session, assetRepository, layerRepository);
+        Subscriber = new ArchiveSubscriber(this, session, assetRepository, layerRepository, Host);
+        Transformer = new ArchiveTransformer(session, assetRepository, layerRepository, Host);
         SoundManager = new SoundManager(session, assetRepository, layerRepository);
         TableManager = new TableAssetManager(session, assetRepository, layerRepository);
 
@@ -189,8 +195,8 @@ public class Archive
         foreach (var record in container.Assets)
             recordDictionary[record.AssetID] = record;
 
-        var textureManager = subscriptions ? Program.TextureManager : null;
-        textureManager?.BeginTextureUpdates();
+        var displaySink = subscriptions ? Host.Display : null;
+        displaySink?.BeginTextureUpdates();
         try
         {
             for (int i = 0; i < layerRepository.LayerCount; i++)
@@ -210,7 +216,7 @@ public class Archive
         }
         finally
         {
-            textureManager?.EndTextureUpdates();
+            displaySink?.EndTextureUpdates();
         }
 
         // TODO: fix this bad code
@@ -219,7 +225,7 @@ public class Archive
             var ni = jspinfo.SetJspAssets(GetJspAssets(jspinfo));
             if (subscriptions)
                 foreach (var (jspAssetID, nodeInfo) in ni)
-                    Program.Renderer.Assets.AddToJspNodeInfos(jspAssetID, nodeInfo);
+                    Host.Display.AddToJspNodeInfos(jspAssetID, nodeInfo);
         }
 
         if ((container.Hipb?.HasNoLayers ?? 0) != 0)
@@ -273,7 +279,7 @@ public class Archive
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message);
+            Host.Prompts.ShowMessage(ex.Message);
         }
     }
 
@@ -349,7 +355,7 @@ public class Archive
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Unable to import asset [{current.AssetID:X8}] {current.AssetName}: {ex.Message}");
+                Host.Prompts.ShowMessage($"Unable to import asset [{current.AssetID:X8}] {current.AssetName}: {ex.Message}");
             }
         }
 
@@ -387,7 +393,7 @@ public class Archive
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Unable to add asset [{asset.assetID:X8}] {asset.assetName}: {ex.Message}");
+                Host.Prompts.ShowMessage($"Unable to add asset [{asset.assetID:X8}] {asset.assetName}: {ex.Message}");
             }
         }
 
@@ -398,14 +404,14 @@ public class Archive
             {
                 if ((asset.game >= GameVersion.Incredibles && Game == GameVersion.BFBB) || (asset.game == GameVersion.BFBB && Game >= GameVersion.Incredibles))
                 {
-                    if (MessageBox.Show("The JSPINFO asset you are about to paste might not be compatible with the destination game if using native data, but can be converted. Convert?",
-                        $"JSPINFO: Convert to {(Game == GameVersion.BFBB ? "Legacy" : "Newer")} Format", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                    if (Host.Prompts.Confirm("The JSPINFO asset you are about to paste might not be compatible with the destination game if using native data, but can be converted. Convert?",
+                        $"JSPINFO: Convert to {(Game == GameVersion.BFBB ? "Legacy" : "Newer")} Format", ArchivePromptIcon.Question))
                     {
                         if (jspInfo.JSP_AssetIDs.Length != jspInfo.JSP_AssetIDs.Sum(u => ContainsAsset(u) ? 1 : 0))
                         {
-                            MessageBox.Show("One or more of the JSP assets referenced by this JSPINFO asset is missing from the archive. " +
+                            Host.Prompts.ShowMessage("One or more of the JSP assets referenced by this JSPINFO asset is missing from the archive. " +
                                 "In order to convert the JSPINFO asset, please make sure all of the specified JSP AssetIDs exists in the target archive.", "JSPINFO: Cannot find JSP assets",
-                                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                                ArchivePromptIcon.Warning);
                             continue;
                         }
 
@@ -418,7 +424,7 @@ public class Archive
                         }
                         catch (Exception ex)
                         {
-                            MessageBox.Show($"There was an error converting the JSPINFO asset [{jspInfo.assetID:X8}] {jspInfo.assetName}: {ex.Message}", "JSPINFO: Conversion Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                            Host.Prompts.ShowMessage($"There was an error converting the JSPINFO asset [{jspInfo.assetID:X8}] {jspInfo.assetName}: {ex.Message}", "JSPINFO: Conversion Error", ArchivePromptIcon.Error);
                         }
                     }
                 }
@@ -477,7 +483,7 @@ public class Archive
         }
         catch (Exception e)
         {
-            MessageBox.Show($"There was an error performing the asset property change operation: {e.Message}");
+            Host.Prompts.ShowMessage($"There was an error performing the asset property change operation: {e.Message}");
         }
     }
 
@@ -545,10 +551,10 @@ public class Archive
         {
             if (ContainsAsset(asset.assetID))
             {
-                var result = forceOverwrite ? DialogResult.Yes :
-                MessageBox.Show($"Asset [{asset.assetID:X8}] {asset.assetName} already present in archive. Do you wish to overwrite it?", "Warning", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                bool shouldOverwrite = forceOverwrite ||
+                    Host.Prompts.Confirm($"Asset [{asset.assetID:X8}] {asset.assetName} already present in archive. Do you wish to overwrite it?", "Warning", ArchivePromptIcon.Warning);
 
-                if (result == DialogResult.Yes)
+                if (shouldOverwrite)
                     RemoveAsset(asset.assetID, true);
                 else
                     continue;
@@ -562,7 +568,7 @@ public class Archive
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Host.Prompts.ShowMessage(ex.Message, "Error", ArchivePromptIcon.Error);
             }
         }
 

@@ -173,7 +173,10 @@ public class ArchiveEditorManager
     {
         try
         {
-            AssetTransformer.DropAssets(Program.Renderer, [.. ArchiveEditors.SelectMany(ae => ae.SelectedAssets.OfType<IClickableAsset>())]);
+            AssetTransformer.DropAssets(
+                WinFormsArchiveHost.Instance.Raycast,
+                WinFormsArchiveHost.Instance.Undo,
+                [.. ArchiveEditors.SelectMany(ae => ae.SelectedAssets.OfType<IClickableAsset>())]);
         }
         catch (Exception ex)
         {

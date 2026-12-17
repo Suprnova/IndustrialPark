@@ -18,22 +18,34 @@ public static class TextureConverter
     private readonly record struct NamedTexture(string Name, TextureNative_0015 Native);
     private readonly record struct DecodedTexture(int Width, int Height, byte[][] Mipmaps);
 
-    public static void SetupTextureDisplay(IEnumerable<AssetRWTX> assets)
+    public static void SetupTextureDisplay(
+        IEnumerable<AssetRWTX> assets,
+        IArchiveDisplaySink displaySink = null,
+        IArchivePromptService promptService = null)
     {
-        Program.TextureManager.BeginTextureUpdates();
+        displaySink ??= ArchiveHostDefaults.Current.Display;
+        promptService ??= ArchiveHostDefaults.Current.Prompts;
+
+        displaySink.BeginTextureUpdates();
         try
         {
             foreach (var rwtx in assets)
-                EnableTextureForDisplay(rwtx);
+                EnableTextureForDisplay(rwtx, displaySink, promptService);
         }
         finally
         {
-            Program.TextureManager.EndTextureUpdates();
+            displaySink.EndTextureUpdates();
         }
     }
 
-    public static void EnableTextureForDisplay(AssetRWTX RWTX)
+    public static void EnableTextureForDisplay(
+        AssetRWTX RWTX,
+        IArchiveDisplaySink displaySink = null,
+        IArchivePromptService promptService = null)
     {
+        displaySink ??= ArchiveHostDefaults.Current.Display;
+        promptService ??= ArchiveHostDefaults.Current.Prompts;
+
         lock (locker)
         {
             try
@@ -44,12 +56,12 @@ public static class TextureConverter
                     DecodeFallback([texture], true, (_, value) => decoded = value);
                 if (!decoded.HasValue)
                     throw new InvalidDataException($"Unable to decode texture '{texture.Name}'.");
-                Program.TextureManager.AddTextureMipmaps(texture.Name, texture.Native.textureNativeStruct,
+                displaySink.AddTextureMipmaps(texture.Name, texture.Native.textureNativeStruct,
                     decoded.Value.Width, decoded.Value.Height, decoded.Value.Mipmaps);
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Unable to add {RWTX.assetName} to texture display: {ex.Message}");
+                promptService.ShowMessage($"Unable to add {RWTX.assetName} to texture display: {ex.Message}");
             }
         }
     }
@@ -78,8 +90,9 @@ public static class TextureConverter
         return isRw3 ? name.Substring(0, name.Length - 4) : name;
     }
     
-    public static void ExportTXD(IEnumerable<AssetRWTX> assets, string fileName)
+    public static void ExportTXD(IEnumerable<AssetRWTX> assets, string fileName, IArchivePromptService promptService = null)
     {
+        promptService ??= ArchiveHostDefaults.Current.Prompts;
         List<TextureNative_0015> textNativeList = new List<TextureNative_0015>();
 
         int fileVersion = 0;
@@ -99,7 +112,7 @@ public static class TextureConverter
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Unable to add {asset.assetName} to TXD archive: {ex.Message}");
+                promptService.ShowMessage($"Unable to add {asset.assetName} to TXD archive: {ex.Message}");
             }
 
         TextureDictionary_0016 rws = new TextureDictionary_0016(textNativeList);

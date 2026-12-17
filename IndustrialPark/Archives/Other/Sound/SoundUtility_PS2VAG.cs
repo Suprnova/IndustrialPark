@@ -1,9 +1,9 @@
+using IndustrialPark.Archives;
 using IndustrialPark.Async;
 using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Forms;
 
 namespace IndustrialPark.SoundUtility;
 
@@ -11,28 +11,41 @@ public static class SoundUtility_PS2VAG
 {
     private static readonly SemaphoreSlim initializationLock = new(1, 1);
 
-    private static string ps2vagDir => Path.Combine(Program.ResourcesFolder, "PS2VAGTool");
-    private static string ps2vagPath => Path.Combine(ps2vagDir, "AIFF2VAG.exe");
+    private static string GetPs2VagDir(IResourcePathProvider resourcePathProvider = null) =>
+        Path.Combine((resourcePathProvider ?? ArchiveHostDefaults.Current.Resources).ResourcesFolder, "PS2VAGTool");
+
+    private static string GetPs2VagPath(IResourcePathProvider resourcePathProvider = null) =>
+        Path.Combine(GetPs2VagDir(resourcePathProvider), "AIFF2VAG.exe");
+
+    private static string ps2vagDir => GetPs2VagDir();
+    private static string ps2vagPath => GetPs2VagPath();
 
     private static readonly string ps2vagDownloadUrl = "https://github.com/eurotools/es-ps2-vag-tool/releases/latest/download/AIFF2VAG.exe";
 
-    public static bool IsInstalled() => File.Exists(ps2vagPath);
+    public static bool IsInstalled(IResourcePathProvider resourcePathProvider = null) => File.Exists(GetPs2VagPath(resourcePathProvider));
 
-    public static byte[] ConvertSoundToPS2VAG(string fileName, bool looping, int samplerate)
+    public static byte[] ConvertSoundToPS2VAG(
+        string fileName,
+        bool looping,
+        int samplerate,
+        IArchivePromptService promptService = null,
+        IResourcePathProvider resourcePathProvider = null)
     {
+        var prompts = promptService ?? ArchiveHostDefaults.Current.Prompts;
+
         try
         {
-            if (!SoundUtility_ffmpeg.InitFfmpeg())
+            if (!SoundUtility_ffmpeg.InitFfmpeg(prompts, resourcePathProvider))
                 return null;
 
-            if (!InitPS2VAG())
+            if (!InitPS2VAG(prompts, resourcePathProvider))
                 return null;
 
             return ConvertSoundToPS2VAGAsync(fileName, looping, samplerate).GetAwaiter().GetResult();
         }
         catch (Exception ex)
         {
-            MessageBox.Show("Unable to convert sound: " + ex);
+            prompts.ShowMessage("Unable to convert sound: " + ex);
             return null;
         }
     }
@@ -81,28 +94,28 @@ public static class SoundUtility_PS2VAG
         }
     }
 
-    private static bool InitPS2VAG()
+    private static bool InitPS2VAG(IArchivePromptService promptService = null, IResourcePathProvider resourcePathProvider = null)
     {
-        if (IsInstalled())
+        if (IsInstalled(resourcePathProvider))
             return true;
 
-        var result = MessageBox.Show(
+        var prompts = promptService ?? ArchiveHostDefaults.Current.Prompts;
+        var shouldDownload = prompts.Confirm(
             "PS2 VAG Tool not found. Do you wish to download it?",
             "PS2 VAG Tool not found",
-            MessageBoxButtons.YesNo,
-            MessageBoxIcon.Error);
+            ArchivePromptIcon.Error);
 
-        if (result != DialogResult.Yes)
+        if (!shouldDownload)
             return false;
 
         try
         {
             DownloadPS2VAGToolAsync().GetAwaiter().GetResult();
-            return IsInstalled();
+            return IsInstalled(resourcePathProvider);
         }
         catch (Exception ex)
         {
-            MessageBox.Show("Unable to download PS2 VAG Tool: " + ex.Message);
+            prompts.ShowMessage("Unable to download PS2 VAG Tool: " + ex.Message);
             return false;
         }
     }

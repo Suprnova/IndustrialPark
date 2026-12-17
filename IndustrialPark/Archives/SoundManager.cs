@@ -1,4 +1,3 @@
-﻿using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -67,7 +66,7 @@ public class SoundManager
                 break;
             case AssetSNDI_PS2 SNDI_P:
                 var data = sound.Data;
-                InternalSoundEditor.VagHeaderToLittleEndian(ref data);
+                VagUtility.VagHeaderToLittleEndian(ref data);
                 SNDI_P.AddEntry(data, sound.assetID, sound.assetType, out finalData);
                 sound.Data = finalData;
 

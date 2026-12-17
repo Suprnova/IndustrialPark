@@ -10,7 +10,6 @@ using System.Linq;
 using System.Media;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Forms;
 
 namespace IndustrialPark.SoundUtility;
 
@@ -21,14 +20,22 @@ public static class SoundUtility_vgmstream
     private static readonly SemaphoreSlim initializationLock = new(1, 1);
     private static readonly object playerLock = new();
 
-    private static string vgmsFolder => Path.Combine(Program.ResourcesFolder, "vgmstream");
-    private static string vgmsPath => Path.Combine(vgmsFolder, "vgmstream-cli.exe");
+    private static string GetResourcesFolder(IResourcePathProvider resourcePathProvider = null) =>
+        (resourcePathProvider ?? ArchiveHostDefaults.Current.Resources).ResourcesFolder;
+    private static string GetVgmsFolder(IResourcePathProvider resourcePathProvider = null) =>
+        Path.Combine(GetResourcesFolder(resourcePathProvider), "vgmstream");
+    private static string GetVgmsPath(IResourcePathProvider resourcePathProvider = null) =>
+        Path.Combine(GetVgmsFolder(resourcePathProvider), "vgmstream-cli.exe");
+
+    private static string resourcesFolder => GetResourcesFolder();
+    private static string vgmsFolder => GetVgmsFolder();
+    private static string vgmsPath => GetVgmsPath();
 
     private static SoundPlayer player;
     private static uint? playerSoundAssetId;
     private static MemoryStream playerStream;
 
-    public static bool IsInstalled() => File.Exists(vgmsPath);
+    public static bool IsInstalled(IResourcePathProvider resourcePathProvider = null) => File.Exists(GetVgmsPath(resourcePathProvider));
 
     public static void DownloadVgmstream()
     {
@@ -39,7 +46,7 @@ public static class SoundUtility_vgmstream
         IProgress<OperationProgress> progress = null,
         CancellationToken cancellationToken = default)
     {
-        string destZipPath = Path.Combine(Program.ResourcesFolder, $"vgmstream-win-{Guid.NewGuid():N}.zip");
+        string destZipPath = Path.Combine(resourcesFolder, $"vgmstream-win-{Guid.NewGuid():N}.zip");
 
         try
         {
@@ -55,7 +62,7 @@ public static class SoundUtility_vgmstream
             await Task.Run(() => ZipFile.ExtractToDirectory(destZipPath, vgmsFolder, overwriteFiles: true), cancellationToken)
                 .ConfigureAwait(false);
 
-            string patchPath = Path.Combine(Program.ResourcesFolder, "vgmstream_ip_fix.zip");
+            string patchPath = Path.Combine(resourcesFolder, "vgmstream_ip_fix.zip");
             if (!File.Exists(patchPath))
                 throw new FileNotFoundException("vgmstream patch archive not found.", patchPath);
 
@@ -93,22 +100,22 @@ public static class SoundUtility_vgmstream
         }
     }
 
-    private static bool InitVgmstream()
+    private static bool InitVgmstream(IArchivePromptService promptService = null, IResourcePathProvider resourcePathProvider = null)
     {
-        if (IsInstalled())
+        if (IsInstalled(resourcePathProvider))
             return true;
 
-        var result = MessageBox.Show(
+        var prompts = promptService ?? ArchiveHostDefaults.Current.Prompts;
+        var shouldDownload = prompts.Confirm(
             "vgmstream not found under /Resources/vgmstream. Do you wish to download it?",
             "vgmstream not found",
-            MessageBoxButtons.YesNo,
-            MessageBoxIcon.Error);
+            ArchivePromptIcon.Error);
 
-        if (result != DialogResult.Yes)
+        if (!shouldDownload)
             return false;
 
         DownloadVgmstream();
-        return IsInstalled();
+        return IsInstalled(resourcePathProvider);
     }
 
     public static void ConvertVgmstream(
@@ -166,11 +173,13 @@ public static class SoundUtility_vgmstream
             cancellationToken).ConfigureAwait(false);
     }
 
-    public static void ExportToFile(AssetSound asset, Archive archive, string fileName)
+    public static void ExportToFile(AssetSound asset, Archive archive, string fileName, IArchivePromptService promptService = null)
     {
+        var prompts = promptService ?? archive?.Host.Prompts ?? ArchiveHostDefaults.Current.Prompts;
+
         try
         {
-            if (!InitVgmstream())
+            if (!InitVgmstream(prompts, archive?.Host.Resources))
                 return;
 
             ExportToFileAsync(archive.GetSoundData(asset.assetID, asset.Data), fileName)
@@ -179,7 +188,7 @@ public static class SoundUtility_vgmstream
         }
         catch (Exception ex)
         {
-            MessageBox.Show(
+            prompts.ShowMessage(
                 $"Unable to export [{asset.assetID:X8}] {asset.assetName}: " + ex);
         }
     }
@@ -217,11 +226,13 @@ public static class SoundUtility_vgmstream
         }
     }
 
-    public static void PlaySound(AssetSound asset, Archive archive)
+    public static void PlaySound(AssetSound asset, Archive archive, IArchivePromptService promptService = null)
     {
+        var prompts = promptService ?? archive?.Host.Prompts ?? ArchiveHostDefaults.Current.Prompts;
+
         try
         {
-            if (!InitVgmstream())
+            if (!InitVgmstream(prompts, archive?.Host.Resources))
                 return;
 
             PlaySoundAsync(asset.assetID, archive.GetSoundData(asset.assetID, asset.Data))
@@ -230,7 +241,7 @@ public static class SoundUtility_vgmstream
         }
         catch (Exception ex)
         {
-            MessageBox.Show("Unable to play sound: " + ex);
+            prompts.ShowMessage("Unable to play sound: " + ex);
         }
     }
 
@@ -328,21 +339,23 @@ public static class SoundUtility_vgmstream
         playerStream = null;
     }
 
-    public static byte[] GenerateJawData(byte[] bytes, float multiplier)
+    public static byte[] GenerateJawData(byte[] bytes, float multiplier, IArchivePromptService promptService = null, IResourcePathProvider resourcePathProvider = null)
     {
+        var prompts = promptService ?? ArchiveHostDefaults.Current.Prompts;
+
         try
         {
-            if (!InitVgmstream())
+            if (!InitVgmstream(prompts, resourcePathProvider))
                 return null;
 
-            if (!SoundUtility_ffmpeg.InitFfmpeg())
+            if (!SoundUtility_ffmpeg.InitFfmpeg(prompts, resourcePathProvider))
                 return null;
 
             return GenerateJawDataAsync(bytes, multiplier).GetAwaiter().GetResult();
         }
         catch (Exception ex)
         {
-            MessageBox.Show("Unable to convert sound: " + ex);
+            prompts.ShowMessage("Unable to convert sound: " + ex);
             return null;
         }
     }

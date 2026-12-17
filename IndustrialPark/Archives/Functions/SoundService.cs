@@ -6,7 +6,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Forms;
 
 namespace IndustrialPark.Archives;
 
@@ -93,74 +92,70 @@ public static class SoundService
         return assets;
     }
 
-    public static bool ConfirmRequiredEncodeToolsOnUiThread(GameVersion game, Platform platform, bool compress = true)
+    public static bool ConfirmRequiredEncodeToolsOnUiThread(
+        GameVersion game,
+        Platform platform,
+        bool compress = true,
+        IArchivePromptService promptService = null)
     {
+        promptService ??= ArchiveHostDefaults.Current.Prompts;
+
         if (!SoundUtility_ffmpeg.IsInstalled())
         {
-            var result = MessageBox.Show(
+            if (!promptService.Confirm(
                 "FFmpeg was not found. Do you wish to download it?",
                 "FFmpeg not found",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question);
-            if (result != DialogResult.Yes)
+                ArchivePromptIcon.Question))
                 return false;
         }
 
         if (platform == Platform.Xbox && compress && !SoundUtility_XboxADPCM.IsInstalled())
         {
-            var result = MessageBox.Show(
+            if (!promptService.Confirm(
                 "XboxADPCM not found. Do you wish to download it?",
                 "XboxADPCM not found",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question);
-            if (result != DialogResult.Yes)
+                ArchivePromptIcon.Question))
                 return false;
         }
         else if (platform == Platform.PlayStation2 && !SoundUtility_PS2VAG.IsInstalled())
         {
-            var result = MessageBox.Show(
+            if (!promptService.Confirm(
                 "PS2 VAG Tool not found. Do you wish to download it?",
                 "PS2 VAG Tool not found",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question);
-            if (result != DialogResult.Yes)
+                ArchivePromptIcon.Question))
                 return false;
         }
         else if (platform == Platform.GameCube && game < GameVersion.Incredibles && !SoundUtility_DSP.IsInstalled())
         {
-            var result = MessageBox.Show(
+            if (!promptService.Confirm(
                 "VGAudio not found. Do you wish to download it?",
                 "VGAudio not found",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question);
-            if (result != DialogResult.Yes)
+                ArchivePromptIcon.Question))
                 return false;
         }
 
         return true;
     }
 
-    public static bool ConfirmVgmstreamToolsOnUiThread(bool includeFfmpeg = false)
+    public static bool ConfirmVgmstreamToolsOnUiThread(bool includeFfmpeg = false, IArchivePromptService promptService = null)
     {
+        promptService ??= ArchiveHostDefaults.Current.Prompts;
+
         if (!SoundUtility_vgmstream.IsInstalled())
         {
-            var result = MessageBox.Show(
+            if (!promptService.Confirm(
                 "vgmstream not found under /Resources/vgmstream. Do you wish to download it?",
                 "vgmstream not found",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question);
-            if (result != DialogResult.Yes)
+                ArchivePromptIcon.Question))
                 return false;
         }
 
         if (includeFfmpeg && !SoundUtility_ffmpeg.IsInstalled())
         {
-            var result = MessageBox.Show(
+            if (!promptService.Confirm(
                 "FFmpeg was not found. Do you wish to download it?",
                 "FFmpeg not found",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question);
-            if (result != DialogResult.Yes)
+                ArchivePromptIcon.Question))
                 return false;
         }
 

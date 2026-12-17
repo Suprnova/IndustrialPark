@@ -1,5 +1,4 @@
 using HipHopFile;
-using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Assets;
 using RenderWareFile;
 using System;
@@ -513,23 +512,29 @@ public static class AssetService
 
     public delegate bool TryGetAsset(uint u, out Asset asset);
 
-    public static IEnumerable<Asset> GetAssetsAndHierarchy(params IEnumerable<Asset> assets)
+    public static IEnumerable<Asset> GetAssetsAndHierarchy(IEnumerable<Asset> assets, IArchiveWorkspaceHost workspace = null)
     {
+        workspace ??= ArchiveHostDefaults.Current.Workspace;
         List<Asset> result = [.. assets];
 
         for (int i = 0; i < result.Count; i++)
         {
             var hierarchy = result[i].GetHierarchy();
             foreach (var u in hierarchy)
-                if (u != 0 && !result.Any(a => a.assetID == u) && Program.ArchiveManager.ArchiveEditorContainingAsset(u) is ArchiveEditor ae)
-                    result.Add(ae.archive.GetAsset(u));
+                if (u != 0 && !result.Any(a => a.assetID == u) && workspace.FindArchiveContainingAsset(u) is Archive archive)
+                    result.Add(archive.GetAsset(u));
         }
 
         return result;
     }
 
-    public static List<AssetClipboard> AssetsToClipboard(IEnumerable<Asset> assets, Platform sessionPlatform, Func<uint, byte[], byte[]> getSoundData)
+    public static List<AssetClipboard> AssetsToClipboard(
+        IEnumerable<Asset> assets,
+        Platform sessionPlatform,
+        Func<uint, byte[], byte[]> getSoundData,
+        IArchivePromptService promptService = null)
     {
+        promptService ??= ArchiveHostDefaults.Current.Prompts;
         var result = new List<AssetClipboard>();
         foreach (Asset asset in assets)
         {
@@ -543,7 +548,7 @@ public static class AssetService
                 }
                 catch (Exception e)
                 {
-                    MessageBox.Show(e.Message + " The asset will be copied as it is.");
+                    promptService.ShowMessage(e.Message + " The asset will be copied as it is.");
                 }
 
             result.Add(new AssetClipboard(record, asset is AssetJSP_INFO jspInfo ? jspInfo.JSP_AssetIDs : null, GetRWVersion(record), asset.game));
@@ -558,8 +563,10 @@ public static class AssetService
         bool replaceExisting,
         Func<uint, bool> exists,
         bool isTemplate,
-        List<AssetClipboard> clipboard)
+        List<AssetClipboard> clipboard,
+        IArchivePromptService promptService = null)
     {
+        promptService ??= ArchiveHostDefaults.Current.Prompts;
         var result = new List<Asset>();
 
         Dictionary<uint, uint> referenceUpdate = new Dictionary<uint, uint>();
@@ -570,9 +577,9 @@ public static class AssetService
         {
             AssetRecord record = clipboard[i].AHDR.ToAssetRecord();
 
-            if (IsRenderWareStream(record.AssetKind) && ChangeRWVersion.IsVersionMismatch(sessionPlatform, sessionGame, record.AssetType, clipboard[i].rwVersion))
+            if (IsRenderWareStream(record.AssetKind) && RwVersionUtility.IsVersionMismatch(sessionPlatform, sessionGame, record.AssetType, clipboard[i].rwVersion))
             {
-                var updatedData = ChangeRWVersion.ChangeVersion(record.AssetName, record.Data, ref targetVersion, ref rememberForAll);
+                var updatedData = promptService.PromptChangeRenderWareVersion(record.AssetName, record.Data, ref targetVersion, ref rememberForAll);
                 record = record with { Data = updatedData, FileSize = updatedData?.Length ?? 0 };
             }
 
@@ -661,11 +668,11 @@ public static class AssetService
         };
     }
 
-    public static List<Asset> FindWhoTargets(uint assetID) =>
-        [.. Program.ArchiveEditors.SelectMany(ae => ae.archive?.FindWhoTargets(assetID) ?? [])];
+    public static List<Asset> FindWhoTargets(uint assetID, IArchiveWorkspaceHost workspace = null) =>
+        [.. (workspace ?? ArchiveHostDefaults.Current.Workspace).OpenArchives.SelectMany(a => a?.FindWhoTargets(assetID) ?? [])];
 
-    public static bool HasWhoTargets(uint assetID) =>
-        Program.ArchiveEditors.Any(ae => ae.archive != null && ae.archive.HasWhoTargets(assetID));
+    public static bool HasWhoTargets(uint assetID, IArchiveWorkspaceHost workspace = null) =>
+        (workspace ?? ArchiveHostDefaults.Current.Workspace).OpenArchives.Any(a => a != null && a.HasWhoTargets(assetID));
 
     /// <summary>
     /// Returns boolean if <see cref="AssetKind"/> is a RenderWare binary
