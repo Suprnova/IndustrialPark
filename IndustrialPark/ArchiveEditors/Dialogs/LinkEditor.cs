@@ -280,6 +280,7 @@ namespace IndustrialPark.ArchiveEditors
         private readonly Color bgColor;
         private readonly Dictionary<TextBox, (Color ForeColor, string ToolTip)> referenceDefaults = [];
         private bool ProgramIsChangingStuff = false;
+        private UiMutationScope BeginUiMutation() => UiMutationScope.Enter(ref ProgramIsChangingStuff);
         private bool ListBoxShouldUpdate = true;
 
         private void UpdateReferenceColors()
@@ -740,25 +741,27 @@ namespace IndustrialPark.ArchiveEditors
 
         private void checkBoxHex_CheckedChanged(object sender, EventArgs e)
         {
-            ProgramIsChangingStuff = true;
+            if (listBoxLinks.SelectedIndex < 0 || listBoxLinks.SelectedItem is not Link assetEvent)
+                return;
 
-            Link assetEvent = (Link)listBoxLinks.Items[listBoxLinks.SelectedIndex];
-            if (checkBoxHex.Checked)
+            using (BeginUiMutation())
             {
-                textBox1.Text = GetAssetName(assetEvent.Parameter1);
-                textBox2.Text = GetAssetName(assetEvent.Parameter2);
-                textBox3.Text = GetAssetName(assetEvent.Parameter3);
-                textBox4.Text = GetAssetName(assetEvent.Parameter4);
-            }
-            else
-            {
-                textBox1.Text = assetEvent.FloatParameter1.ToString("0.0000");
-                textBox2.Text = assetEvent.FloatParameter2.ToString("0.0000");
-                textBox3.Text = assetEvent.FloatParameter3.ToString("0.0000");
-                textBox4.Text = assetEvent.FloatParameter4.ToString("0.0000");
+                if (checkBoxHex.Checked)
+                {
+                    textBox1.Text = GetAssetName(assetEvent.Parameter1);
+                    textBox2.Text = GetAssetName(assetEvent.Parameter2);
+                    textBox3.Text = GetAssetName(assetEvent.Parameter3);
+                    textBox4.Text = GetAssetName(assetEvent.Parameter4);
+                }
+                else
+                {
+                    textBox1.Text = assetEvent.FloatParameter1.ToString("0.0000");
+                    textBox2.Text = assetEvent.FloatParameter2.ToString("0.0000");
+                    textBox3.Text = assetEvent.FloatParameter3.ToString("0.0000");
+                    textBox4.Text = assetEvent.FloatParameter4.ToString("0.0000");
+                }
             }
 
-            ProgramIsChangingStuff = false;
             UpdateReferenceColors();
         }
 
