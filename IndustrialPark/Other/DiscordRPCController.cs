@@ -13,7 +13,7 @@ namespace IndustrialPark
 
         public static System.Windows.Forms.Timer timer1;
 
-        public static List<ArchiveEditor> archiveEditors = Program.ArchiveEditors;
+        public static List<ArchiveEditor> archiveEditors = Program.ArchiveManager?.ArchiveEditors;
 
         public static string currentArchiveEditor = string.Empty;
 
