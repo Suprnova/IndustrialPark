@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System.ComponentModel;
@@ -53,9 +53,5 @@ namespace IndustrialPark.Assets
             writer.Write(MovePoint);
             writer.Write(Unknown54);
         }
-
-        public static bool dontRender = false;
-        [Browsable(false)]
-        public override bool DontRender => dontRender;
     }
 }

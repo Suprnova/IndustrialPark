@@ -12,9 +12,9 @@ using System.Linq;
 
 namespace IndustrialPark.Assets
 {
-    public abstract class AssetRenderWareModel : AssetWithData, IDisposableAsset, ISetupableAsset
+    public abstract class AssetRenderWareModel : AssetWithData
     {
-        protected RenderWareModelFile model;
+        private bool _isNativeData;
 
         public override string AssetInfo => $"{renderWareVersion} {(IsNativeData ? "native" : "")} {base.AssetInfo}";
 
@@ -26,33 +26,10 @@ namespace IndustrialPark.Assets
         {
         }
 
-        public void Setup(SharpRenderer renderer)
-        {
-            model?.Dispose();
-            try
-            {
-                byte[] currentData = Data;
-                RWSection[] sections = ModelAsRWSections;
-                model = new RenderWareModelFile(renderer.device, sections);
-                SetupAtomicFlagsForRender(sections, currentData);
-            }
-            catch
-            {
-                model?.Dispose();
-                model = null;
-                throw;
-            }
-        }
-
-        public void Dispose()
-        {
-            model?.Dispose();
-        }
-
-        public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => model;
+        internal void SetNativeDataFlag(bool isNativeData) => _isNativeData = isNativeData;
 
         [Browsable(false)]
-        public bool IsNativeData => model != null && model.isNativeData;
+        public bool IsNativeData => _isNativeData;
 
         [Browsable(false)]
         public bool HasCollisionPLG
@@ -287,6 +264,7 @@ namespace IndustrialPark.Assets
         }
 
         protected bool[] _dontDrawMeshNumber = new bool[0];
+        internal bool[] DontDrawMeshNumber => _dontDrawMeshNumber;
         private byte[] _cachedAtomicFlagsData;
         private AtomicFlags[] _cachedAtomicFlags;
 
@@ -363,12 +341,12 @@ namespace IndustrialPark.Assets
             }
         }
 
-        internal void SetupAtomicFlagsForRender(RWSection[] sections, byte[] dataSnapshot)
+        internal void SetupAtomicFlagsForRender(RWSection[] sections, byte[] dataSnapshot, int meshCount = 0)
         {
             AtomicFlags[] flags = ExtractAtomicFlags(sections);
             _cachedAtomicFlagsData = dataSnapshot;
             _cachedAtomicFlags = flags;
-            _dontDrawMeshNumber = BuildDontDrawMeshFlags(flags, model?.meshList?.Count ?? 0);
+            _dontDrawMeshNumber = BuildDontDrawMeshFlags(flags, meshCount);
         }
 
         public void ApplyVertexColors(Func<Vector4, Vector4> getColor)

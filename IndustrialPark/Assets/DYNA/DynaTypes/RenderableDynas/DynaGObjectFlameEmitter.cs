@@ -108,12 +108,7 @@ public class DynaGObjectFlameEmitter : RenderableDynaBase
         }
     }
 
-    protected override List<Vector3> vertexSource(SharpRenderer renderer) => renderer.cubeVertices;
 
-    protected override List<RenderWareFile.Triangle> triangleSource(SharpRenderer renderer) => renderer.cubeTriangles;
 
-    public override void Draw(SharpRenderer renderer) => renderer.DrawCube(world, isSelected);
 
-    public static bool dontRender = false;
-    protected override bool DontRender => dontRender;
 }

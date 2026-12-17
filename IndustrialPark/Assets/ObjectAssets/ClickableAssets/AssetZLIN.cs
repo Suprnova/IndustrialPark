@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using Newtonsoft.Json;
 using SharpDX;
@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 namespace IndustrialPark.Assets
 {
-    public class AssetZLIN : BaseAsset, IRenderableAsset, IClickableAsset, IAssetCopyPasteTransformation
+    public class AssetZLIN : BaseAsset, IPositionableAsset, IAssetCopyPasteTransformation
     {
         private const string categoryName = "Zip Line";
         public override string AssetInfo => HexUIntTypeConverter.StringFromAssetID(Spline);
@@ -85,57 +85,6 @@ namespace IndustrialPark.Assets
 
             SerializeLinks(writer);
         }
-
-        private Matrix world;
-        private BoundingBox boundingBox;
-
-        public static bool dontRender = false;
-
-        [Browsable(false)]
-        public bool SpecialBlendMode(SharpRenderer renderer) => true;
-
-        public void CalculateTransformation(SharpRenderer renderer)
-        {
-            world = Matrix.Translation(_position);
-            CreateBoundingBox(renderer);
-        }
-
-        protected void CreateBoundingBox(SharpRenderer renderer)
-        {
-            var vertices = new Vector3[renderer.cubeVertices.Count];
-
-            for (int i = 0; i < renderer.cubeVertices.Count; i++)
-                vertices[i] = (Vector3)Vector3.Transform(renderer.cubeVertices[i] * 0.5f, world);
-
-            boundingBox = BoundingBox.FromPoints(vertices);
-        }
-
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
-        {
-            if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
-                return RenderGeometryMath.TriangleIntersection(ray, renderer.cubeTriangles, renderer.cubeVertices, world);
-            return null;
-        }
-
-        public bool ShouldDraw(SharpRenderer renderer)
-        {
-            if (isSelected)
-                return true;
-            if (dontRender)
-                return false;
-            if (isInvisible)
-                return false;
-            if (AssetMODL.renderBasedOnLodt && GetDistanceFrom(renderer.Camera.Position) > SharpRenderer.DefaultLODTDistance)
-                return false;
-
-            return renderer.frustum.Intersects(ref boundingBox);
-        }
-
-        public void Draw(SharpRenderer renderer) => renderer.DrawCube(world, isSelected);
-
-        public BoundingBox GetBoundingBox() => boundingBox;
-
-        public float GetDistanceFrom(Vector3 cameraPosition) => Vector3.Distance(cameraPosition, _position);
 
         public AssetTransformation GetTransformation() => new AssetTransformation()
         {

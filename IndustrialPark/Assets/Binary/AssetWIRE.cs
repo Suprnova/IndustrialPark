@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using SharpDX.Direct3D11;
 using System;
@@ -42,7 +42,7 @@ namespace IndustrialPark.Assets
         }
     }
 
-    public class AssetWIRE : Asset, IRenderableAsset, IDisposableAsset, ISetupableAsset
+    public class AssetWIRE : Asset
     {
         private const string categoryName = "Wireframe Model";
 
@@ -152,47 +152,5 @@ namespace IndustrialPark.Assets
             Points = vertices.ToArray();
             Lines = lines.ToArray();
         }
-
-        private SharpDX.Direct3D11.Buffer vertexBuffer;
-        private int vertexCount;
-
-        public void Setup(SharpRenderer renderer)
-        {
-            renderer.completeVertexBufferList.Remove(vertexBuffer);
-            if (vertexBuffer != null)
-                vertexBuffer.Dispose();
-            List<Vector3> lineList = new List<Vector3>();
-            foreach (Line l in Lines)
-            {
-                lineList.Add(Points[l.Vertex0]);
-                lineList.Add(Points[l.Vertex1]);
-            }
-            vertexBuffer = SharpDX.Direct3D11.Buffer.Create(renderer.device.Device, BindFlags.VertexBuffer, lineList.ToArray());
-            renderer.completeVertexBufferList.Add(vertexBuffer);
-            vertexCount = lineList.Count;
-        }
-
-        public bool ShouldDraw(SharpRenderer renderer) => isSelected;
-
-        public void Draw(SharpRenderer renderer)
-        {
-            renderer.DrawSpline(vertexBuffer, vertexCount, Matrix.Identity, Color.YellowGreen.ToVector4(), true);
-        }
-
-        public float GetDistanceFrom(Vector3 cameraPosition) => cameraPosition.Length();
-
-        public void Dispose()
-        {
-            vertexBuffer.Dispose();
-        }
-
-        public void CalculateTransformation(SharpRenderer renderer)
-        {
-        }
-
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
-
-        [Browsable(false)]
-        public bool SpecialBlendMode(SharpRenderer renderer) => false;
     }
 }

@@ -66,13 +66,8 @@ namespace IndustrialPark.Assets
             writer.Write(DamageRadius);
         }
 
-        protected override List<Vector3> vertexSource(SharpRenderer renderer) => renderer.pyramidVertices;
 
-        protected override List<RenderWareFile.Triangle> triangleSource(SharpRenderer renderer) => renderer.pyramidTriangles;
 
-        public override void Draw(SharpRenderer renderer) => renderer.DrawPyramid(world, isSelected);
 
-        public static bool dontRender = false;
-        protected override bool DontRender => dontRender;
     }
 }

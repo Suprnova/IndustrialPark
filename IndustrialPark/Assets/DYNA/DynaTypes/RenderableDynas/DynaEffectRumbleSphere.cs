@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -24,9 +24,6 @@ public class DynaEffectRumbleSphere : RenderableDynaBase
     [Category(dynaCategoryName)]
     public AssetByte OnlyOnFloor { get; set; }
 
-    public static bool dontRender = false;
-    protected override bool DontRender => dontRender;
-
     public DynaEffectRumbleSphere(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectRumbleSphericalEmitter, reader)
     {
         Rumble = reader.ReadUInt32();
@@ -49,19 +46,4 @@ public class DynaEffectRumbleSphere : RenderableDynaBase
         writer.Write(OnlyOnFloor);
         writer.Write((byte)0);
     }
-
-    protected override List<Vector3> vertexSource(SharpRenderer renderer) => renderer.sphereVertices;
-
-    protected override List<RenderWareFile.Triangle> triangleSource(SharpRenderer renderer) => renderer.sphereTriangles;
-
-    private BoundingSphere boundingSphere;
-
-    public override void CalculateTransformation(SharpRenderer renderer)
-    {
-        world = Matrix.Scaling(Radius * 2f) * Matrix.Translation(_position);
-        boundingSphere = new BoundingSphere(new Vector3(PositionX, PositionY, PositionZ), Radius);
-        boundingBox = BoundingBox.FromSphere(boundingSphere);
-    }
-
-    public override void Draw(SharpRenderer renderer) => renderer.DrawSphere(boundingSphere, isSelected, renderer.trigColor);
 }

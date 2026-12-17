@@ -94,28 +94,4 @@ public class DynaInteractionSwitchLever : RenderableRotatableDynaBase
     public override AssetSingle Pitch { get => 0; set { } }
     [Browsable(false)]
     public override AssetSingle Roll { get => 0; set { } }
-
-    public static bool dontRender = false;
-
-    protected override bool DontRender => dontRender;
-
-    protected override List<Vector3> vertexSource(SharpRenderer renderer)
-    {
-        var model = renderer.Assets.GetModelFromRenderingDictionary(Model);
-        return model?.vertexListG ?? renderer.pyramidVertices;
-    }
-
-    protected override List<RenderWareFile.Triangle> triangleSource(SharpRenderer renderer)
-    {
-        var model = renderer.Assets.GetModelFromRenderingDictionary(Model);
-        return model?.triangleList ?? renderer.pyramidTriangles;
-    }
-
-    public override void Draw(SharpRenderer renderer)
-    {
-        if (renderer.Assets.GetFromRenderingDictionary(Model) is IAssetWithModel value)
-            value.Draw(renderer, world, Vector4.One, Vector3.Zero, isSelected);
-        else
-            renderer.DrawPyramid(world, isSelected);
-    }
 }

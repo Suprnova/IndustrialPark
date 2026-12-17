@@ -197,9 +197,9 @@ namespace IndustrialPark.ArchiveEditors
 
         private void UpdateStats()
         {
-            var model = asset.GetRenderWareModelFile(Program.Renderer.Assets);
-            numVertsLabel.Text = model.vertexAmount.ToString();
-            numTrisLabel.Text = model.triangleAmount.ToString();
+            var model = Program.Renderer?.Assets?.GetModelFromRenderingDictionary(asset.assetID);
+            numVertsLabel.Text = (model?.vertexAmount ?? 0).ToString();
+            numTrisLabel.Text = (model?.triangleAmount ?? 0).ToString();
         }
     }
 }

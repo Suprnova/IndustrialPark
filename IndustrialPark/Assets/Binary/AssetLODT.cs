@@ -81,9 +81,7 @@ namespace IndustrialPark.Assets
     {
         public override string AssetInfo => $"{Entries.Length} entries";
 
-        private static readonly Dictionary<uint, float> maxDistances = new Dictionary<uint, float>();
-
-        public static float MaxDistanceTo(uint _model) => maxDistances.TryGetValue(_model, out float maxDistance) ? maxDistance : SharpRenderer.DefaultLODTDistance;
+        public static float MaxDistanceTo(uint _model) => SceneStateService.Default.GetMaxDistance(_model);
 
         private bool _isRegistered;
         private List<EntryLODT> _entries;
@@ -128,8 +126,7 @@ namespace IndustrialPark.Assets
 
         public void UpdateDictionary()
         {
-            foreach (var entry in Entries)
-                maxDistances[entry.BaseModel] = entry.MaxDistance;
+            SceneStateService.Default.RegisterLodEntries(Entries);
         }
 
         public void Dispose()
@@ -138,9 +135,7 @@ namespace IndustrialPark.Assets
                 return;
             _isRegistered = false;
 
-            foreach (var entry in Entries)
-                if (maxDistances.TryGetValue(entry.BaseModel, out var distance) && distance == entry.MaxDistance)
-                    maxDistances.Remove(entry.BaseModel);
+            SceneStateService.Default.UnregisterLodEntries(Entries);
         }
 
         public void Merge(AssetLODT asset)

@@ -58,7 +58,7 @@ public static class GizmoTransformMath
         IEnumerable<Asset> assets,
         IReadOnlySet<uint> movedAssetIDs,
         IReadOnlySet<uint> movedMarkerIDs,
-        ICollection<IRenderableAsset> destination)
+        ICollection<Asset> destination)
     {
         if (assets == null || destination == null || movedAssetIDs == null || movedAssetIDs.Count == 0)
             return;

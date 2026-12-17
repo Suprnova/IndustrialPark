@@ -1,4 +1,4 @@
-﻿using IndustrialPark.Archives;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using System.Collections.Generic;
@@ -59,17 +59,36 @@ public class NameRepository
     {
         archive.Subscriber.SubscribeToAssetAdded((asset) => {
             Add(asset.assetID, asset.assetName);
-            if (asset is IAssetWithModel iawm && asset.game >= GameVersion.Incredibles)
-                Add(new AssetID(iawm.fileNameWithoutExtension), iawm.fileNameWithoutExtension);
+            if (asset.game >= GameVersion.Incredibles && TryGetModelFileNameWithoutExtension(asset, out var alias))
+                Add(new AssetID(alias), alias);
         });
 
         archive.Subscriber.SubscribeToAssetRemoved((asset, isDisposing) => {
             if (Persistent && isDisposing)
                 return;
             Remove(asset.assetID);
-            if (asset is IAssetWithModel iawm)
-                Remove(new AssetID(iawm.fileNameWithoutExtension));
+            if (TryGetModelFileNameWithoutExtension(asset, out var alias))
+                Remove(new AssetID(alias));
         });
+    }
+
+    private static bool TryGetModelFileNameWithoutExtension(Asset asset, out string fileNameWithoutExtension)
+    {
+        switch (asset)
+        {
+            case AssetMODL modl:
+                fileNameWithoutExtension = modl.fileNameWithoutExtension;
+                return !string.IsNullOrEmpty(fileNameWithoutExtension);
+            case AssetMINF minf:
+                fileNameWithoutExtension = minf.fileNameWithoutExtension;
+                return !string.IsNullOrEmpty(fileNameWithoutExtension);
+            case IAssetWithModel iawm:
+                fileNameWithoutExtension = iawm.fileNameWithoutExtension;
+                return !string.IsNullOrEmpty(fileNameWithoutExtension);
+            default:
+                fileNameWithoutExtension = null;
+                return false;
+        }
     }
 
     public static string PathToNameRepository => Path.Combine(MainForm.PathToUserFolder, "name_repository.json");

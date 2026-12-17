@@ -52,9 +52,6 @@ namespace IndustrialPark.Assets
             FogType = reader.ReadByte();
         }
 
-        [Browsable(false)]
-        public static bool DontRender = false;
-
         public override void Serialize(EndianBinaryWriter writer)
         {
             base.Serialize(writer);

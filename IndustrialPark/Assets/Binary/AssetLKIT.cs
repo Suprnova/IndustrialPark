@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -125,10 +125,6 @@ namespace IndustrialPark.Assets
         public int Blended { get; set; }
 
         public const int MAX_DIRECTIONAL_LIGHTS = 8;
-        [Browsable(false)]
-        public static bool DontRender = false;
-        [Browsable(false)]
-        public static AssetLKIT SceneLightKit = null;
 
         public AssetLKIT(string assetName, byte[] data, Endianness endianness) : base(assetName, AssetType.LightKit)
         {

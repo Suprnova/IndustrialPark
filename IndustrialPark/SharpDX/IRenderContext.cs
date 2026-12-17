@@ -33,8 +33,6 @@ public interface IRenderContext
 
     void CalculateTransformation(IAssetRenderAdapter adapter)
     {
-        if (adapter is LegacyRenderableAssetAdapter legacy)
-            CalculateTransformation(legacy.Renderable);
     }
 
     void CalculateTransformation(Asset asset)

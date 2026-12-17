@@ -73,6 +73,4 @@ public class DynaGObjectTrainCar : DynaEnemy
         writer.Write((short)0);
     }
 
-    public static bool dontRender = false;
-    public override bool DontRender => dontRender;
 }

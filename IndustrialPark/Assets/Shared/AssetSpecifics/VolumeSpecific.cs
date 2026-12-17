@@ -58,7 +58,7 @@ namespace IndustrialPark.Assets
                 return false;
             if (isInvisible)
                 return false;
-            if (AssetMODL.renderBasedOnLodt && GetDistanceFrom(renderer.Camera.Position) > SharpRenderer.DefaultLODTDistance)
+            if ((renderer?.SceneState?.RenderBasedOnLodt ?? false) && GetDistanceFrom(renderer.Camera.Position) > SharpRenderer.DefaultLODTDistance)
                 return false;
 
             return renderer.frustum.Intersects(ref boundingBox);

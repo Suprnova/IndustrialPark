@@ -157,6 +157,9 @@ public class SharpRenderer : IRenderContext, IDisposable
     public SharpCamera Camera = new SharpCamera();
     public SharpFPS sharpFPS;
 
+    public AssetVisibilityState Visibility { get; }
+    public SceneStateService SceneState { get; }
+    public GpuResourceRegistry GpuResources { get; }
     public AssetRenderer Assets;
 
     SharpDevice IRenderContext.Device => device;
@@ -186,11 +189,20 @@ public class SharpRenderer : IRenderContext, IDisposable
     }
     public void SetupAsset(Action<SharpRenderer> setupAction) => setupAction?.Invoke(this);
 
-    public SharpRenderer(Control control, ITextureProvider textureProvider = null, IViewportHost viewportHost = null)
+    public SharpRenderer(
+        Control control,
+        ITextureProvider textureProvider = null,
+        IViewportHost viewportHost = null,
+        AssetVisibilityState visibility = null,
+        SceneStateService sceneState = null,
+        GpuResourceRegistry gpuResources = null)
     {
         this.textureProvider = textureProvider;
         this.viewportHost = viewportHost;
-        Assets = new AssetRenderer(this);
+        Visibility = visibility ?? AssetVisibilityState.Default;
+        SceneState = sceneState ?? SceneStateService.Default;
+        GpuResources = gpuResources ?? new GpuResourceRegistry();
+        Assets = new AssetRenderer(this, Visibility, SceneState, GpuResources);
 
 #if !DEBUG
         try
@@ -541,7 +553,9 @@ public class SharpRenderer : IRenderContext, IDisposable
             CreateBoundingBoxMesh();
 #endif
             GizmoBase.VertexBuffer = SharpDX.Direct3D11.Buffer.Create(device.Device, BindFlags.VertexBuffer, [Vector3.Zero, Vector3.ForwardLH]);
-            AssetCAM.CamVertexBuffer = SharpDX.Direct3D11.Buffer.Create(device.Device, BindFlags.VertexBuffer, [Vector3.Zero, Vector3.Up * 0.8f]);
+            GpuResources.SetSharedBuffer(
+                GpuResourceRegistry.CameraLineBufferKey,
+                SharpDX.Direct3D11.Buffer.Create(device.Device, BindFlags.VertexBuffer, [Vector3.Zero, Vector3.Up * 0.8f]));
         }
         catch
         {
@@ -969,10 +983,11 @@ public class SharpRenderer : IRenderContext, IDisposable
         debugSelectedObjects.Clear();
 #endif
 
-        if (!AssetFOG.DontRender && Fog != null)
-            Camera.FarPlane = SharpCamera.ClampFarPlane((float)Fog.EndDistance);
+        AssetFOG activeFog = Fog ?? SceneState.ActiveFog;
+        if (!Visibility.FogHidden && activeFog != null)
+            Camera.FarPlane = SharpCamera.ClampFarPlane((float)activeFog.EndDistance);
 
-        frameLighting = FrameLightingData.Create(Fog, AssetFOG.DontRender, AssetLKIT.SceneLightKit, AssetLKIT.DontRender);
+        frameLighting = FrameLightingData.Create(activeFog, Visibility.FogHidden, SceneState.SceneLightKit, Visibility.LightKitHidden);
         frameBuffer.UpdateValue(frameLighting.ToFrameRenderData());
 
         try
@@ -1008,10 +1023,11 @@ public class SharpRenderer : IRenderContext, IDisposable
                 var jspSnapshot = Assets.GetRenderableJSPsSnapshot();
                 foreach (var a in jspSnapshot)
                 {
-                    if (!a.ShouldDraw(this))
+                    var jspAdapter = Assets.GetJspRenderAdapter(a);
+                    if (!jspAdapter.ShouldDraw(this))
                         continue;
 
-                    var model = a.GetRenderWareModelFile(Assets);
+                    var model = GpuResources.GetModel(a.assetID);
                     var nodeInfos = Assets.GetFromJspNodeInfos(a.assetID);
                     if (a.assetType == AssetType.JSP &&
                         model != null && nodeInfos != null && nodeInfos.Length == model.meshList.Count)
@@ -1029,7 +1045,7 @@ public class SharpRenderer : IRenderContext, IDisposable
                         }
                     }
                     else
-                        a.Draw(this);
+                        jspAdapter.Draw(this);
                 }
 
                 SortJspNodes(_jspNodes);
@@ -1037,7 +1053,7 @@ public class SharpRenderer : IRenderContext, IDisposable
                 {
                     var node = _jspNodes[i];
                     if (node.NodeInfos[node.AtomicIndex].sortOrder < 2)
-                        node.Asset.DrawNode(this, node.AtomicIndex, node.NodeInfos);
+                        Assets.GetJspRenderAdapter(node.Asset).DrawNode(this, node.AtomicIndex, node.NodeInfos);
                 }
                 device.SetPixelShaderResource(1, null);
 
@@ -1068,7 +1084,7 @@ public class SharpRenderer : IRenderContext, IDisposable
                 {
                     var node = _jspNodes[i];
                     if (node.NodeInfos[node.AtomicIndex].sortOrder >= 2)
-                        node.Asset.DrawNode(this, node.AtomicIndex, node.NodeInfos);
+                        Assets.GetJspRenderAdapter(node.Asset).DrawNode(this, node.AtomicIndex, node.NodeInfos);
                 }
                 device.SetPixelShaderResource(1, null);
 
@@ -1113,7 +1129,7 @@ public class SharpRenderer : IRenderContext, IDisposable
                     _selectedOutlineAssets.Clear();
                     foreach (var jsp in jspSnapshot)
                         if (jsp.isSelected)
-                            _selectedOutlineAssets.Add(new LegacyRenderableAssetAdapter(jsp));
+                            _selectedOutlineAssets.Add(Assets.GetJspRenderAdapter(jsp));
                     for (int i = 0; i < _visibleAssets.Count; i++)
                         if (_visibleAssets[i].IsSelected)
                             _selectedOutlineAssets.Add(_visibleAssets[i]);
@@ -1251,7 +1267,7 @@ public class SharpRenderer : IRenderContext, IDisposable
     private void DisposeModels()
     {
         Utilities.Dispose(ref GizmoBase.VertexBuffer);
-        Utilities.Dispose(ref AssetCAM.CamVertexBuffer);
+        GpuResources.ReleaseSharedBuffer(GpuResourceRegistry.CameraLineBufferKey);
 
         Cube?.Dispose();
         Cube = null;
@@ -1300,6 +1316,7 @@ public class SharpRenderer : IRenderContext, IDisposable
             buffer?.Dispose();
         completeVertexBufferList.Clear();
 
+        GpuResources.Dispose();
         device?.Dispose();
     }
 }

@@ -56,7 +56,7 @@ namespace IndustrialPark.Assets
     {
         public override string AssetInfo => $"{Entries.Length} entries";
 
-        public static Dictionary<uint, uint> pickEntries = new Dictionary<uint, uint>();
+        public static Dictionary<uint, uint> pickEntries => SceneStateService.Default.PickEntriesBacking;
 
         private bool _isRegistered;
         private EntryPICK[] _entries;
@@ -96,10 +96,7 @@ namespace IndustrialPark.Assets
 
         private void UpdateDictionary()
         {
-            pickEntries.Clear();
-
-            foreach (EntryPICK entry in _entries)
-                pickEntries[entry.PickupHash] = entry.Model;
+            SceneStateService.Default.RegisterPickEntries(_entries, clearExisting: true);
         }
 
         public void Dispose()
@@ -108,8 +105,7 @@ namespace IndustrialPark.Assets
                 return;
             _isRegistered = false;
 
-            foreach (EntryPICK entry in _entries)
-                pickEntries.Remove(entry.PickupHash);
+            SceneStateService.Default.UnregisterPickEntries(_entries);
         }
     }
 }

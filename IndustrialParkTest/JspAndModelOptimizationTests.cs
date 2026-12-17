@@ -310,13 +310,14 @@ public class JspAndModelOptimizationTests
         var entry3 = new PipeInfoBFBB(GameVersion.BFBB);
         entry3.SubObjectBits.FlagValueInt = 0b100;
 
-        model.SetPipeline(new PipeInfo[] { entry1, entry2, entry3 });
+        var adapter = new ModlModelResourceAdapter(model);
+        adapter.SetPipeline(new PipeInfo[] { entry1, entry2, entry3 });
 
         Assert.Equal(1, model.ParseCount);
-        Assert.True(model.SpecialBlendMode(null));
+        Assert.True(adapter.SpecialBlendMode(null));
 
         // Second SetPipeline with unchanged Data must reuse the cached count with zero additional parses
-        model.SetPipeline(new PipeInfo[] { entry1, entry2, entry3 });
+        adapter.SetPipeline(new PipeInfo[] { entry1, entry2, entry3 });
         Assert.Equal(1, model.ParseCount);
     }
 

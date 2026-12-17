@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -358,26 +358,5 @@ namespace IndustrialPark.Assets
 
             base.SetDynamicProperties(dt);
         }
-
-        protected override List<Vector3> vertexSource(SharpRenderer renderer) => renderer.pyramidVertices;
-
-        protected override List<RenderWareFile.Triangle> triangleSource(SharpRenderer renderer) => renderer.pyramidTriangles;
-
-        public override void CalculateTransformation(SharpRenderer renderer)
-        {
-            world = Matrix.RotationX(-MathUtil.PiOverTwo)
-                * Matrix.RotationYawPitchRoll(_yaw, _pitch, _roll)
-                * Matrix.Translation(PositionX, PositionY, PositionZ);
-
-            boundingBox = RenderGeometryMath.CreateBoundingBox(vertexSource(renderer), world);
-        }
-
-        public override void Draw(SharpRenderer renderer)
-        {
-            renderer.DrawPyramid(world, isSelected, 1f);
-        }
-
-        public static bool dontRender = false;
-        protected override bool DontRender => dontRender;
     }
 }

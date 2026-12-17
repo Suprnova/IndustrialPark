@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using SharpDX;
 using System.Collections.Generic;
@@ -107,19 +107,4 @@ public class DynaEffectLight : RenderableDynaBase
         writer.Write(LightCardID);
         writer.Write(LightCardScale);
     }
-
-    protected override List<Vector3> vertexSource(SharpRenderer renderer) => renderer.sphereVertices;
-
-    protected override List<RenderWareFile.Triangle> triangleSource(SharpRenderer renderer) => renderer.sphereTriangles;
-
-    public override void CalculateTransformation(SharpRenderer renderer)
-    {
-        world = Matrix.Scaling(_radius * 2f) * Matrix.Translation(_position);
-        boundingBox = RenderGeometryMath.CreateBoundingBox(vertexSource(renderer), world);
-    }
-
-    public override void Draw(SharpRenderer renderer) => renderer.DrawSphere(world, isSelected, renderer.trigColor);
-
-    public static bool dontRender = false;
-    protected override bool DontRender => dontRender;
 }

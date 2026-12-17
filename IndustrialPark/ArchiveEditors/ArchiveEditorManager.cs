@@ -231,12 +231,6 @@ public class ArchiveEditorManager
     public void ResetMovementPreview()
     {
         Program.Renderer?.Assets?.ResetMovementPreviews();
-        foreach (ArchiveEditor ae in ArchiveEditors)
-            if (ae.archive != null)
-            {
-                foreach (DynaGObjectRing ring in ae.archive.Assets.OfType<DynaGObjectRing>())
-                    ring.Reset();
-            }
     }
 
     public bool PlaceTemplatesAt(AssetTemplate template, List<Vector3> positions)

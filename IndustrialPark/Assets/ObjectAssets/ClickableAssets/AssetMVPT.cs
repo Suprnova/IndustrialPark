@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using Newtonsoft.Json;
@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 namespace IndustrialPark.Assets
 {
-    public class AssetMVPT : BaseAsset, IRenderableAsset, IClickableAsset, IScalableAsset, IAssetAddSelected, IAssetCopyPasteTransformation
+    public class AssetMVPT : BaseAsset, IPositionableAsset, IScalableAsset, IAssetAddSelected, IAssetCopyPasteTransformation
     {
         private const string categoryName = "Move Point";
 
@@ -137,83 +137,9 @@ namespace IndustrialPark.Assets
         }
 
         public static bool DrawAllAsPoints = false;
-        private Matrix world;
-        private BoundingBox boundingBox;
 
-        public static bool dontRender = false;
-
-        [Browsable(false)]
-        public bool SpecialBlendMode(SharpRenderer renderer) => true;
         [Browsable(false)]
         public bool DrawAsPoint => DrawAllAsPoints || ArenaRadius <= 0f;
-
-        public void CalculateTransformation(SharpRenderer renderer)
-        {
-            world = DrawAsPoint
-                ? Matrix.RotationX(MathUtil.PiOverTwo) * Matrix.Translation(_position + new Vector3(0f, 0.5f, 0f))
-                : Matrix.Scaling(ArenaRadius * 2f) * Matrix.Translation(_position);
-
-            CreateBoundingBox(renderer);
-        }
-
-        private BoundingSphere boundingSphere;
-
-        protected void CreateBoundingBox(SharpRenderer renderer)
-        {
-            if (DrawAsPoint)
-            {
-                var vertices = new Vector3[renderer.pyramidVertices.Count];
-
-                for (int i = 0; i < renderer.pyramidVertices.Count; i++)
-                    vertices[i] = (Vector3)Vector3.Transform(renderer.pyramidVertices[i], world);
-
-                boundingBox = BoundingBox.FromPoints(vertices);
-                boundingSphere = BoundingSphere.FromBox(boundingBox);
-            }
-            else
-            {
-                boundingSphere = new BoundingSphere(_position, ArenaRadius);
-                boundingBox = BoundingBox.FromSphere(boundingSphere);
-            }
-        }
-
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
-        {
-            if (ShouldDraw(renderer))
-                if (ray.Intersects(ref boundingSphere))
-                {
-                    return DrawAsPoint
-                        ? RenderGeometryMath.TriangleIntersection(ray, renderer.pyramidTriangles, renderer.pyramidVertices, world)
-                        : RenderGeometryMath.TriangleIntersection(ray, renderer.sphereTriangles, renderer.sphereVertices, world);
-                }
-            return null;
-        }
-
-        public bool ShouldDraw(SharpRenderer renderer)
-        {
-            if (isSelected)
-                return true;
-            if (dontRender)
-                return false;
-            if (isInvisible)
-                return false;
-            if (AssetMODL.renderBasedOnLodt && GetDistanceFrom(renderer.Camera.Position) > SharpRenderer.DefaultLODTDistance)
-                return false;
-
-            return renderer.frustum.Intersects(ref boundingBox);
-        }
-
-        public void Draw(SharpRenderer renderer)
-        {
-            if (DrawAsPoint)
-                renderer.DrawPyramid(world, isSelected, 1f, renderer.mvptColor);
-            else
-                renderer.DrawSphere(boundingSphere, isSelected, renderer.mvptColor);
-        }
-
-        public BoundingBox GetBoundingBox() => boundingBox;
-
-        public float GetDistanceFrom(Vector3 cameraPosition) => Vector3.Distance(cameraPosition, _position) - Math.Max(0f, ArenaRadius);
 
         public override void SetDynamicProperties(DynamicTypeDescriptor dt)
         {

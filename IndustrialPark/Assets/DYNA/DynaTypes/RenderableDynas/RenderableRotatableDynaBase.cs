@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using Newtonsoft.Json;
 using SharpDX;
@@ -58,19 +58,6 @@ namespace IndustrialPark.Assets
 
         public RenderableRotatableDynaBase(string assetName, DynamicKind dynaType, Vector3 position) : base(assetName, dynaType, position) { }
         public RenderableRotatableDynaBase(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader) { }
-
-        public override void CalculateTransformation(SharpRenderer renderer)
-        {
-            if (inRadians)
-                world = Matrix.RotationYawPitchRoll(_yaw, _pitch, _roll) * Matrix.Translation(_position);
-            else
-                world = Matrix.RotationYawPitchRoll(
-                    MathUtil.DegreesToRadians(_yaw),
-                    MathUtil.DegreesToRadians(_pitch),
-                    MathUtil.DegreesToRadians(_roll)) * Matrix.Translation(_position);
-
-            boundingBox = RenderGeometryMath.CreateBoundingBox(vertexSource(renderer), world);
-        }
 
         public override AssetTransformation GetTransformation() => new AssetTransformation()
         {

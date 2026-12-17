@@ -208,7 +208,7 @@ public class NavigationMeshSubMesh
         $"{Vertices.Length} vertices, {Triangles.Length} triangles, {Exits.Length} exits";
 }
 
-public class AssetNGMS : BaseAsset, IRenderableAsset, IClickableAsset, IDisposableAsset
+public class AssetNGMS : BaseAsset, IPositionableAsset
 {
     private uint subMeshesPointer;
     private uint circleListPointer;
@@ -260,104 +260,6 @@ public class AssetNGMS : BaseAsset, IRenderableAsset, IClickableAsset, IDisposab
         writer.Write(trailingBytes);
         SerializeLinks(writer);
     }
-
-    public static bool dontRender = false;
-    private SharpMesh mesh;
-    private BoundingBox boundingBox;
-    private List<WireVector> vertices = new();
-    private List<int> indices = new();
-    private RenderData.UvAnimRenderData renderData;
-
-    [Browsable(false)]
-    public bool SpecialBlendMode(SharpRenderer renderer) => true;
-
-    public void CalculateTransformation(SharpRenderer renderer)
-    {
-        var coloredVertices = new List<VertexColoredTextured>();
-        var newVertices = new List<WireVector>();
-        var newIndices = new List<int>();
-        var min = new Vector3(float.MaxValue);
-        var max = new Vector3(float.MinValue);
-
-        foreach (var subMesh in SubMeshes)
-        {
-            int offset = newVertices.Count;
-            foreach (var vertex in subMesh.Vertices)
-            {
-                Vector3 position = vertex;
-                min = Vector3.Min(min, position);
-                max = Vector3.Max(max, position);
-                newVertices.Add(position);
-                coloredVertices.Add(new VertexColoredTextured(position, Vector2.Zero, Color.White));
-            }
-            foreach (var triangle in subMesh.Triangles)
-            {
-                if (triangle.A >= subMesh.Vertices.Length || triangle.B >= subMesh.Vertices.Length ||
-                    triangle.C >= subMesh.Vertices.Length)
-                    throw new InvalidDataException("Navigation mesh triangle references a missing vertex.");
-                newIndices.Add(offset + triangle.A);
-                newIndices.Add(offset + triangle.B);
-                newIndices.Add(offset + triangle.C);
-            }
-        }
-
-        Dispose();
-        vertices = newVertices;
-        indices = newIndices;
-        boundingBox = vertices.Count == 0 ? new BoundingBox() : new BoundingBox(min, max);
-        if (indices.Count != 0)
-            mesh = SharpMesh.Create(renderer.device, coloredVertices.ToArray(), indices.ToArray(),
-                new List<SharpSubSet> { new SharpSubSet(0, indices.Count, renderer.whiteDefault) },
-                SharpDX.Direct3D.PrimitiveTopology.TriangleList);
-    }
-
-    public float GetDistanceFrom(Vector3 position) => Vector3.Distance(position, boundingBox.Center);
-
-    public bool ShouldDraw(SharpRenderer renderer) =>
-        (mesh != null) && (isSelected || (!dontRender && !isInvisible)) && renderer.frustum.Intersects(ref boundingBox);
-
-    public void Draw(SharpRenderer renderer)
-    {
-        if (mesh == null)
-            return;
-        renderData.worldViewProjection = renderer.viewProjection;
-        renderData.UvAnimOffset = Vector4.Zero;
-        renderData.Color = isSelected ? renderer.selectedObjectColor : Vector4.One;
-        renderData.Color.W = 0.5f;
-        renderer.tintedBuffer.UpdateValue(renderData);
-        renderer.device.SetVertexShaderConstantBuffer(renderer.tintedBuffer.Buffer);
-        renderer.tintedShader.Apply();
-        renderer.device.SetBlendStateAlphaBlend();
-        renderer.device.UpdateAllStates();
-        renderer.device.DrawOverlayMesh(mesh, renderer.WireframeWidgets && !renderer.isDrawingSelectionMask && !isSelected);
-    }
-
-    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
-    {
-        if (!ShouldDraw(renderer) || !ray.Intersects(ref boundingBox))
-            return null;
-        float? closest = null;
-        for (int i = 0; i < indices.Count; i += 3)
-        {
-            Vector3 a = vertices[indices[i]];
-            Vector3 b = vertices[indices[i + 1]];
-            Vector3 c = vertices[indices[i + 2]];
-            if (ray.Intersects(ref a, ref b, ref c, out float distance) && (closest == null || distance < closest))
-                closest = distance;
-        }
-        return closest;
-    }
-
-    public void Dispose()
-    {
-        if (mesh == null)
-            return;
-        RenderWareModelFile.completeMeshList.Remove(mesh);
-        mesh.Dispose();
-        mesh = null;
-    }
-
-    public BoundingBox GetBoundingBox() => boundingBox;
 
     [Browsable(false)]
     public AssetSingle PositionX { get => 0; set { } }

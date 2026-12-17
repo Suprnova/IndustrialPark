@@ -14,6 +14,4 @@ public class DynaEnemyRATSRightArm : DynaEnemyRATS
         SerializeDynaEnemyRATS(writer);
     }
 
-    public static bool dontRender = false;
-    public override bool DontRender => dontRender;
 }

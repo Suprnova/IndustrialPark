@@ -724,13 +724,13 @@ public partial class MainForm : Form, IViewportHost
 
     private void lightKitToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        AssetLKIT.DontRender = !lightKitToolStripMenuItem.Checked;
+        renderer.Visibility.LightKitHidden = !lightKitToolStripMenuItem.Checked;
     }
 
     private void fogToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        AssetFOG.DontRender = !fogToolStripMenuItem.Checked;
-        if (AssetFOG.DontRender)
+        renderer.Visibility.FogHidden = !fogToolStripMenuItem.Checked;
+        if (renderer.Visibility.FogHidden)
             renderer.Camera.FarPlane = SharpCamera.DEFAULT_FAR_PLANE;
     }
 
@@ -750,13 +750,13 @@ public partial class MainForm : Form, IViewportHost
     private void useLODTForRenderingToolStripMenuItem_Click(object sender, EventArgs e)
     {
         useLODTForRenderingToolStripMenuItem.Checked = !useLODTForRenderingToolStripMenuItem.Checked;
-        AssetMODL.renderBasedOnLodt = useLODTForRenderingToolStripMenuItem.Checked;
+        renderer.SceneState.RenderBasedOnLodt = useLODTForRenderingToolStripMenuItem.Checked;
     }
 
     private void UsePIPTForRenderingToolStripMenuItem_Click(object sender, EventArgs e)
     {
         usePIPTForRenderingToolStripMenuItem.Checked = !usePIPTForRenderingToolStripMenuItem.Checked;
-        AssetMODL.renderBasedOnPipt = usePIPTForRenderingToolStripMenuItem.Checked;
+        renderer.SceneState.RenderBasedOnPipt = usePIPTForRenderingToolStripMenuItem.Checked;
     }
 
     private void drawOnlyFirstMINFReferenceToolStripMenuItem_Click(object sender, EventArgs e)
@@ -1443,10 +1443,10 @@ public partial class MainForm : Form, IViewportHost
         AssetMINF.drawOnlyFirst = settings.drawOnlyFirstMinf;
 
         useLODTForRenderingToolStripMenuItem.Checked = settings.renderBasedOnLodt;
-        AssetMODL.renderBasedOnLodt = settings.renderBasedOnLodt;
+        renderer.SceneState.RenderBasedOnLodt = settings.renderBasedOnLodt;
 
         usePIPTForRenderingToolStripMenuItem.Checked = settings.renderBasedOnPipt;
-        AssetMODL.renderBasedOnPipt = settings.renderBasedOnPipt;
+        renderer.SceneState.RenderBasedOnPipt = settings.renderBasedOnPipt;
 
         allMovePointsArePointsToolStripMenuItem.Checked = settings.drawMvptsAsPoints;
         AssetMVPT.DrawAllAsPoints = settings.drawMvptsAsPoints;
@@ -1496,7 +1496,7 @@ public partial class MainForm : Form, IViewportHost
         renderer.WireframeWidgets = settings.WireframeWidgets;
 
         fogToolStripMenuItem.Checked = settings.fog;
-        AssetFOG.DontRender = !settings.fog;
+        renderer.Visibility.FogHidden = !settings.fog;
 
         renderer.colors = settings.Colors;
 
@@ -1563,8 +1563,8 @@ public partial class MainForm : Form, IViewportHost
         CheckForUpdatesOnStartup = checkForUpdatesDailyToolStripMenuItem.Checked,
         LastCheckedForUpdate = AutomaticUpdater.LastCheckedForUpdate,
         drawOnlyFirstMinf = AssetMINF.drawOnlyFirst,
-        renderBasedOnLodt = AssetMODL.renderBasedOnLodt,
-        renderBasedOnPipt = AssetMODL.renderBasedOnPipt,
+        renderBasedOnLodt = renderer.SceneState.RenderBasedOnLodt,
+        renderBasedOnPipt = renderer.SceneState.RenderBasedOnPipt,
         drawMvptsAsPoints = AssetMVPT.DrawAllAsPoints,
         discordRichPresence = discordRichPresenceToolStripMenuItem.Checked,
         dontDrawInvisible = RenderWareModelFile.dontDrawInvisible,
@@ -1593,7 +1593,7 @@ public partial class MainForm : Form, IViewportHost
         dockRightSize = dockRightSizeSave,
         Speed = renderer.Camera.Speed,
         SpeedRot = renderer.Camera.SpeedRot,
-        fog = !AssetFOG.DontRender,
+        fog = !renderer.Visibility.FogHidden,
         DolphinPath = RemoteControl.DolphinPath,
         Colors = renderer.colors,
         UserKeyBindings = _keybindRegistry.GetUserBindings(),

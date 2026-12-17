@@ -468,8 +468,9 @@ public class Phase1AssetDecouplingTests
             GetAttach = id => id == plat.assetID ? plat : null,
         };
 
-        sfx.CalculateTransformation(null);
-        var box = sfx.GetBoundingBox();
+        var sfxAdapter = new SfxRenderAdapter(sfx);
+        sfxAdapter.CalculateTransformation(null);
+        var box = sfxAdapter.GetBoundingBox();
         Assert.Equal(new Vector3(12f, 24f, 36f), box.Center);
     }
 

@@ -15,6 +15,4 @@ public class DynaEnemyIN2Chicken : DynaEnemyIN2
         SerializeDynaEnemyIN2(writer);
     }
 
-    public static bool dontRender = false;
-    public override bool DontRender => dontRender;
 }
