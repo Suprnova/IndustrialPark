@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -64,22 +64,4 @@ public class DynaEffectScreenWarp : RenderableDynaBase
         writer.Write(Frequency);
         writer.Write(TriggerDistance);
     }
-
-    protected override List<Vector3> vertexSource(SharpRenderer renderer) => renderer.sphereVertices;
-
-    protected override List<RenderWareFile.Triangle> triangleSource(SharpRenderer renderer) => renderer.sphereTriangles;
-
-    private BoundingSphere boundingSphere;
-
-    public override void CalculateTransformation(SharpRenderer renderer)
-    {
-        world = Matrix.Scaling(_radius * 2f) * Matrix.Translation(_position);
-        boundingSphere = new BoundingSphere(new Vector3(PositionX, PositionY, PositionZ), Radius);
-        boundingBox = BoundingBox.FromSphere(boundingSphere);
-    }
-
-    public override void Draw(SharpRenderer renderer) => renderer.DrawSphere(boundingSphere, isSelected, renderer.trigColor);
-
-    public static bool dontRender = false;
-    protected override bool DontRender => dontRender;
 }

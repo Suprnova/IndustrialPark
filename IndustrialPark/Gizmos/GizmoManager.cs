@@ -9,7 +9,7 @@ namespace IndustrialPark.Gizmos;
 public class GizmoManager
 {
     private readonly Func<IEnumerable<Asset>> getSelectedAssets;
-    private readonly Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<IRenderableAsset>> collectDependentAssets;
+    private readonly Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<Asset>> collectDependentAssets;
     private readonly IRenderContext renderContext;
     private readonly Func<IEnumerable<IArchiveSession>> getArchiveSessions;
 
@@ -38,7 +38,7 @@ public class GizmoManager
     public bool SkipGizmos { get; set; } = false;
     public bool RotationGizmoLocalAxis { get; set; } = true;
     public bool IsMovingGizmo => dragSession.IsActive;
-    public IReadOnlyList<IRenderableAsset> DragDependentAssets => dragSession.DragDependentAssets;
+    public IReadOnlyList<Asset> DragDependentAssets => dragSession.DragDependentAssets;
 
     public Vector3 Grid
     {
@@ -55,7 +55,7 @@ public class GizmoManager
     public GizmoManager(
         Func<IEnumerable<Asset>> getSelectedAssets,
         Vector3? grid = null,
-        Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<IRenderableAsset>> collectDependentAssets = null,
+        Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<Asset>> collectDependentAssets = null,
         IRenderContext renderContext = null,
         Func<IEnumerable<IArchiveSession>> getArchiveSessions = null)
     {

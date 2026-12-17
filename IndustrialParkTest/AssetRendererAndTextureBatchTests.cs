@@ -94,7 +94,7 @@ public class AssetRendererAndTextureBatchTests
         public void EndTransaction() { }
         public IDisposable BeginTransactionScope() => null;
         public void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard) { }
-        public void CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<IRenderableAsset> destination) { }
+        public void CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<Asset> destination) { }
         public void HideAssets(IEnumerable<uint> assetIDs) { }
         public void CloseArchiveEditor() { }
     }

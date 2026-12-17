@@ -64,7 +64,9 @@ namespace IndustrialPark.ArchiveEditors
 
         private void InternalAssetEditor_FormClosing(object sender, FormClosingEventArgs e)
         {
-            asset.GetRenderWareModelFile(Program.Renderer.Assets)?.highlightAtomic = -1;
+            var model = Program.Renderer?.Assets?.GetModelFromRenderingDictionary(asset.assetID);
+            if (model != null)
+                model.highlightAtomic = -1;
         }
 
         private new AssetRenderWareModel asset => (AssetRenderWareModel)base.asset;
@@ -729,7 +731,9 @@ namespace IndustrialPark.ArchiveEditors
 
         private void numericHighlightAtomic_ValueChanged(object sender, EventArgs e)
         {
-            asset.GetRenderWareModelFile(Program.Renderer.Assets)?.highlightAtomic = (int)numericHighlightAtomic.Value;
+            var model = Program.Renderer?.Assets?.GetModelFromRenderingDictionary(asset.assetID);
+            if (model != null)
+                model.highlightAtomic = (int)numericHighlightAtomic.Value;
         }
 
         private void numericHighlightMaterial_ValueChanged(object sender, EventArgs e)

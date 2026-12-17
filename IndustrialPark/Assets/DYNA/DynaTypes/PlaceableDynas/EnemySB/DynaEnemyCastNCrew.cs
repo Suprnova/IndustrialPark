@@ -31,7 +31,5 @@ namespace IndustrialPark.Assets
             SerializeEntityDyna(writer);
         }
 
-        public static bool dontRender = false;
-        public override bool DontRender => dontRender;
     }
 }

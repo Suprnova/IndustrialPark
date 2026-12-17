@@ -52,9 +52,6 @@ public class DynaGObjectRing : RenderableRotatableDynaBase
     [Category(dynaCategoryName)]
     public AssetID DriverPlatform { get; set; }
 
-    public static bool dontRender = false;
-    protected override bool DontRender => dontRender;
-
     public DynaGObjectRing(string assetName, Vector3 position) : base(assetName, DynamicKind.Ring, position)
     {
         ScaleX = 1f;
@@ -108,78 +105,5 @@ public class DynaGObjectRing : RenderableRotatableDynaBase
         writer.Write(NormalTimer);
         writer.Write(RedTimer);
         writer.Write(DriverPlatform);
-    }
-
-    public override void CalculateTransformation(SharpRenderer renderer)
-    {
-        world = ((renderer.Assets.GetFromRenderingDictionary(DynaGObjectRingControl.RingModelAssetID) is IAssetWithModel value) ? value.TransformMatrix : Matrix.Identity)
-            * Matrix.Scaling(_scale)
-            * Matrix.RotationYawPitchRoll(_yaw, _pitch, _roll)
-            * Matrix.Translation(_position);
-
-        boundingBox = RenderGeometryMath.CreateBoundingBox(vertexSource(renderer), world);
-        Reset();
-    }
-
-    protected override List<Vector3> vertexSource(SharpRenderer renderer)
-    {
-        var model = renderer.Assets.GetModelFromRenderingDictionary(DynaGObjectRingControl.RingModelAssetID);
-        return model?.vertexListG ?? renderer.cubeVertices;
-    }
-
-    protected override List<RenderWareFile.Triangle> triangleSource(SharpRenderer renderer)
-    {
-        var model = renderer.Assets.GetModelFromRenderingDictionary(DynaGObjectRingControl.RingModelAssetID);
-        return model?.triangleList ?? renderer.cubeTriangles;
-    }
-
-    public override bool ShouldDraw(SharpRenderer renderer)
-    {
-        if (isSelected)
-            return true;
-        if (isInvisible)
-            return false;
-        if (dontRender)
-            return false;
-
-        if (AssetMODL.renderBasedOnLodt && GetDistanceFrom(renderer.Camera.Position) > AssetLODT.MaxDistanceTo(DynaGObjectRingControl.RingModelAssetID))
-            return false;
-
-        return renderer.frustum.Intersects(ref boundingBox);
-    }
-
-    public override void Draw(SharpRenderer renderer)
-    {
-        var world = LocalWorld(renderer);
-
-        if (renderer.Assets.GetFromRenderingDictionary(DynaGObjectRingControl.RingModelAssetID) is IAssetWithModel value)
-            value.Draw(renderer, world, Vector4.One, Vector3.Zero, isSelected);
-        else
-            renderer.DrawCube(world, isSelected);
-    }
-
-    public void Reset()
-    {
-        driver = DriverPlatform != 0 &&
-            (AssetServices.ArchiveContext?.TryGetAsset<EntityAsset>(DriverPlatform, out var entity) ?? false) ?
-            entity : null;
-    }
-
-    protected EntityAsset driver = null;
-
-    private Matrix LocalWorld(SharpRenderer renderer)
-    {
-        if (EntityRenderAdapter.MovementPreview && driver != null &&
-            renderer?.Assets?.TryGetRenderAdapter(driver.assetID, out var adapter) == true &&
-            adapter is EntityRenderAdapter driverAdapter)
-        {
-            return Matrix.Scaling(_scale)
-                * Matrix.RotationYawPitchRoll(_yaw, _pitch, _roll)
-                * Matrix.Translation(_position - new Vector3(driver.PositionX, driver.PositionY, driver.PositionZ))
-                * driverAdapter.PlatLocalRotation()
-                * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer)));
-        }
-
-        return world;
     }
 }

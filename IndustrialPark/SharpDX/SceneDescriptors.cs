@@ -1,0 +1,227 @@
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using System;
+using System.Linq;
+
+namespace IndustrialPark;
+
+public interface ISceneDescriptor
+{
+    uint AssetID { get; }
+    void OnAdded(AssetRenderer renderer, Archive archive);
+    void OnRemoved(AssetRenderer renderer, bool isDisposing);
+}
+
+internal sealed class PiptSceneDescriptor : ISceneDescriptor
+{
+    private readonly AssetPIPT pipt;
+    private Action<bool> handler;
+
+    public PiptSceneDescriptor(AssetPIPT pipt)
+    {
+        this.pipt = pipt ?? throw new ArgumentNullException(nameof(pipt));
+    }
+
+    public uint AssetID => pipt.assetID;
+
+    public void OnAdded(AssetRenderer renderer, Archive archive)
+    {
+        handler = isDisposing =>
+        {
+            if (isDisposing)
+                renderer.ResetModelBlendModes(pipt.Entries.Select(e => (uint)e.Model));
+            else
+                renderer.UpdateModelBlendModes(pipt.GetEntryDictionary());
+        };
+        pipt.PipeInfoUpdate += handler;
+        handler(false);
+    }
+
+    public void OnRemoved(AssetRenderer renderer, bool isDisposing)
+    {
+        if (handler != null)
+        {
+            pipt.PipeInfoUpdate -= handler;
+            handler = null;
+        }
+
+        if (isDisposing)
+            renderer.ResetModelBlendModes(pipt.Entries.Select(e => (uint)e.Model));
+    }
+}
+
+internal sealed class EnvSceneDescriptor : ISceneDescriptor
+{
+    private readonly AssetENV env;
+    private Action<AssetID> handler;
+
+    public EnvSceneDescriptor(AssetENV env)
+    {
+        this.env = env ?? throw new ArgumentNullException(nameof(env));
+    }
+
+    public uint AssetID => env.assetID;
+
+    public void OnAdded(AssetRenderer renderer, Archive archive)
+    {
+        handler = lkitId =>
+        {
+            renderer.SceneState.ClearActiveLightKit();
+            if (archive != null && archive.TryGetAsset(lkitId, out AssetLKIT lkit))
+                renderer.AddToRenderableLightKits(lkit);
+        };
+        env.UpdateLightKit += handler;
+        handler(env.Object_LightKit);
+    }
+
+    public void OnRemoved(AssetRenderer renderer, bool isDisposing)
+    {
+        if (handler != null)
+        {
+            env.UpdateLightKit -= handler;
+            handler = null;
+        }
+    }
+}
+
+internal sealed class FogSceneDescriptor : ISceneDescriptor
+{
+    private readonly AssetFOG fog;
+
+    public FogSceneDescriptor(AssetFOG fog)
+    {
+        this.fog = fog ?? throw new ArgumentNullException(nameof(fog));
+    }
+
+    public uint AssetID => fog.assetID;
+
+    public void OnAdded(AssetRenderer renderer, Archive archive)
+    {
+        if (fog.Links.Any(l => l.EventSendBFBB == EventBFBB.On))
+            renderer.AddToRenderableFOGs(fog);
+    }
+
+    public void OnRemoved(AssetRenderer renderer, bool isDisposing)
+    {
+        renderer.RemoveFromRenderableFOGs(fog);
+    }
+}
+
+internal sealed class LkitSceneDescriptor : ISceneDescriptor
+{
+    private readonly AssetLKIT lkit;
+
+    public LkitSceneDescriptor(AssetLKIT lkit)
+    {
+        this.lkit = lkit ?? throw new ArgumentNullException(nameof(lkit));
+    }
+
+    public uint AssetID => lkit.assetID;
+
+    public void OnAdded(AssetRenderer renderer, Archive archive)
+    {
+        renderer.AddToRenderableLightKits(lkit);
+    }
+
+    public void OnRemoved(AssetRenderer renderer, bool isDisposing)
+    {
+        renderer.RemoveFromRenderableLightKits(lkit);
+    }
+}
+
+internal sealed class JspInfoSceneDescriptor : ISceneDescriptor
+{
+    private readonly AssetJSP_INFO jspInfo;
+
+    public JspInfoSceneDescriptor(AssetJSP_INFO jspInfo)
+    {
+        this.jspInfo = jspInfo ?? throw new ArgumentNullException(nameof(jspInfo));
+    }
+
+    public uint AssetID => jspInfo.assetID;
+
+    public void OnAdded(AssetRenderer renderer, Archive archive)
+    {
+    }
+
+    public void OnRemoved(AssetRenderer renderer, bool isDisposing)
+    {
+        renderer.RemoveFromJspNodeInfos(jspInfo.assetID);
+    }
+}
+
+internal sealed class PickSceneDescriptor : ISceneDescriptor
+{
+    private readonly AssetPICK pick;
+    private Action<bool> propertyChangedHandler;
+
+    public PickSceneDescriptor(AssetPICK pick)
+    {
+        this.pick = pick ?? throw new ArgumentNullException(nameof(pick));
+    }
+
+    public uint AssetID => pick.assetID;
+
+    public void OnAdded(AssetRenderer renderer, Archive archive)
+    {
+        renderer.SceneState.RegisterPickEntries(pick.Entries);
+        propertyChangedHandler = _ => renderer.SceneState.RegisterPickEntries(pick.Entries);
+        pick.PropertyChanged += propertyChangedHandler;
+    }
+
+    public void OnRemoved(AssetRenderer renderer, bool isDisposing)
+    {
+        if (propertyChangedHandler != null)
+        {
+            pick.PropertyChanged -= propertyChangedHandler;
+            propertyChangedHandler = null;
+        }
+        renderer.SceneState.UnregisterPickEntries(pick.Entries);
+    }
+}
+
+internal sealed class LodtSceneDescriptor : ISceneDescriptor
+{
+    private readonly AssetLODT lodt;
+    private Action<bool> propertyChangedHandler;
+
+    public LodtSceneDescriptor(AssetLODT lodt)
+    {
+        this.lodt = lodt ?? throw new ArgumentNullException(nameof(lodt));
+    }
+
+    public uint AssetID => lodt.assetID;
+
+    public void OnAdded(AssetRenderer renderer, Archive archive)
+    {
+        renderer.SceneState.RegisterLodEntries(lodt.Entries);
+        propertyChangedHandler = _ => renderer.SceneState.RegisterLodEntries(lodt.Entries);
+        lodt.PropertyChanged += propertyChangedHandler;
+    }
+
+    public void OnRemoved(AssetRenderer renderer, bool isDisposing)
+    {
+        if (propertyChangedHandler != null)
+        {
+            lodt.PropertyChanged -= propertyChangedHandler;
+            propertyChangedHandler = null;
+        }
+        renderer.SceneState.UnregisterLodEntries(lodt.Entries);
+    }
+}
+
+public static class SceneDescriptorFactory
+{
+    public static ISceneDescriptor Create(Asset asset) =>
+        asset switch
+        {
+            AssetPIPT pipt => new PiptSceneDescriptor(pipt),
+            AssetENV env => new EnvSceneDescriptor(env),
+            AssetFOG fog => new FogSceneDescriptor(fog),
+            AssetLKIT lkit => new LkitSceneDescriptor(lkit),
+            AssetJSP_INFO jspInfo => new JspInfoSceneDescriptor(jspInfo),
+            AssetPICK pick => new PickSceneDescriptor(pick),
+            AssetLODT lodt => new LodtSceneDescriptor(lodt),
+            _ => null
+        };
+}

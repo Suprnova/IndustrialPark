@@ -38,6 +38,4 @@ public class DynaEnemyRATSThief : DynaEnemyRATS
     }
 
 
-    public static bool dontRender = false;
-    public override bool DontRender => dontRender;
 }

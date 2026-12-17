@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using SharpDX;
 using System.Collections.Generic;
@@ -6,7 +6,7 @@ using System.ComponentModel;
 
 namespace IndustrialPark.Assets
 {
-    public abstract class RenderableDynaBase : AssetDYNA, IRenderableAsset, IClickableAsset, IAssetCopyPasteTransformation
+    public abstract class RenderableDynaBase : AssetDYNA, IPositionableAsset, IAssetCopyPasteTransformation
     {
         private const string dynaCategoryName = "Placement";
 
@@ -36,57 +36,6 @@ namespace IndustrialPark.Assets
         }
 
         public RenderableDynaBase(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader) { }
-
-        [Browsable(false)]
-        public Matrix world { get; protected set; }
-        protected BoundingBox boundingBox;
-
-        protected abstract List<Vector3> vertexSource(SharpRenderer renderer);
-        protected abstract List<RenderWareFile.Triangle> triangleSource(SharpRenderer renderer);
-
-        public virtual void CalculateTransformation(SharpRenderer renderer)
-        {
-            world = Matrix.Translation(_position);
-            boundingBox = RenderGeometryMath.CreateBoundingBox(vertexSource(renderer), world);
-        }
-
-        public abstract void Draw(SharpRenderer renderer);
-
-        public BoundingBox GetBoundingBox()
-        {
-            return boundingBox;
-        }
-
-        public float GetDistanceFrom(Vector3 cameraPosition)
-        {
-            return Vector3.Distance(cameraPosition, _position);
-        }
-
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
-        {
-            if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
-                return RenderGeometryMath.TriangleIntersection(ray, triangleSource(renderer), vertexSource(renderer), world);
-            return null;
-        }
-
-        [Browsable(false)]
-        public bool SpecialBlendMode(SharpRenderer renderer) => true;
-
-        protected abstract bool DontRender { get; }
-
-        public virtual bool ShouldDraw(SharpRenderer renderer)
-        {
-            if (isSelected)
-                return true;
-            if (DontRender)
-                return false;
-            if (isInvisible)
-                return false;
-            if (AssetMODL.renderBasedOnLodt && GetDistanceFrom(renderer.Camera.Position) > SharpRenderer.DefaultLODTDistance)
-                return false;
-
-            return renderer.frustum.Intersects(ref boundingBox);
-        }
 
         public virtual AssetTransformation GetTransformation() => new AssetTransformation()
         {

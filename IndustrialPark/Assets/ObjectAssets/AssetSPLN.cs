@@ -2,7 +2,6 @@ using HipHopFile;
 using SharpDX;
 using SharpDX.Direct3D11;
 using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
 using System.Linq;
@@ -53,7 +52,7 @@ namespace IndustrialPark.Assets
         }
     }
 
-    public class AssetSPLN : BaseAsset, IRenderableAsset, IDisposableAsset, ISetupableAsset
+    public class AssetSPLN : BaseAsset
     {
         private const string categoryName = "Spline";
 
@@ -130,106 +129,5 @@ namespace IndustrialPark.Assets
                 writer.Write(v.W);
             SerializeLinks(writer);
         }
-
-        private BoundingBox boundingBox;
-
-        public static bool dontRender = false;
-
-        private SharpDX.Direct3D11.Buffer vertexBuffer;
-        private int vertexCount;
-
-        private List<SharpDX.Direct3D11.Buffer> registeredBufferList;
-
-        internal void AttachVertexBufferForTest(SharpDX.Direct3D11.Buffer buffer, List<SharpDX.Direct3D11.Buffer> bufferList, int count = 2)
-        {
-            Dispose();
-            vertexBuffer = buffer;
-            registeredBufferList = bufferList;
-            vertexCount = count;
-            if (buffer != null && bufferList != null && !bufferList.Contains(buffer))
-                bufferList.Add(buffer);
-        }
-
-        public void Setup(SharpRenderer renderer)
-        {
-            Dispose();
-
-            if (_points == null || _points.Length == 0)
-                return;
-
-            var vertices = new Vector3[_points.Length];
-            for (int i = 0; i < vertices.Length; i++)
-                vertices[i] = _points[i];
-
-            vertexBuffer = SharpDX.Direct3D11.Buffer.Create(renderer.device.Device, BindFlags.VertexBuffer, vertices);
-            registeredBufferList = renderer.completeVertexBufferList;
-            registeredBufferList.Add(vertexBuffer);
-            vertexCount = _points.Length;
-        }
-
-        public bool ShouldDraw(SharpRenderer renderer)
-        {
-            if (isSelected)
-                return true;
-            if (dontRender)
-                return false;
-            if (isInvisible)
-                return false;
-
-            return renderer.frustum.Intersects(ref boundingBox);
-        }
-
-        public void Draw(SharpRenderer renderer)
-        {
-            if (vertexBuffer == null || vertexCount == 0)
-                return;
-
-            renderer.DrawSpline(vertexBuffer, vertexCount, Matrix.Identity,
-                isSelected ? renderer.selectedObjectColor : Color.YellowGreen.ToVector4(), false);
-        }
-
-        public void CalculateTransformation(SharpRenderer renderer)
-        {
-            if (_points.Length == 0)
-                boundingBox = new BoundingBox();
-            else
-                boundingBox = new BoundingBox(_points[0], _points[0]);
-
-            foreach (var v in _points)
-            {
-                if (v.X > boundingBox.Maximum.X)
-                    boundingBox.Maximum.X = v.X;
-                if (v.Y > boundingBox.Maximum.Y)
-                    boundingBox.Maximum.Y = v.Y;
-                if (v.Z > boundingBox.Maximum.Z)
-                    boundingBox.Maximum.Z = v.Z;
-                if (v.X < boundingBox.Minimum.X)
-                    boundingBox.Minimum.X = v.X;
-                if (v.Y < boundingBox.Minimum.Y)
-                    boundingBox.Minimum.Y = v.Y;
-                if (v.Z < boundingBox.Minimum.Z)
-                    boundingBox.Minimum.Z = v.Z;
-            }
-        }
-
-        public float GetDistanceFrom(Vector3 cameraPosition) => Vector3.Distance(cameraPosition, boundingBox.Center);
-
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
-
-        public void Dispose()
-        {
-            if (vertexBuffer != null)
-            {
-                registeredBufferList?.Remove(vertexBuffer);
-                vertexBuffer.Dispose();
-                vertexBuffer = null;
-            }
-
-            registeredBufferList = null;
-            vertexCount = 0;
-        }
-
-        [Browsable(false)]
-        public bool SpecialBlendMode(SharpRenderer renderer) => false;
     }
 }

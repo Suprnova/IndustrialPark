@@ -29,7 +29,7 @@ public enum CamTransitionType
     Interp4Rev = 9,
 }
 
-public class AssetCAM : BaseAsset, IRenderableAsset, IClickableAsset
+public class AssetCAM : BaseAsset, IPositionableAsset
 {
     private const string categoryName = "Camera";
 
@@ -252,14 +252,6 @@ public class AssetCAM : BaseAsset, IRenderableAsset, IClickableAsset
         SerializeLinks(writer);
     }
 
-    private Matrix world;
-    private BoundingBox boundingBox;
-
-    public static bool dontRender = false;
-
-    [Browsable(false)]
-    public bool SpecialBlendMode(SharpRenderer renderer) => true;
-
     public override void Verify(IAssetVerificationService verificationService, List<string> result)
     {
         base.Verify(verificationService, result);
@@ -290,74 +282,7 @@ public class AssetCAM : BaseAsset, IRenderableAsset, IClickableAsset
             0f, 0f, 0f, 1f);
     }
 
-    public void CalculateTransformation(SharpRenderer renderer)
-    {
-        var left = new Vector3(NormalizedLeftX, NormalizedLeftY, NormalizedLeftZ);
-        left.Normalize();
-        var up = new Vector3(NormalizedUpX, NormalizedUpY, NormalizedUpZ);
-        up.Normalize();
-        var forward = new Vector3(NormalizedForwardX, NormalizedForwardY, NormalizedForwardZ);
-        forward.Normalize();
-
-        var rotation = new Matrix(
-            left.X, left.Y, left.Z, 0,
-            up.X, up.Y, up.Z, 0,
-            forward.X, forward.Y, forward.Z, 0,
-            0, 0, 0, 1
-        );
-
-        world = Matrix.Translation(0f, 0f, -0.5f) *
-            Matrix.Scaling(new Vector3(4f, 3f, 3f) / 8f) *
-            rotation *
-            Matrix.Translation(_position);
-        CreateBoundingBox(renderer);
-    }
-
-    protected void CreateBoundingBox(SharpRenderer renderer)
-    {
-        var vertices = new Vector3[renderer.pyramidVertices.Count];
-
-        for (int i = 0; i < renderer.pyramidVertices.Count; i++)
-            vertices[i] = (Vector3)Vector3.Transform(renderer.pyramidVertices[i], world);
-
-        boundingBox = BoundingBox.FromPoints(vertices);
-    }
-
-    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
-    {
-        if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
-            return RenderGeometryMath.TriangleIntersection(ray, renderer.pyramidTriangles, renderer.pyramidVertices, world);
-        return null;
-    }
-
     public static float CameraWidgetDrawMinDistance = 0.5f;
-
-    public bool ShouldDraw(SharpRenderer renderer)
-    {
-        if (isSelected)
-            return GetDistanceFrom(renderer.Camera.Position) > CameraWidgetDrawMinDistance;
-        if (dontRender)
-            return false;
-        if (isInvisible)
-            return false;
-        if (AssetMODL.renderBasedOnLodt && GetDistanceFrom(renderer.Camera.Position) > SharpRenderer.DefaultLODTDistance)
-            return false;
-        if (renderer.frustum.Intersects(ref boundingBox))
-            return GetDistanceFrom(renderer.Camera.Position) > CameraWidgetDrawMinDistance;
-
-        return false;
-    }
-
-    public void Draw(SharpRenderer renderer) 
-    {
-        renderer.DrawPyramid(world, isSelected, 1f, renderer.colors.camColor);
-        if (renderer.CamVertexBuffer != null)
-            renderer.DrawSpline(renderer.CamVertexBuffer, 2, world, isSelected ? Vector4.One : renderer.colors.camColor, true);
-    }
-
-    public BoundingBox GetBoundingBox() => boundingBox;
-
-    public float GetDistanceFrom(Vector3 cameraPosition) => Vector3.Distance(cameraPosition, _position);
 
     public void SetPosition(Vector3 position)
     {

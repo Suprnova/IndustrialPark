@@ -49,7 +49,5 @@ namespace IndustrialPark.Assets
             writer.Write(Unknown5C);
         }
 
-        public static bool dontRender = false;
-        public override bool DontRender => dontRender;
     }
 }

@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -66,52 +66,5 @@ namespace IndustrialPark.Assets
             writer.Write(Size);
             writer.Write((byte)0);
         }
-
-        protected override List<Vector3> vertexSource(SharpRenderer renderer)
-        {
-            var model = renderer.Assets.GetModelFromRenderingDictionary(ModelID);
-            return model?.vertexListG ?? renderer.pyramidVertices;
-        }
-
-        protected override List<RenderWareFile.Triangle> triangleSource(SharpRenderer renderer)
-        {
-            var model = renderer.Assets.GetModelFromRenderingDictionary(ModelID);
-            return model?.triangleList ?? renderer.pyramidTriangles;
-        }
-
-        public override void CalculateTransformation(SharpRenderer renderer)
-        {
-            world = ((renderer.Assets.GetFromRenderingDictionary(ModelID) is IAssetWithModel value) ? value.TransformMatrix : Matrix.Identity)
-                * Matrix.RotationYawPitchRoll(_yaw, _pitch, _roll)
-                * Matrix.Translation(_position);
-
-            boundingBox = RenderGeometryMath.CreateBoundingBox(vertexSource(renderer), world);
-        }
-
-        public override bool ShouldDraw(SharpRenderer renderer)
-        {
-            if (isSelected)
-                return true;
-            if (isInvisible)
-                return false;
-            if (dontRender)
-                return false;
-
-            if (AssetMODL.renderBasedOnLodt && GetDistanceFrom(renderer.Camera.Position) > AssetLODT.MaxDistanceTo(ModelID))
-                return false;
-
-            return renderer.frustum.Intersects(ref boundingBox);
-        }
-
-        public override void Draw(SharpRenderer renderer)
-        {
-            if (renderer.Assets.GetFromRenderingDictionary(ModelID) is IAssetWithModel value)
-                value.Draw(renderer, world, Vector4.One, Vector3.Zero, isSelected);
-            else
-                renderer.DrawCube(world, isSelected);
-        }
-
-        public static bool dontRender = false;
-        protected override bool DontRender => dontRender;
     }
 }

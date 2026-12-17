@@ -7,7 +7,7 @@ using System.ComponentModel;
 
 namespace IndustrialPark.Assets
 {
-    public abstract class DynaEnemy : AssetDYNA, IRenderableAsset, IClickableAsset, IRotatableAsset, IScalableAsset, IAssetCopyPasteTransformation
+    public abstract class DynaEnemy : AssetDYNA, IPositionableAsset, IRotatableAsset, IScalableAsset, IAssetCopyPasteTransformation
     {
         private const string dynaCategoryName = "Enemy";
 
@@ -229,77 +229,6 @@ namespace IndustrialPark.Assets
             writer.Write(PseudoColorAlphaSpeed);
             writer.Write(_model);
             writer.Write(Animation);
-        }
-
-        [Browsable(false)]
-        public Matrix world { get; private set; }
-        private BoundingBox boundingBox;
-
-        public void CalculateTransformation(SharpRenderer renderer)
-        {
-            world = ((renderer.Assets.GetFromRenderingDictionary(_model) is IAssetWithModel value) ? value.TransformMatrix : Matrix.Identity)
-                * Matrix.Scaling(_scale)
-                * Matrix.RotationYawPitchRoll(_yaw, _pitch, _roll)
-                * Matrix.Translation(_position);
-
-            var model = renderer.Assets.GetModelFromRenderingDictionary(Model);
-            boundingBox = RenderGeometryMath.CreateBoundingBox(model?.vertexListG ?? renderer.cubeVertices, world);
-        }
-
-        [Browsable(false)]
-        public abstract bool DontRender { get; }
-
-        public bool ShouldDraw(SharpRenderer renderer)
-        {
-            if (isSelected)
-                return true;
-            if (DontRender)
-                return false;
-            if (isInvisible)
-                return false;
-            if (AssetMODL.renderBasedOnLodt && GetDistanceFrom(renderer.Camera.Position) > AssetLODT.MaxDistanceTo(_model))
-                return false;
-
-            return renderer.frustum.Intersects(ref boundingBox);
-        }
-
-        [Browsable(false)]
-        public bool SpecialBlendMode(SharpRenderer renderer) => renderer.Assets.GetFromRenderingDictionary(_model) is not IAssetWithModel value || value.SpecialBlendMode(renderer);
-
-        public void Draw(SharpRenderer renderer)
-        {
-            Vector4 Color = new Vector4(ColorRed, ColorGreen, ColorBlue, ColorAlpha);
-            if (renderer.Assets.GetFromRenderingDictionary(_model) is IAssetWithModel value)
-                value.Draw(renderer, world, Color, Vector3.Zero, isSelected);
-            else
-                renderer.DrawCube(world, isSelected);
-        }
-
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
-        {
-            if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
-            {
-                var model = renderer.Assets.GetModelFromRenderingDictionary(_model);
-                if (model != null)
-                {
-                    return PickingMath.RaycastTransformedAtomics(
-                        ray,
-                        world,
-                        model.vertexListG,
-                        model.triangleList,
-                        model.atomicBounds);
-                }
-
-                return RenderGeometryMath.TriangleIntersection(ray, renderer.cubeTriangles, renderer.cubeVertices, world);
-            }
-            return null;
-        }
-
-        public BoundingBox GetBoundingBox() => boundingBox;
-
-        public float GetDistanceFrom(Vector3 cameraPosition)
-        {
-            return Vector3.Distance(cameraPosition, new Vector3(PositionX, PositionY, PositionZ));
         }
 
         public AssetTransformation GetTransformation() => new AssetTransformation()

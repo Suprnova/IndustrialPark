@@ -55,7 +55,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     public bool IsSameArchive(Archive other) => ReferenceEquals(archive, other);
     IDisposable IArchiveSession.BeginTransactionScope() => BeginTransactionScope();
     void IArchiveSession.CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard) => CommitAssetPropertyChanges(assets, hard);
-    void IArchiveSession.CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<IRenderableAsset> destination) =>
+    void IArchiveSession.CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<Asset> destination) =>
         CollectReferencedTransformAssets(movedAssetIDs, movedMarkerIDs, destination);
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -1815,7 +1815,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     internal void CollectReferencedTransformAssets(
         IReadOnlySet<uint> movedAssetIDs,
         IReadOnlySet<uint> movedMarkerIDs,
-        ICollection<IRenderableAsset> destination)
+        ICollection<Asset> destination)
     {
         if (archive == null)
             return;
@@ -1828,10 +1828,10 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (archive == null || Program.Renderer == null || movedAssetIDs == null || movedAssetIDs.Count == 0)
             return;
 
-        var dependents = new List<IRenderableAsset>();
+        var dependents = new List<Asset>();
         GizmoTransformMath.CollectReferencedTransformAssets(archive.Assets, movedAssetIDs, movedMarkerIDs, dependents);
         for (int i = 0; i < dependents.Count; i++)
-            dependents[i].CalculateTransformation(Program.Renderer);
+            Program.Renderer.Assets.RecalculateTransformation(dependents[i].assetID);
     }
 
     internal void RefreshReferencedTransformMatrices(IPositionableAsset asset)
@@ -1840,11 +1840,11 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             return;
 
         foreach (var sfx in archive.Assets.OfType<AssetSFX>().Where(sfx => sfx.UseAttach && sfx.Attach == asset.assetID))
-            sfx.CalculateTransformation(Program.Renderer);
+            Program.Renderer.Assets.RecalculateTransformation(sfx.assetID);
 
         if (asset is AssetMRKR marker)
             foreach (var teleport in archive.Assets.OfType<DynaGObjectTeleport>().Where(teleport => teleport.Marker == marker.assetID))
-                teleport.CalculateTransformation(Program.Renderer);
+                Program.Renderer.Assets.RecalculateTransformation(teleport.assetID);
     }
 
     public void SubscribeToSelectionChanged(Action action) =>

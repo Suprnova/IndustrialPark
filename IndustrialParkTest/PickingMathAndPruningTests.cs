@@ -101,8 +101,6 @@ public class PickingMathAndPruningTests
         {
         }
 
-        public override bool DontRender => false;
-
         protected override void SerializeDyna(EndianBinaryWriter writer) { }
     }
 
@@ -195,13 +193,15 @@ public class PickingMathAndPruningTests
         return model;
     }
 
-    private static AssetJSP CreateJspWithBounds(uint assetId, BoundingBox bounds, RenderWareModelFile model)
+    private static AssetJSP CreateJspWithBounds(AssetRenderer assetRenderer, uint assetId, BoundingBox bounds, RenderWareModelFile model)
     {
         var jsp = (AssetJSP)RuntimeHelpers.GetUninitializedObject(typeof(AssetJSP));
         jsp.assetID = assetId;
         jsp.isSelected = true; // bypass frustum culling inside ShouldDraw
-        typeof(AssetJSP).GetField("boundingBox", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(jsp, bounds);
-        typeof(AssetRenderWareModel).GetField("model", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(jsp, model);
+        assetRenderer.GpuResources.SetModel(assetId, model);
+        assetRenderer.AddToRenderableAssets(jsp);
+        if (assetRenderer.TryGetRenderAdapter(assetId, out var adapter) && adapter is JspRenderAdapter jspAdapter)
+            typeof(JspRenderAdapter).GetField("boundingBox", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(jspAdapter, bounds);
         return jsp;
     }
 
@@ -395,14 +395,13 @@ public class PickingMathAndPruningTests
         decoyJspModel.vertexListG = [new Vector3(0f, 0f, 30f)];
         decoyJspModel.triangleList = [new Triangle(0, 9999, 9999, 9999)];
         decoyJspModel.atomicBounds = [];
-        var distantJsp = CreateJspWithBounds(
+        assetRenderer.AddToRenderableAssets(nearAsset);
+        assetRenderer.AddToRenderableAssets(distantAsset);
+        CreateJspWithBounds(
+            assetRenderer,
             assetId: 100,
             bounds: new BoundingBox(new Vector3(-1f, -1f, 30f), new Vector3(1f, 1f, 35f)),
             model: decoyJspModel);
-
-        assetRenderer.AddToRenderableAssets(nearAsset);
-        assetRenderer.AddToRenderableAssets(distantAsset);
-        assetRenderer.AddToRenderableAssets(distantJsp);
 
         var nonUnitRay = new Ray(Vector3.Zero, new Vector3(0f, 0f, 4f));
         Vector3 hitPos = assetRenderer.GetRayIntersectionPosition(sharpRenderer, nonUnitRay);
@@ -518,10 +517,11 @@ public class PickingMathAndPruningTests
             ScaleZ = 3f,
             isSelected = true,
         };
-        enemy.CalculateTransformation(sharpRenderer);
+        var enemyAdapter = new DynaEnemyRenderAdapter(enemy);
+        enemyAdapter.CalculateTransformation(sharpRenderer);
 
         var ray = new Ray(new Vector3(0f, 0f, 30f), new Vector3(0f, 0f, -1f));
-        float? modelHit = enemy.GetIntersectionPosition(sharpRenderer, ray);
+        float? modelHit = enemyAdapter.GetIntersectionPosition(sharpRenderer, ray);
         Assert.NotNull(modelHit);
         Assert.Equal(14f, modelHit.Value, precision: 3);
 
@@ -535,9 +535,10 @@ public class PickingMathAndPruningTests
             ScaleZ = 2f,
             isSelected = true,
         };
-        fallbackEnemy.CalculateTransformation(sharpRenderer);
+        var fallbackAdapter = new DynaEnemyRenderAdapter(fallbackEnemy);
+        fallbackAdapter.CalculateTransformation(sharpRenderer);
 
-        float? cubeHit = fallbackEnemy.GetIntersectionPosition(sharpRenderer, ray);
+        float? cubeHit = fallbackAdapter.GetIntersectionPosition(sharpRenderer, ray);
         Assert.NotNull(cubeHit);
         Assert.Equal(19f, cubeHit.Value, precision: 3);
     }

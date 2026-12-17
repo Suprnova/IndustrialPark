@@ -55,7 +55,5 @@ namespace IndustrialPark.Assets
             writer.Write(MovePoint);
         }
 
-        public static bool dontRender = false;
-        public override bool DontRender => dontRender;
     }
 }

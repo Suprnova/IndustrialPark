@@ -25,6 +25,4 @@ public class DynaEnemyIN2RobotTank : DynaEnemyIN2
         writer.Write(Unknown78);
     }
 
-    public static bool dontRender = false;
-    public override bool DontRender => dontRender;
 }

@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using SharpDX;
 using System;
@@ -6,7 +6,7 @@ using System.ComponentModel;
 
 namespace IndustrialPark.Assets;
 
-public class AssetSDFX : BaseAsset, IRenderableAsset, IClickableAsset, IAssetCopyPasteTransformation
+public class AssetSDFX : BaseAsset, IPositionableAsset, IAssetCopyPasteTransformation
 {
     private const string categoryName = "SDFX";
     public override string AssetInfo => HexUIntTypeConverter.StringFromAssetID(SoundGroup);
@@ -72,79 +72,6 @@ public class AssetSDFX : BaseAsset, IRenderableAsset, IClickableAsset, IAssetCop
         writer.Write(_position.Z);
         writer.Write(SDFXFlags.FlagValueInt);
         SerializeLinks(writer);
-    }
-
-    private Matrix world;
-    public BoundingSphere boundingSphere;
-    private BoundingBox boundingBox;
-
-    public static bool dontRender = false;
-
-    public void CalculateTransformation(SharpRenderer renderer)
-    {
-        world = Matrix.Scaling(_radius * 2f) * Matrix.Translation(_position);
-
-        CreateBoundingBox();
-    }
-
-    protected void CreateBoundingBox()
-    {
-        boundingSphere = new BoundingSphere(_position, _radius);
-        boundingBox = BoundingBox.FromSphere(boundingSphere);
-    }
-
-    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
-    {
-        if (ShouldDraw(renderer) && ray.Intersects(ref boundingSphere))
-            return RenderGeometryMath.TriangleIntersection(ray, renderer.sphereTriangles, renderer.sphereVertices, world);
-        return null;
-    }
-
-    public bool ShouldDraw(SharpRenderer renderer)
-    {
-        if (isSelected)
-            return true;
-        if (dontRender)
-            return false;
-        if (isInvisible)
-            return false;
-        if (AssetMODL.renderBasedOnLodt && GetDistanceFrom(renderer.Camera.Position) > SharpRenderer.DefaultLODTDistance)
-            return false;
-
-        return renderer.frustum.Intersects(ref boundingSphere);
-    }
-
-    public void Draw(SharpRenderer renderer)
-    {
-        renderer.DrawSphere(boundingSphere, isSelected, renderer.sfxColor);
-
-        if (isSelected)
-            renderer.DrawSphere(new BoundingSphere(_position, _radius2), false, renderer.sfxColor);
-    }
-
-    [Browsable(false)]
-    public bool SpecialBlendMode(SharpRenderer renderer) => true;
-
-    public BoundingBox GetBoundingBox() => boundingBox;
-
-    public float GetDistanceFrom(Vector3 cameraPosition) => Vector3.Distance(cameraPosition, _position) - _radius;
-
-    private float _radius
-    {
-        get
-        {
-            var soundGroup = GetSGRP?.Invoke(_soundGroup);
-            return soundGroup == null ? 1f : (float)soundGroup.InnerRadius;
-        }
-    }
-
-    private float _radius2
-    {
-        get
-        {
-            var soundGroup = GetSGRP?.Invoke(_soundGroup);
-            return soundGroup == null ? 1f : (float)soundGroup.OuterRadius;
-        }
     }
 
     public AssetTransformation GetTransformation() => new AssetTransformation()

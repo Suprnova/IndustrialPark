@@ -727,13 +727,13 @@ public partial class MainForm : Form, IViewportHost
 
     private void lightKitToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        AssetLKIT.DontRender = !lightKitToolStripMenuItem.Checked;
+        renderer.Visibility.LightKitHidden = !lightKitToolStripMenuItem.Checked;
     }
 
     private void fogToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        AssetFOG.DontRender = !fogToolStripMenuItem.Checked;
-        if (AssetFOG.DontRender)
+        renderer.Visibility.FogHidden = !fogToolStripMenuItem.Checked;
+        if (renderer.Visibility.FogHidden)
             renderer.Camera.FarPlane = SharpCamera.DEFAULT_FAR_PLANE;
     }
 
@@ -753,13 +753,13 @@ public partial class MainForm : Form, IViewportHost
     private void useLODTForRenderingToolStripMenuItem_Click(object sender, EventArgs e)
     {
         useLODTForRenderingToolStripMenuItem.Checked = !useLODTForRenderingToolStripMenuItem.Checked;
-        AssetMODL.renderBasedOnLodt = useLODTForRenderingToolStripMenuItem.Checked;
+        renderer.SceneState.RenderBasedOnLodt = useLODTForRenderingToolStripMenuItem.Checked;
     }
 
     private void UsePIPTForRenderingToolStripMenuItem_Click(object sender, EventArgs e)
     {
         usePIPTForRenderingToolStripMenuItem.Checked = !usePIPTForRenderingToolStripMenuItem.Checked;
-        AssetMODL.renderBasedOnPipt = usePIPTForRenderingToolStripMenuItem.Checked;
+        renderer.SceneState.RenderBasedOnPipt = usePIPTForRenderingToolStripMenuItem.Checked;
     }
 
     private void drawOnlyFirstMINFReferenceToolStripMenuItem_Click(object sender, EventArgs e)
@@ -1632,21 +1632,21 @@ public partial class MainForm : Form, IViewportHost
 
         public bool RenderBasedOnLodt
         {
-            get => AssetMODL.renderBasedOnLodt;
+            get => form.renderer.SceneState.RenderBasedOnLodt;
             set
             {
                 form.useLODTForRenderingToolStripMenuItem.Checked = value;
-                AssetMODL.renderBasedOnLodt = value;
+                form.renderer.SceneState.RenderBasedOnLodt = value;
             }
         }
 
         public bool RenderBasedOnPipt
         {
-            get => AssetMODL.renderBasedOnPipt;
+            get => form.renderer.SceneState.RenderBasedOnPipt;
             set
             {
                 form.usePIPTForRenderingToolStripMenuItem.Checked = value;
-                AssetMODL.renderBasedOnPipt = value;
+                form.renderer.SceneState.RenderBasedOnPipt = value;
             }
         }
 
@@ -1809,11 +1809,11 @@ public partial class MainForm : Form, IViewportHost
 
         public bool Fog
         {
-            get => !AssetFOG.DontRender;
+            get => !form.renderer.Visibility.FogHidden;
             set
             {
                 form.fogToolStripMenuItem.Checked = value;
-                AssetFOG.DontRender = !value;
+                form.renderer.Visibility.FogHidden = !value;
             }
         }
 

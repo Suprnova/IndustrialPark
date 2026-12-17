@@ -42,7 +42,7 @@ namespace IndustrialPark.Assets
         }
     }
 
-    public class AssetWIRE : Asset, IRenderableAsset, IDisposableAsset, ISetupableAsset
+    public class AssetWIRE : Asset
     {
         private const string categoryName = "Wireframe Model";
 
@@ -152,73 +152,5 @@ namespace IndustrialPark.Assets
             Points = vertices.ToArray();
             Lines = lines.ToArray();
         }
-
-        private SharpDX.Direct3D11.Buffer vertexBuffer;
-        private List<SharpDX.Direct3D11.Buffer> registeredBufferList;
-        private int vertexCount;
-
-        internal void AttachVertexBufferForTest(SharpDX.Direct3D11.Buffer buffer, List<SharpDX.Direct3D11.Buffer> bufferList, int count = 2)
-        {
-            Dispose();
-            vertexBuffer = buffer;
-            registeredBufferList = bufferList;
-            vertexCount = count;
-            if (buffer != null && bufferList != null && !bufferList.Contains(buffer))
-                bufferList.Add(buffer);
-        }
-
-        public void Setup(SharpRenderer renderer)
-        {
-            Dispose();
-
-            List<Vector3> lineList = new List<Vector3>();
-            foreach (Line l in Lines)
-            {
-                lineList.Add(Points[l.Vertex0]);
-                lineList.Add(Points[l.Vertex1]);
-            }
-
-            if (lineList.Count == 0)
-                return;
-
-            vertexBuffer = SharpDX.Direct3D11.Buffer.Create(renderer.device.Device, BindFlags.VertexBuffer, lineList.ToArray());
-            registeredBufferList = renderer.completeVertexBufferList;
-            registeredBufferList.Add(vertexBuffer);
-            vertexCount = lineList.Count;
-        }
-
-        public bool ShouldDraw(SharpRenderer renderer) => isSelected;
-
-        public void Draw(SharpRenderer renderer)
-        {
-            if (vertexBuffer == null || vertexCount == 0)
-                return;
-
-            renderer.DrawSpline(vertexBuffer, vertexCount, Matrix.Identity, Color.YellowGreen.ToVector4(), true);
-        }
-
-        public float GetDistanceFrom(Vector3 cameraPosition) => cameraPosition.Length();
-
-        public void Dispose()
-        {
-            if (vertexBuffer != null)
-            {
-                registeredBufferList?.Remove(vertexBuffer);
-                vertexBuffer.Dispose();
-                vertexBuffer = null;
-            }
-
-            registeredBufferList = null;
-            vertexCount = 0;
-        }
-
-        public void CalculateTransformation(SharpRenderer renderer)
-        {
-        }
-
-        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
-
-        [Browsable(false)]
-        public bool SpecialBlendMode(SharpRenderer renderer) => false;
     }
 }

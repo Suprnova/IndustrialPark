@@ -11,6 +11,4 @@ public class DynaEnemyRATSSwarmBug : DynaEnemyRATSSwarm
     public DynaEnemyRATSSwarmBug(string assetName, Vector3 position) : base(assetName, DynamicKind.EnemyRATSSwarmBug, position) { }
     public DynaEnemyRATSSwarmBug(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemyRATSSwarmBug, reader) { }
 
-    public static bool dontRender = false;
-    public override bool DontRender => dontRender;
 }

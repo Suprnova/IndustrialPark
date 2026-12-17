@@ -58,7 +58,5 @@ namespace IndustrialPark.Assets
             writer.Write(SecondaryTaskBoxID);
         }
 
-        public static bool dontRender = false;
-        public override bool DontRender => dontRender;
     }
 }
