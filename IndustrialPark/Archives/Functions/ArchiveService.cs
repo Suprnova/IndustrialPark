@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using System;
@@ -10,107 +9,112 @@ namespace IndustrialPark.Archives;
 
 public static class ArchiveService
 {
-    public static Section_PACK GeneratePACK(Platform platform, GameVersion game, DateTime fileDate, string dateString)
+    public static ArchivePackageMetadata GeneratePackage(Platform platform, GameVersion game, DateTime fileDate, string dateString)
     {
-        var PACK = new Section_PACK
-        {
-            PMOD = new Section_PMOD((int)((DateTimeOffset)DateTime.Now).ToUnixTimeSeconds()),
-            PCRT = new Section_PCRT((int)((DateTimeOffset)fileDate).ToUnixTimeSeconds(), dateString),
-            PCNT = new Section_PCNT(0, 0, 0, 0, 0),
-            PFLG = new Section_PFLG(46)
-        };
-
-        if (game != GameVersion.N100F)
-        {
-            PACK.PVER = new Section_PVER(2, 655375, 1);
-            PACK.PLAT = new Section_PLAT
-            { regionFormat = "NTSC" };
-        }
+        int createdDate = (int)((DateTimeOffset)fileDate).ToUnixTimeSeconds();
+        int modifiedDate = (int)((DateTimeOffset)DateTime.Now).ToUnixTimeSeconds();
+        PackFlags flags = PackFlags.Default;
+        ClientVersion clientVersion = game == GameVersion.N100F ? ClientVersion.N100FRelease : ClientVersion.Default;
+        ArchivePlatformMetadata plat = null;
 
         switch (game)
         {
             case GameVersion.N100F:
-                PACK.PVER = new Section_PVER(2, 262150, 1);
                 break;
             case GameVersion.BFBB:
-                PACK.PLAT.language = "US Common";
-                PACK.PLAT.targetGame = "Sponge Bob";
+                string targetPlatform = "";
+                string targetPlatformName = "";
                 switch (platform)
                 {
                     case Platform.GameCube:
-                        PACK.PFLG = new Section_PFLG(36241454);
-                        PACK.PLAT.targetPlatform = "GC";
-                        PACK.PLAT.targetPlatformName = "GameCube";
+                        flags = PackFlags.Platform | PackFlags.LanguageUSCommon | PackFlags.NTSC | PackFlags.GameCube | PackFlags.Default;
+                        targetPlatform = "GC";
+                        targetPlatformName = "GameCube";
                         break;
                     case Platform.PlayStation2:
-                        PACK.PFLG = new Section_PFLG(36438062);
-                        PACK.PLAT.targetPlatform = "P2";
-                        PACK.PLAT.targetPlatformName = "PlayStation 2";
+                        flags = PackFlags.Platform | PackFlags.LanguageUSCommon | PackFlags.NTSC | PackFlags.PlayStation2 | PackFlags.Default;
+                        targetPlatform = "P2";
+                        targetPlatformName = "PlayStation 2";
                         break;
                     case Platform.Xbox:
-                        PACK.PFLG = new Section_PFLG(36306990);
-                        PACK.PLAT.targetPlatform = "XB";
-                        PACK.PLAT.targetPlatformName = "Xbox";
+                        flags = PackFlags.Platform | PackFlags.LanguageUSCommon | PackFlags.NTSC | PackFlags.Xbox | PackFlags.Default;
+                        targetPlatform = "XB";
+                        targetPlatformName = "Xbox";
                         break;
                 }
+                plat = new ArchivePlatformMetadata
+                {
+                    PlatformId = targetPlatform,
+                    PlatformName = targetPlatformName,
+                    Region = "NTSC",
+                    Language = "US Common",
+                    GameName = "Sponge Bob"
+                };
                 break;
             case GameVersion.Incredibles:
             case GameVersion.TSSM:
             case GameVersion.ROTU:
             case GameVersion.Ratatouille:
-                PACK.PLAT.language = "US";
-                PACK.PLAT.targetGame = "Incredibles";
-                switch (platform)
+                string incTarget = platform switch
                 {
-                    case Platform.Xbox:
-                        PACK.PLAT.targetPlatform = "BX";
-                        break;
-                    case Platform.GameCube:
-                        PACK.PLAT.targetPlatform = "GC";
-                        break;
-                    case Platform.PlayStation2:
-                        PACK.PLAT.targetPlatform = "PS2";
-                        break;
-                }
+                    Platform.Xbox => "BX",
+                    Platform.GameCube => "GC",
+                    Platform.PlayStation2 => "PS2",
+                    _ => ""
+                };
+                plat = new ArchivePlatformMetadata
+                {
+                    PlatformId = incTarget,
+                    Region = "NTSC",
+                    Language = "US",
+                    GameName = "Incredibles"
+                };
                 break;
         }
 
-        return PACK;
+        return new ArchivePackageMetadata
+        {
+            SubVersion = 2,
+            ClientVersion = clientVersion,
+            CompatVersion = 1,
+            Flags = flags,
+            CreatedDate = createdDate,
+            CreatedDateString = dateString ?? "",
+            ModifiedDate = modifiedDate,
+            Platform = plat
+        };
     }
 
     public static ArchiveContainer BuildContainer(ArchiveSession session, IEnumerable<Asset> assets, LayerRepository layerManager)
     {
-        var DICT = new Section_DICT();
+        var assetRecords = new List<AssetRecord>();
 
         foreach (var asset in assets)
         {
             asset.SetGame(session.Game);
             if (asset is AssetSNDI_PS2 sndips2)
                 sndips2.OrderEntries();
-            DICT.ATOC.AHDRList.Add(asset.BuildAHDR(session.Platform));
+            assetRecords.Add(AssetService.BuildAssetRecord(asset, session.Platform));
         }
 
-        DICT.LTOC.LHDRList = layerManager.AutoLayers ?
-            LayerService.BuildLayers(assets, session.Game).Select(l => l.BuildLHDR(session.Game)).ToList() :
-            layerManager.ToLayerHeaders(session.Game).ToList();
+        var layers = layerManager.AutoLayers
+            ? LayerService.BuildLayers(assets, session.Game).Select(l => l.ToLayerEntry()).ToList()
+            : layerManager.ToLayerEntries().ToList();
 
-        var hipGame = Mappers.HipHopFileEnumMapper.ToHipHop(session.Game);
-        var hipPlatform = Mappers.HipHopFileEnumMapper.ToHipHop(session.Platform);
-
-        var HIPB = new Section_HIPB
+        var hipb = new ArchiveHipbMetadata
         {
             HasNoLayers = Convert.ToInt32(layerManager.AutoLayers),
-            ScoobyPlatform = hipPlatform,
-            IncrediblesGame = hipGame,
+            ScoobyPlatform = session.Platform,
+            IncrediblesGame = session.Game,
             LayerNames = layerManager.GetLayerNames()
         };
 
         session.SetModDate((int)((DateTimeOffset)DateTime.Now).ToUnixTimeSeconds());
 
-        return new ArchiveContainer(session.Game, hipPlatform, session.PACK, DICT, HIPB);
+        return new ArchiveContainer(session.Game, session.Platform, session.Package, assetRecords, layers, hipb);
     }
 
-    public static void LogAssetOrder(Archive archive, Dictionary<uint, Section_AHDR> AHDRs)
+    public static void LogAssetOrder(Archive archive, Dictionary<uint, AssetRecord> records)
     {
         var tempLog = new List<string>();
         var diff = false;
@@ -130,7 +134,7 @@ public static class ArchiveService
             }
 
             var list = archive.GetLayerAssetIDs(i);
-            var sortedList = archive.GetLayerAssetIDs(i).OrderBy(u => AHDRs[u].GetCompareValue(Mappers.HipHopFileEnumMapper.ToHipHop(archive.Game))).ToList();
+            var sortedList = archive.GetLayerAssetIDs(i).OrderBy(u => ArchiveAssetOrdering.GetCompareValue(records[u], archive.Game)).ToList();
             if (!Enumerable.SequenceEqual(list, sortedList))
             {
                 diff = true;

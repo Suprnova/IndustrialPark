@@ -1195,7 +1195,7 @@ public partial class ArchiveEditor : OwnerFocusForm
                 if (result == DialogResult.Yes)
                     break;
                 else if (result == DialogResult.No)
-                    record = AssetHeader.GetAsset(record.Game, record.Platform, record);
+                    record = AssetHeader.GetAsset(record.Game ?? archive.Game, record.Platform ?? archive.Platform, record);
                 else if (result == DialogResult.Cancel)
                     return;
                 if (record == null)

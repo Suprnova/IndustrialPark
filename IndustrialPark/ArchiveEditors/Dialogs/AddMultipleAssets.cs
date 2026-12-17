@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using System;
 using System.Collections.Generic;
@@ -26,7 +25,7 @@ namespace IndustrialPark.ArchiveEditors
 
         AssetType? assetType = null;
         bool isCustomType = false;
-        AHDRFlags AHDRflags = 0;
+        AssetFlags assetFlags = AssetFlags.None;
         List<string> assetNames = new List<string>();
         List<byte[]> assetData = new List<byte[]>();
 
@@ -77,18 +76,18 @@ namespace IndustrialPark.ArchiveEditors
             {
                 assetType = selectedType;
                 isCustomType = false;
-                AHDRflags = AssetService.AHDRFlagsFromAssetType(selectedType);
+                assetFlags = AssetService.AssetFlagsFromAssetType(selectedType);
             }
             else
             {
                 assetType = null;
                 isCustomType = true;
-                AHDRflags = 0;
+                assetFlags = AssetFlags.None;
             }
 
             customTypeGroup.Visible = isCustomType;
             ClientSize = new System.Drawing.Size(ClientSize.Width, normalClientHeight + (isCustomType ? customTypeGroup.Height + 7 : 0));
-            label1.Visible = AHDRflags == 0;
+            label1.Visible = assetFlags == AssetFlags.None;
         }
 
         private void listBox1_KeyDown(object sender, KeyEventArgs e)
@@ -124,7 +123,7 @@ namespace IndustrialPark.ArchiveEditors
                 records.Add(new AssetRecord(
                     assetNames[i],
                     resolvedType,
-                    AHDRflags,
+                    assetFlags,
                     assetData[i],
                     game,
                     platform,

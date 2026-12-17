@@ -1,4 +1,4 @@
-using HipHopFile;
+using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -8,10 +8,10 @@ namespace IndustrialPark.Archives;
 
 public static class LayerService
 {
-    public static Layer LHDRToLayer(Section_LHDR LHDR, GameVersion game, string layerName)
+    public static Layer FromLayerEntry(ArchiveLayerEntry entry, string layerName)
     {
-        var layer = new Layer(LayerTypeSpecificToGeneric(LHDR.layerType, game), LHDR.assetIDlist.Count, layerName);
-        foreach (var u in LHDR.assetIDlist)
+        var layer = new Layer(entry.Type, entry.AssetIds.Count, layerName);
+        foreach (var u in entry.AssetIds)
             layer.AssetIDs.Add(u);
         return layer;
     }

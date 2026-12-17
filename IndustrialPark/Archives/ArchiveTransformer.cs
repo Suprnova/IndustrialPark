@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
@@ -32,7 +31,7 @@ public class ArchiveTransformer
     {
         unconvertable = null;
 
-        var PACK = NewArchive.GetExistingArchive(session.Platform, session.Game, session.PACK.PCRT.fileDate, session.PACK.PCRT.dateString);
+        var PACK = NewArchive.GetExistingArchive(session.Platform, session.Game, session.Package.CreatedDate, session.Package.CreatedDateString);
 
         if (PACK != null)
         {
@@ -102,23 +101,27 @@ public class ArchiveTransformer
     {
         if (hip.Game == null)
             hip.Game = session.Game;
-        if (Mappers.HipHopFileEnumMapper.FromHipHop(hip.Platform) == null)
-            hip.Platform = Mappers.HipHopFileEnumMapper.ToHipHop(session.Platform);
+        if (hip.Platform == null)
+            hip.Platform = session.Platform;
 
         var hipGame = hip.Game ?? session.Game;
+        var hipPlatform = hip.Platform ?? session.Platform;
 
         void RemoveAssetFromImportedLayers(uint assetID)
         {
-            foreach (Section_LHDR LHDR in hip.DICT.LTOC.LHDRList)
-                LHDR.assetIDlist.Remove(assetID);
+            foreach (ArchiveLayerEntry layer in hip.Layers)
+                layer.AssetIds.Remove(assetID);
         }
 
         var assetIDs = new List<uint>();
         var tableManager = new TableAssetManager(session, assetRepository, layerRepository);
 
-        foreach (Section_AHDR AHDR in hip.DICT.ATOC.AHDRList)
+        foreach (AssetRecord record in hip.Assets)
         {
-            Asset asset = AssetService.ConvertHeaderToAsset(AHDR, true, out AssetError error, hipGame);
+            var effectiveRecord = record.Game == hipGame && record.Platform == hipPlatform
+                ? record
+                : record with { Game = hipGame, Platform = hipPlatform };
+            Asset asset = AssetService.ConvertRecordToAsset(effectiveRecord, true, out AssetError error);
 
             switch (asset)
             {
@@ -167,8 +170,8 @@ public class ArchiveTransformer
 
                 if (result != DialogResult.Yes)
                 {
-                    foreach (Section_LHDR LHDR in hip.DICT.LTOC.LHDRList)
-                        LHDR.assetIDlist.Remove(AHDR.assetID);
+                    foreach (ArchiveLayerEntry layer in hip.Layers)
+                        layer.AssetIds.Remove(record.AssetID);
 
                     continue;
                 }
@@ -181,15 +184,15 @@ public class ArchiveTransformer
             assetIDs.Add(asset.assetID);
 
             if (asset is AssetJSP_INFO jspInfo)
-                jspInfo.JSP_AssetIDs = JSPService.GetDefaultJspAssetIds(hip.DICT, hip.DICT.LTOC.LHDRList.FindIndex(layer => layer.assetIDlist.Contains(asset.assetID)), hipGame);
+                jspInfo.JSP_AssetIDs = JSPService.GetDefaultJspAssetIds(hip, hip.Layers.FindIndex(layer => layer.AssetIds.Contains(asset.assetID)));
         }
 
         if (!layerRepository.AutoLayers)
         {
-            for (int i = 0; i < hip.DICT.LTOC.LHDRList.Count; i++)
-                if (hip.DICT.LTOC.LHDRList[i].assetIDlist.Count != 0)
+            for (int i = 0; i < hip.Layers.Count; i++)
+                if (hip.Layers[i].AssetIds.Count != 0)
                 {
-                    var layer = LayerService.LHDRToLayer(hip.DICT.LTOC.LHDRList[i], hipGame, hip.HIPB?.GetLayerName(i));
+                    var layer = LayerService.FromLayerEntry(hip.Layers[i], hip.Hipb?.GetLayerName(i));
                     layerRepository.Add(layer);
                 }
             layerRepository.SortLayers(session.Game);
@@ -421,19 +424,19 @@ public class ArchiveTransformer
             }
 
 #if DEBUG
-            Dictionary<uint, Section_AHDR> ahdrList = new Dictionary<uint, Section_AHDR>();
-            foreach (var ahdr in hip.DICT.ATOC.AHDRList)
-                ahdrList.Add(ahdr.assetID, ahdr);
+            Dictionary<uint, AssetRecord> recordMap = new Dictionary<uint, AssetRecord>(hip.Assets.Count);
+            foreach (var record in hip.Assets)
+                recordMap.Add(record.AssetID, record);
 
             int padding = archive.Platform == Platform.GameCube ? 0x20 : 0x800;
 
             output.WriteLine("\n\nVerbose Layer Information\n------------------\n");
             int i = 0;
-            foreach (var lhdr in hip.DICT.LTOC.LHDRList)
+            foreach (var layer in hip.Layers)
             {
-                LayerType type = (archive.Game >= GameVersion.Incredibles || lhdr.layerType < 2) ? (LayerType)lhdr.layerType : (LayerType)(lhdr.layerType + 1);
+                int specificType = LayerService.LayerTypeGenericToSpecific(layer.Type, archive.Game);
 
-                output.WriteLine($"Layer #{i} is Type {lhdr.layerType} ({type})");
+                output.WriteLine($"Layer #{i} is Type {specificType} ({layer.Type})");
                 output.WriteLine("-------------------");
                 output.WriteLine("AssetName                       AssetID  Checksum Type Offset   Size     Plus Align");
                 output.WriteLine("---------                       -------  -------- ---- ------   ----     ---- -----");
@@ -441,33 +444,33 @@ public class ArchiveTransformer
                 int layerSizeTotal = 0, layerSizeDataAsset = 0, layerSizeDataLayer = 0, layerSizePaddingAsset = 0, layerSizePaddingLayer = 0;
                 int sndSize = 0, sndsSize = 0;
 
-                foreach (uint aid in lhdr.assetIDlist)
+                foreach (uint aid in layer.AssetIds)
                 {
-                    Section_AHDR ahdr = ahdrList[aid];
-                    output.Write(ahdr.ADBG.assetName.PadRight(32, ' '));
-                    output.Write(ahdr.assetID.ToString("X8") + ' ');
-                    output.Write(ahdr.ADBG.checksum.ToString("X8") + ' ');
-                    output.Write(ahdr.GetAssetTypeCode().PadRight(5, ' '));
-                    output.Write(ahdr.fileOffset.ToString("X8").PadRight(9, ' '));
-                    output.Write(ahdr.fileSize.ToString("X").PadRight(9, ' '));
-                    output.Write(ahdr.plusValue.ToString().PadRight(5, ' '));
-                    output.Write(ahdr.ADBG.alignment.ToString().PadRight(6, ' ') + "\n");
+                    AssetRecord record = recordMap[aid];
+                    output.Write(record.AssetName.PadRight(32, ' '));
+                    output.Write(record.AssetID.ToString("X8") + ' ');
+                    output.Write(record.Checksum.ToString("X8") + ' ');
+                    output.Write(record.GetAssetTypeCode().PadRight(5, ' '));
+                    output.Write(record.FileOffset.ToString("X8").PadRight(9, ' '));
+                    output.Write(record.FileSize.ToString("X").PadRight(9, ' '));
+                    output.Write(record.PlusValue.ToString().PadRight(5, ' '));
+                    output.Write(record.Alignment.ToString().PadRight(6, ' ') + "\n");
 
-                    if (Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.assetType) == AssetType.Sound)
-                        sndSize += ahdr.fileSize + ahdr.plusValue;
-                    else if (Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.assetType) == AssetType.StreamingSound)
-                        sndsSize += ahdr.fileSize + ahdr.plusValue;
+                    if (record.AssetType == AssetType.Sound)
+                        sndSize += record.FileSize + record.PlusValue;
+                    else if (record.AssetType == AssetType.StreamingSound)
+                        sndsSize += record.FileSize + record.PlusValue;
 
-                    layerSizeTotal += ahdr.fileSize + ahdr.plusValue;
-                    layerSizeDataAsset += ahdr.fileSize;
-                    layerSizePaddingAsset += ahdr.plusValue;
-                    layerSizeDataLayer += ahdr.fileSize + ahdr.plusValue;
+                    layerSizeTotal += record.FileSize + record.PlusValue;
+                    layerSizeDataAsset += record.FileSize;
+                    layerSizePaddingAsset += record.PlusValue;
+                    layerSizeDataLayer += record.FileSize + record.PlusValue;
                 }
 
                 layerSizePaddingLayer = (padding - (layerSizeTotal % padding)) % padding;
                 layerSizeTotal += layerSizePaddingLayer;
 
-                if (archive.Game <= GameVersion.BFBB && lhdr.layerType == 6 || archive.Game >= GameVersion.Incredibles && lhdr.layerType == 7) // SRAM
+                if (layer.Type == LayerType.SRAM)
                 {
                     output.WriteLine($"\nSND Size (bytes): {sndSize} ({ConvertSize(sndSize)})");
                     output.WriteLine($"SNDS Size (bytes): {sndsSize} ({ConvertSize(sndsSize)})");

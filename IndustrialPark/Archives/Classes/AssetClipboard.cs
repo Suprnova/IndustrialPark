@@ -1,5 +1,5 @@
 using System;
-using HipHopFile;
+using System.Buffers.Binary;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -13,9 +13,9 @@ public class AssetClipboard
     public AssetID[] jspExtraInfo;
     public int? rwVersion;
 
-    public AssetClipboard(Section_AHDR ahdr, AssetID[] jspExtraInfo, int? rwVersion, GameVersion? game = null)
+    public AssetClipboard(AssetRecord record, AssetID[] jspExtraInfo, int? rwVersion, GameVersion? game = null)
     {
-        this.AHDR = new Section_AHDR_Clipboard(ahdr, game);
+        this.AHDR = new Section_AHDR_Clipboard(record, game);
         this.jspExtraInfo = jspExtraInfo;
         this.rwVersion = rwVersion;
     }
@@ -52,8 +52,8 @@ internal sealed class ClipboardAssetTypeJsonConverter : JsonConverter<AssetType>
             long raw = token.Value<long>();
             if (raw >= 0x20202020L && raw <= uint.MaxValue)
                 return new AssetKind((AssetType)(uint)raw);
-            if (Enum.IsDefined(typeof(HipHopFile.AssetType), (int)raw))
-                return Mappers.HipHopFileEnumMapper.KindFromHipHop((HipHopFile.AssetType)(int)raw);
+            if (AssetService.TryParseLegacyAssetTypeOrdinal((int)raw, out var legacyKind))
+                return legacyKind;
         }
 
         return default;
@@ -190,7 +190,8 @@ internal sealed class ClipboardPlatformJsonConverter : JsonConverter<Platform?>
 
 /// <summary>
 /// Deserializes Section_AHDR_Clipboard while restoring isJspInfo from legacy
-/// HipHopFile.AssetType.JSPInfo ordinals or "JSPInfo" names that predate the isJspInfo field.
+/// HipHopFile.AssetType.JSPInfo ordinals or "JSPInfo" names that predate the isJspInfo field,
+/// and preserving backward-compatible reading of legacy AHDRFlags numeric and string values.
 /// </summary>
 internal sealed class SectionAhdrClipboardJsonConverter : JsonConverter<Section_AHDR_Clipboard>
 {
@@ -198,6 +199,43 @@ internal sealed class SectionAhdrClipboardJsonConverter : JsonConverter<Section_
 
     public override void WriteJson(JsonWriter writer, Section_AHDR_Clipboard value, JsonSerializer serializer) =>
         throw new NotSupportedException();
+
+    internal static AssetFlags ParseAssetFlags(JToken token)
+    {
+        if (token is null || token.Type == JTokenType.Null)
+            return AssetFlags.None;
+
+        if (token.Type == JTokenType.Integer)
+            return (AssetFlags)unchecked((uint)token.Value<long>());
+
+        if (token.Type == JTokenType.String)
+        {
+            string raw = token.Value<string>();
+            if (string.IsNullOrWhiteSpace(raw))
+                return AssetFlags.None;
+
+            if (long.TryParse(raw.Trim(), out long numeric))
+                return (AssetFlags)unchecked((uint)numeric);
+
+            AssetFlags result = AssetFlags.None;
+            foreach (string part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                result |= part switch
+                {
+                    "SOURCE_FILE" or "SourceFile" => AssetFlags.SourceFile,
+                    "SOURCE_VIRTUAL" or "SourceVirtual" => AssetFlags.SourceVirtual,
+                    "READ_TRANSFORM" or "ReadTransform" => AssetFlags.ReadTransform,
+                    "WRITE_TRANSFORM" or "WriteTransform" => AssetFlags.WriteTransform,
+                    "None" or "0" => AssetFlags.None,
+                    _ when Enum.TryParse<AssetFlags>(part, ignoreCase: true, out var parsed) => parsed,
+                    _ => throw new JsonSerializationException($"Unknown AssetFlags value in clipboard/template: '{part}'")
+                };
+            }
+            return result;
+        }
+
+        throw new JsonSerializationException($"Unexpected token {token.Type} when parsing AssetFlags.");
+    }
 
     public override Section_AHDR_Clipboard ReadJson(JsonReader reader, Type objectType, Section_AHDR_Clipboard existingValue, bool hasExistingValue, JsonSerializer serializer)
     {
@@ -213,7 +251,7 @@ internal sealed class SectionAhdrClipboardJsonConverter : JsonConverter<Section_
             assetType = kind.AssetType,
             customAssetTypeCode = obj["customAssetTypeCode"]?.Value<string>(),
             isJspInfo = (obj["isJspInfo"]?.Value<bool>() ?? false) || kind.IsJspInfo,
-            flags = obj["flags"]?.ToObject<AHDRFlags>(serializer) ?? default,
+            flags = ParseAssetFlags(obj["flags"]),
             assetName = obj["assetName"]?.Value<string>(),
             assetFileName = obj["assetFileName"]?.Value<string>(),
             checksum = obj["checksum"]?.ToObject<int>(serializer) ?? 0,
@@ -258,7 +296,7 @@ public class Section_AHDR_Clipboard
     internal string customAssetTypeCode;
 
     internal bool isJspInfo;
-    internal AHDRFlags flags;
+    internal AssetFlags flags;
     internal string assetName;
     internal string assetFileName;
     internal int checksum;
@@ -273,52 +311,59 @@ public class Section_AHDR_Clipboard
     [JsonConstructor]
     internal Section_AHDR_Clipboard() { }
 
-    internal Section_AHDR_Clipboard(Section_AHDR ahdr, GameVersion? gameOverride = null)
+    internal Section_AHDR_Clipboard(AssetRecord record, GameVersion? gameOverride = null)
     {
-        assetID = ahdr.assetID;
-        var kind = Mappers.HipHopFileEnumMapper.KindFromAHDR(ahdr);
-        assetType = kind.AssetType;
+        assetID = record.AssetID;
+        assetType = record.AssetKind.AssetType;
         customAssetTypeCode = null;
-        isJspInfo = kind.IsJspInfo;
-        flags = ahdr.flags;
-        assetName = ahdr.ADBG.assetName;
-        assetFileName = ahdr.ADBG.assetFileName;
-        checksum = ahdr.ADBG.checksum;
-        data = ahdr.data;
-        game = gameOverride ?? Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.Game);
-        platform = Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.Platform);
+        isJspInfo = record.AssetKind.IsJspInfo;
+        flags = record.Flags;
+        assetName = record.AssetName;
+        assetFileName = record.AssetFileName;
+        checksum = record.Checksum;
+        data = record.Data;
+        game = gameOverride ?? record.Game;
+        platform = record.Platform;
     }
 
-    internal Section_AHDR ToAHDR()
+    internal AssetRecord ToAssetRecord()
     {
         AssetType resolvedType = assetType;
+        string resolvedCustomCode = null;
         if (resolvedType == default && !string.IsNullOrEmpty(customAssetTypeCode) &&
             EvilHopExtensions.TryAssetTypeFromCode(customAssetTypeCode, out var customType))
         {
             resolvedType = customType;
         }
 
+        if (!isJspInfo && resolvedType != AssetType.Dynamic && !resolvedType.IsKnownAssetType() && resolvedType != default)
+        {
+            resolvedCustomCode = resolvedType.GetCode();
+        }
+
         DynamicKind? dynaKind = null;
         if (resolvedType == AssetType.Dynamic && data != null && data.Length >= 12)
         {
             uint hash = platform == Platform.GameCube
-                ? BitConverter.ToUInt32([data[0xB], data[0xA], data[0x9], data[0x8]], 0)
-                : BitConverter.ToUInt32(data, 8);
+                ? BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(8, 4))
+                : BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(8, 4));
             dynaKind = (DynamicKind)hash;
         }
 
         var kind = new AssetKind(resolvedType, dynaKind, isJspInfo);
-        var hipType = Mappers.HipHopFileEnumMapper.ToHipHop(kind, out string hipCustomCode);
-        return new Section_AHDR(
-            assetID,
-            hipType,
-            flags,
-            new Section_ADBG(0, assetName, assetFileName, checksum),
-            data,
-            Mappers.HipHopFileEnumMapper.ToHipHop(game),
-            Mappers.HipHopFileEnumMapper.ToHipHop(platform))
+        return new AssetRecord
         {
-            customAssetTypeCode = hipCustomCode
+            AssetID = assetID,
+            AssetKind = kind,
+            Flags = flags,
+            AssetName = assetName ?? "",
+            AssetFileName = assetFileName ?? "",
+            Checksum = checksum,
+            CustomAssetTypeCode = resolvedCustomCode,
+            Data = data ?? [],
+            Game = game,
+            Platform = platform,
+            FileSize = data?.Length ?? 0
         };
     }
 }

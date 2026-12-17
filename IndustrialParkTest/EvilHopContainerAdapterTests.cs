@@ -29,6 +29,35 @@ public class EvilHopContainerAdapterTests : IDisposable
             Directory.Delete(directory, true);
     }
 
+    private static Section_PACK BuildOraclePack(ArchivePackageMetadata package)
+    {
+        var pack = new Section_PACK
+        {
+            PVER = new Section_PVER(
+                unchecked((int)package.SubVersion),
+                unchecked((int)package.ClientVersion),
+                unchecked((int)package.CompatVersion)),
+            PFLG = new Section_PFLG(unchecked((int)package.Flags)),
+            PCNT = new Section_PCNT(0, 0, 0, 0, 0),
+            PCRT = new Section_PCRT(package.CreatedDate, package.CreatedDateString),
+            PMOD = new Section_PMOD(package.ModifiedDate)
+        };
+
+        if (package.Platform != null)
+        {
+            pack.PLAT = new Section_PLAT
+            {
+                targetPlatform = package.Platform.PlatformId,
+                targetPlatformName = package.Platform.PlatformName,
+                regionFormat = package.Platform.Region,
+                language = package.Platform.Language,
+                targetGame = package.Platform.GameName
+            };
+        }
+
+        return pack;
+    }
+
     private static byte[] BuildTypedDynaTextBoxBytes(uint assetId, Platform platform)
     {
         using var writer = new EndianBinaryWriter(platform.Endianness());
@@ -80,9 +109,11 @@ public class EvilHopContainerAdapterTests : IDisposable
         var adapter = new EvilHopContainerAdapter();
         var hipGame = HipHopFileEnumMapper.ToHipHop(game);
         var hipPlatform = HipHopFileEnumMapper.ToHipHop(platform);
-        var pack = ArchiveService.GeneratePACK(platform, game, new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+        var package = ArchiveService.GeneratePackage(platform, game, new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+        var pack = BuildOraclePack(package);
         var dict = new Section_DICT();
 
+        var customType = EvilHopExtensions.AssetTypeFromCode("X;Z ");
         var text = new Section_AHDR("sample_text", HipAssetType.Text, AHDRFlags.SOURCE_FILE, [0x01, 0x02, 0x03, 0x04, 0x05], hipGame, hipPlatform);
         var custom = new Section_AHDR("custom_asset", HipAssetType.Custom, AHDRFlags.SOURCE_FILE, [0xAA, 0xBB, 0xCC], hipGame, hipPlatform)
         {
@@ -105,7 +136,27 @@ public class EvilHopContainerAdapterTests : IDisposable
         };
 
         var hipFileBytes = new HipFile(hipGame, hipPlatform, pack, dict, hipb).ToBytes();
-        var container = new ArchiveContainer(game, hipPlatform, pack, dict, hipb);
+
+        var textRecord = new AssetRecord("sample_text", AssetType.Text, AssetFlags.SourceFile, [0x01, 0x02, 0x03, 0x04, 0x05], game, platform);
+        var customRecord = new AssetRecord("custom_asset", customType, AssetFlags.SourceFile, [0xAA, 0xBB, 0xCC], game, platform);
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new()
+            {
+                Type = LayerType.Default,
+                AssetIds = [textRecord.AssetID, customRecord.AssetID],
+                DebugValue = -1
+            }
+        };
+        var containerHipb = new ArchiveHipbMetadata
+        {
+            HasNoLayers = 0,
+            ScoobyPlatform = platform,
+            IncrediblesGame = game,
+            LayerNames = new Dictionary<int, string> { [0] = "MainLayer" }
+        };
+
+        var container = new ArchiveContainer(game, platform, package, [textRecord, customRecord], layers, hipb: containerHipb);
         var adapterBytes = adapter.SaveToBytes(container, includeHipb: true);
 
         Assert.Equal(hipFileBytes, adapterBytes);
@@ -113,14 +164,14 @@ public class EvilHopContainerAdapterTests : IDisposable
         using var readStream = new MemoryStream(adapterBytes);
         var loaded = adapter.Load(readStream);
         Assert.Equal(game, loaded.Game);
-        Assert.Equal(hipPlatform, loaded.Platform);
-        Assert.Equal("MainLayer", loaded.HIPB.GetLayerName(0));
-        Assert.Equal(2, loaded.DICT.ATOC.AHDRList.Count);
+        Assert.Equal(platform, loaded.Platform);
+        Assert.Equal("MainLayer", loaded.Hipb.GetLayerName(0));
+        Assert.Equal(2, loaded.Assets.Count);
 
-        var loadedCustom = Assert.Single(loaded.DICT.ATOC.AHDRList, a => a.assetID == custom.assetID);
-        Assert.Equal(HipAssetType.Custom, loadedCustom.assetType);
-        Assert.Equal("X;Z ", loadedCustom.customAssetTypeCode);
-        Assert.Equal(custom.data, loadedCustom.data);
+        var loadedCustom = Assert.Single(loaded.Assets, a => a.AssetID == customRecord.AssetID);
+        Assert.Equal(customType, loadedCustom.AssetType);
+        Assert.Equal("X;Z ", loadedCustom.GetAssetTypeCode());
+        Assert.Equal(customRecord.Data, loadedCustom.Data);
     }
 
     [Theory]
@@ -132,14 +183,12 @@ public class EvilHopContainerAdapterTests : IDisposable
         var archive = new Archive(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test", false, false, false);
         int layer = archive.AddLayer(LayerType.Default);
 
-        var customAhdr = new Section_AHDR("custom_asset", HipAssetType.Custom, AHDRFlags.SOURCE_FILE, [1, 2, 3, 4, 5], Game.BFBB, HipPlatform.PS2)
-        {
-            customAssetTypeCode = customCode
-        };
-        archive.AddNewAsset(customAhdr, layer);
+        var customType = EvilHopExtensions.AssetTypeFromCode(customCode);
+        var customRecord = new AssetRecord("custom_asset", customType, AssetFlags.SourceFile, [1, 2, 3, 4, 5], GameVersion.BFBB, Platform.PlayStation2);
+        archive.AddNewAsset(customRecord, layer);
 
         const uint unknownHash = 0x12345678;
-        uint dynaId = HipHopFile.Functions.BKDRHash("custom_dyna");
+        uint dynaId = AssetRecord.BKDRHash("custom_dyna");
         using var writer = new EndianBinaryWriter(Endianness.Little);
         writer.Write(dynaId);
         writer.Write((byte)0);
@@ -151,8 +200,8 @@ public class EvilHopContainerAdapterTests : IDisposable
         writer.Write(0x11223344);
         byte[] dynaBytes = writer.ToArray();
 
-        var dynaAhdr = new Section_AHDR("custom_dyna", HipAssetType.CustomDyna, AHDRFlags.SOURCE_FILE, dynaBytes, Game.BFBB, HipPlatform.PS2);
-        archive.AddNewAsset(dynaAhdr, layer);
+        var dynaRecord = new AssetRecord("custom_dyna", AssetKind.FromDynamic((DynamicKind)unknownHash), AssetFlags.SourceFile, dynaBytes, GameVersion.BFBB, Platform.PlayStation2);
+        archive.AddNewAsset(dynaRecord, layer);
 
         string hipPath = Path.Combine(directory, "custom.hip");
         archive.Save(hipPath);
@@ -160,12 +209,12 @@ public class EvilHopContainerAdapterTests : IDisposable
         var loadedContainer = ArchiveContainerAdapter.Default.Load(hipPath);
         var reopened = new Archive(loadedContainer, hipPath, false, out _);
 
-        var loadedCustom = Assert.IsType<AssetGeneric>(reopened.GetAsset(customAhdr.assetID));
-        Assert.Equal(EvilHopExtensions.AssetTypeFromCode(customCode), loadedCustom.assetType);
+        var loadedCustom = Assert.IsType<AssetGeneric>(reopened.GetAsset(customRecord.AssetID));
+        Assert.Equal(customType, loadedCustom.assetType);
         Assert.Equal(customCode, loadedCustom.assetType.GetCode());
-        Assert.Equal(customAhdr.data, loadedCustom.Data);
+        Assert.Equal(customRecord.Data, loadedCustom.Data);
 
-        var loadedDyna = Assert.IsType<DynaGeneric>(reopened.GetAsset(dynaAhdr.assetID));
+        var loadedDyna = Assert.IsType<DynaGeneric>(reopened.GetAsset(dynaRecord.AssetID));
         Assert.Equal(AssetType.Dynamic, loadedDyna.assetType);
         Assert.Equal(unknownHash, (uint)loadedDyna.Type);
         Assert.Equal(dynaBytes, loadedDyna.Serialize(Endianness.Little));
@@ -184,20 +233,20 @@ public class EvilHopContainerAdapterTests : IDisposable
         };
         archive.AddNewAsset(jspInfo, jspInfoLayer);
 
-        var jspAhdr = new Section_AHDR("level_jsp", HipAssetType.JSP, AHDRFlags.SOURCE_FILE, [0x10, 0x20, 0x30, 0x40], Game.BFBB, HipPlatform.GameCube);
-        archive.AddNewAsset(jspAhdr, bspLayer);
+        var jspRecord = new AssetRecord("level_jsp", AssetType.JSP, AssetFlags.SourceFile, [0x10, 0x20, 0x30, 0x40], GameVersion.BFBB, Platform.GameCube);
+        archive.AddNewAsset(jspRecord, bspLayer);
 
         string path = Path.Combine(directory, "jspinfo.hip");
         archive.Save(path);
 
         var loadedContainer = ArchiveContainerAdapter.Default.Load(path);
-        var loadedJspInfoAhdr = Assert.Single(loadedContainer.DICT.ATOC.AHDRList, a => a.assetID == jspInfo.assetID);
-        var loadedJspAhdr = Assert.Single(loadedContainer.DICT.ATOC.AHDRList, a => a.assetID == jspAhdr.assetID);
+        var loadedJspInfoRecord = Assert.Single(loadedContainer.Assets, a => a.AssetID == jspInfo.assetID);
+        var loadedJspRecord = Assert.Single(loadedContainer.Assets, a => a.AssetID == jspRecord.AssetID);
 
-        Assert.Equal(HipAssetType.JSPInfo, loadedJspInfoAhdr.assetType);
-        Assert.Equal(HipAssetType.JSP, loadedJspAhdr.assetType);
+        Assert.Equal(AssetKind.JspInfo, loadedJspInfoRecord.AssetKind);
+        Assert.Equal((AssetKind)AssetType.JSP, loadedJspRecord.AssetKind);
 
-        var parsedJspInfo = Assert.IsType<AssetJSP_INFO>(AssetService.ConvertHeaderToAsset(loadedJspInfoAhdr, true, out var error));
+        var parsedJspInfo = Assert.IsType<AssetJSP_INFO>(AssetService.ConvertRecordToAsset(loadedJspInfoRecord, true, out var error));
         Assert.Equal(ErrorReason.NoError, error.reason);
         Assert.Equal(jspInfo.assetID, parsedJspInfo.assetID);
     }
@@ -208,19 +257,19 @@ public class EvilHopContainerAdapterTests : IDisposable
         var archive = new Archive(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test", false, false, false);
         int layer = archive.AddLayer(LayerType.Default);
 
-        uint id = HipHopFile.Functions.BKDRHash("typed_textbox");
+        uint id = AssetRecord.BKDRHash("typed_textbox");
         byte[] bytes = BuildTypedDynaTextBoxBytes(id, Platform.PlayStation2);
-        var ahdr = new Section_AHDR("typed_textbox", HipAssetType.TextBox, AHDRFlags.SOURCE_FILE, bytes, Game.BFBB, HipPlatform.PS2);
-        archive.AddNewAsset(ahdr, layer);
+        var record = new AssetRecord("typed_textbox", AssetKind.FromDynamic(DynamicKind.TextBox), AssetFlags.SourceFile, bytes, GameVersion.BFBB, Platform.PlayStation2);
+        archive.AddNewAsset(record, layer);
 
         string path = Path.Combine(directory, "typed_dyna.hip");
         archive.Save(path);
 
         var container = ArchiveContainerAdapter.Default.Load(path);
-        var loadedAhdr = Assert.Single(container.DICT.ATOC.AHDRList, a => a.assetID == id);
-        Assert.Equal(HipAssetType.TextBox, loadedAhdr.assetType);
+        var loadedRecord = Assert.Single(container.Assets, a => a.AssetID == id);
+        Assert.Equal(AssetKind.FromDynamic(DynamicKind.TextBox), loadedRecord.AssetKind);
 
-        var parsed = Assert.IsType<DynaGObjectTextBox>(AssetService.ConvertHeaderToAsset(loadedAhdr, true, out var error));
+        var parsed = Assert.IsType<DynaGObjectTextBox>(AssetService.ConvertRecordToAsset(loadedRecord, true, out var error));
         Assert.Equal(ErrorReason.NoError, error.reason);
         Assert.Equal(bytes, parsed.Serialize(Endianness.Little));
     }
@@ -232,15 +281,15 @@ public class EvilHopContainerAdapterTests : IDisposable
         var archive = new Archive(Platform.GameCube, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test", false, false, false);
         int layer = archive.AddLayer(LayerType.Default);
         archive.RenameLayer(layer, "MyCustomLayer");
-        archive.AddNewAsset(new Section_AHDR("a1", HipAssetType.Text, AHDRFlags.SOURCE_FILE, [1, 2, 3, 4], Game.BFBB, HipPlatform.GameCube), layer);
+        archive.AddNewAsset(new AssetRecord("a1", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.BFBB, Platform.GameCube), layer);
 
         string normalPath = Path.Combine(directory, "hipb_normal.hip");
         archive.Save(normalPath);
 
         var normalContainer = ArchiveContainerAdapter.Default.Load(normalPath);
-        Assert.Equal(0, normalContainer.HIPB.HasNoLayers);
-        Assert.Equal("MyCustomLayer", normalContainer.HIPB.GetLayerName(0));
-        Assert.False(normalContainer.HIPB.VersionMismatch);
+        Assert.Equal(0, normalContainer.Hipb.HasNoLayers);
+        Assert.Equal("MyCustomLayer", normalContainer.Hipb.GetLayerName(0));
+        Assert.False(normalContainer.Hipb.VersionMismatch);
 
         // 2. LegacySave omits HIPB block completely
         archive.LegacySave = true;
@@ -250,18 +299,18 @@ public class EvilHopContainerAdapterTests : IDisposable
         byte[] legacyBytes = File.ReadAllBytes(legacyPath);
         Assert.DoesNotContain("HIPB", System.Text.Encoding.ASCII.GetString(legacyBytes));
         var legacyContainer = ArchiveContainerAdapter.Default.Load(legacyPath);
-        Assert.Null(legacyContainer.HIPB.GetLayerName(0));
-        Assert.Equal(0, legacyContainer.HIPB.HasNoLayers);
+        Assert.Null(legacyContainer.Hipb.GetLayerName(0));
+        Assert.Equal(0, legacyContainer.Hipb.HasNoLayers);
 
         // 3. AutoLayers sets HasNoLayers = 1
         var autoArchive = new Archive(Platform.PlayStation2, GameVersion.Incredibles, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test", autoLayers: true, addDefaultAssets: false, subscriptions: false);
-        autoArchive.AddNewAsset(new Section_AHDR("a2", HipAssetType.Text, AHDRFlags.SOURCE_FILE, [9, 8, 7], Game.Incredibles, HipPlatform.PS2), -1);
+        autoArchive.AddNewAsset(new AssetRecord("a2", AssetType.Text, AssetFlags.SourceFile, [9, 8, 7], GameVersion.Incredibles, Platform.PlayStation2), -1);
 
         string autoPath = Path.Combine(directory, "hipb_auto.hip");
         autoArchive.Save(autoPath);
 
         var autoContainer = ArchiveContainerAdapter.Default.Load(autoPath);
-        Assert.Equal(1, autoContainer.HIPB.HasNoLayers);
+        Assert.Equal(1, autoContainer.Hipb.HasNoLayers);
         Assert.Equal(GameVersion.Incredibles, autoContainer.Game);
         var reopenedAuto = new Archive(autoContainer, autoPath, false, out _);
         Assert.True(reopenedAuto.AutoLayers);
@@ -291,9 +340,9 @@ public class EvilHopContainerAdapterTests : IDisposable
         using var ms = new MemoryStream(combined);
         var loaded = ArchiveContainerAdapter.Default.Load(ms);
 
-        Assert.True(loaded.HIPB.VersionMismatch);
-        Assert.Equal(4, loaded.HIPB.Version);
-        Assert.Equal(1, loaded.HIPB.HasNoLayers);
+        Assert.True(loaded.Hipb.VersionMismatch);
+        Assert.Equal(4, loaded.Hipb.Version);
+        Assert.Equal(1, loaded.Hipb.HasNoLayers);
     }
 
     [Fact]
@@ -301,10 +350,8 @@ public class EvilHopContainerAdapterTests : IDisposable
     {
         var archive = new Archive(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test", false, false, false);
         int layer = archive.AddLayer(LayerType.Default);
-        var custom = new Section_AHDR("custom_ini", HipAssetType.Custom, AHDRFlags.SOURCE_FILE, [4, 5, 6], Game.BFBB, HipPlatform.PS2)
-        {
-            customAssetTypeCode = "X;Z "
-        };
+        var customType = EvilHopExtensions.AssetTypeFromCode("X;Z ");
+        var custom = new AssetRecord("custom_ini", customType, AssetFlags.SourceFile, [4, 5, 6], GameVersion.BFBB, Platform.PlayStation2);
         archive.AddNewAsset(custom, layer);
 
         string unpackDir = Path.Combine(directory, "ini_out");
@@ -314,10 +361,10 @@ public class EvilHopContainerAdapterTests : IDisposable
         Assert.True(File.Exists(iniPath));
 
         var imported = ArchiveContainerAdapter.Default.LoadFromIni(iniPath);
-        var loadedCustom = Assert.Single(imported.DICT.ATOC.AHDRList, a => a.assetID == custom.assetID);
-        Assert.Equal(HipAssetType.Custom, loadedCustom.assetType);
-        Assert.Equal("X;Z ", loadedCustom.customAssetTypeCode);
-        Assert.Equal(custom.data, loadedCustom.data);
+        var loadedCustom = Assert.Single(imported.Assets, a => a.AssetID == custom.AssetID);
+        Assert.Equal(customType, loadedCustom.AssetType);
+        Assert.Equal("X;Z ", loadedCustom.GetAssetTypeCode());
+        Assert.Equal(custom.Data, loadedCustom.Data);
     }
 
     [Theory]
@@ -336,13 +383,14 @@ public class EvilHopContainerAdapterTests : IDisposable
         var adapter = new EvilHopContainerAdapter();
         var hipGame = HipHopFileEnumMapper.ToHipHop(game);
         var hipPlatform = HipHopFileEnumMapper.ToHipHop(platform);
-        var pack = ArchiveService.GeneratePACK(platform, game, new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc), "Sat May 01 2004");
+        var package = ArchiveService.GeneratePackage(platform, game, new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc), "Sat May 01 2004");
+        var pack = BuildOraclePack(package);
 
         var dict = new Section_DICT();
         dict.ATOC.AINF = new Section_AINF(1);
         dict.LTOC.LINF = new Section_LINF(2);
 
-        uint textId = HipHopFile.Functions.BKDRHash("zebra;text");
+        uint textId = AssetRecord.BKDRHash("zebra;text");
         var text = new Section_AHDR(
             textId,
             HipAssetType.Text,
@@ -352,7 +400,8 @@ public class EvilHopContainerAdapterTests : IDisposable
             hipGame,
             hipPlatform);
 
-        uint customId = HipHopFile.Functions.BKDRHash("alpha_custom");
+        uint customId = AssetRecord.BKDRHash("alpha_custom");
+        var customType = EvilHopExtensions.AssetTypeFromCode("X;Z ");
         var custom = new Section_AHDR(
             customId,
             HipAssetType.Custom,
@@ -365,7 +414,7 @@ public class EvilHopContainerAdapterTests : IDisposable
             customAssetTypeCode = "X;Z "
         };
 
-        uint dynaId = HipHopFile.Functions.BKDRHash("middle_dyna");
+        uint dynaId = AssetRecord.BKDRHash("middle_dyna");
         using var dynaWriter = new EndianBinaryWriter(platform.Endianness());
         dynaWriter.Write(dynaId);
         dynaWriter.Write((byte)0);
@@ -413,7 +462,23 @@ public class EvilHopContainerAdapterTests : IDisposable
         var hipFile = new HipFile(hipGame, hipPlatform, pack, dict, hipb);
         hipFile.ToIni(hipDir, multiFolder, alphabetical);
 
-        var container = new ArchiveContainer(game, hipPlatform, pack, dict, hipb);
+        var textRecord = new AssetRecord("zebra;text", AssetType.Text, AssetFlags.SourceFile, [0x01, 0x02, 0x03, 0x04, 0x05], game, platform, "levels/hb/hb01.hip", unchecked((int)0x1234ABCD), alignment: 16);
+        var customRecord = new AssetRecord("alpha_custom", customType, AssetFlags.SourceVirtual, [0xAA, 0xBB, 0xCC], game, platform, "custom/asset.bin", 0x00ABCDEF, alignment: 32);
+        var dynaRecord = new AssetRecord("middle_dyna", AssetKind.FromDynamic((DynamicKind)0x12345678u), AssetFlags.SourceFile, dynaData, game, platform, "dyna/custom.bin", 0x01020304, alignment: -1);
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [textId, customId, dynaId], DebugValue = 42 },
+            new() { Type = LayerType.Model, AssetIds = [], DebugValue = -1 }
+        };
+        var containerHipb = new ArchiveHipbMetadata
+        {
+            HasNoLayers = 0,
+            ScoobyPlatform = platform,
+            IncrediblesGame = game,
+            LayerNames = new Dictionary<int, string> { [0] = "MainLayer" }
+        };
+
+        var container = new ArchiveContainer(game, platform, package, [textRecord, customRecord, dynaRecord], layers, assetTableInf: 1, layerTableInf: 2, hipb: containerHipb);
         adapter.ExportToIni(container, adapterDir, multiFolder, alphabetical);
 
         string hipIniPath = Path.Combine(hipDir, "Settings.ini");
@@ -450,58 +515,59 @@ public class EvilHopContainerAdapterTests : IDisposable
         var adapterLoaded = adapter.LoadFromIni(hipIniPath);
 
         Assert.Equal(game, adapterLoaded.Game);
-        Assert.Equal(hipLoaded.platform, adapterLoaded.Platform);
-        Assert.Equal(hipLoaded.PACK.PVER.subVersion, adapterLoaded.PACK.PVER.subVersion);
-        Assert.Equal(hipLoaded.PACK.PVER.clientVersion, adapterLoaded.PACK.PVER.clientVersion);
-        Assert.Equal(hipLoaded.PACK.PVER.compatible, adapterLoaded.PACK.PVER.compatible);
-        Assert.Equal(hipLoaded.PACK.PFLG.flags, adapterLoaded.PACK.PFLG.flags);
-        Assert.Equal(hipLoaded.PACK.PCRT.fileDate, adapterLoaded.PACK.PCRT.fileDate);
-        Assert.Equal(hipLoaded.PACK.PCRT.dateString, adapterLoaded.PACK.PCRT.dateString);
-        Assert.Equal(hipLoaded.PACK.PMOD.modDate, adapterLoaded.PACK.PMOD.modDate);
+        Assert.Equal(HipHopFileEnumMapper.FromHipHop(hipLoaded.platform), adapterLoaded.Platform);
+        Assert.Equal(unchecked((uint)hipLoaded.PACK.PVER.subVersion), adapterLoaded.Package.SubVersion);
+        Assert.Equal((ClientVersion)unchecked((uint)hipLoaded.PACK.PVER.clientVersion), adapterLoaded.Package.ClientVersion);
+        Assert.Equal(unchecked((uint)hipLoaded.PACK.PVER.compatible), adapterLoaded.Package.CompatVersion);
+        Assert.Equal((PackFlags)unchecked((uint)hipLoaded.PACK.PFLG.flags), adapterLoaded.Package.Flags);
+        Assert.Equal(hipLoaded.PACK.PCRT.fileDate, adapterLoaded.Package.CreatedDate);
+        Assert.Equal(hipLoaded.PACK.PCRT.dateString, adapterLoaded.Package.CreatedDateString);
+        Assert.Equal(hipLoaded.PACK.PMOD.modDate, adapterLoaded.Package.ModifiedDate);
 
         if (hipLoaded.PACK.PLAT == null)
         {
-            Assert.Null(adapterLoaded.PACK.PLAT);
+            Assert.Null(adapterLoaded.Package.Platform);
         }
         else
         {
-            Assert.NotNull(adapterLoaded.PACK.PLAT);
-            Assert.Equal(hipLoaded.PACK.PLAT.targetPlatform, adapterLoaded.PACK.PLAT.targetPlatform);
-            Assert.Equal(hipLoaded.PACK.PLAT.targetPlatformName, adapterLoaded.PACK.PLAT.targetPlatformName);
-            Assert.Equal(hipLoaded.PACK.PLAT.regionFormat, adapterLoaded.PACK.PLAT.regionFormat);
-            Assert.Equal(hipLoaded.PACK.PLAT.language, adapterLoaded.PACK.PLAT.language);
-            Assert.Equal(hipLoaded.PACK.PLAT.targetGame, adapterLoaded.PACK.PLAT.targetGame);
+            Assert.NotNull(adapterLoaded.Package.Platform);
+            Assert.Equal(hipLoaded.PACK.PLAT.targetPlatform, adapterLoaded.Package.Platform.PlatformId);
+            Assert.Equal(hipLoaded.PACK.PLAT.targetPlatformName, adapterLoaded.Package.Platform.PlatformName);
+            Assert.Equal(hipLoaded.PACK.PLAT.regionFormat, adapterLoaded.Package.Platform.Region);
+            Assert.Equal(hipLoaded.PACK.PLAT.language, adapterLoaded.Package.Platform.Language);
+            Assert.Equal(hipLoaded.PACK.PLAT.targetGame, adapterLoaded.Package.Platform.GameName);
         }
 
-        Assert.Equal(hipLoaded.DICT.ATOC.AINF.value, adapterLoaded.DICT.ATOC.AINF.value);
-        Assert.Equal(hipLoaded.DICT.LTOC.LINF.value, adapterLoaded.DICT.LTOC.LINF.value);
-        Assert.Equal(hipLoaded.DICT.LTOC.LHDRList.Count, adapterLoaded.DICT.LTOC.LHDRList.Count);
+        Assert.Equal(hipLoaded.DICT.ATOC.AINF.value, adapterLoaded.AssetTableInf);
+        Assert.Equal(hipLoaded.DICT.LTOC.LINF.value, adapterLoaded.LayerTableInf);
+        Assert.Equal(hipLoaded.DICT.LTOC.LHDRList.Count, adapterLoaded.Layers.Count);
         for (int i = 0; i < hipLoaded.DICT.LTOC.LHDRList.Count; i++)
         {
-            Assert.Equal(hipLoaded.DICT.LTOC.LHDRList[i].layerType, adapterLoaded.DICT.LTOC.LHDRList[i].layerType);
-            Assert.Equal(hipLoaded.DICT.LTOC.LHDRList[i].LDBG.value, adapterLoaded.DICT.LTOC.LHDRList[i].LDBG.value);
-            Assert.Equal(hipLoaded.DICT.LTOC.LHDRList[i].assetIDlist, adapterLoaded.DICT.LTOC.LHDRList[i].assetIDlist);
+            Assert.Equal(hipLoaded.DICT.LTOC.LHDRList[i].layerType, LayerService.LayerTypeGenericToSpecific(adapterLoaded.Layers[i].Type, game));
+            Assert.Equal(hipLoaded.DICT.LTOC.LHDRList[i].LDBG.value, adapterLoaded.Layers[i].DebugValue);
+            Assert.Equal(hipLoaded.DICT.LTOC.LHDRList[i].assetIDlist, adapterLoaded.Layers[i].AssetIds);
         }
 
-        Assert.Equal(hipLoaded.DICT.ATOC.AHDRList.Count, adapterLoaded.DICT.ATOC.AHDRList.Count);
+        Assert.Equal(hipLoaded.DICT.ATOC.AHDRList.Count, adapterLoaded.Assets.Count);
         foreach (var expectedAhdr in hipLoaded.DICT.ATOC.AHDRList)
         {
-            var actualAhdr = Assert.Single(adapterLoaded.DICT.ATOC.AHDRList, a => a.assetID == expectedAhdr.assetID);
-            Assert.Equal(expectedAhdr.assetType, actualAhdr.assetType);
-            Assert.Equal(expectedAhdr.customAssetTypeCode, actualAhdr.customAssetTypeCode);
-            Assert.Equal(expectedAhdr.flags, actualAhdr.flags);
-            Assert.Equal(expectedAhdr.ADBG.alignment, actualAhdr.ADBG.alignment);
-            Assert.Equal(expectedAhdr.ADBG.assetName, actualAhdr.ADBG.assetName);
-            Assert.Equal(expectedAhdr.ADBG.assetFileName, actualAhdr.ADBG.assetFileName);
-            Assert.Equal(expectedAhdr.ADBG.checksum, actualAhdr.ADBG.checksum);
-            Assert.Equal(expectedAhdr.data, actualAhdr.data);
+            var actualRecord = Assert.Single(adapterLoaded.Assets, a => a.AssetID == expectedAhdr.assetID);
+            Assert.Equal(HipHopFileEnumMapper.KindFromAHDR(expectedAhdr).AssetType, actualRecord.AssetType);
+            if (expectedAhdr.assetType == HipAssetType.Custom)
+                Assert.Equal(expectedAhdr.customAssetTypeCode, actualRecord.GetAssetTypeCode());
+            Assert.Equal((AssetFlags)unchecked((uint)expectedAhdr.flags), actualRecord.Flags);
+            Assert.Equal(expectedAhdr.ADBG.alignment, actualRecord.Alignment);
+            Assert.Equal(expectedAhdr.ADBG.assetName, actualRecord.AssetName);
+            Assert.Equal(expectedAhdr.ADBG.assetFileName, actualRecord.AssetFileName);
+            Assert.Equal(expectedAhdr.ADBG.checksum, actualRecord.Checksum);
+            Assert.Equal(expectedAhdr.data, actualRecord.Data);
         }
 
         // INI format does not store HIPB metadata; missing HIPB defaults cleanly.
-        Assert.NotNull(adapterLoaded.HIPB);
-        Assert.Equal(0, adapterLoaded.HIPB.HasNoLayers);
-        Assert.False(adapterLoaded.HIPB.VersionMismatch);
-        Assert.Empty(adapterLoaded.HIPB.LayerNames);
+        Assert.NotNull(adapterLoaded.Hipb);
+        Assert.Equal(0, adapterLoaded.Hipb.HasNoLayers);
+        Assert.False(adapterLoaded.Hipb.VersionMismatch);
+        Assert.Empty(adapterLoaded.Hipb.LayerNames);
     }
 
     [Theory]
@@ -522,18 +588,14 @@ public class EvilHopContainerAdapterTests : IDisposable
     public void LoadRebasesDpakOffsetWhenStreamStartsAtNonZeroPosition()
     {
         var adapter = new EvilHopContainerAdapter();
-        var pack = ArchiveService.GeneratePACK(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test");
-        var dict = new Section_DICT();
-        var text = new Section_AHDR("offset_text", HipAssetType.Text, AHDRFlags.SOURCE_FILE, [0xDE, 0xAD, 0xBE, 0xEF, 0x42], Game.BFBB, HipPlatform.PS2);
-        dict.ATOC.AHDRList.Add(text);
-        dict.LTOC.LHDRList.Add(new Section_LHDR
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+        var text = new AssetRecord("offset_text", AssetType.Text, AssetFlags.SourceFile, [0xDE, 0xAD, 0xBE, 0xEF, 0x42], GameVersion.BFBB, Platform.PlayStation2);
+        var layers = new List<ArchiveLayerEntry>
         {
-            layerType = LayerService.LayerTypeGenericToSpecific(LayerType.Default, GameVersion.BFBB),
-            assetIDlist = [text.assetID],
-            LDBG = new Section_LDBG(-1)
-        });
+            new() { Type = LayerType.Default, AssetIds = [text.AssetID], DebugValue = -1 }
+        };
 
-        var container = new ArchiveContainer(GameVersion.BFBB, HipPlatform.PS2, pack, dict, new Section_HIPB());
+        var container = new ArchiveContainer(GameVersion.BFBB, Platform.PlayStation2, package, [text], layers, hipb: new ArchiveHipbMetadata());
         byte[] archiveBytes = adapter.SaveToBytes(container, includeHipb: false);
 
         byte[] prefix = new byte[96];
@@ -545,9 +607,9 @@ public class EvilHopContainerAdapterTests : IDisposable
 
         var loaded = adapter.Load(ms);
         Assert.Equal(GameVersion.BFBB, loaded.Game);
-        Assert.Equal(HipPlatform.PS2, loaded.Platform);
-        var loadedAsset = Assert.Single(loaded.DICT.ATOC.AHDRList, a => a.assetID == text.assetID);
-        Assert.Equal(text.data, loadedAsset.data);
+        Assert.Equal(Platform.PlayStation2, loaded.Platform);
+        var loadedAsset = Assert.Single(loaded.Assets, a => a.AssetID == text.AssetID);
+        Assert.Equal(text.Data, loadedAsset.Data);
     }
 
     [Fact]
@@ -596,7 +658,7 @@ public class EvilHopContainerAdapterTests : IDisposable
                     ahdr.Write(assetOffset);
                     ahdr.Write(assetPayload.Length);
                     ahdr.Write(0); // plus
-                    ahdr.Write((int)AHDRFlags.SOURCE_FILE);
+                    ahdr.Write((int)AssetFlags.SourceFile);
                     ahdr.Write(WriteBlock("ADBG", adbg =>
                     {
                         adbg.Write(0); // alignment
@@ -634,45 +696,43 @@ public class EvilHopContainerAdapterTests : IDisposable
         var loaded = new EvilHopContainerAdapter().Load(ms);
 
         Assert.Equal(GameVersion.N100F, loaded.Game);
-        Assert.Equal(HipPlatform.PS2, loaded.Platform);
-        var loadedAsset = Assert.Single(loaded.DICT.ATOC.AHDRList);
-        Assert.Equal(assetId, loadedAsset.assetID);
-        Assert.Equal(assetPayload, loadedAsset.data);
+        Assert.Equal(Platform.PlayStation2, loaded.Platform);
+        var loadedAsset = Assert.Single(loaded.Assets);
+        Assert.Equal(assetId, loadedAsset.AssetID);
+        Assert.Equal(assetPayload, loadedAsset.Data);
     }
 
     [Fact]
     public void LoadAndSavePreserveIncrediblesBspLayerWithUnknownClientVersion()
     {
         var adapter = new EvilHopContainerAdapter();
-        var pack = ArchiveService.GeneratePACK(Platform.PlayStation2, GameVersion.Incredibles, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "Fri Oct 01 2004");
-        pack.PVER = new Section_PVER(2, 0x12345678, 1);
-
-        var dict = new Section_DICT();
-        var bsp = new Section_AHDR("level_bsp", HipAssetType.BSP, AHDRFlags.SOURCE_FILE, [0x01, 0x02, 0x03, 0x04], Game.Incredibles, HipPlatform.PS2);
-        dict.ATOC.AHDRList.Add(bsp);
-        int incrediblesBspLayerType = LayerService.LayerTypeGenericToSpecific(LayerType.BSP, GameVersion.Incredibles);
-        Assert.Equal(3, incrediblesBspLayerType);
-        dict.LTOC.LHDRList.Add(new Section_LHDR
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.Incredibles, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "Fri Oct 01 2004") with
         {
-            layerType = incrediblesBspLayerType,
-            assetIDlist = [bsp.assetID],
-            LDBG = new Section_LDBG(-1)
-        });
+            SubVersion = 2,
+            ClientVersion = (ClientVersion)0x12345678u,
+            CompatVersion = 1
+        };
 
-        var container = new ArchiveContainer(GameVersion.Incredibles, HipPlatform.PS2, pack, dict, new Section_HIPB());
+        var bsp = new AssetRecord("level_bsp", AssetType.BSP, AssetFlags.SourceFile, [0x01, 0x02, 0x03, 0x04], GameVersion.Incredibles, Platform.PlayStation2);
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.BSP, AssetIds = [bsp.AssetID], DebugValue = -1 }
+        };
+
+        var container = new ArchiveContainer(GameVersion.Incredibles, Platform.PlayStation2, package, [bsp], layers, hipb: new ArchiveHipbMetadata());
         byte[] originalBytes = adapter.SaveToBytes(container, includeHipb: false);
 
         using var ms = new MemoryStream(originalBytes);
         var loaded = adapter.Load(ms, resolveAmbiguousGame: () => GameVersion.Incredibles);
         Assert.Equal(GameVersion.Incredibles, loaded.Game);
-        Assert.Equal(HipPlatform.PS2, loaded.Platform);
-        Assert.Equal(3, Assert.Single(loaded.DICT.LTOC.LHDRList).layerType);
+        Assert.Equal(Platform.PlayStation2, loaded.Platform);
+        Assert.Equal(LayerType.BSP, Assert.Single(loaded.Layers).Type);
 
         byte[] resavedBytes = adapter.SaveToBytes(loaded, includeHipb: false);
         using var ms2 = new MemoryStream(resavedBytes);
         var reloaded = adapter.Load(ms2, resolveAmbiguousGame: () => GameVersion.Incredibles);
         Assert.Equal(GameVersion.Incredibles, reloaded.Game);
-        Assert.Equal(3, Assert.Single(reloaded.DICT.LTOC.LHDRList).layerType);
+        Assert.Equal(LayerType.BSP, Assert.Single(reloaded.Layers).Type);
     }
 
     [Fact]
@@ -701,19 +761,15 @@ public class EvilHopContainerAdapterTests : IDisposable
         // Incredibles/TSSM 2004 without HIPB sniffs as Ambiguous [Incredibles, TSSM],
         // which are distinct GameVersion values and must invoke resolveAmbiguousGame.
         var adapter = new EvilHopContainerAdapter();
-        var pack = ArchiveService.GeneratePACK(Platform.PlayStation2, GameVersion.TSSM, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "Fri Oct 01 2004");
-        var dict = new Section_DICT();
-        var text = new Section_AHDR("tssm_inc_tie", HipAssetType.Text, AHDRFlags.SOURCE_FILE, [1, 2, 3, 4], Game.Incredibles, HipPlatform.PS2);
-        dict.ATOC.AHDRList.Add(text);
-        dict.LTOC.LHDRList.Add(new Section_LHDR
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.TSSM, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "Fri Oct 01 2004");
+        var text = new AssetRecord("tssm_inc_tie", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.TSSM, Platform.PlayStation2);
+        var layers = new List<ArchiveLayerEntry>
         {
-            layerType = LayerService.LayerTypeGenericToSpecific(LayerType.Default, GameVersion.TSSM),
-            assetIDlist = [text.assetID],
-            LDBG = new Section_LDBG(-1)
-        });
+            new() { Type = LayerType.Default, AssetIds = [text.AssetID], DebugValue = -1 }
+        };
 
         string path = Path.Combine(directory, "incredibles_tssm_tie.hip");
-        adapter.Save(new ArchiveContainer(GameVersion.TSSM, HipPlatform.PS2, pack, dict, new Section_HIPB()), path, includeHipb: false);
+        adapter.Save(new ArchiveContainer(GameVersion.TSSM, Platform.PlayStation2, package, [text], layers, hipb: new ArchiveHipbMetadata()), path, includeHipb: false);
 
         // 1. Without callback or KnownGame: container.Game is null and Archive.Open throws.
         var unresolved = adapter.Load(path);
@@ -762,21 +818,18 @@ public class EvilHopContainerAdapterTests : IDisposable
         // An archive with ClientVersion.Default, PackFlags.Default, no PLAT, year 2000, and no HIPB
         // sniffs as Ambiguous across distinct HipHopFile games (N100F vs Ratatouille).
         var adapter = new EvilHopContainerAdapter();
-        var pack = ArchiveService.GeneratePACK(Platform.PlayStation2, GameVersion.Ratatouille, new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc), "2000");
-        pack.PLAT = null;
-        var dict = new Section_DICT();
-        var bsp = new Section_AHDR("ambig_bsp", HipAssetType.BSP, AHDRFlags.SOURCE_FILE, [0x10, 0x20, 0x30, 0x40], Game.RatProto, HipPlatform.PS2);
-        dict.ATOC.AHDRList.Add(bsp);
-        int ratBspLayer = LayerService.LayerTypeGenericToSpecific(LayerType.BSP, GameVersion.Ratatouille);
-        dict.LTOC.LHDRList.Add(new Section_LHDR
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.Ratatouille, new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc), "2000") with
         {
-            layerType = ratBspLayer,
-            assetIDlist = [bsp.assetID],
-            LDBG = new Section_LDBG(-1)
-        });
+            Platform = null
+        };
+        var bsp = new AssetRecord("ambig_bsp", AssetType.BSP, AssetFlags.SourceFile, [0x10, 0x20, 0x30, 0x40], GameVersion.Ratatouille, Platform.PlayStation2);
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.BSP, AssetIds = [bsp.AssetID], DebugValue = -1 }
+        };
 
         string ambiguousPath = Path.Combine(directory, "ambiguous_no_hipb.hip");
-        adapter.Save(new ArchiveContainer(GameVersion.Ratatouille, HipPlatform.PS2, pack, dict, new Section_HIPB()), ambiguousPath, includeHipb: false);
+        adapter.Save(new ArchiveContainer(GameVersion.Ratatouille, Platform.PlayStation2, package, [bsp], layers, hipb: new ArchiveHipbMetadata()), ambiguousPath, includeHipb: false);
 
         // 1. Without KnownGame, HIPB, or ResolveUnknownGame: no silent fallback (null, and Archive.Open throws).
         var unresolvedContainer = adapter.Load(ambiguousPath);
@@ -818,12 +871,12 @@ public class EvilHopContainerAdapterTests : IDisposable
 
         // 4. With HIPB naming the game: callback is NOT invoked and HIPB game is used.
         string withHipbPath = Path.Combine(directory, "ambiguous_with_hipb.hip");
-        var hipb = new Section_HIPB
+        var hipb = new ArchiveHipbMetadata
         {
-            ScoobyPlatform = HipPlatform.PS2,
-            IncrediblesGame = Game.RatProto
+            ScoobyPlatform = Platform.PlayStation2,
+            IncrediblesGame = GameVersion.Ratatouille
         };
-        adapter.Save(new ArchiveContainer(GameVersion.Ratatouille, HipPlatform.PS2, pack, dict, hipb), withHipbPath, includeHipb: true);
+        adapter.Save(new ArchiveContainer(GameVersion.Ratatouille, Platform.PlayStation2, package, [bsp], layers, hipb: hipb), withHipbPath, includeHipb: true);
 
         bool promptedWithHipb = false;
         var hipbResult = Archive.Open(withHipbPath, new ArchiveOpenOptions
@@ -884,7 +937,7 @@ public class EvilHopContainerAdapterTests : IDisposable
                     ahdr.Write(assetOffset);
                     ahdr.Write(assetPayload.Length);
                     ahdr.Write(0);
-                    ahdr.Write((int)AHDRFlags.SOURCE_FILE);
+                    ahdr.Write((int)AssetFlags.SourceFile);
                     ahdr.Write(WriteBlock("ADBG", adbg =>
                     {
                         adbg.Write(0);
@@ -919,8 +972,8 @@ public class EvilHopContainerAdapterTests : IDisposable
         var loaded = new EvilHopContainerAdapter().Load(ms, knownGame: GameVersion.N100F);
 
         Assert.Equal(GameVersion.N100F, loaded.Game);
-        Assert.Equal(HipPlatform.PS2, loaded.Platform);
-        Assert.Equal(assetPayload, Assert.Single(loaded.DICT.ATOC.AHDRList).data);
+        Assert.Equal(Platform.PlayStation2, loaded.Platform);
+        Assert.Equal(assetPayload, Assert.Single(loaded.Assets).Data);
     }
 
     [Fact]
@@ -930,45 +983,37 @@ public class EvilHopContainerAdapterTests : IDisposable
         Assert.IsType<EvilHop.Serialization.IncrediblesSerializer>(EvilHopContainerAdapter.CreateSerializer(GameVersion.Incredibles));
 
         var adapter = new EvilHopContainerAdapter();
-        var pack = ArchiveService.GeneratePACK(Platform.PlayStation2, GameVersion.TSSM, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "Fri Oct 01 2004");
-        var dict = new Section_DICT();
-        var text = new Section_AHDR("tssm_text", HipAssetType.Text, AHDRFlags.SOURCE_FILE, [1, 2, 3, 4], Game.Incredibles, HipPlatform.PS2);
-        dict.ATOC.AHDRList.Add(text);
-        dict.LTOC.LHDRList.Add(new Section_LHDR
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.TSSM, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "Fri Oct 01 2004");
+        var text = new AssetRecord("tssm_text", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.TSSM, Platform.PlayStation2);
+        var layers = new List<ArchiveLayerEntry>
         {
-            layerType = LayerService.LayerTypeGenericToSpecific(LayerType.Default, GameVersion.TSSM),
-            assetIDlist = [text.assetID],
-            LDBG = new Section_LDBG(-1)
-        });
+            new() { Type = LayerType.Default, AssetIds = [text.AssetID], DebugValue = -1 }
+        };
 
-        var container = new ArchiveContainer(GameVersion.TSSM, HipPlatform.PS2, pack, dict, new Section_HIPB());
+        var container = new ArchiveContainer(GameVersion.TSSM, Platform.PlayStation2, package, [text], layers, hipb: new ArchiveHipbMetadata());
         Assert.Equal(GameVersion.TSSM, container.Game);
-        Assert.Equal(Game.Incredibles, text.Game);
+        Assert.Equal(GameVersion.TSSM, text.Game);
 
         byte[] saved = adapter.SaveToBytes(container, includeHipb: false);
         using var ms = new MemoryStream(saved);
         var reloaded = adapter.Load(ms, knownGame: GameVersion.TSSM);
         Assert.Equal(GameVersion.TSSM, reloaded.Game);
-        Assert.Equal(HipPlatform.PS2, reloaded.Platform);
-        Assert.Equal(text.data, Assert.Single(reloaded.DICT.ATOC.AHDRList).data);
+        Assert.Equal(Platform.PlayStation2, reloaded.Platform);
+        Assert.Equal(text.Data, Assert.Single(reloaded.Assets).Data);
     }
 
     [Fact]
     public void IniExportAndImportRoundTripTssmAndParseAllSupportedGameNames()
     {
         var adapter = new EvilHopContainerAdapter();
-        var pack = ArchiveService.GeneratePACK(Platform.PlayStation2, GameVersion.TSSM, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "Fri Oct 01 2004");
-        var dict = new Section_DICT();
-        var text = new Section_AHDR("tssm_ini_text", HipAssetType.Text, AHDRFlags.SOURCE_FILE, [0x11, 0x22, 0x33], Game.Incredibles, HipPlatform.PS2);
-        dict.ATOC.AHDRList.Add(text);
-        dict.LTOC.LHDRList.Add(new Section_LHDR
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.TSSM, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "Fri Oct 01 2004");
+        var text = new AssetRecord("tssm_ini_text", AssetType.Text, AssetFlags.SourceFile, [0x11, 0x22, 0x33], GameVersion.TSSM, Platform.PlayStation2);
+        var layers = new List<ArchiveLayerEntry>
         {
-            layerType = LayerService.LayerTypeGenericToSpecific(LayerType.Default, GameVersion.TSSM),
-            assetIDlist = [text.assetID],
-            LDBG = new Section_LDBG(-1)
-        });
+            new() { Type = LayerType.Default, AssetIds = [text.AssetID], DebugValue = -1 }
+        };
 
-        var container = new ArchiveContainer(GameVersion.TSSM, HipPlatform.PS2, pack, dict, new Section_HIPB());
+        var container = new ArchiveContainer(GameVersion.TSSM, Platform.PlayStation2, package, [text], layers, hipb: new ArchiveHipbMetadata());
         string exportDir = Path.Combine(directory, "tssm_ini");
         adapter.ExportToIni(container, exportDir);
 
@@ -978,10 +1023,10 @@ public class EvilHopContainerAdapterTests : IDisposable
 
         var imported = adapter.LoadFromIni(iniPath);
         Assert.Equal(GameVersion.TSSM, imported.Game);
-        Assert.Equal(HipPlatform.PS2, imported.Platform);
-        var importedAhdr = Assert.Single(imported.DICT.ATOC.AHDRList);
-        Assert.Equal(Game.Incredibles, importedAhdr.Game);
-        Assert.Equal(text.data, importedAhdr.data);
+        Assert.Equal(Platform.PlayStation2, imported.Platform);
+        var importedRecord = Assert.Single(imported.Assets);
+        Assert.Equal(GameVersion.TSSM, importedRecord.Game);
+        Assert.Equal(text.Data, importedRecord.Data);
 
         // Verify legacy and EvilHop game names all parse cleanly
         var cases = new (string IniName, GameVersion Expected)[]
@@ -1026,9 +1071,9 @@ public class EvilHopContainerAdapterTests : IDisposable
         byte[] emptyTextBytes = [0, 0, 0, 0, 0, 0, 0, 0];
         var record = new AssetRecord
         {
-            AssetID = HipHopFile.Functions.BKDRHash("tssm_record"),
+            AssetID = AssetRecord.BKDRHash("tssm_record"),
             AssetKind = new AssetKind(AssetType.Text),
-            Flags = AHDRFlags.SOURCE_FILE,
+            Flags = AssetFlags.SourceFile,
             AssetName = "tssm_record",
             AssetFileName = "",
             Checksum = 0,
@@ -1074,17 +1119,13 @@ public class EvilHopContainerAdapterTests : IDisposable
         Assert.Equal(GameVersion.TSSM, Assert.Single(pasted).game);
 
         // 6. ArchiveTransformer.ImportHip preserves TSSM
-        var importPack = ArchiveService.GeneratePACK(Platform.PlayStation2, GameVersion.TSSM, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "import");
-        var importDict = new Section_DICT();
-        var importAhdr = new Section_AHDR("tssm_imported", HipAssetType.Text, AHDRFlags.SOURCE_FILE, emptyTextBytes, Game.Incredibles, HipPlatform.PS2);
-        importDict.ATOC.AHDRList.Add(importAhdr);
-        importDict.LTOC.LHDRList.Add(new Section_LHDR
+        var importPackage = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.TSSM, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "import");
+        var importRecord = new AssetRecord("tssm_imported", AssetType.Text, AssetFlags.SourceFile, emptyTextBytes, GameVersion.TSSM, Platform.PlayStation2);
+        var importLayers = new List<ArchiveLayerEntry>
         {
-            layerType = LayerService.LayerTypeGenericToSpecific(LayerType.Default, GameVersion.TSSM),
-            assetIDlist = [importAhdr.assetID],
-            LDBG = new Section_LDBG(-1)
-        });
-        var importContainer = new ArchiveContainer(GameVersion.TSSM, HipPlatform.PS2, importPack, importDict, new Section_HIPB());
+            new() { Type = LayerType.Default, AssetIds = [importRecord.AssetID], DebugValue = -1 }
+        };
+        var importContainer = new ArchiveContainer(GameVersion.TSSM, Platform.PlayStation2, importPackage, [importRecord], importLayers, hipb: new ArchiveHipbMetadata());
         var importedIds = archive.Transformer.ImportHip(importContainer, forceOverwrite: true).ToList();
         uint importedId = Assert.Single(importedIds);
         Assert.Equal(GameVersion.TSSM, archive.GetAsset(importedId).game);

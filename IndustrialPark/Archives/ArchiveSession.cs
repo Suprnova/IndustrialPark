@@ -1,4 +1,4 @@
-using HipHopFile;
+using IndustrialPark.Archives.Container;
 using System;
 using System.IO;
 
@@ -6,7 +6,7 @@ namespace IndustrialPark.Archives;
 
 public class ArchiveSession
 {
-    public Section_PACK PACK { get; private set; }
+    public ArchivePackageMetadata Package { get; private set; }
 
     public GameVersion Game { get; private set; }
 
@@ -20,11 +20,11 @@ public class ArchiveSession
 
     public event Action<int> ModDateSet;
 
-    public ArchiveSession(Platform platform, GameVersion game, Section_PACK PACK, string fileName)
+    public ArchiveSession(Platform platform, GameVersion game, ArchivePackageMetadata package, string fileName)
     {
         this.Platform = platform;
         this.Game = game;
-        this.PACK = PACK;
+        this.Package = package ?? new ArchivePackageMetadata();
         CurrentFilePath = fileName;
     }
 
@@ -32,7 +32,7 @@ public class ArchiveSession
     {
         this.Platform = platform;
         this.Game = game;
-        this.PACK = ArchiveService.GeneratePACK(platform, game, fileDate, dateString);
+        this.Package = ArchiveService.GeneratePackage(platform, game, fileDate, dateString);
         CurrentFilePath = null;
     }
 
@@ -40,14 +40,14 @@ public class ArchiveSession
     {
         this.Platform = platform;
         this.Game = game;
-        this.PACK = ArchiveService.GeneratePACK(platform, game, fileDate, dateString);
+        this.Package = ArchiveService.GeneratePackage(platform, game, fileDate, dateString);
 
         ArchiveHeaderSet?.Invoke(platform, game, fileDate, dateString);
     }
 
     public void SetModDate(int value)
     {
-        PACK.PMOD.modDate = value;
+        Package = Package with { ModifiedDate = value };
 
         ModDateSet?.Invoke(value);
     }

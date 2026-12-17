@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -37,10 +37,10 @@ public class LayerRepository
         Layers = [];
     }
 
-    public LayerRepository(List<Section_LHDR> LHDRList, GameVersion game, Func<int, string> getLayerName) : this(false)
+    public LayerRepository(IReadOnlyList<ArchiveLayerEntry> layers, Func<int, string> getLayerName) : this(false)
     {
-        for (int i = 0; i < LHDRList.Count; i++)
-            Layers.Add(LayerService.LHDRToLayer(LHDRList[i], game, getLayerName(i)));
+        for (int i = 0; i < layers.Count; i++)
+            Layers.Add(LayerService.FromLayerEntry(layers[i], getLayerName(i)));
     }
 
     private bool IsValidIndex(int index) => !AutoLayers && index >= 0 && index < Layers.Count;
@@ -210,7 +210,7 @@ public class LayerRepository
         return layerIndex;
     }
 
-    public IEnumerable<Section_LHDR> ToLayerHeaders(GameVersion game) => Layers.Select(l => l.BuildLHDR(game));
+    public IEnumerable<ArchiveLayerEntry> ToLayerEntries() => Layers.Select(l => l.ToLayerEntry());
 
     public void SetLayers(IEnumerable<Layer> layers)
     {

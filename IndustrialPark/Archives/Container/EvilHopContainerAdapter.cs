@@ -1,18 +1,11 @@
 using EvilHop;
 using EvilHop.Blocks;
-using EvilHop.Common;
 using EvilHop.Serialization;
-using HipHopFile;
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using EvilAssetType = EvilHop.Common.AssetType;
-using EvilLayerType = EvilHop.Common.LayerType;
-using HipAssetType = HipHopFile.AssetType;
-using HipLayerType = HipHopFile.LayerType;
-using HipPlatform = HipHopFile.Platform;
 
 namespace IndustrialPark.Archives.Container;
 
@@ -68,8 +61,8 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         var evilArchive = EvilHop.Archive.Load(nonClosing, serializer);
 
         var hipbBlock = evilArchive.Roots.OfType<HIPB>().FirstOrDefault();
-        var hipb = TranslateHipbFromEvilHop(hipbBlock);
-        GameVersion? hipbGame = ResolveHipbGame(hipb);
+        var hipb = MapHipbFromEvilHop(hipbBlock);
+        GameVersion? hipbGame = hipb?.IncrediblesGame;
 
         GameVersion? resolvedGame = null;
         bool isUnresolvedAmbiguous = false;
@@ -120,7 +113,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             stream.Position = startPosition;
             evilArchive = EvilHop.Archive.Load(nonClosing, serializer);
             hipbBlock = evilArchive.Roots.OfType<HIPB>().FirstOrDefault();
-            hipb = TranslateHipbFromEvilHop(hipbBlock);
+            hipb = MapHipbFromEvilHop(hipbBlock);
         }
 
         var packageBlock = evilArchive.Roots.OfType<Package>().FirstOrDefault()
@@ -130,16 +123,29 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         var streamBlock = evilArchive.Roots.OfType<AssetStream>().FirstOrDefault()
             ?? throw new InvalidDataException("Archive is missing a STRM block.");
 
-        var pack = TranslatePackageFromEvilHop(packageBlock);
+        var pack = MapPackageFromEvilHop(packageBlock);
         var effectiveGameVersion = resolvedGame ?? serializer.Profile.Game;
         GameVersion? containerGame = isUnresolvedAmbiguous ? null : effectiveGameVersion;
-        var hipGame = Mappers.HipHopFileEnumMapper.ToHipHop(containerGame);
         var platform = ResolveReadPlatform(serializer.Profile.Platform, pack, hipb, effectiveGameVersion);
 
         long dpakDataStart = FindDpakDataStartOffset(stream, startPosition, streamBlock.Data);
-        var dict = TranslateDictionaryFromEvilHop(dictBlock, streamBlock.Data, dpakDataStart, effectiveGameVersion, hipGame, platform);
+        var (assets, layers, assetTableInf, layerTableInf) = MapDictionaryFromEvilHop(
+            dictBlock,
+            streamBlock.Data,
+            dpakDataStart,
+            effectiveGameVersion,
+            containerGame,
+            platform);
 
-        return new ArchiveContainer(containerGame, platform, pack, dict, hipb);
+        return new ArchiveContainer(
+            containerGame,
+            platform,
+            pack,
+            assets,
+            layers,
+            hipb,
+            assetTableInf,
+            layerTableInf);
     }
 
     public void Save(ArchiveContainer container, string path, bool includeHipb = true)
@@ -165,38 +171,52 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         var platform = container.Platform;
         var gameVersion = container.Game
             ?? throw new InvalidOperationException("Cannot save an archive with an unknown game.");
-        var effectiveGame = Mappers.HipHopFileEnumMapper.ToHipHop(gameVersion);
         var serializer = CreateSerializer(gameVersion);
 
-        container.DICT.ATOC.SortAHDRList();
+        container.Assets.Sort((a, b) => a.AssetID.CompareTo(b.AssetID));
 
-        var assetDictionary = new Dictionary<uint, Section_AHDR>(container.DICT.ATOC.AHDRList.Count);
-        foreach (var ahdr in container.DICT.ATOC.AHDRList)
-            assetDictionary[ahdr.assetID] = ahdr;
+        var assetDictionary = new Dictionary<uint, AssetRecord>(container.Assets.Count);
+        var assetIndexById = new Dictionary<uint, int>(container.Assets.Count);
+        for (int i = 0; i < container.Assets.Count; i++)
+        {
+            var record = container.Assets[i];
+            assetDictionary[record.AssetID] = record;
+            assetIndexById[record.AssetID] = i;
+        }
 
         // Validate and sort layer asset lists before writing any stream data.
-        foreach (var lhdr in container.DICT.LTOC.LHDRList)
+        foreach (var layer in container.Layers)
         {
-            bool isSRAM = gameVersion >= GameVersion.Incredibles
-                ? (LayerType_TSSM)lhdr.layerType == LayerType_TSSM.SRAM
-                : (LayerType_BFBB)lhdr.layerType == LayerType_BFBB.SRAM;
+            bool isSRAM = layer.Type == LayerType.SRAM;
 
-            lhdr.assetIDlist = lhdr.assetIDlist.OrderBy(u => assetDictionary[u].GetCompareValue(effectiveGame)).ToList();
+            var sorted = layer.AssetIds
+                .OrderBy(u => ArchiveAssetOrdering.GetCompareValue(assetDictionary[u], gameVersion))
+                .ToList();
 
-            if (platform == HipPlatform.PS2 && isSRAM)
+            if (platform == Platform.PlayStation2 && isSRAM)
             {
-                lhdr.assetIDlist = lhdr.assetIDlist
-                    .GroupBy(u => assetDictionary[u].assetType)
+                sorted = sorted
+                    .GroupBy(u => assetDictionary[u].AssetKind)
                     .SelectMany(g => g.OrderBy(id => id))
                     .ToList();
             }
+
+            layer.AssetIds.Clear();
+            layer.AssetIds.AddRange(sorted);
         }
 
-        container.PACK.PCNT = new Section_PCNT(container.DICT.ATOC.AHDRList.Count, container.DICT.LTOC.LHDRList.Count);
+        container.Package = (container.Package ?? new ArchivePackageMetadata()) with
+        {
+            AssetCount = (uint)container.Assets.Count,
+            LayerCount = (uint)container.Layers.Count,
+            MaxAssetSize = 0,
+            MaxLayerSize = 0,
+            MaxXFormAssetSize = 0
+        };
 
         var hipaBlock = serializer.CreateBlock<HIPA>();
-        var packageBlock = BuildPackageBlock(serializer, container.PACK, gameVersion);
-        var (dictBlock, evilHeadersById) = BuildDictionaryBlock(serializer, container.DICT, gameVersion);
+        var packageBlock = BuildPackageBlock(serializer, container.Package, gameVersion);
+        var (dictBlock, evilHeadersById) = BuildDictionaryBlock(serializer, container);
 
         // Measure the exact serialized length of HIPA + PACK + DICT so DPAK padding and asset offsets are exact.
         long preStrmLength;
@@ -208,13 +228,14 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
         // STRM header (8) + DHDR block (12) + DPAK header (8) = 28 bytes before DPAK's paddingAmount field.
         int firstPaddingPosition = checked((int)(preStrmLength + 8 + 12 + 8));
-        int finalAlignment = platform == HipPlatform.GameCube ? 0x20 : 0x800;
+        int finalAlignment = platform == Platform.GameCube ? 0x20 : 0x800;
         int firstPadding = (finalAlignment - (firstPaddingPosition + 4) % finalAlignment) % finalAlignment;
         long dpakDataStart = firstPaddingPosition + 4 + firstPadding;
 
         byte[] streamPayloadBytes = BuildStreamPayloadAndPopulateOffsets(
-            container.DICT,
+            container,
             assetDictionary,
+            assetIndexById,
             evilHeadersById,
             gameVersion,
             platform,
@@ -242,25 +263,49 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             assetStreamBlock
         };
 
-        if (includeHipb && container.HIPB != null)
-            roots.Add(BuildHipbBlock(serializer, container.HIPB));
+        if (includeHipb && container.Hipb != null)
+            roots.Add(BuildHipbBlock(serializer, container.Hipb));
 
         var evilArchive = new EvilHop.Archive(serializer, roots);
         using var nonClosing = new NonClosingStream(stream);
         evilArchive.Save(nonClosing);
     }
 
-    public ArchiveContainer LoadFromIni(string iniPath)
+    public ArchiveContainer LoadFromIni(string iniPath, Action<ArchiveDiagnostic> onDiagnostic = null)
     {
-        var pack = new Section_PACK();
-        var dict = new Section_DICT();
+        var diagnostics = new List<ArchiveDiagnostic>();
+        void ReportDiagnostic(ArchiveDiagnostic diagnostic)
+        {
+            diagnostics.Add(diagnostic);
+            onDiagnostic?.Invoke(diagnostic);
+        }
+
+        uint subVersion = 2;
+        ClientVersion clientVersion = ClientVersion.Default;
+        uint compatVersion = 1;
+        PackFlags packFlags = PackFlags.Default;
+        int createdDate = 0;
+        string createdDateString = "";
+        int modifiedDate = 0;
+        bool hasPlatform = false;
+        string targetPlatform = "";
+        string targetPlatformName = null;
+        string regionFormat = "";
+        string language = "";
+        string targetGame = "";
+
+        int assetTableInf = 0;
+        int layerTableInf = 0;
+        var assets = new List<AssetRecord>();
+        var layers = new List<ArchiveLayerEntry>();
+
+        var assetIDlist = new List<uint>();
+        int currentRawLayerType = 0;
+        int currentLayerDebug = 0;
+        GameVersion? game = null;
 
         string[] lines = File.ReadAllLines(iniPath);
         const char sep = ';';
-
-        var assetIDlist = new List<uint>();
-        var currentLhdr = new Section_LHDR();
-        GameVersion? game = null;
 
         foreach (string line in lines)
         {
@@ -268,7 +313,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             {
                 game = ParseIniGame(GetIniValue(line));
                 if (game == GameVersion.BFBB || game >= GameVersion.Incredibles)
-                    pack.PLAT = new Section_PLAT();
+                    hasPlatform = true;
             }
             else if (line.StartsWith("IniVersion"))
             {
@@ -278,68 +323,105 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             else if (line.StartsWith("PACK.PVER"))
             {
                 string[] parts = GetIniValue(line).Split(sep);
-                pack.PVER = new Section_PVER(Convert.ToInt32(parts[0]), Convert.ToInt32(parts[1]), Convert.ToInt32(parts[2]));
+                subVersion = unchecked((uint)Convert.ToInt32(parts[0]));
+                clientVersion = (ClientVersion)unchecked((uint)Convert.ToInt32(parts[1]));
+                compatVersion = unchecked((uint)Convert.ToInt32(parts[2]));
             }
             else if (line.StartsWith("PACK.PFLG"))
             {
-                pack.PFLG = new Section_PFLG(Convert.ToInt32(GetIniValue(line)));
+                packFlags = (PackFlags)unchecked((uint)Convert.ToInt32(GetIniValue(line)));
             }
             else if (line.StartsWith("PACK.PCRT"))
             {
                 string[] parts = GetIniValue(line).Split(sep);
-                pack.PMOD = new Section_PMOD(Convert.ToInt32(parts[0]));
-                pack.PCRT = new Section_PCRT(Convert.ToInt32(parts[0]), parts[1]);
+                createdDate = Convert.ToInt32(parts[0]);
+                modifiedDate = createdDate;
+                createdDateString = parts[1];
             }
             else if (line.StartsWith("PACK.PLAT.Target="))
             {
-                pack.PLAT.targetPlatform = GetIniValue(line);
+                hasPlatform = true;
+                targetPlatform = GetIniValue(line);
             }
             else if (line.StartsWith("PACK.PLAT.TargetPlatformName"))
             {
-                pack.PLAT.targetPlatformName = GetIniValue(line);
+                hasPlatform = true;
+                targetPlatformName = GetIniValue(line);
             }
             else if (line.StartsWith("PACK.PLAT.RegionFormat"))
             {
-                pack.PLAT.regionFormat = GetIniValue(line);
+                hasPlatform = true;
+                regionFormat = GetIniValue(line);
             }
             else if (line.StartsWith("PACK.PLAT.Language"))
             {
-                pack.PLAT.language = GetIniValue(line);
+                hasPlatform = true;
+                language = GetIniValue(line);
             }
             else if (line.StartsWith("PACK.PLAT.TargetGame"))
             {
-                pack.PLAT.targetGame = GetIniValue(line);
+                hasPlatform = true;
+                targetGame = GetIniValue(line);
             }
             else if (line.StartsWith("DICT.ATOC.AINF"))
             {
-                dict.ATOC.AINF = new Section_AINF(Convert.ToInt32(GetIniValue(line)));
+                assetTableInf = Convert.ToInt32(GetIniValue(line));
             }
             else if (line.StartsWith("DICT.LTOC.LINF"))
             {
-                dict.LTOC.LINF = new Section_LINF(Convert.ToInt32(GetIniValue(line)));
+                layerTableInf = Convert.ToInt32(GetIniValue(line));
             }
             else if (line.StartsWith("LayerType"))
             {
-                currentLhdr.layerType = Convert.ToInt32(GetIniValue(line).Split()[0]);
+                currentRawLayerType = Convert.ToInt32(GetIniValue(line).Split()[0]);
             }
             else if (line.StartsWith("Asset="))
             {
-                AddIniAsset(GetIniValue(line).Split(sep), Mappers.HipHopFileEnumMapper.ToHipHop(game), HipPlatform.Unknown, dict, assetIDlist);
+                AddIniAsset(GetIniValue(line).Split(sep), game, assets, assetIDlist);
             }
             else if (line.StartsWith("LHDR.LDBG"))
             {
-                currentLhdr.LDBG = new Section_LDBG(Convert.ToInt32(GetIniValue(line)));
+                currentLayerDebug = Convert.ToInt32(GetIniValue(line));
             }
             else if (line.StartsWith("EndLayer"))
             {
-                currentLhdr.assetIDlist = assetIDlist;
-                dict.LTOC.LHDRList.Add(currentLhdr);
+                var layerType = LayerService.LayerTypeSpecificToGeneric(currentRawLayerType, game ?? GameVersion.BFBB);
+                layers.Add(new ArchiveLayerEntry
+                {
+                    Type = layerType,
+                    AssetIds = assetIDlist,
+                    DebugValue = currentLayerDebug
+                });
                 assetIDlist = [];
-                currentLhdr = new Section_LHDR();
+                currentRawLayerType = 0;
+                currentLayerDebug = 0;
             }
         }
 
-        HipPlatform platform = pack.PLAT?.GetPlatform() ?? HipPlatform.Unknown;
+        var platMetadata = hasPlatform
+            ? new ArchivePlatformMetadata
+            {
+                PlatformId = targetPlatform,
+                PlatformName = targetPlatformName,
+                Region = regionFormat,
+                Language = language,
+                GameName = targetGame
+            }
+            : null;
+
+        var pack = new ArchivePackageMetadata
+        {
+            SubVersion = subVersion,
+            ClientVersion = clientVersion,
+            CompatVersion = compatVersion,
+            Flags = packFlags,
+            CreatedDate = createdDate,
+            CreatedDateString = createdDateString,
+            ModifiedDate = modifiedDate,
+            Platform = platMetadata
+        };
+
+        Platform? platform = platMetadata?.ResolvePlatform();
 
         var assetDataDictionary = new Dictionary<uint, byte[]>();
         string baseDirectory = Path.GetDirectoryName(iniPath);
@@ -349,38 +431,66 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             {
                 foreach (string file in Directory.GetFiles(subDir))
                 {
-                    byte[] data = File.ReadAllBytes(file);
+                    string fileName = Path.GetFileName(file);
                     try
                     {
-                        assetDataDictionary.Add(Convert.ToUInt32(Path.GetFileName(file).Substring(1, 8), 16), data);
+                        uint assetId = Convert.ToUInt32(fileName.Substring(1, 8), 16);
+                        byte[] data = File.ReadAllBytes(file);
+                        assetDataDictionary.Add(assetId, data);
                     }
                     catch (Exception e)
                     {
-                        HipHopFile.Functions.SendMessage("Error importing asset " + Path.GetFileName(file) + ": " + e.Message);
+                        ReportDiagnostic(new ArchiveDiagnostic(
+                            "INI_ASSET_FILE_ERROR",
+                            $"Error importing asset {fileName}: {e.Message}",
+                            FileName: fileName));
                     }
                 }
             }
         }
 
-        var hipGame = Mappers.HipHopFileEnumMapper.ToHipHop(game);
-        foreach (var ahdr in dict.ATOC.AHDRList.ToList())
+        var resolvedAssets = new List<AssetRecord>(assets.Count);
+        foreach (var record in assets)
         {
-            if (!assetDataDictionary.TryGetValue(ahdr.assetID, out byte[] value))
+            if (!assetDataDictionary.TryGetValue(record.AssetID, out byte[] value))
             {
-                HipHopFile.Functions.SendMessage($"Error: asset with ID [{ahdr.assetID:X8}] was not found. The asset will be removed from the archive.");
-                dict.ATOC.AHDRList.Remove(ahdr);
-                foreach (var lhdr in dict.LTOC.LHDRList)
-                    lhdr.assetIDlist.Remove(ahdr.assetID);
+                ReportDiagnostic(new ArchiveDiagnostic(
+                    "INI_MISSING_ASSET_DATA",
+                    $"Error: asset with ID [{record.AssetID:X8}] was not found. The asset will be removed from the archive.",
+                    AssetId: record.AssetID));
+                foreach (var layer in layers)
+                    layer.AssetIds.Remove(record.AssetID);
             }
             else
             {
-                ahdr.data = value;
-                ahdr.Game = hipGame;
-                ahdr.Platform = platform;
+                var updatedKind = record.AssetKind;
+                if (updatedKind.IsDynamic && !updatedKind.DynamicKind.HasValue && value.Length >= 12)
+                {
+                    var dynaKind = ArchiveContainer.ResolveDynamicKind(value, platform);
+                    updatedKind = new AssetKind(AssetType.Dynamic, dynaKind);
+                }
+
+                resolvedAssets.Add(record with
+                {
+                    AssetKind = updatedKind,
+                    Data = value,
+                    FileSize = value.Length,
+                    Game = game,
+                    Platform = platform
+                });
             }
         }
 
-        return new ArchiveContainer(game, platform, pack, dict, new Section_HIPB());
+        return new ArchiveContainer(
+            game,
+            platform,
+            pack,
+            resolvedAssets,
+            layers,
+            new ArchiveHipbMetadata(),
+            assetTableInf,
+            layerTableInf,
+            diagnostics);
     }
 
     public void ExportToIni(ArchiveContainer container, string unpackFolder, bool multiFolder = true, bool alphabetical = true)
@@ -390,26 +500,26 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
         GameVersion game = container.Game
             ?? throw new InvalidOperationException("Unknown game");
-        var pack = container.PACK;
-        var dict = container.DICT;
+        var pack = container.Package ?? new ArchivePackageMetadata();
 
         string fileName = Path.Combine(unpackFolder, "Settings.ini");
         using var iniWriter = new StreamWriter(new FileStream(fileName, FileMode.Create, FileAccess.Write, FileShare.None));
         iniWriter.WriteLine("Game=" + FormatIniGame(game));
         iniWriter.WriteLine("IniVersion=2");
 
-        iniWriter.WriteLine($"PACK.PVER={pack.PVER.subVersion};{pack.PVER.clientVersion};{pack.PVER.compatible}");
-        iniWriter.WriteLine("PACK.PFLG=" + pack.PFLG.flags);
-        iniWriter.WriteLine($"PACK.PCRT={pack.PCRT.fileDate};{pack.PCRT.dateString}");
+        iniWriter.WriteLine($"PACK.PVER={unchecked((int)pack.SubVersion)};{unchecked((int)pack.ClientVersion)};{unchecked((int)pack.CompatVersion)}");
+        iniWriter.WriteLine("PACK.PFLG=" + unchecked((int)pack.Flags));
+        iniWriter.WriteLine($"PACK.PCRT={pack.CreatedDate};{pack.CreatedDateString}");
 
         if (game == GameVersion.BFBB || game >= GameVersion.Incredibles)
         {
-            iniWriter.WriteLine("PACK.PLAT.Target=" + pack.PLAT.targetPlatform);
-            iniWriter.WriteLine("PACK.PLAT.RegionFormat=" + pack.PLAT.regionFormat);
-            iniWriter.WriteLine("PACK.PLAT.Language=" + pack.PLAT.language);
-            iniWriter.WriteLine("PACK.PLAT.TargetGame=" + pack.PLAT.targetGame);
+            var plat = pack.Platform ?? new ArchivePlatformMetadata();
+            iniWriter.WriteLine("PACK.PLAT.Target=" + plat.PlatformId);
+            iniWriter.WriteLine("PACK.PLAT.RegionFormat=" + plat.Region);
+            iniWriter.WriteLine("PACK.PLAT.Language=" + plat.Language);
+            iniWriter.WriteLine("PACK.PLAT.TargetGame=" + plat.GameName);
             if (game == GameVersion.BFBB)
-                iniWriter.WriteLine("PACK.PLAT.TargetPlatformName=" + pack.PLAT.targetPlatformName);
+                iniWriter.WriteLine("PACK.PLAT.TargetPlatformName=" + plat.PlatformName);
         }
         else if (game != GameVersion.N100F)
         {
@@ -417,39 +527,38 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         }
 
         iniWriter.WriteLine();
-        ExtractAssetsToFolders(dict, unpackFolder, multiFolder);
+        ExtractAssetsToFolders(container.Assets, unpackFolder, multiFolder);
 
-        iniWriter.WriteLine("DICT.ATOC.AINF=" + dict.ATOC.AINF.value);
-        iniWriter.WriteLine("DICT.LTOC.LINF=" + dict.LTOC.LINF.value);
+        iniWriter.WriteLine("DICT.ATOC.AINF=" + container.AssetTableInf);
+        iniWriter.WriteLine("DICT.LTOC.LINF=" + container.LayerTableInf);
         iniWriter.WriteLine();
 
-        var ahdrDictionary = new Dictionary<uint, Section_AHDR>(dict.ATOC.AHDRList.Count);
-        foreach (var ahdr in dict.ATOC.AHDRList)
-            ahdrDictionary.Add(ahdr.assetID, ahdr);
+        var assetDictionary = new Dictionary<uint, AssetRecord>(container.Assets.Count);
+        foreach (var record in container.Assets)
+            assetDictionary.Add(record.AssetID, record);
 
-        foreach (var lhdr in dict.LTOC.LHDRList)
+        foreach (var layer in container.Layers)
         {
-            if (game >= GameVersion.Incredibles)
-                iniWriter.WriteLine($"LayerType={lhdr.layerType} {(LayerType_TSSM)lhdr.layerType}");
-            else
-                iniWriter.WriteLine($"LayerType={lhdr.layerType} {(LayerType_BFBB)lhdr.layerType}");
+            int specificLayerType = LayerService.LayerTypeGenericToSpecific(layer.Type, game);
+            iniWriter.WriteLine($"LayerType={specificLayerType} {FormatIniLayerTypeName(layer.Type)}");
 
-            if (lhdr.assetIDlist.Count == 0)
+            if (layer.AssetIds.Count == 0)
                 iniWriter.WriteLine("AssetAmount=0");
-            iniWriter.WriteLine("LHDR.LDBG=" + lhdr.LDBG.value);
+            iniWriter.WriteLine("LHDR.LDBG=" + layer.DebugValue);
 
-            var ahdrList = new List<Section_AHDR>(lhdr.assetIDlist.Count);
-            foreach (uint id in lhdr.assetIDlist)
-                ahdrList.Add(ahdrDictionary[id]);
+            var layerAssets = new List<AssetRecord>(layer.AssetIds.Count);
+            foreach (uint id in layer.AssetIds)
+                layerAssets.Add(assetDictionary[id]);
 
             if (alphabetical)
-                ahdrList = ahdrList.OrderBy(a => a.ADBG.assetName).ToList();
+                layerAssets = layerAssets.OrderBy(a => a.AssetName).ToList();
 
-            foreach (var ahdr in ahdrList)
+            foreach (var record in layerAssets)
             {
-                string assetLine = $"{ahdr.assetID:X8};{ahdr.assetType};{(int)ahdr.flags};{ahdr.ADBG.alignment};{ahdr.ADBG.assetName.Replace(';', '_')};{ahdr.ADBG.assetFileName};{ahdr.ADBG.checksum:X8}";
-                if (ahdr.assetType == HipAssetType.Custom)
-                    assetLine += ";" + Convert.ToHexString(ahdr.GetAssetTypeCode().Select(c => (byte)c).ToArray());
+                string legacyTypeName = GetIniAssetTypeName(record);
+                string assetLine = $"{record.AssetID:X8};{legacyTypeName};{unchecked((int)record.Flags)};{record.Alignment};{(record.AssetName ?? "").Replace(';', '_')};{record.AssetFileName ?? ""};{record.Checksum:X8}";
+                if (legacyTypeName == "Custom")
+                    assetLine += ";" + Convert.ToHexString(record.GetAssetTypeCode().Select(c => (byte)c).ToArray());
                 iniWriter.WriteLine("Asset=" + assetLine);
             }
 
@@ -476,126 +585,115 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         return true;
     }
 
-    private static Section_PACK TranslatePackageFromEvilHop(Package packageBlock)
+    private static ArchivePackageMetadata MapPackageFromEvilHop(Package packageBlock)
     {
-        var pack = new Section_PACK
-        {
-            PVER = new Section_PVER(
-                unchecked((int)packageBlock.Version.SubVersion),
-                unchecked((int)packageBlock.Version.ClientVersion),
-                unchecked((int)packageBlock.Version.CompatVersion)),
-            PFLG = new Section_PFLG(unchecked((int)packageBlock.Flags.Flags)),
-            PCNT = new Section_PCNT(
-                unchecked((int)packageBlock.Counts.AssetCount),
-                unchecked((int)packageBlock.Counts.LayerCount),
-                unchecked((int)packageBlock.Counts.MaxAssetSize),
-                unchecked((int)packageBlock.Counts.MaxLayerSize),
-                unchecked((int)packageBlock.Counts.MaxXFormAssetSize)),
-            PCRT = new Section_PCRT(
-                unchecked((int)packageBlock.Created.CreatedDate.ToUnixTimeSeconds()),
-                packageBlock.Created.CreatedDateString ?? ""),
-            PMOD = new Section_PMOD(unchecked((int)packageBlock.Modified.ModifiedDate.ToUnixTimeSeconds()))
-        };
-
-        if (packageBlock.Platform != null)
-        {
-            pack.PLAT = new Section_PLAT
+        ArchivePlatformMetadata platform = packageBlock.Platform != null
+            ? new ArchivePlatformMetadata
             {
-                targetPlatform = packageBlock.Platform.PlatformId,
-                targetPlatformName = packageBlock.Platform.PlatformName,
-                regionFormat = packageBlock.Platform.Region,
-                language = packageBlock.Platform.Language,
-                targetGame = packageBlock.Platform.GameName
-            };
-        }
+                PlatformId = packageBlock.Platform.PlatformId ?? "",
+                PlatformName = packageBlock.Platform.PlatformName ?? "",
+                Region = packageBlock.Platform.Region ?? "",
+                Language = packageBlock.Platform.Language ?? "",
+                GameName = packageBlock.Platform.GameName ?? ""
+            }
+            : null;
 
-        return pack;
+        return new ArchivePackageMetadata
+        {
+            SubVersion = packageBlock.Version.SubVersion,
+            ClientVersion = packageBlock.Version.ClientVersion,
+            CompatVersion = packageBlock.Version.CompatVersion,
+            Flags = packageBlock.Flags.Flags,
+            AssetCount = packageBlock.Counts.AssetCount,
+            LayerCount = packageBlock.Counts.LayerCount,
+            MaxAssetSize = packageBlock.Counts.MaxAssetSize,
+            MaxLayerSize = packageBlock.Counts.MaxLayerSize,
+            MaxXFormAssetSize = packageBlock.Counts.MaxXFormAssetSize,
+            CreatedDate = unchecked((int)packageBlock.Created.CreatedDate.ToUnixTimeSeconds()),
+            CreatedDateString = packageBlock.Created.CreatedDateString ?? "",
+            ModifiedDate = unchecked((int)packageBlock.Modified.ModifiedDate.ToUnixTimeSeconds()),
+            Platform = platform
+        };
     }
 
-    private static Section_HIPB TranslateHipbFromEvilHop(HIPB hipbBlock)
+    private static ArchiveHipbMetadata MapHipbFromEvilHop(HIPB hipbBlock)
     {
         if (hipbBlock == null)
-            return new Section_HIPB();
+            return new ArchiveHipbMetadata();
 
-        var hipb = new Section_HIPB
+        return new ArchiveHipbMetadata
         {
             Version = unchecked((int)hipbBlock.Version),
-            VersionMismatch = hipbBlock.Version > Section_HIPB.CurrentVersion,
             HasNoLayers = unchecked((int)hipbBlock.HasNoLayers),
             ScoobyPlatform = MapHipbPlatformFromEvilHop(hipbBlock.Platform),
             IncrediblesGame = MapHipbGameFromEvilHop(hipbBlock.Game),
             LayerNames = new Dictionary<int, string>(hipbBlock.LayerNames)
         };
-
-        return hipb;
     }
 
-    private static GameVersion? ResolveHipbGame(Section_HIPB hipb) =>
-        hipb != null && hipb.IncrediblesGame != Game.Unknown
-            ? Mappers.HipHopFileEnumMapper.FromHipHop(hipb.IncrediblesGame)
-            : null;
-
-    private static HipPlatform ResolveReadPlatform(
-        EvilHop.Common.Platform? sniffedPlatform,
-        Section_PACK pack,
-        Section_HIPB hipb,
+    private static Platform? ResolveReadPlatform(
+        Platform? sniffedPlatform,
+        ArchivePackageMetadata pack,
+        ArchiveHipbMetadata hipb,
         GameVersion gameVersion)
     {
         if (sniffedPlatform.HasValue)
-            return Mappers.HipHopFileEnumMapper.ToHipHop(sniffedPlatform.Value);
+            return sniffedPlatform.Value;
 
-        HipPlatform platform = pack.PLAT != null ? pack.PLAT.GetPlatform() : HipPlatform.Unknown;
+        Platform? platform = pack.Platform?.ResolvePlatform();
 
-        if (platform == HipPlatform.Unknown && gameVersion == GameVersion.N100F)
+        if (platform is null && gameVersion == GameVersion.N100F)
         {
-            DateTimeOffset hipCreated = DateTimeOffset.FromUnixTimeSeconds(pack.PCRT.fileDate);
+            DateTimeOffset hipCreated = DateTimeOffset.FromUnixTimeSeconds(pack.CreatedDate);
             if (hipCreated.Year == 2002 && hipCreated.Month == 4)
-                platform = HipPlatform.PS2;
+                platform = Platform.PlayStation2;
             else if (hipCreated.Year == 2002 && hipCreated.Month == 8)
-                platform = HipPlatform.GameCube;
+                platform = Platform.GameCube;
             else if (hipCreated.Year == 2003)
-                platform = HipPlatform.Xbox;
+                platform = Platform.Xbox;
         }
 
-        if (platform == HipPlatform.Unknown && hipb != null && hipb.ScoobyPlatform != HipPlatform.Unknown)
+        if (platform is null && hipb?.ScoobyPlatform is not null)
             platform = hipb.ScoobyPlatform;
 
         return platform;
     }
 
-    private static Section_DICT TranslateDictionaryFromEvilHop(
+    private static (List<AssetRecord> Assets, List<ArchiveLayerEntry> Layers, int AssetTableInf, int LayerTableInf) MapDictionaryFromEvilHop(
         Dictionary dictBlock,
         StreamData streamData,
         long dpakDataStart,
-        GameVersion gameVersion,
-        Game game,
-        HipPlatform platform)
+        GameVersion effectiveGameVersion,
+        GameVersion? containerGame,
+        Platform? platform)
     {
-        var dict = new Section_DICT();
-        dict.ATOC.AINF = new Section_AINF(unchecked((int)(dictBlock.AssetTable.Inf?.Value ?? 0)));
-        dict.LTOC.LINF = new Section_LINF(unchecked((int)(dictBlock.LayerTable.Inf?.Value ?? 0)));
+        int assetTableInf = unchecked((int)(dictBlock.AssetTable.Inf?.Value ?? 0));
+        int layerTableInf = unchecked((int)(dictBlock.LayerTable.Inf?.Value ?? 0));
 
         var jspInfoAssetIds = new HashSet<uint>();
+        var layers = new List<ArchiveLayerEntry>();
+
         foreach (var evilLayer in dictBlock.LayerTable.Headers)
         {
-            int specificLayerType = LayerService.LayerTypeGenericToSpecific(evilLayer.Type, gameVersion);
+            int specificLayerType = LayerService.LayerTypeGenericToSpecific(evilLayer.Type, effectiveGameVersion);
             var assetIds = evilLayer.AssetIds.ToList();
 
-            if (evilLayer.Type == EvilLayerType.JSPInfo || specificLayerType > 9)
+            if (evilLayer.Type == LayerType.JSPInfo || specificLayerType > 9)
             {
                 foreach (uint id in assetIds)
                     jspInfoAssetIds.Add(id);
             }
 
-            dict.LTOC.LHDRList.Add(new Section_LHDR
+            layers.Add(new ArchiveLayerEntry
             {
-                layerType = specificLayerType,
-                assetIDlist = assetIds,
-                LDBG = new Section_LDBG(unchecked((int)(evilLayer.Debug?.Value ?? 0)))
+                Type = evilLayer.Type,
+                AssetIds = assetIds,
+                DebugValue = unchecked((int)(evilLayer.Debug?.Value ?? 0))
             });
         }
 
         byte[] payloadBuffer = streamData.Data ?? [];
+        var assets = new List<AssetRecord>();
 
         foreach (var evilHeader in dictBlock.AssetTable.Headers)
         {
@@ -614,86 +712,90 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                 data = payloadBuffer.AsSpan(relativeOffset, size).ToArray();
             }
 
-            var adbg = new Section_ADBG(
-                evilHeader.Debug?.Alignment ?? 0,
-                evilHeader.Debug?.Name ?? "",
-                evilHeader.Debug?.FileName ?? "",
-                unchecked((int)(evilHeader.Debug?.Checksum ?? 0)));
-
             string rawTypeCode = DecodeFourCC((uint)evilHeader.Type);
-            var ahdr = new Section_AHDR(
-                evilHeader.Id,
-                HipAssetType.Null,
-                (AHDRFlags)evilHeader.Flags,
-                adbg,
-                data,
-                game,
-                platform)
+            AssetType assetType = EvilHopExtensions.AssetTypeFromCode(rawTypeCode);
+            AssetKind kind;
+            string customCode = null;
+
+            if (assetType == AssetType.Dynamic)
             {
-                fileOffset = unchecked((int)evilHeader.Offset),
-                fileSize = unchecked((int)evilHeader.Size),
-                plusValue = unchecked((int)evilHeader.Plus)
-            };
+                kind = new AssetKind(AssetType.Dynamic, ArchiveContainer.ResolveDynamicKind(data, platform));
+            }
+            else if (assetType == AssetType.JSP && jspInfoAssetIds.Contains(evilHeader.Id))
+            {
+                kind = AssetKind.JspInfo;
+            }
+            else if (!assetType.IsKnownAssetType())
+            {
+                kind = new AssetKind(assetType);
+                customCode = rawTypeCode;
+            }
+            else
+            {
+                kind = new AssetKind(assetType);
+            }
 
-            ahdr.assetType = ResolveAssetType(ahdr, rawTypeCode, platform);
-            if (ahdr.assetType == HipAssetType.Custom)
-                ahdr.customAssetTypeCode = rawTypeCode;
-            else if (ahdr.assetType == HipAssetType.JSP && jspInfoAssetIds.Contains(ahdr.assetID))
-                ahdr.assetType = HipAssetType.JSPInfo;
-
-            dict.ATOC.AHDRList.Add(ahdr);
+            assets.Add(new AssetRecord
+            {
+                AssetID = evilHeader.Id,
+                AssetKind = kind,
+                Flags = evilHeader.Flags,
+                AssetName = evilHeader.Debug?.Name ?? "",
+                AssetFileName = evilHeader.Debug?.FileName ?? "",
+                Checksum = unchecked((int)(evilHeader.Debug?.Checksum ?? 0)),
+                CustomAssetTypeCode = customCode,
+                Data = data,
+                Game = containerGame,
+                Platform = platform,
+                Alignment = evilHeader.Debug?.Alignment ?? 0,
+                FileOffset = unchecked((int)evilHeader.Offset),
+                FileSize = unchecked((int)evilHeader.Size),
+                PlusValue = unchecked((int)evilHeader.Plus)
+            });
         }
 
-        return dict;
+        return (assets, layers, assetTableInf, layerTableInf);
     }
 
-    private static HipAssetType ResolveAssetType(Section_AHDR ahdr, string rawTypeCode, HipPlatform platform)
-    {
-        if (rawTypeCode.Trim() == "DYNA")
-            return ArchiveContainer.ResolveDynaAssetType(ahdr.data, platform);
-
-        return ahdr.AssetTypeFromString(rawTypeCode, platform);
-    }
-
-    private static Package BuildPackageBlock(Serializer serializer, Section_PACK pack, GameVersion gameVersion)
+    private static Package BuildPackageBlock(Serializer serializer, ArchivePackageMetadata pack, GameVersion gameVersion)
     {
         var packageBlock = serializer.CreateBlock<Package>();
 
         var version = serializer.CreateBlock<PackageVersion>();
-        version.SubVersion = unchecked((uint)pack.PVER.subVersion);
-        version.ClientVersion = (ClientVersion)unchecked((uint)pack.PVER.clientVersion);
-        version.CompatVersion = unchecked((uint)pack.PVER.compatible);
+        version.SubVersion = pack.SubVersion;
+        version.ClientVersion = pack.ClientVersion;
+        version.CompatVersion = pack.CompatVersion;
         packageBlock.Version = version;
 
         var flags = serializer.CreateBlock<PackageFlags>();
-        flags.Flags = (PackFlags)unchecked((uint)pack.PFLG.flags);
+        flags.Flags = pack.Flags;
         packageBlock.Flags = flags;
 
         var counts = serializer.CreateBlock<PackageCount>();
-        counts.AssetCount = unchecked((uint)pack.PCNT.AHDRCount);
-        counts.LayerCount = unchecked((uint)pack.PCNT.LHDRCount);
-        counts.MaxAssetSize = unchecked((uint)pack.PCNT.sizeOfLargestSourceFileAsset);
-        counts.MaxLayerSize = unchecked((uint)pack.PCNT.sizeOfLargestLayer);
-        counts.MaxXFormAssetSize = unchecked((uint)pack.PCNT.sizeOfLargestSourceVirtualAsset);
+        counts.AssetCount = pack.AssetCount;
+        counts.LayerCount = pack.LayerCount;
+        counts.MaxAssetSize = pack.MaxAssetSize;
+        counts.MaxLayerSize = pack.MaxLayerSize;
+        counts.MaxXFormAssetSize = pack.MaxXFormAssetSize;
         packageBlock.Counts = counts;
 
         var created = serializer.CreateBlock<PackageCreated>();
-        created.CreatedDate = DateTimeOffset.FromUnixTimeSeconds(pack.PCRT.fileDate);
-        created.CreatedDateString = pack.PCRT.dateString ?? "";
+        created.CreatedDate = DateTimeOffset.FromUnixTimeSeconds(pack.CreatedDate);
+        created.CreatedDateString = pack.CreatedDateString ?? "";
         packageBlock.Created = created;
 
         var modified = serializer.CreateBlock<PackageModified>();
-        modified.ModifiedDate = DateTimeOffset.FromUnixTimeSeconds(pack.PMOD.modDate);
+        modified.ModifiedDate = DateTimeOffset.FromUnixTimeSeconds(pack.ModifiedDate);
         packageBlock.Modified = modified;
 
-        if (pack.PLAT != null && gameVersion != GameVersion.N100F)
+        if (pack.Platform != null && gameVersion != GameVersion.N100F)
         {
             var plat = serializer.CreateBlock<PackagePlatform>();
-            plat.PlatformId = pack.PLAT.targetPlatform ?? "";
-            plat.PlatformName = pack.PLAT.targetPlatformName ?? "";
-            plat.Region = pack.PLAT.regionFormat ?? "";
-            plat.Language = pack.PLAT.language ?? "";
-            plat.GameName = pack.PLAT.targetGame ?? "";
+            plat.PlatformId = pack.Platform.PlatformId ?? "";
+            plat.PlatformName = pack.Platform.PlatformName ?? "";
+            plat.Region = pack.Platform.Region ?? "";
+            plat.Language = pack.Platform.Language ?? "";
+            plat.GameName = pack.Platform.GameName ?? "";
             packageBlock.Platform = plat;
         }
 
@@ -702,38 +804,37 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
     private static (Dictionary dictBlock, Dictionary<uint, AssetHeader> evilHeadersById) BuildDictionaryBlock(
         Serializer serializer,
-        Section_DICT dict,
-        GameVersion gameVersion)
+        ArchiveContainer container)
     {
         var dictBlock = serializer.CreateBlock<Dictionary>();
 
         var assetTable = serializer.CreateBlock<AssetTable>();
         var assetInf = serializer.CreateBlock<AssetInf>();
-        assetInf.Value = unchecked((uint)(dict.ATOC.AINF?.value ?? 0));
+        assetInf.Value = unchecked((uint)container.AssetTableInf);
         assetTable.Inf = assetInf;
 
-        var evilHeaders = new List<AssetHeader>(dict.ATOC.AHDRList.Count);
-        var evilHeadersById = new Dictionary<uint, AssetHeader>(dict.ATOC.AHDRList.Count);
+        var evilHeaders = new List<AssetHeader>(container.Assets.Count);
+        var evilHeadersById = new Dictionary<uint, AssetHeader>(container.Assets.Count);
 
-        foreach (var ahdr in dict.ATOC.AHDRList)
+        foreach (var record in container.Assets)
         {
             var evilHeader = serializer.CreateBlock<AssetHeader>();
-            evilHeader.Id = ahdr.assetID;
-            evilHeader.Type = (EvilAssetType)EncodeFourCC(ahdr.GetAssetTypeCode());
-            evilHeader.Offset = unchecked((uint)ahdr.fileOffset);
-            evilHeader.Size = unchecked((uint)ahdr.fileSize);
-            evilHeader.Plus = unchecked((uint)ahdr.plusValue);
-            evilHeader.Flags = (AssetFlags)unchecked((uint)ahdr.flags);
+            evilHeader.Id = record.AssetID;
+            evilHeader.Type = (AssetType)EncodeFourCC(record.GetAssetTypeCode());
+            evilHeader.Offset = unchecked((uint)record.FileOffset);
+            evilHeader.Size = unchecked((uint)record.FileSize);
+            evilHeader.Plus = unchecked((uint)record.PlusValue);
+            evilHeader.Flags = record.Flags;
 
             var debug = serializer.CreateBlock<AssetDebug>();
-            debug.Alignment = ahdr.ADBG?.alignment ?? 0;
-            debug.Name = ahdr.ADBG?.assetName ?? "";
-            debug.FileName = ahdr.ADBG?.assetFileName ?? "";
-            debug.Checksum = unchecked((uint)(ahdr.ADBG?.checksum ?? 0));
+            debug.Alignment = record.Alignment;
+            debug.Name = record.AssetName ?? "";
+            debug.FileName = record.AssetFileName ?? "";
+            debug.Checksum = unchecked((uint)record.Checksum);
             evilHeader.Debug = debug;
 
             evilHeaders.Add(evilHeader);
-            evilHeadersById[ahdr.assetID] = evilHeader;
+            evilHeadersById[record.AssetID] = evilHeader;
         }
 
         assetTable.Headers = evilHeaders;
@@ -741,19 +842,19 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
         var layerTable = serializer.CreateBlock<LayerTable>();
         var layerInf = serializer.CreateBlock<LayerInf>();
-        layerInf.Value = unchecked((uint)(dict.LTOC.LINF?.value ?? 0));
+        layerInf.Value = unchecked((uint)container.LayerTableInf);
         layerTable.Inf = layerInf;
 
-        var evilLayers = new List<LayerHeader>(dict.LTOC.LHDRList.Count);
-        foreach (var lhdr in dict.LTOC.LHDRList)
+        var evilLayers = new List<LayerHeader>(container.Layers.Count);
+        foreach (var layer in container.Layers)
         {
             var evilLayer = serializer.CreateBlock<LayerHeader>();
-            evilLayer.Type = LayerService.LayerTypeSpecificToGeneric(lhdr.layerType, gameVersion);
-            evilLayer.AssetCount = (uint)lhdr.assetIDlist.Count;
-            evilLayer.AssetIds = lhdr.assetIDlist;
+            evilLayer.Type = layer.Type;
+            evilLayer.AssetCount = (uint)layer.AssetIds.Count;
+            evilLayer.AssetIds = layer.AssetIds;
 
             var layerDebug = serializer.CreateBlock<LayerDebug>();
-            layerDebug.Value = unchecked((uint)(lhdr.LDBG?.value ?? 0));
+            layerDebug.Value = unchecked((uint)layer.DebugValue);
             evilLayer.Debug = layerDebug;
 
             evilLayers.Add(evilLayer);
@@ -766,109 +867,115 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
     }
 
     private static byte[] BuildStreamPayloadAndPopulateOffsets(
-        Section_DICT dict,
-        Dictionary<uint, Section_AHDR> assetDictionary,
+        ArchiveContainer container,
+        Dictionary<uint, AssetRecord> assetDictionary,
+        Dictionary<uint, int> assetIndexById,
         Dictionary<uint, AssetHeader> evilHeadersById,
         GameVersion gameVersion,
-        HipPlatform platform,
+        Platform? platform,
         long dpakDataStart,
         int finalAlignment)
     {
         using var dataStream = new MemoryStream();
 
-        foreach (var lhdr in dict.LTOC.LHDRList)
+        foreach (var layer in container.Layers)
         {
             long startLayer = dataStream.Position;
-            bool isSRAM = gameVersion >= GameVersion.Incredibles
-                ? (LayerType_TSSM)lhdr.layerType == LayerType_TSSM.SRAM
-                : (LayerType_BFBB)lhdr.layerType == LayerType_BFBB.SRAM;
+            bool isSRAM = layer.Type == LayerType.SRAM;
 
-            int lastDataIndex = lhdr.assetIDlist.FindLastIndex(aid => (assetDictionary[aid].data?.Length ?? 0) != 0);
-            uint lastSoundID = lhdr.assetIDlist.LastOrDefault(aid => assetDictionary[aid].assetType == HipAssetType.Sound);
+            int lastDataIndex = layer.AssetIds.FindLastIndex(aid => (assetDictionary[aid].Data?.Length ?? 0) != 0);
+            uint lastSoundID = layer.AssetIds.LastOrDefault(aid => assetDictionary[aid].AssetType == AssetType.Sound);
 
-            for (int i = 0; i < lhdr.assetIDlist.Count; i++)
+            for (int i = 0; i < layer.AssetIds.Count; i++)
             {
-                uint assetId = lhdr.assetIDlist[i];
-                var ahdr = assetDictionary[assetId];
+                uint assetId = layer.AssetIds[i];
+                var record = assetDictionary[assetId];
                 var evilHeader = evilHeadersById[assetId];
-                byte[] assetData = ahdr.data ?? [];
+                byte[] assetData = record.Data ?? [];
 
                 int fileOffset = checked((int)(dpakDataStart + dataStream.Position));
                 dataStream.Write(assetData, 0, assetData.Length);
                 int fileSize = assetData.Length;
-
-                ahdr.fileOffset = fileOffset;
-                ahdr.fileSize = fileSize;
-                ahdr.plusValue = 0;
+                int plusValue = 0;
+                int debugAlignment = record.Alignment;
 
                 int alignment = 16;
-                switch (ahdr.assetType)
+                switch (record.AssetType)
                 {
-                    case HipAssetType.SoundStream when gameVersion >= GameVersion.Incredibles && platform == HipPlatform.GameCube:
-                        ahdr.ADBG.alignment = 1;
+                    case AssetType.StreamingSound when gameVersion >= GameVersion.Incredibles && platform == Platform.GameCube:
+                        debugAlignment = 1;
                         break;
-                    case HipAssetType.SoundStream:
+                    case AssetType.StreamingSound:
                         alignment = finalAlignment;
-                        ahdr.ADBG.alignment = alignment;
+                        debugAlignment = alignment;
                         break;
-                    case HipAssetType.Sound:
-                        if (platform == HipPlatform.PS2)
+                    case AssetType.Sound:
+                        if (platform == Platform.PlayStation2)
                         {
                             if (gameVersion == GameVersion.N100F)
                                 alignment = 2048;
-                            ahdr.ADBG.alignment = alignment;
+                            debugAlignment = alignment;
                         }
-                        else if (gameVersion >= GameVersion.Incredibles && platform == HipPlatform.GameCube)
+                        else if (gameVersion >= GameVersion.Incredibles && platform == Platform.GameCube)
                         {
-                            ahdr.ADBG.alignment = 1;
+                            debugAlignment = 1;
                         }
                         else
                         {
                             alignment = finalAlignment;
-                            ahdr.ADBG.alignment = alignment;
+                            debugAlignment = alignment;
                         }
                         break;
-                    case HipAssetType.Cutscene:
-                        ahdr.ADBG.alignment = finalAlignment;
+                    case AssetType.Cutscene:
+                        debugAlignment = finalAlignment;
                         break;
-                    case HipAssetType.TextureStream:
-                    case HipAssetType.BinkVideo:
-                    case HipAssetType.WireframeModel:
+                    case AssetType.StreamingTexture:
+                    case AssetType.BinkVideo:
+                    case AssetType.Wireframe:
                         alignment = finalAlignment;
                         break;
-                    case HipAssetType.JSP:
-                    case HipAssetType.JSPInfo:
-                    case HipAssetType.CutsceneStreamingSound:
-                    case HipAssetType.LightKit:
-                        ahdr.ADBG.alignment = alignment;
+                    case AssetType.JSP:
+                    case AssetType.CutsceneStreamingSound:
+                    case AssetType.LightKit:
+                        debugAlignment = alignment;
                         break;
-                    case HipAssetType.BSP:
-                        ahdr.ADBG.alignment = -1;
+                    case AssetType.BSP:
+                        debugAlignment = -1;
                         break;
                     default:
-                        ahdr.ADBG.alignment = ahdr.assetType.IsDyna() ? -1 : 0;
+                        debugAlignment = record.AssetKind.IsDynamic ? -1 : 0;
                         break;
                 }
 
                 if (i < lastDataIndex)
                 {
-                    ahdr.plusValue = (alignment - (fileSize % alignment)) % alignment;
-                    WritePadding(dataStream, ahdr.plusValue);
+                    plusValue = (alignment - (fileSize % alignment)) % alignment;
+                    WritePadding(dataStream, plusValue);
                 }
 
-                if (isSRAM && platform == HipPlatform.PS2 && gameVersion != GameVersion.N100F)
+                if (isSRAM && platform == Platform.PlayStation2 && gameVersion != GameVersion.N100F)
                 {
-                    if (ahdr.assetID == lastSoundID && ahdr.assetID != lhdr.assetIDlist.Last())
+                    if (record.AssetID == lastSoundID && record.AssetID != layer.AssetIds.Last())
                     {
-                        ahdr.plusValue = (int)(2048 - ((dataStream.Length - startLayer) % 2048)) % 2048;
-                        WritePadding(dataStream, ahdr.plusValue);
+                        plusValue = (int)(2048 - ((dataStream.Length - startLayer) % 2048)) % 2048;
+                        WritePadding(dataStream, plusValue);
                     }
                 }
 
-                evilHeader.Offset = unchecked((uint)ahdr.fileOffset);
-                evilHeader.Size = unchecked((uint)ahdr.fileSize);
-                evilHeader.Plus = unchecked((uint)ahdr.plusValue);
-                evilHeader.Debug.Alignment = ahdr.ADBG.alignment;
+                var updated = record with
+                {
+                    FileOffset = fileOffset,
+                    FileSize = fileSize,
+                    PlusValue = plusValue,
+                    Alignment = debugAlignment
+                };
+                assetDictionary[assetId] = updated;
+                container.Assets[assetIndexById[assetId]] = updated;
+
+                evilHeader.Offset = unchecked((uint)fileOffset);
+                evilHeader.Size = unchecked((uint)fileSize);
+                evilHeader.Plus = unchecked((uint)plusValue);
+                evilHeader.Debug.Alignment = debugAlignment;
             }
 
             long currentFilePos = dpakDataStart + dataStream.Position;
@@ -879,10 +986,10 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         return dataStream.ToArray();
     }
 
-    private static HIPB BuildHipbBlock(Serializer serializer, Section_HIPB hipb)
+    private static HIPB BuildHipbBlock(Serializer serializer, ArchiveHipbMetadata hipb)
     {
         var block = serializer.CreateBlock<HIPB>();
-        block.Version = (uint)Section_HIPB.CurrentVersion;
+        block.Version = (uint)ArchiveHipbMetadata.CurrentVersion;
         block.HasNoLayers = unchecked((uint)hipb.HasNoLayers);
         block.Platform = MapHipbPlatformToEvilHop(hipb.ScoobyPlatform);
         block.Game = MapHipbGameToEvilHop(hipb.IncrediblesGame);
@@ -960,39 +1067,39 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         ((uint)(byte)code[2] << 8) |
         (byte)code[3];
 
-    private static HipPlatform MapHipbPlatformFromEvilHop(HIPBPlatform platform) => platform switch
+    private static Platform? MapHipbPlatformFromEvilHop(HIPBPlatform platform) => platform switch
     {
-        HIPBPlatform.PlayStation2 => HipPlatform.PS2,
-        HIPBPlatform.GameCube => HipPlatform.GameCube,
-        HIPBPlatform.Xbox => HipPlatform.Xbox,
-        _ => HipPlatform.Unknown
+        HIPBPlatform.PlayStation2 => Platform.PlayStation2,
+        HIPBPlatform.GameCube => Platform.GameCube,
+        HIPBPlatform.Xbox => Platform.Xbox,
+        _ => null
     };
 
-    private static HIPBPlatform MapHipbPlatformToEvilHop(HipPlatform platform) => platform switch
+    private static HIPBPlatform MapHipbPlatformToEvilHop(Platform? platform) => platform switch
     {
-        HipPlatform.PS2 => HIPBPlatform.PlayStation2,
-        HipPlatform.GameCube => HIPBPlatform.GameCube,
-        HipPlatform.Xbox => HIPBPlatform.Xbox,
+        Platform.PlayStation2 => HIPBPlatform.PlayStation2,
+        Platform.GameCube => HIPBPlatform.GameCube,
+        Platform.Xbox => HIPBPlatform.Xbox,
         _ => HIPBPlatform.Unknown
     };
 
-    private static Game MapHipbGameFromEvilHop(HIPBGame game) => game switch
+    private static GameVersion? MapHipbGameFromEvilHop(HIPBGame game) => game switch
     {
-        HIPBGame.N100F => Game.Scooby,
-        HIPBGame.BFBB => Game.BFBB,
-        HIPBGame.Incredibles => Game.Incredibles,
-        HIPBGame.ROTU => Game.ROTU,
-        HIPBGame.Ratatouille => Game.RatProto,
-        _ => Game.Unknown
+        HIPBGame.N100F => GameVersion.N100F,
+        HIPBGame.BFBB => GameVersion.BFBB,
+        HIPBGame.Incredibles => GameVersion.Incredibles,
+        HIPBGame.ROTU => GameVersion.ROTU,
+        HIPBGame.Ratatouille => GameVersion.Ratatouille,
+        _ => null
     };
 
-    private static HIPBGame MapHipbGameToEvilHop(Game game) => game switch
+    private static HIPBGame MapHipbGameToEvilHop(GameVersion? game) => game switch
     {
-        Game.Scooby => HIPBGame.N100F,
-        Game.BFBB => HIPBGame.BFBB,
-        Game.Incredibles => HIPBGame.Incredibles,
-        Game.ROTU => HIPBGame.ROTU,
-        Game.RatProto => HIPBGame.Ratatouille,
+        GameVersion.N100F => HIPBGame.N100F,
+        GameVersion.BFBB => HIPBGame.BFBB,
+        GameVersion.Incredibles or GameVersion.TSSM => HIPBGame.Incredibles,
+        GameVersion.ROTU => HIPBGame.ROTU,
+        GameVersion.Ratatouille => HIPBGame.Ratatouille,
         _ => HIPBGame.Unknown
     };
 
@@ -1018,6 +1125,31 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         _ => throw new InvalidDataException("Unknown game: " + value)
     };
 
+    private static string FormatIniLayerTypeName(LayerType layerType) => layerType switch
+    {
+        LayerType.Default => "DEFAULT",
+        LayerType.Texture => "TEXTURE",
+        LayerType.TextureStream => "TEXTURE_STRM",
+        LayerType.BSP => "BSP",
+        LayerType.Model => "MODEL",
+        LayerType.Animation => "ANIMATION",
+        LayerType.VRAM => "VRAM",
+        LayerType.SRAM => "SRAM",
+        LayerType.SoundTable => "SNDTOC",
+        LayerType.Cutscene => "CUTSCENE",
+        LayerType.CutsceneTable => "CUTSCENETOC",
+        LayerType.JSPInfo => "JSPINFO",
+        _ => layerType.ToString().ToUpperInvariant()
+    };
+
+    private static string GetIniAssetTypeName(AssetRecord record)
+    {
+        if (!record.AssetKind.IsDynamic && !record.AssetKind.IsJspInfo && !record.AssetType.IsKnownAssetType())
+            return "Custom";
+
+        return LegacyAssetNameTable.GetLegacyName(record.AssetKind);
+    }
+
     private static string GetIniValue(string line)
     {
         int separator = line.IndexOf('=');
@@ -1026,11 +1158,11 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         return line[(separator + 1)..];
     }
 
-    private static void AddIniAsset(string[] parts, Game game, HipPlatform platform, Section_DICT dict, List<uint> assetIDlist)
+    private static void AddIniAsset(string[] parts, GameVersion? game, List<AssetRecord> assets, List<uint> assetIDlist)
     {
         uint assetID = Convert.ToUInt32(parts[0], 16);
-        string assetType = parts[1];
-        var flags = (AHDRFlags)Convert.ToInt32(parts[2]);
+        string assetTypeName = parts[1];
+        var flags = (AssetFlags)unchecked((uint)Convert.ToInt32(parts[2]));
         int align = Convert.ToInt32(parts[3]);
         string assetName = parts[4];
         string assetFileName = parts[5];
@@ -1038,36 +1170,71 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
         assetIDlist.Add(assetID);
 
-        var adbg = new Section_ADBG(align, assetName, assetFileName, checksum);
-        var ahdr = new Section_AHDR(assetID, assetType, flags, adbg, game, platform);
-        if (ahdr.assetType == HipAssetType.Custom)
+        AssetKind kind;
+        string customCode = null;
+
+        if (assetTypeName == "Custom")
         {
             if (parts.Length < 8)
                 throw new InvalidDataException("Custom asset type code is missing from the INI file.");
-            ahdr.customAssetTypeCode = new string(Array.ConvertAll(Convert.FromHexString(parts[7]), b => (char)b));
-            ahdr.GetAssetTypeCode();
+            customCode = new string(Array.ConvertAll(Convert.FromHexString(parts[7]), b => (char)b));
+            kind = new AssetKind(EvilHopExtensions.AssetTypeFromCode(customCode));
+        }
+        else if (assetTypeName == "CustomDyna")
+        {
+            kind = new AssetKind(AssetType.Dynamic);
+        }
+        else if (LegacyAssetNameTable.TryParse(assetTypeName, out var parsedKind))
+        {
+            kind = parsedKind;
+        }
+        else if (EvilHopExtensions.TryAssetTypeFromCode(assetTypeName, out var codeType))
+        {
+            kind = new AssetKind(codeType);
+            if (!codeType.IsKnownAssetType())
+                customCode = assetTypeName;
+        }
+        else
+        {
+            throw new InvalidDataException($"Unknown asset type in INI file: {assetTypeName}");
         }
 
-        dict.ATOC.AHDRList.Add(ahdr);
+        var record = new AssetRecord
+        {
+            AssetID = assetID,
+            AssetKind = kind,
+            Flags = flags,
+            AssetName = assetName,
+            AssetFileName = assetFileName,
+            Checksum = checksum,
+            CustomAssetTypeCode = customCode,
+            Alignment = align,
+            Game = game
+        };
+
+        if (assetTypeName == "Custom")
+            record.GetAssetTypeCode();
+
+        assets.Add(record);
     }
 
-    private static void ExtractAssetsToFolders(Section_DICT dict, string unpackFolder, bool multiFolder)
+    private static void ExtractAssetsToFolders(List<AssetRecord> assets, string unpackFolder, bool multiFolder)
     {
         string directoryToUnpack = Path.Combine(unpackFolder, "files");
 
-        foreach (var ahdr in dict.ATOC.AHDRList)
+        foreach (var record in assets)
         {
             if (multiFolder)
-                directoryToUnpack = Path.Combine(unpackFolder, ahdr.assetType.ToString());
+                directoryToUnpack = Path.Combine(unpackFolder, GetIniAssetTypeName(record));
 
             if (!Directory.Exists(directoryToUnpack))
                 Directory.CreateDirectory(directoryToUnpack);
 
-            string assetFileName = $"[{ahdr.assetID:X8}] {ahdr.ADBG.assetName}";
+            string assetFileName = $"[{record.AssetID:X8}] {record.AssetName}";
             foreach (char c in Path.GetInvalidFileNameChars())
                 assetFileName = assetFileName.Replace(c, '_');
 
-            File.WriteAllBytes(Path.Combine(directoryToUnpack, assetFileName), ahdr.data ?? []);
+            File.WriteAllBytes(Path.Combine(directoryToUnpack, assetFileName), record.Data ?? []);
         }
     }
 

@@ -154,19 +154,21 @@ public class CustomAssetTypeTests
             Assert.Contains(";CustomDyna;", ini);
 
             var imported = ArchiveContainerAdapter.Default.LoadFromIni(iniPath);
-            var importedDyna = Assert.Single(imported.DICT.ATOC.AHDRList, h => h.assetID == dynaAsset.assetID);
-            Assert.Equal(HipHopFile.AssetType.CustomDyna, importedDyna.assetType);
-            Assert.Equal(dynaData, importedDyna.data);
+            var importedDyna = Assert.Single(imported.Assets, h => h.AssetID == dynaAsset.assetID);
+            Assert.Equal(AssetType.Dynamic, importedDyna.AssetType);
+            Assert.False(importedDyna.AssetKind.DynamicKind.HasValue && importedDyna.AssetKind.DynamicKind.Value.IsKnownDynamicKind());
+            Assert.Equal(dynaData, importedDyna.Data);
 
             ArchiveContainerAdapter.Default.Save(imported, path);
             var reread = ArchiveContainerAdapter.Default.Load(path);
-            var customRead = Assert.Single(reread.DICT.ATOC.AHDRList, h => h.assetID == customAsset.assetID);
-            var dynaRead = Assert.Single(reread.DICT.ATOC.AHDRList, h => h.assetID == dynaAsset.assetID);
-            Assert.Equal(HipHopFile.AssetType.Custom, customRead.assetType);
-            Assert.Equal("X;Z ", customRead.customAssetTypeCode);
-            Assert.Equal(customData, customRead.data);
-            Assert.Equal(HipHopFile.AssetType.CustomDyna, dynaRead.assetType);
-            Assert.Equal(dynaData, dynaRead.data);
+            var customRead = Assert.Single(reread.Assets, h => h.AssetID == customAsset.assetID);
+            var dynaRead = Assert.Single(reread.Assets, h => h.AssetID == dynaAsset.assetID);
+            Assert.Equal(customType, customRead.AssetType);
+            Assert.Equal("X;Z ", customRead.GetAssetTypeCode());
+            Assert.Equal(customData, customRead.Data);
+            Assert.Equal(AssetType.Dynamic, dynaRead.AssetType);
+            Assert.Equal((DynamicKind)0x12345678u, dynaRead.AssetKind.DynamicKind);
+            Assert.Equal(dynaData, dynaRead.Data);
         }
         finally
         {

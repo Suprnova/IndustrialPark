@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using System;
@@ -24,8 +23,8 @@ public class Archive
     public Platform Platform => session.Platform;
     public string CurrentFilePath => session.CurrentFilePath;
     public string LevelName => session.LevelName;
-    public DateTime FileDate => DateTimeOffset.FromUnixTimeSeconds(session.PACK.PCRT.fileDate).UtcDateTime;
-    public string DateString => session.PACK.PCRT.dateString;
+    public DateTime FileDate => DateTimeOffset.FromUnixTimeSeconds(session.Package.CreatedDate).UtcDateTime;
+    public string DateString => session.Package.CreatedDateString;
 
     // New archive
     public Archive(
@@ -72,8 +71,8 @@ public class Archive
             knownGame: options.KnownGame,
             resolveAmbiguousGame: options.ResolveUnknownGame);
 
-        ArchiveVersionMismatch versionMismatch = container.HIPB?.VersionMismatch == true
-            ? new ArchiveVersionMismatch(Section_HIPB.CurrentVersion, container.HIPB.Version)
+        ArchiveVersionMismatch versionMismatch = container.Hipb?.VersionMismatch == true
+            ? new ArchiveVersionMismatch(ArchiveHipbMetadata.CurrentVersion, container.Hipb.Version)
             : null;
 
         var fileGame = container.Game;
@@ -84,36 +83,36 @@ public class Archive
                 fileGame = options.ResolveUnknownGame();
         container.Game = fileGame;
 
-        var filePlatform = Mappers.HipHopFileEnumMapper.FromHipHop(container.Platform);
+        var filePlatform = container.Platform;
         if (filePlatform is null && options.KnownPlatform.HasValue)
             filePlatform = options.KnownPlatform;
         if (options.ResolveUnknownPlatform != null)
             while (filePlatform is null)
                 filePlatform = options.ResolveUnknownPlatform();
-        container.Platform = Mappers.HipHopFileEnumMapper.ToHipHop(filePlatform);
+        container.Platform = filePlatform;
 
         options.ValidateMetadata?.Invoke(fileGame, filePlatform);
 
         if (options.AssetTypeFilter != null)
         {
-            var ids = container.DICT.ATOC.AHDRList
-                .Where(a => options.AssetTypeFilter(Mappers.HipHopFileEnumMapper.KindFromAHDR(a)))
-                .Select(a => a.assetID)
+            var ids = container.Assets
+                .Where(a => options.AssetTypeFilter(a.AssetKind))
+                .Select(a => a.AssetID)
                 .ToHashSet();
-            container.DICT.ATOC.AHDRList.RemoveAll(a => !ids.Contains(a.assetID));
-            foreach (var layer in container.DICT.LTOC.LHDRList)
-                layer.assetIDlist.RemoveAll(id => !ids.Contains(id));
+            container.Assets.RemoveAll(a => !ids.Contains(a.AssetID));
+            foreach (var layer in container.Layers)
+                layer.AssetIds.RemoveAll(id => !ids.Contains(id));
         }
 
-        var initialAssetBytes = new Dictionary<uint, byte[]>(container.DICT.ATOC.AHDRList.Count);
-        var assetTypes = new Dictionary<uint, AssetKind>(container.DICT.ATOC.AHDRList.Count);
-        foreach (var ahdr in container.DICT.ATOC.AHDRList)
+        var initialAssetBytes = new Dictionary<uint, byte[]>(container.Assets.Count);
+        var assetTypes = new Dictionary<uint, AssetKind>(container.Assets.Count);
+        foreach (var record in container.Assets)
         {
-            initialAssetBytes[ahdr.assetID] = ahdr.data;
-            assetTypes[ahdr.assetID] = Mappers.HipHopFileEnumMapper.KindFromAHDR(ahdr);
+            initialAssetBytes[record.AssetID] = record.Data;
+            assetTypes[record.AssetID] = record.AssetKind;
         }
 
-        int assetCount = container.DICT.ATOC.AHDRList.Count;
+        int assetCount = container.Assets.Count;
         options.OnAssetCountKnown?.Invoke(assetCount);
         options.ProgressBar?.SetProgressBar(0, assetCount, 1);
 
@@ -150,8 +149,8 @@ public class Archive
         else
             throw new InvalidDataException("Invalid file: " + path);
 
-        return container.DICT.ATOC.AHDRList
-            .Select(ahdr => new AssetManifestEntry(ahdr.assetID, Mappers.HipHopFileEnumMapper.KindFromAHDR(ahdr)))
+        return container.Assets
+            .Select(record => new AssetManifestEntry(record.AssetID, record.AssetKind))
             .ToList();
     }
 
@@ -170,10 +169,10 @@ public class Archive
     {
         var game = container.Game
             ?? throw new InvalidDataException($"Unable to determine game for archive: {fileName}");
-        var platform = Mappers.HipHopFileEnumMapper.FromHipHop(container.Platform)
+        var platform = container.Platform
             ?? throw new InvalidDataException($"Unable to determine platform for archive: {fileName}");
-        session = new ArchiveSession(platform, game, container.PACK, fileName);
-        layerRepository = new LayerRepository(container.DICT.LTOC.LHDRList, game, i => container.HIPB?.GetLayerName(i));
+        session = new ArchiveSession(platform, game, container.Package, fileName);
+        layerRepository = new LayerRepository(container.Layers, i => container.Hipb?.GetLayerName(i));
         assetRepository = new AssetRepository();
 
         Subscriber = new ArchiveSubscriber(this, session, assetRepository, layerRepository);
@@ -186,9 +185,9 @@ public class Archive
        
         errors = [];
 
-        var ahdrDictionary = new Dictionary<uint, Section_AHDR>();
-        foreach (var ahdr in container.DICT.ATOC.AHDRList)
-            ahdrDictionary[ahdr.assetID] = ahdr;
+        var recordDictionary = new Dictionary<uint, AssetRecord>(container.Assets.Count);
+        foreach (var record in container.Assets)
+            recordDictionary[record.AssetID] = record;
 
         var textureManager = subscriptions ? Program.TextureManager : null;
         textureManager?.BeginTextureUpdates();
@@ -197,9 +196,11 @@ public class Archive
             for (int i = 0; i < layerRepository.LayerCount; i++)
                 foreach (var u in layerRepository.GetLayerAssetIDs(i))
                 {
-                    var AHDR = ahdrDictionary[u];
+                    var record = recordDictionary[u];
+                    if (record.Game != game || record.Platform != platform)
+                        record = record with { Game = game, Platform = platform };
 
-                    var asset = AssetService.ConvertHeaderToAsset(AHDR, true, out AssetError error, game);
+                    var asset = AssetService.ConvertRecordToAsset(record, true, out AssetError error);
                     assetRepository.Add(asset);
 
                     if (error.reason != ErrorReason.NoError)
@@ -221,7 +222,7 @@ public class Archive
                     Program.Renderer.Assets.AddToJspNodeInfos(jspAssetID, nodeInfo);
         }
 
-        if ((container.HIPB?.HasNoLayers ?? 0) != 0)
+        if ((container.Hipb?.HasNoLayers ?? 0) != 0)
         {
             layerRepository.AutoLayers = true;
             layerRepository.ClearLayers();
@@ -310,12 +311,6 @@ public class Archive
     public Asset AddNewAsset(AssetRecord record, int layerIndex)
     {
         var asset = AssetService.ConvertRecordToAsset(record, false, out _);
-        return AddNewAsset(asset, layerIndex);
-    }
-
-    internal Asset AddNewAsset(Section_AHDR AHDR, int layerIndex)
-    {
-        var asset = AssetService.ConvertHeaderToAsset(AHDR, false, out _, Game);
         return AddNewAsset(asset, layerIndex);
     }
 
@@ -461,13 +456,23 @@ public class Archive
         if (!TryGetAsset(assetID, out Asset asset))
             return;
 
-        var AHDR = Mappers.HipHopFileEnumMapper.CreateAHDR(asset.assetID, asset.AssetKind, asset.flags,
-            new Section_ADBG(0, asset.assetName, asset.assetFileName, asset.checksum),
-            data, game, platform);
+        var record = new AssetRecord
+        {
+            AssetID = asset.assetID,
+            AssetKind = asset.AssetKind,
+            Flags = (AssetFlags)(uint)asset.flags,
+            AssetName = asset.assetName,
+            AssetFileName = asset.assetFileName,
+            Checksum = asset.checksum,
+            CustomAssetTypeCode = asset.assetType.IsKnownAssetType() ? null : asset.assetType.GetCode(),
+            Data = data,
+            Game = game,
+            Platform = platform
+        };
 
         try
         {
-            var newAsset = AssetService.ConvertHeaderToAsset(AHDR, false, out _, game);
+            var newAsset = AssetService.ConvertRecordToAsset(record, false, out _);
             assetRepository.Add(newAsset);
         }
         catch (Exception e)

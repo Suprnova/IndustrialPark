@@ -1,4 +1,4 @@
-using HipHopFile;
+using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using IndustrialPark.Models;
 using RenderWareFile.Sections;
@@ -34,19 +34,21 @@ public static class JSPService
         jspInfo.Section4 = (game >= GameVersion.Incredibles ? new HI_Tags_BEEF04(platform) : null);
     }
 
-    public static AssetID[] GetDefaultJspAssetIds(Section_DICT DICT, int jspInfoLayerIndex, GameVersion game)
+    public static AssetID[] GetDefaultJspAssetIds(ArchiveContainer container, int jspInfoLayerIndex)
     {
         var result = new List<AssetID>();
+        var assetsById = new Dictionary<uint, AssetRecord>(container.Assets.Count);
+        foreach (var record in container.Assets)
+            assetsById[record.AssetID] = record;
+
         for (int j = jspInfoLayerIndex - 3; j < jspInfoLayerIndex; j++)
-            if (j >= 0 && j < DICT.LTOC.LHDRList.Count)
+            if (j >= 0 && j < container.Layers.Count)
             {
-                var layerType = LayerService.LayerTypeSpecificToGeneric(DICT.LTOC.LHDRList[j].layerType, game);
-                if (layerType == LayerType.BSP)
+                if (container.Layers[j].Type == LayerType.BSP)
                 {
-                    foreach (var u in DICT.LTOC.LHDRList[j].assetIDlist)
-                        foreach (var asset in DICT.ATOC.AHDRList.Where(a => a.assetID == u))
-                            if (Mappers.HipHopFileEnumMapper.KindFromAHDR(asset) == AssetType.JSP)
-                                result.Add(u);
+                    foreach (var u in container.Layers[j].AssetIds)
+                        if (assetsById.TryGetValue(u, out var record) && record.AssetKind == AssetType.JSP)
+                            result.Add(u);
                 }
                 else
                     result.Clear();

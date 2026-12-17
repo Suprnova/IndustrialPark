@@ -103,7 +103,7 @@ namespace IndustrialPark.ArchiveEditors
                                 currentTextureVersion(game, platform));
 
                             string assetName = Path.GetFileNameWithoutExtension(filePaths[i]) + (appendRw3 ? ".RW3" : "");
-                            result.Add(new AssetRecord(assetName, AssetType.Texture, AssetService.AHDRFlagsFromAssetType(AssetType.Texture), data, game, platform));
+                            result.Add(new AssetRecord(assetName, AssetType.Texture, AssetService.AssetFlagsFromAssetType(AssetType.Texture), data, game, platform));
                         }
                         else
                         {
@@ -177,7 +177,7 @@ namespace IndustrialPark.ArchiveEditors
 
                         string assetName = Path.GetFileNameWithoutExtension(a.filePaths[i]) + (a.checkBoxRW3.Checked ? ".RW3" : "");
 
-                        records.Add(new AssetRecord(assetName, AssetType.Texture, AssetService.AHDRFlagsFromAssetType(AssetType.Texture), data, game, platform));
+                        records.Add(new AssetRecord(assetName, AssetType.Texture, AssetService.AssetFlagsFromAssetType(AssetType.Texture), data, game, platform));
                     }
                     else
                     {
