@@ -1,8 +1,11 @@
+using EvilHop.Assets;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using RenderWareFile;
 using SharpDX;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace IndustrialPark;
 
@@ -185,5 +188,121 @@ public sealed class MinfModelResourceAdapter : IModelResourceAdapter
 
         var referencedAdapter = renderer?.GetModelAdapter(minf.References[0].Model);
         return referencedAdapter?.ResolveExportableModl(renderer);
+    }
+}
+
+public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
+{
+    private readonly AssetHost host;
+    private readonly ModelInfoAsset minf;
+
+    public EvilHopMinfModelResourceAdapter(AssetHost host, ModelInfoAsset minf)
+    {
+        this.host = host ?? throw new ArgumentNullException(nameof(host));
+        this.minf = minf ?? throw new ArgumentNullException(nameof(minf));
+    }
+
+    public AssetHost Host => host;
+    public ModelInfoAsset ModelInfoAsset => minf;
+    public uint AssetID => host.AssetID;
+    public object TargetAsset => host;
+    public string FileNameWithoutExtension => (host.AssetName ?? string.Empty).Replace(".MINF", "");
+    public Matrix TransformMatrix => Matrix.Scaling(GetScaleParameter());
+
+    private uint PrimaryModelId => minf.ModelInstances != null && minf.ModelInstances.Count > 0
+        ? minf.ModelInstances[0].ModelId.Value
+        : 0;
+
+    public void Draw(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected)
+    {
+        bool noneDrawn = true;
+        if (minf.ModelInstances != null)
+        {
+            foreach (var instance in minf.ModelInstances)
+            {
+                uint modelId = instance.ModelId.Value;
+                var modelAdapter = renderer?.Assets?.GetModelAdapter(modelId);
+                if (modelAdapter != null)
+                {
+                    modelAdapter.Draw(renderer, world, color, uvAnimOffset, isSelected || host.IsSelected);
+                    noneDrawn = false;
+                }
+                if (AssetMINF.drawOnlyFirst)
+                    break;
+            }
+        }
+        if (noneDrawn)
+            renderer?.DrawCube(world, isSelected || host.IsSelected);
+    }
+
+    public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) =>
+        PrimaryModelId != 0 ? rendererA?.GetModelFromRenderingDictionary(PrimaryModelId) : null;
+
+    public bool SpecialBlendMode(SharpRenderer renderer)
+    {
+        var modelAdapter = PrimaryModelId != 0 ? renderer?.Assets?.GetModelAdapter(PrimaryModelId) : null;
+        return modelAdapter == null || modelAdapter.SpecialBlendMode(renderer);
+    }
+
+    public void ApplyScale(Vector3 factor)
+    {
+        static string VectorToParam(Vector3 v) =>
+            string.Format(CultureInfo.InvariantCulture, "{{ {0:.0###########}, {1:.0###########}, {2:.0###########} }}", v.X, v.Y, v.Z);
+
+        uint scaleHash = (uint)EMinfParamType.ScaleModel;
+        for (int i = 0; i < minf.Parameters.Count; i++)
+        {
+            if ((uint)minf.Parameters[i].HashId == scaleHash)
+            {
+                Vector3 prev = ParseScaleVector(minf.Parameters[i].Value);
+                minf.Parameters[i].Value = VectorToParam(new Vector3(prev.X * factor.X, prev.Y * factor.Y, prev.Z * factor.Z));
+                return;
+            }
+        }
+
+        minf.Parameters.Add(new ModelInfoParameter
+        {
+            HashId = scaleHash,
+            Value = VectorToParam(factor)
+        });
+    }
+
+    public AssetMODL ResolveExportableModl(AssetRenderer renderer)
+    {
+        if (PrimaryModelId == 0)
+            return null;
+
+        var referencedAdapter = renderer?.GetModelAdapter(PrimaryModelId);
+        return referencedAdapter?.ResolveExportableModl(renderer);
+    }
+
+    private Vector3 GetScaleParameter()
+    {
+        if (minf.Parameters == null)
+            return Vector3.One;
+
+        uint scaleHash = (uint)EMinfParamType.ScaleModel;
+        foreach (var param in minf.Parameters)
+        {
+            if ((uint)param.HashId == scaleHash)
+                return ParseScaleVector(param.Value);
+        }
+
+        return Vector3.One;
+    }
+
+    private static Vector3 ParseScaleVector(string paramValue)
+    {
+        if (string.IsNullOrWhiteSpace(paramValue))
+            return Vector3.One;
+
+        string[] tokens = paramValue.Trim('{', '}', ' ').Replace(" ", "").Split(',');
+        if (tokens.Length < 3)
+            return Vector3.One;
+
+        return new Vector3(
+            Convert.ToSingle(tokens[0], CultureInfo.InvariantCulture),
+            Convert.ToSingle(tokens[1], CultureInfo.InvariantCulture),
+            Convert.ToSingle(tokens[2], CultureInfo.InvariantCulture));
     }
 }

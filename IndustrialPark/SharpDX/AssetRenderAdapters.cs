@@ -1,8 +1,10 @@
+using EvilHop.Assets;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
 using System.Collections.Generic;
+using Asset = IndustrialPark.Assets.Asset;
 
 namespace IndustrialPark;
 
@@ -70,6 +72,21 @@ public interface IAssetAdapterFactory
     IModelResourceAdapter CreateModelAdapter(Asset asset);
     Action<SharpRenderer> CreateSetupAction(Asset asset);
     ISceneDescriptor CreateSceneDescriptor(Asset asset) => null;
+
+    IAssetRenderAdapter CreateRenderAdapter(AssetHost host, AssetRenderer assetRenderer, IArchiveContext archiveContext) =>
+        host != null && !host.IsEvilHopBacked ? CreateRenderAdapter(host.LegacyAsset, assetRenderer, archiveContext) : null;
+
+    IAssetPickAdapter CreatePickAdapter(AssetHost host, IAssetRenderAdapter renderAdapter) =>
+        host != null && !host.IsEvilHopBacked ? CreatePickAdapter(host.LegacyAsset, renderAdapter) : renderAdapter as IAssetPickAdapter;
+
+    IModelResourceAdapter CreateModelAdapter(AssetHost host) =>
+        host != null && !host.IsEvilHopBacked ? CreateModelAdapter(host.LegacyAsset) : null;
+
+    Action<SharpRenderer> CreateSetupAction(AssetHost host) =>
+        host != null && !host.IsEvilHopBacked ? CreateSetupAction(host.LegacyAsset) : null;
+
+    ISceneDescriptor CreateSceneDescriptor(AssetHost host) =>
+        host != null && !host.IsEvilHopBacked ? CreateSceneDescriptor(host.LegacyAsset) : null;
 }
 
 public sealed class DefaultAssetAdapterFactory : IAssetAdapterFactory
@@ -80,7 +97,7 @@ public sealed class DefaultAssetAdapterFactory : IAssetAdapterFactory
         asset switch
         {
             null => null,
-            EntityAsset entity => EntityRenderAdapter.Create(entity, assetRenderer, archiveContext),
+            IndustrialPark.Assets.EntityAsset entity => EntityRenderAdapter.Create(entity, assetRenderer, archiveContext),
             AssetDUPC dupc => new DupcRenderAdapter(dupc, assetRenderer, archiveContext),
             AssetJSP jsp => new JspRenderAdapter(jsp, assetRenderer?.GpuResources),
             AssetCAM cam => new CamRenderAdapter(cam),
@@ -101,10 +118,54 @@ public sealed class DefaultAssetAdapterFactory : IAssetAdapterFactory
             _ => null
         };
 
+    public IAssetRenderAdapter CreateRenderAdapter(AssetHost host, AssetRenderer assetRenderer, IArchiveContext archiveContext)
+    {
+        if (host == null)
+            return null;
+
+        if (!host.IsEvilHopBacked)
+            return CreateRenderAdapter(host.LegacyAsset, assetRenderer, archiveContext);
+
+        return host.EvilHopAsset switch
+        {
+            EvilHop.Assets.EntityAsset entity => EvilHopEntityRenderAdapter.Create(host, entity, assetRenderer, archiveContext),
+            DuplicatorAsset dupc => new EvilHopDupcRenderAdapter(host, dupc),
+            CameraAsset cam => new EvilHopCamRenderAdapter(host, cam),
+            WireframeAsset wire => new EvilHopWireRenderAdapter(host, wire, assetRenderer?.GpuResources),
+            SplineAsset spln => new EvilHopSplnRenderAdapter(host, spln, assetRenderer?.GpuResources),
+            NavigationMeshAsset ngms => new EvilHopNgmsRenderAdapter(host, ngms, assetRenderer?.GpuResources),
+            GrassMeshAsset grsm => new EvilHopGrsmRenderAdapter(host, grsm, assetRenderer?.GpuResources),
+            DashTrackAsset dtrk => new EvilHopDtrkRenderAdapter(host, dtrk, assetRenderer?.GpuResources),
+            MovePointAsset mvpt => new EvilHopMvptRenderAdapter(host, mvpt),
+            MarkerAsset mrkr => new EvilHopMrkrRenderAdapter(host, mrkr),
+            ZipLineAsset zlin => new EvilHopZlinRenderAdapter(host, zlin),
+            VolumeAsset volu => new EvilHopVoluRenderAdapter(host, volu),
+            SoundFXAsset sfx => new EvilHopSfxRenderAdapter(host, sfx),
+            LightAsset lite => new EvilHopLiteRenderAdapter(host, lite),
+            SoundEffectAsset sdfx => new EvilHopSdfxRenderAdapter(host, sdfx),
+            EnemySBDynamicAsset enemy => new EvilHopEnemySbRenderAdapter(host, enemy),
+            PointerDynamicAsset pointer => new EvilHopPointerDynaRenderAdapter(host, pointer),
+            RingDynamicAsset ring => new EvilHopRingDynaRenderAdapter(host, ring),
+            TeleportDynamicAsset teleport => new EvilHopTeleportDynaRenderAdapter(host, teleport),
+            _ => null
+        };
+    }
+
     public IAssetPickAdapter CreatePickAdapter(Asset asset, IAssetRenderAdapter renderAdapter)
     {
         if (renderAdapter is JspRenderAdapter)
             return null;
+
+        return renderAdapter as IAssetPickAdapter;
+    }
+
+    public IAssetPickAdapter CreatePickAdapter(AssetHost host, IAssetRenderAdapter renderAdapter)
+    {
+        if (host == null)
+            return null;
+
+        if (!host.IsEvilHopBacked)
+            return CreatePickAdapter(host.LegacyAsset, renderAdapter);
 
         return renderAdapter as IAssetPickAdapter;
     }
@@ -117,6 +178,21 @@ public sealed class DefaultAssetAdapterFactory : IAssetAdapterFactory
             _ => null
         };
 
+    public IModelResourceAdapter CreateModelAdapter(AssetHost host)
+    {
+        if (host == null)
+            return null;
+
+        if (!host.IsEvilHopBacked)
+            return CreateModelAdapter(host.LegacyAsset);
+
+        return host.EvilHopAsset switch
+        {
+            ModelInfoAsset minf => new EvilHopMinfModelResourceAdapter(host, minf),
+            _ => null
+        };
+    }
+
     public Action<SharpRenderer> CreateSetupAction(Asset asset) =>
         asset switch
         {
@@ -127,6 +203,25 @@ public sealed class DefaultAssetAdapterFactory : IAssetAdapterFactory
             _ => null
         };
 
+    public Action<SharpRenderer> CreateSetupAction(AssetHost host)
+    {
+        if (host == null)
+            return null;
+
+        if (!host.IsEvilHopBacked)
+            return CreateSetupAction(host.LegacyAsset);
+
+        return host.EvilHopAsset switch
+        {
+            WireframeAsset wire => new EvilHopWireRenderAdapter(host, wire).Setup,
+            SplineAsset spln => new EvilHopSplnRenderAdapter(host, spln).Setup,
+            _ => null
+        };
+    }
+
     public ISceneDescriptor CreateSceneDescriptor(Asset asset) =>
         SceneDescriptorFactory.Create(asset);
+
+    public ISceneDescriptor CreateSceneDescriptor(AssetHost host) =>
+        SceneDescriptorFactory.Create(host);
 }

@@ -268,6 +268,7 @@ public class SharpRenderer : IRenderContext, IDisposable
     ShaderResourceView IRenderContext.WhiteDefault => whiteDefault;
     public ITextureProvider TextureProvider => textureProvider;
     AssetFOG IRenderContext.Fog { get => Fog; set => Fog = value; }
+    SceneFogState? IRenderContext.ActiveFogState { get => ActiveFogState; set => ActiveFogState = value; }
     SharpMesh IRenderContext.Cone => Cone;
     SharpMesh IRenderContext.Pyramid => Pyramid;
     SharpMesh IRenderContext.Torus => Torus;
@@ -586,16 +587,39 @@ public class SharpRenderer : IRenderContext, IDisposable
     public float WidgetAlpha;
 
     private AssetFOG _fog;
+    private SceneFogState? _activeFogState;
+
     public AssetFOG Fog
     {
         get => _fog;
         set
         {
             _fog = value;
+            _activeFogState = value != null ? SceneFogState.FromLegacy(value) : null;
             if (value != null)
                 backgroundColor = new Color4(value.BackgroundColor.ToVector4());
             else
                 backgroundColor = defaultBackgroundColor;
+        }
+    }
+
+    public SceneFogState? ActiveFogState
+    {
+        get => _activeFogState;
+        set
+        {
+            _activeFogState = value;
+            if (!value.HasValue)
+            {
+                _fog = null;
+                backgroundColor = defaultBackgroundColor;
+            }
+            else
+            {
+                if (_fog != null && _fog.assetID != value.Value.AssetID)
+                    _fog = null;
+                backgroundColor = new Color4(value.Value.BackgroundColor);
+            }
         }
     }
 
@@ -664,11 +688,11 @@ public class SharpRenderer : IRenderContext, IDisposable
         debugSelectedObjects.Clear();
 #endif
 
-        AssetFOG activeFog = Fog ?? SceneState.ActiveFog;
-        if (!Visibility.FogHidden && activeFog != null)
-            Camera.FarPlane = SharpCamera.ClampFarPlane((float)activeFog.EndDistance);
+        SceneFogState? activeFog = ActiveFogState ?? SceneState.ActiveFogState;
+        if (!Visibility.FogHidden && activeFog.HasValue)
+            Camera.FarPlane = SharpCamera.ClampFarPlane(activeFog.Value.EndDistance);
 
-        frameLighting = FrameLightingData.Create(activeFog, Visibility.FogHidden, SceneState.SceneLightKit, Visibility.LightKitHidden);
+        frameLighting = FrameLightingData.Create(activeFog, Visibility.FogHidden, SceneState.ActiveLightKitState, Visibility.LightKitHidden);
         frameBuffer.UpdateValue(frameLighting.ToFrameRenderData());
 
         try

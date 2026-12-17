@@ -1,0 +1,907 @@
+using EvilHop.Assets;
+using EvilHop.Common;
+using EvilHop.Primitives;
+using HipHopFile;
+using IndustrialPark;
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using IndustrialPark.RenderData;
+using RenderWareFile;
+using SharpDX;
+using SharpDX.Direct3D11;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using Xunit;
+using Asset = IndustrialPark.Assets.Asset;
+using EvilAsset = EvilHop.Assets.Asset;
+using EvilLink = EvilHop.Assets.Link;
+using Vector3 = SharpDX.Vector3;
+
+namespace IndustrialParkTest;
+
+public class EvilHopRenderAndSceneAdapterTests
+{
+    private sealed class HeadlessRenderContext : IRenderContext
+    {
+        public SharpDevice Device { get; set; }
+        public ShaderResourceView WhiteDefault { get; set; }
+        public ITextureProvider TextureProvider { get; set; }
+        public AssetFOG Fog { get; set; }
+        public SceneFogState? ActiveFogState { get; set; }
+
+        public SharpMesh Cone { get; set; }
+        public SharpMesh Pyramid { get; set; }
+        public SharpMesh Torus { get; set; }
+        public SharpMesh Cube { get; set; }
+
+        public List<Vector3> ConeVertices { get; set; }
+        public List<Triangle> ConeTriangles { get; set; }
+        public List<Vector3> PyramidVertices { get; set; }
+        public List<Triangle> PyramidTriangles { get; set; }
+        public List<Vector3> TorusVertices { get; set; }
+        public List<Triangle> TorusTriangles { get; set; }
+        public List<Vector3> CubeVertices { get; set; }
+        public List<Triangle> CubeTriangles { get; set; }
+
+        public List<IRenderableAsset> CalculatedTransformAssets { get; } = [];
+        public List<IAssetRenderAdapter> CalculatedTransformAdapters { get; } = [];
+        public List<Asset> CalculatedAssets { get; } = [];
+        public List<ISetupableAsset> SetupAssets { get; } = [];
+        public List<Action<SharpRenderer>> SetupActions { get; } = [];
+
+        public void CalculateTransformation(IRenderableAsset asset) => CalculatedTransformAssets.Add(asset);
+
+        public void CalculateTransformation(IAssetRenderAdapter adapter)
+        {
+            CalculatedTransformAdapters.Add(adapter);
+            adapter.CalculateTransformation(null);
+        }
+
+        public void CalculateTransformation(Asset asset) => CalculatedAssets.Add(asset);
+
+        public void SetupAsset(ISetupableAsset asset) => SetupAssets.Add(asset);
+
+        public void SetupAsset(Action<SharpRenderer> action) => SetupActions.Add(action);
+    }
+
+    private sealed class StubPickAdapter : IAssetRenderAdapter, IAssetPickAdapter
+    {
+        private readonly float? hitDistance;
+
+        public StubPickAdapter(AssetHost host, float? hitDistance)
+        {
+            Host = host;
+            this.hitDistance = hitDistance;
+        }
+
+        public AssetHost Host { get; }
+        public uint AssetID => Host.AssetID;
+        public object TargetAsset => Host;
+        public bool IsSelected => Host.IsSelected;
+        public bool IsJsp => false;
+        public bool IsWidget => false;
+        public bool IsUI => false;
+        public float UiSortZ => 0f;
+        public bool IsUIAsset => false;
+        public Matrix World => Matrix.Identity;
+
+        public void CalculateTransformation(SharpRenderer renderer) { }
+        public bool ShouldDraw(SharpRenderer renderer) => true;
+        public void Draw(SharpRenderer renderer) { }
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public float GetDistanceFrom(Vector3 position) => 0f;
+        public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => 0f;
+        public void UpdateMovementPreview(double frames) { }
+        public void ResetMovementPreview() { }
+        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => hitDistance;
+        public BoundingBox GetBoundingBox() => new(Vector3.Zero, Vector3.One);
+    }
+
+    private sealed class StubPickAdapterFactory : IAssetAdapterFactory
+    {
+        private readonly Dictionary<uint, float?> hitDistances;
+
+        public StubPickAdapterFactory(Dictionary<uint, float?> hitDistances)
+        {
+            this.hitDistances = hitDistances;
+        }
+
+        public IAssetRenderAdapter CreateRenderAdapter(Asset asset, AssetRenderer assetRenderer, IArchiveContext archiveContext) =>
+            DefaultAssetAdapterFactory.Instance.CreateRenderAdapter(asset, assetRenderer, archiveContext);
+
+        public IAssetPickAdapter CreatePickAdapter(Asset asset, IAssetRenderAdapter renderAdapter) =>
+            DefaultAssetAdapterFactory.Instance.CreatePickAdapter(asset, renderAdapter);
+
+        public IModelResourceAdapter CreateModelAdapter(Asset asset) =>
+            DefaultAssetAdapterFactory.Instance.CreateModelAdapter(asset);
+
+        public Action<SharpRenderer> CreateSetupAction(Asset asset) =>
+            DefaultAssetAdapterFactory.Instance.CreateSetupAction(asset);
+
+        public ISceneDescriptor CreateSceneDescriptor(Asset asset) =>
+            DefaultAssetAdapterFactory.Instance.CreateSceneDescriptor(asset);
+
+        public IAssetRenderAdapter CreateRenderAdapter(AssetHost host, AssetRenderer assetRenderer, IArchiveContext archiveContext) =>
+            hitDistances.TryGetValue(host.AssetID, out float? d)
+                ? new StubPickAdapter(host, d)
+                : DefaultAssetAdapterFactory.Instance.CreateRenderAdapter(host, assetRenderer, archiveContext);
+
+        public IAssetPickAdapter CreatePickAdapter(AssetHost host, IAssetRenderAdapter renderAdapter) =>
+            renderAdapter as IAssetPickAdapter ?? DefaultAssetAdapterFactory.Instance.CreatePickAdapter(host, renderAdapter);
+
+        public IModelResourceAdapter CreateModelAdapter(AssetHost host) =>
+            DefaultAssetAdapterFactory.Instance.CreateModelAdapter(host);
+
+        public Action<SharpRenderer> CreateSetupAction(AssetHost host) =>
+            DefaultAssetAdapterFactory.Instance.CreateSetupAction(host);
+
+        public ISceneDescriptor CreateSceneDescriptor(AssetHost host) =>
+            DefaultAssetAdapterFactory.Instance.CreateSceneDescriptor(host);
+    }
+
+    private static Archive CreateHeadlessArchive(GameVersion game = GameVersion.BFBB, Platform platform = Platform.GameCube)
+    {
+        var archive = new Archive(
+            platform,
+            game,
+            DateTime.UnixEpoch,
+            "TEST",
+            autoLayers: true,
+            addDefaultAssets: false,
+            subscriptions: true,
+            host: HeadlessArchiveHost.Instance);
+        archive.AddLayer(LayerType.Default);
+        return archive;
+    }
+
+    private static AssetHost CreateEvilHopHost(AssetType assetType, GameVersion game = GameVersion.BFBB, Platform platform = Platform.GameCube)
+    {
+        EvilAsset asset = EvilHopCodecParityFixtures.CreateAsset(assetType, game, platform);
+        return AssetHost.FromEvilHop(asset, game, platform);
+    }
+
+    private static AssetHost CreateEvilHopDynaHost(DynamicKind kind, GameVersion game = GameVersion.BFBB, short version = 1, Platform platform = Platform.GameCube)
+    {
+        DynamicAsset asset = EvilHopCodecParityFixtures.CreateDynamicAsset(kind, game, version, platform);
+        return AssetHost.FromEvilHop(asset, game, platform);
+    }
+
+    [Theory]
+    [InlineData(AssetType.Boulder, typeof(EvilHopBoulderEntityRenderAdapter))]
+    [InlineData(AssetType.Button, typeof(EvilHopEntityRenderAdapter))]
+    [InlineData(AssetType.DestructibleObject, typeof(EvilHopEntityRenderAdapter))]
+    [InlineData(AssetType.ElectricArcGenerator, typeof(EvilHopEntityRenderAdapter))]
+    [InlineData(AssetType.Hangable, typeof(EvilHopEntityRenderAdapter))]
+    [InlineData(AssetType.NPC, typeof(EvilHopNpcEntityRenderAdapter))]
+    [InlineData(AssetType.Pendulum, typeof(EvilHopEntityRenderAdapter))]
+    [InlineData(AssetType.Pickup, typeof(EvilHopPickupEntityRenderAdapter))]
+    [InlineData(AssetType.Platform, typeof(EvilHopEntityRenderAdapter))]
+    [InlineData(AssetType.Player, typeof(EvilHopPlayerEntityRenderAdapter))]
+    [InlineData(AssetType.SimpleObject, typeof(EvilHopEntityRenderAdapter))]
+    [InlineData(AssetType.Trigger, typeof(EvilHopTriggerEntityRenderAdapter))]
+    [InlineData(AssetType.UI, typeof(EvilHopUiEntityRenderAdapter))]
+    [InlineData(AssetType.UIFont, typeof(EvilHopUiEntityRenderAdapter))]
+    [InlineData(AssetType.Villain, typeof(EvilHopEntityRenderAdapter))]
+    public void DefaultAssetAdapterFactory_All15EntityAssetTypes_CreateNativeEvilHopAdapters(AssetType assetType, Type expectedAdapterType)
+    {
+        GameVersion game = assetType is AssetType.Hangable or AssetType.Pendulum or AssetType.Villain
+            ? GameVersion.N100F
+            : GameVersion.BFBB;
+
+        AssetHost host = CreateEvilHopHost(assetType, game);
+
+        IAssetRenderAdapter renderAdapter = DefaultAssetAdapterFactory.Instance.CreateRenderAdapter(host, null, null);
+        IAssetPickAdapter pickAdapter = DefaultAssetAdapterFactory.Instance.CreatePickAdapter(host, renderAdapter);
+
+        Assert.NotNull(renderAdapter);
+        Assert.IsType(expectedAdapterType, renderAdapter);
+        Assert.Same(host, renderAdapter.TargetAsset);
+        Assert.Equal(host.AssetID, renderAdapter.AssetID);
+
+        Assert.NotNull(pickAdapter);
+        Assert.Same(host, pickAdapter.TargetAsset);
+
+        // CalculateTransformation must succeed headlessly without a D3D device.
+        renderAdapter.CalculateTransformation(null);
+        Assert.NotEqual(Matrix.Zero, renderAdapter.World);
+    }
+
+    [Theory]
+    [InlineData(AssetType.Camera, typeof(EvilHopCamRenderAdapter), true, false)]
+    [InlineData(AssetType.DashTrack, typeof(EvilHopDtrkRenderAdapter), true, false)]
+    [InlineData(AssetType.Duplicator, typeof(EvilHopDupcRenderAdapter), true, false)]
+    [InlineData(AssetType.GrassMesh, typeof(EvilHopGrsmRenderAdapter), true, false)]
+    [InlineData(AssetType.Light, typeof(EvilHopLiteRenderAdapter), true, false)]
+    [InlineData(AssetType.Marker, typeof(EvilHopMrkrRenderAdapter), true, false)]
+    [InlineData(AssetType.MovePoint, typeof(EvilHopMvptRenderAdapter), true, false)]
+    [InlineData(AssetType.NavigationMesh, typeof(EvilHopNgmsRenderAdapter), true, false)]
+    [InlineData(AssetType.SoundEffect, typeof(EvilHopSdfxRenderAdapter), true, false)]
+    [InlineData(AssetType.SoundFX, typeof(EvilHopSfxRenderAdapter), true, false)]
+    [InlineData(AssetType.Spline, typeof(EvilHopSplnRenderAdapter), false, true)]
+    [InlineData(AssetType.Volume, typeof(EvilHopVoluRenderAdapter), true, false)]
+    [InlineData(AssetType.Wireframe, typeof(EvilHopWireRenderAdapter), false, true)]
+    [InlineData(AssetType.ZipLine, typeof(EvilHopZlinRenderAdapter), true, false)]
+    public void DefaultAssetAdapterFactory_All14NonEntityAssetTypes_CreateNativeEvilHopAdapters(
+        AssetType assetType,
+        Type expectedAdapterType,
+        bool expectsPickAdapter,
+        bool expectsSetupAction)
+    {
+        GameVersion game = assetType is AssetType.DashTrack or AssetType.GrassMesh or AssetType.NavigationMesh or AssetType.SoundEffect or AssetType.Spline or AssetType.Volume or AssetType.Wireframe or AssetType.ZipLine
+            ? GameVersion.Incredibles
+            : GameVersion.BFBB;
+
+        AssetHost host = CreateEvilHopHost(assetType, game);
+
+        IAssetRenderAdapter renderAdapter = DefaultAssetAdapterFactory.Instance.CreateRenderAdapter(host, null, null);
+        IAssetPickAdapter pickAdapter = DefaultAssetAdapterFactory.Instance.CreatePickAdapter(host, renderAdapter);
+        Action<SharpRenderer> setupAction = DefaultAssetAdapterFactory.Instance.CreateSetupAction(host);
+
+        Assert.NotNull(renderAdapter);
+        Assert.IsType(expectedAdapterType, renderAdapter);
+        Assert.Same(host, renderAdapter.TargetAsset);
+        Assert.Equal(host.AssetID, renderAdapter.AssetID);
+
+        if (expectsPickAdapter)
+            Assert.NotNull(pickAdapter);
+        else
+            Assert.Null(pickAdapter);
+
+        if (expectsSetupAction)
+            Assert.NotNull(setupAction);
+        else
+            Assert.Null(setupAction);
+
+        renderAdapter.CalculateTransformation(null);
+    }
+
+    [Theory]
+    [InlineData(DynamicKind.EnemySBBucketOTron, (short)1)]
+    [InlineData(DynamicKind.EnemySBCastNCrew, (short)1)]
+    [InlineData(DynamicKind.EnemySBCritter, (short)1)]
+    [InlineData(DynamicKind.EnemySBDennis, (short)1)]
+    [InlineData(DynamicKind.EnemySBFrogFish, (short)1)]
+    [InlineData(DynamicKind.EnemySBMindy, (short)1)]
+    [InlineData(DynamicKind.EnemySBNeptune, (short)1)]
+    [InlineData(DynamicKind.EnemySBStandard, (short)1)]
+    [InlineData(DynamicKind.EnemySBSupplyCrate, (short)1)]
+    [InlineData(DynamicKind.EnemySBTurret, (short)1)]
+    public void DefaultAssetAdapterFactory_All10EnemySbDynamicKinds_CreateNativeEnemyAdapter(DynamicKind kind, short version)
+    {
+        AssetHost host = CreateEvilHopDynaHost(kind, GameVersion.Incredibles, version);
+        IAssetRenderAdapter renderAdapter = DefaultAssetAdapterFactory.Instance.CreateRenderAdapter(host, null, null);
+        IAssetPickAdapter pickAdapter = DefaultAssetAdapterFactory.Instance.CreatePickAdapter(host, renderAdapter);
+
+        Assert.NotNull(renderAdapter);
+        Assert.IsType<EvilHopEnemySbRenderAdapter>(renderAdapter);
+        Assert.Same(host, renderAdapter.TargetAsset);
+        Assert.NotNull(pickAdapter);
+
+        renderAdapter.CalculateTransformation(null);
+        Assert.NotEqual(Matrix.Zero, renderAdapter.World);
+    }
+
+    [Theory]
+    [InlineData(DynamicKind.Pointer, GameVersion.BFBB, (short)1, typeof(EvilHopPointerDynaRenderAdapter))]
+    [InlineData(DynamicKind.Ring, GameVersion.Incredibles, (short)2, typeof(EvilHopRingDynaRenderAdapter))]
+    [InlineData(DynamicKind.Teleport, GameVersion.BFBB, (short)2, typeof(EvilHopTeleportDynaRenderAdapter))]
+    public void DefaultAssetAdapterFactory_RenderableDynamicKinds_CreateNativeAdapters(
+        DynamicKind kind,
+        GameVersion game,
+        short version,
+        Type expectedAdapterType)
+    {
+        AssetHost host = CreateEvilHopDynaHost(kind, game, version);
+        IAssetRenderAdapter renderAdapter = DefaultAssetAdapterFactory.Instance.CreateRenderAdapter(host, null, null);
+        IAssetPickAdapter pickAdapter = DefaultAssetAdapterFactory.Instance.CreatePickAdapter(host, renderAdapter);
+
+        Assert.NotNull(renderAdapter);
+        Assert.IsType(expectedAdapterType, renderAdapter);
+        Assert.Same(host, renderAdapter.TargetAsset);
+        Assert.NotNull(pickAdapter);
+
+        renderAdapter.CalculateTransformation(null);
+    }
+
+    [Fact]
+    public void DefaultAssetAdapterFactory_EvilHopModelInfo_SupportsScaleAndExportableModlChaining()
+    {
+        var minf = new ModelInfoAsset
+        {
+            Id = new AssetId(0x20000001u),
+            Name = "HERO_ACTOR.MINF"
+        };
+        minf.ModelInstances.Add(new ModelInfoAsset.Instance
+        {
+            ModelId = new AssetId(0x20000002u)
+        });
+        minf.Parameters.Add(new ModelInfoParameter
+        {
+            HashId = (uint)EMinfParamType.ScaleModel,
+            Value = "{ 2.0, 3.0, 4.0 }"
+        });
+        var minfHost = AssetHost.FromEvilHop(minf, GameVersion.BFBB, Platform.GameCube);
+
+        IModelResourceAdapter adapter = DefaultAssetAdapterFactory.Instance.CreateModelAdapter(minfHost);
+        Assert.NotNull(adapter);
+        var evilAdapter = Assert.IsType<EvilHopMinfModelResourceAdapter>(adapter);
+        Assert.Equal("HERO_ACTOR", evilAdapter.FileNameWithoutExtension);
+        Assert.Equal(Matrix.Scaling(2f, 3f, 4f), evilAdapter.TransformMatrix);
+
+        evilAdapter.ApplyScale(new Vector3(0.5f, 2f, 0.25f));
+        Assert.Equal(Matrix.Scaling(1f, 6f, 1f), evilAdapter.TransformMatrix);
+
+        // Chain MINF -> AssetMODL through AssetRenderer.
+        var renderContext = new HeadlessRenderContext();
+        var assetRenderer = new AssetRenderer(renderContext);
+        var modl = (AssetMODL)RuntimeHelpers.GetUninitializedObject(typeof(AssetMODL));
+        modl.assetID = 0x20000002u;
+        modl.assetName = "HERO_MESH.MODL";
+
+        assetRenderer.AddToRenderingDictionary(modl);
+        assetRenderer.AddModelAdapter(evilAdapter, true);
+
+        Assert.Same(modl, evilAdapter.ResolveExportableModl(assetRenderer));
+        Assert.Same(evilAdapter, assetRenderer.GetModelAdapter(minfHost.AssetID));
+        Assert.Same(evilAdapter, assetRenderer.GetModelAdapter(new AssetID("HERO_ACTOR")));
+    }
+
+    [Theory]
+    [InlineData(AssetType.PipeInfoTable, GameVersion.BFBB)]
+    [InlineData(AssetType.Environment, GameVersion.BFBB)]
+    [InlineData(AssetType.Fog, GameVersion.BFBB)]
+    [InlineData(AssetType.LightKit, GameVersion.BFBB)]
+    [InlineData(AssetType.PickupTable, GameVersion.BFBB)]
+    [InlineData(AssetType.LODTable, GameVersion.BFBB)]
+    public void SceneDescriptorFactory_All6EvilHopSceneDescriptorKinds_CreateNativeDescriptors(AssetType assetType, GameVersion game)
+    {
+        AssetHost host = CreateEvilHopHost(assetType, game);
+        ISceneDescriptor descriptor = SceneDescriptorFactory.Create(host);
+
+        Assert.NotNull(descriptor);
+        Assert.Equal(host.AssetID, descriptor.AssetID);
+    }
+
+    [Fact]
+    public void SceneStateService_AndFrameLightingData_EvilHopFogAndLightKitMatchLegacyParity()
+    {
+        // Legacy FOG
+        var legacyFog = new AssetFOG("PARITY_FOG")
+        {
+            FogColor = new(64, 128, 192, 255),
+            BackgroundColor = new(10, 20, 30, 255),
+            StartDistance = 25f,
+            EndDistance = 250f
+        };
+
+        // EvilHop FOG
+        var evilFog = new FogAsset
+        {
+            Id = new AssetId(legacyFog.assetID),
+            Name = "PARITY_FOG",
+            Color = new Rgba(64 / 255f, 128 / 255f, 192 / 255f, 1f),
+            BackgroundColor = new Rgba(10 / 255f, 20 / 255f, 30 / 255f, 1f),
+            StartDistance = 25f,
+            StopDistance = 250f
+        };
+
+        SceneFogState legacyFogState = SceneFogState.FromLegacy(legacyFog);
+        SceneFogState evilFogState = EvilHopFogSceneDescriptor.CreateState(legacyFog.assetID, evilFog);
+        Assert.Equal(legacyFogState, evilFogState);
+
+        // Legacy LKIT
+        var legacyLkit = (AssetLKIT)RuntimeHelpers.GetUninitializedObject(typeof(AssetLKIT));
+        legacyLkit.assetID = 0x30000001u;
+        legacyLkit.Lights =
+        [
+            new LightKitLight
+            {
+                Type = 1,
+                ColorRed = 0.25f,
+                ColorGreen = 0.5f,
+                ColorBlue = 0.75f,
+                ColorAlpha = 1f,
+                Direction_X = 0f,
+                Direction_Y = 0f,
+                Direction_Z = 0f
+            },
+            new LightKitLight
+            {
+                Type = 2,
+                ColorRed = 1.0f,
+                ColorGreen = 0.8f,
+                ColorBlue = 0.6f,
+                ColorAlpha = 1f,
+                Direction_X = 0f,
+                Direction_Y = -1f,
+                Direction_Z = 0.5f
+            }
+        ];
+
+        // EvilHop LKIT
+        var evilLkit = new LightKitAsset
+        {
+            Id = new AssetId(0x30000001u),
+            Name = "PARITY_LKIT"
+        };
+        evilLkit.Lights.Add(new LightKitAsset.Light
+        {
+            Type = LightKitAsset.Light.Shape.Ambient,
+            Color = new Rgba(0.25f, 0.5f, 0.75f, 1f),
+            At = System.Numerics.Vector3.Zero
+        });
+        evilLkit.Lights.Add(new LightKitAsset.Light
+        {
+            Type = LightKitAsset.Light.Shape.Directional,
+            Color = new Rgba(1.0f, 0.8f, 0.6f, 1f),
+            At = new System.Numerics.Vector3(0f, -1f, 0.5f)
+        });
+
+        var legacyStateService = new SceneStateService();
+        legacyStateService.AddFog(legacyFog);
+        legacyStateService.AddLightKit(legacyLkit);
+
+        var evilStateService = new SceneStateService();
+        evilStateService.AddFog(evilFogState);
+        evilStateService.AddLightKit(EvilHopLkitSceneDescriptor.CreateState(0x30000001u, evilLkit));
+
+        FrameLightingData legacyLighting = FrameLightingData.Create(
+            legacyStateService.ActiveFog,
+            fogDontRender: false,
+            legacyStateService.SceneLightKit,
+            lightKitDontRender: false);
+
+        FrameLightingData evilLighting = FrameLightingData.Create(
+            evilStateService.ActiveFogState,
+            fogDontRender: false,
+            evilStateService.ActiveLightKitState,
+            lightKitDontRender: false);
+
+        Assert.Equal(legacyLighting.FogColor, evilLighting.FogColor);
+        Assert.Equal(legacyLighting.FogStart, evilLighting.FogStart);
+        Assert.Equal(legacyLighting.FogEnd, evilLighting.FogEnd);
+        Assert.Equal(legacyLighting.FogEnable, evilLighting.FogEnable);
+        Assert.Equal(legacyLighting.AmbientColor, evilLighting.AmbientColor);
+        Assert.Equal(legacyLighting.DirectionalLightCount, evilLighting.DirectionalLightCount);
+        Assert.Equal(legacyLighting.DirectionalLights[0].Direction, evilLighting.DirectionalLights[0].Direction);
+        Assert.Equal(legacyLighting.DirectionalLights[0].Color, evilLighting.DirectionalLights[0].Color);
+    }
+
+    [Fact]
+    public void ArchiveSubscriber_PreAssetSubscriptions_WireEvilHopLookupsAndGlobalTables()
+    {
+        Archive archive = CreateHeadlessArchive(GameVersion.Incredibles, Platform.GameCube);
+
+        // 1. SoundFX attach entity lookup
+        var simp = new SimpleObjectAsset
+        {
+            Id = new AssetId(0x41000001u),
+            Name = "ATTACH_TARGET",
+            Position = new System.Numerics.Vector3(10f, 20f, 30f)
+        };
+        var simpHost = AssetHost.FromEvilHop(simp, GameVersion.Incredibles, Platform.GameCube);
+        archive.AddNewAssetHost(simpHost, 0);
+
+        var sfx = new SoundFXAsset
+        {
+            Id = new AssetId(0x41000002u),
+            Name = "ATTACHED_SFX",
+            PlayFromEntity = true,
+            Positional = true,
+            AttachId = new AssetId(simpHost.AssetID),
+            InnerRadius = 5f,
+            OuterRadius = 15f
+        };
+        var sfxHost = AssetHost.FromEvilHop(sfx, GameVersion.Incredibles, Platform.GameCube);
+        archive.AddNewAssetHost(sfxHost, 0);
+
+        Assert.True(EvilHopHostLookups.TryGetAttachPosition(sfxHost, simpHost.AssetID, out var attachPos));
+        Assert.Equal(new System.Numerics.Vector3(10f, 20f, 30f), attachPos);
+
+        var sfxAdapter = Assert.IsType<EvilHopSfxRenderAdapter>(DefaultAssetAdapterFactory.Instance.CreateRenderAdapter(sfxHost, null, null));
+        sfxAdapter.CalculateTransformation(null);
+        Assert.Equal(new Vector3(10f, 20f, 30f), sfxAdapter.World.TranslationVector);
+
+        // 2. SoundEffect sound group radii lookup
+        var sgrp = new SoundGroupAsset
+        {
+            Id = new AssetId(0x41000003u),
+            Name = "TEST_SGRP",
+            InnerRadius = 7.5f,
+            OuterRadius = 22.5f
+        };
+        var sgrpHost = AssetHost.FromEvilHop(sgrp, GameVersion.Incredibles, Platform.GameCube);
+        archive.AddNewAssetHost(sgrpHost, 0);
+
+        var sdfx = new SoundEffectAsset
+        {
+            Id = new AssetId(0x41000004u),
+            Name = "TEST_SDFX",
+            SoundGroupId = new AssetId(sgrpHost.AssetID),
+            Position = new System.Numerics.Vector3(1f, 2f, 3f)
+        };
+        var sdfxHost = AssetHost.FromEvilHop(sdfx, GameVersion.Incredibles, Platform.GameCube);
+        archive.AddNewAssetHost(sdfxHost, 0);
+
+        Assert.True(EvilHopHostLookups.TryGetSoundGroupRadii(sdfxHost, sgrpHost.AssetID, out float inner, out float outer));
+        Assert.Equal(7.5f, inner);
+        Assert.Equal(22.5f, outer);
+
+        // 3. Teleport marker position lookup
+        var mrkr = new MarkerAsset
+        {
+            Id = new AssetId(0x41000005u),
+            Name = "WARP_MRKR",
+            Position = new System.Numerics.Vector3(-4f, 8f, 12f)
+        };
+        var mrkrHost = AssetHost.FromEvilHop(mrkr, GameVersion.Incredibles, Platform.GameCube);
+        archive.AddNewAssetHost(mrkrHost, 0);
+
+        var tele = new TeleportDynamicAsset
+        {
+            Id = new AssetId(0x41000006u),
+            Name = "WARP_TELE",
+            MarkerId = new AssetId(mrkrHost.AssetID)
+        };
+        var teleHost = AssetHost.FromEvilHop(tele, GameVersion.Incredibles, Platform.GameCube);
+        archive.AddNewAssetHost(teleHost, 0);
+
+        Assert.True(EvilHopHostLookups.TryGetMarkerPosition(teleHost, mrkrHost.AssetID, out var markerPos));
+        Assert.Equal(new System.Numerics.Vector3(-4f, 8f, 12f), markerPos);
+
+        // 4. Global PickupTable, PickupTypes, LODTable hooks
+        const uint testPickupHash = 0x55AA1122u;
+        const uint testPickupModel = 0x55AA1123u;
+        const uint testTpikHash = 0x55AA1124u;
+        const uint testLodModel = 0x55AA1125u;
+
+        var pick = new PickupTableAsset
+        {
+            Id = new AssetId(0x41000007u),
+            Name = "GLOBAL_PICK"
+        };
+        pick.Entries.Add(new PickupTableAsset.Entry { PickupHash = testPickupHash, ModelId = new AssetId(testPickupModel) });
+        var pickHost = AssetHost.FromEvilHop(pick, GameVersion.Incredibles, Platform.GameCube);
+
+        var tpik = new PickupTypesAsset
+        {
+            Id = new AssetId(0x41000008u),
+            Name = "GLOBAL_TPIK"
+        };
+        tpik.Entries.Add(new PickupTypesAsset.Entry { TypeHash = new AssetId(testTpikHash), ModelId = new AssetId(testPickupModel) });
+        var tpikHost = AssetHost.FromEvilHop(tpik, GameVersion.Incredibles, Platform.GameCube);
+
+        var lodt = new LODTableAsset
+        {
+            Id = new AssetId(0x41000009u),
+            Name = "GLOBAL_LODT"
+        };
+        lodt.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(testLodModel), NoRenderDistance = 123.5f });
+        var lodtHost = AssetHost.FromEvilHop(lodt, GameVersion.Incredibles, Platform.GameCube);
+
+        try
+        {
+            archive.AddNewAssetHost(pickHost, 0);
+            archive.AddNewAssetHost(tpikHost, 0);
+            archive.AddNewAssetHost(lodtHost, 0);
+
+            Assert.True(SceneStateService.Default.TryGetPickupModel(testPickupHash, out uint resolvedPickupModel));
+            Assert.Equal(testPickupModel, resolvedPickupModel);
+            Assert.True(AssetTPIK.tpikEntries.ContainsKey(testTpikHash));
+            Assert.Equal(123.5f, SceneStateService.Default.GetMaxDistance(testLodModel));
+
+            // Property change updates global table
+            lodt.Entries[0].NoRenderDistance = 456.0f;
+            lodtHost.NotifyAssetChanged(hard: false);
+            Assert.Equal(456.0f, SceneStateService.Default.GetMaxDistance(testLodModel));
+        }
+        finally
+        {
+            archive.RemoveAsset(sfxHost.AssetID);
+            archive.RemoveAsset(sdfxHost.AssetID);
+            archive.RemoveAsset(teleHost.AssetID);
+            archive.RemoveAsset(pickHost.AssetID);
+            archive.RemoveAsset(tpikHost.AssetID);
+            archive.RemoveAsset(lodtHost.AssetID);
+        }
+
+        Assert.False(EvilHopHostLookups.TryGetAttachPosition(sfxHost, simpHost.AssetID, out _));
+        Assert.False(EvilHopHostLookups.TryGetSoundGroupRadii(sdfxHost, sgrpHost.AssetID, out _, out _));
+        Assert.False(EvilHopHostLookups.TryGetMarkerPosition(teleHost, mrkrHost.AssetID, out _));
+        Assert.False(SceneStateService.Default.TryGetPickupModel(testPickupHash, out _));
+        Assert.False(AssetTPIK.tpikEntries.ContainsKey(testTpikHash));
+        Assert.Equal(SharpRenderer.DefaultLODTDistance, SceneStateService.Default.GetMaxDistance(testLodModel));
+    }
+
+    [Fact]
+    public void AssetVisibilityState_IsHidden_RespectsEvilHopAssetTypeAndDynamicKind()
+    {
+        var visibility = new AssetVisibilityState();
+
+        AssetHost fogHost = CreateEvilHopHost(AssetType.Fog);
+        AssetHost lkitHost = CreateEvilHopHost(AssetType.LightKit);
+        AssetHost simpHost = CreateEvilHopHost(AssetType.SimpleObject);
+        AssetHost pointerHost = CreateEvilHopDynaHost(DynamicKind.Pointer);
+
+        visibility.FogHidden = true;
+        Assert.True(visibility.IsHidden(fogHost));
+        visibility.FogHidden = false;
+        Assert.False(visibility.IsHidden(fogHost));
+
+        visibility.LightKitHidden = true;
+        Assert.True(visibility.IsHidden(lkitHost));
+        visibility.LightKitHidden = false;
+        Assert.False(visibility.IsHidden(lkitHost));
+
+        visibility.SetHidden(AssetType.SimpleObject, true);
+        Assert.True(visibility.IsHidden(simpHost));
+        visibility.SetHidden(AssetType.SimpleObject, false);
+        Assert.False(visibility.IsHidden(simpHost));
+
+        visibility.SetHidden(DynamicKind.Pointer, true);
+        Assert.True(visibility.IsHidden(pointerHost));
+        visibility.SetHidden(DynamicKind.Pointer, false);
+        Assert.False(visibility.IsHidden(pointerHost));
+    }
+
+    [Fact]
+    public void AssetRenderer_RegisterSubscriptions_ReactsToEvilHopHostsPropertyChangesAndDescriptors()
+    {
+        Archive archive = CreateHeadlessArchive(GameVersion.BFBB, Platform.GameCube);
+        var renderContext = new HeadlessRenderContext();
+        var assetRenderer = new AssetRenderer(renderContext);
+        assetRenderer.RegisterSubscriptions(archive);
+
+        // 1. Entity host added, updated via AssetPropertyChanged, then removed
+        var simp = new SimpleObjectAsset
+        {
+            Id = new AssetId(0x50000001u),
+            Name = "LIVE_SIMP",
+            Position = new System.Numerics.Vector3(3f, 4f, 5f)
+        };
+        var simpHost = AssetHost.FromEvilHop(simp, GameVersion.BFBB, Platform.GameCube);
+        archive.AddNewAssetHost(simpHost, 0);
+
+        Assert.Contains(assetRenderer.GetRenderAdaptersSnapshot(), a => ReferenceEquals(a.TargetAsset, simpHost));
+        int initialCalcs = renderContext.CalculatedTransformAdapters.Count(a => ReferenceEquals(a.TargetAsset, simpHost));
+        Assert.Equal(1, initialCalcs);
+
+        simp.Position = new System.Numerics.Vector3(30f, 40f, 50f);
+        simpHost.NotifyAssetChanged(hard: false);
+        int afterChangeCalcs = renderContext.CalculatedTransformAdapters.Count(a => ReferenceEquals(a.TargetAsset, simpHost));
+        Assert.Equal(2, afterChangeCalcs);
+
+        // 2. Wireframe host triggers SetupAction
+        AssetHost wireframeHost = CreateEvilHopHost(AssetType.Wireframe, GameVersion.Incredibles);
+        archive.AddNewAssetHost(wireframeHost, 0);
+        Assert.Single(renderContext.SetupActions);
+
+        // 3. Fog host with EventBFBB.On link activates ActiveFogState and clears legacy Fog
+        var fog = new FogAsset
+        {
+            Id = new AssetId(0x50000002u),
+            Name = "LIVE_FOG",
+            Color = new Rgba(10 / 255f, 20 / 255f, 30 / 255f, 1f),
+            BackgroundColor = new Rgba(40 / 255f, 50 / 255f, 60 / 255f, 1f),
+            StartDistance = 10f,
+            StopDistance = 100f
+        };
+        fog.Links.Add(new EvilLink { DestinationEvent = (short)EventBFBB.On });
+        var fogHost = AssetHost.FromEvilHop(fog, GameVersion.BFBB, Platform.GameCube);
+        archive.AddNewAssetHost(fogHost, 0);
+
+        Assert.Null(renderContext.Fog);
+        Assert.True(renderContext.ActiveFogState.HasValue);
+        Assert.Equal(fogHost.AssetID, renderContext.ActiveFogState.Value.AssetID);
+
+        // 4. Environment host activates EvilHop LightKit host
+        var lkit = new LightKitAsset
+        {
+            Id = new AssetId(0x50000003u),
+            Name = "LIVE_LKIT"
+        };
+        lkit.Lights.Add(new LightKitAsset.Light
+        {
+            Type = LightKitAsset.Light.Shape.Ambient,
+            Color = new Rgba(0.4f, 0.5f, 0.6f, 1f)
+        });
+        var lkitHost = AssetHost.FromEvilHop(lkit, GameVersion.BFBB, Platform.GameCube);
+        archive.AddNewAssetHost(lkitHost, 0);
+
+        var env = new EnvironmentAsset
+        {
+            Id = new AssetId(0x50000004u),
+            Name = "LIVE_ENV",
+            ObjectLightKitId = new AssetId(lkitHost.AssetID)
+        };
+        var envHost = AssetHost.FromEvilHop(env, GameVersion.BFBB, Platform.GameCube);
+        archive.AddNewAssetHost(envHost, 0);
+
+        Assert.NotNull(assetRenderer.SceneState.ActiveLightKitState);
+        Assert.Equal(lkitHost.AssetID, assetRenderer.SceneState.ActiveLightKitState.AssetID);
+
+        // 5. Removing hosts cleans up adapters, descriptors, and unsubscribes property change handlers
+        archive.RemoveAsset(simpHost.AssetID);
+        Assert.DoesNotContain(assetRenderer.GetRenderAdaptersSnapshot(), a => ReferenceEquals(a.TargetAsset, simpHost));
+
+        simpHost.NotifyAssetChanged(hard: false);
+        Assert.Equal(2, renderContext.CalculatedTransformAdapters.Count(a => ReferenceEquals(a.TargetAsset, simpHost)));
+
+        archive.RemoveAsset(fogHost.AssetID);
+        Assert.Null(renderContext.ActiveFogState);
+
+        archive.RemoveAsset(envHost.AssetID);
+        archive.RemoveAsset(lkitHost.AssetID);
+        Assert.Null(assetRenderer.SceneState.ActiveLightKitState);
+    }
+
+    [Fact]
+    public void AssetRenderer_TryGetClickedHost_PicksNearestEvilHopHostWithoutLegacyAsset()
+    {
+        var farHost = AssetHost.FromEvilHop(new SimpleObjectAsset { Id = new AssetId(0x60000001u), Name = "FAR_SIMP" }, GameVersion.BFBB, Platform.GameCube);
+        var nearHost = AssetHost.FromEvilHop(new SimpleObjectAsset { Id = new AssetId(0x60000002u), Name = "NEAR_SIMP" }, GameVersion.BFBB, Platform.GameCube);
+        var missHost = AssetHost.FromEvilHop(new SimpleObjectAsset { Id = new AssetId(0x60000003u), Name = "MISS_SIMP" }, GameVersion.BFBB, Platform.GameCube);
+
+        var factory = new StubPickAdapterFactory(new Dictionary<uint, float?>
+        {
+            [farHost.AssetID] = 12.5f,
+            [nearHost.AssetID] = 3.25f,
+            [missHost.AssetID] = null
+        });
+
+        var assetRenderer = new AssetRenderer(new HeadlessRenderContext(), findWhoTargets: null, adapterFactory: factory);
+        assetRenderer.AddHostToRenderable(farHost);
+        assetRenderer.AddHostToRenderable(nearHost);
+        assetRenderer.AddHostToRenderable(missHost);
+
+        bool hit = assetRenderer.TryGetClickedHost(null, new Ray(Vector3.Zero, Vector3.UnitZ), selectionFilter: null, out uint assetId, out AssetHost clicked);
+
+        Assert.True(hit);
+        Assert.Equal(nearHost.AssetID, assetId);
+        Assert.Same(nearHost, clicked);
+    }
+
+    [Fact]
+    public void AssetRenderer_TryResolveExportableModel_ResolvesEvilHopEntitiesPickupsEnemiesRingsAndMinfChain()
+    {
+        Archive archive = CreateHeadlessArchive(GameVersion.Incredibles, Platform.GameCube);
+        var renderContext = new HeadlessRenderContext();
+        var assetRenderer = new AssetRenderer(renderContext);
+        assetRenderer.RegisterSubscriptions(archive);
+
+        // Register a legacy MODL in the rendering dictionary.
+        var modl = (AssetMODL)RuntimeHelpers.GetUninitializedObject(typeof(AssetMODL));
+        modl.assetID = 0x70000001u;
+        modl.assetName = "SHARED_MESH.MODL";
+        assetRenderer.AddToRenderingDictionary(modl);
+
+        // Register an EvilHop MINF pointing to that MODL.
+        var minf = new ModelInfoAsset
+        {
+            Id = new AssetId(0x70000002u),
+            Name = "SHARED_ACTOR.MINF"
+        };
+        minf.ModelInstances.Add(new ModelInfoAsset.Instance { ModelId = new AssetId(modl.assetID) });
+        var minfHost = AssetHost.FromEvilHop(minf, GameVersion.Incredibles, Platform.GameCube);
+        archive.AddNewAssetHost(minfHost, 0);
+
+        // 1. EvilHop entity referencing MINF -> MODL
+        var simp = new SimpleObjectAsset
+        {
+            Id = new AssetId(0x70000003u),
+            Name = "EXPORT_SIMP",
+            Position = new System.Numerics.Vector3(1f, 2f, 3f),
+            Scale = System.Numerics.Vector3.One
+        };
+        simp.Physical.ModelId = new AssetId(minfHost.AssetID);
+        var simpHost = AssetHost.FromEvilHop(simp, GameVersion.Incredibles, Platform.GameCube);
+        archive.AddNewAssetHost(simpHost, 0);
+
+        Assert.True(assetRenderer.TryResolveExportableModel(simpHost, out AssetMODL simpModl, out string simpName, out _, out _));
+        Assert.Same(modl, simpModl);
+        Assert.Equal("EXPORT_SIMP", simpName);
+
+        // 2. EvilHop Pickup referencing EvilHop PickupTable -> MODL
+        const uint pickupHash = 0x70000099u;
+        var pick = new PickupTableAsset
+        {
+            Id = new AssetId(0x70000004u),
+            Name = "EXPORT_PICK"
+        };
+        pick.Entries.Add(new PickupTableAsset.Entry { PickupHash = pickupHash, ModelId = new AssetId(modl.assetID) });
+        var pickHost = AssetHost.FromEvilHop(pick, GameVersion.Incredibles, Platform.GameCube);
+        archive.AddNewAssetHost(pickHost, 0);
+
+        var pkup = new PickupAsset
+        {
+            Id = new AssetId(0x70000005u),
+            Name = "EXPORT_PKUP",
+            PickupHash = pickupHash,
+            Scale = System.Numerics.Vector3.One
+        };
+        var pkupHost = AssetHost.FromEvilHop(pkup, GameVersion.Incredibles, Platform.GameCube);
+        archive.AddNewAssetHost(pkupHost, 0);
+
+        Assert.True(assetRenderer.TryResolveExportableModel(pkupHost, out AssetMODL pkupModl, out string pkupName, out _, out _));
+        Assert.Same(modl, pkupModl);
+        Assert.Equal("EXPORT_PKUP", pkupName);
+
+        // 3. EvilHop EnemySBDynamicAsset referencing MODL
+        var enemy = new EnemySBStandardDynamicAsset
+        {
+            Id = new AssetId(0x70000006u),
+            Name = "EXPORT_ENEMY",
+            Scale = System.Numerics.Vector3.One
+        };
+        enemy.Physical.ModelId = new AssetId(modl.assetID);
+        var enemyHost = AssetHost.FromEvilHop(enemy, GameVersion.Incredibles, Platform.GameCube);
+        archive.AddNewAssetHost(enemyHost, 0);
+
+        Assert.True(assetRenderer.TryResolveExportableModel(enemyHost, out AssetMODL enemyModl, out string enemyName, out _, out _));
+        Assert.Same(modl, enemyModl);
+        Assert.Equal("EXPORT_ENEMY", enemyName);
+
+        // 4. EvilHop RingDynamicAsset referencing DynaGObjectRingControl.RingModelAssetID
+        var ringModl = (AssetMODL)RuntimeHelpers.GetUninitializedObject(typeof(AssetMODL));
+        ringModl.assetID = DynaGObjectRingControl.RingModelAssetID;
+        ringModl.assetName = "RING_MESH.MODL";
+        assetRenderer.AddToRenderingDictionary(ringModl);
+
+        var ring = new RingDynamicAsset
+        {
+            Id = new AssetId(0x70000007u),
+            Name = "EXPORT_RING"
+        };
+        var ringHost = AssetHost.FromEvilHop(ring, GameVersion.Incredibles, Platform.GameCube);
+        archive.AddNewAssetHost(ringHost, 0);
+
+        Assert.True(assetRenderer.TryResolveExportableModel(ringHost, out AssetMODL resolvedRingModl, out string ringName, out _, out _));
+        Assert.Same(ringModl, resolvedRingModl);
+        Assert.Equal("EXPORT_RING", ringName);
+    }
+
+    [Fact]
+    public void EvilHopPiptSceneDescriptor_BuildsMatchingPipeInfoEntriesForBfbbAndIncredibles()
+    {
+        var pipt = (PipeInfoTableAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.PipeInfoTable, GameVersion.Incredibles, Platform.GameCube);
+        PipeInfoTableAsset.Entry firstEntry = pipt.Entries[0];
+
+        var bfbbDict = EvilHopPiptSceneDescriptor.BuildEntryDictionary(pipt, GameVersion.BFBB);
+        Assert.True(bfbbDict.TryGetValue(firstEntry.ModelId.Value, out var bfbbList));
+        PipeInfo bfbbInfo = Assert.Single(bfbbList);
+        Assert.Equal((BlendFactorType)(int)firstEntry.Flags.SourceBlend, bfbbInfo.SourceBlend);
+        Assert.Equal((BlendFactorType)(int)firstEntry.Flags.DestinationBlend, bfbbInfo.DestinationBlend);
+        Assert.Equal((PiptCullMode)(int)firstEntry.Flags.CullMode, bfbbInfo.CullMode);
+        Assert.Equal(firstEntry.Flags.IgnoreFog, bfbbInfo.IgnoreFog);
+        Assert.Equal(firstEntry.Flags.AlphaCompare, bfbbInfo.AlphaDiscard);
+
+        var incDict = EvilHopPiptSceneDescriptor.BuildEntryDictionary(pipt, GameVersion.Incredibles);
+        PipeInfo incInfo = Assert.Single(incDict[firstEntry.ModelId.Value]);
+        Assert.Equal(firstEntry.AlphaDiscard, incInfo.AlphaDiscard);
+    }
+
+    private sealed class StubBinaryEvilAsset(AssetType type) : EvilAsset(type);
+
+    [Theory]
+    [InlineData(AssetType.Model)]
+    [InlineData(AssetType.JSP)]
+    [InlineData(AssetType.BSP)]
+    [InlineData(AssetType.Texture)]
+    [InlineData(AssetType.StreamingTexture)]
+    public void DefaultAssetAdapterFactory_RenderWareBinaryAssets_DoNotHaveEvilHopAdapters(AssetType assetType)
+    {
+        var rawAsset = new StubBinaryEvilAsset(assetType)
+        {
+            Id = new AssetId(0x90000000u + (uint)assetType),
+            Name = $"RW_{assetType}"
+        };
+        var host = AssetHost.FromEvilHop(rawAsset, GameVersion.BFBB, Platform.GameCube);
+
+        Assert.Null(DefaultAssetAdapterFactory.Instance.CreateRenderAdapter(host, null, null));
+        Assert.Null(DefaultAssetAdapterFactory.Instance.CreateModelAdapter(host));
+        Assert.Null(DefaultAssetAdapterFactory.Instance.CreateSetupAction(host));
+        Assert.Null(SceneDescriptorFactory.Create(host));
+    }
+}
