@@ -1,3 +1,4 @@
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using RenderWareFile;
 using SharpDX;
@@ -42,6 +43,21 @@ public interface IRenderContext
 
     void CalculateTransformation(IAssetRenderAdapter adapter)
     {
+    }
+
+    void CalculateTransformation(uint assetID)
+    {
+    }
+
+    void CalculateTransformation(AssetHost host)
+    {
+        if (host == null)
+            return;
+
+        if (host.LegacyAsset != null)
+            CalculateTransformation(host.LegacyAsset);
+        else
+            CalculateTransformation(host.AssetID);
     }
 
     void CalculateTransformation(Asset asset)

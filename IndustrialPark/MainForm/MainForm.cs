@@ -135,7 +135,7 @@ public partial class MainForm : Form, IViewportHost
         Program.Renderer = renderer;
 
         gizmoManager = new GizmoManager(
-            () => ArchiveEditors.SelectMany(ae => ae.SelectedAssets),
+            () => ArchiveEditors.SelectMany(ae => ae.SelectedHosts),
             renderContext: renderer,
             getArchiveSessions: this.archiveSessionsProvider);
         markerConnector = new ConnectMarkers(() => ArchiveEditors.SelectMany(ae => ae.SelectedAssets).OfType<AssetMRKR>());

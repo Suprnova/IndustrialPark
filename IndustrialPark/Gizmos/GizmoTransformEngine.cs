@@ -108,44 +108,34 @@ public sealed class GizmoTransformEngine
 
         for (int i = 0; i < session.CurrentlyMoving.Count; i++)
         {
-            var asset = session.CurrentlyMoving[i];
-            float assetTotalMovement = gizmo.Type == GizmoType.Y && asset is AssetUI
+            var target = session.CurrentlyMoving[i];
+            float targetTotalMovement = gizmo.Type == GizmoType.Y && target.IsUiAsset
                 ? -totalAxisMovement
                 : totalAxisMovement;
 
-            uint assetID = ((Asset)asset).assetID;
+            uint assetID = target.AssetID;
             Vector3 originalPosition = session.OriginalPositions[assetID];
 
-            if (asset is AssetTRIG { Shape: TriggerShape.Box } trig)
+            if (target.HasBoxBounds)
             {
                 var (originalMax, originalMin) = session.OriginalBoxBounds[assetID];
-                float newPos = EvaluateAxisValue(GetVectorComponent(originalPosition, gizmo.Type), assetTotalMovement, gizmo.Type, grid, gridSize);
-                float newMin = EvaluateAxisValue(GetVectorComponent(originalMin, gizmo.Type), assetTotalMovement, gizmo.Type, grid, gridSize);
-                float newMax = EvaluateAxisValue(GetVectorComponent(originalMax, gizmo.Type), assetTotalMovement, gizmo.Type, grid, gridSize);
+                float newPos = EvaluateAxisValue(GetVectorComponent(originalPosition, gizmo.Type), targetTotalMovement, gizmo.Type, grid, gridSize);
+                float newMin = EvaluateAxisValue(GetVectorComponent(originalMin, gizmo.Type), targetTotalMovement, gizmo.Type, grid, gridSize);
+                float newMax = EvaluateAxisValue(GetVectorComponent(originalMax, gizmo.Type), targetTotalMovement, gizmo.Type, grid, gridSize);
 
-                SetPosition(trig, gizmo.Type, newPos);
-                SetNormalizedAxisBounds(trig, gizmo.Type, newMin, newMax);
-            }
-            else if (asset is AssetVOLU { VolumeShape: VolumeBox vbox })
-            {
-                var (originalMax, originalMin) = session.OriginalBoxBounds[assetID];
-                float newCenter = EvaluateAxisValue(GetVectorComponent(originalPosition, gizmo.Type), assetTotalMovement, gizmo.Type, grid, gridSize);
-                float newMin = EvaluateAxisValue(GetVectorComponent(originalMin, gizmo.Type), assetTotalMovement, gizmo.Type, grid, gridSize);
-                float newMax = EvaluateAxisValue(GetVectorComponent(originalMax, gizmo.Type), assetTotalMovement, gizmo.Type, grid, gridSize);
-
-                SetVolumeBoxCenter(vbox, gizmo.Type, newCenter);
-                SetNormalizedAxisBounds(vbox, gizmo.Type, newMin, newMax);
+                SetPositionAxis(target, gizmo.Type, newPos);
+                target.SetBoxAxisBounds(gizmo.Type, newMin, newMax);
             }
             else
             {
-                float newPosition = EvaluateAxisValue(GetVectorComponent(originalPosition, gizmo.Type), assetTotalMovement, gizmo.Type, grid, gridSize);
-                SetPosition(asset, gizmo.Type, newPosition);
+                float newPosition = EvaluateAxisValue(GetVectorComponent(originalPosition, gizmo.Type), targetTotalMovement, gizmo.Type, grid, gridSize);
+                SetPositionAxis(target, gizmo.Type, newPosition);
 
-                if (asset is AssetTRIG roundTrig)
-                    SetTriggerMinimum(roundTrig, gizmo.Type, newPosition);
+                if (target.SyncTriggerMinimumWithPosition)
+                    target.SetTriggerMinimumAxis(gizmo.Type, newPosition);
             }
 
-            CalculateTransformation(renderContext, asset);
+            CalculateTransformation(renderContext, target);
         }
 
         return scaledMovement != 0f;
@@ -175,9 +165,8 @@ public sealed class GizmoTransformEngine
 
         for (int i = 0; i < session.CurrentlyMovingBoxes.Count; i++)
         {
-            var asset = session.CurrentlyMovingBoxes[i];
-            IVolumeAsset box = asset is AssetTRIG trigger ? trigger : (IVolumeAsset)((AssetVOLU)asset).VolumeShape;
-            var (originalMax, originalMin) = session.OriginalBoxBounds[asset.assetID];
+            var target = session.CurrentlyMovingBoxes[i];
+            var (originalMax, originalMin) = session.OriginalBoxBounds[target.AssetID];
 
             float originalDragged;
             float stationaryAnchor;
@@ -218,9 +207,9 @@ public sealed class GizmoTransformEngine
             }
 
             float draggedBound = EvaluateAxisValue(originalDragged, totalAxisMovement, gizmo.Type, grid, gridSize);
-            SetNormalizedAxisBounds(box, axis, stationaryAnchor, draggedBound);
+            target.SetBoxAxisBounds(axis, stationaryAnchor, draggedBound);
 
-            CalculateTransformation(renderContext, asset);
+            CalculateTransformation(renderContext, target);
         }
 
         return scaledMovement != 0f;
@@ -252,21 +241,15 @@ public sealed class GizmoTransformEngine
 
         for (int i = 0; i < session.CurrentlyMoving.Count; i++)
         {
-            var asset = session.CurrentlyMoving[i];
-            Vector3 originalPosition = session.OriginalPositions[((Asset)asset).assetID];
+            var target = session.CurrentlyMoving[i];
+            Vector3 originalPosition = session.OriginalPositions[target.AssetID];
             Vector3 newPosition = originalPosition + displacement;
-            asset.PositionX = newPosition.X;
-            asset.PositionY = newPosition.Y;
-            asset.PositionZ = newPosition.Z;
+            target.Position = newPosition;
 
-            if (asset is AssetTRIG trig && trig.Shape != TriggerShape.Box)
-            {
-                trig.MinimumX = trig.PositionX;
-                trig.MinimumY = trig.PositionY;
-                trig.MinimumZ = trig.PositionZ;
-            }
+            if (target.SyncTriggerMinimumWithPosition)
+                target.SetTriggerMinimum(newPosition);
 
-            CalculateTransformation(renderContext, asset);
+            CalculateTransformation(renderContext, target);
         }
 
         return scaledMovement != 0f;
@@ -290,8 +273,8 @@ public sealed class GizmoTransformEngine
 
         for (int i = 0; i < session.CurrentlyRotating.Count; i++)
         {
-            var ra = session.CurrentlyRotating[i];
-            Vector3 original = session.OriginalPositions[((Asset)ra).assetID];
+            var target = session.CurrentlyRotating[i];
+            Vector3 original = session.OriginalPositions[target.AssetID];
             Matrix originalRotation = Matrix.RotationYawPitchRoll(
                 MathUtil.DegreesToRadians(original.X),
                 MathUtil.DegreesToRadians(original.Y),
@@ -316,11 +299,12 @@ public sealed class GizmoTransformEngine
             float pitchDeg = MathUtil.RadiansToDegrees(pitch);
             float rollDeg = MathUtil.RadiansToDegrees(roll);
 
-            ra.Yaw = grid ? GizmoTransformMath.SnapToIncrement(yawDeg) : yawDeg;
-            ra.Pitch = grid ? GizmoTransformMath.SnapToIncrement(pitchDeg) : pitchDeg;
-            ra.Roll = grid ? GizmoTransformMath.SnapToIncrement(rollDeg) : rollDeg;
+            target.RotationEulerDegrees = new Vector3(
+                grid ? GizmoTransformMath.SnapToIncrement(yawDeg) : yawDeg,
+                grid ? GizmoTransformMath.SnapToIncrement(pitchDeg) : pitchDeg,
+                grid ? GizmoTransformMath.SnapToIncrement(rollDeg) : rollDeg);
 
-            CalculateTransformation(renderContext, ra);
+            CalculateTransformation(renderContext, target);
         }
     }
 
@@ -333,32 +317,34 @@ public sealed class GizmoTransformEngine
     {
         for (int i = 0; i < session.CurrentlyRotating.Count; i++)
         {
-            var ra = session.CurrentlyRotating[i];
-            Vector3 original = session.OriginalPositions[((Asset)ra).assetID];
+            var target = session.CurrentlyRotating[i];
+            Vector3 original = session.OriginalPositions[target.AssetID];
+            Vector3 current = target.RotationEulerDegrees;
 
             switch (gizmo.Type)
             {
                 case GizmoType.Yaw:
                     {
                         float value = original.X + totalAxisMovement;
-                        ra.Yaw = grid ? GizmoTransformMath.SnapToIncrement(value) : value;
+                        current.X = grid ? GizmoTransformMath.SnapToIncrement(value) : value;
                         break;
                     }
                 case GizmoType.Pitch:
                     {
                         float value = original.Y + totalAxisMovement;
-                        ra.Pitch = grid ? GizmoTransformMath.SnapToIncrement(value) : value;
+                        current.Y = grid ? GizmoTransformMath.SnapToIncrement(value) : value;
                         break;
                     }
                 case GizmoType.Roll:
                     {
                         float value = original.Z + totalAxisMovement;
-                        ra.Roll = grid ? GizmoTransformMath.SnapToIncrement(value) : value;
+                        current.Z = grid ? GizmoTransformMath.SnapToIncrement(value) : value;
                         break;
                     }
             }
 
-            CalculateTransformation(renderContext, ra);
+            target.RotationEulerDegrees = current;
+            CalculateTransformation(renderContext, target);
         }
     }
 
@@ -375,7 +361,7 @@ public sealed class GizmoTransformEngine
         for (int i = 0; i < session.CurrentlyRotatingCameras.Count; i++)
         {
             var cam = session.CurrentlyRotatingCameras[i];
-            (Vector3 forward, Vector3 up, Vector3 left) = session.OriginalCameraOrientations[cam.assetID];
+            (Vector3 forward, Vector3 up, Vector3 left) = session.OriginalCameraOrientations[cam.AssetID];
 
             Vector3 rotationAxis = localAxis
                 ? gizmo.Type switch
@@ -386,7 +372,7 @@ public sealed class GizmoTransformEngine
                 }
                 : gizmo.AxisVector;
 
-            cam.ApplyRotation(forward, up, rotationAxis, angle);
+            cam.ApplyCameraRotation(forward, up, rotationAxis, angle);
             CalculateTransformation(renderContext, cam);
         }
     }
@@ -421,32 +407,34 @@ public sealed class GizmoTransformEngine
 
         for (int i = 0; i < session.CurrentlyScaling.Count; i++)
         {
-            var asset = session.CurrentlyScaling[i];
-            Vector3 originalScale = session.OriginalPositions[((Asset)asset).assetID];
+            var target = session.CurrentlyScaling[i];
+            Vector3 originalScale = session.OriginalPositions[target.AssetID];
+            Vector3 nextScale = target.Scale;
 
             switch (gizmo.Type)
             {
                 case GizmoType.ScaleX:
-                    asset.ScaleX = EvaluateAxisValue(originalScale.X, session.TotalScaleDistanceMoved.X, GizmoType.ScaleX, grid, gridSize);
+                    nextScale.X = EvaluateAxisValue(originalScale.X, session.TotalScaleDistanceMoved.X, GizmoType.ScaleX, grid, gridSize);
                     break;
                 case GizmoType.ScaleY:
-                    asset.ScaleY = EvaluateAxisValue(originalScale.Y, session.TotalScaleDistanceMoved.Y, GizmoType.ScaleY, grid, gridSize);
+                    nextScale.Y = EvaluateAxisValue(originalScale.Y, session.TotalScaleDistanceMoved.Y, GizmoType.ScaleY, grid, gridSize);
                     break;
                 case GizmoType.ScaleZ:
-                    asset.ScaleZ = EvaluateAxisValue(originalScale.Z, session.TotalScaleDistanceMoved.Z, GizmoType.ScaleZ, grid, gridSize);
+                    nextScale.Z = EvaluateAxisValue(originalScale.Z, session.TotalScaleDistanceMoved.Z, GizmoType.ScaleZ, grid, gridSize);
                     break;
                 case GizmoType.ScaleAll:
                     float factor = MathF.Exp(session.TotalScaleDistanceMoved.X / 10f);
                     float scaleX = originalScale.X * factor;
                     float scaleY = originalScale.Y * factor;
                     float scaleZ = originalScale.Z * factor;
-                    asset.ScaleX = grid ? GizmoTransformMath.SnapToGrid(scaleX, GizmoType.ScaleX, gridSize) : scaleX;
-                    asset.ScaleY = grid ? GizmoTransformMath.SnapToGrid(scaleY, GizmoType.ScaleY, gridSize) : scaleY;
-                    asset.ScaleZ = grid ? GizmoTransformMath.SnapToGrid(scaleZ, GizmoType.ScaleZ, gridSize) : scaleZ;
+                    nextScale.X = grid ? GizmoTransformMath.SnapToGrid(scaleX, GizmoType.ScaleX, gridSize) : scaleX;
+                    nextScale.Y = grid ? GizmoTransformMath.SnapToGrid(scaleY, GizmoType.ScaleY, gridSize) : scaleY;
+                    nextScale.Z = grid ? GizmoTransformMath.SnapToGrid(scaleZ, GizmoType.ScaleZ, gridSize) : scaleZ;
                     break;
             }
 
-            CalculateTransformation(renderContext, asset);
+            target.Scale = nextScale;
+            CalculateTransformation(renderContext, target);
         }
 
         return movement != 0f;
@@ -483,9 +471,8 @@ public sealed class GizmoTransformEngine
 
         for (int i = 0; i < session.CurrentlyMovingBoxes.Count; i++)
         {
-            var asset = session.CurrentlyMovingBoxes[i];
-            var box = asset is AssetTRIG trig ? trig : (IVolumeAsset)((AssetVOLU)asset).VolumeShape;
-            var (originalMax, originalMin) = session.OriginalBoxBounds[asset.assetID];
+            var target = session.CurrentlyMovingBoxes[i];
+            var (originalMax, originalMin) = session.OriginalBoxBounds[target.AssetID];
 
             if (gizmo.Type == GizmoType.ScaleAll)
             {
@@ -504,9 +491,9 @@ public sealed class GizmoTransformEngine
                 float maxZ = grid ? GizmoTransformMath.SnapToGrid(centerZ + halfZ, GizmoType.Z, gridSize) : centerZ + halfZ;
                 float minZ = grid ? GizmoTransformMath.SnapToGrid(centerZ - halfZ, GizmoType.Z, gridSize) : centerZ - halfZ;
 
-                SetNormalizedAxisBounds(box, GizmoType.X, minX, maxX);
-                SetNormalizedAxisBounds(box, GizmoType.Y, minY, maxY);
-                SetNormalizedAxisBounds(box, GizmoType.Z, minZ, maxZ);
+                target.SetBoxAxisBounds(GizmoType.X, minX, maxX);
+                target.SetBoxAxisBounds(GizmoType.Y, minY, maxY);
+                target.SetBoxAxisBounds(GizmoType.Z, minZ, maxZ);
             }
             else
             {
@@ -516,41 +503,41 @@ public sealed class GizmoTransformEngine
                         {
                             float newMax = EvaluateAxisValue(originalMax.X, session.TotalBoxScaleDistanceMoved.X, GizmoType.X, grid, gridSize);
                             float newMin = EvaluateAxisValue(originalMin.X, -session.TotalBoxScaleDistanceMoved.X, GizmoType.X, grid, gridSize);
-                            SetNormalizedAxisBounds(box, GizmoType.X, newMin, newMax);
+                            target.SetBoxAxisBounds(GizmoType.X, newMin, newMax);
                             break;
                         }
                     case GizmoType.ScaleY:
                         {
                             float newMax = EvaluateAxisValue(originalMax.Y, session.TotalBoxScaleDistanceMoved.Y, GizmoType.Y, grid, gridSize);
                             float newMin = EvaluateAxisValue(originalMin.Y, -session.TotalBoxScaleDistanceMoved.Y, GizmoType.Y, grid, gridSize);
-                            SetNormalizedAxisBounds(box, GizmoType.Y, newMin, newMax);
+                            target.SetBoxAxisBounds(GizmoType.Y, newMin, newMax);
                             break;
                         }
                     case GizmoType.ScaleZ:
                         {
                             float newMax = EvaluateAxisValue(originalMax.Z, session.TotalBoxScaleDistanceMoved.Z, GizmoType.Z, grid, gridSize);
                             float newMin = EvaluateAxisValue(originalMin.Z, -session.TotalBoxScaleDistanceMoved.Z, GizmoType.Z, grid, gridSize);
-                            SetNormalizedAxisBounds(box, GizmoType.Z, newMin, newMax);
+                            target.SetBoxAxisBounds(GizmoType.Z, newMin, newMax);
                             break;
                         }
                 }
             }
 
-            CalculateTransformation(renderContext, asset);
+            CalculateTransformation(renderContext, target);
         }
 
         return scaledMovement != 0f;
     }
 
-    private static void CalculateTransformation(IRenderContext renderContext, object asset)
+    private static void CalculateTransformation(IRenderContext renderContext, IAssetTransformAdapter target)
     {
-        if (renderContext == null)
+        if (renderContext == null || target == null)
             return;
 
-        if (asset is IRenderableAsset renderable)
-            renderContext.CalculateTransformation(renderable);
-        else if (asset is Asset a)
-            renderContext.CalculateTransformation(a);
+        if (target.Host != null)
+            renderContext.CalculateTransformation(target.Host);
+        else
+            renderContext.CalculateTransformation(target.AssetID);
     }
 
     public static float EvaluateAxisValue(float original, float totalDelta, GizmoType axis, bool grid, Vector3 gridSize)
@@ -566,52 +553,22 @@ public sealed class GizmoTransformEngine
         _ => vector.Z
     };
 
-    private static void SetPosition(IPositionableAsset asset, GizmoType axis, float value)
+    private static void SetPositionAxis(IAssetTransformAdapter target, GizmoType axis, float value)
     {
+        Vector3 position = target.Position;
         switch (axis)
         {
             case GizmoType.X:
-                asset.PositionX = value;
+                position.X = value;
                 break;
             case GizmoType.Y:
-                asset.PositionY = value;
+                position.Y = value;
                 break;
             case GizmoType.Z:
-                asset.PositionZ = value;
+                position.Z = value;
                 break;
         }
-    }
-
-    private static void SetVolumeBoxCenter(VolumeBox vbox, GizmoType axis, float value)
-    {
-        switch (axis)
-        {
-            case GizmoType.X:
-                vbox.CenterX = value;
-                break;
-            case GizmoType.Y:
-                vbox.CenterY = value;
-                break;
-            case GizmoType.Z:
-                vbox.CenterZ = value;
-                break;
-        }
-    }
-
-    private static void SetTriggerMinimum(AssetTRIG trigger, GizmoType axis, float value)
-    {
-        switch (axis)
-        {
-            case GizmoType.X:
-                trigger.MinimumX = value;
-                break;
-            case GizmoType.Y:
-                trigger.MinimumY = value;
-                break;
-            case GizmoType.Z:
-                trigger.MinimumZ = value;
-                break;
-        }
+        target.Position = position;
     }
 
     /// <summary>

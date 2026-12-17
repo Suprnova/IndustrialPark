@@ -1,4 +1,5 @@
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
@@ -9,12 +10,12 @@ namespace IndustrialPark.Gizmos;
 
 public sealed class GizmoDragSession
 {
-    private readonly List<IPositionableAsset> currentlyMoving = [];
-    private readonly List<IRotatableAsset> currentlyRotating = [];
-    private readonly List<IScalableAsset> currentlyScaling = [];
-    private readonly List<Asset> currentlyMovingBoxes = [];
-    private readonly List<AssetCAM> currentlyRotatingCameras = [];
-    private readonly List<Asset> dragDependentAssets = [];
+    private readonly List<IAssetTransformAdapter> currentlyMoving = [];
+    private readonly List<IAssetTransformAdapter> currentlyRotating = [];
+    private readonly List<IAssetTransformAdapter> currentlyScaling = [];
+    private readonly List<IAssetTransformAdapter> currentlyMovingBoxes = [];
+    private readonly List<IAssetTransformAdapter> currentlyRotatingCameras = [];
+    private readonly List<AssetHost> dragDependentHosts = [];
     private readonly HashSet<uint> dragMovedAssetIDs = [];
     private readonly HashSet<uint> dragMovedMarkerIDs = [];
 
@@ -31,12 +32,16 @@ public sealed class GizmoDragSession
     public Vector3 TotalScaleDistanceMoved { get; set; } = Vector3.Zero;
     public Vector3 TotalBoxScaleDistanceMoved { get; set; } = Vector3.Zero;
 
-    public IReadOnlyList<IPositionableAsset> CurrentlyMoving => currentlyMoving;
-    public IReadOnlyList<IRotatableAsset> CurrentlyRotating => currentlyRotating;
-    public IReadOnlyList<IScalableAsset> CurrentlyScaling => currentlyScaling;
-    public IReadOnlyList<Asset> CurrentlyMovingBoxes => currentlyMovingBoxes;
-    public IReadOnlyList<AssetCAM> CurrentlyRotatingCameras => currentlyRotatingCameras;
-    public IReadOnlyList<Asset> DragDependentAssets => dragDependentAssets;
+    public IReadOnlyList<IAssetTransformAdapter> CurrentlyMoving => currentlyMoving;
+    public IReadOnlyList<IAssetTransformAdapter> CurrentlyRotating => currentlyRotating;
+    public IReadOnlyList<IAssetTransformAdapter> CurrentlyScaling => currentlyScaling;
+    public IReadOnlyList<IAssetTransformAdapter> CurrentlyMovingBoxes => currentlyMovingBoxes;
+    public IReadOnlyList<IAssetTransformAdapter> CurrentlyRotatingCameras => currentlyRotatingCameras;
+    public IReadOnlyList<AssetHost> DragDependentHosts => dragDependentHosts;
+    public IReadOnlyList<Asset> DragDependentAssets => dragDependentHosts
+        .Select(h => h.LegacyAsset)
+        .Where(a => a != null)
+        .ToList();
 
     public IReadOnlyDictionary<uint, Vector3> OriginalPositions => originalPositions;
     public IReadOnlyDictionary<uint, (Vector3 Maximum, Vector3 Minimum)> OriginalBoxBounds => originalBoxBounds;
@@ -46,7 +51,7 @@ public sealed class GizmoDragSession
         GizmoMode mode,
         GizmoBase gizmo,
         GizmoPlacementCalculator placement,
-        Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<Asset>> collectDependentAssets = null,
+        Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<AssetHost>> collectDependentHosts = null,
         Func<IEnumerable<IArchiveSession>> getArchiveSessions = null)
     {
         if (gizmo == null || placement == null)
@@ -57,22 +62,22 @@ public sealed class GizmoDragSession
         switch (mode)
         {
             case GizmoMode.Position:
-                SaveOriginalPositions(placement.SelectedClickableAssets);
-                SaveOriginalBoxBounds(placement.SelectedAssets);
+                SaveOriginalPositions(placement.SelectedMovableTargets);
+                SaveOriginalBoxBounds(placement.SelectedBoxBoundTargets);
                 break;
             case GizmoMode.Rotation:
-                SaveOriginalRotations(placement.SelectedRotatableAssets);
-                SaveOriginalCameraOrientations(placement.SelectedCameras);
+                SaveOriginalRotations(placement.SelectedRotatableTargets);
+                SaveOriginalCameraOrientations(placement.SelectedCameraTargets);
                 break;
             case GizmoMode.Scale:
-                SaveOriginalBoxBounds(placement.SelectedAssets);
-                SaveOriginalScales(placement.SelectedScalableAssets);
+                SaveOriginalBoxBounds(placement.SelectedBoxBoundTargets);
+                SaveOriginalScales(placement.SelectedScalableTargets);
                 break;
             case GizmoMode.PositionLocal:
                 if (gizmo is BoxTrigPositionGizmo)
-                    SaveOriginalBoxBounds(placement.SelectedAssets);
+                    SaveOriginalBoxBounds(placement.SelectedBoxBoundTargets);
                 else
-                    SaveOriginalPositions(placement.SelectedClickableAssets);
+                    SaveOriginalPositions(placement.SelectedMovableTargets);
                 break;
             default:
                 return;
@@ -87,7 +92,7 @@ public sealed class GizmoDragSession
         IsActive = true;
         HasAppliedMovement = false;
 
-        CaptureDragDependentAssets(collectDependentAssets, getArchiveSessions);
+        CaptureDragDependentHosts(collectDependentHosts, getArchiveSessions);
     }
 
     public void MarkMovementApplied()
@@ -98,11 +103,11 @@ public sealed class GizmoDragSession
 
     public void RefreshDependentTransforms(IRenderContext renderContext)
     {
-        if (renderContext == null || dragDependentAssets.Count == 0)
+        if (renderContext == null || dragDependentHosts.Count == 0)
             return;
 
-        for (int i = 0; i < dragDependentAssets.Count; i++)
-            renderContext.CalculateTransformation(dragDependentAssets[i]);
+        for (int i = 0; i < dragDependentHosts.Count; i++)
+            renderContext.CalculateTransformation(dragDependentHosts[i]);
     }
 
     public void Finish(
@@ -134,7 +139,7 @@ public sealed class GizmoDragSession
             return;
         }
 
-        var movedAssets = CollectMovedAssets(mode, selectedGizmo);
+        var movedHosts = CollectMovedHosts(mode, selectedGizmo);
         var sessions = getArchiveSessions?.Invoke();
         List<IArchiveSession> affectedArchives = sessions != null
             ? sessions.Where(s => s != null && s.HasSelectedAssets).ToList()
@@ -149,10 +154,10 @@ public sealed class GizmoDragSession
                 beganCount++;
             }
 
-            if (movedAssets.Count > 0)
+            if (movedHosts.Count > 0)
             {
                 for (int i = 0; i < affectedArchives.Count; i++)
-                    affectedArchives[i].CommitAssetPropertyChanges(movedAssets, false);
+                    affectedArchives[i].CommitAssetPropertyChanges(movedHosts, false);
 
                 RefreshDependentTransforms(renderContext);
             }
@@ -166,153 +171,145 @@ public sealed class GizmoDragSession
         }
     }
 
-    private List<Asset> CollectMovedAssets(GizmoMode mode, GizmoBase selectedGizmo)
+    private List<AssetHost> CollectMovedHosts(GizmoMode mode, GizmoBase selectedGizmo)
     {
-        var movedAssets = new List<Asset>();
+        var movedHosts = new List<AssetHost>();
         if (selectedGizmo == null)
-            return movedAssets;
+            return movedHosts;
 
         switch (mode)
         {
             case GizmoMode.Position:
                 for (int i = 0; i < currentlyMoving.Count; i++)
-                    movedAssets.Add((Asset)currentlyMoving[i]);
+                    movedHosts.Add(currentlyMoving[i].Host);
                 break;
             case GizmoMode.PositionLocal:
                 if (selectedGizmo is BoxTrigPositionGizmo)
                 {
                     for (int i = 0; i < currentlyMovingBoxes.Count; i++)
-                        movedAssets.Add(currentlyMovingBoxes[i]);
+                        movedHosts.Add(currentlyMovingBoxes[i].Host);
                 }
                 else
                 {
                     for (int i = 0; i < currentlyMoving.Count; i++)
-                        movedAssets.Add((Asset)currentlyMoving[i]);
+                        movedHosts.Add(currentlyMoving[i].Host);
                 }
                 break;
             case GizmoMode.Rotation:
                 for (int i = 0; i < currentlyRotating.Count; i++)
-                    movedAssets.Add((Asset)currentlyRotating[i]);
+                    movedHosts.Add(currentlyRotating[i].Host);
                 for (int i = 0; i < currentlyRotatingCameras.Count; i++)
-                    movedAssets.Add(currentlyRotatingCameras[i]);
+                    movedHosts.Add(currentlyRotatingCameras[i].Host);
                 break;
             case GizmoMode.Scale:
                 for (int i = 0; i < currentlyScaling.Count; i++)
-                    movedAssets.Add((Asset)currentlyScaling[i]);
+                    movedHosts.Add(currentlyScaling[i].Host);
                 for (int i = 0; i < currentlyMovingBoxes.Count; i++)
-                    movedAssets.Add(currentlyMovingBoxes[i]);
+                    movedHosts.Add(currentlyMovingBoxes[i].Host);
                 break;
         }
 
-        return movedAssets;
+        return movedHosts;
     }
 
-    private void SaveOriginalPositions(IReadOnlyList<IPositionableAsset> clickableAssets)
+    private void SaveOriginalPositions(IReadOnlyList<IAssetTransformAdapter> movableTargets)
     {
         currentlyMoving.Clear();
-        for (int i = 0; i < clickableAssets.Count; i++)
+        for (int i = 0; i < movableTargets.Count; i++)
         {
-            var asset = clickableAssets[i];
-            if (!GizmoPlacementCalculator.CanUsePositionGizmo(asset))
+            var target = movableTargets[i];
+            if (!target.CanMove)
                 continue;
-            currentlyMoving.Add(asset);
-            originalPositions[((Asset)asset).assetID] = new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ);
+            currentlyMoving.Add(target);
+            originalPositions[target.AssetID] = target.Position;
         }
     }
 
-    private void SaveOriginalRotations(IReadOnlyList<IRotatableAsset> rotatableAssets)
+    private void SaveOriginalRotations(IReadOnlyList<IAssetTransformAdapter> rotatableTargets)
     {
         currentlyRotating.Clear();
-        for (int i = 0; i < rotatableAssets.Count; i++)
+        for (int i = 0; i < rotatableTargets.Count; i++)
         {
-            var asset = rotatableAssets[i];
-            currentlyRotating.Add(asset);
-            originalPositions[((Asset)asset).assetID] = new Vector3(asset.Yaw, asset.Pitch, asset.Roll);
+            var target = rotatableTargets[i];
+            currentlyRotating.Add(target);
+            originalPositions[target.AssetID] = target.RotationEulerDegrees;
         }
     }
 
-    private void SaveOriginalScales(IReadOnlyList<IScalableAsset> scalableAssets)
+    private void SaveOriginalScales(IReadOnlyList<IAssetTransformAdapter> scalableTargets)
     {
         currentlyScaling.Clear();
-        for (int i = 0; i < scalableAssets.Count; i++)
+        for (int i = 0; i < scalableTargets.Count; i++)
         {
-            var asset = scalableAssets[i];
-            if (!GizmoPlacementCalculator.CanUseScaleGizmo(asset) || currentlyMovingBoxes.Contains((Asset)asset))
+            var target = scalableTargets[i];
+            if (!target.CanScale || target.HasBoxBounds)
                 continue;
-            currentlyScaling.Add(asset);
-            originalPositions[((Asset)asset).assetID] = new Vector3(asset.ScaleX, asset.ScaleY, asset.ScaleZ);
+            currentlyScaling.Add(target);
+            originalPositions[target.AssetID] = target.Scale;
         }
     }
 
-    private void SaveOriginalBoxBounds(IReadOnlyList<Asset> assets)
+    private void SaveOriginalBoxBounds(IReadOnlyList<IAssetTransformAdapter> boxTargets)
     {
         currentlyMovingBoxes.Clear();
-        for (int i = 0; i < assets.Count; i++)
+        for (int i = 0; i < boxTargets.Count; i++)
         {
-            var asset = assets[i];
-            if (asset is AssetTRIG { Shape: TriggerShape.Box } trig)
-            {
-                currentlyMovingBoxes.Add(asset);
-                originalBoxBounds[asset.assetID] = (
-                    new Vector3(trig.MaximumX, trig.MaximumY, trig.MaximumZ),
-                    new Vector3(trig.MinimumX, trig.MinimumY, trig.MinimumZ));
-            }
-            else if (asset is AssetVOLU { VolumeShape: VolumeBox box })
-            {
-                currentlyMovingBoxes.Add(asset);
-                originalBoxBounds[asset.assetID] = (
-                    new Vector3(box.MaximumX, box.MaximumY, box.MaximumZ),
-                    new Vector3(box.MinimumX, box.MinimumY, box.MinimumZ));
-            }
+            var target = boxTargets[i];
+            if (!target.HasBoxBounds)
+                continue;
+
+            currentlyMovingBoxes.Add(target);
+            var (min, max) = target.BoxBounds;
+            originalBoxBounds[target.AssetID] = (max, min);
         }
     }
 
-    private void SaveOriginalCameraOrientations(IReadOnlyList<AssetCAM> cameras)
+    private void SaveOriginalCameraOrientations(IReadOnlyList<IAssetTransformAdapter> cameraTargets)
     {
         currentlyRotatingCameras.Clear();
-        for (int i = 0; i < cameras.Count; i++)
+        for (int i = 0; i < cameraTargets.Count; i++)
         {
-            var cam = cameras[i];
+            var cam = cameraTargets[i];
             currentlyRotatingCameras.Add(cam);
-            originalCameraOrientations[cam.assetID] = cam.GetCameraOrientation();
+            originalCameraOrientations[cam.AssetID] = cam.GetCameraOrientation();
         }
     }
 
-    private void CaptureDragDependentAssets(
-        Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<Asset>> collectDependentAssets,
+    private void CaptureDragDependentHosts(
+        Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<AssetHost>> collectDependentHosts,
         Func<IEnumerable<IArchiveSession>> getArchiveSessions)
     {
-        dragDependentAssets.Clear();
+        dragDependentHosts.Clear();
         dragMovedAssetIDs.Clear();
         dragMovedMarkerIDs.Clear();
 
-        void TrackAsset(Asset asset)
+        void TrackTarget(IAssetTransformAdapter target)
         {
-            if (asset is IPositionableAsset)
+            if (target.IsPositionable)
             {
-                dragMovedAssetIDs.Add(asset.assetID);
-                if (asset is AssetMRKR)
-                    dragMovedMarkerIDs.Add(asset.assetID);
+                dragMovedAssetIDs.Add(target.AssetID);
+                if (target.IsMarker)
+                    dragMovedMarkerIDs.Add(target.AssetID);
             }
         }
 
         for (int i = 0; i < currentlyMoving.Count; i++)
-            TrackAsset((Asset)currentlyMoving[i]);
+            TrackTarget(currentlyMoving[i]);
         for (int i = 0; i < currentlyRotating.Count; i++)
-            TrackAsset((Asset)currentlyRotating[i]);
+            TrackTarget(currentlyRotating[i]);
         for (int i = 0; i < currentlyScaling.Count; i++)
-            TrackAsset((Asset)currentlyScaling[i]);
+            TrackTarget(currentlyScaling[i]);
         for (int i = 0; i < currentlyMovingBoxes.Count; i++)
-            TrackAsset(currentlyMovingBoxes[i]);
+            TrackTarget(currentlyMovingBoxes[i]);
         for (int i = 0; i < currentlyRotatingCameras.Count; i++)
-            TrackAsset(currentlyRotatingCameras[i]);
+            TrackTarget(currentlyRotatingCameras[i]);
 
         if (dragMovedAssetIDs.Count == 0)
             return;
 
-        if (collectDependentAssets != null)
+        if (collectDependentHosts != null)
         {
-            collectDependentAssets(dragMovedAssetIDs, dragMovedMarkerIDs, dragDependentAssets);
+            collectDependentHosts(dragMovedAssetIDs, dragMovedMarkerIDs, dragDependentHosts);
             return;
         }
 
@@ -321,7 +318,7 @@ public sealed class GizmoDragSession
             return;
 
         foreach (var session in sessions)
-            session?.CollectReferencedTransformAssets(dragMovedAssetIDs, dragMovedMarkerIDs, dragDependentAssets);
+            session?.CollectReferencedTransformHosts(dragMovedAssetIDs, dragMovedMarkerIDs, dragDependentHosts);
     }
 
     private void ClearCaches()
@@ -334,7 +331,7 @@ public sealed class GizmoDragSession
         currentlyMovingBoxes.Clear();
         originalCameraOrientations.Clear();
         currentlyRotatingCameras.Clear();
-        dragDependentAssets.Clear();
+        dragDependentHosts.Clear();
         dragMovedAssetIDs.Clear();
         dragMovedMarkerIDs.Clear();
     }

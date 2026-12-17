@@ -1,15 +1,17 @@
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace IndustrialPark.Gizmos;
 
 public class GizmoManager
 {
-    private readonly Func<IEnumerable<Asset>> getSelectedAssets;
-    private readonly Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<Asset>> collectDependentAssets;
+    private readonly Func<IEnumerable<AssetHost>> getSelectedHosts;
+    private readonly Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<AssetHost>> collectDependentHosts;
     private readonly IRenderContext renderContext;
     private readonly Func<IEnumerable<IArchiveSession>> getArchiveSessions;
 
@@ -38,6 +40,7 @@ public class GizmoManager
     public bool SkipGizmos { get; set; } = false;
     public bool RotationGizmoLocalAxis { get; set; } = true;
     public bool IsMovingGizmo => dragSession.IsActive;
+    public IReadOnlyList<AssetHost> DragDependentHosts => dragSession.DragDependentHosts;
     public IReadOnlyList<Asset> DragDependentAssets => dragSession.DragDependentAssets;
 
     public Vector3 Grid
@@ -53,18 +56,19 @@ public class GizmoManager
     }
 
     public GizmoManager(
-        Func<IEnumerable<Asset>> getSelectedAssets,
+        Func<IEnumerable<AssetHost>> getSelectedHosts,
         Vector3? grid = null,
-        Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<Asset>> collectDependentAssets = null,
+        Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<AssetHost>> collectDependentHosts = null,
         IRenderContext renderContext = null,
-        Func<IEnumerable<IArchiveSession>> getArchiveSessions = null)
+        Func<IEnumerable<IArchiveSession>> getArchiveSessions = null,
+        IAssetTransformAdapterFactory transformAdapterFactory = null)
     {
-        this.getSelectedAssets = getSelectedAssets;
-        this.collectDependentAssets = collectDependentAssets;
+        this.getSelectedHosts = getSelectedHosts;
+        this.collectDependentHosts = collectDependentHosts;
         this.renderContext = renderContext;
         this.getArchiveSessions = getArchiveSessions;
 
-        placementCalculator = new GizmoPlacementCalculator(renderContext);
+        placementCalculator = new GizmoPlacementCalculator(renderContext, transformAdapterFactory);
         dragSession = new GizmoDragSession();
         transformEngine = new GizmoTransformEngine();
         batchRenderer = new GizmoBatchRenderer();
@@ -73,9 +77,38 @@ public class GizmoManager
         Grid = grid ?? Vector3.One;
     }
 
+    public GizmoManager(
+        Func<IEnumerable<Asset>> getSelectedAssets,
+        Vector3? grid = null,
+        Action<IReadOnlySet<uint>, IReadOnlySet<uint>, ICollection<Asset>> collectDependentAssets = null,
+        IRenderContext renderContext = null,
+        Func<IEnumerable<IArchiveSession>> getArchiveSessions = null)
+        : this(
+            getSelectedHosts: getSelectedAssets == null
+                ? null
+                : () => getSelectedAssets()?.Where(a => a != null).Select(a => AssetHost.FromLegacy(a, Platform.GameCube, a.alignment)),
+            grid: grid,
+            collectDependentHosts: collectDependentAssets == null
+                ? null
+                : (movedIds, markerIds, hostDest) =>
+                {
+                    var legacyDest = new List<Asset>();
+                    collectDependentAssets(movedIds, markerIds, legacyDest);
+                    for (int i = 0; i < legacyDest.Count; i++)
+                    {
+                        var asset = legacyDest[i];
+                        if (asset != null)
+                            hostDest.Add(AssetHost.FromLegacy(asset, Platform.GameCube, asset.alignment));
+                    }
+                },
+            renderContext: renderContext,
+            getArchiveSessions: getArchiveSessions)
+    {
+    }
+
     public void RefreshSelectedAssets()
     {
-        placementCalculator.RefreshSelectedAssets(getSelectedAssets?.Invoke());
+        placementCalculator.RefreshSelectedHosts(getSelectedHosts?.Invoke());
     }
 
     public void RenderGizmos(SharpRenderer renderer)
@@ -98,7 +131,7 @@ public class GizmoManager
         var candidates = placementCalculator.GetSelectableGizmos(CurrentGizmoMode);
         var intersected = GizmoPlacementCalculator.GetIntersectedGizmo(candidates, r);
         if (intersected != null)
-            dragSession.Begin(CurrentGizmoMode, intersected, placementCalculator, collectDependentAssets, getArchiveSessions);
+            dragSession.Begin(CurrentGizmoMode, intersected, placementCalculator, collectDependentHosts, getArchiveSessions);
     }
 
     public void FinishGizmoMovement()

@@ -1,7 +1,10 @@
+using EvilHop.Assets;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
 using System.Collections.Generic;
+using Asset = IndustrialPark.Assets.Asset;
 
 namespace IndustrialPark.Gizmos;
 
@@ -76,6 +79,48 @@ public static class GizmoTransformMath
             {
                 if (movedMarkerIDs.Contains(teleport.Marker))
                     destination.Add(teleport);
+            }
+        }
+    }
+
+    public static void CollectReferencedTransformHosts(
+        IEnumerable<AssetHost> hosts,
+        IReadOnlySet<uint> movedAssetIDs,
+        IReadOnlySet<uint> movedMarkerIDs,
+        ICollection<AssetHost> destination)
+    {
+        if (hosts == null || destination == null || movedAssetIDs == null || movedAssetIDs.Count == 0)
+            return;
+
+        bool hasMovedMarkers = movedMarkerIDs != null && movedMarkerIDs.Count > 0;
+
+        foreach (var host in hosts)
+        {
+            if (host == null)
+                continue;
+
+            if (host.IsEvilHopBacked)
+            {
+                if (host.EvilHopAsset is SoundFXAsset evilSfx)
+                {
+                    if (evilSfx.Positional && evilSfx.PlayFromEntity && movedAssetIDs.Contains(evilSfx.AttachId.Value))
+                        destination.Add(host);
+                }
+                else if (hasMovedMarkers && host.EvilHopAsset is TeleportDynamicAsset evilTeleport)
+                {
+                    if (movedMarkerIDs.Contains(evilTeleport.MarkerId.Value))
+                        destination.Add(host);
+                }
+            }
+            else if (host.LegacyAsset is AssetSFX sfx)
+            {
+                if (sfx.UseAttach && movedAssetIDs.Contains(sfx.Attach))
+                    destination.Add(host);
+            }
+            else if (hasMovedMarkers && host.LegacyAsset is DynaGObjectTeleport teleport)
+            {
+                if (movedMarkerIDs.Contains(teleport.Marker))
+                    destination.Add(host);
             }
         }
     }
