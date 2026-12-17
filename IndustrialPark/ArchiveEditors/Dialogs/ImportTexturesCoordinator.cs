@@ -168,7 +168,7 @@ namespace IndustrialPark.ArchiveEditors
                     }
 
                     string assetName = BuildTextureAssetName(filePath, appendRw3);
-                    result.Add(new AssetRecord(assetName, AssetType.Texture, AssetService.AssetFlagsFromAssetType(AssetType.Texture), data, game, platform));
+                    result.Add(new AssetRecord(assetName, AssetType.Texture, AssetService.AssetFlagsFromAssetType(AssetType.Texture, game, platform), data, game, platform));
                 }
                 else
                 {

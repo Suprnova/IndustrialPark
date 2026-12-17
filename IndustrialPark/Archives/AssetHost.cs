@@ -325,12 +325,24 @@ public sealed class AssetHost : INotifyPropertyChanged
         ArgumentNullException.ThrowIfNull(evilHopAsset);
 
         var kind = assetKindOverride ?? ResolveAssetKind(evilHopAsset);
-        var resolvedFlags = flags ?? evilHopAsset.Physical.Flags;
+        AssetFlags resolvedFlags;
+        if (flags.HasValue)
+        {
+            resolvedFlags = flags.Value;
+            evilHopAsset.Physical.Flags = resolvedFlags;
+        }
+        else if (evilHopAsset.Physical.Flags != AssetFlags.None)
+        {
+            resolvedFlags = evilHopAsset.Physical.Flags;
+        }
+        else
+        {
+            resolvedFlags = AssetService.AssetFlagsFromAssetType(kind, game, platform);
+            evilHopAsset.Physical.Flags = resolvedFlags;
+        }
         var resolvedChecksum = checksum ?? unchecked((int)evilHopAsset.Physical.Checksum);
         var resolvedAlignment = alignment ?? evilHopAsset.Physical.Alignment;
 
-        if (flags.HasValue)
-            evilHopAsset.Physical.Flags = resolvedFlags;
         if (checksum.HasValue)
             evilHopAsset.Physical.Checksum = unchecked((uint)resolvedChecksum);
 

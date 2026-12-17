@@ -10,10 +10,19 @@ namespace IndustrialPark.ArchiveEditors
     public partial class AddMultipleAssets : Form
     {
         private const string CustomOptionLabel = "Custom";
+        private readonly GameVersion game;
+        private readonly Platform platform;
         private readonly int normalClientHeight;
 
-        public AddMultipleAssets()
+        public AddMultipleAssets() : this(GameVersion.BFBB, Platform.GameCube)
         {
+        }
+
+        public AddMultipleAssets(GameVersion game, Platform platform)
+        {
+            this.game = game;
+            this.platform = platform;
+
             InitializeComponent();
 
             comboBoxAssetTypes.Items.AddRange(Enum.GetValues<AssetType>().OrderBy(f => f.ToString()).Cast<object>().ToArray());
@@ -113,7 +122,7 @@ namespace IndustrialPark.ArchiveEditors
             {
                 state.SetAssetType(selectedType);
                 isCustomType = false;
-                assetFlags = AssetService.AssetFlagsFromAssetType(selectedType);
+                assetFlags = AssetService.AssetFlagsFromAssetType(selectedType, game, platform);
             }
             else
             {
@@ -167,7 +176,7 @@ namespace IndustrialPark.ArchiveEditors
 
         public static (List<AssetRecord> Records, bool overwrite) GetAssets(GameVersion game, Platform platform)
         {
-            using AddMultipleAssets a = new AddMultipleAssets();
+            using AddMultipleAssets a = new AddMultipleAssets(game, platform);
             DialogResult d = a.ShowDialog();
             if (d == DialogResult.OK)
             {
