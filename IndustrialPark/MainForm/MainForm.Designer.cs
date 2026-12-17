@@ -1,4 +1,4 @@
-﻿using System.Windows.Forms;
+using System.Windows.Forms;
 
 namespace IndustrialPark
 {
@@ -15,9 +15,10 @@ namespace IndustrialPark
         /// <param name="disposing">true se for necessário descartar os recursos gerenciados; caso contrário, false.</param>
         protected override void Dispose(bool disposing)
         {
-            if (disposing && (components != null))
+            if (disposing)
             {
-                components.Dispose();
+                StopAndDisposeRenderer();
+                components?.Dispose();
             }
             base.Dispose(disposing);
         }

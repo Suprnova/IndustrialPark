@@ -274,81 +274,93 @@ public class SharpDevice : IDisposable
     /// <summary>
     /// Create and Resize all items
     /// </summary>
-    public void Resize()
+    public DxgiDeviceLossKind Resize()
     {
         if (Control.Width <= 0 || Control.Height <= 0)
-            return;
+            return DxgiDeviceLossKind.None;
 
+        try
+        {
 #if DEBUG
-        Font.Release();
+            Font.Release();
 #endif
-        // Dispose all previous allocated resources
-        Utilities.Dispose(ref _backbufferView);
-        Utilities.Dispose(ref _zbufferView);
-        Utilities.Dispose(ref _selectionMaskView);
-        Utilities.Dispose(ref _selectionMaskResourceView);
+            // Dispose all previous allocated resources
+            Utilities.Dispose(ref _backbufferView);
+            Utilities.Dispose(ref _zbufferView);
+            Utilities.Dispose(ref _selectionMaskView);
+            Utilities.Dispose(ref _selectionMaskResourceView);
 
-        // Resize the backbuffer
-        SwapChain.ResizeBuffers(1, Control.Width, Control.Height, Format.R8G8B8A8_UNorm, SwapChainFlags.None);
+            // Resize the backbuffer
+            SwapChain.ResizeBuffers(1, Control.Width, Control.Height, Format.R8G8B8A8_UNorm, SwapChainFlags.None);
 
-        // Get the backbuffer from the swapchain
-        var _backBufferTexture = SwapChain.GetBackBuffer<Texture2D>(0);
+            // Get the backbuffer from the swapchain
+            var _backBufferTexture = SwapChain.GetBackBuffer<Texture2D>(0);
 
-        // update font
+            // update font
 #if DEBUG
-        Font.UpdateResources(_backBufferTexture);
+            Font.UpdateResources(_backBufferTexture);
 #endif
 
-        // Backbuffer
-        _backbufferView = new RenderTargetView(Device, _backBufferTexture);
-        _backBufferTexture.Dispose();
+            // Backbuffer
+            _backbufferView = new RenderTargetView(Device, _backBufferTexture);
+            _backBufferTexture.Dispose();
 
-        // Depth buffer
+            // Depth buffer
 
-        // Create a descriptor for the depth/stencil buffer.
-        // Allocate a 2-D surface as the depth/stencil buffer.
-        // Create a DepthStencil view on this surface to use on bind.
-        using (var depthBuffer = new Texture2D(Device, new Texture2DDescription
-        {
-            Format = currentMode ? Format.D32_Float : Format.D16_UNorm,
-            ArraySize = 1,
-            MipLevels = 1,
-            Width = Control.Width,
-            Height = Control.Height,
-            SampleDescription = new SampleDescription(1, 0),
-            BindFlags = BindFlags.DepthStencil
-        }))
-        {
-            // Create the view for binding to the device.
-            _zbufferView = new DepthStencilView(Device, depthBuffer,
-                new DepthStencilViewDescription()
-                {
-                    Format = currentMode ? Format.D32_Float : Format.D16_UNorm,
-                    Dimension = DepthStencilViewDimension.Texture2D
-                });
+            // Create a descriptor for the depth/stencil buffer.
+            // Allocate a 2-D surface as the depth/stencil buffer.
+            // Create a DepthStencil view on this surface to use on bind.
+            using (var depthBuffer = new Texture2D(Device, new Texture2DDescription
+            {
+                Format = currentMode ? Format.D32_Float : Format.D16_UNorm,
+                ArraySize = 1,
+                MipLevels = 1,
+                Width = Control.Width,
+                Height = Control.Height,
+                SampleDescription = new SampleDescription(1, 0),
+                BindFlags = BindFlags.DepthStencil
+            }))
+            {
+                // Create the view for binding to the device.
+                _zbufferView = new DepthStencilView(Device, depthBuffer,
+                    new DepthStencilViewDescription()
+                    {
+                        Format = currentMode ? Format.D32_Float : Format.D16_UNorm,
+                        Dimension = DepthStencilViewDimension.Texture2D
+                    });
+            }
+
+            // Selection mask
+            using (var selectionMaskTexture = new Texture2D(Device, new Texture2DDescription
+            {
+                Format = Format.R8G8B8A8_UNorm,
+                ArraySize = 1,
+                MipLevels = 1,
+                Width = Control.Width,
+                Height = Control.Height,
+                SampleDescription = new SampleDescription(1, 0),
+                BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource
+            }))
+            {
+                _selectionMaskView = new RenderTargetView(Device, selectionMaskTexture);
+                _selectionMaskResourceView = new ShaderResourceView(Device, selectionMaskTexture);
+            }
+
+            SetDefaultTargers();
+
+            // End resize
+            MustResize = false;
+            InvalidatePipelineStateCache();
+            return DxgiDeviceLossKind.None;
         }
+        catch (SharpDXException ex)
+        {
+            DxgiDeviceLossKind loss = RenderLoopPolicy.ClassifyDeviceLoss(ex);
+            if (loss != DxgiDeviceLossKind.None)
+                return loss;
 
-        // Selection mask
-        using (var selectionMaskTexture = new Texture2D(Device, new Texture2DDescription
-        {
-            Format = Format.R8G8B8A8_UNorm,
-            ArraySize = 1,
-            MipLevels = 1,
-            Width = Control.Width,
-            Height = Control.Height,
-            SampleDescription = new SampleDescription(1, 0),
-            BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource
-        }))
-        {
-            _selectionMaskView = new RenderTargetView(Device, selectionMaskTexture);
-            _selectionMaskResourceView = new ShaderResourceView(Device, selectionMaskTexture);
+            throw;
         }
-
-        SetDefaultTargers();
-
-        // End resize
-        MustResize = false;
-        InvalidatePipelineStateCache();
     }
 
     /// <summary>
@@ -440,9 +452,31 @@ public class SharpDevice : IDisposable
     /// <summary>
     /// Present scene to screen
     /// </summary>
-    public void Present()
+    public PresentOutcome Present() => PresentInternal(_vSync, PresentFlags.None);
+
+    /// <summary>
+    /// Probe whether an occluded swap chain can resume presenting without rendering a frame.
+    /// </summary>
+    public PresentOutcome TestPresent() => PresentInternal(0, PresentFlags.Test);
+
+    private PresentOutcome PresentInternal(int syncInterval, PresentFlags flags)
     {
-        SwapChain.Present(_vSync, PresentFlags.UseDuration);
+        if (_disposed || _swapchain == null)
+            return PresentOutcome.Error;
+
+        try
+        {
+            Result result = _swapchain.TryPresent(syncInterval, flags);
+            return RenderLoopPolicy.ClassifyPresentResult(result);
+        }
+        catch (SharpDXException ex)
+        {
+            PresentOutcome outcome = RenderLoopPolicy.ClassifyPresentException(ex);
+            if (outcome == PresentOutcome.DeviceRemoved || outcome == PresentOutcome.DeviceReset)
+                return outcome;
+
+            throw;
+        }
     }
 
     /// <summary>
@@ -941,10 +975,10 @@ public class SharpDevice : IDisposable
 
     public bool currentMode { get; private set; } = true;
 
-    public void SetGraphicsMode(bool value)
+    public DxgiDeviceLossKind SetGraphicsMode(bool value)
     {
         currentMode = value;
-        Resize();
+        return Resize();
     }
 
     private int _vSync = 1;
