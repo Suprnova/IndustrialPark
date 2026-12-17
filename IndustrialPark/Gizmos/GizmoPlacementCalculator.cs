@@ -23,6 +23,19 @@ public sealed class GizmoPlacementCalculator
     private readonly List<IAssetTransformAdapter> selectedCameraTargets = [];
     private readonly List<IAssetTransformAdapter> selectedBoxBoundTargets = [];
 
+    private GizmoBase[] activeGizmos;
+    private GizmoMode activeMode = GizmoMode.None;
+    private int selectionVersion;
+    private bool hasCachedPlacement;
+    private GizmoMode cachedMode = GizmoMode.None;
+    private Vector3 cachedCameraPosition;
+    private int cachedSelectionVersion = -1;
+    private bool cachedSortByCameraDistance = true;
+    private IAssetTransformAdapter cachedScaleTarget;
+    private bool cachedScaleWasBox;
+    private Vector3 cachedScalePosition;
+    private Matrix cachedScaleRotation;
+
     public IReadOnlyList<AssetHost> SelectedHosts => selectedHosts;
     public IReadOnlyList<IAssetTransformAdapter> SelectedTargets => selectedTargets;
     public IReadOnlyList<IAssetTransformAdapter> SelectedMovableTargets => selectedMovableTargets;
@@ -99,6 +112,9 @@ public sealed class GizmoPlacementCalculator
         selectedScalableTargets.Clear();
         selectedCameraTargets.Clear();
         selectedBoxBoundTargets.Clear();
+        selectionVersion++;
+        hasCachedPlacement = false;
+        cachedScaleTarget = null;
 
         if (hosts == null)
             return;
@@ -142,33 +158,73 @@ public sealed class GizmoPlacementCalculator
             .Select(a => AssetHost.FromLegacy(a, Platform.GameCube, a.alignment)));
     }
 
-    public GizmoBase[] UpdateActiveGizmos(GizmoMode mode, Vector3 cameraPosition, out bool sortByCameraDistance)
+    public void ClearActiveGizmos()
     {
-        sortByCameraDistance = true;
-
-        switch (mode)
-        {
-            case GizmoMode.Position:
-                return UpdatePositionGizmos(cameraPosition);
-            case GizmoMode.Rotation:
-                return UpdateRotationGizmos(cameraPosition, out sortByCameraDistance);
-            case GizmoMode.Scale:
-                return UpdateScaleGizmos(cameraPosition);
-            case GizmoMode.PositionLocal:
-                return UpdatePositionLocalGizmos(cameraPosition);
-            default:
-                return null;
-        }
+        activeGizmos = null;
+        activeMode = GizmoMode.None;
+        IsTriggerGizmo = false;
+        hasCachedPlacement = false;
+        cachedScaleTarget = null;
     }
 
-    public GizmoBase[] GetSelectableGizmos(GizmoMode mode) => mode switch
+    public void InvalidatePlacementCache()
     {
-        GizmoMode.Position => positionGizmos,
-        GizmoMode.Rotation => rotationGizmos,
-        GizmoMode.Scale => scaleGizmos,
-        GizmoMode.PositionLocal => IsTriggerGizmo ? triggerPositionGizmos : positionGizmos,
-        _ => null
-    };
+        hasCachedPlacement = false;
+        cachedScaleTarget = null;
+    }
+
+    public GizmoBase[] UpdateActiveGizmos(GizmoMode mode, Vector3 cameraPosition, out bool sortByCameraDistance)
+    {
+        if (hasCachedPlacement &&
+            mode == cachedMode &&
+            cameraPosition == cachedCameraPosition &&
+            selectionVersion == cachedSelectionVersion &&
+            (mode != GizmoMode.Scale || IsScaleCacheStillValid()))
+        {
+            sortByCameraDistance = cachedSortByCameraDistance;
+            return activeGizmos;
+        }
+
+        sortByCameraDistance = true;
+        GizmoBase[] result = mode switch
+        {
+            GizmoMode.Position => UpdatePositionGizmos(cameraPosition),
+            GizmoMode.Rotation => UpdateRotationGizmos(cameraPosition, out sortByCameraDistance),
+            GizmoMode.Scale => UpdateScaleGizmos(cameraPosition),
+            GizmoMode.PositionLocal => UpdatePositionLocalGizmos(cameraPosition),
+            _ => null
+        };
+
+        if (result == null)
+        {
+            activeGizmos = null;
+            activeMode = GizmoMode.None;
+            IsTriggerGizmo = false;
+        }
+        else
+        {
+            activeGizmos = result;
+            activeMode = mode;
+            if (mode is GizmoMode.Position or GizmoMode.Rotation)
+                IsTriggerGizmo = false;
+        }
+
+        cachedMode = mode;
+        cachedCameraPosition = cameraPosition;
+        cachedSelectionVersion = selectionVersion;
+        cachedSortByCameraDistance = sortByCameraDistance;
+        hasCachedPlacement = true;
+
+        return activeGizmos;
+    }
+
+    public GizmoBase[] GetSelectableGizmos(GizmoMode mode)
+    {
+        if (activeGizmos == null || activeMode != mode)
+            return [];
+
+        return activeGizmos;
+    }
 
     public static GizmoBase GetIntersectedGizmo(GizmoBase[] gizmos, Ray ray)
     {
@@ -176,7 +232,7 @@ public sealed class GizmoPlacementCalculator
             return null;
 
         GizmoBase result = null;
-        float dist = 10000f;
+        float dist = float.PositiveInfinity;
         for (int i = 0; i < gizmos.Length; i++)
         {
             var gizmo = gizmos[i];
@@ -273,9 +329,42 @@ public sealed class GizmoPlacementCalculator
         return rotationGizmos;
     }
 
+    private bool IsScaleCacheStillValid()
+    {
+        if (cachedScaleTarget == null)
+        {
+            for (int i = 0; i < selectedTargets.Count; i++)
+            {
+                var target = selectedTargets[i];
+                if (target.HasBoxBounds || target.CanScale)
+                    return false;
+            }
+            return true;
+        }
+
+        if (cachedScaleTarget.HasBoxBounds != cachedScaleWasBox)
+            return false;
+
+        if (!cachedScaleWasBox && !cachedScaleTarget.CanScale)
+            return false;
+
+        Vector3 currentPosition = cachedScaleWasBox
+            ? GetAssetBoundingBox(cachedScaleTarget).Center
+            : cachedScaleTarget.GetScaleGizmoPosition();
+        if (currentPosition != cachedScalePosition)
+            return false;
+
+        Matrix currentRotation = cachedScaleWasBox || cachedScaleTarget.CanRotate
+            ? cachedScaleTarget.GetRotationMatrix()
+            : Matrix.Identity;
+        return currentRotation == cachedScaleRotation;
+    }
+
     private GizmoBase[] UpdateScaleGizmos(Vector3 cameraPosition)
     {
         IsTriggerGizmo = false;
+        cachedScaleTarget = null;
+        cachedScaleWasBox = false;
 
         // Resolve a single consistent primary target in selection order so center
         // and rotation always belong to the same entity.
@@ -288,6 +377,10 @@ public sealed class GizmoPlacementCalculator
                 IsTriggerGizmo = true;
                 Vector3 gizmoPosition = GetAssetBoundingBox(target).Center;
                 Matrix gizmoRotation = target.GetRotationMatrix();
+                cachedScaleTarget = target;
+                cachedScaleWasBox = true;
+                cachedScalePosition = gizmoPosition;
+                cachedScaleRotation = gizmoRotation;
                 float distance = Vector3.Distance(cameraPosition, gizmoPosition);
                 for (int g = 0; g < scaleGizmos.Length; g++)
                     scaleGizmos[g].SetPosition(gizmoPosition, distance, gizmoRotation);
@@ -298,6 +391,10 @@ public sealed class GizmoPlacementCalculator
             {
                 Vector3 gizmoPosition = target.GetScaleGizmoPosition();
                 Matrix gizmoRotation = target.CanRotate ? target.GetRotationMatrix() : Matrix.Identity;
+                cachedScaleTarget = target;
+                cachedScaleWasBox = false;
+                cachedScalePosition = gizmoPosition;
+                cachedScaleRotation = gizmoRotation;
                 float distance = Vector3.Distance(cameraPosition, gizmoPosition);
                 for (int g = 0; g < scaleGizmos.Length; g++)
                     scaleGizmos[g].SetPosition(gizmoPosition, distance, gizmoRotation);
