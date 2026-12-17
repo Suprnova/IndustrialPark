@@ -100,10 +100,12 @@ public class ArchiveTransformer
 
     public IEnumerable<uint> ImportHip(ArchiveContainer hip, bool forceOverwrite)
     {
-        if (Mappers.HipHopFileEnumMapper.FromHipHop(hip.Game) == null)
-            hip.Game = Mappers.HipHopFileEnumMapper.ToHipHop(session.Game);
+        if (hip.Game == null)
+            hip.Game = session.Game;
         if (Mappers.HipHopFileEnumMapper.FromHipHop(hip.Platform) == null)
             hip.Platform = Mappers.HipHopFileEnumMapper.ToHipHop(session.Platform);
+
+        var hipGame = hip.Game ?? session.Game;
 
         void RemoveAssetFromImportedLayers(uint assetID)
         {
@@ -116,7 +118,7 @@ public class ArchiveTransformer
 
         foreach (Section_AHDR AHDR in hip.DICT.ATOC.AHDRList)
         {
-            Asset asset = AssetService.ConvertHeaderToAsset(AHDR, true, out AssetError error);
+            Asset asset = AssetService.ConvertHeaderToAsset(AHDR, true, out AssetError error, hipGame);
 
             switch (asset)
             {
@@ -178,14 +180,12 @@ public class ArchiveTransformer
             assetRepository.Add(asset);
             assetIDs.Add(asset.assetID);
 
-            var hipGame = Mappers.HipHopFileEnumMapper.FromHipHop(hip.Game) ?? session.Game;
             if (asset is AssetJSP_INFO jspInfo)
                 jspInfo.JSP_AssetIDs = JSPService.GetDefaultJspAssetIds(hip.DICT, hip.DICT.LTOC.LHDRList.FindIndex(layer => layer.assetIDlist.Contains(asset.assetID)), hipGame);
         }
 
         if (!layerRepository.AutoLayers)
         {
-            var hipGame = Mappers.HipHopFileEnumMapper.FromHipHop(hip.Game) ?? session.Game;
             for (int i = 0; i < hip.DICT.LTOC.LHDRList.Count; i++)
                 if (hip.DICT.LTOC.LHDRList[i].assetIDlist.Count != 0)
                 {

@@ -21,16 +21,18 @@ namespace IndustrialPark.ArchiveEditors
         private void comboBoxAssetTypes_SelectedIndexChanged(object sender, EventArgs e)
         {
             if (comboBoxAssetTypes.SelectedIndex == 0)
-                game = GameVersion.Incredibles;
+                game = GameVersion.TSSM;
             else if (comboBoxAssetTypes.SelectedIndex == 1)
-                game = GameVersion.ROTU;
+                game = GameVersion.Incredibles;
             else if (comboBoxAssetTypes.SelectedIndex == 2)
+                game = GameVersion.ROTU;
+            else if (comboBoxAssetTypes.SelectedIndex == 3)
                 game = GameVersion.Ratatouille;
 
             buttonOK.Enabled = true;
         }
 
-        private GameVersion game = GameVersion.Incredibles;
+        private GameVersion game = GameVersion.TSSM;
 
         public static GameVersion? GetGame()
         {

@@ -40,7 +40,8 @@ namespace IndustrialPark.ArchiveEditors
 
             comboBoxGame.Items.Add("Scooby-Doo: Night Of 100 Frights");
             comboBoxGame.Items.Add("Spongebob Squarepants: Battle For Bikini Bottom");
-            comboBoxGame.Items.Add("The SpongeBob SquarePants Movie Game/The Incredibles");
+            comboBoxGame.Items.Add("The SpongeBob SquarePants Movie");
+            comboBoxGame.Items.Add("The Incredibles");
             comboBoxGame.Items.Add("Rise of the Underminer");
             comboBoxGame.Items.Add("Ratatouille Prototype");
 
@@ -70,15 +71,17 @@ namespace IndustrialPark.ArchiveEditors
                 case GameVersion.BFBB:
                     comboBoxGame.SelectedIndex = 1;
                     break;
-                case GameVersion.Incredibles:
                 case GameVersion.TSSM:
                     comboBoxGame.SelectedIndex = 2;
                     break;
-                case GameVersion.ROTU:
+                case GameVersion.Incredibles:
                     comboBoxGame.SelectedIndex = 3;
                     break;
-                case GameVersion.Ratatouille:
+                case GameVersion.ROTU:
                     comboBoxGame.SelectedIndex = 4;
+                    break;
+                case GameVersion.Ratatouille:
+                    comboBoxGame.SelectedIndex = 5;
                     break;
             }
 
@@ -123,10 +126,12 @@ namespace IndustrialPark.ArchiveEditors
             else if (comboBoxGame.SelectedIndex == 1)
                 game = GameVersion.BFBB;
             else if (comboBoxGame.SelectedIndex == 2)
-                game = GameVersion.Incredibles;
+                game = GameVersion.TSSM;
             else if (comboBoxGame.SelectedIndex == 3)
-                game = GameVersion.ROTU;
+                game = GameVersion.Incredibles;
             else if (comboBoxGame.SelectedIndex == 4)
+                game = GameVersion.ROTU;
+            else if (comboBoxGame.SelectedIndex == 5)
                 game = GameVersion.Ratatouille;
 
             if (comboBoxPlatform.SelectedIndex == 0)

@@ -343,11 +343,10 @@ public class EvilHopCodecParityTests
     private static EvilArchive CreateEmptyEvilHopArchive(GameVersion game, Platform platform)
     {
         var adapter = new EvilHopContainerAdapter();
-        var hipGame = HipHopFileEnumMapper.ToHipHop(game);
         var hipPlatform = HipHopFileEnumMapper.ToHipHop(platform);
         var pack = ArchiveService.GeneratePACK(platform, game, new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc), "parity");
         var dict = new Section_DICT();
-        var container = new ArchiveContainer(hipGame, hipPlatform, pack, dict, new Section_HIPB());
+        var container = new ArchiveContainer(game, hipPlatform, pack, dict, new Section_HIPB());
         byte[] emptyBytes = adapter.SaveToBytes(container, includeHipb: false);
 
         using var ms = new MemoryStream(emptyBytes);
@@ -364,7 +363,6 @@ public class EvilHopCodecParityTests
         Platform platform)
     {
         var adapter = new EvilHopContainerAdapter();
-        var hipGame = HipHopFileEnumMapper.ToHipHop(game);
         var hipPlatform = HipHopFileEnumMapper.ToHipHop(platform);
         var pack = ArchiveService.GeneratePACK(platform, game, new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc), "parity");
         var dict = new Section_DICT();
@@ -378,7 +376,7 @@ public class EvilHopCodecParityTests
             LDBG = new Section_LDBG(-1)
         });
 
-        var container = new ArchiveContainer(hipGame, hipPlatform, pack, dict, new Section_HIPB());
+        var container = new ArchiveContainer(game, hipPlatform, pack, dict, new Section_HIPB());
         return adapter.SaveToBytes(container, includeHipb: false);
     }
 
