@@ -7,6 +7,8 @@ using IndustrialPark.Archives.Container;
 using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
 using IndustrialPark.Randomizer;
+using RenderWareFile;
+using RenderWareFile.Sections;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -262,7 +264,15 @@ public class AssetSessionLifecycleTests : IDisposable
             archive.RenameLayer(texLayer, "Textures");
             archive.RenameLayer(defLayer, "Objects");
 
-            var jspRecord = new AssetRecord("level_part0", AssetType.JSP, AssetFlags.SourceFile, [0x01, 0x02, 0x03, 0x04], GameVersion.BFBB, Platform.GameCube);
+            var clump = new Clump_0010(
+                new FrameList_000E(Array.Empty<Frame>(), Array.Empty<Extension_0003>()),
+                new GeometryList_001A(Array.Empty<Geometry_000F>()),
+                Array.Empty<Atomic_0014>(),
+                new Extension_0003(Array.Empty<RWSection>()));
+            ReadFileMethods.treatStuffAsByteArray = false;
+            byte[] jspBytes = ReadFileMethods.ExportRenderWareFile(new RWSection[] { clump }, new RWVersion(3, 5, 0, 0));
+
+            var jspRecord = new AssetRecord("level_part0", AssetType.JSP, AssetFlags.SourceFile, jspBytes, GameVersion.BFBB, Platform.GameCube);
             var createdInfos = archive.Transformer.CreateJSPInfoAndBSPLayers([[jspRecord]], overwrite: true, archive.ContainsAsset);
 
             Assert.Single(createdInfos);

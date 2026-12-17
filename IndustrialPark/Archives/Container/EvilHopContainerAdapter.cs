@@ -220,7 +220,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             else
             {
                 if (container.Hipb != null && !evilArchive.Roots.OfType<HIPB>().Any())
-                    (evilArchive, _) = EnsureHipbRoot(evilArchive, container.Hipb);
+                    (evilArchive, _) = EnsureHipbRoot(evilArchive, container.Hipb, syncLayerNames: false);
 
                 assetSession = OpenAssets(evilArchive, platform);
             }
@@ -229,7 +229,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         {
             evilArchive = EvilHop.Archive.Create(serializer);
             if (container.Hipb != null)
-                (evilArchive, _) = EnsureHipbRoot(evilArchive, container.Hipb);
+                (evilArchive, _) = EnsureHipbRoot(evilArchive, container.Hipb, syncLayerNames: false);
 
             assetSession = OpenAssets(evilArchive, platform);
         }
@@ -240,15 +240,15 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             ?? throw new InvalidDataException("Archive is missing a PACK block.");
         ApplyPackageMetadata(evilArchive.Serializer, packageBlock, container.Package ?? new ArchivePackageMetadata(), gameVersion);
 
-        var hipbBlock = evilArchive.Roots.OfType<HIPB>().FirstOrDefault();
-        if (hipbBlock != null && container.Hipb != null)
-            ApplyHipbMetadata(hipbBlock, container.Hipb, syncLayerNames: !usingLiveSession);
-
-        SyncSessionLayersAndAssets(assetSession, container.Layers, assetDictionary, hostById);
+        bool layersRecreated = SyncSessionLayersAndAssets(assetSession, container.Layers, assetDictionary, hostById);
 
         assetSession.Commit();
         if (usingLiveSession)
             container.AssetSession = null;
+
+        var hipbBlock = evilArchive.Roots.OfType<HIPB>().FirstOrDefault();
+        if (hipbBlock != null && container.Hipb != null)
+            ApplyHipbMetadata(hipbBlock, container.Hipb, syncLayerNames: !usingLiveSession || layersRecreated);
 
         var dictBlock = evilArchive.Roots.OfType<Dictionary>().FirstOrDefault()
             ?? throw new InvalidDataException("Archive is missing a DICT block.");
@@ -766,16 +766,19 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         return true;
     }
 
-    internal static AssetSession OpenAssets(EvilHop.Archive evilArchive, Platform? platform) =>
-        platform.HasValue ? evilArchive.OpenAssets(platform.Value) : evilArchive.OpenAssets();
+    internal static AssetSession OpenAssets(EvilHop.Archive evilArchive, Platform? platform)
+    {
+        var resolvedPlatform = platform ?? evilArchive.Serializer.Profile.Platform ?? Platform.PlayStation2;
+        return evilArchive.OpenAssets(resolvedPlatform);
+    }
 
-    internal static (EvilHop.Archive Archive, HIPB Hipb) EnsureHipbRoot(EvilHop.Archive evilArchive, ArchiveHipbMetadata hipb)
+    internal static (EvilHop.Archive Archive, HIPB Hipb) EnsureHipbRoot(EvilHop.Archive evilArchive, ArchiveHipbMetadata hipb, bool syncLayerNames = true)
     {
         var existing = evilArchive.Roots.OfType<HIPB>().FirstOrDefault();
         if (existing != null)
             return (evilArchive, existing);
 
-        var hipbBlock = BuildHipbBlock(evilArchive.Serializer, hipb ?? new ArchiveHipbMetadata());
+        var hipbBlock = BuildHipbBlock(evilArchive.Serializer, hipb ?? new ArchiveHipbMetadata(), syncLayerNames);
         var roots = evilArchive.Roots.ToList();
         roots.Add(hipbBlock);
         return (new EvilHop.Archive(evilArchive.Serializer, roots), hipbBlock);
@@ -832,7 +835,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         }
     }
 
-    private static void SyncSessionLayersAndAssets(
+    private static bool SyncSessionLayersAndAssets(
         AssetSession assetSession,
         List<ArchiveLayerEntry> layers,
         Dictionary<uint, AssetRecord> assetDictionary,
@@ -920,6 +923,8 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                 evilLayer.Add(evilAsset);
             }
         }
+
+        return !layersMatch;
     }
 
     private static void UpdateContainerFromCommittedBlocks(
@@ -941,6 +946,9 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         {
             if (assetIndexById.TryGetValue(header.Id, out int idx))
             {
+                if (header.Debug != null)
+                    header.Debug.Checksum = unchecked((uint)container.Assets[idx].Checksum);
+
                 container.Assets[idx] = container.Assets[idx] with
                 {
                     FileOffset = unchecked((int)header.Offset),
@@ -952,10 +960,10 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         }
     }
 
-    private static HIPB BuildHipbBlock(Serializer serializer, ArchiveHipbMetadata hipb)
+    private static HIPB BuildHipbBlock(Serializer serializer, ArchiveHipbMetadata hipb, bool syncLayerNames = true)
     {
         var block = serializer.CreateBlock<HIPB>();
-        ApplyHipbMetadata(block, hipb, syncLayerNames: true);
+        ApplyHipbMetadata(block, hipb, syncLayerNames: syncLayerNames);
         return block;
     }
 
