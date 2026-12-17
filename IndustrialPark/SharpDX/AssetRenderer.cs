@@ -459,8 +459,12 @@ public class AssetRenderer
         // recalculate matrices of assets which use me
         if (!PauseMatrixRecalculation)
             foreach (var user in findWhoTargets(modelAdapter.AssetID))
+            {
                 if (TryGetRenderAdapter(user.assetID, out var userAdapter))
                     renderContext?.CalculateTransformation(userAdapter);
+                else if (user is IRenderableAsset ra)
+                    renderContext?.CalculateTransformation(ra);
+            }
     }
 
     public void RemoveModelAdapter(IModelResourceAdapter modelAdapter)
