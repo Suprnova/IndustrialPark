@@ -13,20 +13,28 @@ namespace IndustrialPark.Randomizer
 {
     public class RandomizableArchive : Archive
     {
-        private RandomizableArchive(ArchiveLoadContext context, out List<AssetError> errors) : base(context, out errors)
+        private readonly Random random;
+        private readonly string editorFilesFolder;
+
+        private RandomizableArchive(ArchiveLoadContext context, Random random, string editorFilesFolder, out List<AssetError> errors) : base(context, out errors)
         {
+            this.random = random ?? new Random();
+            this.editorFilesFolder = string.IsNullOrEmpty(editorFilesFolder)
+                ? AutomaticUpdater.editorFilesFolder
+                : editorFilesFolder;
             layerRepository.AutoLayers = true;
             layerRepository.ClearLayers();
         }
 
         public static new RandomizableArchive Open(string path, ArchiveOpenOptions options = null)
+            => Open(path, options, random: null, editorFilesFolder: null);
+
+        public static RandomizableArchive Open(string path, ArchiveOpenOptions options, Random random, string editorFilesFolder = null)
         {
             var result = Open(path, options, (ArchiveLoadContext context, out List<AssetError> errors) =>
-                new RandomizableArchive(context, out errors));
+                new RandomizableArchive(context, random, editorFilesFolder, out errors));
             return (RandomizableArchive)result.Archive;
         }
-
-        public static Random random;
 
         public bool Randomize(RandomizerSettings settings)
         {
@@ -2718,13 +2726,13 @@ namespace IndustrialPark.Randomizer
 
         public IEnumerable<uint> ProgImportHip(string folderName, string fileName)
         {
-            var hipFileName = Path.Combine(AutomaticUpdater.editorFilesFolder, EditorFilesGameFolderName(Game), EditorFilesPlatformFolderName(Platform), folderName, fileName);
+            var hipFileName = Path.Combine(editorFilesFolder, EditorFilesGameFolderName(Game), EditorFilesPlatformFolderName(Platform), folderName, fileName);
             return Transformer.ImportHip(hipFileName, true);
         }
 
         private void ProgUnimportHip(string folderName, string fileName)
         {
-            var hipFileName = Path.Combine(AutomaticUpdater.editorFilesFolder, EditorFilesGameFolderName(Game), EditorFilesPlatformFolderName(Platform), folderName, fileName);
+            var hipFileName = Path.Combine(editorFilesFolder, EditorFilesGameFolderName(Game), EditorFilesPlatformFolderName(Platform), folderName, fileName);
             UnimportHip(hipFileName);
         }
 

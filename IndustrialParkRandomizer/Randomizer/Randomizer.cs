@@ -50,28 +50,35 @@ namespace IndustrialPark.Randomizer
             seedText = seed.ToString();
         }
 
-        public string Perform(string backupDir, string destinationDir, ProgressBar progressBar)
+        public string Perform(string backupDir, string destinationDir, IProgressBar progressBar, IRandomizerHost host = null)
         {
+            progressBar ??= NullProgressBar.Instance;
+            host ??= new HeadlessRandomizerHost();
+
+            bool previousLegacy = HexUIntTypeConverter.Legacy;
             HexUIntTypeConverter.Legacy = true;
-
-            var editorFilesUpdateStatus = AutomaticUpdater.CheckForUpdatesOnEditorFiles(true);
-            // always returns AlreadyUpToDate, UserDeclined, Downloaded or Error
-            switch (editorFilesUpdateStatus)
+            try
             {
-                case UpdateStatus.UserDeclined:
-                    return "Canceled";
-                case UpdateStatus.Error:
-                    return "Error";
+                var editorFilesUpdateStatus = host.CheckForUpdatesOnEditorFiles();
+                // always returns AlreadyUpToDate, UserDeclined, Downloaded or Error
+                switch (editorFilesUpdateStatus)
+                {
+                    case UpdateStatus.UserDeclined:
+                        return "Canceled";
+                    case UpdateStatus.Error:
+                        return "Error";
+                }
+
+                var random = new Random((int)this.seed);
+                return PerformDirRandomizer(backupDir, destinationDir, progressBar, host, random);
             }
-
-            RandomizableArchive.random = new Random((int)this.seed);
-
-            var result = PerformDirRandomizer(backupDir, destinationDir, progressBar);
-
-            return result;
+            finally
+            {
+                HexUIntTypeConverter.Legacy = previousLegacy;
+            }
         }
 
-        private string PerformDirRandomizer(string backupDir, string destinationDir, ProgressBar progressBar)
+        private string PerformDirRandomizer(string backupDir, string destinationDir, IProgressBar progressBar, IRandomizerHost host, Random random)
         {
             if (settings.PlayerCharacters)
                 settings.UnlockCharacters = true;
@@ -112,10 +119,12 @@ namespace IndustrialPark.Randomizer
             RandomizableArchive OpenHipFile(string hipPath) =>
                 RandomizableArchive.Open(hipPath, new ArchiveOpenOptions
                 {
+                    Subscriptions = false,
+                    Host = host.ArchiveHost,
                     KnownGame = game,
                     KnownPlatform = scoobyPlatform,
-                    ResolveUnknownPlatform = () => scoobyPlatform = ChoosePlatformDialog.GetPlatform()
-                });
+                    ResolveUnknownPlatform = () => scoobyPlatform = host.ResolveUnknownPlatform()
+                }, random, host.EditorFilesFolder);
 
             // This goes through each file in the game and gets the warp names
             var hips = new Dictionary<string, RandomizableArchive>();
@@ -392,12 +401,20 @@ namespace IndustrialPark.Randomizer
                     File.Delete(hopPath);
             }
 
-            if (settings.Power_Up_Levels_Scooby && powerupsTo.Count != 0)
-                MessageBox.Show($"There was an error with the Scooby Powerups randomizer: {string.Join(", ", powerupsTo.Select(a => $"0x{a:X8}"))} were not placed.");
+            if (settings.Power_Up_Levels_Scooby && powerupsTo != null && powerupsTo.Count != 0)
+            {
+                var unplaced = powerupsTo.ToArray();
+                var message = $"There was an error with the Scooby Powerups randomizer: {string.Join(", ", unplaced.Select(a => $"0x{a:X8}"))} were not placed.";
+                host.ReportDiagnostic(new RandomizerDiagnostic(
+                    RandomizerDiagnosticCodes.UnplacedScoobyPowerups,
+                    message,
+                    RandomizerDiagnosticSeverity.Warning,
+                    unplaced));
+            }
 
             RemoveFiles = string.Join("\n", hops);
 
-            ApplyINISettings(namesForBoot, game ?? GameVersion.BFBB);
+            ApplyINISettings(namesForBoot, game ?? GameVersion.BFBB, random);
 
             if (warpRandomizerOutput.Count != 0)
                 WriteLog(warpRandomizerOutput, destinationDir);
@@ -441,7 +458,7 @@ namespace IndustrialPark.Randomizer
             return false;
         }
 
-        private void ApplyINISettings(List<string> namesForBoot, GameVersion game)
+        private void ApplyINISettings(List<string> namesForBoot, GameVersion game, Random random)
         {
             namesForBoot.Remove("BC05");
             namesForBoot.Remove("GY04");
@@ -502,8 +519,8 @@ namespace IndustrialPark.Randomizer
                 ini.Add("BOOT=HB02");
                 settings.BootLevel = "HB02";
             }
-            else if (settings.bootLevelMode == BootLevelMode.Random)
-                ini.Add("BOOT=" + namesForBoot[RandomizableArchive.random.Next(0, namesForBoot.Count)]);
+            else if (settings.bootLevelMode == BootLevelMode.Random && namesForBoot.Count > 0)
+                ini.Add("BOOT=" + namesForBoot[random.Next(0, namesForBoot.Count)]);
             else if (settings.bootLevelMode == BootLevelMode.Set)
             {
                 if (settings.BootLevel == "HB00")
