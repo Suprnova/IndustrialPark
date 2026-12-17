@@ -1,7 +1,5 @@
-using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Archives;
-using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
@@ -199,29 +197,34 @@ public class RenderLoopOptimizationTests
         };
         activeTpik.RegisterGlobalEntries();
 
-        var pickHeader = new Section_AHDR(
-            0x100,
-            HipHopFile.AssetType.PickupTable,
-            default,
-            new Section_ADBG(0, "SOAK_PICK", "", 0),
-            [],
-            HipHopFileEnumMapper.ToHipHop(GameVersion.BFBB),
-            HipHopFileEnumMapper.ToHipHop(Platform.GameCube));
-        using var pickStream = new MemoryStream();
+        byte[] pickData;
         using (var writer = new EndianBinaryWriter(Endianness.Big))
         {
             writer.WriteMagic("PICK");
             writer.Write(1);
             new EntryPICK { PickupHash = soakHash, Model = 0x66666666u }.Serialize(writer);
-            pickStream.Write(writer.ToArray());
+            pickData = writer.ToArray();
         }
+        var pickRecord = new AssetRecord
+        {
+            AssetID = 0x100,
+            AssetKind = new AssetKind(AssetType.PickupTable),
+            Flags = default,
+            AssetName = "SOAK_PICK",
+            AssetFileName = "",
+            Checksum = 0,
+            Data = pickData,
+            Game = GameVersion.BFBB,
+            Platform = Platform.GameCube,
+            FileSize = pickData.Length
+        };
 
         try
         {
             AssetPICK.pickEntries[existingHash] = existingModel;
 
-            using var pickReader = new EndianBinaryReader(pickStream.ToArray(), Platform.GameCube);
-            var soakPick = new AssetPICK(pickHeader, pickReader);
+            var soakPick = Assert.IsType<AssetPICK>(AssetService.ConvertRecordToAsset(pickRecord, testBuild: false, out var error));
+            Assert.Equal(ErrorReason.NoError, error.reason);
 
             Assert.True(AssetPICK.pickEntries.TryGetValue(existingHash, out uint pickModel));
             Assert.Equal(existingModel, pickModel);

@@ -7,16 +7,13 @@ using System.Text;
 using EvilHop;
 using EvilHop.Assets;
 using EvilHop.Serialization;
-using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
-using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
 using Xunit;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilArchive = EvilHop.Archive;
-using HipAssetType = HipHopFile.AssetType;
 
 namespace IndustrialParkTest;
 
@@ -210,6 +207,28 @@ public class EvilHopCodecParityTests
         Assert.Contains($"offset {mutatedOffset} (0x{mutatedOffset:X})", diff);
     }
 
+    [Fact]
+    public void ConvertRecordToAssetPreservesTssmGameVersion()
+    {
+        var game = GameVersion.TSSM;
+        var platform = Platform.GameCube;
+        var fixture = EvilHopCodecParityFixtures.CreateAsset(AssetType.Counter, game, platform);
+        byte[] evilHopBytes = CommitAndExtractBytes(fixture, game, platform);
+        AssetRecord record = CreateAssetRecordForIndustrialPark(
+            fixture.Name,
+            fixture.Id.Value,
+            AssetType.Counter,
+            dynamicKind: null,
+            evilHopBytes,
+            game,
+            platform);
+
+        IndustrialPark.Assets.Asset asset = AssetService.ConvertRecordToAsset(record, testBuild: true, out var error);
+
+        Assert.Equal(ErrorReason.NoError, error.reason);
+        Assert.Equal(GameVersion.TSSM, asset.game);
+    }
+
     private static void RunBidirectionalParityCheck(
         string codecLabel,
         EvilAsset fixture,
@@ -229,31 +248,31 @@ public class EvilHopCodecParityTests
 
         // 1. Commit fixture via EvilHop.Archive.OpenAssets() and read committed bytes via ReadAssets().
         byte[] evilHopBytes = CommitAndExtractBytes(fixture, game, platform);
-        Section_AHDR ahdr = AssetService.ToAHDR(CreateAssetRecordForIndustrialPark(fixture.Name, fixture.Id.Value, assetType, dynamicKind, evilHopBytes, game, platform));
+        AssetRecord record = CreateAssetRecordForIndustrialPark(fixture.Name, fixture.Id.Value, assetType, dynamicKind, evilHopBytes, game, platform);
 
         if (divergenceCategory.HasValue)
         {
             // Verify allowlisted divergence still reproduces (without triggering DEBUG build_test_out writes).
-            VerifyAllowlistedDivergenceStillReproduces(codecLabel, game, platform, ahdr, evilHopBytes, divergenceCategory.Value, divergenceReason!);
+            VerifyAllowlistedDivergenceStillReproduces(codecLabel, game, platform, record, evilHopBytes, divergenceCategory.Value, divergenceReason!);
             return;
         }
 
-        // 2. Load bytes through IndustrialPark AssetService.ConvertHeaderToAsset(..., testBuild: true, out var error).
-        IndustrialPark.Assets.Asset ipAsset = AssetService.ConvertHeaderToAsset(ahdr, testBuild: true, out var error);
+        // 2. Load bytes through IndustrialPark AssetService.ConvertRecordToAsset(..., testBuild: true, out var error).
+        IndustrialPark.Assets.Asset ipAsset = AssetService.ConvertRecordToAsset(record, testBuild: true, out var error);
 
         if (error.reason == ErrorReason.CannotBuild)
         {
-            var diagnosticAsset = AssetService.ConvertHeaderToAsset(ahdr, testBuild: false, out _);
+            var diagnosticAsset = AssetService.ConvertRecordToAsset(record, testBuild: false, out _);
             byte[] diagnosticBytes = diagnosticAsset.Serialize(platform.Endianness());
             string? diagnosticDiff = CompareBytes(codecLabel, game, platform, evilHopBytes, diagnosticBytes);
             Assert.Fail(
-                $"{codecLabel} [{game}/{platform}] failed AssetService.ConvertHeaderToAsset(testBuild: true): reason=CannotBuild. " +
+                $"{codecLabel} [{game}/{platform}] failed AssetService.ConvertRecordToAsset(testBuild: true): reason=CannotBuild. " +
                 (diagnosticDiff ?? "Serialized bytes matched when testBuild=false."));
         }
 
         Assert.True(
             error.reason == ErrorReason.NoError,
-            $"{codecLabel} [{game}/{platform}] failed AssetService.ConvertHeaderToAsset(testBuild: true): " +
+            $"{codecLabel} [{game}/{platform}] failed AssetService.ConvertRecordToAsset(testBuild: true): " +
             $"reason={error.reason}, exception={error.exception ?? "<none>"}");
 
         Assert.False(
@@ -288,7 +307,7 @@ public class EvilHopCodecParityTests
         string codecLabel,
         GameVersion game,
         Platform platform,
-        Section_AHDR ahdr,
+        AssetRecord record,
         byte[] evilHopBytes,
         ParityDivergenceCategory category,
         string reason)
@@ -299,7 +318,7 @@ public class EvilHopCodecParityTests
             return;
         }
 
-        IndustrialPark.Assets.Asset ipAsset = AssetService.ConvertHeaderToAsset(ahdr, testBuild: false, out var error);
+        IndustrialPark.Assets.Asset ipAsset = AssetService.ConvertRecordToAsset(record, testBuild: false, out var error);
 
         if (category == ParityDivergenceCategory.UnimplementedInIndustrialPark)
         {
