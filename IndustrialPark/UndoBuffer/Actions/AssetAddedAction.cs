@@ -1,5 +1,6 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using System;
 
 namespace IndustrialPark.Undo;
 
@@ -9,15 +10,26 @@ public class AssetAddedAction : IReversibleAction
     public bool AssetRemoved => assetRemoved;
     public byte[] AssetData => Record.Data;
 
-    private AssetRepository assetRepository;
+    private readonly ArchiveSession session;
+    private readonly AssetRepository assetRepository;
     public AssetRecord Record { get; private set; }
-    private bool assetRemoved;
+    private readonly bool assetRemoved;
+
+    public AssetAddedAction(ArchiveSession session, AssetRepository assetRepository, AssetHost host, bool assetRemoved = false)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(assetRepository);
+        ArgumentNullException.ThrowIfNull(host);
+
+        this.session = session;
+        this.assetRepository = assetRepository;
+        Record = host.ToAssetRecord(session.Game, session.Platform);
+        this.assetRemoved = assetRemoved;
+    }
 
     public AssetAddedAction(ArchiveSession session, AssetRepository assetRepository, Asset asset, bool assetRemoved = false)
+        : this(session, assetRepository, AssetHost.FromLegacy(asset, session.Platform, asset.alignment), assetRemoved)
     {
-        this.assetRepository = assetRepository;
-        Record = AssetService.BuildAssetRecord(asset, session.Platform);
-        this.assetRemoved = assetRemoved;
     }
 
     public void Undo()
@@ -38,8 +50,8 @@ public class AssetAddedAction : IReversibleAction
 
     private void AddAsset()
     {
-        var asset = AssetService.ConvertRecordToAsset(Record, false, out _);
-        assetRepository.Add(asset);
+        var host = Archive.CreateAssetHostForStorage(Record, session.Game, session.Platform, testBuild: false, out _);
+        assetRepository.AddHost(host);
     }
 
     private void RemoveAsset()

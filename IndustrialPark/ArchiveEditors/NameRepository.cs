@@ -57,17 +57,17 @@ public class NameRepository
 
     public void RegisterSubscriptions(Archive archive)
     {
-        archive.Subscriber.SubscribeToAssetAdded((asset) => {
-            Add(asset.assetID, asset.assetName);
-            if (asset.game >= GameVersion.Incredibles && TryGetModelFileNameWithoutExtension(asset, out var alias))
+        archive.Subscriber.SubscribeToHostAdded((host) => {
+            Add(host.AssetID, host.AssetName);
+            if (host.Game >= GameVersion.Incredibles && host.LegacyAsset != null && TryGetModelFileNameWithoutExtension(host.LegacyAsset, out var alias))
                 Add(new AssetID(alias), alias);
         });
 
-        archive.Subscriber.SubscribeToAssetRemoved((asset, isDisposing) => {
+        archive.Subscriber.SubscribeToHostRemoved((host, isDisposing) => {
             if (Persistent && isDisposing)
                 return;
-            Remove(asset.assetID);
-            if (TryGetModelFileNameWithoutExtension(asset, out var alias))
+            Remove(host.AssetID);
+            if (host.LegacyAsset != null && TryGetModelFileNameWithoutExtension(host.LegacyAsset, out var alias))
                 Remove(new AssetID(alias));
         });
     }
@@ -116,7 +116,7 @@ public class NameRepository
     {
         nameDictionary.Clear();
 
-        foreach (var asset in Program.ArchiveEditors.SelectMany(ae => ae.archive?.Assets ?? []))
-            Add(asset.assetID, asset.assetName);
+        foreach (var host in Program.ArchiveEditors.SelectMany(ae => ae.archive?.Hosts ?? []))
+            Add(host.AssetID, host.AssetName);
     }
 }

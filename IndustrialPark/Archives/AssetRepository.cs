@@ -23,6 +23,11 @@ public class AssetRepository
     public delegate void AssetRemovedHandler(Asset asset, bool isDisposingArchive);
     public event AssetRemovedHandler AssetRemoved;
 
+    public event Action<AssetHost> HostAdded;
+
+    public delegate void HostRemovedHandler(AssetHost host, bool isDisposingArchive);
+    public event HostRemovedHandler HostRemoved;
+
     public IEnumerable<Asset> Assets => assetDictionary.Values;
 
     public IEnumerable<AssetHost> Hosts => hostDictionary.Values;
@@ -83,6 +88,7 @@ public class AssetRepository
             assetDictionary[host.AssetID] = host.LegacyAsset;
             AssetAdded?.Invoke(host.LegacyAsset);
         }
+        HostAdded?.Invoke(host);
     }
 
     public void AddHost(params IEnumerable<AssetHost> hosts)
@@ -101,9 +107,11 @@ public class AssetRepository
 
         foreach (var asset in assetList)
         {
+            var host = AssetHost.FromLegacy(asset, defaultPlatform, asset.alignment);
             assetDictionary[asset.assetID] = asset;
-            hostDictionary[asset.assetID] = AssetHost.FromLegacy(asset, defaultPlatform, asset.alignment);
+            hostDictionary[asset.assetID] = host;
             AssetAdded?.Invoke(asset);
+            HostAdded?.Invoke(host);
         }
     }
 
@@ -111,9 +119,12 @@ public class AssetRepository
     {
         foreach (uint u in assetIDs)
         {
-            hostDictionary.Remove(u);
-            if (assetDictionary.Remove(u, out Asset asset))
+            bool removedHost = hostDictionary.Remove(u, out AssetHost host);
+            bool removedAsset = assetDictionary.Remove(u, out Asset asset);
+            if (removedAsset)
                 AssetRemoved?.Invoke(asset, false);
+            if (removedHost)
+                HostRemoved?.Invoke(host, false);
         }
     }
     
@@ -130,5 +141,8 @@ public class AssetRepository
         if (AssetRemoved != null)
             foreach (var asset in Assets)
                 AssetRemoved.Invoke(asset, true);
+        if (HostRemoved != null)
+            foreach (var host in Hosts)
+                HostRemoved.Invoke(host, true);
     }
 }
