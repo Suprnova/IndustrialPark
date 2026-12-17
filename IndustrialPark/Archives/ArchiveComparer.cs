@@ -26,38 +26,36 @@ public class ArchiveComparer
 
     public ArchiveComparisonResult Compare()
     {
-        var sourceAssets = source.Assets.ToDictionary(GetAssetKey);
-        var destinationAssets = destination.Assets.ToDictionary(GetAssetKey);
-        var sourceEndianness = source.Platform.Endianness();
-        var destinationEndianness = destination.Platform.Endianness();
+        var sourceHosts = source.Hosts.ToDictionary(GetAssetKey);
+        var destinationHosts = destination.Hosts.ToDictionary(GetAssetKey);
 
         var sourceOnly = new List<ArchiveAssetComparison>();
         var destinationOnly = new List<ArchiveAssetComparison>();
         var identical = new List<ArchiveAssetComparison>();
         var modified = new List<ArchiveAssetComparison>();
 
-        foreach (var key in sourceAssets.Keys.Concat(destinationAssets.Keys).Distinct())
+        foreach (var key in sourceHosts.Keys.Concat(destinationHosts.Keys).Distinct())
         {
-            sourceAssets.TryGetValue(key, out var sourceAsset);
-            destinationAssets.TryGetValue(key, out var destinationAsset);
+            sourceHosts.TryGetValue(key, out var sourceHost);
+            destinationHosts.TryGetValue(key, out var destinationHost);
 
-            if (sourceAsset == null)
+            if (sourceHost == null)
             {
-                destinationOnly.Add(new ArchiveAssetComparison(null, destinationAsset, null,
-                    destinationAsset.Serialize(destinationEndianness)));
+                destinationOnly.Add(new ArchiveAssetComparison(null, destinationHost, null,
+                    destinationHost.ToAssetRecord(destination.Game, destination.Platform).Data));
                 continue;
             }
 
-            if (destinationAsset == null)
+            if (destinationHost == null)
             {
-                sourceOnly.Add(new ArchiveAssetComparison(sourceAsset, null,
-                    sourceAsset.Serialize(sourceEndianness), null));
+                sourceOnly.Add(new ArchiveAssetComparison(sourceHost, null,
+                    sourceHost.ToAssetRecord(source.Game, source.Platform).Data, null));
                 continue;
             }
 
-            var sourceData = sourceAsset.Serialize(sourceEndianness);
-            var destinationData = destinationAsset.Serialize(destinationEndianness);
-            var comparison = new ArchiveAssetComparison(sourceAsset, destinationAsset, sourceData, destinationData);
+            var sourceData = sourceHost.ToAssetRecord(source.Game, source.Platform).Data;
+            var destinationData = destinationHost.ToAssetRecord(destination.Game, destination.Platform).Data;
+            var comparison = new ArchiveAssetComparison(sourceHost, destinationHost, sourceData, destinationData);
 
             if (sourceData.SequenceEqual(destinationData))
                 identical.Add(comparison);
@@ -81,12 +79,19 @@ public class ArchiveComparer
             subscriptions: false);
 
         foreach (var assetComparison in comparison.AssetsOnlyInDestination.Concat(comparison.ModifiedAssets))
-            delta.AddNewAsset(assetComparison.DestinationAsset, -1);
+        {
+            if (assetComparison.DestinationHost != null)
+                delta.AddNewAssetHost(assetComparison.DestinationHost, -1);
+            else if (assetComparison.DestinationAsset != null)
+                delta.AddNewAsset(assetComparison.DestinationAsset, -1);
+        }
 
         foreach (var assetComparison in comparison.AssetsOnlyInSource)
         {
-            var sourceAsset = assetComparison.SourceAsset;
-            var removedAsset = new AssetGeneric(sourceAsset.assetName, sourceAsset.assetType, []) { assetID = sourceAsset.assetID };
+            var sourceHost = assetComparison.SourceHost;
+            var removedAsset = sourceHost != null
+                ? new AssetGeneric(sourceHost.AssetName, sourceHost.AssetType, []) { assetID = sourceHost.AssetID }
+                : new AssetGeneric(assetComparison.SourceAsset.assetName, assetComparison.SourceAsset.assetType, []) { assetID = assetComparison.SourceAsset.assetID };
             delta.AddNewAsset(removedAsset, -1);
         }
         
@@ -95,7 +100,7 @@ public class ArchiveComparer
         return delta;
     }
 
-    private static ArchiveAssetKey GetAssetKey(Asset asset) => new(asset.assetID, asset.assetType);
+    private static ArchiveAssetKey GetAssetKey(AssetHost host) => new(host.AssetID, host.AssetType);
 }
 
 public class ArchiveComparisonResult
@@ -120,10 +125,22 @@ public class ArchiveComparisonResult
 
 public class ArchiveAssetComparison
 {
+    public AssetHost SourceHost { get; }
+    public AssetHost DestinationHost { get; }
     public Asset SourceAsset { get; }
     public Asset DestinationAsset { get; }
     public byte[] SourceData { get; }
     public byte[] DestinationData { get; }
+
+    public ArchiveAssetComparison(AssetHost sourceHost, AssetHost destinationHost, byte[] sourceData, byte[] destinationData)
+    {
+        SourceHost = sourceHost;
+        DestinationHost = destinationHost;
+        SourceAsset = sourceHost?.LegacyAsset;
+        DestinationAsset = destinationHost?.LegacyAsset;
+        SourceData = sourceData;
+        DestinationData = destinationData;
+    }
 
     public ArchiveAssetComparison(Asset sourceAsset, Asset destinationAsset, byte[] sourceData, byte[] destinationData)
     {

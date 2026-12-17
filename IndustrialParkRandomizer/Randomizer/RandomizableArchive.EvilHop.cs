@@ -369,7 +369,7 @@ namespace IndustrialPark.Randomizer
             link.Params = ImmutableArray.Create<Parameter>(new FloatParameter(value), p1, p2, p3);
         }
 
-        private List<AssetHost> FindWhoTargetsHosts(uint assetId)
+        private new List<AssetHost> FindWhoTargetsHosts(uint assetId)
         {
             var results = new List<AssetHost>();
             foreach (var existing in assetRepository.Hosts)

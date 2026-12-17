@@ -32,9 +32,22 @@ public sealed record PastePreparationResult(
     List<Asset> Assets,
     string ErrorMessage);
 
+public sealed record PasteHostPreparationResult(
+    bool Succeeded,
+    bool Canceled,
+    bool OverwriteExisting,
+    List<AssetHost> Hosts,
+    string ErrorMessage);
+
 public sealed record TemplatePlacementResult(
     bool Succeeded,
     List<Asset> Assets,
+    string ErrorMessage,
+    string ErrorTitle = null);
+
+public sealed record TemplateHostPlacementResult(
+    bool Succeeded,
+    List<AssetHost> Hosts,
     string ErrorMessage,
     string ErrorTitle = null);
 
@@ -73,7 +86,28 @@ public sealed class AssetClipboardAndTemplateCoordinator
         if (includeHierarchy)
             assets = [.. AssetService.GetAssetsAndHierarchy(assets)];
 
-        List<AssetClipboard> clipboard = AssetService.AssetsToClipboard(assets, platform, getSoundData);
+        return CopyAssetHostsToClipboard(
+            assets.Select(asset => AssetHost.FromLegacy(asset, platform, asset.alignment)),
+            includeHierarchy: false,
+            platform,
+            getSoundData);
+    }
+
+    public string CopyAssetHostsToClipboard(
+        IEnumerable<AssetHost> selectedHosts,
+        bool includeHierarchy,
+        Platform platform,
+        Func<uint, byte[], byte[]> getSoundData,
+        IArchiveWorkspaceHost workspace = null)
+    {
+        var hosts = selectedHosts?.ToList() ?? [];
+        if (hosts.Count == 0)
+            return null;
+
+        if (includeHierarchy)
+            hosts = [.. AssetService.GetAssetHostsAndHierarchy(hosts, workspace)];
+
+        List<AssetClipboard> clipboard = AssetService.AssetHostsToClipboard(hosts, platform, getSoundData);
         string json = JsonConvert.SerializeObject(clipboard, Formatting.None);
         setClipboardText(json);
         return json;
@@ -93,6 +127,23 @@ public sealed class AssetClipboardAndTemplateCoordinator
         return AssetService.DuplicateAssets(
             assets,
             platform,
+            getLayerFromAssetId,
+            containsAsset,
+            updateReferencesOnCopy).ToList();
+    }
+
+    public List<(AssetHost host, int layerIndex)> PrepareDuplicateAssetHosts(
+        IEnumerable<AssetHost> selectedHosts,
+        Func<uint, int> getLayerFromAssetId,
+        Func<uint, bool> containsAsset,
+        bool updateReferencesOnCopy)
+    {
+        var hosts = selectedHosts?.ToList() ?? [];
+        if (hosts.Count == 0)
+            return [];
+
+        return AssetService.DuplicateAssetHosts(
+            hosts,
             getLayerFromAssetId,
             containsAsset,
             updateReferencesOnCopy).ToList();
@@ -149,24 +200,58 @@ public sealed class AssetClipboardAndTemplateCoordinator
         Func<OverwritePromptChoice> promptOverwrite,
         Func<Platform, GameVersion, bool, bool, Func<uint, bool>, bool, List<AssetClipboard>, List<Asset>> clipboardToAssets = null)
     {
+        PasteHostPreparationResult hostResult = PreparePasteHosts(
+            autoLayers,
+            selectedLayerIndex,
+            platform,
+            game,
+            updateReferencesOnCopy,
+            replaceAssetsOnPasteSetting,
+            containsAsset,
+            promptOverwrite,
+            clipboardToAssets != null
+                ? (p, g, u, r, c, t, items) => clipboardToAssets(p, g, u, r, c, t, items)
+                    .Select(a => AssetHost.FromLegacy(a, p, a.alignment))
+                    .ToList()
+                : null);
+
+        return new PastePreparationResult(
+            Succeeded: hostResult.Succeeded,
+            Canceled: hostResult.Canceled,
+            OverwriteExisting: hostResult.OverwriteExisting,
+            Assets: hostResult.Hosts?.Where(h => h.LegacyAsset != null).Select(h => h.LegacyAsset).ToList(),
+            ErrorMessage: hostResult.ErrorMessage);
+    }
+
+    public PasteHostPreparationResult PreparePasteHosts(
+        bool autoLayers,
+        int selectedLayerIndex,
+        Platform platform,
+        GameVersion game,
+        bool updateReferencesOnCopy,
+        bool? replaceAssetsOnPasteSetting,
+        Func<uint, bool> containsAsset,
+        Func<OverwritePromptChoice> promptOverwrite,
+        Func<Platform, GameVersion, bool, bool, Func<uint, bool>, bool, List<AssetClipboard>, List<AssetHost>> clipboardToAssetHosts = null)
+    {
         if (!autoLayers && selectedLayerIndex == -1)
         {
-            return new PastePreparationResult(
+            return new PasteHostPreparationResult(
                 Succeeded: false,
                 Canceled: false,
                 OverwriteExisting: false,
-                Assets: null,
+                Hosts: null,
                 ErrorMessage: "Please select a layer to paste your asset in!");
         }
 
         ClipboardValidationResult validation = ValidateClipboardJson(getClipboardText(), requireValidAhdr: true);
         if (!validation.IsValid)
         {
-            return new PastePreparationResult(
+            return new PasteHostPreparationResult(
                 Succeeded: false,
                 Canceled: false,
                 OverwriteExisting: false,
-                Assets: null,
+                Hosts: null,
                 ErrorMessage: $"Error pasting assets from clipboard: {validation.ErrorMessage}. Are you sure you have assets copied?");
         }
 
@@ -178,16 +263,16 @@ public sealed class AssetClipboardAndTemplateCoordinator
 
         if (!decision.Proceed)
         {
-            return new PastePreparationResult(
+            return new PasteHostPreparationResult(
                 Succeeded: false,
                 Canceled: true,
                 OverwriteExisting: false,
-                Assets: null,
+                Hosts: null,
                 ErrorMessage: null);
         }
 
-        List<Asset> assets = clipboardToAssets != null
-            ? clipboardToAssets(
+        List<AssetHost> hosts = clipboardToAssetHosts != null
+            ? clipboardToAssetHosts(
                 platform,
                 game,
                 updateReferencesOnCopy,
@@ -195,7 +280,7 @@ public sealed class AssetClipboardAndTemplateCoordinator
                 containsAsset,
                 false,
                 validation.Items)
-            : AssetService.ClipboardToAssets(
+            : AssetService.ClipboardToAssetHosts(
                 platform,
                 game,
                 updateReferencesOnCopy,
@@ -204,11 +289,11 @@ public sealed class AssetClipboardAndTemplateCoordinator
                 false,
                 validation.Items);
 
-        return new PastePreparationResult(
+        return new PasteHostPreparationResult(
             Succeeded: true,
             Canceled: false,
             OverwriteExisting: decision.OverwriteExisting,
-            Assets: assets,
+            Hosts: hosts,
             ErrorMessage: null);
     }
 
@@ -223,19 +308,56 @@ public sealed class AssetClipboardAndTemplateCoordinator
         Func<Platform, GameVersion, bool, bool, Func<uint, bool>, bool, List<AssetClipboard>, List<Asset>> clipboardToAssets = null,
         Func<GameVersion, Platform, Func<uint, bool>, AssetTemplate, Vector3, List<Asset>> generateBuiltInTemplate = null)
     {
+        TemplateHostPlacementResult hostResult = PrepareTemplatePlacementHosts(
+            template,
+            position,
+            autoLayers,
+            selectedLayerIndex,
+            game,
+            platform,
+            containsAsset,
+            clipboardToAssets != null
+                ? (p, g, u, r, c, t, items) => clipboardToAssets(p, g, u, r, c, t, items)
+                    .Select(a => AssetHost.FromLegacy(a, p, a.alignment))
+                    .ToList()
+                : null,
+            generateBuiltInTemplate != null
+                ? (g, p, c, tmpl, pos) => generateBuiltInTemplate(g, p, c, tmpl, pos)
+                    .Select(a => AssetHost.FromLegacy(a, p, a.alignment))
+                    .ToList()
+                : null);
+
+        return new TemplatePlacementResult(
+            Succeeded: hostResult.Succeeded,
+            Assets: hostResult.Hosts?.Where(h => h.LegacyAsset != null).Select(h => h.LegacyAsset).ToList(),
+            ErrorMessage: hostResult.ErrorMessage,
+            ErrorTitle: hostResult.ErrorTitle);
+    }
+
+    public TemplateHostPlacementResult PrepareTemplatePlacementHosts(
+        AssetTemplate template,
+        Vector3 position,
+        bool autoLayers,
+        int selectedLayerIndex,
+        GameVersion game,
+        Platform platform,
+        Func<uint, bool> containsAsset,
+        Func<Platform, GameVersion, bool, bool, Func<uint, bool>, bool, List<AssetClipboard>, List<AssetHost>> clipboardToAssetHosts = null,
+        Func<GameVersion, Platform, Func<uint, bool>, AssetTemplate, Vector3, List<AssetHost>> generateBuiltInTemplate = null)
+    {
         if (!autoLayers && selectedLayerIndex == -1)
         {
-            return new TemplatePlacementResult(
+            return new TemplateHostPlacementResult(
                 Succeeded: false,
-                Assets: null,
+                Hosts: null,
                 ErrorMessage: "Please select a layer to place your asset in!");
         }
 
         if (template == AssetTemplate.Null)
         {
-            return new TemplatePlacementResult(
+            return new TemplateHostPlacementResult(
                 Succeeded: false,
-                Assets: null,
+                Hosts: null,
                 ErrorMessage: "Please select a template to place!",
                 ErrorTitle: "No template selected");
         }
@@ -260,20 +382,24 @@ public sealed class AssetClipboardAndTemplateCoordinator
                 string errorMessage = template == AssetTemplate.Paste_Clipboard
                     ? $"Error pasting assets from clipboard: {ex.Message}"
                     : $"Error placing user template: {ex.Message}";
-                return new TemplatePlacementResult(Succeeded: false, Assets: null, ErrorMessage: errorMessage);
+                return new TemplateHostPlacementResult(Succeeded: false, Hosts: null, ErrorMessage: errorMessage);
             }
 
-            List<Asset> assets = clipboardToAssets != null
-                ? clipboardToAssets(platform, game, true, false, containsAsset, true, clipboard)
-                : AssetService.ClipboardToAssets(platform, game, true, false, containsAsset, true, clipboard);
-            AssetTransformer.SetAssetPositionsPreserveRelative(assets.OfType<IPositionableAsset>(), position);
-            return new TemplatePlacementResult(Succeeded: true, Assets: assets, ErrorMessage: null);
+            List<AssetHost> hosts = clipboardToAssetHosts != null
+                ? clipboardToAssetHosts(platform, game, true, false, containsAsset, true, clipboard)
+                : AssetService.ClipboardToAssetHosts(platform, game, true, false, containsAsset, true, clipboard);
+            AssetTransformer.SetAssetPositionsPreserveRelative(
+                hosts.Select(h => h.LegacyAsset).OfType<IPositionableAsset>(),
+                position);
+            return new TemplateHostPlacementResult(Succeeded: true, Hosts: hosts, ErrorMessage: null);
         }
 
-        List<Asset> builtInAssets = generateBuiltInTemplate != null
+        List<AssetHost> builtInHosts = generateBuiltInTemplate != null
             ? generateBuiltInTemplate(game, platform, containsAsset, template, position)
-            : AssetFactory.GenerateTemplate(game, platform, containsAsset, template, position: position);
+            : AssetFactory.GenerateTemplate(game, platform, containsAsset, template, position: position)
+                .Select(a => AssetHost.FromLegacy(a, platform, a.alignment))
+                .ToList();
 
-        return new TemplatePlacementResult(Succeeded: true, Assets: builtInAssets, ErrorMessage: null);
+        return new TemplateHostPlacementResult(Succeeded: true, Hosts: builtInHosts, ErrorMessage: null);
     }
 }

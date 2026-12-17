@@ -53,36 +53,36 @@ public static partial class SaveFileScene
         var packages = GetRuntimeArchives(archive, out complete);
         paths.AddRange(packages.Select(p => p.CurrentFilePath ?? "(unsaved scene HIP)"));
         var loadedIDs = new HashSet<uint>();
-        var orderedAssets = new List<(Archive Package, Asset Asset)>();
+        var orderedAssets = new List<(Archive Package, AssetHost Host)>();
         foreach (var package in packages)
         {
             var packageAssets = GetAssetsInLoadOrder(package).ToArray();
             // Match PKR_FRIEND_assetIsGameDup's two exempt IDs, preserving repeated references within one package.
-            orderedAssets.AddRange(packageAssets.Where(a => !loadedIDs.Contains(a.assetID) || a.assetID is 0x7AB6743A or 0x98A3F56C)
-                .Select(a => (package, a)));
-            loadedIDs.UnionWith(packageAssets.Select(a => a.assetID));
+            orderedAssets.AddRange(packageAssets.Where(h => !loadedIDs.Contains(h.AssetID) || h.AssetID is 0x7AB6743A or 0x98A3F56C)
+                .Select(h => (package, h)));
+            loadedIDs.UnionWith(packageAssets.Select(h => h.AssetID));
         }
-        var assets = orderedAssets.ToLookup(a => a.Asset.AssetKind);
+        var assets = orderedAssets.ToLookup(a => a.Host.AssetKind);
         foreach (var entry in AssetOrder)
         {
-            foreach (var (package, asset) in assets[entry.Key])
+            foreach (var (package, host) in assets[entry.Key])
             {
-                if (asset is not BaseAsset baseAsset)
+                if (!TryGetBaseAssetPersistence(host, out ushort baseFlags, out bool stateIsPersistent, out bool isPersistent))
                 {
-                    error = $"INCOMPLETE: [{entry.Key}] 0x{asset.assetID:X8} {asset.assetName} is not decoded as a base asset. Persistence cannot be determined. Mapping stopped at bit {reader.BitPosition}.";
+                    error = $"INCOMPLETE: [{entry.Key}] 0x{host.AssetID:X8} {host.AssetName} is not decoded as a base asset. Persistence cannot be determined. Mapping stopped at bit {reader.BitPosition}.";
                     return Result();
                 }
-                if (!IsPersistent(baseAsset))
+                if (!isPersistent)
                     continue;
                 var fields = new List<SceneField>();
                 int start = reader.BitPosition;
                 foreach (var (name, type) in entry.Value)
                     if (!ReadField(fields, name, type))
                     {
-                        states.Add(new SceneAssetState(package.CurrentFilePath, entry.Key, asset.assetID, asset.assetName, baseAsset.BaseFlags, !baseAsset.StateIsPersistent, start, fields));
+                        states.Add(new SceneAssetState(package.CurrentFilePath, entry.Key, host.AssetID, host.AssetName, baseFlags, !stateIsPersistent, start, fields));
                         return Result();
                     }
-                states.Add(new SceneAssetState(package.CurrentFilePath, entry.Key, asset.assetID, asset.assetName, baseAsset.BaseFlags, !baseAsset.StateIsPersistent, start, fields));
+                states.Add(new SceneAssetState(package.CurrentFilePath, entry.Key, host.AssetID, host.AssetName, baseFlags, !stateIsPersistent, start, fields));
             }
         }
         return Result();
@@ -198,18 +198,41 @@ public static partial class SaveFileScene
         return openResult.Archive;
     }
 
-    private static IEnumerable<Asset> GetAssetsInLoadOrder(Archive archive)
+    private static IEnumerable<AssetHost> GetAssetsInLoadOrder(Archive archive)
     {
         if (archive.AutoLayers)
-            return LayerService.BuildLayers(archive.Assets, archive.Game).SelectMany(l => l.AssetIDs).Select(archive.GetAsset);
+            return LayerService.BuildLayers(archive.Hosts, archive.Game).SelectMany(l => l.AssetIDs).Select(archive.GetHost);
 
-        return Enumerable.Range(0, archive.LayerCount).SelectMany(archive.GetLayerAssetIDs).Select(archive.GetAsset);
+        return Enumerable.Range(0, archive.LayerCount).SelectMany(archive.GetLayerAssetIDs).Select(archive.GetHost);
     }
 
-    private static bool IsPersistent(BaseAsset asset) =>
-        asset.StateIsPersistent ||
-        asset is AssetDYNA { Type: DynamicKind.Teleport or DynamicKind.Taxi or DynamicKind.Flythrough } ||
-        asset is DynaGObjectTaskBox taskBox && taskBox.Persistent;
+    private static bool TryGetBaseAssetPersistence(AssetHost host, out ushort baseFlags, out bool stateIsPersistent, out bool isPersistent)
+    {
+        if (host.LegacyAsset is BaseAsset legacyBase)
+        {
+            baseFlags = legacyBase.BaseFlags;
+            stateIsPersistent = legacyBase.StateIsPersistent;
+            isPersistent = stateIsPersistent ||
+                legacyBase is AssetDYNA { Type: DynamicKind.Teleport or DynamicKind.Taxi or DynamicKind.Flythrough } ||
+                legacyBase is DynaGObjectTaskBox { Persistent: true };
+            return true;
+        }
+
+        if (host.EvilHopAsset is EvilHop.Assets.BaseAsset evilBase)
+        {
+            baseFlags = (ushort)evilBase.Physical.BaseFlags;
+            stateIsPersistent = evilBase.IsPersistent;
+            isPersistent = stateIsPersistent ||
+                evilBase is EvilHop.Assets.DynamicAsset { Kind: DynamicKind.Teleport or DynamicKind.Taxi or DynamicKind.Flythrough } ||
+                evilBase is EvilHop.Assets.TaskBoxDynamicAsset { MakesPersistent: true };
+            return true;
+        }
+
+        baseFlags = 0;
+        stateIsPersistent = false;
+        isPersistent = false;
+        return false;
+    }
 
     internal static int BitWidth(DataType dataType) => dataType switch
     {

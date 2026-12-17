@@ -134,7 +134,9 @@ public class AssetRepository
 
     public List<Asset> FindWhoTargets(uint assetID) => Assets.Where(asset => asset.HasReference(assetID)).ToList();
 
-    public bool HasWhoTargets(uint assetID) => Assets.Any(asset => asset.HasReference(assetID));
+    public List<AssetHost> FindWhoTargetsHosts(uint assetID) => Hosts.Where(host => host.HasReference(assetID)).ToList();
+
+    public bool HasWhoTargets(uint assetID) => Hosts.Any(host => host.HasReference(assetID));
 
     public void Dispose()
     {
