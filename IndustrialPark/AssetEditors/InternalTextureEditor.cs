@@ -19,6 +19,7 @@ namespace IndustrialPark.ArchiveEditors
     {
         private readonly AsyncOperationRunner previewRunner = new();
         private readonly AsyncOperationRunner importRunner = new();
+        private readonly AsyncProgressCoordinator importCoordinator;
         private byte[] lastDecodedFingerprint;
         private int previewRequestVersion;
         private bool previewRefreshPending;
@@ -26,6 +27,7 @@ namespace IndustrialPark.ArchiveEditors
         public InternalTextureEditor(AssetRWTX asset, ArchiveEditor archive) : base(asset, archive)
         {
             InitializeComponent();
+            importCoordinator = WinFormsAsyncProgress.CreateCoordinator(this, importRunner);
 
             propertyGridAsset.SelectedObject = DynamicTypeDescriptor.Create(asset);
 
@@ -317,7 +319,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonImport_Click(object sender, EventArgs e)
         {
-            if (importRunner.IsRunning)
+            if (importCoordinator.IsRunning)
                 return;
 
             using OpenFileDialog a = new OpenFileDialog()
@@ -337,15 +339,9 @@ namespace IndustrialPark.ArchiveEditors
             bool transFix = checkBoxTransFix.Checked;
             bool isScooby = asset.game == GameVersion.N100F;
 
-            using var progressBar = new ProgressBar("Importing Texture", cancellable: true);
-            progressBar.CancelRequested += (_, _) => importRunner.Cancel();
-            progressBar.ReportProgress(OperationProgress.Indeterminate($"Importing {Path.GetFileName(filePath)}..."));
-            progressBar.Show(this);
-
-            Enabled = false;
-            try
-            {
-                byte[] data = await importRunner.RunAsync(async (progress, ct) =>
+            await importCoordinator.RunAsync(
+                "Importing Texture",
+                async (progress, ct) =>
                 {
                     ct.ThrowIfCancellationRequested();
 
@@ -380,29 +376,18 @@ namespace IndustrialPark.ArchiveEditors
                     }
 
                     return importedData;
-                }, progressBar.CreateProgress(), progressBar.CancellationToken);
-
-                if (data != null && !IsDisposed)
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate($"Importing {Path.GetFileName(filePath)}..."),
+                onSuccess: data =>
                 {
-                    asset.ReplaceDictionary(data);
-                    asset.InvokePropertyChanged(true);
-                }
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception ex)
-            {
-                if (!IsDisposed)
-                    MessageBox.Show($"Unable to import texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            finally
-            {
-                if (!progressBar.IsDisposed)
-                    progressBar.Close();
-                if (!IsDisposed)
-                    Enabled = true;
-            }
+                    if (data != null)
+                    {
+                        asset.ReplaceDictionary(data);
+                        asset.InvokePropertyChanged(true);
+                    }
+                },
+                onError: ex => MessageBox.Show($"Unable to import texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         private void checkBoxTransFix_CheckedChanged(object sender, EventArgs e)
