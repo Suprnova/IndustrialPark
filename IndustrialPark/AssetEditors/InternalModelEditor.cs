@@ -17,6 +17,13 @@ using static IndustrialPark.Models.BSP_IO;
 
 namespace IndustrialPark.ArchiveEditors
 {
+    public enum PropertyGridRefreshAction
+    {
+        Skip,
+        InvokeOnUiThread,
+        RefreshDirect,
+    }
+
     public partial class InternalModelEditor : InternalEditor
     {
         private readonly AsyncOperationRunner operationRunner = new();
@@ -68,12 +75,51 @@ namespace IndustrialPark.ArchiveEditors
             buttonExport.Enabled = ModelExportAndCollisionCoordinator.CanExportModel(asset.IsNativeData, archive.archive.Platform);
         }
 
+        internal static PropertyGridRefreshAction EvaluateRefreshAction(
+            bool isDisposed,
+            bool disposing,
+            bool isHandleCreated,
+            bool invokeRequired)
+        {
+            if (isDisposed || disposing || !isHandleCreated)
+                return PropertyGridRefreshAction.Skip;
+
+            return invokeRequired
+                ? PropertyGridRefreshAction.InvokeOnUiThread
+                : PropertyGridRefreshAction.RefreshDirect;
+        }
+
         public override void RefreshPropertyGrid()
         {
-            propertyGridCollision.Refresh();
-            propertyGridPipeInfo.Refresh();
-            propertyGridShadow.Refresh();
-            propertyGridLevelOfDetail.Refresh();
+            switch (EvaluateRefreshAction(IsDisposed, Disposing, IsHandleCreated, InvokeRequired))
+            {
+                case PropertyGridRefreshAction.Skip:
+                    return;
+                case PropertyGridRefreshAction.InvokeOnUiThread:
+                    try
+                    {
+                        Invoke(RefreshPropertyGrid);
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                    }
+                    catch (InvalidOperationException)
+                    {
+                    }
+                    return;
+                case PropertyGridRefreshAction.RefreshDirect:
+                    RefreshGridIfAlive(propertyGridCollision);
+                    RefreshGridIfAlive(propertyGridPipeInfo);
+                    RefreshGridIfAlive(propertyGridShadow);
+                    RefreshGridIfAlive(propertyGridLevelOfDetail);
+                    return;
+            }
+        }
+
+        private static void RefreshGridIfAlive(PropertyGrid grid)
+        {
+            if (grid != null && !grid.IsDisposed && !grid.Disposing)
+                grid.Refresh();
         }
 
         private void InternalAssetEditor_FormClosing(object sender, FormClosingEventArgs e)

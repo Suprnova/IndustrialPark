@@ -161,22 +161,23 @@ namespace IndustrialPark.ArchiveEditors
                 return;
 
             string fileName = saveFileDialog.FileName;
-            var archive = archiveEditor.archive;
-            uint assetId = asset.assetID;
-            byte[] assetData = asset.Data;
             string assetName = asset.assetName;
+            Action<Exception> showExportError = ex =>
+                MessageBox.Show($"Unable to export raw audio file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
 
-            await progressCoordinator.RunAsync(
-                "Exporting Raw Audio",
-                async (_, ct) =>
-                {
-                    ct.ThrowIfCancellationRequested();
-                    byte[] soundData = archive.GetSoundData(assetId, assetData);
-                    await File.WriteAllBytesAsync(fileName, soundData, ct).ConfigureAwait(false);
-                },
-                cancellable: true,
-                initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
-                onError: ex => MessageBox.Show($"Unable to export raw audio file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+            await SoundEditorCoordinator.ExportRawSoundAsync(
+                () => archiveEditor.archive.GetSoundData(asset.assetID, asset.Data),
+                async (soundData, _) => await progressCoordinator.RunAsync(
+                    "Exporting Raw Audio",
+                    async (_, ct) =>
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        await File.WriteAllBytesAsync(fileName, soundData, ct).ConfigureAwait(false);
+                    },
+                    cancellable: true,
+                    initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
+                    onError: showExportError),
+                onError: showExportError);
         }
 
         private async void buttonExport_Click(object sender, EventArgs e)

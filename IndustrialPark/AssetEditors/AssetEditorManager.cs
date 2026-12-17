@@ -228,6 +228,14 @@ public class AssetEditorManager
         internalEditors.Remove(editor);
     }
 
+    private static void CloseInternalEditor(InternalEditor editor)
+    {
+        if (editor is InternalFlyEditor flyEditor)
+            flyEditor.ForceClose();
+        else
+            editor.Close();
+    }
+
     public void CloseEditor(Asset asset)
     {
         if (asset == null)
@@ -235,7 +243,7 @@ public class AssetEditorManager
 
         for (int i = internalEditors.Count - 1; i >= 0; i--)
             if (ReferenceEquals(internalEditors[i].GetAsset(), asset))
-                internalEditors[i].Close();
+                CloseInternalEditor(internalEditors[i]);
         for (int i = multiInternalEditors.Count - 1; i >= 0; i--)
         {
             var multiEditor = multiInternalEditors[i];
@@ -254,7 +262,7 @@ public class AssetEditorManager
 
         for (int i = internalEditors.Count - 1; i >= 0; i--)
             if (MatchesHost(internalEditors[i], host))
-                internalEditors[i].Close();
+                CloseInternalEditor(internalEditors[i]);
         for (int i = multiInternalEditors.Count - 1; i >= 0; i--)
         {
             var multiEditor = multiInternalEditors[i];

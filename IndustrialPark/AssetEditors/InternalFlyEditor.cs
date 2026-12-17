@@ -168,15 +168,37 @@ namespace IndustrialPark.ArchiveEditors
             propertyGridSpecific.SelectedObject = null;
         }
 
+        private bool forceClose;
+
+        internal void ForceClose()
+        {
+            if (IsDisposed || Disposing)
+                return;
+
+            forceClose = true;
+            try
+            {
+                Close();
+            }
+            finally
+            {
+                forceClose = false;
+            }
+        }
+
         private void InternalFlyEditor_FormClosing(object sender, FormClosingEventArgs e)
         {
-            if (recording || playing)
+            switch (FlyPlaybackController.EvaluateCloseAction(playing, recording, e.CloseReason, forceClose))
             {
-                e.Cancel = true;
-            }
-            else
-            {
-                Program.Renderer?.StopFly();
+                case FlyEditorCloseAction.CancelClose:
+                    e.Cancel = true;
+                    break;
+                case FlyEditorCloseAction.StopAndClose:
+                    Stop();
+                    break;
+                default:
+                    Program.Renderer?.StopFly();
+                    break;
             }
         }
 
@@ -350,7 +372,8 @@ namespace IndustrialPark.ArchiveEditors
             recording = false;
 
             playbackController.Reset();
-            labelFrame.Text = "";
+            if (labelFrame != null && !labelFrame.IsDisposed && !labelFrame.Disposing)
+                labelFrame.Text = "";
             Program.Renderer?.StopFly();
         }
 

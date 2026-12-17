@@ -1,6 +1,7 @@
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Assets;
 using System;
+using System.Windows.Forms;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -77,5 +78,39 @@ public class FlyPlaybackControllerTests
         long after = GC.GetAllocatedBytesForCurrentThread();
 
         Assert.Equal(0, after - before);
+    }
+
+    [Theory]
+    [InlineData(false, false, CloseReason.UserClosing, false, FlyEditorCloseAction.AllowClose)]
+    [InlineData(false, false, CloseReason.UserClosing, true, FlyEditorCloseAction.AllowClose)]
+    [InlineData(false, false, CloseReason.ApplicationExitCall, false, FlyEditorCloseAction.AllowClose)]
+    [InlineData(false, false, CloseReason.WindowsShutDown, false, FlyEditorCloseAction.AllowClose)]
+    [InlineData(false, false, CloseReason.TaskManagerClosing, false, FlyEditorCloseAction.AllowClose)]
+    [InlineData(false, false, CloseReason.FormOwnerClosing, false, FlyEditorCloseAction.AllowClose)]
+    [InlineData(true, false, CloseReason.UserClosing, false, FlyEditorCloseAction.CancelClose)]
+    [InlineData(false, true, CloseReason.UserClosing, false, FlyEditorCloseAction.CancelClose)]
+    [InlineData(true, true, CloseReason.UserClosing, false, FlyEditorCloseAction.CancelClose)]
+    [InlineData(true, false, CloseReason.UserClosing, true, FlyEditorCloseAction.StopAndClose)]
+    [InlineData(false, true, CloseReason.UserClosing, true, FlyEditorCloseAction.StopAndClose)]
+    [InlineData(true, true, CloseReason.UserClosing, true, FlyEditorCloseAction.StopAndClose)]
+    [InlineData(true, false, CloseReason.ApplicationExitCall, false, FlyEditorCloseAction.StopAndClose)]
+    [InlineData(false, true, CloseReason.ApplicationExitCall, false, FlyEditorCloseAction.StopAndClose)]
+    [InlineData(true, false, CloseReason.WindowsShutDown, false, FlyEditorCloseAction.StopAndClose)]
+    [InlineData(false, true, CloseReason.WindowsShutDown, false, FlyEditorCloseAction.StopAndClose)]
+    [InlineData(true, false, CloseReason.TaskManagerClosing, false, FlyEditorCloseAction.StopAndClose)]
+    [InlineData(false, true, CloseReason.TaskManagerClosing, false, FlyEditorCloseAction.StopAndClose)]
+    [InlineData(true, false, CloseReason.FormOwnerClosing, false, FlyEditorCloseAction.StopAndClose)]
+    [InlineData(false, true, CloseReason.FormOwnerClosing, false, FlyEditorCloseAction.StopAndClose)]
+    [InlineData(true, false, CloseReason.ApplicationExitCall, true, FlyEditorCloseAction.StopAndClose)]
+    [InlineData(false, true, CloseReason.FormOwnerClosing, true, FlyEditorCloseAction.StopAndClose)]
+    public void EvaluateCloseAction_HandlesCloseReasonsAndForcedCloseAcrossPlaybackStates(
+        bool isPlaying,
+        bool isRecording,
+        CloseReason closeReason,
+        bool forceClose,
+        FlyEditorCloseAction expected)
+    {
+        var actual = FlyPlaybackController.EvaluateCloseAction(isPlaying, isRecording, closeReason, forceClose);
+        Assert.Equal(expected, actual);
     }
 }
