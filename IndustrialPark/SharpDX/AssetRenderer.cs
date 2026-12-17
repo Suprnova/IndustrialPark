@@ -461,7 +461,37 @@ public partial class AssetRenderer : IGpuResourceOwner
             gpuOwner.ReleaseGpuResources();
     }
 
-    public bool PauseMatrixRecalculation = false;
+    private int matrixRecalculationPauseCount;
+    private bool manualPauseMatrixRecalculation;
+
+    public bool PauseMatrixRecalculation
+    {
+        get => manualPauseMatrixRecalculation || Volatile.Read(ref matrixRecalculationPauseCount) > 0;
+        set => manualPauseMatrixRecalculation = value;
+    }
+
+    public IDisposable BeginPauseMatrixRecalculation()
+    {
+        Interlocked.Increment(ref matrixRecalculationPauseCount);
+        return new MatrixRecalculationPauseScope(this);
+    }
+
+    private void EndPauseMatrixRecalculation()
+    {
+        int remaining = Interlocked.Decrement(ref matrixRecalculationPauseCount);
+        if (remaining < 0)
+            Interlocked.CompareExchange(ref matrixRecalculationPauseCount, 0, remaining);
+    }
+
+    private sealed class MatrixRecalculationPauseScope(AssetRenderer owner) : IDisposable
+    {
+        private AssetRenderer owner = owner;
+
+        public void Dispose()
+        {
+            Interlocked.Exchange(ref owner, null)?.EndPauseMatrixRecalculation();
+        }
+    }
 
     public void RecalculateAllMatrices(SharpRenderer renderer)
     {

@@ -18,6 +18,8 @@ public class ArchiveSubscriber
     private readonly IArchiveHost host;
     private readonly Dictionary<uint, Action<bool>> globalTablePropertyHandlers = new();
     private readonly Dictionary<uint, uint[]> registeredPickupTypeHashes = new();
+    private bool preAssetsSubscriptionsRegistered;
+    private HashSet<uint> suppressedRwtxAssetIdsDuringReplay;
 
     public ArchiveSubscriber(
         Archive archive,
@@ -53,13 +55,57 @@ public class ArchiveSubscriber
     public void SubscribeToLayerAssetAdded(Action<int, uint> action) => layerRepository.LayerAssetAdded += action;
     public void SubscribeToLayerAssetRemoved(Action<int, uint> action) => layerRepository.LayerAssetRemoved += action;
 
+    public bool AttachSubscriptionsAndDisplay(PreDecodedTextureBatch preDecodedTextures = null)
+    {
+        if (preAssetsSubscriptionsRegistered)
+        {
+            preDecodedTextures?.ReleaseBuffers();
+            return false;
+        }
+
+        RegisterPreAssetsSubscriptions();
+
+        HashSet<uint> suppressedIds = null;
+        if (preDecodedTextures != null)
+        {
+            suppressedIds = [];
+            foreach (var texture in preDecodedTextures.Textures)
+                suppressedIds.Add(texture.AssetID);
+            foreach (var error in preDecodedTextures.Errors)
+                suppressedIds.Add(error.AssetID);
+        }
+
+        host.Display.BeginTextureUpdates();
+        try
+        {
+            TextureConverter.UploadPreDecodedTexturesCore(preDecodedTextures, host.Display);
+            suppressedRwtxAssetIdsDuringReplay = suppressedIds;
+            assetRepository.ReplayExisting();
+        }
+        finally
+        {
+            suppressedRwtxAssetIdsDuringReplay = null;
+            preDecodedTextures?.ReleaseBuffers();
+            host.Display.EndTextureUpdates();
+        }
+
+        return true;
+    }
+
     public void RegisterPreAssetsSubscriptions()
     {
+        if (preAssetsSubscriptionsRegistered)
+            return;
+
+        preAssetsSubscriptionsRegistered = true;
+
         SubscribeToAssetAdded((asset) =>
         {
             switch (asset)
             {
                 case AssetRWTX rwtx:
+                    if (suppressedRwtxAssetIdsDuringReplay?.Contains(rwtx.assetID) == true)
+                        break;
                     TextureConverter.EnableTextureForDisplay(rwtx, host.Display, host.Prompts);
                     break;
                 case AssetSFX sfx:

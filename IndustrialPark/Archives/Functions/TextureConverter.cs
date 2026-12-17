@@ -15,6 +15,70 @@ using static IndustrialPark.Archives.TextureIOHelper;
 
 namespace IndustrialPark.Archives;
 
+public sealed class PreDecodedTexture
+{
+    public PreDecodedTexture(
+        uint assetID,
+        string assetName,
+        string textureName,
+        TextureNativeStruct_0001 textureNativeStruct,
+        int width,
+        int height,
+        byte[][] mipmaps)
+    {
+        AssetID = assetID;
+        AssetName = assetName;
+        TextureName = textureName;
+        TextureNativeStruct = textureNativeStruct;
+        Width = width;
+        Height = height;
+        Mipmaps = mipmaps;
+    }
+
+    public uint AssetID { get; }
+    public string AssetName { get; }
+    public string TextureName { get; }
+    public TextureNativeStruct_0001 TextureNativeStruct { get; }
+    public int Width { get; }
+    public int Height { get; }
+    public byte[][] Mipmaps { get; private set; }
+
+    public void ReleaseBuffers()
+    {
+        Mipmaps = null;
+    }
+}
+
+public sealed record TextureDecodeError(
+    uint AssetID,
+    string AssetName,
+    string Message,
+    Exception Exception = null);
+
+public sealed class PreDecodedTextureBatch
+{
+    private readonly List<PreDecodedTexture> textures;
+    private readonly List<TextureDecodeError> errors;
+
+    public PreDecodedTextureBatch(
+        List<PreDecodedTexture> textures,
+        List<TextureDecodeError> errors)
+    {
+        this.textures = textures ?? [];
+        this.errors = errors ?? [];
+    }
+
+    public IReadOnlyList<PreDecodedTexture> Textures => textures;
+    public IReadOnlyList<TextureDecodeError> Errors => errors;
+
+    public void ReleaseBuffers()
+    {
+        foreach (var texture in textures)
+            texture.ReleaseBuffers();
+        textures.Clear();
+    }
+}
+
 public static class TextureConverter
 {
     private readonly record struct NamedTexture(string Name, TextureNative_0015 Native);
@@ -40,6 +104,108 @@ public static class TextureConverter
         }
     }
 
+    public static bool TryDecodeTextureForDisplay(
+        AssetRWTX rwtx,
+        out PreDecodedTexture preDecoded,
+        out TextureDecodeError error)
+    {
+        ArgumentNullException.ThrowIfNull(rwtx);
+
+        try
+        {
+            var texture = new NamedTexture(DisplayTextureName(rwtx.assetName, out _), rwtx.Native);
+            var decoded = DecodeNative(texture.Native, true);
+            if (!decoded.HasValue)
+                DecodeFallback([texture], true, (_, value) => decoded = value);
+            if (!decoded.HasValue)
+                throw new InvalidDataException($"Unable to decode texture '{texture.Name}'.");
+
+            preDecoded = new PreDecodedTexture(
+                rwtx.assetID,
+                rwtx.assetName,
+                texture.Name,
+                texture.Native.textureNativeStruct,
+                decoded.Value.Width,
+                decoded.Value.Height,
+                decoded.Value.Mipmaps);
+            error = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            preDecoded = null;
+            error = new TextureDecodeError(
+                rwtx.assetID,
+                rwtx.assetName,
+                $"Unable to add {rwtx.assetName} to texture display: {ex.Message}",
+                ex);
+            return false;
+        }
+    }
+
+    public static PreDecodedTextureBatch PreDecodeTexturesForDisplay(IEnumerable<AssetRWTX> assets)
+    {
+        var decoded = new List<PreDecodedTexture>();
+        var errors = new List<TextureDecodeError>();
+        if (assets != null)
+        {
+            foreach (var rwtx in assets)
+            {
+                if (rwtx == null)
+                    continue;
+
+                if (TryDecodeTextureForDisplay(rwtx, out var preDecoded, out var error))
+                    decoded.Add(preDecoded);
+                else if (error != null)
+                    errors.Add(error);
+            }
+        }
+
+        return new PreDecodedTextureBatch(decoded, errors);
+    }
+
+    public static void UploadPreDecodedTextures(
+        PreDecodedTextureBatch batch,
+        IArchiveDisplaySink displaySink = null)
+    {
+        if (batch == null)
+            return;
+
+        displaySink ??= ArchiveHostDefaults.Current.Display;
+        displaySink.BeginTextureUpdates();
+        try
+        {
+            UploadPreDecodedTexturesCore(batch, displaySink);
+        }
+        finally
+        {
+            batch.ReleaseBuffers();
+            displaySink.EndTextureUpdates();
+        }
+    }
+
+    internal static void UploadPreDecodedTexturesCore(
+        PreDecodedTextureBatch batch,
+        IArchiveDisplaySink displaySink)
+    {
+        if (batch == null)
+            return;
+
+        foreach (var texture in batch.Textures)
+        {
+            if (texture.Mipmaps == null)
+                continue;
+
+            displaySink.AddTextureMipmaps(
+                texture.TextureName,
+                texture.TextureNativeStruct,
+                texture.Width,
+                texture.Height,
+                texture.Mipmaps);
+            texture.ReleaseBuffers();
+        }
+    }
+
     public static void EnableTextureForDisplay(
         AssetRWTX RWTX,
         IArchiveDisplaySink displaySink = null,
@@ -48,20 +214,29 @@ public static class TextureConverter
         displaySink ??= ArchiveHostDefaults.Current.Display;
         promptService ??= ArchiveHostDefaults.Current.Prompts;
 
-        try
+        if (TryDecodeTextureForDisplay(RWTX, out var preDecoded, out var error))
         {
-            var texture = new NamedTexture(DisplayTextureName(RWTX.assetName, out _), RWTX.Native);
-            var decoded = DecodeNative(texture.Native, true);
-            if (!decoded.HasValue)
-                DecodeFallback([texture], true, (_, value) => decoded = value);
-            if (!decoded.HasValue)
-                throw new InvalidDataException($"Unable to decode texture '{texture.Name}'.");
-            displaySink.AddTextureMipmaps(texture.Name, texture.Native.textureNativeStruct,
-                decoded.Value.Width, decoded.Value.Height, decoded.Value.Mipmaps);
+            try
+            {
+                displaySink.AddTextureMipmaps(
+                    preDecoded.TextureName,
+                    preDecoded.TextureNativeStruct,
+                    preDecoded.Width,
+                    preDecoded.Height,
+                    preDecoded.Mipmaps);
+            }
+            catch (Exception ex)
+            {
+                promptService.ShowMessage($"Unable to add {RWTX.assetName} to texture display: {ex.Message}");
+            }
+            finally
+            {
+                preDecoded.ReleaseBuffers();
+            }
         }
-        catch (Exception ex)
+        else if (error != null)
         {
-            promptService.ShowMessage($"Unable to add {RWTX.assetName} to texture display: {ex.Message}");
+            promptService.ShowMessage(error.Message);
         }
     }
 

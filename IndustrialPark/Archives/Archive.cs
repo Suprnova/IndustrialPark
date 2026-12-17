@@ -14,6 +14,8 @@ public class Archive
     protected readonly LayerRepository layerRepository;
     internal bool OwnsRepository(AssetRepository repository) => ReferenceEquals(assetRepository, repository);
 
+    private List<(uint JspAssetID, xJSPNodeInfo[] NodeInfo)> pendingJspNodeInfos;
+
     public readonly ArchiveSubscriber Subscriber;
     public readonly ArchiveTransformer Transformer;
     public readonly SoundManager SoundManager;
@@ -122,6 +124,9 @@ public class Archive
 
         var context = new ArchiveLoadContext(container, path, options.Subscriptions, options.ProgressBar, options.Host);
         var archive = factory(context, out List<AssetError> errors);
+        PreDecodedTextureBatch preDecodedTextures = !options.Subscriptions && options.PreDecodeTextures
+            ? TextureConverter.PreDecodeTexturesForDisplay(archive.Assets.OfType<AssetRWTX>())
+            : null;
 
         return new ArchiveOpenResult
         {
@@ -129,7 +134,8 @@ public class Archive
             Errors = errors,
             VersionMismatchWarning = versionMismatch,
             InitialAssetBytes = initialAssetBytes,
-            AssetTypes = assetTypes
+            AssetTypes = assetTypes,
+            PreDecodedTextures = preDecodedTextures
         };
     }
 
@@ -221,12 +227,20 @@ public class Archive
         }
 
         // TODO: fix this bad code
+        if (!subscriptions)
+            pendingJspNodeInfos = [];
         foreach (var jspinfo in assetRepository.Assets.OfType<AssetJSP_INFO>())
         {
-            var ni = jspinfo.SetJspAssets(GetJspAssets(jspinfo));
+            var ni = jspinfo.SetJspAssets(GetJspAssets(jspinfo)).ToList();
             if (subscriptions)
+            {
                 foreach (var (jspAssetID, nodeInfo) in ni)
                     Host.Display.AddToJspNodeInfos(jspAssetID, nodeInfo);
+            }
+            else
+            {
+                pendingJspNodeInfos.AddRange(ni);
+            }
         }
 
         if ((container.Hipb?.HasNoLayers ?? 0) != 0)
@@ -236,8 +250,28 @@ public class Archive
         }
     }
 
+    public void AttachSubscriptionsAndDisplay(PreDecodedTextureBatch preDecodedTextures = null)
+    {
+        if (!Subscriber.AttachSubscriptionsAndDisplay(preDecodedTextures))
+            return;
+
+        if (pendingJspNodeInfos != null)
+        {
+            foreach (var (jspAssetID, nodeInfo) in pendingJspNodeInfos)
+                Host.Display.AddToJspNodeInfos(jspAssetID, nodeInfo);
+            pendingJspNodeInfos = null;
+        }
+        else
+        {
+            foreach (var jspinfo in assetRepository.Assets.OfType<AssetJSP_INFO>())
+                foreach (var (jspAssetID, nodeInfo) in jspinfo.SetJspAssets(GetJspAssets(jspinfo)))
+                    Host.Display.AddToJspNodeInfos(jspAssetID, nodeInfo);
+        }
+    }
+
     public void Dispose()
     {
+        pendingJspNodeInfos = null;
         assetRepository.Dispose();
     }
 

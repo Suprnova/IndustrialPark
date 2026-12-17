@@ -7,6 +7,7 @@ namespace IndustrialPark.Archives;
 public sealed class ArchiveOpenOptions
 {
     public bool Subscriptions { get; init; } = false;
+    public bool PreDecodeTextures { get; init; } = false;
     public IArchiveHost Host { get; init; }
     public GameVersion? KnownGame { get; init; } = null;
     public Platform? KnownPlatform { get; init; } = null;
@@ -27,6 +28,7 @@ public sealed class ArchiveOpenResult
     public ArchiveVersionMismatch VersionMismatchWarning { get; init; }
     public IReadOnlyDictionary<uint, byte[]> InitialAssetBytes { get; init; }
     public IReadOnlyDictionary<uint, AssetKind> AssetTypes { get; init; }
+    public PreDecodedTextureBatch PreDecodedTextures { get; init; }
 }
 
 public sealed record AssetManifestEntry(uint AssetID, AssetKind AssetType);

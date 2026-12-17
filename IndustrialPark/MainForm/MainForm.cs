@@ -271,8 +271,7 @@ public partial class MainForm : Form, IViewportHost
         if (files == null || files.Length == 0)
             return;
 
-        bool previousPause = Program.Renderer.Assets.PauseMatrixRecalculation;
-        Program.Renderer.Assets.PauseMatrixRecalculation = true;
+        var pauseScope = Program.Renderer.Assets.BeginPauseMatrixRecalculation();
         try
         {
             foreach (string file in files)
@@ -295,7 +294,7 @@ public partial class MainForm : Form, IViewportHost
         }
         finally
         {
-            Program.Renderer.Assets.PauseMatrixRecalculation = previousPause;
+            pauseScope.Dispose();
             if (!IsDisposed)
                 Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
         }
