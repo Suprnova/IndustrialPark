@@ -615,11 +615,13 @@ public sealed class AssetEditorHostMigrationTests
         }
 
         // Header-only Physical remains hidden on base EvilAsset / EvilBaseAsset / non-entity assets
-        var timerPhysical = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(new TimerAsset()))[nameof(EvilBaseAsset.Physical)];
+        Assert.Null(TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(new TimerAsset()))[nameof(EvilBaseAsset.Physical)]);
+        var timerPhysical = TypeDescriptor.GetProperties(typeof(TimerAsset))[nameof(EvilBaseAsset.Physical)];
         Assert.NotNull(timerPhysical);
         Assert.False(timerPhysical.IsBrowsable);
 
-        var textPhysical = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(new TextAsset()))[nameof(EvilAsset.Physical)];
+        Assert.Null(TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(new TextAsset()))[nameof(EvilAsset.Physical)]);
+        var textPhysical = TypeDescriptor.GetProperties(typeof(TextAsset))[nameof(EvilAsset.Physical)];
         Assert.NotNull(textPhysical);
         Assert.False(textPhysical.IsBrowsable);
     }
