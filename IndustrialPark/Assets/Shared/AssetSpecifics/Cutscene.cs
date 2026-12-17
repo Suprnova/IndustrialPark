@@ -155,34 +155,24 @@ namespace IndustrialPark.Assets
         }
     }
 
-    public abstract class CutsceneDataData : GenericAssetDataContainer
+    public abstract class CutsceneDataData : GenericAssetDataContainer, IByteArrayTransferTarget
     {
         protected abstract byte[] GetData();
         protected abstract void SetData(byte[] data);
 
+        byte[] IByteArrayTransferTarget.ExportByteArray() => GetData();
+        void IByteArrayTransferTarget.ImportByteArray(byte[] data) => SetData(data);
+
         public string ExportData
         {
-            get
-            {
-                ByteArrayEditor.IsImport = false;
-                ByteArrayEditor.Data = GetData();
-                return "Click here ->";
-            }
+            get => "Click here ->";
             set { }
         }
 
         public string ImportData
         {
-            get
-            {
-                ByteArrayEditor.IsImport = true;
-                return "Click here ->";
-            }
-            set
-            {
-                if (value == "imported_replace")
-                    SetData(ByteArrayEditor.Data);
-            }
+            get => "Click here ->";
+            set { }
         }
     }
 

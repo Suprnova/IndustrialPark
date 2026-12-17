@@ -22,6 +22,9 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
 
         this.assetHosts = assetHosts ?? throw new ArgumentNullException(nameof(assetHosts));
 
+        if (propertyGridAsset is AssetReferencePropertyGrid refGrid)
+            refGrid.LinkContextProvider = CreateLinkContextProvider(this.assetHosts);
+
         var descriptors = this.assetHosts
             .Select(h => DynamicTypeDescriptor.Create((object)h.EvilHopAsset ?? h.LegacyAsset))
             .ToArray();
@@ -34,6 +37,9 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
 
         InternalEditor.SelectFirstProperty(propertyGridAsset.SelectedGridItem);
     }
+
+    internal static ILinkContextProvider CreateLinkContextProvider(AssetHost[] assetHosts) =>
+        new HostLinkContextProvider(assetHosts);
 
     private readonly AssetHost[] assetHosts;
     public AssetHost[] AssetHosts => assetHosts;

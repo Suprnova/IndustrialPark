@@ -1,0 +1,445 @@
+using EvilHop.Assets;
+using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.ComponentModel;
+using System.Drawing.Design;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using Xunit;
+using EvilBaseAsset = EvilHop.Assets.BaseAsset;
+using EvilLink = EvilHop.Assets.Link;
+using IpLink = IndustrialPark.Assets.Link;
+
+namespace IndustrialParkTest;
+
+public sealed class PropertyGridHostContextAndCachingTests
+{
+    [Fact]
+    public void LinkListEditor_GameCubeEvilHopHost_PreservesBigEndianRawParametersViaLinkContextProvider()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        var portal = new PortalAsset
+        {
+            Id = new AssetId(0x61000001u),
+            Name = "GC_PORTAL"
+        };
+        portal.Links.Add(new EvilLink
+        {
+            SourceEvent = (short)EventBFBB.ScenePrepare,
+            DestinationEvent = (short)EventBFBB.Enable,
+            DestinationAssetId = new AssetId(0x61000002u),
+            ParamWidgetAssetId = new AssetId(0x61000003u),
+            CheckAssetId = new AssetId(0x61000004u),
+            Params = ImmutableArray.Create<Parameter>(
+                new RawParameter([0x11, 0x22, 0x33, 0x44]),
+                new IntParameter(7),
+                new FloatParameter(2.5f),
+                new RawParameter([0xDE, 0xAD, 0xBE, 0xEF]))
+        });
+
+        var host = AssetHost.FromEvilHop(portal, GameVersion.Incredibles, Platform.GameCube);
+        ILinkContextProvider hostProvider = InternalAssetEditor.CreateLinkContextProvider(host);
+
+        var wrappedPortal = DynamicTypeDescriptor.Create(portal);
+        var linksProp = TypeDescriptor.GetProperties(wrappedPortal)[nameof(EvilBaseAsset.Links)];
+
+        // Verify LinkListEditor.ResolveLinkContext propagates GameVersion, OwnerAssetID, and IsBigEndian
+        var serviceProvider = new DictionaryServiceProvider()
+            .Register<ILinkContextProvider>(hostProvider);
+
+        LinkEditContext resolved = LinkListEditor.ResolveLinkContext(
+            new SimpleTypeDescriptorContext(wrappedPortal, linksProp),
+            serviceProvider);
+        Assert.Equal(GameVersion.Incredibles, resolved.Game);
+        Assert.Equal(LinkType.Normal, resolved.LinkType);
+        Assert.Equal(0x61000001u, resolved.OwnerAssetID);
+        Assert.True(resolved.IsBigEndian);
+
+        // Also verify direct AssetHost context populates IsBigEndian without ILinkContextProvider
+        LinkEditContext directHostContext = LinkListEditor.ResolveLinkContext(
+            new SimpleTypeDescriptorContext(host, linksProp),
+            null);
+        Assert.True(directHostContext.IsBigEndian);
+        Assert.Equal(GameVersion.Incredibles, directHostContext.Game);
+
+        // Verify EditValue decodes and re-encodes RawParameter bytes in big-endian order
+        var fakeLinkService = new RecordingLinkEditorService((game, inputLinks, linkType, ownerId) =>
+        {
+            Assert.Equal(GameVersion.Incredibles, game);
+            Assert.Equal(LinkType.Normal, linkType);
+            Assert.Equal(0x61000001u, ownerId);
+            Assert.Single(inputLinks);
+
+            // Big-endian decoding: [0x11, 0x22, 0x33, 0x44] -> 0x11223344
+            Assert.Equal((AssetID)0x11223344u, inputLinks[0].Parameter1);
+            Assert.Equal((AssetID)0xDEADBEEFu, inputLinks[0].Parameter4);
+
+            // Mutate Parameter4 to verify big-endian re-encoding on write-back
+            inputLinks[0].Parameter4 = 0x01020304u;
+            return inputLinks;
+        });
+
+        serviceProvider.Register<ILinkEditorService>(fakeLinkService);
+
+        var editor = new LinkListEditor();
+        object edited = editor.EditValue(
+            new SimpleTypeDescriptorContext(wrappedPortal, linksProp),
+            serviceProvider,
+            portal.Links);
+
+        Assert.Same(portal.Links, edited);
+        Assert.Single(portal.Links);
+        Assert.Equal(
+            new byte[] { 0x11, 0x22, 0x33, 0x44 },
+            Assert.IsType<RawParameter>(portal.Links[0].Params[0]).Bytes.ToArray());
+        Assert.Equal(
+            new byte[] { 0x01, 0x02, 0x03, 0x04 },
+            Assert.IsType<RawParameter>(portal.Links[0].Params[3]).Bytes.ToArray());
+    }
+
+    [Fact]
+    public void InternalMultiAssetEditor_CreateLinkContextProvider_ResolvesNonBfbbGameVersionAndEndianness()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        var portal1 = new PortalAsset
+        {
+            Id = new AssetId(0x62000001u),
+            Name = "MULTI_GC_1"
+        };
+        portal1.Links.Add(new EvilLink
+        {
+            SourceEvent = (short)EventTSSM.ScenePrepare,
+            DestinationEvent = (short)EventTSSM.Enable,
+            DestinationAssetId = new AssetId(0x62000099u),
+            Params = ImmutableArray.Create<Parameter>(
+                new RawParameter([0xAA, 0xBB, 0xCC, 0xDD]),
+                new IntParameter(0),
+                new IntParameter(0),
+                new IntParameter(0))
+        });
+
+        var portal2 = new PortalAsset
+        {
+            Id = new AssetId(0x62000002u),
+            Name = "MULTI_GC_2"
+        };
+
+        var gcHosts = new[]
+        {
+            AssetHost.FromEvilHop(portal1, GameVersion.TSSM, Platform.GameCube),
+            AssetHost.FromEvilHop(portal2, GameVersion.TSSM, Platform.GameCube)
+        };
+
+        ILinkContextProvider multiGcProvider = InternalMultiAssetEditor.CreateLinkContextProvider(gcHosts);
+        LinkEditContext gcContext = multiGcProvider.GetLinkEditContext(nameof(EvilBaseAsset.Links));
+        Assert.Equal(GameVersion.TSSM, gcContext.Game);
+        Assert.Equal(LinkType.Normal, gcContext.LinkType);
+        Assert.Equal(0x62000001u, gcContext.OwnerAssetID);
+        Assert.True(gcContext.IsBigEndian);
+
+        // Multi-edit selection (object[] of DynamicTypeDescriptors) round-trips big-endian via LinkListEditor
+        var descriptors = new object[]
+        {
+            DynamicTypeDescriptor.Create(portal1),
+            DynamicTypeDescriptor.Create(portal2)
+        };
+        var linksProp = TypeDescriptor.GetProperties(descriptors[0])[nameof(EvilBaseAsset.Links)];
+
+        var fakeLinkService = new RecordingLinkEditorService((game, inputLinks, linkType, ownerId) =>
+        {
+            Assert.Equal(GameVersion.TSSM, game);
+            Assert.Single(inputLinks);
+            Assert.Equal((AssetID)0xAABBCCDDu, inputLinks[0].Parameter1);
+            return inputLinks;
+        });
+
+        var serviceProvider = new DictionaryServiceProvider()
+            .Register<ILinkContextProvider>(multiGcProvider)
+            .Register<ILinkEditorService>(fakeLinkService);
+
+        var editor = new LinkListEditor();
+        editor.EditValue(new SimpleTypeDescriptorContext(descriptors, linksProp), serviceProvider, portal1.Links);
+        Assert.Equal(
+            new byte[] { 0xAA, 0xBB, 0xCC, 0xDD },
+            Assert.IsType<RawParameter>(portal1.Links[0].Params[0]).Bytes.ToArray());
+
+        // Little-endian PS2 hosts set IsBigEndian = false
+        var ps2Hosts = new[]
+        {
+            AssetHost.FromEvilHop(portal2, GameVersion.Incredibles, Platform.PlayStation2)
+        };
+        LinkEditContext ps2Context = InternalMultiAssetEditor.CreateLinkContextProvider(ps2Hosts).GetLinkEditContext(nameof(EvilBaseAsset.Links));
+        Assert.Equal(GameVersion.Incredibles, ps2Context.Game);
+        Assert.False(ps2Context.IsBigEndian);
+
+        // Empty host array falls back safely
+        LinkEditContext emptyContext = InternalMultiAssetEditor.CreateLinkContextProvider([]).GetLinkEditContext(nameof(EvilBaseAsset.Links));
+        Assert.Equal(GameVersion.BFBB, emptyContext.Game);
+        Assert.False(emptyContext.IsBigEndian);
+    }
+
+    [Fact]
+    public void AssetPropertyCollectionEditor_ResolveGameVersion_ResolvesFromAssetHostLegacyAndServiceProvider()
+    {
+        var portal = new PortalAsset { Id = new AssetId(0x63000001u), Name = "EVIL_COL" };
+        var host = AssetHost.FromEvilHop(portal, GameVersion.TSSM, Platform.GameCube);
+        var wrappedPortal = DynamicTypeDescriptor.Create(portal);
+
+        // Direct AssetHost
+        Assert.Equal(GameVersion.TSSM, AssetPropertyCollectionEditor.ResolveGameVersion(host));
+
+        // Unwrapped EvilHop POCO + IServiceProvider supplying ILinkContextProvider
+        var serviceProvider = new DictionaryServiceProvider()
+            .Register<ILinkContextProvider>(InternalAssetEditor.CreateLinkContextProvider(host));
+        Assert.Equal(GameVersion.TSSM, AssetPropertyCollectionEditor.ResolveGameVersion(wrappedPortal, serviceProvider));
+        Assert.Equal(GameVersion.TSSM, AssetPropertyCollectionEditor.ResolveGameVersion(portal, serviceProvider));
+
+        // Multi-edit object[] of DynamicTypeDescriptor-wrapped EvilHop POCOs with service provider
+        Assert.Equal(
+            GameVersion.TSSM,
+            AssetPropertyCollectionEditor.ResolveGameVersion(new object[] { wrappedPortal }, serviceProvider));
+
+        // Legacy GenericAssetDataContainer still resolves directly even without service provider
+        var legacy = new AssetCNTR("legacy_cntr");
+        legacy.SetGame(GameVersion.Incredibles);
+        Assert.Equal(GameVersion.Incredibles, AssetPropertyCollectionEditor.ResolveGameVersion(legacy));
+        Assert.Equal(GameVersion.Incredibles, AssetPropertyCollectionEditor.ResolveGameVersion(DynamicTypeDescriptor.Create(legacy)));
+
+        // Without AssetHost, GenericAssetDataContainer, or ILinkContextProvider, returns default
+        Assert.Equal(default(GameVersion), AssetPropertyCollectionEditor.ResolveGameVersion(wrappedPortal, null));
+        Assert.Equal(default(GameVersion), AssetPropertyCollectionEditor.ResolveGameVersion(null, null));
+    }
+
+    [Fact]
+    public void AssetTypeDescriptionProvider_CachesConvertersEditorsAndDescriptorsAndInvalidatesOnRegistryMutation()
+    {
+        var registry = new AssetMetadataRegistry();
+        registry.RegisterType(typeof(CachedValueType), typeof(FirstSampleConverter), typeof(FirstSampleEditor), typeof(UITypeEditor));
+        registry.RegisterProperty(typeof(CachedComponentType), nameof(CachedComponentType.TaggedValue), new PropertyMetadataOverride
+        {
+            Category = "Initial",
+            EditorType = typeof(FirstSampleEditor),
+            EditorBaseType = typeof(UITypeEditor),
+            TypeConverterType = typeof(FirstSampleConverter)
+        });
+
+        var valueProvider = new AssetTypeDescriptionProvider(
+            TypeDescriptor.GetProvider(typeof(CachedValueType)),
+            registry);
+        var componentProvider = new AssetTypeDescriptionProvider(
+            TypeDescriptor.GetProvider(typeof(CachedComponentType)),
+            registry);
+
+        // Repeated GetConverter / GetEditor on type descriptor return cached instances
+        TypeConverter converter1 = valueProvider.GetTypeDescriptor(typeof(CachedValueType)).GetConverter();
+        TypeConverter converter2 = valueProvider.GetTypeDescriptor(typeof(CachedValueType)).GetConverter();
+        Assert.IsType<FirstSampleConverter>(converter1);
+        Assert.Same(converter1, converter2);
+
+        object editor1 = valueProvider.GetTypeDescriptor(typeof(CachedValueType)).GetEditor(typeof(UITypeEditor));
+        object editor2 = valueProvider.GetTypeDescriptor(typeof(CachedValueType)).GetEditor(typeof(UITypeEditor));
+        Assert.IsType<FirstSampleEditor>(editor1);
+        Assert.Same(editor1, editor2);
+
+        // Repeated GetProperties return cached MetadataOverlayPropertyDescriptor instances and cached property editors/converters
+        PropertyDescriptorCollection props1 = componentProvider.GetTypeDescriptor(typeof(CachedComponentType)).GetProperties();
+        PropertyDescriptorCollection props2 = componentProvider.GetTypeDescriptor(typeof(CachedComponentType)).GetProperties();
+
+        PropertyDescriptor tagged1 = props1[nameof(CachedComponentType.TaggedValue)];
+        PropertyDescriptor tagged2 = props2[nameof(CachedComponentType.TaggedValue)];
+        Assert.NotNull(tagged1);
+        Assert.Same(tagged1, tagged2);
+        Assert.Equal("Initial", tagged1.Category);
+        Assert.Same(tagged1.Converter, tagged2.Converter);
+        Assert.Same(tagged1.GetEditor(typeof(UITypeEditor)), tagged2.GetEditor(typeof(UITypeEditor)));
+
+        // Filtered GetProperties reuses the same cached PropertyDescriptor instances
+        PropertyDescriptorCollection browsableProps = componentProvider
+            .GetTypeDescriptor(typeof(CachedComponentType))
+            .GetProperties([BrowsableAttribute.Yes]);
+        Assert.Same(tagged1, browsableProps[nameof(CachedComponentType.TaggedValue)]);
+
+        // Mutating registry via RegisterType invalidates cached type converter & editor
+        registry.RegisterType(typeof(CachedValueType), typeof(SecondSampleConverter), typeof(SecondSampleEditor), typeof(UITypeEditor));
+        TypeConverter updatedConverter = valueProvider.GetTypeDescriptor(typeof(CachedValueType)).GetConverter();
+        object updatedEditor = valueProvider.GetTypeDescriptor(typeof(CachedValueType)).GetEditor(typeof(UITypeEditor));
+        Assert.IsType<SecondSampleConverter>(updatedConverter);
+        Assert.IsType<SecondSampleEditor>(updatedEditor);
+        Assert.Same(updatedConverter, valueProvider.GetTypeDescriptor(typeof(CachedValueType)).GetConverter());
+        Assert.Same(updatedEditor, valueProvider.GetTypeDescriptor(typeof(CachedValueType)).GetEditor(typeof(UITypeEditor)));
+
+        // Mutating registry via RegisterProperty invalidates cached property descriptors
+        registry.RegisterProperty(typeof(CachedComponentType), nameof(CachedComponentType.TaggedValue), new PropertyMetadataOverride
+        {
+            Category = "Updated",
+            EditorType = typeof(SecondSampleEditor),
+            EditorBaseType = typeof(UITypeEditor),
+            TypeConverterType = typeof(SecondSampleConverter)
+        });
+        PropertyDescriptor updatedTagged = componentProvider
+            .GetTypeDescriptor(typeof(CachedComponentType))
+            .GetProperties()[nameof(CachedComponentType.TaggedValue)];
+        Assert.NotSame(tagged1, updatedTagged);
+        Assert.Equal("Updated", updatedTagged.Category);
+        Assert.IsType<SecondSampleConverter>(updatedTagged.Converter);
+        Assert.IsType<SecondSampleEditor>(updatedTagged.GetEditor(typeof(UITypeEditor)));
+    }
+
+    [Fact]
+    public void ByteArrayEditor_HeadlessImportExportWithCutsceneDataData_HasNoStaticFieldsAndZeroGetterMutations()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        // Static IsImport and Data fields must not exist on ByteArrayEditor
+        Assert.Null(typeof(ByteArrayEditor).GetField("IsImport", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static));
+        Assert.Null(typeof(ByteArrayEditor).GetField("Data", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static));
+
+        byte[] initialBytes = [0x10, 0x20, 0x30, 0x40];
+        using var reader = new EndianBinaryReader(initialBytes, Endianness.Little);
+        var cutsceneData = new CutsceneDataGeneric(reader, initialBytes.Length);
+
+        // Reading ExportData and ImportData performs zero state mutation
+        Assert.Equal("Click here ->", cutsceneData.ExportData);
+        Assert.Equal("Click here ->", cutsceneData.ImportData);
+        Assert.Equal(initialBytes, cutsceneData.Data);
+
+        var wrapped = DynamicTypeDescriptor.Create(cutsceneData);
+        PropertyDescriptorCollection props = TypeDescriptor.GetProperties(wrapped);
+        PropertyDescriptor exportProp = props[nameof(CutsceneDataData.ExportData)];
+        PropertyDescriptor importProp = props[nameof(CutsceneDataData.ImportData)];
+        Assert.NotNull(exportProp);
+        Assert.NotNull(importProp);
+
+        string tempDir = Path.Combine(Path.GetTempPath(), "IndustrialParkByteArrayEditorTests_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string exportPath = Path.Combine(tempDir, "exported.bin");
+            string importPath = Path.Combine(tempDir, "imported.bin");
+            byte[] replacementBytes = [0xDE, 0xAD, 0xBE, 0xEF, 0x55];
+            File.WriteAllBytes(importPath, replacementBytes);
+
+            // Export via injectable dialog service
+            var dialogService = new FakeByteArrayFileDialogService(
+                importFilePath: importPath,
+                exportFilePath: exportPath,
+                confirmImport: true,
+                confirmExport: true);
+            var editor = new ByteArrayEditor(dialogService);
+
+            object exportResult = editor.EditValue(
+                new SimpleTypeDescriptorContext(wrapped, exportProp),
+                null,
+                cutsceneData.ExportData);
+            Assert.Equal("Click here ->", exportResult);
+            Assert.Equal(1, dialogService.ExportCalls);
+            Assert.Equal(0, dialogService.ImportCalls);
+            Assert.Equal(initialBytes, File.ReadAllBytes(exportPath));
+
+            // Import via IServiceProvider-injected dialog service
+            var provider = new DictionaryServiceProvider()
+                .Register<IByteArrayFileDialogService>(dialogService);
+            var defaultEditor = new ByteArrayEditor();
+            object importResult = defaultEditor.EditValue(
+                new SimpleTypeDescriptorContext(wrapped, importProp),
+                provider,
+                cutsceneData.ImportData);
+            Assert.NotEqual("Click here ->", importResult);
+            Assert.Equal(1, dialogService.ImportCalls);
+            Assert.Equal(replacementBytes, cutsceneData.Data);
+
+            // Cancelled import leaves CutsceneDataGeneric.Data untouched
+            var cancelledDialog = new FakeByteArrayFileDialogService(
+                importFilePath: exportPath,
+                exportFilePath: exportPath,
+                confirmImport: false,
+                confirmExport: false);
+            var cancelEditor = new ByteArrayEditor(cancelledDialog);
+            object cancelResult = cancelEditor.EditValue(
+                new SimpleTypeDescriptorContext(cutsceneData, importProp),
+                null,
+                cutsceneData.ImportData);
+            Assert.Equal("Click here ->", cancelResult);
+            Assert.Equal(replacementBytes, cutsceneData.Data);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    private sealed class CachedValueType { }
+
+    private sealed class CachedComponentType
+    {
+        public CachedValueType TaggedValue { get; set; }
+    }
+
+    private sealed class FirstSampleConverter : TypeConverter { }
+    private sealed class SecondSampleConverter : TypeConverter { }
+    private sealed class FirstSampleEditor : UITypeEditor { }
+    private sealed class SecondSampleEditor : UITypeEditor { }
+
+    private sealed class SimpleTypeDescriptorContext(object instance, PropertyDescriptor propertyDescriptor = null) : ITypeDescriptorContext
+    {
+        public IContainer Container => null;
+        public object Instance => instance;
+        public PropertyDescriptor PropertyDescriptor => propertyDescriptor;
+        public object GetService(Type serviceType) => null;
+        public void OnComponentChanged() { }
+        public bool OnComponentChanging() => true;
+    }
+
+    private sealed class DictionaryServiceProvider : IServiceProvider
+    {
+        private readonly Dictionary<Type, object> services = new();
+
+        public DictionaryServiceProvider Register<T>(T service)
+        {
+            services[typeof(T)] = service;
+            return this;
+        }
+
+        public object GetService(Type serviceType) =>
+            services.TryGetValue(serviceType, out var service) ? service : null;
+    }
+
+    private sealed class RecordingLinkEditorService(Func<GameVersion, IpLink[], LinkType, uint, IpLink[]> handler) : ILinkEditorService
+    {
+        public IpLink[] EditLinks(GameVersion game, IpLink[] links, LinkType linkType, uint ownerAssetID) =>
+            handler(game, links, linkType, ownerAssetID);
+    }
+
+    private sealed class FakeByteArrayFileDialogService(
+        string importFilePath,
+        string exportFilePath,
+        bool confirmImport,
+        bool confirmExport) : IByteArrayFileDialogService
+    {
+        public int ImportCalls { get; private set; }
+        public int ExportCalls { get; private set; }
+
+        public bool TryPickImportFile(out string filePath)
+        {
+            ImportCalls++;
+            filePath = confirmImport ? importFilePath : null;
+            return confirmImport;
+        }
+
+        public bool TryPickExportFile(out string filePath)
+        {
+            ExportCalls++;
+            filePath = confirmExport ? exportFilePath : null;
+            return confirmExport;
+        }
+    }
+}

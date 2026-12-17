@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
+using System.Threading;
 
 namespace IndustrialPark;
 
@@ -33,6 +34,9 @@ public sealed class AssetMetadataRegistry
     public static AssetMetadataRegistry Default { get; } = new();
 
     private readonly ConcurrentDictionary<Type, TypeMetadataOverride> typeOverrides = new();
+    private long version;
+
+    internal long Version => Volatile.Read(ref version);
 
     public void RegisterType(Type type, Type typeConverterType = null, Type editorType = null, Type editorBaseType = null)
     {
@@ -48,7 +52,9 @@ public sealed class AssetMetadataRegistry
             entry.EditorBaseType = editorBaseType ?? typeof(UITypeEditor);
         }
 
+        Interlocked.Increment(ref version);
         DynamicTypeDescriptor.ClearTypeMetadataCache();
+        TypeDescriptor.Refresh(type);
     }
 
     public void RegisterProperty(Type type, string propertyName, PropertyMetadataOverride metadata)
@@ -62,7 +68,9 @@ public sealed class AssetMetadataRegistry
 
         var entry = typeOverrides.GetOrAdd(type, static _ => new TypeMetadataOverride());
         entry.Properties[propertyName] = metadata;
+        Interlocked.Increment(ref version);
         DynamicTypeDescriptor.ClearTypeMetadataCache();
+        TypeDescriptor.Refresh(type);
     }
 
     public bool TryGetTypeOverride(Type type, out TypeMetadataOverride typeOverride)
