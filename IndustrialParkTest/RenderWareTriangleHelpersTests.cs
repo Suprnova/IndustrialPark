@@ -157,7 +157,7 @@ public class RenderWareTriangleHelpersTests
     [Fact]
     public void GetMaterialAt_ReturnsMaterialOrThrowsInvalidDataException()
     {
-        var mat0 = new Material_0007();
+        var mat0 = new Material_0007(new MaterialStruct_0001(), null, new Extension_0003(System.Array.Empty<RWSection>()));
         var list = new List<Material_0007> { mat0 };
 
         Assert.Same(mat0, RenderWareTriangleHelpers.GetMaterialAt(list, 0, "test"));
