@@ -1,0 +1,403 @@
+using EvilHop.Assets;
+using EvilHop.Serialization;
+using IndustrialPark;
+using IndustrialPark.Archives;
+using IndustrialPark.Archives.Container;
+using IndustrialPark.Assets;
+using IndustrialPark.Randomizer;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using Xunit;
+using EvilArchive = EvilHop.Archive;
+
+namespace IndustrialParkTest;
+
+[Collection("Asset reference display")]
+public sealed class RandomizerEvilHopWave1Tests : IDisposable
+{
+    private readonly string tempRoot = Path.Combine(Path.GetTempPath(), $"ip_rand_w1_{Guid.NewGuid():N}");
+
+    public RandomizerEvilHopWave1Tests()
+    {
+        Directory.CreateDirectory(tempRoot);
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(tempRoot))
+            Directory.Delete(tempRoot, true);
+    }
+
+    [Fact]
+    public void Wave1_Bfbb_PlatSpeeds_Scales_PlaceableColors_InvisibleObjects_WidescreenMenu_RoundTrip()
+    {
+        var sourcePath = Path.Combine(tempRoot, "mnu4.hip");
+        var outputPath = Path.Combine(tempRoot, "mnu4_out.hip");
+
+        var conveyor = new AssetPLAT("W1_CONVEYOR", new SharpDX.Vector3(1f, 2f, 3f), AssetTemplate.Platform)
+        {
+            PlatformType = PlatType.ConveyorBelt,
+            PlatformSpecific = new PlatSpecific_ConveryorBelt(GameVersion.BFBB) { Speed = 5f },
+            ScaleX = 1f,
+            ScaleY = 1f,
+            ScaleZ = 1f
+        };
+
+        var springboard = new AssetPLAT("W1_SPRING", new SharpDX.Vector3(4f, 5f, 6f), AssetTemplate.Springboard)
+        {
+            PlatformType = PlatType.Springboard,
+            PlatformSpecific = new PlatSpecific_Springboard(GameVersion.BFBB)
+            {
+                Height1 = 10f,
+                Height2 = 20f,
+                Height3 = 30f,
+                HeightBubbleBounce = 40f
+            },
+            ScaleX = 1f,
+            ScaleY = 1f,
+            ScaleZ = 1f
+        };
+
+        var mechPlat = new AssetPLAT("W1_MECH", new SharpDX.Vector3(7f, 8f, 9f), AssetTemplate.Platform)
+        {
+            PlatformType = PlatType.Mechanism,
+            Motion = new Motion_Mechanism(GameVersion.BFBB)
+            {
+                SlideTime = 4f,
+                RotateTime = 6f,
+                RetractDelay = 2f,
+                PostRetractDelay = 2f
+            },
+            ScaleX = 1f,
+            ScaleY = 1f,
+            ScaleZ = 1f
+        };
+
+        var pend = new AssetPEND("W1_PEND", new SharpDX.Vector3(10f, 11f, 12f))
+        {
+            Motion = new Motion_Pendulum(GameVersion.BFBB)
+            {
+                Length = 8f,
+                Period = 4f,
+                Phase = 1f,
+                Range = 2f
+            }
+        };
+
+        // Button should NOT have its motion speed mutated by ShufflePlatSpeeds.
+        var button = new AssetBUTN("W1_BUTN", new SharpDX.Vector3(13f, 14f, 15f), AssetTemplate.Button_Red)
+        {
+            Motion = new Motion_Mechanism(GameVersion.BFBB) { SlideTime = 10f },
+            ScaleX = 1f,
+            ScaleY = 1f,
+            ScaleZ = 1f
+        };
+
+        // Track platform should be skipped by ShuffleScales.
+        var trackPlat = new AssetPLAT("W1_TRACK_PLAT", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Platform)
+        {
+            ScaleX = 3f,
+            ScaleY = 3f,
+            ScaleZ = 3f
+        };
+
+        // Skydome SIMP should be skipped by ShuffleScales.
+        var skydome = new AssetSIMP("W1_SKY", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Simple_Object)
+        {
+            ScaleX = 5f,
+            ScaleY = 5f,
+            ScaleZ = 5f
+        };
+        skydome.Links =
+        [
+            new IndustrialPark.Assets.Link(GameVersion.BFBB)
+            {
+                EventReceiveBFBB = EventBFBB.ScenePrepare,
+                EventSendBFBB = EventBFBB.SetasSkydome,
+                TargetAsset = skydome.assetID
+            }
+        ];
+
+        // Normal SIMP should be scaled, colored, and made invisible.
+        var normalSimp = new AssetSIMP("W1_SIMP", new SharpDX.Vector3(2f, 2f, 2f), AssetTemplate.Simple_Object)
+        {
+            ScaleX = 1f,
+            ScaleY = 1f,
+            ScaleZ = 1f,
+            ColorAlpha = 1f
+        };
+        normalSimp.VisibilityFlags.FlagValueByte = 1;
+
+        // Keep-visible SIMP should stay visible.
+        var keepVisibleSimp = new AssetSIMP("W1_KEEP_VIS", new SharpDX.Vector3(3f, 3f, 3f), AssetTemplate.Simple_Object)
+        {
+            Model = BKDRHash.Calculate("trailer_hitch"),
+            ColorAlpha = 1f
+        };
+        keepVisibleSimp.VisibilityFlags.FlagValueByte = 1;
+
+        // WidescreenMenu UI assets.
+        var uiAssets = new List<IndustrialPark.Assets.Asset>
+        {
+            new AssetUI("AAA MNU4 CAUSTICS SURFACE UI", new SharpDX.Vector3(100f, 50f, 0f)) { ScaleX = 3f },
+            new AssetUI("BLUE ALPHA 1 BAMBOO UI", new SharpDX.Vector3(100f, 50f, 0f)) { ScaleX = 3f },
+            new AssetUI("BLUE ALPHA 2 BAMBOO UI", new SharpDX.Vector3(100f, 50f, 0f)) { ScaleX = 3f },
+            new AssetUI("BLUE ALPHA 3 BAMBOO UI", new SharpDX.Vector3(100f, 50f, 0f)) { ScaleX = 3f },
+            new AssetUI("BLUE ALPHA 1 UI", new SharpDX.Vector3(200f, 50f, 0f)) { Width = 300 },
+            new AssetUI("BLUE ALPHA 2 UI", new SharpDX.Vector3(200f, 50f, 0f)) { Width = 300 },
+            new AssetUI("BLUE ALPHA 3 UI", new SharpDX.Vector3(200f, 50f, 0f)) { Width = 300 },
+        };
+
+        var allInput = new List<IndustrialPark.Assets.Asset>
+        {
+            conveyor, springboard, mechPlat, pend, button, trackPlat, skydome, normalSimp, keepVisibleSimp
+        };
+        allInput.AddRange(uiAssets);
+
+        WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, allInput);
+
+        var archive = OpenRandomizable(sourcePath, GameVersion.BFBB, Platform.GameCube, 42);
+
+        var settings = new RandomizerSettings();
+        settings.SetAllFalse();
+        settings.PlatformSpeed = true;
+        settings.speedMin = 2.0f;
+        settings.speedMax = 2.0f;
+        settings.Scale_Of_Things = true;
+        settings.scaleMin = 2.0f;
+        settings.scaleMax = 2.0f;
+        settings.Colors = true;
+        settings.brightColors = true;
+        settings.strongColors = false;
+        settings.invisibleObjects = true;
+
+        Assert.True(archive.Randomize(settings));
+        Assert.True(archive.WidescreenMenu());
+
+        archive.Save(outputPath);
+
+        using var fs = File.OpenRead(outputPath);
+        var evilArchive = EvilArchive.Load(fs, Serializer.Create(GameVersion.BFBB, Platform.GameCube));
+        var assets = evilArchive.ReadAssets().Layers.SelectMany(l => l.Assets).ToList();
+
+        var savedConveyor = assets.OfType<PlatformAsset>().Single(a => a.Id.Value == conveyor.assetID);
+        var conveyorMotion = Assert.IsType<PlatformMotion.ConveyorBelt>(savedConveyor.Motion);
+        Assert.Equal(10f, conveyorMotion.Speed, 3);
+        Assert.Equal(2f, savedConveyor.Scale.X, 3);
+
+        var savedSpring = assets.OfType<PlatformAsset>().Single(a => a.Id.Value == springboard.assetID);
+        var springMotion = Assert.IsType<PlatformMotion.Springboard>(savedSpring.Motion);
+        Assert.Equal(20f, springMotion.JumpHeights[0], 3);
+        Assert.Equal(40f, springMotion.JumpHeights[1], 3);
+        Assert.Equal(60f, springMotion.JumpHeights[2], 3);
+        Assert.Equal(80f, springMotion.BounceHeight, 3);
+
+        var savedMech = assets.OfType<PlatformAsset>().Single(a => a.Id.Value == mechPlat.assetID);
+        var mechMotion = Assert.IsType<EntityMotion.Mechanism>(savedMech.Motion);
+        Assert.Equal(2f, mechMotion.SlideTime, 3);
+        Assert.Equal(3f, mechMotion.RotateTime, 3);
+
+        var savedPend = assets.OfType<PendulumAsset>().Single(a => a.Id.Value == pend.assetID);
+        Assert.Equal(4f, savedPend.Motion.Length, 3);
+        Assert.Equal(2f, savedPend.Motion.Period, 3);
+
+        // Button motion speed untouched, scale doubled.
+        var savedButton = assets.OfType<ButtonAsset>().Single(a => a.Id.Value == button.assetID);
+        var btnMotion = Assert.IsType<EntityMotion.Mechanism>(savedButton.Motion);
+        Assert.Equal(10f, btnMotion.SlideTime, 3);
+        Assert.Equal(2f, savedButton.Scale.X, 3);
+
+        // Track & skydome scales untouched.
+        var savedTrack = assets.OfType<PlatformAsset>().Single(a => a.Id.Value == trackPlat.assetID);
+        Assert.Equal(3f, savedTrack.Scale.X, 3);
+        var savedSky = assets.OfType<SimpleObjectAsset>().Single(a => a.Id.Value == skydome.assetID);
+        Assert.Equal(5f, savedSky.Scale.X, 3);
+
+        // Normal SIMP invisible + bright color applied; keepVisible SIMP stayed visible.
+        var savedSimp = assets.OfType<SimpleObjectAsset>().Single(a => a.Id.Value == normalSimp.assetID);
+        Assert.Equal(0f, savedSimp.ColorMultiplier.A, 3);
+        Assert.Equal(EntityFlags.None, savedSimp.EntityFlags);
+        Assert.InRange(savedSimp.ColorMultiplier.R, 0.5f, 1.0f);
+
+        var savedKeep = assets.OfType<SimpleObjectAsset>().Single(a => a.Id.Value == keepVisibleSimp.assetID);
+        Assert.Equal(1f, savedKeep.ColorMultiplier.A, 3);
+
+        // WidescreenMenu assertions.
+        var savedScaledUi = assets.OfType<UIAsset>().Single(a => a.Id.Value == BKDRHash.Calculate("AAA MNU4 CAUSTICS SURFACE UI"));
+        Assert.Equal(4f, savedScaledUi.Scale.X, 3);
+
+        var savedWidenedUi = assets.OfType<UIAsset>().Single(a => a.Id.Value == BKDRHash.Calculate("BLUE ALPHA 1 UI"));
+        Assert.Equal((ushort)400, savedWidenedUi.Width);
+        Assert.Equal(93f, savedWidenedUi.Position.X, 3);
+    }
+
+    [Fact]
+    public void Wave1_Tssm_ShuffleFloatingBlocks_SetDeltaToDriven_And_DynaColors_RoundTrip()
+    {
+        var sourcePath = Path.Combine(tempRoot, "fb01.hip");
+        var outputPath = Path.Combine(tempRoot, "fb01_out.hip");
+
+        var platA = new AssetPLAT("BLOCK_A", new SharpDX.Vector3(10f, 0f, 0f), AssetTemplate.Platform) { Model = "block_model" };
+        var platB = new AssetPLAT("BLOCK_B", new SharpDX.Vector3(50f, 0f, 0f), AssetTemplate.Platform) { Model = "block_model" };
+        var dizzyPlat = new AssetPLAT("DIZZY_BLOCK", new SharpDX.Vector3(99f, 0f, 0f), AssetTemplate.Platform) { Model = "block_model" };
+
+        var drivenSimp = new AssetSIMP("DRIVEN_PROP", new SharpDX.Vector3(12f, 5f, 0f), AssetTemplate.Simple_Object);
+        drivenSimp.Links =
+        [
+            new IndustrialPark.Assets.Link(GameVersion.TSSM)
+            {
+                EventReceiveTSSM = EventTSSM.ScenePrepare,
+                EventSendTSSM = EventTSSM.Drivenby,
+                TargetAsset = platA.assetID
+            }
+        ];
+
+        var crate = new DynaEnemySupplyCrate("TSSM_CRATE", AssetTemplate.Wood_Crate, new SharpDX.Vector3(1f, 2f, 3f));
+        var enemy = new DynaEnemyStandard("TSSM_ENEMY", AssetTemplate.Fogger_GoofyGoober, new SharpDX.Vector3(4f, 5f, 6f), 0u);
+
+        WriteSyntheticHip(sourcePath, GameVersion.TSSM, Platform.GameCube, [platA, platB, dizzyPlat, drivenSimp, crate, enemy]);
+
+        var archive = OpenRandomizable(sourcePath, GameVersion.TSSM, Platform.GameCube, 7);
+
+        var settings = new RandomizerSettings();
+        settings.SetAllFalse();
+        settings.FloatingBlockChallenge = true;
+        settings.Colors = true;
+        settings.brightColors = true;
+        settings.strongColors = false;
+
+        Assert.True(archive.Randomize(settings));
+        archive.Save(outputPath);
+
+        using var fs = File.OpenRead(outputPath);
+        var evilArchive = EvilArchive.Load(fs, Serializer.Create(GameVersion.TSSM, Platform.GameCube));
+        var assets = evilArchive.ReadAssets().Layers.SelectMany(l => l.Assets).ToList();
+
+        var savedA = assets.OfType<PlatformAsset>().Single(a => a.Id.Value == platA.assetID);
+        var savedB = assets.OfType<PlatformAsset>().Single(a => a.Id.Value == platB.assetID);
+        var savedDizzy = assets.OfType<PlatformAsset>().Single(a => a.Id.Value == dizzyPlat.assetID);
+        var savedDriven = assets.OfType<SimpleObjectAsset>().Single(a => a.Id.Value == drivenSimp.assetID);
+
+        // Dizzy block must remain untouched.
+        Assert.Equal(99f, savedDizzy.Position.X, 3);
+
+        // Driven prop must maintain its exact (+2, +5, 0) offset from BLOCK_A after shuffle.
+        Assert.Equal(savedA.Position.X + 2f, savedDriven.Position.X, 3);
+        Assert.Equal(savedA.Position.Y + 5f, savedDriven.Position.Y, 3);
+
+        // Platforms A and B must have the original set of positions {10, 50}.
+        Assert.Equal([10f, 50f], new[] { savedA.Position.X, savedB.Position.X }.OrderBy(x => x).ToArray());
+
+        // TSSM Enemy:SB dynamics colored via Typed EvilHop models.
+        var savedCrate = assets.OfType<EnemySBSupplyCrateDynamicAsset>().Single();
+        var savedEnemy = assets.OfType<EnemySBStandardDynamicAsset>().Single();
+        Assert.InRange(savedCrate.ColorMultiplier.R, 0.5f, 1.0f);
+        Assert.InRange(savedEnemy.ColorMultiplier.G, 0.5f, 1.0f);
+    }
+
+    [Fact]
+    public void Wave1_UntypedFallbacks_IncrediblesEnemySB_N100FBoulder_TssmDestructible_Work()
+    {
+        // 1. Incredibles Enemy:SB (Untyped in EvilHop 0.7.0)
+        var incPath = Path.Combine(tempRoot, "inc01.hip");
+        var incEnemy = new DynaEnemyStandard("INC_ENEMY", AssetTemplate.Fogger_GoofyGoober, new SharpDX.Vector3(0f, 0f, 0f), 0u)
+        {
+            ColorRed = 0f,
+            ColorGreen = 0f,
+            ColorBlue = 0f
+        };
+        WriteSyntheticHip(incPath, GameVersion.Incredibles, Platform.GameCube, [incEnemy]);
+        var incArchive = OpenRandomizable(incPath, GameVersion.Incredibles, Platform.GameCube, 11);
+        Assert.Equal(SupportState.Untyped, incArchive.GetAssetHost(incEnemy.assetID).SupportState);
+
+        var colorSettings = new RandomizerSettings();
+        colorSettings.SetAllFalse();
+        colorSettings.Colors = true;
+        colorSettings.brightColors = true;
+        Assert.True(incArchive.Randomize(colorSettings));
+        var mutatedIncEnemy = incArchive.GetAsset<DynaEnemyStandard>(incEnemy.assetID);
+        Assert.InRange((float)mutatedIncEnemy.ColorRed, 0.5f, 1.0f);
+
+        // 2. N100F Boulder (Untyped in EvilHop 0.7.0)
+        var scoobyPath = Path.Combine(tempRoot, "b001.hip");
+        var scoobyBoulder = new AssetBOUL("SCOOBY_BOUL", new SharpDX.Vector3(1f, 2f, 3f))
+        {
+            ScaleX = 1f,
+            ScaleY = 1f,
+            ScaleZ = 1f
+        };
+        WriteSyntheticHip(scoobyPath, GameVersion.N100F, Platform.GameCube, [scoobyBoulder]);
+        var scoobyArchive = OpenRandomizable(scoobyPath, GameVersion.N100F, Platform.GameCube, 12);
+        Assert.Equal(SupportState.Untyped, scoobyArchive.GetAssetHost(scoobyBoulder.assetID).SupportState);
+
+        var scaleSettings = new RandomizerSettings();
+        scaleSettings.SetAllFalse();
+        scaleSettings.Scale_Of_Things = true;
+        scaleSettings.scaleMin = 2.5f;
+        scaleSettings.scaleMax = 2.5f;
+        Assert.True(scoobyArchive.Randomize(scaleSettings));
+        Assert.Equal(2.5f, scoobyArchive.GetAsset<AssetBOUL>(scoobyBoulder.assetID).ScaleX, 3);
+
+        // 3. TSSM DestructibleObject (Untyped in EvilHop 0.7.0)
+        var tssmPath = Path.Combine(tempRoot, "bb02.hip");
+        var tssmDstr = new AssetDSTR("TSSM_DSTR", new SharpDX.Vector3(1f, 2f, 3f), AssetTemplate.Null)
+        {
+            ScaleX = 1f,
+            ScaleY = 1f,
+            ScaleZ = 1f
+        };
+        WriteSyntheticHip(tssmPath, GameVersion.TSSM, Platform.GameCube, [tssmDstr]);
+        var tssmArchive = OpenRandomizable(tssmPath, GameVersion.TSSM, Platform.GameCube, 13);
+        Assert.Equal(SupportState.Untyped, tssmArchive.GetAssetHost(tssmDstr.assetID).SupportState);
+
+        Assert.True(tssmArchive.Randomize(scaleSettings));
+        Assert.Equal(2.5f, tssmArchive.GetAsset<AssetDSTR>(tssmDstr.assetID).ScaleX, 3);
+    }
+
+    private RandomizableArchive OpenRandomizable(string path, GameVersion game, Platform platform, int seed)
+    {
+        return RandomizableArchive.Open(
+            path,
+            new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                Host = HeadlessArchiveHost.Instance,
+                KnownGame = game,
+                KnownPlatform = platform
+            },
+            new Random(seed),
+            tempRoot);
+    }
+
+    private static void WriteSyntheticHip(
+        string outputPath,
+        GameVersion game,
+        Platform platform,
+        IReadOnlyList<IndustrialPark.Assets.Asset> assets)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(outputPath));
+
+        var package = ArchiveService.GeneratePackage(platform, game, new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc), "2025-01-01");
+        var records = new List<AssetRecord>(assets.Count);
+        foreach (var asset in assets)
+        {
+            asset.SetGame(game);
+            records.Add(AssetService.BuildAssetRecord(asset, platform));
+        }
+
+        var layers = LayerService.BuildLayers(assets, game).Select(l => l.ToLayerEntry()).ToList();
+        var hipb = new ArchiveHipbMetadata
+        {
+            HasNoLayers = 0,
+            ScoobyPlatform = platform,
+            IncrediblesGame = game,
+            LayerNames = []
+        };
+
+        var container = new ArchiveContainer(game, platform, package, records, layers, hipb);
+        new EvilHopContainerAdapter().Save(container, outputPath, includeHipb: true);
+    }
+}

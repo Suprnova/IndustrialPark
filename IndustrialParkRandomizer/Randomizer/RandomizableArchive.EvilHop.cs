@@ -1,13 +1,24 @@
 using EvilHop.Assets;
+using EvilHop.Primitives;
 using EvilHop.Serialization;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using RenderWareFile;
+using RenderWareFile.Sections;
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.IO;
 using System.Linq;
 using System.Numerics;
 using static IndustrialPark.Randomizer.RandomizerHelper;
 using EvilAsset = EvilHop.Assets.Asset;
+using EvilBaseAsset = EvilHop.Assets.BaseAsset;
+using EvilEntityAsset = EvilHop.Assets.EntityAsset;
+using EvilLink = EvilHop.Assets.Link;
+using LegacyBaseAsset = IndustrialPark.Assets.BaseAsset;
+using LegacyEntityAsset = IndustrialPark.Assets.EntityAsset;
+using LegacyLink = IndustrialPark.Assets.Link;
 
 namespace IndustrialPark.Randomizer
 {
@@ -151,8 +162,313 @@ namespace IndustrialPark.Randomizer
                 CommitAssetHost(host);
         }
 
+        private new bool TryGetHost(uint assetId, out AssetHost host)
+        {
+            if (assetRepository.TryGetHost(assetId, out var existing))
+            {
+                host = EnsurePreferredHost(existing);
+                return true;
+            }
+
+            host = null;
+            return false;
+        }
+
+        private List<AssetHost> GetHostsByTypes(params AssetType[] assetTypes)
+        {
+            var result = new List<AssetHost>();
+            foreach (var existing in assetRepository.Hosts)
+            {
+                if (Array.IndexOf(assetTypes, existing.AssetType) < 0)
+                    continue;
+
+                result.Add(EnsurePreferredHost(existing));
+            }
+
+            return result;
+        }
+
+        private List<AssetHost> GetHostsWhere(Func<AssetHost, bool> predicate)
+        {
+            var result = new List<AssetHost>();
+            foreach (var existing in assetRepository.Hosts)
+            {
+                if (!predicate(existing))
+                    continue;
+
+                result.Add(EnsurePreferredHost(existing));
+            }
+
+            return result;
+        }
+
+        private List<(AssetHost Host, T Asset)> GetEvilHopHostsByKind<T>(AssetKind kind) where T : EvilAsset
+        {
+            var result = new List<(AssetHost, T)>();
+            foreach (var existing in assetRepository.Hosts)
+            {
+                if (existing.AssetKind != kind)
+                    continue;
+
+                var host = EnsurePreferredHost(existing);
+                if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out T typed))
+                    result.Add((host, typed));
+            }
+
+            return result;
+        }
+
+        private bool TryMutateHost<TEvil, TLegacy>(
+            AssetHost host,
+            Func<TEvil, bool> mutateEvil,
+            Func<TLegacy, bool> mutateLegacy = null)
+            where TEvil : EvilAsset
+            where TLegacy : IndustrialPark.Assets.Asset
+        {
+            bool mutated = false;
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out TEvil evilAsset))
+            {
+                mutated = mutateEvil(evilAsset);
+            }
+            else if (mutateLegacy != null && host.TryGetLegacyAsset(out TLegacy legacyAsset))
+            {
+                mutated = mutateLegacy(legacyAsset);
+            }
+
+            if (mutated)
+                CommitAssetHost(host);
+
+            return mutated;
+        }
+
+        private bool MutateHost<TEvil, TLegacy>(
+            AssetHost host,
+            Action<TEvil> mutateEvil,
+            Action<TLegacy> mutateLegacy = null)
+            where TEvil : EvilAsset
+            where TLegacy : IndustrialPark.Assets.Asset =>
+            TryMutateHost<TEvil, TLegacy>(
+                host,
+                evil => { mutateEvil(evil); return true; },
+                mutateLegacy != null ? legacy => { mutateLegacy(legacy); return true; } : null);
+
+        private bool MutateHostById<TEvil, TLegacy>(
+            uint assetId,
+            Action<TEvil> mutateEvil,
+            Action<TLegacy> mutateLegacy = null)
+            where TEvil : EvilAsset
+            where TLegacy : IndustrialPark.Assets.Asset
+        {
+            if (!TryGetHost(assetId, out var host))
+                return false;
+
+            return MutateHost(host, mutateEvil, mutateLegacy);
+        }
+
+        private bool MutateHosts<TEvil, TLegacy>(
+            IEnumerable<AssetHost> hosts,
+            Func<AssetHost, TEvil, bool> mutateEvil,
+            Func<AssetHost, TLegacy, bool> mutateLegacy = null)
+            where TEvil : EvilAsset
+            where TLegacy : IndustrialPark.Assets.Asset
+        {
+            var committed = new List<AssetHost>();
+            foreach (var host in hosts)
+            {
+                bool mutated = false;
+                if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out TEvil evilAsset))
+                {
+                    mutated = mutateEvil(host, evilAsset);
+                }
+                else if (mutateLegacy != null && host.TryGetLegacyAsset(out TLegacy legacyAsset))
+                {
+                    mutated = mutateLegacy(host, legacyAsset);
+                }
+
+                if (mutated)
+                    committed.Add(host);
+            }
+
+            CommitAssetHosts(committed);
+            return committed.Count > 0;
+        }
+
+        private bool TryGetPayloadData(AssetHost host, out byte[] data)
+        {
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilHop.Assets.PayloadAsset payload))
+            {
+                using var ms = new MemoryStream();
+                payload.SaveTo(ms);
+                data = ms.ToArray();
+                return true;
+            }
+
+            if (host.TryGetLegacyAsset(out AssetWithData legacyData))
+            {
+                data = legacyData.Data;
+                return true;
+            }
+
+            data = null;
+            return false;
+        }
+
+        private bool SetPayloadData(AssetHost host, byte[] data)
+        {
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilHop.Assets.PayloadAsset payload))
+            {
+                using var ms = new MemoryStream(data, writable: false);
+                payload.LoadFrom(ms);
+                return true;
+            }
+
+            if (host.TryGetLegacyAsset(out AssetWithData legacyData))
+            {
+                legacyData.Data = data;
+                return true;
+            }
+
+            return false;
+        }
+
+        private AssetHost PlaceTemplateHost(AssetTemplate template, string assetName = null, Vector3 position = default)
+        {
+            var created = PlaceTemplateAt(template, assetName, position.X, position.Y, position.Z);
+            return GetAssetHost(created.assetID);
+        }
+
+        private AssetHost DuplicateHost(AssetHost host)
+        {
+            var (clonedHost, layerIndex) = AssetService
+                .DuplicateAssetHosts([host], GetLayerFromAssetID, ContainsAsset, true)
+                .FirstOrDefault();
+            AddNewAssetHost(clonedHost, layerIndex);
+            return GetAssetHost(clonedHost.AssetID);
+        }
+
+        private static Parameter ZeroParam() => new RawParameter(new byte[4]);
+
+        private static EvilLink CreateEvilLink(ushort receiveEvent, ushort sendEvent, uint targetAssetId, float? floatParam1 = null)
+        {
+            var p0 = floatParam1.HasValue ? (Parameter)new FloatParameter(floatParam1.Value) : ZeroParam();
+            return new EvilLink
+            {
+                SourceEvent = unchecked((short)receiveEvent),
+                DestinationEvent = unchecked((short)sendEvent),
+                DestinationAssetId = new AssetId(targetAssetId),
+                Params = ImmutableArray.Create(p0, ZeroParam(), ZeroParam(), ZeroParam())
+            };
+        }
+
+        private static void SetEvilLinkFloatParam1(EvilLink link, float value)
+        {
+            var existing = link.Params;
+            var p1 = existing.Length > 1 ? existing[1] : ZeroParam();
+            var p2 = existing.Length > 2 ? existing[2] : ZeroParam();
+            var p3 = existing.Length > 3 ? existing[3] : ZeroParam();
+            link.Params = ImmutableArray.Create<Parameter>(new FloatParameter(value), p1, p2, p3);
+        }
+
+        private List<AssetHost> FindWhoTargetsHosts(uint assetId)
+        {
+            var results = new List<AssetHost>();
+            foreach (var existing in assetRepository.Hosts)
+            {
+                var host = EnsurePreferredHost(existing);
+                if (host.IsEvilHopBacked)
+                {
+                    if (EvilHopAssetTargets(host.EvilHopAsset, assetId))
+                        results.Add(host);
+                }
+                else if (host.LegacyAsset != null && host.LegacyAsset.HasReference(assetId))
+                {
+                    results.Add(host);
+                }
+            }
+
+            return results;
+        }
+
+        private static bool EvilHopAssetTargets(EvilAsset asset, uint targetId)
+        {
+            if (asset is EvilBaseAsset baseAsset &&
+                baseAsset.Links.Any(l => l.DestinationAssetId.Value == targetId ||
+                                         l.ParamWidgetAssetId.Value == targetId ||
+                                         l.CheckAssetId.Value == targetId))
+            {
+                return true;
+            }
+
+            if (asset is GroupAsset group && group.Items.Any(id => id.Value == targetId))
+                return true;
+
+            if (asset is ScriptAsset script &&
+                script.Events.Any(e => e.WidgetId.Value == targetId || e.ParamWidgetId.Value == targetId))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
         private float NextRandomFloat(float min, float max) =>
             min + (max - min) * (float)random.NextDouble();
+
+        private Vector3 GetRandomColorVector(bool brightColors, bool strongColors)
+        {
+            float colorMin = brightColors ? 0.5f : 0f;
+            float colorMax = 1f;
+
+            var v = new Vector3(
+                NextRandomFloat(colorMin, colorMax),
+                NextRandomFloat(colorMin, colorMax),
+                NextRandomFloat(colorMin, colorMax));
+
+            if (strongColors)
+            {
+                float strongFactor = brightColors ? 0.4f : 0.7f;
+                float doublestrongFactor = 2 * strongFactor;
+
+                v -= new Vector3(strongFactor);
+
+                int strongColor = random.Next(0, 6);
+                switch (strongColor)
+                {
+                    case 0:
+                        v.X += doublestrongFactor;
+                        break;
+                    case 1:
+                        v.Y += doublestrongFactor;
+                        break;
+                    case 2:
+                        v.Z += doublestrongFactor;
+                        break;
+                    case 3:
+                        v.X += doublestrongFactor;
+                        v.Y += doublestrongFactor;
+                        break;
+                    case 4:
+                        v.X += doublestrongFactor;
+                        v.Z += doublestrongFactor;
+                        break;
+                    case 5:
+                        v.Y += doublestrongFactor;
+                        v.Z += doublestrongFactor;
+                        break;
+                }
+            }
+
+            return new Vector3(ClampFloat(v.X), ClampFloat(v.Y), ClampFloat(v.Z));
+        }
+
+        private float ClampFloat(float value, float min = 0f, float max = 1f)
+        {
+            if (value < min)
+                return min;
+            if (value > max)
+                return max;
+            return value;
+        }
 
         private bool RandomizeTimers(float timerMin, float timerMax)
         {
@@ -975,5 +1291,3128 @@ namespace IndustrialPark.Randomizer
             CommitAssetHosts(committed);
             return committed.Count > 0;
         }
+
+        #region Wave 1 Passes (Entity, Platform, Scale, Color, Visibility, UI)
+
+        private bool ShufflePlatSpeeds(RandomizerSettings settings)
+        {
+            if (Game == GameVersion.N100F && scoobySkipPlats.Contains(LevelName))
+                return false;
+
+            float minMultiSpeed = settings.speedMin;
+            float maxMultiSpeed = settings.speedMax;
+            float minMultiTime = settings.speedMax == 0 ? 0 : 1f / settings.speedMax;
+            float maxMultiTime = settings.speedMin == 0 ? 0 : 1f / settings.speedMin;
+
+            var hosts = GetHostsByTypes(AssetType.Platform, AssetType.Pendulum);
+            return MutateHosts<EvilAsset, AssetWithMotion>(
+                hosts,
+                (_, evilAsset) =>
+                {
+                    if (evilAsset is PlatformAsset plat)
+                    {
+                        MutateEvilMotion(plat.Motion, minMultiSpeed, maxMultiSpeed, minMultiTime, maxMultiTime);
+                        return true;
+                    }
+
+                    if (evilAsset is PendulumAsset pend)
+                    {
+                        MutateEvilMotion(pend.Motion, minMultiSpeed, maxMultiSpeed, minMultiTime, maxMultiTime);
+                        return true;
+                    }
+
+                    return false;
+                },
+                (_, legacyMot) =>
+                {
+                    if (legacyMot is AssetBUTN)
+                        return false;
+
+                    if (legacyMot is AssetPLAT plat)
+                    {
+                        if (plat.PlatformSpecific is PlatSpecific_ConveryorBelt p)
+                        {
+                            p.Speed *= NextRandomFloat(minMultiSpeed, maxMultiSpeed);
+                        }
+                        else if (plat.PlatformSpecific is PlatSpecific_FallingPlatform pf)
+                        {
+                            pf.Speed *= NextRandomFloat(minMultiSpeed, maxMultiSpeed);
+                        }
+                        else if (plat.PlatformSpecific is PlatSpecific_BreakawayPlatform b)
+                        {
+                            b.BreakawayDelay *= NextRandomFloat(minMultiTime, maxMultiTime);
+                            b.ResetDelay *= NextRandomFloat(minMultiTime, maxMultiTime);
+                        }
+                        else if (plat.PlatformSpecific is PlatSpecific_TeeterTotter tt)
+                        {
+                            tt.InverseMass *= NextRandomFloat(minMultiSpeed, maxMultiSpeed);
+                        }
+                    }
+
+                    if (legacyMot.Motion is Motion_MovePoint mp)
+                    {
+                        mp.Speed *= NextRandomFloat(minMultiSpeed, maxMultiSpeed);
+                    }
+                    else if (legacyMot.Motion is Motion_Mechanism mc)
+                    {
+                        mc.PostRetractDelay *= NextRandomFloat(minMultiTime, maxMultiTime);
+                        mc.RetractDelay *= NextRandomFloat(minMultiTime, maxMultiTime);
+                        mc.RotateAccelTime *= NextRandomFloat(minMultiTime, maxMultiTime);
+                        mc.RotateDecelTime *= NextRandomFloat(minMultiTime, maxMultiTime);
+                        mc.RotateTime *= NextRandomFloat(minMultiTime, maxMultiTime);
+                        mc.SlideAccelTime *= NextRandomFloat(minMultiTime, maxMultiTime);
+                        mc.SlideDecelTime *= NextRandomFloat(minMultiTime, maxMultiTime);
+                        mc.SlideTime *= NextRandomFloat(minMultiTime, maxMultiTime);
+                    }
+                    else if (legacyMot.Motion is Motion_Pendulum pend)
+                    {
+                        pend.Length *= NextRandomFloat(minMultiTime, maxMultiTime);
+                        pend.Period *= NextRandomFloat(minMultiTime, maxMultiTime);
+                        pend.Phase *= NextRandomFloat(minMultiTime, maxMultiTime);
+                        pend.Range *= NextRandomFloat(minMultiTime, maxMultiTime);
+                    }
+
+                    return true;
+                });
+        }
+
+        private void MutateEvilMotion(EvilHop.Assets.Motion motion, float minMultiSpeed, float maxMultiSpeed, float minMultiTime, float maxMultiTime)
+        {
+            switch (motion)
+            {
+                case PlatformMotion.ConveyorBelt conveyor:
+                    conveyor.Speed *= NextRandomFloat(minMultiSpeed, maxMultiSpeed);
+                    break;
+                case PlatformMotion.Falling falling:
+                    falling.Speed *= NextRandomFloat(minMultiSpeed, maxMultiSpeed);
+                    break;
+                case PlatformMotion.Breakaway breakaway:
+                    breakaway.BreakDelay *= NextRandomFloat(minMultiTime, maxMultiTime);
+                    breakaway.ResetDelay *= NextRandomFloat(minMultiTime, maxMultiTime);
+                    break;
+                case PlatformMotion.TeeterTotter teeterTotter:
+                    teeterTotter.InverseMass *= NextRandomFloat(minMultiSpeed, maxMultiSpeed);
+                    break;
+                case EntityMotion.MovePoint movePoint:
+                    movePoint.Speed *= NextRandomFloat(minMultiSpeed, maxMultiSpeed);
+                    break;
+                case EntityMotion.Mechanism mechanism:
+                    mechanism.PostReturnDelay *= NextRandomFloat(minMultiTime, maxMultiTime);
+                    mechanism.ReturnDelay *= NextRandomFloat(minMultiTime, maxMultiTime);
+                    mechanism.RotateAccelTime *= NextRandomFloat(minMultiTime, maxMultiTime);
+                    mechanism.RotateDecelTime *= NextRandomFloat(minMultiTime, maxMultiTime);
+                    mechanism.RotateTime *= NextRandomFloat(minMultiTime, maxMultiTime);
+                    mechanism.SlideAccelTime *= NextRandomFloat(minMultiTime, maxMultiTime);
+                    mechanism.SlideDecelTime *= NextRandomFloat(minMultiTime, maxMultiTime);
+                    mechanism.SlideTime *= NextRandomFloat(minMultiTime, maxMultiTime);
+                    break;
+                case EntityMotion.Pendulum pendulum:
+                    pendulum.Length *= NextRandomFloat(minMultiTime, maxMultiTime);
+                    pendulum.Period *= NextRandomFloat(minMultiTime, maxMultiTime);
+                    pendulum.Phase *= NextRandomFloat(minMultiTime, maxMultiTime);
+                    pendulum.Range *= NextRandomFloat(minMultiTime, maxMultiTime);
+                    break;
+            }
+        }
+
+        private bool ShuffleScales(RandomizerSettings settings)
+        {
+            var types = new[]
+            {
+                AssetType.Boulder,
+                AssetType.Button,
+                AssetType.DestructibleObject,
+                AssetType.Platform,
+                AssetType.SimpleObject
+            };
+
+            var hosts = GetHostsWhere(h =>
+                Array.IndexOf(types, h.AssetType) >= 0 &&
+                !h.AssetName.Contains("track", StringComparison.OrdinalIgnoreCase));
+
+            var committed = new List<AssetHost>();
+            foreach (var host in hosts)
+            {
+                if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilEntityAsset evilEntity))
+                {
+                    if (evilEntity.Links.Any(l =>
+                        l.DestinationEvent == (short)EventBFBB.SetasSkydome &&
+                        l.DestinationAssetId.Value == host.AssetID))
+                    {
+                        continue;
+                    }
+
+                    float scale = NextRandomFloat(settings.scaleMin, settings.scaleMax);
+                    evilEntity.Scale *= scale;
+
+                    if (evilEntity is PlatformAsset plat && plat.Motion is PlatformMotion.Springboard springboard)
+                    {
+                        var heights = springboard.JumpHeights;
+                        if (heights != null && heights.Length == 3)
+                        {
+                            springboard.JumpHeights = [heights[0] * scale, heights[1] * scale, heights[2] * scale];
+                        }
+                        springboard.BounceHeight *= scale;
+                    }
+
+                    committed.Add(host);
+                }
+                else if (host.TryGetLegacyAsset(out LegacyEntityAsset legacyEntity))
+                {
+                    bool isSkydome = false;
+                    foreach (var l in legacyEntity.Links)
+                    {
+                        if (l.EventSendBFBB == EventBFBB.SetasSkydome && l.TargetAsset.Equals(legacyEntity.assetID))
+                        {
+                            isSkydome = true;
+                            break;
+                        }
+                    }
+
+                    if (isSkydome)
+                        continue;
+
+                    float scale = NextRandomFloat(settings.scaleMin, settings.scaleMax);
+                    legacyEntity.ScaleX *= scale;
+                    legacyEntity.ScaleY *= scale;
+                    legacyEntity.ScaleZ *= scale;
+
+                    if (legacyEntity is AssetPLAT plat && plat.PlatformSpecific is PlatSpecific_Springboard springboard)
+                    {
+                        springboard.Height1 *= scale;
+                        springboard.Height2 *= scale;
+                        springboard.Height3 *= scale;
+                        springboard.HeightBubbleBounce *= scale;
+                    }
+
+                    committed.Add(host);
+                }
+            }
+
+            CommitAssetHosts(committed);
+            return hosts.Count != 0;
+        }
+
+        private bool ShuffleFloatingBlocks()
+        {
+            switch (LevelName)
+            {
+                case "fb01":
+                case "fb02":
+                case "fb03":
+                {
+                    uint fbPlatformHash = BKDRHash.Calculate("fb_platform");
+                    var platforms = GetHostsByType(AssetType.Platform);
+
+                    for (int i = 0; i < platforms.Count; i++)
+                    {
+                        var host = platforms[i];
+                        bool exclude =
+                            host.AssetName.Contains("dizzy", StringComparison.OrdinalIgnoreCase) ||
+                            (LevelName == "fb03" && (host.AssetName.Equals("SPRING_SPRING_06") || host.AssetName.Equals("SPRING_DRIVE_MECH_06")));
+
+                        if (!exclude)
+                        {
+                            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out PlatformAsset evilPlat))
+                            {
+                                exclude = evilPlat.Physical.ModelId.Value == fbPlatformHash ||
+                                          evilPlat.Links.Any(l => l.DestinationEvent == (short)EventTSSM.Drivenby);
+                            }
+                            else if (host.TryGetLegacyAsset(out AssetPLAT legacyPlat))
+                            {
+                                exclude = legacyPlat.Model.Equals("fb_platform") ||
+                                          legacyPlat.Links.Any(l => l.EventSendTSSM == EventTSSM.Drivenby);
+                            }
+                        }
+
+                        if (exclude)
+                            platforms.RemoveAt(i--);
+                    }
+
+                    var positions = new List<Vector3>(platforms.Count);
+                    foreach (var host in platforms)
+                    {
+                        if (TryGetEntityPosition(host, out var pos))
+                            positions.Add(pos);
+                    }
+
+                    foreach (var host in platforms)
+                    {
+                        int value = random.Next(0, positions.Count);
+                        TryGetEntityPosition(host, out var currentPos);
+                        var delta = positions[value] - currentPos;
+
+                        SetEntityPosition(host, positions[value]);
+                        SetDeltaToDriven(host.AssetID, delta);
+
+                        positions.RemoveAt(value);
+                    }
+
+                    CommitAssetHosts(platforms);
+                    return true;
+                }
+                default:
+                    return false;
+            }
+        }
+
+        private void SetDeltaToDriven(uint assetID, Vector3 delta)
+        {
+            var committed = new List<AssetHost>();
+            foreach (var existing in assetRepository.Hosts)
+            {
+                var host = EnsurePreferredHost(existing);
+                if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilEntityAsset evilEntity))
+                {
+                    if (evilEntity.Links.Any(l =>
+                        l.DestinationEvent == (short)EventTSSM.Drivenby &&
+                        l.DestinationAssetId.Value == assetID))
+                    {
+                        evilEntity.Position += delta;
+                        committed.Add(host);
+                    }
+                }
+                else if (host.TryGetLegacyAsset(out LegacyEntityAsset legacyEntity))
+                {
+                    foreach (var l in legacyEntity.Links)
+                    {
+                        if (l.EventSendTSSM == EventTSSM.Drivenby && l.TargetAsset.Equals(assetID))
+                        {
+                            legacyEntity.PositionX += delta.X;
+                            legacyEntity.PositionY += delta.Y;
+                            legacyEntity.PositionZ += delta.Z;
+                            committed.Add(host);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            CommitAssetHosts(committed);
+        }
+
+        private static bool TryGetEntityPosition(AssetHost host, out Vector3 position)
+        {
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilEntityAsset evilEntity))
+            {
+                position = evilEntity.Position;
+                return true;
+            }
+
+            if (host.TryGetLegacyAsset(out LegacyEntityAsset legacyEntity))
+            {
+                position = new Vector3(legacyEntity.PositionX, legacyEntity.PositionY, legacyEntity.PositionZ);
+                return true;
+            }
+
+            position = default;
+            return false;
+        }
+
+        private static void SetEntityPosition(AssetHost host, Vector3 position)
+        {
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilEntityAsset evilEntity))
+            {
+                evilEntity.Position = position;
+            }
+            else if (host.TryGetLegacyAsset(out LegacyEntityAsset legacyEntity))
+            {
+                legacyEntity.PositionX = position.X;
+                legacyEntity.PositionY = position.Y;
+                legacyEntity.PositionZ = position.Z;
+            }
+        }
+
+        private bool ShufflePlaceableColors(bool brightColors, bool strongColors)
+        {
+            var allowed = new[]
+            {
+                AssetType.Boulder, AssetType.Button, AssetType.DestructibleObject, AssetType.Hangable,
+                AssetType.NPC, AssetType.Pendulum, AssetType.Pickup, AssetType.Platform,
+                AssetType.Player, AssetType.SimpleObject, AssetType.Villain
+            };
+
+            var hosts = GetHostsByTypes(allowed);
+            return MutateHosts<EvilEntityAsset, LegacyEntityAsset>(
+                hosts,
+                (_, evilEntity) =>
+                {
+                    var color = GetRandomColorVector(brightColors, strongColors);
+                    evilEntity.ColorMultiplier = new Rgba(color.X, color.Y, color.Z, evilEntity.ColorMultiplier.A);
+                    return true;
+                },
+                (_, legacyEntity) =>
+                {
+                    var color = GetRandomColorVector(brightColors, strongColors);
+                    legacyEntity.ColorRed = color.X;
+                    legacyEntity.ColorGreen = color.Y;
+                    legacyEntity.ColorBlue = color.Z;
+                    return true;
+                });
+        }
+
+        private bool ShufflePlaceableDynaColors(bool brightColors, bool strongColors)
+        {
+            var hosts = GetHostsWhere(h => h.AssetKind.IsDynamic);
+            return MutateHosts<EnemySBDynamicAsset, DynaEnemy>(
+                hosts,
+                (_, evilEnemy) =>
+                {
+                    var color = GetRandomColorVector(brightColors, strongColors);
+                    evilEnemy.ColorMultiplier = new Rgba(color.X, color.Y, color.Z, evilEnemy.ColorMultiplier.A);
+                    return true;
+                },
+                (_, legacyEnemy) =>
+                {
+                    var color = GetRandomColorVector(brightColors, strongColors);
+                    legacyEnemy.ColorRed = color.X;
+                    legacyEnemy.ColorGreen = color.Y;
+                    legacyEnemy.ColorBlue = color.Z;
+                    return true;
+                });
+        }
+
+        private bool MakeObjectsInvisible()
+        {
+            uint[] keepVisible =
+            [
+                BKDRHash.Calculate("fruit_throw.MINF"),
+                BKDRHash.Calculate("fruit_freezy_bind.MINF"),
+                BKDRHash.Calculate("trailer_hitch")
+            ];
+
+            var hosts = GetHostsByType(AssetType.SimpleObject);
+            return MutateHosts<SimpleObjectAsset, AssetSIMP>(
+                hosts,
+                (_, simp) =>
+                {
+                    if (Array.IndexOf(keepVisible, simp.Physical.ModelId.Value) >= 0)
+                        return false;
+
+                    var c = simp.ColorMultiplier;
+                    simp.ColorMultiplier = new Rgba(c.R, c.G, c.B, 0f);
+                    simp.EntityFlags = EntityFlags.None;
+                    return true;
+                },
+                (_, legacySimp) =>
+                {
+                    if (Array.IndexOf(keepVisible, (uint)legacySimp.Model) >= 0)
+                        return false;
+
+                    legacySimp.ColorAlpha = 0f;
+                    legacySimp.VisibilityFlags.FlagValueByte = 0;
+                    return true;
+                });
+        }
+
+        public bool WidescreenMenu()
+        {
+            uint[] scaledIds =
+            [
+                BKDRHash.Calculate("AAA MNU4 CAUSTICS SURFACE UI"),
+                BKDRHash.Calculate("BLUE ALPHA 1 BAMBOO UI"),
+                BKDRHash.Calculate("BLUE ALPHA 2 BAMBOO UI"),
+                BKDRHash.Calculate("BLUE ALPHA 3 BAMBOO UI")
+            ];
+
+            foreach (var id in scaledIds)
+            {
+                var host = GetAssetHost(id);
+                MutateHost<UIAsset, AssetUI>(
+                    host,
+                    ui => ui.Scale = new Vector3(ui.Scale.X * 4f / 3f, ui.Scale.Y, ui.Scale.Z),
+                    legacyUi => legacyUi.ScaleX *= 4f / 3f);
+            }
+
+            uint[] widenedIds =
+            [
+                BKDRHash.Calculate("BLUE ALPHA 1 UI"),
+                BKDRHash.Calculate("BLUE ALPHA 2 UI"),
+                BKDRHash.Calculate("BLUE ALPHA 3 UI")
+            ];
+
+            foreach (var id in widenedIds)
+            {
+                var host = GetAssetHost(id);
+                MutateHost<UIAsset, AssetUI>(
+                    host,
+                    ui =>
+                    {
+                        ui.Width = unchecked((ushort)(short)(ui.Width * 4f / 3f));
+                        ui.Position = new Vector3(ui.Position.X - 107f, ui.Position.Y, ui.Position.Z);
+                    },
+                    legacyUi =>
+                    {
+                        legacyUi.Width = (short)(legacyUi.Width * 4f / 3f);
+                        legacyUi.PositionX -= 107f;
+                    });
+            }
+
+            return true;
+        }
+
+        #endregion
+
+        #region Wave 2 Passes (Group, Position, Villain, Cutscene, Gate, Playlist, N100F)
+
+        private void RemoveFromVolume(uint assetID)
+        {
+            var volumeGroups = GetHostsWhere(h =>
+                h.AssetType == AssetType.Group &&
+                h.AssetName.Contains("volume", StringComparison.OrdinalIgnoreCase));
+
+            MutateHosts<GroupAsset, AssetGRUP>(
+                volumeGroups,
+                (_, group) =>
+                {
+                    var target = new AssetId(assetID);
+                    bool removed = false;
+                    for (int i = group.Items.Count - 1; i >= 0; i--)
+                    {
+                        if (group.Items[i] == target)
+                        {
+                            group.Items.RemoveAt(i);
+                            removed = true;
+                        }
+                    }
+                    return removed;
+                },
+                (_, legacyGroup) =>
+                {
+                    var items = legacyGroup.Items.Select(v => (uint)v).ToList();
+                    if (!items.Remove(assetID))
+                        return false;
+
+                    legacyGroup.Items = items.Select(v => new AssetID(v)).ToArray();
+                    return true;
+                });
+        }
+
+        private void SetTaskDynasForVil(string vilAssetID) =>
+            SetTaskDynasForVil(BKDRHash.Calculate(vilAssetID));
+
+        private void SetTaskDynasForVil(uint vilAssetID)
+        {
+            MutateHostById<VillainAsset, AssetVIL>(
+                vilAssetID,
+                vil => vil.TaskWidgetSecondId = vil.TaskWidgetPrimeId,
+                legacyVil => legacyVil.TaskBox2 = legacyVil.TaskBox1);
+        }
+
+        private bool OpenTeleportBoxes()
+        {
+            var teleportBoxes = GetHostsByKind(AssetKind.FromDynamic(DynamicKind.Teleport));
+            if (teleportBoxes.Count == 0)
+                return false;
+
+            var dispatcherHost = PlaceTemplateHost(AssetTemplate.Dispatcher, "IP_TELEBOX");
+            MutateHost<DispatcherAsset, AssetDPAT>(
+                dispatcherHost,
+                dispatcher =>
+                {
+                    dispatcher.Links.Clear();
+                    foreach (var box in teleportBoxes)
+                    {
+                        dispatcher.Links.Add(CreateEvilLink(
+                            (ushort)EventBFBB.ScenePrepare,
+                            (ushort)EventBFBB.OpenTeleportBox,
+                            box.AssetID));
+                    }
+                },
+                legacyDispatcher =>
+                {
+                    legacyDispatcher.Links = teleportBoxes.Select(box => new LegacyLink(Game)
+                    {
+                        EventReceiveBFBB = EventBFBB.ScenePrepare,
+                        EventSendBFBB = EventBFBB.OpenTeleportBox,
+                        TargetAsset = box.AssetID
+                    }).ToArray();
+                });
+
+            return true;
+        }
+
+        public bool RandomizePlayerOnSpawn()
+        {
+            var groupHost = PlaceTemplateHost(AssetTemplate.Group, "IP_RANDO_PLAYER_GRUP");
+            uint spongebobId = BKDRHash.Calculate("SPONGEBOB");
+
+            var timerIds = new List<uint>(3);
+            for (int i = 0; i < 3; i++)
+            {
+                int characterIndex = i;
+                var timerHost = PlaceTemplateHost(AssetTemplate.Timer, "IP_RANDO_PLAYER_TIMR");
+                MutateHost<TimerAsset, AssetTIMR>(
+                    timerHost,
+                    timer =>
+                    {
+                        timer.Seconds = 0.1f;
+                        timer.Links.Clear();
+                        timer.Links.Add(CreateEvilLink(
+                            (ushort)EventBFBB.Expired,
+                            (ushort)EventBFBB.SwitchPlayerCharacter,
+                            spongebobId,
+                            characterIndex));
+                        timer.Links.Add(CreateEvilLink(
+                            (ushort)EventBFBB.Expired,
+                            (ushort)EventBFBB.Reset,
+                            timerHost.AssetID));
+                    },
+                    legacyTimer =>
+                    {
+                        legacyTimer.Time = 0.1f;
+                        legacyTimer.Links =
+                        [
+                            new LegacyLink(Game)
+                            {
+                                FloatParameter1 = characterIndex,
+                                EventReceiveBFBB = EventBFBB.Expired,
+                                EventSendBFBB = EventBFBB.SwitchPlayerCharacter,
+                                TargetAsset = "SPONGEBOB"
+                            },
+                            new LegacyLink(Game)
+                            {
+                                EventReceiveBFBB = EventBFBB.Expired,
+                                EventSendBFBB = EventBFBB.Reset,
+                                TargetAsset = legacyTimer.assetID
+                            }
+                        ];
+                    });
+
+                timerIds.Add(timerHost.AssetID);
+            }
+
+            MutateHost<GroupAsset, AssetGRUP>(
+                groupHost,
+                group =>
+                {
+                    group.GroupFlags = GroupAsset.EventMode.Random;
+                    group.Links.Clear();
+                    group.Links.Add(CreateEvilLink(
+                        (ushort)EventBFBB.ScenePrepare,
+                        (ushort)EventBFBB.Run,
+                        groupHost.AssetID));
+                    group.Items.Clear();
+                    foreach (var id in timerIds)
+                        group.Items.Add(new AssetId(id));
+                },
+                legacyGroup =>
+                {
+                    legacyGroup.ReceiveEventDelegation = Delegation.RandomItem;
+                    legacyGroup.Links =
+                    [
+                        new LegacyLink(Game)
+                        {
+                            EventReceiveBFBB = EventBFBB.ScenePrepare,
+                            EventSendBFBB = EventBFBB.Run,
+                            TargetAsset = legacyGroup.assetID
+                        }
+                    ];
+                    legacyGroup.Items = timerIds.Select(id => new AssetID(id)).ToArray();
+                });
+
+            return true;
+        }
+
+        private bool ShuffleVilTypes(List<NpcType_BFBB> chooseFrom, List<NpcType_BFBB> setTo, bool mixModels, bool veryRandom, bool enemies)
+        {
+            if (veryRandom && (LevelName == "sm01" || LevelName == "gl01" || LevelName == "bb01" || LevelName == "bb02"))
+            {
+                HashSet<NpcType_BFBB> uniqueSetTo = [.. setTo];
+
+                while (uniqueSetTo.Count > 6)
+                {
+                    NpcType_BFBB randomRemove = setTo[random.Next(0, setTo.Count)];
+                    setTo.RemoveAll(s => s == randomRemove);
+                    uniqueSetTo.Remove(randomRemove);
+                }
+            }
+
+            if (setTo.Count == 0)
+                return false;
+
+            var vilHosts = GetHostsByType(AssetType.Villain)
+                .Where(h => TryGetVillainNpcType(h, out var npcType) && chooseFrom.Contains(npcType))
+                .ToList();
+
+            var vilTypes = vilHosts.Select(h => TryGetVillainNpcType(h, out var npcType) ? npcType : default).ToList();
+            var models = vilHosts.Select(h => TryGetVillainModelId(h, out var modelId) ? modelId : 0u).ToList();
+
+            foreach (var host in vilHosts)
+            {
+                if (TryGetVillainNpcType(host, out var currentType) &&
+                    (currentType == NpcType_BFBB.robot_arf_bind || currentType == NpcType_BFBB.tubelet_bind))
+                {
+                    KillKids(host);
+                }
+
+                int vilTypesIndex = random.Next(0, vilTypes.Count);
+                int modelIndex = mixModels ? random.Next(0, vilTypes.Count) : vilTypesIndex;
+
+                var nextType = veryRandom ? setTo[random.Next(0, setTo.Count)] : vilTypes[vilTypesIndex];
+                uint nextModelId = enemies && veryRandom
+                    ? BKDRHash.Calculate(nextType == NpcType_BFBB.robot_sleepytime_bind
+                        ? "robot_sleepy-time_bind.MINF"
+                        : nextType + ".MINF")
+                    : models[modelIndex];
+
+                SetVillainTypeAndModel(host, nextType, nextModelId);
+
+                vilTypes.RemoveAt(vilTypesIndex);
+                models.RemoveAt(modelIndex);
+
+                if (nextType == NpcType_BFBB.robot_arf_bind || nextType == NpcType_BFBB.tubelet_bind)
+                    CreateKids(host);
+
+                CommitAssetHost(host);
+                ImportNpcFile(nextType);
+            }
+
+            return vilHosts.Count != 0;
+        }
+
+        private static bool TryGetVillainNpcType(AssetHost host, out NpcType_BFBB npcType)
+        {
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out VillainAsset vil))
+            {
+                npcType = (NpcType_BFBB)vil.NpcModelId.Value;
+                return true;
+            }
+
+            if (host.TryGetLegacyAsset(out AssetVIL legacyVil))
+            {
+                npcType = legacyVil.NpcType_BFBB;
+                return true;
+            }
+
+            npcType = default;
+            return false;
+        }
+
+        private static bool TryGetVillainModelId(AssetHost host, out uint modelId)
+        {
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out VillainAsset vil))
+            {
+                modelId = vil.Physical.ModelId.Value;
+                return true;
+            }
+
+            if (host.TryGetLegacyAsset(out AssetVIL legacyVil))
+            {
+                modelId = legacyVil.Model;
+                return true;
+            }
+
+            modelId = 0;
+            return false;
+        }
+
+        private static void SetVillainTypeAndModel(AssetHost host, NpcType_BFBB npcType, uint modelId)
+        {
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out VillainAsset vil))
+            {
+                vil.NpcModelId = new AssetId((uint)npcType);
+                vil.Physical.ModelId = new AssetId(modelId);
+            }
+            else if (host.TryGetLegacyAsset(out AssetVIL legacyVil))
+            {
+                legacyVil.NpcType_BFBB = npcType;
+                legacyVil.Model = modelId;
+            }
+        }
+
+        private void KillKids(AssetHost vilHost)
+        {
+            switch (LevelName)
+            {
+                case "bc01":
+                case "bc03":
+                    if (vilHost.AssetName == "ARF_NPC_01")
+                    {
+                        RemoveAsset(new AssetID("ARFDOG_NPC_01"));
+                        RemoveAsset(new AssetID("ARFDOG_NPC_010"));
+                        RemoveAsset(new AssetID("ARFDOG_NPC_011"));
+                    }
+                    break;
+                case "bc02":
+                    if (vilHost.AssetName == "ARF_NPC_01")
+                    {
+                        foreach (var name in new[] { "ARF_01_DOG_01", "ARF_01_DOG_02", "ARF_01_DOG_03", "ARF_01_DOG_04", "ARF_01_DOG_05" })
+                            RemoveAsset(new AssetID(name));
+                    }
+                    break;
+                case "kf01":
+                    if (vilHost.AssetName == "ROBOT_ARF_NPC_01")
+                    {
+                        RemoveAsset(new AssetID("ROBOT_ARFDOG_NPC_011"));
+                        RemoveAsset(new AssetID("ROBOT_ARFDOG_NPC_012"));
+                    }
+                    else if (vilHost.AssetName == "ROBOTTUBELET_NPC_01")
+                    {
+                        RemoveAsset(new AssetID("ROBOTTUBELETSLAVE_NPC_011"));
+                        RemoveAsset(new AssetID("ROBOTTUBELETSLAVE_NPC_012"));
+                    }
+                    else if (vilHost.AssetName == "ROBOTTUBELET_NPC_02")
+                    {
+                        RemoveAsset(new AssetID("ROBOTTUBELETSLAVE_NPC_021"));
+                        RemoveAsset(new AssetID("ROBOTTUBELETSLAVE_NPC_022"));
+                    }
+                    else if (vilHost.AssetName == "ROBOTTUBELET_NPC_03")
+                    {
+                        RemoveAsset(new AssetID("ROBOTTUBELETSLAVE_NPC_031"));
+                        RemoveAsset(new AssetID("ROBOTTUBELETSLAVE_NPC_032"));
+                    }
+                    break;
+                case "kf02":
+                    if (vilHost.AssetName == "ARF_NPC_01")
+                    {
+                        RemoveAsset(new AssetID("ARF_NPC_1_DOG_1"));
+                        RemoveAsset(new AssetID("ARF_NPC_1_DOG_2"));
+                        RemoveAsset(new AssetID("ARF_NPC_1_DOG_3"));
+                    }
+                    else if (vilHost.AssetName == "ARF_NPC_02")
+                    {
+                        RemoveAsset(new AssetID("ARF_NPC_2_DOG_1"));
+                        RemoveAsset(new AssetID("ARF_NPC_2_DOG_2"));
+                        RemoveAsset(new AssetID("ARF_NPC_2_DOG_3"));
+                    }
+                    break;
+                case "gy01":
+                    if (vilHost.AssetName == "TUBE_MAST_NPC_01")
+                    {
+                        RemoveAsset(new AssetID("TUBE_SLAV1_NPC_01"));
+                        RemoveAsset(new AssetID("TUBE_SLAV2_NPC_01"));
+                    }
+                    break;
+                case "gy02":
+                    if (vilHost.AssetName == "TUBETRIP_NPC_01")
+                    {
+                        RemoveAsset(new AssetID("TUBETRIP_NPC_01A"));
+                        RemoveAsset(new AssetID("TUBETRIP_NPC_01B"));
+                    }
+                    break;
+            }
+
+            if (vilHost.IsEvilHopBacked && vilHost.TryGetEvilHopAsset(out VillainAsset vil))
+            {
+                for (int i = vil.Links.Count - 1; i >= 0; i--)
+                {
+                    if (vil.Links[i].DestinationEvent == (short)EventBFBB.Connect_IOwnYou)
+                        vil.Links.RemoveAt(i);
+                }
+            }
+            else if (vilHost.TryGetLegacyAsset(out AssetVIL legacyVil))
+            {
+                legacyVil.Links = legacyVil.Links.Where(l => !l.EventSendBFBB.Equals(EventBFBB.Connect_IOwnYou)).ToArray();
+            }
+        }
+
+        private void CreateKids(AssetHost vilHost)
+        {
+            TryGetEntityPosition(vilHost, out var position);
+            TryGetVillainNpcType(vilHost, out var npcType);
+
+            var childIds = new List<uint>();
+            if (npcType == NpcType_BFBB.robot_arf_bind)
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    var dog = PlaceTemplateHost(AssetTemplate.ArfDog, vilHost.AssetName + "_DOG" + i, position);
+                    childIds.Add(dog.AssetID);
+                }
+            }
+            else if (npcType == NpcType_BFBB.tubelet_bind)
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    var slave = PlaceTemplateHost(AssetTemplate.TubeletSlave, vilHost.AssetName + "_SLAVE" + i, position);
+                    childIds.Add(slave.AssetID);
+                }
+            }
+
+            if (vilHost.IsEvilHopBacked && vilHost.TryGetEvilHopAsset(out VillainAsset vil))
+            {
+                var newLinks = new List<EvilLink>(childIds.Count * 3 + vil.Links.Count);
+                foreach (var childId in childIds)
+                {
+                    newLinks.Add(CreateEvilLink((ushort)EventBFBB.ScenePrepare, (ushort)EventBFBB.Connect_IOwnYou, childId));
+                    newLinks.Add(CreateEvilLink((ushort)EventBFBB.NPCSetActiveOff, (ushort)EventBFBB.NPCSetActiveOff, childId));
+                    newLinks.Add(CreateEvilLink((ushort)EventBFBB.NPCSetActiveOn, (ushort)EventBFBB.NPCSetActiveOn, childId));
+                }
+                newLinks.AddRange(vil.Links);
+                vil.Links.Clear();
+                foreach (var link in newLinks)
+                    vil.Links.Add(link);
+            }
+            else if (vilHost.TryGetLegacyAsset(out AssetVIL legacyVil))
+            {
+                var newLinks = new List<LegacyLink>();
+                foreach (var childId in childIds)
+                {
+                    newLinks.Add(new LegacyLink(Game)
+                    {
+                        TargetAsset = childId,
+                        EventReceiveBFBB = EventBFBB.ScenePrepare,
+                        EventSendBFBB = EventBFBB.Connect_IOwnYou
+                    });
+                    newLinks.Add(new LegacyLink(Game)
+                    {
+                        TargetAsset = childId,
+                        EventReceiveBFBB = EventBFBB.NPCSetActiveOff,
+                        EventSendBFBB = EventBFBB.NPCSetActiveOff
+                    });
+                    newLinks.Add(new LegacyLink(Game)
+                    {
+                        TargetAsset = childId,
+                        EventReceiveBFBB = EventBFBB.NPCSetActiveOn,
+                        EventSendBFBB = EventBFBB.NPCSetActiveOn
+                    });
+                }
+                newLinks.AddRange(legacyVil.Links);
+                legacyVil.Links = newLinks.ToArray();
+            }
+        }
+
+        public HashSet<NpcType_BFBB> GetEnemyTypes()
+        {
+            var outSet = new HashSet<NpcType_BFBB>();
+            foreach (var host in GetHostsByType(AssetType.Villain))
+            {
+                if (!TryGetVillainNpcType(host, out var npcType) || !importVilTypes.Contains(npcType))
+                    continue;
+
+                if (TryGetVillainModelId(host, out var modelId) && !ContainsAsset(modelId))
+                    outSet.Add(npcType);
+            }
+            return outSet;
+        }
+
+        private bool DisableCutscenes()
+        {
+            switch (LevelName)
+            {
+                case "bb01":
+                    SetBaseAssetEnabled(BKDRHash.Calculate("GLOVE_INTRO_DISP"), false);
+                    SetBaseAssetEnabled(BKDRHash.Calculate("GLOVE_INTRO_TRIG"), false);
+                    return true;
+
+                case "bb02":
+                    SetBaseAssetEnabled(BKDRHash.Calculate("CHUCK_CINEMATIC_OFF_DISP"), false);
+                    return true;
+
+                case "bc01":
+                    SetBaseAssetEnabled(BKDRHash.Calculate("ARF_INTRO_TRIG_DISP"), false);
+                    return true;
+
+                case "gl01":
+                    SetBaseAssetEnabled(BKDRHash.Calculate("MONSOON_INTRO_TRIG"), false);
+                    return true;
+
+                case "gy01":
+                    SetBaseAssetEnabled(BKDRHash.Calculate("SLICK_INTRO_TRIG_DISP'"), false);
+                    return true;
+
+                case "jf01":
+                    RemoveFirstBfbbPreloadLink(BKDRHash.Calculate("JF01_FLYTHOUGH_WIDGET"));
+                    SetBaseAssetEnabled(BKDRHash.Calculate("SWCINEMA_DISP_01"), true);
+                    SetBaseAssetEnabled(BKDRHash.Calculate("HAMMERCINEMA_DISP_01"), true);
+                    return true;
+
+                case "jf03":
+                    SetBaseAssetEnabled(BKDRHash.Calculate("TARTAR_CUTSCENE_OFF_DISP"), true);
+                    return true;
+
+                case "kf01":
+                {
+                    uint kf01csnm = BKDRHash.Calculate("TUBELET_CUTSCENE_MGR");
+                    uint kf01fly = BKDRHash.Calculate("KF01_FLYTHOUGH_WIDGET");
+
+                    List<EvilLink> csnmEvilLinks = null;
+                    LegacyLink[] csnmLegacyLinks = null;
+
+                    if (TryGetHost(kf01csnm, out var csnmHost))
+                    {
+                        if (csnmHost.IsEvilHopBacked && csnmHost.TryGetEvilHopAsset(out EvilBaseAsset evilCsnm))
+                            csnmEvilLinks = evilCsnm.Links.ToList();
+                        else if (csnmHost.TryGetLegacyAsset(out LegacyBaseAsset legacyCsnm))
+                            csnmLegacyLinks = legacyCsnm.Links;
+                    }
+
+                    MutateHostById<EvilBaseAsset, LegacyBaseAsset>(
+                        kf01fly,
+                        evilFly =>
+                        {
+                            if (csnmEvilLinks != null)
+                            {
+                                foreach (var link in csnmEvilLinks)
+                                    evilFly.Links.Add(link);
+                            }
+
+                            for (int i = 0; i < evilFly.Links.Count; i++)
+                            {
+                                if (evilFly.Links[i].SourceEvent == (short)EventBFBB.Done)
+                                    evilFly.Links[i].SourceEvent = (short)EventBFBB.Stop;
+                                else if (evilFly.Links[i].DestinationEvent == (short)EventBFBB.Preload)
+                                    evilFly.Links.RemoveAt(i--);
+                            }
+                        },
+                        legacyFly =>
+                        {
+                            var flyLinks = legacyFly.Links.ToList();
+                            if (csnmLegacyLinks != null)
+                                flyLinks.AddRange(csnmLegacyLinks);
+
+                            for (int i = 0; i < flyLinks.Count; i++)
+                            {
+                                if (flyLinks[i].EventReceiveBFBB == EventBFBB.Done)
+                                    flyLinks[i].EventReceiveBFBB = EventBFBB.Stop;
+                                else if (flyLinks[i].EventSendBFBB == EventBFBB.Preload)
+                                    flyLinks.RemoveAt(i--);
+                            }
+
+                            legacyFly.Links = flyLinks.ToArray();
+                        });
+
+                    return true;
+                }
+
+                case "rb01":
+                    RemoveFirstBfbbPreloadLink(BKDRHash.Calculate("RB01_FLYTHOUGH_WIDGET"));
+                    MutateHostById<EvilBaseAsset, LegacyBaseAsset>(
+                        BKDRHash.Calculate("SLEEPY_DESP_02"),
+                        evil => evil.IsPersistent = false,
+                        legacy => legacy.StateIsPersistent = false);
+                    return true;
+            }
+
+            return false;
+        }
+
+        private void SetBaseAssetEnabled(uint assetId, bool enabled)
+        {
+            MutateHostById<EvilBaseAsset, LegacyBaseAsset>(
+                assetId,
+                evil => evil.IsEnabled = enabled,
+                legacy => legacy.EnabledOnStart = enabled);
+        }
+
+        private void RemoveFirstBfbbPreloadLink(uint assetId)
+        {
+            MutateHostById<EvilBaseAsset, LegacyBaseAsset>(
+                assetId,
+                evil =>
+                {
+                    for (int i = 0; i < evil.Links.Count; i++)
+                    {
+                        if (evil.Links[i].DestinationEvent == (short)EventBFBB.Preload)
+                        {
+                            evil.Links.RemoveAt(i);
+                            break;
+                        }
+                    }
+                },
+                legacy =>
+                {
+                    var links = legacy.Links.ToList();
+                    int idx = links.FindIndex(l => l.EventSendBFBB == EventBFBB.Preload);
+                    if (idx >= 0)
+                    {
+                        links.RemoveAt(idx);
+                        legacy.Links = links.ToArray();
+                    }
+                });
+        }
+
+        private bool DisableCutscenesMovie()
+        {
+            switch (LevelName)
+            {
+                case "b101":
+                {
+                    uint frenchNarrId = BKDRHash.Calculate("FRENCH_NARR2PORTAL_SCRIPT");
+                    MutateHostById<EvilBaseAsset, LegacyBaseAsset>(
+                        BKDRHash.Calculate("AUTOSAVE_DONE_DISP"),
+                        evil =>
+                        {
+                            if (evil.Links.Count > 0)
+                            {
+                                evil.Links[0].DestinationEvent = (short)EventTSSM.Run;
+                                evil.Links[0].DestinationAssetId = new AssetId(frenchNarrId);
+                            }
+                        },
+                        legacy =>
+                        {
+                            var links = legacy.Links;
+                            if (links.Length > 0)
+                            {
+                                links[0].EventSendTSSM = EventTSSM.Run;
+                                links[0].TargetAsset = "FRENCH_NARR2PORTAL_SCRIPT";
+                                legacy.Links = links;
+                            }
+                        });
+
+                    MutateHostById<ScriptAsset, AssetSCRP>(
+                        BKDRHash.Calculate("BOSS_DEATH_HAVE_TOKEN_SCRIPT"),
+                        script =>
+                        {
+                            if (script.Events.Count > 0)
+                            {
+                                script.Events[0].ParamEvent = (uint)EventTSSM.Run;
+                                script.Events[0].WidgetId = new AssetId(frenchNarrId);
+                            }
+                        },
+                        legacyScrp =>
+                        {
+                            var timedLinks = legacyScrp.TimedLinks;
+                            if (timedLinks.Length > 0)
+                            {
+                                timedLinks[0].EventSendTSSM = EventTSSM.Run;
+                                timedLinks[0].TargetAsset = "FRENCH_NARR2PORTAL_SCRIPT";
+                                legacyScrp.TimedLinks = timedLinks;
+                            }
+                        });
+
+                    uint frogFishId = BKDRHash.Calculate("FROG_FISH_NME");
+                    MutateHostById<DispatcherAsset, AssetDPAT>(
+                        BKDRHash.Calculate("CIN_PLAY_DISP"),
+                        dpat =>
+                        {
+                            if (dpat.Links.Count > 0)
+                            {
+                                dpat.Links[0].DestinationEvent = (short)EventTSSM.BossStageSet;
+                                dpat.Links[0].DestinationAssetId = new AssetId(frogFishId);
+                            }
+                        },
+                        legacyDpat =>
+                        {
+                            var links = legacyDpat.Links;
+                            if (links.Length > 0)
+                            {
+                                links[0].EventSendTSSM = EventTSSM.BossStageSet;
+                                links[0].TargetAsset = "FROG_FISH_NME";
+                                legacyDpat.Links = links;
+                            }
+                        });
+
+                    return true;
+                }
+
+                case "b201":
+                {
+                    uint introDispId = BKDRHash.Calculate("INTRO_CINE_DISP_01");
+                    if (ContainsAsset(introDispId))
+                        RemoveAsset(introDispId);
+
+                    MutateHostById<ScriptAsset, AssetSCRP>(
+                        BKDRHash.Calculate("PRE_END_CUTSCENE_SCRIPT"),
+                        script =>
+                        {
+                            if (script.Events.Count > 6)
+                                script.Events[6].ParamEvent = (uint)EventTSSM.Done;
+                        },
+                        legacyScrp =>
+                        {
+                            var timedLinks = legacyScrp.TimedLinks;
+                            if (timedLinks.Length > 6)
+                            {
+                                timedLinks[6].EventSendTSSM = EventTSSM.Done;
+                                legacyScrp.TimedLinks = timedLinks;
+                            }
+                        });
+
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private bool ShufflePositionAssets(bool markers, bool pointers, bool teleBox)
+        {
+            var positionHosts = new List<AssetHost>();
+
+            if (markers && Game == GameVersion.BFBB)
+            {
+                foreach (var name in GetMarkerNamesBfbb(LevelName))
+                    positionHosts.Add(GetAssetHost(BKDRHash.Calculate(name)));
+            }
+
+            if (Game == GameVersion.BFBB && LevelName == "sm02")
+            {
+                OffsetMarkerY(BKDRHash.Calculate("CHECKPOINT_MK_01"), 0.5f, positionHosts);
+                OffsetMarkerY(BKDRHash.Calculate("CHECKPOINT_MK_02"), 0.5f, positionHosts);
+            }
+
+            if (pointers && Game.IsIncrediblesOrTssm())
+            {
+                foreach (var host in GetHostsByKind(AssetKind.FromDynamic(DynamicKind.Pointer)))
+                {
+                    if (VerifyPointer(host))
+                        positionHosts.Add(host);
+                }
+            }
+
+            if (teleBox)
+            {
+                foreach (var teleHost in GetHostsByKind(AssetKind.FromDynamic(DynamicKind.Teleport)))
+                {
+                    if (TryGetTeleportMarkerId(teleHost, out var markerId))
+                        positionHosts.Add(GetAssetHost(markerId));
+                }
+            }
+
+            var positions = new List<Vector3>(positionHosts.Count);
+            foreach (var host in positionHosts)
+            {
+                if (TryGetPositionableHostPosition(host, out var pos))
+                    positions.Add(pos);
+            }
+
+            foreach (var host in positionHosts)
+            {
+                int value = random.Next(0, positions.Count);
+                SetPositionableHostPosition(host, positions[value]);
+                positions.RemoveAt(value);
+            }
+
+            CommitAssetHosts(positionHosts);
+            return positionHosts.Count != 0;
+        }
+
+        private void OffsetMarkerY(uint markerId, float deltaY, List<AssetHost> activeList)
+        {
+            var existing = activeList.FirstOrDefault(h => h.AssetID == markerId);
+            if (existing != null)
+            {
+                if (TryGetPositionableHostPosition(existing, out var pos))
+                    SetPositionableHostPosition(existing, new Vector3(pos.X, pos.Y + deltaY, pos.Z));
+            }
+            else if (TryGetHost(markerId, out var host))
+            {
+                if (TryGetPositionableHostPosition(host, out var pos))
+                {
+                    SetPositionableHostPosition(host, new Vector3(pos.X, pos.Y + deltaY, pos.Z));
+                    CommitAssetHost(host);
+                }
+            }
+        }
+
+        private static bool TryGetTeleportMarkerId(AssetHost host, out uint markerId)
+        {
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out TeleportDynamicAsset tele))
+            {
+                markerId = tele.MarkerId.Value;
+                return true;
+            }
+
+            if (host.TryGetLegacyAsset(out DynaGObjectTeleport legacyTele))
+            {
+                markerId = legacyTele.Marker;
+                return true;
+            }
+
+            markerId = 0;
+            return false;
+        }
+
+        private static bool TryGetPositionableHostPosition(AssetHost host, out Vector3 position)
+        {
+            if (host.IsEvilHopBacked)
+            {
+                if (host.TryGetEvilHopAsset(out MarkerAsset marker))
+                {
+                    position = marker.Position;
+                    return true;
+                }
+                if (host.TryGetEvilHopAsset(out PointerDynamicAsset pointer))
+                {
+                    position = pointer.Position;
+                    return true;
+                }
+                if (host.TryGetEvilHopAsset(out EvilEntityAsset entity))
+                {
+                    position = entity.Position;
+                    return true;
+                }
+            }
+
+            if (host.LegacyAsset is IPositionableAsset legacyPos)
+            {
+                position = new Vector3(legacyPos.PositionX, legacyPos.PositionY, legacyPos.PositionZ);
+                return true;
+            }
+
+            position = default;
+            return false;
+        }
+
+        private static void SetPositionableHostPosition(AssetHost host, Vector3 position)
+        {
+            if (host.IsEvilHopBacked)
+            {
+                if (host.TryGetEvilHopAsset(out MarkerAsset marker))
+                {
+                    marker.Position = position;
+                    return;
+                }
+                if (host.TryGetEvilHopAsset(out PointerDynamicAsset pointer))
+                {
+                    pointer.Position = position;
+                    return;
+                }
+                if (host.TryGetEvilHopAsset(out EvilEntityAsset entity))
+                {
+                    entity.Position = position;
+                    return;
+                }
+            }
+
+            if (host.LegacyAsset is IPositionableAsset legacyPos)
+            {
+                legacyPos.PositionX = position.X;
+                legacyPos.PositionY = position.Y;
+                legacyPos.PositionZ = position.Z;
+            }
+        }
+
+        private bool VerifyPointer(AssetHost pointer)
+        {
+            if (Game.IsIncrediblesOrTssm())
+            {
+                switch (LevelName)
+                {
+                    case "bb03":
+                    case "jk01":
+                        if (pointer.AssetName.Contains("RINGRACE_POINTER"))
+                            return false;
+                        break;
+                    case "tt01":
+                        if (pointer.AssetName.Contains("SONICGUITAR_POINTER"))
+                            return false;
+                        break;
+                    case "pt03":
+                        if (pointer.AssetName.Contains("GGTOKEN_POINTER"))
+                            return false;
+                        break;
+                }
+            }
+            return true;
+        }
+
+        public bool FixTreedome()
+        {
+            if (LevelName != "hb01")
+                return false;
+
+            var spatulaHost = PlaceTemplateHost(AssetTemplate.Spatula, "SPATULA_EXTRA_FIX", new Vector3(8.774022f, 5.877692f, -23.492590f));
+            MutateHost<PickupAsset, AssetPKUP>(
+                spatulaHost,
+                spatula =>
+                {
+                    spatula.Links.Clear();
+                    spatula.Links.Add(CreateEvilLink(
+                        (ushort)EventBFBB.Pickup,
+                        (ushort)EventBFBB.Count2,
+                        0x5F45B82Au));
+                },
+                legacySpatula =>
+                {
+                    legacySpatula.Links =
+                    [
+                        new LegacyLink(Game)
+                        {
+                            EventReceiveBFBB = EventBFBB.Pickup,
+                            EventSendBFBB = EventBFBB.Count2,
+                            TargetAsset = 0x5F45B82Au
+                        }
+                    ];
+                });
+
+            MutateHostById<EvilBaseAsset, LegacyBaseAsset>(
+                BKDRHash.Calculate("EXIT_TALKBOX_HB05"),
+                talkbox => talkbox.Links.Clear(),
+                legacyTalkbox => legacyTalkbox.Links = []);
+
+            MutateHostById<TextAsset, AssetTEXT>(
+                BKDRHash.Calculate("exit_hb05_text"),
+                text => text.Text = "You have been forbidden from entering this level :3.",
+                legacyText => legacyText.Text = "You have been forbidden from entering this level :3.");
+
+            return true;
+        }
+
+        public bool KillFinalBossCutscenes()
+        {
+            switch (LevelName)
+            {
+                case "b302":
+                {
+                    uint dpatId = BKDRHash.Calculate("BOSS3_OPEN_DISP");
+                    if (TryGetHost(dpatId, out var dpatHost) &&
+                        (dpatHost.TryGetEvilHopAsset<DispatcherAsset>(out _) || dpatHost.TryGetLegacyAsset<AssetDPAT>(out _)))
+                    {
+                        MutateHost<DispatcherAsset, AssetDPAT>(
+                            dpatHost,
+                            dpat => dpat.IsEnabled = false,
+                            legacyDpat => legacyDpat.EnabledOnStart = false);
+
+                        var timerHost = PlaceTemplateHost(AssetTemplate.Timer);
+                        MutateHost<TimerAsset, AssetTIMR>(
+                            timerHost,
+                            t => t.Seconds = 1f,
+                            lt => lt.Time = 1f);
+
+                        uint bossId = BKDRHash.Calculate("BOSS_NPC");
+                        if (TryGetHost(bossId, out var bossHost) &&
+                            (bossHost.TryGetEvilHopAsset<VillainAsset>(out _) || bossHost.TryGetLegacyAsset<AssetVIL>(out _)))
+                        {
+                            MutateHost<VillainAsset, AssetVIL>(
+                                bossHost,
+                                vil =>
+                                {
+                                    foreach (var link in vil.Links)
+                                    {
+                                        if (link.DestinationEvent == (short)EventBFBB.Preload)
+                                        {
+                                            link.DestinationAssetId = new AssetId(timerHost.AssetID);
+                                            link.DestinationEvent = (short)EventBFBB.Run;
+                                        }
+                                    }
+                                },
+                                legacyVil =>
+                                {
+                                    var links = legacyVil.Links;
+                                    for (int i = 0; i < links.Length; i++)
+                                    {
+                                        if (links[i].EventSendBFBB == EventBFBB.Preload)
+                                        {
+                                            links[i].TargetAsset = timerHost.AssetID;
+                                            links[i].EventSendBFBB = EventBFBB.Run;
+                                        }
+                                    }
+                                    legacyVil.Links = links;
+                                });
+
+                            uint transCutId = BKDRHash.Calculate("BOSS3_TRANSITION_CSNMANAGER");
+                            if (TryGetHost(transCutId, out var cutHost))
+                            {
+                                if (cutHost.IsEvilHopBacked && cutHost.TryGetEvilHopAsset(out CutsceneManagerAsset evilCut))
+                                {
+                                    MutateHost<TimerAsset, AssetTIMR>(
+                                        timerHost,
+                                        timer =>
+                                        {
+                                            timer.Links.Clear();
+                                            foreach (var link in evilCut.Links)
+                                            {
+                                                var remapped = new EvilLink
+                                                {
+                                                    SourceEvent = link.SourceEvent == (short)EventBFBB.Play
+                                                        ? (short)EventBFBB.Run
+                                                        : link.SourceEvent == (short)EventBFBB.Done
+                                                            ? (short)EventBFBB.Expired
+                                                            : link.SourceEvent,
+                                                    DestinationEvent = link.DestinationEvent,
+                                                    DestinationAssetId = link.DestinationAssetId,
+                                                    Params = link.Params,
+                                                    ParamWidgetAssetId = link.ParamWidgetAssetId,
+                                                    CheckAssetId = link.CheckAssetId
+                                                };
+                                                timer.Links.Add(remapped);
+                                            }
+                                        });
+                                }
+                                else if (cutHost.TryGetLegacyAsset(out AssetCSNM legacyCut))
+                                {
+                                    var cutLinks = legacyCut.Links;
+                                    for (int i = 0; i < cutLinks.Length; i++)
+                                    {
+                                        if (cutLinks[i].EventReceiveBFBB == EventBFBB.Play)
+                                            cutLinks[i].EventReceiveBFBB = EventBFBB.Run;
+                                        else if (cutLinks[i].EventReceiveBFBB == EventBFBB.Done)
+                                            cutLinks[i].EventReceiveBFBB = EventBFBB.Expired;
+                                    }
+
+                                    MutateHost<TimerAsset, AssetTIMR>(
+                                        timerHost,
+                                        timer => { },
+                                        legacyTimer => legacyTimer.Links = cutLinks);
+                                }
+                            }
+                        }
+
+                        return true;
+                    }
+                    break;
+                }
+
+                case "b303":
+                {
+                    uint cutTimerId = BKDRHash.Calculate("CUTSCN_TIMER");
+                    if (TryGetHost(cutTimerId, out var cutTimerHost) &&
+                        (cutTimerHost.TryGetEvilHopAsset<TimerAsset>(out _) || cutTimerHost.TryGetLegacyAsset<AssetTIMR>(out _)))
+                    {
+                        uint cutId = BKDRHash.Calculate("WIN_GAME_CTSNMANAGER");
+                        if (TryGetHost(cutId, out var cutHost))
+                        {
+                            List<EvilLink> evilCutLinks = cutHost.IsEvilHopBacked && cutHost.TryGetEvilHopAsset(out CutsceneManagerAsset evilCut)
+                                ? evilCut.Links.ToList()
+                                : null;
+                            LegacyLink[] legacyCutLinks = cutHost.TryGetLegacyAsset(out AssetCSNM legacyCut)
+                                ? legacyCut.Links
+                                : null;
+
+                            if (evilCutLinks != null || legacyCutLinks != null)
+                            {
+                                MutateHost<TimerAsset, AssetTIMR>(
+                                    cutTimerHost,
+                                    timer =>
+                                    {
+                                        if (evilCutLinks != null)
+                                        {
+                                            foreach (var link in evilCutLinks)
+                                            {
+                                                timer.Links.Add(new EvilLink
+                                                {
+                                                    SourceEvent = link.SourceEvent,
+                                                    DestinationEvent = link.DestinationEvent,
+                                                    DestinationAssetId = link.DestinationAssetId,
+                                                    Params = link.Params,
+                                                    ParamWidgetAssetId = link.ParamWidgetAssetId,
+                                                    CheckAssetId = link.CheckAssetId
+                                                });
+                                            }
+                                        }
+
+                                        for (int i = 0; i < timer.Links.Count; i++)
+                                        {
+                                            if (timer.Links[i].DestinationEvent == (short)EventBFBB.Preload)
+                                                timer.Links.RemoveAt(i--);
+                                            else if (timer.Links[i].SourceEvent == (short)EventBFBB.Play)
+                                                timer.Links[i].SourceEvent = (short)EventBFBB.Run;
+                                            else if (timer.Links[i].SourceEvent == (short)EventBFBB.Done)
+                                                timer.Links[i].SourceEvent = (short)EventBFBB.Expired;
+                                        }
+                                    },
+                                    legacyTimer =>
+                                    {
+                                        var links = legacyTimer.Links.ToList();
+                                        if (legacyCutLinks != null)
+                                            links.AddRange(legacyCutLinks);
+
+                                        for (int i = 0; i < links.Count; i++)
+                                        {
+                                            if (links[i].EventSendBFBB == EventBFBB.Preload)
+                                                links.RemoveAt(i--);
+                                            else if (links[i].EventReceiveBFBB == EventBFBB.Play)
+                                                links[i].EventReceiveBFBB = EventBFBB.Run;
+                                            else if (links[i].EventReceiveBFBB == EventBFBB.Done)
+                                                links[i].EventReceiveBFBB = EventBFBB.Expired;
+                                        }
+
+                                        legacyTimer.Links = links.ToArray();
+                                    });
+                            }
+                        }
+
+                        return true;
+                    }
+                    break;
+                }
+            }
+
+            return false;
+        }
+
+        private string MusicDispAssetName => "IP_RANDO_DISP";
+        private string MusicGroupAssetName => "IP_RANDO_GROUP";
+
+        public bool RandomizePlaylistLocal()
+        {
+            uint musicDispId = BKDRHash.Calculate("MUSIC_DISP");
+            if (!ContainsAsset(musicDispId))
+                return false;
+
+            uint targetGroupId = BKDRHash.Calculate(MusicGroupAssetName + "_01");
+            var targetingHosts = FindWhoTargetsHosts(musicDispId);
+
+            MutateHosts<EvilBaseAsset, LegacyBaseAsset>(
+                targetingHosts,
+                (_, evilBase) =>
+                {
+                    bool changed = false;
+                    foreach (var link in evilBase.Links)
+                    {
+                        if (link.DestinationEvent == (short)EventBFBB.PlayMusic)
+                        {
+                            link.DestinationEvent = (short)EventBFBB.Run;
+                            link.DestinationAssetId = new AssetId(targetGroupId);
+                            changed = true;
+                        }
+                    }
+                    return changed;
+                },
+                (_, legacyBase) =>
+                {
+                    bool changed = false;
+                    var links = legacyBase.Links;
+                    foreach (var link in links)
+                    {
+                        if (link.EventSendBFBB == EventBFBB.PlayMusic)
+                        {
+                            link.EventSendBFBB = EventBFBB.Run;
+                            link.TargetAsset = MusicGroupAssetName + "_01";
+                            changed = true;
+                        }
+                    }
+                    if (changed)
+                        legacyBase.Links = links;
+                    return changed;
+                });
+
+            return true;
+        }
+
+        public bool RandomizePlaylist()
+        {
+            if (ContainsAsset(BKDRHash.Calculate(MusicDispAssetName + "_01")) &&
+                ContainsAsset(BKDRHash.Calculate(MusicGroupAssetName + "_01")))
+            {
+                return false;
+            }
+
+            var dpatHost = PlaceTemplateHost(AssetTemplate.Dispatcher, MusicDispAssetName);
+            var groupHost = PlaceTemplateHost(AssetTemplate.Group, MusicGroupAssetName);
+
+            var timerIds = new List<uint>();
+            for (int i = 0; i < 17; i++)
+            {
+                if (i == 7 || i == 14)
+                    continue;
+
+                int trackIndex = i;
+                var timerHost = PlaceTemplateHost(AssetTemplate.Timer, "IP_RANDO_TIMR");
+                MutateHost<TimerAsset, AssetTIMR>(
+                    timerHost,
+                    timer =>
+                    {
+                        timer.Seconds = 0.1f;
+                        timer.Links.Clear();
+                        timer.Links.Add(CreateEvilLink(
+                            (ushort)EventBFBB.Expired,
+                            (ushort)EventBFBB.PlayMusic,
+                            dpatHost.AssetID,
+                            trackIndex));
+                        timer.Links.Add(CreateEvilLink(
+                            (ushort)EventBFBB.Expired,
+                            (ushort)EventBFBB.Reset,
+                            timerHost.AssetID));
+                    },
+                    legacyTimer =>
+                    {
+                        legacyTimer.Time = 0.1f;
+                        legacyTimer.Links =
+                        [
+                            new LegacyLink(Game)
+                            {
+                                FloatParameter1 = trackIndex,
+                                EventReceiveBFBB = EventBFBB.Expired,
+                                EventSendBFBB = EventBFBB.PlayMusic,
+                                TargetAsset = dpatHost.AssetID
+                            },
+                            new LegacyLink(Game)
+                            {
+                                EventReceiveBFBB = EventBFBB.Expired,
+                                EventSendBFBB = EventBFBB.Reset,
+                                TargetAsset = legacyTimer.assetID
+                            }
+                        ];
+                    });
+
+                timerIds.Add(timerHost.AssetID);
+            }
+
+            MutateHost<GroupAsset, AssetGRUP>(
+                groupHost,
+                group =>
+                {
+                    group.GroupFlags = GroupAsset.EventMode.Random;
+                    group.Links.Clear();
+                    group.Links.Add(CreateEvilLink(
+                        (ushort)EventBFBB.ScenePrepare,
+                        (ushort)EventBFBB.Run,
+                        groupHost.AssetID));
+                    group.Items.Clear();
+                    foreach (var id in timerIds)
+                        group.Items.Add(new AssetId(id));
+                },
+                legacyGroup =>
+                {
+                    legacyGroup.ReceiveEventDelegation = Delegation.RandomItem;
+                    legacyGroup.Links =
+                    [
+                        new LegacyLink(Game)
+                        {
+                            EventReceiveBFBB = EventBFBB.ScenePrepare,
+                            EventSendBFBB = EventBFBB.Run,
+                            TargetAsset = legacyGroup.assetID
+                        }
+                    ];
+                    legacyGroup.Items = timerIds.Select(id => new AssetID(id)).ToArray();
+                });
+
+            return true;
+        }
+
+        private bool ShuffleSpatulaGates(bool shuffleSpatulaGates, RandomizerSettings settings, out bool needToAddNumbers)
+        {
+            needToAddNumbers = false;
+
+            switch (LevelName)
+            {
+                case "hb01":
+                {
+                    if (!shuffleSpatulaGates)
+                        return false;
+
+                    // Downtown
+                    {
+                        uint spatMechAssetID = BKDRHash.Calculate("SPATULA_BB_MECH_01");
+                        MutateHostById<PlatformAsset, AssetPLAT>(
+                            spatMechAssetID,
+                            plat => plat.Position = new Vector3(87.315510f, plat.Position.Y, 10.411270f),
+                            legacyPlat =>
+                            {
+                                legacyPlat.PositionX = 87.315510f;
+                                legacyPlat.PositionZ = 10.411270f;
+                            });
+
+                        var platAssetIDs = new List<uint>();
+
+                        uint numRightAssetID = BKDRHash.Calculate("NUMBER_5_BB_MECH_01");
+                        if (TryGetHost(numRightAssetID, out var numRightHost))
+                        {
+                            MutateHost<PlatformAsset, AssetPLAT>(
+                                numRightHost,
+                                plat => plat.Position = new Vector3(87.481760f, plat.Position.Y, 9.643267f),
+                                legacyPlat =>
+                                {
+                                    legacyPlat.PositionX = 87.481760f;
+                                    legacyPlat.PositionZ = 9.643267f;
+                                });
+
+                            var plat2Host = DuplicateHost(numRightHost);
+                            MutateHost<PlatformAsset, AssetPLAT>(
+                                plat2Host,
+                                plat2 => plat2.Position = new Vector3(87.692600f, plat2.Position.Y, 8.692189f),
+                                legacyPlat2 =>
+                                {
+                                    legacyPlat2.PositionX = 87.692600f;
+                                    legacyPlat2.PositionZ = 8.692189f;
+                                });
+
+                            platAssetIDs.Add(numRightAssetID);
+                            platAssetIDs.Add(plat2Host.AssetID);
+
+                            MutateHost<PlatformAsset, AssetPLAT>(
+                                numRightHost,
+                                plat => plat.Links.Add(CreateEvilLink(
+                                    (ushort)EventBFBB.Invisible,
+                                    (ushort)EventBFBB.Invisible,
+                                    plat2Host.AssetID,
+                                    77f)),
+                                legacyPlat => legacyPlat.Links =
+                                [
+                                    .. legacyPlat.Links,
+                                    new LegacyLink(Game)
+                                    {
+                                        EventReceiveBFBB = EventBFBB.Invisible,
+                                        EventSendBFBB = EventBFBB.Invisible,
+                                        TargetAsset = plat2Host.AssetID,
+                                        FloatParameter1 = 77
+                                    }
+                                ]);
+                        }
+
+                        int value = random.Next(settings.spatReqMin, settings.spatReqMax + 1);
+                        SetCondEvaluationAmount(value - 1, BKDRHash.Calculate("TOLL_BOOTH_BB_COND_01"));
+                        int i = 0;
+                        foreach (uint u in platAssetIDs)
+                            SetNumberPlats(value, i++, u);
+
+                        ReplaceInText(BKDRHash.Calculate("Spatula_exit_bb01_text"), "5", value.ToString());
+                    }
+
+                    // GL
+                    {
+                        int value = random.Next(settings.spatReqMin, settings.spatReqMax + 1);
+                        SetCondEvaluationAmount(value - 1, BKDRHash.Calculate("TOLL_BOOTH_GL_COND_01"));
+                        SetNumberPlats(value, 0, BKDRHash.Calculate("NUMBER_0_GL_MECH_01"));
+                        SetNumberPlats(value, 1, BKDRHash.Calculate("NUMBER_1_GL_MECH_01"));
+                        ReplaceInText(BKDRHash.Calculate("Spatula_exit_gl01_text"), "10", value.ToString());
+                        RotatePlatformYaw180(BKDRHash.Calculate("NUMBER_0_GL_MECH_01"));
+                    }
+                    // H2
+                    {
+                        int value = random.Next(settings.spatReqMin, settings.spatReqMax + 1);
+                        SetCondEvaluationAmount(value - 1, BKDRHash.Calculate("TOLL_BOOTH_H2_COND_01"));
+                        SetNumberPlats(value, 0, BKDRHash.Calculate("NUMBER_5_H2_MECH_01"));
+                        SetNumberPlats(value, 1, BKDRHash.Calculate("NUMBER_1_H2_MECH_01"));
+                        ReplaceInText(BKDRHash.Calculate("Spatula_exit_hub2_text"), "15", value.ToString());
+                    }
+                    // RB
+                    {
+                        int value = random.Next(settings.spatReqMin, settings.spatReqMax + 1);
+                        SetCondEvaluationAmount(value - 1, BKDRHash.Calculate("TOLL_BOOTH_RB_COND_01"));
+                        SetNumberPlats(value, 0, BKDRHash.Calculate("NUMBER_5_RB_MECH_01"));
+                        SetNumberPlats(value, 1, BKDRHash.Calculate("NUMBER_2_RB_MECH_01"));
+                        ReplaceInText(BKDRHash.Calculate("Spatula_exit_rb01_text"), "25", value.ToString());
+                    }
+                    // SM
+                    {
+                        int value = random.Next(settings.spatReqMin, settings.spatReqMax + 1);
+                        SetCondEvaluationAmount(value - 1, BKDRHash.Calculate("TOLL_BOOTH_SM_COND_01"));
+                        SetNumberPlats(value, 0, BKDRHash.Calculate("NUMBER_0_SM_MECH_01"));
+                        SetNumberPlats(value, 1, BKDRHash.Calculate("NUMBER_3_SM_MECH_01"));
+                        ReplaceInText(BKDRHash.Calculate("Spatula_exit_sm01_text"), "30", value.ToString());
+                        RotatePlatformYaw180(BKDRHash.Calculate("NUMBER_0_SM_MECH_01"));
+                    }
+                    // H3
+                    {
+                        int value = random.Next(settings.spatReqMin, settings.spatReqMax + 1);
+                        SetCondEvaluationAmount(value - 1, BKDRHash.Calculate("TOLL_BOOTH_H3_COND_01"));
+                        SetNumberPlats(value, 0, BKDRHash.Calculate("NUMBER_0_H3_MECH_01"));
+                        SetNumberPlats(value, 1, BKDRHash.Calculate("NUMBER_4_H3_MECH_01"));
+                        ReplaceInText(BKDRHash.Calculate("Spatula_exit_hub3_text"), "40", value.ToString());
+                        RotatePlatformYaw180(BKDRHash.Calculate("NUMBER_0_H3_MECH_01"));
+                    }
+                    // KF
+                    {
+                        int value = random.Next(settings.spatReqMin, settings.spatReqMax + 1);
+                        SetCondEvaluationAmount(value - 1, BKDRHash.Calculate("TOLL_BOOTH_KF_COND_01"));
+                        SetNumberPlats(value, 0, BKDRHash.Calculate("NUMBER_0_KF_MECH_01"));
+                        SetNumberPlats(value, 1, BKDRHash.Calculate("NUMBER_5_KF_MECH_01"));
+                        ReplaceInText(BKDRHash.Calculate("Spatula_exit_kf01_text"), "50", value.ToString());
+                        RotatePlatformYaw180(BKDRHash.Calculate("NUMBER_0_KF_MECH_01"));
+                    }
+                    // GY
+                    {
+                        int value = random.Next(settings.spatReqMin, settings.spatReqMax + 1);
+                        SetCondEvaluationAmount(value - 1, BKDRHash.Calculate("TOLL_BOOTH_GY_COND_01"));
+                        SetNumberPlats(value, 0, BKDRHash.Calculate("NUMBER_0_GY_MECH_01"));
+                        SetNumberPlats(value, 1, BKDRHash.Calculate("NUMBER_6_GY_MECH_01"));
+                        ReplaceInText(BKDRHash.Calculate("Spatula_exit_gy01_text"), "60", value.ToString());
+                    }
+
+                    needToAddNumbers = true;
+                    break;
+                }
+                case "hb08":
+                {
+                    if (ContainsAssetWithType(AssetType.Conditional))
+                    {
+                        int value = random.Next(settings.spatReqMin, settings.spatReqMax + 1);
+
+                        if (settings.spatReqChum != -1)
+                            value = settings.spatReqChum;
+
+                        SetCondEvaluationAmount(value - 1, BKDRHash.Calculate("TOLL_DOOR_CONDITIONAL_01"));
+                        SetNumberPlats(value, 0, BKDRHash.Calculate("NUMBER_5_MECH_01"));
+                        SetNumberPlats(value, 1, BKDRHash.Calculate("NUMBER_7_MECH_01"));
+                        ReplaceInText(BKDRHash.Calculate("exit_b301_denial_text"), "75", value.ToString());
+                        ReplaceInText(BKDRHash.Calculate("exit_b301_description_text"), "75", value.ToString());
+
+                        if (value != 75)
+                            needToAddNumbers = true;
+                    }
+                    break;
+                }
+                default:
+                    return false;
+            }
+
+            return true;
+        }
+
+        private void RotatePlatformYaw180(uint assetId)
+        {
+            MutateHostById<PlatformAsset, AssetPLAT>(
+                assetId,
+                plat => plat.Angle = new Vector3(plat.Angle.X + MathF.PI, plat.Angle.Y, plat.Angle.Z),
+                legacyPlat => legacyPlat.Yaw += 180f);
+        }
+
+        private bool ShuffleShinyGates(RandomizerSettings settings, out bool needToAddNumbers)
+        {
+            needToAddNumbers = false;
+
+            switch (LevelName)
+            {
+                case "bb01":
+                case "bb02":
+                {
+                    int originalShinyAmount = 2100;
+                    SetGate(originalShinyAmount, (int)(originalShinyAmount * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax)),
+                        [BKDRHash.Calculate("SHINYGATE_1_COND"), BKDRHash.Calculate("SHINYGATE_FORCE_COND_01")],
+                        [BKDRHash.Calculate("SHINYGATE_1_TALKBOX"), BKDRHash.Calculate("SHINYGATE_1_FORCE" + (LevelName == "bb01" ? "D" : "") + "_TALKBOX")],
+                        [BKDRHash.Calculate("CLAMGATE_SHINY_MECH_05"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_04"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_03"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_02")],
+                        [BKDRHash.Calculate("shinyobjectgate_1_text"), BKDRHash.Calculate("shinyobjectgate_force_text"), 0xCD5C904Bu, BKDRHash.Calculate("shinyobjectgate_notenough_text")]);
+                    break;
+                }
+                case "bc02":
+                {
+                    int originalShinyAmount = 2300;
+                    SetGate(originalShinyAmount, (int)(originalShinyAmount * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax)),
+                        [BKDRHash.Calculate("SHINYGATE_2_COND"), BKDRHash.Calculate("SHINYGATE_2_FORCE_COND")],
+                        [BKDRHash.Calculate("SHINYGATE_2_TALKBOX"), BKDRHash.Calculate("SHINYGATE_2_FORCE_TALKBOX")],
+                        [BKDRHash.Calculate("CLAMGATE_SHINY_MECH_05"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_04"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_03"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_02")],
+                        [0x03A7AC42u, BKDRHash.Calculate("shinyobjectgate_patteeter_text")]);
+                    needToAddNumbers = true;
+                    break;
+                }
+                case "bc03":
+                {
+                    int originalShinyAmount = 2300;
+                    SetGate(originalShinyAmount, (int)(originalShinyAmount * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax)),
+                        [BKDRHash.Calculate("SHINYGATE_1_COND"), BKDRHash.Calculate("SHINYGATE_1_FORCE_COND")],
+                        [BKDRHash.Calculate("SHINYGATE_1_TALKBOX"), BKDRHash.Calculate("SHINYGATE_1_FORCE_TALKBOX")],
+                        [BKDRHash.Calculate("CLAMGATE_SHINY_MECH_05"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_04"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_03"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_02")],
+                        [BKDRHash.Calculate("shinyobjectgate_highpath_text"), BKDRHash.Calculate("shinyobjectgate_notenough_text")]);
+                    needToAddNumbers = true;
+                    break;
+                }
+                case "db01":
+                {
+                    for (int i = 1; i <= 3; i++)
+                    {
+                        List<uint> numberPlats = i switch
+                        {
+                            1 => [BKDRHash.Calculate("CLAMGATE_SHINY_MECH_05"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_04"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_03"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_02")],
+                            2 => [BKDRHash.Calculate("CLAMGATE_SHINY_MECH_09"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_08"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_07"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_06")],
+                            _ => [BKDRHash.Calculate("CLAMGATE_SHINY_MECH_14"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_13"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_12"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_11")]
+                        };
+
+                        int originalShinyAmount = 1000;
+                        SetGate(originalShinyAmount, (int)(originalShinyAmount * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax)),
+                            [BKDRHash.Calculate("SHINYGATE_" + i + "_COND"), BKDRHash.Calculate("SHINYGATE_" + i + "_FORCE_COND")],
+                            [BKDRHash.Calculate("SHINYGATE_" + i + "_TALKBOX"), BKDRHash.Calculate("SHINYGATE_" + i + "_FORCE_TALKBOX")],
+                            numberPlats,
+                            [BKDRHash.Calculate("shinyobjectgate_path_text_" + i), (uint)(0x03A7AC40 + i)]);
+                    }
+                    needToAddNumbers = true;
+                    break;
+                }
+                case "db02":
+                {
+                    int originalShinyAmount = 2800;
+                    SetGate(originalShinyAmount, (int)(originalShinyAmount * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax)),
+                        [BKDRHash.Calculate("SHINYGATE_1_COND"), BKDRHash.Calculate("SHINYGATE_FORCE_COND_01")],
+                        [BKDRHash.Calculate("SHINYGATE_1_TALKBOX")],
+                        [BKDRHash.Calculate("CLAMGATE_SHINY_MECH_05"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_04"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_03"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_02")],
+                        [BKDRHash.Calculate("shinyobjectgate_notenough_text"), 0xCD5C904Bu, BKDRHash.Calculate("shinyobjectgate_force_text"), BKDRHash.Calculate("shinyobjectgate_1_text")]);
+                    needToAddNumbers = true;
+                    break;
+                }
+                case "gl01":
+                {
+                    int originalShinyAmount = 2200;
+                    SetGate(originalShinyAmount, (int)(originalShinyAmount * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax)),
+                        [BKDRHash.Calculate("SHINYGATE_CASTLE_COND"), BKDRHash.Calculate("SHINYGATE_FORCE_COND")],
+                        [BKDRHash.Calculate("SHINYGATE_CASTLE_TALKBOX"), BKDRHash.Calculate("SHINYGATE_CASTLE_FORCE_TALKBOX")],
+                        [BKDRHash.Calculate("CLAMGATE_SHINY_MECH_05"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_04"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_03"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_02")],
+                        [BKDRHash.Calculate("shinyobjectgate_castle_text"), BKDRHash.Calculate("shinyobjectgate_notenough_text")]);
+                    needToAddNumbers = true;
+                    break;
+                }
+                case "gl03":
+                {
+                    int originalShinyAmount = 2200;
+                    SetGate(originalShinyAmount, (int)(originalShinyAmount * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax)),
+                        [BKDRHash.Calculate("SHINYGATE_1_COND"), BKDRHash.Calculate("SHINYGATE_1_FORCE_COND")],
+                        [BKDRHash.Calculate("SHINYGATE_1_TALKBOX"), BKDRHash.Calculate("SHINYGATE_1_FORCE_TALKBOX")],
+                        [BKDRHash.Calculate("CLAMGATE_SHINY_MECH_05"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_04"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_03"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_02")],
+                        [BKDRHash.Calculate("shinyobjectgate_bungee_text"), BKDRHash.Calculate("shinyobjectgate_notenough_text")]);
+                    needToAddNumbers = true;
+                    break;
+                }
+                case "gy01":
+                {
+                    int originalShinyAmount = 2700;
+                    SetGate(originalShinyAmount, (int)(originalShinyAmount * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax)),
+                        [BKDRHash.Calculate("SHINYGATE_CHEST_COND"), BKDRHash.Calculate("SHINYGATE_CHEST_FORCE_COND")],
+                        [BKDRHash.Calculate("SHINYGATE_CHEST_TALKBOX"), BKDRHash.Calculate("SHINYGATE_CHEST_FORCE_TALKBOX")],
+                        [BKDRHash.Calculate("CLAMGATE_SHINY_MECH_05"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_04"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_03"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_02")],
+                        [BKDRHash.Calculate("shinyobjectgate_chest_text"), BKDRHash.Calculate("shinyobjectgate_notenough_text")]);
+                    needToAddNumbers = true;
+                    break;
+                }
+                case "gy02":
+                {
+                    int originalShinyAmount = 2700;
+                    SetGate(originalShinyAmount, (int)(originalShinyAmount * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax)),
+                        [BKDRHash.Calculate("SHINYGATE_COND_1"), BKDRHash.Calculate("SHINYGATE_FORCE_COND")],
+                        [BKDRHash.Calculate("SHINYGATE_BUNGEE_TALKBOX"), BKDRHash.Calculate("SHINYGATE_BUNGEE_FORCE_TALKBOX")],
+                        [BKDRHash.Calculate("CLAMGATE_SHINY_MECH_05"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_04"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_03"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_02")],
+                        [0x230ED0EDu, BKDRHash.Calculate("shinyobjectgate_bungee_text")]);
+                    needToAddNumbers = true;
+                    break;
+                }
+                case "hb01":
+                {
+                    int originalShinyAmount = 40000;
+                    int shinyAmount = (int)(originalShinyAmount * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax));
+                    SetGate(originalShinyAmount, shinyAmount,
+                        [BKDRHash.Calculate("THEATER_CONDIT_01")],
+                        [BKDRHash.Calculate("BOGUY_TALKBOX_01")],
+                        [BKDRHash.Calculate("THEATRE_MECH_06"), BKDRHash.Calculate("THEATRE_MECH_05"), BKDRHash.Calculate("THEATRE_MECH_04"), BKDRHash.Calculate("THEATRE_MECH_03"), BKDRHash.Calculate("THEATRE_MECH_02")],
+                        []);
+
+                    string fortyThousand = "40,000";
+                    ReplaceInText(0x0001A923u, fortyThousand, shinyAmount.ToString());
+                    ReplaceInText(0x576E065Eu, fortyThousand, shinyAmount.ToString());
+                    ReplaceInText(0xD4F84AE7u, fortyThousand, shinyAmount.ToString());
+                    ReplaceInText(0x4C5ECE3Fu, fortyThousand, shinyAmount.ToString());
+                    ReplaceInText(0xEFFC2BB5u, fortyThousand, shinyAmount.ToString());
+                    ReplaceInText(0xEFFC2BB6u, fortyThousand, shinyAmount.ToString());
+                    ReplaceInText(0x65BF2EE7u, fortyThousand, shinyAmount.ToString());
+
+                    needToAddNumbers = true;
+                    break;
+                }
+                case "hb02":
+                {
+                    int originalShinyAmount50 = 50;
+                    SetGate(originalShinyAmount50, (int)(originalShinyAmount50 * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax)),
+                        [BKDRHash.Calculate("SOGATE_COND_01")],
+                        [BKDRHash.Calculate("SOGATE_COND_01")],
+                        [BKDRHash.Calculate("SHINY_OBJ_MECH_04"), BKDRHash.Calculate("SHINY_OBJ_MECH_03")],
+                        [0xB5FF7865u, 0x9AA7AE41u]);
+
+                    int originalShinyAmount10 = 10;
+                    SetGate(originalShinyAmount10, (int)(originalShinyAmount10 * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax)),
+                        [BKDRHash.Calculate("SOGATE_COND_02")],
+                        [BKDRHash.Calculate("SOGATE_COND_02")],
+                        [BKDRHash.Calculate("SHINY_OBJ_MECH_07"), BKDRHash.Calculate("SHINY_OBJ_MECH_06")],
+                        [0x21BA9BE1u, 0x23CE2B75u]);
+
+                    int originalShinyAmount20 = 20;
+                    SetGate(originalShinyAmount20, (int)(originalShinyAmount20 * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax)),
+                        [BKDRHash.Calculate("SOGATE_COND_03")],
+                        [BKDRHash.Calculate("SOGATE_COND_03")],
+                        [BKDRHash.Calculate("SHINY_OBJ_MECH_10"), BKDRHash.Calculate("SHINY_OBJ_MECH_09")],
+                        [0x21BA9BE2u, 0x23CE2B76u]);
+                    needToAddNumbers = true;
+                    break;
+                }
+                case "jf01":
+                {
+                    int originalShinyAmount = 125;
+                    SetGate(originalShinyAmount, (int)(originalShinyAmount * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax)),
+                        [BKDRHash.Calculate("SHINYGATE_1_COND"), BKDRHash.Calculate("SHINYGATE_FORCE_COND_01")],
+                        [BKDRHash.Calculate("SHINYGATE_1_TALKBOX")],
+                        [BKDRHash.Calculate("CLAMGATE_SHINY_MECH_04"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_03"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_02")],
+                        [BKDRHash.Calculate("shinyobjectgate_notenough_text"), 0xCD5C904Bu, BKDRHash.Calculate("shinyobjectgate_1_text"), BKDRHash.Calculate("shinyobjectgate_force_text")]);
+                    break;
+                }
+                case "jf03":
+                {
+                    int originalShinyAmount = 2000;
+                    SetGate(originalShinyAmount, (int)(originalShinyAmount * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax)),
+                        [BKDRHash.Calculate("SHINYGATE_1_COND"), BKDRHash.Calculate("SHINYGATE_FORCE_COND_01")],
+                        [BKDRHash.Calculate("SHINYGATE_1_TALKBOX")],
+                        [BKDRHash.Calculate("SO_NUMBER_0_MECH_03"), BKDRHash.Calculate("SO_NUMBER_0_MECH_02"), BKDRHash.Calculate("SO_NUMBER_0_MECH_01"), BKDRHash.Calculate("SO_NUMBER_2_MECH")],
+                        [BKDRHash.Calculate("shinyobjectgate_notenough_text"), 0xCD5C904Bu, BKDRHash.Calculate("shinyobjectgate_1_text"), BKDRHash.Calculate("shinyobjectgate_force_text")]);
+                    needToAddNumbers = true;
+                    break;
+                }
+                case "kf02":
+                {
+                    int originalShinyAmount = 2600;
+                    SetGate(originalShinyAmount, (int)(originalShinyAmount * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax)),
+                        [BKDRHash.Calculate("SHINYGATE_1_COND"), BKDRHash.Calculate("SHINYGATE_FORCE_COND_01")],
+                        [BKDRHash.Calculate("SHINYGATE_1_TALKBOX")],
+                        [BKDRHash.Calculate("SO_NUMBER_ 0_MECH_03"), BKDRHash.Calculate("SO_NUMBER_ 0_MECH_02"), BKDRHash.Calculate("SO_NUMBER_6_MECH_01"), BKDRHash.Calculate("SO_NUMBER_ 2_MECH")],
+                        [BKDRHash.Calculate("shinyobjectgate_notenough_text"), 0xCD5C904Bu, BKDRHash.Calculate("shinyobjectgate_1_text"), BKDRHash.Calculate("shinyobjectgate_force_text")]);
+                    needToAddNumbers = true;
+                    break;
+                }
+                case "rb03":
+                {
+                    int originalShinyAmount = 2400;
+                    SetGate(originalShinyAmount, (int)(originalShinyAmount * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax)),
+                        [BKDRHash.Calculate("SHINYGATE_1_COND"), BKDRHash.Calculate("SHINYGATE_FORCE_COND_01")],
+                        [BKDRHash.Calculate("SHINYGATE_1_TALKBOX")],
+                        [BKDRHash.Calculate("SO_NUMBER_0_MECH_01"), BKDRHash.Calculate("SO_NUMBER_0_MECH_02"), BKDRHash.Calculate("SO_NUMBER_4_MECH"), BKDRHash.Calculate("SO_NUMBER_2_MECH_01")],
+                        [BKDRHash.Calculate("shinyobjectgate_notenough_text"), 0xCD5C904Bu, BKDRHash.Calculate("shinyobjectgate_1_text"), BKDRHash.Calculate("shinyobjectgate_force_text")]);
+                    needToAddNumbers = true;
+                    break;
+                }
+                case "sm01":
+                {
+                    for (int i = 2; i <= 4; i++)
+                    {
+                        int originalShinyAmount = 1500;
+                        var texts = new List<uint>
+                        {
+                            BKDRHash.Calculate("shinydoor_2sm0" + i + "_force_text"),
+                            BKDRHash.Calculate("shinydoor_2sm0" + i + "_notenough_text"),
+                            BKDRHash.Calculate("shinydoor_2sm0" + i + "_text")
+                        };
+
+                        if (i == 2)
+                            texts.Add(0xFB25C8DCu);
+                        else if (i == 3)
+                            texts.Add(0x586D0E0Fu);
+                        else
+                            texts.Add(0xB5B45342u);
+
+                        SetGate(originalShinyAmount, (int)(originalShinyAmount * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax)),
+                            [BKDRHash.Calculate("SHINYDOOR_2SM0" + i + "_COND"), BKDRHash.Calculate("SHINYDOOR_2SM0" + i + "_FORCE_COND")],
+                            [BKDRHash.Calculate("SHINYDOOR_2SM0" + i + "_TALKBOX")],
+                            [BKDRHash.Calculate("SHINYDOOR_2SM0" + i + "_MECH_05"), BKDRHash.Calculate("SHINYDOOR_2SM0" + i + "_MECH_04"), BKDRHash.Calculate("SHINYDOOR_2SM0" + i + "_MECH_03"), BKDRHash.Calculate("SHINYDOOR_2SM0" + i + "_MECH_02")],
+                            texts);
+                    }
+
+                    int bungeeShinyAmount = 2500;
+                    SetGate(bungeeShinyAmount, (int)(bungeeShinyAmount * NextRandomFloat(settings.shinyReqMin, settings.shinyReqMax)),
+                        [BKDRHash.Calculate("SHINYGATE_1_COND"), BKDRHash.Calculate("SHINYGATE_FORCE_COND_01")],
+                        [BKDRHash.Calculate("SHINYGATE_1_TALKBOX")],
+                        [BKDRHash.Calculate("CLAMGATE_SHINY_MECH_05"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_04"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_03"), BKDRHash.Calculate("CLAMGATE_SHINY_MECH_02")],
+                        [BKDRHash.Calculate("shinyobjectgate_notenough_text"), 0xCD5C904Bu, BKDRHash.Calculate("shinyobjectgate_1_text"), BKDRHash.Calculate("shinyobjectgate_force_text")]);
+                    needToAddNumbers = false;
+                    break;
+                }
+                default:
+                    return false;
+            }
+
+            return true;
+        }
+
+        private void SetGate(int originalValue, int newValue, List<uint> condAssetIDs, List<uint> shinyGiverAssetIDs, List<uint> numberPlatAssetIDs, List<uint> textAssetIDs)
+        {
+            foreach (uint u in condAssetIDs)
+                SetCondEvaluationAmount(newValue, u);
+            foreach (uint u in shinyGiverAssetIDs)
+                SetGiveShinyObjects(-newValue, u);
+            int i = 0;
+            foreach (uint u in numberPlatAssetIDs)
+                SetNumberPlats(newValue, i++, u);
+            foreach (uint u in textAssetIDs)
+                ReplaceInText(u, originalValue.ToString(), newValue.ToString());
+        }
+
+        private void ReplaceInText(uint assetID, string originalText, string newText)
+        {
+            if (!TryGetHost(assetID, out var host))
+                return;
+
+            TryMutateHost<TextAsset, AssetTEXT>(
+                host,
+                text =>
+                {
+                    if (text.Text == null || !text.Text.Contains(originalText))
+                        return false;
+                    text.Text = text.Text.Replace(originalText, newText);
+                    return true;
+                },
+                legacyText =>
+                {
+                    if (legacyText.Text == null || !legacyText.Text.Contains(originalText))
+                        return false;
+                    legacyText.Text = legacyText.Text.Replace(originalText, newText);
+                    return true;
+                });
+        }
+
+        private void SetCondEvaluationAmount(int shinyAmount, uint assetID)
+        {
+            MutateHostById<ConditionalAsset, AssetCOND>(
+                assetID,
+                cond => cond.EvaluationAmount = unchecked((uint)shinyAmount),
+                legacyCond => legacyCond.EvaluationAmount = shinyAmount);
+        }
+
+        private void SetGiveShinyObjects(int shinyAmount, uint assetID)
+        {
+            if (!TryGetHost(assetID, out var host))
+                return;
+
+            TryMutateHost<EvilBaseAsset, LegacyBaseAsset>(
+                host,
+                evilBase =>
+                {
+                    bool changed = false;
+                    foreach (var link in evilBase.Links)
+                    {
+                        if (link.DestinationEvent == (short)EventBFBB.GiveShinyObjects)
+                        {
+                            SetEvilLinkFloatParam1(link, shinyAmount);
+                            changed = true;
+                        }
+                    }
+                    return changed;
+                },
+                legacyBase =>
+                {
+                    bool changed = false;
+                    var links = legacyBase.Links;
+                    for (int i = 0; i < links.Length; i++)
+                    {
+                        if (links[i].EventSendBFBB == EventBFBB.GiveShinyObjects)
+                        {
+                            links[i].FloatParameter1 = shinyAmount;
+                            changed = true;
+                        }
+                    }
+                    if (changed)
+                        legacyBase.Links = links;
+                    return changed;
+                });
+        }
+
+        private void SetNumberPlats(int shinyAmount, int power, uint assetID)
+        {
+            if (ContainsAsset(assetID))
+            {
+                int newNumber = (shinyAmount / (int)Math.Pow(10, power)) % 10;
+                SetPlaceableAssetModel(assetID, "number_" + newNumber);
+            }
+        }
+
+        private void SetPlaceableAssetModel(uint assetID, string modelName)
+        {
+            uint modelHash = BKDRHash.Calculate(modelName);
+            MutateHostById<EvilEntityAsset, LegacyEntityAsset>(
+                assetID,
+                entity => entity.Physical.ModelId = new AssetId(modelHash),
+                legacyEntity => legacyEntity.Model = modelName);
+        }
+
+        public void GetPickEntries(Dictionary<uint, uint> pickEntries)
+        {
+            foreach (var host in GetHostsByType(AssetType.PickupTable))
+            {
+                if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out PickupTableAsset pickTable))
+                {
+                    foreach (var entry in pickTable.Entries)
+                        pickEntries[entry.PickupHash] = entry.ModelId.Value;
+                }
+                else if (host.TryGetLegacyAsset(out AssetPICK legacyPick))
+                {
+                    foreach (var entry in legacyPick.Entries)
+                        pickEntries[entry.PickupHash] = entry.Model;
+                }
+            }
+        }
+
+        public bool RandomizePowerupLevels(
+            HashSet<PickupReference> powerupsFrom,
+            List<uint> powerupsTo,
+            bool createBossHints,
+            Dictionary<uint, List<IndustrialPark.Assets.Asset>> tokens,
+            Dictionary<uint, uint> pickEntries)
+        {
+            if (LevelName == "s005") // mastermind 2
+                return false;
+
+            var pickups = GetHostsByType(AssetType.Pickup)
+                .Where(h => TryGetPickupHash(h, out var hash) && powerupsFrom.Contains((PickupReference)hash))
+                .ToList();
+
+            if (pickups.Count == 0)
+                return false;
+
+            foreach (var pkupHost in pickups)
+            {
+                TryGetPickupPosition(pkupHost, out var pkupPos);
+                int index;
+                do
+                {
+                    index = random.Next(powerupsTo.Count);
+                }
+                while (!ReplacementAllowedAt(LevelName, (PickupReference)powerupsTo[index], pkupPos.X, pkupPos.Y, pkupPos.Z));
+
+                uint selectedPickupId = powerupsTo[index];
+                var selectedRef = (PickupReference)selectedPickupId;
+                byte shapeByte = BitConverter.GetBytes(selectedPickupId)[0];
+                float targetScale = selectedRef is PickupReference.Helmet or PickupReference.Knight_Helmet ? 2f : 1f;
+
+                MutateHost<PickupAsset, AssetPKUP>(
+                    pkupHost,
+                    pkup =>
+                    {
+                        pkup.PickupHash = selectedPickupId;
+                        pkup.Kind = (PickupAsset.PickupKind)shapeByte;
+                        pkup.Scale = new Vector3(targetScale, targetScale, targetScale);
+                    },
+                    legacyPkup =>
+                    {
+                        legacyPkup.PickReferenceID = selectedPickupId;
+                        legacyPkup.Shape = shapeByte;
+                        legacyPkup.ScaleX = targetScale;
+                        legacyPkup.ScaleY = targetScale;
+                        legacyPkup.ScaleZ = targetScale;
+                    });
+
+                powerupsTo.RemoveAt(index);
+
+                uint modelAssetId = 0;
+                string hipFolderName = "Powerups";
+                string hipImportName = null;
+                switch (selectedRef)
+                {
+                    case PickupReference.Shovel:
+                        hipImportName = "shovel.hip";
+                        break;
+                    case PickupReference.Springs:
+                        hipImportName = "springs.hip";
+                        break;
+                    case PickupReference.Umbrella:
+                        hipImportName = "umbrella.hip";
+                        break;
+                    case PickupReference.Helmet:
+                        hipImportName = "helmet.hip";
+                        break;
+                    case PickupReference.Knight_Helmet:
+                        hipImportName = "knight_helmet.hip";
+                        break;
+                    case PickupReference.Boots:
+                        hipImportName = "boots.hip";
+                        break;
+                    case PickupReference.Super_Smash:
+                        hipImportName = "smash.hip";
+                        break;
+                    case PickupReference.Super_Sonic_Smash:
+                        hipImportName = "smash_stun.hip";
+                        break;
+                    case PickupReference.Gum_Machine:
+                        hipImportName = "gum.hip";
+                        break;
+                    case PickupReference.Soap_Bubble:
+                        hipImportName = "soap.hip";
+                        break;
+                    case PickupReference.Slippers:
+                        hipImportName = "slippers.hip";
+                        break;
+                    case PickupReference.Lampshade:
+                        hipImportName = "lampshade.hip";
+                        break;
+                    case PickupReference.Plungers:
+                        hipImportName = "plungers.hip";
+                        break;
+                    case PickupReference.Gum_Pack:
+                        hipImportName = "gum_pack.hip";
+                        hipFolderName = "Pickups";
+                        break;
+                    case PickupReference.Soap_Pack:
+                        hipImportName = "soap_box.hip";
+                        hipFolderName = "Pickups";
+                        break;
+                    default:
+                        if (selectedRef.ToString().StartsWith("Token"))
+                        {
+                            modelAssetId = pickEntries[selectedPickupId];
+                            var assets = tokens[modelAssetId];
+                            foreach (var asset in assets)
+                                AddNewAsset(asset, -1);
+                        }
+                        break;
+                }
+
+                if (hipImportName != null)
+                {
+                    var imported = ProgImportHip(hipFolderName, hipImportName);
+                    var modelHost = imported
+                        .Select(id => TryGetHost(id, out var h) ? h : null)
+                        .FirstOrDefault(h => h != null && h.AssetType == AssetType.Model);
+                    modelAssetId = modelHost?.AssetID ?? 0;
+                }
+
+                if (modelAssetId == 0)
+                    throw new Exception("Unsupported powerup.");
+
+                switch (LevelName)
+                {
+                    case "h001":
+                    {
+                        var condVar = GetConditionalVariableScooby(selectedRef);
+                        MutateHostById<ConditionalAsset, AssetCOND>(
+                            BKDRHash.Calculate("CHECK SHOVEL CONDITIONAL"),
+                            cond => cond.Variable = (ConditionalAsset.VariableKind)(uint)condVar,
+                            legacyCond => legacyCond.Conditional_Scooby = condVar);
+                        break;
+                    }
+                    case "e002":
+                    {
+                        MutateHostById<PlatformAsset, AssetPLAT>(
+                            0x5E356230u,
+                            plat =>
+                            {
+                                plat.Physical.ModelId = new AssetId(modelAssetId);
+                                plat.Scale = new Vector3(targetScale, targetScale, targetScale);
+                            },
+                            legacyPlat =>
+                            {
+                                legacyPlat.Model = modelAssetId;
+                                legacyPlat.ScaleX = targetScale;
+                                legacyPlat.ScaleY = targetScale;
+                                legacyPlat.ScaleZ = targetScale;
+                            });
+
+                        MutateHostById<CounterAsset, AssetCNTR>(
+                            BKDRHash.Calculate("GROUNDSGONE COUNTER"),
+                            cntr => cntr.Links.Clear(),
+                            legacyCntr => legacyCntr.Links = []);
+                        break;
+                    }
+                    case "e007":
+                    {
+                        MutateHostById<TriggerAsset, AssetTRIG>(
+                            0xF5024627u,
+                            trig => trig.Links.Add(CreateEvilLink(
+                                (ushort)EventScooby.ScenePrepare,
+                                (ushort)EventScooby.EnterPlayer,
+                                0xF5024627u)),
+                            legacyTrig => legacyTrig.Links =
+                            [
+                                .. legacyTrig.Links,
+                                new LegacyLink(GameVersion.N100F)
+                                {
+                                    EventReceiveScooby = EventScooby.ScenePrepare,
+                                    EventSendScooby = EventScooby.EnterPlayer,
+                                    TargetAsset = legacyTrig.assetID
+                                }
+                            ]);
+                        break;
+                    }
+                }
+
+                if (createBossHints)
+                {
+                    Vector3 position;
+                    switch (LevelName)
+                    {
+                        case "g009":
+                            position = new Vector3(-30f, 18f, 36f);
+                            break;
+                        case "o008":
+                            position = new Vector3(12.8f, 53.5f, -232f);
+                            break;
+                        case "w028":
+                            position = new Vector3(-0.5f, 1.2f, -6.2f);
+                            break;
+                        default:
+                            continue;
+                    }
+
+                    var platHost = PlaceTemplateHost(AssetTemplate.Platform, position: position);
+                    MutateHost<PlatformAsset, AssetPLAT>(
+                        platHost,
+                        plat =>
+                        {
+                            plat.Physical.ModelId = new AssetId(modelAssetId);
+                            var c = plat.ColorMultiplier;
+                            plat.ColorMultiplier = new Rgba(c.R, c.G, c.B, 0.8f);
+                            plat.Physical.CollisionFlags = (CollisionFlags)3;
+                            plat.Physical.PlatformFlags = PlatformAsset.Behavior.None;
+                            plat.Motion = new EntityMotion.Mechanism
+                            {
+                                Movement = EntityMotion.Mechanism.Sequence.Rotate,
+                                RotateAxis = EntityMotion.Mechanism.Axis.Y,
+                                RotateDistance = 360f,
+                                RotateTime = 5f,
+                                Flags = EvilHop.Assets.Motion.Behavior.None
+                            };
+                            plat.Scale = new Vector3(targetScale, targetScale, targetScale);
+                            plat.IsPersistent = true;
+                        },
+                        legacyPlat =>
+                        {
+                            legacyPlat.Model = modelAssetId;
+                            legacyPlat.ColorAlpha = 0.8f;
+                            legacyPlat.SolidityFlags.FlagValueByte = 3;
+                            legacyPlat.PlatformFlags.FlagValueShort = 0;
+                            legacyPlat.Motion = new Motion_Mechanism(GameVersion.N100F)
+                            {
+                                MovementType = EMovementType.Rotate,
+                                RotateAxis = Axis.Y,
+                                RotateDistance = 360f,
+                                RotateTime = 5f
+                            };
+                            legacyPlat.Motion.MotionFlags.FlagValueShort = 0;
+                            legacyPlat.ScaleX = targetScale;
+                            legacyPlat.ScaleY = targetScale;
+                            legacyPlat.ScaleZ = targetScale;
+                            legacyPlat.StateIsPersistent = true;
+                        });
+
+                    MutateHost<PickupAsset, AssetPKUP>(
+                        pkupHost,
+                        pkup => pkup.Links.Add(CreateEvilLink(
+                            (ushort)EventScooby.Pickup,
+                            (ushort)EventScooby.Invisible,
+                            platHost.AssetID)),
+                        legacyPkup => legacyPkup.Links =
+                        [
+                            .. legacyPkup.Links,
+                            new LegacyLink(GameVersion.N100F)
+                            {
+                                EventReceiveScooby = EventScooby.Pickup,
+                                EventSendScooby = EventScooby.Invisible,
+                                TargetAsset = platHost.AssetID
+                            }
+                        ]);
+                }
+            }
+
+            return true;
+        }
+
+        public bool UnlockGroundskeeper()
+        {
+            if (LevelName != "h001")
+                return false;
+
+            var host = GetAssetHost(BKDRHash.Calculate("SHOVEL"));
+            MutateHost<PickupAsset, AssetPKUP>(
+                host,
+                pkup => pkup.Links.Add(CreateEvilLink(
+                    (ushort)EventScooby.ScenePrepare,
+                    (ushort)EventScooby.False,
+                    0x1F21DCB5u)),
+                legacyPkup => legacyPkup.Links =
+                [
+                    .. legacyPkup.Links,
+                    new LegacyLink(GameVersion.N100F)
+                    {
+                        EventReceiveScooby = EventScooby.ScenePrepare,
+                        EventSendScooby = EventScooby.False,
+                        TargetAsset = 0x1F21DCB5u
+                    }
+                ]);
+
+            return true;
+        }
+
+        public bool UnlockCellar1Door()
+        {
+            if (LevelName != "b001")
+                return false;
+
+            uint wineButtonId = BKDRHash.Calculate("WINEBUTTON0");
+            var host = GetAssetHost(0xCC43FFE8u);
+            MutateHost<HangableAsset, AssetHANG>(
+                host,
+                chain => chain.Links.Add(CreateEvilLink(
+                    (ushort)EventScooby.Mount,
+                    (ushort)EventScooby.ButtonPress,
+                    wineButtonId)),
+                legacyChain => legacyChain.Links =
+                [
+                    .. legacyChain.Links,
+                    new LegacyLink(GameVersion.N100F)
+                    {
+                        EventReceiveScooby = EventScooby.Mount,
+                        EventSendScooby = EventScooby.ButtonPress,
+                        TargetAsset = wineButtonId
+                    }
+                ]);
+
+            return true;
+        }
+
+        public bool Hedge1_UnlockGate()
+        {
+            if (LevelName != "e001")
+                return false;
+
+            var host = GetAssetHost(0xC91CA497u);
+            MutateHost<TriggerAsset, AssetTRIG>(
+                host,
+                trig => trig.IsEnabled = true,
+                legacyTrig => legacyTrig.EnabledOnStart = true);
+
+            return true;
+        }
+
+        public bool Aghast1_PlungersOnDeck()
+        {
+            if (LevelName != "w023")
+                return false;
+
+            var host = GetAssetHost(BKDRHash.Calculate("DECK_OF_SHIP"));
+            MutateHost<SurfaceAsset, AssetSURF>(
+                host,
+                surf => surf.PhysFlags = (SurfaceAsset.PhysicsBehavior)3,
+                legacySurf => legacySurf.PhysicsFlags.FlagValueByte = 3);
+
+            return true;
+        }
+
+        public bool Wreck1_Softlock()
+        {
+            if (LevelName != "w020")
+                return false;
+
+            var playerHost = GetAssetHost(BKDRHash.Calculate("SCOOBY"));
+            var markerHost = GetAssetHost(BKDRHash.Calculate("FROMLIGHTHOUSE"));
+
+            if (TryGetPositionableHostPosition(markerHost, out var markerPos))
+            {
+                MutateHost<PlayerAsset, AssetPLYR>(
+                    playerHost,
+                    player => player.Position = markerPos,
+                    legacyPlayer =>
+                    {
+                        legacyPlayer.PositionX = markerPos.X;
+                        legacyPlayer.PositionY = markerPos.Y;
+                        legacyPlayer.PositionZ = markerPos.Z;
+                    });
+            }
+
+            return true;
+        }
+
+        public void AddWarpGateToRedbeard()
+        {
+            if (Game != GameVersion.N100F || LevelName != "w028")
+                return;
+
+            ProgImportHip("Pickups", "warp_gate.hip");
+
+            var warpGateHost = PlaceTemplateHost(AssetTemplate.Warp_Gate, position: new Vector3(1.75f, 1.38f, 11.0f));
+            MutateHost<PickupAsset, AssetPKUP>(
+                warpGateHost,
+                wg => wg.EntityFlags = EntityFlags.None,
+                legacyWg => legacyWg.VisibilityFlags.FlagValueByte = 0);
+
+            var noHelmetHost = PlaceTemplateHost(AssetTemplate.Conditional, "NoHelmetCond");
+            MutateHost<ConditionalAsset, AssetCOND>(
+                noHelmetHost,
+                cond =>
+                {
+                    cond.Variable = (ConditionalAsset.VariableKind)(uint)ConditionalVariableScooby.FootballHelmet;
+                    cond.Operation = ConditionalAsset.Operational.EqualTo;
+                    cond.EvaluationAmount = 0;
+                    cond.Links.Clear();
+                    cond.Links.Add(CreateEvilLink(
+                        (ushort)EventScooby.True,
+                        (ushort)EventScooby.Visible,
+                        warpGateHost.AssetID));
+                },
+                legacyCond =>
+                {
+                    legacyCond.Conditional_Scooby = ConditionalVariableScooby.FootballHelmet;
+                    legacyCond.Operation = ConditionalOperation.EQUAL_TO;
+                    legacyCond.EvaluationAmount = 0;
+                    legacyCond.Links =
+                    [
+                        new LegacyLink(GameVersion.N100F)
+                        {
+                            EventReceiveScooby = EventScooby.True,
+                            EventSendScooby = EventScooby.Visible,
+                            TargetAsset = warpGateHost.AssetID
+                        }
+                    ];
+                });
+
+            var noSmashHost = PlaceTemplateHost(AssetTemplate.Conditional, "NoSmashCond");
+            MutateHost<ConditionalAsset, AssetCOND>(
+                noSmashHost,
+                cond =>
+                {
+                    cond.Variable = (ConditionalAsset.VariableKind)(uint)ConditionalVariableScooby.LightningBolt;
+                    cond.Operation = ConditionalAsset.Operational.EqualTo;
+                    cond.EvaluationAmount = 0;
+                    cond.Links.Clear();
+                    cond.Links.Add(CreateEvilLink(
+                        (ushort)EventScooby.ScenePrepare,
+                        (ushort)EventScooby.Evaluate,
+                        noSmashHost.AssetID));
+                    cond.Links.Add(CreateEvilLink(
+                        (ushort)EventScooby.True,
+                        (ushort)EventScooby.Evaluate,
+                        noHelmetHost.AssetID));
+                },
+                legacyCond =>
+                {
+                    legacyCond.Conditional_Scooby = ConditionalVariableScooby.LightningBolt;
+                    legacyCond.Operation = ConditionalOperation.EQUAL_TO;
+                    legacyCond.EvaluationAmount = 0;
+                    legacyCond.Links =
+                    [
+                        new LegacyLink(GameVersion.N100F)
+                        {
+                            EventReceiveScooby = EventScooby.ScenePrepare,
+                            EventSendScooby = EventScooby.Evaluate,
+                            TargetAsset = noSmashHost.AssetID
+                        },
+                        new LegacyLink(GameVersion.N100F)
+                        {
+                            EventReceiveScooby = EventScooby.True,
+                            EventSendScooby = EventScooby.Evaluate,
+                            TargetAsset = noHelmetHost.AssetID
+                        }
+                    ];
+                });
+        }
+
+        public void AddWarpGateToDontLookDown2()
+        {
+            if (Game != GameVersion.N100F || LevelName != "r005")
+                return;
+
+            ProgImportHip("Pickups", "warp_gate.hip");
+            PlaceTemplateHost(AssetTemplate.Warp_Gate, position: new Vector3(24.54f, 24f, -187.34f));
+        }
+
+        #endregion
+
+        #region Wave 3: Payload & SoundInfo Randomizer Passes
+
+        private bool RandomizeTextures(bool hud)
+        {
+            var hosts = GetHostsWhere(
+                host => host.AssetType == AssetType.Texture &&
+                        (!hud || host.AssetName.ToLowerInvariant().Contains("rw3")));
+
+            if (hosts.Count < 2)
+                return false;
+
+            var datas = new List<byte[]>(hosts.Count);
+            foreach (var host in hosts)
+            {
+                if (!TryGetPayloadData(host, out var data))
+                    return false;
+                datas.Add(data);
+            }
+
+            foreach (var host in hosts)
+            {
+                int index = random.Next(0, datas.Count);
+                SetPayloadData(host, datas[index]);
+                datas.RemoveAt(index);
+            }
+
+            CommitAssetHosts(hosts);
+            return true;
+        }
+
+        public bool RandomizeSounds(bool mixTypes, bool scoobyBoot = false, bool limited = false)
+        {
+            var sndiHosts = GetHostsByType(AssetType.SoundInfo);
+            if (sndiHosts.Count == 0)
+                return false;
+
+            bool result = false;
+            var modifiedHosts = new List<AssetHost>();
+
+            foreach (var host in sndiHosts)
+            {
+                if (host.SupportState == SupportState.Typed && host.TryGetEvilHopAsset(out SoundInfoAsset sndi))
+                {
+                    if (sndi.SoundBanks.Count > 0 || sndi.Sounds.Count > 0)
+                    {
+                        result |= RandomizeSoundInfoGcnV2(sndi);
+                        modifiedHosts.Add(host);
+                    }
+                    else
+                    {
+                        result |= RandomizeSoundInfoHeaders(sndi, mixTypes, scoobyBoot, limited, modifiedHosts);
+                        modifiedHosts.Add(host);
+                    }
+                }
+                else
+                {
+                    result |= RandomizeSoundInfoLegacyFallback(host, mixTypes, scoobyBoot, limited);
+                }
+            }
+
+            CommitAssetHosts(modifiedHosts);
+            return result;
+        }
+
+        private bool RandomizeSoundInfoGcnV2(SoundInfoAsset sndi)
+        {
+            var nonStreaming = new List<SoundInfoAsset.Sound>();
+            var streaming = new List<SoundInfoAsset.Sound>();
+            foreach (var sound in sndi.Sounds)
+            {
+                if ((sound.Flags & SoundInfoAsset.Sound.Identity.Streaming) != 0)
+                    streaming.Add(sound);
+                else
+                    nonStreaming.Add(sound);
+            }
+
+            var nonStreamingIds = nonStreaming.Select(s => s.SoundAssetId).ToList();
+            foreach (var sound in nonStreaming)
+            {
+                int index = random.Next(0, nonStreamingIds.Count);
+                sound.SoundAssetId = nonStreamingIds[index];
+                nonStreamingIds.RemoveAt(index);
+            }
+
+            var streamingIds = streaming.Select(s => s.SoundAssetId).ToList();
+            foreach (var sound in streaming)
+            {
+                int index = random.Next(0, streamingIds.Count);
+                sound.SoundAssetId = streamingIds[index];
+                streamingIds.RemoveAt(index);
+            }
+
+            return true;
+        }
+
+        private bool RandomizeSoundInfoHeaders(
+            SoundInfoAsset sndi,
+            bool mixTypes,
+            bool scoobyBoot,
+            bool limited,
+            List<AssetHost> modifiedHosts)
+        {
+            var soundHostsById = new Dictionary<uint, AssetHost>();
+
+            AssetHost ResolveSoundHost(uint soundAssetId)
+            {
+                if (!soundHostsById.TryGetValue(soundAssetId, out var soundHost))
+                {
+                    soundHost = GetAssetHost(soundAssetId);
+                    soundHostsById[soundAssetId] = soundHost;
+                }
+                return soundHost;
+            }
+
+            byte[] ReadSoundPayload(uint soundAssetId)
+            {
+                var soundHost = ResolveSoundHost(soundAssetId);
+                return TryGetPayloadData(soundHost, out var data) ? data : [];
+            }
+
+            void WriteSoundPayload(uint soundAssetId, byte[] data)
+            {
+                var soundHost = ResolveSoundHost(soundAssetId);
+                SetPayloadData(soundHost, data);
+                if (!modifiedHosts.Contains(soundHost))
+                    modifiedHosts.Add(soundHost);
+            }
+
+            if (scoobyBoot)
+            {
+                var pool = new List<(SoundInfoAsset.SoundHeader Header, byte[] Data)>();
+                var targets = new List<(int Index, uint OriginalId)>();
+
+                for (int i = 0; i < sndi.Streams.Count; i++)
+                {
+                    uint soundId = sndi.Streams[i].SoundAssetId.Value;
+                    var soundHost = ResolveSoundHost(soundId);
+                    if (!soundHost.AssetName.Contains("thera"))
+                    {
+                        pool.Add((sndi.Streams[i], ReadSoundPayload(soundId)));
+                        targets.Add((i, soundId));
+                    }
+                }
+
+                foreach (var (i, originalId) in targets)
+                {
+                    int index = random.Next(0, pool.Count);
+                    var (pickedHeader, pickedData) = pool[index];
+                    pool.RemoveAt(index);
+
+                    pickedHeader.SoundAssetId = new AssetId(originalId);
+                    sndi.Streams[i] = pickedHeader;
+                    WriteSoundPayload(originalId, pickedData);
+                }
+            }
+            else if (mixTypes)
+            {
+                var pool = new List<(SoundInfoAsset.SoundHeader Header, byte[] Data)>(
+                    sndi.Effects.Count + sndi.Streams.Count);
+                var originalEffectIds = new uint[sndi.Effects.Count];
+                var originalStreamIds = new uint[sndi.Streams.Count];
+
+                for (int i = 0; i < sndi.Effects.Count; i++)
+                {
+                    uint id = sndi.Effects[i].SoundAssetId.Value;
+                    originalEffectIds[i] = id;
+                    pool.Add((sndi.Effects[i], ReadSoundPayload(id)));
+                }
+
+                for (int i = 0; i < sndi.Streams.Count; i++)
+                {
+                    uint id = sndi.Streams[i].SoundAssetId.Value;
+                    originalStreamIds[i] = id;
+                    pool.Add((sndi.Streams[i], ReadSoundPayload(id)));
+                }
+
+                for (int i = 0; i < originalEffectIds.Length; i++)
+                {
+                    uint originalId = originalEffectIds[i];
+                    int index = random.Next(0, pool.Count);
+                    var (pickedHeader, pickedData) = pool[index];
+                    pool.RemoveAt(index);
+
+                    pickedHeader.SoundAssetId = new AssetId(originalId);
+                    sndi.Effects[i] = pickedHeader;
+                    WriteSoundPayload(originalId, pickedData);
+                }
+
+                if (Platform != Platform.PlayStation2)
+                {
+                    for (int i = 0; i < originalStreamIds.Length; i++)
+                    {
+                        uint originalId = originalStreamIds[i];
+                        int index = random.Next(0, pool.Count);
+                        var (pickedHeader, pickedData) = pool[index];
+                        pool.RemoveAt(index);
+
+                        pickedHeader.SoundAssetId = new AssetId(originalId);
+                        sndi.Streams[i] = pickedHeader;
+                        WriteSoundPayload(originalId, pickedData);
+                    }
+                }
+            }
+            else
+            {
+                var effectPool = new List<(SoundInfoAsset.SoundHeader Header, byte[] Data)>();
+                var effectTargets = new List<(int Index, uint OriginalId)>();
+
+                if (limited)
+                {
+                    foreach (string soundName in GetLimitedSoundRandomizerNamesBfbb(LevelName))
+                    {
+                        uint targetId = new AssetID(soundName);
+                        int idx = -1;
+                        for (int j = 0; j < sndi.Effects.Count; j++)
+                        {
+                            if (sndi.Effects[j].SoundAssetId.Value == targetId)
+                            {
+                                idx = j;
+                                break;
+                            }
+                        }
+                        if (idx >= 0)
+                        {
+                            effectPool.Add((sndi.Effects[idx], ReadSoundPayload(targetId)));
+                            effectTargets.Add((idx, targetId));
+                        }
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < sndi.Effects.Count; i++)
+                    {
+                        uint id = sndi.Effects[i].SoundAssetId.Value;
+                        effectPool.Add((sndi.Effects[i], ReadSoundPayload(id)));
+                        effectTargets.Add((i, id));
+                    }
+                }
+
+                foreach (var (i, originalId) in effectTargets)
+                {
+                    int index = random.Next(0, effectPool.Count);
+                    var (pickedHeader, pickedData) = effectPool[index];
+                    effectPool.RemoveAt(index);
+
+                    pickedHeader.SoundAssetId = new AssetId(originalId);
+                    sndi.Effects[i] = pickedHeader;
+                    WriteSoundPayload(originalId, pickedData);
+                }
+
+                if (!limited)
+                {
+                    var streamPool = new List<(SoundInfoAsset.SoundHeader Header, byte[] Data)>(sndi.Streams.Count);
+                    var originalStreamIds = new uint[sndi.Streams.Count];
+                    for (int i = 0; i < sndi.Streams.Count; i++)
+                    {
+                        uint id = sndi.Streams[i].SoundAssetId.Value;
+                        originalStreamIds[i] = id;
+                        streamPool.Add((sndi.Streams[i], ReadSoundPayload(id)));
+                    }
+
+                    for (int i = 0; i < originalStreamIds.Length; i++)
+                    {
+                        uint originalId = originalStreamIds[i];
+                        int index = random.Next(0, streamPool.Count);
+                        var (pickedHeader, pickedData) = streamPool[index];
+                        streamPool.RemoveAt(index);
+
+                        pickedHeader.SoundAssetId = new AssetId(originalId);
+                        sndi.Streams[i] = pickedHeader;
+                        WriteSoundPayload(originalId, pickedData);
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        private bool RandomizeSoundInfoLegacyFallback(AssetHost host, bool mixTypes, bool scoobyBoot, bool limited)
+        {
+            if (host.LegacyAsset is AssetSNDI_GCN_V2 sndi2)
+            {
+                var assetIds = new List<uint>();
+                if (sndi2.Entry_Sounds != null)
+                {
+                    foreach (var u in sndi2.Entry_Sounds.SampleHeader)
+                        assetIds.Add(u.Sound);
+
+                    foreach (var u in sndi2.Entry_Sounds.SampleHeader)
+                    {
+                        int index = random.Next(0, assetIds.Count);
+                        u.Sound = assetIds[index];
+                        assetIds.RemoveAt(index);
+                    }
+                }
+
+                assetIds.Clear();
+                foreach (var v in sndi2.Entries_StreamingSounds)
+                    foreach (var u in v.SampleHeader)
+                        assetIds.Add(u.Sound);
+
+                foreach (var v in sndi2.Entries_StreamingSounds)
+                    foreach (var u in v.SampleHeader)
+                    {
+                        int index = random.Next(0, assetIds.Count);
+                        u.Sound = assetIds[index];
+                        assetIds.RemoveAt(index);
+                    }
+
+                return true;
+            }
+
+            return false;
+        }
+
+        private bool MakeLevelInvisible()
+        {
+            var hosts = GetHostsWhere(host => host.AssetType == AssetType.JSP && !host.AssetKind.IsJspInfo);
+            var modifiedHosts = new List<AssetHost>();
+
+            foreach (var host in hosts)
+            {
+                try
+                {
+                    if (!TryGetPayloadData(host, out var data))
+                        continue;
+
+                    RWSection[] sections = ModelAsRWSections(data, out int renderWareVersion);
+
+                    foreach (var rws in sections)
+                        if (rws is Clump_0010 clump)
+                            foreach (var atomic in clump.atomicList)
+                                atomic.atomicStruct.flags = AtomicFlags.None;
+
+                    SetPayloadData(host, ModelToRWSections(sections, renderWareVersion));
+                    modifiedHosts.Add(host);
+                }
+                catch { }
+            }
+
+            CommitAssetHosts(modifiedHosts);
+            return hosts.Count != 0;
+        }
+
+        private bool ShuffleLevelModelMaterialColors(bool brightColors, bool strongColors)
+        {
+            var hosts = GetHostsWhere(host => host.AssetType == AssetType.JSP && !host.AssetKind.IsJspInfo);
+            const float max = 255f;
+            bool colored = false;
+            var modifiedHosts = new List<AssetHost>();
+
+            foreach (var host in hosts)
+            {
+                try
+                {
+                    if (!TryGetPayloadData(host, out var data))
+                        continue;
+
+                    var colors = GetMaterialColors(data);
+                    if (colors.Length == 0)
+                        continue;
+
+                    for (int i = 0; i < colors.Length; i++)
+                    {
+                        var color = GetRandomColorVector(brightColors, strongColors);
+                        colors[i] = new RenderWareFile.Color(
+                            (byte)(color.X * max),
+                            (byte)(color.Y * max),
+                            (byte)(color.Z * max),
+                            colors[i].A);
+                    }
+
+                    SetPayloadData(host, SetMaterialColors(data, colors));
+                    modifiedHosts.Add(host);
+                    colored = true;
+                }
+                catch { }
+            }
+
+            CommitAssetHosts(modifiedHosts);
+            return colored;
+        }
+
+        private static RenderWareFile.Color[] GetMaterialColors(byte[] data)
+        {
+            var colors = new List<RenderWareFile.Color>();
+
+            foreach (RWSection rws in ModelAsRWSections(data, out _))
+                if (rws is Clump_0010 clump)
+                    foreach (Geometry_000F geo in clump.geometryList.geometryList)
+                        foreach (Material_0007 mat in geo.materialList.materialList)
+                            colors.Add(mat.materialStruct.color);
+
+            return colors.ToArray();
+        }
+
+        private static byte[] SetMaterialColors(byte[] data, RenderWareFile.Color[] colors)
+        {
+            int i = 0;
+            RWSection[] sections = ModelAsRWSections(data, out int renderWareVersion);
+
+            foreach (RWSection rws in sections)
+                if (rws is Clump_0010 clump)
+                    foreach (Geometry_000F geo in clump.geometryList.geometryList)
+                        foreach (Material_0007 mat in geo.materialList.materialList)
+                        {
+                            if (i >= colors.Length)
+                                continue;
+
+                            mat.materialStruct.color = colors[i];
+                            i++;
+                        }
+
+            return ModelToRWSections(sections, renderWareVersion);
+        }
+
+        private static RWSection[] ModelAsRWSections(byte[] data, out int renderWareVersion, bool treatStuffAsByteArray = true)
+        {
+            ReadFileMethods.treatStuffAsByteArray = treatStuffAsByteArray;
+            try
+            {
+                RWSection[] sections = ReadFileMethods.ReadRenderWareFile(data);
+                renderWareVersion = sections[0].renderWareVersion;
+                return sections;
+            }
+            finally
+            {
+                ReadFileMethods.treatStuffAsByteArray = false;
+            }
+        }
+
+        private static byte[] ModelToRWSections(RWSection[] sections, int renderWareVersion)
+        {
+            ReadFileMethods.treatStuffAsByteArray = true;
+            try
+            {
+                return ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion);
+            }
+            finally
+            {
+                ReadFileMethods.treatStuffAsByteArray = false;
+            }
+        }
+
+        #endregion
     }
 }
