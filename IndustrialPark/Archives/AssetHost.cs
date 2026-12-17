@@ -4,8 +4,12 @@ using EvilHop.Serialization;
 using IndustrialPark.Assets;
 using System;
 using System.Buffers.Binary;
+using System.Collections;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.ComponentModel;
+using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using EvilAsset = EvilHop.Assets.Asset;
 using LegacyAssetModel = IndustrialPark.Assets.Asset;
@@ -548,7 +552,458 @@ public sealed class AssetHost : INotifyPropertyChanged
         throw new InvalidOperationException($"AssetHost '{AssetName}' [{AssetID:X8}] does not host an EvilHop or legacy asset.");
     }
 
+    public bool HasReference(uint assetID)
+    {
+        if (LegacyAsset != null)
+            return LegacyAsset.HasReference(assetID);
+
+        if (EvilHopAsset == null)
+            return false;
+
+        var visited = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        return HasReferenceInObject(EvilHopAsset, assetID, visited);
+    }
+
+    public List<uint> GetHierarchy()
+    {
+        if (LegacyAsset != null)
+            return LegacyAsset.GetHierarchy();
+
+        var hierarchy = new List<uint>();
+        if (EvilHopAsset == null)
+            return hierarchy;
+
+        var seenIds = new HashSet<uint>();
+        var visited = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        CollectHierarchyFromObject(EvilHopAsset, hierarchy, seenIds, visited);
+        return hierarchy;
+    }
+
+    public bool ReplaceReferences(uint oldAssetId, uint newAssetId)
+    {
+        if (LegacyAsset != null)
+            return LegacyAsset.ReplaceReferences(oldAssetId, newAssetId);
+
+        if (EvilHopAsset == null || oldAssetId == 0 || oldAssetId == newAssetId)
+            return false;
+
+        var visited = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        return ReplaceReferencesInObject(EvilHopAsset, oldAssetId, newAssetId, visited);
+    }
+
     public override string ToString() => $"{AssetName} [{AssetID:X8}]";
+
+    private static bool HasReferenceInObject(object instance, uint targetAssetId, HashSet<object> visited)
+    {
+        if (instance == null)
+            return false;
+
+        if (instance is AssetId directId)
+            return directId.Value == targetAssetId;
+
+        Type type = instance.GetType();
+        if (IsSkippedReferenceTraversalType(type))
+            return false;
+
+        if (!type.IsValueType && !visited.Add(instance))
+            return false;
+
+        if (instance is IHasModel hasModel && hasModel.ModelId.Value == targetAssetId)
+            return true;
+        if (instance is IHasSurface hasSurface && hasSurface.SurfaceId.Value == targetAssetId)
+            return true;
+        if (instance is IHasAnimList hasAnimList && hasAnimList.AnimListId.Value == targetAssetId)
+            return true;
+
+        foreach (PropertyInfo prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (ShouldSkipProperty(instance, prop))
+                continue;
+
+            object propValue = prop.GetValue(instance);
+            if (propValue == null)
+                continue;
+
+            if (propValue is AssetId assetId)
+            {
+                if (assetId.Value == targetAssetId)
+                    return true;
+                continue;
+            }
+
+            if (IsDefaultImmutableArray(propValue))
+                continue;
+
+            if (propValue is IEnumerable enumerable)
+            {
+                if (IsSkippedByteCollection(prop.PropertyType))
+                    continue;
+
+                foreach (object item in enumerable)
+                {
+                    if (item == null)
+                        continue;
+                    if (item is AssetId itemId)
+                    {
+                        if (itemId.Value == targetAssetId)
+                            return true;
+                    }
+                    else if (HasReferenceInObject(item, targetAssetId, visited))
+                    {
+                        return true;
+                    }
+                }
+                continue;
+            }
+
+            if (HasReferenceInObject(propValue, targetAssetId, visited))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static void CollectHierarchyFromObject(
+        object instance,
+        List<uint> hierarchy,
+        HashSet<uint> seenIds,
+        HashSet<object> visited)
+    {
+        if (instance == null)
+            return;
+
+        if (instance is AssetId directId)
+        {
+            if (seenIds.Add(directId.Value))
+                hierarchy.Add(directId.Value);
+            return;
+        }
+
+        Type type = instance.GetType();
+        if (IsSkippedReferenceTraversalType(type))
+            return;
+
+        if (!type.IsValueType && !visited.Add(instance))
+            return;
+
+        if (instance is IHasModel hasModel && seenIds.Add(hasModel.ModelId.Value))
+            hierarchy.Add(hasModel.ModelId.Value);
+        if (instance is IHasSurface hasSurface && seenIds.Add(hasSurface.SurfaceId.Value))
+            hierarchy.Add(hasSurface.SurfaceId.Value);
+        if (instance is IHasAnimList hasAnimList && seenIds.Add(hasAnimList.AnimListId.Value))
+            hierarchy.Add(hasAnimList.AnimListId.Value);
+
+        foreach (PropertyInfo prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (ShouldSkipProperty(instance, prop))
+                continue;
+
+            object propValue = prop.GetValue(instance);
+            if (propValue == null)
+                continue;
+
+            if (propValue is AssetId assetId)
+            {
+                if (seenIds.Add(assetId.Value))
+                    hierarchy.Add(assetId.Value);
+                continue;
+            }
+
+            if (IsDefaultImmutableArray(propValue))
+                continue;
+
+            if (propValue is IEnumerable enumerable)
+            {
+                if (IsSkippedByteCollection(prop.PropertyType))
+                    continue;
+
+                foreach (object item in enumerable)
+                {
+                    if (item == null)
+                        continue;
+                    if (item is AssetId itemId)
+                    {
+                        if (seenIds.Add(itemId.Value))
+                            hierarchy.Add(itemId.Value);
+                    }
+                    else
+                    {
+                        CollectHierarchyFromObject(item, hierarchy, seenIds, visited);
+                    }
+                }
+                continue;
+            }
+
+            CollectHierarchyFromObject(propValue, hierarchy, seenIds, visited);
+        }
+    }
+
+    private static bool ReplaceReferencesInObject(
+        object instance,
+        uint oldAssetId,
+        uint newAssetId,
+        HashSet<object> visited)
+    {
+        if (instance == null)
+            return false;
+
+        Type type = instance.GetType();
+        if (IsSkippedReferenceTraversalType(type))
+            return false;
+
+        if (!type.IsValueType && !visited.Add(instance))
+            return false;
+
+        bool replaced = false;
+
+        if (instance is IHasModel hasModel && hasModel.ModelId.Value == oldAssetId)
+        {
+            hasModel.ModelId = new AssetId(newAssetId);
+            replaced = true;
+        }
+        if (instance is IHasSurface hasSurface && hasSurface.SurfaceId.Value == oldAssetId)
+        {
+            hasSurface.SurfaceId = new AssetId(newAssetId);
+            replaced = true;
+        }
+        if (instance is IHasAnimList hasAnimList && hasAnimList.AnimListId.Value == oldAssetId)
+        {
+            hasAnimList.AnimListId = new AssetId(newAssetId);
+            replaced = true;
+        }
+
+        foreach (PropertyInfo prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (ShouldSkipProperty(instance, prop))
+                continue;
+
+            object propValue = prop.GetValue(instance);
+            if (propValue == null)
+                continue;
+
+            Type propType = prop.PropertyType;
+            Type unwrappedPropType = Nullable.GetUnderlyingType(propType) ?? propType;
+
+            if (unwrappedPropType == typeof(AssetId))
+            {
+                if (propValue is AssetId assetId && assetId.Value == oldAssetId && prop.CanWrite)
+                {
+                    prop.SetValue(instance, new AssetId(newAssetId));
+                    replaced = true;
+                }
+                continue;
+            }
+
+            if (IsDefaultImmutableArray(propValue))
+                continue;
+
+            if (propValue is ImmutableArray<AssetId> immutableAssetIds)
+            {
+                bool arrayChanged = false;
+                var builder = ImmutableArray.CreateBuilder<AssetId>(immutableAssetIds.Length);
+                for (int i = 0; i < immutableAssetIds.Length; i++)
+                {
+                    if (immutableAssetIds[i].Value == oldAssetId)
+                    {
+                        builder.Add(new AssetId(newAssetId));
+                        arrayChanged = true;
+                    }
+                    else
+                    {
+                        builder.Add(immutableAssetIds[i]);
+                    }
+                }
+
+                if (arrayChanged && prop.CanWrite)
+                {
+                    prop.SetValue(instance, builder.MoveToImmutable());
+                    replaced = true;
+                }
+                continue;
+            }
+
+            if (IsImmutableArrayType(propType, out Type immutableElementType))
+            {
+                if (IsSkippedReferenceTraversalType(immutableElementType))
+                    continue;
+
+                if (ReplaceReferencesInImmutableArray(prop, instance, propValue, immutableElementType, oldAssetId, newAssetId, visited))
+                    replaced = true;
+                continue;
+            }
+
+            if (propValue is IList list)
+            {
+                if (IsSkippedByteCollection(propType))
+                    continue;
+
+                for (int i = 0; i < list.Count; i++)
+                {
+                    object item = list[i];
+                    if (item == null)
+                        continue;
+
+                    if (item is AssetId itemId)
+                    {
+                        if (itemId.Value == oldAssetId && !list.IsReadOnly)
+                        {
+                            list[i] = new AssetId(newAssetId);
+                            replaced = true;
+                        }
+                    }
+                    else if (ReplaceReferencesInObject(item, oldAssetId, newAssetId, visited))
+                    {
+                        replaced = true;
+                        if (item.GetType().IsValueType && !list.IsReadOnly)
+                            list[i] = item;
+                    }
+                }
+                continue;
+            }
+
+            if (propValue is IEnumerable enumerable)
+            {
+                if (IsSkippedByteCollection(propType))
+                    continue;
+
+                foreach (object item in enumerable)
+                {
+                    if (item != null && item is not AssetId)
+                        replaced |= ReplaceReferencesInObject(item, oldAssetId, newAssetId, visited);
+                }
+                continue;
+            }
+
+            if (ReplaceReferencesInObject(propValue, oldAssetId, newAssetId, visited))
+            {
+                replaced = true;
+                if (propValue.GetType().IsValueType && prop.CanWrite)
+                    prop.SetValue(instance, propValue);
+            }
+        }
+
+        return replaced;
+    }
+
+    private static bool ReplaceReferencesInImmutableArray(
+        PropertyInfo prop,
+        object parent,
+        object immutableArrayObj,
+        Type elementType,
+        uint oldAssetId,
+        uint newAssetId,
+        HashSet<object> visited)
+    {
+        if (immutableArrayObj is not IEnumerable enumerable)
+            return false;
+
+        var items = new List<object>();
+        bool anyChanged = false;
+        foreach (object item in enumerable)
+        {
+            if (item != null && ReplaceReferencesInObject(item, oldAssetId, newAssetId, visited))
+                anyChanged = true;
+            items.Add(item);
+        }
+
+        if (anyChanged && elementType.IsValueType && prop.CanWrite)
+        {
+            Array typedArray = Array.CreateInstance(elementType, items.Count);
+            for (int i = 0; i < items.Count; i++)
+                typedArray.SetValue(items[i], i);
+
+            MethodInfo createRange = typeof(ImmutableArray)
+                .GetMethods(BindingFlags.Public | BindingFlags.Static)
+                .First(m => m.Name == nameof(ImmutableArray.CreateRange)
+                    && m.IsGenericMethodDefinition
+                    && m.GetParameters().Length == 1
+                    && m.GetParameters()[0].ParameterType.IsGenericType
+                    && m.GetParameters()[0].ParameterType.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+                .MakeGenericMethod(elementType);
+
+            object rebuilt = createRange.Invoke(null, [typedArray]);
+            prop.SetValue(parent, rebuilt);
+        }
+
+        return anyChanged;
+    }
+
+    private static bool ShouldSkipProperty(object instance, PropertyInfo prop)
+    {
+        if (!prop.CanRead || prop.GetGetMethod(nonPublic: false) == null || prop.GetIndexParameters().Length != 0)
+            return true;
+
+        if (prop.Name == "Physical")
+            return true;
+
+        if (instance is EvilAsset && prop.Name is nameof(EvilAsset.Id)
+            or nameof(EvilAsset.Type)
+            or nameof(EvilAsset.Name)
+            or nameof(EvilAsset.FileName)
+            or nameof(EvilAsset.Layer)
+            or nameof(EvilAsset.Support)
+            or "ComputedChecksum")
+            return true;
+
+        return false;
+    }
+
+    private static bool IsSkippedReferenceTraversalType(Type type)
+    {
+        Type unwrapped = Nullable.GetUnderlyingType(type) ?? type;
+        if (unwrapped == typeof(AssetId))
+            return false;
+
+        if (unwrapped.IsPrimitive
+            || unwrapped.IsEnum
+            || unwrapped == typeof(string)
+            || unwrapped == typeof(decimal)
+            || unwrapped == typeof(DateTime)
+            || unwrapped == typeof(DateTimeOffset)
+            || unwrapped == typeof(TimeSpan)
+            || unwrapped == typeof(Guid)
+            || unwrapped == typeof(Type)
+            || unwrapped == typeof(EvilHop.Assets.Layer)
+            || unwrapped == typeof(EvilHop.Primitives.Rgba))
+            return true;
+
+        string ns = unwrapped.Namespace;
+        if (ns != null && (ns.StartsWith("System.Numerics", StringComparison.Ordinal) || ns == "System.Memory"))
+            return true;
+
+        if (unwrapped == typeof(ReadOnlyMemory<byte>) || unwrapped == typeof(Memory<byte>))
+            return true;
+
+        return false;
+    }
+
+    private static bool IsSkippedByteCollection(Type type) =>
+        type == typeof(byte[])
+        || type == typeof(ImmutableArray<byte>)
+        || type == typeof(System.Collections.ObjectModel.Collection<byte>)
+        || type == typeof(List<byte>);
+
+    private static bool IsImmutableArrayType(Type type, out Type elementType)
+    {
+        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ImmutableArray<>))
+        {
+            elementType = type.GetGenericArguments()[0];
+            return true;
+        }
+
+        elementType = null;
+        return false;
+    }
+
+    private static bool IsDefaultImmutableArray(object value)
+    {
+        Type type = value.GetType();
+        if (!type.IsGenericType || type.GetGenericTypeDefinition() != typeof(ImmutableArray<>))
+            return false;
+
+        PropertyInfo isDefaultProp = type.GetProperty("IsDefault");
+        return isDefaultProp != null && (bool)isDefaultProp.GetValue(value)!;
+    }
 
     private static AssetKind ResolveAssetKind(EvilAsset asset) =>
         asset is DynamicAsset dyna

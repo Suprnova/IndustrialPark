@@ -122,52 +122,18 @@ public class ArchiveTransformer
             var effectiveRecord = record.Game == hipGame && record.Platform == hipPlatform
                 ? record
                 : record with { Game = hipGame, Platform = hipPlatform };
-            Asset asset = AssetService.ConvertRecordToAsset(effectiveRecord, true, out AssetError error);
+            AssetHost assetHost = Archive.CreateAssetHostForStorage(effectiveRecord, hipGame, hipPlatform, testBuild: true, out AssetError error);
 
-            switch (asset)
+            if (assetRepository.ContainsType(assetHost.AssetType) && tableManager.TryMergeHost(assetHost))
             {
-                case AssetCOLL coll when assetRepository.ContainsType(AssetType.CollisionTable):
-                    RemoveAssetFromImportedLayers(asset.assetID);
-                    tableManager.MergeTableAsset<AssetCOLL, EntryCOLL>(coll);
-                    continue;
-                case AssetJAW jaw when assetRepository.ContainsType(AssetType.JawDataTable):
-                    RemoveAssetFromImportedLayers(asset.assetID);
-                    tableManager.MergeTableAsset<AssetJAW, EntryJAW>(jaw);
-                    continue;
-                case AssetLODT lodt when assetRepository.ContainsType(AssetType.LODTable):
-                    RemoveAssetFromImportedLayers(asset.assetID);
-                    tableManager.MergeTableAsset<AssetLODT, EntryLODT>(lodt);
-                    continue;
-                case AssetPIPT pipt when assetRepository.ContainsType(AssetType.PipeInfoTable):
-                    RemoveAssetFromImportedLayers(asset.assetID);
-                    tableManager.MergeTableAsset<AssetPIPT, PipeInfo>(pipt);
-                    continue;
-                case AssetSHDW shdw when assetRepository.ContainsType(AssetType.SimpleShadowTable):
-                    RemoveAssetFromImportedLayers(asset.assetID);
-                    tableManager.MergeTableAsset<AssetSHDW, EntrySHDW>(shdw);
-                    continue;
-                case AssetSNDI_GCN_V1 sndi when assetRepository.ContainsType(AssetType.SoundInfo):
-                    RemoveAssetFromImportedLayers(asset.assetID);
-                    tableManager.MergeSoundInfo(sndi);
-                    continue;
-                case AssetSNDI_GCN_V2 sndi when assetRepository.ContainsType(AssetType.SoundInfo):
-                    RemoveAssetFromImportedLayers(asset.assetID);
-                    tableManager.MergeSoundInfo(sndi);
-                    continue;
-                case AssetSNDI_XBOX sndi when assetRepository.ContainsType(AssetType.SoundInfo):
-                    RemoveAssetFromImportedLayers(asset.assetID);
-                    tableManager.MergeSoundInfo(sndi);
-                    continue;
-                case AssetSNDI_PS2 sndi when assetRepository.ContainsType(AssetType.SoundInfo):
-                    RemoveAssetFromImportedLayers(asset.assetID);
-                    tableManager.MergeSoundInfo(sndi);
-                    continue;
+                RemoveAssetFromImportedLayers(assetHost.AssetID);
+                continue;
             }
 
-            if (assetRepository.Contains(asset.assetID))
+            if (assetRepository.Contains(assetHost.AssetID))
             {
                 bool shouldOverwrite = forceOverwrite ||
-                    host.Prompts.Confirm($"Asset [{asset.assetID:X8}] {asset.assetName} already present in archive. Do you wish to overwrite it?", "Asset already exists", ArchivePromptIcon.Warning);
+                    host.Prompts.Confirm($"Asset [{assetHost.AssetID:X8}] {assetHost.AssetName} already present in archive. Do you wish to overwrite it?", "Asset already exists", ArchivePromptIcon.Warning);
 
                 if (!shouldOverwrite)
                 {
@@ -177,15 +143,15 @@ public class ArchiveTransformer
                     continue;
                 }
 
-                assetRepository.Remove(asset.assetID);
-                layerRepository.RemoveAsset(asset.assetID);
+                assetRepository.Remove(assetHost.AssetID);
+                layerRepository.RemoveAsset(assetHost.AssetID);
             }
 
-            assetRepository.Add(asset);
-            assetIDs.Add(asset.assetID);
+            assetRepository.AddHost(assetHost);
+            assetIDs.Add(assetHost.AssetID);
 
-            if (asset is AssetJSP_INFO jspInfo)
-                jspInfo.JSP_AssetIDs = JSPService.GetDefaultJspAssetIds(hip, hip.Layers.FindIndex(layer => layer.AssetIds.Contains(asset.assetID)));
+            if (assetHost.LegacyAsset is AssetJSP_INFO jspInfo)
+                jspInfo.JSP_AssetIDs = JSPService.GetDefaultJspAssetIds(hip, hip.Layers.FindIndex(layer => layer.AssetIds.Contains(assetHost.AssetID)));
         }
 
         if (!layerRepository.AutoLayers)
@@ -206,9 +172,9 @@ public class ArchiveTransformer
         if (oldAssetId == newAssetId)
             return;
 
-        foreach (var asset in assetRepository.Assets)
-            if (asset.ReplaceReferences(oldAssetId, newAssetId))
-                asset.InvokePropertyChanged(false);
+        foreach (var assetHost in assetRepository.Hosts)
+            if (assetHost.ReplaceReferences(oldAssetId, newAssetId))
+                assetHost.NotifyAssetChanged(false);
     }
 
     public List<Asset> CreateJSPInfoAndBSPLayers(List<List<AssetRecord>> recordLists, bool overwrite, Func<uint, bool> ContainsAsset)
@@ -399,10 +365,10 @@ public class ArchiveTransformer
             output.WriteLine($"Number of Layers: {archive.LayerCount}");
             output.WriteLine($"Number of Assets: {archive.AssetCount}");
             output.WriteLine($"Has unsaved changes: {UnsavedChanges}");
-            if (archive.Assets.OfType<AssetENV>().FirstOrDefault() is AssetENV env)
-                output.WriteLine($"Environment Name: {env.assetName}");
+            if (archive.Hosts.FirstOrDefault(h => h.AssetType == AssetType.Environment) is AssetHost envHost)
+                output.WriteLine($"Environment Name: {envHost.AssetName}");
 
-            var allAssets = archive.Assets;
+            var allHosts = archive.Hosts.ToList();
             Dictionary<AssetType, int> assetCount = new Dictionary<AssetType, int>();
 
             output.WriteLine("\nTYPE TOTALS");
@@ -413,9 +379,9 @@ public class ArchiveTransformer
                 assetCount[assetType] = 0;
             }
 
-            foreach (var asset in allAssets)
+            foreach (var assetHost in allHosts)
             {
-                assetCount[asset.assetType] += 1;
+                assetCount[assetHost.AssetType] = assetCount.GetValueOrDefault(assetHost.AssetType) + 1;
             }
 
             foreach (KeyValuePair<AssetType, int> entry in assetCount)
@@ -510,10 +476,10 @@ public class ArchiveTransformer
 
                 for (int j = 0; j < assetIDsOnLayer.Count; j++)
                 {
-                    Asset asset = archive.GetAsset(assetIDsOnLayer[j]);
+                    AssetHost assetHost = archive.GetHost(assetIDsOnLayer[j]);
 
-                    output.WriteLine($"    {Convert.ToString(asset.assetID, 16)}: {asset.assetName}");
-                    if (asset.isInvisible)
+                    output.WriteLine($"    {Convert.ToString(assetHost.AssetID, 16)}: {assetHost.AssetName}");
+                    if (assetHost.IsInvisible)
                         numOfInvisibleAssets++;
                 }
                 output.WriteLine("");
@@ -525,61 +491,59 @@ public class ArchiveTransformer
             output.WriteLine("\nASSET LINKING INFO");
             output.WriteLine("-------------");
 
-
-            foreach (var asset in allAssets)
+            static string FormatEventName(GameVersion gameVersion, ushort eventId)
             {
-                // If Base asset, get list of links.
-                if (asset is BaseAsset baseAsset)
+                string name = gameVersion switch
+                {
+                    GameVersion.BFBB => ((EventBFBB)eventId).ToString(),
+                    GameVersion.N100F => ((EventScooby)eventId).ToString(),
+                    GameVersion.Incredibles or GameVersion.TSSM => ((EventTSSM)eventId).ToString(),
+                    GameVersion.ROTU => ((EventROTU)eventId).ToString(),
+                    GameVersion.Ratatouille => ((EventRatProto)eventId).ToString(),
+                    _ => ""
+                };
+                return string.IsNullOrEmpty(name) ? eventId.ToString() : name;
+            }
+
+            foreach (var assetHost in allHosts)
+            {
+                // If Base asset (legacy or EvilHop), get list of links.
+                if (assetHost.LegacyAsset is BaseAsset baseAsset)
                 {
                     Link[] links = baseAsset.Links;
                     if (links.Length > 0)
                     {
-                        output.WriteLine($"{asset.assetName}: {links.Length} links");
+                        output.WriteLine($"{assetHost.AssetName}: {links.Length} links");
 
                         foreach (var link in links)
                         {
-                            string eventSendIDName = "";
-                            string eventReceiveIDName = "";
+                            string eventSendIDName = FormatEventName(archive.Game, link.EventSendID);
+                            string eventReceiveIDName = FormatEventName(archive.Game, link.EventReceiveID);
 
-                            switch (archive.Game)
-                            {
-                                case GameVersion.BFBB:
-                                    eventSendIDName = link.EventSendBFBB.ToString();
-                                    eventReceiveIDName = link.EventReceiveBFBB.ToString();
-                                    break;
-                                case GameVersion.N100F:
-                                    eventSendIDName = link.EventSendScooby.ToString();
-                                    eventReceiveIDName = link.EventReceiveScooby.ToString();
-                                    break;
-                                case GameVersion.Incredibles:
-                                case GameVersion.TSSM:
-                                    eventSendIDName = link.EventSendTSSM.ToString();
-                                    eventReceiveIDName = link.EventReceiveTSSM.ToString();
-                                    break;
-                                case GameVersion.ROTU:
-                                    eventSendIDName = link.EventSendROTU.ToString();
-                                    eventReceiveIDName = link.EventReceiveROTU.ToString();
-                                    break;
-                                case GameVersion.Ratatouille:
-                                    eventSendIDName = link.EventSendRatProto.ToString();
-                                    eventReceiveIDName = link.EventReceiveRatProto.ToString();
-                                    break;
-                            }
+                            // FIXME: Only searches current archive
+                            string targetAssetName = archive.TryGetHost(link.TargetAsset, out var targetHost)
+                                ? targetHost.AssetName
+                                : link.TargetAsset.ToString();
 
-                            // If event name not supplied, event ID used instead.
-                            eventSendIDName = eventSendIDName == "" ? link.EventSendID.ToString() : eventSendIDName;
-                            eventReceiveIDName = eventReceiveIDName == "" ? link.EventReceiveID.ToString() : eventReceiveIDName;
+                            output.WriteLine($"  {eventSendIDName} => {eventReceiveIDName} => {targetAssetName}");
+                        }
+                    }
+                }
+                else if (assetHost.EvilHopAsset is EvilHop.Assets.BaseAsset evilBaseAsset)
+                {
+                    var links = evilBaseAsset.Links;
+                    if (links.Count > 0)
+                    {
+                        output.WriteLine($"{assetHost.AssetName}: {links.Count} links");
 
-                            string targetAssetName = "";
-                            try
-                            {
-                                // FIXME: Only searches current archive
-                                targetAssetName = archive.GetAsset(link.TargetAsset).assetName;
-                            }
-                            catch
-                            {
-                                targetAssetName = link.TargetAsset.ToString();
-                            }
+                        foreach (var link in links)
+                        {
+                            string eventSendIDName = FormatEventName(archive.Game, unchecked((ushort)link.DestinationEvent));
+                            string eventReceiveIDName = FormatEventName(archive.Game, unchecked((ushort)link.SourceEvent));
+
+                            string targetAssetName = archive.TryGetHost(link.DestinationAssetId.Value, out var targetHost)
+                                ? targetHost.AssetName
+                                : link.DestinationAssetId.Value.ToString();
 
                             output.WriteLine($"  {eventSendIDName} => {eventReceiveIDName} => {targetAssetName}");
                         }
@@ -593,15 +557,15 @@ public class ArchiveTransformer
             int numOfModels = 0;
             int numOfUnusedModels = 0;
 
-            foreach (var asset in allAssets)
+            foreach (var assetHost in allHosts)
             {
-                if (asset.assetType == AssetType.Model)
+                if (assetHost.AssetType == AssetType.Model)
                 {
                     numOfModels++;
 
-                    if (!AssetService.HasWhoTargets(asset.assetID, host.Workspace))
+                    if (!AssetService.HasWhoTargets(assetHost.AssetID, host.Workspace))
                     {
-                        output.WriteLine($"  {Convert.ToString(asset.assetID, 16)}: {asset.assetName}");
+                        output.WriteLine($"  {Convert.ToString(assetHost.AssetID, 16)}: {assetHost.AssetName}");
                         numOfUnusedModels++;
                     }
                 }

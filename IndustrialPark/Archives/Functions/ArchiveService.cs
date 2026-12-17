@@ -131,12 +131,16 @@ public static class ArchiveService
             tempLog.Add(archive.GetLayerType(i).ToString());
             foreach (var u in archive.GetLayerAssetIDs(i))
             {
-                var asset = archive.GetAsset(u);
-                string line = asset.assetType.ToString();
-                if (asset is AssetPLAT plat)
+                var assetHost = archive.GetHost(u);
+                string line = assetHost.AssetType.ToString();
+                if (assetHost.LegacyAsset is AssetPLAT plat)
                     line += " " + plat.PlatformType.ToString();
-                else if (asset is AssetDYNA dyna)
+                else if (assetHost.LegacyAsset is AssetDYNA dyna)
                     line += " " + dyna.Type.ToString();
+                else if (assetHost.EvilHopAsset is EvilHop.Assets.PlatformAsset evilPlat)
+                    line += " " + evilPlat.Physical.PlatformType.ToString();
+                else if (assetHost.EvilHopAsset is EvilHop.Assets.DynamicAsset evilDyna)
+                    line += " " + evilDyna.Kind.ToString();
                 if (!tempLog.Contains(line))
                     tempLog.Add(line);
             }

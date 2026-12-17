@@ -311,6 +311,8 @@ public class Archive
 
     public List<Asset> FindWhoTargets(uint assetID) => assetRepository.FindWhoTargets(assetID);
 
+    public List<AssetHost> FindWhoTargetsHosts(uint assetID) => assetRepository.FindWhoTargetsHosts(assetID);
+
     public bool HasWhoTargets(uint assetID) => assetRepository.HasWhoTargets(assetID);
 
     public Asset AddNewAsset(Asset asset, int layerIndex)
@@ -390,41 +392,53 @@ public class Archive
 
     public List<Asset> AddMultipleAssets(IEnumerable<Asset> assets, int layerIndex, bool overwrite)
     {
-        var result = new List<Asset>();
+        var hosts = AddMultipleAssetHosts(
+            assets.Select(asset => AssetHost.FromLegacy(asset, session.Platform, asset.alignment)),
+            layerIndex,
+            overwrite);
+        return hosts.Where(h => h.LegacyAsset != null).Select(h => h.LegacyAsset).ToList();
+    }
 
-        foreach (Asset asset in assets)
+    public List<AssetHost> AddMultipleAssetHosts(IEnumerable<AssetHost> hosts, int layerIndex, bool overwrite)
+    {
+        var result = new List<AssetHost>();
+
+        foreach (AssetHost host in hosts)
         {
             try
             {
-                if (ContainsAsset(asset.assetID))
+                if (ContainsAsset(host.AssetID))
                 {
                     if (overwrite)
                     {
-                        RemoveAsset(asset.assetID);
+                        RemoveAsset(host.AssetID);
                     }
                     else
                     {
-                        var assetName = AssetService.GetUniqueAssetName(asset.assetName, asset.assetID, false, false, ContainsAsset);
-                        asset.assetName = assetName;
-                        asset.assetID = new AssetID(asset.assetName);
+                        var assetName = AssetService.GetUniqueAssetName(host.AssetName, host.AssetID, false, false, ContainsAsset);
+                        host.AssetName = assetName;
+                        host.AssetID = new AssetID(assetName);
                     }
                 }
 
-                AddNewAsset(asset, layerIndex);
+                AddNewAssetHost(host, layerIndex);
 
-                if (asset is AssetSound sound)
+                if (host.LegacyAsset is AssetSound sound)
                     SoundManager.AddToSoundInfo(sound);
 
-                result.Add(asset);
+                result.Add(host);
             }
             catch (Exception ex)
             {
-                Host.Prompts.ShowMessage($"Unable to add asset [{asset.assetID:X8}] {asset.assetName}: {ex.Message}");
+                Host.Prompts.ShowMessage($"Unable to add asset [{host.AssetID:X8}] {host.AssetName}: {ex.Message}");
             }
         }
 
-        foreach (Asset asset in result)
+        foreach (AssetHost host in result)
         {
+            if (host.LegacyAsset is not Asset asset)
+                continue;
+
             // process jsp info and set game later, to make sure any jsps are in archive already and we detect the game conversion
             if (asset is AssetJSP_INFO jspInfo)
             {

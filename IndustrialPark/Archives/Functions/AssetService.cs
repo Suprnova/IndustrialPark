@@ -430,6 +430,13 @@ public static class AssetService
             asset.ReplaceReferences(oldAssetId, newAssetId);
     }
 
+    public static void ReplaceReferencesOn(AssetHost host, Dictionary<uint, uint> references)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        foreach ((uint oldAssetId, uint newAssetId) in references)
+            host.ReplaceReferences(oldAssetId, newAssetId);
+    }
+
     public static string GetUniqueAssetName(string assetName, uint assetID, bool forceNumber, bool ignoreNumber, Func<uint, bool> exists)
     {
         int candidateNumber = 0;
@@ -550,8 +557,7 @@ public static class AssetService
 
         if (updateReferences)
             foreach (var (host, _) in result)
-                if (host.LegacyAsset != null)
-                    ReplaceReferencesOn(host.LegacyAsset, references);
+                ReplaceReferencesOn(host, references);
 
         return result;
     }
@@ -567,8 +573,24 @@ public static class AssetService
         {
             var hierarchy = result[i].GetHierarchy();
             foreach (var u in hierarchy)
-                if (u != 0 && !result.Any(a => a.assetID == u) && workspace.FindArchiveContainingAsset(u) is Archive archive)
-                    result.Add(archive.GetAsset(u));
+                if (u != 0 && !result.Any(a => a.assetID == u) && workspace.FindArchiveContainingAsset(u) is Archive archive && archive.TryGetAsset(u, out Asset targetAsset))
+                    result.Add(targetAsset);
+        }
+
+        return result;
+    }
+
+    public static IEnumerable<AssetHost> GetAssetHostsAndHierarchy(IEnumerable<AssetHost> hosts, IArchiveWorkspaceHost workspace = null)
+    {
+        workspace ??= ArchiveHostDefaults.Current.Workspace;
+        List<AssetHost> result = [.. hosts];
+
+        for (int i = 0; i < result.Count; i++)
+        {
+            var hierarchy = result[i].GetHierarchy();
+            foreach (var u in hierarchy)
+                if (u != 0 && !result.Any(h => h.AssetID == u) && workspace.FindArchiveContainingAsset(u) is Archive archive && archive.TryGetHost(u, out AssetHost targetHost))
+                    result.Add(targetHost);
         }
 
         return result;
@@ -578,15 +600,26 @@ public static class AssetService
         IEnumerable<Asset> assets,
         Platform sessionPlatform,
         Func<uint, byte[], byte[]> getSoundData,
+        IArchivePromptService promptService = null) =>
+        AssetHostsToClipboard(
+            assets.Select(asset => AssetHost.FromLegacy(asset, sessionPlatform, asset.alignment)),
+            sessionPlatform,
+            getSoundData,
+            promptService);
+
+    public static List<AssetClipboard> AssetHostsToClipboard(
+        IEnumerable<AssetHost> hosts,
+        Platform sessionPlatform,
+        Func<uint, byte[], byte[]> getSoundData,
         IArchivePromptService promptService = null)
     {
         promptService ??= ArchiveHostDefaults.Current.Prompts;
         var result = new List<AssetClipboard>();
-        foreach (Asset asset in assets)
+        foreach (AssetHost host in hosts)
         {
-            var record = BuildAssetRecord(asset, sessionPlatform);
+            var record = host.ToAssetRecord(host.Game, sessionPlatform);
 
-            if (asset is AssetSound)
+            if (host.LegacyAsset is AssetSound)
                 try
                 {
                     var soundData = getSoundData(record.AssetID, record.Data);
@@ -597,7 +630,7 @@ public static class AssetService
                     promptService.ShowMessage(e.Message + " The asset will be copied as it is.");
                 }
 
-            result.Add(new AssetClipboard(record, asset is AssetJSP_INFO jspInfo ? jspInfo.JSP_AssetIDs : null, GetRWVersion(record), asset.game));
+            result.Add(new AssetClipboard(record, host.LegacyAsset is AssetJSP_INFO jspInfo ? jspInfo.JSP_AssetIDs : null, GetRWVersion(record), host.Game));
         }
         return result;
     }
@@ -610,10 +643,32 @@ public static class AssetService
         Func<uint, bool> exists,
         bool isTemplate,
         List<AssetClipboard> clipboard,
+        IArchivePromptService promptService = null) =>
+        ClipboardToAssetHosts(
+            sessionPlatform,
+            sessionGame,
+            updateRefs,
+            replaceExisting,
+            exists,
+            isTemplate,
+            clipboard,
+            promptService)
+            .Where(host => host.LegacyAsset != null)
+            .Select(host => host.LegacyAsset)
+            .ToList();
+
+    public static List<AssetHost> ClipboardToAssetHosts(
+        Platform sessionPlatform,
+        GameVersion sessionGame,
+        bool updateRefs,
+        bool replaceExisting,
+        Func<uint, bool> exists,
+        bool isTemplate,
+        List<AssetClipboard> clipboard,
         IArchivePromptService promptService = null)
     {
         promptService ??= ArchiveHostDefaults.Current.Prompts;
-        var result = new List<Asset>();
+        var result = new List<AssetHost>();
 
         Dictionary<uint, uint> referenceUpdate = new Dictionary<uint, uint>();
         RWVersion? targetVersion = null;
@@ -647,18 +702,18 @@ public static class AssetService
                 }
             }
 
-            var asset = ConvertRecordToAsset(record, false, out _);
+            var host = Archive.CreateAssetHostForStorage(record, sessionGame, sessionPlatform, testBuild: false, out _);
 
-            if (asset is AssetJSP_INFO jspInfo)
+            if (host.LegacyAsset is AssetJSP_INFO jspInfo)
                 jspInfo.JSP_AssetIDs = clipboard[i].jspExtraInfo;
 
-            result.Add(asset);
+            result.Add(host);
         }
 
-        foreach (var asset in result)
+        foreach (var host in result)
         {
             if (updateRefs || isTemplate)
-                ReplaceReferencesOn(asset, referenceUpdate);
+                ReplaceReferencesOn(host, referenceUpdate);
         }
 
         return result;
@@ -716,6 +771,9 @@ public static class AssetService
 
     public static List<Asset> FindWhoTargets(uint assetID, IArchiveWorkspaceHost workspace = null) =>
         [.. (workspace ?? ArchiveHostDefaults.Current.Workspace).OpenArchives.SelectMany(a => a?.FindWhoTargets(assetID) ?? [])];
+
+    public static List<AssetHost> FindWhoTargetsHosts(uint assetID, IArchiveWorkspaceHost workspace = null) =>
+        [.. (workspace ?? ArchiveHostDefaults.Current.Workspace).OpenArchives.SelectMany(a => a?.FindWhoTargetsHosts(assetID) ?? [])];
 
     public static bool HasWhoTargets(uint assetID, IArchiveWorkspaceHost workspace = null) =>
         (workspace ?? ArchiveHostDefaults.Current.Workspace).OpenArchives.Any(a => a != null && a.HasWhoTargets(assetID));

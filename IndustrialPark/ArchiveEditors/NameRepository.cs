@@ -114,9 +114,13 @@ public class NameRepository
 
     public void Reset()
     {
-        nameDictionary.Clear();
+        Clear();
 
         foreach (var host in Program.ArchiveEditors.SelectMany(ae => ae.archive?.Hosts ?? []))
+        {
             Add(host.AssetID, host.AssetName);
+            if (host.Game >= GameVersion.Incredibles && host.LegacyAsset != null && TryGetModelFileNameWithoutExtension(host.LegacyAsset, out var alias))
+                Add(new AssetID(alias), alias);
+        }
     }
 }
