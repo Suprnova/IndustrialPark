@@ -128,10 +128,20 @@ public class EntityRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
         if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
         {
             var model = renderer?.Assets?.GetModelFromRenderingDictionary(entity.Model);
+            if (model != null)
+            {
+                return PickingMath.RaycastTransformedAtomics(
+                    ray,
+                    world,
+                    model.vertexListG,
+                    model.triangleList,
+                    model.atomicBounds);
+            }
+
             return RenderGeometryMath.TriangleIntersection(
                 ray,
-                model?.triangleList ?? renderer?.cubeTriangles,
-                model?.vertexListG ?? renderer?.cubeVertices,
+                renderer?.cubeTriangles,
+                renderer?.cubeVertices,
                 world);
         }
         return null;
