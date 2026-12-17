@@ -6,6 +6,7 @@ using IndustrialPark.Models;
 using RenderWareFile;
 using SharpDX;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
@@ -17,26 +18,40 @@ namespace IndustrialPark;
 public class AssetRenderer
 {
     private readonly IRenderContext renderContext;
-    private Dictionary<uint, IAssetWithModel> renderingDictionary;
-    private HashSet<IRenderableAsset> renderableAssets;
-    private List<AssetJSP> renderableJSPs;
+    private readonly Func<uint, IEnumerable<Asset>> findWhoTargets;
+    private readonly ConcurrentDictionary<uint, IAssetWithModel> renderingDictionary;
+    private readonly HashSet<IRenderableAsset> renderableAssets;
+    private readonly LinkedList<AssetJSP> renderableJSPs;
+    private readonly Dictionary<AssetJSP, LinkedListNode<AssetJSP>> renderableJspNodes;
     private volatile IRenderableAsset[] renderableAssetsSnapshot;
     private volatile AssetJSP[] renderableJSPsSnapshot;
-    private HashSet<AssetLKIT> renderableLightKits;
-    private HashSet<AssetFOG> renderableFOGs;
-    private Dictionary<uint, xJSPNodeInfo[]> jspInfoNodeInfo;
+    private volatile bool renderableAssetsDirty;
+    private volatile bool renderableJSPsDirty;
+    private readonly HashSet<AssetLKIT> renderableLightKits;
+    private readonly HashSet<AssetFOG> renderableFOGs;
+    private readonly ConcurrentDictionary<uint, xJSPNodeInfo[]> jspInfoNodeInfo;
+
+    internal int RenderableAssetsSnapshotRebuilds { get; private set; }
+    internal int RenderableJSPsSnapshotRebuilds { get; private set; }
 
     public AssetRenderer(IRenderContext renderContext = null)
+        : this(renderContext, null)
+    {
+    }
+
+    internal AssetRenderer(IRenderContext renderContext, Func<uint, IEnumerable<Asset>> findWhoTargets)
     {
         this.renderContext = renderContext;
-        renderingDictionary = new Dictionary<uint, IAssetWithModel>();
+        this.findWhoTargets = findWhoTargets ?? (static id => AssetService.FindWhoTargets(id));
+        renderingDictionary = new ConcurrentDictionary<uint, IAssetWithModel>();
         renderableAssets = new HashSet<IRenderableAsset>();
-        renderableJSPs = new List<AssetJSP>();
+        renderableJSPs = new LinkedList<AssetJSP>();
+        renderableJspNodes = new Dictionary<AssetJSP, LinkedListNode<AssetJSP>>();
         renderableAssetsSnapshot = Array.Empty<IRenderableAsset>();
         renderableJSPsSnapshot = Array.Empty<AssetJSP>();
         renderableLightKits = new HashSet<AssetLKIT>();
         renderableFOGs = new HashSet<AssetFOG>();
-        jspInfoNodeInfo = new Dictionary<uint, xJSPNodeInfo[]>();
+        jspInfoNodeInfo = new ConcurrentDictionary<uint, xJSPNodeInfo[]>();
     }
 
     public void AddToRenderableAssets(IRenderableAsset renderable)
@@ -47,41 +62,91 @@ public class AssetRenderer
         if (renderable is AssetJSP jsp)
             lock (renderableJSPs)
             {
-                renderableJSPs.Remove(jsp);
-                renderableJSPs.Insert(0, jsp);
-                renderableJSPsSnapshot = renderableJSPs.ToArray();
+                if (renderableJspNodes.TryGetValue(jsp, out LinkedListNode<AssetJSP> existingNode))
+                    renderableJSPs.Remove(existingNode);
+                renderableJspNodes[jsp] = renderableJSPs.AddFirst(jsp);
+                renderableJSPsDirty = true;
             }
         else
             lock (renderableAssets)
             {
                 renderableAssets.Remove(renderable);
                 renderableAssets.Add(renderable);
-                renderableAssetsSnapshot = renderableAssets.ToArray();
+                renderableAssetsDirty = true;
             }
     }
 
     public void RemoveFromRenderableAssets(IRenderableAsset ra)
     {
-        lock (renderableAssets)
-            if (renderableAssets.Remove(ra))
-                renderableAssetsSnapshot = renderableAssets.ToArray();
         if (ra is AssetJSP jsp)
             lock (renderableJSPs)
-                if (renderableJSPs.Remove(jsp))
-                    renderableJSPsSnapshot = renderableJSPs.ToArray();
+            {
+                if (renderableJspNodes.Remove(jsp, out LinkedListNode<AssetJSP> existingNode))
+                {
+                    renderableJSPs.Remove(existingNode);
+                    renderableJSPsDirty = true;
+                }
+            }
+        else
+            lock (renderableAssets)
+                if (renderableAssets.Remove(ra))
+                    renderableAssetsDirty = true;
+    }
+
+    private IRenderableAsset[] GetRenderableAssetsArray()
+    {
+        if (renderableAssetsDirty)
+        {
+            lock (renderableAssets)
+            {
+                if (renderableAssetsDirty)
+                {
+                    renderableAssetsSnapshot = renderableAssets.Count == 0
+                        ? Array.Empty<IRenderableAsset>()
+                        : renderableAssets.ToArray();
+                    renderableAssetsDirty = false;
+                    RenderableAssetsSnapshotRebuilds++;
+                }
+            }
+        }
+        return renderableAssetsSnapshot;
+    }
+
+    private AssetJSP[] GetRenderableJSPsArray()
+    {
+        if (renderableJSPsDirty)
+        {
+            lock (renderableJSPs)
+            {
+                if (renderableJSPsDirty)
+                {
+                    if (renderableJSPs.Count == 0)
+                        renderableJSPsSnapshot = Array.Empty<AssetJSP>();
+                    else
+                    {
+                        var snapshot = new AssetJSP[renderableJSPs.Count];
+                        renderableJSPs.CopyTo(snapshot, 0);
+                        renderableJSPsSnapshot = snapshot;
+                    }
+                    renderableJSPsDirty = false;
+                    RenderableJSPsSnapshotRebuilds++;
+                }
+            }
+        }
+        return renderableJSPsSnapshot;
     }
 
     public ImmutableArray<IRenderableAsset> GetRenderableAssetsSnapshot() =>
-        ImmutableCollectionsMarshal.AsImmutableArray(renderableAssetsSnapshot);
+        ImmutableCollectionsMarshal.AsImmutableArray(GetRenderableAssetsArray());
 
     public ImmutableArray<AssetJSP> GetRenderableJSPsSnapshot() =>
-        ImmutableCollectionsMarshal.AsImmutableArray(renderableJSPsSnapshot);
+        ImmutableCollectionsMarshal.AsImmutableArray(GetRenderableJSPsArray());
 
     public List<IRenderableAsset> GetRenderableAssets() =>
-        new List<IRenderableAsset>(renderableAssetsSnapshot);
+        new List<IRenderableAsset>(GetRenderableAssetsArray());
 
     public List<AssetJSP> GetRenderableJSPs() =>
-        new List<AssetJSP>(renderableJSPsSnapshot);
+        new List<AssetJSP>(GetRenderableJSPsArray());
 
     public bool PauseMatrixRecalculation = false;
 
@@ -90,45 +155,36 @@ public class AssetRenderer
         if (PauseMatrixRecalculation)
             return;
 
-        foreach (var ra in GetRenderableAssets().Concat(GetRenderableJSPs()))
+        foreach (var ra in GetRenderableAssetsSnapshot())
             ra.CalculateTransformation(renderer);
+        foreach (var jsp in GetRenderableJSPsSnapshot())
+            jsp.CalculateTransformation(renderer);
     }
 
     public void AddToRenderingDictionary(IAssetWithModel withModel)
     {
-        lock (renderingDictionary)
-        {
-            renderingDictionary[withModel.assetID] = withModel;
-            if (((Asset)withModel).game >= GameVersion.Incredibles)
-                renderingDictionary[new AssetID(withModel.fileNameWithoutExtension)] = withModel;
+        renderingDictionary[withModel.assetID] = withModel;
+        if (withModel is Asset asset && asset.game >= GameVersion.Incredibles)
+            renderingDictionary[new AssetID(withModel.fileNameWithoutExtension)] = withModel;
 
-            // recalculate matrices of assets which use me
-            if (!PauseMatrixRecalculation)
-                foreach (var user in AssetService.FindWhoTargets(withModel.assetID).OfType<IRenderableAsset>())
-                    renderContext?.CalculateTransformation(user);
-        }
+        // recalculate matrices of assets which use me
+        if (!PauseMatrixRecalculation)
+            foreach (var user in findWhoTargets(withModel.assetID).OfType<IRenderableAsset>())
+                renderContext?.CalculateTransformation(user);
     }
 
     public void RemoveFromRenderingDictionary(IAssetWithModel withModel)
     {
-        lock (renderingDictionary)
-        {
-            renderingDictionary.Remove(withModel.assetID);
-            renderingDictionary.Remove(new AssetID(withModel.fileNameWithoutExtension));
-        }
+        renderingDictionary.TryRemove(withModel.assetID, out _);
+        if (withModel.fileNameWithoutExtension != null)
+            renderingDictionary.TryRemove(new AssetID(withModel.fileNameWithoutExtension), out _);
     }
 
-    public IAssetWithModel GetFromRenderingDictionary(uint assetID)
-    {
-        lock (renderingDictionary)
-            return renderingDictionary.TryGetValue(assetID, out IAssetWithModel value) ? value : null;
-    }
+    public IAssetWithModel GetFromRenderingDictionary(uint assetID) =>
+        renderingDictionary.TryGetValue(assetID, out IAssetWithModel value) ? value : null;
 
-    public RenderWareModelFile GetModelFromRenderingDictionary(uint assetID)
-    {
-        lock (renderingDictionary)
-            return renderingDictionary.TryGetValue(assetID, out IAssetWithModel value) ? value.GetRenderWareModelFile(this) : null;
-    }
+    public RenderWareModelFile GetModelFromRenderingDictionary(uint assetID) =>
+        renderingDictionary.TryGetValue(assetID, out IAssetWithModel value) ? value.GetRenderWareModelFile(this) : null;
 
     public void AddToRenderableLightKits(AssetLKIT lkit)
     {
@@ -179,23 +235,14 @@ public class AssetRenderer
         }
     }
 
-    public void AddToJspNodeInfos(uint id, xJSPNodeInfo[] info)
-    {
-        lock (jspInfoNodeInfo)
-            jspInfoNodeInfo[id] = info;
-    }
+    public void AddToJspNodeInfos(uint id, xJSPNodeInfo[] info) =>
+        jspInfoNodeInfo[id] = info;
 
-    public void RemoveFromJspNodeInfos(uint id)
-    {
-        lock (jspInfoNodeInfo)
-            jspInfoNodeInfo.Remove(id);
-    }
+    public void RemoveFromJspNodeInfos(uint id) =>
+        jspInfoNodeInfo.TryRemove(id, out _);
 
-    public xJSPNodeInfo[] GetFromJspNodeInfos(uint id)
-    {
-        lock (jspInfoNodeInfo)
-            return jspInfoNodeInfo.TryGetValue(id, out xJSPNodeInfo[] info) ? info : null;
-    }
+    public xJSPNodeInfo[] GetFromJspNodeInfos(uint id) =>
+        jspInfoNodeInfo.TryGetValue(id, out xJSPNodeInfo[] info) ? info : null;
 
     private void PipeInfoUpdate(AssetPIPT PIPT, bool isDisposing)
     {
@@ -307,43 +354,53 @@ public class AssetRenderer
 
     public Vector3 GetRayIntersectionPosition(SharpRenderer renderer, SharpDX.Ray ray, uint assetIdSkip = 0)
     {
-        var assets = GetRenderableAssets().Concat(GetRenderableJSPs()).ToList();
-
         float? smallestDistance = null;
 
-        foreach (IRenderableAsset ra in assets)
-        {
-            if (ra.assetID == assetIdSkip)
-                continue;
+        foreach (IRenderableAsset ra in GetRenderableAssetsSnapshot())
+            CheckRayIntersection(ra, renderer, ray, assetIdSkip, ref smallestDistance);
 
-            try
-            {
-                float? distance = ra.GetIntersectionPosition(renderer, ray);
-                if (distance != null && (smallestDistance == null || distance < smallestDistance))
-                    smallestDistance = distance;
-            }
-            catch { }
-        }
+        foreach (AssetJSP jsp in GetRenderableJSPsSnapshot())
+            CheckRayIntersection(jsp, renderer, ray, assetIdSkip, ref smallestDistance);
 
         return ray.Position + Vector3.Normalize(ray.Direction) * (smallestDistance ?? 3f);
     }
 
+    private static void CheckRayIntersection(IRenderableAsset ra, SharpRenderer renderer, SharpDX.Ray ray, uint assetIdSkip, ref float? smallestDistance)
+    {
+        if (ra.assetID == assetIdSkip)
+            return;
+
+        try
+        {
+            float? distance = ra.GetIntersectionPosition(renderer, ray);
+            if (distance != null && (smallestDistance == null || distance < smallestDistance))
+                smallestDistance = distance;
+        }
+        catch { }
+    }
+
     public IClickableAsset GetClickedAsset(SharpRenderer renderer, SharpDX.Ray ray, bool? selectionFilter)
     {
-        var assets = GetRenderableAssets().OfType<IClickableAsset>();
-        if (renderer.isDrawingUI)
-            assets = assets.Where(a => ((Asset)a).assetType is AssetType.UI or AssetType.UIFont);
-        if (selectionFilter.HasValue)
-            assets = assets.Where(a => selectionFilter.Value == a.isSelected);
-
+        bool isDrawingUI = renderer.isDrawingUI;
         float smallestDistance = renderer.Camera.FarPlane + 1f;
         IClickableAsset resultAsset = null;
-        foreach (var asset in assets.ToList())
+
+        foreach (IRenderableAsset renderable in GetRenderableAssetsSnapshot())
+        {
+            if (renderable is not IClickableAsset asset)
+                continue;
+            if (isDrawingUI && (asset is not Asset typedAsset || typedAsset.assetType is not (AssetType.UI or AssetType.UIFont)))
+                continue;
+            if (selectionFilter.HasValue && selectionFilter.Value != asset.isSelected)
+                continue;
+
             if (asset.GetIntersectionPosition(renderer, ray) is float distance && distance < smallestDistance)
             {
                 smallestDistance = distance;
                 resultAsset = asset;
             }
+        }
+
         return resultAsset;
     }
 
@@ -431,7 +488,7 @@ public class AssetRenderer
         List<string> textureNamesList = new List<string>();
         List<string> skippedAssets = new List<string>();
 
-        foreach (var v in GetRenderableJSPs())
+        foreach (var v in GetRenderableJSPsSnapshot())
             try
             {
                 textureNamesList.AddRange(v.Textures);
@@ -444,7 +501,7 @@ public class AssetRenderer
                 MessageBox.Show($"Unable to export asset {v}: {e.Message}");
             }
 
-        foreach (var v in GetRenderableAssets())
+        foreach (var v in GetRenderableAssetsSnapshot())
             try
             {
                 if (!TryResolveExportableModel(v, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName))
@@ -473,9 +530,8 @@ public class AssetRenderer
 
     internal IEnumerable<IRenderableAsset> GetSelectedJSPs()
     {
-        lock (renderableJSPs)
-            foreach (var jsp in renderableJSPs)
-                if (jsp.isSelected)
-                   yield return jsp;
+        foreach (var jsp in GetRenderableJSPsSnapshot())
+            if (jsp.isSelected)
+                yield return jsp;
     }
 }

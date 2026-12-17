@@ -1,0 +1,618 @@
+using HipHopFile;
+using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using RenderWareFile;
+using RenderWareFile.Sections;
+using SharpDX;
+using SharpDX.Direct3D11;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
+using Xunit;
+
+namespace IndustrialParkTest;
+
+public class AssetRendererAndTextureBatchTests
+{
+    private sealed class FakeShaderResourceView : ShaderResourceView
+    {
+        public FakeShaderResourceView(int id) : base(new IntPtr(id))
+        {
+            GC.SuppressFinalize(this);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            NativePointer = IntPtr.Zero;
+        }
+    }
+
+    private sealed class FakeRenderContext : IRenderContext
+    {
+        public SharpDevice Device { get; set; }
+        public ShaderResourceView WhiteDefault { get; set; }
+        public ITextureProvider TextureProvider { get; set; }
+        public AssetFOG Fog { get; set; }
+
+        public SharpMesh Cone { get; set; }
+        public SharpMesh Pyramid { get; set; }
+        public SharpMesh Torus { get; set; }
+        public SharpMesh Cube { get; set; }
+
+        public List<Vector3> ConeVertices { get; set; }
+        public List<Triangle> ConeTriangles { get; set; }
+        public List<Vector3> PyramidVertices { get; set; }
+        public List<Triangle> PyramidTriangles { get; set; }
+        public List<Vector3> TorusVertices { get; set; }
+        public List<Triangle> TorusTriangles { get; set; }
+        public List<Vector3> CubeVertices { get; set; }
+        public List<Triangle> CubeTriangles { get; set; }
+
+        public List<IRenderableAsset> CalculatedTransformAssets { get; } = [];
+        public Action<IRenderableAsset> OnCalculateTransformation { get; set; }
+
+        public void CalculateTransformation(IRenderableAsset asset)
+        {
+            CalculatedTransformAssets.Add(asset);
+            OnCalculateTransformation?.Invoke(asset);
+        }
+
+        public void SetupAsset(ISetupableAsset asset) { }
+    }
+
+    private sealed class FakeArchiveSession : IArchiveSession
+    {
+        private readonly HashSet<uint> assetIds = [];
+
+        public bool HasArchive { get; set; } = true;
+        public string CurrentFilePath => "test.hip";
+        public string LevelName => "TEST";
+        public GameVersion Game => GameVersion.BFBB;
+        public Platform Platform => Platform.GameCube;
+        public bool AutoLayers => false;
+        public bool UnsavedChanges { get; set; }
+        public bool Targeted { get; set; }
+        public bool HasSelectedAssets => false;
+        public int SelectedLayerIndex { get; set; }
+        public IEnumerable<Asset> Assets => [];
+        public IEnumerable<AssetType> AssetTypes => [];
+        public IEnumerable<Asset> SelectedAssets => [];
+        public IEnumerable<uint> SelectedAssetIDs => [];
+        public Archive OwnedArchive { get; set; }
+
+        public void RegisterAssetId(uint assetId) => assetIds.Add(assetId);
+        public bool ContainsAsset(uint assetID) => assetIds.Contains(assetID);
+        public bool ContainsAsset(Asset asset) => asset != null && assetIds.Contains(asset.assetID);
+        public bool IsSameArchive(Archive other) => OwnedArchive != null && ReferenceEquals(OwnedArchive, other);
+        public void BeginTransaction() { }
+        public void EndTransaction() { }
+        public IDisposable BeginTransactionScope() => null;
+        public void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard) { }
+        public void CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<IRenderableAsset> destination) { }
+        public void HideAssets(IEnumerable<uint> assetIDs) { }
+        public void CloseArchiveEditor() { }
+    }
+
+    private sealed class FakeRenderableAsset : IRenderableAsset
+    {
+        public uint assetID { get; init; }
+        public float? HitDistance { get; set; }
+        public bool ThrowOnIntersection { get; set; }
+        public int CalculateTransformationCalls { get; private set; }
+
+        public void CalculateTransformation(SharpRenderer renderer) => CalculateTransformationCalls++;
+        public float GetDistanceFrom(Vector3 position) => HitDistance ?? 0f;
+        public bool ShouldDraw(SharpRenderer renderer) => true;
+        public void Draw(SharpRenderer renderer) { }
+        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
+        {
+            if (ThrowOnIntersection)
+                throw new InvalidOperationException("Simulated intersection error");
+            return HitDistance;
+        }
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+    }
+
+    private sealed class FakeClickableRenderableAsset : IRenderableAsset, IClickableAsset
+    {
+        public uint assetID { get; init; }
+        public AssetSingle PositionX { get; set; }
+        public AssetSingle PositionY { get; set; }
+        public AssetSingle PositionZ { get; set; }
+        public bool isSelected { get; set; }
+        public float? HitDistance { get; set; }
+        public int CalculateTransformationCalls { get; private set; }
+
+        public void CalculateTransformation(SharpRenderer renderer) => CalculateTransformationCalls++;
+        public float GetDistanceFrom(Vector3 position) => HitDistance ?? 0f;
+        public bool ShouldDraw(SharpRenderer renderer) => true;
+        public void Draw(SharpRenderer renderer) { }
+        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => HitDistance;
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public BoundingBox GetBoundingBox() => new BoundingBox(Vector3.Zero, Vector3.One);
+    }
+
+    private sealed class FakeAssetWithModel : IAssetWithModel
+    {
+        public uint assetID { get; init; }
+        public string fileNameWithoutExtension { get; init; } = "fake_model";
+        public Matrix TransformMatrix { get; set; } = Matrix.Identity;
+        public Func<AssetRenderer, RenderWareModelFile> ModelFactory { get; set; }
+
+        public void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected) { }
+        public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => ModelFactory?.Invoke(rendererA);
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public void ApplyScale(Vector3 factor) { }
+    }
+
+    private sealed class FakeTargetRenderableAsset : Asset, IRenderableAsset
+    {
+        public FakeTargetRenderableAsset(uint id) : base("target_" + id, AssetType.Trigger)
+        {
+            assetID = id;
+        }
+
+        public override void Serialize(EndianBinaryWriter writer) { }
+        public void CalculateTransformation(SharpRenderer renderer) { }
+        public float GetDistanceFrom(Vector3 position) => 0f;
+        public bool ShouldDraw(SharpRenderer renderer) => true;
+        public void Draw(SharpRenderer renderer) { }
+        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+    }
+
+    private static AssetJSP CreateFakeJsp(uint assetId, bool isSelected = false)
+    {
+        var jsp = (AssetJSP)RuntimeHelpers.GetUninitializedObject(typeof(AssetJSP));
+        jsp.assetID = assetId;
+        jsp.isSelected = isSelected;
+        return jsp;
+    }
+
+    private static SharpRenderer CreateHeadlessSharpRenderer(float farPlane = 100f, bool isDrawingUI = false)
+    {
+        var renderer = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
+        renderer.Camera = new SharpCamera { FarPlane = farPlane };
+        renderer.isDrawingUI = isDrawingUI;
+        return renderer;
+    }
+
+    private static SharpMesh CreateMeshWithSubSet(SharpSubSet subset)
+    {
+        var mesh = (SharpMesh)RuntimeHelpers.GetUninitializedObject(typeof(SharpMesh));
+        typeof(SharpMesh)
+            .GetProperty(nameof(SharpMesh.SubSets), BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
+            .SetValue(mesh, new List<SharpSubSet> { subset });
+        return mesh;
+    }
+
+    [Fact]
+    public void AssetRenderer_LazySnapshots_CoalesceBulkAddsAndRemovesUntilRead()
+    {
+        var renderer = new AssetRenderer();
+        var renderables = new FakeRenderableAsset[1000];
+        var jsps = new AssetJSP[1000];
+
+        for (int i = 0; i < 1000; i++)
+        {
+            renderables[i] = new FakeRenderableAsset { assetID = (uint)(i + 1) };
+            jsps[i] = CreateFakeJsp((uint)(10000 + i));
+            renderer.AddToRenderableAssets(renderables[i]);
+            renderer.AddToRenderableAssets(jsps[i]);
+        }
+
+        // Zero snapshot rebuilds should occur during bulk mutations.
+        Assert.Equal(0, renderer.RenderableAssetsSnapshotRebuilds);
+        Assert.Equal(0, renderer.RenderableJSPsSnapshotRebuilds);
+
+        // First read rebuilds each snapshot once.
+        var assetsSnapshot1 = renderer.GetRenderableAssetsSnapshot();
+        var jspsSnapshot1 = renderer.GetRenderableJSPsSnapshot();
+        Assert.Equal(1000, assetsSnapshot1.Length);
+        Assert.Equal(1000, jspsSnapshot1.Length);
+        Assert.Equal(1, renderer.RenderableAssetsSnapshotRebuilds);
+        Assert.Equal(1, renderer.RenderableJSPsSnapshotRebuilds);
+
+        // Subsequent reads without intervening mutations reuse cached snapshots.
+        var assetsSnapshot2 = renderer.GetRenderableAssetsSnapshot();
+        var jspsSnapshot2 = renderer.GetRenderableJSPsSnapshot();
+        Assert.Equal(1000, assetsSnapshot2.Length);
+        Assert.Equal(1000, jspsSnapshot2.Length);
+        Assert.Equal(1, renderer.RenderableAssetsSnapshotRebuilds);
+        Assert.Equal(1, renderer.RenderableJSPsSnapshotRebuilds);
+
+        // Bulk removals also trigger zero rebuilds until read.
+        for (int i = 0; i < 1000; i++)
+        {
+            renderer.RemoveFromRenderableAssets(renderables[i]);
+            renderer.RemoveFromRenderableAssets(jsps[i]);
+        }
+        Assert.Equal(1, renderer.RenderableAssetsSnapshotRebuilds);
+        Assert.Equal(1, renderer.RenderableJSPsSnapshotRebuilds);
+
+        Assert.Empty(renderer.GetRenderableAssetsSnapshot());
+        Assert.Empty(renderer.GetRenderableJSPsSnapshot());
+        Assert.Equal(2, renderer.RenderableAssetsSnapshotRebuilds);
+        Assert.Equal(2, renderer.RenderableJSPsSnapshotRebuilds);
+    }
+
+    [Fact]
+    public void AssetRenderer_JspInsertion_PreservesMostRecentlyAddedFirstOrder()
+    {
+        var renderer = new AssetRenderer();
+        var jsp1 = CreateFakeJsp(1);
+        var jsp2 = CreateFakeJsp(2);
+        var jsp3 = CreateFakeJsp(3);
+
+        renderer.AddToRenderableAssets(jsp1);
+        renderer.AddToRenderableAssets(jsp2);
+        renderer.AddToRenderableAssets(jsp3);
+
+        Assert.Equal([jsp3, jsp2, jsp1], renderer.GetRenderableJSPsSnapshot().ToArray());
+
+        // Re-adding an existing JSP moves it to the front.
+        renderer.AddToRenderableAssets(jsp1);
+        Assert.Equal([jsp1, jsp3, jsp2], renderer.GetRenderableJSPsSnapshot().ToArray());
+
+        // Removing a middle JSP preserves relative order of the rest.
+        renderer.RemoveFromRenderableAssets(jsp3);
+        Assert.Equal([jsp1, jsp2], renderer.GetRenderableJSPsSnapshot().ToArray());
+        Assert.Equal([jsp1, jsp2], renderer.GetRenderableJSPs());
+    }
+
+    [Fact]
+    public async Task AssetRenderer_DictionaryAndJspNodeLookups_AcquireNoMonitorLockAndSupportConcurrency()
+    {
+        var renderer = new AssetRenderer();
+        object renderingDictField = typeof(AssetRenderer)
+            .GetField("renderingDictionary", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(renderer)!;
+        object jspNodeInfoField = typeof(AssetRenderer)
+            .GetField("jspInfoNodeInfo", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(renderer)!;
+
+        bool monitorHeldDuringModelLookup = true;
+        var modelAsset = new FakeAssetWithModel
+        {
+            assetID = 42,
+            fileNameWithoutExtension = "crate_modl",
+            ModelFactory = _ =>
+            {
+                monitorHeldDuringModelLookup = Monitor.IsEntered(renderingDictField);
+                return null;
+            }
+        };
+
+        renderer.PauseMatrixRecalculation = true;
+        renderer.AddToRenderingDictionary(modelAsset);
+        var nodeInfos = new[] { new xJSPNodeInfo() };
+        renderer.AddToJspNodeInfos(42, nodeInfos);
+
+        Assert.Same(modelAsset, renderer.GetFromRenderingDictionary(42));
+        Assert.Null(renderer.GetModelFromRenderingDictionary(42));
+        Assert.False(monitorHeldDuringModelLookup);
+        Assert.Same(nodeInfos, renderer.GetFromJspNodeInfos(42));
+        Assert.False(Monitor.IsEntered(renderingDictField));
+        Assert.False(Monitor.IsEntered(jspNodeInfoField));
+
+        // Concurrent reads and writes across multiple threads should complete without deadlock or exceptions.
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        cts.CancelAfter(TimeSpan.FromSeconds(5));
+        Task writer = Task.Run(() =>
+        {
+            for (uint i = 100; i < 600 && !cts.IsCancellationRequested; i++)
+            {
+                var item = new FakeAssetWithModel { assetID = i, fileNameWithoutExtension = "m_" + i };
+                renderer.AddToRenderingDictionary(item);
+                renderer.AddToJspNodeInfos(i, nodeInfos);
+                renderer.RemoveFromRenderingDictionary(item);
+                renderer.RemoveFromJspNodeInfos(i);
+            }
+        }, cts.Token);
+
+        Task[] readers = Enumerable.Range(0, 4).Select(readerIndex => Task.Run(() =>
+        {
+            for (int iter = 0; iter < 500 && !cts.IsCancellationRequested; iter++)
+            {
+                uint id = (uint)(100 + ((iter + readerIndex) % 500));
+                _ = renderer.GetFromRenderingDictionary(id);
+                _ = renderer.GetModelFromRenderingDictionary(id);
+                _ = renderer.GetFromJspNodeInfos(id);
+            }
+        }, cts.Token)).ToArray();
+
+        await Task.WhenAll([writer, .. readers]);
+    }
+
+    [Fact]
+    public void AssetRenderer_AddToRenderingDictionary_RunsDependentRecalculationAfterUpdateWithoutHoldingLocks()
+    {
+        var renderContext = new FakeRenderContext();
+        var dependent = new FakeTargetRenderableAsset(99);
+        bool sawModelInDictionaryDuringFind = false;
+        bool concurrentUpdateSucceededDuringCallback = false;
+
+        AssetRenderer renderer = null;
+        renderer = new AssetRenderer(renderContext, id =>
+        {
+            if (id != 55)
+                return [];
+
+            sawModelInDictionaryDuringFind = renderer.GetFromRenderingDictionary(id) != null;
+
+            // Verify another thread can freely read and write renderingDictionary during FindWhoTargets.
+            var otherModel = new FakeAssetWithModel { assetID = 777, fileNameWithoutExtension = "other" };
+            var task = Task.Run(() =>
+            {
+                renderer.AddToRenderingDictionary(otherModel);
+                bool found = renderer.GetFromRenderingDictionary(777) == otherModel;
+                renderer.RemoveFromRenderingDictionary(otherModel);
+                return found;
+            });
+            concurrentUpdateSucceededDuringCallback = task.Wait(TimeSpan.FromSeconds(2)) && task.Result;
+
+            return [dependent];
+        });
+
+        var model = new FakeAssetWithModel { assetID = 55, fileNameWithoutExtension = "hero_modl" };
+        renderer.AddToRenderingDictionary(model);
+
+        Assert.True(sawModelInDictionaryDuringFind);
+        Assert.True(concurrentUpdateSucceededDuringCallback);
+        Assert.Contains(dependent, renderContext.CalculatedTransformAssets);
+    }
+
+    [Fact]
+    public async Task AssetRenderer_GetSelectedJSPs_DoesNotHoldLockAcrossYieldReturn()
+    {
+        var renderer = new AssetRenderer();
+        var jsp1 = CreateFakeJsp(1, isSelected: true);
+        var jsp2 = CreateFakeJsp(2, isSelected: false);
+        var jsp3 = CreateFakeJsp(3, isSelected: true);
+        var jsp4 = CreateFakeJsp(4, isSelected: true);
+
+        renderer.AddToRenderableAssets(jsp1);
+        renderer.AddToRenderableAssets(jsp2);
+        renderer.AddToRenderableAssets(jsp3);
+
+        using var enumerator = renderer.GetSelectedJSPs().GetEnumerator();
+        Assert.True(enumerator.MoveNext());
+        Assert.Same(jsp3, enumerator.Current);
+
+        // Mutating renderableJSPs from another thread while paused at yield return must not deadlock.
+        var mutationTask = Task.Run(() =>
+        {
+            renderer.AddToRenderableAssets(jsp4);
+            renderer.RemoveFromRenderableAssets(jsp1);
+        }, TestContext.Current.CancellationToken);
+        await mutationTask.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+
+        // Snapshot enumeration continues safely without throwing InvalidOperationException.
+        Assert.True(enumerator.MoveNext());
+        Assert.Same(jsp1, enumerator.Current);
+        Assert.False(enumerator.MoveNext());
+
+        // A fresh call reflects the updated JSP list.
+        Assert.Equal([jsp4, jsp3], renderer.GetSelectedJSPs().ToArray());
+    }
+
+    [Fact]
+    public void AssetRenderer_PickingAndRecalculateAllMatrices_UseSnapshotsCorrectly()
+    {
+        var assetRenderer = new AssetRenderer();
+        var sharpRenderer = CreateHeadlessSharpRenderer(farPlane: 50f, isDrawingUI: false);
+
+        var farClickable = new FakeClickableRenderableAsset { assetID = 1, HitDistance = 20f, isSelected = false };
+        var nearSelected = new FakeClickableRenderableAsset { assetID = 2, HitDistance = 10f, isSelected = true };
+        var beyondFarPlane = new FakeClickableRenderableAsset { assetID = 3, HitDistance = 60f, isSelected = false };
+        var throwingAsset = new FakeRenderableAsset { assetID = 4, ThrowOnIntersection = true };
+        var jsp = CreateFakeJsp(5);
+
+        assetRenderer.AddToRenderableAssets(farClickable);
+        assetRenderer.AddToRenderableAssets(nearSelected);
+        assetRenderer.AddToRenderableAssets(beyondFarPlane);
+        assetRenderer.AddToRenderableAssets(throwingAsset);
+        assetRenderer.AddToRenderableAssets(jsp);
+
+        var ray = new Ray(Vector3.Zero, new Vector3(0f, 0f, 2f)); // non-unit direction to verify normalization
+
+        // GetRayIntersectionPosition picks closest non-skipped asset and ignores exceptions.
+        Vector3 hitPos = assetRenderer.GetRayIntersectionPosition(sharpRenderer, ray);
+        Assert.Equal(new Vector3(0f, 0f, 10f), hitPos);
+
+        // Skipping assetID 2 falls back to next closest hit (20f).
+        Vector3 skippedHitPos = assetRenderer.GetRayIntersectionPosition(sharpRenderer, ray, assetIdSkip: 2);
+        Assert.Equal(new Vector3(0f, 0f, 20f), skippedHitPos);
+
+        // GetClickedAsset respects selectionFilter and FarPlane cutoff.
+        Assert.Same(nearSelected, assetRenderer.GetClickedAsset(sharpRenderer, ray, selectionFilter: null));
+        Assert.Same(nearSelected, assetRenderer.GetClickedAsset(sharpRenderer, ray, selectionFilter: true));
+        Assert.Same(farClickable, assetRenderer.GetClickedAsset(sharpRenderer, ray, selectionFilter: false));
+
+        // RecalculateAllMatrices invokes CalculateTransformation on snapshot items unless paused.
+        assetRenderer.PauseMatrixRecalculation = true;
+        assetRenderer.RecalculateAllMatrices(sharpRenderer);
+        Assert.Equal(0, farClickable.CalculateTransformationCalls);
+        Assert.Equal(0, nearSelected.CalculateTransformationCalls);
+
+        assetRenderer.PauseMatrixRecalculation = false;
+        assetRenderer.RecalculateAllMatrices(sharpRenderer);
+        Assert.Equal(1, farClickable.CalculateTransformationCalls);
+        Assert.Equal(1, nearSelected.CalculateTransformationCalls);
+        Assert.Equal(1, throwingAsset.CalculateTransformationCalls);
+    }
+
+    [Fact]
+    public void TextureManager_BatchedRemoveTexture_DefersSingleMeshReapplyUntilFinalEndTextureUpdates()
+    {
+        using var whiteDefault = new FakeShaderResourceView(900);
+        using var diffuseTex = new FakeShaderResourceView(901);
+        using var lightmapTex = new FakeShaderResourceView(902);
+        using var dualTex = new FakeShaderResourceView(903);
+        using var jspDualTex = new FakeShaderResourceView(904);
+        using var sharedTex = new FakeShaderResourceView(905);
+
+        var renderContext = new FakeRenderContext { WhiteDefault = whiteDefault };
+        var sessionA = new FakeArchiveSession();
+        var sessionB = new FakeArchiveSession();
+        sessionB.RegisterAssetId(0x55555555u);
+
+        var manager = new TextureManager(renderContext, () => [sessionA, sessionB]);
+
+        var dualEffect = new MaterialEffectDualTextures();
+        dualEffect.Texture.DiffuseTextureName = "batch_dual";
+        var jspDualEffect = new MaterialEffectDualTextures();
+        jspDualEffect.Texture.DiffuseTextureName = "batch_jsp_dual";
+
+        var subset = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "batch_diffuse")
+        {
+            LightmapName = "batch_lm",
+            DualTextureEffect = dualEffect,
+            JspDualTextureEffect = jspDualEffect
+        };
+        var mesh = CreateMeshWithSubSet(subset);
+
+        RenderWareModelFile.completeMeshList.Add(mesh);
+        try
+        {
+            manager.ReplaceTexture("batch_diffuse", diffuseTex);
+            manager.ReplaceTexture("batch_lm", lightmapTex);
+            manager.ReplaceTexture("batch_dual", dualTex);
+            manager.ReplaceTexture("batch_jsp_dual", jspDualTex);
+            manager.ReplaceTexture("shared_tex", sharedTex);
+
+            Assert.Same(diffuseTex, subset.DiffuseMap);
+            Assert.Same(lightmapTex, subset.Lightmap);
+            Assert.Same(dualTex, subset.DualTextureMap);
+            Assert.Same(jspDualTex, subset.JspDualTextureMap);
+
+            int reapplyBefore = manager.ReapplyTexturesCallCount;
+
+            // Nested BeginTextureUpdates defers mesh scan and disposal until the outermost EndTextureUpdates.
+            manager.BeginTextureUpdates();
+            manager.BeginTextureUpdates();
+
+            manager.RemoveTexture("batch_diffuse", sender: null, assetID: 1u);
+            manager.RemoveTexture("batch_lm", sender: null, assetID: 2u);
+            manager.RemoveTexture("batch_dual", sender: null, assetID: 3u);
+            manager.RemoveTexture("batch_jsp_dual", sender: null, assetID: 4u);
+            manager.RemoveTexture("shared_tex", sender: null, assetID: 0x55555555u);
+
+            Assert.Equal(reapplyBefore, manager.ReapplyTexturesCallCount);
+            Assert.False(diffuseTex.IsDisposed);
+            Assert.False(lightmapTex.IsDisposed);
+            Assert.False(dualTex.IsDisposed);
+            Assert.False(jspDualTex.IsDisposed);
+            Assert.Same(diffuseTex, subset.DiffuseMap);
+
+            // Inner EndTextureUpdates does not trigger reapplication yet.
+            manager.EndTextureUpdates();
+            Assert.Equal(reapplyBefore, manager.ReapplyTexturesCallCount);
+            Assert.False(diffuseTex.IsDisposed);
+
+            // Outermost EndTextureUpdates runs exactly one ReapplyTextures pass and disposes retired views.
+            manager.EndTextureUpdates();
+            Assert.Equal(reapplyBefore + 1, manager.ReapplyTexturesCallCount);
+
+            Assert.Same(whiteDefault, subset.DiffuseMap);
+            Assert.Same(whiteDefault, subset.Lightmap);
+            Assert.Null(subset.DualTextureMap);
+            Assert.Null(subset.JspDualTextureMap);
+
+            Assert.True(diffuseTex.IsDisposed);
+            Assert.True(lightmapTex.IsDisposed);
+            Assert.True(dualTex.IsDisposed);
+            Assert.True(jspDualTex.IsDisposed);
+
+            // Shared texture and WhiteDefault must never be disposed.
+            Assert.False(sharedTex.IsDisposed);
+            Assert.True(manager.TryGetTexture("shared_tex", out var resolvedShared));
+            Assert.Same(sharedTex, resolvedShared);
+            Assert.False(whiteDefault.IsDisposed);
+        }
+        finally
+        {
+            RenderWareModelFile.completeMeshList.Remove(mesh);
+        }
+    }
+
+    [Fact]
+    public void TextureManager_SingleRemoveTextureOutsideBatch_AppliesAndDisposesImmediately()
+    {
+        using var whiteDefault = new FakeShaderResourceView(910);
+        using var singleTex = new FakeShaderResourceView(911);
+
+        var renderContext = new FakeRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(renderContext, () => []);
+
+        var subset = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "single_tex");
+        var mesh = CreateMeshWithSubSet(subset);
+
+        RenderWareModelFile.completeMeshList.Add(mesh);
+        try
+        {
+            manager.ReplaceTexture("single_tex", singleTex);
+            Assert.Same(singleTex, subset.DiffuseMap);
+
+            int reapplyBefore = manager.ReapplyTexturesCallCount;
+            manager.RemoveTexture("single_tex", sender: null, assetID: 123u);
+
+            Assert.Equal(reapplyBefore + 1, manager.ReapplyTexturesCallCount);
+            Assert.Same(whiteDefault, subset.DiffuseMap);
+            Assert.True(singleTex.IsDisposed);
+            Assert.False(whiteDefault.IsDisposed);
+        }
+        finally
+        {
+            RenderWareModelFile.completeMeshList.Remove(mesh);
+        }
+    }
+
+    [Fact]
+    public void TextureManager_BatchedMixedReplaceAndRemove_ResolvesFinalStateAndProtectsStillActiveViews()
+    {
+        using var whiteDefault = new FakeShaderResourceView(920);
+        using var sharedView = new FakeShaderResourceView(921);
+        using var removedOnlyView = new FakeShaderResourceView(922);
+        using var replacementView = new FakeShaderResourceView(923);
+
+        var renderContext = new FakeRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(renderContext, () => []);
+
+        var subset = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "tex_b");
+        var mesh = CreateMeshWithSubSet(subset);
+
+        RenderWareModelFile.completeMeshList.Add(mesh);
+        try
+        {
+            // Register sharedView under two names so removing one must not dispose it.
+            manager.ReplaceTexture("tex_shared_1", sharedView);
+            manager.ReplaceTexture("tex_shared_2", sharedView);
+            manager.ReplaceTexture("tex_removed", removedOnlyView);
+
+            int reapplyBefore = manager.ReapplyTexturesCallCount;
+            manager.BeginTextureUpdates();
+            manager.RemoveTexture("tex_shared_1", sender: null, assetID: 1u);
+            manager.RemoveTexture("tex_removed", sender: null, assetID: 2u);
+            manager.ReplaceTexture("tex_b", replacementView);
+            manager.EndTextureUpdates();
+
+            Assert.Equal(reapplyBefore + 1, manager.ReapplyTexturesCallCount);
+            Assert.Same(replacementView, subset.DiffuseMap);
+            Assert.True(removedOnlyView.IsDisposed);
+            Assert.False(sharedView.IsDisposed);
+            Assert.False(replacementView.IsDisposed);
+            Assert.False(whiteDefault.IsDisposed);
+        }
+        finally
+        {
+            RenderWareModelFile.completeMeshList.Remove(mesh);
+        }
+    }
+}

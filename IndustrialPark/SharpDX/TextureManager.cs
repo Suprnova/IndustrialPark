@@ -15,9 +15,13 @@ public class TextureManager : ITextureProvider
     private Dictionary<string, ShaderResourceView> Textures = new Dictionary<string, ShaderResourceView>();
     private readonly Dictionary<uint, List<string>> textureNamesByHash = new();
     private readonly HashSet<ShaderResourceView> retiredTextures = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<ShaderResourceView> activeTexturesScratch = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<ShaderResourceView, ShaderResourceView> pendingReplacements = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<string> pendingNames = new();
+    private bool hasPendingRemovals;
     private int updateDepth;
+
+    internal int ReapplyTexturesCallCount { get; private set; }
 
     public TextureManager(
         IRenderContext renderContext = null,
@@ -86,6 +90,12 @@ public class TextureManager : ITextureProvider
         }
 
         DisposeTexture(textureName);
+        if (updateDepth != 0)
+        {
+            hasPendingRemovals = true;
+            return;
+        }
+
         ReapplyTextures();
     }
 
@@ -109,6 +119,7 @@ public class TextureManager : ITextureProvider
 
     public void ReapplyTextures()
     {
+        ReapplyTexturesCallCount++;
         ShaderResourceView whiteDefault = DefaultWhiteTexture;
         foreach (SharpMesh mesh in RenderWareModelFile.completeMeshList)
             if (mesh?.SubSets != null)
@@ -141,6 +152,7 @@ public class TextureManager : ITextureProvider
         DisposeRetiredTextures();
         pendingReplacements.Clear();
         pendingNames.Clear();
+        hasPendingRemovals = false;
     }
 
     internal void ReplaceTexture(string textureName, ShaderResourceView texture)
@@ -194,6 +206,13 @@ public class TextureManager : ITextureProvider
 
     private void ApplyPendingTextures()
     {
+        if (hasPendingRemovals)
+        {
+            hasPendingRemovals = false;
+            ReapplyTextures();
+            return;
+        }
+
         if (pendingNames.Count == 0)
             return;
 
@@ -262,16 +281,27 @@ public class TextureManager : ITextureProvider
     {
         if (retiredTextures.Count == 0)
             return;
-        var currentTextures = new HashSet<ShaderResourceView>(Textures.Values, ReferenceEqualityComparer.Instance);
-        retiredTextures.RemoveWhere(texture =>
-        {
-            if (currentTextures.Contains(texture))
-                return false;
 
-            if (texture != null && !texture.IsDisposed)
-                texture.Dispose();
-            return true;
-        });
+        activeTexturesScratch.Clear();
+        try
+        {
+            foreach (ShaderResourceView activeTexture in Textures.Values)
+                activeTexturesScratch.Add(activeTexture);
+
+            retiredTextures.RemoveWhere(texture =>
+            {
+                if (activeTexturesScratch.Contains(texture))
+                    return false;
+
+                if (texture != null && !texture.IsDisposed)
+                    texture.Dispose();
+                return true;
+            });
+        }
+        finally
+        {
+            activeTexturesScratch.Clear();
+        }
     }
 
     public void SetTextureForAnimation(string diffuseMapName, string newMapName)
