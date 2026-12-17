@@ -545,4 +545,124 @@ public class DeviceLossRecoveryTests
 
         rebuiltTex.Dispose();
     }
+
+    private sealed class TrackingDisposableBackBuffer : IDisposable
+    {
+        public int DisposeCount { get; private set; }
+        public void Dispose() => DisposeCount++;
+    }
+
+    [Fact]
+    public void SharpDevice_PrepareAndResizeSwapChain_UnbindsFlushesDisposesBeforeResizeAndDisposesBackBuffer()
+    {
+        var log = new List<string>();
+        var backBuffer = new TrackingDisposableBackBuffer();
+        const string expectedView = "new-rtv";
+
+        string view = SharpDevice.PrepareAndResizeSwapChain(
+            releaseFont: () => log.Add("font:release"),
+            resetRenderTargets: () => log.Add("ctx:resetTargets"),
+            clearPipelineState: () => log.Add("ctx:clearState"),
+            flushContext: () => log.Add("ctx:flush"),
+            invalidateStateCache: () => log.Add("cache:invalidate"),
+            disposeViews: () => log.Add("views:dispose"),
+            resizeBuffers: () => log.Add("swapchain:resizeBuffers"),
+            acquireBackBuffer: () =>
+            {
+                log.Add("swapchain:getBackBuffer");
+                return backBuffer;
+            },
+            updateBackBufferDependents: bb =>
+            {
+                Assert.Same(backBuffer, bb);
+                Assert.Equal(0, bb.DisposeCount);
+                log.Add("font:updateResources");
+            },
+            createBackBufferView: bb =>
+            {
+                Assert.Same(backBuffer, bb);
+                Assert.Equal(0, bb.DisposeCount);
+                log.Add("rtv:create");
+                return expectedView;
+            });
+
+        Assert.Equal(expectedView, view);
+        Assert.Equal(1, backBuffer.DisposeCount);
+        Assert.Equal(
+            [
+                "font:release",
+                "ctx:resetTargets",
+                "ctx:clearState",
+                "ctx:flush",
+                "cache:invalidate",
+                "views:dispose",
+                "swapchain:resizeBuffers",
+                "swapchain:getBackBuffer",
+                "font:updateResources",
+                "rtv:create",
+            ],
+            log);
+    }
+
+    [Fact]
+    public void SharpDevice_PrepareAndResizeSwapChain_DisposesBackBufferWhenFontUpdateOrViewCreationThrows()
+    {
+        // Case 1: updateBackBufferDependents (Font.UpdateResources) throws -> backBuffer is still disposed.
+        var backBuffer1 = new TrackingDisposableBackBuffer();
+        Assert.Throws<InvalidOperationException>(() =>
+            SharpDevice.PrepareAndResizeSwapChain<TrackingDisposableBackBuffer, object>(
+                releaseFont: null,
+                resetRenderTargets: null,
+                clearPipelineState: null,
+                flushContext: null,
+                invalidateStateCache: null,
+                disposeViews: null,
+                resizeBuffers: () => { },
+                acquireBackBuffer: () => backBuffer1,
+                updateBackBufferDependents: _ => throw new InvalidOperationException("font update failed"),
+                createBackBufferView: _ => new object()));
+        Assert.Equal(1, backBuffer1.DisposeCount);
+
+        // Case 2: createBackBufferView (new RenderTargetView) throws -> backBuffer is still disposed.
+        var backBuffer2 = new TrackingDisposableBackBuffer();
+        Assert.Throws<InvalidOperationException>(() =>
+            SharpDevice.PrepareAndResizeSwapChain<TrackingDisposableBackBuffer, object>(
+                releaseFont: null,
+                resetRenderTargets: null,
+                clearPipelineState: null,
+                flushContext: null,
+                invalidateStateCache: null,
+                disposeViews: null,
+                resizeBuffers: () => { },
+                acquireBackBuffer: () => backBuffer2,
+                updateBackBufferDependents: null,
+                createBackBufferView: _ => throw new InvalidOperationException("rtv creation failed")));
+        Assert.Equal(1, backBuffer2.DisposeCount);
+    }
+
+    [Fact]
+    public void SharpRenderer_Dispose_ReleasesAdditionalGpuResourceOwnersAndSurvivesOwnerException()
+    {
+        var log = new List<string>();
+        var renderer = new SharpRenderer();
+        var throwingOwner = new RecordingGpuOwner("throwing", log) { ThrowOnRelease = true };
+        var healthyOwner = new RecordingGpuOwner("healthy", log);
+
+        renderer.RegisterGpuResourceOwner(throwingOwner);
+        renderer.RegisterGpuResourceOwner(healthyOwner);
+        // Registering Assets as an additional owner must not double-release it.
+        renderer.RegisterGpuResourceOwner(renderer.Assets);
+
+        renderer.Dispose();
+
+        Assert.True(renderer.IsDisposed);
+        Assert.Equal(1, throwingOwner.ReleaseCount);
+        Assert.Equal(1, healthyOwner.ReleaseCount);
+        Assert.Equal(["release:throwing", "release:healthy"], log);
+
+        // Second Dispose is a no-op.
+        renderer.Dispose();
+        Assert.Equal(1, throwingOwner.ReleaseCount);
+        Assert.Equal(1, healthyOwner.ReleaseCount);
+    }
 }

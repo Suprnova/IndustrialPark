@@ -353,6 +353,39 @@ public class SharpDevice : IDisposable
         _blendState = _defaultBlendState;
     }
 
+    internal static TView PrepareAndResizeSwapChain<TBackBuffer, TView>(
+        Action releaseFont,
+        Action resetRenderTargets,
+        Action clearPipelineState,
+        Action flushContext,
+        Action invalidateStateCache,
+        Action disposeViews,
+        Action resizeBuffers,
+        Func<TBackBuffer> acquireBackBuffer,
+        Action<TBackBuffer> updateBackBufferDependents,
+        Func<TBackBuffer, TView> createBackBufferView)
+        where TBackBuffer : IDisposable
+    {
+        ArgumentNullException.ThrowIfNull(resizeBuffers);
+        ArgumentNullException.ThrowIfNull(acquireBackBuffer);
+        ArgumentNullException.ThrowIfNull(createBackBufferView);
+
+        releaseFont?.Invoke();
+
+        // Unbind RTVs, DSV, SRVs, and clear pipeline state before releasing views and resizing swapchain buffers.
+        resetRenderTargets?.Invoke();
+        clearPipelineState?.Invoke();
+        flushContext?.Invoke();
+        invalidateStateCache?.Invoke();
+
+        disposeViews?.Invoke();
+        resizeBuffers();
+
+        using TBackBuffer backBuffer = acquireBackBuffer();
+        updateBackBufferDependents?.Invoke(backBuffer);
+        return createBackBufferView(backBuffer);
+    }
+
     /// <summary>
     /// Create and Resize all items
     /// </summary>
@@ -363,29 +396,34 @@ public class SharpDevice : IDisposable
 
         try
         {
+            _backbufferView = PrepareAndResizeSwapChain(
+                releaseFont:
 #if DEBUG
-            Font.Release();
+                    () => Font?.Release(),
+#else
+                    null,
 #endif
-            // Dispose all previous allocated resources
-            Utilities.Dispose(ref _backbufferView);
-            Utilities.Dispose(ref _zbufferView);
-            Utilities.Dispose(ref _selectionMaskView);
-            Utilities.Dispose(ref _selectionMaskResourceView);
-
-            // Resize the backbuffer
-            SwapChain.ResizeBuffers(1, Control.Width, Control.Height, Format.R8G8B8A8_UNorm, SwapChainFlags.None);
-
-            // Get the backbuffer from the swapchain
-            var _backBufferTexture = SwapChain.GetBackBuffer<Texture2D>(0);
-
-            // update font
+                resetRenderTargets: () => DeviceContext?.OutputMerger.ResetTargets(),
+                clearPipelineState: () => DeviceContext?.ClearState(),
+                flushContext: () => DeviceContext?.Flush(),
+                invalidateStateCache: InvalidatePipelineStateCache,
+                disposeViews: () =>
+                {
+                    // Dispose all previous allocated resources
+                    Utilities.Dispose(ref _backbufferView);
+                    Utilities.Dispose(ref _zbufferView);
+                    Utilities.Dispose(ref _selectionMaskView);
+                    Utilities.Dispose(ref _selectionMaskResourceView);
+                },
+                resizeBuffers: () => SwapChain.ResizeBuffers(1, Control.Width, Control.Height, Format.R8G8B8A8_UNorm, SwapChainFlags.None),
+                acquireBackBuffer: () => SwapChain.GetBackBuffer<Texture2D>(0),
+                updateBackBufferDependents:
 #if DEBUG
-            Font.UpdateResources(_backBufferTexture);
+                    backBuffer => Font?.UpdateResources(backBuffer),
+#else
+                    null,
 #endif
-
-            // Backbuffer
-            _backbufferView = new RenderTargetView(Device, _backBufferTexture);
-            _backBufferTexture.Dispose();
+                createBackBufferView: backBuffer => new RenderTargetView(Device, backBuffer));
 
             // Depth buffer
 
@@ -429,10 +467,12 @@ public class SharpDevice : IDisposable
             }
 
             SetDefaultTargers();
+            if (_rasterState != null)
+                SetRasterizerState(_rasterState);
+            UpdateAllStates();
 
             // End resize
             MustResize = false;
-            InvalidatePipelineStateCache();
             return DxgiDeviceLossKind.None;
         }
         catch (SharpDXException ex)

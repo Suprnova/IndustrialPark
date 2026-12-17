@@ -55,6 +55,8 @@ public class AssetRendererAndTextureBatchTests
         public List<Triangle> CubeTriangles { get; set; }
 
         public List<IRenderableAsset> CalculatedTransformAssets { get; } = [];
+        public List<IAssetRenderAdapter> CalculatedTransformAdapters { get; } = [];
+        public int SetupActionCallCount { get; private set; }
         public Action<IRenderableAsset> OnCalculateTransformation { get; set; }
 
         public void CalculateTransformation(IRenderableAsset asset)
@@ -63,7 +65,17 @@ public class AssetRendererAndTextureBatchTests
             OnCalculateTransformation?.Invoke(asset);
         }
 
+        public void CalculateTransformation(IAssetRenderAdapter adapter)
+        {
+            CalculatedTransformAdapters.Add(adapter);
+        }
+
         public void SetupAsset(ISetupableAsset asset) { }
+
+        public void SetupAsset(Action<SharpRenderer> setupAction)
+        {
+            SetupActionCallCount++;
+        }
     }
 
     private sealed class FakeArchiveSession : IArchiveSession
@@ -725,5 +737,170 @@ public class AssetRendererAndTextureBatchTests
             Assert.Null(minfAdapter.GetRenderWareModelFile(assetRenderer));
         }
         Assert.Equal(lookups0 + 4, assetRenderer.ModelAdapterLookupCount);
+    }
+
+    [Fact]
+    public void AssetRenderer_RegisterSubscriptions_UnsubscribesPropertyChangedOnRemovalAndAvoidsDuplicateRuns()
+    {
+        var renderContext = new FakeRenderContext();
+        var assetRenderer = new AssetRenderer(renderContext);
+        var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UnixEpoch, "1970-01-01", false, false, false);
+        var layer = archive.AddLayer(LayerType.Default);
+        assetRenderer.RegisterSubscriptions(archive);
+
+        // 1. Render-only asset (AssetCAM): PropertyChanged recalculates transform once while active, zero after removal.
+        var cam = new AssetCAM("SUB_CAM", Vector3.Zero, AssetTemplate.Camera) { assetID = 0x8101u };
+        archive.AddNewAsset(cam, layer);
+        Assert.Single(renderContext.CalculatedTransformAdapters);
+        Assert.True(assetRenderer.TryGetRenderAdapter(cam.assetID, out _));
+
+        cam.InvokePropertyChanged(false);
+        Assert.Equal(2, renderContext.CalculatedTransformAdapters.Count);
+
+        archive.RemoveAsset(cam.assetID);
+        Assert.False(assetRenderer.TryGetRenderAdapter(cam.assetID, out _));
+
+        // Firing PropertyChanged on the removed asset must be completely silent (no transform run, no zombie re-add).
+        cam.InvokePropertyChanged(false);
+        Assert.Equal(2, renderContext.CalculatedTransformAdapters.Count);
+        Assert.False(assetRenderer.TryGetRenderAdapter(cam.assetID, out _));
+
+        // 2. Setupable render asset (AssetWIRE): PropertyChanged must not run duplicate CalculateTransformation calls,
+        //    and after removal must neither run Setup nor zombie re-register the adapter.
+        var wire = (AssetWIRE)RuntimeHelpers.GetUninitializedObject(typeof(AssetWIRE));
+        wire.assetID = 0x8102u;
+        wire.assetName = "SUB_WIRE";
+        wire.assetType = AssetType.Wireframe;
+
+        renderContext.CalculatedTransformAdapters.Clear();
+        int setupBefore = renderContext.SetupActionCallCount;
+
+        archive.AddNewAsset(wire, layer);
+        Assert.Equal(setupBefore + 1, renderContext.SetupActionCallCount);
+        Assert.Single(renderContext.CalculatedTransformAdapters);
+        Assert.True(assetRenderer.TryGetRenderAdapter(wire.assetID, out _));
+
+        // Single PropertyChanged should run Setup once and CalculateTransformation once (not twice).
+        wire.InvokePropertyChanged(true);
+        Assert.Equal(setupBefore + 2, renderContext.SetupActionCallCount);
+        Assert.Equal(2, renderContext.CalculatedTransformAdapters.Count);
+
+        archive.RemoveAsset(wire.assetID);
+        Assert.False(assetRenderer.TryGetRenderAdapter(wire.assetID, out _));
+
+        // Firing PropertyChanged after removal must NOT re-add the removed asset or invoke Setup/CalculateTransformation.
+        wire.InvokePropertyChanged(true);
+        Assert.Equal(setupBefore + 2, renderContext.SetupActionCallCount);
+        Assert.Equal(2, renderContext.CalculatedTransformAdapters.Count);
+        Assert.False(assetRenderer.TryGetRenderAdapter(wire.assetID, out _));
+    }
+
+    [Fact]
+    public void TextureReplacementBatch_Resolve_HandlesChainsAndBreaksCyclesDeterministically()
+    {
+        var batch = new TextureReplacementBatch<object>();
+        var texA = new object();
+        var texB = new object();
+        var texC = new object();
+        var texD = new object();
+
+        // Acyclic chain: A -> B -> C
+        batch.Record("t1", texA, texB);
+        batch.Record("t2", texB, texC);
+        Assert.Same(texC, batch.Resolve(texA, out bool acyclicCycle));
+        Assert.False(acyclicCycle);
+        Assert.Same(texD, batch.Resolve(texD, out bool unmappedCycle));
+        Assert.False(unmappedCycle);
+
+        // 2-cycle: A -> B, B -> A
+        batch.Clear();
+        batch.Record("tex_a", texA, texB);
+        batch.Record("tex_b", texB, texA);
+        object resolvedA = batch.Resolve(texA, out bool cycleA);
+        Assert.True(cycleA);
+        Assert.NotNull(resolvedA);
+        object resolvedB = batch.Resolve(texB, out bool cycleB);
+        Assert.True(cycleB);
+        Assert.NotNull(resolvedB);
+
+        // Lasso cycle: A -> B -> C -> B
+        batch.Clear();
+        batch.Record("l1", texA, texB);
+        batch.Record("l2", texB, texC);
+        batch.Record("l3", texC, texB);
+        object resolvedLasso = batch.Resolve(texA, out bool lassoCycle);
+        Assert.True(lassoCycle);
+        Assert.NotNull(resolvedLasso);
+    }
+
+    [Fact]
+    public void TextureManager_BatchedCyclicReplacements_TerminateAndResolveAuthoritativeTextures()
+    {
+        using var whiteDefault = new FakeShaderResourceView(950);
+        using var texA = new FakeShaderResourceView(951);
+        using var texB = new FakeShaderResourceView(952);
+
+        var renderContext = new FakeRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(renderContext, () => []);
+
+        var subsetA = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "tex_a");
+        var subsetB = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "tex_b");
+        var meshA = CreateMeshWithSubSet(subsetA);
+        var meshB = CreateMeshWithSubSet(subsetB);
+        renderContext.TrackedMeshes.Add(meshA);
+        renderContext.TrackedMeshes.Add(meshB);
+
+        try
+        {
+            manager.ReplaceTexture("tex_a", texA);
+            manager.ReplaceTexture("tex_b", texB);
+            Assert.Same(texA, subsetA.DiffuseMap);
+            Assert.Same(texB, subsetB.DiffuseMap);
+
+            // Swap A <-> B inside a single batch creates a pendingReplacements cycle (texA -> texB -> texA).
+            manager.BeginTextureUpdates();
+            manager.ReplaceTexture("tex_a", texB);
+            manager.ReplaceTexture("tex_b", texA);
+            manager.EndTextureUpdates();
+
+            Assert.Same(texB, subsetA.DiffuseMap);
+            Assert.Same(texA, subsetB.DiffuseMap);
+            Assert.False(texA.IsDisposed);
+            Assert.False(texB.IsDisposed);
+        }
+        finally
+        {
+            renderContext.TrackedMeshes.Remove(meshA);
+            renderContext.TrackedMeshes.Remove(meshB);
+        }
+    }
+
+    [Fact]
+    public void TextureManager_SetTextureForAnimation_HandlesNullNewMapNameWithoutThrowing()
+    {
+        using var whiteDefault = new FakeShaderResourceView(960);
+        using var initialTex = new FakeShaderResourceView(961);
+
+        var renderContext = new FakeRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(renderContext, () => []);
+
+        var subset = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "anim_base");
+        var mesh = CreateMeshWithSubSet(subset);
+        renderContext.TrackedMeshes.Add(mesh);
+
+        try
+        {
+            manager.ReplaceTexture("anim_base", initialTex);
+            Assert.Same(initialTex, subset.DiffuseMap);
+
+            // Passing null newMapName must not throw ArgumentNullException and must fall back to WhiteDefault.
+            manager.SetTextureForAnimation("anim_base", null);
+            Assert.Null(subset.AnimatedTextureName);
+            Assert.Same(whiteDefault, subset.DiffuseMap);
+        }
+        finally
+        {
+            renderContext.TrackedMeshes.Remove(mesh);
+        }
     }
 }

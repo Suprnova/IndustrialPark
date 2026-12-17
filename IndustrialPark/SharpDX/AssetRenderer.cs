@@ -123,8 +123,11 @@ public class AssetRenderer : IGpuResourceOwner
             return;
         }
 
+        IAssetRenderAdapter replaced = null;
         lock (renderAdapters)
         {
+            if (renderAdapters.TryGetValue(adapter.AssetID, out var existing) && !ReferenceEquals(existing, adapter))
+                replaced = existing;
             renderAdapters[adapter.AssetID] = adapter;
             renderAdaptersDirty = true;
             Interlocked.Increment(ref renderAdaptersVersion);
@@ -148,6 +151,9 @@ public class AssetRenderer : IGpuResourceOwner
                 renderableAssetsDirty = true;
             }
         }
+
+        if (replaced is IGpuResourceOwner replacedGpuOwner)
+            replacedGpuOwner.ReleaseGpuResources();
     }
 
     public void RemoveRenderAdapter(uint assetID)
@@ -176,6 +182,9 @@ public class AssetRenderer : IGpuResourceOwner
                     renderableAssetsDirty = true;
             }
         }
+
+        if (removed is IGpuResourceOwner gpuOwner)
+            gpuOwner.ReleaseGpuResources();
     }
 
     public bool TryGetRenderAdapter(uint assetID, out IAssetRenderAdapter adapter)
@@ -443,9 +452,10 @@ public class AssetRenderer : IGpuResourceOwner
 
     private void RemoveJsp(AssetJSP jsp)
     {
+        JspRenderAdapter removedJspAdapter = null;
         lock (jspRenderAdapters)
         {
-            if (jspRenderAdapters.Remove(jsp.assetID))
+            if (jspRenderAdapters.Remove(jsp.assetID, out removedJspAdapter))
                 Interlocked.Increment(ref renderAdaptersVersion);
         }
 
@@ -457,6 +467,9 @@ public class AssetRenderer : IGpuResourceOwner
                 renderableJSPsDirty = true;
             }
         }
+
+        if (removedJspAdapter is IGpuResourceOwner gpuOwner)
+            gpuOwner.ReleaseGpuResources();
     }
 
     private IAssetRenderAdapter[] GetRenderAdaptersArray()
@@ -1039,15 +1052,24 @@ public class AssetRenderer : IGpuResourceOwner
             var setupAction = adapterFactory.CreateSetupAction(host);
             var sceneDescriptor = adapterFactory.CreateSceneDescriptor(host);
 
+            Action previousUnsubscribe = null;
+            lock (propertyUnsubscribers)
+                propertyUnsubscribers.Remove(host.AssetID, out previousUnsubscribe);
+            previousUnsubscribe?.Invoke();
+
             Action<bool> propertyChangedHandler = null;
             if (renderAdapter != null || setupAction != null)
             {
                 propertyChangedHandler = _ =>
                 {
-                    if (renderAdapter != null)
-                        renderContext?.CalculateTransformation(renderAdapter);
                     if (setupAction != null)
+                    {
                         SetupHostAdapter(host, setupAction, renderAdapter, pickAdapter, modelAdapter);
+                    }
+                    else if (renderAdapter != null)
+                    {
+                        renderContext?.CalculateTransformation(renderAdapter);
+                    }
                 };
 
                 if (host.IsEvilHopBacked)

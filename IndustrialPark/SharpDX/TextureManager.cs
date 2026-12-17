@@ -10,6 +10,62 @@ using System.Diagnostics;
 
 namespace IndustrialPark;
 
+internal sealed class TextureReplacementBatch<TTexture> where TTexture : class
+{
+    private readonly Dictionary<TTexture, TTexture> replacements = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<string> pendingNames = new();
+
+    public bool HasPendingNames => pendingNames.Count > 0;
+
+    public void Record(string textureName, TTexture oldTexture, TTexture newTexture)
+    {
+        if (textureName != null)
+            pendingNames.Add(textureName);
+        if (oldTexture != null && !ReferenceEquals(oldTexture, newTexture))
+            replacements[oldTexture] = newTexture;
+    }
+
+    public bool ContainsPendingName(string textureName) =>
+        textureName != null && pendingNames.Contains(textureName);
+
+    public TTexture Resolve(TTexture texture) =>
+        Resolve(texture, out _);
+
+    public TTexture Resolve(TTexture texture, out bool cycleDetected)
+    {
+        cycleDetected = false;
+        if (texture == null || replacements.Count == 0 || !replacements.TryGetValue(texture, out var next))
+            return texture;
+
+        if (next == null || !replacements.ContainsKey(next))
+            return next;
+
+        var visited = new HashSet<TTexture>(ReferenceEqualityComparer.Instance) { texture };
+        var current = texture;
+        while (current != null && replacements.TryGetValue(current, out next))
+        {
+            if (next == null)
+                return null;
+
+            if (!visited.Add(next))
+            {
+                cycleDetected = true;
+                return current;
+            }
+
+            current = next;
+        }
+
+        return current;
+    }
+
+    public void Clear()
+    {
+        replacements.Clear();
+        pendingNames.Clear();
+    }
+}
+
 public class TextureManager : ITextureProvider, IGpuResourceOwner
 {
     private IRenderContext renderContext;
@@ -19,8 +75,7 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
     private readonly Dictionary<uint, List<string>> textureNamesByHash = new();
     private readonly HashSet<ShaderResourceView> retiredTextures = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<ShaderResourceView> activeTexturesScratch = new(ReferenceEqualityComparer.Instance);
-    private readonly Dictionary<ShaderResourceView, ShaderResourceView> pendingReplacements = new(ReferenceEqualityComparer.Instance);
-    private readonly HashSet<string> pendingNames = new();
+    private readonly TextureReplacementBatch<ShaderResourceView> pendingBatch = new();
     private bool hasPendingRemovals;
     private int updateDepth;
 
@@ -130,8 +185,7 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
 
         Textures.Clear();
         textureNamesByHash.Clear();
-        pendingReplacements.Clear();
-        pendingNames.Clear();
+        pendingBatch.Clear();
         hasPendingRemovals = false;
         updateDepth = 0;
 
@@ -273,8 +327,7 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
                     }
 
         DisposeRetiredTextures();
-        pendingReplacements.Clear();
-        pendingNames.Clear();
+        pendingBatch.Clear();
         hasPendingRemovals = false;
     }
 
@@ -288,9 +341,7 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
         AddTextureNameToHashIndex(textureName);
         if (updateDepth != 0)
         {
-            pendingNames.Add(textureName);
-            if (oldTexture != null && oldTexture != texture)
-                pendingReplacements[oldTexture] = texture;
+            pendingBatch.Record(textureName, oldTexture, texture);
             return;
         }
 
@@ -329,6 +380,25 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
         DisposeRetiredTextures();
     }
 
+    private ShaderResourceView ResolvePendingTexture(
+        ShaderResourceView current,
+        string textureName,
+        ShaderResourceView fallbackMatch,
+        bool matchNull)
+    {
+        var resolved = pendingBatch.Resolve(current, out bool cycleDetected);
+        if (textureName != null && pendingBatch.ContainsPendingName(textureName))
+        {
+            bool shouldLookupByName = cycleDetected
+                || (fallbackMatch != null && ReferenceEquals(resolved, fallbackMatch))
+                || (matchNull && resolved == null);
+            if (shouldLookupByName && TryGetTexture(textureName, out var active))
+                return active;
+        }
+
+        return resolved;
+    }
+
     private void ApplyPendingTextures()
     {
         if (hasPendingRemovals)
@@ -338,7 +408,7 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
             return;
         }
 
-        if (pendingNames.Count == 0)
+        if (!pendingBatch.HasPendingNames)
             return;
 
         ShaderResourceView whiteDefault = DefaultWhiteTexture;
@@ -350,52 +420,24 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
                     {
                         if (sub == null)
                             continue;
-                        var texture = sub.DiffuseMap;
-                        while (texture != null && pendingReplacements.TryGetValue(texture, out var replacement))
-                            texture = replacement;
+
                         string name = sub.AnimatedTextureName ?? sub.DiffuseMapName;
-                        if (texture == whiteDefault && name != null &&
-                            pendingNames.Contains(name) && TryGetTexture(name, out var added))
-                            texture = added;
-                        sub.DiffuseMap = texture;
+                        sub.DiffuseMap = ResolvePendingTexture(sub.DiffuseMap, name, whiteDefault, matchNull: false);
 
                         if (sub.LightmapName != null)
-                        {
-                            var lightmap = sub.Lightmap;
-                            while (lightmap != null && pendingReplacements.TryGetValue(lightmap, out var replacement))
-                                lightmap = replacement;
-                            if ((lightmap == whiteDefault || lightmap == null) &&
-                                pendingNames.Contains(sub.LightmapName) && TryGetTexture(sub.LightmapName, out var addedLightmap))
-                                lightmap = addedLightmap;
-                            sub.Lightmap = lightmap;
-                        }
+                            sub.Lightmap = ResolvePendingTexture(sub.Lightmap, sub.LightmapName, whiteDefault, matchNull: true);
 
                         string dualName = sub.DualTextureEffect?.Texture?.DiffuseTextureName;
                         if (dualName != null)
-                        {
-                            var dualTex = sub.DualTextureMap;
-                            while (dualTex != null && pendingReplacements.TryGetValue(dualTex, out var replacement))
-                                dualTex = replacement;
-                            if (dualTex == null && pendingNames.Contains(dualName) && TryGetTexture(dualName, out var addedDual))
-                                dualTex = addedDual;
-                            sub.DualTextureMap = dualTex;
-                        }
+                            sub.DualTextureMap = ResolvePendingTexture(sub.DualTextureMap, dualName, fallbackMatch: null, matchNull: true);
 
                         string jspDualName = sub.JspDualTextureEffect?.Texture?.DiffuseTextureName;
                         if (jspDualName != null)
-                        {
-                            var jspDualTex = sub.JspDualTextureMap;
-                            while (jspDualTex != null && pendingReplacements.TryGetValue(jspDualTex, out var replacement))
-                                jspDualTex = replacement;
-                            if (jspDualTex == null && pendingNames.Contains(jspDualName) && TryGetTexture(jspDualName, out var addedJspDual))
-                                jspDualTex = addedJspDual;
-                            sub.JspDualTextureMap = jspDualTex;
-                        }
+                            sub.JspDualTextureMap = ResolvePendingTexture(sub.JspDualTextureMap, jspDualName, fallbackMatch: null, matchNull: true);
                     }
 
         DisposeRetiredTextures();
-        pendingReplacements.Clear();
-        pendingNames.Clear();
+        pendingBatch.Clear();
     }
 
     private void RetireTexture(ShaderResourceView texture)
@@ -433,7 +475,7 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
 
     public void SetTextureForAnimation(string diffuseMapName, string newMapName)
     {
-        ShaderResourceView texture = Textures.TryGetValue(newMapName, out ShaderResourceView foundTexture) && !foundTexture.IsDisposed
+        ShaderResourceView texture = TryGetTexture(newMapName, out ShaderResourceView foundTexture)
             ? foundTexture
             : DefaultWhiteTexture;
 
