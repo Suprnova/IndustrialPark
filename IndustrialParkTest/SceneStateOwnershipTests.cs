@@ -112,7 +112,6 @@ public class SceneStateOwnershipTests
         var asset = (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
         asset.assetID = assetId;
         asset.assetType = assetType;
-        asset.game = GameVersion.BFBB;
         asset.assetName = $"TEST_{assetId:X8}";
         return asset;
     }
@@ -161,7 +160,6 @@ public class SceneStateOwnershipTests
         var piptA = new AssetPIPT("PIPT_A")
         {
             assetID = 0x1101u,
-            game = GameVersion.BFBB,
             Entries =
             [
                 CreateLegacyPipeInfo(model1.AssetID, BlendFactorType.SourceAlpha, BlendFactorType.InverseSourceAlpha),
@@ -171,7 +169,6 @@ public class SceneStateOwnershipTests
         var piptB = new AssetPIPT("PIPT_B")
         {
             assetID = 0x1102u,
-            game = GameVersion.BFBB,
             Entries =
             [
                 CreateLegacyPipeInfo(model2.AssetID, BlendFactorType.DestinationColor, BlendFactorType.Zero),
@@ -404,7 +401,6 @@ public class SceneStateOwnershipTests
         var lodtA = new AssetLODT("LODT_A")
         {
             assetID = 0x3101u,
-            game = GameVersion.BFBB,
             Entries =
             [
                 new EntryLODT(GameVersion.BFBB) { BaseModel = sharedModel, MaxDistance = 110f },
@@ -414,7 +410,6 @@ public class SceneStateOwnershipTests
         var lodtB = new AssetLODT("LODT_B")
         {
             assetID = 0x3102u,
-            game = GameVersion.BFBB,
             Entries =
             [
                 new EntryLODT(GameVersion.BFBB) { BaseModel = sharedModel, MaxDistance = 330f },
@@ -645,13 +640,11 @@ public class SceneStateOwnershipTests
         var lodtA = new AssetLODT("DUP_LODT_A")
         {
             assetID = duplicateLodtId,
-            game = GameVersion.BFBB,
             Entries = [new EntryLODT(GameVersion.BFBB) { BaseModel = modelA, MaxDistance = 150f }]
         };
         var lodtB = new AssetLODT("DUP_LODT_B")
         {
             assetID = duplicateLodtId,
-            game = GameVersion.BFBB,
             Entries = [new EntryLODT(GameVersion.BFBB) { BaseModel = modelB, MaxDistance = 250f }]
         };
 
