@@ -218,7 +218,7 @@ namespace IndustrialPark.Randomizer
             return result;
         }
 
-        private bool MutateHost<TEvil, TLegacy>(
+        private bool TryMutateHost<TEvil, TLegacy>(
             AssetHost host,
             Func<TEvil, bool> mutateEvil,
             Func<TLegacy, bool> mutateLegacy = null)
@@ -247,7 +247,7 @@ namespace IndustrialPark.Randomizer
             Action<TLegacy> mutateLegacy = null)
             where TEvil : EvilAsset
             where TLegacy : IndustrialPark.Assets.Asset =>
-            MutateHost<TEvil, TLegacy>(
+            TryMutateHost<TEvil, TLegacy>(
                 host,
                 evil => { mutateEvil(evil); return true; },
                 mutateLegacy != null ? legacy => { mutateLegacy(legacy); return true; } : null);
@@ -3407,7 +3407,7 @@ namespace IndustrialPark.Randomizer
             if (!TryGetHost(assetID, out var host))
                 return;
 
-            MutateHost<TextAsset, AssetTEXT>(
+            TryMutateHost<TextAsset, AssetTEXT>(
                 host,
                 text =>
                 {
@@ -3438,7 +3438,7 @@ namespace IndustrialPark.Randomizer
             if (!TryGetHost(assetID, out var host))
                 return;
 
-            MutateHost<EvilBaseAsset, LegacyBaseAsset>(
+            TryMutateHost<EvilBaseAsset, LegacyBaseAsset>(
                 host,
                 evilBase =>
                 {
@@ -4100,7 +4100,7 @@ namespace IndustrialPark.Randomizer
             if (scoobyBoot)
             {
                 var pool = new List<(SoundInfoAsset.SoundHeader Header, byte[] Data)>();
-                var targetIndices = new List<int>();
+                var targets = new List<(int Index, uint OriginalId)>();
 
                 for (int i = 0; i < sndi.Streams.Count; i++)
                 {
@@ -4109,13 +4109,12 @@ namespace IndustrialPark.Randomizer
                     if (!soundHost.AssetName.Contains("thera"))
                     {
                         pool.Add((sndi.Streams[i], ReadSoundPayload(soundId)));
-                        targetIndices.Add(i);
+                        targets.Add((i, soundId));
                     }
                 }
 
-                foreach (int i in targetIndices)
+                foreach (var (i, originalId) in targets)
                 {
-                    uint originalId = sndi.Streams[i].SoundAssetId.Value;
                     int index = random.Next(0, pool.Count);
                     var (pickedHeader, pickedData) = pool[index];
                     pool.RemoveAt(index);
@@ -4129,16 +4128,26 @@ namespace IndustrialPark.Randomizer
             {
                 var pool = new List<(SoundInfoAsset.SoundHeader Header, byte[] Data)>(
                     sndi.Effects.Count + sndi.Streams.Count);
-
-                foreach (var entry in sndi.Effects)
-                    pool.Add((entry, ReadSoundPayload(entry.SoundAssetId.Value)));
-
-                foreach (var entry in sndi.Streams)
-                    pool.Add((entry, ReadSoundPayload(entry.SoundAssetId.Value)));
+                var originalEffectIds = new uint[sndi.Effects.Count];
+                var originalStreamIds = new uint[sndi.Streams.Count];
 
                 for (int i = 0; i < sndi.Effects.Count; i++)
                 {
-                    uint originalId = sndi.Effects[i].SoundAssetId.Value;
+                    uint id = sndi.Effects[i].SoundAssetId.Value;
+                    originalEffectIds[i] = id;
+                    pool.Add((sndi.Effects[i], ReadSoundPayload(id)));
+                }
+
+                for (int i = 0; i < sndi.Streams.Count; i++)
+                {
+                    uint id = sndi.Streams[i].SoundAssetId.Value;
+                    originalStreamIds[i] = id;
+                    pool.Add((sndi.Streams[i], ReadSoundPayload(id)));
+                }
+
+                for (int i = 0; i < originalEffectIds.Length; i++)
+                {
+                    uint originalId = originalEffectIds[i];
                     int index = random.Next(0, pool.Count);
                     var (pickedHeader, pickedData) = pool[index];
                     pool.RemoveAt(index);
@@ -4150,9 +4159,9 @@ namespace IndustrialPark.Randomizer
 
                 if (Platform != Platform.PlayStation2)
                 {
-                    for (int i = 0; i < sndi.Streams.Count; i++)
+                    for (int i = 0; i < originalStreamIds.Length; i++)
                     {
-                        uint originalId = sndi.Streams[i].SoundAssetId.Value;
+                        uint originalId = originalStreamIds[i];
                         int index = random.Next(0, pool.Count);
                         var (pickedHeader, pickedData) = pool[index];
                         pool.RemoveAt(index);
@@ -4166,7 +4175,7 @@ namespace IndustrialPark.Randomizer
             else
             {
                 var effectPool = new List<(SoundInfoAsset.SoundHeader Header, byte[] Data)>();
-                var effectTargetIndices = new List<int>();
+                var effectTargets = new List<(int Index, uint OriginalId)>();
 
                 if (limited)
                 {
@@ -4185,7 +4194,7 @@ namespace IndustrialPark.Randomizer
                         if (idx >= 0)
                         {
                             effectPool.Add((sndi.Effects[idx], ReadSoundPayload(targetId)));
-                            effectTargetIndices.Add(idx);
+                            effectTargets.Add((idx, targetId));
                         }
                     }
                 }
@@ -4193,14 +4202,14 @@ namespace IndustrialPark.Randomizer
                 {
                     for (int i = 0; i < sndi.Effects.Count; i++)
                     {
-                        effectPool.Add((sndi.Effects[i], ReadSoundPayload(sndi.Effects[i].SoundAssetId.Value)));
-                        effectTargetIndices.Add(i);
+                        uint id = sndi.Effects[i].SoundAssetId.Value;
+                        effectPool.Add((sndi.Effects[i], ReadSoundPayload(id)));
+                        effectTargets.Add((i, id));
                     }
                 }
 
-                foreach (int i in effectTargetIndices)
+                foreach (var (i, originalId) in effectTargets)
                 {
-                    uint originalId = sndi.Effects[i].SoundAssetId.Value;
                     int index = random.Next(0, effectPool.Count);
                     var (pickedHeader, pickedData) = effectPool[index];
                     effectPool.RemoveAt(index);
@@ -4213,12 +4222,17 @@ namespace IndustrialPark.Randomizer
                 if (!limited)
                 {
                     var streamPool = new List<(SoundInfoAsset.SoundHeader Header, byte[] Data)>(sndi.Streams.Count);
-                    foreach (var entry in sndi.Streams)
-                        streamPool.Add((entry, ReadSoundPayload(entry.SoundAssetId.Value)));
-
+                    var originalStreamIds = new uint[sndi.Streams.Count];
                     for (int i = 0; i < sndi.Streams.Count; i++)
                     {
-                        uint originalId = sndi.Streams[i].SoundAssetId.Value;
+                        uint id = sndi.Streams[i].SoundAssetId.Value;
+                        originalStreamIds[i] = id;
+                        streamPool.Add((sndi.Streams[i], ReadSoundPayload(id)));
+                    }
+
+                    for (int i = 0; i < originalStreamIds.Length; i++)
+                    {
+                        uint originalId = originalStreamIds[i];
                         int index = random.Next(0, streamPool.Count);
                         var (pickedHeader, pickedData) = streamPool[index];
                         streamPool.RemoveAt(index);

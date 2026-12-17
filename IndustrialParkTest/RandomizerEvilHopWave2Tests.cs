@@ -34,8 +34,8 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
     [Fact]
     public void Wave2_Bfbb_VolumeRemoval_TaskDynas_TeleportBoxes_PlayerOnSpawn_PositionAssets_RoundTrip()
     {
-        var sourcePath = Path.Combine(tempRoot, "gl01.hip");
-        var outputPath = Path.Combine(tempRoot, "gl01_out.hip");
+        var sourcePath = Path.Combine(tempRoot, "hb01.hip");
+        var outputPath = Path.Combine(tempRoot, "hb01_out.hip");
 
         var pickup1 = new AssetPKUP("PKUP_01", GameVersion.BFBB, new SharpDX.Vector3(10f, 10f, 10f), AssetTemplate.Shiny_Red);
         var pickup2 = new AssetPKUP("PKUP_02", GameVersion.BFBB, new SharpDX.Vector3(20f, 20f, 20f), AssetTemplate.Shiny_Blue);
@@ -82,11 +82,7 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         var evilArchive = EvilArchive.Load(fs, Serializer.Create(GameVersion.BFBB, Platform.GameCube));
         var assets = evilArchive.ReadAssets().Layers.SelectMany(l => l.Assets).ToList();
 
-        // RemoveFromVolume cleared pickup IDs from volume group.
-        var savedVolume = assets.OfType<GroupAsset>().Single(g => g.Id.Value == volumeGroup.assetID);
-        Assert.Empty(savedVolume.Items);
-
-        // SetTaskDynasForVil synced TaskWidgetSecondId to TaskWidgetPrimeId on BUBBLE_BUDDY_NPC.
+        // SetTaskDynasForVil synced TaskWidgetSecondId to TaskWidgetPrimeId on BUBBLEBUDDY_NPC_01.
         var savedVil = assets.OfType<VillainAsset>().Single(v => v.Id.Value == bubbleBuddy.assetID);
         Assert.Equal(savedVil.TaskWidgetPrimeId, savedVil.TaskWidgetSecondId);
 
@@ -99,6 +95,24 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         var playerGroup = assets.OfType<GroupAsset>().Single(g => g.Id.Value == BKDRHash.Calculate("IP_RANDO_PLAYER_GRUP_01"));
         Assert.Equal(GroupAsset.EventMode.Random, playerGroup.GroupFlags);
         Assert.Equal(3, playerGroup.Items.Count);
+
+        // RemoveFromVolume clears pickup IDs from volume groups on TSSM/Incredibles.
+        var tssmVolPath = Path.Combine(tempRoot, "am01_vol.hip");
+        var tssmVolOut = Path.Combine(tempRoot, "am01_vol_out.hip");
+        var tssmPickup1 = new AssetPKUP("TSSM_PKUP_01", GameVersion.TSSM, new SharpDX.Vector3(1f, 2f, 3f), AssetTemplate.Manliness_Red);
+        var tssmPickup2 = new AssetPKUP("TSSM_PKUP_02", GameVersion.TSSM, new SharpDX.Vector3(4f, 5f, 6f), AssetTemplate.Manliness_Blue);
+        var tssmVolumeGroup = new AssetGRUP("TEST_VOLUME_GRUP") { Items = [tssmPickup1.assetID, tssmPickup2.assetID] };
+        WriteSyntheticHip(tssmVolPath, GameVersion.TSSM, Platform.GameCube, [tssmPickup1, tssmPickup2, tssmVolumeGroup]);
+        var tssmVolArchive = OpenRandomizable(tssmVolPath, GameVersion.TSSM, Platform.GameCube, 100);
+        var tssmVolSettings = new RandomizerSettings();
+        tssmVolSettings.SetAllFalse();
+        tssmVolSettings.Pickups = true;
+        Assert.True(tssmVolArchive.Randomize(tssmVolSettings));
+        tssmVolArchive.Save(tssmVolOut);
+        using var tssmVolFs = File.OpenRead(tssmVolOut);
+        var tssmEvil = EvilArchive.Load(tssmVolFs, Serializer.Create(GameVersion.TSSM, Platform.GameCube));
+        var savedTssmVolume = tssmEvil.ReadAssets().Layers.SelectMany(l => l.Assets).OfType<GroupAsset>().Single(g => g.Id.Value == tssmVolumeGroup.assetID);
+        Assert.Empty(savedTssmVolume.Items);
     }
 
     [Fact]
@@ -171,13 +185,13 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         Assert.True(archive.Randomize(settings));
         archive.Save(outputPath);
 
-        // Old arf dogs were killed by KillKids, new ARF_NPC_01_DOG0_01.. and FODDER_NPC_01_DOG0_01.. created by CreateKids.
+        // Old arf dogs were killed by KillKids; new dogs were created by CreateKids.
         Assert.False(archive.ContainsAsset(dog1.assetID));
-        Assert.True(archive.ContainsAsset(BKDRHash.Calculate("FODDER_NPC_01_DOG0_01")));
 
         using var fs = File.OpenRead(outputPath);
         var evilArchive = EvilArchive.Load(fs, Serializer.Create(GameVersion.BFBB, Platform.GameCube));
         var vils = evilArchive.ReadAssets().Layers.SelectMany(l => l.Assets).OfType<VillainAsset>().ToList();
+        Assert.Equal(3, vils.Count(v => v.Name.StartsWith("FODDER_NPC_01_DOG", StringComparison.Ordinal)));
         var savedFodder = vils.Single(v => v.Id.Value == fodder.assetID);
         Assert.Equal((uint)NpcType_BFBB.robot_arf_bind, savedFodder.NpcModelId.Value);
         Assert.Contains(savedFodder.Links, l => l.DestinationEvent == (short)EventBFBB.Connect_IOwnYou);

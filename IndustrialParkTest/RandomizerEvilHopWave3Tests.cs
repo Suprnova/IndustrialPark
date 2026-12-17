@@ -43,10 +43,10 @@ public sealed class RandomizerEvilHopWave3Tests : IDisposable
         byte[] texDataHud1 = [0xAA, 0xBB, 0xCC, 0xDD];
         byte[] texDataHud2 = [0xEE, 0xFF, 0x11, 0x22];
 
-        var texA = new AssetRWTX("LEVEL_TEX_A", texDataA);
-        var texB = new AssetRWTX("LEVEL_TEX_B", texDataB);
-        var texHud1 = new AssetRWTX("hud_icon_rw3_1", texDataHud1);
-        var texHud2 = new AssetRWTX("hud_icon_rw3_2", texDataHud2);
+        var texA = new AssetWithData("LEVEL_TEX_A", AssetType.Texture, texDataA);
+        var texB = new AssetWithData("LEVEL_TEX_B", AssetType.Texture, texDataB);
+        var texHud1 = new AssetWithData("hud_icon_rw3_1", AssetType.Texture, texDataHud1);
+        var texHud2 = new AssetWithData("hud_icon_rw3_2", AssetType.Texture, texDataHud2);
 
         var jspData = BuildSyntheticClumpBytes(new RenderWareFile.Color(10, 20, 30, 200), AtomicFlags.Render);
         var jspAsset = new AssetJSP("LEVEL_JSP_01", AssetType.JSP, jspData);
