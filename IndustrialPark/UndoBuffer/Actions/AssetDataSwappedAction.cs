@@ -5,6 +5,7 @@ namespace IndustrialPark.Undo;
 public class AssetDataSwappedAction : IReversibleAction
 {
     private readonly Archives.Archive Archive;
+    internal Archives.Archive TargetArchive => Archive;
     public readonly uint AssetID;
     public readonly string AssetName;
     public byte[] PreviousData;

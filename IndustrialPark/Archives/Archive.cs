@@ -12,6 +12,7 @@ public class Archive
     protected readonly ArchiveSession session;
     protected readonly AssetRepository assetRepository;
     protected readonly LayerRepository layerRepository;
+    internal bool OwnsRepository(AssetRepository repository) => ReferenceEquals(assetRepository, repository);
 
     public readonly ArchiveSubscriber Subscriber;
     public readonly ArchiveTransformer Transformer;

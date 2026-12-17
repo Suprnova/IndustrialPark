@@ -62,12 +62,21 @@ public class AssetEditorManager
         if (!IsAssetDataSwap(archive, host))
             return false;
 
-        var editor = internalEditors.FirstOrDefault(e => e.IsForArchive(archive) && e.GetAssetID() == host.AssetID);
-        if (editor == null)
-            return false;
+        bool rebound = false;
+        var editor = internalEditors.FirstOrDefault(e => !e.IsDisposed && !e.Disposing && e.IsForArchive(archive) && e.GetAssetID() == host.AssetID);
+        if (editor != null)
+        {
+            editor.SetAsset(host);
+            rebound = true;
+        }
 
-        editor.SetAsset(host);
-        return true;
+        foreach (var multiEditor in multiInternalEditors)
+        {
+            if (!multiEditor.IsDisposed && !multiEditor.Disposing && multiEditor.TryRebindAsset(host))
+                rebound = true;
+        }
+
+        return rebound;
     }
 
     public void OpenInternalEditor(uint assetID)

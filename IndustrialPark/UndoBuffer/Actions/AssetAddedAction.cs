@@ -12,6 +12,7 @@ public class AssetAddedAction : IReversibleAction
 
     private readonly ArchiveSession session;
     private readonly AssetRepository assetRepository;
+    internal AssetRepository TargetRepository => assetRepository;
     public AssetRecord Record { get; private set; }
     private readonly bool assetRemoved;
 

@@ -25,15 +25,12 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
         if (propertyGridAsset is AssetReferencePropertyGrid refGrid)
             refGrid.LinkContextProvider = CreateLinkContextProvider(this.assetHosts);
 
-        var descriptors = this.assetHosts
-            .Select(h => DynamicTypeDescriptor.Create((object)h.EvilHopAsset ?? h.LegacyAsset))
-            .ToArray();
-        propertyGridAsset.SelectedObjects = descriptors;
+        propertyGridAsset.SelectedObjects = CreateDescriptors(this.assetHosts);
 
         // Using PropertyGrid with multiple objects is broken with "Categorized" sorting after switching to .NET 10
         propertyGridAsset.PropertySort = PropertySort.CategorizedAlphabetical;
 
-        labelAssetName.Text = string.Join(" | ", this.assetHosts.Select(h => h.AssetName));
+        labelAssetName.Text = FormatTitleLabel(this.assetHosts);
 
         InternalEditor.SelectFirstProperty(propertyGridAsset.SelectedGridItem);
     }
@@ -41,9 +38,52 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
     internal static ILinkContextProvider CreateLinkContextProvider(AssetHost[] assetHosts) =>
         new HostLinkContextProvider(assetHosts);
 
+    internal static bool ReplaceMatchingHosts(AssetHost[] hosts, AssetHost newHost)
+    {
+        if (hosts == null || newHost == null)
+            return false;
+
+        bool replaced = false;
+        for (int i = 0; i < hosts.Length; i++)
+        {
+            if (hosts[i] != null && hosts[i].AssetID == newHost.AssetID && hosts[i].AssetType == newHost.AssetType)
+            {
+                hosts[i] = newHost;
+                replaced = true;
+            }
+        }
+
+        return replaced;
+    }
+
+    internal static object[] CreateDescriptors(AssetHost[] hosts) =>
+        (hosts ?? Array.Empty<AssetHost>())
+            .Select(h => DynamicTypeDescriptor.Create((object)h.EvilHopAsset ?? h.LegacyAsset))
+            .ToArray();
+
+    internal static string FormatTitleLabel(AssetHost[] hosts) =>
+        string.Join(" | ", (hosts ?? Array.Empty<AssetHost>()).Select(h => h.AssetName));
+
     private readonly AssetHost[] assetHosts;
     public AssetHost[] AssetHosts => assetHosts;
     public uint[] AssetIDs => assetHosts.Select(a => a.AssetID).ToArray();
+
+    public bool TryRebindAsset(AssetHost newHost)
+    {
+        if (!ReplaceMatchingHosts(assetHosts, newHost))
+            return false;
+
+        if (IsDisposed || Disposing)
+            return true;
+
+        if (propertyGridAsset is AssetReferencePropertyGrid refGrid)
+            refGrid.LinkContextProvider = CreateLinkContextProvider(assetHosts);
+
+        propertyGridAsset.SelectedObjects = CreateDescriptors(assetHosts);
+        labelAssetName.Text = FormatTitleLabel(assetHosts);
+        RefreshPropertyGrid();
+        return true;
+    }
 
     internal static void NotifyAssetsChanged<TArchive>(
         IEnumerable<AssetHost> hosts,
