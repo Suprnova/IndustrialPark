@@ -89,11 +89,12 @@ public sealed class ScriptEditorForm : OwnerFocusForm
 
         var splitContainer = new SplitContainer
         {
+            Size = new Size(880, 600),
             Dock = DockStyle.Fill,
             Orientation = Orientation.Horizontal,
-            SplitterDistance = 400,
             Panel1MinSize = 100,
-            Panel2MinSize = 100
+            Panel2MinSize = 100,
+            SplitterDistance = 400
         };
         splitContainer.Panel1.Controls.Add(scriptEditor);
         splitContainer.Panel2.Controls.Add(output);
