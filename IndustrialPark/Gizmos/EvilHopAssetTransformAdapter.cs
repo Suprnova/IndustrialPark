@@ -10,6 +10,8 @@ namespace IndustrialPark.Gizmos;
 
 public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
 {
+    private const float MinMovePointArenaRadius = 0.001f;
+
     private readonly AssetHost host;
     private readonly EvilAsset asset;
 
@@ -69,8 +71,8 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
     public bool CanScale => asset switch
     {
         SoundFXAsset sfx => sfx.Positional,
+        MovePointAsset mvpt => mvpt.ArenaRadius > 0f && !AssetMVPT.DrawAllAsPoints,
         EvilHop.Assets.EntityAsset or
-        MovePointAsset or
         DuplicatorAsset or
         EnemySBDynamicAsset or
         RingDynamicAsset => true,
@@ -124,13 +126,20 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
                 case VolumeAsset volu:
                     switch (volu.Shape)
                     {
+                        case VolumeAsset.Bound.Box box:
+                        {
+                            NumVector3 midpoint = (box.Lower + box.Upper) * 0.5f;
+                            NumVector3 delta = num - midpoint;
+                            box.Lower += delta;
+                            box.Upper += delta;
+                            break;
+                        }
                         case VolumeAsset.Bound.Sphere sphere:
                             sphere.Center = num;
                             break;
                         case VolumeAsset.Bound.Cylinder cylinder:
                             cylinder.Center = num;
                             break;
-                        // Box bounds are updated directly via SetBoxAxisBounds
                     }
                     break;
                 case SoundFXAsset sfx:
@@ -243,17 +252,7 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
     public Matrix GetRotationMatrix()
     {
         if (asset is CameraAsset cam)
-        {
-            Vector3 forward = Vector3.Normalize(ToSharp(cam.Forward));
-            Vector3 up = Vector3.Normalize(ToSharp(cam.Up));
-            Vector3 left = Vector3.Normalize(Vector3.Cross(up, forward));
-
-            return new Matrix(
-                left.X, left.Y, left.Z, 0f,
-                up.X, up.Y, up.Z, 0f,
-                forward.X, forward.Y, forward.Z, 0f,
-                0f, 0f, 0f, 1f);
-        }
+            return CameraOrientationMath.GetRotationMatrix(ToSharp(cam.Forward), ToSharp(cam.Up));
 
         if (CanRotate)
         {
@@ -274,10 +273,8 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
         if (asset is not CameraAsset cam)
             return;
 
-        Matrix rotation = Matrix.RotationAxis(Vector3.Normalize(axis), MathUtil.DegreesToRadians(angleDegrees));
-        Vector3 newForward = Vector3.Normalize(Vector3.TransformNormal(forward, rotation));
-        Vector3 newUp = Vector3.Normalize(Vector3.TransformNormal(up, rotation));
-        Vector3 newLeft = Vector3.Normalize(Vector3.Cross(newUp, newForward));
+        if (!CameraOrientationMath.TryApplyRotation(forward, up, axis, angleDegrees, out var newForward, out var newUp, out var newLeft))
+            return;
 
         cam.Forward = ToNumerics(newForward);
         cam.Up = ToNumerics(newUp);
@@ -317,17 +314,18 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
                 case TriggerAsset trig when trig.Kind is TriggerAsset.Shape.Sphere or TriggerAsset.Shape.VSphere:
                 {
                     float currentRadius = trig.TriggerPosition1.X;
-                    float nextRadius = ResolveUniformScaleDelta(currentRadius, value);
+                    float nextRadius = MathF.Max(0f, ResolveUniformScaleDelta(currentRadius, value));
                     trig.TriggerPosition1 = new NumVector3(nextRadius, trig.TriggerPosition1.Y, trig.TriggerPosition1.Z);
-                    trig.Scale = ToNumerics(value);
+                    trig.Scale = new NumVector3(nextRadius, nextRadius, nextRadius);
                     break;
                 }
                 case TriggerAsset trig when trig.Kind == TriggerAsset.Shape.Cylinder:
                 {
                     float currentRadius = trig.TriggerPosition1.X;
-                    float nextRadius = MathF.Abs(value.X - currentRadius) > 1e-6f ? value.X : value.Z;
-                    trig.TriggerPosition1 = new NumVector3(nextRadius, value.Y, trig.TriggerPosition1.Z);
-                    trig.Scale = ToNumerics(value);
+                    float nextRadius = MathF.Max(0f, MathF.Abs(value.X - currentRadius) > 1e-6f ? value.X : value.Z);
+                    float nextHeight = MathF.Max(0f, value.Y);
+                    trig.TriggerPosition1 = new NumVector3(nextRadius, nextHeight, trig.TriggerPosition1.Z);
+                    trig.Scale = new NumVector3(nextRadius, nextHeight, nextRadius);
                     break;
                 }
                 case EvilHop.Assets.EntityAsset e:
@@ -335,15 +333,16 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
                     break;
                 case SoundFXAsset sfx:
                 {
-                    float nextInner = ResolveUniformScaleDelta(sfx.InnerRadius, value);
-                    sfx.OuterRadius += nextInner - sfx.InnerRadius;
+                    float nextInner = MathF.Max(0f, ResolveUniformScaleDelta(sfx.InnerRadius, value));
+                    float appliedDelta = nextInner - sfx.InnerRadius;
+                    sfx.OuterRadius = MathF.Max(0f, sfx.OuterRadius + appliedDelta);
                     sfx.InnerRadius = nextInner;
                     break;
                 }
                 case MovePointAsset mvpt:
                 {
                     if (mvpt.ArenaRadius > 0f && !AssetMVPT.DrawAllAsPoints)
-                        mvpt.ArenaRadius = ResolveUniformScaleDelta(mvpt.ArenaRadius, value);
+                        mvpt.ArenaRadius = MathF.Max(MinMovePointArenaRadius, ResolveUniformScaleDelta(mvpt.ArenaRadius, value));
                     break;
                 }
                 case DuplicatorAsset dupc:
