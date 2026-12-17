@@ -24,6 +24,8 @@ public sealed class ScriptEditorForm : OwnerFocusForm
 
     public ScriptEditorForm()
     {
+        SuspendLayout();
+
         Text = "C# Script Editor";
         StartPosition = FormStartPosition.CenterParent;
         Width = 900;
@@ -37,6 +39,7 @@ public sealed class ScriptEditorForm : OwnerFocusForm
             RowCount = 2,
             Padding = new Padding(6)
         };
+        layout.SuspendLayout();
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
@@ -102,6 +105,8 @@ public sealed class ScriptEditorForm : OwnerFocusForm
         layout.Controls.Add(toolbar, 0, 0);
         layout.Controls.Add(splitContainer, 0, 1);
         Controls.Add(layout);
+        layout.ResumeLayout(false);
+        ResumeLayout(false);
     }
 
     internal const string ScriptPrelude = """

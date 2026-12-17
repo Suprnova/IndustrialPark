@@ -22,7 +22,7 @@ using Xunit;
 
 namespace IndustrialParkTest;
 
-[Collection("Asset editor and tool hardening")]
+[Collection("Asset reference display")]
 public class AssetEditorAndToolHardeningTests
 {
     #region InternalSoundEditor duration guards
