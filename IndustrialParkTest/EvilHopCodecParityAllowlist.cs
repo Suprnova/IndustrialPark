@@ -42,7 +42,7 @@ public sealed record DynamicKindDivergence(
 }
 
 /// <summary>
-/// Explicit, audited allowlist of known divergences between EvilHop v0.6.0 and legacy IndustrialPark codecs.
+/// Explicit, audited allowlist of known divergences between EvilHop v0.7.0 and legacy IndustrialPark codecs.
 /// Every entry must carry a concrete category and reason so coverage gaps are never silent, and the harness
 /// verifies each entry still reproduces so fixed codecs are promoted to full byte-parity enforcement.
 /// </summary>
@@ -76,7 +76,7 @@ public static class EvilHopCodecParityAllowlist
             Game: null,
             Platform: null,
             ParityDivergenceCategory.KnownEvilHopSerializationLimitation,
-            "EvilHop v0.6.0 CutsceneAsset leaves chunked media data unmodeled; synthetic default CutsceneAsset lacks header/chunk tables required by AssetCSN."),
+            "EvilHop v0.7.0 CutsceneAsset leaves chunked media data unmodeled; synthetic default CutsceneAsset lacks header/chunk tables required by AssetCSN."),
 
         new(
             AssetType.CameraCurve,
@@ -186,7 +186,7 @@ public static class EvilHopCodecParityAllowlist
 
     public static IReadOnlyList<DynamicKindDivergence> DynamicKindDivergences { get; } =
     [
-        // All 9 EvilHop v0.6.0 Typed DynamicKinds currently achieve full bidirectional byte parity.
+        // All 19 EvilHop v0.7.0 Typed DynamicKinds currently achieve full bidirectional byte parity.
     ];
 
     public static AssetTypeDivergence? FindMatch(AssetType assetType, GameVersion game, Platform platform) =>
