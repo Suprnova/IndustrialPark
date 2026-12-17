@@ -1879,9 +1879,6 @@ public partial class ArchiveEditor : OwnerFocusForm
         findAssetDebounceTimer.Stop();
         CancelPendingSelectionUpdate();
 
-        historyManager?.Dispose();
-        historyManager = null;
-
         if (archive == null)
             return;
         ProgressBar progressBar = null;
@@ -1901,6 +1898,8 @@ public partial class ArchiveEditor : OwnerFocusForm
 
         archive.Dispose();
         archive = null;
+        historyManager?.Dispose();
+        historyManager = null;
         UpdateFilePathStatus();
         Program.ArchiveManager.NotifyAssetReferencesChanged();
         progressBar?.Close();
