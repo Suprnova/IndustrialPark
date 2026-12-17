@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using PipeInfoTableAsset = EvilHop.Assets.PipeInfoTableAsset;
 
 namespace IndustrialPark.Archives;
 
@@ -286,21 +287,46 @@ public class ArchiveTransformer
 
     public void MakePiptVcolors(List<Asset> models)
     {
-        bool containsPipt = assetRepository.ContainsType(AssetType.PipeInfoTable);
-        var pipt = new TableAssetManager(session, assetRepository, layerRepository).GetPIPT(true);
-
-        List<PipeInfo> entries = [.. pipt.Entries];
-
-        models = [.. models.OfType<AssetMODL>().Where(asset => entries.All(e => e.Model != asset.assetID))];
-
-        foreach (var asset in models)
+        var piptHost = new TableAssetManager(session, assetRepository, layerRepository).GetPIPTHost(true);
+        if (piptHost.TryGetEvilHopAsset(out PipeInfoTableAsset evilPipt))
         {
-            var entry = PipeInfo.Create(session.Game);
-            entry.Model = asset.assetID;
-            entry.LightingMode = LightingMode.Prelight;
-            entries.Add(entry);
+            var existingModels = new HashSet<uint>(evilPipt.Entries.Select(e => e.ModelId.Value));
+            foreach (var asset in models.OfType<AssetMODL>())
+            {
+                if (!existingModels.Add(asset.assetID))
+                    continue;
+
+                var flags = session.Game >= GameVersion.Incredibles
+                    ? new PipeInfoTableAsset.RenderBehavior(0u).WithLightingMode(PipeInfoTableAsset.LightingMode.PrelightOnly)
+                    : new PipeInfoTableAsset.RenderBehavior((uint)PiptPreset.Default).WithLightingMode(PipeInfoTableAsset.LightingMode.PrelightOnly);
+
+                evilPipt.Entries.Add(new PipeInfoTableAsset.Entry
+                {
+                    ModelId = new AssetId(asset.assetID),
+                    SubObjectBits = 0xFFFFFFFFu,
+                    Flags = flags
+                });
+            }
+            piptHost.NotifyAssetChanged(false);
+            return;
         }
-        pipt.Entries = [.. entries];
+
+        if (piptHost.TryGetLegacyAsset(out AssetPIPT pipt))
+        {
+            List<PipeInfo> entries = [.. pipt.Entries];
+
+            models = [.. models.OfType<AssetMODL>().Where(asset => entries.All(e => e.Model != asset.assetID))];
+
+            foreach (var asset in models)
+            {
+                var entry = PipeInfo.Create(session.Game);
+                entry.Model = asset.assetID;
+                entry.LightingMode = LightingMode.Prelight;
+                entries.Add(entry);
+            }
+            pipt.Entries = [.. entries];
+            piptHost.NotifyAssetChanged(false);
+        }
     }
 
     /// <summary>

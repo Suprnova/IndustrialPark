@@ -479,12 +479,13 @@ public class InternalEditorsAndWrappersTests
             Assert.False(archiveEditor.archive.ContainsAsset(expectedCollId));
 
             // Create a COLL entry for the model, then import collision bytes -> must succeed and add *_COLL.
-            var collTable = archiveEditor.archive.TableManager.GetCOLL(true);
-            collTable.AddEntry(new EntryCOLL { Model = model.assetID });
+            var collHost = archiveEditor.archive.TableManager.GetCOLLHost(true);
+            var evilColl = Assert.IsType<EvilHop.Assets.CollisionTableAsset>(collHost.EvilHopAsset);
+            evilColl.Entries.Add(new EvilHop.Assets.CollisionTableAsset.Entry { ModelId = new AssetId(model.assetID) });
 
             Assert.True(editor.ApplyImportedCollisionBytes(modelBytes));
             Assert.True(archiveEditor.archive.ContainsAsset(expectedCollId));
-            Assert.Equal(expectedCollId, (uint)collTable.Entries.Single(e => e.Model == model.assetID).CollisionModel);
+            Assert.Equal(expectedCollId, evilColl.Entries.Single(e => e.ModelId.Value == model.assetID).CollisionModelId.Value);
         });
     }
 

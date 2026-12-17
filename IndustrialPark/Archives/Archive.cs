@@ -624,7 +624,7 @@ public class Archive
 
     public int CreateNewTextureLayer() => layerRepository.CreateNewTextureLayer();
 
-    public byte[] GetSoundData(uint assetID, byte[] previousData) => SoundManager.GetCompleteSoundData(assetID, GetAsset(assetID).assetType, previousData);
+    public byte[] GetSoundData(uint assetID, byte[] previousData) => SoundManager.GetCompleteSoundData(assetID, GetHost(assetID).AssetType, previousData);
 
     public IEnumerable<Asset> ImportSounds(IEnumerable<AssetSound> sounds, bool forceOverwrite)
     {
@@ -632,7 +632,7 @@ public class Archive
             return [];
 
         var sramLayer = GetOrCreateLayerOfType(LayerType.SRAM);
-        TableManager.GetSNDI(true);
+        TableManager.GetSNDIHost(true);
 
         var assets = new List<Asset>();
 

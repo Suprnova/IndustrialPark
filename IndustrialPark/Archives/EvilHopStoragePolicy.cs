@@ -23,6 +23,15 @@ public static class EvilHopStoragePolicy
         AssetType.SceneSettings,
         AssetType.SlideProperty,
 
+        // Parity-verified table asset types migrated to host-native TableAssetManager,
+        // SoundManager, ArchiveTransformer, ModelTableControllers, and InternalSoundEditor:
+        AssetType.CollisionTable,
+        AssetType.JawDataTable,
+        AssetType.LODTable,
+        AssetType.PipeInfoTable,
+        AssetType.SimpleShadowTable,
+        AssetType.SoundInfo,
+
         // Parity-verified non-rendered asset types without renderer, ArchiveSubscriber,
         // table-merging, or legacy WinForms dependencies:
         AssetType.AttackTable,

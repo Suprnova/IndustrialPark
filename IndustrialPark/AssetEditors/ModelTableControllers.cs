@@ -1,3 +1,4 @@
+using EvilHop.Assets;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
@@ -258,36 +259,106 @@ internal sealed class TableManagerPiptAccess : IPiptTableAccess
 
     public IReadOnlyList<PipeInfo> GetEntriesForModel(uint modelAssetId)
     {
-        AssetPIPT pipt = getTableManager()?.GetPIPT(false);
-        if (pipt == null)
+        AssetHost host = getTableManager()?.GetPIPTHost(false);
+        if (host == null)
             return Array.Empty<PipeInfo>();
 
-        var result = new List<PipeInfo>();
-        foreach (PipeInfo pipeInfo in pipt.Entries)
-            if (pipeInfo.Model == modelAssetId)
-                result.Add(pipeInfo);
-        return result;
+        if (host.TryGetEvilHopAsset(out PipeInfoTableAsset evilPipt))
+        {
+            var result = new List<PipeInfo>();
+            foreach (PipeInfoTableAsset.Entry entry in evilPipt.Entries)
+            {
+                if (entry.ModelId.Value == modelAssetId)
+                    result.Add(ToLegacyPipeInfo(entry, host.Game));
+            }
+            return result;
+        }
+
+        if (host.TryGetLegacyAsset(out AssetPIPT pipt))
+        {
+            var result = new List<PipeInfo>();
+            foreach (PipeInfo pipeInfo in pipt.Entries)
+                if (pipeInfo.Model == modelAssetId)
+                    result.Add(pipeInfo);
+            return result;
+        }
+
+        return Array.Empty<PipeInfo>();
     }
 
     public void AddEntry(PipeInfo entry)
     {
-        AssetPIPT pipt = getTableManager()?.GetPIPT(true);
-        pipt?.AddEntry(entry);
+        AssetHost host = getTableManager()?.GetPIPTHost(true);
+        if (host == null)
+            return;
+
+        if (host.TryGetEvilHopAsset(out PipeInfoTableAsset evilPipt))
+        {
+            evilPipt.Entries.Add(FromLegacyPipeInfo(entry));
+        }
+        else if (host.TryGetLegacyAsset(out AssetPIPT pipt))
+        {
+            pipt.AddEntry(entry);
+        }
     }
 
     public void ReplaceEntriesForModel(uint modelAssetId, IReadOnlyList<PipeInfo> entries)
     {
-        AssetPIPT pipt = getTableManager()?.GetPIPT(false);
-        if (pipt == null)
+        AssetHost host = getTableManager()?.GetPIPTHost(false);
+        if (host == null)
             return;
 
-        pipt.RemoveEntry(modelAssetId);
-        pipt.AddEntries(entries is List<PipeInfo> list ? list : [.. entries]);
+        if (host.TryGetEvilHopAsset(out PipeInfoTableAsset evilPipt))
+        {
+            for (int i = evilPipt.Entries.Count - 1; i >= 0; i--)
+            {
+                if (evilPipt.Entries[i].ModelId.Value == modelAssetId)
+                    evilPipt.Entries.RemoveAt(i);
+            }
+
+            foreach (PipeInfo entry in entries)
+                evilPipt.Entries.Add(FromLegacyPipeInfo(entry));
+        }
+        else if (host.TryGetLegacyAsset(out AssetPIPT pipt))
+        {
+            pipt.RemoveEntry(modelAssetId);
+            pipt.AddEntries(entries is List<PipeInfo> list ? list : [.. entries]);
+        }
     }
 
     public void NotifyChanged(bool triggerRenderUpdate)
     {
-        getTableManager()?.GetPIPT(false)?.InvokePropertyChanged(triggerRenderUpdate);
+        getTableManager()?.GetPIPTHost(false)?.NotifyAssetChanged(triggerRenderUpdate);
+    }
+
+    private static PipeInfo ToLegacyPipeInfo(PipeInfoTableAsset.Entry entry, GameVersion game)
+    {
+        PipeInfo pipeInfo = PipeInfo.Create(game);
+        pipeInfo.Model = entry.ModelId.Value;
+        pipeInfo.SubObjectBits.FlagValueInt = entry.SubObjectBits;
+        pipeInfo.PipeFlags = entry.Flags.Value;
+        if (pipeInfo is PipeInfoMovie movie)
+        {
+            movie.Layer = (PIPTLayerType)(int)entry.Layer;
+            movie.AlphaDiscard = entry.AlphaDiscard;
+        }
+        return pipeInfo;
+    }
+
+    private static PipeInfoTableAsset.Entry FromLegacyPipeInfo(PipeInfo entry)
+    {
+        var evilEntry = new PipeInfoTableAsset.Entry
+        {
+            ModelId = new AssetId(entry.Model),
+            SubObjectBits = entry.SubObjectBits.FlagValueInt,
+            Flags = new PipeInfoTableAsset.RenderBehavior(entry.PipeFlags)
+        };
+        if (entry is PipeInfoMovie movie)
+        {
+            evilEntry.Layer = (PipeInfoTableAsset.RenderingLayer)(int)movie.Layer;
+            evilEntry.AlphaDiscard = movie.AlphaDiscard;
+        }
+        return evilEntry;
     }
 }
 
@@ -300,28 +371,101 @@ internal sealed class TableManagerLodtAccess : ISingleEntryTableAccess<EntryLODT
         this.getTableManager = getTableManager ?? throw new ArgumentNullException(nameof(getTableManager));
     }
 
-    public bool HasTable => getTableManager()?.GetLODT(false) != null;
+    public bool HasTable => getTableManager()?.GetLODTHost(false) != null;
 
     public EntryLODT FindEntry(uint modelAssetId)
     {
-        AssetLODT lodt = getTableManager()?.GetLODT(false);
-        return lodt?.Entries.FirstOrDefault(entry => entry.BaseModel == modelAssetId);
+        AssetHost host = getTableManager()?.GetLODTHost(false);
+        if (host == null)
+            return null;
+
+        if (host.TryGetEvilHopAsset(out LODTableAsset evilLodt))
+        {
+            LODTableAsset.Entry found = evilLodt.Entries.FirstOrDefault(e => e.BaseModelId.Value == modelAssetId);
+            return found == null ? null : ToLegacyLodtEntry(found, host.Game);
+        }
+
+        return host.TryGetLegacyAsset(out AssetLODT lodt)
+            ? lodt.Entries.FirstOrDefault(entry => entry.BaseModel == modelAssetId)
+            : null;
     }
 
     public void AddOrUpdateEntry(EntryLODT entry, bool createTableIfMissing = false)
     {
-        getTableManager()?.GetLODT(createTableIfMissing)?.AddEntry(entry);
+        AssetHost host = getTableManager()?.GetLODTHost(createTableIfMissing);
+        if (host == null)
+            return;
+
+        if (host.TryGetEvilHopAsset(out LODTableAsset evilLodt))
+        {
+            for (int i = evilLodt.Entries.Count - 1; i >= 0; i--)
+            {
+                if (evilLodt.Entries[i].BaseModelId.Value == entry.BaseModel)
+                    evilLodt.Entries.RemoveAt(i);
+            }
+            evilLodt.Entries.Add(FromLegacyLodtEntry(entry));
+        }
+        else if (host.TryGetLegacyAsset(out AssetLODT lodt))
+        {
+            lodt.AddEntry(entry);
+        }
     }
 
     public void RemoveEntry(uint modelAssetId)
     {
-        getTableManager()?.GetLODT(false)?.RemoveEntry(modelAssetId);
+        AssetHost host = getTableManager()?.GetLODTHost(false);
+        if (host == null)
+            return;
+
+        if (host.TryGetEvilHopAsset(out LODTableAsset evilLodt))
+        {
+            for (int i = evilLodt.Entries.Count - 1; i >= 0; i--)
+            {
+                if (evilLodt.Entries[i].BaseModelId.Value == modelAssetId)
+                    evilLodt.Entries.RemoveAt(i);
+            }
+        }
+        else if (host.TryGetLegacyAsset(out AssetLODT lodt))
+        {
+            lodt.RemoveEntry(modelAssetId);
+        }
     }
 
     public void NotifyChanged(bool triggerRenderUpdate)
     {
-        getTableManager()?.GetLODT(false)?.InvokePropertyChanged(triggerRenderUpdate);
+        getTableManager()?.GetLODTHost(false)?.NotifyAssetChanged(triggerRenderUpdate);
     }
+
+    private static EntryLODT ToLegacyLodtEntry(LODTableAsset.Entry entry, GameVersion game)
+    {
+        var result = new EntryLODT(game)
+        {
+            BaseModel = entry.BaseModelId.Value,
+            MaxDistance = entry.NoRenderDistance,
+            LOD1_Model = entry.Lod1ModelId.Value,
+            LOD2_Model = entry.Lod2ModelId.Value,
+            LOD3_Model = entry.Lod3ModelId.Value,
+            LOD1_MinDistance = entry.Lod1Distance,
+            LOD2_MinDistance = entry.Lod2Distance,
+            LOD3_MinDistance = entry.Lod3Distance
+        };
+        result.Flags.FlagValueInt = entry.Flags;
+        return result;
+    }
+
+    private static LODTableAsset.Entry FromLegacyLodtEntry(EntryLODT entry) =>
+        new()
+        {
+            BaseModelId = new AssetId(entry.BaseModel),
+            NoRenderDistance = entry.MaxDistance,
+            Flags = entry.Flags.FlagValueInt,
+            Lod1ModelId = new AssetId(entry.LOD1_Model),
+            Lod2ModelId = new AssetId(entry.LOD2_Model),
+            Lod3ModelId = new AssetId(entry.LOD3_Model),
+            Lod1Distance = entry.LOD1_MinDistance,
+            Lod2Distance = entry.LOD2_MinDistance,
+            Lod3Distance = entry.LOD3_MinDistance
+        };
 }
 
 internal sealed class TableManagerCollAccess : ISingleEntryTableAccess<EntryCOLL>
@@ -333,27 +477,85 @@ internal sealed class TableManagerCollAccess : ISingleEntryTableAccess<EntryCOLL
         this.getTableManager = getTableManager ?? throw new ArgumentNullException(nameof(getTableManager));
     }
 
-    public bool HasTable => getTableManager()?.GetCOLL(false) != null;
+    public bool HasTable => getTableManager()?.GetCOLLHost(false) != null;
 
     public EntryCOLL FindEntry(uint modelAssetId)
     {
-        AssetCOLL coll = getTableManager()?.GetCOLL(false);
-        return coll?.Entries.FirstOrDefault(entry => entry.Model == modelAssetId);
+        AssetHost host = getTableManager()?.GetCOLLHost(false);
+        if (host == null)
+            return null;
+
+        if (host.TryGetEvilHopAsset(out CollisionTableAsset evilColl))
+        {
+            foreach (CollisionTableAsset.Entry entry in evilColl.Entries)
+            {
+                if (entry.ModelId.Value == modelAssetId)
+                {
+                    return new EntryCOLL
+                    {
+                        Model = entry.ModelId.Value,
+                        CollisionModel = entry.CollisionModelId.Value,
+                        CameraCollisionModel = entry.CameraCollisionModelId.Value
+                    };
+                }
+            }
+            return null;
+        }
+
+        return host.TryGetLegacyAsset(out AssetCOLL coll)
+            ? coll.Entries.FirstOrDefault(entry => entry.Model == modelAssetId)
+            : null;
     }
 
     public void AddOrUpdateEntry(EntryCOLL entry, bool createTableIfMissing = false)
     {
-        getTableManager()?.GetCOLL(createTableIfMissing)?.AddEntry(entry);
+        AssetHost host = getTableManager()?.GetCOLLHost(createTableIfMissing);
+        if (host == null)
+            return;
+
+        if (host.TryGetEvilHopAsset(out CollisionTableAsset evilColl))
+        {
+            for (int i = evilColl.Entries.Count - 1; i >= 0; i--)
+            {
+                if (evilColl.Entries[i].ModelId.Value == entry.Model)
+                    evilColl.Entries.RemoveAt(i);
+            }
+            evilColl.Entries.Add(new CollisionTableAsset.Entry
+            {
+                ModelId = new AssetId(entry.Model),
+                CollisionModelId = new AssetId(entry.CollisionModel),
+                CameraCollisionModelId = new AssetId(entry.CameraCollisionModel)
+            });
+        }
+        else if (host.TryGetLegacyAsset(out AssetCOLL coll))
+        {
+            coll.AddEntry(entry);
+        }
     }
 
     public void RemoveEntry(uint modelAssetId)
     {
-        getTableManager()?.GetCOLL(false)?.RemoveEntry(modelAssetId);
+        AssetHost host = getTableManager()?.GetCOLLHost(false);
+        if (host == null)
+            return;
+
+        if (host.TryGetEvilHopAsset(out CollisionTableAsset evilColl))
+        {
+            for (int i = evilColl.Entries.Count - 1; i >= 0; i--)
+            {
+                if (evilColl.Entries[i].ModelId.Value == modelAssetId)
+                    evilColl.Entries.RemoveAt(i);
+            }
+        }
+        else if (host.TryGetLegacyAsset(out AssetCOLL coll))
+        {
+            coll.RemoveEntry(modelAssetId);
+        }
     }
 
     public void NotifyChanged(bool triggerRenderUpdate)
     {
-        getTableManager()?.GetCOLL(false)?.InvokePropertyChanged(triggerRenderUpdate);
+        getTableManager()?.GetCOLLHost(false)?.NotifyAssetChanged(triggerRenderUpdate);
     }
 }
 
@@ -366,26 +568,84 @@ internal sealed class TableManagerShdwAccess : ISingleEntryTableAccess<EntrySHDW
         this.getTableManager = getTableManager ?? throw new ArgumentNullException(nameof(getTableManager));
     }
 
-    public bool HasTable => getTableManager()?.GetSHDW(false) != null;
+    public bool HasTable => getTableManager()?.GetSHDWHost(false) != null;
 
     public EntrySHDW FindEntry(uint modelAssetId)
     {
-        AssetSHDW shdw = getTableManager()?.GetSHDW(false);
-        return shdw?.Entries.FirstOrDefault(entry => entry.Model == modelAssetId);
+        AssetHost host = getTableManager()?.GetSHDWHost(false);
+        if (host == null)
+            return null;
+
+        if (host.TryGetEvilHopAsset(out SimpleShadowTableAsset evilShdw))
+        {
+            foreach (SimpleShadowTableAsset.Entry entry in evilShdw.Entries)
+            {
+                if (entry.ModelId.Value == modelAssetId)
+                {
+                    return new EntrySHDW
+                    {
+                        Model = entry.ModelId.Value,
+                        ShadowModel = entry.ShadowModelId.Value,
+                        Unknown = unchecked((int)entry.Unknown)
+                    };
+                }
+            }
+            return null;
+        }
+
+        return host.TryGetLegacyAsset(out AssetSHDW shdw)
+            ? shdw.Entries.FirstOrDefault(entry => entry.Model == modelAssetId)
+            : null;
     }
 
     public void AddOrUpdateEntry(EntrySHDW entry, bool createTableIfMissing = false)
     {
-        getTableManager()?.GetSHDW(createTableIfMissing)?.AddEntry(entry);
+        AssetHost host = getTableManager()?.GetSHDWHost(createTableIfMissing);
+        if (host == null)
+            return;
+
+        if (host.TryGetEvilHopAsset(out SimpleShadowTableAsset evilShdw))
+        {
+            for (int i = evilShdw.Entries.Count - 1; i >= 0; i--)
+            {
+                if (evilShdw.Entries[i].ModelId.Value == entry.Model)
+                    evilShdw.Entries.RemoveAt(i);
+            }
+            evilShdw.Entries.Add(new SimpleShadowTableAsset.Entry
+            {
+                ModelId = new AssetId(entry.Model),
+                ShadowModelId = new AssetId(entry.ShadowModel),
+                Unknown = unchecked((uint)entry.Unknown)
+            });
+        }
+        else if (host.TryGetLegacyAsset(out AssetSHDW shdw))
+        {
+            shdw.AddEntry(entry);
+        }
     }
 
     public void RemoveEntry(uint modelAssetId)
     {
-        getTableManager()?.GetSHDW(false)?.RemoveEntry(modelAssetId);
+        AssetHost host = getTableManager()?.GetSHDWHost(false);
+        if (host == null)
+            return;
+
+        if (host.TryGetEvilHopAsset(out SimpleShadowTableAsset evilShdw))
+        {
+            for (int i = evilShdw.Entries.Count - 1; i >= 0; i--)
+            {
+                if (evilShdw.Entries[i].ModelId.Value == modelAssetId)
+                    evilShdw.Entries.RemoveAt(i);
+            }
+        }
+        else if (host.TryGetLegacyAsset(out AssetSHDW shdw))
+        {
+            shdw.RemoveEntry(modelAssetId);
+        }
     }
 
     public void NotifyChanged(bool triggerRenderUpdate)
     {
-        getTableManager()?.GetSHDW(false)?.InvokePropertyChanged(triggerRenderUpdate);
+        getTableManager()?.GetSHDWHost(false)?.NotifyAssetChanged(triggerRenderUpdate);
     }
 }

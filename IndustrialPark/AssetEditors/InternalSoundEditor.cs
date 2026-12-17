@@ -45,8 +45,8 @@ namespace IndustrialPark.ArchiveEditors
 
             try
             {
-                var sndi = archiveEditor.archive.TableManager.GetSNDI();
-                var snapshot = SoundEditorCoordinator.BuildDisplaySnapshot(sndi, asset);
+                var sndiHost = archiveEditor.archive.TableManager.GetSNDIHost();
+                var snapshot = SoundEditorCoordinator.BuildDisplaySnapshot(sndiHost, asset);
                 soundSizeLabel.Text = snapshot.SizeText;
                 propertyGridSoundData.SelectedObject = snapshot.SelectedObject;
                 SetSoundLengthLabel(snapshot.Duration);
@@ -66,10 +66,10 @@ namespace IndustrialPark.ArchiveEditors
         {
             if (propertyGridSoundData.SelectedObject == null)
                 return;
-            var sndi = archiveEditor.archive.TableManager.GetSNDI();
+            var sndiHost = archiveEditor.archive.TableManager.GetSNDIHost();
             using (archiveEditor.BeginTransactionScope())
             {
-                SoundEditorCoordinator.ApplySoundInfoEdit(sndi, asset, propertyGridSoundData.SelectedObject);
+                SoundEditorCoordinator.ApplySoundInfoEdit(sndiHost, asset, propertyGridSoundData.SelectedObject);
             }
             SoundUtility_vgmstream.ClearSound();
         }
@@ -114,7 +114,7 @@ namespace IndustrialPark.ArchiveEditors
                 }
 
                 asset.InvokePropertyChanged(false);
-                archiveEditor.archive.TableManager.GetSNDI()?.InvokePropertyChanged(false);
+                archiveEditor.archive.TableManager.GetSNDIHost()?.NotifyAssetChanged(false);
             }
 
             SoundUtility_vgmstream.ClearSound();
@@ -259,11 +259,7 @@ namespace IndustrialPark.ArchiveEditors
             {
                 using (archiveEditor.BeginTransactionScope())
                 {
-                    AssetJAW JAW = archiveEditor.archive.TableManager.GetJAW(true);
-                    JAW.AddEntry(jawData, asset.assetID);
-
-                    asset.InvokePropertyChanged(false);
-                    JAW.InvokePropertyChanged(false);
+                    SoundEditorCoordinator.ApplyJawData(archiveEditor.archive.TableManager, asset, jawData);
                 }
             }
             catch (Exception ex)
@@ -361,7 +357,7 @@ namespace IndustrialPark.ArchiveEditors
                             archiveEditor.archive.SoundManager.AddToSoundInfo(asset);
 
                             asset.InvokePropertyChanged(false);
-                            archiveEditor.archive.TableManager.GetSNDI()?.InvokePropertyChanged(false);
+                            archiveEditor.archive.TableManager.GetSNDIHost()?.NotifyAssetChanged(false);
                         }
                         SoundUtility_vgmstream.ClearSound();
                     }
