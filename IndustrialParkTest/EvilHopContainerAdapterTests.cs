@@ -1001,7 +1001,8 @@ public class EvilHopContainerAdapterTests : IDisposable
             string caseDir = Path.Combine(directory, "ini_parse_" + iniName);
             Directory.CreateDirectory(caseDir);
             string caseIni = Path.Combine(caseDir, "Settings.ini");
-            File.WriteAllText(caseIni, $"Game={iniName}{Environment.NewLine}IniVersion=2{Environment.NewLine}");
+            string platLine = expected == GameVersion.N100F ? "" : $"PACK.PLAT.Target=PS2{Environment.NewLine}";
+            File.WriteAllText(caseIni, $"Game={iniName}{Environment.NewLine}IniVersion=2{Environment.NewLine}{platLine}");
 
             var parsed = adapter.LoadFromIni(caseIni);
             Assert.Equal(expected, parsed.Game);
@@ -1022,6 +1023,7 @@ public class EvilHopContainerAdapterTests : IDisposable
         int layerIndex = archive.AddLayer(LayerType.Default);
 
         // 1. ConvertRecordToAsset preserves TSSM
+        byte[] emptyTextBytes = [0, 0, 0, 0, 0, 0, 0, 0];
         var record = new AssetRecord
         {
             AssetID = HipHopFile.Functions.BKDRHash("tssm_record"),
@@ -1030,7 +1032,7 @@ public class EvilHopContainerAdapterTests : IDisposable
             AssetName = "tssm_record",
             AssetFileName = "",
             Checksum = 0,
-            Data = [0, 0, 0, 0],
+            Data = emptyTextBytes,
             Game = GameVersion.TSSM,
             Platform = Platform.PlayStation2
         };
@@ -1044,7 +1046,7 @@ public class EvilHopContainerAdapterTests : IDisposable
 
         // 3. AddNewAsset + SetAssetData preserve TSSM
         archive.AddNewAsset(fromRecord, layerIndex);
-        archive.SetAssetData(fromRecord.assetID, [0, 0, 0, 0], GameVersion.TSSM, Platform.PlayStation2);
+        archive.SetAssetData(fromRecord.assetID, emptyTextBytes, GameVersion.TSSM, Platform.PlayStation2);
         Assert.Equal(GameVersion.TSSM, archive.GetAsset(fromRecord.assetID).game);
 
         // 4. DuplicateAssets preserves TSSM
@@ -1074,7 +1076,7 @@ public class EvilHopContainerAdapterTests : IDisposable
         // 6. ArchiveTransformer.ImportHip preserves TSSM
         var importPack = ArchiveService.GeneratePACK(Platform.PlayStation2, GameVersion.TSSM, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "import");
         var importDict = new Section_DICT();
-        var importAhdr = new Section_AHDR("tssm_imported", HipAssetType.Text, AHDRFlags.SOURCE_FILE, [0, 0, 0, 0], Game.Incredibles, HipPlatform.PS2);
+        var importAhdr = new Section_AHDR("tssm_imported", HipAssetType.Text, AHDRFlags.SOURCE_FILE, emptyTextBytes, Game.Incredibles, HipPlatform.PS2);
         importDict.ATOC.AHDRList.Add(importAhdr);
         importDict.LTOC.LHDRList.Add(new Section_LHDR
         {
