@@ -1,4 +1,5 @@
 using IndustrialPark.Archives;
+using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using IndustrialPark.Async;
 using IndustrialPark.Gizmos;
@@ -464,9 +465,10 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private void autoLayersToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        BeginTransaction();
-        archive.Transformer.SetAutoLayers(!autoLayersToolStripMenuItem.Checked);
-        EndTransaction();
+        using (BeginTransactionScope())
+        {
+            archive.Transformer.SetAutoLayers(!autoLayersToolStripMenuItem.Checked);
+        }
     }
 
     private void buildLayersToolStripMenuItem_Click(object sender, EventArgs e)
@@ -501,10 +503,11 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         bool isLegacy = ((ToolStripMenuItem)sender).Checked;
         archive.LegacySave = isLegacy;
 
-        BeginTransaction();
-        if (isLegacy && archive.AutoLayers)
-            archive.Transformer.SetAutoLayers(false);
-        EndTransaction();
+        using (BeginTransactionScope())
+        {
+            if (isLegacy && archive.AutoLayers)
+                archive.Transformer.SetAutoLayers(false);
+        }
 
         autoLayersToolStripMenuItem.Enabled = !isLegacy;
         renameLayerToolStripMenuItem.Enabled = !isLegacy;
@@ -565,34 +568,39 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             return;
 
         bool overwrite = overwriteAssetsOnImportToolStripMenuItem.Checked;
-        BeginTransaction();
-        AsyncOperationOutcome<bool> importOutcome;
-        try
+        AsyncOperationOutcome<List<ArchiveContainer>> loadOutcome = await asyncOperationHost.RunWithProgressAsync(
+            "Importing Archives",
+            (progress, ct) => Task.FromResult(
+                ArchiveEditorLayerAndImportHelper.LoadArchiveContainersForImport(
+                    fileNames,
+                    progress: progress,
+                    cancellationToken: ct)),
+            cancellable: true,
+            initialProgress: OperationProgress.Create(0, fileNames.Length, "Importing archives..."));
+
+        if (!loadOutcome.Executed || loadOutcome.Canceled || IsDisposed || archive == null)
+            return;
+
+        if (loadOutcome.Error != null)
         {
-            importOutcome = await asyncOperationHost.RunWithProgressAsync(
-                "Importing Archives",
-                (progress, ct) =>
-                {
-                    for (int i = 0; i < fileNames.Length; i++)
-                    {
-                        string fileName = fileNames[i];
-                        progress.Report(OperationProgress.Create(i, fileNames.Length, Path.GetFileName(fileName)));
-                        archive.Transformer.ImportHip(fileName, overwrite);
-                        progress.Report(OperationProgress.Create(i + 1, fileNames.Length, Path.GetFileName(fileName)));
-                    }
-                    return Task.CompletedTask;
-                },
-                cancellable: false,
-                initialProgress: OperationProgress.Create(0, fileNames.Length, "Importing archives..."));
-        }
-        finally
-        {
-            if (!IsDisposed)
-                EndTransaction();
+            MessageBox.Show($"Error importing archive: {loadOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
         }
 
-        if (importOutcome.Error != null && !IsDisposed)
-            MessageBox.Show($"Error importing archive: {importOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        try
+        {
+            using (BeginTransactionScope())
+            {
+                ArchiveEditorLayerAndImportHelper.ApplyImportedHipContainers(
+                    loadOutcome.Result,
+                    container => archive.Transformer.ImportHip(container, overwrite));
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+                MessageBox.Show($"Error importing archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
 
         if (!IsDisposed)
             OnEditorUpdate();
@@ -633,19 +641,29 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
             if (records != null && !IsDisposed && archive != null)
             {
-                var layerIndex = SelectedLayerIndex;
-                bool newLayerCreated = false;
-                if (!archive.AutoLayers && archive.GetLayerTypeGeneric(layerIndex) is not (LayerType.Texture or LayerType.TextureStream))
+                var (assets, layerIndex, newLayerCreated) = ArchiveEditorLayerAndImportHelper.ExecuteTextureImport(
+                    archive.AutoLayers,
+                    SelectedLayerIndex,
+                    archive.LayerCount,
+                    archive.GetLayerTypeGeneric,
+                    archive.CreateNewTextureLayer,
+                    BeginTransactionScope,
+                    targetLayerIndex => archive.ImportAssets(records, targetLayerIndex, overwrite),
+                    PopulateLayerComboBox,
+                    () => comboBoxLayers.Items.Count,
+                    targetLayerIndex => comboBoxLayers.Items[targetLayerIndex] = archive.LayerToString(targetLayerIndex));
+
+                if (!archive.AutoLayers &&
+                    ArchiveEditorLayerAndImportHelper.TryResolveSafeLayerSelectionIndex(
+                        archive.AutoLayers,
+                        layerIndex,
+                        comboBoxLayers.Items.Count,
+                        out int safeLayerIndex))
                 {
-                    layerIndex = archive.CreateNewTextureLayer();
-                    newLayerCreated = true;
+                    refreshCoordinator.RequestedLayerIndex = safeLayerIndex;
+                    SelectedLayerIndex = safeLayerIndex;
                 }
 
-                BeginTransaction();
-                List<Asset> assets = archive.ImportAssets(records, layerIndex, overwrite);
-                EndTransaction();
-                if (!archive.AutoLayers)
-                    comboBoxLayers.Items[layerIndex] = archive.LayerToString(layerIndex);
                 OnEditorUpdate();
                 SetSelectedAssets(assets);
                 if (newLayerCreated)
@@ -849,46 +867,45 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
                 return;
 
             List<Asset> assets;
-            BeginTransaction();
-
-            if (result.AssetType == AssetType.JSP)
+            using (BeginTransactionScope())
             {
-                if (archive.Game == GameVersion.BFBB)
+                if (result.AssetType == AssetType.JSP)
                 {
-                    var assetsToRemove = archive.Assets
-                        .Where(a => a.assetType is AssetType.BSP or AssetType.JSP)
-                        .Select(a => a.assetID);
-                    RemoveAssets(assetsToRemove);
-                    if (!archive.AutoLayers)
+                    if (archive.Game == GameVersion.BFBB)
                     {
-                        archive.RemoveLayerOfType(LayerType.BSP);
-                        archive.RemoveLayerOfType(LayerType.JSPInfo);
+                        var assetsToRemove = archive.Assets
+                            .Where(a => a.assetType is AssetType.BSP or AssetType.JSP)
+                            .Select(a => a.assetID);
+                        RemoveAssets(assetsToRemove);
+                        if (!archive.AutoLayers)
+                        {
+                            archive.RemoveLayerOfType(LayerType.BSP);
+                            archive.RemoveLayerOfType(LayerType.JSPInfo);
+                        }
+                    }
+                    assets = archive.Transformer.CreateJSPInfoAndBSPLayers(result.AssetCollections, result.Overwrite, archive.ContainsAsset);
+                }
+                else
+                {
+                    var layerIndex = SelectedLayerIndex;
+                    var requiredType = result.AssetType == AssetType.Model ? LayerType.Model : LayerType.BSP;
+                    if (!archive.AutoLayers && archive.GetLayerTypeGeneric(layerIndex) != requiredType)
+                    {
+                        MessageBox.Show($"You do not have a {requiredType} layer selected! Moving imported assets to a {requiredType} layer.");
+                        layerIndex = archive.GetOrCreateLayerOfType(requiredType);
+                    }
+
+                    assets = archive.ImportAssets([.. result.AssetCollections.SelectMany(list => list)], layerIndex, result.Overwrite);
+
+                    if (result.AssetType == AssetType.Model)
+                    {
+                        if (result.PiptVColors)
+                            archive.Transformer.MakePiptVcolors(assets);
+                        if (result.GenerateSimps)
+                            assets.AddRange(archive.Transformer.MakeSimps(assets, result.VisibleSimps, result.SolidSimps, result.LedgeGrabSimps));
                     }
                 }
-                assets = archive.Transformer.CreateJSPInfoAndBSPLayers(result.AssetCollections, result.Overwrite, archive.ContainsAsset);
             }
-            else
-            {
-                var layerIndex = SelectedLayerIndex;
-                var requiredType = result.AssetType == AssetType.Model ? LayerType.Model : LayerType.BSP;
-                if (!archive.AutoLayers && archive.GetLayerTypeGeneric(layerIndex) != requiredType)
-                {
-                    MessageBox.Show($"You do not have a {requiredType} layer selected! Moving imported assets to a {requiredType} layer.");
-                    layerIndex = archive.GetOrCreateLayerOfType(requiredType);
-                }
-
-                assets = archive.ImportAssets([.. result.AssetCollections.SelectMany(list => list)], layerIndex, result.Overwrite);
-
-                if (result.AssetType == AssetType.Model)
-                {
-                    if (result.PiptVColors)
-                        archive.Transformer.MakePiptVcolors(assets);
-                    if (result.GenerateSimps)
-                        assets.AddRange(archive.Transformer.MakeSimps(assets, result.VisibleSimps, result.SolidSimps, result.LedgeGrabSimps));
-                }
-            }
-
-            EndTransaction();
 
             SetSelectedAssets(assets);
             OnEditorUpdate();
@@ -901,9 +918,11 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
         if (records != null && ConfirmAssetTypes(records.Select(record => record.AssetKind)))
         {
-            BeginTransaction();
-            var assets = archive.ImportAssets(records, SelectedLayerIndex, overwrite);
-            EndTransaction();
+            List<Asset> assets;
+            using (BeginTransactionScope())
+            {
+                assets = archive.ImportAssets(records, SelectedLayerIndex, overwrite);
+            }
 
             OnEditorUpdate();
             SetSelectedAssets(assets);
@@ -945,18 +964,20 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         var applyScale = ApplyScale.GetScaleWithAssets(assetTypes);
         if (applyScale.HasValue)
         {
-            BeginTransaction();
-            ArchiveModelTransformer.ApplyScale(archive, applyScale.Value.Item1, applyScale.Value.Item2, applyScale.Value.Item3, applyScale.Value.Item4);
-            EndTransaction();
+            using (BeginTransactionScope())
+            {
+                ArchiveModelTransformer.ApplyScale(archive, applyScale.Value.Item1, applyScale.Value.Item2, applyScale.Value.Item3, applyScale.Value.Item4);
+            }
             Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
         }
     }
 
     private void mergeSimilarAssetsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        BeginTransaction();
-        archive.TableManager.MergeTableAssets();
-        EndTransaction();
+        using (BeginTransactionScope())
+        {
+            archive.TableManager.MergeTableAssets();
+        }
     }
 
     private async void BuildCollTree(object sender, EventArgs e)
@@ -1102,23 +1123,22 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (programIsChangingStuff || SelectedLayerIndex == -1)
             return;
 
-        BeginTransaction();
-
-        archive.SetLayerType(SelectedLayerIndex, (LayerType)comboBoxLayerTypes.SelectedItem);
-        comboBoxLayers.Items[SelectedLayerIndex] = archive.LayerToString(SelectedLayerIndex);
-
-        EndTransaction();
+        using (BeginTransactionScope())
+        {
+            archive.SetLayerType(SelectedLayerIndex, (LayerType)comboBoxLayerTypes.SelectedItem);
+            comboBoxLayers.Items[SelectedLayerIndex] = archive.LayerToString(SelectedLayerIndex);
+        }
     }
 
     private void buttonAddLayer_Click(object sender, EventArgs e)
     {
         try
         {
-            BeginTransaction();
-
-            var index = archive.AddLayer();
-
-            EndTransaction();
+            int index;
+            using (BeginTransactionScope())
+            {
+                index = archive.AddLayer();
+            }
 
             Invoke(() => SelectedLayerIndex = index);
         }
@@ -1139,14 +1159,25 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.No)
             return;
 
-        BeginTransaction();
-
         var index = SelectedLayerIndex;
-        archive.RemoveLayer(index);
+        using (BeginTransactionScope())
+        {
+            archive.RemoveLayer(index);
+        }
 
-        EndTransaction();
-
-        Invoke(() => SelectedLayerIndex = archive.LayerCount == 0 ? -1 : Math.Max(index, archive.LayerCount - 1));
+        int nextLayerIndex = ArchiveEditorLayerAndImportHelper.ClampLayerSelectionAfterRemoval(index, archive.LayerCount);
+        refreshCoordinator.RequestedLayerIndex = nextLayerIndex;
+        Invoke(() =>
+        {
+            if (nextLayerIndex == -1)
+                SelectedLayerIndex = -1;
+            else if (ArchiveEditorLayerAndImportHelper.TryResolveSafeLayerSelectionIndex(
+                archive.AutoLayers,
+                nextLayerIndex,
+                comboBoxLayers.Items.Count,
+                out int safeLayerIndex))
+                SelectedLayerIndex = safeLayerIndex;
+        });
     }
 
     private void buttonArrowUp_Click(object sender, EventArgs e)
@@ -1287,9 +1318,10 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
             var asset = AssetService.ConvertRecordToAsset(record, true, out _);
 
-            BeginTransaction();
-            archive.AddNewAsset(asset, SelectedLayerIndex);
-            EndTransaction();
+            using (BeginTransactionScope())
+            {
+                archive.AddNewAsset(asset, SelectedLayerIndex);
+            }
 
             SetSelectedAsset(asset);
         }
@@ -1307,12 +1339,11 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             archive.ContainsAsset,
             UpdateReferencesOnCopy);
 
-        BeginTransaction();
-
-        foreach (var (asset, layerIndex) in duplicated)
-            archive.AddNewAsset(asset, layerIndex);
-
-        EndTransaction();
+        using (BeginTransactionScope())
+        {
+            foreach (var (asset, layerIndex) in duplicated)
+                archive.AddNewAsset(asset, layerIndex);
+        }
         SetSelectedAssets(duplicated.Select(d => d.asset));
     }
 
@@ -1335,9 +1366,10 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private void ButtonRemoveAsset_Click(object sender, EventArgs e)
     {
-        BeginTransaction();
-        RemoveAssets(selectionManager.SelectedAssetIDs);
-        EndTransaction();
+        using (BeginTransactionScope())
+        {
+            RemoveAssets(selectionManager.SelectedAssetIDs);
+        }
     }
 
     private int currentView = -1;
@@ -1552,12 +1584,14 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private void ToolStripMenuItem_CreateGroup_Click(object sender, EventArgs e)
     {
-        BeginTransaction();
-        var ids = selectionManager.SelectedAssetIDs.ToList();
-        var group = (AssetGRUP)AssetFactory.GenerateTemplate(archive.Game, archive.Platform, archive.ContainsAsset, AssetTemplate.Group, position: new Vector3())[0];
-        group.AddItems([.. ids]);
-        archive.AddNewAsset(group, SelectedLayerIndex);
-        EndTransaction();
+        AssetGRUP group;
+        using (BeginTransactionScope())
+        {
+            var ids = selectionManager.SelectedAssetIDs.ToList();
+            group = (AssetGRUP)AssetFactory.GenerateTemplate(archive.Game, archive.Platform, archive.ContainsAsset, AssetTemplate.Group, position: new Vector3())[0];
+            group.AddItems([.. ids]);
+            archive.AddNewAsset(group, SelectedLayerIndex);
+        }
         SetSelectedAsset(group);
     }
 
@@ -2711,11 +2745,11 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (!ConfirmAssetTypes(assetList.Select(asset => asset.AssetKind)))
             return false;
 
-        BeginTransaction();
-
-        var result = archive.AddMultipleAssets(assetList, SelectedLayerIndex, replaceExisting);
-
-        EndTransaction();
+        List<Asset> result;
+        using (BeginTransactionScope())
+        {
+            result = archive.AddMultipleAssets(assetList, SelectedLayerIndex, replaceExisting);
+        }
 
         SetSelectedAssets(result);
         refreshCoordinator.SkipNextSelectionRefresh = result.Count != 0;
@@ -2800,17 +2834,17 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             if (record.AssetKind != host.AssetKind && !ConfirmAssetTypes([record.AssetKind]))
                 return null;
 
-            BeginTransaction();
-
-            var result = ApplyHeaderEditRecord(
-                archive,
-                oldAssetID,
-                oldLayer,
-                record,
-                UpdateReferencesOnCopy,
-                Program.ArchiveEditors.Select(ae => ae.archive));
-
-            EndTransaction();
+            AssetHost result;
+            using (BeginTransactionScope())
+            {
+                result = ApplyHeaderEditRecord(
+                    archive,
+                    oldAssetID,
+                    oldLayer,
+                    record,
+                    UpdateReferencesOnCopy,
+                    Program.ArchiveEditors.Select(ae => ae.archive));
+            }
 
             for (int i = 0; i < listViewAssets.Items.Count; i++)
                 if ((uint)listViewAssets.Items[i].Tag == oldAssetID)
@@ -3211,14 +3245,9 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             return;
         }
 
-        BeginTransaction();
-        try
+        using (BeginTransactionScope())
         {
             archive.AddMultipleAssets(outcome.Result, SelectedLayerIndex, true);
-        }
-        finally
-        {
-            EndTransaction();
         }
 
         PopulateLayerComboBox();
@@ -3378,7 +3407,20 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             if (assets.Any())
             {
                 OnEditorUpdate();
-                comboBoxLayers.SelectedIndex = archive.GetOrCreateLayerOfType(LayerType.SRAM);
+                if (!archive.AutoLayers)
+                {
+                    int sramLayerIndex = archive.GetOrCreateLayerOfType(LayerType.SRAM);
+                    if (comboBoxLayers.Items.Count != archive.LayerCount)
+                        PopulateLayerComboBox();
+                    if (ArchiveEditorLayerAndImportHelper.TryResolveSafeLayerSelectionIndex(
+                        archive.AutoLayers,
+                        sramLayerIndex,
+                        comboBoxLayers.Items.Count,
+                        out int safeLayerIndex))
+                    {
+                        comboBoxLayers.SelectedIndex = safeLayerIndex;
+                    }
+                }
                 SetSelectedAssets(assets);
             }
         }

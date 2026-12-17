@@ -1,6 +1,7 @@
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
+using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using IndustrialPark.Undo;
 using SharpDX;
@@ -11,6 +12,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
 
@@ -274,6 +276,127 @@ public class WinFormsLifecycleAndThreadingTests
                 if (Directory.Exists(tempRoot))
                     Directory.Delete(tempRoot, recursive: true);
             }
+        });
+    }
+
+    [Fact]
+    public void ArchiveEditor_BeginTransactionScope_OnException_ClosesUndoBufferTransaction()
+    {
+        RunOnSta(() =>
+        {
+            using var editor = new ArchiveEditor(null, null);
+            editor.TransactionBegin += () => Program.UndoBuffer.BeginTransaction(editor);
+            editor.TransactionEnd += () => Program.UndoBuffer.EndTransaction(editor);
+
+            var activeTransactionsField = typeof(UndoBuffer).GetField(
+                "currentArchiveTransactions",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(activeTransactionsField);
+
+            Assert.Throws<InvalidOperationException>((Action)(() =>
+            {
+                using (editor.BeginTransactionScope())
+                {
+                    var activeDuring = (Dictionary<ArchiveEditor, List<IReversibleAction>>)activeTransactionsField.GetValue(Program.UndoBuffer);
+                    Assert.NotNull(activeDuring);
+                    Assert.True(activeDuring.ContainsKey(editor));
+                    throw new InvalidOperationException("simulated mutation failure");
+                }
+            }));
+
+            var activeAfter = (Dictionary<ArchiveEditor, List<IReversibleAction>>)activeTransactionsField.GetValue(Program.UndoBuffer);
+            Assert.NotNull(activeAfter);
+            Assert.False(activeAfter.ContainsKey(editor));
+
+            // Subsequent transaction must still open and close cleanly.
+            using (editor.BeginTransactionScope())
+            {
+                Assert.True(activeAfter.ContainsKey(editor));
+            }
+
+            Assert.False(activeAfter.ContainsKey(editor));
+        });
+    }
+
+    [Fact]
+    public void ImportHipContainersAsync_LoadsOnWorkerThread_AndAppliesMutationsOnUiThread()
+    {
+        RunOnSta(() =>
+        {
+            using var hostControl = new Control();
+            hostControl.CreateControl();
+            SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+
+            int uiThreadId = Thread.CurrentThread.ManagedThreadId;
+            int loadThreadId = -1;
+            int beginTxThreadId = -1;
+            int applyThreadId = -1;
+            int hostAddedThreadId = -1;
+            int endTxThreadId = -1;
+            int beginCount = 0;
+            int endCount = 0;
+
+            var targetArchive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "import_hip_ui_thread_test", false, false, false);
+            targetArchive.Subscriber.SubscribeToHostAdded(_ => hostAddedThreadId = Thread.CurrentThread.ManagedThreadId);
+
+            var sourceRecord = new AssetRecord
+            {
+                AssetID = AssetRecord.BKDRHash("imported_marker"),
+                AssetKind = new AssetKind(AssetType.RawImage),
+                AssetName = "imported_marker",
+                Data = [1, 2, 3],
+                Game = GameVersion.BFBB,
+                Platform = Platform.GameCube,
+            };
+
+            Task importTask = ArchiveEditorLayerAndImportHelper.ImportHipContainersAsync(
+                ["sample.hip"],
+                _ =>
+                {
+                    loadThreadId = Thread.CurrentThread.ManagedThreadId;
+                    return new ArchiveContainer(
+                        GameVersion.BFBB,
+                        Platform.GameCube,
+                        new ArchivePackageMetadata(),
+                        [sourceRecord],
+                        [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = [sourceRecord.AssetID] }]);
+                },
+                () => new TransactionScope(
+                    () =>
+                    {
+                        beginCount++;
+                        beginTxThreadId = Thread.CurrentThread.ManagedThreadId;
+                    },
+                    () =>
+                    {
+                        endCount++;
+                        endTxThreadId = Thread.CurrentThread.ManagedThreadId;
+                    }),
+                container =>
+                {
+                    applyThreadId = Thread.CurrentThread.ManagedThreadId;
+                    targetArchive.Transformer.ImportHip(container, forceOverwrite: true);
+                });
+
+            DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+            while (!importTask.IsCompleted && DateTime.UtcNow < deadline)
+            {
+                Application.DoEvents();
+                Thread.Sleep(5);
+            }
+
+            Assert.True(importTask.IsCompleted, "ImportHipContainersAsync did not complete within timeout.");
+            importTask.GetAwaiter().GetResult();
+
+            Assert.NotEqual(-1, loadThreadId);
+            Assert.NotEqual(uiThreadId, loadThreadId);
+            Assert.Equal(uiThreadId, beginTxThreadId);
+            Assert.Equal(uiThreadId, applyThreadId);
+            Assert.Equal(uiThreadId, hostAddedThreadId);
+            Assert.Equal(uiThreadId, endTxThreadId);
+            Assert.Equal(1, beginCount);
+            Assert.Equal(1, endCount);
+            Assert.True(targetArchive.ContainsAsset(sourceRecord.AssetID));
         });
     }
 
