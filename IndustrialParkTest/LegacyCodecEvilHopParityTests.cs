@@ -459,6 +459,62 @@ public class LegacyCodecEvilHopParityTests
     }
 
     [Theory]
+    [MemberData(nameof(ParsGamesAndPlatforms))]
+    public void AssetPARS_WithPopulatedCommand_PreservesGameLayoutIncludingTssm(GameVersion game, Platform platform)
+    {
+        bool expectParFlags = game == GameVersion.Incredibles;
+        int expectedBodyBeforeLinks = (expectParFlags ? 36 : 32) + 12; // 12-byte ParticleCommand_Age
+        Endianness endianness = platform.Endianness();
+
+        byte[] initialBytes;
+        uint assetId = BKDRHash.Calculate($"TEST_PARS_CMD_{game}_{platform}");
+        using (var writer = new EndianBinaryWriter(endianness))
+        {
+            writer.Write(assetId);
+            writer.Write((byte)BaseAssetType.ParticleSystem);
+            writer.Write((byte)1); // 1 link
+            writer.Write((ushort)0x001D);
+            writer.Write(1);           // Type
+            writer.Write(0x21000001u); // ParticleSystem
+            writer.Write(0x21000002u); // Texture
+            writer.Write((byte)0x81);  // Flags
+            writer.Write((byte)0x03);  // Priority
+            writer.Write((short)64);   // MaxParticles
+            writer.Write((byte)0);     // RenderFunction
+            writer.Write((byte)4);     // RenderSourceBlendMode
+            writer.Write((byte)5);     // RenderDestBlendMode
+            writer.Write((byte)1);     // cmdCount
+            writer.Write(12);          // cmdSize
+            if (expectParFlags)
+                writer.Write(0x000000A5u); // ParFlags
+            new ParticleCommand_Age { Enabled = true, Mode = 0, AgeRate = 1.5f }.Serialize(writer);
+            CreateIpLink(game, 1, 2, 0x11223344u, 9u, 3.25f).Serialize(LinkType.Normal, writer);
+            initialBytes = writer.ToArray();
+        }
+
+        Assert.Equal(expectedBodyBeforeLinks + IpLink.sizeOfStruct, initialBytes.Length);
+
+        AssetRecord record = CreateRecord($"TEST_PARS_CMD_{game}_{platform}", assetId, AssetType.ParticleSystem, initialBytes, game, platform);
+        var parsed = Assert.IsType<AssetPARS>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
+        Assert.Equal(game, parsed.game);
+        var ageCmd = Assert.IsType<ParticleCommand_Age>(Assert.Single(parsed.Commands));
+        Assert.True(ageCmd.Enabled);
+        Assert.Equal(1.5f, (float)ageCmd.AgeRate);
+        Assert.Single(parsed.Links);
+
+        byte[] reserialized = parsed.Serialize(endianness);
+        Assert.Equal(initialBytes, reserialized);
+
+        if (AssetSupport.Of(AssetType.ParticleSystem, game) == SupportState.Typed)
+        {
+            byte[] reloadedBytes = ReloadThroughEvilHopAndVerifyZeroDiagnostics(
+                record.AssetName, assetId, AssetType.ParticleSystem, reserialized, game, platform);
+            Assert.Equal(reserialized, reloadedBytes);
+        }
+    }
+
+    [Theory]
     [MemberData(nameof(BothPlatforms))]
     public void AssetDTRK_EmptyAndPopulatedTables_WithAndWithoutLinks_AndEvilHopParity(Platform platform)
     {

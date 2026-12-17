@@ -33,8 +33,13 @@ namespace IndustrialPark.Assets
         public ParticleCommand[] Commands { get; set; }
         [Category(categoryName)]
         public FlagBitmask ParFlags { get; set; } = IntFlagsDescriptor();
-        public AssetPARS(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetPARS(Section_AHDR AHDR, EndianBinaryReader reader) : this(AHDR, reader, null) { }
+
+        public AssetPARS(Section_AHDR AHDR, EndianBinaryReader reader, GameVersion? gameOverride) : base(AHDR, reader)
         {
+            if (gameOverride.HasValue)
+                _game = gameOverride.Value;
+
             Type = reader.ReadInt32();
             ParticleSystem = reader.ReadUInt32();
             Texture = reader.ReadUInt32();
