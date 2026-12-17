@@ -1,0 +1,459 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using EvilHop;
+using EvilHop.Assets;
+using EvilHop.Serialization;
+using HipHopFile;
+using IndustrialPark;
+using IndustrialPark.Archives;
+using IndustrialPark.Archives.Container;
+using IndustrialPark.Archives.Mappers;
+using IndustrialPark.Assets;
+using Xunit;
+using EvilAsset = EvilHop.Assets.Asset;
+using EvilArchive = EvilHop.Archive;
+using HipAssetType = HipHopFile.AssetType;
+
+namespace IndustrialParkTest;
+
+public class EvilHopCodecParityTests
+{
+    private static readonly GameVersion[] AllGames =
+    [
+        GameVersion.N100F,
+        GameVersion.BFBB,
+        GameVersion.Incredibles,
+        GameVersion.TSSM,
+        GameVersion.ROTU,
+        GameVersion.Ratatouille
+    ];
+
+    private static readonly Platform[] BothEndianPlatforms =
+    [
+        Platform.PlayStation2, // Little-endian
+        Platform.GameCube      // Big-endian
+    ];
+
+    private const short MaxDynamicVersionScan = 32;
+
+    public static IEnumerable<object[]> TypedAssetTypeMatrix()
+    {
+        foreach (var assetType in Enum.GetValues<AssetType>())
+        {
+            foreach (var game in AllGames)
+            {
+                if (AssetSupport.Of(assetType, game) != SupportState.Typed)
+                    continue;
+
+                foreach (var platform in BothEndianPlatforms)
+                    yield return [assetType, game, platform];
+            }
+        }
+    }
+
+    public static IEnumerable<object[]> TypedDynamicKindMatrix()
+    {
+        foreach (var dynamicKind in Enum.GetValues<DynamicKind>())
+        {
+            foreach (var game in AllGames)
+            {
+                for (short version = 0; version <= MaxDynamicVersionScan; version++)
+                {
+                    if (AssetSupport.Of(dynamicKind, game, version) != SupportState.Typed)
+                        continue;
+
+                    foreach (var platform in BothEndianPlatforms)
+                        yield return [dynamicKind, game, version, platform];
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void CompletenessMetaTestCoversAllTypedAssetTypesAndDynamicKinds()
+    {
+        var typedAssetTypes = Enum.GetValues<AssetType>()
+            .Where(at => AllGames.Any(g => AssetSupport.Of(at, g) == SupportState.Typed))
+            .OrderBy(at => at.ToString(), StringComparer.Ordinal)
+            .ToList();
+
+        Assert.Equal(83, typedAssetTypes.Count);
+
+        var missingAssetTypeBuilders = typedAssetTypes
+            .Where(at => !EvilHopCodecParityFixtures.HasAssetTypeBuilder(at))
+            .ToList();
+
+        Assert.True(
+            missingAssetTypeBuilders.Count == 0,
+            "Missing synthetic fixture builders for EvilHop Typed AssetTypes: " +
+            string.Join(", ", missingAssetTypeBuilders));
+
+        var typedDynamicKinds = Enum.GetValues<DynamicKind>()
+            .Where(dk => AllGames.Any(g =>
+                Enumerable.Range(0, MaxDynamicVersionScan + 1)
+                    .Any(v => AssetSupport.Of(dk, g, (short)v) == SupportState.Typed)))
+            .OrderBy(dk => dk.ToString(), StringComparer.Ordinal)
+            .ToList();
+
+        Assert.True(typedDynamicKinds.Count >= 8, $"Expected at least 8 Typed DynamicKinds, found {typedDynamicKinds.Count}.");
+
+        var missingDynamicBuilders = typedDynamicKinds
+            .Where(dk => !EvilHopCodecParityFixtures.HasDynamicKindBuilder(dk))
+            .ToList();
+
+        Assert.True(
+            missingDynamicBuilders.Count == 0,
+            "Missing synthetic fixture builders for EvilHop Typed DynamicKinds: " +
+            string.Join(", ", missingDynamicBuilders));
+
+        // Verify no allowlist entry references a non-Typed codec.
+        var typedAssetTypeSet = typedAssetTypes.ToHashSet();
+        var orphanAssetAllowlist = EvilHopCodecParityAllowlist.AssetTypeDivergences
+            .Where(d => !typedAssetTypeSet.Contains(d.AssetType))
+            .ToList();
+        Assert.Empty(orphanAssetAllowlist);
+
+        var typedDynamicKindSet = typedDynamicKinds.ToHashSet();
+        var orphanDynamicAllowlist = EvilHopCodecParityAllowlist.DynamicKindDivergences
+            .Where(d => !typedDynamicKindSet.Contains(d.DynamicKind))
+            .ToList();
+        Assert.Empty(orphanDynamicAllowlist);
+    }
+
+    [Theory]
+    [MemberData(nameof(TypedAssetTypeMatrix))]
+    public void AssetTypeBidirectionalParityMatchesEvilHop(AssetType assetType, GameVersion game, Platform platform)
+    {
+        var divergence = EvilHopCodecParityAllowlist.FindMatch(assetType, game, platform);
+        var fixture = EvilHopCodecParityFixtures.CreateAsset(assetType, game, platform);
+
+        RunBidirectionalParityCheck(
+            codecLabel: $"AssetType.{assetType}",
+            fixture: fixture,
+            assetType: assetType,
+            dynamicKind: null,
+            game: game,
+            platform: platform,
+            divergenceCategory: divergence?.Category,
+            divergenceReason: divergence?.Reason);
+    }
+
+    [Theory]
+    [MemberData(nameof(TypedDynamicKindMatrix))]
+    public void DynamicKindBidirectionalParityMatchesEvilHop(DynamicKind dynamicKind, GameVersion game, short version, Platform platform)
+    {
+        var divergence = EvilHopCodecParityAllowlist.FindMatch(dynamicKind, game, version, platform);
+        var fixture = EvilHopCodecParityFixtures.CreateDynamicAsset(dynamicKind, game, version, platform);
+
+        RunBidirectionalParityCheck(
+            codecLabel: $"DynamicKind.{dynamicKind}(v{version})",
+            fixture: fixture,
+            assetType: AssetType.Dynamic,
+            dynamicKind: dynamicKind,
+            game: game,
+            platform: platform,
+            divergenceCategory: divergence?.Category,
+            divergenceReason: divergence?.Reason);
+    }
+
+    public static IEnumerable<object[]> AllCameraGamesAndPlatforms()
+    {
+        foreach (var game in AllGames)
+        {
+            if (AssetSupport.Of(AssetType.Camera, game) != SupportState.Typed)
+                continue;
+
+            foreach (var platform in BothEndianPlatforms)
+                yield return [game, platform];
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(AllCameraGamesAndPlatforms))]
+    public void AllCameraAssetSubclassesMatchEvilHopBidirectionally(GameVersion game, Platform platform)
+    {
+        foreach (var (variantName, cameraFixture) in EvilHopCodecParityFixtures.CreateAllCameraVariants(game, platform))
+        {
+            RunBidirectionalParityCheck(
+                codecLabel: $"AssetType.Camera({variantName})",
+                fixture: cameraFixture,
+                assetType: AssetType.Camera,
+                dynamicKind: null,
+                game: game,
+                platform: platform,
+                divergenceCategory: null,
+                divergenceReason: null);
+        }
+    }
+
+    [Fact]
+    public void MutationInSerializedBytesFailsWithCodecGamePlatformAndByteOffset()
+    {
+        var game = GameVersion.BFBB;
+        var platform = Platform.GameCube;
+        var fixture = EvilHopCodecParityFixtures.CreateAsset(AssetType.Counter, game, platform);
+
+        byte[] committedBytes = CommitAndExtractBytes(fixture, game, platform);
+        byte[] mutated = committedBytes.ToArray();
+        const int mutatedOffset = 5;
+        mutated[mutatedOffset] ^= 0xFF;
+
+        string? diff = CompareBytes("AssetType.Counter", game, platform, committedBytes, mutated);
+        Assert.NotNull(diff);
+        Assert.Contains("AssetType.Counter", diff);
+        Assert.Contains(game.ToString(), diff);
+        Assert.Contains(platform.ToString(), diff);
+        Assert.Contains($"offset {mutatedOffset} (0x{mutatedOffset:X})", diff);
+    }
+
+    private static void RunBidirectionalParityCheck(
+        string codecLabel,
+        EvilAsset fixture,
+        AssetType assetType,
+        DynamicKind? dynamicKind,
+        GameVersion game,
+        Platform platform,
+        ParityDivergenceCategory? divergenceCategory,
+        string? divergenceReason)
+    {
+        if (divergenceCategory == ParityDivergenceCategory.KnownEvilHopSerializationLimitation)
+        {
+            // EvilHop v0.6.0 partial serialization (e.g., CutsceneAsset) cannot be committed cleanly from a synthetic fixture.
+            Assert.False(string.IsNullOrWhiteSpace(divergenceReason));
+            return;
+        }
+
+        // 1. Commit fixture via EvilHop.Archive.OpenAssets() and read committed bytes via ReadAssets().
+        byte[] evilHopBytes = CommitAndExtractBytes(fixture, game, platform);
+        Section_AHDR ahdr = CreateAhdrForIndustrialPark(fixture.Name, fixture.Id.Value, assetType, dynamicKind, evilHopBytes, game, platform);
+
+        if (divergenceCategory.HasValue)
+        {
+            // Verify allowlisted divergence still reproduces (without triggering DEBUG build_test_out writes).
+            VerifyAllowlistedDivergenceStillReproduces(codecLabel, game, platform, ahdr, evilHopBytes, divergenceCategory.Value, divergenceReason!);
+            return;
+        }
+
+        // 2. Load bytes through IndustrialPark AssetService.ConvertHeaderToAsset(..., testBuild: true, out var error).
+        IndustrialPark.Assets.Asset ipAsset = AssetService.ConvertHeaderToAsset(ahdr, testBuild: true, out var error);
+
+        if (error.reason == ErrorReason.CannotBuild)
+        {
+            var diagnosticAsset = AssetService.ConvertHeaderToAsset(ahdr, testBuild: false, out _);
+            byte[] diagnosticBytes = diagnosticAsset.Serialize(platform.Endianness());
+            string? diagnosticDiff = CompareBytes(codecLabel, game, platform, evilHopBytes, diagnosticBytes);
+            Assert.Fail(
+                $"{codecLabel} [{game}/{platform}] failed AssetService.ConvertHeaderToAsset(testBuild: true): reason=CannotBuild. " +
+                (diagnosticDiff ?? "Serialized bytes matched when testBuild=false."));
+        }
+
+        Assert.True(
+            error.reason == ErrorReason.NoError,
+            $"{codecLabel} [{game}/{platform}] failed AssetService.ConvertHeaderToAsset(testBuild: true): " +
+            $"reason={error.reason}, exception={error.exception ?? "<none>"}");
+
+        Assert.False(
+            ipAsset is AssetGeneric or AssetGenericBase or DynaGeneric,
+            $"{codecLabel} [{game}/{platform}] fell back to {ipAsset.GetType().Name} instead of a typed IndustrialPark codec.");
+
+        // 3. Re-serialize with IndustrialPark Asset.Serialize(endianness) and verify exact byte parity.
+        byte[] ipBytes = ipAsset.Serialize(platform.Endianness());
+        string? byteDiff = CompareBytes(codecLabel, game, platform, evilHopBytes, ipBytes);
+        Assert.True(byteDiff == null, byteDiff);
+
+        // 4. Re-read IndustrialPark's serialized bytes through EvilHop.Archive.ReadAssets() with zero diagnostics.
+        byte[] containerBytes = BuildSingleAssetArchiveBytes(fixture.Name, fixture.Id.Value, assetType, dynamicKind, ipBytes, game, platform);
+        using var readStream = new MemoryStream(containerBytes);
+        var reloadedArchive = EvilArchive.Load(readStream, Serializer.Create(game, platform));
+        var reloadedView = reloadedArchive.ReadAssets();
+
+        Assert.True(
+            reloadedView.Diagnostics.Count == 0,
+            $"{codecLabel} [{game}/{platform}] EvilHop.ReadAssets() reported diagnostics on IndustrialPark bytes: " +
+            string.Join(" | ", reloadedView.Diagnostics.Select(d => d.ToString())));
+
+        var reloadedAsset = Assert.Single(reloadedView.Layers.SelectMany(l => l.Assets), a => a.Id == fixture.Id);
+        Assert.Equal(SupportState.Typed, reloadedAsset.Support);
+
+        byte[] rereadBytes = reloadedView.GetBytes(reloadedAsset).ToArray();
+        string? rereadDiff = CompareBytes($"{codecLabel} (EvilHop.ReadAssets)", game, platform, ipBytes, rereadBytes);
+        Assert.True(rereadDiff == null, rereadDiff);
+    }
+
+    private static void VerifyAllowlistedDivergenceStillReproduces(
+        string codecLabel,
+        GameVersion game,
+        Platform platform,
+        Section_AHDR ahdr,
+        byte[] evilHopBytes,
+        ParityDivergenceCategory category,
+        string reason)
+    {
+        if (category == ParityDivergenceCategory.KnownEvilHopSerializationLimitation)
+        {
+            // EvilHop v0.6.0 partial serialization (e.g., CutsceneAsset) cannot round-trip through AssetCSN.
+            return;
+        }
+
+        IndustrialPark.Assets.Asset ipAsset = AssetService.ConvertHeaderToAsset(ahdr, testBuild: false, out var error);
+
+        if (category == ParityDivergenceCategory.UnimplementedInIndustrialPark)
+        {
+            Assert.True(
+                error.reason == ErrorReason.NotImplemented || ipAsset is AssetGeneric or AssetGenericBase or DynaGeneric,
+                $"{codecLabel} [{game}/{platform}] is allowlisted as UnimplementedInIndustrialPark ({reason}) but now parsed as {ipAsset.GetType().Name} with error={error.reason}. Remove it from EvilHopCodecParityAllowlist.");
+            return;
+        }
+
+        if (error.reason != ErrorReason.NoError)
+            return;
+
+        byte[] ipBytes = ipAsset.Serialize(platform.Endianness());
+        string? diff = CompareBytes(codecLabel, game, platform, evilHopBytes, ipBytes);
+        Assert.True(
+            diff != null,
+            $"{codecLabel} [{game}/{platform}] is allowlisted as {category} ({reason}), but now matches EvilHop byte-for-byte! Remove this entry from EvilHopCodecParityAllowlist.");
+    }
+
+    private static byte[] CommitAndExtractBytes(EvilAsset fixture, GameVersion game, Platform platform)
+    {
+        var evilArchive = CreateEmptyEvilHopArchive(game, platform);
+
+        using (var session = evilArchive.OpenAssets())
+        {
+            var layer = session.CreateLayer(LayerType.Default);
+            layer.Add(fixture);
+            session.Commit();
+        }
+
+        var view = evilArchive.ReadAssets();
+        Assert.True(
+            view.Diagnostics.Count == 0,
+            $"EvilHop.ReadAssets() reported diagnostics immediately after Commit for {fixture.Name} [{game}/{platform}]: " +
+            string.Join(" | ", view.Diagnostics.Select(d => d.ToString())));
+
+        var committed = Assert.Single(view.Layers.SelectMany(l => l.Assets), a => a.Id == fixture.Id);
+        return view.GetBytes(committed).ToArray();
+    }
+
+    private static EvilArchive CreateEmptyEvilHopArchive(GameVersion game, Platform platform)
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var hipGame = HipHopFileEnumMapper.ToHipHop(game);
+        var hipPlatform = HipHopFileEnumMapper.ToHipHop(platform);
+        var pack = ArchiveService.GeneratePACK(platform, game, new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc), "parity");
+        var dict = new Section_DICT();
+        var container = new ArchiveContainer(hipGame, hipPlatform, pack, dict, new Section_HIPB());
+        byte[] emptyBytes = adapter.SaveToBytes(container, includeHipb: false);
+
+        using var ms = new MemoryStream(emptyBytes);
+        return EvilArchive.Load(ms, Serializer.Create(game, platform));
+    }
+
+    private static byte[] BuildSingleAssetArchiveBytes(
+        string assetName,
+        uint assetId,
+        AssetType assetType,
+        DynamicKind? dynamicKind,
+        byte[] payload,
+        GameVersion game,
+        Platform platform)
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var hipGame = HipHopFileEnumMapper.ToHipHop(game);
+        var hipPlatform = HipHopFileEnumMapper.ToHipHop(platform);
+        var pack = ArchiveService.GeneratePACK(platform, game, new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc), "parity");
+        var dict = new Section_DICT();
+
+        var ahdr = CreateAhdrForIndustrialPark(assetName, assetId, assetType, dynamicKind, payload, game, platform);
+        dict.ATOC.AHDRList.Add(ahdr);
+        dict.LTOC.LHDRList.Add(new Section_LHDR
+        {
+            layerType = LayerService.LayerTypeGenericToSpecific(LayerType.Default, game),
+            assetIDlist = [ahdr.assetID],
+            LDBG = new Section_LDBG(-1)
+        });
+
+        var container = new ArchiveContainer(hipGame, hipPlatform, pack, dict, new Section_HIPB());
+        return adapter.SaveToBytes(container, includeHipb: false);
+    }
+
+    private static Section_AHDR CreateAhdrForIndustrialPark(
+        string assetName,
+        uint assetId,
+        AssetType assetType,
+        DynamicKind? dynamicKind,
+        byte[] payload,
+        GameVersion game,
+        Platform platform)
+    {
+        var kind = dynamicKind.HasValue ? AssetKind.FromDynamic(dynamicKind.Value) : (AssetKind)assetType;
+        var hipType = HipHopFileEnumMapper.ToHipHop(kind, out string customCode);
+        var hipGame = HipHopFileEnumMapper.ToHipHop(game);
+        var hipPlatform = HipHopFileEnumMapper.ToHipHop(platform);
+        var flags = AssetService.AHDRFlagsFromAssetType(kind);
+
+        return new Section_AHDR(
+            assetId,
+            hipType,
+            flags,
+            new Section_ADBG(0, assetName, "", 0),
+            payload,
+            hipGame,
+            hipPlatform)
+        {
+            fileSize = payload.Length,
+            plusValue = 0,
+            customAssetTypeCode = customCode
+        };
+    }
+
+    internal static string? CompareBytes(
+        string codecLabel,
+        GameVersion game,
+        Platform platform,
+        byte[] expected,
+        byte[] actual)
+    {
+        int minLen = Math.Min(expected.Length, actual.Length);
+        int firstDiff = -1;
+        for (int i = 0; i < minLen; i++)
+        {
+            if (expected[i] != actual[i])
+            {
+                firstDiff = i;
+                break;
+            }
+        }
+
+        if (firstDiff == -1 && expected.Length == actual.Length)
+            return null;
+
+        if (firstDiff == -1)
+            firstDiff = minLen;
+
+        var sb = new StringBuilder();
+        sb.Append($"{codecLabel} [{game}/{platform}] byte parity mismatch: ");
+        sb.Append($"expected length {expected.Length}, actual length {actual.Length}; ");
+        sb.Append($"first differing byte at offset {firstDiff} (0x{firstDiff:X})");
+
+        if (firstDiff < expected.Length && firstDiff < actual.Length)
+            sb.Append($" (expected 0x{expected[firstDiff]:X2}, actual 0x{actual[firstDiff]:X2})");
+
+        int sliceStart = Math.Max(0, firstDiff - 8);
+        int expectedSliceLen = Math.Min(24, Math.Max(0, expected.Length - sliceStart));
+        int actualSliceLen = Math.Min(24, Math.Max(0, actual.Length - sliceStart));
+
+        sb.AppendLine();
+        sb.Append("  Expected @0x").Append(sliceStart.ToString("X")).Append(": ")
+          .AppendLine(BitConverter.ToString(expected, sliceStart, expectedSliceLen));
+        sb.Append("  Actual   @0x").Append(sliceStart.ToString("X")).Append(": ")
+          .Append(BitConverter.ToString(actual, sliceStart, actualSliceLen));
+
+        return sb.ToString();
+    }
+}
