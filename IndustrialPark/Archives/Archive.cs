@@ -436,13 +436,10 @@ public class Archive
 
         foreach (AssetHost host in result)
         {
-            if (host.LegacyAsset is not Asset asset)
-                continue;
-
             // process jsp info and set game later, to make sure any jsps are in archive already and we detect the game conversion
-            if (asset is AssetJSP_INFO jspInfo)
+            if (host.LegacyAsset is AssetJSP_INFO jspInfo)
             {
-                if ((asset.game >= GameVersion.Incredibles && Game == GameVersion.BFBB) || (asset.game == GameVersion.BFBB && Game >= GameVersion.Incredibles))
+                if ((jspInfo.game >= GameVersion.Incredibles && Game == GameVersion.BFBB) || (jspInfo.game == GameVersion.BFBB && Game >= GameVersion.Incredibles))
                 {
                     if (Host.Prompts.Confirm("The JSPINFO asset you are about to paste might not be compatible with the destination game if using native data, but can be converted. Convert?",
                         $"JSPINFO: Convert to {(Game == GameVersion.BFBB ? "Legacy" : "Newer")} Format", ArchivePromptIcon.Question))
@@ -452,6 +449,7 @@ public class Archive
                             Host.Prompts.ShowMessage("One or more of the JSP assets referenced by this JSPINFO asset is missing from the archive. " +
                                 "In order to convert the JSPINFO asset, please make sure all of the specified JSP AssetIDs exists in the target archive.", "JSPINFO: Cannot find JSP assets",
                                 ArchivePromptIcon.Warning);
+                            host.SetArchiveTarget(Game, Platform);
                             continue;
                         }
 
@@ -470,7 +468,7 @@ public class Archive
                 }
             }
 
-            asset.SetGame(Game);
+            host.SetArchiveTarget(Game, Platform);
         }
 
         return result;

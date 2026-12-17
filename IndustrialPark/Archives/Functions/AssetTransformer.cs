@@ -1,4 +1,5 @@
 using IndustrialPark.Assets;
+using IndustrialPark.Gizmos;
 using SharpDX;
 using System.Collections.Generic;
 using System.Linq;
@@ -63,6 +64,109 @@ public static class AssetTransformer
                     box.MaximumY + trigDelta.Y + groupDelta.Y,
                     box.MaximumZ + trigDelta.Z + groupDelta.Z);
             }
+        }
+    }
+
+    public static void SetAssetPositionsPreserveRelative(IEnumerable<AssetHost> hosts, Vector3 position)
+    {
+        if (hosts == null)
+            return;
+
+        var adapters = new List<IAssetTransformAdapter>();
+        foreach (var host in hosts)
+        {
+            if (host == null)
+                continue;
+
+            var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
+            if (adapter != null && adapter.IsPositionable)
+                adapters.Add(adapter);
+        }
+
+        if (adapters.Count == 0)
+            return;
+
+        Vector3 center = Vector3.Zero;
+        foreach (var adapter in adapters)
+            center += adapter.Position;
+
+        center /= adapters.Count;
+
+        if (adapters.Count > 1 && Vector3.Distance(center, Vector3.Zero) < 0.001f)
+            center = Vector3.Zero;
+
+        foreach (var adapter in adapters)
+        {
+            Vector3 oldPos = adapter.Position;
+            Vector3 groupDelta = adapters.Count == 1 ? Vector3.Zero : (oldPos - center);
+            Vector3 newPos = position + groupDelta;
+            Vector3 moveDelta = newPos - oldPos;
+
+            adapter.Position = newPos;
+
+            if (adapter.HasBoxBounds)
+            {
+                var (min, max) = adapter.BoxBounds;
+                adapter.SetBoxAxisBounds(GizmoType.X, min.X + moveDelta.X, max.X + moveDelta.X);
+                adapter.SetBoxAxisBounds(GizmoType.Y, min.Y + moveDelta.Y, max.Y + moveDelta.Y);
+                adapter.SetBoxAxisBounds(GizmoType.Z, min.Z + moveDelta.Z, max.Z + moveDelta.Z);
+            }
+            else if (adapter.SyncTriggerMinimumWithPosition)
+            {
+                adapter.SetTriggerMinimum(newPos);
+            }
+        }
+    }
+
+    public static void DropAssets(IRaycastProvider raycastProvider, IUndoTransactionHost undoHost, IEnumerable<AssetHost> hosts)
+    {
+        if (hosts == null)
+            return;
+
+        var candidates = new List<(AssetHost Host, IAssetTransformAdapter Adapter)>();
+        foreach (var host in hosts)
+        {
+            if (host == null)
+                continue;
+
+            var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
+            if (adapter != null && adapter.IsPositionable)
+                candidates.Add((host, adapter));
+        }
+
+        if (candidates.Count == 0)
+            return;
+
+        var beganTransaction = new HashSet<object>();
+
+        try
+        {
+            foreach (var (host, adapter) in candidates.OrderBy(item => item.Adapter.Position.Y))
+            {
+                if (host.AssetType is AssetType.Trigger or AssetType.Volume ||
+                    host.LegacyAsset is AssetTRIG or AssetVOLU ||
+                    host.EvilHopAsset is EvilHop.Assets.TriggerAsset or EvilHop.Assets.VolumeAsset)
+                {
+                    continue;
+                }
+
+                Vector3 currentPos = adapter.Position;
+                Vector3 hitPosition = raycastProvider.GetRayIntersectionPosition(
+                    new Ray(currentPos, new Vector3(0f, -1f, 0f)),
+                    host.AssetID);
+
+                adapter.Position = new Vector3(currentPos.X, hitPosition.Y, currentPos.Z);
+
+                var owner = undoHost?.GetTransactionOwner(host);
+                if (owner != null && beganTransaction.Add(owner))
+                    undoHost.BeginTransaction(owner);
+                host.NotifyAssetChanged(false);
+            }
+        }
+        finally
+        {
+            foreach (var owner in beganTransaction)
+                undoHost.EndTransaction(owner);
         }
     }
 

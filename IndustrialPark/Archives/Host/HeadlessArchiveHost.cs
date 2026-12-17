@@ -63,6 +63,8 @@ public sealed class HeadlessArchiveWorkspaceHost : IArchiveWorkspaceHost
 
     public void CloseAssetEditor(Asset asset) { }
 
+    public void CloseAssetEditor(AssetHost host) { }
+
     public void RegisterArchiveSubscriptions(Archive archive) { }
 }
 
@@ -99,6 +101,8 @@ public sealed class HeadlessUndoTransactionHost : IUndoTransactionHost
     public static HeadlessUndoTransactionHost Instance { get; } = new();
 
     public object GetTransactionOwner(Asset asset) => null;
+
+    public object GetTransactionOwner(AssetHost host) => null;
 
     public void BeginTransaction(object owner) { }
 

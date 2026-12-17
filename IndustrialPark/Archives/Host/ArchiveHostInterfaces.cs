@@ -57,6 +57,8 @@ public interface IArchiveWorkspaceHost
 
     void CloseAssetEditor(Asset asset);
 
+    void CloseAssetEditor(AssetHost host) => CloseAssetEditor(host?.LegacyAsset);
+
     void RegisterArchiveSubscriptions(Archive archive);
 }
 
@@ -86,6 +88,9 @@ public interface IRaycastProvider
 public interface IUndoTransactionHost
 {
     object GetTransactionOwner(Asset asset);
+
+    object GetTransactionOwner(AssetHost host) =>
+        host?.LegacyAsset != null ? GetTransactionOwner(host.LegacyAsset) : null;
 
     void BeginTransaction(object owner);
 

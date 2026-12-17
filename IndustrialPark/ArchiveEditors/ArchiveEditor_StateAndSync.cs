@@ -42,33 +42,25 @@ public partial class ArchiveEditor
         archive.Subscriber.SubscribeToHostAdded((host) =>
         {
             NotifyArchiveStateChanged(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus, host.AssetID, true, host.AssetName);
-            if (host.LegacyAsset is Asset asset)
-            {
-                RunOnUiThreadIfNeeded(() => Program.EditorManager.TryRebindAssetEditor(archive, asset));
-                historyManager.AddAsset(asset);
-                if (asset is IPositionableAsset positionableAsset)
-                    RefreshReferencedTransformMatrices(positionableAsset);
-                asset.PropertyChanged += (hard) => AssetPropertyChanged(asset, hard);
-            }
+            RunOnUiThreadIfNeeded(() => Program.EditorManager?.TryRebindAssetEditor(archive, host));
+            historyManager.AddAsset(host);
+            RefreshReferencedTransformMatrices(host);
+            WireHostPropertyChanged(host, AssetPropertyChanged);
         });
 
         archive.Subscriber.SubscribeToHostRemoved((host, _) =>
         {
             NotifyArchiveStateChanged(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus, host.AssetID, false, host.AssetName);
             selectionManager.Unselect(host);
-            if (host.LegacyAsset is Asset asset)
-            {
-                historyManager.RemoveAsset(asset.assetID);
-                if (asset is AssetRWTX rwtx)
-                    Program.TextureManager.RemoveTexture(rwtx.Name, archive, rwtx.assetID);
-                if (!Program.EditorManager.IsAssetDataSwap(archive, asset))
-                    RunOnUiThreadIfNeeded(() => Program.EditorManager.CloseEditor(asset));
-            }
+            historyManager.RemoveAsset(host.AssetID);
+            if (host.LegacyAsset is AssetRWTX rwtx)
+                Program.TextureManager.RemoveTexture(rwtx.Name, archive, rwtx.assetID);
+            if (Program.EditorManager?.IsAssetDataSwap(archive, host) != true)
+                RunOnUiThreadIfNeeded(() => Program.EditorManager?.CloseEditor(host));
         });
 
         foreach (var host in archive.Hosts)
-            if (host.LegacyAsset is Asset asset)
-                asset.PropertyChanged += (hard) => AssetPropertyChanged(asset, hard);
+            WireHostPropertyChanged(host, AssetPropertyChanged);
 
         TransactionBegin = null;
         TransactionEnd = null;
@@ -200,17 +192,43 @@ public partial class ArchiveEditor
         textBoxFindAsset.AutoCompleteCustomSource = updatedSource;
     }
 
+    internal static Action WireHostPropertyChanged(AssetHost host, Action<AssetHost, bool> onChanged)
+    {
+        if (host == null || onChanged == null)
+            return null;
+
+        Action<bool> handler = hard => onChanged(host, hard);
+        if (host.LegacyAsset is Asset asset)
+        {
+            asset.PropertyChanged += handler;
+            return () => asset.PropertyChanged -= handler;
+        }
+
+        host.AssetPropertyChanged += handler;
+        return () => host.AssetPropertyChanged -= handler;
+    }
+
     public void AssetPropertyChanged(Asset asset, bool hard)
     {
-        if (suppressAssetPropertyChanged)
+        if (asset == null)
             return;
 
-        historyManager.FlushChangesToUndoBuffer(this, asset, hard);
-        if (asset is AssetRWTX rwtx)
+        var host = archive != null && archive.TryGetHost(asset.assetID, out var existingHost)
+            ? existingHost
+            : AssetHost.FromLegacy(asset, archive?.Platform ?? Platform.GameCube, asset.alignment);
+        AssetPropertyChanged(host, hard);
+    }
+
+    public void AssetPropertyChanged(AssetHost host, bool hard)
+    {
+        if (suppressAssetPropertyChanged || host == null)
+            return;
+
+        historyManager?.FlushChangesToUndoBuffer(this, host, hard);
+        if (host.LegacyAsset is AssetRWTX rwtx)
             TextureConverter.EnableTextureForDisplay(rwtx);
-        if (asset is IPositionableAsset positionableAsset)
-            RefreshReferencedTransformMatrices(positionableAsset);
-        UpdateListView(asset);
+        RefreshReferencedTransformMatrices(host);
+        UpdateListView(host);
         NotifyArchiveStateChanged();
     }
 
@@ -318,6 +336,20 @@ public partial class ArchiveEditor
             Program.Renderer.Assets.RecalculateTransformation(dependents[i].AssetID);
     }
 
+    internal void RefreshReferencedTransformMatrices(AssetHost host)
+    {
+        if (archive == null || Program.Renderer == null || host == null)
+            return;
+
+        var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
+        if (adapter == null || !adapter.IsPositionable)
+            return;
+
+        var movedAssetIDs = new HashSet<uint> { host.AssetID };
+        var movedMarkerIDs = adapter.IsMarker ? new HashSet<uint> { host.AssetID } : new HashSet<uint>();
+        RefreshReferencedTransformMatrices(movedAssetIDs, movedMarkerIDs);
+    }
+
     internal void RefreshReferencedTransformMatrices(IPositionableAsset asset)
     {
         if (archive == null || Program.Renderer == null || asset == null)
@@ -370,7 +402,7 @@ public partial class ArchiveEditor
             SelectedLayerIndex: SelectedLayerIndex,
             LayerCount: archive.LayerCount,
             SelectedItemCount: listViewAssets.SelectedItems.Count,
-            HasPositionableSelection: selectionManager.SelectedAssets.OfType<IPositionableAsset>().Any(asset => asset is not AssetSFX { PlayIn3D: false }),
+            HasPositionableSelection: selectionManager.SelectedHosts.Any(IsViewablePositionableHost),
             HasTextures: archive.ContainsAssetWithType(AssetType.Texture),
             HasSounds: archive.ContainsAssetWithType(AssetType.Sound) || archive.ContainsAssetWithType(AssetType.StreamingSound),
             HasModels: archive.ContainsAssetWithType(AssetType.Model),
