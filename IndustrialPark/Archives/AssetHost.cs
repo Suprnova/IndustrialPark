@@ -470,7 +470,14 @@ public sealed class AssetHost : INotifyPropertyChanged
     /// Serializes the hosted asset back into an <see cref="AssetRecord"/> using
     /// <see cref="AssetCodec.Write"/> when EvilHop-backed, or the transitional legacy serializer otherwise.
     /// </summary>
-    public AssetRecord ToAssetRecord()
+    public AssetRecord ToAssetRecord() => ToAssetRecord(Game, Platform);
+
+    /// <summary>
+    /// Serializes the hosted asset back into an <see cref="AssetRecord"/> for the specified
+    /// <paramref name="game"/> and <paramref name="platform"/> using <see cref="AssetCodec.Write"/>
+    /// when EvilHop-backed, or the transitional legacy serializer otherwise.
+    /// </summary>
+    public AssetRecord ToAssetRecord(GameVersion game, Platform platform)
     {
         if (EvilHopAsset != null)
         {
@@ -481,7 +488,7 @@ public sealed class AssetHost : INotifyPropertyChanged
             EvilHopAsset.Physical.Checksum = unchecked((uint)checksum);
             EvilHopAsset.Physical.Alignment = Alignment;
 
-            var profile = Serializer.Create(Game, Platform).Profile;
+            var profile = Serializer.Create(game, platform).Profile;
             var data = AssetCodec.Write(EvilHopAsset, profile);
 
             return new AssetRecord
@@ -494,8 +501,8 @@ public sealed class AssetHost : INotifyPropertyChanged
                 Checksum = checksum,
                 CustomAssetTypeCode = CustomAssetTypeCode,
                 Data = data,
-                Game = Game,
-                Platform = Platform,
+                Game = game,
+                Platform = platform,
                 Alignment = Alignment,
                 FileSize = data.Length
             };
@@ -503,13 +510,13 @@ public sealed class AssetHost : INotifyPropertyChanged
 
         if (LegacyAsset != null)
         {
-            LegacyAsset.SetGame(Game);
+            LegacyAsset.SetGame(game);
             LegacyAsset.assetID = assetId;
             LegacyAsset.assetName = assetName;
             LegacyAsset.assetFileName = assetFileName;
             LegacyAsset.flags = flags;
             LegacyAsset.checksum = checksum;
-            return AssetService.BuildAssetRecord(LegacyAsset, Platform) with
+            return AssetService.BuildAssetRecord(LegacyAsset, platform) with
             {
                 Alignment = Alignment,
                 CustomAssetTypeCode = CustomAssetTypeCode ?? (AssetType.IsKnownAssetType() ? null : AssetType.GetCode())

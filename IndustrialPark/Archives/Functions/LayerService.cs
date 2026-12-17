@@ -30,8 +30,13 @@ public static class LayerService
         return (LayerType)(layerType + 1);
     }
 
-    public static List<Layer> BuildLayers(IEnumerable<Asset> assets, GameVersion game, bool singleLayerOfEachType = false)
+    public static List<Layer> BuildLayers(IEnumerable<Asset> assets, GameVersion game, bool singleLayerOfEachType = false) =>
+        BuildLayers(assets.Select(a => AssetHost.FromLegacy(a, Platform.GameCube, a.alignment)), game, singleLayerOfEachType);
+
+    public static List<Layer> BuildLayers(IEnumerable<AssetHost> assets, GameVersion game, bool singleLayerOfEachType = false)
     {
+        var hostList = assets as IList<AssetHost> ?? assets.ToList();
+
         Layer textureLayer0 = new Layer(LayerType.Texture);
         Layer textureLayer1 = new Layer(LayerType.Texture);
         Layer textureLayer2 = new Layer(LayerType.Texture);
@@ -53,22 +58,22 @@ public static class LayerService
 
         var doneJsps = new List<uint>();
 
-        foreach (Asset a in assets)
+        foreach (AssetHost a in hostList)
         {
-            switch (a.assetType)
+            switch (a.AssetType)
             {
                 case AssetType.Texture:
                     {
                         switch (textureIndex)
                         {
                             case 0:
-                                textureLayer0.AssetIDs.Add(a.assetID);
+                                textureLayer0.AssetIDs.Add(a.AssetID);
                                 break;
                             case 1:
-                                textureLayer1.AssetIDs.Add(a.assetID);
+                                textureLayer1.AssetIDs.Add(a.AssetID);
                                 break;
                             case 2:
-                                textureLayer2.AssetIDs.Add(a.assetID);
+                                textureLayer2.AssetIDs.Add(a.AssetID);
                                 break;
                         }
                         if (game != GameVersion.N100F && !singleLayerOfEachType)
@@ -79,22 +84,22 @@ public static class LayerService
                 case AssetType.StreamingTexture:
                 case AssetType.Wireframe:
                     {
-                        textureStrmLayer.AssetIDs.Add(a.assetID);
+                        textureStrmLayer.AssetIDs.Add(a.AssetID);
                         break;
                     }
                 case AssetType.BSP:
-                case AssetType.JSP when !a.IsJspInfo:
+                case AssetType.JSP when !a.AssetKind.IsJspInfo:
                     {
-                        if (game == GameVersion.N100F || !assets.Any(x => x.IsJspInfo))
+                        if (game == GameVersion.N100F || !hostList.Any(x => x.AssetKind.IsJspInfo))
                         {
-                            bspLayer.AssetIDs.Add(a.assetID);
-                            doneJsps.Add(a.assetID);
+                            bspLayer.AssetIDs.Add(a.AssetID);
+                            doneJsps.Add(a.AssetID);
                         }
                         break;
                     }
-                case AssetType.JSP when a.IsJspInfo:
+                case AssetType.JSP when a.AssetKind.IsJspInfo:
                     {
-                        jspInfoLayers.Add(new Layer(LayerType.JSPInfo) { AssetIDs = new List<uint>() { a.assetID } });
+                        jspInfoLayers.Add(new Layer(LayerType.JSPInfo) { AssetIDs = new List<uint>() { a.AssetID } });
                         break;
                     }
                 case AssetType.Model:
@@ -102,13 +107,13 @@ public static class LayerService
                         switch (modelIndex)
                         {
                             case 0:
-                                modelLayer0.AssetIDs.Add(a.assetID);
+                                modelLayer0.AssetIDs.Add(a.AssetID);
                                 break;
                             case 1:
-                                modelLayer1.AssetIDs.Add(a.assetID);
+                                modelLayer1.AssetIDs.Add(a.AssetID);
                                 break;
                             case 2:
-                                modelLayer2.AssetIDs.Add(a.assetID);
+                                modelLayer2.AssetIDs.Add(a.AssetID);
                                 break;
                         }
                         if (game != GameVersion.N100F && !singleLayerOfEachType)
@@ -117,44 +122,44 @@ public static class LayerService
                     }
                 case AssetType.Animation when game == GameVersion.BFBB:
                     {
-                        animationLayer.AssetIDs.Add(a.assetID);
+                        animationLayer.AssetIDs.Add(a.AssetID);
                         break;
                     }
                 case AssetType.Animation:
                     {
-                        defaultLayer.AssetIDs.Add(a.assetID);
+                        defaultLayer.AssetIDs.Add(a.AssetID);
                         break;
                     }
                 case AssetType.Cutscene:
                 case AssetType.CutsceneStreamingSound:
                     {
-                        cutsceneLayer.AssetIDs.Add(a.assetID);
+                        cutsceneLayer.AssetIDs.Add(a.AssetID);
                         break;
                     }
                 case AssetType.Sound:
                 case AssetType.StreamingSound:
                     {
-                        sramLayer.AssetIDs.Add(a.assetID);
+                        sramLayer.AssetIDs.Add(a.AssetID);
                         break;
                     }
                 case AssetType.SoundInfo:
                     {
-                        sndtocLayer.AssetIDs.Add(a.assetID);
+                        sndtocLayer.AssetIDs.Add(a.AssetID);
                         break;
                     }
                 case AssetType.CutsceneTable when game >= GameVersion.Incredibles:
                     {
-                        cutscenetocLayer.AssetIDs.Add(a.assetID);
+                        cutscenetocLayer.AssetIDs.Add(a.AssetID);
                         break;
                     }
                 case AssetType.CutsceneTable:
                     {
-                        sndtocLayer.AssetIDs.Add(a.assetID);
+                        sndtocLayer.AssetIDs.Add(a.AssetID);
                         break;
                     }
                 default:
                     {
-                        defaultLayer.AssetIDs.Add(a.assetID);
+                        defaultLayer.AssetIDs.Add(a.AssetID);
                         break;
                     }
             }
@@ -174,7 +179,7 @@ public static class LayerService
         AddIfNotEmpty(bspLayer);
         foreach (var l in jspInfoLayers)
         {
-            if (assets.FirstOrDefault(a => a.assetID == l.AssetIDs[0]) is AssetJSP_INFO jspInfo)
+            if (hostList.FirstOrDefault(a => a.AssetID == l.AssetIDs[0])?.LegacyAsset is AssetJSP_INFO jspInfo)
             {
                 if (singleLayerOfEachType)
                 {
@@ -212,11 +217,11 @@ public static class LayerService
         AddIfNotEmpty(sndtocLayer);
         AddIfNotEmpty(cutscenetocLayer);
 
-        var unusedJsps = assets.Where(a => ((a.assetType == AssetType.JSP && !a.IsJspInfo) || a.assetType == AssetType.BSP) && !doneJsps.Contains(a.assetID));
+        var unusedJsps = hostList.Where(a => ((a.AssetType == AssetType.JSP && !a.AssetKind.IsJspInfo) || a.AssetType == AssetType.BSP) && !doneJsps.Contains(a.AssetID));
         if (unusedJsps.Any())
         {
             var message = "Unable to create a layer setup for your archive. The following BSP/JSP assets are not referenced in a JSPINFO asset:\n" +
-                string.Join("\n", unusedJsps.Select(a => $"[{a.assetID:X8}] {a.assetName}"));
+                string.Join("\n", unusedJsps.Select(a => $"[{a.AssetID:X8}] {a.AssetName}"));
             throw new Exception(message);
         }
 

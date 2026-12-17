@@ -351,7 +351,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
             historyManager?.Dispose();
             historyManager = new AssetHistoryManager(archive);
-            foreach (var (assetID, data) in archive.Assets.Select(a => (a.assetID, a.BuildAHDR(archive.Platform).data)))
+            foreach (var (assetID, data) in archive.Hosts.Select(h => (h.AssetID, h.ToAssetRecord(archive.Game, archive.Platform).Data)))
                 historyManager.AddAsset(assetID, data);
 
             ArchiveSubscriptions();
@@ -1385,8 +1385,10 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
                 "Export Raw Asset",
                 (_, _) =>
                 {
-                    var AHDR = asset.BuildAHDR(platform);
-                    File.WriteAllBytes(targetFileName, AHDR.data);
+                    var data = archive.TryGetHost(asset.assetID, out var host)
+                        ? host.ToAssetRecord(archive.Game, platform).Data
+                        : AssetService.BuildAssetRecord(asset, platform).Data;
+                    File.WriteAllBytes(targetFileName, data);
                     return Task.CompletedTask;
                 },
                 cancellable: false,
@@ -1423,8 +1425,10 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
                         progress.Report(OperationProgress.Create(i, exportItems.Count, item.FileName));
                         try
                         {
-                            var AHDR = item.Asset.BuildAHDR(platform);
-                            File.WriteAllBytes(Path.Combine(outputFolder, item.FileName), AHDR.data);
+                            var data = archive.TryGetHost(item.Asset.assetID, out var host)
+                                ? host.ToAssetRecord(archive.Game, platform).Data
+                                : AssetService.BuildAssetRecord(item.Asset, platform).Data;
+                            File.WriteAllBytes(Path.Combine(outputFolder, item.FileName), data);
                         }
                         catch (Exception ex)
                         {

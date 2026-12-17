@@ -40,7 +40,7 @@ public class Archive
         Host = host ?? (subscriptions ? ArchiveHostDefaults.Current : HeadlessArchiveHost.Instance);
 
         session = new ArchiveSession(platform, game, fileDate, dateString);
-        assetRepository = new AssetRepository();
+        assetRepository = new AssetRepository(platform);
         layerRepository = new LayerRepository(autoLayers);
 
         Subscriber = new ArchiveSubscriber(this, session, assetRepository, layerRepository, Host);
@@ -179,7 +179,7 @@ public class Archive
             ?? throw new InvalidDataException($"Unable to determine platform for archive: {fileName}");
         session = new ArchiveSession(platform, game, container.Package, fileName);
         layerRepository = new LayerRepository(container.Layers, i => container.Hipb?.GetLayerName(i));
-        assetRepository = new AssetRepository();
+        assetRepository = new AssetRepository(platform);
 
         Subscriber = new ArchiveSubscriber(this, session, assetRepository, layerRepository, Host);
         Transformer = new ArchiveTransformer(session, assetRepository, layerRepository, Host);
@@ -206,8 +206,8 @@ public class Archive
                     if (record.Game != game || record.Platform != platform)
                         record = record with { Game = game, Platform = platform };
 
-                    var asset = AssetService.ConvertRecordToAsset(record, true, out AssetError error);
-                    assetRepository.Add(asset);
+                    var assetHost = CreateAssetHostForStorage(record, testBuild: true, out AssetError error);
+                    assetRepository.AddHost(assetHost);
 
                     if (error.reason != ErrorReason.NoError)
                         errors.Add(error);
@@ -244,7 +244,7 @@ public class Archive
 
     public void Save(string path = null, bool createBackup = false)
     {
-        var container = ArchiveService.BuildContainer(session, assetRepository.Assets, layerRepository);
+        var container = ArchiveService.BuildContainer(session, assetRepository.Hosts, layerRepository);
 
         var target = Path.GetFullPath(path ?? session.CurrentFilePath);
         var temp = Path.Combine(Path.GetDirectoryName(target), $".{Path.GetFileName(target)}.{Guid.NewGuid():N}.tmp");
@@ -274,7 +274,7 @@ public class Archive
     {
         try
         {
-            var container = ArchiveService.BuildContainer(session, assetRepository.Assets, layerRepository);
+            var container = ArchiveService.BuildContainer(session, assetRepository.Hosts, layerRepository);
             ArchiveContainerAdapter.Default.ExportToIni(container, path, true, true);
         }
         catch (Exception ex)
@@ -297,9 +297,15 @@ public class Archive
 
     public bool TryGetAsset<T>(uint key, out T asset) where T : Asset => assetRepository.TryGet(key, out asset);
 
+    public AssetHost GetHost(uint key) => assetRepository.GetHost(key);
+
+    public bool TryGetHost(uint key, out AssetHost host) => assetRepository.TryGetHost(key, out host);
+
     public IEnumerable<Asset> Assets => assetRepository.Assets;
 
-    public int AssetCount => assetRepository.Assets.Count();
+    public IEnumerable<AssetHost> Hosts => assetRepository.Hosts;
+
+    public int AssetCount => assetRepository.Hosts.Count();
 
     public IEnumerable<AssetType> AssetTypes => assetRepository.AssetTypes;
 
@@ -310,19 +316,39 @@ public class Archive
     public Asset AddNewAsset(Asset asset, int layerIndex)
     {
         layerRepository.AddAsset(layerIndex, asset.assetID);
-        assetRepository.Add(asset);
+        assetRepository.AddHost(AssetHost.FromLegacy(asset, session.Platform, asset.alignment));
         return asset;
+    }
+
+    public AssetHost AddNewAssetHost(AssetHost host, int layerIndex)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        layerRepository.AddAsset(layerIndex, host.AssetID);
+        assetRepository.AddHost(host);
+        return host;
+    }
+
+    public AssetHost AddNewAssetHost(AssetRecord record, int layerIndex)
+    {
+        var host = CreateAssetHostForStorage(record, testBuild: false, out _);
+        return AddNewAssetHost(host, layerIndex);
     }
 
     public Asset AddNewAsset(AssetRecord record, int layerIndex)
     {
-        var asset = AssetService.ConvertRecordToAsset(record, false, out _);
-        return AddNewAsset(asset, layerIndex);
+        var host = AddNewAssetHost(record, layerIndex);
+        return host.LegacyAsset;
     }
 
     public List<Asset> ImportAssets(IEnumerable<AssetRecord> records, int layerIndex, bool overwrite)
     {
-        var result = new List<Asset>();
+        var hosts = ImportAssetHosts(records, layerIndex, overwrite);
+        return hosts.Where(h => h.LegacyAsset != null).Select(h => h.LegacyAsset).ToList();
+    }
+
+    public List<AssetHost> ImportAssetHosts(IEnumerable<AssetRecord> records, int layerIndex, bool overwrite)
+    {
+        var result = new List<AssetHost>();
 
         foreach (AssetRecord record in records)
         {
@@ -346,12 +372,12 @@ public class Archive
                     }
                 }
 
-                var asset = AddNewAsset(current, layerIndex);
+                var host = AddNewAssetHost(current, layerIndex);
 
-                if (asset is AssetSound sound)
+                if (host.LegacyAsset is AssetSound sound)
                     SoundManager.AddToSoundInfo(sound);
 
-                result.Add(asset);
+                result.Add(host);
             }
             catch (Exception ex)
             {
@@ -450,8 +476,8 @@ public class Archive
 
     private void RemoveAssetFromRepository(uint assetID, bool removeSound)
     {
-        if (removeSound)
-            SoundManager.RemoveFromSoundInfo(assetID, GetAsset(assetID).assetType);
+        if (removeSound && assetRepository.TryGetHost(assetID, out var host))
+            SoundManager.RemoveFromSoundInfo(assetID, host.AssetType);
 
         assetRepository.Remove(assetID);
     }
@@ -459,32 +485,73 @@ public class Archive
     // note: this method removes the previous asset instance from the repository and replaces it with a new one
     public void SetAssetData(uint assetID, byte[] data, GameVersion game, Platform platform)
     {
-        if (!TryGetAsset(assetID, out Asset asset))
+        if (!assetRepository.TryGetHost(assetID, out var existingHost))
             return;
 
         var record = new AssetRecord
         {
-            AssetID = asset.assetID,
-            AssetKind = asset.AssetKind,
-            Flags = asset.flags,
-            AssetName = asset.assetName,
-            AssetFileName = asset.assetFileName,
-            Checksum = asset.checksum,
-            CustomAssetTypeCode = asset.assetType.IsKnownAssetType() ? null : asset.assetType.GetCode(),
+            AssetID = existingHost.AssetID,
+            AssetKind = existingHost.AssetKind,
+            Flags = existingHost.Flags,
+            AssetName = existingHost.AssetName,
+            AssetFileName = existingHost.AssetFileName,
+            Checksum = existingHost.Checksum,
+            CustomAssetTypeCode = existingHost.CustomAssetTypeCode ?? (existingHost.AssetType.IsKnownAssetType() ? null : existingHost.AssetType.GetCode()),
             Data = data,
             Game = game,
-            Platform = platform
+            Platform = platform,
+            Alignment = existingHost.Alignment
         };
 
         try
         {
-            var newAsset = AssetService.ConvertRecordToAsset(record, false, out _);
-            assetRepository.Add(newAsset);
+            var newHost = CreateAssetHostForStorage(record, testBuild: false, out _);
+            assetRepository.AddHost(newHost);
         }
         catch (Exception e)
         {
             Host.Prompts.ShowMessage($"There was an error performing the asset property change operation: {e.Message}");
         }
+    }
+
+    private AssetHost CreateAssetHostForStorage(AssetRecord record, bool testBuild, out AssetError error)
+    {
+        var resolvedGame = record.Game ?? session.Game;
+        var resolvedPlatform = record.Platform ?? session.Platform;
+        var normalized = record.Game == resolvedGame && record.Platform == resolvedPlatform
+            ? record
+            : record with { Game = resolvedGame, Platform = resolvedPlatform };
+
+        if (EvilHopStoragePolicy.ShouldStoreAsEvilHop(normalized, resolvedGame, resolvedPlatform)
+            && normalized.Data is { Length: > 0 })
+        {
+            AssetError fallbackError = new()
+            {
+                reason = ErrorReason.NoError,
+                assetType = normalized.AssetKind,
+                assetID = normalized.AssetID,
+                assetName = normalized.AssetName
+            };
+
+            var host = AssetHost.FromRecord(
+                normalized,
+                preferEvilHop: true,
+                legacyFallback: r => AssetService.ConvertRecordToAsset(r, testBuild, out fallbackError));
+
+            error = host.IsEvilHopBacked
+                ? new AssetError
+                {
+                    reason = ErrorReason.NoError,
+                    assetType = normalized.AssetKind,
+                    assetID = normalized.AssetID,
+                    assetName = normalized.AssetName
+                }
+                : fallbackError;
+            return host;
+        }
+
+        var legacy = AssetService.ConvertRecordToAsset(normalized, testBuild, out error);
+        return AssetHost.FromLegacy(legacy, resolvedPlatform, normalized.Alignment);
     }
 
     public int LayerCount => layerRepository.LayerCount;
@@ -503,7 +570,7 @@ public class Archive
 
     public string LayerToString(int index) => layerRepository.LayerToString(index);
 
-    public IEnumerable<uint> GetLayerAssetIDs(int layer) => layerRepository.AutoLayers ? assetRepository.Assets.Select(a => a.assetID) : layerRepository.GetLayerAssetIDs(layer);
+    public IEnumerable<uint> GetLayerAssetIDs(int layer) => layerRepository.AutoLayers ? assetRepository.Hosts.Select(h => h.AssetID) : layerRepository.GetLayerAssetIDs(layer);
 
     public int GetFirstActiveLayerIndex() => layerRepository.GetFirstActiveLayerIndex();
 
@@ -528,8 +595,8 @@ public class Archive
     public bool RenameLayer(int index, string name) => layerRepository.RenameLayer(index, name);
 
     public IEnumerable<AssetKind> AssetTypesOnLayer(int index) => layerRepository.AutoLayers ?
-        assetRepository.Assets.Select(a => a.AssetKind).Distinct() :
-        layerRepository.GetLayerAssetIDs(index).Select(u => assetRepository.Get(u).AssetKind).Distinct();
+        assetRepository.Hosts.Select(h => h.AssetKind).Distinct() :
+        layerRepository.GetLayerAssetIDs(index).Select(u => assetRepository.GetHost(u).AssetKind).Distinct();
 
     public int GetOrCreateLayerOfType(LayerType layerType) => layerRepository.GetOrCreateLayerOfType(layerType);
 

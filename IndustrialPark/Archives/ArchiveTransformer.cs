@@ -54,7 +54,7 @@ public class ArchiveTransformer
     {
         try
         {
-            layerRepository.SetLayers(LayerService.BuildLayers(assetRepository.Assets, session.Game, singleLayerOfEachType));
+            layerRepository.SetLayers(LayerService.BuildLayers(assetRepository.Hosts, session.Game, singleLayerOfEachType));
             return true;
         }
         catch (Exception ex)
