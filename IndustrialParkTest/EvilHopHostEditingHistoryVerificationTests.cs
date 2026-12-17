@@ -67,14 +67,22 @@ public sealed class EvilHopHostEditingHistoryVerificationTests
 
         var physicalProp = directProps[nameof(EvilEntityAsset.Physical)];
         Assert.NotNull(physicalProp);
-        Assert.False(physicalProp.IsBrowsable);
+        Assert.True(physicalProp.IsBrowsable);
+        Assert.IsType<ExpandableObjectConverter>(physicalProp.Converter);
 
         // DynamicTypeDescriptor flow (used by InternalAssetEditor / InternalMultiAssetEditor)
         var descriptor = DynamicTypeDescriptor.Create(trigger);
         var browsableProps = TypeDescriptor.GetProperties(descriptor);
 
         Assert.Null(browsableProps[nameof(EvilAsset.Layer)]);
-        Assert.Null(browsableProps[nameof(EvilEntityAsset.Physical)]);
+        Assert.NotNull(browsableProps[nameof(EvilEntityAsset.Physical)]);
+
+        // Header-only Physical remains hidden on non-entity EvilBaseAsset
+        var timerProps = TypeDescriptor.GetProperties(new TimerAsset());
+        var timerPhysical = timerProps[nameof(EvilBaseAsset.Physical)];
+        Assert.NotNull(timerPhysical);
+        Assert.False(timerPhysical.IsBrowsable);
+        Assert.Null(TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(new TimerAsset()))[nameof(EvilBaseAsset.Physical)]);
 
         // EvilHop.Assets.BaseAsset metadata
         var isEnabledProp = browsableProps[nameof(EvilBaseAsset.IsEnabled)];
