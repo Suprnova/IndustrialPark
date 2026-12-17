@@ -13,15 +13,11 @@ public class UndoBuffer
 
     private readonly record struct UndoEntry(MultiAction Action, long SerializedBytes);
 
-    private sealed class ActiveTransaction
-    {
-        public int Depth { get; set; }
-        public List<IReversibleAction> Actions { get; } = [];
-    }
-
     private readonly List<UndoEntry> entries = [];
-    private readonly Dictionary<ArchiveEditor, ActiveTransaction> currentArchiveTransactions = new();
-    private ActiveTransaction nullArchiveTransaction;
+    private readonly Dictionary<ArchiveEditor, List<IReversibleAction>> currentArchiveTransactions = new();
+    private readonly Dictionary<ArchiveEditor, int> currentArchiveTransactionDepths = new();
+    private List<IReversibleAction> nullArchiveTransactionActions;
+    private int nullArchiveTransactionDepth;
     private readonly Action<string> diagnosticCallback;
     private int currentIndex = -1;
     private long currentSerializedBytes = 0;
@@ -109,13 +105,27 @@ public class UndoBuffer
 
     public void BeginTransaction(ArchiveEditor archive)
     {
-        if (TryGetTransaction(archive, out var transaction))
+        if (archive == null)
         {
-            transaction.Depth++;
+            if (nullArchiveTransactionDepth > 0)
+            {
+                nullArchiveTransactionDepth++;
+                return;
+            }
+
+            nullArchiveTransactionActions = [];
+            nullArchiveTransactionDepth = 1;
             return;
         }
 
-        SetTransaction(archive, new ActiveTransaction { Depth = 1 });
+        if (currentArchiveTransactionDepths.TryGetValue(archive, out int depth) && depth > 0)
+        {
+            currentArchiveTransactionDepths[archive] = depth + 1;
+            return;
+        }
+
+        currentArchiveTransactions[archive] = [];
+        currentArchiveTransactionDepths[archive] = 1;
     }
 
     public void AddActionToTransaction(ArchiveEditor archive, IReversibleAction action)
@@ -123,20 +133,51 @@ public class UndoBuffer
         if (action == null)
             return;
 
-        if (TryGetTransaction(archive, out var transaction))
-            transaction.Actions.Add(action);
+        if (archive == null)
+        {
+            nullArchiveTransactionActions?.Add(action);
+            return;
+        }
+
+        if (currentArchiveTransactions.TryGetValue(archive, out var actions))
+            actions.Add(action);
     }
 
     public void EndTransaction(ArchiveEditor archive)
     {
-        if (TryGetTransaction(archive, out var transaction))
+        if (archive == null)
         {
-            transaction.Depth--;
-            if (transaction.Depth > 0)
-                return;
+            if (nullArchiveTransactionDepth > 0 && nullArchiveTransactionActions != null)
+            {
+                nullArchiveTransactionDepth--;
+                if (nullArchiveTransactionDepth > 0)
+                    return;
 
-            RemoveTransaction(archive);
-            AddAction(new MultiAction(archive, transaction.Actions));
+                var actions = nullArchiveTransactionActions;
+                nullArchiveTransactionActions = null;
+                AddAction(new MultiAction(null, actions));
+            }
+            else
+            {
+                diagnosticCallback?.Invoke("You are trying to finish a transaction that has not started.");
+            }
+            return;
+        }
+
+        if (currentArchiveTransactionDepths.TryGetValue(archive, out int depth)
+            && depth > 0
+            && currentArchiveTransactions.TryGetValue(archive, out var archiveActions))
+        {
+            depth--;
+            if (depth > 0)
+            {
+                currentArchiveTransactionDepths[archive] = depth;
+                return;
+            }
+
+            currentArchiveTransactionDepths.Remove(archive);
+            currentArchiveTransactions.Remove(archive);
+            AddAction(new MultiAction(archive, archiveActions));
         }
         else
         {
@@ -189,30 +230,17 @@ public class UndoBuffer
         }
     }
 
-    private bool TryGetTransaction(ArchiveEditor archive, out ActiveTransaction transaction)
-    {
-        if (archive == null)
-        {
-            transaction = nullArchiveTransaction;
-            return transaction != null;
-        }
-
-        return currentArchiveTransactions.TryGetValue(archive, out transaction);
-    }
-
-    private void SetTransaction(ArchiveEditor archive, ActiveTransaction transaction)
-    {
-        if (archive == null)
-            nullArchiveTransaction = transaction;
-        else
-            currentArchiveTransactions[archive] = transaction;
-    }
-
     private void RemoveTransaction(ArchiveEditor archive)
     {
         if (archive == null)
-            nullArchiveTransaction = null;
+        {
+            nullArchiveTransactionActions = null;
+            nullArchiveTransactionDepth = 0;
+        }
         else
+        {
             currentArchiveTransactions.Remove(archive);
+            currentArchiveTransactionDepths.Remove(archive);
+        }
     }
 }
