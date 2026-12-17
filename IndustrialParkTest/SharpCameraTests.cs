@@ -296,6 +296,193 @@ public class SharpCameraTests
         Assert.Equal(Vector3.Zero, camera.Position);
     }
 
+    [Theory]
+    [InlineData(140f)]
+    [InlineData(160f)]
+    [InlineData(179f)]
+    [InlineData(200f)]
+    public void BiggerFovProjectionMatrix_HighFov_ClampsBelowPiWithoutInvertingFrustum(float fovDegrees)
+    {
+        var camera = new SharpCamera
+        {
+            FieldOfView = MathUtil.DegreesToRadians(fovDegrees),
+            AspectRatio = 16f / 9f,
+            NearPlane = 0.1f,
+            FarPlane = 10000f,
+        };
+
+        Matrix proj = camera.BiggerFovProjectionMatrix;
+
+        AssertFiniteMatrix(proj);
+        Assert.True(proj.M11 > 0f, $"Expected positive M11 for non-inverted frustum, got {proj.M11}");
+        Assert.True(proj.M22 > 0f, $"Expected positive M22 for non-inverted frustum, got {proj.M22}");
+    }
+
+    [Theory]
+    [InlineData(0f, 0.1f, 1000f)]
+    [InlineData(-1.5f, 0.1f, 1000f)]
+    [InlineData(float.NaN, 0.1f, 1000f)]
+    [InlineData(1.6f, 100f, 100f)]
+    [InlineData(1.6f, 500f, 100f)]
+    [InlineData(1.6f, -1f, 100f)]
+    [InlineData(1.6f, float.NaN, float.PositiveInfinity)]
+    public void ProjectionMatrices_GuardInvalidAspectAndPlanes(float aspect, float nearPlane, float farPlane)
+    {
+        var camera = new SharpCamera
+        {
+            FieldOfView = MathUtil.DegreesToRadians(60f),
+            AspectRatio = aspect,
+            NearPlane = nearPlane,
+            FarPlane = farPlane,
+        };
+
+        Matrix proj = camera.ProjectionMatrix;
+        Matrix bigger = camera.BiggerFovProjectionMatrix;
+
+        AssertFiniteMatrix(proj);
+        AssertFiniteMatrix(bigger);
+        Assert.True(proj.M11 > 0f && proj.M22 > 0f);
+        Assert.True(bigger.M11 > 0f && bigger.M22 > 0f);
+    }
+
+    private sealed class CountingClickableAsset(BoundingBox box) : IClickableAsset
+    {
+        public int BoundingBoxCallCount { get; private set; }
+        public AssetSingle PositionX { get; set; }
+        public AssetSingle PositionY { get; set; }
+        public AssetSingle PositionZ { get; set; }
+        public uint assetID => 1;
+        public bool isSelected => false;
+
+        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
+
+        public BoundingBox GetBoundingBox()
+        {
+            BoundingBoxCallCount++;
+            return box;
+        }
+    }
+
+    [Fact]
+    public void ShowAssetOnViewport_NonCubicBox_FramesAlongForwardAndCallsGetBoundingBoxOnce()
+    {
+        var camera = new SharpCamera();
+        camera.Yaw = 35f;
+        camera.Pitch = -20f;
+
+        var box = new BoundingBox(new Vector3(-50f, -1f, -1f), new Vector3(50f, 1f, 1f));
+        var clickable = new CountingClickableAsset(box);
+
+        camera.ShowAssetOnViewport((IClickableAsset)clickable);
+
+        Assert.Equal(1, clickable.BoundingBoxCallCount);
+
+        Vector3 toCenter = box.Center - camera.Position;
+        float expectedDistance = 10f + 0.5f * box.Size.Length();
+        Assert.Equal(expectedDistance, toCenter.Length(), precision: 3);
+
+        Vector3 dirToCenter = Vector3.Normalize(toCenter);
+        Assert.Equal(camera.Forward.X, dirToCenter.X, precision: 4);
+        Assert.Equal(camera.Forward.Y, dirToCenter.Y, precision: 4);
+        Assert.Equal(camera.Forward.Z, dirToCenter.Z, precision: 4);
+
+        // Also test IPositionableAsset overload falling back to IClickableAsset
+        camera.ShowAssetOnViewport((IPositionableAsset)clickable, assetRenderer: null);
+        Assert.Equal(2, clickable.BoundingBoxCallCount);
+    }
+
+    [Fact]
+    public void SetPositionFlyEntry_NonFiniteZeroAndCollinearVectors_ProducesFiniteOrthonormalBasis()
+    {
+        var camera = new SharpCamera();
+
+        // Non-finite
+        camera.SetPositionFlyEntry(new FlyFrame
+        {
+            CameraPosition = new WireVector(float.NaN, float.PositiveInfinity, 5f),
+            CameraNormalizedBackward = new WireVector(float.NaN, 0f, 0f),
+            CameraNormalizedUp = new WireVector(0f, float.NegativeInfinity, 0f),
+            CameraNormalizedRight = new WireVector(0f, 0f, float.NaN),
+        });
+        AssertFiniteOrthonormalCamera(camera);
+        Assert.Equal(new Vector3(0f, 0f, 5f), camera.Position);
+
+        // Zero-length
+        camera.SetPositionFlyEntry(new FlyFrame
+        {
+            CameraPosition = new WireVector(1f, 2f, 3f),
+            CameraNormalizedBackward = new WireVector(0f, 0f, 0f),
+            CameraNormalizedUp = new WireVector(0f, 0f, 0f),
+            CameraNormalizedRight = new WireVector(0f, 0f, 0f),
+        });
+        AssertFiniteOrthonormalCamera(camera);
+
+        // Collinear forward and up
+        camera.SetPositionFlyEntry(new FlyFrame
+        {
+            CameraPosition = new WireVector(4f, 5f, 6f),
+            CameraNormalizedBackward = new WireVector(0f, -1f, 0f),
+            CameraNormalizedUp = new WireVector(0f, 1f, 0f),
+            CameraNormalizedRight = new WireVector(0f, 0f, 0f),
+        });
+        AssertFiniteOrthonormalCamera(camera);
+    }
+
+    [Fact]
+    public void PitchSetter_ClampsToMaxPitch_AndIgnoresNonFinite()
+    {
+        var camera = new SharpCamera();
+        int eventCount = 0;
+        camera.CameraChangedEvent += _ => eventCount++;
+
+        camera.Pitch = 120f;
+        Assert.Equal(SharpCamera.MAX_PITCH, camera.Pitch);
+        Assert.Equal(1, eventCount);
+
+        // Setting another value above MAX_PITCH clamps to same bound and is a no-op
+        camera.Pitch = 200f;
+        Assert.Equal(SharpCamera.MAX_PITCH, camera.Pitch);
+        Assert.Equal(1, eventCount);
+
+        camera.Pitch = -150f;
+        Assert.Equal(-SharpCamera.MAX_PITCH, camera.Pitch);
+        Assert.Equal(2, eventCount);
+
+        // Non-finite values are ignored
+        camera.Pitch = float.NaN;
+        camera.Pitch = float.PositiveInfinity;
+        camera.Pitch = float.NegativeInfinity;
+        Assert.Equal(-SharpCamera.MAX_PITCH, camera.Pitch);
+        Assert.Equal(2, eventCount);
+    }
+
+    [Fact]
+    public void SpeedAndSpeedRot_IgnoreNaNAndInfinity_PreservingPreviousValues()
+    {
+        var camera = new SharpCamera();
+        int eventCount = 0;
+        camera.CameraChangedEvent += _ => eventCount++;
+
+        camera.Speed = float.NaN;
+        camera.Speed = float.PositiveInfinity;
+        camera.Speed = float.NegativeInfinity;
+        Assert.Equal(SharpCamera.DEFAULT_SPEED, camera.Speed);
+
+        camera.SpeedRot = float.NaN;
+        camera.SpeedRot = float.PositiveInfinity;
+        camera.SpeedRot = float.NegativeInfinity;
+        Assert.Equal(SharpCamera.DEFAULT_SPEED_ROT, camera.SpeedRot);
+
+        Assert.Equal(0, eventCount);
+    }
+
+    private static void AssertFiniteMatrix(Matrix m)
+    {
+        for (int r = 0; r < 4; r++)
+            for (int c = 0; c < 4; c++)
+                Assert.True(float.IsFinite(m[r, c]), $"Matrix element [{r},{c}] = {m[r, c]} is not finite");
+    }
+
     private static void AssertFiniteOrthonormalCamera(SharpCamera camera)
     {
         Assert.True(float.IsFinite(camera.Position.X) && float.IsFinite(camera.Position.Y) && float.IsFinite(camera.Position.Z));

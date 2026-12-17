@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Linq;
@@ -43,6 +43,8 @@ namespace IndustrialPark
             foreach (var s in shortcuts)
                 s.IsPreset = !s.EditorAction.HasValue || Program.MainForm.IsKeyBindPreset(s.EditorAction.Value);
 
+            RefreshKeybindCache();
+
             shortcutBindingSource.DataSource = shortcuts;
 
             dataGridView1.AutoGenerateColumns = true;
@@ -60,15 +62,27 @@ namespace IndustrialPark
                 row.Selected = false;
         }
 
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (Visible)
+            {
+                RefreshKeybindCache();
+                ApplySearchFilter();
+            }
+        }
+
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (e.CloseReason == CloseReason.WindowsShutDown)
+            if (e.CloseReason == CloseReason.WindowsShutDown || e.CloseReason == CloseReason.FormOwnerClosing)
+            {
+                base.OnFormClosing(e);
                 return;
-            if (e.CloseReason == CloseReason.FormOwnerClosing)
-                return;
+            }
 
             e.Cancel = true;
             Hide();
+            base.OnFormClosing(e);
         }
 
         private void linkLabel1_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
@@ -79,22 +93,93 @@ namespace IndustrialPark
         }
 
         private readonly BindingSource shortcutBindingSource = new();
+        private readonly Dictionary<MainForm.KeyBinding, string> _formattedBindingCache = new();
+        private readonly Dictionary<KeyboardAction, (MainForm.KeyBinding Binding, string Formatted)> _resolvedActionCache = new();
 
-        private void textBoxSearch_TextChanged(object sender, EventArgs e)
+        internal static string ResolveShortcutInput(
+            ShortcutInfo shortcut,
+            Func<KeyboardAction, MainForm.KeyBinding> getKeyBind,
+            Func<MainForm.KeyBinding, string> formatBinding)
         {
-            _capturingRow = -1;
+            if (!shortcut.EditorAction.HasValue)
+                return shortcut.Input ?? string.Empty;
+
+            var binding = getKeyBind(shortcut.EditorAction.Value);
+            if (binding == null)
+                return "Unassigned";
+
+            return formatBinding(binding) + shortcut.Input;
+        }
+
+        internal static bool MatchesSearch(ShortcutInfo shortcut, string resolvedInput, string search)
+        {
+            if (string.IsNullOrEmpty(search))
+                return true;
+
+            return (resolvedInput?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                   (shortcut.Description?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                   (shortcut.Category?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false);
+        }
+
+        private string GetFormattedBinding(MainForm.KeyBinding binding)
+        {
+            if (binding == null)
+                return null;
+
+            if (!_formattedBindingCache.TryGetValue(binding, out string formatted))
+            {
+                formatted = binding.ToString();
+                _formattedBindingCache[binding] = formatted;
+            }
+
+            return formatted;
+        }
+
+        private void RefreshKeybindCache()
+        {
+            _resolvedActionCache.Clear();
+
+            foreach (var shortcut in shortcuts)
+            {
+                if (!shortcut.EditorAction.HasValue)
+                    continue;
+
+                var action = shortcut.EditorAction.Value;
+                if (_resolvedActionCache.ContainsKey(action))
+                    continue;
+
+                var binding = Program.MainForm.GetKeyBind(action);
+                _resolvedActionCache[action] = (binding, GetFormattedBinding(binding));
+            }
+        }
+
+        private string GetResolvedInput(ShortcutInfo shortcut)
+        {
+            if (!shortcut.EditorAction.HasValue)
+                return shortcut.Input ?? string.Empty;
+
+            if (_resolvedActionCache.TryGetValue(shortcut.EditorAction.Value, out var cached) && cached.Binding != null)
+                return cached.Formatted + shortcut.Input;
+
+            return "Unassigned";
+        }
+
+        private void ApplySearchFilter()
+        {
             string search = textBoxSearch.Text.Trim();
 
             shortcutBindingSource.DataSource = string.IsNullOrEmpty(search)
                 ? shortcuts
-                : [.. shortcuts.Where(s =>
-                    (s.Input?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                    (s.Description?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                    (s.Category?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false)
-                    )];
+                : [.. shortcuts.Where(s => MatchesSearch(s, GetResolvedInput(s), search))];
 
             foreach (DataGridViewRow row in dataGridView1.Rows)
                 row.Selected = false;
+        }
+
+        private void textBoxSearch_TextChanged(object sender, EventArgs e)
+        {
+            _capturingRow = -1;
+            ApplySearchFilter();
         }
 
         private void dataGridView1_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
@@ -104,10 +189,10 @@ namespace IndustrialPark
 
             if (shortcut.EditorAction.HasValue)
             {
-                var binding = Program.MainForm.GetKeyBind(shortcut.EditorAction.Value);
+                _resolvedActionCache.TryGetValue(shortcut.EditorAction.Value, out var cached);
 
                 if (!shortcut.IsPreset)
-                    e.CellStyle.BackColor = binding == null ?
+                    e.CellStyle.BackColor = cached.Binding == null ?
                         (Program.IsDarkMode ? System.Drawing.Color.DarkRed : System.Drawing.Color.Orange) :
                         (Program.IsDarkMode ? System.Drawing.Color.DarkSlateBlue : System.Drawing.Color.LightBlue);
 
@@ -115,8 +200,8 @@ namespace IndustrialPark
                 {
                     if (e.RowIndex == _capturingRow)
                         e.Value = "Press a key...";
-                    else if (binding != null)
-                        e.Value = binding.ToString() + shortcut.Input;
+                    else if (cached.Binding != null)
+                        e.Value = cached.Formatted + shortcut.Input;
                     else
                         e.Value = "Unassigned";
                 }
@@ -172,6 +257,8 @@ namespace IndustrialPark
             var shortcut = (ShortcutInfo)dataGridView1.Rows[_capturingRow].DataBoundItem;
             Program.MainForm.SetKeyBind(shortcut.EditorAction.Value, binding, true);
             _capturingRow = -1;
+            RefreshKeybindCache();
+            ApplySearchFilter();
             dataGridView1.Refresh();
 
             e.Handled = true;
@@ -259,6 +346,8 @@ namespace IndustrialPark
                 textBoxSearch.Text = "";
             }
             Program.MainForm.ResetKeyBinds(classic);
+            RefreshKeybindCache();
+            ApplySearchFilter();
             dataGridView1.Refresh();
         }
 
@@ -271,12 +360,16 @@ namespace IndustrialPark
             {
                 _capturingRow = -1;
                 Program.MainForm.ResetKeyBind(shortcut.EditorAction.Value);
+                RefreshKeybindCache();
+                ApplySearchFilter();
                 dataGridView1.Invalidate();
             }
             else if (e.Button == MouseButtons.Middle)
             {
                 _capturingRow = -1;
                 Program.MainForm.RemoveKeyBind(shortcut.EditorAction.Value);
+                RefreshKeybindCache();
+                ApplySearchFilter();
                 dataGridView1.Invalidate();
             }
         }

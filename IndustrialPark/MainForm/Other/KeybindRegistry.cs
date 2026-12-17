@@ -35,7 +35,7 @@ internal sealed class KeybindRegistry
     }
 
     public bool TryGetAction(Keys key, Keys modifiers, out KeyboardAction action) =>
-        _actionByKeys.TryGetValue((key, modifiers), out action);
+        _actionByKeys.TryGetValue((key, modifiers & (Keys.Control | Keys.Shift | Keys.Alt)), out action);
 
     public MainForm.KeyBinding GetKeyBind(KeyboardAction editorAction)
     {

@@ -1206,6 +1206,7 @@ namespace IndustrialPark
             renderPanel.TabIndex = 1;
             renderPanel.MouseClick += renderPanel_MouseClick;
             renderPanel.MouseDown += renderPanel_MouseDown;
+            renderPanel.MouseEnter += renderPanel_MouseEnter;
             renderPanel.MouseLeave += renderPanel_MouseLeave;
             renderPanel.MouseMove += renderPanel_MouseMove;
             renderPanel.MouseUp += renderPanel_MouseUp;

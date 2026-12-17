@@ -149,4 +149,62 @@ public class KeybindRegistryTests
         Assert.True(registry.TryGetAction(Keys.C, Keys.Control, out copyAction));
         Assert.Equal(KeyboardAction.Copy, copyAction);
     }
+
+    [Fact]
+    public void TryGetAction_RoutesCtrlShiftC_ToCopyPreset_AndProtectsAgainstConflicts()
+    {
+        var registry = new KeybindRegistry();
+        registry.ResetKeyBinds(useClassic: false);
+
+        // Ctrl+Shift+C resolves to KeyboardAction.Copy
+        Assert.True(registry.TryGetAction(Keys.C, Keys.Control | Keys.Shift, out var shiftCopyAction));
+        Assert.Equal(KeyboardAction.Copy, shiftCopyAction);
+
+        // Primary preset binding for Copy remains Ctrl+C
+        Assert.Equal(new KeyBinding(Keys.C, Keys.Control), registry.GetKeyBind(KeyboardAction.Copy));
+
+        // Users cannot rebind another action to Ctrl+Shift+C
+        Assert.False(registry.SetKeyBind(KeyboardAction.ToggleFog, new KeyBinding(Keys.C, Keys.Control | Keys.Shift)));
+        Assert.True(registry.TryGetAction(Keys.C, Keys.Control | Keys.Shift, out shiftCopyAction));
+        Assert.Equal(KeyboardAction.Copy, shiftCopyAction);
+    }
+
+    [Fact]
+    public void ViewControls_ResolveShortcutInput_AndMatchesSearch_IncludeResolvedBindings()
+    {
+        var registry = new KeybindRegistry();
+        registry.ResetKeyBinds(useClassic: false);
+
+        var fogShortcut = new ViewControls.ShortcutInfo("Toggle fog", "View", KeyboardAction.ToggleFog);
+        var hideShortcut = new ViewControls.ShortcutInfo(" (with selected assets)", "Hide selected assets", "View", KeyboardAction.HideSelectedAssets);
+
+        string FormatBinding(KeyBinding b)
+        {
+            string prefix = string.Empty;
+            if (b.Modifiers.HasFlag(Keys.Control)) prefix += "Ctrl + ";
+            if (b.Modifiers.HasFlag(Keys.Shift)) prefix += "Shift + ";
+            if (b.Modifiers.HasFlag(Keys.Alt)) prefix += "Alt + ";
+            return prefix + b.Key;
+        }
+
+        // Modern default: ToggleFog -> F, HideSelectedAssets -> H
+        string fogInput = ViewControls.ResolveShortcutInput(fogShortcut, registry.GetKeyBind, FormatBinding);
+        string hideInput = ViewControls.ResolveShortcutInput(hideShortcut, registry.GetKeyBind, FormatBinding);
+        Assert.Equal("F", fogInput);
+        Assert.Equal("H (with selected assets)", hideInput);
+
+        // Rebind ToggleFog to Ctrl+Alt+K and verify search matches resolved keybind string
+        Assert.True(registry.SetKeyBind(KeyboardAction.ToggleFog, new KeyBinding(Keys.K, Keys.Control | Keys.Alt)));
+        string reboundFogInput = ViewControls.ResolveShortcutInput(fogShortcut, registry.GetKeyBind, FormatBinding);
+        Assert.Equal("Ctrl + Alt + K", reboundFogInput);
+        Assert.True(ViewControls.MatchesSearch(fogShortcut, reboundFogInput, "ctrl + alt + k"));
+        Assert.True(ViewControls.MatchesSearch(fogShortcut, reboundFogInput, "fog"));
+        Assert.False(ViewControls.MatchesSearch(fogShortcut, reboundFogInput, "Shift"));
+
+        // Unassigned action resolves to "Unassigned" and matches search
+        registry.RemoveKeyBind(KeyboardAction.ToggleFog);
+        string unassignedInput = ViewControls.ResolveShortcutInput(fogShortcut, registry.GetKeyBind, FormatBinding);
+        Assert.Equal("Unassigned", unassignedInput);
+        Assert.True(ViewControls.MatchesSearch(fogShortcut, unassignedInput, "unassigned"));
+    }
 }
