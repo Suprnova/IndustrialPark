@@ -1,28 +1,55 @@
-﻿using System;
-using System.Diagnostics;
+using IndustrialPark.Async;
+using System;
 using System.IO;
-using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace IndustrialPark.SoundUtility;
 
 public static class SoundUtility_XboxADPCM
 {
-    private static readonly HttpClient httpClient = new();
-    private static readonly object initializationLock = new();
+    private static readonly SemaphoreSlim initializationLock = new(1, 1);
 
     private static string xboxadpcmDir => Path.Combine(Program.ResourcesFolder, "XboxADPCM");
     private static string xboxadpcmPath => Path.Combine(xboxadpcmDir, "XboxADPCM.exe");
 
     private static readonly string xboxadpcmDownloadUrl = "https://github.com/Sergeanur/XboxADPCM/releases/latest/download/XboxADPCM.exe";
 
+    public static bool IsInstalled() => File.Exists(xboxadpcmPath);
+
     public static byte[] ConvertSoundToXboxADPCM(string fileName, bool compress, bool forcemono, int samplerate)
+    {
+        try
+        {
+            if (!SoundUtility_ffmpeg.InitFfmpeg())
+                return null;
+
+            if (compress && !InitXboxADPCM())
+                return null;
+
+            return ConvertSoundToXboxADPCMAsync(fileName, compress, forcemono, samplerate).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Unable to convert sound: " + ex);
+            return null;
+        }
+    }
+
+    public static async Task<byte[]> ConvertSoundToXboxADPCMAsync(
+        string fileName,
+        bool compress,
+        bool forcemono,
+        int samplerate,
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default)
     {
         string tempDir = null;
 
         try
         {
-            if (!SoundUtility_ffmpeg.InitFfmpeg())
+            if (!await SoundUtility_ffmpeg.EnsureInstalledAsync(progress, cancellationToken).ConfigureAwait(false))
                 return null;
 
             tempDir = Path.Combine(Path.GetTempPath(), $"XboxADPCMConversion_{Guid.NewGuid():N}");
@@ -30,119 +57,120 @@ public static class SoundUtility_XboxADPCM
 
             string wavPath = Path.Combine(tempDir, "input.wav");
 
-            SoundUtility_ffmpeg.ConvertFfmpeg($"-i \"{fileName}\" -bitexact -map_metadata -1 -ac {(forcemono ? "1" : "2")} -ar {samplerate} \"{wavPath}\"");
+            await SoundUtility_ffmpeg.ConvertFfmpegAsync(
+                $"-i \"{fileName}\" -bitexact -map_metadata -1 -ac {(forcemono ? "1" : "2")} -ar {samplerate} \"{wavPath}\"",
+                cancellationToken).ConfigureAwait(false);
 
             if (!File.Exists(wavPath))
-                throw new Exception("FFmpeg did not produce the expected WAV file.");
+                throw new InvalidOperationException("FFmpeg did not produce the expected WAV file.");
 
             if (!compress)
-                return File.ReadAllBytes(wavPath);
+                return await File.ReadAllBytesAsync(wavPath, cancellationToken).ConfigureAwait(false);
 
-            if (!InitXboxADPCM())
+            if (!await EnsureInstalledAsync(progress, cancellationToken).ConfigureAwait(false))
                 return null;
 
             string outputPath = Path.Combine(tempDir, "output.wav");
 
-            ConvertXboxADPCM(wavPath, outputPath);
+            await ConvertXboxADPCMAsync(wavPath, outputPath, cancellationToken).ConfigureAwait(false);
 
             if (!File.Exists(outputPath))
-                throw new Exception("XboxADPCM did not produce the expected output file.");
+                throw new InvalidOperationException("XboxADPCM did not produce the expected output file.");
 
-            return File.ReadAllBytes(outputPath);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show("Unable to convert sound: " + ex);
-            return null;
+            return await File.ReadAllBytesAsync(outputPath, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            SoundUtility_ffmpeg.TryDeleteDirectory(tempDir);
+            if (tempDir != null)
+                SoundUtility_ffmpeg.TryDeleteDirectory(tempDir);
         }
     }
 
     private static bool InitXboxADPCM()
     {
-        lock (initializationLock)
-        {
-            if (File.Exists(xboxadpcmPath))
-                return true;
+        if (IsInstalled())
+            return true;
 
-            var result = MessageBox.Show(
-                "XboxADPCM not found. Do you wish to download it?",
-                "XboxADPCM not found",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Error);
+        var result = MessageBox.Show(
+            "XboxADPCM not found. Do you wish to download it?",
+            "XboxADPCM not found",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Error);
 
-            if (result != DialogResult.Yes)
-                return false;
-
-            return DownloadXboxADPCM();
-        }
-    }
-
-    private static void ConvertXboxADPCM(string inPath, string outPath)
-    {
-        using var process = new Process();
-
-        process.StartInfo = new ProcessStartInfo
-        {
-            FileName = xboxadpcmPath,
-            CreateNoWindow = true,
-            UseShellExecute = false
-        };
-
-        process.StartInfo.ArgumentList.Add(inPath);
-        process.StartInfo.ArgumentList.Add(outPath);
-
-        if (!process.Start())
-            throw new Exception("Unable to start XboxADPCM.");
-
-        process.WaitForExit();
-
-        if (process.ExitCode != 0)
-            throw new Exception($"XboxADPCM exited with code {process.ExitCode}.");
-    }
-
-    private static bool DownloadXboxADPCM()
-    {
-        string tempPath = xboxadpcmPath + ".download";
+        if (result != DialogResult.Yes)
+            return false;
 
         try
         {
-            MessageBox.Show("Will begin download of XboxADPCM from GitHub. Please wait as this might take a while.");
-
-            Directory.CreateDirectory(xboxadpcmDir);
-
-            byte[] data = httpClient.GetByteArrayAsync(xboxadpcmDownloadUrl)
-                .GetAwaiter()
-                .GetResult();
-
-            if (data.Length == 0)
-                throw new Exception("The downloaded XboxADPCM file is empty.");
-
-            File.WriteAllBytes(tempPath, data);
-            File.Move(tempPath, xboxadpcmPath, true);
-
-            MessageBox.Show("Downloaded XboxADPCM.");
-
-            return true;
+            DownloadXboxADPCMAsync().GetAwaiter().GetResult();
+            return IsInstalled();
         }
         catch (Exception ex)
         {
             MessageBox.Show("Unable to download XboxADPCM: " + ex.Message);
             return false;
         }
+    }
+
+    public static async Task<bool> EnsureInstalledAsync(
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (IsInstalled())
+            return true;
+
+        await initializationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (IsInstalled())
+                return true;
+
+            await DownloadXboxADPCMAsync(progress, cancellationToken).ConfigureAwait(false);
+            return IsInstalled();
+        }
         finally
         {
-            try
-            {
-                if (File.Exists(tempPath))
-                    File.Delete(tempPath);
-            }
-            catch
-            {
-            }
+            initializationLock.Release();
+        }
+    }
+
+    private static async Task ConvertXboxADPCMAsync(string inPath, string outPath, CancellationToken cancellationToken)
+    {
+        var result = await ExternalProcessRunner.Default.RunAsync(
+            new ExternalProcessRequest(
+                FileName: xboxadpcmPath,
+                Arguments: [inPath, outPath],
+                WorkingDirectory: xboxadpcmDir),
+            cancellationToken).ConfigureAwait(false);
+
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException($"XboxADPCM exited with code {result.ExitCode}.");
+    }
+
+    public static async Task DownloadXboxADPCMAsync(
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        string tempPath = xboxadpcmPath + $".{Guid.NewGuid():N}.download";
+
+        try
+        {
+            Directory.CreateDirectory(xboxadpcmDir);
+
+            await ExternalProcessRunner.Default.DownloadFileAsync(
+                xboxadpcmDownloadUrl,
+                tempPath,
+                progress,
+                cancellationToken).ConfigureAwait(false);
+
+            if (!File.Exists(tempPath) || new FileInfo(tempPath).Length == 0)
+                throw new InvalidDataException("The downloaded XboxADPCM file is empty.");
+
+            File.Move(tempPath, xboxadpcmPath, true);
+        }
+        finally
+        {
+            SoundUtility_ffmpeg.TryDeleteFile(tempPath);
         }
     }
 }

@@ -1,15 +1,19 @@
 using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Async;
 using IndustrialPark.SoundUtility;
 using System;
 using System.IO;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors
 {
     public partial class InternalSoundEditor : InternalEditor
     {
+        private readonly AsyncOperationRunner operationRunner = new();
+
         public InternalSoundEditor(AssetSound asset, ArchiveEditor ae) : base(asset, ae)
         {
             InitializeComponent();
@@ -113,6 +117,8 @@ namespace IndustrialPark.ArchiveEditors
 
         private void InternalAssetEditor_FormClosing(object sender, FormClosingEventArgs e)
         {
+            operationRunner.Cancel();
+            operationRunner.Dispose();
             SoundUtility_vgmstream.StopSound();
         }
 
@@ -173,21 +179,102 @@ namespace IndustrialPark.ArchiveEditors
                 File.WriteAllBytes(saveFileDialog.FileName, archiveEditor.archive.GetSoundData(asset.assetID, asset.Data));
         }
 
-        private void buttonExport_Click(object sender, EventArgs e)
+        private async void buttonExport_Click(object sender, EventArgs e)
         {
+            if (operationRunner.IsRunning)
+                return;
+
             SaveFileDialog saveFileDialog = new SaveFileDialog()
             {
                 FileName = asset.assetName + ".wav",
                 Filter = "WAV files|*.wav"
             };
 
-            if (saveFileDialog.ShowDialog() == DialogResult.OK)
-                SoundUtility_vgmstream.ExportToFile(asset, archiveEditor.archive, saveFileDialog.FileName);
+            if (saveFileDialog.ShowDialog() != DialogResult.OK)
+                return;
+
+            if (!SoundService.ConfirmVgmstreamToolsOnUiThread())
+                return;
+
+            string outputPath = saveFileDialog.FileName;
+            uint assetId = asset.assetID;
+            string assetName = asset.assetName;
+            byte[] soundData = archiveEditor.archive.GetSoundData(asset.assetID, asset.Data);
+
+            using var progressBar = new ProgressBar("Exporting Sound", cancellable: true);
+            progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
+            progressBar.ReportProgress(OperationProgress.Indeterminate($"Exporting {assetName}..."));
+            progressBar.Show(this);
+
+            Enabled = false;
+            try
+            {
+                var progress = progressBar.CreateProgress();
+                await operationRunner.RunAsync(
+                    async (p, ct) => await SoundUtility_vgmstream.ExportToFileAsync(soundData, outputPath, p, ct).ConfigureAwait(false),
+                    progress,
+                    progressBar.CancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed)
+                    MessageBox.Show($"Unable to export [{assetId:X8}] {assetName}: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (!progressBar.IsDisposed)
+                    progressBar.Close();
+                if (!IsDisposed)
+                    Enabled = true;
+            }
         }
 
-        private void buttonGenerateJawData_Click(object sender, EventArgs e)
+        private async void buttonGenerateJawData_Click(object sender, EventArgs e)
         {
-            ApplyJawData(SoundUtility_vgmstream.GenerateJawData(archiveEditor.archive.GetSoundData(asset.assetID, asset.Data), (float)numericUpDownJawMultiplier.Value));
+            if (operationRunner.IsRunning)
+                return;
+
+            if (!SoundService.ConfirmVgmstreamToolsOnUiThread(includeFfmpeg: true))
+                return;
+
+            byte[] soundData = archiveEditor.archive.GetSoundData(asset.assetID, asset.Data);
+            float multiplier = (float)numericUpDownJawMultiplier.Value;
+
+            using var progressBar = new ProgressBar("Generating JAW Data", cancellable: true);
+            progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
+            progressBar.ReportProgress(OperationProgress.Indeterminate("Generating JAW data..."));
+            progressBar.Show(this);
+
+            Enabled = false;
+            try
+            {
+                var progress = progressBar.CreateProgress();
+                byte[] jawData = await operationRunner.RunAsync(
+                    async (p, ct) => await SoundUtility_vgmstream.GenerateJawDataAsync(soundData, multiplier, p, ct).ConfigureAwait(false),
+                    progress,
+                    progressBar.CancellationToken);
+
+                if (jawData != null && !IsDisposed)
+                    ApplyJawData(jawData);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed)
+                    MessageBox.Show("Unable to convert sound: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (!progressBar.IsDisposed)
+                    progressBar.Close();
+                if (!IsDisposed)
+                    Enabled = true;
+            }
         }
 
         private void buttonImportJawData_Click(object sender, EventArgs e)
@@ -220,59 +307,129 @@ namespace IndustrialPark.ArchiveEditors
             }
         }
 
-        private void buttonPlay_Click(object sender, EventArgs e)
+        private async void buttonPlay_Click(object sender, EventArgs e)
         {
-            SoundUtility_vgmstream.PlaySound(asset, archiveEditor.archive);
+            if (operationRunner.IsRunning)
+                return;
+
+            if (!SoundService.ConfirmVgmstreamToolsOnUiThread())
+                return;
+
+            uint assetId = asset.assetID;
+            byte[] soundData = archiveEditor.archive.GetSoundData(asset.assetID, asset.Data);
+
+            buttonPlay.Enabled = false;
+            try
+            {
+                await operationRunner.RunAsync(
+                    async (p, ct) => await SoundUtility_vgmstream.PlaySoundAsync(assetId, soundData, p, ct).ConfigureAwait(false));
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed)
+                    MessageBox.Show("Unable to play sound: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (!IsDisposed)
+                    buttonPlay.Enabled = true;
+            }
         }
 
-        private void buttonImportSound_Click(object sender, EventArgs e)
+        private async void buttonImportSound_Click(object sender, EventArgs e)
         {
+            if (operationRunner.IsRunning)
+                return;
+
             OpenFileDialog openFileDialog = new OpenFileDialog()
             {
                 Title = "Select your audio file"
             };
 
-            if (openFileDialog.ShowDialog() == DialogResult.OK)
+            if (openFileDialog.ShowDialog() != DialogResult.OK)
+                return;
+
+            var game = archiveEditor.archive.Game;
+            var platform = archiveEditor.archive.Platform;
+            string fileName = openFileDialog.FileName;
+            bool ps2Looping = checkBoxPS2Looping.Checked;
+            bool compress = compressCheckBox.Checked;
+            bool forceMono = forceMonoCheckBox.Checked;
+            int sampleRate = (int)samplerateNumeric.Value;
+
+            if (!SoundService.ConfirmRequiredEncodeToolsOnUiThread(game, platform, compress))
+                return;
+
+            importSoundStatusLabel.Text = "Import in progress...";
+            soundLengthLabel.Visible = false;
+            soundSizeLabel.Visible = false;
+            Enabled = false;
+
+            using var progressBar = new ProgressBar("Importing Sound", cancellable: true);
+            progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
+            progressBar.ReportProgress(OperationProgress.Indeterminate($"Encoding {Path.GetFileName(fileName)}..."));
+            progressBar.Show(this);
+
+            try
             {
-                importSoundStatusLabel.Text = "Import in progress...";
-                soundLengthLabel.Visible = false;
-                soundSizeLabel.Visible = false;
-                Enabled = false;
-
-                byte[] data = SoundService.CreateSoundFile(
-                    archiveEditor.archive.Game,
-                    archiveEditor.archive.Platform,
-                    openFileDialog.FileName,
-                    checkBoxPS2Looping.Checked,
-                    compressCheckBox.Checked,
-                    forceMonoCheckBox.Checked,
-                    (int)samplerateNumeric.Value);
-
-                if (data != null)
+                var progress = new Progress<OperationProgress>(report =>
                 {
-                    try
-                    {
-                        using (archiveEditor.BeginTransactionScope())
-                        {
-                            asset.Data = data;
-                            archiveEditor.archive.SoundManager.AddToSoundInfo(asset);
+                    if (!progressBar.IsDisposed)
+                        progressBar.ReportProgress(report);
+                    if (!IsDisposed && !string.IsNullOrEmpty(report.Status))
+                        importSoundStatusLabel.Text = report.Status;
+                });
 
-                            asset.InvokePropertyChanged(false);
-                            archiveEditor.archive.TableManager.GetSNDI().InvokePropertyChanged(false);
-                        }
-                        SoundUtility_vgmstream.ClearSound();
-                    }
-                    catch (Exception ex)
+                byte[] data = await operationRunner.RunAsync(
+                    async (p, ct) => await SoundService.CreateSoundFileAsync(
+                        game,
+                        platform,
+                        fileName,
+                        ps2Looping,
+                        compress,
+                        forceMono,
+                        sampleRate,
+                        p,
+                        ct).ConfigureAwait(false),
+                    progress,
+                    progressBar.CancellationToken);
+
+                if (data != null && !IsDisposed)
+                {
+                    using (archiveEditor.BeginTransactionScope())
                     {
-                        MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        asset.Data = data;
+                        archiveEditor.archive.SoundManager.AddToSoundInfo(asset);
+
+                        asset.InvokePropertyChanged(false);
+                        archiveEditor.archive.TableManager.GetSNDI().InvokePropertyChanged(false);
                     }
+                    SoundUtility_vgmstream.ClearSound();
                 }
-
-                Enabled = true;
-                RefreshPropertyGrid();
-                importSoundStatusLabel.Text = "";
-                soundLengthLabel.Visible = true;
-                soundSizeLabel.Visible = true;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed)
+                    MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (!progressBar.IsDisposed)
+                    progressBar.Close();
+                if (!IsDisposed)
+                {
+                    Enabled = true;
+                    RefreshPropertyGrid();
+                    importSoundStatusLabel.Text = "";
+                    soundLengthLabel.Visible = true;
+                    soundSizeLabel.Visible = true;
+                }
             }
         }
 

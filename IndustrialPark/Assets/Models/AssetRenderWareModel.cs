@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Models;
 using RenderWareFile;
@@ -371,16 +371,30 @@ namespace IndustrialPark.Assets
 
         public void BuildCollisionTree(CollTreeVersion ver = CollTreeVersion.NONE)
         {
-            RWSection[] sections = ReadFileMethods.ReadRenderWareFile(Data);
-            renderWareVersion = sections[0].renderWareVersion;
+            var (newData, newVersion) = BuildCollisionTreeData(Data, game, IsNativeData, ver);
+            renderWareVersion = newVersion;
+            Data = newData;
+        }
+
+        public static (byte[] Data, RWVersion RenderWareVersion) BuildCollisionTreeData(
+            byte[] data,
+            GameVersion game,
+            bool isNativeData,
+            CollTreeVersion ver = CollTreeVersion.NONE,
+            System.Threading.CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            RWSection[] sections = ReadFileMethods.ReadRenderWareFile(data);
+            RWVersion renderWareVersion = sections[0].renderWareVersion;
 
             if (ver == CollTreeVersion.NONE)
-                ver = (renderWareVersion >= (3,6,0,1)) ? CollTreeVersion.COLLTREE_36 : CollTreeVersion.COLLTREE_31;
+                ver = (renderWareVersion >= (3, 6, 0, 1)) ? CollTreeVersion.COLLTREE_36 : CollTreeVersion.COLLTREE_31;
 
             if (game <= GameVersion.BFBB && ver > CollTreeVersion.COLLTREE_31)
                 throw new NotSupportedException("Scooby/BFBB only support version 3.1 collision plg's");
 
-            if (IsNativeData)
+            if (isNativeData)
                 throw new Exception("Native Data");
 
             foreach (RWSection rws in sections)
@@ -389,9 +403,14 @@ namespace IndustrialPark.Assets
                         throw new Exception("No geometry faces");
 
             foreach (RWSection rws in sections)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 if (rws is Clump_0010 clump)
                     foreach (Geometry_000F geom in clump.geometryList.geometryList)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
+
                         geom.geometryExtension.RemoveAll(ex => ex.sectionIdentifier == RenderWareFile.Section.CollisionPLG);
 
                         if (geom.geometryStruct.triangles.Length == 0)
@@ -403,17 +422,21 @@ namespace IndustrialPark.Assets
                             geom.geometryExtension.Add(new Collis_36().RpCollisionGeometryBuildData(geom, (ver == CollTreeVersion.COLLTREE_36) ? false : true));
                     }
                 else if (rws is World_000B world)
-                    BuildCollisionTree(ver, world.firstWorldChunk);
+                    BuildCollisionTree(ver, world.firstWorldChunk, cancellationToken);
+            }
 
-            Data = ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion);
+            cancellationToken.ThrowIfCancellationRequested();
+            return (ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion), renderWareVersion);
         }
 
-        private void BuildCollisionTree(CollTreeVersion ver, RWSection firstWorldChunk)
+        private static void BuildCollisionTree(CollTreeVersion ver, RWSection firstWorldChunk, System.Threading.CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             if (firstWorldChunk is PlaneSector_000A plane)
             {
-                BuildCollisionTree(ver, plane.leftSection);
-                BuildCollisionTree(ver, plane.rightSection);
+                BuildCollisionTree(ver, plane.leftSection, cancellationToken);
+                BuildCollisionTree(ver, plane.rightSection, cancellationToken);
             }
             else if (firstWorldChunk is AtomicSector_0009 atomic)
             {

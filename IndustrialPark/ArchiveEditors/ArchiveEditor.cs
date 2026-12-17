@@ -1,6 +1,7 @@
 using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Async;
 using IndustrialPark.Gizmos;
 using IndustrialPark.Models;
 using IndustrialPark.SoundUtility;
@@ -13,6 +14,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors;
@@ -22,6 +24,7 @@ public partial class ArchiveEditor : OwnerFocusForm
     public static bool? CreateBackupWhenSaving = null;
 
     private readonly System.Drawing.Color defaultColor;
+    private readonly AsyncOperationRunner operationRunner = new();
     private bool programIsChangingStuff = false;
     private bool isClosingEditor = false;
     public bool Targeted => checkBoxTemplateFocus.Checked;
@@ -483,39 +486,83 @@ public partial class ArchiveEditor : OwnerFocusForm
             archive.ExportToIni(openFile.SelectedPath);
     }
 
-    private void importTexturesToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void importTexturesToolStripMenuItem_Click(object sender, EventArgs e)
     {
-            var layerIndex = SelectedLayerIndex;
-            bool newLayerCreated = false;
-            if (!archive.AutoLayers && archive.GetLayerTypeGeneric(layerIndex) is not (LayerType.Texture or LayerType.TextureStream))
-            {
-                layerIndex = archive.CreateNewTextureLayer();
-                newLayerCreated = true;
-            }
+        if (operationRunner.IsRunning)
+            return;
 
         Enabled = false;
-        var (records, overwrite) = ImportTextures.GetAssets(archive.Game, archive.Platform);
-
-        if (records != null)
+        try
         {
-            BeginTransaction();
-            List<Asset> assets = archive.ImportAssets(records, layerIndex, overwrite);
-            EndTransaction();
-            if (!archive.AutoLayers)
-                comboBoxLayers.Items[layerIndex] = archive.LayerToString(layerIndex);
-            OnEditorUpdate();
-            Invoke(() => SetSelectedAssets(assets));
-            if (newLayerCreated)
-                MessageBox.Show("Since your previously selected layer was not a texture layer, a new texture layer was created for the imported textures.", "New Layer Created", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            var (records, overwrite) = await ImportTextures.GetAssetsAsync(archive.Game, archive.Platform, this);
+
+            if (records != null && !IsDisposed && archive != null)
+            {
+                var layerIndex = SelectedLayerIndex;
+                bool newLayerCreated = false;
+                if (!archive.AutoLayers && archive.GetLayerTypeGeneric(layerIndex) is not (LayerType.Texture or LayerType.TextureStream))
+                {
+                    layerIndex = archive.CreateNewTextureLayer();
+                    newLayerCreated = true;
+                }
+
+                BeginTransaction();
+                List<Asset> assets = archive.ImportAssets(records, layerIndex, overwrite);
+                EndTransaction();
+                if (!archive.AutoLayers)
+                    comboBoxLayers.Items[layerIndex] = archive.LayerToString(layerIndex);
+                OnEditorUpdate();
+                SetSelectedAssets(assets);
+                if (newLayerCreated)
+                    MessageBox.Show("Since your previously selected layer was not a texture layer, a new texture layer was created for the imported textures.", "New Layer Created", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
         }
-        Enabled = true;
+        finally
+        {
+            if (!IsDisposed)
+                Enabled = true;
+        }
     }
 
-    private void exportAllTexturesToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void exportAllTexturesToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (operationRunner.IsRunning)
+            return;
+
         using var saveFileDialog = new FolderBrowserDialog();
-        if (saveFileDialog.ShowDialog() == DialogResult.OK)
-            TextureConverter.ExportTexturesAsPng(archive.Assets.OfType<AssetRWTX>(), saveFileDialog.SelectedPath);
+        if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        var textures = archive.Assets.OfType<AssetRWTX>().ToList();
+        string outputFolder = saveFileDialog.SelectedPath;
+
+        Enabled = false;
+        using var progressBar = new ProgressBar("Export All Textures", cancellable: true);
+        progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
+        progressBar.ReportProgress(OperationProgress.Create(0, textures.Count, "Exporting textures..."));
+        progressBar.Show(this);
+
+        try
+        {
+            await operationRunner.RunAsync((progress, ct) =>
+            {
+                TextureConverter.ExportTexturesAsPng(textures, outputFolder, progress, ct);
+                return Task.CompletedTask;
+            }, progressBar.CreateProgress());
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Error exporting textures: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            progressBar.Close();
+            if (!IsDisposed)
+                Enabled = true;
+        }
     }
 
     private void exportTxdToolStripMenuItem_Click(object sender, EventArgs e)
@@ -528,43 +575,101 @@ public partial class ArchiveEditor : OwnerFocusForm
         ImportTXD();
     }
 
-    private void importAsSoundToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void importAsSoundToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        ImportSounds(false, AssetType.Sound);
+        await ImportSoundsAsync(false, AssetType.Sound);
     }
 
-    private void importAsSoundStreamToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void importAsSoundStreamToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        ImportSounds(false, AssetType.StreamingSound);
+        await ImportSoundsAsync(false, AssetType.StreamingSound);
     }
 
-    private void importRawSoundToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void importRawSoundToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        ImportSounds(true, AssetType.Sound);
+        await ImportSoundsAsync(true, AssetType.Sound);
     }
 
-    private void importRawSoundStreamToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void importRawSoundStreamToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        ImportSounds(true, AssetType.StreamingSound);
+        await ImportSoundsAsync(true, AssetType.StreamingSound);
     }
 
-    private void exportAllWavToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void exportAllWavToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (operationRunner.IsRunning)
+            return;
+
         if (!archive.ContainsAssetWithType(AssetType.Sound) && !archive.ContainsAssetWithType(AssetType.StreamingSound))
             return;
 
         using var saveFileDialog = new FolderBrowserDialog();
-        if (saveFileDialog.ShowDialog() == DialogResult.OK)
+        if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        if (!SoundService.ConfirmVgmstreamToolsOnUiThread())
+            return;
+
+        var soundsToExport = archive.Assets
+            .OfType<AssetSound>()
+            .Select(asset => (asset.assetID, asset.assetName, Data: archive.GetSoundData(asset.assetID, asset.Data)))
+            .ToList();
+        string outputFolder = saveFileDialog.SelectedPath;
+
+        Enabled = false;
+        using var progressBar = new ProgressBar("Export All (Wav)", cancellable: true);
+        progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
+        progressBar.ReportProgress(OperationProgress.Create(0, soundsToExport.Count, "Exporting sounds..."));
+        progressBar.Show(this);
+
+        var errors = new List<string>();
+        try
         {
-            ProgressBar progressBar = new ProgressBar("Export All (Wav)");
-            progressBar.SetProgressBar(0, archive.Assets.OfType<AssetSound>().Count(), 1);
-            progressBar.Show(this);
-            foreach (var asset in archive.Assets.OfType<AssetSound>())
+            await operationRunner.RunAsync(async (progress, ct) =>
             {
-                SoundUtility_vgmstream.ExportToFile(asset, archive, Path.Combine(saveFileDialog.SelectedPath, asset.assetName + ".wav"));
-                progressBar.PerformStep(asset.assetName);
-            }
+                for (int i = 0; i < soundsToExport.Count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+
+                    var item = soundsToExport[i];
+                    progress.Report(OperationProgress.Create(i, soundsToExport.Count, item.assetName));
+
+                    try
+                    {
+                        await SoundUtility_vgmstream.ExportToFileAsync(
+                            item.Data,
+                            Path.Combine(outputFolder, item.assetName + ".wav"),
+                            progress,
+                            ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        errors.Add($"Unable to export [{item.assetID:X8}] {item.assetName}: {ex.Message}");
+                    }
+
+                    progress.Report(OperationProgress.Create(i + 1, soundsToExport.Count, item.assetName));
+                }
+            }, progressBar.CreateProgress());
+
+            if (errors.Count > 0 && !IsDisposed)
+                MessageBox.Show(string.Join("\n", errors), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Error exporting sounds: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
             progressBar.Close();
+            if (!IsDisposed)
+                Enabled = true;
         }
     }
 
@@ -599,57 +704,69 @@ public partial class ArchiveEditor : OwnerFocusForm
         }
     }
 
-    private void importModelsToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void importModelsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        ImportModelResult result = ImportModel.GetImportData(archive.Game, archive.Platform);
-
-        if (result == null)
+        if (operationRunner.IsRunning)
             return;
 
-        List<Asset> assets;
-        BeginTransaction();
-
-        if (result.AssetType == AssetType.JSP)
+        Enabled = false;
+        try
         {
-            if (archive.Game == GameVersion.BFBB)
+            ImportModelResult result = await ImportModel.GetImportDataAsync(archive.Game, archive.Platform, this);
+
+            if (result == null || IsDisposed || archive == null)
+                return;
+
+            List<Asset> assets;
+            BeginTransaction();
+
+            if (result.AssetType == AssetType.JSP)
             {
-                var assetsToRemove = archive.Assets
-                    .Where(a => a.assetType is AssetType.BSP or AssetType.JSP)
-                    .Select(a => a.assetID);
-                RemoveAssets(assetsToRemove);
-                if (!archive.AutoLayers)
+                if (archive.Game == GameVersion.BFBB)
                 {
-                    archive.RemoveLayerOfType(LayerType.BSP);
-                    archive.RemoveLayerOfType(LayerType.JSPInfo);
+                    var assetsToRemove = archive.Assets
+                        .Where(a => a.assetType is AssetType.BSP or AssetType.JSP)
+                        .Select(a => a.assetID);
+                    RemoveAssets(assetsToRemove);
+                    if (!archive.AutoLayers)
+                    {
+                        archive.RemoveLayerOfType(LayerType.BSP);
+                        archive.RemoveLayerOfType(LayerType.JSPInfo);
+                    }
+                }
+                assets = archive.Transformer.CreateJSPInfoAndBSPLayers(result.AssetCollections, result.Overwrite, archive.ContainsAsset);
+            }
+            else
+            {
+                var layerIndex = SelectedLayerIndex;
+                var requiredType = result.AssetType == AssetType.Model ? LayerType.Model : LayerType.BSP;
+                if (!archive.AutoLayers && archive.GetLayerTypeGeneric(layerIndex) != requiredType)
+                {
+                    MessageBox.Show($"You do not have a {requiredType} layer selected! Moving imported assets to a {requiredType} layer.");
+                    layerIndex = archive.GetOrCreateLayerOfType(requiredType);
+                }
+
+                assets = archive.ImportAssets([.. result.AssetCollections.SelectMany(list => list)], layerIndex, result.Overwrite);
+
+                if (result.AssetType == AssetType.Model)
+                {
+                    if (result.PiptVColors)
+                        archive.Transformer.MakePiptVcolors(assets);
+                    if (result.GenerateSimps)
+                        assets.AddRange(archive.Transformer.MakeSimps(assets, result.VisibleSimps, result.SolidSimps, result.LedgeGrabSimps));
                 }
             }
-            assets = archive.Transformer.CreateJSPInfoAndBSPLayers(result.AssetCollections, result.Overwrite, archive.ContainsAsset);
+
+            EndTransaction();
+
+            SetSelectedAssets(assets);
+            OnEditorUpdate();
         }
-        else
+        finally
         {
-            var layerIndex = SelectedLayerIndex;
-            var requiredType = result.AssetType == AssetType.Model ? LayerType.Model : LayerType.BSP;
-            if (!archive.AutoLayers && archive.GetLayerTypeGeneric(layerIndex) != requiredType)
-            {
-                MessageBox.Show($"You do not have a {requiredType} layer selected! Moving imported assets to a {requiredType} layer.");
-                layerIndex = archive.GetOrCreateLayerOfType(requiredType);
-            }
-
-            assets = archive.ImportAssets([.. result.AssetCollections.SelectMany(list => list)], layerIndex, result.Overwrite);
-
-            if (result.AssetType == AssetType.Model)
-            {
-                if (result.PiptVColors)
-                    archive.Transformer.MakePiptVcolors(assets);
-                if (result.GenerateSimps)
-                    assets.AddRange(archive.Transformer.MakeSimps(assets, result.VisibleSimps, result.SolidSimps, result.LedgeGrabSimps));
-            }
+            if (!IsDisposed)
+                Enabled = true;
         }
-
-        EndTransaction();
-
-        Invoke(() => SetSelectedAssets(assets));
-        OnEditorUpdate();
     }
 
     private void importMultipleAssetsToolStripMenuItem_Click(object sender, EventArgs e)
@@ -672,19 +789,46 @@ public partial class ArchiveEditor : OwnerFocusForm
         ArchiveTransformer.GenerateReportTxt(archive, UnsavedChanges);
     }
 
-    private void verifyArchiveToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void verifyArchiveToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (operationRunner.IsRunning)
+            return;
+
         if (verifyResult != null)
             if (!verifyResult.IsDisposed)
                 verifyResult.Close();
 
-        ProgressBar progressBar = new ProgressBar("Verify Archive");
+        Enabled = false;
+        using var progressBar = new ProgressBar("Verify Archive", cancellable: true);
+        progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
+        progressBar.ReportProgress(OperationProgress.Indeterminate("Verifying archive..."));
         progressBar.Show(this);
 
-        verifyResult = new ScrollableMessageBox("Verify results on " + Text, archive.Transformer.VerifyArchive(progressBar));
-        verifyResult.Show(Program.MainForm);
+        try
+        {
+            string result = await operationRunner.RunAsync(
+                (progress, ct) => Task.FromResult(archive.Transformer.VerifyArchive(progress, ct)),
+                progressBar.CreateProgress());
 
-        progressBar.Close();
+            if (!IsDisposed)
+            {
+                verifyResult = new ScrollableMessageBox("Verify results on " + Text, result);
+                verifyResult.Show(Program.MainForm);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Error verifying archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            progressBar.Close();
+            if (!IsDisposed)
+                Enabled = true;
+        }
     }
 
     private void applyScaleToolStripMenuItem_Click(object sender, EventArgs e)
@@ -707,44 +851,94 @@ public partial class ArchiveEditor : OwnerFocusForm
         EndTransaction();
     }
 
-    private void BuildCollTree(object sender, EventArgs e)
+    private async void BuildCollTree(object sender, EventArgs e)
     {
+        if (operationRunner.IsRunning)
+            return;
+
         Enum.TryParse(((ToolStripMenuItem)sender).Tag.ToString(), out CollTreeVersion collVer);
-        List<string> skipped = new List<string>();
+        var models = archive.Assets
+            .OfType<AssetMODL>()
+            .Select(m => (Asset: m, Name: m.assetName, Data: m.Data, Game: m.game, IsNativeData: m.IsNativeData))
+            .ToList();
 
-        ProgressBar progressBar = new ProgressBar("Building Collision PLG...");
+        Enabled = false;
+        using var progressBar = new ProgressBar("Building Collision PLG...", cancellable: true);
+        progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
+        progressBar.ReportProgress(OperationProgress.Create(0, models.Count, "Building collision trees..."));
         progressBar.Show(this);
-        progressBar.SetProgressBar(0, archive.Assets.OfType<AssetMODL>().Count(), 1);
 
-        using (BeginTransactionScope())
+        try
         {
-            foreach (var modl in archive.Assets.OfType<AssetMODL>())
+            var (builtResults, skipped) = await operationRunner.RunAsync((progress, ct) =>
             {
-                try
+                var results = new List<(AssetMODL Asset, byte[] Data)>(models.Count);
+                var skippedModels = new List<string>();
+
+                for (int i = 0; i < models.Count; i++)
                 {
-                    modl.BuildCollisionTree(collVer);
-                    modl.InvokePropertyChanged(false);
+                    ct.ThrowIfCancellationRequested();
+
+                    var item = models[i];
+                    progress.Report(OperationProgress.Create(i, models.Count, item.Name));
+
+                    try
+                    {
+                        var (newData, _) = AssetRenderWareModel.BuildCollisionTreeData(item.Data, item.Game, item.IsNativeData, collVer, ct);
+                        results.Add((item.Asset, newData));
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (NotSupportedException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        skippedModels.Add($"{item.Name} | Reason: {ex.Message}");
+                    }
+
+                    progress.Report(OperationProgress.Create(i + 1, models.Count, item.Name));
                 }
-                catch (NotSupportedException ex)
+
+                return Task.FromResult((results, skippedModels));
+            }, progressBar.CreateProgress());
+
+            if (!IsDisposed && archive != null)
+            {
+                using (BeginTransactionScope())
                 {
-                    progressBar.Close();
-                    MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                    return;
+                    foreach (var (asset, newData) in builtResults)
+                    {
+                        asset.Data = newData;
+                        asset.InvokePropertyChanged(false);
+                    }
                 }
-                catch (Exception ex)
-                {
-                    skipped.Add($"{modl.assetName} | Reason: {ex.Message}");
-                }
-                finally
-                {
-                    progressBar.PerformStep(modl.assetName);
-                }
+
+                PopulateAssetListAndComboBox();
+                if (skipped.Any())
+                    MessageBox.Show($"Following models were skipped:\n{string.Join("\n", skipped)}", $"{skipped.Count} models skipped", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
             }
         }
-
-        PopulateAssetListAndComboBox();
-        if (skipped.Any())
-            MessageBox.Show($"Following models were skipped:\n{string.Join("\n", skipped)}", $"{skipped.Count} models skipped", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+        catch (OperationCanceledException)
+        {
+        }
+        catch (NotSupportedException ex)
+        {
+            MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Error building collision tree: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            progressBar.Close();
+            if (!IsDisposed)
+                Enabled = true;
+        }
     }
 
     private void hideButtonsToolStripMenuItem_Click(object sender, EventArgs e)
@@ -1714,6 +1908,9 @@ public partial class ArchiveEditor : OwnerFocusForm
 
     public void CloseArchiveEditor()
     {
+        operationRunner.Cancel();
+        operationRunner.Dispose();
+
         if (AssetListDocked)
             Program.MainForm.UndockAssetList();
 
@@ -2939,29 +3136,46 @@ public partial class ArchiveEditor : OwnerFocusForm
         PopulateAssetListAndComboBox();
     }
 
-    private void ImportSounds(bool raw, AssetType assetType)
+    private async Task ImportSoundsAsync(bool raw, AssetType assetType)
     {
-        Enabled = false;
-        OpenFileDialog openFile = new OpenFileDialog()
+        if (operationRunner.IsRunning)
+            return;
+
+        using OpenFileDialog openFile = new OpenFileDialog()
         {
             Filter = "Audio files|*",
             Multiselect = true
         };
 
-        if (openFile.ShowDialog() == DialogResult.OK)
+        if (openFile.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        if (!raw && !SoundService.ConfirmRequiredEncodeToolsOnUiThread(archive.Game, archive.Platform))
+            return;
+
+        string[] fileNames = openFile.FileNames;
+        GameVersion game = archive.Game;
+        Platform platform = archive.Platform;
+        bool overwrite = overwriteSoundsOnImportToolStripMenuItem.Checked;
+
+        Enabled = false;
+        using var progressBar = new ProgressBar("Import Sounds", cancellable: true);
+        progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
+        progressBar.ReportProgress(OperationProgress.Create(0, fileNames.Length, "Importing sounds..."));
+        progressBar.Show(this);
+
+        try
         {
-            var progressBar = new ProgressBar("Import Sounds");
-            progressBar.SetProgressBar(0, openFile.FileNames.Count(), 1);
-            progressBar.Show(this);
+            var sounds = await operationRunner.RunAsync(
+                (progress, ct) => SoundService.CreateSoundsAsync(game, platform, assetType, raw, fileNames, progress, ct),
+                progressBar.CreateProgress());
 
-            try
+            if (!IsDisposed && archive != null)
             {
-                var sounds = SoundService.CreateSounds(archive.Game, archive.Platform, assetType, raw, openFile.FileNames, progressBar.PerformStep);
-
                 IEnumerable<Asset> assets;
                 using (BeginTransactionScope())
                 {
-                    assets = archive.ImportSounds(sounds, overwriteSoundsOnImportToolStripMenuItem.Checked);
+                    assets = archive.ImportSounds(sounds, overwrite);
                 }
 
                 if (assets.Any())
@@ -2971,16 +3185,20 @@ public partial class ArchiveEditor : OwnerFocusForm
                     SetSelectedAssets(assets);
                 }
             }
-            catch (Exception e)
-            {
-                MessageBox.Show($"Error importing sounds: {e.Message}");
-            }
-            finally
-            {
-                progressBar.Close();
-            }
         }
-        Enabled = true;
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception e)
+        {
+            MessageBox.Show($"Error importing sounds: {e.Message}");
+        }
+        finally
+        {
+            progressBar.Close();
+            if (!IsDisposed)
+                Enabled = true;
+        }
     }
 
     public void HideAssets(HashSet<Asset> assets)

@@ -628,17 +628,29 @@ public class ArchiveTransformer
 
     public string VerifyArchive(IProgressBar progressBar)
     {
+        var progress = new ProgressAdapter(progressBar);
+        return VerifyArchive(progress, progressBar?.CancellationToken ?? System.Threading.CancellationToken.None);
+    }
+
+    public string VerifyArchive(
+        IProgress<IndustrialPark.Async.OperationProgress> progress,
+        System.Threading.CancellationToken cancellationToken = default)
+    {
         List<string> result = new List<string>();
 
-        progressBar.SetProgressBar(0, assetRepository.Assets.Count() + 1, 1);
+        List<Asset> ordered = assetRepository.Assets
+            .OrderBy(f => f.assetName)
+            .OrderBy(f => f.assetType.ToString())
+            .ToList();
 
-        List<Asset> ordered = assetRepository.Assets.OrderBy(f => f.assetName).ToList();
-        ordered = ordered.OrderBy(f => f.assetType.ToString()).ToList();
+        int total = ordered.Count;
+        progress?.Report(IndustrialPark.Async.OperationProgress.Create(0, Math.Max(1, total), "Preparing verification..."));
 
-        progressBar.PerformStep();
-
-        foreach (Asset asset in ordered)
+        for (int i = 0; i < ordered.Count; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            Asset asset = ordered[i];
             try
             {
                 var resultAsset = new List<string>();
@@ -651,9 +663,15 @@ public class ArchiveTransformer
                 result.Add($"Failed verification on [{asset.assetType}] {asset.assetName}: " + e.Message);
             }
 
-            progressBar.PerformStep();
+            progress?.Report(IndustrialPark.Async.OperationProgress.Create(i + 1, total, asset.assetName));
         }
 
         return string.Join("\n", result);
+    }
+
+    private sealed class ProgressAdapter(IProgressBar progressBar) : IProgress<IndustrialPark.Async.OperationProgress>
+    {
+        public void Report(IndustrialPark.Async.OperationProgress value) =>
+            progressBar?.ReportProgress(value);
     }
 }

@@ -1,69 +1,114 @@
-﻿using IndustrialPark.Archives;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Async;
 using System;
-using System.Diagnostics;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Media;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace IndustrialPark.SoundUtility;
 
 public static class SoundUtility_vgmstream
 {
-    private static readonly object initializationLock = new();
+    private const string VgmstreamDownloadUrl = "https://github.com/vgmstream/vgmstream/releases/download/r1866/vgmstream-win.zip";
+
+    private static readonly SemaphoreSlim initializationLock = new(1, 1);
     private static readonly object playerLock = new();
 
     private static string vgmsFolder => Path.Combine(Program.ResourcesFolder, "vgmstream");
     private static string vgmsPath => Path.Combine(vgmsFolder, "vgmstream-cli.exe");
-    private static string vgmsInPath => Path.Combine(vgmsFolder, "test_sound_in");
-    private static string vgmsOutPath => Path.Combine(vgmsFolder, "test_sound_out.wav");
-    private static string ffmpegOutPath => SoundUtility_ffmpeg.ffmpegOutPath;
 
     private static SoundPlayer player;
     private static uint? playerSoundAssetId;
     private static MemoryStream playerStream;
 
+    public static bool IsInstalled() => File.Exists(vgmsPath);
+
     public static void DownloadVgmstream()
     {
-        AutomaticUpdater.DownloadAndUnzip(
-            "https://github.com/vgmstream/vgmstream/releases/download/r1866/vgmstream-win.zip",
-            Path.Combine(Program.ResourcesFolder, "vgmstream-win.zip"),
-            vgmsFolder,
-            "vgmstream");
+        DownloadVgmstreamAsync().GetAwaiter().GetResult();
+    }
 
-        string patchPath = Path.Combine(Program.ResourcesFolder, "vgmstream_ip_fix.zip");
+    public static async Task DownloadVgmstreamAsync(
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        string destZipPath = Path.Combine(Program.ResourcesFolder, $"vgmstream-win-{Guid.NewGuid():N}.zip");
 
-        if (!File.Exists(patchPath))
-            throw new FileNotFoundException("vgmstream patch archive not found.", patchPath);
+        try
+        {
+            Directory.CreateDirectory(vgmsFolder);
 
-        ZipFile.ExtractToDirectory(patchPath, vgmsFolder, overwriteFiles: true);
+            await ExternalProcessRunner.Default.DownloadFileAsync(
+                VgmstreamDownloadUrl,
+                destZipPath,
+                progress,
+                cancellationToken).ConfigureAwait(false);
 
-        if (!File.Exists(vgmsPath))
-            throw new FileNotFoundException("vgmstream-cli.exe was not found after extraction.", vgmsPath);
+            progress?.Report(OperationProgress.Indeterminate("Extracting vgmstream..."));
+            await Task.Run(() => ZipFile.ExtractToDirectory(destZipPath, vgmsFolder, overwriteFiles: true), cancellationToken)
+                .ConfigureAwait(false);
+
+            string patchPath = Path.Combine(Program.ResourcesFolder, "vgmstream_ip_fix.zip");
+            if (!File.Exists(patchPath))
+                throw new FileNotFoundException("vgmstream patch archive not found.", patchPath);
+
+            await Task.Run(() => ZipFile.ExtractToDirectory(patchPath, vgmsFolder, overwriteFiles: true), cancellationToken)
+                .ConfigureAwait(false);
+
+            if (!File.Exists(vgmsPath))
+                throw new FileNotFoundException("vgmstream-cli.exe was not found after extraction.", vgmsPath);
+        }
+        finally
+        {
+            SoundUtility_ffmpeg.TryDeleteFile(destZipPath);
+        }
+    }
+
+    public static async Task<bool> EnsureInstalledAsync(
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (IsInstalled())
+            return true;
+
+        await initializationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (IsInstalled())
+                return true;
+
+            await DownloadVgmstreamAsync(progress, cancellationToken).ConfigureAwait(false);
+            return IsInstalled();
+        }
+        finally
+        {
+            initializationLock.Release();
+        }
     }
 
     private static bool InitVgmstream()
     {
-        lock (initializationLock)
-        {
-            if (File.Exists(vgmsPath))
-                return true;
+        if (IsInstalled())
+            return true;
 
-            var result = MessageBox.Show(
-                "vgmstream not found under /Resources/vgmstream. Do you wish to download it?",
-                "vgmstream not found",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Error);
+        var result = MessageBox.Show(
+            "vgmstream not found under /Resources/vgmstream. Do you wish to download it?",
+            "vgmstream not found",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Error);
 
-            if (result != DialogResult.Yes)
-                return false;
+        if (result != DialogResult.Yes)
+            return false;
 
-            DownloadVgmstream();
-
-            return File.Exists(vgmsPath);
-        }
+        DownloadVgmstream();
+        return IsInstalled();
     }
 
     public static void ConvertVgmstream(
@@ -72,53 +117,53 @@ public static class SoundUtility_vgmstream
         double loopCount = -1,
         double fadeTime = -1,
         double fadeDelay = -1,
-        bool ignoreLooping = false)
-    {
-        using var process = new Process();
+        bool ignoreLooping = false) =>
+        ConvertVgmstreamAsync(inPath, outPath, loopCount, fadeTime, fadeDelay, ignoreLooping)
+            .GetAwaiter()
+            .GetResult();
 
-        process.StartInfo = new ProcessStartInfo
-        {
-            FileName = vgmsPath,
-            WorkingDirectory = vgmsFolder,
-            CreateNoWindow = true,
-            UseShellExecute = false
-        };
+    public static async Task ConvertVgmstreamAsync(
+        string inPath,
+        string outPath,
+        double loopCount = -1,
+        double fadeTime = -1,
+        double fadeDelay = -1,
+        bool ignoreLooping = false,
+        CancellationToken cancellationToken = default)
+    {
+        var args = new List<string>();
 
         if (loopCount >= 0)
         {
-            process.StartInfo.ArgumentList.Add("-l");
-            process.StartInfo.ArgumentList.Add(loopCount.ToString(
-                System.Globalization.CultureInfo.InvariantCulture));
+            args.Add("-l");
+            args.Add(loopCount.ToString(CultureInfo.InvariantCulture));
         }
 
         if (fadeTime >= 0)
         {
-            process.StartInfo.ArgumentList.Add("-f");
-            process.StartInfo.ArgumentList.Add(fadeTime.ToString(
-                System.Globalization.CultureInfo.InvariantCulture));
+            args.Add("-f");
+            args.Add(fadeTime.ToString(CultureInfo.InvariantCulture));
         }
 
         if (fadeDelay >= 0)
         {
-            process.StartInfo.ArgumentList.Add("-d");
-            process.StartInfo.ArgumentList.Add(fadeDelay.ToString(
-                System.Globalization.CultureInfo.InvariantCulture));
+            args.Add("-d");
+            args.Add(fadeDelay.ToString(CultureInfo.InvariantCulture));
         }
 
         if (ignoreLooping)
-            process.StartInfo.ArgumentList.Add("-i");
+            args.Add("-i");
 
-        process.StartInfo.ArgumentList.Add("-o");
-        process.StartInfo.ArgumentList.Add(outPath);
-        process.StartInfo.ArgumentList.Add(inPath);
+        args.Add("-o");
+        args.Add(outPath);
+        args.Add(inPath);
 
-        if (!process.Start())
-            throw new Exception("Unable to start vgmstream.");
-
-        process.WaitForExit();
-
-        //if (process.ExitCode != 0)
-        //    throw new Exception($"vgmstream exited with code {process.ExitCode}.");
+        await ExternalProcessRunner.Default.RunAsync(
+            new ExternalProcessRequest(
+                FileName: vgmsPath,
+                Arguments: args,
+                WorkingDirectory: vgmsFolder),
+            cancellationToken).ConfigureAwait(false);
     }
 
     public static void ExportToFile(AssetSound asset, Archive archive, string fileName)
@@ -128,22 +173,47 @@ public static class SoundUtility_vgmstream
             if (!InitVgmstream())
                 return;
 
-            File.WriteAllBytes(vgmsInPath, archive.GetSoundData(asset.assetID, asset.Data));
-
-            ConvertVgmstream(vgmsInPath, fileName);
-
-            if (!File.Exists(fileName))
-                throw new Exception("vgmstream did not produce the expected output file.");
+            ExportToFileAsync(archive.GetSoundData(asset.assetID, asset.Data), fileName)
+                .GetAwaiter()
+                .GetResult();
         }
         catch (Exception ex)
         {
             MessageBox.Show(
                 $"Unable to export [{asset.assetID:X8}] {asset.assetName}: " + ex);
         }
+    }
+
+    public static async Task ExportToFileAsync(
+        byte[] soundData,
+        string fileName,
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!await EnsureInstalledAsync(progress, cancellationToken).ConfigureAwait(false))
+            return;
+
+        string tempDir = Path.Combine(Path.GetTempPath(), $"vgmstream_export_{Guid.NewGuid():N}");
+        string tempInPath = Path.Combine(tempDir, "sound_in");
+        bool succeeded = false;
+
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            await File.WriteAllBytesAsync(tempInPath, soundData, cancellationToken).ConfigureAwait(false);
+
+            await ConvertVgmstreamAsync(tempInPath, fileName, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (!File.Exists(fileName))
+                throw new InvalidOperationException("vgmstream did not produce the expected output file.");
+
+            succeeded = true;
+        }
         finally
         {
-            if (File.Exists(vgmsInPath))
-                File.Delete(vgmsInPath);
+            SoundUtility_ffmpeg.TryDeleteDirectory(tempDir);
+            if (!succeeded && cancellationToken.IsCancellationRequested)
+                SoundUtility_ffmpeg.TryDeleteFile(fileName);
         }
     }
 
@@ -154,45 +224,71 @@ public static class SoundUtility_vgmstream
             if (!InitVgmstream())
                 return;
 
-            lock (playerLock)
-            {
-                if (asset.assetID != playerSoundAssetId)
-                {
-                    File.WriteAllBytes(
-                        vgmsInPath,
-                        archive.GetSoundData(asset.assetID, asset.Data));
-
-                    try
-                    {
-                        ConvertVgmstream(vgmsInPath, vgmsOutPath);
-
-                        if (!File.Exists(vgmsOutPath))
-                            throw new Exception("vgmstream did not produce the expected WAV file.");
-
-                        var stream = new MemoryStream(File.ReadAllBytes(vgmsOutPath));
-                        var newPlayer = new SoundPlayer(stream);
-
-                        DisposePlayer();
-
-                        playerStream = stream;
-                        player = newPlayer;
-                        playerSoundAssetId = asset.assetID;
-                    }
-                    finally
-                    {
-                        if (File.Exists(vgmsInPath))
-                            File.Delete(vgmsInPath);
-                        if (File.Exists(vgmsOutPath))
-                            File.Delete(vgmsOutPath);
-                    }
-                }
-
-                player?.Play();
-            }
+            PlaySoundAsync(asset.assetID, archive.GetSoundData(asset.assetID, asset.Data))
+                .GetAwaiter()
+                .GetResult();
         }
         catch (Exception ex)
         {
             MessageBox.Show("Unable to play sound: " + ex);
+        }
+    }
+
+    public static async Task PlaySoundAsync(
+        uint assetId,
+        byte[] soundData,
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!await EnsureInstalledAsync(progress, cancellationToken).ConfigureAwait(false))
+            return;
+
+        bool needsDecode;
+        lock (playerLock)
+        {
+            needsDecode = assetId != playerSoundAssetId || player == null;
+        }
+
+        if (needsDecode)
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), $"vgmstream_play_{Guid.NewGuid():N}");
+            string tempInPath = Path.Combine(tempDir, "sound_in");
+            string tempOutPath = Path.Combine(tempDir, "sound_out.wav");
+
+            try
+            {
+                Directory.CreateDirectory(tempDir);
+                await File.WriteAllBytesAsync(tempInPath, soundData, cancellationToken).ConfigureAwait(false);
+
+                await ConvertVgmstreamAsync(tempInPath, tempOutPath, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                if (!File.Exists(tempOutPath))
+                    throw new InvalidOperationException("vgmstream did not produce the expected WAV file.");
+
+                byte[] wavBytes = await File.ReadAllBytesAsync(tempOutPath, cancellationToken).ConfigureAwait(false);
+
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var stream = new MemoryStream(wavBytes);
+                var newPlayer = new SoundPlayer(stream);
+
+                lock (playerLock)
+                {
+                    DisposePlayer();
+                    playerStream = stream;
+                    player = newPlayer;
+                    playerSoundAssetId = assetId;
+                }
+            }
+            finally
+            {
+                SoundUtility_ffmpeg.TryDeleteDirectory(tempDir);
+            }
+        }
+
+        lock (playerLock)
+        {
+            player?.Play();
         }
     }
 
@@ -242,49 +338,64 @@ public static class SoundUtility_vgmstream
             if (!SoundUtility_ffmpeg.InitFfmpeg())
                 return null;
 
-            File.WriteAllBytes(vgmsInPath, bytes);
-
-            ConvertVgmstream(vgmsInPath, vgmsOutPath);
-
-            if (!File.Exists(vgmsOutPath))
-                throw new Exception("vgmstream did not produce the expected WAV file.");
-
-            if (File.Exists(ffmpegOutPath))
-                File.Delete(ffmpegOutPath);
-
-            ConvertFfmpegJaw(vgmsOutPath, ffmpegOutPath);
-
-            if (!File.Exists(ffmpegOutPath))
-                throw new Exception("FFmpeg did not produce the expected PCM file.");
-
-            byte[] file = File.ReadAllBytes(ffmpegOutPath);
-
-            if (file.Length < 0x4E)
-                throw new Exception("The generated WAV file is too small.");
-
-            return ConvertToJaw(file.Skip(0x4E).ToArray(), multiplier);
+            return GenerateJawDataAsync(bytes, multiplier).GetAwaiter().GetResult();
         }
         catch (Exception ex)
         {
             MessageBox.Show("Unable to convert sound: " + ex);
             return null;
         }
+    }
+
+    public static async Task<byte[]> GenerateJawDataAsync(
+        byte[] bytes,
+        float multiplier,
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!await EnsureInstalledAsync(progress, cancellationToken).ConfigureAwait(false))
+            return null;
+
+        if (!await SoundUtility_ffmpeg.EnsureInstalledAsync(progress, cancellationToken).ConfigureAwait(false))
+            return null;
+
+        string tempDir = Path.Combine(Path.GetTempPath(), $"vgmstream_jaw_{Guid.NewGuid():N}");
+        string tempInPath = Path.Combine(tempDir, "sound_in");
+        string tempOutPath = Path.Combine(tempDir, "sound_out.wav");
+        string tempFfmpegOutPath = Path.Combine(tempDir, "jaw_out.wav");
+
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            await File.WriteAllBytesAsync(tempInPath, bytes, cancellationToken).ConfigureAwait(false);
+
+            await ConvertVgmstreamAsync(tempInPath, tempOutPath, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (!File.Exists(tempOutPath))
+                throw new InvalidOperationException("vgmstream did not produce the expected WAV file.");
+
+            await ConvertFfmpegJawAsync(tempOutPath, tempFfmpegOutPath, cancellationToken).ConfigureAwait(false);
+
+            if (!File.Exists(tempFfmpegOutPath))
+                throw new InvalidOperationException("FFmpeg did not produce the expected PCM file.");
+
+            byte[] file = await File.ReadAllBytesAsync(tempFfmpegOutPath, cancellationToken).ConfigureAwait(false);
+
+            if (file.Length < 0x4E)
+                throw new InvalidDataException("The generated WAV file is too small.");
+
+            return ConvertToJaw(file.Skip(0x4E).ToArray(), multiplier);
+        }
         finally
         {
-            if (File.Exists(vgmsInPath))
-                File.Delete(vgmsInPath);
-            if (File.Exists(vgmsOutPath))
-                File.Delete(vgmsOutPath);
-            if (File.Exists(ffmpegOutPath))
-                File.Delete(ffmpegOutPath);
+            SoundUtility_ffmpeg.TryDeleteDirectory(tempDir);
         }
     }
 
-    private static void ConvertFfmpegJaw(string inPath, string outPath)
-    {
-        SoundUtility_ffmpeg.ConvertFfmpeg(
-            $"-i \"{inPath}\" -ac 1 -ar 60 -sample_fmt s16 \"{outPath}\"");
-    }
+    private static Task ConvertFfmpegJawAsync(string inPath, string outPath, CancellationToken cancellationToken) =>
+        SoundUtility_ffmpeg.ConvertFfmpegAsync(
+            $"-i \"{inPath}\" -ac 1 -ar 60 -sample_fmt s16 \"{outPath}\"",
+            cancellationToken);
 
     private static byte[] ConvertToJaw(byte[] bytes, float multiplier)
     {
