@@ -293,6 +293,7 @@ namespace IndustrialPark.Assets
                 writer.Write(Frames[i].Item1);
                 writer.Write(Frames[i].Item2);
             }
+            Animation.Pad = false;
             Animation.Serialize(writer);
             foreach (byte b in UnknownBytes)
                 writer.Write(b);
