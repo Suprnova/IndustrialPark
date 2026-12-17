@@ -298,7 +298,7 @@ public static class TextureIOHelper
                     if (transFix && platform == Platform.GameCube)
                         data[0x9B] = 0x01;
 
-                    records.Add(new AssetRecord(sanitizedTexture, AssetType.Texture, AssetService.AssetFlagsFromAssetType(AssetType.Texture), data, game, platform));
+                    records.Add(new AssetRecord(sanitizedTexture, AssetType.Texture, AssetService.AssetFlagsFromAssetType(AssetType.Texture, game, platform), data, game, platform));
                 }
 
                 return records;
@@ -524,7 +524,7 @@ public static class TextureIOHelper
                     if (transFix && platform == Platform.GameCube)
                         data[0x9B] = 0x01;
 
-                    records.Add(new AssetRecord(sanitizedTexture, AssetType.Texture, AssetService.AssetFlagsFromAssetType(AssetType.Texture), data, game, platform));
+                    records.Add(new AssetRecord(sanitizedTexture, AssetType.Texture, AssetService.AssetFlagsFromAssetType(AssetType.Texture, game, platform), data, game, platform));
                 }
 
                 progress?.Report(OperationProgress.Create(totalSteps, totalSteps, "Done"));

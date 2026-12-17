@@ -316,16 +316,18 @@ namespace IndustrialPark.ArchiveEditors
                 return;
 
             string fileName = a.FileName;
-            byte[] assetData = asset.Data;
+            string assetName = asset.assetName;
+            byte[] assetData = asset.Data?.ToArray();
             AssetType assetType = asset.assetType;
             bool exportTextures = checkBoxExportTextures.Checked;
-            string[] textureNames = exportTextures ? asset.Textures : null;
-            var archive = archiveEditor.archive;
+            TexturePngExportSnapshot textureSnapshot = exportTextures && archiveEditor?.archive != null
+                ? TextureConverter.CapturePngExportSnapshot([archiveEditor.archive], asset.Textures)
+                : null;
 
-            Func<string, IProgress<OperationProgress>, System.Threading.CancellationToken, Task> exportTexturesCallback = exportTextures
+            Func<string, IProgress<OperationProgress>, System.Threading.CancellationToken, Task> exportTexturesCallback = textureSnapshot != null
                 ? (folderName, p, ct) =>
                 {
-                    TextureConverter.ExportTexturesAsPng([archive], textureNames, folderName, p, ct);
+                    TextureConverter.ExportTexturesAsPng(textureSnapshot, folderName, p, ct);
                     return Task.CompletedTask;
                 }
                 : null;
@@ -343,7 +345,12 @@ namespace IndustrialPark.ArchiveEditors
                     progress: p,
                     cancellationToken: ct),
                 cancellable: true,
-                initialProgress: OperationProgress.Indeterminate($"Exporting {asset.assetName}..."),
+                initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
+                onSuccess: () =>
+                {
+                    if (textureSnapshot != null && textureSnapshot.Warnings.Count > 0 && !IsDisposed)
+                        MessageBox.Show(string.Join("\n", textureSnapshot.Warnings), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                },
                 onError: ex => MessageBox.Show($"Unable to export model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using EvilHop.Assets;
 using HipHopFile;
 using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
@@ -172,6 +174,137 @@ public class EvilHopBkdrHashAndAssetFlagsTests
 
         var jspInfo = new AssetJSP_INFO("test_jspinfo", GameVersion.BFBB, Platform.GameCube);
         Assert.Equal(expectedJspInfoFlags, jspInfo.flags);
+    }
+
+    [Fact]
+    public void AssetServiceDefaultFlagsMatchEvilHopAssetDefaultsAcrossAll1692Combinations()
+    {
+        AssetType[] assetTypes = Enum.GetValues<AssetType>();
+        GameVersion[] games = Enum.GetValues<GameVersion>();
+        Platform[] platforms = Enum.GetValues<Platform>();
+
+        Assert.Equal(94, assetTypes.Length);
+        Assert.Equal(6, games.Length);
+        Assert.Equal(3, platforms.Length);
+
+        int combinationsChecked = 0;
+        var unknownCustom = new AssetKind(EvilHopExtensions.AssetTypeFromCode("Q1W2"));
+
+        foreach (GameVersion game in games)
+        {
+            foreach (Platform platform in platforms)
+            {
+                foreach (AssetType assetType in assetTypes)
+                {
+                    AssetFlags expected = AssetDefaults.FlagsOf(assetType, game, platform);
+                    AssetFlags actual = AssetService.AssetFlagsFromAssetType(new AssetKind(assetType), game, platform);
+
+                    Assert.Equal(expected, actual);
+                    Assert.NotEqual(AssetFlags.None, actual);
+                    combinationsChecked++;
+                }
+
+                // Dynamic and JSP_INFO AssetKinds keep their mapped defaults across all games and platforms.
+                Assert.Equal(
+                    AssetDefaults.FlagsOf(AssetType.Dynamic, game, platform),
+                    AssetService.AssetFlagsFromAssetType(new AssetKind(AssetType.Dynamic), game, platform));
+                Assert.Equal(
+                    AssetFlags.SourceVirtual,
+                    AssetService.AssetFlagsFromAssetType(new AssetKind(AssetType.Dynamic), game, platform));
+                Assert.Equal(
+                    AssetDefaults.FlagsOf(AssetType.JSP, game, platform),
+                    AssetService.AssetFlagsFromAssetType(AssetKind.JspInfo, game, platform));
+                Assert.Equal(
+                    AssetFlags.SourceVirtual | AssetFlags.ReadTransform,
+                    AssetService.AssetFlagsFromAssetType(AssetKind.JspInfo, game, platform));
+
+                // Unknown custom four-letter codes return AssetFlags.None.
+                Assert.Equal(AssetFlags.None, AssetService.AssetFlagsFromAssetType(unknownCustom, game, platform));
+            }
+        }
+
+        Assert.Equal(1692, combinationsChecked);
+
+        // Single-argument compatibility shim forwards to (BFBB, GameCube).
+        foreach (AssetType assetType in assetTypes)
+        {
+            Assert.Equal(
+                AssetDefaults.FlagsOf(assetType, GameVersion.BFBB, Platform.GameCube),
+                AssetService.AssetFlagsFromAssetType(new AssetKind(assetType)));
+        }
+    }
+
+    [Theory]
+    [InlineData(AssetType.BSP)]
+    [InlineData(AssetType.Sound)]
+    [InlineData(AssetType.StreamingSound)]
+    public void AssetHeaderPreserves32BitUpperFlagsIncludingN100FGameCubeBit(AssetType assetType)
+    {
+        const AssetFlags n100fGameCubeBit = (AssetFlags)0x80000000u;
+
+        AssetFlags n100fFlags = AssetService.AssetFlagsFromAssetType(new AssetKind(assetType), GameVersion.N100F, Platform.GameCube);
+        Assert.NotEqual(AssetFlags.None, n100fFlags & n100fGameCubeBit);
+        Assert.Equal(0x80000000u, (uint)(n100fFlags & n100fGameCubeBit));
+
+        AssetFlags preserved = IndustrialPark.ArchiveEditors.AssetHeader.ExtractPreservedFlags(n100fFlags);
+        Assert.Equal(n100fGameCubeBit, preserved);
+
+        // Recombining unchanged checkbox bits yields the exact original 32-bit flags.
+        AssetFlags recombined = IndustrialPark.ArchiveEditors.AssetHeader.CombineFlags(
+            sourceFile: (n100fFlags & AssetFlags.SourceFile) != 0,
+            sourceVirtual: (n100fFlags & AssetFlags.SourceVirtual) != 0,
+            readTransform: (n100fFlags & AssetFlags.ReadTransform) != 0,
+            writeTransform: (n100fFlags & AssetFlags.WriteTransform) != 0,
+            preservedNonCheckboxFlags: preserved);
+        Assert.Equal(n100fFlags, recombined);
+
+        // Toggling checkboxes preserves the 0x80000000 bit while updating only the 4 checkbox bits.
+        AssetFlags toggled = IndustrialPark.ArchiveEditors.AssetHeader.CombineFlags(
+            sourceFile: false,
+            sourceVirtual: true,
+            readTransform: false,
+            writeTransform: true,
+            preservedNonCheckboxFlags: preserved);
+        Assert.Equal(
+            n100fGameCubeBit | AssetFlags.SourceVirtual | AssetFlags.WriteTransform,
+            toggled);
+
+        // Arbitrary extra non-checkbox bits are preserved without leaking checkbox bits from preservedNonCheckboxFlags.
+        var extraBits = (AssetFlags)0x80010010u;
+        AssetFlags combinedWithExtra = IndustrialPark.ArchiveEditors.AssetHeader.CombineFlags(
+            sourceFile: true,
+            sourceVirtual: false,
+            readTransform: false,
+            writeTransform: false,
+            preservedNonCheckboxFlags: extraBits | AssetFlags.WriteTransform);
+        Assert.Equal(extraBits | AssetFlags.SourceFile, combinedWithExtra);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.BFBB, Platform.GameCube)]
+    [InlineData(GameVersion.TSSM, Platform.GameCube)]
+    [InlineData(GameVersion.N100F, Platform.GameCube)]
+    public void TableAssetManagerAssignsArchiveAccurateSoundInfoFlags(GameVersion game, Platform platform)
+    {
+        var archive = new Archive(
+            platform,
+            game,
+            new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            "sndi_flags_test",
+            false,
+            false,
+            false,
+            HeadlessArchiveHost.Instance);
+
+        AssetHost sndiHost = archive.TableManager.GetSNDIHost(create: true);
+        AssetFlags expectedFlags = AssetDefaults.FlagsOf(AssetType.SoundInfo, game, platform);
+
+        Assert.NotNull(sndiHost);
+        Assert.Equal(expectedFlags, sndiHost.Flags);
+        if (sndiHost.EvilHopAsset != null)
+            Assert.Equal(expectedFlags, sndiHost.EvilHopAsset.Physical.Flags);
+        if (sndiHost.LegacyAsset != null)
+            Assert.Equal(expectedFlags, sndiHost.LegacyAsset.flags);
     }
 
     [Fact]

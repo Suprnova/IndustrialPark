@@ -47,6 +47,9 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
         IArchiveContext archiveContext = null) =>
         entity switch
         {
+            PlatformAsset platform => new EvilHopPlatEntityRenderAdapter(host, platform, assetRenderer, archiveContext),
+            ButtonAsset button => new EvilHopMotionEntityRenderAdapter(host, button, assetRenderer, archiveContext),
+            PendulumAsset pendulum => new EvilHopMotionEntityRenderAdapter(host, pendulum, assetRenderer, archiveContext),
             PickupAsset pickup => new EvilHopPickupEntityRenderAdapter(host, pickup, assetRenderer, archiveContext),
             NPCAsset npc => new EvilHopNpcEntityRenderAdapter(host, npc, assetRenderer, archiveContext),
             PlayerAsset player => new EvilHopPlayerEntityRenderAdapter(host, player, assetRenderer, archiveContext),

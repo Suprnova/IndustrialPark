@@ -10,6 +10,8 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using static IndustrialPark.Archives.TextureIOHelper;
 
@@ -262,6 +264,55 @@ namespace IndustrialPark.ArchiveEditors
             asset.InvokePropertyChanged(true);
         }
 
+        internal static byte[] CaptureTextureExportPayload(AssetRWTX currentAsset, string extension, Endianness endianness)
+        {
+            ArgumentNullException.ThrowIfNull(currentAsset);
+
+            return extension switch
+            {
+                ".txd" => currentAsset.Serialize(endianness),
+                ".rwtex" => CaptureRwtexBytes(currentAsset),
+                _ => null
+            };
+        }
+
+        private static byte[] CaptureRwtexBytes(AssetRWTX currentAsset)
+        {
+            var native = currentAsset.Native ?? throw new InvalidDataException("Texture asset has no native entry.");
+            return native.GetBytes(native.renderWareVersion);
+        }
+
+        internal static async Task<AsyncProgressResult<bool>> RunTextureExportAsync(
+            AsyncProgressCoordinator coordinator,
+            string assetName,
+            string fileName,
+            byte[] serializedPayload,
+            Bitmap bitmapCopy,
+            ImageFormat imageFormat,
+            Action<Exception> onError = null,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(coordinator);
+
+            using (bitmapCopy)
+            {
+                return await coordinator.RunAsync(
+                    "Exporting Texture",
+                    async (_, ct) =>
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (serializedPayload != null)
+                            await File.WriteAllBytesAsync(fileName, serializedPayload, ct).ConfigureAwait(false);
+                        else if (bitmapCopy != null)
+                            bitmapCopy.Save(fileName, imageFormat);
+                    },
+                    cancellable: true,
+                    initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
+                    cancellationToken: cancellationToken,
+                    onError: onError);
+            }
+        }
+
         private async void buttonExport_Click(object sender, EventArgs e)
         {
             if (importCoordinator.IsRunning)
@@ -287,7 +338,9 @@ namespace IndustrialPark.ArchiveEditors
             string fileName = a.FileName;
             string extension = Path.GetExtension(fileName).ToLower();
             var currentAsset = asset;
+            string assetName = currentAsset.assetName;
             var endianness = archiveEditor.archive.Platform.Endianness();
+            byte[] serializedPayload = null;
             Bitmap bitmapCopy = null;
             ImageFormat imageFormat = null;
 
@@ -295,6 +348,15 @@ namespace IndustrialPark.ArchiveEditors
             {
                 case ".txd":
                 case ".rwtex":
+                    try
+                    {
+                        serializedPayload = CaptureTextureExportPayload(currentAsset, extension, endianness);
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show($"Unable to export texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
+                    }
                     break;
                 case ".png":
                 case ".bmp":
@@ -324,27 +386,13 @@ namespace IndustrialPark.ArchiveEditors
                     return;
             }
 
-            await importCoordinator.RunAsync(
-                "Exporting Texture",
-                async (_, ct) =>
-                {
-                    try
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        if (extension == ".txd")
-                            await File.WriteAllBytesAsync(fileName, currentAsset.Serialize(endianness), ct).ConfigureAwait(false);
-                        else if (extension == ".rwtex")
-                            ExportSingleTextureToRWTEX(currentAsset.Native, fileName);
-                        else if (bitmapCopy != null)
-                            bitmapCopy.Save(fileName, imageFormat);
-                    }
-                    finally
-                    {
-                        bitmapCopy?.Dispose();
-                    }
-                },
-                cancellable: true,
-                initialProgress: OperationProgress.Indeterminate($"Exporting {currentAsset.assetName}..."),
+            await RunTextureExportAsync(
+                importCoordinator,
+                assetName,
+                fileName,
+                serializedPayload,
+                bitmapCopy,
+                imageFormat,
                 onError: ex => MessageBox.Show($"Unable to export texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 

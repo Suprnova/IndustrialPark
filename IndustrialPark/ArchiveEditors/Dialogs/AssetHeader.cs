@@ -9,14 +9,27 @@ namespace IndustrialPark.ArchiveEditors
     public partial class AssetHeader : Form
     {
         private const string CustomOptionLabel = "Custom";
+        internal const AssetFlags CheckboxFlagsMask =
+            AssetFlags.SourceFile | AssetFlags.SourceVirtual | AssetFlags.ReadTransform | AssetFlags.WriteTransform;
+
+        private readonly GameVersion game;
+        private readonly Platform platform;
+        private AssetFlags preservedNonCheckboxFlags = AssetFlags.None;
         private bool programIsChangingStuff = false;
         System.Drawing.Color defaultColor;
         private int normalClientHeight;
         private string originalCustomCode;
         private bool isCustomType;
 
-        public AssetHeader()
+        public AssetHeader() : this(GameVersion.BFBB, Platform.GameCube)
         {
+        }
+
+        public AssetHeader(GameVersion game, Platform platform)
+        {
+            this.game = game;
+            this.platform = platform;
+
             InitializeComponent();
 
             comboBoxAssetTypes.BeginUpdate();
@@ -37,7 +50,15 @@ namespace IndustrialPark.ArchiveEditors
         }
 
         public AssetHeader(AssetRecord record)
+            : this(record, record?.Game ?? GameVersion.BFBB, record?.Platform ?? Platform.GameCube)
         {
+        }
+
+        public AssetHeader(AssetRecord record, GameVersion game, Platform platform)
+        {
+            this.game = game;
+            this.platform = platform;
+
             InitializeComponent();
 
             programIsChangingStuff = true;
@@ -70,6 +91,7 @@ namespace IndustrialPark.ArchiveEditors
             defaultColor = textBoxAssetID.BackColor;
 
             textBoxAssetID.Text = "0x" + record.AssetID.ToString("X8");
+            preservedNonCheckboxFlags = ExtractPreservedFlags(record.Flags);
             checkSourceFile.Checked = (record.Flags & AssetFlags.SourceFile) != 0;
             checkSourceVirtual.Checked = (record.Flags & AssetFlags.SourceVirtual) != 0;
             checkReadT.Checked = (record.Flags & AssetFlags.ReadTransform) != 0;
@@ -92,16 +114,37 @@ namespace IndustrialPark.ArchiveEditors
             InitializeCustomTypeEditor(record.CustomAssetTypeCode ?? (isCustomType ? record.AssetType.GetCode().TrimEnd(' ') : null));
         }
 
+        internal static AssetFlags ExtractPreservedFlags(AssetFlags flags) =>
+            flags & ~CheckboxFlagsMask;
+
+        internal static AssetFlags CombineFlags(
+            bool sourceFile,
+            bool sourceVirtual,
+            bool readTransform,
+            bool writeTransform,
+            AssetFlags preservedNonCheckboxFlags)
+        {
+            AssetFlags checkboxFlags =
+                (sourceFile ? AssetFlags.SourceFile : AssetFlags.None) |
+                (sourceVirtual ? AssetFlags.SourceVirtual : AssetFlags.None) |
+                (readTransform ? AssetFlags.ReadTransform : AssetFlags.None) |
+                (writeTransform ? AssetFlags.WriteTransform : AssetFlags.None);
+            return (preservedNonCheckboxFlags & ~CheckboxFlagsMask) | checkboxFlags;
+        }
+
         public static AssetRecord GetAsset(GameVersion game, Platform platform, AssetRecord existing = null)
         {
-            using var a = existing == null ? new AssetHeader() : new AssetHeader(existing);
+            using var a = existing == null
+                ? new AssetHeader(game, platform)
+                : new AssetHeader(existing, game, platform);
             if (a.ShowDialog() == DialogResult.OK)
             {
-                AssetFlags flags =
-                    (a.checkSourceFile.Checked ? AssetFlags.SourceFile : AssetFlags.None) |
-                    (a.checkSourceVirtual.Checked ? AssetFlags.SourceVirtual : AssetFlags.None) |
-                    (a.checkReadT.Checked ? AssetFlags.ReadTransform : AssetFlags.None) |
-                    (a.checkWriteT.Checked ? AssetFlags.WriteTransform : AssetFlags.None);
+                AssetFlags flags = CombineFlags(
+                    a.checkSourceFile.Checked,
+                    a.checkSourceVirtual.Checked,
+                    a.checkReadT.Checked,
+                    a.checkWriteT.Checked,
+                    a.preservedNonCheckboxFlags);
 
                 var resolvedKind = a.isCustomType
                     ? new AssetKind(EvilHopExtensions.AssetTypeFromCode(a.customTypeText.Text))
@@ -162,7 +205,8 @@ namespace IndustrialPark.ArchiveEditors
             }
             UpdateCustomTypeEditor();
 
-            AssetFlags flags = isCustomType ? AssetFlags.None : AssetService.AssetFlagsFromAssetType(assetKind);
+            AssetFlags flags = isCustomType ? AssetFlags.None : AssetService.AssetFlagsFromAssetType(assetKind, game, platform);
+            preservedNonCheckboxFlags = ExtractPreservedFlags(flags);
 
             checkSourceFile.Checked = (flags & AssetFlags.SourceFile) != 0;
             checkSourceVirtual.Checked = (flags & AssetFlags.SourceVirtual) != 0;

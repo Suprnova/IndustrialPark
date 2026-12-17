@@ -1,0 +1,473 @@
+using HipHopFile;
+using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using IndustrialPark.Async;
+using RenderWareFile;
+using RenderWareFile.Sections;
+using RenderWareFile.Textures;
+using SharpDX;
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
+using Xunit;
+
+namespace IndustrialParkTest;
+
+public class AsyncMediaExportSnapshotTests
+{
+    private sealed class FakeProgressHost : IAsyncProgressHost
+    {
+        public bool IsDisposed { get; set; }
+        public void SetEnabled(bool enabled) { }
+    }
+
+    private sealed class ExportableTestRenderAdapter : IAssetRenderAdapter
+    {
+        private readonly uint modelAssetId;
+        private readonly string exportAssetName;
+        private readonly Matrix exportWorld;
+
+        public ExportableTestRenderAdapter(uint assetId, uint modelAssetId, string exportAssetName, Matrix exportWorld)
+        {
+            AssetID = assetId;
+            this.modelAssetId = modelAssetId;
+            this.exportAssetName = exportAssetName;
+            this.exportWorld = exportWorld;
+        }
+
+        public uint AssetID { get; }
+        public object TargetAsset => this;
+        public bool IsSelected => false;
+        public bool IsJsp => false;
+        public bool IsWidget => false;
+        public bool IsUI => false;
+        public float UiSortZ => 0f;
+        public Matrix World => exportWorld;
+
+        public void CalculateTransformation(SharpRenderer renderer) { }
+        public bool ShouldDraw(SharpRenderer renderer) => true;
+        public void Draw(SharpRenderer renderer) { }
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public float GetDistanceFrom(Vector3 position) => 0f;
+        public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => 0f;
+        public void UpdateMovementPreview(double frames) { }
+        public void ResetMovementPreview() { }
+
+        public bool TryGetExportableModel(AssetRenderer renderer, out uint modelId, out string assetName, out Matrix world)
+        {
+            modelId = modelAssetId;
+            assetName = exportAssetName;
+            world = exportWorld;
+            return true;
+        }
+    }
+
+    private sealed class StaticModlAdapter : IModelResourceAdapter
+    {
+        private readonly AssetMODL modl;
+
+        public StaticModlAdapter(AssetMODL modl)
+        {
+            this.modl = modl;
+            AssetID = modl.assetID;
+        }
+
+        public uint AssetID { get; }
+        public object TargetAsset => modl;
+        public string FileNameWithoutExtension => Path.GetFileNameWithoutExtension(modl.assetName);
+        public Matrix TransformMatrix => Matrix.Identity;
+
+        public void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected) { }
+        public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => null;
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public void ApplyScale(Vector3 factor) { }
+        public AssetMODL ResolveExportableModl(AssetRenderer renderer) => modl;
+    }
+
+    private static AssetRWTX CreatePcTextureAsset(string assetName, byte r, byte g, byte b, byte a = 255)
+    {
+        var rwVersion = new RWVersion(3, 5, 0, 0);
+        // Format32bppArgb in PC D3D8 RASTER_C8888 is stored as BGRA per pixel
+        byte[] pixels =
+        [
+            b, g, r, a, b, g, r, a,
+            b, g, r, a, b, g, r, a
+        ];
+
+        var native = new TextureNative_0015
+        {
+            textureNativeStruct = new TextureNativeStruct_0001
+            {
+                textureName = assetName,
+                alphaName = "",
+                width = 2,
+                height = 2,
+                mipMapCount = 1,
+                addressModeU = TextureAddressMode.TEXTUREADDRESSWRAP,
+                addressModeV = TextureAddressMode.TEXTUREADDRESSWRAP,
+                filterMode = TextureFilterMode.FILTERLINEAR,
+                bitDepth = 32,
+                platformType = TexturePlatformID.PCD3D8,
+                compression = 0,
+                hasAlpha = true,
+                rasterFormatFlags = TextureRasterFormat.RASTER_C8888,
+                type = 4,
+                mipMaps = [new MipMapEntry(pixels.Length, pixels)],
+            },
+            textureNativeExtension = new Extension_0003()
+        };
+
+        byte[] txdBytes = ReadFileMethods.ExportRenderWareFile(new TextureDictionary_0016(native), rwVersion);
+        return new AssetRWTX(assetName, txdBytes);
+    }
+
+    private static AssetRWTX CreateCorruptTextureAsset(string assetName)
+    {
+        var corrupt = (AssetRWTX)RuntimeHelpers.GetUninitializedObject(typeof(AssetRWTX));
+        corrupt.assetName = assetName;
+        corrupt.assetType = AssetType.Texture;
+        corrupt.assetID = new AssetID(assetName);
+        return corrupt;
+    }
+
+    private static byte[] CreateMinimalClumpBytes()
+    {
+        var clump = new Clump_0010(
+            new FrameList_000E(Array.Empty<Frame>(), Array.Empty<Extension_0003>()),
+            new GeometryList_001A(Array.Empty<Geometry_000F>()),
+            Array.Empty<Atomic_0014>(),
+            new Extension_0003(Array.Empty<RWSection>()));
+
+        bool previous = ReadFileMethods.treatStuffAsByteArray;
+        try
+        {
+            ReadFileMethods.treatStuffAsByteArray = false;
+            return ReadFileMethods.ExportRenderWareFile(new RWSection[] { clump }, new RWVersion(3, 5, 0, 0));
+        }
+        finally
+        {
+            ReadFileMethods.treatStuffAsByteArray = previous;
+        }
+    }
+
+    private static Archive CreateHeadlessArchive()
+    {
+        var archive = new Archive(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            DateTime.UnixEpoch,
+            "TEST",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false,
+            host: HeadlessArchiveHost.Instance);
+        archive.AddLayer(LayerType.Default);
+        return archive;
+    }
+
+    [Fact]
+    public void CapturePngExportSnapshot_Assets_IsolatesFromPostCaptureMutation()
+    {
+        var texture = CreatePcTextureAsset("brick_wall", r: 40, g: 120, b: 200);
+        TexturePngExportSnapshot snapshot = TextureConverter.CapturePngExportSnapshot([texture]);
+
+        Assert.Equal(1, snapshot.Count);
+        Assert.Empty(snapshot.Warnings);
+
+        // Mutate the live AssetRWTX after snapshot capture
+        texture.assetName = "mutated_name";
+        Array.Fill(texture.Native.textureNativeStruct.mipMaps[0].data, (byte)0x00);
+
+        string tempDir = Path.Combine(Path.GetTempPath(), "ip_png_snapshot_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            TextureConverter.ExportTexturesAsPng(snapshot, tempDir, progress: null, TestContext.Current.CancellationToken);
+
+            string expectedPath = Path.Combine(tempDir, "brick_wall.png");
+            Assert.True(File.Exists(expectedPath));
+            Assert.False(File.Exists(Path.Combine(tempDir, "mutated_name.png")));
+
+            using var exported = new Bitmap(expectedPath);
+            System.Drawing.Color pixel = exported.GetPixel(0, 0);
+            Assert.Equal(40, pixel.R);
+            Assert.Equal(120, pixel.G);
+            Assert.Equal(200, pixel.B);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void CapturePngExportSnapshot_Archives_SkipsMissing_WarnsOnCorrupt_AndIsolatesMutation()
+    {
+        var archive = CreateHeadlessArchive();
+        var validTexture = CreatePcTextureAsset("valid_tex.RW3", r: 220, g: 50, b: 90);
+        var corruptTexture = CreateCorruptTextureAsset("corrupt_tex.RW3");
+
+        archive.AddNewAsset(validTexture, 0);
+        archive.AddNewAsset(corruptTexture, 0);
+
+        TexturePngExportSnapshot snapshot = TextureConverter.CapturePngExportSnapshot(
+            [archive],
+            ["valid_tex", "missing_tex", "corrupt_tex"]);
+
+        Assert.Equal(1, snapshot.Count);
+        Assert.Single(snapshot.Warnings);
+        Assert.Contains("corrupt_tex", snapshot.Warnings[0], StringComparison.Ordinal);
+
+        // Mutate the live texture in the archive after capture
+        Array.Fill(validTexture.Native.textureNativeStruct.mipMaps[0].data, (byte)0x11);
+
+        string tempDir = Path.Combine(Path.GetTempPath(), "ip_archive_png_snapshot_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            TextureConverter.ExportTexturesAsPng(snapshot, tempDir, progress: null, TestContext.Current.CancellationToken);
+
+            string exportedPath = Path.Combine(tempDir, "valid_tex.png");
+            Assert.True(File.Exists(exportedPath));
+
+            using var exported = new Bitmap(exportedPath);
+            System.Drawing.Color pixel = exported.GetPixel(0, 0);
+            Assert.Equal(220, pixel.R);
+            Assert.Equal(50, pixel.G);
+            Assert.Equal(90, pixel.B);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+
+        // Empty and null inputs produce empty snapshots without warnings
+        var emptySnapshot = TextureConverter.CapturePngExportSnapshot(Array.Empty<AssetRWTX>());
+        Assert.Equal(0, emptySnapshot.Count);
+        Assert.Empty(emptySnapshot.Warnings);
+    }
+
+    [Fact]
+    public void CaptureTxdExportSnapshot_IsolatesFromPostCaptureMutation_AndPreservesCorruptWarnings()
+    {
+        var validTexture = CreatePcTextureAsset("hero_skin.RW3", r: 15, g: 240, b: 75);
+        var corruptTexture = CreateCorruptTextureAsset("broken_tex.RW3");
+
+        TextureTxdExportSnapshot snapshot = TextureConverter.CaptureTxdExportSnapshot([validTexture, corruptTexture]);
+
+        Assert.Equal(1, snapshot.Count);
+        Assert.Single(snapshot.Warnings);
+        Assert.Contains("broken_tex.RW3", snapshot.Warnings[0], StringComparison.Ordinal);
+
+        // Mutate live AssetRWTX after capture
+        validTexture.assetName = "overwritten.RW3";
+        Array.Fill(validTexture.Native.textureNativeStruct.mipMaps[0].data, (byte)0x00);
+
+        string tempFile = Path.Combine(Path.GetTempPath(), "ip_txd_snapshot_" + Guid.NewGuid().ToString("N") + ".txd");
+        var promptCollector = new CollectingPromptService();
+        try
+        {
+            TextureConverter.ExportTXD(snapshot, tempFile, promptCollector);
+
+            Assert.Single(promptCollector.Messages);
+            Assert.Contains("broken_tex.RW3", promptCollector.Messages[0], StringComparison.Ordinal);
+
+            RWSection[] sections = ReadFileMethods.ReadRenderWareFile(tempFile);
+            var dictionary = Assert.IsType<TextureDictionary_0016>(Assert.Single(sections));
+            var exportedNative = Assert.Single(dictionary.textureNativeList);
+            Assert.Equal("hero_skin.RW3", exportedNative.textureNativeStruct.textureName);
+            Assert.Equal((byte)75, exportedNative.textureNativeStruct.mipMaps[0].data[0]);
+            Assert.Equal((byte)240, exportedNative.textureNativeStruct.mipMaps[0].data[1]);
+            Assert.Equal((byte)15, exportedNative.textureNativeStruct.mipMaps[0].data[2]);
+        }
+        finally
+        {
+            if (File.Exists(tempFile))
+                File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void InternalTextureEditor_CaptureTextureExportPayload_IsolatesTxdAndRwtexFromMutation()
+    {
+        var texture = CreatePcTextureAsset("panel_ui.RW3", r: 99, g: 150, b: 210);
+        byte[] expectedTxd = texture.Serialize(Endianness.Little);
+        byte[] expectedRwtex = texture.Native.GetBytes(texture.Native.renderWareVersion);
+
+        byte[] capturedTxd = InternalTextureEditor.CaptureTextureExportPayload(texture, ".txd", Endianness.Little);
+        byte[] capturedRwtex = InternalTextureEditor.CaptureTextureExportPayload(texture, ".rwtex", Endianness.Little);
+
+        // Mutate live texture after UI-thread capture
+        Array.Fill(texture.Native.textureNativeStruct.mipMaps[0].data, (byte)0x00);
+
+        Assert.Equal(expectedTxd, capturedTxd);
+        Assert.Equal(expectedRwtex, capturedRwtex);
+        Assert.NotEqual(texture.Serialize(Endianness.Little), capturedTxd);
+    }
+
+    [Fact]
+    public async Task InternalTextureEditor_RunTextureExportAsync_DisposesBitmapCopyOnEarlyExit()
+    {
+        string tempFile = Path.Combine(Path.GetTempPath(), "ip_bitmap_dispose_" + Guid.NewGuid().ToString("N") + ".png");
+
+        // Case 1: Host is already disposed before RunAsync starts
+        var disposedHost = new FakeProgressHost { IsDisposed = true };
+        using (var coordinator = new AsyncProgressCoordinator(disposedHost))
+        {
+            var bitmapCopy = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+            AsyncProgressResult<bool> result = await InternalTextureEditor.RunTextureExportAsync(
+                coordinator,
+                "disposed_tex",
+                tempFile,
+                serializedPayload: null,
+                bitmapCopy: bitmapCopy,
+                imageFormat: ImageFormat.Png,
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.False(result.Executed);
+            Assert.Throws<ArgumentException>(() => _ = bitmapCopy.Width);
+            Assert.False(File.Exists(tempFile));
+        }
+
+        // Case 2: Coordinator rejects work because external busy guard is active
+        var activeHost = new FakeProgressHost { IsDisposed = false };
+        using (var busyCoordinator = new AsyncProgressCoordinator(activeHost, isExternalBusy: () => true))
+        {
+            var bitmapCopy = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+            AsyncProgressResult<bool> result = await InternalTextureEditor.RunTextureExportAsync(
+                busyCoordinator,
+                "busy_tex",
+                tempFile,
+                serializedPayload: null,
+                bitmapCopy: bitmapCopy,
+                imageFormat: ImageFormat.Png,
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.False(result.Executed);
+            Assert.Throws<ArgumentException>(() => _ = bitmapCopy.Width);
+            Assert.False(File.Exists(tempFile));
+        }
+
+        // Case 3: Normal completion writes file and disposes bitmapCopy
+        try
+        {
+            using var coordinator = new AsyncProgressCoordinator(activeHost);
+            var bitmapCopy = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+            AsyncProgressResult<bool> result = await InternalTextureEditor.RunTextureExportAsync(
+                coordinator,
+                "ok_tex",
+                tempFile,
+                serializedPayload: null,
+                bitmapCopy: bitmapCopy,
+                imageFormat: ImageFormat.Png,
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.True(result.Succeeded);
+            Assert.True(File.Exists(tempFile));
+            Assert.Throws<ArgumentException>(() => _ = bitmapCopy.Width);
+        }
+        finally
+        {
+            if (File.Exists(tempFile))
+                File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public async Task SceneExport_CaptureAndExport_IsolatesMutation_PreservesWarnings_AndPreservesTreatStuffAsByteArray()
+    {
+        var assetRenderer = new AssetRenderer();
+
+        byte[] jspBytes = CreateMinimalClumpBytes();
+        var validJsp = new AssetJSP("level_jsp", AssetType.JSP, jspBytes.ToArray());
+        assetRenderer.AddRenderAdapter(new JspRenderAdapter(validJsp));
+
+        var corruptJsp = new AssetJSP("corrupt_jsp", AssetType.JSP, null);
+        assetRenderer.AddRenderAdapter(new JspRenderAdapter(corruptJsp));
+
+        byte[] modlBytes = CreateMinimalClumpBytes();
+        var modl = new AssetMODL("prop_model", modlBytes.ToArray());
+        assetRenderer.AddModelAdapter(new StaticModlAdapter(modl));
+
+        Matrix expectedWorld = Matrix.Translation(10f, 20f, 30f);
+        assetRenderer.AddRenderAdapter(new ExportableTestRenderAdapter(
+            assetId: 0x1001,
+            modelAssetId: modl.assetID,
+            exportAssetName: "placed_prop",
+            exportWorld: expectedWorld));
+
+        assetRenderer.AddRenderAdapter(new ExportableTestRenderAdapter(
+            assetId: 0x1002,
+            modelAssetId: 0xDEAD9999,
+            exportAssetName: "missing_model_prop",
+            exportWorld: Matrix.Identity));
+
+        bool originalFlag = ReadFileMethods.treatStuffAsByteArray;
+        try
+        {
+            // UI-thread capture must preserve treatStuffAsByteArray even when reading model sections
+            ReadFileMethods.treatStuffAsByteArray = true;
+            SceneExportSnapshot snapshot = assetRenderer.CaptureSceneExportSnapshot();
+            Assert.True(ReadFileMethods.treatStuffAsByteArray);
+
+            Assert.Equal(2, snapshot.Items.Count);
+            Assert.Single(snapshot.FailedAssets);
+            Assert.Single(snapshot.SkippedAssets);
+            Assert.Equal("missing_model_prop", snapshot.SkippedAssets[0]);
+
+            // Mutate live JSP and MODL buffers and names after capture
+            Array.Fill(validJsp.Data, (byte)0x00);
+            validJsp.assetName = "mutated_jsp";
+            Array.Fill(modl.Data, (byte)0x00);
+            modl.assetName = "mutated_modl";
+
+            // Background export must not mutate treatStuffAsByteArray and must use snapshotted bytes/transforms
+            var exportedItems = new List<(string FilePath, int SectionCount, Matrix World)>();
+            ReadFileMethods.treatStuffAsByteArray = true;
+
+            SceneExportResult result = await Task.Run(() =>
+                SceneExportService.ExportScene(
+                    snapshot,
+                    Path.GetTempPath(),
+                    format: null,
+                    textureExtension: ".png",
+                    progress: null,
+                    cancellationToken: TestContext.Current.CancellationToken,
+                    exportModel: (path, sections, world) => exportedItems.Add((path, sections.Length, world))),
+                TestContext.Current.CancellationToken);
+
+            Assert.True(ReadFileMethods.treatStuffAsByteArray);
+            Assert.Equal(2, exportedItems.Count);
+            Assert.Contains(exportedItems, item =>
+                Path.GetFileName(item.FilePath) == "level_jsp" &&
+                item.SectionCount == 1 &&
+                item.World == Matrix.Identity);
+            Assert.Contains(exportedItems, item =>
+                Path.GetFileName(item.FilePath) == "placed_prop" &&
+                item.SectionCount == 1 &&
+                item.World == expectedWorld);
+
+            Assert.Single(result.SkippedAssets);
+            Assert.Equal("missing_model_prop", result.SkippedAssets[0]);
+            Assert.Single(result.FailedAssets);
+            Assert.Contains(result.Warnings, w => w.Contains("corrupt_jsp", StringComparison.Ordinal));
+            Assert.Contains(result.Warnings, w =>
+                w.Contains("missing models", StringComparison.Ordinal) &&
+                w.Contains("missing_model_prop", StringComparison.Ordinal));
+        }
+        finally
+        {
+            ReadFileMethods.treatStuffAsByteArray = originalFlag;
+        }
+    }
+}

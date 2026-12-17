@@ -253,12 +253,12 @@ public static class ImportModelCoordinator
                             ? SplitClump(assetData).Select(c => ReadFileMethods.ExportRenderWareFile(c, GetModelRenderWareVersion(game))).ToArray()
                             : [assetData];
 
-                        var clumpRecords = clumps.Select((data, idx) => new AssetRecord($"{assetName}{idx}", assetType, AssetService.AssetFlagsFromAssetType(assetType), data, game, platform));
+                        var clumpRecords = clumps.Select((data, idx) => new AssetRecord($"{assetName}{idx}", assetType, AssetService.AssetFlagsFromAssetType(assetType, game, platform), data, game, platform));
                         collections.Add([.. clumpRecords]);
                     }
                     else
                     {
-                        collections.Add([new AssetRecord(assetName, assetType, AssetService.AssetFlagsFromAssetType(assetType), assetData, game, platform)]);
+                        collections.Add([new AssetRecord(assetName, assetType, AssetService.AssetFlagsFromAssetType(assetType, game, platform), assetData, game, platform)]);
                     }
                 }
                 catch (OperationCanceledException)
@@ -279,7 +279,7 @@ public static class ImportModelCoordinator
                         ? await File.ReadAllBytesAsync(filePath, ct).ConfigureAwait(false)
                         : ReadFileMethods.ExportRenderWareFile(CreateBSPFromAssimp(filePath, settings), GetModelRenderWareVersion(game));
 
-                    collections.Add([new AssetRecord(assetName, assetType, AssetService.AssetFlagsFromAssetType(assetType), assetData, game, platform)]);
+                    collections.Add([new AssetRecord(assetName, assetType, AssetService.AssetFlagsFromAssetType(assetType, game, platform), assetData, game, platform)]);
                 }
                 catch (OperationCanceledException)
                 {

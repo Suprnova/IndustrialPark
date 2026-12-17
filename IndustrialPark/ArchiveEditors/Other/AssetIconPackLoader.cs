@@ -14,6 +14,7 @@ public sealed class AssetIconPackLoader : IDisposable
     public static AssetIconPackLoader Shared { get; } = new();
 
     private ImageList imageList;
+    private Func<string, bool> hasImageKeyOverride;
     private Dictionary<AssetKind, string> customImageKeys = new();
     private Dictionary<(AssetKind, string), string> subtypeImageKeys = new();
 
@@ -28,6 +29,7 @@ public sealed class AssetIconPackLoader : IDisposable
             return false;
 
         imageList?.Dispose();
+        hasImageKeyOverride = null;
         imageList = new ImageList
         {
             ImageSize = new Size(20, 20),
@@ -73,29 +75,50 @@ public sealed class AssetIconPackLoader : IDisposable
 
     public string GetImageKey(Asset asset)
     {
-        if (imageList == null || asset == null)
+        Func<string, bool> hasImageKey = hasImageKeyOverride ?? (imageList != null ? imageList.Images.ContainsKey : null);
+        if (hasImageKey == null || asset == null)
             return null;
 
-        string subtype = asset switch
-        {
-            AssetPLAT plat => plat.PlatformType.ToString(),
-            AssetTRIG trig => trig.Shape.ToString(),
-            AssetBUTN butn => butn.ActMethod.ToString(),
-            _ => null,
-        };
-
-        return ResolveImageKey(asset.AssetKind, subtype, customImageKeys, subtypeImageKeys, imageList.Images.ContainsKey);
+        string subtype = AssetHostDisplayMetadata.GetIconSubtype(asset);
+        return ResolveImageKey(asset.AssetKind, subtype, customImageKeys, subtypeImageKeys, hasImageKey);
     }
 
     public string GetImageKey(AssetHost host)
     {
-        if (imageList == null || host == null)
+        Func<string, bool> hasImageKey = hasImageKeyOverride ?? (imageList != null ? imageList.Images.ContainsKey : null);
+        if (hasImageKey == null || host == null)
             return null;
 
-        if (host.LegacyAsset != null)
-            return GetImageKey(host.LegacyAsset);
+        return ResolveImageKey(host, customImageKeys, subtypeImageKeys, hasImageKey);
+    }
 
-        return ResolveImageKey(host.AssetKind, subtype: null, customImageKeys, subtypeImageKeys, imageList.Images.ContainsKey);
+    internal void ConfigureHeadlessForTests(Func<string, bool> hasImageKey, IEnumerable<string> configLines = null)
+    {
+        hasImageKeyOverride = hasImageKey;
+        customImageKeys = new Dictionary<AssetKind, string>();
+        subtypeImageKeys = new Dictionary<(AssetKind, string), string>();
+
+        if (configLines != null && hasImageKey != null)
+        {
+            var (parsedCustom, parsedSubtype, title) = ParseCustomImageKeys(configLines, hasImageKey);
+            if (title != null)
+                IconPackTitle = title;
+            customImageKeys = parsedCustom;
+            subtypeImageKeys = parsedSubtype;
+        }
+    }
+
+    public static string ResolveImageKey(
+        AssetHost host,
+        IReadOnlyDictionary<AssetKind, string> customImageKeys,
+        IReadOnlyDictionary<(AssetKind, string), string> subtypeImageKeys,
+        Func<string, bool> hasImageKey)
+    {
+        if (host == null)
+            return null;
+
+        string subtype = AssetHostDisplayMetadata.GetIconSubtype(host);
+        return ResolveImageKey(host.AssetKind, subtype, customImageKeys, subtypeImageKeys, hasImageKey);
     }
 
     public static Bitmap InvertImage(Image source)
@@ -207,5 +230,6 @@ public sealed class AssetIconPackLoader : IDisposable
     {
         imageList?.Dispose();
         imageList = null;
+        hasImageKeyOverride = null;
     }
 }

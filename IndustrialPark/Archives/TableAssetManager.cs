@@ -93,6 +93,9 @@ public class TableAssetManager
 
     private AssetHost CreateTableHost(AssetType assetType, Asset templateAsset)
     {
+        var resolvedFlags = AssetService.AssetFlagsFromAssetType(new AssetKind(assetType), session.Game, session.Platform);
+        templateAsset.flags = resolvedFlags;
+
         if (EvilHopStoragePolicy.IsOptInAssetType(assetType)
             && AssetSupport.Of(assetType, session.Game) == SupportState.Typed
             && TryCreateEvilHopTableAsset(assetType, templateAsset, out EvilAsset evilAsset))
@@ -101,7 +104,7 @@ public class TableAssetManager
                 evilAsset,
                 session.Game,
                 session.Platform,
-                flags: templateAsset.flags,
+                flags: resolvedFlags,
                 checksum: templateAsset.checksum,
                 alignment: templateAsset.alignment);
         }

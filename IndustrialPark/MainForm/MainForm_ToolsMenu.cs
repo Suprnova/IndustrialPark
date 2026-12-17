@@ -111,10 +111,11 @@ public partial class MainForm
             return;
 
         string outputFolder = a.SelectedPath;
+        SceneExportSnapshot sceneSnapshot = Program.Renderer.Assets.CaptureSceneExportSnapshot();
         ArchiveIoOutcome<SceneExportResult> sceneOutcome = await ioCoordinator.RunAsync(
             "Export Scene",
             (progress, ct) => Task.FromResult(
-                Program.Renderer.Assets.ExportScene(outputFolder, format, textureExtension, progress, ct)),
+                SceneExportService.ExportScene(sceneSnapshot, outputFolder, format, textureExtension, progress, ct)),
             cancellable: true,
             initialProgress: OperationProgress.Indeterminate("Exporting scene..."),
             cancellationToken: formClosingCts.Token);
@@ -135,13 +136,13 @@ public partial class MainForm
         {
             var archivesSnapshot = ArchiveEditors.Where(ae => ae.archive != null).Select(ae => ae.archive).ToList();
             string[] textureNames = sceneOutcome.Result.TextureNames;
+            TexturePngExportSnapshot textureSnapshot = TextureConverter.CapturePngExportSnapshot(archivesSnapshot, textureNames);
 
             ArchiveIoOutcome<bool> textureOutcome = await ioCoordinator.RunAsync(
                 "Export Scene Textures",
                 (progress, ct) =>
                 {
-                    RenderWareFile.ReadFileMethods.treatStuffAsByteArray = false;
-                    TextureConverter.ExportTexturesAsPng(archivesSnapshot, textureNames, outputFolder, progress, ct);
+                    TextureConverter.ExportTexturesAsPng(textureSnapshot, outputFolder, progress, ct);
                     return Task.CompletedTask;
                 },
                 cancellable: true,
@@ -150,6 +151,8 @@ public partial class MainForm
 
             if (textureOutcome.Error != null && !IsDisposed)
                 MessageBox.Show($"Error exporting textures: {textureOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            else if (textureOutcome.Succeeded && textureSnapshot.Warnings.Count > 0 && !IsDisposed)
+                MessageBox.Show(string.Join("\n", textureSnapshot.Warnings), "Export Texture Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 

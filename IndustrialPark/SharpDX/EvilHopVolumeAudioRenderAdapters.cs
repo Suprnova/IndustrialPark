@@ -1,5 +1,6 @@
 using EvilHop.Assets;
 using IndustrialPark.Archives;
+using IndustrialPark.Assets;
 using SharpDX;
 using System;
 
@@ -245,75 +246,101 @@ public sealed class EvilHopDupcRenderAdapter : AssetRenderAdapterBase, IAssetPic
 {
     private readonly AssetHost host;
     private readonly DuplicatorAsset dupc;
+    private readonly VillainAsset templateProxy;
+    private readonly EvilHopEntityRenderAdapter inner;
 
-    public EvilHopDupcRenderAdapter(AssetHost host, DuplicatorAsset dupc)
+    public EvilHopDupcRenderAdapter(
+        AssetHost host,
+        DuplicatorAsset dupc,
+        AssetRenderer assetRenderer = null,
+        IArchiveContext archiveContext = null)
     {
         this.host = host ?? throw new ArgumentNullException(nameof(host));
         this.dupc = dupc ?? throw new ArgumentNullException(nameof(dupc));
+        templateProxy = new VillainAsset();
+        SyncTemplateProxy(syncLinks: true);
+        inner = new EvilHopEntityRenderAdapter(host, templateProxy, assetRenderer, archiveContext);
+    }
+
+    private void SyncTemplateProxy(bool syncLinks)
+    {
+        var template = dupc.Template;
+        if (template != null)
+        {
+            templateProxy.Position = template.Position;
+            templateProxy.Angle = template.Angle;
+            templateProxy.Scale = template.Scale;
+            templateProxy.ColorMultiplier = template.ColorMultiplier;
+            templateProxy.MovePointId = template.MovePointId;
+            templateProxy.Physical.ModelId = template.Physical.ModelId;
+            templateProxy.Physical.SurfaceId = template.Physical.SurfaceId;
+        }
+
+        if (syncLinks)
+        {
+            templateProxy.Links.Clear();
+            if (dupc.Links != null)
+            {
+                foreach (var link in dupc.Links)
+                    templateProxy.Links.Add(link);
+            }
+        }
     }
 
     public override uint AssetID => host.AssetID;
     public override object TargetAsset => host;
     public override bool IsSelected => host.IsSelected;
+    public override Matrix World => inner.World;
+    public Vector3 UvAnimOffset => inner.UvAnimOffset;
 
-    private uint ModelAssetId => dupc.Template.Physical.ModelId.Value;
-    private Vector3 PositionVector => new(dupc.Template.Position.X, dupc.Template.Position.Y, dupc.Template.Position.Z);
-    private Vector3 ScaleVector => new(dupc.Template.Scale.X, dupc.Template.Scale.Y, dupc.Template.Scale.Z);
-    private Vector4 ColorVector => new(
-        dupc.Template.ColorMultiplier.R,
-        dupc.Template.ColorMultiplier.G,
-        dupc.Template.ColorMultiplier.B,
-        dupc.Template.ColorMultiplier.A);
+    public Matrix LocalWorld(SharpRenderer renderer = null)
+    {
+        SyncTemplateProxy(syncLinks: false);
+        return inner.LocalWorld(renderer);
+    }
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {
-        world = EntityRenderAdapterHelpers.ComputeEntityWorld(
-            renderer,
-            ModelAssetId,
-            ScaleVector,
-            dupc.Template.Angle.X,
-            dupc.Template.Angle.Y,
-            dupc.Template.Angle.Z,
-            PositionVector);
-
-        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, ModelAssetId, world);
+        SyncTemplateProxy(syncLinks: true);
+        inner.CalculateTransformation(renderer);
     }
 
-    public override bool ShouldDraw(SharpRenderer renderer) =>
-        ShouldDrawEntity(
-            renderer,
-            host.IsSelected,
-            host.IsInvisible,
-            IsAssetHidden(renderer, host),
-            movementPreview: false,
-            ModelAssetId,
-            GetDistanceFrom,
-            ref boundingBox);
+    public override bool ShouldDraw(SharpRenderer renderer)
+    {
+        SyncTemplateProxy(syncLinks: false);
+        return inner.ShouldDraw(renderer);
+    }
 
-    public override void Draw(SharpRenderer renderer) =>
-        EntityRenderAdapterHelpers.DrawModelOrCube(
-            renderer,
-            ModelAssetId,
-            world,
-            ColorVector,
-            Vector3.Zero,
-            host.IsSelected);
+    public override void Draw(SharpRenderer renderer)
+    {
+        SyncTemplateProxy(syncLinks: false);
+        inner.Draw(renderer);
+    }
 
-    public override bool SpecialBlendMode(SharpRenderer renderer) =>
-        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ModelAssetId);
+    public override bool SpecialBlendMode(SharpRenderer renderer)
+    {
+        SyncTemplateProxy(syncLinks: false);
+        return inner.SpecialBlendMode(renderer);
+    }
 
-    public override float GetDistanceFrom(Vector3 position) =>
-        BoundingBoxMath.DistanceToBoundingBoxOrOrigin(position, in boundingBox, PositionVector);
+    public override float GetDistanceFrom(Vector3 position) => inner.GetDistanceFrom(position);
 
     public override float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) =>
-        ComputeBoundingBoxCameraDepth(in boundingBox, cameraPosition, cameraForward);
+        inner.GetCameraDepth(cameraPosition, cameraForward);
 
-    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
-        EntityRenderAdapterHelpers.RaycastModelOrCube(
-            renderer,
-            ray,
-            ModelAssetId,
-            world,
-            ref boundingBox,
-            ShouldDraw(renderer));
+    public override void UpdateMovementPreview(double frames) => inner.UpdateMovementPreview(frames);
+
+    public override void ResetMovementPreview()
+    {
+        SyncTemplateProxy(syncLinks: true);
+        inner.ResetMovementPreview();
+    }
+
+    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
+    {
+        SyncTemplateProxy(syncLinks: false);
+        return inner.GetIntersectionPosition(renderer, ray);
+    }
+
+    public override BoundingBox GetBoundingBox() => inner.GetBoundingBox();
 }
