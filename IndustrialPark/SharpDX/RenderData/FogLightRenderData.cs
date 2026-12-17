@@ -169,4 +169,127 @@ public struct FrameLightingData
         renderData.DirectionalLightCount = DirectionalLightCount;
         renderData.AmbientColor = AmbientColor;
     }
+
+    public readonly FrameRenderData ToFrameRenderData() => new()
+    {
+        FogColor = FogColor,
+        FogStart = FogStart,
+        FogEnd = FogEnd,
+        FogEnable = FogEnable,
+        DirectionalLightCount = DirectionalLightCount,
+        DirectionalLights = DirectionalLights,
+        AmbientColor = AmbientColor,
+    };
+}
+
+[StructLayout(LayoutKind.Explicit, Size = 0x130)]
+public struct FrameRenderData
+{
+    [FieldOffset(0x00)]
+    public Vector4 FogColor;
+
+    [FieldOffset(0x10)]
+    public float FogStart;
+
+    [FieldOffset(0x14)]
+    public float FogEnd;
+
+    [FieldOffset(0x18)]
+    private int _fogEnable;
+
+    public bool FogEnable
+    {
+        readonly get => _fogEnable != 0;
+        set => _fogEnable = value ? 1 : 0;
+    }
+
+    [FieldOffset(0x1C)]
+    public int DirectionalLightCount;
+
+    [FieldOffset(0x20)]
+    public DirectionalLightArray DirectionalLights;
+
+    [FieldOffset(0x120)]
+    public Vector4 AmbientColor;
+}
+
+[StructLayout(LayoutKind.Explicit, Size = 0x90)]
+public struct FogLightObjectRenderData
+{
+    [FieldOffset(0x00)]
+    public Matrix worldViewProjection;
+
+    [FieldOffset(0x40)]
+    public Matrix world;
+
+    [FieldOffset(0x80)]
+    public Vector4 UvAnimOffset;
+}
+
+[StructLayout(LayoutKind.Explicit, Size = 0x40)]
+public struct FogLightSubsetRenderData : IEquatable<FogLightSubsetRenderData>
+{
+    [FieldOffset(0x00)]
+    public Vector4 MaterialColor;
+
+    [FieldOffset(0x10)]
+    public Vector4 SelectedObjectColor;
+
+    [FieldOffset(0x20)]
+    public float DiffuseMult;
+
+    [FieldOffset(0x24)]
+    public float AmbientMult;
+
+    [FieldOffset(0x28)]
+    public float AlphaDiscard;
+
+    [FieldOffset(0x2C)]
+    private int _vertexColorEnable;
+
+    public bool VertexColorEnable
+    {
+        readonly get => _vertexColorEnable != 0;
+        set => _vertexColorEnable = value ? 1 : 0;
+    }
+
+    [FieldOffset(0x30)]
+    private int _lightingEnable;
+
+    public bool LightingEnable
+    {
+        readonly get => _lightingEnable != 0;
+        set => _lightingEnable = value ? 1 : 0;
+    }
+
+    [FieldOffset(0x34)]
+    private int _ignoreFog;
+
+    public bool IgnoreFog
+    {
+        readonly get => _ignoreFog != 0;
+        set => _ignoreFog = value ? 1 : 0;
+    }
+
+    public readonly bool Equals(FogLightSubsetRenderData other) =>
+        MaterialColor == other.MaterialColor &&
+        SelectedObjectColor == other.SelectedObjectColor &&
+        DiffuseMult == other.DiffuseMult &&
+        AmbientMult == other.AmbientMult &&
+        AlphaDiscard == other.AlphaDiscard &&
+        _vertexColorEnable == other._vertexColorEnable &&
+        _lightingEnable == other._lightingEnable &&
+        _ignoreFog == other._ignoreFog;
+
+    public override readonly bool Equals(object obj) => obj is FogLightSubsetRenderData other && Equals(other);
+
+    public override readonly int GetHashCode() => HashCode.Combine(
+        MaterialColor,
+        SelectedObjectColor,
+        DiffuseMult,
+        AmbientMult,
+        AlphaDiscard,
+        _vertexColorEnable,
+        _lightingEnable,
+        _ignoreFog);
 }

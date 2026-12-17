@@ -208,9 +208,14 @@ public class SharpRenderer : IRenderContext, IDisposable
     public SharpShader tintedShader;
     public ConstantBuffer<UvAnimRenderData> tintedBuffer;
 
+    public ConstantBuffer<FrameRenderData> frameBuffer;
+
     public SharpShader fogLightShader;
     public SharpShader fogLightDualShader;
-    public ConstantBuffer<FogLightRenderData> fogLightBuffer;
+    public ConstantBuffer<FogLightObjectRenderData> fogLightObjectBuffer;
+    public ConstantBuffer<FogLightSubsetRenderData> fogLightSubsetBuffer;
+    private FogLightSubsetRenderData _lastFogLightSubsetData;
+    private bool _hasFogLightSubsetData;
     public FrameLightingData frameLighting;
 
     public VertexShader outlineVertexShader;
@@ -226,7 +231,30 @@ public class SharpRenderer : IRenderContext, IDisposable
 
     public SharpShader jspShader;
     public SharpShader jspDualShader;
-    public ConstantBuffer<JspRenderData> jspBuffer;
+    public ConstantBuffer<JspObjectRenderData> jspObjectBuffer;
+    public ConstantBuffer<JspSubsetRenderData> jspSubsetBuffer;
+    private JspSubsetRenderData _lastJspSubsetData;
+    private bool _hasJspSubsetData;
+
+    internal void UpdateFogLightSubsetBuffer(in FogLightSubsetRenderData data)
+    {
+        if (_hasFogLightSubsetData && _lastFogLightSubsetData.Equals(data))
+            return;
+
+        fogLightSubsetBuffer.UpdateValue(in data);
+        _lastFogLightSubsetData = data;
+        _hasFogLightSubsetData = true;
+    }
+
+    internal void UpdateJspSubsetBuffer(in JspSubsetRenderData data)
+    {
+        if (_hasJspSubsetData && _lastJspSubsetData.Equals(data))
+            return;
+
+        jspSubsetBuffer.UpdateValue(in data);
+        _lastJspSubsetData = data;
+        _hasJspSubsetData = true;
+    }
 
     private void DisposeShaders()
     {
@@ -234,15 +262,20 @@ public class SharpRenderer : IRenderContext, IDisposable
         Utilities.Dispose(ref basicShader);
         Utilities.Dispose(ref tintedBuffer);
         Utilities.Dispose(ref tintedShader);
-        Utilities.Dispose(ref fogLightBuffer);
+        Utilities.Dispose(ref frameBuffer);
+        Utilities.Dispose(ref fogLightObjectBuffer);
+        Utilities.Dispose(ref fogLightSubsetBuffer);
         Utilities.Dispose(ref fogLightShader);
         Utilities.Dispose(ref fogLightDualShader);
-        Utilities.Dispose(ref jspBuffer);
+        Utilities.Dispose(ref jspObjectBuffer);
+        Utilities.Dispose(ref jspSubsetBuffer);
         Utilities.Dispose(ref jspShader);
         Utilities.Dispose(ref jspDualShader);
         Utilities.Dispose(ref outlineBuffer);
         Utilities.Dispose(ref outlineVertexShader);
         Utilities.Dispose(ref outlinePixelShader);
+        _hasFogLightSubsetData = false;
+        _hasJspSubsetData = false;
     }
 
     public void SetSharpShader()
@@ -269,6 +302,8 @@ public class SharpRenderer : IRenderContext, IDisposable
 
             tintedBuffer = new ConstantBuffer<UvAnimRenderData>(device.Device);
 
+            frameBuffer = new ConstantBuffer<FrameRenderData>(device.Device);
+
             fogLightShader = new SharpShader(device, Path.Combine(resourcesFolder, "SharpDX", "Shader_FogLight.hlsl"),
                 new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS" },
                 new InputElement[] {
@@ -277,7 +312,8 @@ public class SharpRenderer : IRenderContext, IDisposable
                         new InputElement("TEXCOORD", 0, Format.R32G32_Float, 20, 0),
                         new InputElement("NORMAL", 0, Format.R32G32B32_Float, 28, 0)
                 });
-            fogLightBuffer = new ConstantBuffer<FogLightRenderData>(device.Device);
+            fogLightObjectBuffer = new ConstantBuffer<FogLightObjectRenderData>(device.Device);
+            fogLightSubsetBuffer = new ConstantBuffer<FogLightSubsetRenderData>(device.Device);
 
             fogLightDualShader = new SharpShader(device, Path.Combine(resourcesFolder, "SharpDX", "Shader_FogLight.hlsl"),
                 new SharpShaderDescription() { VertexShaderFunction = "VS_Dual", PixelShaderFunction = "PS_Dual" },
@@ -297,7 +333,8 @@ public class SharpRenderer : IRenderContext, IDisposable
                         new InputElement("TEXCOORD", 0, Format.R32G32_Float, 20, 0),
                         new InputElement("TEXCOORD", 1, Format.R32G32_Float, 40, 0),
                 });
-            jspBuffer = new ConstantBuffer<JspRenderData>(device.Device);
+            jspObjectBuffer = new ConstantBuffer<JspObjectRenderData>(device.Device);
+            jspSubsetBuffer = new ConstantBuffer<JspSubsetRenderData>(device.Device);
 
             jspDualShader = new SharpShader(device, Path.Combine(resourcesFolder, "SharpDX", "Shader_JSP.hlsl"),
                 new SharpShaderDescription() { VertexShaderFunction = "VS", PixelShaderFunction = "PS_Dual" },
@@ -383,7 +420,7 @@ public class SharpRenderer : IRenderContext, IDisposable
             isDrawingSelectionMask = false;
             device.SelectionMaskMode = false;
             device.InvalidatePipelineStateCache();
-            context.PixelShader.SetShaderResource(0, null);
+            device.SetPixelShaderResource(0, null);
             device.SetDefaultTargers();
             device.SetCullModeNone();
             device.SetFillModeDefault();
@@ -735,7 +772,7 @@ public class SharpRenderer : IRenderContext, IDisposable
         device.SetVertexShaderConstantBuffer(tintedBuffer.Buffer);
         tintedShader.Apply();
 
-        device.DeviceContext.PixelShader.SetShaderResource(0, textureProvider?.GetTextureFromDictionary(textureAssetID) ?? whiteDefault);
+        device.SetPixelShaderResource(0, textureProvider?.GetTextureFromDictionary(textureAssetID) ?? whiteDefault);
 
         Plane.Draw(device);
     }
@@ -753,7 +790,7 @@ public class SharpRenderer : IRenderContext, IDisposable
 
         texture ??= whiteDefault;
 
-        device.DeviceContext.PixelShader.SetShaderResource(0, texture);
+        device.SetPixelShaderResource(0, texture);
 
         Plane.Draw(device);
     }
@@ -769,9 +806,8 @@ public class SharpRenderer : IRenderContext, IDisposable
         device.SetVertexShaderConstantBuffer(basicBuffer.Buffer);
         basicShader.Apply();
 
-        device.DeviceContext.InputAssembler.PrimitiveTopology =
-            lineList ? SharpDX.Direct3D.PrimitiveTopology.LineList : SharpDX.Direct3D.PrimitiveTopology.LineStrip;
-        device.DeviceContext.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(VertexBuffer, 12, 0));
+        device.SetPrimitiveTopology(lineList ? SharpDX.Direct3D.PrimitiveTopology.LineList : SharpDX.Direct3D.PrimitiveTopology.LineStrip);
+        device.SetVertexBuffer(VertexBuffer, 12, 0);
         device.DeviceContext.Draw(vertexCount, 0);
     }
 
@@ -914,6 +950,7 @@ public class SharpRenderer : IRenderContext, IDisposable
             Camera.FarPlane = (float)Fog.EndDistance;
 
         frameLighting = FrameLightingData.Create(Fog, AssetFOG.DontRender, AssetLKIT.SceneLightKit, AssetLKIT.DontRender);
+        frameBuffer.UpdateValue(frameLighting.ToFrameRenderData());
 
         try
         {
@@ -1086,6 +1123,7 @@ public class SharpRenderer : IRenderContext, IDisposable
         device.UpdateAllStates();
 
         viewportHost?.RenderOverlays(this);
+        device.InvalidatePipelineStateCache();
 
         return device.Present();
     }

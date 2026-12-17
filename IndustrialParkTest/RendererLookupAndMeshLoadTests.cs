@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using HipHopFile;
 using IndustrialPark;
 using RenderWareFile;
@@ -197,6 +199,159 @@ namespace IndustrialParkTest
             Assert.True(secondTex.IsDisposed);
             Assert.False(manager.TryGetTexture(sharedHash, out _));
             Assert.Null(manager.GetTextureFromDictionary(sharedHash));
+        }
+
+        [Fact]
+        public void AppendGameCubeTriangleStrip_PreservesWindingForEvenAndOddStripLengths()
+        {
+            // Strip 1: odd length (3 vertices -> 1 triangle: (A, B, C))
+            Vector3[] strip1 = [new(0, 0, 0), new(1, 0, 0), new(0, 1, 0)];
+            // Strip 2: even length (4 vertices -> 2 triangles: (D, E, F) and (F, E, G))
+            Vector3[] strip2 = [new(10, 0, 0), new(11, 0, 0), new(10, 1, 0), new(11, 1, 0)];
+            // Strip 3: odd length (3 vertices -> 1 triangle: (H, I, J))
+            Vector3[] strip3 = [new(20, 0, 0), new(21, 0, 0), new(20, 1, 0)];
+
+            var stitched = new List<Vector3>();
+            RenderWareModelFile.AppendGameCubeTriangleStrip(stitched, 0, strip1);
+            // Odd count (3) before strip2 requires 3 bridge vertices: [last, last, first]
+            RenderWareModelFile.AppendGameCubeTriangleStrip(stitched, 0, strip2);
+            Assert.Equal(3 + 3 + 4, stitched.Count);
+            // Even count (10) before strip3 requires 2 bridge vertices: [last, first]
+            RenderWareModelFile.AppendGameCubeTriangleStrip(stitched, 0, strip3);
+            Assert.Equal(10 + 2 + 3, stitched.Count);
+
+            var expectedTriangles = new List<(Vector3, Vector3, Vector3)>();
+            foreach (var strip in new[] { strip1, strip2, strip3 })
+            {
+                var tris = new List<Triangle>();
+                RenderWareModelFile.AppendNonDegenerateStripTriangles(tris, strip, 0, strip.Length);
+                foreach (var t in tris)
+                    expectedTriangles.Add((strip[t.vertex1], strip[t.vertex2], strip[t.vertex3]));
+            }
+
+            var actualTriangles = new List<Triangle>();
+            RenderWareModelFile.AppendNonDegenerateStripTriangles(actualTriangles, stitched, 0, stitched.Count);
+
+            Assert.Equal(expectedTriangles.Count, actualTriangles.Count);
+            for (int i = 0; i < expectedTriangles.Count; i++)
+            {
+                var tri = actualTriangles[i];
+                var actual = (stitched[tri.vertex1], stitched[tri.vertex2], stitched[tri.vertex3]);
+                Assert.Equal(expectedTriangles[i], actual);
+            }
+        }
+
+        [Fact]
+        public void AppendNonDegenerateStripTriangles_FiltersBridgeTrianglesAndAppliesOffset()
+        {
+            Vector3 p0 = new(0, 0, 0);
+            Vector3 p1 = new(1, 0, 0);
+            Vector3 p2 = new(0, 1, 0);
+            Vector3 p3 = new(5, 0, 0);
+            Vector3 p4 = new(6, 0, 0);
+            Vector3 p5 = new(5, 1, 0);
+
+            var positions = new List<Vector3> { new(99, 99, 99), new(98, 98, 98) };
+            int subsetStart = positions.Count;
+            RenderWareModelFile.AppendGameCubeTriangleStrip(positions, subsetStart, [p0, p1, p2]);
+            RenderWareModelFile.AppendGameCubeTriangleStrip(positions, subsetStart, [p3, p4, p5]);
+
+            var triangles = new List<Triangle>();
+            RenderWareModelFile.AppendNonDegenerateStripTriangles(
+                triangles,
+                positions,
+                subsetStart,
+                positions.Count - subsetStart,
+                indexOffset: 10,
+                materialIndex: 2);
+
+            Assert.Equal(2, triangles.Count);
+            Assert.Equal(new Triangle(2, 12, 13, 14), triangles[0]);
+            // After 3 vertices + 3 bridge vertices, second strip starts at subsetStart + 6 = 8
+            Assert.Equal(new Triangle(2, 18, 19, 20), triangles[1]);
+        }
+
+        [Fact]
+        public void TextureManager_SecondarySrvs_RefreshAcrossReplaceBatchAndReapply()
+        {
+            var manager = new TextureManager();
+            using var lightmapV1 = new FakeShaderResourceView(301);
+            using var lightmapV2 = new FakeShaderResourceView(302);
+            using var dualV1 = new FakeShaderResourceView(303);
+            using var dualV2 = new FakeShaderResourceView(304);
+            using var jspDualV1 = new FakeShaderResourceView(305);
+            using var jspDualV2 = new FakeShaderResourceView(306);
+
+            var dualEffect = new MaterialEffectDualTextures();
+            dualEffect.Texture.DiffuseTextureName = "detail_tex";
+            var jspDualEffect = new MaterialEffectDualTextures();
+            jspDualEffect.Texture.DiffuseTextureName = "jsp_detail_tex";
+
+            var subset = new SharpSubSet(0, 3, null, Vector4.One, "base_tex")
+            {
+                LightmapName = "lm_tex",
+                DualTextureEffect = dualEffect,
+                JspDualTextureEffect = jspDualEffect
+            };
+
+            var mesh = (SharpMesh)RuntimeHelpers.GetUninitializedObject(typeof(SharpMesh));
+            typeof(SharpMesh)
+                .GetProperty(nameof(SharpMesh.SubSets), BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
+                .SetValue(mesh, new List<SharpSubSet> { subset });
+
+            RenderWareModelFile.completeMeshList.Add(mesh);
+            try
+            {
+                // Direct ReplaceTexture resolves missing secondary SRVs
+                manager.ReplaceTexture("lm_tex", lightmapV1);
+                manager.ReplaceTexture("detail_tex", dualV1);
+                manager.ReplaceTexture("jsp_detail_tex", jspDualV1);
+                Assert.Same(lightmapV1, subset.Lightmap);
+                Assert.Same(dualV1, subset.DualTextureMap);
+                Assert.Same(jspDualV1, subset.JspDualTextureMap);
+
+                // Batched updates defer until EndTextureUpdates and replace cached secondary SRVs
+                manager.BeginTextureUpdates();
+                manager.ReplaceTexture("lm_tex", lightmapV2);
+                manager.ReplaceTexture("detail_tex", dualV2);
+                manager.ReplaceTexture("jsp_detail_tex", jspDualV2);
+                Assert.Same(lightmapV1, subset.Lightmap);
+                Assert.Same(dualV1, subset.DualTextureMap);
+                Assert.Same(jspDualV1, subset.JspDualTextureMap);
+
+                manager.EndTextureUpdates();
+                Assert.Same(lightmapV2, subset.Lightmap);
+                Assert.Same(dualV2, subset.DualTextureMap);
+                Assert.Same(jspDualV2, subset.JspDualTextureMap);
+                Assert.True(lightmapV1.IsDisposed);
+                Assert.True(dualV1.IsDisposed);
+                Assert.True(jspDualV1.IsDisposed);
+
+                // Disposing textures and calling ReapplyTextures clears removed secondary SRVs
+                manager.DisposeTexture("lm_tex");
+                manager.DisposeTexture("detail_tex");
+                manager.DisposeTexture("jsp_detail_tex");
+                manager.ReapplyTextures();
+                Assert.Null(subset.Lightmap);
+                Assert.Null(subset.DualTextureMap);
+                Assert.Null(subset.JspDualTextureMap);
+            }
+            finally
+            {
+                RenderWareModelFile.completeMeshList.Remove(mesh);
+            }
+        }
+
+        [Fact]
+        public void TextureManager_IsSelected_FastPathsEmptySetAndMatchesSelectedNames()
+        {
+            var manager = new TextureManager();
+            Assert.False(manager.IsSelected("crate"));
+            Assert.False(manager.IsSelected(null));
+
+            manager.SelectedTextures.Add("crate");
+            Assert.True(manager.IsSelected("crate"));
+            Assert.False(manager.IsSelected("other"));
         }
     }
 }

@@ -1,4 +1,4 @@
-﻿using SharpDX;
+using SharpDX;
 using SharpDX.Direct3D11;
 using RenderWareFile.Sections;
 
@@ -22,6 +22,10 @@ public class SharpSubSet
     /// Diffuse map
     /// </summary>
     public ShaderResourceView DiffuseMap { get; set; }
+
+    internal ShaderResourceView Lightmap { get; set; }
+    internal ShaderResourceView DualTextureMap { get; set; }
+    internal ShaderResourceView JspDualTextureMap { get; set; }
 
     /// <summary>
     /// Diffuse Color (RGBA)

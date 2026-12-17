@@ -109,6 +109,7 @@ public class TextureManager : ITextureProvider
 
     public void ReapplyTextures()
     {
+        ShaderResourceView whiteDefault = DefaultWhiteTexture;
         foreach (SharpMesh mesh in RenderWareModelFile.completeMeshList)
             if (mesh?.SubSets != null)
                 foreach (SharpSubSet sub in mesh.SubSets)
@@ -117,13 +118,24 @@ public class TextureManager : ITextureProvider
                         continue;
 
                     sub.AnimatedTextureName = null;
-                    if (Textures.TryGetValue(sub.DiffuseMapName, out ShaderResourceView texture) && texture != null && !texture.IsDisposed)
+                    if (TryGetTexture(sub.DiffuseMapName, out ShaderResourceView texture))
                     {
                         if (sub.DiffuseMap != texture)
                             sub.DiffuseMap = texture;
                     }
                     else
-                        sub.DiffuseMap = DefaultWhiteTexture;
+                        sub.DiffuseMap = whiteDefault;
+
+                    if (sub.LightmapName != null)
+                        sub.Lightmap = TryGetTexture(sub.LightmapName, out ShaderResourceView lightmap) ? lightmap : whiteDefault;
+                    else
+                        sub.Lightmap = null;
+
+                    string dualName = sub.DualTextureEffect?.Texture?.DiffuseTextureName;
+                    sub.DualTextureMap = dualName != null && TryGetTexture(dualName, out ShaderResourceView dualTex) ? dualTex : null;
+
+                    string jspDualName = sub.JspDualTextureEffect?.Texture?.DiffuseTextureName;
+                    sub.JspDualTextureMap = jspDualName != null && TryGetTexture(jspDualName, out ShaderResourceView jspDualTex) ? jspDualTex : null;
                 }
 
         DisposeRetiredTextures();
@@ -151,11 +163,32 @@ public class TextureManager : ITextureProvider
         foreach (SharpMesh mesh in RenderWareModelFile.completeMeshList)
             if (mesh?.SubSets != null)
                 foreach (SharpSubSet sub in mesh.SubSets)
-                    if (sub != null &&
-                        ((oldTexture != null && sub.DiffuseMap == oldTexture) ||
-                         ((sub.AnimatedTextureName ?? sub.DiffuseMapName) == textureName &&
-                          sub.DiffuseMap == whiteDefault)))
+                {
+                    if (sub == null)
+                        continue;
+
+                    if ((oldTexture != null && sub.DiffuseMap == oldTexture) ||
+                        ((sub.AnimatedTextureName ?? sub.DiffuseMapName) == textureName &&
+                         sub.DiffuseMap == whiteDefault))
                         sub.DiffuseMap = texture;
+
+                    if (sub.LightmapName != null &&
+                        ((oldTexture != null && sub.Lightmap == oldTexture) ||
+                         (sub.LightmapName == textureName && (sub.Lightmap == whiteDefault || sub.Lightmap == null))))
+                        sub.Lightmap = texture;
+
+                    string dualName = sub.DualTextureEffect?.Texture?.DiffuseTextureName;
+                    if (dualName != null &&
+                        ((oldTexture != null && sub.DualTextureMap == oldTexture) ||
+                         (dualName == textureName && sub.DualTextureMap == null)))
+                        sub.DualTextureMap = texture;
+
+                    string jspDualName = sub.JspDualTextureEffect?.Texture?.DiffuseTextureName;
+                    if (jspDualName != null &&
+                        ((oldTexture != null && sub.JspDualTextureMap == oldTexture) ||
+                         (jspDualName == textureName && sub.JspDualTextureMap == null)))
+                        sub.JspDualTextureMap = texture;
+                }
         DisposeRetiredTextures();
     }
 
@@ -164,6 +197,7 @@ public class TextureManager : ITextureProvider
         if (pendingNames.Count == 0)
             return;
 
+        ShaderResourceView whiteDefault = DefaultWhiteTexture;
         foreach (SharpMesh mesh in RenderWareModelFile.completeMeshList)
             if (mesh?.SubSets != null)
                 foreach (SharpSubSet sub in mesh.SubSets)
@@ -174,10 +208,43 @@ public class TextureManager : ITextureProvider
                     while (texture != null && pendingReplacements.TryGetValue(texture, out var replacement))
                         texture = replacement;
                     string name = sub.AnimatedTextureName ?? sub.DiffuseMapName;
-                    if (texture == DefaultWhiteTexture && name != null &&
-                        pendingNames.Contains(name) && Textures.TryGetValue(name, out var added))
+                    if (texture == whiteDefault && name != null &&
+                        pendingNames.Contains(name) && TryGetTexture(name, out var added))
                         texture = added;
                     sub.DiffuseMap = texture;
+
+                    if (sub.LightmapName != null)
+                    {
+                        var lightmap = sub.Lightmap;
+                        while (lightmap != null && pendingReplacements.TryGetValue(lightmap, out var replacement))
+                            lightmap = replacement;
+                        if ((lightmap == whiteDefault || lightmap == null) &&
+                            pendingNames.Contains(sub.LightmapName) && TryGetTexture(sub.LightmapName, out var addedLightmap))
+                            lightmap = addedLightmap;
+                        sub.Lightmap = lightmap;
+                    }
+
+                    string dualName = sub.DualTextureEffect?.Texture?.DiffuseTextureName;
+                    if (dualName != null)
+                    {
+                        var dualTex = sub.DualTextureMap;
+                        while (dualTex != null && pendingReplacements.TryGetValue(dualTex, out var replacement))
+                            dualTex = replacement;
+                        if (dualTex == null && pendingNames.Contains(dualName) && TryGetTexture(dualName, out var addedDual))
+                            dualTex = addedDual;
+                        sub.DualTextureMap = dualTex;
+                    }
+
+                    string jspDualName = sub.JspDualTextureEffect?.Texture?.DiffuseTextureName;
+                    if (jspDualName != null)
+                    {
+                        var jspDualTex = sub.JspDualTextureMap;
+                        while (jspDualTex != null && pendingReplacements.TryGetValue(jspDualTex, out var replacement))
+                            jspDualTex = replacement;
+                        if (jspDualTex == null && pendingNames.Contains(jspDualName) && TryGetTexture(jspDualName, out var addedJspDual))
+                            jspDualTex = addedJspDual;
+                        sub.JspDualTextureMap = jspDualTex;
+                    }
                 }
 
         DisposeRetiredTextures();
@@ -275,5 +342,5 @@ public class TextureManager : ITextureProvider
 
     public HashSet<string> SelectedTextures = new HashSet<string>();
 
-    public bool IsSelected(string texture) => SelectedTextures.Contains(texture);
+    public bool IsSelected(string texture) => SelectedTextures.Count > 0 && SelectedTextures.Contains(texture);
 }

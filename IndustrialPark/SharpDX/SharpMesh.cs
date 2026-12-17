@@ -24,9 +24,9 @@ public class SharpMesh : IDisposable
 
     public void Draw(SharpDevice Device)
     {
-        Device.DeviceContext.InputAssembler.PrimitiveTopology = primitiveTopology;
-        Device.DeviceContext.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(VertexBuffer, VertexSize, 0));
-        Device.DeviceContext.InputAssembler.SetIndexBuffer(IndexBuffer, Format.R32_UInt, 0);
+        Device.SetPrimitiveTopology(primitiveTopology);
+        Device.SetVertexBuffer(VertexBuffer, VertexSize, 0);
+        Device.SetIndexBuffer(IndexBuffer, Format.R32_UInt, 0);
         Device.DeviceContext.DrawIndexed(IndexCount, 0, 0);
 #if DEBUG
         SharpRenderer.TotalVerticesDrawn += VerticesAmount;
@@ -95,14 +95,14 @@ public class SharpMesh : IDisposable
     /// </summary>
     public void Begin(SharpDevice Device)
     {
-        Device.DeviceContext.InputAssembler.PrimitiveTopology = primitiveTopology;
-        Device.DeviceContext.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(VertexBuffer, VertexSize, 0));
-        Device.DeviceContext.InputAssembler.SetIndexBuffer(IndexBuffer, Format.R32_UInt, 0);
+        Device.SetPrimitiveTopology(primitiveTopology);
+        Device.SetVertexBuffer(VertexBuffer, VertexSize, 0);
+        Device.SetIndexBuffer(IndexBuffer, Format.R32_UInt, 0);
     }
 
     public void Draw(SharpDevice Device, int subset, ShaderResourceView defaultTexture = null)
     {
-        Device.DeviceContext.PixelShader.SetShaderResource(0, Device.RenderTextures ? SubSets[subset].DiffuseMap : (defaultTexture ?? Device.WhiteDefault));
+        Device.SetPixelShaderResource(0, Device.RenderTextures ? SubSets[subset].DiffuseMap : (defaultTexture ?? Device.WhiteDefault));
         if (isTriStrip)
             Device.DeviceContext.Draw(SubSets[subset].IndexCount, SubSets[subset].StartIndex);
         else
@@ -114,9 +114,9 @@ public class SharpMesh : IDisposable
 
     public void DrawPoints(SharpDevice Device, int count = int.MaxValue)
     {
-        Device.DeviceContext.InputAssembler.PrimitiveTopology = PrimitiveTopology.PointList;
-        Device.DeviceContext.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(VertexBuffer, VertexSize, 0));
-        Device.DeviceContext.InputAssembler.SetIndexBuffer(IndexBuffer, Format.R32_UInt, 0);
+        Device.SetPrimitiveTopology(PrimitiveTopology.PointList);
+        Device.SetVertexBuffer(VertexBuffer, VertexSize, 0);
+        Device.SetIndexBuffer(IndexBuffer, Format.R32_UInt, 0);
         Device.DeviceContext.DrawIndexed(Math.Min(count, SubSets[0].IndexCount), 0, 0);
 #if DEBUG
         SharpRenderer.TotalDrawCalls++;
