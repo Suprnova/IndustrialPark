@@ -15,17 +15,8 @@ namespace IndustrialPark
             InitializeComponent();
         }
 
-        private string _getLocalizationImageKeyFromFilename(string filename)
-        {
-            if (filename.Length < 2)
-            {
-                return "";
-            }
-
-            string filenameWithoutExtension = Path.GetFileNameWithoutExtension(filename);
-
-            return filenameWithoutExtension.Substring(filenameWithoutExtension.Length - 2) + ".png";
-        }
+        private string _getLocalizationImageKeyFromFilename(string filename) =>
+            OpenLevelHelper.GetLocalizationImageKeyFromFilename(filename);
 
         private async void btnImport_Click(object sender, EventArgs e)
         {
@@ -88,11 +79,19 @@ namespace IndustrialPark
                     }
 
                     if (entry.UpdateCloseAll)
-                        Program.MainForm.SetCloseAllArchivesEnabled(importSuccessful);
+                    {
+                        bool hasOpenArchives = Program.ArchiveManager?.ArchiveEditors.Count > 0;
+                        Program.MainForm.SetCloseAllArchivesEnabled(
+                            OpenLevelHelper.ComputeCloseAllArchivesEnabled(importSuccessful, hasOpenArchives));
+                    }
                 }
 
                 if (toOpen.All(e => !e.UpdateCloseAll))
-                    Program.MainForm.SetCloseAllArchivesEnabled(importSuccessful);
+                {
+                    bool hasOpenArchives = Program.ArchiveManager?.ArchiveEditors.Count > 0;
+                    Program.MainForm.SetCloseAllArchivesEnabled(
+                        OpenLevelHelper.ComputeCloseAllArchivesEnabled(importSuccessful, hasOpenArchives));
+                }
             }
             finally
             {
@@ -115,51 +114,71 @@ namespace IndustrialPark
 
         private void _findCorrespondingFiles(string filePath, bool findHIP, bool findHOP)
         {
-            // Try to find HIP
-            if (findHIP && File.Exists(Path.GetDirectoryName(filePath) + "\\" + Path.GetFileNameWithoutExtension(filePath) + ".HIP"))
-            {
-                txtHIP.Text = Path.GetDirectoryName(filePath) + "\\" + Path.GetFileNameWithoutExtension(filePath) + ".HIP";
-                chkHIP.Checked = true;
+            string directory = Path.GetDirectoryName(filePath);
+            string baseName = Path.GetFileNameWithoutExtension(filePath);
 
-                txtHIP.SelectionStart = txtHIP.Text.Length;
-                txtHIP.SelectionLength = 0;
+            // Try to find HIP
+            if (findHIP && !string.IsNullOrEmpty(directory))
+            {
+                string hipPath = Path.Combine(directory, baseName + ".HIP");
+                if (File.Exists(hipPath))
+                {
+                    txtHIP.Text = hipPath;
+                    chkHIP.Checked = true;
+
+                    txtHIP.SelectionStart = txtHIP.Text.Length;
+                    txtHIP.SelectionLength = 0;
+                }
             }
 
             // Try to find HOP
-            if (findHOP && File.Exists(Path.GetDirectoryName(filePath) + "\\" + Path.GetFileNameWithoutExtension(filePath) + ".HOP"))
+            if (findHOP && !string.IsNullOrEmpty(directory))
             {
-                txtHOP.Text = Path.GetDirectoryName(filePath) + "\\" + Path.GetFileNameWithoutExtension(filePath) + ".HOP";
-                chkHOP.Checked = true;
+                string hopPath = Path.Combine(directory, baseName + ".HOP");
+                if (File.Exists(hopPath))
+                {
+                    txtHOP.Text = hopPath;
+                    chkHOP.Checked = true;
 
-                txtHOP.SelectionStart = txtHOP.Text.Length;
-                txtHOP.SelectionLength = 0;
+                    txtHOP.SelectionStart = txtHOP.Text.Length;
+                    txtHOP.SelectionLength = 0;
+                }
             }
 
-            if (File.Exists(Directory.GetParent(Directory.GetParent(filePath).ToString()) + "\\" + "BOOT.HIP"))
+            if (OpenLevelHelper.TryGetBootHipPath(filePath, File.Exists, out string bootHipPath))
             {
-                txtBOOT.Text = Directory.GetParent(Directory.GetParent(filePath).ToString()) + "\\" + "BOOT.HIP";
+                txtBOOT.Text = bootHipPath;
                 chkBOOT.Checked = true;
 
                 txtBOOT.SelectionStart = txtBOOT.Text.Length;
                 txtBOOT.SelectionLength = 0;
             }
 
-            string pattern = @"name_[a-z]{2}.h[io]p".Replace("name", Path.GetFileNameWithoutExtension(filePath));
-            RegexOptions options = RegexOptions.IgnoreCase;
-            Regex regex = new Regex(pattern, options);
-
-            // Find localization files
-            foreach (string fileName in Directory.GetFiles(Path.GetDirectoryName(filePath)))
+            if (!string.IsNullOrEmpty(directory) && Directory.Exists(directory))
             {
-                if (regex.IsMatch(fileName) && !fileName.EndsWith(".txt"))
+                Regex regex = OpenLevelHelper.CreateLocalizationRegex(filePath);
+
+                // Find localization files
+                lvwLocalization.BeginUpdate();
+                try
                 {
-                    var item = new ListViewItem()
+                    foreach (string fileName in Directory.GetFiles(directory))
                     {
-                        Text = fileName,
-                        Checked = true,
-                        ImageKey = _getLocalizationImageKeyFromFilename(fileName)
-                    };
-                    lvwLocalization.Items.Add(item);
+                        if (OpenLevelHelper.IsMatchingLocalizationFile(regex, fileName))
+                        {
+                            var item = new ListViewItem()
+                            {
+                                Text = fileName,
+                                Checked = true,
+                                ImageKey = _getLocalizationImageKeyFromFilename(fileName)
+                            };
+                            lvwLocalization.Items.Add(item);
+                        }
+                    }
+                }
+                finally
+                {
+                    lvwLocalization.EndUpdate();
                 }
             }
 
@@ -246,15 +265,23 @@ namespace IndustrialPark
 
             if (dialog.ShowDialog() == DialogResult.OK)
             {
-                foreach (string file in dialog.FileNames)
+                lvwLocalization.BeginUpdate();
+                try
                 {
-                    var item = new ListViewItem()
+                    foreach (string file in dialog.FileNames)
                     {
-                        Text = file,
-                        Checked = true,
-                        ImageKey = _getLocalizationImageKeyFromFilename(file)
-                    };
-                    lvwLocalization.Items.Add(item);
+                        var item = new ListViewItem()
+                        {
+                            Text = file,
+                            Checked = true,
+                            ImageKey = _getLocalizationImageKeyFromFilename(file)
+                        };
+                        lvwLocalization.Items.Add(item);
+                    }
+                }
+                finally
+                {
+                    lvwLocalization.EndUpdate();
                 }
             }
         }

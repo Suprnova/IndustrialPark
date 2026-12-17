@@ -19,9 +19,17 @@ namespace IndustrialPark.ArchiveEditors
         {
             InitializeComponent();
 
-            foreach (AssetType o in Enum.GetValues<AssetType>().OrderBy(f => f.ToString()))
-                comboBoxAssetTypes.Items.Add(new AssetTypeContainer(o));
-            comboBoxAssetTypes.Items.Add(CustomOptionLabel);
+            comboBoxAssetTypes.BeginUpdate();
+            try
+            {
+                foreach (AssetType o in Enum.GetValues<AssetType>().OrderBy(f => f.ToString()))
+                    comboBoxAssetTypes.Items.Add(new AssetTypeContainer(o));
+                comboBoxAssetTypes.Items.Add(CustomOptionLabel);
+            }
+            finally
+            {
+                comboBoxAssetTypes.EndUpdate();
+            }
 
             buttonOK.Enabled = false;
             defaultColor = textBoxAssetID.BackColor;

@@ -132,9 +132,17 @@ namespace IndustrialPark
             try
             {
                 var (entries, selectedIndex) = BuildToolbarArchiveEntries(ArchiveEditors);
-                toolStripComboBoxArchive.Items.Clear();
-                foreach (var entry in entries)
-                    toolStripComboBoxArchive.Items.Add(entry);
+                toolStripComboBoxArchive.BeginUpdate();
+                try
+                {
+                    toolStripComboBoxArchive.Items.Clear();
+                    foreach (var entry in entries)
+                        toolStripComboBoxArchive.Items.Add(entry);
+                }
+                finally
+                {
+                    toolStripComboBoxArchive.EndUpdate();
+                }
 
                 toolStripComboBoxArchive.SelectedIndex = selectedIndex;
                 toolStripComboBoxArchive.Enabled = toolStripComboBoxArchive.Items.Count > 0;
@@ -374,23 +382,35 @@ namespace IndustrialPark
                 .ToList();
 
             updatingToolbar = true;
-
-            toolbarAssetTypeChoices.Clear();
-            toolbarAssetTypeList.BeginUpdate();
-            toolbarAssetTypeList.Items.Clear();
-            foreach (var (assetType, name) in choices)
+            try
             {
-                toolbarAssetTypeChoices.Add(assetType);
-                toolbarAssetTypeList.Items.Add(name, toolbarAssetTypes.Contains(assetType));
+                toolbarAssetTypeChoices.Clear();
+                toolbarAssetTypeList.BeginUpdate();
+                try
+                {
+                    toolbarAssetTypeList.Items.Clear();
+                    foreach (var (assetType, name) in choices)
+                    {
+                        toolbarAssetTypeChoices.Add(assetType);
+                        toolbarAssetTypeList.Items.Add(name, toolbarAssetTypes.Contains(assetType));
+                    }
+                }
+                finally
+                {
+                    toolbarAssetTypeList.EndUpdate();
+                }
             }
-            toolbarAssetTypeList.EndUpdate();
-
-            updatingToolbar = false;
+            finally
+            {
+                updatingToolbar = false;
+            }
 
             // Wide enough for the longest name plus the check box and scroll bar; tall enough for every item up to the maximum height
-            int textWidth = choices.Max(t => TextRenderer.MeasureText(t.name, toolbarAssetTypeList.Font).Width);
+            int textWidth = choices.Count > 0
+                ? choices.Max(t => TextRenderer.MeasureText(t.name, toolbarAssetTypeList.Font).Width)
+                : TextRenderer.MeasureText("No asset types", toolbarAssetTypeList.Font).Width;
             int width = textWidth + SystemInformation.MenuCheckSize.Width + SystemInformation.VerticalScrollBarWidth + 12;
-            int height = Math.Min(choices.Count * toolbarAssetTypeList.ItemHeight, ToolbarAssetTypeListMaxHeight);
+            int height = Math.Max(toolbarAssetTypeList.ItemHeight, Math.Min(choices.Count * toolbarAssetTypeList.ItemHeight, ToolbarAssetTypeListMaxHeight));
             toolbarAssetTypeListHost.Size = new System.Drawing.Size(width, height);
 
             UpdateToolbarAssetTypeCountLabel();
@@ -467,18 +487,43 @@ namespace IndustrialPark
 
         private void toolStripButtonRunGame_Click(object sender, EventArgs e) => launchGameToolStripMenuItem_Click(sender, e);
 
-        private void toolStripButtonSaveAllAndRun_Click(object sender, EventArgs e)
+        private async void toolStripButtonSaveAllAndRun_Click(object sender, EventArgs e)
         {
-            // Save on this thread so the files are written before the game starts
-            foreach (var ae in ArchiveEditors)
-                if (ae.UnsavedChanges && !ae.Save())
+            toolStripButtonSaveAllAndRun.Enabled = false;
+            try
+            {
+                // Save asynchronously before launching the game so all files are written first without blocking the UI
+                foreach (var ae in ArchiveEditors.ToList())
                 {
-                    MessageBox.Show($"{Path.GetFileName(ae.GetCurrentFilePath())} was not saved, so the game was not started.",
-                        "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
+                    if (IsDisposed || Disposing || formClosingCts.IsCancellationRequested)
+                        return;
+
+                    if (ae.UnsavedChanges && !await ae.SaveAsync(formClosingCts.Token))
+                    {
+                        if (!IsDisposed && !Disposing)
+                            MessageBox.Show($"{Path.GetFileName(ae.GetCurrentFilePath())} was not saved, so the game was not started.",
+                                "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
                 }
 
-            launchGameToolStripMenuItem_Click(sender, e);
+                if (!IsDisposed && !Disposing)
+                    launchGameToolStripMenuItem_Click(sender, e);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed && !Disposing)
+                    MessageBox.Show($"Failed to save archives before running game: {ex.Message}",
+                        "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (!IsDisposed && !Disposing)
+                    toolStripButtonSaveAllAndRun.Enabled = true;
+            }
         }
 
         #endregion

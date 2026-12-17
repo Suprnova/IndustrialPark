@@ -1,10 +1,12 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Async;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors;
@@ -12,11 +14,21 @@ namespace IndustrialPark.ArchiveEditors;
 public partial class ArchiveComparerForm : Form
 {
     private readonly ArchiveEditorManager archiveEditorManager;
+    private readonly AsyncOperationRunner operationRunner = new();
+    private readonly AsyncProgressCoordinator progressCoordinator;
 
     public ArchiveComparerForm(ArchiveEditorManager archiveEditorManager)
     {
         this.archiveEditorManager = archiveEditorManager ?? throw new ArgumentNullException(nameof(archiveEditorManager));
         InitializeComponent();
+        progressCoordinator = WinFormsAsyncProgress.CreateCoordinator(this, operationRunner);
+        FormClosing += (_, _) =>
+        {
+            progressCoordinator.Cancel();
+            progressCoordinator.Dispose();
+            operationRunner.Cancel();
+            operationRunner.Dispose();
+        };
         PopulateArchiveSelectors();
     }
 
@@ -41,18 +53,38 @@ public partial class ArchiveComparerForm : Form
         buttonSaveDelta.Enabled = comboBoxSource.Items.Count > 1;
     }
 
-    private void buttonGenerate_Click(object sender, EventArgs e)
+    private async void buttonGenerate_Click(object sender, EventArgs e)
     {
+        if (progressCoordinator.IsRunning)
+            return;
+
         if (!TryGetSelectedArchives(out var source, out var destination))
             return;
 
-        var comparison = new ArchiveComparer(source, destination).Compare();
-        textBoxReport.Text = BuildReport(comparison);
-        buttonSaveDelta.Enabled = true;
+        await progressCoordinator.RunAsync(
+            "Comparing Archives",
+            (_, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                var comparison = new ArchiveComparer(source, destination).Compare();
+                ct.ThrowIfCancellationRequested();
+                return Task.FromResult(BuildReport(comparison));
+            },
+            cancellable: true,
+            initialProgress: OperationProgress.Indeterminate("Comparing archives..."),
+            onSuccess: report =>
+            {
+                textBoxReport.Text = report;
+                buttonSaveDelta.Enabled = true;
+            },
+            onError: ex => System.Windows.Forms.MessageBox.Show(this, $"The archives could not be compared: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
-    private void buttonSaveDelta_Click(object sender, EventArgs e)
+    private async void buttonSaveDelta_Click(object sender, EventArgs e)
     {
+        if (progressCoordinator.IsRunning)
+            return;
+
         if (!TryGetSelectedArchives(out var source, out var destination))
             return;
 
@@ -67,23 +99,28 @@ public partial class ArchiveComparerForm : Form
         if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
             return;
 
-        try
-        {
-            var deltaArchive = new ArchiveComparer(source, destination).CreateDeltaArchive();
-            try
+        string targetPath = saveFileDialog.FileName;
+        await progressCoordinator.RunAsync(
+            "Saving Delta Archive",
+            (_, ct) =>
             {
-                deltaArchive.Save(saveFileDialog.FileName);
-            }
-            finally
-            {
-                deltaArchive.Dispose();
-            }
-            System.Windows.Forms.MessageBox.Show(this, "The delta archive was saved successfully.", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-        catch (Exception ex)
-        {
-            System.Windows.Forms.MessageBox.Show(this, $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
+                ct.ThrowIfCancellationRequested();
+                var deltaArchive = new ArchiveComparer(source, destination).CreateDeltaArchive();
+                try
+                {
+                    ct.ThrowIfCancellationRequested();
+                    deltaArchive.Save(targetPath);
+                }
+                finally
+                {
+                    deltaArchive.Dispose();
+                }
+                return Task.CompletedTask;
+            },
+            cancellable: true,
+            initialProgress: OperationProgress.Indeterminate("Creating and saving delta archive..."),
+            onSuccess: () => System.Windows.Forms.MessageBox.Show(this, "The delta archive was saved successfully.", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Information),
+            onError: ex => System.Windows.Forms.MessageBox.Show(this, $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     private bool TryGetSelectedArchives(out Archive source, out Archive destination)

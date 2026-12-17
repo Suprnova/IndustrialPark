@@ -207,8 +207,11 @@ namespace IndustrialPark.ArchiveEditors
             }
         }
 
-        private void buttonExportRaw_Click(object sender, EventArgs e)
+        private async void buttonExportRaw_Click(object sender, EventArgs e)
         {
+            if (progressCoordinator.IsRunning)
+                return;
+
             var platform = archiveEditor.archive.Platform;
             using SaveFileDialog saveFileDialog = new SaveFileDialog()
             {
@@ -220,17 +223,26 @@ namespace IndustrialPark.ArchiveEditors
                 Filter = "All files|*"
             };
 
-            if (saveFileDialog.ShowDialog() == DialogResult.OK)
-            {
-                try
+            if (saveFileDialog.ShowDialog() != DialogResult.OK)
+                return;
+
+            string fileName = saveFileDialog.FileName;
+            var archive = archiveEditor.archive;
+            uint assetId = asset.assetID;
+            byte[] assetData = asset.Data;
+            string assetName = asset.assetName;
+
+            await progressCoordinator.RunAsync(
+                "Exporting Raw Audio",
+                async (_, ct) =>
                 {
-                    File.WriteAllBytes(saveFileDialog.FileName, archiveEditor.archive.GetSoundData(asset.assetID, asset.Data));
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show($"Unable to export raw audio file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-            }
+                    ct.ThrowIfCancellationRequested();
+                    byte[] soundData = archive.GetSoundData(assetId, assetData);
+                    await File.WriteAllBytesAsync(fileName, soundData, ct).ConfigureAwait(false);
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
+                onError: ex => MessageBox.Show($"Unable to export raw audio file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         private async void buttonExport_Click(object sender, EventArgs e)

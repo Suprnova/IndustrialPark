@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Forms;
@@ -24,9 +24,17 @@ namespace IndustrialPark.ArchiveEditors
 
             InitializeComponent();
 
-            comboBoxItems.Items.Clear();
-            foreach (T t in options)
-                comboBoxItems.Items.Add(t);
+            comboBoxItems.BeginUpdate();
+            try
+            {
+                comboBoxItems.Items.Clear();
+                foreach (T t in options)
+                    comboBoxItems.Items.Add(t);
+            }
+            finally
+            {
+                comboBoxItems.EndUpdate();
+            }
             comboBoxItems.SelectedIndex = 0;
         }
 

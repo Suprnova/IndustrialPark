@@ -40,10 +40,18 @@ namespace IndustrialPark.ArchiveEditors
 
         private void UpdateListBox()
         {
-            listBox1.Items.Clear();
+            listBox1.BeginUpdate();
+            try
+            {
+                listBox1.Items.Clear();
 
-            foreach (string s in filePaths)
-                listBox1.Items.Add(Path.GetFileName(s));
+                foreach (string s in filePaths)
+                    listBox1.Items.Add(Path.GetFileName(s));
+            }
+            finally
+            {
+                listBox1.EndUpdate();
+            }
 
             buttonOK.Enabled = listBox1.Items.Count > 0;
         }

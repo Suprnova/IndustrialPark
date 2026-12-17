@@ -1,16 +1,21 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Async;
 using IndustrialPark.Properties;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors;
 
 public partial class InternalAssetEditor : InternalEditor
 {
+    private readonly AsyncOperationRunner operationRunner = new();
+    private readonly AsyncProgressCoordinator progressCoordinator;
+
     public InternalAssetEditor(Asset asset, ArchiveEditor archive)
         : this(ResolveAssetHost(asset, archive), archive)
     {
@@ -19,6 +24,7 @@ public partial class InternalAssetEditor : InternalEditor
     public InternalAssetEditor(AssetHost assetHost, ArchiveEditor archive) : base(assetHost, archive)
     {
         InitializeComponent();
+        progressCoordinator = WinFormsAsyncProgress.CreateCoordinator(this, operationRunner);
 
         SetAsset(assetHost);
 
@@ -77,6 +83,18 @@ public partial class InternalAssetEditor : InternalEditor
         }
 
         SelectFirstProperty(propertyGridAsset.SelectedGridItem);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        base.OnFormClosing(e);
+        if (!e.Cancel)
+        {
+            progressCoordinator.Cancel();
+            progressCoordinator.Dispose();
+            operationRunner.Cancel();
+            operationRunner.Dispose();
+        }
     }
 
     protected override void OnAssetReplaced()
@@ -155,12 +173,28 @@ public partial class InternalAssetEditor : InternalEditor
     private void SetupForJSPInfo()
     {
         AddRow();
-        AddTool("Generate JSPInfo", (s, e) =>
+        AddTool("Generate JSPInfo", async (s, e) =>
         {
+            if (progressCoordinator.IsRunning)
+                return;
+
             var currentAsset = GetCurrentAsset<AssetJSP_INFO>();
+            var game = archiveEditor.archive.Game;
+            var platform = archiveEditor.archive.Platform;
             var jsps = archiveEditor.archive.Assets.OfType<AssetJSP>().Where(a => currentAsset.JSP_AssetIDs.Contains(a.assetID)).ToList();
-            JSPService.GenerateJSPInfo(archiveEditor.archive.Game, archiveEditor.archive.Platform, currentAsset, jsps);
-            currentAsset.InvokePropertyChanged(true);
+
+            await progressCoordinator.RunAsync(
+                "Generating JSPInfo",
+                (_, ct) =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    JSPService.GenerateJSPInfo(game, platform, currentAsset, jsps);
+                    return Task.CompletedTask;
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate("Generating JSPInfo..."),
+                onSuccess: () => currentAsset.InvokePropertyChanged(true),
+                onError: ex => MessageBox.Show($"Unable to generate JSPInfo: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         });
     }
 
@@ -230,11 +264,30 @@ public partial class InternalAssetEditor : InternalEditor
     private void SetupForCsn()
     {
         AddRow();
-        AddTool("Export All", (_, _) =>
+        AddTool("Export All", async (_, _) =>
         {
+            if (progressCoordinator.IsRunning)
+                return;
+
             using var openFolder = new FolderBrowserDialog();
-            if (openFolder.ShowDialog() == DialogResult.OK)
-                GetCurrentAsset<AssetCSN>().ExtractToFolder(openFolder.SelectedPath, archiveEditor.archive.Platform.Endianness());
+            if (openFolder.ShowDialog() != DialogResult.OK)
+                return;
+
+            var currentAsset = GetCurrentAsset<AssetCSN>();
+            string targetFolder = openFolder.SelectedPath;
+            var endianness = archiveEditor.archive.Platform.Endianness();
+
+            await progressCoordinator.RunAsync(
+                "Exporting Cutscene",
+                (_, ct) =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    currentAsset.ExtractToFolder(targetFolder, endianness);
+                    return Task.CompletedTask;
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate($"Exporting {currentAsset.assetName}..."),
+                onError: ex => MessageBox.Show($"Unable to export cutscene: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }, true);
     }
 
@@ -242,31 +295,63 @@ public partial class InternalAssetEditor : InternalEditor
     {
         AddRow();
 
-        AddTool("Import", (_, _) =>
+        AddTool("Import", async (_, _) =>
         {
+            if (progressCoordinator.IsRunning)
+                return;
+
             using OpenFileDialog openFile = new OpenFileDialog
             {
                 Filter = "OBJ Files|*.obj|All files|*.*",
             };
 
-            if (openFile.ShowDialog() == DialogResult.OK)
-            {
-                var currentAsset = GetCurrentAsset<AssetWIRE>();
-                currentAsset.FromObj(openFile.FileName);
-                currentAsset.InvokePropertyChanged(true);
-            }
+            if (openFile.ShowDialog() != DialogResult.OK)
+                return;
+
+            var currentAsset = GetCurrentAsset<AssetWIRE>();
+            string filePath = openFile.FileName;
+
+            await progressCoordinator.RunAsync(
+                "Importing Wireframe OBJ",
+                (_, ct) =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    currentAsset.FromObj(filePath);
+                    return Task.CompletedTask;
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate($"Importing {System.IO.Path.GetFileName(filePath)}..."),
+                onSuccess: () => currentAsset.InvokePropertyChanged(true),
+                onError: ex => MessageBox.Show($"Unable to import OBJ: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         });
 
-        AddTool("Export", (_, _) =>
+        AddTool("Export", async (_, _) =>
         {
+            if (progressCoordinator.IsRunning)
+                return;
+
+            var currentAsset = GetCurrentAsset<AssetWIRE>();
             using SaveFileDialog saveFile = new SaveFileDialog()
             {
                 Filter = "OBJ Files|*.obj|All files|*.*",
-                FileName = GetCurrentAsset<AssetWIRE>().assetName
+                FileName = currentAsset.assetName
             };
 
-            if (saveFile.ShowDialog() == DialogResult.OK)
-                GetCurrentAsset<AssetWIRE>().ToObj(saveFile.FileName);
+            if (saveFile.ShowDialog() != DialogResult.OK)
+                return;
+
+            string filePath = saveFile.FileName;
+            await progressCoordinator.RunAsync(
+                "Exporting Wireframe OBJ",
+                (_, ct) =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    currentAsset.ToObj(filePath);
+                    return Task.CompletedTask;
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate($"Exporting {currentAsset.assetName}..."),
+                onError: ex => MessageBox.Show($"Unable to export OBJ: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         });
     }
 

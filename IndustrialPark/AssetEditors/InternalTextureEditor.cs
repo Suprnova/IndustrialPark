@@ -262,8 +262,11 @@ namespace IndustrialPark.ArchiveEditors
             asset.InvokePropertyChanged(true);
         }
 
-        private void buttonExport_Click(object sender, EventArgs e)
+        private async void buttonExport_Click(object sender, EventArgs e)
         {
+            if (importCoordinator.IsRunning)
+                return;
+
             using SaveFileDialog a = new SaveFileDialog()
             {
                 Filter = "All supported formats|*.png;*.bmp;*.gif;*.jpeg;*.jpg;*.tiff;*.txd;*.rwtex" +
@@ -278,52 +281,71 @@ namespace IndustrialPark.ArchiveEditors
 
                 FileName = Path.ChangeExtension(asset.assetName, ".png")
             };
-            if (a.ShowDialog() == DialogResult.OK)
-            {
-                try
-                {
-                    string extension = Path.GetExtension(a.FileName).ToLower();
-                    switch (extension)
-                    {
-                        case ".txd":
-                            File.WriteAllBytes(a.FileName, asset.Serialize(archiveEditor.archive.Platform.Endianness()));
-                            break;
-                        case ".rwtex":
-                            ExportSingleTextureToRWTEX(asset.Native, a.FileName);
-                            break;
-                        case ".png":
-                        case ".bmp":
-                        case ".gif":
-                        case ".jpg":
-                        case ".jpeg":
-                        case ".tiff":
-                            if (b == null)
-                            {
-                                MessageBox.Show("Unable to export image: texture preview bitmap is not available.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                return;
-                            }
+            if (a.ShowDialog() != DialogResult.OK)
+                return;
 
-                            ImageFormat format = extension switch
-                            {
-                                ".png" => ImageFormat.Png,
-                                ".bmp" => ImageFormat.Bmp,
-                                ".gif" => ImageFormat.Gif,
-                                ".jpg" or ".jpeg" => ImageFormat.Jpeg,
-                                ".tiff" => ImageFormat.Tiff,
-                                _ => ImageFormat.Png
-                            };
-                            b.Save(a.FileName, format);
-                            break;
-                        default:
-                            MessageBox.Show("Unknown image format", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                            break;
+            string fileName = a.FileName;
+            string extension = Path.GetExtension(fileName).ToLower();
+            var currentAsset = asset;
+            var endianness = archiveEditor.archive.Platform.Endianness();
+            Bitmap bitmapCopy = null;
+            ImageFormat imageFormat = null;
+
+            switch (extension)
+            {
+                case ".txd":
+                case ".rwtex":
+                    break;
+                case ".png":
+                case ".bmp":
+                case ".gif":
+                case ".jpg":
+                case ".jpeg":
+                case ".tiff":
+                    if (b == null)
+                    {
+                        MessageBox.Show("Unable to export image: texture preview bitmap is not available.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
                     }
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show($"Unable to export texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
+
+                    imageFormat = extension switch
+                    {
+                        ".png" => ImageFormat.Png,
+                        ".bmp" => ImageFormat.Bmp,
+                        ".gif" => ImageFormat.Gif,
+                        ".jpg" or ".jpeg" => ImageFormat.Jpeg,
+                        ".tiff" => ImageFormat.Tiff,
+                        _ => ImageFormat.Png
+                    };
+                    bitmapCopy = new Bitmap(b);
+                    break;
+                default:
+                    MessageBox.Show("Unknown image format", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
             }
+
+            await importCoordinator.RunAsync(
+                "Exporting Texture",
+                async (_, ct) =>
+                {
+                    try
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (extension == ".txd")
+                            await File.WriteAllBytesAsync(fileName, currentAsset.Serialize(endianness), ct).ConfigureAwait(false);
+                        else if (extension == ".rwtex")
+                            ExportSingleTextureToRWTEX(currentAsset.Native, fileName);
+                        else if (bitmapCopy != null)
+                            bitmapCopy.Save(fileName, imageFormat);
+                    }
+                    finally
+                    {
+                        bitmapCopy?.Dispose();
+                    }
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate($"Exporting {currentAsset.assetName}..."),
+                onError: ex => MessageBox.Show($"Unable to export texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         private async void buttonImport_Click(object sender, EventArgs e)

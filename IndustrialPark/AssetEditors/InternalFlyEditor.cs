@@ -7,6 +7,8 @@ namespace IndustrialPark.ArchiveEditors
 {
     public partial class InternalFlyEditor : InternalEditor
     {
+        private readonly FlyPlaybackController playbackController = new();
+
         public InternalFlyEditor(AssetFLY asset, ArchiveEditor archive) : base(asset, archive)
         {
             InitializeComponent();
@@ -45,12 +47,7 @@ namespace IndustrialPark.ArchiveEditors
         private void UpdateListbox()
         {
             var frames = asset.Frames;
-            maxFrame = 0;
-            foreach (FlyFrame entry in frames)
-            {
-                if (entry.FrameNumber > maxFrame)
-                    maxFrame = entry.FrameNumber;
-            }
+            playbackController.Rebuild(frames);
 
             listBoxFlyEntries.BeginUpdate();
             try
@@ -69,15 +66,12 @@ namespace IndustrialPark.ArchiveEditors
         {
             int selectedIndex = listBoxFlyEntries.SelectedIndex;
 
-            List<FlyFrame> entries = new List<FlyFrame>();
+            List<FlyFrame> entries = new List<FlyFrame>(listBoxFlyEntries.Items.Count);
             var count = 0;
-            maxFrame = 0;
             foreach (FlyFrame entry in listBoxFlyEntries.Items)
             {
                 entry.FrameNumber = count++;
                 entries.Add(entry);
-                if (entry.FrameNumber > maxFrame)
-                    maxFrame = entry.FrameNumber;
             }
             asset.Frames = entries.ToArray();
             asset.InvokePropertyChanged(true);
@@ -223,34 +217,18 @@ namespace IndustrialPark.ArchiveEditors
             playing = false;
             recording = false;
 
-            currentFrame = 0;
+            playbackController.Reset();
             labelFrame.Text = "";
             Program.Renderer?.StopFly();
         }
 
-        private int currentFrame = 0;
-        private int maxFrame = 0;
-        private bool switcher = false;
-
         public void Play()
         {
-            foreach (FlyFrame entry in listBoxFlyEntries.Items)
-            {
-                if (entry.FrameNumber == currentFrame)
-                {
-                    Program.Renderer?.Camera?.SetPositionFlyEntry(entry);
-                    break;
-                }
-            }
+            if (playbackController.StepPlayback(out FlyFrame entry, out int displayedFrame, out bool frameAdvanced))
+                Program.Renderer?.Camera?.SetPositionFlyEntry(entry);
 
-            switcher = !switcher;
-            if (switcher)
-            {
-                currentFrame++;
-                if (currentFrame > maxFrame)
-                    currentFrame = 0;
-                labelFrame.Text = "Frame: " + currentFrame;
-            }
+            if (frameAdvanced)
+                labelFrame.Text = "Frame: " + displayedFrame;
         }
 
         public void Record()
@@ -268,9 +246,11 @@ namespace IndustrialPark.ArchiveEditors
 
             if (lastIndex < 0 || !((FlyFrame)listBoxFlyEntries.Items[lastIndex]).NearlySimilar(newFly))
             {
-                switcher = !switcher;
-                if (switcher)
+                if (playbackController.ShouldRecordFrame())
+                {
                     listBoxFlyEntries.Items.Add(newFly);
+                    playbackController.AddOrUpdateFrame(newFly);
+                }
                 labelFrame.Text = "Frame: " + newFly.FrameNumber;
             }
         }
