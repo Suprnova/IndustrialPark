@@ -15,6 +15,7 @@ using Xunit;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class ArchiveHostInjectionTests
 {
     [Fact]
@@ -74,7 +75,7 @@ public class ArchiveHostInjectionTests
         var prompts = new RecordingPromptService();
         var host = new HeadlessArchiveHost(prompts: prompts);
         var archive = new Archive(
-            Platform.GameCube,
+            Platform.PlayStation2,
             GameVersion.BFBB,
             DateTime.UnixEpoch,
             "1970-01-01",
@@ -83,22 +84,20 @@ public class ArchiveHostInjectionTests
             subscriptions: false,
             host: host);
 
-        var layerIndex = archive.AddLayer(LayerType.Default);
-        var validRecord = AssetService.BuildAssetRecord(
-            new AssetMVPT("VALID_MVPT", Vector3.Zero, GameVersion.BFBB, AssetTemplate.MovePoint),
-            Platform.GameCube);
+        var layerIndex = archive.AddLayer(LayerType.SRAM);
+        var validSound = new AssetSound("VALID_SFX", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, CreateTestPs2VagData(bigEndianHeader: true));
+        var validRecord = AssetService.BuildAssetRecord(validSound, Platform.PlayStation2);
 
         var imported = archive.ImportAssets([validRecord], layerIndex, overwrite: true);
         Assert.Single(imported);
         Assert.Empty(prompts.Messages);
 
-        // A malformed texture record fails during conversion (fallbackToGeneric=false) and reports via Host.Prompts.ShowMessage.
+        // A truncated PS2 sound fails in SoundManager.AddToSoundInfo and reports via Host.Prompts.ShowMessage.
         var badRecord = validRecord with
         {
-            AssetName = "BAD_IMPORT_TEX",
-            AssetID = AssetRecord.BKDRHash("BAD_IMPORT_TEX"),
-            AssetKind = AssetType.Texture,
-            Data = []
+            AssetName = "BAD_IMPORT_SFX",
+            AssetID = AssetRecord.BKDRHash("BAD_IMPORT_SFX"),
+            Data = [1, 2]
         };
         var failed = archive.ImportAssets([badRecord], layerIndex, overwrite: true);
         Assert.Empty(failed);
