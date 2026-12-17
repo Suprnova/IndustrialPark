@@ -33,9 +33,13 @@ public static class RenderGeometryMath
 
         float? smallestLocalDist = null;
 
+        int vertexCount = vertices.Count;
         for (int i = 0; i < triangles.Count; i++)
         {
             var t = triangles[i];
+            if (t.vertex1 >= vertexCount || t.vertex2 >= vertexCount || t.vertex3 >= vertexCount)
+                continue;
+
             Vector3 v1 = vertices[t.vertex1];
             Vector3 v2 = vertices[t.vertex2];
             Vector3 v3 = vertices[t.vertex3];
