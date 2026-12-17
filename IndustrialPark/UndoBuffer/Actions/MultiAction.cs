@@ -1,4 +1,4 @@
-﻿using IndustrialPark.ArchiveEditors;
+using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using System;
 using System.Collections.Generic;
@@ -23,19 +23,19 @@ public class MultiAction : IReversibleAction
     {
         for (int i = actions.Count - 1; i >= 0; i--)
             actions[i].Undo();
-        archiveEditor.NotifyArchiveStateChanged();
+        archiveEditor?.NotifyArchiveStateChanged();
     }
 
     public void Redo()
     {
         for (int i = 0; i < actions.Count; i++)
             actions[i].Redo();
-        archiveEditor.NotifyArchiveStateChanged();
+        archiveEditor?.NotifyArchiveStateChanged();
     }
 
     public override string ToString()
     {
-        var fileName = Path.GetFileName(archiveEditor.archive?.CurrentFilePath);
+        var fileName = Path.GetFileName(archiveEditor?.archive?.CurrentFilePath);
         if (actions.Count == 1)
             return $"[{fileName}] {actions.FirstOrDefault()}";
 
@@ -56,7 +56,7 @@ public class MultiAction : IReversibleAction
 
     public void ConsolidateActions()
     {
-        actions = ConsolidateActions(archiveEditor.archive, actions);
+        actions = ConsolidateActions(archiveEditor?.archive, actions);
     }
 
     private static List<IReversibleAction> ConsolidateActions(Archive archive, List<IReversibleAction> actions)

@@ -41,26 +41,40 @@ public class AssetEditorManager
     }
 
     public bool IsAssetDataSwap(Archive archive, Asset asset) =>
-        ReferenceEquals(dataSwapArchive, archive) && dataSwapAssetID == asset.assetID;
+        asset != null && ReferenceEquals(dataSwapArchive, archive) && dataSwapAssetID == asset.assetID;
+
+    public bool IsAssetDataSwap(Archive archive, AssetHost host) =>
+        host != null && ReferenceEquals(dataSwapArchive, archive) && dataSwapAssetID == host.AssetID;
 
     public bool TryRebindAssetEditor(Archive archive, Asset asset)
     {
-        if (!IsAssetDataSwap(archive, asset))
+        if (asset == null)
             return false;
 
-        var editor = internalEditors.FirstOrDefault(e => e.IsForArchive(archive) && e.GetAssetID() == asset.assetID);
+        if (archive != null && archive.TryGetHost(asset.assetID, out var host) && ReferenceEquals(host.LegacyAsset, asset))
+            return TryRebindAssetEditor(archive, host);
+
+        return TryRebindAssetEditor(archive, AssetHost.FromLegacy(asset, archive?.Platform ?? Platform.GameCube, asset.alignment));
+    }
+
+    public bool TryRebindAssetEditor(Archive archive, AssetHost host)
+    {
+        if (!IsAssetDataSwap(archive, host))
+            return false;
+
+        var editor = internalEditors.FirstOrDefault(e => e.IsForArchive(archive) && e.GetAssetID() == host.AssetID);
         if (editor == null)
             return false;
 
-        editor.SetAsset(asset);
+        editor.SetAsset(host);
         return true;
     }
 
     public void OpenInternalEditor(uint assetID)
     {
         foreach (ArchiveEditor ae in Program.ArchiveManager.ArchiveEditors)
-            if (ae.archive != null && ae.archive.TryGetAsset(assetID, out Asset asset))
-                OpenAssetEditor(asset, Control.MousePosition);
+            if (ae.archive != null && ae.archive.TryGetHost(assetID, out AssetHost host))
+                OpenAssetEditor(host, Control.MousePosition);
     }
 
     public void OpenInternalEditors()
@@ -70,28 +84,44 @@ public class AssetEditorManager
 
     public void OpenAssetEditors(IEnumerable<Asset> assets, bool openAnyway = false, System.Drawing.Point? location = null, bool forceDock = false)
     {
+        var assetList = assets as IList<Asset> ?? assets.ToList();
+        OpenAssetEditors(assetList.Select(ResolveHostForAsset), openAnyway, location, forceDock);
+    }
+
+    public void OpenAssetEditors(IEnumerable<AssetHost> hosts, bool openAnyway = false, System.Drawing.Point? location = null, bool forceDock = false)
+    {
+        var hostList = hosts as IList<AssetHost> ?? hosts.ToList();
         bool willOpen = true;
-        if (assets.Count() > MainForm.MaxDockedEditors && !openAnyway)
-            willOpen = MessageBox.Show($"Warning: you're going to open {assets.Count()} Asset Data Editor windows. Are you sure you want to do that?", "Warning", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
+        if (hostList.Count > MainForm.MaxDockedEditors && !openAnyway)
+            willOpen = MessageBox.Show($"Warning: you're going to open {hostList.Count} Asset Data Editor windows. Are you sure you want to do that?", "Warning", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
 
         if (willOpen)
-            foreach (var asset in assets)
-                OpenAssetEditor(asset, assets.Count() == 1 ? location : null, forceDock);
+            foreach (var host in hostList)
+                OpenAssetEditor(host, hostList.Count == 1 ? location : null, forceDock);
     }
 
     public void OpenAssetEditor(Asset asset, System.Drawing.Point? location = null, bool forceDock = false)
     {
-        if (internalEditors.FirstOrDefault(e => e.GetAsset().Equals(asset)) is InternalEditor existing)
+        ArgumentNullException.ThrowIfNull(asset);
+        OpenAssetEditor(ResolveHostForAsset(asset), location, forceDock);
+    }
+
+    public void OpenAssetEditor(AssetHost host, System.Drawing.Point? location = null, bool forceDock = false)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+
+        if (internalEditors.FirstOrDefault(e => MatchesHost(e, host)) is InternalEditor existing)
         {
             Program.MainForm.SelectDockedTab(existing);
             existing.Activate();
             return;
         }
 
-        CloseEditor(asset);
+        CloseEditor(host);
 
-        var editor = CreateAssetEditor(asset, Program.ArchiveManager.ArchiveEditorContainingAsset(asset));
-        editor.Text = asset.assetName;
+        var archiveEditor = Program.ArchiveManager.ArchiveEditorContainingAsset(host);
+        var editor = CreateAssetEditor(host, archiveEditor);
+        editor.Text = host.AssetName;
         editor.Activated += (sender, e) =>
         {
             editor.Opacity = 1f;
@@ -131,18 +161,46 @@ public class AssetEditorManager
         internalEditors.Add(editor);
     }
 
-    private static InternalEditor CreateAssetEditor(Asset asset, ArchiveEditor ae)
+    internal static InternalEditor CreateAssetEditor(AssetHost host, ArchiveEditor ae)
     {
-        return asset switch
+        ArgumentNullException.ThrowIfNull(host);
+
+        if (host.LegacyAsset != null)
         {
-            AssetRenderWareModel model when model.IsCollisionModel => new InternalCollModelEditor(model, ae),
-            AssetRenderWareModel model => new InternalModelEditor(model, ae),
-            AssetFLY fly => new InternalFlyEditor(fly, ae),
-            AssetRWTX rwtx => new InternalTextureEditor(rwtx, ae),
-            AssetSound sound => new InternalSoundEditor(sound, ae),
-            AssetTEXT text => new InternalTextEditor(text, ae),
-            _ => new InternalAssetEditor(asset, ae),
-        };
+            return host.LegacyAsset switch
+            {
+                AssetRenderWareModel model when model.IsCollisionModel => new InternalCollModelEditor(model, ae),
+                AssetRenderWareModel model => new InternalModelEditor(model, ae),
+                AssetFLY fly => new InternalFlyEditor(fly, ae),
+                AssetRWTX rwtx => new InternalTextureEditor(rwtx, ae),
+                AssetSound sound => new InternalSoundEditor(sound, ae),
+                AssetTEXT text => new InternalTextEditor(text, ae),
+                _ => new InternalAssetEditor(host, ae),
+            };
+        }
+
+        return new InternalAssetEditor(host, ae);
+    }
+
+    private static AssetHost ResolveHostForAsset(Asset asset)
+    {
+        var ae = Program.ArchiveManager?.ArchiveEditorContainingAsset(asset);
+        if (ae?.archive != null && ae.archive.TryGetHost(asset.assetID, out var existingHost) && ReferenceEquals(existingHost.LegacyAsset, asset))
+            return existingHost;
+
+        return AssetHost.FromLegacy(asset, ae?.archive?.Platform ?? Platform.GameCube, asset.alignment);
+    }
+
+    private static bool MatchesHost(InternalEditor editor, AssetHost host)
+    {
+        var editorHost = editor.GetAssetHost();
+        if (ReferenceEquals(editorHost, host))
+            return true;
+        if (host.LegacyAsset != null && ReferenceEquals(editor.GetAsset(), host.LegacyAsset))
+            return true;
+        if (host.EvilHopAsset != null && ReferenceEquals(editorHost?.EvilHopAsset, host.EvilHopAsset))
+            return true;
+        return false;
     }
 
     public void CloseEditor(InternalEditor editor)
@@ -153,8 +211,11 @@ public class AssetEditorManager
 
     public void CloseEditor(Asset asset)
     {
+        if (asset == null)
+            return;
+
         for (int i = internalEditors.Count - 1; i >= 0; i--)
-            if (internalEditors[i].GetAsset() == asset)
+            if (ReferenceEquals(internalEditors[i].GetAsset(), asset))
                 internalEditors[i].Close();
         for (int i = multiInternalEditors.Count - 1; i >= 0; i--)
         {
@@ -167,12 +228,37 @@ public class AssetEditorManager
         }
     }
 
+    public void CloseEditor(AssetHost host)
+    {
+        if (host == null)
+            return;
+
+        for (int i = internalEditors.Count - 1; i >= 0; i--)
+            if (MatchesHost(internalEditors[i], host))
+                internalEditors[i].Close();
+        for (int i = multiInternalEditors.Count - 1; i >= 0; i--)
+        {
+            var multiEditor = multiInternalEditors[i];
+            if (multiEditor.AssetIDs.Contains(host.AssetID))
+            {
+                multiEditor.Close();
+                multiInternalEditors.Remove(multiEditor);
+            }
+        }
+    }
+
     public void OpenMultiAssetEditor(IEnumerable<Asset> list, System.Drawing.Point? location)
     {
-        foreach (var asset in list)
-            CloseEditor(asset);
+        OpenMultiAssetEditor(list.Select(ResolveHostForAsset), location);
+    }
 
-        var editor = new InternalMultiAssetEditor([.. list]);
+    public void OpenMultiAssetEditor(IEnumerable<AssetHost> list, System.Drawing.Point? location)
+    {
+        var hosts = list as IList<AssetHost> ?? list.ToList();
+        foreach (var host in hosts)
+            CloseEditor(host);
+
+        var editor = new InternalMultiAssetEditor([.. hosts]);
         if (location.HasValue)
         {
             editor.StartPosition = FormStartPosition.Manual;
@@ -191,12 +277,18 @@ public class AssetEditorManager
 
     public void OpenAutoDockedEditors(IEnumerable<Asset> assets, ArchiveEditor archive)
     {
-        if (!AutoDockSelectedAssetEditors || !assets.Any(InternalEditor.CanDockAssetEditor))
+        OpenAutoDockedEditors(assets.Select(ResolveHostForAsset), archive);
+    }
+
+    public void OpenAutoDockedEditors(IEnumerable<AssetHost> hosts, ArchiveEditor archive)
+    {
+        var hostList = hosts as IList<AssetHost> ?? hosts.ToList();
+        if (!AutoDockSelectedAssetEditors || !hostList.Any(InternalEditor.CanDockAssetEditor))
             return;
 
-        Program.MainForm.ClearDockedAssetEditors(except: assets);
-        OpenAssetEditors(assets, true, forceDock: true);
-        foreach (var item in internalEditors.Where(ie => assets.Any(u => u.assetID == ie.GetAssetID())))
+        Program.MainForm.ClearDockedAssetEditors(except: hostList);
+        OpenAssetEditors(hostList, true, forceDock: true);
+        foreach (var item in internalEditors.Where(ie => hostList.Any(u => u.AssetID == ie.GetAssetID())))
         {
             Program.MainForm.SelectDockedTab(item);
             item.Activate();

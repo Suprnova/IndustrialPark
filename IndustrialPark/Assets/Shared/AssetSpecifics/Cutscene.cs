@@ -1,6 +1,5 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.ComponentModel;
-using System.Drawing.Design;
 
 namespace IndustrialPark.Assets
 {
@@ -161,7 +160,6 @@ namespace IndustrialPark.Assets
         protected abstract byte[] GetData();
         protected abstract void SetData(byte[] data);
 
-        [Editor(typeof(ByteArrayEditor), typeof(UITypeEditor))]
         public string ExportData
         {
             get
@@ -173,7 +171,6 @@ namespace IndustrialPark.Assets
             set { }
         }
 
-        [Editor(typeof(ByteArrayEditor), typeof(UITypeEditor))]
         public string ImportData
         {
             get

@@ -12,36 +12,81 @@ public abstract class InternalEditor : OwnerFocusForm
     public static bool EnableAssetToolButtons = false;
 
     protected readonly ArchiveEditor archiveEditor;
+    protected AssetHost assetHost;
     protected Asset asset;
 
     public bool IsDocked = false;
-    public bool CanBeDocked => CanDockAssetEditor(asset);
+    public bool CanBeDocked => CanDockAssetEditor(assetHost);
     public static bool CanDockAssetEditor(Asset asset) => asset is not (AssetSound or AssetRenderWareModel);
+    public static bool CanDockAssetEditor(AssetHost host) => host?.LegacyAsset is not (AssetSound or AssetRenderWareModel);
 
-    public InternalEditor(Asset asset, ArchiveEditor archiveEditor)
+    public InternalEditor(AssetHost assetHost, ArchiveEditor archiveEditor)
     {
-        this.asset = asset;
+        this.assetHost = assetHost ?? throw new ArgumentNullException(nameof(assetHost));
+        this.asset = assetHost.LegacyAsset;
         this.archiveEditor = archiveEditor;
 
-        asset.PropertyChanged += RefreshPropertyGridDelegate;
+        SubscribeAssetChanged();
     }
 
-    public Asset GetAsset() => asset;
-    public uint GetAssetID() => asset.assetID;
-    public bool IsForArchive(Archive archive) => ReferenceEquals(archiveEditor.archive, archive);
-
-    public virtual void SetAsset(Asset newAsset)
+    public InternalEditor(Asset asset, ArchiveEditor archiveEditor)
+        : this(ResolveAssetHost(asset, archiveEditor), archiveEditor)
     {
-        if (asset.assetID != newAsset.assetID || asset.assetType != newAsset.assetType)
+    }
+
+    protected static AssetHost ResolveAssetHost(Asset asset, ArchiveEditor archiveEditor)
+    {
+        ArgumentNullException.ThrowIfNull(asset);
+        if (archiveEditor?.archive != null &&
+            archiveEditor.archive.TryGetHost(asset.assetID, out var existingHost) &&
+            ReferenceEquals(existingHost.LegacyAsset, asset))
+        {
+            return existingHost;
+        }
+
+        return AssetHost.FromLegacy(asset, archiveEditor?.archive?.Platform ?? Platform.GameCube, asset.alignment);
+    }
+
+    public AssetHost GetAssetHost() => assetHost;
+    public Asset GetAsset() => asset;
+    public uint GetAssetID() => assetHost.AssetID;
+    public bool IsForArchive(Archive archive) => ReferenceEquals(archiveEditor?.archive, archive);
+
+    public virtual void SetAsset(AssetHost newHost)
+    {
+        ArgumentNullException.ThrowIfNull(newHost);
+        if (assetHost.AssetID != newHost.AssetID || assetHost.AssetType != newHost.AssetType)
             throw new ArgumentException("Cannot change the asset identity or type of an InternalEditor.");
 
-        asset.PropertyChanged -= RefreshPropertyGridDelegate;
-        asset = newAsset;
-        asset.PropertyChanged += RefreshPropertyGridDelegate;
-        Text = newAsset.assetName;
+        UnsubscribeAssetChanged();
+        assetHost = newHost;
+        asset = newHost.LegacyAsset;
+        SubscribeAssetChanged();
+        Text = newHost.AssetName;
         OnAssetReplaced();
         if (IsHandleCreated)
             RefreshPropertyGrid();
+    }
+
+    public virtual void SetAsset(Asset newAsset)
+    {
+        SetAsset(ResolveAssetHost(newAsset, archiveEditor));
+    }
+
+    private void SubscribeAssetChanged()
+    {
+        if (asset != null)
+            asset.PropertyChanged += RefreshPropertyGridDelegate;
+        else if (assetHost != null)
+            assetHost.AssetPropertyChanged += RefreshPropertyGridDelegate;
+    }
+
+    private void UnsubscribeAssetChanged()
+    {
+        if (asset != null)
+            asset.PropertyChanged -= RefreshPropertyGridDelegate;
+        else if (assetHost != null)
+            assetHost.AssetPropertyChanged -= RefreshPropertyGridDelegate;
     }
 
     protected virtual void OnAssetReplaced()
@@ -56,7 +101,7 @@ public abstract class InternalEditor : OwnerFocusForm
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        asset.PropertyChanged -= RefreshPropertyGridDelegate;
+        UnsubscribeAssetChanged();
         base.OnFormClosing(e);
     }
 
@@ -125,9 +170,13 @@ public abstract class InternalEditor : OwnerFocusForm
     public void OpenWikiPage()
     {
         // todo: add more options of wiki pages
-        var code = asset.assetType.GetCode();
-        if (asset.assetType == AssetType.Dynamic)
-            code += $"/{asset.TypeString}";
+        var code = assetHost.AssetType.GetCode();
+        if (assetHost.AssetType == AssetType.Dynamic)
+        {
+            var typeString = asset?.TypeString ?? assetHost.AssetKind.DynamicKind?.ToString();
+            if (!string.IsNullOrEmpty(typeString))
+                code += $"/{typeString}";
+        }
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo() { FileName = AboutBox.WikiLink + code, UseShellExecute = true });
     }
 
@@ -143,7 +192,7 @@ public abstract class InternalEditor : OwnerFocusForm
 
     protected void editHeaderToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (archiveEditor.EditHeader(asset) is Asset newAsset)
+        if (asset != null && archiveEditor.EditHeader(asset) is Asset newAsset)
             Program.EditorManager.OpenAssetEditor(newAsset, MousePosition);
     }
 
@@ -155,12 +204,16 @@ public abstract class InternalEditor : OwnerFocusForm
 
     protected void copyToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (asset == null)
+            return;
         var clipboard = AssetService.AssetsToClipboard([asset], archiveEditor.archive.Platform, archiveEditor.archive.GetSoundData);
         Clipboard.SetText(JsonConvert.SerializeObject(clipboard, Formatting.None));
     }
 
     protected void copyHierarchyToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (asset == null)
+            return;
         List<Asset> assets = [asset];
         assets = [.. AssetService.GetAssetsAndHierarchy(assets)];
         var clipboard = AssetService.AssetsToClipboard(assets, archiveEditor.archive.Platform, archiveEditor.archive.GetSoundData);
@@ -169,11 +222,11 @@ public abstract class InternalEditor : OwnerFocusForm
 
     protected void removeToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        var result = MessageBox.Show($"Are you sure you want to delete asset [{asset.assetID:X8}] {asset.assetName} ({AssetTypeContainer.AssetTypeToString(asset.assetType)})?", "Confirm asset removal", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+        var result = MessageBox.Show($"Are you sure you want to delete asset [{assetHost.AssetID:X8}] {assetHost.AssetName} ({AssetTypeContainer.AssetTypeToString(assetHost.AssetType)})?", "Confirm asset removal", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
         if (result == DialogResult.Yes)
         {
             archiveEditor.BeginTransaction();
-            archiveEditor.RemoveAssets([asset.assetID]);
+            archiveEditor.RemoveAssets([assetHost.AssetID]);
             archiveEditor.EndTransaction();
         }
     }

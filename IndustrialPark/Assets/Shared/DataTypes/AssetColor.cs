@@ -1,12 +1,11 @@
-﻿using IndustrialPark.Assets.Colors;
+using IndustrialPark.Assets.Colors;
 using SharpDX;
 using System;
 using System.ComponentModel;
-using System.Drawing.Design;
 
 namespace IndustrialPark.Assets.Colors
 {
-    [TypeConverter(typeof(AssetColorTypeConverter)), Editor(typeof(AssetColorEditor), typeof(UITypeEditor)), Description("Hex Color (RRGGBBAA)")]
+    [TypeConverter(typeof(AssetColorTypeConverter)), Description("Hex Color (RRGGBBAA)")]
     public class AssetColor
     {
         public byte R { get; set; }

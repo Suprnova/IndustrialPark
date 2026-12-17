@@ -25,6 +25,9 @@ public class AssetReferencePropertyGrid : PropertyGrid
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public IArchiveContext ArchiveContext { get; set; }
 
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public ILinkContextProvider LinkContextProvider { get; set; }
+
     public AssetReferencePropertyGrid()
     {
         AssetMetadataRegistration.EnsureRegistered();
@@ -39,6 +42,8 @@ public class AssetReferencePropertyGrid : PropertyGrid
             return LinkEditorService ?? AssetServices.LinkEditorService;
         if (service == typeof(IArchiveContext))
             return ArchiveContext ?? AssetServices.ArchiveContext;
+        if (service == typeof(ILinkContextProvider))
+            return LinkContextProvider;
         return null;
     }
 
