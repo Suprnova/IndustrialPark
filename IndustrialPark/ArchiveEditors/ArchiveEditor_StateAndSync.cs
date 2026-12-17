@@ -19,9 +19,12 @@ public partial class ArchiveEditor
     internal event Action<ArchiveRefreshKind> ArchiveStateChanged;
 
     private bool suppressAssetPropertyChanged = false;
+    private readonly Dictionary<AssetHost, Action> hostPropertySubscriptions = new(ReferenceEqualityComparer.Instance);
 
     private void ArchiveSubscriptions()
     {
+        ClearHostPropertySubscriptions(hostPropertySubscriptions);
+
         var initialAutocomplete = new AutoCompleteStringCollection();
         initialAutocomplete.AddRange(archive.Hosts.Select(h => h.AssetName).ToArray());
         textBoxFindAsset.AutoCompleteCustomSource = initialAutocomplete;
@@ -45,11 +48,12 @@ public partial class ArchiveEditor
             RunOnUiThreadIfNeeded(() => Program.EditorManager?.TryRebindAssetEditor(archive, host));
             historyManager.AddAsset(host);
             RefreshReferencedTransformMatrices(host);
-            WireHostPropertyChanged(host, AssetPropertyChanged);
+            TrackHostPropertySubscription(hostPropertySubscriptions, host, AssetPropertyChanged);
         });
 
         archive.Subscriber.SubscribeToHostRemoved((host, _) =>
         {
+            UntrackHostPropertySubscription(hostPropertySubscriptions, host);
             NotifyArchiveStateChanged(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus, host.AssetID, false, host.AssetName);
             selectionManager.Unselect(host);
             historyManager.RemoveAsset(host.AssetID);
@@ -60,7 +64,7 @@ public partial class ArchiveEditor
         });
 
         foreach (var host in archive.Hosts)
-            WireHostPropertyChanged(host, AssetPropertyChanged);
+            TrackHostPropertySubscription(hostPropertySubscriptions, host, AssetPropertyChanged);
 
         TransactionBegin = null;
         TransactionEnd = null;
@@ -206,6 +210,46 @@ public partial class ArchiveEditor
 
         host.AssetPropertyChanged += handler;
         return () => host.AssetPropertyChanged -= handler;
+    }
+
+    internal static void TrackHostPropertySubscription(
+        Dictionary<AssetHost, Action> subscriptions,
+        AssetHost host,
+        Action<AssetHost, bool> onChanged)
+    {
+        if (subscriptions == null || host == null || onChanged == null)
+            return;
+
+        if (subscriptions.TryGetValue(host, out var existingUnsubscribe))
+            existingUnsubscribe?.Invoke();
+
+        var unsubscribe = WireHostPropertyChanged(host, onChanged);
+        if (unsubscribe != null)
+            subscriptions[host] = unsubscribe;
+    }
+
+    internal static bool UntrackHostPropertySubscription(
+        Dictionary<AssetHost, Action> subscriptions,
+        AssetHost host)
+    {
+        if (subscriptions == null || host == null)
+            return false;
+
+        if (!subscriptions.Remove(host, out var unsubscribe))
+            return false;
+
+        unsubscribe?.Invoke();
+        return true;
+    }
+
+    internal static void ClearHostPropertySubscriptions(Dictionary<AssetHost, Action> subscriptions)
+    {
+        if (subscriptions == null || subscriptions.Count == 0)
+            return;
+
+        foreach (var unsubscribe in subscriptions.Values)
+            unsubscribe?.Invoke();
+        subscriptions.Clear();
     }
 
     public void AssetPropertyChanged(Asset asset, bool hard)

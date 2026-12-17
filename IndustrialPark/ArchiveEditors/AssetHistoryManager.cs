@@ -19,7 +19,11 @@ public class AssetHistoryManager : IDisposable
         this.undoBuffer = undoBuffer ?? Program.UndoBuffer;
         history = new Dictionary<uint, byte[]>();
         if (this.undoBuffer != null)
+        {
             this.undoBuffer.ActionAdded += UndoBuffer_ActionAdded;
+            this.undoBuffer.ActionUndone += UndoBuffer_ActionUndone;
+            this.undoBuffer.ActionRedone += UndoBuffer_ActionRedone;
+        }
     }
 
     public void AddAsset(Asset asset)
@@ -90,21 +94,83 @@ public class AssetHistoryManager : IDisposable
 
     private void UndoBuffer_ActionAdded(MultiAction action)
     {
-        if (action.archiveEditor != null && action.archiveEditor.archive != archive)
+        ApplyForwardAction(action);
+    }
+
+    private void UndoBuffer_ActionRedone(MultiAction action)
+    {
+        ApplyForwardAction(action);
+    }
+
+    private void UndoBuffer_ActionUndone(MultiAction action)
+    {
+        if (action == null)
+            return;
+
+        if (action.archiveEditor != null && !ReferenceEquals(action.archiveEditor.archive, archive))
+            return;
+
+        var actions = action.GetActions;
+        for (int i = actions.Count - 1; i >= 0; i--)
+        {
+            var a = actions[i];
+            if (a is AssetAddedAction add && MatchesArchive(add))
+            {
+                if (add.AssetRemoved)
+                    history[add.AssetID] = add.AssetData;
+                else
+                    history.Remove(add.AssetID);
+            }
+            else if (a is AssetDataSwappedAction s && MatchesArchive(s))
+            {
+                if (history.ContainsKey(s.AssetID) || (archive != null && archive.ContainsAsset(s.AssetID)))
+                    history[s.AssetID] = s.PreviousData;
+            }
+        }
+    }
+
+    private void ApplyForwardAction(MultiAction action)
+    {
+        if (action == null)
+            return;
+
+        if (action.archiveEditor != null && !ReferenceEquals(action.archiveEditor.archive, archive))
             return;
 
         foreach (var a in action.GetActions)
         {
-            if (a is AssetAddedAction add && history.ContainsKey(add.AssetID))
-                history[add.AssetID] = add.AssetData;
-            if (a is AssetDataSwappedAction s && history.ContainsKey(s.AssetID))
-                history[s.AssetID] = s.NewData;
+            if (a is AssetAddedAction add && MatchesArchive(add))
+            {
+                if (add.AssetRemoved)
+                    history.Remove(add.AssetID);
+                else
+                    history[add.AssetID] = add.AssetData;
+            }
+            else if (a is AssetDataSwappedAction s && MatchesArchive(s))
+            {
+                if (history.ContainsKey(s.AssetID) || (archive != null && archive.ContainsAsset(s.AssetID)))
+                    history[s.AssetID] = s.NewData;
+            }
         }
     }
+
+    private bool MatchesArchive(AssetAddedAction action) =>
+        archive != null
+            ? archive.OwnsRepository(action.TargetRepository)
+            : history.ContainsKey(action.AssetID);
+
+    private bool MatchesArchive(AssetDataSwappedAction action) =>
+        archive != null
+            ? ReferenceEquals(action.TargetArchive, archive)
+            : history.ContainsKey(action.AssetID);
 
     public void Dispose()
     {
         if (undoBuffer != null)
+        {
             undoBuffer.ActionAdded -= UndoBuffer_ActionAdded;
+            undoBuffer.ActionUndone -= UndoBuffer_ActionUndone;
+            undoBuffer.ActionRedone -= UndoBuffer_ActionRedone;
+        }
     }
 }

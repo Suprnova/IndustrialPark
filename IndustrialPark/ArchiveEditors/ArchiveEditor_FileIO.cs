@@ -444,6 +444,7 @@ public partial class ArchiveEditor
 
         refreshCoordinator.ClearPending();
         textBoxFindAsset.AutoCompleteCustomSource.Clear();
+        ClearHostPropertySubscriptions(hostPropertySubscriptions);
 
         Program.UndoBuffer.RemoveActionsOfArchive(this);
 

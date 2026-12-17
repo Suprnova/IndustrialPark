@@ -54,6 +54,22 @@ public class MultiAction : IReversibleAction
 
     public List<IReversibleAction> GetActions => [.. actions];
 
+    public long EstimateSerializedBytes()
+    {
+        long total = 0;
+        foreach (var action in actions)
+        {
+            total += action switch
+            {
+                AssetDataSwappedAction swap => (swap.PreviousData?.LongLength ?? 0) + (swap.NewData?.LongLength ?? 0),
+                AssetAddedAction added => added.AssetData?.LongLength ?? 0,
+                MultiAction nested => nested.EstimateSerializedBytes(),
+                _ => 0
+            };
+        }
+        return total;
+    }
+
     public void ConsolidateActions()
     {
         actions = ConsolidateActions(archiveEditor?.archive, actions);
