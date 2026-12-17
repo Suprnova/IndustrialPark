@@ -26,6 +26,9 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private readonly System.Drawing.Color defaultColor;
     private readonly AsyncOperationRunner operationRunner = new();
     private readonly ArchiveIoCoordinator ioCoordinator;
+    private readonly AsyncProgressOperationHost asyncOperationHost;
+    private readonly AssetListController assetListController = new();
+    private readonly AssetClipboardAndTemplateCoordinator clipboardAndTemplateCoordinator;
     private readonly ArchiveEditorDockingController dockingController = new();
     private readonly ArchiveRefreshCoordinator refreshCoordinator;
     private bool programIsChangingStuff = false;
@@ -109,6 +112,21 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             },
             createProgressSession: (title, cancellable) => new WinFormsProgressSession(this, title, cancellable),
             sharedRunner: operationRunner);
+        asyncOperationHost = new AsyncProgressOperationHost(
+            setUiEnabled: enabled =>
+            {
+                if (!IsDisposed)
+                    Enabled = enabled;
+            },
+            createProgressBar: (title, cancellable) => new WinFormsProgressBarAdapter(this, title, cancellable),
+            sharedRunner: operationRunner,
+            isExternalBusy: () => ioCoordinator.IsRunning);
+        clipboardAndTemplateCoordinator = new AssetClipboardAndTemplateCoordinator(
+            getClipboardText: Clipboard.GetText,
+            setClipboardText: Clipboard.SetText,
+            readFileText: File.ReadAllText,
+            getUserTemplatesFolder: () => UserTemplateManager.UserTemplatesFolder,
+            getCurrentUserTemplate: () => Program.MainForm.CurrentUserTemplate);
         refreshCoordinator = new ArchiveRefreshCoordinator(
             action => BeginInvoke(action),
             () => !IsDisposed && IsHandleCreated,
@@ -493,7 +511,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private async void importHIPArchiveToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (ioCoordinator.IsRunning || archive == null)
+        if (asyncOperationHost.IsRunning || archive == null)
             return;
 
         using OpenFileDialog openFile = new OpenFileDialog()
@@ -515,7 +533,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             }
         }
 
-        ArchiveIoOutcome<List<AssetKind>> inspectOutcome = await ioCoordinator.RunAsync(
+        AsyncOperationOutcome<List<AssetKind>> inspectOutcome = await asyncOperationHost.RunWithProgressAsync(
             "Inspecting Archives",
             (progress, ct) =>
             {
@@ -547,10 +565,10 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
         bool overwrite = overwriteAssetsOnImportToolStripMenuItem.Checked;
         BeginTransaction();
-        ArchiveIoOutcome<bool> importOutcome;
+        AsyncOperationOutcome<bool> importOutcome;
         try
         {
-            importOutcome = await ioCoordinator.RunAsync(
+            importOutcome = await asyncOperationHost.RunWithProgressAsync(
                 "Importing Archives",
                 (progress, ct) =>
                 {
@@ -605,11 +623,10 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private async void importTexturesToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (operationRunner.IsRunning)
+        if (asyncOperationHost.IsRunning || archive == null)
             return;
 
-        Enabled = false;
-        try
+        await asyncOperationHost.RunGuardedAsync(async () =>
         {
             var (records, overwrite) = await ImportTextures.GetAssetsAsync(archive.Game, archive.Platform, this);
 
@@ -633,17 +650,12 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
                 if (newLayerCreated)
                     MessageBox.Show("Since your previously selected layer was not a texture layer, a new texture layer was created for the imported textures.", "New Layer Created", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
-        }
-        finally
-        {
-            if (!IsDisposed)
-                Enabled = true;
-        }
+        });
     }
 
     private async void exportAllTexturesToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (operationRunner.IsRunning)
+        if (asyncOperationHost.IsRunning)
             return;
 
         using var saveFileDialog = new FolderBrowserDialog();
@@ -653,33 +665,18 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         var textures = archive.Assets.OfType<AssetRWTX>().ToList();
         string outputFolder = saveFileDialog.SelectedPath;
 
-        Enabled = false;
-        using var progressBar = new ProgressBar("Export All Textures", cancellable: true);
-        progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
-        progressBar.ReportProgress(OperationProgress.Create(0, textures.Count, "Exporting textures..."));
-        progressBar.Show(this);
-
-        try
-        {
-            await operationRunner.RunAsync((progress, ct) =>
+        AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
+            "Export All Textures",
+            (progress, ct) =>
             {
                 TextureConverter.ExportTexturesAsPng(textures, outputFolder, progress, ct);
                 return Task.CompletedTask;
-            }, progressBar.CreateProgress());
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show($"Error exporting textures: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
-        finally
-        {
-            progressBar.Close();
-            if (!IsDisposed)
-                Enabled = true;
-        }
+            },
+            cancellable: true,
+            initialProgress: OperationProgress.Create(0, textures.Count, "Exporting textures..."));
+
+        if (outcome.Error != null && !IsDisposed)
+            MessageBox.Show($"Error exporting textures: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
     private async void exportTxdToolStripMenuItem_Click(object sender, EventArgs e)
@@ -714,7 +711,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private async void exportAllWavToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (operationRunner.IsRunning)
+        if (asyncOperationHost.IsRunning)
             return;
 
         if (!archive.ContainsAssetWithType(AssetType.Sound) && !archive.ContainsAssetWithType(AssetType.StreamingSound))
@@ -733,16 +730,10 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             .ToList();
         string outputFolder = saveFileDialog.SelectedPath;
 
-        Enabled = false;
-        using var progressBar = new ProgressBar("Export All (Wav)", cancellable: true);
-        progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
-        progressBar.ReportProgress(OperationProgress.Create(0, soundsToExport.Count, "Exporting sounds..."));
-        progressBar.Show(this);
-
         var errors = new List<string>();
-        try
-        {
-            await operationRunner.RunAsync(async (progress, ct) =>
+        AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
+            "Export All (Wav)",
+            async (progress, ct) =>
             {
                 for (int i = 0; i < soundsToExport.Count; i++)
                 {
@@ -770,24 +761,14 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
                     progress.Report(OperationProgress.Create(i + 1, soundsToExport.Count, item.assetName));
                 }
-            }, progressBar.CreateProgress());
+            },
+            cancellable: true,
+            initialProgress: OperationProgress.Create(0, soundsToExport.Count, "Exporting sounds..."));
 
-            if (errors.Count > 0 && !IsDisposed)
-                MessageBox.Show(string.Join("\n", errors), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show($"Error exporting sounds: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
-        finally
-        {
-            progressBar.Close();
-            if (!IsDisposed)
-                Enabled = true;
-        }
+        if (outcome.Error != null && !IsDisposed)
+            MessageBox.Show($"Error exporting sounds: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        else if (outcome.Succeeded && errors.Count > 0 && !IsDisposed)
+            MessageBox.Show(string.Join("\n", errors), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     private async void exportAllRawToolStripMenuItem_Click(object sender, EventArgs e)
@@ -856,11 +837,10 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private async void importModelsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (operationRunner.IsRunning)
+        if (asyncOperationHost.IsRunning || archive == null)
             return;
 
-        Enabled = false;
-        try
+        await asyncOperationHost.RunGuardedAsync(async () =>
         {
             ImportModelResult result = await ImportModel.GetImportDataAsync(archive.Game, archive.Platform, this);
 
@@ -911,12 +891,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
             SetSelectedAssets(assets);
             OnEditorUpdate();
-        }
-        finally
-        {
-            if (!IsDisposed)
-                Enabled = true;
-        }
+        });
     }
 
     private void importMultipleAssetsToolStripMenuItem_Click(object sender, EventArgs e)
@@ -941,43 +916,25 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private async void verifyArchiveToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (operationRunner.IsRunning)
+        if (asyncOperationHost.IsRunning)
             return;
 
         if (verifyResult != null)
             if (!verifyResult.IsDisposed)
                 verifyResult.Close();
 
-        Enabled = false;
-        using var progressBar = new ProgressBar("Verify Archive", cancellable: true);
-        progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
-        progressBar.ReportProgress(OperationProgress.Indeterminate("Verifying archive..."));
-        progressBar.Show(this);
+        AsyncOperationOutcome<string> outcome = await asyncOperationHost.RunWithProgressAsync(
+            "Verify Archive",
+            (progress, ct) => Task.FromResult(archive.Transformer.VerifyArchive(progress, ct)),
+            cancellable: true,
+            initialProgress: OperationProgress.Indeterminate("Verifying archive..."));
 
-        try
+        if (outcome.Error != null && !IsDisposed)
+            MessageBox.Show($"Error verifying archive: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        else if (outcome.Succeeded && !IsDisposed)
         {
-            string result = await operationRunner.RunAsync(
-                (progress, ct) => Task.FromResult(archive.Transformer.VerifyArchive(progress, ct)),
-                progressBar.CreateProgress());
-
-            if (!IsDisposed)
-            {
-                verifyResult = new ScrollableMessageBox("Verify results on " + Text, result);
-                verifyResult.Show(Program.MainForm);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show($"Error verifying archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
-        finally
-        {
-            progressBar.Close();
-            if (!IsDisposed)
-                Enabled = true;
+            verifyResult = new ScrollableMessageBox("Verify results on " + Text, outcome.Result);
+            verifyResult.Show(Program.MainForm);
         }
     }
 
@@ -1003,7 +960,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private async void BuildCollTree(object sender, EventArgs e)
     {
-        if (operationRunner.IsRunning)
+        if (asyncOperationHost.IsRunning)
             return;
 
         Enum.TryParse(((ToolStripMenuItem)sender).Tag.ToString(), out CollTreeVersion collVer);
@@ -1012,82 +969,74 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             .Select(m => (Asset: m, Name: m.assetName, Data: m.Data, Game: m.game, IsNativeData: m.IsNativeData))
             .ToList();
 
-        Enabled = false;
-        using var progressBar = new ProgressBar("Building Collision PLG...", cancellable: true);
-        progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
-        progressBar.ReportProgress(OperationProgress.Create(0, models.Count, "Building collision trees..."));
-        progressBar.Show(this);
+        AsyncOperationOutcome<(List<(AssetMODL Asset, byte[] Data)> BuiltResults, List<string> Skipped)> outcome =
+            await asyncOperationHost.RunWithProgressAsync(
+                "Building Collision PLG...",
+                (progress, ct) =>
+                {
+                    var results = new List<(AssetMODL Asset, byte[] Data)>(models.Count);
+                    var skippedModels = new List<string>();
 
-        try
+                    for (int i = 0; i < models.Count; i++)
+                    {
+                        ct.ThrowIfCancellationRequested();
+
+                        var item = models[i];
+                        progress.Report(OperationProgress.Create(i, models.Count, item.Name));
+
+                        try
+                        {
+                            var (newData, _) = AssetRenderWareModel.BuildCollisionTreeData(item.Data, item.Game, item.IsNativeData, collVer, ct);
+                            results.Add((item.Asset, newData));
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (NotSupportedException)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            skippedModels.Add($"{item.Name} | Reason: {ex.Message}");
+                        }
+
+                        progress.Report(OperationProgress.Create(i + 1, models.Count, item.Name));
+                    }
+
+                    return Task.FromResult((results, skippedModels));
+                },
+                cancellable: true,
+                initialProgress: OperationProgress.Create(0, models.Count, "Building collision trees..."));
+
+        if (outcome.Error is NotSupportedException notSupportedEx && !IsDisposed)
         {
-            var (builtResults, skipped) = await operationRunner.RunAsync((progress, ct) =>
+            MessageBox.Show(notSupportedEx.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+            return;
+        }
+
+        if (outcome.Error != null && !IsDisposed)
+        {
+            MessageBox.Show($"Error building collision tree: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        if (outcome.Succeeded && !IsDisposed && archive != null)
+        {
+            var (builtResults, skipped) = outcome.Result;
+            using (BeginTransactionScope())
             {
-                var results = new List<(AssetMODL Asset, byte[] Data)>(models.Count);
-                var skippedModels = new List<string>();
-
-                for (int i = 0; i < models.Count; i++)
+                foreach (var (asset, newData) in builtResults)
                 {
-                    ct.ThrowIfCancellationRequested();
-
-                    var item = models[i];
-                    progress.Report(OperationProgress.Create(i, models.Count, item.Name));
-
-                    try
-                    {
-                        var (newData, _) = AssetRenderWareModel.BuildCollisionTreeData(item.Data, item.Game, item.IsNativeData, collVer, ct);
-                        results.Add((item.Asset, newData));
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        throw;
-                    }
-                    catch (NotSupportedException)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex)
-                    {
-                        skippedModels.Add($"{item.Name} | Reason: {ex.Message}");
-                    }
-
-                    progress.Report(OperationProgress.Create(i + 1, models.Count, item.Name));
+                    asset.Data = newData;
+                    asset.InvokePropertyChanged(false);
                 }
-
-                return Task.FromResult((results, skippedModels));
-            }, progressBar.CreateProgress());
-
-            if (!IsDisposed && archive != null)
-            {
-                using (BeginTransactionScope())
-                {
-                    foreach (var (asset, newData) in builtResults)
-                    {
-                        asset.Data = newData;
-                        asset.InvokePropertyChanged(false);
-                    }
-                }
-
-                PopulateAssetListAndComboBox();
-                if (skipped.Any())
-                    MessageBox.Show($"Following models were skipped:\n{string.Join("\n", skipped)}", $"{skipped.Count} models skipped", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
             }
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (NotSupportedException ex)
-        {
-            MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show($"Error building collision tree: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
-        finally
-        {
-            progressBar.Close();
-            if (!IsDisposed)
-                Enabled = true;
+
+            PopulateAssetListAndComboBox();
+            if (skipped.Any())
+                MessageBox.Show($"Following models were skipped:\n{string.Join("\n", skipped)}", $"{skipped.Count} models skipped", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
         }
     }
 
@@ -1245,47 +1194,27 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (archive == null)
             return;
 
-        string query = textBoxFindAsset.Text;
-        if (query.Length == 0)
+        AssetSearchResult searchResult = AssetListController.FilterAssets(
+            textBoxFindAsset.Text,
+            archive.Assets,
+            archive.ContainsAsset,
+            archive.GetAsset,
+            GetAssetTypeDisplayName);
+
+        if (searchResult.IsEmptyQuery)
         {
             textBoxFindAsset.BackColor = defaultColor;
             PopulateAssetList();
             return;
         }
 
-        uint assetID = 0;
-        try
-        {
-            textBoxFindAsset.BackColor = defaultColor;
-            assetID = HexUIntTypeConverter.AssetIDFromString(query);
-        }
-        catch
-        {
-            textBoxFindAsset.BackColor = System.Drawing.Color.Red;
-        }
-
-        var assets = new List<Asset>();
-        bool foundAssetID = false;
-
-        foreach (Asset a in archive.Assets)
-        {
-            if (a.assetName.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
-                GetAssetTypeDisplayName(a.assetType).Contains(query, StringComparison.CurrentCultureIgnoreCase))
-            {
-                assets.Add(a);
-                if (assetID != 0 && a.assetID == assetID)
-                    foundAssetID = true;
-            }
-        }
-
-        if (assetID != 0 && !foundAssetID && archive.ContainsAsset(assetID))
-            assets.Add(archive.GetAsset(assetID));
+        textBoxFindAsset.BackColor = searchResult.HasInvalidAssetId ? System.Drawing.Color.Red : defaultColor;
 
         bool prevChanging = programIsChangingStuff;
         programIsChangingStuff = true;
         try
         {
-            if (!archive.AutoLayers && assets.Count != 0)
+            if (!archive.AutoLayers && searchResult.Assets.Count != 0)
                 comboBoxLayers.SelectedIndex = -1;
 
             if (comboBoxAssetTypes.Items.Count > 0)
@@ -1296,7 +1225,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             programIsChangingStuff = prevChanging;
         }
 
-        PopulateAssetList(null, assets);
+        PopulateAssetList(null, searchResult.Assets);
     }
 
     private void checkBoxTemplateFocus_Click(object sender, EventArgs e)
@@ -1370,7 +1299,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (selectionManager.SelectedAssetCount == 0)
             return;
 
-        var duplicated = AssetService.DuplicateAssets(
+        var duplicated = clipboardAndTemplateCoordinator.PrepareDuplicateAssets(
             selectionManager.SelectedAssets,
             archive.Platform,
             archive.GetLayerFromAssetID,
@@ -1391,14 +1320,11 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (!HasSelectedAssets)
             return;
 
-        var assets = selectionManager.SelectedAssets.ToList();
-
-        if (PressedKeys.Contains(Keys.ShiftKey))
-            assets = [.. AssetService.GetAssetsAndHierarchy(assets)];
-
-        var clipboard = AssetService.AssetsToClipboard(assets, archive.Platform, archive.GetSoundData);
-
-        Clipboard.SetText(JsonConvert.SerializeObject(clipboard, Formatting.None));
+        clipboardAndTemplateCoordinator.CopyAssetsToClipboard(
+            selectionManager.SelectedAssets,
+            PressedKeys.Contains(Keys.ShiftKey),
+            archive.Platform,
+            archive.GetSoundData);
     }
 
     private void buttonPaste_Click(object sender, EventArgs e)
@@ -1599,16 +1525,13 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private void listViewAssets_ColumnClick(object sender, ColumnClickEventArgs e)
     {
-        reverseSorting = (e.Column == prevColumn) && !reverseSorting;
+        AssetSortState sortState = assetListController.ToggleSortColumn(e.Column);
 
-        prevColumn = e.Column;
-
-        listViewAssets.ListViewItemSorter = new AssetListViewSorter(e.Column, reverseSorting);
+        listViewAssets.ListViewItemSorter = new AssetListViewSorter(sortState.Column, sortState.ReverseSorting);
         listViewAssets.Sort();
 
-        foreach (ColumnHeader col in listViewAssets.Columns)
-            col.Text = TreatColumnName(col.Text);
-        listViewAssets.Columns[prevColumn].Text = TreatColumnName(listViewAssets.Columns[prevColumn].Text) + (reverseSorting ? " ▼" : " ▲");
+        for (int i = 0; i < listViewAssets.Columns.Count; i++)
+            listViewAssets.Columns[i].Text = AssetListController.FormatColumnHeader(listViewAssets.Columns[i].Text, i == sortState.Column, sortState.ReverseSorting);
     }
 
     private void listViewAssets_MouseDown(object sender, MouseEventArgs e)
@@ -1630,7 +1553,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     {
         BeginTransaction();
         var ids = selectionManager.SelectedAssetIDs.ToList();
-        var group = (AssetGRUP)GenerateTemplateForArchive(AssetTemplate.Group, new Vector3())[0];
+        var group = (AssetGRUP)AssetFactory.GenerateTemplate(archive.Game, archive.Platform, archive.ContainsAsset, AssetTemplate.Group, position: new Vector3())[0];
         group.AddItems([.. ids]);
         archive.AddNewAsset(group, SelectedLayerIndex);
         EndTransaction();
@@ -2278,6 +2201,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     public void CloseArchiveEditor()
     {
+        asyncOperationHost.Cancel();
+        asyncOperationHost.Dispose();
         ioCoordinator.Cancel();
         ioCoordinator.Dispose();
         operationRunner.Cancel();
@@ -2564,12 +2489,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         return item;
     }
 
-    private string TreatInfo(string info)
-    {
-        if (info.Length > 50)
-            info = info.Substring(0, 47) + "...";
-        return info;
-    }
+    private string TreatInfo(string info) => AssetListController.TruncateInfo(info);
 
     public void ClearListItems(IEnumerable<uint> assetIDs)
     {
@@ -2658,36 +2578,12 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
         public int Compare(ListViewItem x, ListViewItem y)
         {
-            if (Column == 1)
-                return ((uint)x.Tag).CompareTo((uint)y.Tag);
-
-            if (Column == 4)
-            {
-                int links1 = (x.SubItems[Column].Text == "-") ? -1 : Convert.ToInt32(x.SubItems[Column].Text);
-                int links2 = (y.SubItems[Column].Text == "-") ? -1 : Convert.ToInt32(y.SubItems[Column].Text);
-                return links1.CompareTo(links2);
-            }
-
-            return x.SubItems[Column].Text.CompareTo(y.SubItems[Column].Text);
+            var left = new AssetRowSortKey((uint)x.Tag, x.SubItems[Column].Text);
+            var right = new AssetRowSortKey((uint)y.Tag, y.SubItems[Column].Text);
+            return AssetListController.CompareRows(left, right, Column, reverseSorting);
         }
 
-        public int Compare(object x, object y)
-        {
-            var comp = Compare((ListViewItem)x, (ListViewItem)y);
-            if (reverseSorting)
-                return -comp;
-            return comp;
-        }
-    }
-
-    private bool reverseSorting = false;
-    private int prevColumn = -1;
-
-    private string TreatColumnName(string name)
-    {
-        if (name.EndsWith("▲") || name.EndsWith("▼"))
-            return name.Substring(0, name.Length - 2);
-        return name;
+        public int Compare(object x, object y) => Compare((ListViewItem)x, (ListViewItem)y);
     }
 
     public static void InitializeAssetIcons()
@@ -2719,40 +2615,37 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     public void PasteAssets()
     {
-        if (!archive.AutoLayers && SelectedLayerIndex == -1)
+        PastePreparationResult result = clipboardAndTemplateCoordinator.PreparePaste(
+            archive.AutoLayers,
+            SelectedLayerIndex,
+            archive.Platform,
+            archive.Game,
+            UpdateReferencesOnCopy,
+            ReplaceAssetsOnPaste,
+            archive.ContainsAsset,
+            () =>
+            {
+                var answer = System.Windows.Forms.MessageBox.Show(this,
+                    "Some pasted assets already exist in this archive. Replace them?\n\nYes: replace existing assets.\nNo: paste copies with new names and IDs.\nCancel: cancel the paste.",
+                    "Replace Assets on Paste", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button3);
+                return answer switch
+                {
+                    DialogResult.Yes => OverwritePromptChoice.Yes,
+                    DialogResult.No => OverwritePromptChoice.No,
+                    _ => OverwritePromptChoice.Cancel,
+                };
+            });
+
+        if (result.Canceled)
+            return;
+
+        if (!result.Succeeded)
         {
-            MessageBox.Show("Please select a layer to paste your asset in!");
+            MessageBox.Show(result.ErrorMessage);
             return;
         }
 
-        List<AssetClipboard> clipboard;
-        try
-        {
-            clipboard = JsonConvert.DeserializeObject<List<AssetClipboard>>(Clipboard.GetText());
-            if (clipboard == null || clipboard.Count == 0)
-                throw new InvalidDataException("no assets found");
-            if (clipboard.Any(item => item?.AHDR == null))
-                throw new InvalidDataException("invalid asset data");
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show($"Error pasting assets from clipboard: {ex.Message}. Are you sure you have assets copied?");
-            return;
-        }
-
-        bool? replaceExisting = ReplaceAssetsOnPaste;
-        if (!replaceExisting.HasValue && clipboard.Any(item => archive.ContainsAsset(item.AHDR.assetID)))
-        {
-            var answer = System.Windows.Forms.MessageBox.Show(this,
-                "Some pasted assets already exist in this archive. Replace them?\n\nYes: replace existing assets.\nNo: paste copies with new names and IDs.\nCancel: cancel the paste.",
-                "Replace Assets on Paste", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button3);
-            if (answer == DialogResult.Cancel)
-                return;
-            replaceExisting = answer == DialogResult.Yes;
-        }
-        bool overwrite = replaceExisting.GetValueOrDefault();
-        var assets = AssetService.ClipboardToAssets(archive.Platform, archive.Game, UpdateReferencesOnCopy, overwrite, archive.ContainsAsset, false, clipboard);
-        AddMultipleAssets(assets, overwrite);
+        AddMultipleAssets(result.Assets, result.OverwriteExisting);
     }
 
     private bool ConfirmAssetTypes(IEnumerable<AssetKind> types)
@@ -2952,42 +2845,38 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private void RefreshAssetMutations(IEnumerable<uint> addedAssetIDs, IEnumerable<uint> removedAssetIDs)
     {
-        var removedIDs = removedAssetIDs.ToHashSet();
-        if (removedIDs.Count != 0)
-            ClearListItems(removedIDs);
-
         RefreshAssetTypeComboBoxIfNeeded();
 
-        var addedAssets = addedAssetIDs
-            .Distinct()
-            .Where(archive.ContainsAsset)
-            .Select(archive.GetAsset)
-            .Where(IsAssetVisibleInCurrentList)
-            .ToList();
+        var currentlyListedIds = new HashSet<uint>(listViewAssets.Items.Count);
+        foreach (ListViewItem item in listViewAssets.Items)
+            currentlyListedIds.Add((uint)item.Tag);
 
-        if (addedAssets.Count != 0)
+        AssetMutationDiff diff = AssetListController.ComputeMutationDiff(
+            addedAssetIDs,
+            removedAssetIDs,
+            currentlyListedIds,
+            archive.ContainsAsset,
+            archive.GetAsset,
+            curSelectedType,
+            archive.AutoLayers,
+            SelectedLayerIndex,
+            archive.GetLayerFromAssetID);
+
+        if (diff.RemovedIds.Count != 0)
+            ClearListItems(diff.RemovedIds);
+
+        if (diff.AssetsToAdd.Count != 0)
         {
             var selectedIDs = SelectedAssetIDs.ToHashSet();
-            AddAssetRows(addedAssets, selectedIDs);
+            AddAssetRows(diff.AssetsToAdd, selectedIDs);
         }
 
         toolStripStatusLabelSelectionCount.Text = $"{listViewAssets.SelectedItems.Count}/{listViewAssets.Items.Count} assets selected";
         SetMenuItemsEnabled();
     }
 
-    private bool IsAssetVisibleInCurrentList(Asset asset)
-    {
-        if (curSelectedType.HasValue && asset.AssetKind != curSelectedType.Value)
-            return false;
-
-        if (archive.AutoLayers)
-            return true;
-
-        if (SelectedLayerIndex == -1)
-            return false;
-
-        return archive.GetLayerFromAssetID(asset.assetID) == SelectedLayerIndex;
-    }
+    private bool IsAssetVisibleInCurrentList(Asset asset) =>
+        AssetListController.IsAssetVisible(asset, curSelectedType, archive.AutoLayers, SelectedLayerIndex, archive.GetLayerFromAssetID);
 
     private void RefreshAssetTypeComboBoxIfNeeded()
     {
@@ -2996,20 +2885,20 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             .Cast<AssetTypeContainer>()
             .Select(container => container.assetType)
             .Where(type => type.HasValue)
-            .Select(type => type.Value)
-            .ToHashSet();
+            .Select(type => type.Value);
 
-        if (expectedTypes.SetEquals(currentTypes))
+        if (!AssetListController.HasAssetTypesChanged(expectedTypes, currentTypes))
             return;
 
         var selectedType = curSelectedType;
         PopulateAssetTypeComboBox(false);
 
-        if (selectedType.HasValue && expectedTypes.Contains(selectedType.Value))
+        AssetKind? nextType = AssetListController.ResolveSelectedTypeAfterRefresh(selectedType, expectedTypes);
+        if (nextType.HasValue)
         {
             comboBoxAssetTypes.SelectedItem = comboBoxAssetTypes.Items
                 .Cast<AssetTypeContainer>()
-                .FirstOrDefault(container => container.assetType == selectedType);
+                .FirstOrDefault(container => container.assetType == nextType);
         }
         else if (selectedType.HasValue)
         {
@@ -3063,47 +2952,47 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     {
         var assetList = assets?.ToList() ?? [];
 
-        if (clearIfEmpty && (assetList.Count == 0 || assetList.Any(a => !archive.ContainsAsset(a.assetID))))
+        AssetSelectionTarget target = AssetListController.ResolveSelectionTarget(
+            assetList,
+            clearIfEmpty,
+            dontChangeType,
+            AlwaysListAllAssets,
+            curSelectedType,
+            archive.AutoLayers,
+            SelectedLayerIndex,
+            archive.ContainsAsset,
+            archive.GetLayerFromAssetID);
+
+        if (target.Action == AssetSelectionAction.ClearSelection)
         {
             listViewAssets.SelectedIndices.Clear();
             SetMenuItemsEnabled();
             return;
         }
 
-        if (assetList.Count == 0)
+        if (target.Action == AssetSelectionAction.NoOp)
             return;
 
         bool prevChanging = programIsChangingStuff;
         programIsChangingStuff = true;
         try
         {
-            AssetKind? assetType = null;
-            var first = assetList[0];
-
-            if (dontChangeType)
-                assetType = curSelectedType;
-            else if (!AlwaysListAllAssets && assetList.All(a => a.AssetKind == first.AssetKind))
-                assetType = first.AssetKind;
-
-            int layerIndex = archive.AutoLayers ? -1 : archive.GetLayerFromAssetID(first.assetID);
-            bool layerChanged = !archive.AutoLayers && layerIndex != SelectedLayerIndex;
-
-            if (!layerChanged && curSelectedType == assetType)
+            if (target.Action == AssetSelectionAction.SelectInCurrentList)
             {
                 SelectListedAssets(assetList, addMissingAssets: true);
                 return;
             }
 
-            if (layerChanged)
+            if (target.LayerChanged)
             {
-                comboBoxLayers.SelectedIndex = layerIndex;
+                comboBoxLayers.SelectedIndex = target.TargetLayerIndex;
                 ShowSelectedLayerType();
                 PopulateAssetTypeComboBox(false);
             }
 
-            comboBoxAssetTypes.SelectedItem = comboBoxAssetTypes.Items.Cast<AssetTypeContainer>().FirstOrDefault(atc => atc.assetType == assetType);
+            comboBoxAssetTypes.SelectedItem = comboBoxAssetTypes.Items.Cast<AssetTypeContainer>().FirstOrDefault(atc => atc.assetType == target.TargetType);
 
-            PopulateAssetList(assetType, null, true, assetList);
+            PopulateAssetList(target.TargetType, null, true, assetList);
             SetMenuItemsEnabled();
         }
         finally
@@ -3119,27 +3008,25 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     /// <returns>False, leaving the selection untouched, if any asset has no row in the list.</returns>
     private bool SelectListedAssets(IReadOnlyList<Asset> assets, bool addMissingAssets = false)
     {
-        var wanted = assets.Select(asset => asset.assetID).ToHashSet();
+        var listedAssetIDs = listViewAssets.Items
+            .Cast<ListViewItem>()
+            .Select(item => (uint)item.Tag)
+            .ToList();
 
-        if (addMissingAssets)
-        {
-            var listedAssetIDs = listViewAssets.Items
-                .Cast<ListViewItem>()
-                .Select(item => (uint)item.Tag)
-                .ToHashSet();
-            var missingAssets = assets.Where(asset => !listedAssetIDs.Contains(asset.assetID)).ToList();
+        ListedSelectionPlan plan = AssetListController.PlanListedSelection(
+            assets.Select(asset => asset.assetID).ToList(),
+            listedAssetIDs,
+            addMissingAssets);
 
-            if (missingAssets.Count != 0)
-                AddAssetRows(missingAssets, new HashSet<uint>());
-        }
-
-        var indices = new List<int>(wanted.Count);
-        for (int i = 0; i < listViewAssets.Items.Count; i++)
-            if (wanted.Contains((uint)listViewAssets.Items[i].Tag))
-                indices.Add(i);
-
-        if (indices.Count != wanted.Count)
+        if (!plan.AllFound)
             return false;
+
+        if (plan.MissingAssetIds.Count != 0)
+        {
+            var missingSet = plan.MissingAssetIds.ToHashSet();
+            var missingAssets = assets.Where(asset => missingSet.Contains(asset.assetID)).ToList();
+            AddAssetRows(missingAssets, new HashSet<uint>());
+        }
 
         CancelPendingSelectionUpdate();
         bool prevChanging = programIsChangingStuff;
@@ -3148,7 +3035,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         try
         {
             listViewAssets.SelectedIndices.Clear();
-            foreach (int i in indices)
+            foreach (int i in plan.SelectedRowIndices)
                 listViewAssets.SelectedIndices.Add(i);
         }
         finally
@@ -3156,7 +3043,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             listViewAssets.EndUpdate();
             programIsChangingStuff = prevChanging;
         }
-        listViewAssets.EnsureVisible(indices[0]);
+        listViewAssets.EnsureVisible(plan.SelectedRowIndices[0]);
 
         selectionManager.SetSelected(assets);
         Program.EditorManager.OpenAutoDockedEditors(assets, this);
@@ -3186,62 +3073,28 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     public List<Asset> PlaceTemplate(AssetTemplate template, Vector3 position)
     {
-        if (!archive.AutoLayers && comboBoxLayers.SelectedIndex == -1)
+        TemplatePlacementResult placement = clipboardAndTemplateCoordinator.PrepareTemplatePlacement(
+            template,
+            position,
+            archive.AutoLayers,
+            comboBoxLayers.SelectedIndex,
+            archive.Game,
+            archive.Platform,
+            archive.ContainsAsset);
+
+        if (!placement.Succeeded)
         {
-            MessageBox.Show("Please select a layer to place your asset in!");
+            if (!string.IsNullOrEmpty(placement.ErrorTitle))
+                MessageBox.Show(placement.ErrorMessage, placement.ErrorTitle, MessageBoxButtons.OK);
+            else if (!string.IsNullOrEmpty(placement.ErrorMessage))
+                MessageBox.Show(placement.ErrorMessage);
             return null;
         }
 
-        if (template == AssetTemplate.Null)
-        {
-            MessageBox.Show("Please select a template to place!", "No template selected", MessageBoxButtons.OK);
-            return null;
-        }
-
-        var assets = GenerateTemplateForArchive(template, position);
-        if (assets == null || !AddMultipleAssets(assets))
+        if (placement.Assets == null || !AddMultipleAssets(placement.Assets))
             return null;
 
-        return assets;
-    }
-
-    private List<Asset> GenerateTemplateForArchive(AssetTemplate template, Vector3 position)
-    {
-        List<Asset> assets;
-
-        if (template == AssetTemplate.Paste_Clipboard || template == AssetTemplate.User_Template)
-        {
-            List<AssetClipboard> clipboard;
-            try
-            {
-                string text = template switch
-                {
-                    AssetTemplate.Paste_Clipboard => Clipboard.GetText(),
-                    AssetTemplate.User_Template => File.ReadAllText(Path.Combine(UserTemplateManager.UserTemplatesFolder, Program.MainForm.CurrentUserTemplate)),
-                };
-                clipboard = JsonConvert.DeserializeObject<List<AssetClipboard>>(text);
-                if (clipboard == null || clipboard.Count == 0)
-                    throw new InvalidDataException("no assets found");
-            }
-            catch (Exception ex)
-            {
-                var errorMessage = template switch
-                {
-                    AssetTemplate.Paste_Clipboard => $"Error pasting assets from clipboard: {ex.Message}",
-                    AssetTemplate.User_Template => $"Error placing user template: {ex.Message}",
-                };
-                MessageBox.Show(errorMessage);
-                return null;
-            }
-
-            assets = AssetService.ClipboardToAssets(archive.Platform, archive.Game, true, false, archive.ContainsAsset, true, clipboard);
-            AssetTransformer.SetAssetPositionsPreserveRelative(assets.OfType<IPositionableAsset>(), position);
-        }
-        else
-        {
-            assets = AssetFactory.GenerateTemplate(archive.Game, archive.Platform, archive.ContainsAsset, template, position: position);
-        }
-        return assets;
+        return placement.Assets;
     }
 
     public void SetTargetedOff()
@@ -3407,7 +3260,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private async Task ImportSoundsAsync(bool raw, AssetType assetType)
     {
-        if (operationRunner.IsRunning)
+        if (asyncOperationHost.IsRunning)
             return;
 
         using OpenFileDialog openFile = new OpenFileDialog()
@@ -3427,47 +3280,102 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         Platform platform = archive.Platform;
         bool overwrite = overwriteSoundsOnImportToolStripMenuItem.Checked;
 
-        Enabled = false;
-        using var progressBar = new ProgressBar("Import Sounds", cancellable: true);
-        progressBar.CancelRequested += (_, _) => operationRunner.Cancel();
-        progressBar.ReportProgress(OperationProgress.Create(0, fileNames.Length, "Importing sounds..."));
-        progressBar.Show(this);
+        AsyncOperationOutcome<List<AssetSound>> outcome = await asyncOperationHost.RunWithProgressAsync(
+            "Import Sounds",
+            (progress, ct) => SoundService.CreateSoundsAsync(game, platform, assetType, raw, fileNames, progress, ct),
+            cancellable: true,
+            initialProgress: OperationProgress.Create(0, fileNames.Length, "Importing sounds..."));
 
-        try
+        if (outcome.Error != null && !IsDisposed)
         {
-            var sounds = await operationRunner.RunAsync(
-                (progress, ct) => SoundService.CreateSoundsAsync(game, platform, assetType, raw, fileNames, progress, ct),
-                progressBar.CreateProgress());
+            MessageBox.Show($"Error importing sounds: {outcome.Error.Message}");
+            return;
+        }
 
-            if (!IsDisposed && archive != null)
+        if (outcome.Succeeded && !IsDisposed && archive != null)
+        {
+            IEnumerable<Asset> assets;
+            using (BeginTransactionScope())
             {
-                IEnumerable<Asset> assets;
-                using (BeginTransactionScope())
-                {
-                    assets = archive.ImportSounds(sounds, overwrite);
-                }
+                assets = archive.ImportSounds(outcome.Result, overwrite);
+            }
 
-                if (assets.Any())
-                {
-                    OnEditorUpdate();
-                    comboBoxLayers.SelectedIndex = archive.GetOrCreateLayerOfType(LayerType.SRAM);
-                    SetSelectedAssets(assets);
-                }
+            if (assets.Any())
+            {
+                OnEditorUpdate();
+                comboBoxLayers.SelectedIndex = archive.GetOrCreateLayerOfType(LayerType.SRAM);
+                SetSelectedAssets(assets);
             }
         }
-        catch (OperationCanceledException)
+    }
+
+    private sealed class WinFormsProgressBarAdapter : IAsyncProgressBar
+    {
+        private readonly IWin32Window owner;
+        private readonly ProgressBar progressBar;
+        private bool closed;
+
+        public WinFormsProgressBarAdapter(IWin32Window owner, string title, bool cancellable)
         {
+            this.owner = owner;
+            progressBar = new ProgressBar(title, cancellable);
+            progressBar.CancelRequested += OnCancelRequested;
         }
-        catch (Exception e)
+
+        public event EventHandler CancelRequested;
+
+        public CancellationToken CancellationToken => progressBar.CancellationToken;
+
+        public IProgress<OperationProgress> CreateProgress() => progressBar.CreateProgress();
+
+        public void SetProgressBar(int min, int max, int step)
         {
-            MessageBox.Show($"Error importing sounds: {e.Message}");
+            if (!closed && !progressBar.IsDisposed)
+                progressBar.SetProgressBar(min, max, step);
         }
-        finally
+
+        public void PerformStep(string label = "")
         {
-            progressBar.Close();
-            if (!IsDisposed)
-                Enabled = true;
+            if (!closed && !progressBar.IsDisposed)
+                progressBar.PerformStep(label);
         }
+
+        public void ReportProgress(OperationProgress progress)
+        {
+            if (!closed && !progressBar.IsDisposed)
+                progressBar.ReportProgress(progress);
+        }
+
+        public void Show()
+        {
+            if (closed || progressBar.IsDisposed)
+                return;
+
+            if (owner is Control ownerControl && !ownerControl.IsDisposed && ownerControl.IsHandleCreated)
+                progressBar.Show(owner);
+            else
+                progressBar.Show();
+        }
+
+        public void Close()
+        {
+            if (closed)
+                return;
+
+            closed = true;
+            if (!progressBar.IsDisposed)
+                progressBar.Close();
+        }
+
+        public void Dispose()
+        {
+            progressBar.CancelRequested -= OnCancelRequested;
+            Close();
+            if (!progressBar.IsDisposed)
+                progressBar.Dispose();
+        }
+
+        private void OnCancelRequested(object sender, EventArgs e) => CancelRequested?.Invoke(this, e);
     }
 
     public void HideAssets(HashSet<Asset> assets)
