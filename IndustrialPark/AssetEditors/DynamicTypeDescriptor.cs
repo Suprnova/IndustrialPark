@@ -177,13 +177,27 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
         if (name == null)
             throw new ArgumentNullException(nameof(name));
 
-        for (int i = Properties.Count - 1; i >= 0; i--)
+        int count = Properties.Count;
+        int matchCount = 0;
+        for (int i = 0; i < count; i++)
         {
             if (Properties[i].Name == name)
-            {
-                Properties.RemoveAt(i);
-            }
+                matchCount++;
         }
+
+        if (matchCount == 0)
+            return;
+
+        var remaining = new PropertyDescriptor[count - matchCount];
+        int index = 0;
+        for (int i = 0; i < count; i++)
+        {
+            PropertyDescriptor prop = Properties[i];
+            if (prop.Name != name)
+                remaining[index++] = prop;
+        }
+
+        Properties = new PropertyDescriptorCollection(remaining);
     }
 
     public void RemovePropertiesByCategory(string name)
@@ -191,13 +205,27 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
         if (name == null)
             throw new ArgumentNullException(nameof(name));
 
-        for (int i = Properties.Count - 1; i >= 0; i--)
+        int count = Properties.Count;
+        int matchCount = 0;
+        for (int i = 0; i < count; i++)
         {
             if (Properties[i].Category == name)
-            {
-                Properties.RemoveAt(i);
-            }
+                matchCount++;
         }
+
+        if (matchCount == 0)
+            return;
+
+        var remaining = new PropertyDescriptor[count - matchCount];
+        int index = 0;
+        for (int i = 0; i < count; i++)
+        {
+            PropertyDescriptor prop = Properties[i];
+            if (prop.Category != name)
+                remaining[index++] = prop;
+        }
+
+        Properties = new PropertyDescriptorCollection(remaining);
     }
 
     public void AddProperty(PropertyDescriptor property)

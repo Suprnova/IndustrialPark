@@ -166,8 +166,14 @@ public class FlagBitmaskAndDescriptorTests
     {
         var descriptor = new DynamicTypeDescriptor(typeof(CategorizedHost));
         Assert.Equal(4, descriptor.Properties.Count);
+        Assert.NotNull(descriptor.Properties[nameof(CategorizedHost.Alpha1)]);
+        Assert.NotNull(descriptor.Properties[nameof(CategorizedHost.Alpha2)]);
+        Assert.NotNull(descriptor.Properties[nameof(CategorizedHost.Beta1)]);
+        Assert.NotNull(descriptor.Properties[nameof(CategorizedHost.Beta2)]);
 
+        PropertyDescriptorCollection beforeNoOp = descriptor.Properties;
         descriptor.RemoveProperty("DoesNotExist");
+        Assert.Same(beforeNoOp, descriptor.Properties);
         Assert.Equal(4, descriptor.Properties.Count);
 
         descriptor.RemoveProperty(nameof(CategorizedHost.Beta1));
