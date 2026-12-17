@@ -15,11 +15,19 @@ public static class ArchiveModelTransformer
         asset is AssetLODT ||
         asset is AssetFLY).Select(asset => asset.assetType).Distinct();
 
-    public static void ApplyScale(Archive archive, Vector3 factor, IEnumerable<AssetType> assetTypes = null, bool bakeEntityUnproportionalScales = true, bool bakeNpcsVilScales = false)
+    public static void ApplyScale(
+        Archive archive,
+        Vector3 factor,
+        IEnumerable<AssetType> assetTypes = null,
+        bool bakeEntityUnproportionalScales = true,
+        bool bakeNpcsVilScales = false,
+        IArchiveHost host = null)
     {
+        host ??= archive?.Host ?? ArchiveHostDefaults.Current;
+
         if (factor.X == 1f && factor.Y == 1f && factor.Z == 1f)
         {
-            MessageBox.Show("Scale not applied as the scale vector is (1, 1, 1).");
+            host.Prompts.ShowMessage("Scale not applied as the scale vector is (1, 1, 1).");
             return;
         }
 
@@ -90,12 +98,12 @@ public static class ArchiveModelTransformer
                 if (placeable is AssetNPC || placeable is AssetVIL)
                 {
                     if (bakeNpcsVilScales)
-                        placeable.Model = ApplyBakeScale(placeable.assetName, placeable.Model, factor);
+                        placeable.Model = ApplyBakeScale(placeable.assetName, placeable.Model, factor, host);
                 }
                 else if (factor.X != factor.Y || factor.X != factor.Z || factor.Y != factor.Z)
                 {
                     if (bakeEntityUnproportionalScales)
-                        placeable.Model = ApplyBakeScale(placeable.assetName, placeable.Model, factor);
+                        placeable.Model = ApplyBakeScale(placeable.assetName, placeable.Model, factor, host);
                 }
                 else
                 {
@@ -167,31 +175,33 @@ public static class ArchiveModelTransformer
         }
     }
 
-    public static uint ApplyBakeScale(string assetName, uint modelAssetId, Vector3 scale)
+    public static uint ApplyBakeScale(string assetName, uint modelAssetId, Vector3 scale, IArchiveHost host = null)
     {
+        host ??= ArchiveHostDefaults.Current;
+
         if (scale.X == 1f && scale.Y == 1f && scale.Z == 1f)
         {
-            MessageBox.Show("Bake scale not applied as the scale vector is (1, 1, 1).");
+            host.Prompts.ShowMessage("Bake scale not applied as the scale vector is (1, 1, 1).");
             return modelAssetId;
         }
 
         (Archive archive, Asset model) bsmc = (null, null);
         int count = 0;
 
-        foreach (var ae in Program.ArchiveEditors)
-            if (ae.archive.TryGetAsset(modelAssetId, out Asset asset) && asset is IAssetWithModel model)
+        foreach (var archive in host.Workspace.OpenArchives)
+            if (archive != null && archive.TryGetAsset(modelAssetId, out Asset asset) && asset is IAssetWithModel)
             {
-                bsmc = (ae.archive, asset);
+                bsmc = (archive, asset);
                 count++;
                 if (count > 1)
                 {
-                    MessageBox.Show($"Unable to bake scale for asset {assetName}: model 0x{modelAssetId:X8} found in more than one open archive.");
+                    host.Prompts.ShowMessage($"Unable to bake scale for asset {assetName}: model 0x{modelAssetId:X8} found in more than one open archive.");
                     return modelAssetId;
                 }
             }
 
         if (count == 0)
-            MessageBox.Show($"Unable to bake scale for asset {assetName}: model 0x{modelAssetId:X8} not found in open archives.");
+            host.Prompts.ShowMessage($"Unable to bake scale for asset {assetName}: model 0x{modelAssetId:X8} not found in open archives.");
         else if (count == 1)
             return ApplyBakeScaleLocal(bsmc.archive, bsmc.model, scale);
 
@@ -221,31 +231,33 @@ public static class ArchiveModelTransformer
         return newAssetId;
     }
 
-    public static uint ApplyBakeRotation(uint modelAssetId, float yaw, float pitch, float roll)
+    public static uint ApplyBakeRotation(uint modelAssetId, float yaw, float pitch, float roll, IArchiveHost host = null)
     {
+        host ??= ArchiveHostDefaults.Current;
+
         if (yaw == 0f && pitch == 0f && roll == 0f)
         {
-            MessageBox.Show("Bake rotation not applied as the rotation vector is (0, 0, 0).");
+            host.Prompts.ShowMessage("Bake rotation not applied as the rotation vector is (0, 0, 0).");
             return modelAssetId;
         }
 
         (Archive archive, AssetMODL model) bsmc = (null, null);
         int count = 0;
 
-        foreach (var ae in Program.ArchiveEditors)
-            if (ae.archive.TryGetAsset(modelAssetId, out AssetMODL model))
+        foreach (var archive in host.Workspace.OpenArchives)
+            if (archive != null && archive.TryGetAsset(modelAssetId, out AssetMODL model))
             {
-                bsmc = (ae.archive, model);
+                bsmc = (archive, model);
                 count++;
                 if (count > 1)
                 {
-                    MessageBox.Show("Unable to bake rotation: model found in more than one open archive.");
+                    host.Prompts.ShowMessage("Unable to bake rotation: model found in more than one open archive.");
                     return modelAssetId;
                 }
             }
 
         if (count == 0)
-            MessageBox.Show("Unable bake rotation: model not found in open archives.");
+            host.Prompts.ShowMessage("Unable bake rotation: model not found in open archives.");
         else if (count == 1)
             return ApplyBakeRotationLocal(bsmc.archive, bsmc.model, yaw, pitch, roll);
 

@@ -1,10 +1,10 @@
+using IndustrialPark.Archives;
 using IndustrialPark.Async;
 using System;
 using System.IO;
 using System.IO.Compression;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Forms;
 
 namespace IndustrialPark.SoundUtility;
 
@@ -12,27 +12,37 @@ public static class SoundUtility_FMOD
 {
     private static readonly SemaphoreSlim initializationLock = new(1, 1);
 
-    private static string fsbankDir => Path.Combine(Program.ResourcesFolder, "FSBank");
+    private static string GetResourcesFolder(IResourcePathProvider resourcePathProvider = null) =>
+        (resourcePathProvider ?? ArchiveHostDefaults.Current.Resources).ResourcesFolder;
+
+    private static string fsbankDir => Path.Combine(GetResourcesFolder(), "FSBank");
     private static string fsbankPath => Path.Combine(fsbankDir, "fsbank.exe");
 
-    public static bool IsInstalled() => File.Exists(fsbankPath);
+    public static bool IsInstalled(IResourcePathProvider resourcePathProvider = null) =>
+        File.Exists(Path.Combine(GetResourcesFolder(resourcePathProvider), "FSBank", "fsbank.exe"));
 
-    public static byte[] ConvertSoundToFSB3(string fileName, int frequency, bool forcemono, bool compress)
+    public static byte[] ConvertSoundToFSB3(
+        string fileName,
+        int frequency,
+        bool forcemono,
+        bool compress,
+        IArchivePromptService promptService = null,
+        IResourcePathProvider resourcePathProvider = null)
     {
+        promptService ??= ArchiveHostDefaults.Current.Prompts;
         try
         {
-            if (!SoundUtility_ffmpeg.InitFfmpeg())
+            if (!SoundUtility_ffmpeg.InitFfmpeg(promptService, resourcePathProvider))
                 return null;
 
             return ConvertSoundToFSB3Async(fileName, frequency, forcemono, compress).GetAwaiter().GetResult();
         }
         catch (Exception ex)
         {
-            MessageBox.Show(
+            promptService.ShowMessage(
                 "Unable to convert sound: " + ex.Message,
                 "FSB conversion failed",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
+                ArchivePromptIcon.Error);
 
             return null;
         }
@@ -99,7 +109,7 @@ public static class SoundUtility_FMOD
             if (IsInstalled())
                 return true;
 
-            string archivePath = Path.Combine(Program.ResourcesFolder, "FSBank.zip");
+            string archivePath = Path.Combine(GetResourcesFolder(), "FSBank.zip");
             if (!File.Exists(archivePath))
                 throw new FileNotFoundException("FSBank archive was not found.", archivePath);
 

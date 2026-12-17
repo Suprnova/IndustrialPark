@@ -7,6 +7,7 @@ namespace IndustrialPark.Archives;
 public sealed class ArchiveOpenOptions
 {
     public bool Subscriptions { get; init; } = false;
+    public IArchiveHost Host { get; init; }
     public GameVersion? KnownGame { get; init; } = null;
     public Platform? KnownPlatform { get; init; } = null;
     public Func<GameVersion?> ResolveUnknownGame { get; init; }
@@ -36,12 +37,14 @@ public sealed class ArchiveLoadContext
     internal string FilePath { get; }
     internal bool Subscriptions { get; }
     internal IProgressBar ProgressBar { get; }
+    internal IArchiveHost Host { get; }
 
-    internal ArchiveLoadContext(ArchiveContainer container, string filePath, bool subscriptions, IProgressBar progressBar)
+    internal ArchiveLoadContext(ArchiveContainer container, string filePath, bool subscriptions, IProgressBar progressBar, IArchiveHost host = null)
     {
         Container = container;
         FilePath = filePath;
         Subscriptions = subscriptions;
         ProgressBar = progressBar;
+        Host = host;
     }
 }

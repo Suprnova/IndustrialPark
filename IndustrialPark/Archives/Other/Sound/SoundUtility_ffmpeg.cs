@@ -1,3 +1,4 @@
+using IndustrialPark.Archives;
 using IndustrialPark.Async;
 using System;
 using System.IO;
@@ -5,7 +6,6 @@ using System.IO.Compression;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Forms;
 
 namespace IndustrialPark.SoundUtility;
 
@@ -13,10 +13,19 @@ public static class SoundUtility_ffmpeg
 {
     private static readonly SemaphoreSlim installLock = new(1, 1);
 
-    private static string resourcesFolder => IndustrialPark.Program.ResourcesFolder;
-    private static string ffmpegFolder => Path.Combine(resourcesFolder, "ffmpeg");
-    private static string ffmpegPath => Path.Combine(ffmpegFolder, "bin", "ffmpeg.exe");
-    private static string versionFile => Path.Combine(ffmpegFolder, "version.txt");
+    private static string GetResourcesFolder(IResourcePathProvider resourcePathProvider = null) =>
+        (resourcePathProvider ?? ArchiveHostDefaults.Current.Resources).ResourcesFolder;
+    private static string GetFfmpegFolder(IResourcePathProvider resourcePathProvider = null) =>
+        Path.Combine(GetResourcesFolder(resourcePathProvider), "ffmpeg");
+    private static string GetFfmpegPath(IResourcePathProvider resourcePathProvider = null) =>
+        Path.Combine(GetFfmpegFolder(resourcePathProvider), "bin", "ffmpeg.exe");
+    private static string GetVersionFile(IResourcePathProvider resourcePathProvider = null) =>
+        Path.Combine(GetFfmpegFolder(resourcePathProvider), "version.txt");
+
+    private static string resourcesFolder => GetResourcesFolder();
+    private static string ffmpegFolder => GetFfmpegFolder();
+    private static string ffmpegPath => GetFfmpegPath();
+    private static string versionFile => GetVersionFile();
 
     private static string releaseVersionUrl => "https://www.gyan.dev/ffmpeg/builds/release-version";
     private static string ffmpegDownloadUrl(string version) => $"https://github.com/GyanD/codexffmpeg/releases/download/{version}/ffmpeg-{version}-essentials_build.zip";
@@ -24,21 +33,21 @@ public static class SoundUtility_ffmpeg
 
     #region Initialization
 
-    public static bool InitFfmpeg()
+    public static bool InitFfmpeg(IArchivePromptService promptService = null, IResourcePathProvider resourcePathProvider = null)
     {
-        if (IsInstalled())
+        if (IsInstalled(resourcePathProvider))
             return true;
 
-        var result = MessageBox.Show(
+        var prompts = promptService ?? ArchiveHostDefaults.Current.Prompts;
+        var shouldDownload = prompts.Confirm(
             "FFmpeg was not found. Do you wish to download it?",
             "FFmpeg not found",
-            MessageBoxButtons.YesNo,
-            MessageBoxIcon.Question);
+            ArchivePromptIcon.Question);
 
-        if (result != DialogResult.Yes)
+        if (!shouldDownload)
             return false;
 
-        return UpdateFfmpeg();
+        return UpdateFfmpeg(prompts);
     }
 
     public static async Task<bool> EnsureInstalledAsync(
@@ -52,7 +61,8 @@ public static class SoundUtility_ffmpeg
         return IsInstalled();
     }
 
-    public static bool IsInstalled() => File.Exists(ffmpegPath) && File.Exists(versionFile);
+    public static bool IsInstalled(IResourcePathProvider resourcePathProvider = null) =>
+        File.Exists(GetFfmpegPath(resourcePathProvider)) && File.Exists(GetVersionFile(resourcePathProvider));
 
     #endregion
 
@@ -109,7 +119,7 @@ public static class SoundUtility_ffmpeg
 
     #region Installation / Updating
 
-    public static bool UpdateFfmpeg()
+    public static bool UpdateFfmpeg(IArchivePromptService promptService = null)
     {
         try
         {
@@ -118,11 +128,10 @@ public static class SoundUtility_ffmpeg
         }
         catch (Exception ex)
         {
-            MessageBox.Show(
+            (promptService ?? ArchiveHostDefaults.Current.Prompts).ShowMessage(
                 $"Failed to download or install FFmpeg.\n\n{ex.Message}",
                 "FFmpeg installation failed",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
+                ArchivePromptIcon.Error);
 
             return false;
         }

@@ -1,4 +1,3 @@
-using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Assets;
 using IndustrialPark.Undo;
 using System;
@@ -11,13 +10,20 @@ public class ArchiveSubscriber
     private readonly ArchiveSession session;
     private readonly AssetRepository assetRepository;
     private readonly LayerRepository layerRepository;
+    private readonly IArchiveHost host;
 
-    public ArchiveSubscriber(Archive archive, ArchiveSession session, AssetRepository assetRepository, LayerRepository layerRepository)
+    public ArchiveSubscriber(
+        Archive archive,
+        ArchiveSession session,
+        AssetRepository assetRepository,
+        LayerRepository layerRepository,
+        IArchiveHost host = null)
     {
         this.archive = archive;
         this.session = session;
         this.assetRepository = assetRepository;
         this.layerRepository = layerRepository;
+        this.host = host ?? HeadlessArchiveHost.Instance;
     }
 
     public void SubscribeToArchiveHeaderSet(Action<Platform, GameVersion, DateTime, string> action) => session.ArchiveHeaderSet += action;
@@ -43,7 +49,7 @@ public class ArchiveSubscriber
             switch (asset)
             {
                 case AssetRWTX rwtx:
-                    TextureConverter.EnableTextureForDisplay(rwtx);
+                    TextureConverter.EnableTextureForDisplay(rwtx, host.Display, host.Prompts);
                     break;
                 case AssetSFX sfx:
                     sfx.GetAttach = attachID => archive.TryGetAsset(attachID, out Asset asset) ? asset : null;
@@ -72,29 +78,31 @@ public class ArchiveSubscriber
                 ida.Dispose();
         });
 
-        Program.Renderer.Assets.RegisterSubscriptions(archive);
-        Program.NameRepository.RegisterSubscriptions(archive);
+        host.Display.RegisterArchiveSubscriptions(archive);
+        host.Workspace.RegisterArchiveSubscriptions(archive);
     }
 
-    public void SetupUndoBuffer(ArchiveEditor ae, UndoBuffer undo)
+    public void SetupUndoBuffer(object owner, IUndoTransactionHost undoHost)
     {
+        ArgumentNullException.ThrowIfNull(undoHost);
+
         // TODO: SubscribeToArchiveHeaderSet
         // TODO: SubscribeToModDateSet
 
-        SubscribeToAssetAdded((asset) => undo.AddActionToTransaction(ae, new AssetAddedAction(session, assetRepository, asset)));
+        SubscribeToAssetAdded((asset) => undoHost.AddActionToTransaction(owner, new AssetAddedAction(session, assetRepository, asset)));
         SubscribeToAssetRemoved((asset, isDisposing) => {
             if (!isDisposing)
-                undo.AddActionToTransaction(ae, new AssetAddedAction(session, assetRepository, asset, true));
+                undoHost.AddActionToTransaction(owner, new AssetAddedAction(session, assetRepository, asset, true));
         });
 
-        SubscribeToAutoLayersChanged((value) => undo.AddActionToTransaction(ae, new AutoLayersChangedAction(layerRepository, value)));
-        SubscribeToLayerTypeChanged((index, type) => undo.AddActionToTransaction(ae, new LayerTypeChangedAction(layerRepository, index, type)));
-        SubscribeToLayerAdded((index) => undo.AddActionToTransaction(ae, new LayerAddedAction(layerRepository, index)));
-        SubscribeToLayerRemoved((index) => undo.AddActionToTransaction(ae, new LayerAddedAction(layerRepository, index, true)));
-        SubscribeToLayerSwapped((index1, index2) => undo.AddActionToTransaction(ae, new LayerSwappedAction(layerRepository, index1, index2)));
-        SubscribeToLayerRenamed((index, name) => undo.AddActionToTransaction(ae, new LayerRenamedAction(layerRepository, index, name)));
-        SubscribeToLayerIndicesSet((indices) => undo.AddActionToTransaction(ae, new AllLayersMovedAction(layerRepository, indices)));
-        SubscribeToLayerAssetAdded((index, assetID) => undo.AddActionToTransaction(ae, new LayerAssetAddedAction(layerRepository, index, assetID)));
-        SubscribeToLayerAssetRemoved((index, assetID) => undo.AddActionToTransaction(ae, new LayerAssetAddedAction(layerRepository, index, assetID, true)));
+        SubscribeToAutoLayersChanged((value) => undoHost.AddActionToTransaction(owner, new AutoLayersChangedAction(layerRepository, value)));
+        SubscribeToLayerTypeChanged((index, type) => undoHost.AddActionToTransaction(owner, new LayerTypeChangedAction(layerRepository, index, type)));
+        SubscribeToLayerAdded((index) => undoHost.AddActionToTransaction(owner, new LayerAddedAction(layerRepository, index)));
+        SubscribeToLayerRemoved((index) => undoHost.AddActionToTransaction(owner, new LayerAddedAction(layerRepository, index, true)));
+        SubscribeToLayerSwapped((index1, index2) => undoHost.AddActionToTransaction(owner, new LayerSwappedAction(layerRepository, index1, index2)));
+        SubscribeToLayerRenamed((index, name) => undoHost.AddActionToTransaction(owner, new LayerRenamedAction(layerRepository, index, name)));
+        SubscribeToLayerIndicesSet((indices) => undoHost.AddActionToTransaction(owner, new AllLayersMovedAction(layerRepository, indices)));
+        SubscribeToLayerAssetAdded((index, assetID) => undoHost.AddActionToTransaction(owner, new LayerAssetAddedAction(layerRepository, index, assetID)));
+        SubscribeToLayerAssetRemoved((index, assetID) => undoHost.AddActionToTransaction(owner, new LayerAssetAddedAction(layerRepository, index, assetID, true)));
     }
 }

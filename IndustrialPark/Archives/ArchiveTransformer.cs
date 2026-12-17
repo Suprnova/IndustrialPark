@@ -1,4 +1,3 @@
-using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using SharpDX;
@@ -7,7 +6,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Windows.Forms;
 
 namespace IndustrialPark.Archives;
 
@@ -16,32 +14,35 @@ public class ArchiveTransformer
     private readonly ArchiveSession session;
     private readonly AssetRepository assetRepository;
     private readonly LayerRepository layerRepository;
+    private readonly IArchiveHost host;
 
     public ArchiveTransformer(
         ArchiveSession session,
         AssetRepository assetRepository,
-        LayerRepository layerRepository)
+        LayerRepository layerRepository,
+        IArchiveHost host = null)
     {
         this.session = session;
         this.assetRepository = assetRepository;
         this.layerRepository = layerRepository;
+        this.host = host ?? HeadlessArchiveHost.Instance;
     }
 
     public bool EditPack(out IEnumerable<string> unconvertable)
     {
         unconvertable = null;
 
-        var PACK = NewArchive.GetExistingArchive(session.Platform, session.Game, session.Package.CreatedDate, session.Package.CreatedDateString);
+        var pack = host.Prompts.PromptEditArchiveHeader(session.Platform, session.Game, session.Package.CreatedDate, session.Package.CreatedDateString);
 
-        if (PACK != null)
+        if (pack != null)
         {
-            if (session.Platform != PACK.Value.newPlatform || session.Game != PACK.Value.newGame)
+            if (session.Platform != pack.Value.Platform || session.Game != pack.Value.Game)
                 unconvertable = AssetService.GetUnconvertableAssets(assetRepository.Assets);
 
-            session.SetArchiveHeader(PACK.Value.newPlatform, PACK.Value.newGame, PACK.Value.fileDate, PACK.Value.dateString);
+            session.SetArchiveHeader(pack.Value.Platform, pack.Value.Game, pack.Value.FileDate, pack.Value.DateString);
 
             foreach (var asset in assetRepository.Assets)
-                Program.EditorManager.CloseEditor(asset);
+                host.Workspace.CloseAssetEditor(asset);
 
             return true;
         }
@@ -58,7 +59,7 @@ public class ArchiveTransformer
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Unable to create a layer setup for your archive: {ex.Message}");
+            host.Prompts.ShowMessage($"Unable to create a layer setup for your archive: {ex.Message}");
             return false;
         }
     }
@@ -93,7 +94,7 @@ public class ArchiveTransformer
         if (string.Equals(extension, ".ini", StringComparison.OrdinalIgnoreCase))
             return ImportHip(ArchiveContainerAdapter.Default.LoadFromIni(fileName), forceOverwrite);
 
-        MessageBox.Show("Invalid file: " + fileName);
+        host.Prompts.ShowMessage("Invalid file: " + fileName);
         return null;
     }
 
@@ -165,10 +166,10 @@ public class ArchiveTransformer
 
             if (assetRepository.Contains(asset.assetID))
             {
-                DialogResult result = forceOverwrite ? DialogResult.Yes :
-                MessageBox.Show($"Asset [{asset.assetID:X8}] {asset.assetName} already present in archive. Do you wish to overwrite it?", "Asset already exists", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                bool shouldOverwrite = forceOverwrite ||
+                    host.Prompts.Confirm($"Asset [{asset.assetID:X8}] {asset.assetName} already present in archive. Do you wish to overwrite it?", "Asset already exists", ArchivePromptIcon.Warning);
 
-                if (result != DialogResult.Yes)
+                if (!shouldOverwrite)
                 {
                     foreach (ArchiveLayerEntry layer in hip.Layers)
                         layer.AssetIds.Remove(record.AssetID);
@@ -340,12 +341,14 @@ public class ArchiveTransformer
     /// Generates a report for the HIP/HOP archive to a .txt in the same directory.
     /// </summary>
     /// 
-    public static void GenerateReportTxt(Archive archive, bool UnsavedChanges)
+    public static void GenerateReportTxt(Archive archive, bool UnsavedChanges, IArchiveHost host = null)
     {
+        host ??= archive?.Host ?? ArchiveHostDefaults.Current;
+
         if (archive == null)
         {
             // TODO: Disable the menu button if no file is open
-            MessageBox.Show("No file is currently open.");
+            host.Prompts.ShowMessage("No file is currently open.");
             return;
         }
 
@@ -354,7 +357,7 @@ public class ArchiveTransformer
         var timeOfGeneration = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss zzz");
         string currentFilepath = archive.CurrentFilePath;
         var stopwatch = new Stopwatch();
-        var ConvertSize = ArchiveEditor.ConvertSize;
+        Func<int, string> ConvertSize = ArchiveSizeFormatter.FormatSize;
 
         // TODO: Change filetype to LIP or LOP
         string filepath = Path.Combine(
@@ -365,7 +368,7 @@ public class ArchiveTransformer
         ArchiveContainer hip = ArchiveContainerAdapter.Default.Load(currentFilepath);
         if (!File.Exists(currentFilepath))
         {
-            MessageBox.Show($"HIP File \"{currentFilepath}\" not found");
+            host.Prompts.ShowMessage($"HIP File \"{currentFilepath}\" not found");
             return;
         }
 #endif
@@ -596,7 +599,7 @@ public class ArchiveTransformer
                 {
                     numOfModels++;
 
-                    if (!AssetService.HasWhoTargets(asset.assetID))
+                    if (!AssetService.HasWhoTargets(asset.assetID, host.Workspace))
                     {
                         output.WriteLine($"  {Convert.ToString(asset.assetID, 16)}: {asset.assetName}");
                         numOfUnusedModels++;
@@ -615,17 +618,16 @@ public class ArchiveTransformer
 
         if (generationWasSuccessful)
         {
-            if (MessageBox.Show($"Report \"{Path.GetFileName(filepath)}\" generated. Open file?",
+            if (host.Prompts.Confirm($"Report \"{Path.GetFileName(filepath)}\" generated. Open file?",
                 "Report generated",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Information) == DialogResult.Yes)
+                ArchivePromptIcon.Information))
             {
                 Process.Start(new ProcessStartInfo { FileName = filepath, UseShellExecute = true });
             }
         }
         else
         {
-            MessageBox.Show("File could not be generated successfully.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            host.Prompts.ShowMessage("File could not be generated successfully.", "Error", ArchivePromptIcon.Error);
         }
     }
 

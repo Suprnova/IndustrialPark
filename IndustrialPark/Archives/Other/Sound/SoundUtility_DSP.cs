@@ -1,9 +1,9 @@
+using IndustrialPark.Archives;
 using IndustrialPark.Async;
 using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Forms;
 
 namespace IndustrialPark.SoundUtility;
 
@@ -11,32 +11,40 @@ public static class SoundUtility_DSP
 {
     private static readonly SemaphoreSlim initializationLock = new(1, 1);
 
-    private static string vgaudioDir => Path.Combine(Program.ResourcesFolder, "VGAudio");
+    private static string GetResourcesFolder(IResourcePathProvider resourcePathProvider = null) =>
+        (resourcePathProvider ?? ArchiveHostDefaults.Current.Resources).ResourcesFolder;
+
+    private static string vgaudioDir => Path.Combine(GetResourcesFolder(), "VGAudio");
     private static string vgaudioPath => Path.Combine(vgaudioDir, "VGAudioCli.exe");
 
     private static readonly string vgaudioDownloadUrl = "https://github.com/Thealexbarney/VGAudio/releases/download/v2.2.1/VGAudioCli.exe";
 
-    public static bool IsInstalled() => File.Exists(vgaudioPath);
+    public static bool IsInstalled(IResourcePathProvider resourcePathProvider = null) =>
+        File.Exists(Path.Combine(GetResourcesFolder(resourcePathProvider), "VGAudio", "VGAudioCli.exe"));
 
-    public static byte[] ConvertSoundToDSP(string fileName, int samplerate)
+    public static byte[] ConvertSoundToDSP(
+        string fileName,
+        int samplerate,
+        IArchivePromptService promptService = null,
+        IResourcePathProvider resourcePathProvider = null)
     {
+        promptService ??= ArchiveHostDefaults.Current.Prompts;
         try
         {
-            if (!SoundUtility_ffmpeg.InitFfmpeg())
+            if (!SoundUtility_ffmpeg.InitFfmpeg(promptService, resourcePathProvider))
                 return null;
 
-            if (!InitVGAudio())
+            if (!InitVGAudio(promptService, resourcePathProvider))
                 return null;
 
             return ConvertSoundToDSPAsync(fileName, samplerate).GetAwaiter().GetResult();
         }
         catch (Exception ex)
         {
-            MessageBox.Show(
+            promptService.ShowMessage(
                 "Unable to convert sound: " + ex.Message,
                 "DSP conversion failed",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
+                ArchivePromptIcon.Error);
 
             return null;
         }
@@ -87,32 +95,32 @@ public static class SoundUtility_DSP
 
     #region VGAudio initialization
 
-    private static bool InitVGAudio()
+    private static bool InitVGAudio(
+        IArchivePromptService promptService = null,
+        IResourcePathProvider resourcePathProvider = null)
     {
-        if (IsInstalled())
+        if (IsInstalled(resourcePathProvider))
             return true;
 
-        var result = MessageBox.Show(
+        promptService ??= ArchiveHostDefaults.Current.Prompts;
+
+        if (!promptService.Confirm(
             "VGAudio not found. Do you wish to download it?",
             "VGAudio not found",
-            MessageBoxButtons.YesNo,
-            MessageBoxIcon.Question);
-
-        if (result != DialogResult.Yes)
+            ArchivePromptIcon.Question))
             return false;
 
         try
         {
             DownloadVGAudioAsync().GetAwaiter().GetResult();
-            return IsInstalled();
+            return IsInstalled(resourcePathProvider);
         }
         catch (Exception ex)
         {
-            MessageBox.Show(
+            promptService.ShowMessage(
                 "Unable to download VGAudio: " + ex.Message,
                 "VGAudio download failed",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
+                ArchivePromptIcon.Error);
             return false;
         }
     }

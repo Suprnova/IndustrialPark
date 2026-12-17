@@ -62,6 +62,8 @@ public static class Program
 
         Application.SetDefaultFont(new Font(new FontFamily("Microsoft Sans Serif"), 8.25f));
 
+        ArchiveHostDefaults.Current = WinFormsArchiveHost.Instance;
+
         IPSettings ipSettings = LoadSettingsFile();
 
         UndoBuffer = new UndoBuffer();

@@ -10,7 +10,6 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Forms;
 
 namespace IndustrialPark.Archives;
 
@@ -19,7 +18,7 @@ public static class TextureIOHelper
     public static readonly object locker = new object();
     private static readonly SemaphoreSlim asyncConverterLock = new(1, 1);
 
-    public static string txdGenFolder => Path.Combine(Program.ResourcesFolder, "txdgen_1.0");
+    public static string txdGenFolder => Path.Combine(ArchiveHostDefaults.Current.Resources.ResourcesFolder, "txdgen_1.0");
     public static string tempGcTxdsDir => Path.Combine(txdGenFolder, "Temp", "txds_gc");
     public static string tempPcTxdsDir => Path.Combine(txdGenFolder, "Temp", "txds_pc");
     public static string pathToGcTXD => Path.Combine(tempGcTxdsDir, "temp.txd");

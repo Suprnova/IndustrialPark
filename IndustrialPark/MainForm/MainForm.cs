@@ -97,7 +97,7 @@ public partial class MainForm : Form, IViewportHost
 
         SetUiAssetsVisibility(false);
 
-        templateButtons = AssetFactoryService.PopulateTemplateMenusAt(contextTemplatesToolStripMenuItem, TemplateToolStripItemClick, true);
+        templateButtons = TemplateMenuBuilder.PopulateTemplateMenusAt(contextTemplatesToolStripMenuItem, TemplateToolStripItemClick, true);
         foreach (TemplateNameCase templateCase in Enum.GetValues<TemplateNameCase>())
         {
             string label = templateCase switch
