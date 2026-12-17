@@ -1,4 +1,4 @@
-﻿using HipHopFile;
+using HipHopFile;
 using System.ComponentModel;
 using System.Drawing.Design;
 
@@ -106,6 +106,7 @@ namespace IndustrialPark.Assets
             writer.Write(CurveBeads.Length);
             foreach (var curve in CurveBeads)
                 curve.Serialize(writer);
+            SerializeLinks(writer);
         }
     }
 }

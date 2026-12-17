@@ -95,6 +95,7 @@ namespace IndustrialPark.Assets
                 writer.Write(forid);
             foreach (AssetID backid in BackwardsIDs)
                 writer.Write(backid);
+            SerializeLinks(writer);
         }
     }
 }
