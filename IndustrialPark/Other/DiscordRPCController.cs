@@ -13,7 +13,13 @@ namespace IndustrialPark
 
         public static System.Windows.Forms.Timer timer1;
 
-        public static List<ArchiveEditor> archiveEditors = Program.ArchiveManager?.ArchiveEditors;
+        private static List<ArchiveEditor> _archiveEditors;
+
+        public static List<ArchiveEditor> archiveEditors
+        {
+            get => _archiveEditors ?? Program.ArchiveManager?.ArchiveEditors;
+            set => _archiveEditors = value;
+        }
 
         public static string currentArchiveEditor = string.Empty;
 
@@ -261,7 +267,11 @@ namespace IndustrialPark
 
         public static void GetActiveWindow()
         {
-            var activeEditor = archiveEditors.Where(x => x.ContainsFocus).FirstOrDefault();
+            var editors = archiveEditors;
+            if (editors == null)
+                return;
+
+            var activeEditor = editors.FirstOrDefault(x => x.ContainsFocus);
             var activeEditorName = activeEditor?.Text;
             if (activeEditorName != null)
             {
@@ -271,7 +281,7 @@ namespace IndustrialPark
                     SetPresence(activeEditor);
                 }
             }
-            else if (archiveEditors.Count == 0)
+            else if (editors.Count == 0)
                 SetPresence(idling: true);
         }
     }

@@ -351,6 +351,11 @@ public class AssetEditorAndToolHardeningTests
                     createdClients.Add(client);
                     return client;
                 };
+                // SetPresence and GetActiveWindow with null archiveEditors must not throw.
+                DiscordRPCController.archiveEditors = null;
+                Assert.Null(Record.Exception(() => DiscordRPCController.SetPresence(idling: false, archiveEditor: null)));
+                Assert.Null(Record.Exception(() => DiscordRPCController.GetActiveWindow()));
+
                 DiscordRPCController.archiveEditors = new List<ArchiveEditor>();
 
                 // Enable #1
