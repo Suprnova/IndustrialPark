@@ -600,7 +600,7 @@ public class GizmoDecompositionTests
         Assert.True(dragSession.IsActive);
         Assert.False(dragSession.HasAppliedMovement);
         Assert.True(gizmos[0].isSelected);
-        Assert.Equal(new Vector3(3f, 4f, 5f), dragSession.OriginalPositions[simp.assetID]);
+        Assert.Equal(new Vector3(3f, 4f, 5f), dragSession.OriginalPositions[placement.SelectedHosts[0]]);
         Assert.Single(dragSession.DragDependentAssets);
 
         // Finish without marking movement -> skips transaction and commit
@@ -660,5 +660,194 @@ public class GizmoDecompositionTests
 
         Assert.True(engine.ApplyMouseMove(session, Matrix.Identity, 10, 0, grid: false, Vector3.One, rotationLocalAxis: true, renderContext: null));
         Assert.True(session.HasAppliedMovement);
+    }
+
+    [Fact]
+    public void GizmoPlacementCalculator_MultiSelectPositionLocal_ClearsActiveGizmosAndResetsIsTriggerGizmo()
+    {
+        var calculator = new GizmoPlacementCalculator();
+        var trig = new AssetTRIG("calc_local_trig", Vector3.Zero, AssetTemplate.Box_Trigger);
+        var simp = new AssetSIMP("calc_local_simp", new Vector3(5f, 0f, 0f), AssetTemplate.Null);
+
+        calculator.RefreshSelectedAssets([trig]);
+        var active = calculator.UpdateActiveGizmos(GizmoMode.PositionLocal, new Vector3(0f, 0f, -10f), out _);
+        Assert.NotNull(active);
+        Assert.True(calculator.IsTriggerGizmo);
+        Assert.Equal(6, calculator.GetSelectableGizmos(GizmoMode.PositionLocal).Length);
+
+        calculator.RefreshSelectedAssets([trig, simp]);
+        Assert.Null(calculator.UpdateActiveGizmos(GizmoMode.PositionLocal, new Vector3(0f, 0f, -10f), out _));
+        Assert.False(calculator.IsTriggerGizmo);
+        Assert.Empty(calculator.GetSelectableGizmos(GizmoMode.PositionLocal));
+    }
+
+    [Fact]
+    public void GizmoDragSession_CachesRotationMatricesAndAvoidsDoubleDependentRefreshOnFinish()
+    {
+        var renderContext = new FakeRenderContext();
+        var archiveSession = new FakeArchiveSession();
+        var simp = new AssetSIMP("rot_cache_simp", Vector3.Zero, AssetTemplate.Null)
+        {
+            Yaw = 30f, Pitch = 15f, Roll = 45f
+        };
+        var depSfx = new AssetSFX("rot_cache_dep_sfx", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null);
+        archiveSession.SelectedAssetList.Add(simp);
+        archiveSession.DependentAssetsToReturn.Add(depSfx);
+
+        var placement = new GizmoPlacementCalculator();
+        placement.RefreshSelectedAssets([simp]);
+        var gizmos = placement.UpdateActiveGizmos(GizmoMode.Rotation, new Vector3(0f, 0f, -12f), out _);
+        Assert.NotNull(gizmos);
+
+        var dragSession = new GizmoDragSession();
+        dragSession.Begin(GizmoMode.Rotation, gizmos[0], placement, null, () => [archiveSession]);
+
+        var host = placement.SelectedHosts[0];
+        Assert.True(dragSession.OriginalRotationMatrices.ContainsKey(host));
+        AssertMatrixEqual(
+            GizmoPlacementCalculator.GetRotationMatrix(30f, 15f, 45f),
+            dragSession.OriginalRotationMatrices[host]);
+
+        var engine = new GizmoTransformEngine();
+        Assert.True(engine.ApplyMouseMove(dragSession, Matrix.Identity, deltaX: 10, deltaY: 0, grid: false, Vector3.One, rotationLocalAxis: true, renderContext));
+        Assert.Equal(1, renderContext.CalculatedTransformAssets.Count(a => ReferenceEquals(a, depSfx)));
+
+        // Finish must NOT refresh dependents a second time when they were already refreshed during the drag
+        dragSession.Finish(renderContext, () => [archiveSession]);
+        Assert.Equal(1, renderContext.CalculatedTransformAssets.Count(a => ReferenceEquals(a, depSfx)));
+    }
+
+    [Fact]
+    public void GizmoTransformEngine_SkipsZeroDeltaAndUnchangedGridSnapPasses()
+    {
+        var renderContext = new FakeRenderContext();
+        var archiveSession = new FakeArchiveSession();
+        var simp = new AssetSIMP("skip_zero_simp", Vector3.Zero, AssetTemplate.Null);
+        var depSfx = new AssetSFX("skip_zero_dep_sfx", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null);
+        archiveSession.SelectedAssetList.Add(simp);
+        archiveSession.DependentAssetsToReturn.Add(depSfx);
+
+        var manager = new GizmoManager(
+            getSelectedAssets: () => archiveSession.SelectedAssets,
+            grid: Vector3.One,
+            renderContext: renderContext,
+            getArchiveSessions: () => [archiveSession])
+        {
+            CurrentGizmoMode = GizmoMode.Position
+        };
+
+        var gizmos = manager.UpdateActiveGizmos(new Vector3(0f, 0f, -12f), out _);
+        Assert.NotNull(gizmos);
+        manager.TrySelectGizmo(CreatePickRay(gizmos[0]));
+        Assert.True(manager.IsMovingGizmo);
+
+        // Move 1: +0.1 with grid=1 snaps to 0 (unchanged) -> skips CalculateTransformation and dependent refresh
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 1, deltaY: 0, grid: true);
+        Assert.Empty(renderContext.CalculatedTransformAssets);
+
+        // Move 2: +0.5 more (total +0.6) snaps to 1 (changed) -> refreshes asset and dependent once each
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 5, deltaY: 0, grid: true);
+        Assert.Equal(1f, (float)simp.PositionX, 3);
+        Assert.Equal(1, renderContext.CalculatedTransformAssets.Count(a => ReferenceEquals(a, simp)));
+        Assert.Equal(1, renderContext.CalculatedTransformAssets.Count(a => ReferenceEquals(a, depSfx)));
+
+        // Move 3: zero delta with unchanged grid -> skips completely
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 0, deltaY: 0, grid: true);
+        Assert.Equal(1, renderContext.CalculatedTransformAssets.Count(a => ReferenceEquals(a, simp)));
+        Assert.Equal(1, renderContext.CalculatedTransformAssets.Count(a => ReferenceEquals(a, depSfx)));
+
+        // Move 4: +0.2 more (total +0.8) still snaps to 1 (unchanged) -> skips completely
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 2, deltaY: 0, grid: true);
+        Assert.Equal(1, renderContext.CalculatedTransformAssets.Count(a => ReferenceEquals(a, simp)));
+        Assert.Equal(1, renderContext.CalculatedTransformAssets.Count(a => ReferenceEquals(a, depSfx)));
+
+        // Move 5: zero delta with grid toggled OFF -> moves from 1.0 to 0.8 and refreshes
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 0, deltaY: 0, grid: false);
+        Assert.Equal(0.8f, (float)simp.PositionX, 3);
+        Assert.Equal(2, renderContext.CalculatedTransformAssets.Count(a => ReferenceEquals(a, simp)));
+        Assert.Equal(2, renderContext.CalculatedTransformAssets.Count(a => ReferenceEquals(a, depSfx)));
+
+        manager.FinishGizmoMovement();
+        // Finish must not double-refresh dependents
+        Assert.Equal(2, renderContext.CalculatedTransformAssets.Count(a => ReferenceEquals(a, depSfx)));
+    }
+
+    private sealed class CountingTransformAdapterFactory : IAssetTransformAdapterFactory
+    {
+        public int FallbackBoundingBoxCalls { get; private set; }
+
+        public IAssetTransformAdapter CreateTransformAdapter(AssetHost host)
+        {
+            var inner = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
+            return inner == null ? null : new CountingAdapter(inner, () => FallbackBoundingBoxCalls++);
+        }
+
+        private sealed class CountingAdapter(IAssetTransformAdapter inner, Action onBounds) : IAssetTransformAdapter
+        {
+            public AssetHost Host => inner.Host;
+            public uint AssetID => inner.AssetID;
+            public bool IsPositionable => inner.IsPositionable;
+            public bool CanMove => inner.CanMove;
+            public bool CanRotate => inner.CanRotate;
+            public bool CanScale => inner.CanScale;
+            public bool HasBoxBounds => inner.HasBoxBounds;
+            public bool IsCamera => inner.IsCamera;
+            public bool IsUiAsset => inner.IsUiAsset;
+            public bool IsMarker => inner.IsMarker;
+            public bool SyncTriggerMinimumWithPosition => inner.SyncTriggerMinimumWithPosition;
+            public Vector3 Position { get => inner.Position; set => inner.Position = value; }
+            public Vector3 GetScaleGizmoPosition() => inner.GetScaleGizmoPosition();
+            public Vector3 RotationEulerDegrees { get => inner.RotationEulerDegrees; set => inner.RotationEulerDegrees = value; }
+            public Matrix GetRotationMatrix() => inner.GetRotationMatrix();
+            public (Vector3 Forward, Vector3 Up, Vector3 Left) GetCameraOrientation() => inner.GetCameraOrientation();
+            public void ApplyCameraRotation(Vector3 forward, Vector3 up, Vector3 axis, float angleDegrees) => inner.ApplyCameraRotation(forward, up, axis, angleDegrees);
+            public Vector3 Scale { get => inner.Scale; set => inner.Scale = value; }
+            public (Vector3 Minimum, Vector3 Maximum) BoxBounds => inner.BoxBounds;
+            public void SetBoxAxisBounds(GizmoType axis, float boundA, float boundB) => inner.SetBoxAxisBounds(axis, boundA, boundB);
+            public void SetTriggerMinimumAxis(GizmoType axis, float value) => inner.SetTriggerMinimumAxis(axis, value);
+            public void SetTriggerMinimum(Vector3 value) => inner.SetTriggerMinimum(value);
+            public BoundingBox GetFallbackBoundingBox()
+            {
+                onBounds();
+                return inner.GetFallbackBoundingBox();
+            }
+        }
+    }
+
+    [Fact]
+    public void GizmoPlacementCalculator_IdlePlacementCache_SkipsRepeatedBoundsMergeAndInvalidatesOnChange()
+    {
+        var factory = new CountingTransformAdapterFactory();
+        var calculator = new GizmoPlacementCalculator(transformAdapterFactory: factory);
+
+        var host1 = AssetHost.FromLegacy(new AssetSIMP("idle_1", new Vector3(0f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
+        var host2 = AssetHost.FromLegacy(new AssetSIMP("idle_2", new Vector3(10f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
+
+        calculator.RefreshSelectedHosts([host1, host2]);
+
+        var camPos1 = new Vector3(5f, 0f, -15f);
+        var gizmos1 = calculator.UpdateActiveGizmos(GizmoMode.Position, camPos1, out _);
+        Assert.NotNull(gizmos1);
+        Assert.Equal(2, factory.FallbackBoundingBoxCalls);
+
+        // Idle call with unchanged selection & camera -> cache hit, zero extra bounding-box evaluations
+        var gizmosCached = calculator.UpdateActiveGizmos(GizmoMode.Position, camPos1, out _);
+        Assert.Same(gizmos1, gizmosCached);
+        Assert.Equal(2, factory.FallbackBoundingBoxCalls);
+
+        // Camera position changed -> invalidates cache and recomputes
+        var camPos2 = new Vector3(5f, 0f, -25f);
+        Assert.NotNull(calculator.UpdateActiveGizmos(GizmoMode.Position, camPos2, out _));
+        Assert.Equal(4, factory.FallbackBoundingBoxCalls);
+
+        // Selection changed -> invalidates cache and recomputes
+        calculator.RefreshSelectedHosts([host1, host2]);
+        Assert.NotNull(calculator.UpdateActiveGizmos(GizmoMode.Position, camPos2, out _));
+        Assert.Equal(6, factory.FallbackBoundingBoxCalls);
+
+        // Explicit invalidation (e.g. after drag movement) -> recomputes
+        calculator.InvalidatePlacementCache();
+        Assert.NotNull(calculator.UpdateActiveGizmos(GizmoMode.Position, camPos2, out _));
+        Assert.Equal(8, factory.FallbackBoundingBoxCalls);
     }
 }

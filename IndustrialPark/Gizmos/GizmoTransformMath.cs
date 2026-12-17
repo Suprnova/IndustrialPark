@@ -167,7 +167,7 @@ public static class GizmoTransformMath
     /// Useful for snapping an arbitrary rotation value.
     /// </summary>
     public static float SnapToIncrement(float value, float increment = 15.0f) =>
-        (float)Math.Round(value / increment) * increment;
+        RoundToNearest(value, increment);
 
     public static float SnapToGrid(float value, GizmoType gizmo, Vector3 grid) => gizmo switch
     {
@@ -177,6 +177,15 @@ public static class GizmoTransformMath
         _ => 0f
     };
 
-    public static float RoundToNearest(float n, float x) =>
-        (float)Math.Round(n / x) * x;
+    public static float RoundToNearest(float n, float x)
+    {
+        if (!float.IsFinite(n))
+            return 0f;
+
+        if (!float.IsFinite(x) || x <= 0f)
+            return n;
+
+        float snapped = (float)Math.Round(n / x) * x;
+        return float.IsFinite(snapped) ? snapped : n;
+    }
 }

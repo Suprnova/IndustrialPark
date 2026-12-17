@@ -20,13 +20,15 @@ public class GizmoManager
     private readonly GizmoTransformEngine transformEngine;
     private readonly GizmoBatchRenderer batchRenderer;
 
+    private const float MinGridSize = 0.0001f;
+
     public GizmoMode CurrentGizmoMode
     {
         get;
         set
         {
             FinishGizmoMovement();
-            field = value != GizmoMode.Cycle ? value :
+            GizmoMode nextMode = value != GizmoMode.Cycle ? value :
                 CurrentGizmoMode switch
                 {
                     GizmoMode.Position => GizmoMode.Rotation,
@@ -34,6 +36,12 @@ public class GizmoManager
                     GizmoMode.Scale => GizmoMode.PositionLocal,
                     _ => GizmoMode.Position,
                 };
+
+            if (nextMode != field)
+            {
+                field = nextMode;
+                placementCalculator?.ClearActiveGizmos();
+            }
         }
     } = GizmoMode.None;
 
@@ -48,12 +56,15 @@ public class GizmoManager
         get;
         set
         {
-            field = value;
-            field.X = Math.Max(0.0001f, field.X);
-            field.Y = Math.Max(0.0001f, field.Y);
-            field.Z = Math.Max(0.0001f, field.Z);
+            field = new Vector3(
+                SanitizeGridComponent(value.X),
+                SanitizeGridComponent(value.Y),
+                SanitizeGridComponent(value.Z));
         }
     }
+
+    private static float SanitizeGridComponent(float value) =>
+        float.IsFinite(value) ? MathF.Max(MinGridSize, value) : MinGridSize;
 
     public GizmoManager(
         Func<IEnumerable<AssetHost>> getSelectedHosts,
@@ -114,7 +125,10 @@ public class GizmoManager
     public void RenderGizmos(SharpRenderer renderer)
     {
         if (SkipGizmos && !IsMovingGizmo)
+        {
+            placementCalculator.ClearActiveGizmos();
             return;
+        }
 
         GizmoBase[] activeGizmos = UpdateActiveGizmos(renderer.Camera.Position, out bool sortByCameraDistance);
         if (activeGizmos == null)
@@ -123,11 +137,26 @@ public class GizmoManager
         batchRenderer.RenderGizmoBatch(renderer, activeGizmos, sortByCameraDistance, IsMovingGizmo);
     }
 
-    public GizmoBase[] UpdateActiveGizmos(Vector3 cameraPosition, out bool sortByCameraDistance) =>
-        placementCalculator.UpdateActiveGizmos(CurrentGizmoMode, cameraPosition, out sortByCameraDistance);
+    public GizmoBase[] UpdateActiveGizmos(Vector3 cameraPosition, out bool sortByCameraDistance)
+    {
+        if (SkipGizmos && !IsMovingGizmo)
+        {
+            sortByCameraDistance = true;
+            placementCalculator.ClearActiveGizmos();
+            return null;
+        }
+
+        return placementCalculator.UpdateActiveGizmos(CurrentGizmoMode, cameraPosition, out sortByCameraDistance);
+    }
+
+    public GizmoBase[] GetSelectableGizmos() =>
+        SkipGizmos ? [] : placementCalculator.GetSelectableGizmos(CurrentGizmoMode);
 
     public void TrySelectGizmo(Ray r)
     {
+        if (SkipGizmos)
+            return;
+
         var candidates = placementCalculator.GetSelectableGizmos(CurrentGizmoMode);
         var intersected = GizmoPlacementCalculator.GetIntersectedGizmo(candidates, r);
         if (intersected != null)
@@ -141,7 +170,7 @@ public class GizmoManager
 
     public void MouseMoveGizmos(Matrix viewProjection, int deltaX, int deltaY, bool grid)
     {
-        transformEngine.ApplyMouseMove(
+        bool changed = transformEngine.ApplyMouseMove(
             dragSession,
             viewProjection,
             deltaX,
@@ -150,5 +179,8 @@ public class GizmoManager
             Grid,
             RotationGizmoLocalAxis,
             renderContext);
+
+        if (changed)
+            placementCalculator.InvalidatePlacementCache();
     }
 }

@@ -19,18 +19,28 @@ public sealed class GizmoDragSession
     private readonly HashSet<uint> dragMovedAssetIDs = [];
     private readonly HashSet<uint> dragMovedMarkerIDs = [];
 
-    private readonly Dictionary<uint, Vector3> originalPositions = [];
-    private readonly Dictionary<uint, (Vector3 Maximum, Vector3 Minimum)> originalBoxBounds = [];
-    private readonly Dictionary<uint, (Vector3 Forward, Vector3 Up, Vector3 Left)> originalCameraOrientations = [];
+    private readonly Dictionary<AssetHost, Vector3> originalPositions = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<AssetHost, Matrix> originalRotationMatrices = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<AssetHost, (Vector3 Maximum, Vector3 Minimum)> originalBoxBounds = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<AssetHost, (Vector3 Forward, Vector3 Up, Vector3 Left)> originalCameraOrientations = new(ReferenceEqualityComparer.Instance);
+    private bool dependentsNeedRefresh;
 
     public bool IsActive { get; private set; }
     public bool HasAppliedMovement { get; private set; }
+    public bool HasAccumulatedDelta { get; private set; }
     public GizmoBase ActiveGizmo { get; private set; }
     public GizmoMode ActiveMode { get; private set; } = GizmoMode.None;
 
     public Vector3 TotalDistanceMoved { get; set; } = Vector3.Zero;
     public Vector3 TotalScaleDistanceMoved { get; set; } = Vector3.Zero;
     public Vector3 TotalBoxScaleDistanceMoved { get; set; } = Vector3.Zero;
+
+    internal bool? LastAppliedGrid { get; private set; }
+    internal Vector3 LastAppliedGridSize { get; private set; }
+    internal bool? LastAppliedRotationLocalAxis { get; private set; }
+    internal float? LastAppliedLocalOffset { get; set; }
+    internal float? LastAppliedCameraAngle { get; set; }
+    internal bool? LastAppliedCameraLocalAxis { get; set; }
 
     public IReadOnlyList<IAssetTransformAdapter> CurrentlyMoving => currentlyMoving;
     public IReadOnlyList<IAssetTransformAdapter> CurrentlyRotating => currentlyRotating;
@@ -43,9 +53,10 @@ public sealed class GizmoDragSession
         .Where(a => a != null)
         .ToList();
 
-    public IReadOnlyDictionary<uint, Vector3> OriginalPositions => originalPositions;
-    public IReadOnlyDictionary<uint, (Vector3 Maximum, Vector3 Minimum)> OriginalBoxBounds => originalBoxBounds;
-    public IReadOnlyDictionary<uint, (Vector3 Forward, Vector3 Up, Vector3 Left)> OriginalCameraOrientations => originalCameraOrientations;
+    public IReadOnlyDictionary<AssetHost, Vector3> OriginalPositions => originalPositions;
+    public IReadOnlyDictionary<AssetHost, Matrix> OriginalRotationMatrices => originalRotationMatrices;
+    public IReadOnlyDictionary<AssetHost, (Vector3 Maximum, Vector3 Minimum)> OriginalBoxBounds => originalBoxBounds;
+    public IReadOnlyDictionary<AssetHost, (Vector3 Forward, Vector3 Up, Vector3 Left)> OriginalCameraOrientations => originalCameraOrientations;
 
     public void Begin(
         GizmoMode mode,
@@ -91,18 +102,38 @@ public sealed class GizmoDragSession
         gizmo.isSelected = true;
         IsActive = true;
         HasAppliedMovement = false;
+        HasAccumulatedDelta = false;
+        dependentsNeedRefresh = false;
 
         CaptureDragDependentHosts(collectDependentHosts, getArchiveSessions);
+    }
+
+    internal void MarkDeltaAccumulated()
+    {
+        if (IsActive)
+            HasAccumulatedDelta = true;
+    }
+
+    internal void RecordAppliedParameters(bool grid, Vector3 gridSize, bool rotationLocalAxis)
+    {
+        LastAppliedGrid = grid;
+        LastAppliedGridSize = gridSize;
+        LastAppliedRotationLocalAxis = rotationLocalAxis;
     }
 
     public void MarkMovementApplied()
     {
         if (IsActive)
+        {
             HasAppliedMovement = true;
+            HasAccumulatedDelta = true;
+            dependentsNeedRefresh = true;
+        }
     }
 
     public void RefreshDependentTransforms(IRenderContext renderContext)
     {
+        dependentsNeedRefresh = false;
         if (renderContext == null || dragDependentHosts.Count == 0)
             return;
 
@@ -120,7 +151,10 @@ public sealed class GizmoDragSession
         IsActive = false;
 
         bool movementApplied = HasAppliedMovement;
+        bool refreshDependents = dependentsNeedRefresh;
         HasAppliedMovement = false;
+        HasAccumulatedDelta = false;
+        dependentsNeedRefresh = false;
 
         TotalDistanceMoved = Vector3.Zero;
         TotalScaleDistanceMoved = Vector3.Zero;
@@ -159,7 +193,8 @@ public sealed class GizmoDragSession
                 for (int i = 0; i < affectedArchives.Count; i++)
                     affectedArchives[i].CommitAssetPropertyChanges(movedHosts, false);
 
-                RefreshDependentTransforms(renderContext);
+                if (refreshDependents)
+                    RefreshDependentTransforms(renderContext);
             }
         }
         finally
@@ -218,10 +253,10 @@ public sealed class GizmoDragSession
         for (int i = 0; i < movableTargets.Count; i++)
         {
             var target = movableTargets[i];
-            if (!target.CanMove)
+            if (!target.CanMove || target.Host == null)
                 continue;
             currentlyMoving.Add(target);
-            originalPositions[target.AssetID] = target.Position;
+            originalPositions[target.Host] = target.Position;
         }
     }
 
@@ -231,8 +266,12 @@ public sealed class GizmoDragSession
         for (int i = 0; i < rotatableTargets.Count; i++)
         {
             var target = rotatableTargets[i];
+            if (target.Host == null)
+                continue;
             currentlyRotating.Add(target);
-            originalPositions[target.AssetID] = target.RotationEulerDegrees;
+            Vector3 euler = target.RotationEulerDegrees;
+            originalPositions[target.Host] = euler;
+            originalRotationMatrices[target.Host] = GizmoPlacementCalculator.GetRotationMatrix(euler.X, euler.Y, euler.Z);
         }
     }
 
@@ -242,10 +281,10 @@ public sealed class GizmoDragSession
         for (int i = 0; i < scalableTargets.Count; i++)
         {
             var target = scalableTargets[i];
-            if (!target.CanScale || target.HasBoxBounds)
+            if (!target.CanScale || target.HasBoxBounds || target.Host == null)
                 continue;
             currentlyScaling.Add(target);
-            originalPositions[target.AssetID] = target.Scale;
+            originalPositions[target.Host] = target.Scale;
         }
     }
 
@@ -255,12 +294,12 @@ public sealed class GizmoDragSession
         for (int i = 0; i < boxTargets.Count; i++)
         {
             var target = boxTargets[i];
-            if (!target.HasBoxBounds)
+            if (!target.HasBoxBounds || target.Host == null)
                 continue;
 
             currentlyMovingBoxes.Add(target);
             var (min, max) = target.BoxBounds;
-            originalBoxBounds[target.AssetID] = (max, min);
+            originalBoxBounds[target.Host] = (max, min);
         }
     }
 
@@ -270,8 +309,10 @@ public sealed class GizmoDragSession
         for (int i = 0; i < cameraTargets.Count; i++)
         {
             var cam = cameraTargets[i];
+            if (cam.Host == null)
+                continue;
             currentlyRotatingCameras.Add(cam);
-            originalCameraOrientations[cam.AssetID] = cam.GetCameraOrientation();
+            originalCameraOrientations[cam.Host] = cam.GetCameraOrientation();
         }
     }
 
@@ -324,6 +365,7 @@ public sealed class GizmoDragSession
     private void ClearCaches()
     {
         originalPositions.Clear();
+        originalRotationMatrices.Clear();
         currentlyMoving.Clear();
         currentlyRotating.Clear();
         currentlyScaling.Clear();
@@ -334,5 +376,12 @@ public sealed class GizmoDragSession
         dragDependentHosts.Clear();
         dragMovedAssetIDs.Clear();
         dragMovedMarkerIDs.Clear();
+        LastAppliedGrid = null;
+        LastAppliedGridSize = default;
+        LastAppliedRotationLocalAxis = null;
+        LastAppliedLocalOffset = null;
+        LastAppliedCameraAngle = null;
+        LastAppliedCameraLocalAxis = null;
+        dependentsNeedRefresh = false;
     }
 }

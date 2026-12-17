@@ -819,4 +819,262 @@ public class GizmoTests
         Assert.False(manager.IsMovingGizmo);
         Assert.Empty(manager.DragDependentAssets);
     }
+
+    [Fact]
+    public void HiddenAndMultiSelectPositionLocal_GetSelectableGizmosEmptyAndTrySelectIgnored()
+    {
+        var trig = new AssetTRIG("trig_vis_1", Vector3.Zero, AssetTemplate.Box_Trigger)
+        {
+            MinimumX = -1f, MinimumY = -1f, MinimumZ = -1f,
+            MaximumX = 1f, MaximumY = 1f, MaximumZ = 1f
+        };
+        var simp = new AssetSIMP("simp_vis_2", new Vector3(5f, 0f, 0f), AssetTemplate.Null);
+        var selected = new List<Asset> { trig };
+
+        var manager = new GizmoManager(() => selected, Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.PositionLocal
+        };
+
+        var localGizmos = manager.UpdateActiveGizmos(new Vector3(0f, 0f, -12f), out _);
+        Assert.NotNull(localGizmos);
+        Assert.Equal(6, localGizmos.Length);
+        Assert.Equal(6, manager.GetSelectableGizmos().Length);
+        var staleRay = new Ray(localGizmos[0].Position - Vector3.UnitZ * 5f, Vector3.UnitZ);
+
+        // Multi-select PositionLocal returns null and clears selectable gizmos so stale gizmo cannot be picked
+        selected.Add(simp);
+        manager.RefreshSelectedAssets();
+        Assert.Null(manager.UpdateActiveGizmos(new Vector3(0f, 0f, -12f), out _));
+        Assert.Empty(manager.GetSelectableGizmos());
+        manager.TrySelectGizmo(staleRay);
+        Assert.False(manager.IsMovingGizmo);
+
+        // Position mode populates selectable gizmos, then SkipGizmos hides them and blocks picking
+        manager.CurrentGizmoMode = GizmoMode.Position;
+        var posGizmos = manager.UpdateActiveGizmos(new Vector3(0f, 0f, -12f), out _);
+        Assert.NotNull(posGizmos);
+        Assert.Equal(3, manager.GetSelectableGizmos().Length);
+        var posRay = new Ray(posGizmos[0].Position - Vector3.UnitZ * 5f, Vector3.UnitZ);
+
+        manager.SkipGizmos = true;
+        Assert.Null(manager.UpdateActiveGizmos(new Vector3(0f, 0f, -12f), out _));
+        Assert.Empty(manager.GetSelectableGizmos());
+        manager.TrySelectGizmo(posRay);
+        Assert.False(manager.IsMovingGizmo);
+
+        // Switching to GizmoMode.None also clears selectable gizmos
+        manager.SkipGizmos = false;
+        Assert.NotNull(manager.UpdateActiveGizmos(new Vector3(0f, 0f, -12f), out _));
+        manager.CurrentGizmoMode = GizmoMode.None;
+        Assert.Empty(manager.GetSelectableGizmos());
+        manager.TrySelectGizmo(posRay);
+        Assert.False(manager.IsMovingGizmo);
+    }
+
+    [Fact]
+    public void DistantGizmoPicking_BeyondTenThousandUnits_HitsAndStartsDrag()
+    {
+        var distantSimp = new AssetSIMP("simp_distant", new Vector3(0f, 0f, 25000f), AssetTemplate.Null);
+        var manager = new GizmoManager(() => [distantSimp], Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Position
+        };
+
+        var gizmos = manager.UpdateActiveGizmos(Vector3.Zero, out _);
+        Assert.NotNull(gizmos);
+
+        var xGizmo = gizmos[0];
+        Assert.True(Vector3.Distance(Vector3.Zero, xGizmo.Position) > 10000f);
+
+        var ray = new Ray(Vector3.Zero, Vector3.Normalize(xGizmo.Position));
+        var intersected = GizmoPlacementCalculator.GetIntersectedGizmo(gizmos, ray);
+        Assert.Same(xGizmo, intersected);
+
+        manager.TrySelectGizmo(ray);
+        Assert.True(manager.IsMovingGizmo);
+    }
+
+    [Fact]
+    public void ScaleAll_MixedEntityAndBoxTrigger_ScalesWithParityAndClampsExtremeDrags()
+    {
+        var simp = new AssetSIMP("simp_scale_all_parity", Vector3.Zero, AssetTemplate.Null)
+        {
+            ScaleX = 2f, ScaleY = 2f, ScaleZ = 2f
+        };
+        var trig = new AssetTRIG("trig_scale_all_parity", Vector3.Zero, AssetTemplate.Box_Trigger)
+        {
+            MinimumX = -2f, MinimumY = -2f, MinimumZ = -2f,
+            MaximumX = 2f, MaximumY = 2f, MaximumZ = 2f
+        };
+
+        var manager = new GizmoManager(() => [simp, trig], Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Scale
+        };
+
+        var gizmos = manager.UpdateActiveGizmos(new Vector3(0f, 0f, -20f), out _);
+        Assert.NotNull(gizmos);
+        var scaleAllGizmo = gizmos[3];
+        Assert.Equal(GizmoType.ScaleAll, scaleAllGizmo.Type);
+
+        manager.TrySelectGizmo(new Ray(scaleAllGizmo.Position + new Vector3(0f, 0f, -10f), Vector3.UnitZ));
+        Assert.True(manager.IsMovingGizmo);
+
+        // deltaX = 400 => 400 / 40 = 10 => exponent = 1.0 => factor = exp(1) for BOTH entity and box trigger
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 400, deltaY: 0, grid: false);
+
+        float expected = 2f * MathF.Exp(1f);
+        Assert.Equal(expected, (float)simp.ScaleX, 3);
+        Assert.Equal(expected, (float)simp.ScaleY, 3);
+        Assert.Equal(expected, (float)simp.ScaleZ, 3);
+        Assert.Equal(expected, (float)trig.MaximumX, 3);
+        Assert.Equal(-expected, (float)trig.MinimumX, 3);
+        Assert.Equal(expected, (float)trig.MaximumY, 3);
+        Assert.Equal(-expected, (float)trig.MinimumY, 3);
+        Assert.Equal(expected, (float)trig.MaximumZ, 3);
+        Assert.Equal(-expected, (float)trig.MinimumZ, 3);
+
+        // Extreme positive drag must remain finite and positive (no Infinity/NaN)
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: 10_000_000, deltaY: 0, grid: false);
+        Assert.True(float.IsFinite((float)simp.ScaleX) && (float)simp.ScaleX > 0f);
+        Assert.True(float.IsFinite((float)trig.MaximumX) && (float)trig.MaximumX > 0f);
+        Assert.True(float.IsFinite((float)trig.MinimumX) && (float)trig.MinimumX < 0f);
+
+        // Extreme negative drag must remain finite and strictly positive (no underflow to 0 or NaN)
+        manager.MouseMoveGizmos(Matrix.Identity, deltaX: -20_000_000, deltaY: 0, grid: false);
+        Assert.True(float.IsFinite((float)simp.ScaleX) && (float)simp.ScaleX > 0f);
+        Assert.True(float.IsFinite((float)trig.MaximumX) && (float)trig.MaximumX > (float)trig.MinimumX);
+
+        // Direct ComputeScaleAllFactor NaN guard
+        Assert.Equal(1f, GizmoTransformEngine.ComputeScaleAllFactor(float.NaN));
+    }
+
+    [Fact]
+    public void GridSnappingGuards_ZeroNegativeAndNaN_NeverPropagateNaN()
+    {
+        var manager = new GizmoManager((Func<IEnumerable<AssetHost>>)null, new Vector3(0f, float.NaN, -5f));
+        Assert.Equal(0.0001f, manager.Grid.X);
+        Assert.Equal(0.0001f, manager.Grid.Y);
+        Assert.Equal(0.0001f, manager.Grid.Z);
+
+        manager.Grid = new Vector3(float.PositiveInfinity, float.NegativeInfinity, 2.5f);
+        Assert.Equal(0.0001f, manager.Grid.X);
+        Assert.Equal(0.0001f, manager.Grid.Y);
+        Assert.Equal(2.5f, manager.Grid.Z);
+
+        Assert.Equal(3.6f, GizmoTransformMath.RoundToNearest(3.6f, 0f), 3);
+        Assert.Equal(0f, GizmoTransformMath.RoundToNearest(0f, 0f), 3);
+        Assert.Equal(3.6f, GizmoTransformMath.RoundToNearest(3.6f, -1f), 3);
+        Assert.Equal(3.6f, GizmoTransformMath.RoundToNearest(3.6f, float.NaN), 3);
+        Assert.Equal(3.6f, GizmoTransformMath.RoundToNearest(3.6f, float.PositiveInfinity), 3);
+        Assert.Equal(0f, GizmoTransformMath.RoundToNearest(float.NaN, 1f), 3);
+        Assert.Equal(0f, GizmoTransformMath.RoundToNearest(float.NaN, 0f), 3);
+        Assert.Equal(0f, GizmoTransformMath.RoundToNearest(float.PositiveInfinity, 1f), 3);
+
+        Assert.Equal(28f, GizmoTransformMath.SnapToIncrement(28f, 0f), 3);
+        Assert.Equal(28f, GizmoTransformMath.SnapToIncrement(28f, float.NaN), 3);
+        Assert.Equal(0f, GizmoTransformMath.SnapToIncrement(float.NaN, 15f), 3);
+    }
+
+    [Fact]
+    public void DuplicateAssetIDAcrossArchives_DistinctAssetHosts_DoNotCollideDuringDrag()
+    {
+        const uint sharedId = 0xCAFEBABEu;
+
+        // 1. Position drag on two distinct AssetHosts sharing the same AssetID
+        var simpA = new AssetSIMP("dup_simp_a", new Vector3(0f, 0f, 0f), AssetTemplate.Null) { assetID = sharedId };
+        var simpB = new AssetSIMP("dup_simp_b", new Vector3(100f, 0f, 0f), AssetTemplate.Null) { assetID = sharedId };
+        var hostA = AssetHost.FromLegacy(simpA, Platform.GameCube);
+        var hostB = AssetHost.FromLegacy(simpB, Platform.GameCube);
+
+        var posManager = new GizmoManager(() => [hostA, hostB], Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Position
+        };
+        var posGizmos = posManager.UpdateActiveGizmos(new Vector3(50f, 0f, -20f), out _);
+        Assert.NotNull(posGizmos);
+        posManager.TrySelectGizmo(new Ray(posGizmos[0].Position - Vector3.UnitZ * 5f, Vector3.UnitZ));
+        Assert.True(posManager.IsMovingGizmo);
+
+        posManager.MouseMoveGizmos(Matrix.Identity, deltaX: 10, deltaY: 0, grid: false);
+        Assert.Equal(1f, (float)simpA.PositionX, 3);
+        Assert.Equal(101f, (float)simpB.PositionX, 3);
+        posManager.FinishGizmoMovement();
+
+        // 2. Box scale drag on two distinct Box trigger hosts sharing the same AssetID
+        var trigA = new AssetTRIG("dup_trig_a", Vector3.Zero, AssetTemplate.Box_Trigger)
+        {
+            assetID = sharedId,
+            MinimumX = -1f, MinimumY = -1f, MinimumZ = -1f,
+            MaximumX = 1f, MaximumY = 1f, MaximumZ = 1f
+        };
+        var trigB = new AssetTRIG("dup_trig_b", new Vector3(100f, 0f, 0f), AssetTemplate.Box_Trigger)
+        {
+            assetID = sharedId,
+            MinimumX = 99f, MinimumY = -1f, MinimumZ = -1f,
+            MaximumX = 101f, MaximumY = 1f, MaximumZ = 1f
+        };
+        var trigHostA = AssetHost.FromLegacy(trigA, Platform.GameCube);
+        var trigHostB = AssetHost.FromLegacy(trigB, Platform.GameCube);
+
+        var scaleManager = new GizmoManager(() => [trigHostA, trigHostB], Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Scale
+        };
+        var scaleGizmos = scaleManager.UpdateActiveGizmos(new Vector3(0f, 0f, -20f), out _);
+        Assert.NotNull(scaleGizmos);
+        scaleManager.TrySelectGizmo(new Ray(scaleGizmos[3].Position - Vector3.UnitZ * 5f, Vector3.UnitZ));
+        Assert.True(scaleManager.IsMovingGizmo);
+
+        scaleManager.MouseMoveGizmos(Matrix.Identity, deltaX: 400, deltaY: 0, grid: false);
+        float expectedHalf = MathF.Exp(1f);
+        Assert.Equal(expectedHalf, (float)trigA.MaximumX, 3);
+        Assert.Equal(-expectedHalf, (float)trigA.MinimumX, 3);
+        Assert.Equal(100f + expectedHalf, (float)trigB.MaximumX, 3);
+        Assert.Equal(100f - expectedHalf, (float)trigB.MinimumX, 3);
+        scaleManager.FinishGizmoMovement();
+
+        // 3. Camera rotation drag on two distinct Camera hosts sharing the same AssetID
+        var camA = new AssetCAM("dup_cam_a", Vector3.Zero, AssetTemplate.Null)
+        {
+            assetID = sharedId,
+            NormalizedForwardX = 0f, NormalizedForwardY = 0f, NormalizedForwardZ = 1f,
+            NormalizedUpX = 0f, NormalizedUpY = 1f, NormalizedUpZ = 0f,
+            NormalizedLeftX = 1f, NormalizedLeftY = 0f, NormalizedLeftZ = 0f
+        };
+        var camB = new AssetCAM("dup_cam_b", new Vector3(10f, 0f, 0f), AssetTemplate.Null)
+        {
+            assetID = sharedId,
+            NormalizedForwardX = 1f, NormalizedForwardY = 0f, NormalizedForwardZ = 0f,
+            NormalizedUpX = 0f, NormalizedUpY = 1f, NormalizedUpZ = 0f,
+            NormalizedLeftX = 0f, NormalizedLeftY = 0f, NormalizedLeftZ = -1f
+        };
+        var camHostA = AssetHost.FromLegacy(camA, Platform.GameCube);
+        var camHostB = AssetHost.FromLegacy(camB, Platform.GameCube);
+
+        var rotManager = new GizmoManager(() => [camHostA, camHostB], Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Rotation,
+            RotationGizmoLocalAxis = true
+        };
+        var rotGizmos = rotManager.UpdateActiveGizmos(new Vector3(0f, 0f, -12f), out _);
+        Assert.NotNull(rotGizmos);
+        float diag = 3f / MathF.Sqrt(2f);
+        rotManager.TrySelectGizmo(new Ray(new Vector3(diag, 5f, diag), new Vector3(0f, -1f, 0f)));
+        Assert.True(rotManager.IsMovingGizmo);
+
+        rotManager.MouseMoveGizmos(Matrix.Identity, deltaX: 90, deltaY: 0, grid: false);
+
+        var expectedCamA = new AssetCAM("ref_cam_a", Vector3.Zero, AssetTemplate.Null);
+        expectedCamA.ApplyRotation(Vector3.UnitZ, Vector3.UnitY, Vector3.UnitY, 90f);
+        var expectedCamB = new AssetCAM("ref_cam_b", Vector3.Zero, AssetTemplate.Null);
+        expectedCamB.ApplyRotation(Vector3.UnitX, Vector3.UnitY, Vector3.UnitY, 90f);
+
+        Assert.Equal((float)expectedCamA.NormalizedForwardX, (float)camA.NormalizedForwardX, 3);
+        Assert.Equal((float)expectedCamA.NormalizedForwardZ, (float)camA.NormalizedForwardZ, 3);
+        Assert.Equal((float)expectedCamB.NormalizedForwardX, (float)camB.NormalizedForwardX, 3);
+        Assert.Equal((float)expectedCamB.NormalizedForwardZ, (float)camB.NormalizedForwardZ, 3);
+        rotManager.FinishGizmoMovement();
+    }
 }
