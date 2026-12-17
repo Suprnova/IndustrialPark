@@ -461,9 +461,10 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         Assert.True(h001.UnlockGroundskeeper());
 
         var tokenModel = new AssetMODL("token_ghost_modl", [0x00, 0x00, 0x00, 0x00]);
-        var tokens = new Dictionary<uint, List<IndustrialPark.Assets.Asset>>
+        var tokenModelHost = AssetHost.FromLegacy(tokenModel, Platform.GameCube, tokenModel.alignment);
+        var tokens = new Dictionary<uint, List<AssetHost>>
         {
-            [tokenModel.assetID] = [tokenModel]
+            [tokenModel.assetID] = [tokenModelHost]
         };
         var powerupsFrom = new HashSet<PickupReference> { PickupReference.Shovel };
         var powerupsTo = new List<uint> { (uint)PickupReference.TokenGhost };

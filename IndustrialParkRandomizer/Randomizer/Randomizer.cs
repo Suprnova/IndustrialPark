@@ -113,7 +113,7 @@ namespace IndustrialPark.Randomizer
 
             bool platformVerified = false; // Not all game/plaftorm combinations support all methods
 
-            Dictionary<uint, List<Asset>> tokens = null;
+            Dictionary<uint, List<AssetHost>> tokens = null;
             var pickEntries = new Dictionary<uint, uint>();
 
             RandomizableArchive OpenHipFile(string hipPath) =>
@@ -142,7 +142,7 @@ namespace IndustrialPark.Randomizer
                     scoobyPlatform = hip.Platform;
                     platformVerified = true;
                     if (game == GameVersion.N100F)
-                        tokens = new Dictionary<uint, List<Asset>>();
+                        tokens = new Dictionary<uint, List<AssetHost>>();
                 }
 
                 string levelName = Path.GetFileNameWithoutExtension(hipPath).ToLower();

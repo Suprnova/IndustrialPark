@@ -8,28 +8,6 @@ namespace IndustrialPark.Randomizer
 {
     public static class RandomizerHelper
     {
-        public static void RemoveAssetsFrom(ref List<AssetPKUP> assets, params string[] names)
-        {
-            for (int i = 0; i < assets.Count; i++)
-                foreach (string s in names)
-                    if (assets[i].assetName.Equals(s))
-                    {
-                        assets.RemoveAt(i--);
-                        break;
-                    }
-        }
-
-        public static void RemoveAssetsFromContains(ref List<AssetPKUP> assets, params string[] names)
-        {
-            for (int i = 0; i < assets.Count; i++)
-                foreach (string s in names)
-                    if (assets[i].assetName.Contains(s))
-                    {
-                        assets.RemoveAt(i--);
-                        break;
-                    }
-        }
-
         public static string[] GetLimitedSoundRandomizerNamesBfbb(string levelName) => levelName switch
         {
             "boot" => ["Box_open", "Box_shuffle_alt", "Box_shuffle_open", "Button_press", "Button_up", "springboard", "springboard_big", "teleport_snd"],
