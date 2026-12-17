@@ -12,6 +12,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -27,12 +28,15 @@ public partial class MainForm : Form
 
     private readonly IPSettings settings;
     private readonly System.Windows.Forms.Timer statusBarTimer;
+    private readonly System.Windows.Forms.Timer renderWakeupTimer;
     private readonly CancellationTokenSource formClosingCts = new();
     private StatusBarSnapshot? lastStatusBarSnapshot;
     private float uiCursorX;
     private float uiCursorY;
     private bool hasUiCursorPosition;
     private bool rendererStarted;
+    private bool isRenderingFrame;
+    private bool deviceLossNoticeShown;
     private bool isCheckingForUpdates;
     private ScrollableMessageBox undoBox;
     private string currentProjectPath;
@@ -69,6 +73,8 @@ public partial class MainForm : Form
         statusBarTimer = new System.Windows.Forms.Timer(components) { Interval = 100 };
         statusBarTimer.Tick += StatusBarTimer_Tick;
         statusBarTimer.Start();
+        renderWakeupTimer = new System.Windows.Forms.Timer(components) { Interval = 16 };
+        renderWakeupTimer.Tick += RenderWakeupTimer_Tick;
         InitAdvancedDocking();
 
         SetUiAssetsVisibility(false);
@@ -166,6 +172,7 @@ public partial class MainForm : Form
             }
         }
 
+        StopRenderer();
         formClosingCts.Cancel();
         statusBarTimer?.Stop();
 
@@ -178,6 +185,12 @@ public partial class MainForm : Form
         File.WriteAllText(PathToSettings, JsonConvert.SerializeObject(settings, Formatting.Indented));
 
         Program.NameRepository.Save();
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        StopAndDisposeRenderer();
+        base.OnFormClosed(e);
     }
 
     private void MainForm_DragEnter(object sender, DragEventArgs e)
@@ -635,12 +648,23 @@ public partial class MainForm : Form
 
     private void lowerQualityGraphicsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        renderer.device.SetGraphicsMode(!renderer.device.currentMode);
+        if (renderer == null || renderer.IsDisposed || renderer.IsDeviceLost || renderer.device == null)
+            return;
+
+        DxgiDeviceLossKind loss = renderer.device.SetGraphicsMode(!renderer.device.currentMode);
+        if (loss != DxgiDeviceLossKind.None)
+        {
+            renderer.HandleDeviceLoss(loss);
+            return;
+        }
         lowerQualityGraphicsToolStripMenuItem.Checked = !renderer.device.currentMode;
     }
 
     private void vSyncToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (renderer == null || renderer.IsDisposed || renderer.IsDeviceLost || renderer.device == null)
+            return;
+
         renderer.device.VSync = !renderer.device.VSync;
         vSyncToolStripMenuItem.Checked = renderer.device.VSync;
     }
@@ -1118,6 +1142,12 @@ public partial class MainForm : Form
         if (IsDisposed || Disposing || WindowState == FormWindowState.Minimized || renderer == null || renderer.sharpFPS == null)
             return;
 
+        if (renderer.IsDeviceLost)
+        {
+            SetToolStripStatusLabel(RenderLoopPolicy.GetDeviceLossStatusMessage(renderer.DeviceLossReason));
+            return;
+        }
+
         if (renderer.isDrawingUI)
         {
             if (!hasUiCursorPosition)
@@ -1148,17 +1178,120 @@ public partial class MainForm : Form
             toolStripStatusLabelMain.Text = Text;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeMessage
+    {
+        public IntPtr Handle;
+        public uint Message;
+        public UIntPtr WParam;
+        public IntPtr LParam;
+        public uint Time;
+        public Point Point;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PeekMessage(out NativeMessage message, IntPtr handle, uint filterMin, uint filterMax, uint removeFlags);
+
+    private static bool IsApplicationIdle() =>
+        !PeekMessage(out _, IntPtr.Zero, 0, 0, 0);
+
     private void StartRenderer()
     {
-        if (rendererStarted || IsDisposed)
+        if (rendererStarted || IsDisposed || renderer == null || renderer.IsDisposed)
             return;
 
         rendererStarted = true;
-        BeginInvoke(new Action(() =>
+        renderer.DeviceLost += OnRendererDeviceLost;
+        Application.Idle += OnApplicationIdle;
+        ScheduleRenderWakeup(1);
+    }
+
+    private void StopRenderer()
+    {
+        renderWakeupTimer?.Stop();
+
+        if (!rendererStarted)
+            return;
+
+        rendererStarted = false;
+        Application.Idle -= OnApplicationIdle;
+        if (renderer != null)
+            renderer.DeviceLost -= OnRendererDeviceLost;
+    }
+
+    private void StopAndDisposeRenderer()
+    {
+        StopRenderer();
+        renderer?.Dispose();
+    }
+
+    private void ScheduleRenderWakeup(int delayMs)
+    {
+        if (!rendererStarted || IsDisposed || Disposing || renderWakeupTimer == null)
+            return;
+
+        int clampedDelay = Math.Max(1, delayMs);
+        if (renderWakeupTimer.Interval != clampedDelay)
+            renderWakeupTimer.Interval = clampedDelay;
+        if (!renderWakeupTimer.Enabled)
+            renderWakeupTimer.Start();
+    }
+
+    private void RenderWakeupTimer_Tick(object sender, EventArgs e)
+    {
+        // Processing WM_TIMER ends with WinForms raising Application.Idle once the queue empties.
+        renderWakeupTimer?.Stop();
+    }
+
+    private void OnApplicationIdle(object sender, EventArgs e)
+    {
+        if (!rendererStarted || isRenderingFrame || IsDisposed || Disposing ||
+            renderPanel == null || renderPanel.IsDisposed || renderer == null || renderer.IsDisposed)
+            return;
+
+        renderWakeupTimer?.Stop();
+        isRenderingFrame = true;
+        try
         {
-            if (!IsDisposed && !renderPanel.IsDisposed)
-                renderer.RunMainLoop(renderPanel);
-        }));
+            while (rendererStarted && !IsDisposed && !Disposing && !renderPanel.IsDisposed && IsApplicationIdle())
+            {
+                int? nextDelayMs = renderer.StepFrame(renderPanel);
+                if (nextDelayMs == null)
+                    return;
+
+                if (nextDelayMs.Value > 0)
+                {
+                    ScheduleRenderWakeup(nextDelayMs.Value);
+                    return;
+                }
+            }
+        }
+        finally
+        {
+            isRenderingFrame = false;
+        }
+    }
+
+    private void OnRendererDeviceLost(DxgiDeviceLossKind reason)
+    {
+        renderWakeupTimer?.Stop();
+        lastStatusBarSnapshot = null;
+
+        if (IsDisposed || Disposing)
+            return;
+
+        SetToolStripStatusLabel(RenderLoopPolicy.GetDeviceLossStatusMessage(reason));
+
+        if (deviceLossNoticeShown)
+            return;
+
+        deviceLossNoticeShown = true;
+        MessageBox.Show(
+            RenderLoopPolicy.GetDeviceLossNoticeMessage(reason),
+            "3D Device Lost",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Warning);
     }
 
     private void ApplyIPSettings(IPSettings settings)

@@ -7,13 +7,11 @@ using HipHopFile;
 using SharpDX;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;
-using SharpDX.Windows;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Windows.Forms;
 
 namespace IndustrialPark;
@@ -58,21 +56,35 @@ public class SharpRenderer : IDisposable
     public static void SortTransparentEntries(List<TransparentRenderEntry> entries) => entries.Sort(TransparentDepthComparer);
 
     public static bool ShouldPauseRendering(FormWindowState? windowState, bool controlVisible, System.Drawing.Size clientSize) =>
-        windowState == FormWindowState.Minimized ||
-        !controlVisible ||
-        clientSize.Width <= 0 ||
-        clientSize.Height <= 0;
+        RenderLoopPolicy.ShouldPauseRendering(windowState, controlVisible, clientSize);
+
+    public static bool ShouldPauseRendering(
+        FormWindowState? windowState,
+        bool controlVisible,
+        System.Drawing.Size clientSize,
+        bool isOccluded,
+        bool isDeviceLost) =>
+        RenderLoopPolicy.ShouldPauseRendering(windowState, controlVisible, clientSize, isOccluded, isDeviceLost);
 
     internal static float ComputeSafeAspectRatio(int width, int height, float fallback = 1.0f) =>
         width > 0 && height > 0 ? (float)width / height : fallback;
 
-    private static bool ShouldPauseRendering(Control control)
+    private static bool IsWindowPaused(Control control)
     {
         if (control == null || control.IsDisposed)
             return true;
 
         Form form = control.FindForm();
         return ShouldPauseRendering(form?.WindowState, control.Visible, control.ClientSize);
+    }
+
+    private bool ShouldPauseRendering(Control control)
+    {
+        if (control == null || control.IsDisposed)
+            return true;
+
+        Form form = control.FindForm();
+        return ShouldPauseRendering(form?.WindowState, control.Visible, control.ClientSize, IsOccluded, IsDeviceLost);
     }
 
     public static IOrderedEnumerable<(AssetJSP Asset, int AtomicIndex, xJSPNodeInfo[] NodeInfos)> OrderJspNodes(
@@ -88,6 +100,29 @@ public class SharpRenderer : IDisposable
     private readonly List<IRenderableAsset> _selectedOutlineAssets = new();
 
     private bool disposed;
+    private long _lastFrameTimestamp;
+    private long _lastOcclusionProbeTimestamp;
+
+    public bool IsDisposed => disposed;
+    public bool IsOccluded { get; private set; }
+    public bool IsDeviceLost { get; private set; }
+    public DxgiDeviceLossKind DeviceLossReason { get; private set; } = DxgiDeviceLossKind.None;
+
+    public event Action<DxgiDeviceLossKind> DeviceLost;
+
+    internal void HandleDeviceLoss(DxgiDeviceLossKind reason)
+    {
+        if (reason == DxgiDeviceLossKind.None || IsDeviceLost)
+            return;
+
+        IsDeviceLost = true;
+        DeviceLossReason = reason;
+        IsOccluded = false;
+        if (stopwatch != null && stopwatch.IsRunning)
+            stopwatch.Reset();
+
+        DeviceLost?.Invoke(reason);
+    }
 
     public SharpDevice device;
     public SharpCamera Camera = new SharpCamera();
@@ -774,13 +809,13 @@ public class SharpRenderer : IDisposable
 
     public float TransformScaleFactor { get; private set; } = 1.0f;
 
-    private void MainLoop(System.Drawing.Size controlSize)
+    private PresentOutcome MainLoop(System.Drawing.Size controlSize)
     {
         if (controlSize.Width <= 0 || controlSize.Height <= 0)
         {
             if (stopwatch.IsRunning)
                 stopwatch.Reset();
-            return;
+            return PresentOutcome.Presented;
         }
 
         if (!stopwatch.IsRunning)
@@ -791,7 +826,14 @@ public class SharpRenderer : IDisposable
         //Resizing
         if (device.MustResize)
         {
-            device.Resize();
+            DxgiDeviceLossKind resizeLoss = device.Resize();
+            if (resizeLoss != DxgiDeviceLossKind.None)
+            {
+                HandleDeviceLoss(resizeLoss);
+                return resizeLoss == DxgiDeviceLossKind.DeviceReset
+                    ? PresentOutcome.DeviceReset
+                    : PresentOutcome.DeviceRemoved;
+            }
             Camera.AspectRatio = ComputeSafeAspectRatio(controlSize.Width, controlSize.Height);
         }
 
@@ -991,33 +1033,115 @@ public class SharpRenderer : IDisposable
         Program.MainForm.gizmoManager.RenderGizmos(this);
         Program.MainForm.markerConnector.Draw(this);
 
-        device.Present();
+        return device.Present();
     }
 
-    public void RunMainLoop(Control control)
+    /// <summary>
+    /// Advances rendering by at most one frame when invoked from WinForms Application.Idle.
+    /// Returns null when rendering is permanently stopped (disposed or device lost),
+    /// 0 when ready to render again immediately on the next idle iteration, or a positive
+    /// millisecond delay to schedule the wakeup timer without busy-waiting.
+    /// </summary>
+    public int? StepFrame(Control control)
     {
-        try
+        if (disposed || IsDeviceLost || device == null)
         {
-            using (var loop = new RenderLoop(control))
-            {
-                while (loop.NextFrame())
-                {
-                    if (ShouldPauseRendering(control))
-                    {
-                        if (stopwatch.IsRunning)
-                            stopwatch.Reset();
-                        Thread.Sleep(16);
-                        continue;
-                    }
+            if (stopwatch.IsRunning)
+                stopwatch.Reset();
+            return null;
+        }
 
-                    MainLoop(control.ClientSize);
-                }
+        if (IsWindowPaused(control))
+        {
+            if (stopwatch.IsRunning)
+                stopwatch.Reset();
+            return RenderLoopPolicy.PausedPollIntervalMs;
+        }
+
+        long now = Stopwatch.GetTimestamp();
+
+        if (IsOccluded)
+        {
+            double elapsedSinceProbeMs = _lastOcclusionProbeTimestamp == 0
+                ? RenderLoopPolicy.OcclusionProbeIntervalMs
+                : Stopwatch.GetElapsedTime(_lastOcclusionProbeTimestamp, now).TotalMilliseconds;
+
+            if (!RenderLoopPolicy.ShouldProbeOcclusion(IsOccluded, IsDeviceLost, isWindowPaused: false, elapsedSinceProbeMs))
+            {
+                return RenderLoopPolicy.ComputeNextWakeupDelayMs(
+                    isDeviceLost: false,
+                    isWindowPaused: false,
+                    isOccluded: true,
+                    vSyncEnabled: device.VSync,
+                    elapsedSinceLastFrameMs: 0,
+                    elapsedSinceLastProbeMs: elapsedSinceProbeMs);
+            }
+
+            _lastOcclusionProbeTimestamp = now;
+            PresentOutcome probeOutcome = device.TestPresent();
+            var probeTransition = RenderLoopPolicy.ApplyPresentOutcome(IsOccluded, probeOutcome);
+            if (probeTransition.IsDeviceLost)
+            {
+                HandleDeviceLoss(probeTransition.DeviceLossKind);
+                return null;
+            }
+
+            IsOccluded = probeTransition.IsOccluded;
+            if (IsOccluded)
+            {
+                if (stopwatch.IsRunning)
+                    stopwatch.Reset();
+                return RenderLoopPolicy.OcclusionProbeIntervalMs;
             }
         }
-        finally
+
+        if (!device.VSync && _lastFrameTimestamp != 0)
         {
-            Dispose();
+            double elapsedSinceFrameMs = Stopwatch.GetElapsedTime(_lastFrameTimestamp, now).TotalMilliseconds;
+            int pacingDelayMs = RenderLoopPolicy.ComputeVSyncOffDelayMs(elapsedSinceFrameMs);
+            if (pacingDelayMs > 0)
+                return pacingDelayMs;
         }
+
+        PresentOutcome presentOutcome;
+        try
+        {
+            presentOutcome = MainLoop(control.ClientSize);
+        }
+        catch (SharpDXException ex)
+        {
+            DxgiDeviceLossKind loss = RenderLoopPolicy.ClassifyDeviceLoss(ex);
+            if (loss != DxgiDeviceLossKind.None)
+            {
+                HandleDeviceLoss(loss);
+                return null;
+            }
+            throw;
+        }
+
+        long afterPresent = Stopwatch.GetTimestamp();
+        _lastFrameTimestamp = afterPresent;
+
+        var transition = RenderLoopPolicy.ApplyPresentOutcome(IsOccluded, presentOutcome);
+        if (transition.IsDeviceLost)
+        {
+            HandleDeviceLoss(transition.DeviceLossKind);
+            return null;
+        }
+
+        if (transition.IsOccluded)
+        {
+            IsOccluded = true;
+            _lastOcclusionProbeTimestamp = afterPresent;
+            if (stopwatch.IsRunning)
+                stopwatch.Reset();
+            return RenderLoopPolicy.OcclusionProbeIntervalMs;
+        }
+
+        IsOccluded = false;
+        return device.VSync
+            ? 0
+            : RenderLoopPolicy.ComputeVSyncOffDelayMs(0);
     }
 
     private void DisposeModels()
