@@ -344,12 +344,13 @@ public sealed class AssetHost : INotifyPropertyChanged
             ?? throw new InvalidOperationException($"Asset '{record.AssetName}' [{record.AssetID:X8}] does not specify a Platform.");
 
         AssetDiagnostic? diagnostic = null;
+        EvilAsset decoded = null;
 
         if (preferEvilHop && IsEvilHopSupported(record, game, platform))
         {
             var serializer = Serializer.Create(game, platform);
             var header = BuildEvilHopHeader(serializer, record);
-            var decoded = AssetCodec.Read(record.Data ?? [], header, serializer.Profile, out diagnostic);
+            decoded = AssetCodec.Read(record.Data ?? [], header, serializer.Profile, out diagnostic);
 
             if (decoded != null && decoded.Support != SupportState.Untyped && diagnostic == null)
             {
@@ -397,6 +398,24 @@ public sealed class AssetHost : INotifyPropertyChanged
         }
 
         // No legacy fallback provided: host whatever EvilHop produced (including Untyped GenericAsset / GenericDynamicAsset).
+        if (decoded != null)
+        {
+            return new AssetHost(
+                record.AssetID,
+                record.AssetName ?? "",
+                record.AssetFileName ?? "",
+                record.AssetKind,
+                record.Flags,
+                record.Checksum,
+                game,
+                platform,
+                record.Alignment,
+                record.CustomAssetTypeCode,
+                decoded,
+                legacyAsset: null,
+                loadDiagnostic: diagnostic);
+        }
+
         var fallbackSerializer = Serializer.Create(game, platform);
         var fallbackHeader = BuildEvilHopHeader(fallbackSerializer, record);
         var fallbackAsset = AssetCodec.Read(record.Data ?? [], fallbackHeader, fallbackSerializer.Profile, out var fallbackDiag);

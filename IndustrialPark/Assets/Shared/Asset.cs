@@ -19,6 +19,7 @@ public abstract class Asset : GenericAssetDataContainer
     public AssetType assetType;
     public AssetFlags flags;
     public int checksum;
+    public int alignment;
 
     public virtual AssetKind AssetKind => new(assetType);
 
@@ -49,6 +50,7 @@ public abstract class Asset : GenericAssetDataContainer
         assetType = HipHopFileEnumMapper.FromHipHop(AHDR.assetType, AHDR.customAssetTypeCode);
         flags = HipHopFileEnumMapper.FromHipHop(AHDR.flags);
         checksum = AHDR.ADBG.checksum;
+        alignment = AHDR.ADBG.alignment;
     }
 
     // use with DUPC VIL only
@@ -59,7 +61,7 @@ public abstract class Asset : GenericAssetDataContainer
             assetID,
             AssetKind,
             HipHopFileEnumMapper.ToHipHop(flags),
-            new Section_ADBG(0, assetName, assetFileName, checksum),
+            new Section_ADBG(alignment, assetName, assetFileName, checksum),
             Serialize(platform.Endianness()),
             game,
             platform);
