@@ -1,5 +1,6 @@
 using HipHopFile;
 using IndustrialPark.Archives;
+using IndustrialPark.Gizmos;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -269,18 +270,10 @@ public class AssetCAM : BaseAsset, IPositionableAsset
             result.Add("Left vector seems to not be normalized.");
     }
 
-    public Matrix GetCameraRotationMatrix()
-    {
-        Vector3 forward = Vector3.Normalize(new Vector3(NormalizedForwardX, NormalizedForwardY, NormalizedForwardZ));
-        Vector3 up = Vector3.Normalize(new Vector3(NormalizedUpX, NormalizedUpY, NormalizedUpZ));
-        Vector3 left = Vector3.Normalize(Vector3.Cross(up, forward));
-
-        return new Matrix(
-            left.X, left.Y, left.Z, 0f,
-            up.X, up.Y, up.Z, 0f,
-            forward.X, forward.Y, forward.Z, 0f,
-            0f, 0f, 0f, 1f);
-    }
+    public Matrix GetCameraRotationMatrix() =>
+        CameraOrientationMath.GetRotationMatrix(
+            new Vector3(NormalizedForwardX, NormalizedForwardY, NormalizedForwardZ),
+            new Vector3(NormalizedUpX, NormalizedUpY, NormalizedUpZ));
 
     public static float CameraWidgetDrawMinDistance = 0.5f;
 
@@ -320,11 +313,8 @@ public class AssetCAM : BaseAsset, IPositionableAsset
 
     public void ApplyRotation(Vector3 Forward, Vector3 Up, Vector3 axis, float angleDegrees)
     {
-        Matrix rotation = Matrix.RotationAxis(Vector3.Normalize(axis), MathUtil.DegreesToRadians(angleDegrees));
-
-        Vector3 forward = Vector3.Normalize(Vector3.TransformNormal(Forward, rotation));
-        Vector3 up = Vector3.Normalize(Vector3.TransformNormal(Up, rotation));
-        Vector3 left = Vector3.Normalize(Vector3.Cross(up, forward));
+        if (!CameraOrientationMath.TryApplyRotation(Forward, Up, axis, angleDegrees, out var forward, out var up, out var left))
+            return;
 
         NormalizedForwardX = forward.X;
         NormalizedForwardY = forward.Y;
