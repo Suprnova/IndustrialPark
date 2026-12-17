@@ -6,6 +6,7 @@ using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
+using Link = IndustrialPark.Assets.Link;
 using System;
 using System.Buffers.Binary;
 using System.IO;
