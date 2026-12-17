@@ -43,7 +43,7 @@ namespace IndustrialPark.Assets
             if (value is IList<EvilLink> evilLinks)
             {
                 LinkEditContext editContext = ResolveLinkContext(context, provider);
-                bool isBigEndian = ResolveBigEndian(context);
+                bool isBigEndian = editContext.IsBigEndian;
                 Link[] legacyLinks = ToIndustrialParkLinks(evilLinks, editContext.Game, editContext.LinkType, isBigEndian);
 
                 var newLinks = linkEditorService.EditLinks(editContext.Game, legacyLinks, editContext.LinkType, editContext.OwnerAssetID);
@@ -89,13 +89,6 @@ namespace IndustrialPark.Assets
             else if (instance is object[] array && array.Length > 0)
                 instance = array[0] is DynamicTypeDescriptor firstDtd ? firstDtd.Component : array[0];
             return instance;
-        }
-
-        private static bool ResolveBigEndian(ITypeDescriptorContext context)
-        {
-            if (UnwrapInstance(context) is AssetHost host)
-                return host.Platform.Endianness() == Endianness.Big;
-            return false;
         }
 
         internal static Link[] ToIndustrialParkLinks(IList<EvilLink> evilLinks, GameVersion game, LinkType linkType, bool isBigEndian = false)
@@ -215,13 +208,14 @@ namespace IndustrialPark.Assets
 
             if (instance is AssetHost host)
             {
-                if (host.LegacyAsset is AssetSCRP scrpHost && propertyName == nameof(AssetSCRP.TimedLinks))
-                    return new LinkEditContext(host.Game, host.Game >= GameVersion.ROTU ? LinkType.TimedRotu : LinkType.Timed, host.AssetID);
+                bool isBigEndian = host.Platform.Endianness() == Endianness.Big;
+                if (host.LegacyAsset is AssetSCRP && propertyName == nameof(AssetSCRP.TimedLinks))
+                    return new LinkEditContext(host.Game, host.Game >= GameVersion.ROTU ? LinkType.TimedRotu : LinkType.Timed, host.AssetID, isBigEndian);
 
-                if (host.LegacyAsset is AssetPGRS pgrsHost && propertyName == nameof(AssetPGRS.ProgressLinks))
-                    return new LinkEditContext(host.Game, LinkType.Progress, host.AssetID);
+                if (host.LegacyAsset is AssetPGRS && propertyName == nameof(AssetPGRS.ProgressLinks))
+                    return new LinkEditContext(host.Game, LinkType.Progress, host.AssetID, isBigEndian);
 
-                return new LinkEditContext(host.Game, LinkType.Normal, host.AssetID);
+                return new LinkEditContext(host.Game, LinkType.Normal, host.AssetID, isBigEndian);
             }
 
             if (instance is EvilBaseAsset evilBase)

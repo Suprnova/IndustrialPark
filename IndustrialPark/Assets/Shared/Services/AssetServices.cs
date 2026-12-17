@@ -30,7 +30,7 @@ public interface IAssetEditorService
     void OpenAssetEditor(uint assetID);
 }
 
-public readonly record struct LinkEditContext(GameVersion Game, LinkType LinkType, uint OwnerAssetID);
+public readonly record struct LinkEditContext(GameVersion Game, LinkType LinkType, uint OwnerAssetID, bool IsBigEndian = false);
 
 public interface ILinkContextProvider
 {

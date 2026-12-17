@@ -1,0 +1,41 @@
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace IndustrialPark.ArchiveEditors;
+
+internal sealed class HostLinkContextProvider : ILinkContextProvider
+{
+    private readonly AssetHost primaryHost;
+
+    public HostLinkContextProvider(AssetHost host)
+    {
+        primaryHost = host;
+    }
+
+    public HostLinkContextProvider(IEnumerable<AssetHost> hosts)
+    {
+        primaryHost = hosts?.FirstOrDefault(h => h != null);
+    }
+
+    public LinkEditContext GetLinkEditContext(string propertyName)
+    {
+        if (primaryHost == null)
+            return new LinkEditContext(GameVersion.BFBB, LinkType.Normal, 0, false);
+
+        bool isBigEndian = primaryHost.Platform.Endianness() == Endianness.Big;
+
+        if (primaryHost.LegacyAsset is AssetSCRP && propertyName == nameof(AssetSCRP.TimedLinks))
+            return new LinkEditContext(
+                primaryHost.Game,
+                primaryHost.Game >= GameVersion.ROTU ? LinkType.TimedRotu : LinkType.Timed,
+                primaryHost.AssetID,
+                isBigEndian);
+
+        if (primaryHost.LegacyAsset is AssetPGRS && propertyName == nameof(AssetPGRS.ProgressLinks))
+            return new LinkEditContext(primaryHost.Game, LinkType.Progress, primaryHost.AssetID, isBigEndian);
+
+        return new LinkEditContext(primaryHost.Game, LinkType.Normal, primaryHost.AssetID, isBigEndian);
+    }
+}

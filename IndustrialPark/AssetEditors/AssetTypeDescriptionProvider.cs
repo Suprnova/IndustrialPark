@@ -15,11 +15,56 @@ namespace IndustrialPark;
 public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
 {
     private readonly AssetMetadataRegistry registry;
+    private ProviderCache cache;
 
     public AssetTypeDescriptionProvider(TypeDescriptionProvider parent, AssetMetadataRegistry registry = null)
         : base(parent)
     {
         this.registry = registry ?? AssetMetadataRegistry.Default;
+        cache = new ProviderCache(this.registry.Version);
+    }
+
+    private ProviderCache GetCache()
+    {
+        long currentVersion = registry.Version;
+        ProviderCache current = Volatile.Read(ref cache);
+        if (current != null && current.Version == currentVersion)
+            return current;
+
+        var updated = new ProviderCache(currentVersion);
+        ProviderCache previous = Interlocked.CompareExchange(ref cache, updated, current);
+        if (previous == current)
+            return updated;
+
+        return previous != null && previous.Version == currentVersion ? previous : updated;
+    }
+
+    private TypeConverter GetOrCreateConverter(Type converterType) =>
+        GetCache().Converters.GetOrAdd(converterType, static type => (TypeConverter)Activator.CreateInstance(type));
+
+    private object GetOrCreateEditor(Type editorType) =>
+        GetCache().Editors.GetOrAdd(editorType, static type => Activator.CreateInstance(type));
+
+    private PropertyDescriptor[] GetOrCreateUnfilteredProperties(Type targetType, ICustomTypeDescriptor baseDescriptor) =>
+        GetCache().UnfilteredProperties.GetOrAdd(targetType, _ => BuildUnfilteredProperties(baseDescriptor, targetType));
+
+    private PropertyDescriptor[] BuildUnfilteredProperties(ICustomTypeDescriptor baseDescriptor, Type targetType)
+    {
+        PropertyDescriptorCollection baseProps = baseDescriptor.GetProperties();
+        var result = new PropertyDescriptor[baseProps.Count];
+
+        for (int i = 0; i < baseProps.Count; i++)
+        {
+            PropertyDescriptor prop = baseProps[i];
+            bool hasPropOverride = registry.TryGetPropertyOverride(targetType, prop.Name, out var propOverride);
+            bool hasPropTypeOverride = registry.TryGetTypeOverride(prop.PropertyType, out var propTypeOverride);
+
+            result[i] = (hasPropOverride || hasPropTypeOverride)
+                ? new MetadataOverlayPropertyDescriptor(prop, propOverride, propTypeOverride, this)
+                : prop;
+        }
+
+        return result;
     }
 
     public override ICustomTypeDescriptor GetTypeDescriptor(Type objectType, object instance)
@@ -29,19 +74,35 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
         if (effectiveType == null)
             return baseDescriptor;
 
-        return new AssetRegistryCustomTypeDescriptor(baseDescriptor, effectiveType, registry);
+        return new AssetRegistryCustomTypeDescriptor(baseDescriptor, effectiveType, registry, this);
+    }
+
+    private sealed class ProviderCache(long version)
+    {
+        public long Version { get; } = version;
+        public ConcurrentDictionary<Type, TypeConverter> Converters { get; } = new();
+        public ConcurrentDictionary<Type, object> Editors { get; } = new();
+        public ConcurrentDictionary<Type, PropertyDescriptor[]> UnfilteredProperties { get; } = new();
     }
 
     private sealed class AssetRegistryCustomTypeDescriptor : CustomTypeDescriptor
     {
+        private readonly ICustomTypeDescriptor parent;
         private readonly Type targetType;
         private readonly AssetMetadataRegistry registry;
+        private readonly AssetTypeDescriptionProvider provider;
 
-        public AssetRegistryCustomTypeDescriptor(ICustomTypeDescriptor parent, Type targetType, AssetMetadataRegistry registry)
+        public AssetRegistryCustomTypeDescriptor(
+            ICustomTypeDescriptor parent,
+            Type targetType,
+            AssetMetadataRegistry registry,
+            AssetTypeDescriptionProvider provider)
             : base(parent)
         {
+            this.parent = parent;
             this.targetType = targetType;
             this.registry = registry;
+            this.provider = provider;
         }
 
         public override AttributeCollection GetAttributes()
@@ -71,7 +132,7 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
         public override TypeConverter GetConverter()
         {
             if (registry.TryGetTypeOverride(targetType, out var typeOverride) && typeOverride.TypeConverterType != null)
-                return (TypeConverter)Activator.CreateInstance(typeOverride.TypeConverterType);
+                return provider.GetOrCreateConverter(typeOverride.TypeConverterType);
 
             return base.GetConverter();
         }
@@ -83,7 +144,7 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
                 typeOverride.EditorType != null &&
                 editorBaseType.IsAssignableFrom(typeOverride.EditorBaseType ?? typeof(UITypeEditor)))
             {
-                return Activator.CreateInstance(typeOverride.EditorType);
+                return provider.GetOrCreateEditor(typeOverride.EditorType);
             }
 
             return base.GetEditor(editorBaseType);
@@ -93,23 +154,18 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
 
         public override PropertyDescriptorCollection GetProperties(Attribute[] attributes)
         {
-            PropertyDescriptorCollection baseProps = base.GetProperties();
-            var result = new List<PropertyDescriptor>(baseProps.Count);
+            PropertyDescriptor[] allProps = provider.GetOrCreateUnfilteredProperties(targetType, parent);
+            if (attributes == null || attributes.Length == 0)
+                return new PropertyDescriptorCollection(allProps, readOnly: true);
 
-            foreach (PropertyDescriptor prop in baseProps)
+            var result = new List<PropertyDescriptor>(allProps.Length);
+            foreach (PropertyDescriptor prop in allProps)
             {
-                PropertyDescriptor effectiveProp = prop;
-                bool hasPropOverride = registry.TryGetPropertyOverride(targetType, prop.Name, out var propOverride);
-                bool hasPropTypeOverride = registry.TryGetTypeOverride(prop.PropertyType, out var propTypeOverride);
-
-                if (hasPropOverride || hasPropTypeOverride)
-                    effectiveProp = new MetadataOverlayPropertyDescriptor(prop, propOverride, propTypeOverride);
-
-                if (MatchesAttributeFilter(effectiveProp, attributes))
-                    result.Add(effectiveProp);
+                if (MatchesAttributeFilter(prop, attributes))
+                    result.Add(prop);
             }
 
-            return new PropertyDescriptorCollection(result.ToArray());
+            return new PropertyDescriptorCollection(result.ToArray(), readOnly: true);
         }
 
         private static bool MatchesAttributeFilter(PropertyDescriptor prop, Attribute[] filter)
@@ -157,6 +213,7 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
         private readonly PropertyDescriptor inner;
         private readonly PropertyMetadataOverride propOverride;
         private readonly TypeMetadataOverride propTypeOverride;
+        private readonly AssetTypeDescriptionProvider provider;
         private readonly bool hasDeclaredTypeConverter;
         private readonly bool hasDeclaredEditor;
         private readonly AttributeCollection mergedAttributes;
@@ -165,12 +222,14 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
         public MetadataOverlayPropertyDescriptor(
             PropertyDescriptor inner,
             PropertyMetadataOverride propOverride,
-            TypeMetadataOverride propTypeOverride)
+            TypeMetadataOverride propTypeOverride,
+            AssetTypeDescriptionProvider provider)
             : base(inner)
         {
             this.inner = inner;
             this.propOverride = propOverride;
             this.propTypeOverride = propTypeOverride;
+            this.provider = provider;
             hasDeclaredTypeConverter = HasDeclaredPropertyAttribute(inner.ComponentType, inner.Name, typeof(TypeConverterAttribute));
             hasDeclaredEditor = HasDeclaredPropertyAttribute(inner.ComponentType, inner.Name, typeof(EditorAttribute));
             mergedAttributes = BuildMergedAttributes(
@@ -278,7 +337,7 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
                     (!hasDeclaredTypeConverter ? propTypeOverride?.TypeConverterType : null);
                 if (converterType != null)
                 {
-                    cachedConverter = (TypeConverter)Activator.CreateInstance(converterType);
+                    cachedConverter = provider.GetOrCreateConverter(converterType);
                     return cachedConverter;
                 }
 
@@ -293,7 +352,7 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
                 if (propOverride?.EditorType != null &&
                     editorBaseType.IsAssignableFrom(propOverride.EditorBaseType ?? typeof(UITypeEditor)))
                 {
-                    return Activator.CreateInstance(propOverride.EditorType);
+                    return provider.GetOrCreateEditor(propOverride.EditorType);
                 }
 
                 if (hasDeclaredEditor)
@@ -306,7 +365,7 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
                 if (propTypeOverride?.EditorType != null &&
                     editorBaseType.IsAssignableFrom(propTypeOverride.EditorBaseType ?? typeof(UITypeEditor)))
                 {
-                    return Activator.CreateInstance(propTypeOverride.EditorType);
+                    return provider.GetOrCreateEditor(propTypeOverride.EditorType);
                 }
             }
 

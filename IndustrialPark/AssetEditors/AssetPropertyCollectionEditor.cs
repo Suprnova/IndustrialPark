@@ -1,4 +1,5 @@
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
 using System;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -32,10 +33,27 @@ public class AssetPropertyCollectionEditor : UITypeEditor
         return UITypeEditorEditStyle.Modal;
     }
 
-    internal static GameVersion ResolveGameVersion(object instance)
+    internal static GameVersion ResolveGameVersion(object instance, IServiceProvider provider = null)
     {
-        object target = instance is DynamicTypeDescriptor dtd ? dtd.Component : instance;
-        return target is GenericAssetDataContainer container ? container.game : default;
+        object target = instance;
+        if (target is DynamicTypeDescriptor dtd)
+            target = dtd.Component;
+        else if (target is object[] array && array.Length > 0)
+            target = array[0] is DynamicTypeDescriptor firstDtd ? firstDtd.Component : array[0];
+
+        if (target is AssetHost host)
+            return host.Game;
+
+        if (target is GenericAssetDataContainer container)
+            return container.game;
+
+        if (target is ILinkContextProvider instanceContextProvider)
+            return instanceContextProvider.GetLinkEditContext(null).Game;
+
+        if (provider?.GetService(typeof(ILinkContextProvider)) is ILinkContextProvider serviceContextProvider)
+            return serviceContextProvider.GetLinkEditContext(null).Game;
+
+        return default;
     }
 
     internal static Array WrapForEditing(Array array)
@@ -72,7 +90,7 @@ public class AssetPropertyCollectionEditor : UITypeEditor
         if (value is not Array array)
             return value;
 
-        GameVersion game = ResolveGameVersion(context?.Instance);
+        GameVersion game = ResolveGameVersion(context?.Instance, provider);
         Type originalElementType = array.GetType().GetElementType();
         Array editableArray = WrapForEditing(array);
 
