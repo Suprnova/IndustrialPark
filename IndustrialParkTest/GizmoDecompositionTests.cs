@@ -850,4 +850,429 @@ public class GizmoDecompositionTests
         Assert.NotNull(calculator.UpdateActiveGizmos(GizmoMode.Position, camPos2, out _));
         Assert.Equal(8, factory.FallbackBoundingBoxCalls);
     }
+
+    private sealed class MutableTransformAdapter : IAssetTransformAdapter
+    {
+        public AssetHost Host { get; init; }
+        public uint AssetID { get; init; }
+        public bool IsPositionable { get; set; } = true;
+        public bool CanMove { get; set; } = true;
+        public bool CanRotate { get; set; }
+        public bool CanScale { get; set; }
+        public bool HasBoxBounds { get; set; }
+        public bool IsCamera { get; set; }
+        public bool IsUiAsset { get; set; }
+        public bool IsMarker { get; set; }
+        public bool SyncTriggerMinimumWithPosition { get; set; }
+
+        public Vector3 Position { get; set; }
+        public Vector3 ScaleGizmoPosition { get; set; }
+        public bool UseCustomScaleGizmoPosition { get; set; }
+        public Vector3 RotationEulerDegrees { get; set; }
+        public Vector3 Scale { get; set; } = Vector3.One;
+        public (Vector3 Minimum, Vector3 Maximum) BoxBounds { get; set; }
+        public BoundingBox FallbackBoundingBox { get; set; }
+        public int FallbackBoundingBoxCalls { get; private set; }
+
+        public Vector3 GetScaleGizmoPosition() => UseCustomScaleGizmoPosition ? ScaleGizmoPosition : Position;
+        public Matrix GetRotationMatrix() => CanRotate
+            ? GizmoPlacementCalculator.GetRotationMatrix(RotationEulerDegrees.X, RotationEulerDegrees.Y, RotationEulerDegrees.Z)
+            : Matrix.Identity;
+        public (Vector3 Forward, Vector3 Up, Vector3 Left) GetCameraOrientation() => (Vector3.UnitZ, Vector3.UnitY, Vector3.UnitX);
+        public void ApplyCameraRotation(Vector3 forward, Vector3 up, Vector3 axis, float angleDegrees) { }
+        public void SetBoxAxisBounds(GizmoType axis, float boundA, float boundB) { }
+        public void SetTriggerMinimumAxis(GizmoType axis, float value) { }
+        public void SetTriggerMinimum(Vector3 value) { }
+        public BoundingBox GetFallbackBoundingBox()
+        {
+            FallbackBoundingBoxCalls++;
+            return FallbackBoundingBox;
+        }
+    }
+
+    private sealed class DictionaryTransformAdapterFactory(Dictionary<AssetHost, IAssetTransformAdapter> adapters) : IAssetTransformAdapterFactory
+    {
+        public IAssetTransformAdapter CreateTransformAdapter(AssetHost host) =>
+            host != null && adapters.TryGetValue(host, out var adapter) ? adapter : null;
+    }
+
+    private static Vector3 ExpectedPositionAxisGizmoPosition(Vector3 center, Vector3 cameraPosition, Matrix rotation)
+    {
+        float distance = Vector3.Distance(cameraPosition, center);
+        return center + Vector3.TransformNormal(Vector3.UnitX, rotation) * (distance / 4f);
+    }
+
+    [Fact]
+    public void PositionMode_ExternalPositionEdit_InvalidatesCacheAndUpdatesRayPicking()
+    {
+        var simp = new AssetSIMP("ext_pos_simp", new Vector3(0f, 0f, 0f), AssetTemplate.Null);
+        var manager = new GizmoManager(() => [simp], Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Position
+        };
+
+        var camPos = new Vector3(0f, 0f, -15f);
+        var initialGizmos = manager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(initialGizmos);
+        Assert.Equal(ExpectedPositionAxisGizmoPosition(new Vector3(0f, 0f, 0f), camPos, Matrix.Identity), initialGizmos[0].Position);
+
+        Ray oldRay = CreatePickRay(initialGizmos[0]);
+        Assert.NotNull(GizmoPlacementCalculator.GetIntersectedGizmo(manager.GetSelectableGizmos(), oldRay));
+
+        // Simulate external edit (e.g. Undo/Redo, DropSelectedAssets, or PropertyGrid) with unchanged camera
+        simp.PositionX = 25f;
+        simp.PositionY = 4f;
+        simp.PositionZ = -3f;
+
+        var updatedGizmos = manager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(updatedGizmos);
+        Assert.Equal(ExpectedPositionAxisGizmoPosition(new Vector3(25f, 4f, -3f), camPos, Matrix.Identity), updatedGizmos[0].Position);
+
+        var selectable = manager.GetSelectableGizmos();
+        Assert.Null(GizmoPlacementCalculator.GetIntersectedGizmo(selectable, oldRay));
+        Assert.Same(updatedGizmos[0], GizmoPlacementCalculator.GetIntersectedGizmo(selectable, CreatePickRay(updatedGizmos[0])));
+    }
+
+    [Fact]
+    public void RotationMode_ExternalEntityAndCameraEdits_InvalidateCacheAndUpdateRayPicking()
+    {
+        var simp = new AssetSIMP("ext_rot_simp", new Vector3(1f, 2f, 3f), AssetTemplate.Null)
+        {
+            Yaw = 10f,
+            Pitch = 0f,
+            Roll = 0f
+        };
+        var manager = new GizmoManager(() => [simp], Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Rotation
+        };
+
+        var camPos = new Vector3(1f, 2f, -10f);
+        var initialGizmos = manager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(initialGizmos);
+        Assert.Equal(new Vector3(1f, 2f, 3f), initialGizmos[0].Position);
+        AssertMatrixEqual(GizmoPlacementCalculator.GetRotationMatrix(10f, 0f, 0f), initialGizmos[0].Rotation);
+
+        Ray oldRay = CreatePickRay(initialGizmos[0]);
+        Assert.NotNull(GizmoPlacementCalculator.GetIntersectedGizmo(manager.GetSelectableGizmos(), oldRay));
+
+        // External position and rotation edit with unchanged camera
+        simp.PositionX = 18f;
+        simp.PositionY = 6f;
+        simp.Yaw = 75f;
+        simp.Pitch = 20f;
+        simp.Roll = 15f;
+
+        var updatedGizmos = manager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(updatedGizmos);
+        Assert.Equal(new Vector3(18f, 6f, 3f), updatedGizmos[0].Position);
+        AssertMatrixEqual(GizmoPlacementCalculator.GetRotationMatrix(75f, 20f, 15f), updatedGizmos[0].Rotation);
+        Assert.Null(GizmoPlacementCalculator.GetIntersectedGizmo(manager.GetSelectableGizmos(), oldRay));
+
+        // Camera target external position and orientation edits
+        var camAsset = new AssetCAM("ext_rot_cam", new Vector3(0f, 5f, 0f), AssetTemplate.Null);
+        var camManager = new GizmoManager(() => [camAsset], Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Rotation
+        };
+
+        var initialCamGizmos = camManager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(initialCamGizmos);
+        Matrix initialCamRot = initialCamGizmos[0].Rotation;
+
+        camAsset.SetPosition(new Vector3(12f, 8f, -4f));
+        camAsset.SetNormalizedForward(new Vector3(1f, 0f, 0f));
+        camAsset.SetNormalizedUp(new Vector3(0f, 1f, 0f));
+        camAsset.SetNormalizedLeft(new Vector3(0f, 0f, -1f));
+
+        var updatedCamGizmos = camManager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(updatedCamGizmos);
+        Assert.Equal(new Vector3(12f, 8f, -4f), updatedCamGizmos[0].Position);
+        Assert.NotEqual(initialCamRot, updatedCamGizmos[0].Rotation);
+        AssertMatrixEqual(camAsset.GetCameraRotationMatrix(), updatedCamGizmos[0].Rotation);
+    }
+
+    [Fact]
+    public void PositionLocalMode_ExternalEntityBoxAndCanMoveEdits_InvalidateCacheWithoutIdleBoundsCalls()
+    {
+        // 1. Single entity external position & rotation edit
+        var simp = new AssetSIMP("ext_local_simp", new Vector3(2f, 0f, 0f), AssetTemplate.Null) { Yaw = 0f };
+        var entityManager = new GizmoManager(() => [simp], Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.PositionLocal
+        };
+
+        var camPos = new Vector3(2f, 0f, -12f);
+        var initialEntityGizmos = entityManager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(initialEntityGizmos);
+        Assert.Equal(ExpectedPositionAxisGizmoPosition(new Vector3(2f, 0f, 0f), camPos, Matrix.Identity), initialEntityGizmos[0].Position);
+        AssertMatrixEqual(Matrix.Identity, initialEntityGizmos[0].Rotation);
+
+        simp.PositionX = 14f;
+        simp.Yaw = 45f;
+
+        var updatedEntityGizmos = entityManager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(updatedEntityGizmos);
+        Matrix expectedRot = GizmoPlacementCalculator.GetRotationMatrix(45f, 0f, 0f);
+        Assert.Equal(ExpectedPositionAxisGizmoPosition(new Vector3(14f, 0f, 0f), camPos, expectedRot), updatedEntityGizmos[0].Position);
+        AssertMatrixEqual(expectedRot, updatedEntityGizmos[0].Rotation);
+
+        // 2. Box trigger external bounds edit + idle caching preserves zero extra GetFallbackBoundingBox calls
+        var factory = new CountingTransformAdapterFactory();
+        var trig = new AssetTRIG("ext_local_trig", Vector3.Zero, AssetTemplate.Box_Trigger)
+        {
+            MinimumX = -2f, MinimumY = -1f, MinimumZ = -1f,
+            MaximumX = 2f, MaximumY = 1f, MaximumZ = 1f
+        };
+        var trigHost = AssetHost.FromLegacy(trig, Platform.GameCube);
+        var boxManager = new GizmoManager(
+            getSelectedHosts: () => [trigHost],
+            grid: Vector3.One,
+            transformAdapterFactory: factory)
+        {
+            CurrentGizmoMode = GizmoMode.PositionLocal
+        };
+
+        var initialBoxGizmos = boxManager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(initialBoxGizmos);
+        Assert.Equal(6, initialBoxGizmos.Length);
+        Assert.Equal(1, factory.FallbackBoundingBoxCalls);
+        Vector3 initialMaxXPos = initialBoxGizmos[0].Position;
+        Ray oldMaxXRay = CreatePickRay(initialBoxGizmos[0]);
+        Assert.Same(initialBoxGizmos[0], GizmoPlacementCalculator.GetIntersectedGizmo(boxManager.GetSelectableGizmos(), oldMaxXRay));
+
+        // Unchanged idle call must not invoke GetFallbackBoundingBox again
+        Assert.Same(initialBoxGizmos, boxManager.UpdateActiveGizmos(camPos, out _));
+        Assert.Equal(1, factory.FallbackBoundingBoxCalls);
+
+        // External box bounds edit (set MaximumX before MinimumX so FixPosition does not swap)
+        trig.MaximumX = 20f;
+        trig.MinimumX = 10f;
+
+        var updatedBoxGizmos = boxManager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(updatedBoxGizmos);
+        Assert.Equal(2, factory.FallbackBoundingBoxCalls);
+        Assert.NotEqual(initialMaxXPos, updatedBoxGizmos[0].Position);
+        Assert.Null(GizmoPlacementCalculator.GetIntersectedGizmo(boxManager.GetSelectableGizmos(), oldMaxXRay));
+        Assert.Same(updatedBoxGizmos[0], GizmoPlacementCalculator.GetIntersectedGizmo(boxManager.GetSelectableGizmos(), CreatePickRay(updatedBoxGizmos[0])));
+
+        // 3. CanMove transition from 2 movable targets to 1 movable target
+        var sfx = new AssetSFX("ext_local_sfx", new Vector3(0f, 0f, 0f), GameVersion.BFBB, AssetTemplate.Null)
+        {
+            PlayIn3D = true
+        };
+        var canMoveManager = new GizmoManager(() => [sfx, simp], Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.PositionLocal
+        };
+
+        Assert.Null(canMoveManager.UpdateActiveGizmos(camPos, out _));
+
+        sfx.PlayIn3D = false;
+        var singleMovableGizmos = canMoveManager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(singleMovableGizmos);
+        Assert.Equal(ExpectedPositionAxisGizmoPosition(new Vector3(14f, 0f, 0f), camPos, expectedRot), singleMovableGizmos[0].Position);
+    }
+
+    [Fact]
+    public void ScaleMode_ExternalTransformAndBoxBoundsEdits_InvalidateCacheWithoutIdleBoundsCalls()
+    {
+        var simp = new AssetSIMP("ext_scale_simp", new Vector3(3f, 4f, 5f), AssetTemplate.Null)
+        {
+            Yaw = 15f,
+            ScaleX = 1f,
+            ScaleY = 1f,
+            ScaleZ = 1f
+        };
+        var manager = new GizmoManager(() => [simp], Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Scale
+        };
+
+        var camPos = new Vector3(3f, 4f, -15f);
+        var initialGizmos = manager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(initialGizmos);
+        Assert.Equal(new Vector3(3f, 4f, 5f), initialGizmos[3].Position);
+
+        simp.PositionX = 20f;
+        simp.Yaw = 60f;
+        simp.ScaleX = 3f;
+
+        var updatedGizmos = manager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(updatedGizmos);
+        Assert.Equal(new Vector3(20f, 4f, 5f), updatedGizmos[3].Position);
+        AssertMatrixEqual(GizmoPlacementCalculator.GetRotationMatrix(60f, 0f, 0f), updatedGizmos[3].Rotation);
+
+        // Box trigger in Scale mode: idle cache skips GetFallbackBoundingBox, bounds edit invalidates
+        var factory = new CountingTransformAdapterFactory();
+        var trig = new AssetTRIG("ext_scale_trig", Vector3.Zero, AssetTemplate.Box_Trigger)
+        {
+            MinimumX = -2f, MinimumY = -2f, MinimumZ = -2f,
+            MaximumX = 2f, MaximumY = 2f, MaximumZ = 2f
+        };
+        var trigHost = AssetHost.FromLegacy(trig, Platform.GameCube);
+        var boxScaleManager = new GizmoManager(
+            getSelectedHosts: () => [trigHost],
+            grid: Vector3.One,
+            transformAdapterFactory: factory)
+        {
+            CurrentGizmoMode = GizmoMode.Scale
+        };
+
+        var initialBoxScale = boxScaleManager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(initialBoxScale);
+        Assert.Equal(new Vector3(0f, 0f, 0f), initialBoxScale[3].Position);
+        Assert.Equal(1, factory.FallbackBoundingBoxCalls);
+
+        Assert.Same(initialBoxScale, boxScaleManager.UpdateActiveGizmos(camPos, out _));
+        Assert.Equal(1, factory.FallbackBoundingBoxCalls);
+
+        trig.MaximumX = 12f;
+        trig.MinimumX = 8f;
+
+        var updatedBoxScale = boxScaleManager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(updatedBoxScale);
+        Assert.Equal(2, factory.FallbackBoundingBoxCalls);
+        Assert.Equal(new Vector3(10f, 0f, 0f), updatedBoxScale[3].Position);
+    }
+
+    [Fact]
+    public void ScaleMode_EarlierTargetBecomesEligible_InvalidatesCacheAndSwitchesPrecedence()
+    {
+        // Case 1: Earlier AssetSFX gains CanScale (PlayIn3D: false -> true)
+        var sfx = new AssetSFX("prec_sfx", new Vector3(-20f, 2f, 5f), GameVersion.BFBB, AssetTemplate.Null)
+        {
+            PlayIn3D = false
+        };
+        var simp = new AssetSIMP("prec_simp", new Vector3(30f, 0f, 0f), AssetTemplate.Null);
+
+        var manager = new GizmoManager(() => [sfx, simp], Vector3.One)
+        {
+            CurrentGizmoMode = GizmoMode.Scale
+        };
+
+        var camPos = new Vector3(0f, 0f, -25f);
+        var initialGizmos = manager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(initialGizmos);
+        Assert.Equal(new Vector3(30f, 0f, 0f), initialGizmos[3].Position);
+
+        sfx.PlayIn3D = true;
+
+        var switchedGizmos = manager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(switchedGizmos);
+        Assert.Equal(new Vector3(-20f, 2f, 5f), switchedGizmos[3].Position);
+
+        // Case 2: Earlier target gains HasBoxBounds (false -> true)
+        var host0 = AssetHost.FromLegacy(new AssetSIMP("prec_box_0", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
+        var host1 = AssetHost.FromLegacy(new AssetSIMP("prec_box_1", new Vector3(40f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
+
+        var adapter0 = new MutableTransformAdapter
+        {
+            Host = host0,
+            AssetID = host0.AssetID,
+            HasBoxBounds = false,
+            CanScale = false,
+            Position = new Vector3(-15f, 3f, 0f),
+            BoxBounds = (new Vector3(-17f, 1f, -2f), new Vector3(-13f, 5f, 2f)),
+            FallbackBoundingBox = new BoundingBox(new Vector3(-17f, 1f, -2f), new Vector3(-13f, 5f, 2f))
+        };
+        var adapter1 = new MutableTransformAdapter
+        {
+            Host = host1,
+            AssetID = host1.AssetID,
+            HasBoxBounds = false,
+            CanScale = true,
+            Position = new Vector3(40f, 0f, 0f),
+            FallbackBoundingBox = new BoundingBox(new Vector3(39.5f, -0.5f, -0.5f), new Vector3(40.5f, 0.5f, 0.5f))
+        };
+
+        var factory = new DictionaryTransformAdapterFactory(new Dictionary<AssetHost, IAssetTransformAdapter>
+        {
+            [host0] = adapter0,
+            [host1] = adapter1
+        });
+        var calculator = new GizmoPlacementCalculator(transformAdapterFactory: factory);
+        calculator.RefreshSelectedHosts([host0, host1]);
+
+        var gizmosBefore = calculator.UpdateActiveGizmos(GizmoMode.Scale, camPos, out _);
+        Assert.NotNull(gizmosBefore);
+        Assert.False(calculator.IsTriggerGizmo);
+        Assert.Equal(new Vector3(40f, 0f, 0f), gizmosBefore[3].Position);
+
+        adapter0.HasBoxBounds = true;
+
+        var gizmosAfter = calculator.UpdateActiveGizmos(GizmoMode.Scale, camPos, out _);
+        Assert.NotNull(gizmosAfter);
+        Assert.True(calculator.IsTriggerGizmo);
+        Assert.Equal(new Vector3(-15f, 3f, 0f), gizmosAfter[3].Position);
+    }
+
+    [Fact]
+    public void GizmoManager_InvalidatePlacementCache_RecomputesMultiAssetBoundsWithFixedPositionsAndUpdatesRayPicking()
+    {
+        var host1 = AssetHost.FromLegacy(new AssetSIMP("inv_multi_1", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
+        var host2 = AssetHost.FromLegacy(new AssetSIMP("inv_multi_2", new Vector3(10f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
+
+        var adapter1 = new MutableTransformAdapter
+        {
+            Host = host1,
+            AssetID = host1.AssetID,
+            CanMove = true,
+            Position = new Vector3(0f, 0f, 0f),
+            FallbackBoundingBox = new BoundingBox(new Vector3(-1f, -1f, -1f), new Vector3(1f, 1f, 1f))
+        };
+        var adapter2 = new MutableTransformAdapter
+        {
+            Host = host2,
+            AssetID = host2.AssetID,
+            CanMove = true,
+            Position = new Vector3(10f, 0f, 0f),
+            FallbackBoundingBox = new BoundingBox(new Vector3(9f, -1f, -1f), new Vector3(11f, 1f, 1f))
+        };
+
+        var factory = new DictionaryTransformAdapterFactory(new Dictionary<AssetHost, IAssetTransformAdapter>
+        {
+            [host1] = adapter1,
+            [host2] = adapter2
+        });
+
+        var manager = new GizmoManager(
+            getSelectedHosts: () => [host1, host2],
+            grid: Vector3.One,
+            transformAdapterFactory: factory)
+        {
+            CurrentGizmoMode = GizmoMode.Position
+        };
+
+        var camPos = new Vector3(5f, 0f, -20f);
+        var initialGizmos = manager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(initialGizmos);
+        Assert.Equal(ExpectedPositionAxisGizmoPosition(new Vector3(5f, 0f, 0f), camPos, Matrix.Identity), initialGizmos[0].Position);
+        Assert.Equal(1, adapter1.FallbackBoundingBoxCalls);
+        Assert.Equal(1, adapter2.FallbackBoundingBoxCalls);
+
+        Ray oldRay = CreatePickRay(initialGizmos[0]);
+        Assert.Same(initialGizmos[0], GizmoPlacementCalculator.GetIntersectedGizmo(manager.GetSelectableGizmos(), oldRay));
+
+        // Mutate renderer/fallback bounding box while keeping Position fixed
+        adapter2.FallbackBoundingBox = new BoundingBox(new Vector3(49f, -1f, -1f), new Vector3(51f, 1f, 1f));
+
+        // Idle frame without explicit invalidation stays cached with zero extra bounding-box calls
+        var cachedGizmos = manager.UpdateActiveGizmos(camPos, out _);
+        Assert.Same(initialGizmos, cachedGizmos);
+        Assert.Equal(1, adapter1.FallbackBoundingBoxCalls);
+        Assert.Equal(1, adapter2.FallbackBoundingBoxCalls);
+
+        // Explicit invalidation (e.g. ArchiveEditor.ChangesMade, PropertyGrid, Undo/Redo) forces recomputation
+        manager.InvalidatePlacementCache();
+        var refreshedGizmos = manager.UpdateActiveGizmos(camPos, out _);
+        Assert.NotNull(refreshedGizmos);
+        Assert.Equal(2, adapter1.FallbackBoundingBoxCalls);
+        Assert.Equal(2, adapter2.FallbackBoundingBoxCalls);
+        Assert.Equal(ExpectedPositionAxisGizmoPosition(new Vector3(25f, 0f, 0f), camPos, Matrix.Identity), refreshedGizmos[0].Position);
+
+        var selectable = manager.GetSelectableGizmos();
+        Assert.Null(GizmoPlacementCalculator.GetIntersectedGizmo(selectable, oldRay));
+        Assert.Same(refreshedGizmos[0], GizmoPlacementCalculator.GetIntersectedGizmo(selectable, CreatePickRay(refreshedGizmos[0])));
+    }
 }

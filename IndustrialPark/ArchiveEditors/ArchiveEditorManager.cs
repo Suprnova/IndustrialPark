@@ -332,6 +332,7 @@ public class ArchiveEditorManager
                 WinFormsArchiveHost.Instance.Raycast,
                 WinFormsArchiveHost.Instance.Undo,
                 ArchiveEditors.SelectMany(ae => ae.SelectedHosts));
+            Program.MainForm?.gizmoManager?.InvalidatePlacementCache();
         }
         catch (Exception ex)
         {
