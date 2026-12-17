@@ -1,4 +1,4 @@
-﻿using IndustrialPark.Assets;
+using IndustrialPark.Assets;
 
 namespace IndustrialPark.ArchiveEditors;
 
@@ -84,7 +84,7 @@ public class SoundInfoGcn1Wrapper
     public ushort loop_yn1
     {
         get => Entry.loop_yn1;
-        set => Entry.loop_yn2 = value;
+        set => Entry.loop_yn1 = value;
     }
     public ushort loop_yn2
     {

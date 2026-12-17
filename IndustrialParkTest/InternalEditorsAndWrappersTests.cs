@@ -1,0 +1,735 @@
+using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using IndustrialPark.Async;
+using IndustrialPark.Undo;
+using RenderWareFile;
+using RenderWareFile.Sections;
+using RenderWareFile.Textures;
+using SharpDX;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
+using System.Threading;
+using System.Windows.Forms;
+using Xunit;
+
+namespace IndustrialParkTest;
+
+[Collection("Asset reference display")]
+public class InternalEditorsAndWrappersTests
+{
+    #region Wrappers round-trip tests (all 6 classes)
+
+    [Fact]
+    public void CollWrapper_RoundTripsAllProperties()
+    {
+        var entry = new EntryCOLL();
+        var wrapper = new CollWrapper(entry)
+        {
+            CollisionModel = 0x11223344u,
+            CameraCollisionModel = 0x55667788u,
+        };
+
+        Assert.Same(entry, wrapper.Entry);
+        Assert.Equal(0x11223344u, (uint)entry.CollisionModel);
+        Assert.Equal(0x55667788u, (uint)entry.CameraCollisionModel);
+        Assert.Equal(0x11223344u, (uint)wrapper.CollisionModel);
+        Assert.Equal(0x55667788u, (uint)wrapper.CameraCollisionModel);
+    }
+
+    [Fact]
+    public void LodtWrapper_RoundTripsAllProperties()
+    {
+        var entry = new EntryLODT(GameVersion.BFBB);
+        var flags = new FlagBitmask(32) { FlagValueInt = 0x5Au };
+        var wrapper = new LodtWrapper(entry)
+        {
+            MaxDistance = 123.5f,
+            LOD1_Model = 0x1001u,
+            LOD1_MinDistance = 10.25f,
+            LOD2_Model = 0x1002u,
+            LOD2_MinDistance = 25.5f,
+            LOD3_Model = 0x1003u,
+            LOD3_MinDistance = 50.75f,
+            Flags = flags,
+        };
+
+        Assert.Same(entry, wrapper.Entry);
+        Assert.Equal(123.5f, (float)wrapper.MaxDistance);
+        Assert.Equal(0x1001u, (uint)wrapper.LOD1_Model);
+        Assert.Equal(10.25f, (float)wrapper.LOD1_MinDistance);
+        Assert.Equal(0x1002u, (uint)wrapper.LOD2_Model);
+        Assert.Equal(25.5f, (float)wrapper.LOD2_MinDistance);
+        Assert.Equal(0x1003u, (uint)wrapper.LOD3_Model);
+        Assert.Equal(50.75f, (float)wrapper.LOD3_MinDistance);
+        Assert.Equal(0x5Au, wrapper.Flags.FlagValueInt);
+
+        Assert.Equal(123.5f, (float)entry.MaxDistance);
+        Assert.Equal(0x1001u, (uint)entry.LOD1_Model);
+        Assert.Equal(0x1002u, (uint)entry.LOD2_Model);
+        Assert.Equal(0x1003u, (uint)entry.LOD3_Model);
+        Assert.Equal(0x5Au, entry.Flags.FlagValueInt);
+    }
+
+    [Fact]
+    public void ShdwWrapper_RoundTripsAllProperties()
+    {
+        var entry = new EntrySHDW();
+        var wrapper = new ShdwWrapper(entry)
+        {
+            ShadowModel = 0xAABBCCDDu,
+            Unknown = 42,
+        };
+
+        Assert.Same(entry, wrapper.Entry);
+        Assert.Equal(0xAABBCCDDu, (uint)wrapper.ShadowModel);
+        Assert.Equal(42, wrapper.Unknown);
+        Assert.Equal(0xAABBCCDDu, (uint)entry.ShadowModel);
+        Assert.Equal(42, entry.Unknown);
+    }
+
+    [Fact]
+    public void SoundInfoXboxWrapper_RoundTripsAllProperties()
+    {
+        var entry = new EntrySoundInfo_XBOX();
+        var flags = new FlagBitmask(32) { FlagValueInt = 0x0Fu };
+        var wrapper = new SoundInfoXboxWrapper(entry)
+        {
+            wFormatTag = XboxFormat.PCM,
+            nChannels = 2,
+            nSamplesPerSec = 44100,
+            nAvgBytesPerSec = 176400,
+            nBlockAlign = 4,
+            wBitsPerSample = 16,
+            cbSize = 2,
+            NibblesPerBlock = 64,
+            dataSize = 88200,
+            Flags = flags,
+            UnknownIncrediblesPC = 7,
+        };
+
+        Assert.Same(entry, wrapper.Entry);
+        Assert.Equal(XboxFormat.PCM, wrapper.wFormatTag);
+        Assert.Equal(2, wrapper.nChannels);
+        Assert.Equal(44100, wrapper.nSamplesPerSec);
+        Assert.Equal(176400, wrapper.nAvgBytesPerSec);
+        Assert.Equal(4, wrapper.nBlockAlign);
+        Assert.Equal(16, wrapper.wBitsPerSample);
+        Assert.Equal(2, wrapper.cbSize);
+        Assert.Equal(64, wrapper.NibblesPerBlock);
+        Assert.Equal(88200, wrapper.dataSize);
+        Assert.Equal(0x0Fu, wrapper.Flags.FlagValueInt);
+        Assert.Equal(7, wrapper.UnknownIncrediblesPC);
+    }
+
+    [Fact]
+    public void SoundInfoGcn1Wrapper_RoundTripsAllProperties_AndLoopYn1WritesLoopYn1()
+    {
+        var entry = new EntrySoundInfo_GCN_V1();
+        short[] coefs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+        byte[] pad = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22];
+
+        var wrapper = new SoundInfoGcn1Wrapper(entry)
+        {
+            num_samples = 32000,
+            num_adpcm_nibble = 64000,
+            sample_rate = 48000,
+            Loop = true,
+            format = 1,
+            loop_start_offset = 100,
+            loop_end_offset = 30000,
+            initial_offset_value = 2,
+            coefs = coefs,
+            gain_factor = 3,
+            pred_scale = 4,
+            yn1 = 5,
+            yn2 = 6,
+            loop_pred_scale = 7,
+            loop_yn2 = 999,
+            loop_yn1 = 123,
+            pad = pad,
+        };
+
+        Assert.Same(entry, wrapper.Entry);
+        Assert.Equal(32000u, wrapper.num_samples);
+        Assert.Equal(64000u, wrapper.num_adpcm_nibble);
+        Assert.Equal(48000u, wrapper.sample_rate);
+        Assert.True(wrapper.Loop);
+        Assert.Equal((ushort)1, wrapper.format);
+        Assert.Equal(100u, wrapper.loop_start_offset);
+        Assert.Equal(30000u, wrapper.loop_end_offset);
+        Assert.Equal(2u, wrapper.initial_offset_value);
+        Assert.Same(coefs, wrapper.coefs);
+        Assert.Equal((ushort)3, wrapper.gain_factor);
+        Assert.Equal((ushort)4, wrapper.pred_scale);
+        Assert.Equal((ushort)5, wrapper.yn1);
+        Assert.Equal((ushort)6, wrapper.yn2);
+        Assert.Equal((ushort)7, wrapper.loop_pred_scale);
+        Assert.Equal((ushort)123, wrapper.loop_yn1);
+        Assert.Equal((ushort)999, wrapper.loop_yn2);
+        Assert.Equal((ushort)123, entry.loop_yn1);
+        Assert.Equal((ushort)999, entry.loop_yn2);
+        Assert.Same(pad, wrapper.pad);
+    }
+
+    [Fact]
+    public void SoundInfoPs2Wrapper_RoundTripsMetadataAndLoopRange_EnforcesBoundsAndHandlesShortOrNullData()
+    {
+        var entry = new EntrySoundInfo_PS2
+        {
+            Version = 3,
+            DataSize = 64,
+        };
+        // 5 physical blocks (80 bytes): physical block 0 is null header, logical blocks 0..3 -> NumBlocks == 4.
+        byte[] soundData = new byte[80];
+        var wrapper = new SoundInfoPs2Wrapper(entry, soundData, isStream: false)
+        {
+            SampleRate = 22050,
+            StreamInterleaveCount = 2,
+            StreamInterleaveSize = 0x800,
+            Reserved2 = 9,
+            Trackname = "test_track",
+        };
+
+        Assert.Equal(3u, wrapper.Version);
+        Assert.Equal(64u, wrapper.DataSize);
+        Assert.Equal(22050u, wrapper.SampleRate);
+        Assert.Equal(2u, wrapper.StreamInterleaveCount);
+        Assert.Equal(0x800u, wrapper.StreamInterleaveSize);
+        Assert.Equal(9u, wrapper.Reserved2);
+        Assert.Equal("test_track", wrapper.Trackname);
+        Assert.Equal(4, wrapper.NumBlocks);
+        Assert.False(wrapper.IsLooped);
+        Assert.Equal(-1, wrapper.StartLoopBlock);
+        Assert.Equal(-1, wrapper.EndLoopBlock);
+
+        // Setting EndLoopBlock = 1 (previously rejected by <= 1) while unlooped must NOT write to physical block 0.
+        wrapper.EndLoopBlock = 1;
+        Assert.Equal(0, wrapper.SoundData[1]);
+        Assert.Equal(0, wrapper.StartLoopBlock);
+        Assert.Equal(1, wrapper.EndLoopBlock);
+        Assert.True(wrapper.IsLooped);
+
+        // Invalid bounds must throw ArgumentOutOfRangeException with ParamName == "value".
+        var exEndLow = Assert.Throws<ArgumentOutOfRangeException>(() => wrapper.EndLoopBlock = 0);
+        Assert.Equal("value", exEndLow.ParamName);
+        var exEndHigh = Assert.Throws<ArgumentOutOfRangeException>(() => wrapper.EndLoopBlock = wrapper.NumBlocks);
+        Assert.Equal("value", exEndHigh.ParamName);
+        var exStartLow = Assert.Throws<ArgumentOutOfRangeException>(() => wrapper.StartLoopBlock = -1);
+        Assert.Equal("value", exStartLow.ParamName);
+        var exStartHigh = Assert.Throws<ArgumentOutOfRangeException>(() => wrapper.StartLoopBlock = wrapper.NumBlocks);
+        Assert.Equal("value", exStartHigh.ParamName);
+
+        // StartLoopBlock > EndLoopBlock and EndLoopBlock < StartLoopBlock must throw with ParamName == "value".
+        var exStartAfterEnd = Assert.Throws<ArgumentOutOfRangeException>(() => wrapper.StartLoopBlock = 2);
+        Assert.Equal("value", exStartAfterEnd.ParamName);
+
+        wrapper.EndLoopBlock = 3;
+        wrapper.StartLoopBlock = 2;
+        Assert.Equal(2, wrapper.StartLoopBlock);
+        Assert.Equal(3, wrapper.EndLoopBlock);
+
+        var exEndBeforeStart = Assert.Throws<ArgumentOutOfRangeException>(() => wrapper.EndLoopBlock = 1);
+        Assert.Equal("value", exEndBeforeStart.ParamName);
+
+        // Toggling IsLooped must sync StartLoopBlock / EndLoopBlock.
+        wrapper.IsLooped = false;
+        Assert.False(wrapper.IsLooped);
+        Assert.Equal(-1, wrapper.StartLoopBlock);
+        Assert.Equal(-1, wrapper.EndLoopBlock);
+
+        wrapper.IsLooped = true;
+        Assert.True(wrapper.IsLooped);
+        Assert.Equal(0, wrapper.StartLoopBlock);
+        Assert.Equal(3, wrapper.EndLoopBlock);
+
+        // Null and short SoundData must not throw on construction, NumBlocks, or IsLooped.
+        foreach (byte[] shortData in new byte[][] { null, [], new byte[15], new byte[16], new byte[31] })
+        {
+            var shortWrapper = new SoundInfoPs2Wrapper(entry, shortData, isStream: false);
+            Assert.Equal(0, shortWrapper.NumBlocks);
+            Assert.False(shortWrapper.IsLooped);
+            Assert.Equal(-1, shortWrapper.StartLoopBlock);
+            Assert.Equal(-1, shortWrapper.EndLoopBlock);
+
+            shortWrapper.IsLooped = true;
+            Assert.False(shortWrapper.IsLooped);
+            shortWrapper.IsLooped = false;
+            Assert.False(shortWrapper.IsLooped);
+
+            Assert.Equal("value", Assert.Throws<ArgumentOutOfRangeException>(() => shortWrapper.StartLoopBlock = 0).ParamName);
+            Assert.Equal("value", Assert.Throws<ArgumentOutOfRangeException>(() => shortWrapper.EndLoopBlock = 1).ParamName);
+        }
+    }
+
+    #endregion
+
+    #region InternalEditor, InternalAssetEditor, InternalMultiAssetEditor
+
+    [Fact]
+    public void InternalEditor_SelectFirstProperty_NullGridItem_DoesNotThrow()
+    {
+        Assert.Null(Record.Exception(() => InternalEditor.SelectFirstProperty(null)));
+        Assert.Null(InternalEditor.FindFirstPropertyRecursive(null));
+    }
+
+    [Fact]
+    public void InternalEditor_OnFormClosing_CancelledClose_KeepsPropertyChangedSubscription()
+    {
+        RunOnSta(() =>
+        {
+            var asset = new AssetTEXT("cancel_close_text") { Text = "initial" };
+            using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
+            using var editor = new CancelableTestEditor(asset, archiveEditor);
+
+            editor.Show();
+            editor.CancelClose = true;
+            editor.Close();
+
+            Assert.False(editor.IsDisposed);
+
+            int before = editor.RefreshCount;
+            asset.InvokePropertyChanged(true);
+            Assert.Equal(before + 1, editor.RefreshCount);
+
+            editor.CancelClose = false;
+            editor.Close();
+            Assert.True(editor.IsDisposed);
+
+            int afterClose = editor.RefreshCount;
+            asset.InvokePropertyChanged(true);
+            Assert.Equal(afterClose, editor.RefreshCount);
+        });
+    }
+
+    [Fact]
+    public void InternalAssetEditor_RefreshPropertyGrid_GuardsDisposedAndUncreatedHandle()
+    {
+        RunOnSta(() =>
+        {
+            var asset = new AssetTRIG("trig_guard", Vector3.Zero, AssetTemplate.Box_Trigger);
+            using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
+            var editor = new InternalAssetEditor(asset, archiveEditor);
+
+            // Before handle creation
+            Assert.False(editor.IsHandleCreated);
+            Assert.Null(Record.Exception(() => editor.RefreshPropertyGrid()));
+
+            // After handle creation
+            editor.Show();
+            Assert.Null(Record.Exception(() => editor.RefreshPropertyGrid()));
+
+            // After dispose
+            editor.Dispose();
+            Assert.Null(Record.Exception(() => editor.RefreshPropertyGrid()));
+        });
+    }
+
+    [Fact]
+    public void InternalMultiAssetEditor_RefreshPropertyGrid_AndBatchTransactionScope()
+    {
+        RunOnSta(() =>
+        {
+            var asset1 = new AssetTRIG("multi_trig_1", Vector3.Zero, AssetTemplate.Box_Trigger);
+            var asset2 = new AssetTRIG("multi_trig_2", new Vector3(1, 0, 0), AssetTemplate.Box_Trigger);
+
+            var editor = new InternalMultiAssetEditor([asset1, asset2]);
+            Assert.False(editor.IsHandleCreated);
+            Assert.Null(Record.Exception(() => editor.RefreshPropertyGrid()));
+
+            editor.Show();
+            Assert.Null(Record.Exception(() => editor.RefreshPropertyGrid()));
+            editor.Dispose();
+            Assert.Null(Record.Exception(() => editor.RefreshPropertyGrid()));
+
+            // Verify batch transaction grouping via NotifyAssetsChanged.
+            var events = new List<string>();
+            int begins = 0;
+            int ends = 0;
+            bool inTransaction = false;
+
+            asset1.PropertyChanged += hard => events.Add($"a1:{hard}:{inTransaction}");
+            asset2.PropertyChanged += hard => events.Add($"a2:{hard}:{inTransaction}");
+
+            var fakeArchive = new object();
+            InternalMultiAssetEditor.NotifyAssetsChanged(
+                editor.AssetHosts,
+                _ => fakeArchive,
+                _ => new TransactionScope(
+                    () => { begins++; inTransaction = true; events.Add("begin"); },
+                    () => { ends++; inTransaction = false; events.Add("end"); }));
+
+            Assert.Equal(1, begins);
+            Assert.Equal(1, ends);
+            Assert.False(inTransaction);
+            Assert.Equal(["begin", "a1:False:True", "a2:False:True", "end"], events);
+        });
+    }
+
+    #endregion
+
+    #region InternalTextEditor
+
+    [Fact]
+    public void InternalTextEditor_UserEditRaisesPropertyChanged_RefreshSyncs_AndOnAssetReplacedSuppressesTextChanged()
+    {
+        RunOnSta(() =>
+        {
+            var asset = new AssetTEXT("text_editor_test") { Text = "hello" };
+            int changedCount = 0;
+            bool lastHard = false;
+            asset.PropertyChanged += hard =>
+            {
+                changedCount++;
+                lastHard = hard;
+            };
+
+            using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
+            using var editor = new InternalTextEditor(asset, archiveEditor);
+            editor.Show();
+            var textBox = GetPrivateField<RichTextBox>(editor, "richTextBoxAssetText");
+
+            // Constructor and Show should not raise PropertyChanged.
+            Assert.Equal("hello", textBox.Text);
+            Assert.Equal(0, changedCount);
+
+            // User edit should update asset.Text and raise PropertyChanged(true) exactly once.
+            textBox.Text = "edited by user";
+            Assert.Equal("edited by user", asset.Text);
+            Assert.Equal(1, changedCount);
+            Assert.True(lastHard);
+
+            // External change + RefreshPropertyGrid should sync the textbox without re-raising PropertyChanged.
+            asset.Text = "updated externally";
+            editor.RefreshPropertyGrid();
+            Assert.Equal("updated externally", textBox.Text);
+            Assert.Equal(1, changedCount);
+
+            // Replacing the asset via SetAsset should suppress TextChanged and not raise PropertyChanged on either asset.
+            var replacement = new AssetTEXT("text_editor_test") { Text = "replaced text" };
+            int replacementChangedCount = 0;
+            replacement.PropertyChanged += _ => replacementChangedCount++;
+
+            editor.SetAsset(replacement);
+            Assert.Equal("replaced text", textBox.Text);
+            Assert.Equal(1, changedCount);
+            Assert.Equal(0, replacementChangedCount);
+        });
+    }
+
+    #endregion
+
+    #region InternalModelEditor
+
+    [Fact]
+    public void InternalModelEditor_AtomicsUseDropDownList_AndRebuildOnAssetReplaced()
+    {
+        RunOnSta(() =>
+        {
+            byte[] twoAtomicBytes = SerializeClumpBytes(AtomicFlags.CollisionTest, AtomicFlags.Render);
+            byte[] oneAtomicBytes = SerializeClumpBytes(AtomicFlags.Render);
+
+            var model = new AssetMODL("test_atomics_modl", twoAtomicBytes);
+            using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
+            archiveEditor.archive.AddNewAsset(model, archiveEditor.archive.GetOrCreateLayerOfType(LayerType.Model));
+
+            using var editor = new InternalModelEditor(model, archiveEditor);
+            editor.Show();
+            var editButton = GetPrivateField<Button>(editor, "buttonEditAtomics");
+            var atomicsPanel = GetPrivateField<TableLayoutPanel>(editor, "tableLayoutPanelAtomics");
+
+            editButton.PerformClick();
+
+            var combosBefore = atomicsPanel.Controls.OfType<ComboBox>().ToArray();
+            Assert.Equal(2, combosBefore.Length);
+            Assert.All(combosBefore, cb => Assert.Equal(ComboBoxStyle.DropDownList, cb.DropDownStyle));
+
+            // Replace asset with a 1-atomic model and verify tableLayoutPanelAtomics is rebuilt cleanly.
+            var replacement = new AssetMODL("test_atomics_modl", oneAtomicBytes);
+            editor.SetAsset(replacement);
+
+            var combosAfter = atomicsPanel.Controls.OfType<ComboBox>().ToArray();
+            Assert.Single(combosAfter);
+            Assert.Equal(ComboBoxStyle.DropDownList, combosAfter[0].DropDownStyle);
+            Assert.Equal(AtomicFlags.Render, combosAfter[0].SelectedItem);
+            Assert.All(combosBefore, cb => Assert.True(cb.IsDisposed));
+        });
+    }
+
+    [Fact]
+    public void InternalModelEditor_ApplyImportedCollisionBytes_OnlyAddsCollWhenEntryExists()
+    {
+        RunOnSta(() =>
+        {
+            byte[] modelBytes = SerializeClumpBytes(AtomicFlags.Render);
+            var model = new AssetMODL("coll_import_modl", modelBytes);
+            using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
+            archiveEditor.archive.AddNewAsset(model, archiveEditor.archive.GetOrCreateLayerOfType(LayerType.Model));
+
+            using var editor = new InternalModelEditor(model, archiveEditor);
+            string collName = model.assetName + "_COLL";
+            uint expectedCollId = new AssetMODL(collName, modelBytes).assetID;
+
+            // Without a COLL table / entry, ApplyImportedCollisionBytes must fail and must NOT orphan *_COLL.
+            Assert.False(editor.ApplyImportedCollisionBytes(modelBytes));
+            Assert.False(archiveEditor.archive.ContainsAsset(expectedCollId));
+
+            // Create a COLL entry for the model, then import collision bytes -> must succeed and add *_COLL.
+            var collTable = archiveEditor.archive.TableManager.GetCOLL(true);
+            collTable.AddEntry(new EntryCOLL { Model = model.assetID });
+
+            Assert.True(editor.ApplyImportedCollisionBytes(modelBytes));
+            Assert.True(archiveEditor.archive.ContainsAsset(expectedCollId));
+            Assert.Equal(expectedCollId, (uint)collTable.Entries.Single(e => e.Model == model.assetID).CollisionModel);
+        });
+    }
+
+    #endregion
+
+    #region InternalSoundEditor
+
+    [Fact]
+    public void InternalSoundEditor_SampleRateHelper_NonModalRefreshError_AndTransactionBeforeMutation()
+    {
+        Assert.Equal(0, InternalSoundEditor.ResolveImportSampleRate(false, 44100));
+        Assert.Equal(32000, InternalSoundEditor.ResolveImportSampleRate(true, 32000));
+
+        RunOnSta(() =>
+        {
+            using var archiveEditor = CreateArchiveEditor(Platform.PlayStation2, GameVersion.BFBB);
+            var sndi = new AssetSNDI_PS2("sound_info");
+            archiveEditor.archive.AddNewAsset(sndi, archiveEditor.archive.GetOrCreateLayerOfType(LayerType.Default));
+
+            var sound = new AssetSound("missing_entry_sound", AssetType.Sound, GameVersion.BFBB, Platform.PlayStation2, new byte[64]);
+            archiveEditor.archive.AddNewAsset(sound, archiveEditor.archive.GetOrCreateLayerOfType(LayerType.Default));
+
+            // Construction calls RefreshPropertyGrid(); missing SNDI entry must NOT block on MessageBox and must set status label.
+            using var editor = new InternalSoundEditor(sound, archiveEditor);
+            var statusLabel = GetPrivateField<ToolStripStatusLabel>(editor, "importSoundStatusLabel");
+            var soundGrid = GetPrivateField<PropertyGrid>(editor, "propertyGridSoundData");
+
+            Assert.Null(soundGrid.SelectedObject);
+            Assert.False(string.IsNullOrWhiteSpace(statusLabel.Text));
+
+            // Verify ApplyRawImport starts a transaction BEFORE mutating asset.Data.
+            byte[] originalData = sound.Data;
+            byte[] newData = [1, 2, 3, 4, 5, 6, 7, 8];
+            bool sawOriginalDataAtTransactionBegin = false;
+            int beginCount = 0;
+            int endCount = 0;
+
+            archiveEditor.TransactionBegin += () =>
+            {
+                beginCount++;
+                sawOriginalDataAtTransactionBegin = ReferenceEquals(sound.Data, originalData);
+            };
+            archiveEditor.TransactionEnd += () => endCount++;
+
+            editor.ApplyRawImport(newData, sendToSndi: false, ps2Looping: false);
+
+            Assert.Equal(1, beginCount);
+            Assert.Equal(1, endCount);
+            Assert.True(sawOriginalDataAtTransactionBegin);
+            Assert.Same(newData, sound.Data);
+        });
+    }
+
+    #endregion
+
+    #region InternalFlyEditor
+
+    [Fact]
+    public void InternalFlyEditor_RecordTogglesButtonAdd_GetViewSkipsNoOp_AndNullRendererIsSafe()
+    {
+        RunOnSta(() =>
+        {
+            var previousRenderer = Program.Renderer;
+            try
+            {
+                Program.Renderer = null;
+
+                var fly = new AssetFLY("fly_test");
+                int changedCount = 0;
+                fly.PropertyChanged += _ => changedCount++;
+
+                using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
+                using var editor = new InternalFlyEditor(fly, archiveEditor);
+                editor.Show();
+
+                var buttonAdd = GetPrivateField<Button>(editor, "buttonAdd");
+                var buttonRecord = GetPrivateField<Button>(editor, "buttonRecord");
+                var buttonGetPos = GetPrivateField<Button>(editor, "buttonGetPos");
+                var listBox = GetPrivateField<ListBox>(editor, "listBoxFlyEntries");
+
+                // Clicking Get View with SelectedIndex == -1 must NOT raise PropertyChanged.
+                Assert.Equal(-1, listBox.SelectedIndex);
+                buttonGetPos.PerformClick();
+                Assert.Equal(0, changedCount);
+
+                // Starting recording must disable buttonAdd (and tolerate null Program.Renderer).
+                Assert.True(buttonAdd.Enabled);
+                buttonRecord.PerformClick();
+                Assert.False(buttonAdd.Enabled);
+
+                // Stopping recording must re-enable buttonAdd.
+                buttonRecord.PerformClick();
+                Assert.True(buttonAdd.Enabled);
+
+                // Closing editor with null Program.Renderer must not throw.
+                Assert.Null(Record.Exception(() => editor.Close()));
+            }
+            finally
+            {
+                Program.Renderer = previousRenderer;
+            }
+        });
+    }
+
+    #endregion
+
+    #region InternalTextureEditor
+
+    [Fact]
+    public void InternalTextureEditor_FormClosing_DisposesImportCoordinator()
+    {
+        RunOnSta(() =>
+        {
+            var texNative = new TextureNative_0015
+            {
+                textureNativeStruct = new TextureNativeStruct_0001
+                {
+                    platformType = TexturePlatformID.PCD3D8,
+                    textureName = "tex_close_test",
+                    alphaName = "",
+                    width = 1,
+                    height = 1,
+                    bitDepth = 32,
+                    mipMapCount = 1,
+                    type = 4,
+                    rasterFormatFlags = TextureRasterFormat.RASTER_C8888,
+                    hasAlpha = true,
+                    mipMaps = [new MipMapEntry(4, [0xFF, 0x00, 0x00, 0xFF])]
+                },
+                textureNativeExtension = new Extension_0003()
+            };
+            byte[] txdData = ReadFileMethods.ExportRenderWareFile(
+                new TextureDictionary_0016([texNative]),
+                new RWVersion(3, 5, 0, 0));
+
+            var rwtx = new AssetRWTX("tex_close_test", txdData);
+            using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
+            using var editor = new InternalTextureEditor(rwtx, archiveEditor);
+
+            var coordinator = GetPrivateField<AsyncProgressCoordinator>(editor, "importCoordinator");
+            var disposedField = typeof(AsyncProgressCoordinator).GetField("disposed", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(coordinator);
+            Assert.NotNull(disposedField);
+            Assert.False((bool)disposedField.GetValue(coordinator));
+
+            editor.Show();
+            editor.Close();
+            Application.DoEvents();
+
+            Assert.True((bool)disposedField.GetValue(coordinator));
+        });
+    }
+
+    #endregion
+
+    #region Helpers
+
+    private sealed class CancelableTestEditor : InternalEditor
+    {
+        public bool CancelClose;
+        public int RefreshCount { get; private set; }
+
+        public CancelableTestEditor(Asset asset, ArchiveEditor archiveEditor) : base(asset, archiveEditor)
+        {
+            FormClosing += (_, e) =>
+            {
+                if (CancelClose)
+                    e.Cancel = true;
+            };
+        }
+
+        public override void RefreshPropertyGrid()
+        {
+            RefreshCount++;
+        }
+    }
+
+    private static ArchiveEditor CreateArchiveEditor(Platform platform, GameVersion game) =>
+        new(null, null)
+        {
+            archive = new Archive(platform, game, DateTime.Now, "internal_editor_test", false, false, false),
+        };
+
+    private static byte[] SerializeClumpBytes(params AtomicFlags[] flags)
+    {
+        var atomics = flags
+            .Select(f => new Atomic_0014
+            {
+                atomicStruct = new AtomicStruct_0001(0, 0, f),
+                atomicExtension = new Extension_0003(Array.Empty<RWSection>())
+            })
+            .ToArray();
+
+        var clump = new Clump_0010(
+            new FrameList_000E(Array.Empty<Frame>(), Array.Empty<Extension_0003>()),
+            new GeometryList_001A(Array.Empty<Geometry_000F>()),
+            atomics,
+            new Extension_0003(Array.Empty<RWSection>()));
+
+        ReadFileMethods.treatStuffAsByteArray = false;
+        return ReadFileMethods.ExportRenderWareFile(new RWSection[] { clump }, new RWVersion(3, 5, 0, 0));
+    }
+
+    private static T GetPrivateField<T>(object target, string fieldName)
+    {
+        var field = target.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(field);
+        return (T)field.GetValue(target);
+    }
+
+    private static void RunOnSta(Action action, TimeSpan? timeout = null)
+    {
+        Exception failure = null;
+        var thread = new Thread(() =>
+        {
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException, threadScope: true);
+
+            var previousArchiveManager = Program.ArchiveManager;
+            var previousNameRepository = Program.NameRepository;
+            var previousUndoBuffer = Program.UndoBuffer;
+            try
+            {
+                Program.ArchiveManager = new ArchiveEditorManager();
+                Program.NameRepository = new NameRepository();
+                Program.UndoBuffer = new UndoBuffer();
+                action();
+            }
+            catch (Exception exception)
+            {
+                failure = exception;
+            }
+            finally
+            {
+                Program.ArchiveManager = previousArchiveManager;
+                Program.NameRepository = previousNameRepository;
+                Program.UndoBuffer = previousUndoBuffer;
+            }
+        });
+        thread.IsBackground = true;
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(timeout ?? TimeSpan.FromSeconds(30)), "STA test did not complete within timeout.");
+        if (failure != null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    #endregion
+}

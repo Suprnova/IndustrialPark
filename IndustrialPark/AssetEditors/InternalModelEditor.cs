@@ -25,6 +25,7 @@ namespace IndustrialPark.ArchiveEditors
         private readonly SingleEntryTableController<EntryLODT> lodtController;
         private readonly ModelCollTableController collController;
         private readonly SingleEntryTableController<EntrySHDW> shdwController;
+        private bool atomicsEditorOpen;
 
         public InternalModelEditor(AssetRenderWareModel asset, ArchiveEditor archive) : base (asset, archive)
         {
@@ -88,6 +89,7 @@ namespace IndustrialPark.ArchiveEditors
         protected override void OnAssetReplaced()
         {
             SetupTexturesBox();
+            RefreshAtomicsBoxIfOpen();
             if (asset.assetType == AssetType.Model)
             {
                 SetupPiptBox(piptController.CurrentIndex);
@@ -134,8 +136,15 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonEditAtomics_Click(object sender, EventArgs e)
         {
+            atomicsEditorOpen = true;
             buttonEditAtomics.Visible = false;
             SetupAtomicsBox();
+        }
+
+        private void RefreshAtomicsBoxIfOpen()
+        {
+            if (atomicsEditorOpen)
+                SetupAtomicsBox();
         }
 
         private void SetupAtomicsBox()
@@ -168,14 +177,19 @@ namespace IndustrialPark.ArchiveEditors
         {
             var cb = new ComboBox()
             {
-                Width = 134
+                Width = 134,
+                DropDownStyle = ComboBoxStyle.DropDownList
             };
             cb.Items.AddRange(CachedAtomicFlags);
             cb.SelectedItem = a;
             cb.SelectedIndexChanged += (object sender, EventArgs e) =>
             {
+                if (cb.SelectedItem is not AtomicFlags selectedFlag)
+                    return;
                 var flags = asset.AtomicFlags;
-                flags[index] = (AtomicFlags)cb.SelectedItem;
+                if (index < 0 || index >= flags.Length)
+                    return;
+                flags[index] = selectedFlag;
                 asset.AtomicFlags = flags;
                 asset.InvokePropertyChanged(true);
             };
@@ -230,6 +244,7 @@ namespace IndustrialPark.ArchiveEditors
                     asset.Data = newModel;
                     asset.InvokePropertyChanged(true);
                     SetupTexturesBox();
+                    RefreshAtomicsBoxIfOpen();
                     SetupCollButton();
                 }
             }
@@ -250,7 +265,7 @@ namespace IndustrialPark.ArchiveEditors
             if (!ok)
                 return;
 
-            SaveFileDialog a = new SaveFileDialog()
+            using SaveFileDialog a = new SaveFileDialog()
             {
                 FileName = asset.assetName,
                 Filter = format == null ? "RenderWare DFF|*.dff" : format.Description + "|*." + format.FileExtension,
@@ -333,22 +348,18 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonCreatePipeInfo_Click(object sender, EventArgs e)
         {
-            archiveEditor.BeginTransaction();
-            ApplyPiptViewState(piptController.CreateEntry(GetAssetID(), asset.game));
-            archiveEditor.EndTransaction();
+            using (archiveEditor.BeginTransactionScope())
+            {
+                ApplyPiptViewState(piptController.CreateEntry(GetAssetID(), asset.game));
+            }
         }
 
         private void buttonDeletePipeInfo_Click(object sender, EventArgs e)
         {
-            archiveEditor.BeginTransaction();
-            try
+            using (archiveEditor.BeginTransactionScope())
             {
                 if (piptController.TryDeleteCurrent(GetAssetID(), out PiptEditorViewState state))
                     ApplyPiptViewState(state);
-            }
-            finally
-            {
-                archiveEditor.EndTransaction();
             }
         }
 
@@ -381,17 +392,18 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonCreateLevelOfDetail_Click(object sender, EventArgs e)
         {
-            archiveEditor.BeginTransaction();
-            ApplyLodtViewState(lodtController.ToggleCreateOrRemove(GetAssetID(), () =>
+            using (archiveEditor.BeginTransactionScope())
             {
-                var entry = new EntryLODT(archiveEditor.archive.Game)
+                ApplyLodtViewState(lodtController.ToggleCreateOrRemove(GetAssetID(), () =>
                 {
-                    BaseModel = GetAssetID()
-                };
-                entry.SetGame(asset.game);
-                return entry;
-            }));
-            archiveEditor.EndTransaction();
+                    var entry = new EntryLODT(archiveEditor.archive.Game)
+                    {
+                        BaseModel = GetAssetID()
+                    };
+                    entry.SetGame(asset.game);
+                    return entry;
+                }));
+            }
         }
 
         private void propertyGridLevelOfDetail_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
@@ -416,17 +428,18 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonCreateCollision_Click(object sender, EventArgs e)
         {
-            archiveEditor.BeginTransaction();
-            ApplyCollViewState(collController.ToggleCreateOrRemove(GetAssetID(), () =>
+            using (archiveEditor.BeginTransactionScope())
             {
-                var entry = new EntryCOLL()
+                ApplyCollViewState(collController.ToggleCreateOrRemove(GetAssetID(), () =>
                 {
-                    Model = GetAssetID()
-                };
-                entry.SetGame(asset.game);
-                return entry;
-            }));
-            archiveEditor.EndTransaction();
+                    var entry = new EntryCOLL()
+                    {
+                        Model = GetAssetID()
+                    };
+                    entry.SetGame(asset.game);
+                    return entry;
+                }));
+            }
         }
 
         private void propertyGridCollision_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
@@ -450,17 +463,18 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonCreateShadow_Click(object sender, EventArgs e)
         {
-            archiveEditor.BeginTransaction();
-            ApplyShdwViewState(shdwController.ToggleCreateOrRemove(GetAssetID(), () =>
+            using (archiveEditor.BeginTransactionScope())
             {
-                var entry = new EntrySHDW()
+                ApplyShdwViewState(shdwController.ToggleCreateOrRemove(GetAssetID(), () =>
                 {
-                    Model = GetAssetID()
-                };
-                entry.SetGame(asset.game);
-                return entry;
-            }));
-            archiveEditor.EndTransaction();
+                    var entry = new EntrySHDW()
+                    {
+                        Model = GetAssetID()
+                    };
+                    entry.SetGame(asset.game);
+                    return entry;
+                }));
+            }
         }
 
         private void propertyGridShadow_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
@@ -524,12 +538,43 @@ namespace IndustrialPark.ArchiveEditors
             asset.InvokePropertyChanged(true);
         }
 
+        internal bool ApplyImportedCollisionBytes(byte[] collBytes)
+        {
+            using (archiveEditor.BeginTransactionScope())
+            {
+                var ac = archiveEditor.archive;
+                string collName = asset.assetName + "_COLL";
+                var collModel = new AssetMODL(collName, collBytes);
+
+                CollImportUpdateResult collUpdate = collController.ApplyImportedCollisionModel(
+                    asset.assetID,
+                    collModel.assetID,
+                    previousCollId =>
+                    {
+                        if (ac.ContainsAsset(previousCollId))
+                            ac.RemoveAsset(previousCollId);
+                    });
+
+                ApplyCollViewState(collUpdate.ViewState);
+                if (!collUpdate.Updated)
+                    return false;
+
+                ac.AddNewAsset(collModel, ac.GetOrCreateLayerOfType(LayerType.Model));
+                asset.RemoveCollisionTree();
+                SetupCollButton();
+
+                archiveEditor.PopulateAssetListAndComboBox();
+                asset.InvokePropertyChanged(false);
+                return true;
+            }
+        }
+
         private async void buttonImportColl_Click(object sender, EventArgs e)
         {
             if (progressCoordinator.IsRunning)
                 return;
 
-            OpenFileDialog openFile = new OpenFileDialog()
+            using OpenFileDialog openFile = new OpenFileDialog()
             {
                 Filter = GetImportFilter(),
             };
@@ -551,40 +596,7 @@ namespace IndustrialPark.ArchiveEditors
                 },
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate($"Converting {Path.GetFileName(fileName)}..."),
-                onSuccess: collBytes =>
-                {
-                    archiveEditor.BeginTransaction();
-                    try
-                    {
-                        var ac = archiveEditor.archive;
-                        string collName = asset.assetName + "_COLL";
-                        var collModel = new AssetMODL(collName, collBytes);
-
-                        ac.AddNewAsset(collModel, ac.GetOrCreateLayerOfType(LayerType.Model));
-
-                        CollImportUpdateResult collUpdate = collController.ApplyImportedCollisionModel(
-                            asset.assetID,
-                            collModel.assetID,
-                            previousCollId =>
-                            {
-                                if (ac.ContainsAsset(previousCollId))
-                                    ac.RemoveAsset(previousCollId);
-                            });
-
-                        if (collUpdate.Updated)
-                            ApplyCollViewState(collUpdate.ViewState);
-
-                        asset.RemoveCollisionTree();
-
-                        archiveEditor.PopulateAssetListAndComboBox();
-
-                        asset.InvokePropertyChanged(false);
-                    }
-                    finally
-                    {
-                        archiveEditor.EndTransaction();
-                    }
-                },
+                onSuccess: collBytes => ApplyImportedCollisionBytes(collBytes),
                 onError: ex => MessageBox.Show($"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 

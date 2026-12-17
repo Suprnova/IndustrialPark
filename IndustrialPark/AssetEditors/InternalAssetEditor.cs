@@ -90,7 +90,13 @@ public partial class InternalAssetEditor : InternalEditor
 
     public override void RefreshPropertyGrid()
     {
-        Invoke(propertyGridAsset.Refresh);
+        if (IsDisposed || Disposing || !IsHandleCreated)
+            return;
+
+        if (InvokeRequired)
+            Invoke(propertyGridAsset.Refresh);
+        else
+            propertyGridAsset.Refresh();
     }
 
     private void propertyGridAsset_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
@@ -211,10 +217,11 @@ public partial class InternalAssetEditor : InternalEditor
             var currentAsset = GetCurrentAsset<AssetSCRP>();
             var newAssets = AssetFactory.ConvertScriptToGroupOfTimers(archiveEditor.archive.Platform, currentAsset, archiveEditor.archive.ContainsAsset);
 
-            archiveEditor.BeginTransaction();
-            var layer = archiveEditor.archive.GetOrCreateLayerOfType(LayerType.Default);
-            archiveEditor.archive.AddMultipleAssets(newAssets, layer, false);
-            archiveEditor.EndTransaction();
+            using (archiveEditor.BeginTransactionScope())
+            {
+                var layer = archiveEditor.archive.GetOrCreateLayerOfType(LayerType.Default);
+                archiveEditor.archive.AddMultipleAssets(newAssets, layer, false);
+            }
 
             Program.ArchiveManager.SetSelectedAssets(newAssets);
         }, true);
@@ -270,7 +277,16 @@ public partial class InternalAssetEditor : InternalEditor
         AddTool("Copy Transformation", (_, _) =>
         {
             if (((IAssetCopyPasteTransformation)this.asset).GetTransformation() is AssetTransformation transformation)
-                Clipboard.SetText(JsonConvert.SerializeObject(transformation));
+            {
+                try
+                {
+                    Clipboard.SetText(JsonConvert.SerializeObject(transformation));
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Unable to copy transformation to clipboard: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
         });
 
         AddTool("Paste Transformation", (_, _) =>

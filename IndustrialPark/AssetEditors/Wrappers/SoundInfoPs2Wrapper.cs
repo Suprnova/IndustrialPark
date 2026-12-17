@@ -1,4 +1,4 @@
-﻿using IndustrialPark.Assets;
+using IndustrialPark.Assets;
 using System;
 
 namespace IndustrialPark.ArchiveEditors;
@@ -15,7 +15,16 @@ public class SoundInfoPs2Wrapper
         SoundData = soundData;
         this.isStream = isStream;
 
-        EntrySoundInfo_PS2.GetLoopingRange(soundData, out _startLoopBlock, out _endLoopBlock);
+        SyncLoopRange();
+    }
+
+    private void SyncLoopRange()
+    {
+        if (SoundData == null || SoundData.Length < 32 || !EntrySoundInfo_PS2.GetLoopingRange(SoundData, out _startLoopBlock, out _endLoopBlock))
+        {
+            _startLoopBlock = -1;
+            _endLoopBlock = -1;
+        }
     }
 
     public uint Version => Entry.Version;
@@ -57,14 +66,20 @@ public class SoundInfoPs2Wrapper
         get => _startLoopBlock;
         set
         {
+            if (value < 0 || value >= NumBlocks)
+                throw new ArgumentOutOfRangeException(nameof(value), "Start loop block needs to be greater than or equal to 0 and less than \"DataSize\" / 16.");
+
+            int endBlock = _endLoopBlock < 0 ? NumBlocks - 1 : _endLoopBlock;
+            if (endBlock < value)
+                throw new ArgumentOutOfRangeException(nameof(value), "Start loop block cannot be greater than end loop block.");
+
             if (isStream)
                 MessageBox.Show("Looping sound streams may not function perfectly due to the underlying streaming mechanism. Use with caution.",
                     "Warning", System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Warning);
 
-            if (value < 0 || value >= NumBlocks)
-                throw new ArgumentOutOfRangeException("Start loop block needs to be greater than or equal 0 and less than \"DataSize\" / 16");
             _startLoopBlock = value;
-            EntrySoundInfo_PS2.SetLoopingRange(ref SoundData, value, EndLoopBlock);
+            _endLoopBlock = endBlock;
+            EntrySoundInfo_PS2.SetLoopingRange(ref SoundData, value, endBlock);
         }
     }
 
@@ -74,32 +89,56 @@ public class SoundInfoPs2Wrapper
         get => _endLoopBlock;
         set
         {
+            if (value < 1 || value >= NumBlocks)
+                throw new ArgumentOutOfRangeException(nameof(value), "End loop block needs to be greater than or equal to 1 and less than \"DataSize\" / 16.");
+
+            int startBlock = _startLoopBlock < 0 ? 0 : _startLoopBlock;
+            if (value < startBlock)
+                throw new ArgumentOutOfRangeException(nameof(value), "End loop block cannot be less than start loop block.");
+
             if (isStream)
                 MessageBox.Show("Looping sound streams may not function perfectly due to the underlying streaming mechanism. Use with caution.",
                     "Warning", System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Warning);
 
-            if (value <= 1 || value >= NumBlocks)
-                throw new ArgumentOutOfRangeException("End loop block needs to be greater than or equal 1 and less than \"DataSize\" / 16");
+            _startLoopBlock = startBlock;
             _endLoopBlock = value;
-            EntrySoundInfo_PS2.SetLoopingRange(ref SoundData, StartLoopBlock, value);
+            EntrySoundInfo_PS2.SetLoopingRange(ref SoundData, startBlock, value);
         }
     }
 
-    public int NumBlocks => (SoundData.Length / 16) - 1;
+    public int NumBlocks => SoundData == null ? 0 : Math.Max(0, (SoundData.Length / 16) - 1);
 
     public bool IsLooped
     {
-        get => EntrySoundInfo_PS2.GetLoopingRange(SoundData, out int _, out int _);
+        get => SoundData != null && SoundData.Length >= 32 && EntrySoundInfo_PS2.GetLoopingRange(SoundData, out int _, out int _);
         set
         {
+            if (SoundData == null || SoundData.Length < 32)
+            {
+                if (!value && SoundData != null && SoundData.Length >= 16)
+                    EntrySoundInfo_PS2.ClearLoopingFlags(ref SoundData, isStream);
+                _startLoopBlock = -1;
+                _endLoopBlock = -1;
+                return;
+            }
+
+            if (value && NumBlocks < 2)
+            {
+                _startLoopBlock = -1;
+                _endLoopBlock = -1;
+                return;
+            }
+
             if (isStream)
                 MessageBox.Show("Looping sound streams may not function perfectly due to the underlying streaming mechanism. Use with caution.",
                     "Warning", System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Warning);
 
-            if (value == true)
+            if (value)
                 EntrySoundInfo_PS2.SetLoopingRange(ref SoundData);
             else
                 EntrySoundInfo_PS2.ClearLoopingFlags(ref SoundData, isStream);
+
+            SyncLoopRange();
         }
     }
 }

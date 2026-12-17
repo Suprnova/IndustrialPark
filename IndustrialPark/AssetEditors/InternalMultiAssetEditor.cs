@@ -1,6 +1,7 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -38,21 +39,82 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
     public AssetHost[] AssetHosts => assetHosts;
     public uint[] AssetIDs => assetHosts.Select(a => a.AssetID).ToArray();
 
-    private void propertyGridAsset_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
+    internal static void NotifyAssetsChanged<TArchive>(
+        IEnumerable<AssetHost> hosts,
+        Func<AssetHost, TArchive> resolveArchive,
+        Func<TArchive, IDisposable> beginTransactionScope)
+        where TArchive : class
     {
-        foreach (var host in assetHosts)
+        if (hosts == null)
+            return;
+
+        var archiveOrder = new List<TArchive>();
+        var groupedHosts = new Dictionary<TArchive, List<AssetHost>>();
+        var unownedHosts = new List<AssetHost>();
+
+        foreach (var host in hosts)
+        {
+            if (host == null)
+                continue;
+
+            var archive = resolveArchive?.Invoke(host);
+            if (archive == null)
+            {
+                unownedHosts.Add(host);
+                continue;
+            }
+
+            if (!groupedHosts.TryGetValue(archive, out var list))
+            {
+                list = [];
+                groupedHosts[archive] = list;
+                archiveOrder.Add(archive);
+            }
+
+            list.Add(host);
+        }
+
+        foreach (var archive in archiveOrder)
+        {
+            using (beginTransactionScope(archive))
+            {
+                foreach (var host in groupedHosts[archive])
+                {
+                    if (host.LegacyAsset != null)
+                        host.LegacyAsset.InvokePropertyChanged(false);
+                    else
+                        host.NotifyAssetChanged(false);
+                }
+            }
+        }
+
+        foreach (var host in unownedHosts)
         {
             if (host.LegacyAsset != null)
                 host.LegacyAsset.InvokePropertyChanged(true);
             else
                 host.NotifyAssetChanged(true);
         }
+    }
+
+    private void propertyGridAsset_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
+    {
+        NotifyAssetsChanged(
+            assetHosts,
+            host => Program.ArchiveManager?.ArchiveEditorContainingAsset(host),
+            ae => ae.BeginTransactionScope());
 
         propertyGridAsset.Refresh();
     }
 
     public void RefreshPropertyGrid()
     {
-        Invoke(propertyGridAsset.Refresh);
+        if (IsDisposed || Disposing || !IsHandleCreated)
+            return;
+
+        if (InvokeRequired)
+            Invoke(propertyGridAsset.Refresh);
+        else
+            propertyGridAsset.Refresh();
     }
 }
