@@ -4,7 +4,6 @@ using RenderWareFile.Sections;
 using SharpDX;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 
 namespace IndustrialPark;
 
@@ -51,12 +50,14 @@ internal sealed class RenderWareNativeDataDecoder
             throw new InvalidDataException("RenderWare native data section did not contain supported GameCube or PS2 native geometry data.");
     }
 
-    public void AddPS2NativeData(SharpDevice device, Extension_0003 extension, List<Material_0007> materialStream, Matrix transformMatrix, NativeDataPS2 nativeps2, RWSection geo)
+    internal static List<VertexColoredTexturedNormalized> DecodePS2NativeGeometry(
+        NativeDataPS2 nativeps2,
+        Matrix transformMatrix,
+        List<Vector3> vertexListG,
+        List<Triangle> triangleList,
+        ref int triangleListOffset)
     {
-        Material_0007 material = RenderWareTriangleHelpers.GetMaterialAt(materialStream, 0, "PS2 native data");
-        var model = _builder.Model;
-        int vertexStart = model.vertexListG.Count;
-        int triangleStart = model.triangleList.Count;
+        int vertexStart = vertexListG.Count;
 
         List<Vertex3> vertexList1 = nativeps2.GetLinearVerticesList();
         List<Vertex3> normalList = nativeps2.GetLinearNormalsList();
@@ -64,25 +65,24 @@ internal sealed class RenderWareNativeDataDecoder
         List<Vertex2> textCoordList = nativeps2.GetLinearTexCoordsList();
         List<Vertex4> vec4vertices = nativeps2.GetLinearVerticesFlagList();
 
-        bool useLights = geo is World_000B ? (((World_000B)geo).worldStruct.worldFlags & WorldFlags.UseLighting) != 0 : (((Geometry_000F)geo).geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYLIGHTS) != 0;
-        bool usePrelight = geo is World_000B ? (((World_000B)geo).worldStruct.worldFlags & WorldFlags.HasVertexColors) != 0 : (((Geometry_000F)geo).geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0;
-        bool modulateMaterialColor = geo is World_000B ? (((World_000B)geo).worldStruct.worldFlags & WorldFlags.ModulateMaterialColors) != 0 : (((Geometry_000F)geo).geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYMODULATEMATERIALCOLOR) != 0;
-
         List<VertexColoredTexturedNormalized> vertexList = new List<VertexColoredTexturedNormalized>();
-        int previousAmount = 0;
-        List<SharpSubSet> subSetList = new List<SharpSubSet>();
 
         if (vec4vertices.Count == 0)
         {
             for (int i = 0; i < vertexList1.Count; i++)
             {
                 Vector3 position = Vector3.TransformCoordinate(new Vector3(vertexList1[i].X, vertexList1[i].Y, vertexList1[i].Z), transformMatrix);
-                SharpDX.Color color = new SharpDX.Color(colorList[i].R, colorList[i].G, colorList[i].B, colorList[i].A);
-                Vector2 texcoord = new Vector2(textCoordList[i].X, textCoordList[i].Y);
-                Vector3 normal = i < normalList.Count ? new Vector3(normalList[i].X, normalList[i].Y, normalList[i].Z) : Vector3.Zero;
+                SharpDX.Color color = i < colorList.Count
+                    ? new SharpDX.Color(colorList[i].R, colorList[i].G, colorList[i].B, colorList[i].A)
+                    : new SharpDX.Color(255, 255, 255, 255);
+                Vector2 texcoord = i < textCoordList.Count
+                    ? new Vector2(textCoordList[i].X, textCoordList[i].Y)
+                    : Vector2.Zero;
+                Vector3 normal = i < normalList.Count
+                    ? new Vector3(normalList[i].X, normalList[i].Y, normalList[i].Z)
+                    : Vector3.Zero;
 
                 vertexList.Add(new VertexColoredTexturedNormalized(position, texcoord, color, normal, texcoord));
-                model.vertexListG.Add(position);
             }
         }
         else
@@ -90,20 +90,68 @@ internal sealed class RenderWareNativeDataDecoder
             for (int i = 0; i < vec4vertices.Count; i++)
             {
                 Vector3 position = Vector3.TransformCoordinate(new Vector3(vec4vertices[i].X, vec4vertices[i].Y, vec4vertices[i].Z), transformMatrix);
-                SharpDX.Color color = (colorList.Count != 0) ? new SharpDX.Color(colorList[i].R * 2, colorList[i].G * 2, colorList[i].B * 2, colorList[i].A * 2) : new SharpDX.Color(255, 255, 255, 255);
-                Vector2 texcoord = new Vector2(textCoordList[i].X, textCoordList[i].Y);
-                Vector3 normal = i < normalList.Count ? new Vector3(normalList[i].X, normalList[i].Y, normalList[i].Z) : Vector3.Zero;
+                SharpDX.Color color = i < colorList.Count
+                    ? new SharpDX.Color(colorList[i].R * 2, colorList[i].G * 2, colorList[i].B * 2, colorList[i].A * 2)
+                    : new SharpDX.Color(255, 255, 255, 255);
+                Vector2 texcoord = i < textCoordList.Count
+                    ? new Vector2(textCoordList[i].X, textCoordList[i].Y)
+                    : Vector2.Zero;
+                Vector3 normal = i < normalList.Count
+                    ? new Vector3(normalList[i].X, normalList[i].Y, normalList[i].Z)
+                    : Vector3.Zero;
 
                 if ((vec4vertices[i].W & 0xffff) == 0x8000 && vertexList.Count != 0)
                 {
-                    vertexList.Add(vertexList.Last());
-                    vertexList.Add(vertexList.Last());
+                    VertexColoredTexturedNormalized last = vertexList[^1];
+                    vertexList.Add(last);
+                    vertexList.Add(last);
                 }
 
                 vertexList.Add(new VertexColoredTexturedNormalized(position, texcoord, color, normal, texcoord));
-                model.vertexListG.Add(position);
             }
         }
+
+        for (int v = 0; v < vertexList.Count; v++)
+            vertexListG.Add((Vector3)vertexList[v].Position);
+
+        if (vertexList.Count > 0)
+        {
+            int triangleIndexOffset = triangleListOffset - vertexStart;
+            RenderWareTriangleHelpers.AppendNonDegenerateStripTriangles(
+                triangleList,
+                vertexListG,
+                vertexStart,
+                vertexList.Count,
+                triangleIndexOffset);
+
+            triangleListOffset += vertexList.Count;
+        }
+
+        return vertexList;
+    }
+
+    public void AddPS2NativeData(SharpDevice device, Extension_0003 extension, List<Material_0007> materialStream, Matrix transformMatrix, NativeDataPS2 nativeps2, RWSection geo)
+    {
+        Material_0007 material = RenderWareTriangleHelpers.GetMaterialAt(materialStream, 0, "PS2 native data");
+        var model = _builder.Model;
+        int vertexStart = model.vertexListG.Count;
+        int triangleStart = model.triangleList.Count;
+
+        bool useLights = geo is World_000B ? (((World_000B)geo).worldStruct.worldFlags & WorldFlags.UseLighting) != 0 : (((Geometry_000F)geo).geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYLIGHTS) != 0;
+        bool usePrelight = geo is World_000B ? (((World_000B)geo).worldStruct.worldFlags & WorldFlags.HasVertexColors) != 0 : (((Geometry_000F)geo).geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0;
+        bool modulateMaterialColor = geo is World_000B ? (((World_000B)geo).worldStruct.worldFlags & WorldFlags.ModulateMaterialColors) != 0 : (((Geometry_000F)geo).geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYMODULATEMATERIALCOLOR) != 0;
+
+        int triangleListOffset = _builder.TriangleListOffset;
+        List<VertexColoredTexturedNormalized> vertexList = DecodePS2NativeGeometry(
+            nativeps2,
+            transformMatrix,
+            model.vertexListG,
+            model.triangleList,
+            ref triangleListOffset);
+        _builder.TriangleListOffset = triangleListOffset;
+
+        int previousAmount = 0;
+        List<SharpSubSet> subSetList = new List<SharpSubSet>();
 
         var (dualTexture, jspDualTexture) = RenderWareTriangleHelpers.GetDualTextureEffects(material);
         subSetList.Add(new SharpSubSet(
@@ -125,12 +173,6 @@ internal sealed class RenderWareNativeDataDecoder
 
         if (vertexList.Count > 0)
         {
-            int triangleListOffset = _builder.TriangleListOffset;
-            for (int i = 2; i < vertexList.Count; i++)
-                model.triangleList.Add(new Triangle(0, (ushort)(i + triangleListOffset - 2), (ushort)(i + triangleListOffset - 1), (ushort)(i + triangleListOffset)));
-
-            _builder.TriangleListOffset += vertexList.Count;
-
             RenderWareModelFile.AtomicBounds bounds = RenderWareModelFile.ComputeAtomicBounds(
                 model.vertexListG,
                 vertexStart,

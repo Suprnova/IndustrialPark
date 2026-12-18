@@ -2,6 +2,7 @@ using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using RenderWareFile;
+using RenderWareFile.Sections;
 using SharpDX;
 using System;
 using System.Collections;
@@ -540,5 +541,137 @@ public class PickingMathAndPruningTests
         float? cubeHit = fallbackAdapter.GetIntersectionPosition(sharpRenderer, ray);
         Assert.NotNull(cubeHit);
         Assert.Equal(19f, cubeHit.Value, precision: 3);
+    }
+
+    [Fact]
+    public void PickingMath_RaycastTransformedAtomics_SkipsOutOfRangeTriangleVertexIndicesInFlatAndAtomicBoundsLoops()
+    {
+        var vertices = new List<Vector3>
+        {
+            new(-1f, -1f, 2f),
+            new( 1f, -1f, 2f),
+            new( 0f,  1f, 2f),
+        };
+        var outOfRangeOnly = new List<Triangle>
+        {
+            new(0, 3, 0, 1),
+            new(0, 0, 4, 1),
+            new(0, 0, 1, 99),
+        };
+        var mixedTriangles = new List<Triangle>
+        {
+            new(0, 3, 0, 1),
+            new(0, 0, 4, 1),
+            new(0, 0, 1, 99),
+            new(0, 0, 1, 2),
+        };
+        var fullBox = new BoundingBox(new Vector3(-1f, -1f, 2f), new Vector3(1f, 1f, 2f));
+        var ray = new Ray(new Vector3(0f, 0f, 10f), new Vector3(0f, 0f, -1f));
+
+        // Flat loop (atomicBounds == null): skips invalid triangles without throwing
+        Assert.Null(PickingMath.RaycastTransformedAtomics(ray, Matrix.Identity, vertices, outOfRangeOnly, atomicBounds: null));
+        float? flatHit = PickingMath.RaycastTransformedAtomics(ray, Matrix.Identity, vertices, mixedTriangles, atomicBounds: null);
+        Assert.NotNull(flatHit);
+        Assert.Equal(8f, flatHit.Value, precision: 3);
+
+        // AtomicBounds loop: skips invalid triangles without throwing and still hits valid triangles
+        var oobBounds = new List<RenderWareModelFile.AtomicBounds>
+        {
+            new(fullBox, 0, outOfRangeOnly.Count, true),
+        };
+        Assert.Null(PickingMath.RaycastTransformedAtomics(ray, Matrix.Identity, vertices, outOfRangeOnly, oobBounds));
+
+        var mixedBounds = new List<RenderWareModelFile.AtomicBounds>
+        {
+            new(fullBox, 0, mixedTriangles.Count, true),
+        };
+        float? boundsHit = PickingMath.RaycastTransformedAtomics(ray, Matrix.Identity, vertices, mixedTriangles, mixedBounds);
+        Assert.NotNull(boundsHit);
+        Assert.Equal(8f, boundsHit.Value, precision: 3);
+    }
+
+    [Fact]
+    public void PickingMath_RaycastTransformedAtomics_HitsDecodedPs2MultiAtomicMeshWithStripRestarts()
+    {
+        static NativeDataPS2 MakePs2Data(List<Vertex4> vertices)
+        {
+            var nativePs2 = (NativeDataPS2)RuntimeHelpers.GetUninitializedObject(typeof(NativeDataPS2));
+            var texCoords = new List<Vertex2>(vertices.Count);
+            for (int i = 0; i < vertices.Count; i++)
+                texCoords.Add(new Vertex2(0f, 0f));
+
+            nativePs2.Batches =
+            [
+                new Batch
+                {
+                    Clusters =
+                    [
+                        new Cluster
+                        {
+                            VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V4_32 }
+                        }.CreateDataCluster(vertices),
+                        new Cluster
+                        {
+                            VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V2_32 }
+                        }.CreateDataCluster(texCoords),
+                    ]
+                }
+            ];
+            return nativePs2;
+        }
+
+        // Atomic 0 contains two strips separated by consecutive 0x8000 ADC restart flags
+        NativeDataPS2 atomic0 = MakePs2Data(
+        [
+            new Vertex4(-4f, -1f, 2f, 0),
+            new Vertex4(-2f, -1f, 2f, 0),
+            new Vertex4(-3f,  1f, 2f, 0),
+            new Vertex4( 2f, -1f, 2f, 0x8000),
+            new Vertex4( 4f, -1f, 2f, 0x8000),
+            new Vertex4( 3f,  1f, 2f, 0),
+        ]);
+
+        // Atomic 1 follows Atomic 0 at local z = -2
+        NativeDataPS2 atomic1 = MakePs2Data(
+        [
+            new Vertex4(-1f, -1f, -2f, 0),
+            new Vertex4( 1f, -1f, -2f, 0),
+            new Vertex4( 0f,  1f, -2f, 0),
+        ]);
+
+        var vertices = new List<Vector3>();
+        var triangles = new List<Triangle>();
+        var atomicBounds = new List<RenderWareModelFile.AtomicBounds>();
+        int offset = 0;
+
+        int v0 = vertices.Count;
+        int t0 = triangles.Count;
+        RenderWareNativeDataDecoder.DecodePS2NativeGeometry(atomic0, Matrix.Identity, vertices, triangles, ref offset);
+        atomicBounds.Add(RenderWareModelFile.ComputeAtomicBounds(vertices, v0, vertices.Count - v0, t0, triangles.Count - t0));
+
+        int v1 = vertices.Count;
+        int t1 = triangles.Count;
+        RenderWareNativeDataDecoder.DecodePS2NativeGeometry(atomic1, Matrix.Identity, vertices, triangles, ref offset);
+        atomicBounds.Add(RenderWareModelFile.ComputeAtomicBounds(vertices, v1, vertices.Count - v1, t1, triangles.Count - t1));
+
+        // World transform translates by (0, 0, 10):
+        // Atomic 0 second strip at local (3, 0, 2) -> world (3, 0, 12); ray from z = 20 hits at distance 8
+        Matrix world = Matrix.Translation(0f, 0f, 10f);
+        var rayStrip2 = new Ray(new Vector3(3f, 0f, 20f), new Vector3(0f, 0f, -1f));
+        float? hitStrip2Bounds = PickingMath.RaycastTransformedAtomics(rayStrip2, world, vertices, triangles, atomicBounds);
+        float? hitStrip2Flat = PickingMath.RaycastTransformedAtomics(rayStrip2, world, vertices, triangles, atomicBounds: null);
+        Assert.NotNull(hitStrip2Bounds);
+        Assert.NotNull(hitStrip2Flat);
+        Assert.Equal(8f, hitStrip2Bounds.Value, precision: 3);
+        Assert.Equal(8f, hitStrip2Flat.Value, precision: 3);
+
+        // Atomic 1 at local (0, 0, -2) -> world (0, 0, 8); ray from z = 20 hits at distance 12
+        var rayAtomic1 = new Ray(new Vector3(0f, 0f, 20f), new Vector3(0f, 0f, -1f));
+        float? hitAtomic1Bounds = PickingMath.RaycastTransformedAtomics(rayAtomic1, world, vertices, triangles, atomicBounds);
+        float? hitAtomic1Flat = PickingMath.RaycastTransformedAtomics(rayAtomic1, world, vertices, triangles, atomicBounds: null);
+        Assert.NotNull(hitAtomic1Bounds);
+        Assert.NotNull(hitAtomic1Flat);
+        Assert.Equal(12f, hitAtomic1Bounds.Value, precision: 3);
+        Assert.Equal(12f, hitAtomic1Flat.Value, precision: 3);
     }
 }

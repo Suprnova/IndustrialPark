@@ -126,12 +126,16 @@ public static class PickingMath
             return null;
 
         float? smallestLocalDistance = null;
+        int vertexCount = vertices.Count;
 
         if (atomicBounds == null || atomicBounds.Count == 0)
         {
             for (int i = 0; i < triangles.Count; i++)
             {
                 Triangle t = triangles[i];
+                if (t.vertex1 >= vertexCount || t.vertex2 >= vertexCount || t.vertex3 >= vertexCount)
+                    continue;
+
                 Vector3 v1 = vertices[t.vertex1];
                 Vector3 v2 = vertices[t.vertex2];
                 Vector3 v3 = vertices[t.vertex3];
@@ -169,6 +173,9 @@ public static class PickingMath
                 for (int i = start; i < end; i++)
                 {
                     Triangle t = triangles[i];
+                    if (t.vertex1 >= vertexCount || t.vertex2 >= vertexCount || t.vertex3 >= vertexCount)
+                        continue;
+
                     Vector3 v1 = vertices[t.vertex1];
                     Vector3 v2 = vertices[t.vertex2];
                     Vector3 v3 = vertices[t.vertex3];
