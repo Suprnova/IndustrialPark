@@ -15,7 +15,7 @@ internal interface IColorDialogService
 
 public class AssetColorEditor : UITypeEditor
 {
-    private static ColorDialog ColorDialog;
+    private static int[] CustomColors;
     private readonly Func<Color, (DialogResult Result, Color Color)> colorPicker;
 
     public AssetColorEditor()
@@ -29,31 +29,37 @@ public class AssetColorEditor : UITypeEditor
 
     public static (DialogResult Result, Color Color) GetColorFromDialog()
     {
-        ColorDialog ??= new ColorDialog
-        {
-            AnyColor = true,
-            FullOpen = true,
-            SolidColorOnly = false,
-            ShowHelp = true,
-        };
-
-        return (ColorDialog.ShowDialog(), ColorDialog.Color);
+        return ShowColorDialog(initialColor: null);
     }
 
     public static (DialogResult Result, Color Color) GetColorFromDialog(Color color)
     {
-        ColorDialog ??= new ColorDialog
+        return ShowColorDialog(initialColor: color);
+    }
+
+    private static (DialogResult Result, Color Color) ShowColorDialog(Color? initialColor)
+    {
+        using var dialog = new ColorDialog
         {
             AnyColor = true,
-            Color = color,
             FullOpen = true,
             SolidColorOnly = false,
             ShowHelp = true,
         };
 
-        ColorDialog.Color = color;
+        if (initialColor.HasValue)
+            dialog.Color = initialColor.Value;
 
-        return (ColorDialog.ShowDialog(), ColorDialog.Color);
+        if (CustomColors != null)
+            dialog.CustomColors = (int[])CustomColors.Clone();
+
+        DialogResult result = dialog.ShowDialog();
+
+        int[] updatedCustomColors = dialog.CustomColors;
+        if (updatedCustomColors != null)
+            CustomColors = (int[])updatedCustomColors.Clone();
+
+        return (result, dialog.Color);
     }
 
     public static (DialogResult Result, Color Color) GetColorFromDialog(SharpDX.Vector4 color)
@@ -107,8 +113,6 @@ public class AssetColorEditor : UITypeEditor
         return false;
     }
 
-    private IWindowsFormsEditorService service;
-
     public override UITypeEditorEditStyle GetEditStyle(ITypeDescriptorContext context)
     {
         return UITypeEditorEditStyle.Modal;
@@ -116,9 +120,7 @@ public class AssetColorEditor : UITypeEditor
 
     public override object EditValue(ITypeDescriptorContext context, IServiceProvider provider, object value)
     {
-        if (provider != null)
-            service = (IWindowsFormsEditorService)provider.GetService(typeof(IWindowsFormsEditorService));
-
+        var service = provider?.GetService(typeof(IWindowsFormsEditorService)) as IWindowsFormsEditorService;
         var dialogService = provider?.GetService(typeof(IColorDialogService)) as IColorDialogService;
         Func<Color, (DialogResult Result, Color Color)> picker =
             colorPicker ?? (dialogService != null ? dialogService.PickColor : null);
