@@ -348,8 +348,8 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
             new IndustrialPark.Assets.Link(GameVersion.BFBB)
             {
                 TargetAsset = timer.assetID,
-                EventReceiveID = (ushort)EventBFBB.Run,
-                EventSendID = (ushort)EventBFBB.Reset
+                EventReceiveID = (ushort)BFBBEvent.Run,
+                EventSendID = (ushort)BFBBEvent.Reset
             }
         ];
 

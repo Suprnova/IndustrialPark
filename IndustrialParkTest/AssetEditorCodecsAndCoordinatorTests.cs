@@ -170,7 +170,7 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         {
             Time = 0.5f,
             WidgetId = new AssetId(0x11110001u),
-            ParamEvent = (uint)EventBFBB.Enable,
+            ParamEvent = (uint)BFBBEvent.Enable,
             Param = ImmutableArray.Create<Parameter>(
                 new IntParameter(1),
                 new IntParameter(2),
@@ -183,7 +183,7 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         {
             Time = 2.75f,
             WidgetId = new AssetId(0x11110002u),
-            ParamEvent = (uint)EventBFBB.Disable,
+            ParamEvent = (uint)BFBBEvent.Disable,
             Param = ImmutableArray.Create<Parameter>(
                 new IntParameter(5),
                 new IntParameter(6),
@@ -194,8 +194,8 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         });
         script.Links.Add(new EvilLink
         {
-            SourceEvent = (short)EventBFBB.ScenePrepare,
-            DestinationEvent = (short)EventBFBB.Run,
+            SourceEvent = (short)BFBBEvent.SceneBegin,
+            DestinationEvent = (short)BFBBEvent.Run,
             DestinationAssetId = new AssetId(0x33330001u),
             ParamWidgetAssetId = new AssetId(0x44440001u),
             Params = ImmutableArray.Create<Parameter>(
@@ -219,20 +219,20 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
 
         Assert.Equal(0.5f, (float)timer1.Time);
         Assert.Single(timer1.Links);
-        Assert.Equal((ushort)EventBFBB.Expired, timer1.Links[0].EventReceiveID);
-        Assert.Equal((ushort)EventBFBB.Enable, timer1.Links[0].EventSendID);
+        Assert.Equal((ushort)BFBBEvent.Expired, timer1.Links[0].EventReceiveID);
+        Assert.Equal((ushort)BFBBEvent.Enable, timer1.Links[0].EventSendID);
         Assert.Equal(0x11110001u, (uint)timer1.Links[0].TargetAsset);
         Assert.Equal(0x22220001u, (uint)timer1.Links[0].ArgumentAsset);
 
         Assert.Equal(2.75f, (float)timer2.Time);
         Assert.Single(timer2.Links);
-        Assert.Equal((ushort)EventBFBB.Disable, timer2.Links[0].EventSendID);
+        Assert.Equal((ushort)BFBBEvent.Disable, timer2.Links[0].EventSendID);
         Assert.Equal(0x11110002u, (uint)timer2.Links[0].TargetAsset);
 
         Assert.Equal([timer1.assetID, timer2.assetID], group.Items.Select(i => (uint)i).ToArray());
         Assert.Single(group.Links);
-        Assert.Equal((ushort)EventBFBB.ScenePrepare, group.Links[0].EventReceiveID);
-        Assert.Equal((ushort)EventBFBB.Run, group.Links[0].EventSendID);
+        Assert.Equal((ushort)BFBBEvent.SceneBegin, group.Links[0].EventReceiveID);
+        Assert.Equal((ushort)BFBBEvent.Run, group.Links[0].EventSendID);
         Assert.Equal(0x33330001u, (uint)group.Links[0].TargetAsset);
     }
 
@@ -244,7 +244,7 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         {
             Time = 3.25f,
             WidgetId = new AssetId(0x55550001u),
-            ParamEvent = (uint)EventROTU.Enable,
+            ParamEvent = (uint)ROTUEvent.Enable,
             Param = ImmutableArray.Create<Parameter>(
                 new IntParameter(100),
                 new IntParameter(200),
@@ -255,8 +255,8 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         });
         rotuScript.Links.Add(new EvilLink
         {
-            SourceEvent = (short)EventROTU.ScenePrepare,
-            DestinationEvent = (short)EventROTU.Run,
+            SourceEvent = (short)ROTUEvent.SceneBegin,
+            DestinationEvent = (short)ROTUEvent.Run,
             DestinationAssetId = new AssetId(0x77770001u),
             ParamWidgetAssetId = new AssetId(0u),
             Params = ImmutableArray.Create<Parameter>(
@@ -274,12 +274,12 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         var timer = Assert.IsType<AssetTIMR>(result[1]);
         Assert.Equal(3.25f, (float)timer.Time);
         Assert.Single(timer.Links);
-        Assert.Equal((ushort)EventROTU.Enable, timer.Links[0].EventSendID);
+        Assert.Equal((ushort)ROTUEvent.Enable, timer.Links[0].EventSendID);
         Assert.Equal(0x55550001u, (uint)timer.Links[0].TargetAsset);
         Assert.Single(group.Items);
         Assert.Equal(timer.assetID, (uint)group.Items[0]);
         Assert.Single(group.Links);
-        Assert.Equal((ushort)EventROTU.Run, group.Links[0].EventSendID);
+        Assert.Equal((ushort)ROTUEvent.Run, group.Links[0].EventSendID);
     }
 
     [Fact]
@@ -292,7 +292,7 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
                 new IpLink(GameVersion.BFBB)
                 {
                     Time = 1.25f,
-                    EventSendID = (ushort)EventBFBB.Visible,
+                    EventSendID = (ushort)BFBBEvent.Visible,
                     TargetAsset = 0x88880001u
                 }
             ],
@@ -300,8 +300,8 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
             [
                 new IpLink(GameVersion.BFBB)
                 {
-                    EventReceiveID = (ushort)EventBFBB.ScenePrepare,
-                    EventSendID = (ushort)EventBFBB.Run,
+                    EventReceiveID = (ushort)BFBBEvent.SceneBegin,
+                    EventSendID = (ushort)BFBBEvent.Run,
                     TargetAsset = 0x88880002u
                 }
             ]

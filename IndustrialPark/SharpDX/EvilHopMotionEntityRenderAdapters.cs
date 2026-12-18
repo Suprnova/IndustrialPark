@@ -160,8 +160,8 @@ public sealed class EvilHopPlatEntityRenderAdapter : EvilHopMotionEntityRenderAd
                 if (link == null)
                     continue;
 
-                var eventSend = (EventBFBB)unchecked((ushort)link.DestinationEvent);
-                if (eventSend == EventBFBB.SetasSkydome && link.DestinationAssetId.Value == host.AssetID)
+                var eventSend = (BFBBEvent)link.DestinationEvent;
+                if (eventSend == BFBBEvent.SetSkyDome && link.DestinationAssetId.Value == host.AssetID)
                 {
                     isSkyBox = true;
                     if (IsEvilHopLinkFloatParamOne(link.Params, 1))

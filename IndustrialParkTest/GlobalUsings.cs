@@ -1,8 +1,15 @@
 global using EvilHop.Common;
 global using AssetFlags = EvilHop.Blocks.AssetFlags;
 global using AssetType = EvilHop.Common.AssetType;
+global using BFBBEvent = EvilHop.Assets.BFBBEvent;
 global using ClientVersion = EvilHop.Blocks.ClientVersion;
 global using DynamicKind = EvilHop.Assets.DynamicKind;
+global using GameEvents = EvilHop.Assets.GameEvents;
+global using IncrediblesEvent = EvilHop.Assets.IncrediblesEvent;
 global using LayerType = EvilHop.Common.LayerType;
+global using N100FEvent = EvilHop.Assets.N100FEvent;
 global using PackFlags = EvilHop.Blocks.PackFlags;
 global using Platform = EvilHop.Common.Platform;
+global using RatatouilleEvent = EvilHop.Assets.RatatouilleEvent;
+global using ROTUEvent = EvilHop.Assets.ROTUEvent;
+global using TSSMEvent = EvilHop.Assets.TSSMEvent;

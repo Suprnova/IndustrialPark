@@ -87,14 +87,14 @@ namespace IndustrialPark.Assets
                 {
                     new Link(GameVersion.N100F)
                     {
-                        EventReceiveScooby = EventScooby.Destroy,
-                        EventSendScooby = EventScooby.LobMasterShootFromWidget,
+                        EventReceiveScooby = N100FEvent.Destroy,
+                        EventSendScooby = N100FEvent.LobMasterShootFromWidget,
                         TargetAsset = "CRATESHARDLOB"
                     },
                     new Link(GameVersion.N100F)
                     {
-                        EventReceiveScooby = EventScooby.Destroy,
-                        EventSendScooby = EventScooby.Play,
+                        EventReceiveScooby = N100FEvent.Destroy,
+                        EventSendScooby = N100FEvent.Play,
                         TargetAsset = "SMASH"
                     }
                 };

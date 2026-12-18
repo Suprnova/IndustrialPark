@@ -492,13 +492,19 @@ namespace IndustrialPark.Randomizer
 
         private static Parameter ZeroParam() => new RawParameter(new byte[4]);
 
-        private static EvilLink CreateEvilLink(ushort receiveEvent, ushort sendEvent, uint targetAssetId, float? floatParam1 = null)
+        private static EvilLink CreateEvilLink(BFBBEvent receiveEvent, BFBBEvent sendEvent, uint targetAssetId, float? floatParam1 = null) =>
+            CreateEvilLink((short)receiveEvent, (short)sendEvent, targetAssetId, floatParam1);
+
+        private static EvilLink CreateEvilLink(N100FEvent receiveEvent, N100FEvent sendEvent, uint targetAssetId, float? floatParam1 = null) =>
+            CreateEvilLink((short)receiveEvent, (short)sendEvent, targetAssetId, floatParam1);
+
+        private static EvilLink CreateEvilLink(short receiveEvent, short sendEvent, uint targetAssetId, float? floatParam1 = null)
         {
             var p0 = floatParam1.HasValue ? (Parameter)new FloatParameter(floatParam1.Value) : ZeroParam();
             return new EvilLink
             {
-                SourceEvent = unchecked((short)receiveEvent),
-                DestinationEvent = unchecked((short)sendEvent),
+                SourceEvent = receiveEvent,
+                DestinationEvent = sendEvent,
                 DestinationAssetId = new AssetId(targetAssetId),
                 Params = ImmutableArray.Create(p0, ZeroParam(), ZeroParam(), ZeroParam())
             };
@@ -817,10 +823,10 @@ namespace IndustrialPark.Randomizer
         private static bool HasBfbbMountLink(AssetHost host)
         {
             if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out PickupAsset evilPickup))
-                return evilPickup.Links.Any(link => link.DestinationEvent == (short)EventBFBB.Mount);
+                return evilPickup.Links.Any(link => link.DestinationEvent == (short)BFBBEvent.Mount);
 
             if (host.TryGetLegacyAsset(out AssetPKUP legacyPickup))
-                return legacyPickup.Links.Any(link => link.EventSendBFBB == EventBFBB.Mount);
+                return legacyPickup.Links.Any(link => link.EventSendBFBB == BFBBEvent.Mount);
 
             return false;
         }
@@ -1585,7 +1591,7 @@ namespace IndustrialPark.Randomizer
                 if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilEntityAsset evilEntity))
                 {
                     if (evilEntity.Links.Any(l =>
-                        l.DestinationEvent == (short)EventBFBB.SetasSkydome &&
+                        l.DestinationEvent == (short)BFBBEvent.SetSkyDome &&
                         l.DestinationAssetId.Value == host.AssetID))
                     {
                         continue;
@@ -1611,7 +1617,7 @@ namespace IndustrialPark.Randomizer
                     bool isSkydome = false;
                     foreach (var l in legacyEntity.Links)
                     {
-                        if (l.EventSendBFBB == EventBFBB.SetasSkydome && l.TargetAsset.Equals(legacyEntity.assetID))
+                        if (l.EventSendBFBB == BFBBEvent.SetSkyDome && l.TargetAsset.Equals(legacyEntity.assetID))
                         {
                             isSkydome = true;
                             break;
@@ -1663,7 +1669,7 @@ namespace IndustrialPark.Randomizer
                         if (!exclude && host.IsEvilHopBacked && host.TryGetEvilHopAsset(out PlatformAsset evilPlat))
                         {
                             exclude = evilPlat.Physical.ModelId.Value == fbPlatformHash ||
-                                      evilPlat.Links.Any(l => l.DestinationEvent == (short)EventTSSM.Drivenby);
+                                      evilPlat.Links.Any(l => l.DestinationEvent == (short)TSSMEvent.Drivenby);
                         }
 
                         if (exclude)
@@ -1728,7 +1734,7 @@ namespace IndustrialPark.Randomizer
             if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilEntityAsset evilEntity))
             {
                 return evilEntity.Links.Any(l =>
-                    l.DestinationEvent == (short)EventTSSM.Drivenby &&
+                    l.DestinationEvent == (short)TSSMEvent.Drivenby &&
                     l.DestinationAssetId.Value == assetID);
             }
 
@@ -1736,7 +1742,7 @@ namespace IndustrialPark.Randomizer
             {
                 foreach (var l in legacyEntity.Links)
                 {
-                    if (l.EventSendTSSM == EventTSSM.Drivenby && l.TargetAsset.Equals(assetID))
+                    if (l.EventSendTSSM == TSSMEvent.Drivenby && l.TargetAsset.Equals(assetID))
                         return true;
                 }
             }
@@ -1942,8 +1948,8 @@ namespace IndustrialPark.Randomizer
                     foreach (var box in teleportBoxes)
                     {
                         dispatcher.Links.Add(CreateEvilLink(
-                            (ushort)EventBFBB.ScenePrepare,
-                            (ushort)EventBFBB.OpenTeleportBox,
+                            BFBBEvent.SceneBegin,
+                            BFBBEvent.OpenTBox,
                             box.AssetID));
                     }
                 });
@@ -1968,13 +1974,13 @@ namespace IndustrialPark.Randomizer
                         timer.Seconds = 0.1f;
                         timer.Links.Clear();
                         timer.Links.Add(CreateEvilLink(
-                            (ushort)EventBFBB.Expired,
-                            (ushort)EventBFBB.SwitchPlayerCharacter,
+                            BFBBEvent.Expired,
+                            BFBBEvent.PlrSwitchCharacter,
                             spongebobId,
                             characterIndex));
                         timer.Links.Add(CreateEvilLink(
-                            (ushort)EventBFBB.Expired,
-                            (ushort)EventBFBB.Reset,
+                            BFBBEvent.Expired,
+                            BFBBEvent.Reset,
                             timerHost.AssetID));
                     });
 
@@ -1988,8 +1994,8 @@ namespace IndustrialPark.Randomizer
                     group.GroupFlags = GroupAsset.EventMode.Random;
                     group.Links.Clear();
                     group.Links.Add(CreateEvilLink(
-                        (ushort)EventBFBB.ScenePrepare,
-                        (ushort)EventBFBB.Run,
+                        BFBBEvent.SceneBegin,
+                        BFBBEvent.Run,
                         groupHost.AssetID));
                     group.Items.Clear();
                     foreach (var id in timerIds)
@@ -2165,7 +2171,7 @@ namespace IndustrialPark.Randomizer
             {
                 for (int i = vil.Links.Count - 1; i >= 0; i--)
                 {
-                    if (vil.Links[i].DestinationEvent == (short)EventBFBB.Connect_IOwnYou)
+                    if (vil.Links[i].DestinationEvent == (short)BFBBEvent.ConnectToChild)
                         vil.Links.RemoveAt(i);
                 }
             }
@@ -2199,9 +2205,9 @@ namespace IndustrialPark.Randomizer
                 var newLinks = new List<EvilLink>(childIds.Count * 3 + vil.Links.Count);
                 foreach (var childId in childIds)
                 {
-                    newLinks.Add(CreateEvilLink((ushort)EventBFBB.ScenePrepare, (ushort)EventBFBB.Connect_IOwnYou, childId));
-                    newLinks.Add(CreateEvilLink((ushort)EventBFBB.NPCSetActiveOff, (ushort)EventBFBB.NPCSetActiveOff, childId));
-                    newLinks.Add(CreateEvilLink((ushort)EventBFBB.NPCSetActiveOn, (ushort)EventBFBB.NPCSetActiveOn, childId));
+                    newLinks.Add(CreateEvilLink(BFBBEvent.SceneBegin, BFBBEvent.ConnectToChild, childId));
+                    newLinks.Add(CreateEvilLink(BFBBEvent.NPCSetActiveOff, BFBBEvent.NPCSetActiveOff, childId));
+                    newLinks.Add(CreateEvilLink(BFBBEvent.NPCSetActiveOn, BFBBEvent.NPCSetActiveOn, childId));
                 }
                 newLinks.AddRange(vil.Links);
                 vil.Links.Clear();
@@ -2285,9 +2291,9 @@ namespace IndustrialPark.Randomizer
 
                             for (int i = 0; i < evilFly.Links.Count; i++)
                             {
-                                if (evilFly.Links[i].SourceEvent == (short)EventBFBB.Done)
-                                    evilFly.Links[i].SourceEvent = (short)EventBFBB.Stop;
-                                else if (evilFly.Links[i].DestinationEvent == (short)EventBFBB.Preload)
+                                if (evilFly.Links[i].SourceEvent == (short)BFBBEvent.Done)
+                                    evilFly.Links[i].SourceEvent = (short)BFBBEvent.Stop;
+                                else if (evilFly.Links[i].DestinationEvent == (short)BFBBEvent.Preload)
                                     evilFly.Links.RemoveAt(i--);
                             }
                         },
@@ -2299,9 +2305,9 @@ namespace IndustrialPark.Randomizer
 
                             for (int i = 0; i < flyLinks.Count; i++)
                             {
-                                if (flyLinks[i].EventReceiveBFBB == EventBFBB.Done)
-                                    flyLinks[i].EventReceiveBFBB = EventBFBB.Stop;
-                                else if (flyLinks[i].EventSendBFBB == EventBFBB.Preload)
+                                if (flyLinks[i].EventReceiveBFBB == BFBBEvent.Done)
+                                    flyLinks[i].EventReceiveBFBB = BFBBEvent.Stop;
+                                else if (flyLinks[i].EventSendBFBB == BFBBEvent.Preload)
                                     flyLinks.RemoveAt(i--);
                             }
 
@@ -2339,7 +2345,7 @@ namespace IndustrialPark.Randomizer
                 {
                     for (int i = 0; i < evil.Links.Count; i++)
                     {
-                        if (evil.Links[i].DestinationEvent == (short)EventBFBB.Preload)
+                        if (evil.Links[i].DestinationEvent == (short)BFBBEvent.Preload)
                         {
                             evil.Links.RemoveAt(i);
                             break;
@@ -2349,7 +2355,7 @@ namespace IndustrialPark.Randomizer
                 legacy =>
                 {
                     var links = legacy.Links.ToList();
-                    int idx = links.FindIndex(l => l.EventSendBFBB == EventBFBB.Preload);
+                    int idx = links.FindIndex(l => l.EventSendBFBB == BFBBEvent.Preload);
                     if (idx >= 0)
                     {
                         links.RemoveAt(idx);
@@ -2371,7 +2377,7 @@ namespace IndustrialPark.Randomizer
                         {
                             if (evil.Links.Count > 0)
                             {
-                                evil.Links[0].DestinationEvent = (short)EventTSSM.Run;
+                                evil.Links[0].DestinationEvent = (short)TSSMEvent.Run;
                                 evil.Links[0].DestinationAssetId = new AssetId(frenchNarrId);
                             }
                         },
@@ -2380,7 +2386,7 @@ namespace IndustrialPark.Randomizer
                             var links = legacy.Links;
                             if (links.Length > 0)
                             {
-                                links[0].EventSendTSSM = EventTSSM.Run;
+                                links[0].EventSendTSSM = TSSMEvent.Run;
                                 links[0].TargetAsset = "FRENCH_NARR2PORTAL_SCRIPT";
                                 legacy.Links = links;
                             }
@@ -2392,7 +2398,7 @@ namespace IndustrialPark.Randomizer
                         {
                             if (script.Events.Count > 0)
                             {
-                                script.Events[0].ParamEvent = (uint)EventTSSM.Run;
+                                script.Events[0].ParamEvent = (uint)TSSMEvent.Run;
                                 script.Events[0].WidgetId = new AssetId(frenchNarrId);
                             }
                         });
@@ -2404,7 +2410,7 @@ namespace IndustrialPark.Randomizer
                         {
                             if (dpat.Links.Count > 0)
                             {
-                                dpat.Links[0].DestinationEvent = (short)EventTSSM.BossStageSet;
+                                dpat.Links[0].DestinationEvent = (short)TSSMEvent.BossStageSet;
                                 dpat.Links[0].DestinationAssetId = new AssetId(frogFishId);
                             }
                         });
@@ -2423,7 +2429,7 @@ namespace IndustrialPark.Randomizer
                         script =>
                         {
                             if (script.Events.Count > 6)
-                                script.Events[6].ParamEvent = (uint)EventTSSM.Done;
+                                script.Events[6].ParamEvent = (uint)TSSMEvent.Done;
                         });
 
                     return true;
@@ -2611,8 +2617,8 @@ namespace IndustrialPark.Randomizer
                 {
                     spatula.Links.Clear();
                     spatula.Links.Add(CreateEvilLink(
-                        (ushort)EventBFBB.Pickup,
-                        (ushort)EventBFBB.Count2,
+                        BFBBEvent.Pickup,
+                        BFBBEvent.Count2,
                         0x5F45B82Au));
                 });
 
@@ -2657,10 +2663,10 @@ namespace IndustrialPark.Randomizer
                                 {
                                     foreach (var link in vil.Links)
                                     {
-                                        if (link.DestinationEvent == (short)EventBFBB.Preload)
+                                        if (link.DestinationEvent == (short)BFBBEvent.Preload)
                                         {
                                             link.DestinationAssetId = new AssetId(timerHost.AssetID);
-                                            link.DestinationEvent = (short)EventBFBB.Run;
+                                            link.DestinationEvent = (short)BFBBEvent.Run;
                                         }
                                     }
                                 });
@@ -2677,10 +2683,10 @@ namespace IndustrialPark.Randomizer
                                         foreach (var link in evilCutLinks)
                                         {
                                             var remapped = CloneEvilLink(link);
-                                            if (remapped.SourceEvent == (short)EventBFBB.Play)
-                                                remapped.SourceEvent = (short)EventBFBB.Run;
-                                            else if (remapped.SourceEvent == (short)EventBFBB.Done)
-                                                remapped.SourceEvent = (short)EventBFBB.Expired;
+                                            if (remapped.SourceEvent == (short)BFBBEvent.Play)
+                                                remapped.SourceEvent = (short)BFBBEvent.Run;
+                                            else if (remapped.SourceEvent == (short)BFBBEvent.Done)
+                                                remapped.SourceEvent = (short)BFBBEvent.Expired;
                                             timer.Links.Add(remapped);
                                         }
                                     });
@@ -2711,12 +2717,12 @@ namespace IndustrialPark.Randomizer
 
                                     for (int i = 0; i < timer.Links.Count; i++)
                                     {
-                                        if (timer.Links[i].DestinationEvent == (short)EventBFBB.Preload)
+                                        if (timer.Links[i].DestinationEvent == (short)BFBBEvent.Preload)
                                             timer.Links.RemoveAt(i--);
-                                        else if (timer.Links[i].SourceEvent == (short)EventBFBB.Play)
-                                            timer.Links[i].SourceEvent = (short)EventBFBB.Run;
-                                        else if (timer.Links[i].SourceEvent == (short)EventBFBB.Done)
-                                            timer.Links[i].SourceEvent = (short)EventBFBB.Expired;
+                                        else if (timer.Links[i].SourceEvent == (short)BFBBEvent.Play)
+                                            timer.Links[i].SourceEvent = (short)BFBBEvent.Run;
+                                        else if (timer.Links[i].SourceEvent == (short)BFBBEvent.Done)
+                                            timer.Links[i].SourceEvent = (short)BFBBEvent.Expired;
                                     }
                                 });
                         }
@@ -2749,9 +2755,9 @@ namespace IndustrialPark.Randomizer
                     bool changed = false;
                     foreach (var link in evilBase.Links)
                     {
-                        if (link.DestinationEvent == (short)EventBFBB.PlayMusic)
+                        if (link.DestinationEvent == (short)BFBBEvent.PlayMusic)
                         {
-                            link.DestinationEvent = (short)EventBFBB.Run;
+                            link.DestinationEvent = (short)BFBBEvent.Run;
                             link.DestinationAssetId = new AssetId(targetGroupId);
                             changed = true;
                         }
@@ -2764,9 +2770,9 @@ namespace IndustrialPark.Randomizer
                     var links = legacyBase.Links;
                     foreach (var link in links)
                     {
-                        if (link.EventSendBFBB == EventBFBB.PlayMusic)
+                        if (link.EventSendBFBB == BFBBEvent.PlayMusic)
                         {
-                            link.EventSendBFBB = EventBFBB.Run;
+                            link.EventSendBFBB = BFBBEvent.Run;
                             link.TargetAsset = MusicGroupAssetName + "_01";
                             changed = true;
                         }
@@ -2805,13 +2811,13 @@ namespace IndustrialPark.Randomizer
                         timer.Seconds = 0.1f;
                         timer.Links.Clear();
                         timer.Links.Add(CreateEvilLink(
-                            (ushort)EventBFBB.Expired,
-                            (ushort)EventBFBB.PlayMusic,
+                            BFBBEvent.Expired,
+                            BFBBEvent.PlayMusic,
                             dpatHost.AssetID,
                             trackIndex));
                         timer.Links.Add(CreateEvilLink(
-                            (ushort)EventBFBB.Expired,
-                            (ushort)EventBFBB.Reset,
+                            BFBBEvent.Expired,
+                            BFBBEvent.Reset,
                             timerHost.AssetID));
                     });
 
@@ -2825,8 +2831,8 @@ namespace IndustrialPark.Randomizer
                     group.GroupFlags = GroupAsset.EventMode.Random;
                     group.Links.Clear();
                     group.Links.Add(CreateEvilLink(
-                        (ushort)EventBFBB.ScenePrepare,
-                        (ushort)EventBFBB.Run,
+                        BFBBEvent.SceneBegin,
+                        BFBBEvent.Run,
                         groupHost.AssetID));
                     group.Items.Clear();
                     foreach (var id in timerIds)
@@ -2874,8 +2880,8 @@ namespace IndustrialPark.Randomizer
                             MutateHost<PlatformAsset>(
                                 numRightHost,
                                 plat => plat.Links.Add(CreateEvilLink(
-                                    (ushort)EventBFBB.Invisible,
-                                    (ushort)EventBFBB.Invisible,
+                                    BFBBEvent.Invisible,
+                                    BFBBEvent.Invisible,
                                     plat2Host.AssetID,
                                     77f)));
                         }
@@ -3282,7 +3288,7 @@ namespace IndustrialPark.Randomizer
                     bool changed = false;
                     foreach (var link in evilBase.Links)
                     {
-                        if (link.DestinationEvent == (short)EventBFBB.GiveShinyObjects)
+                        if (link.DestinationEvent == (short)BFBBEvent.GiveShinyObjects)
                         {
                             SetEvilLinkFloatParam1(link, shinyAmount);
                             changed = true;
@@ -3296,7 +3302,7 @@ namespace IndustrialPark.Randomizer
                     var links = legacyBase.Links;
                     for (int i = 0; i < links.Length; i++)
                     {
-                        if (links[i].EventSendBFBB == EventBFBB.GiveShinyObjects)
+                        if (links[i].EventSendBFBB == BFBBEvent.GiveShinyObjects)
                         {
                             links[i].FloatParameter1 = shinyAmount;
                             changed = true;
@@ -3494,8 +3500,8 @@ namespace IndustrialPark.Randomizer
                         MutateHostById<TriggerAsset>(
                             0xF5024627u,
                             trig => trig.Links.Add(CreateEvilLink(
-                                (ushort)EventScooby.ScenePrepare,
-                                (ushort)EventScooby.EnterPlayer,
+                                N100FEvent.SceneBegin,
+                                N100FEvent.EnterPlayer,
                                 0xF5024627u)));
                         break;
                     }
@@ -3544,16 +3550,16 @@ namespace IndustrialPark.Randomizer
                     MutateHost<PickupAsset, AssetPKUP>(
                         pkupHost,
                         pkup => pkup.Links.Add(CreateEvilLink(
-                            (ushort)EventScooby.Pickup,
-                            (ushort)EventScooby.Invisible,
+                            N100FEvent.Pickup,
+                            N100FEvent.Invisible,
                             platHost.AssetID)),
                         legacyPkup => legacyPkup.Links =
                         [
                             .. legacyPkup.Links,
                             new LegacyLink(GameVersion.N100F)
                             {
-                                EventReceiveScooby = EventScooby.Pickup,
-                                EventSendScooby = EventScooby.Invisible,
+                                EventReceiveScooby = N100FEvent.Pickup,
+                                EventSendScooby = N100FEvent.Invisible,
                                 TargetAsset = platHost.AssetID
                             }
                         ]);
@@ -3572,16 +3578,16 @@ namespace IndustrialPark.Randomizer
             MutateHost<PickupAsset, AssetPKUP>(
                 host,
                 pkup => pkup.Links.Add(CreateEvilLink(
-                    (ushort)EventScooby.ScenePrepare,
-                    (ushort)EventScooby.False,
+                    N100FEvent.SceneBegin,
+                    N100FEvent.False,
                     0x1F21DCB5u)),
                 legacyPkup => legacyPkup.Links =
                 [
                     .. legacyPkup.Links,
                     new LegacyLink(GameVersion.N100F)
                     {
-                        EventReceiveScooby = EventScooby.ScenePrepare,
-                        EventSendScooby = EventScooby.False,
+                        EventReceiveScooby = N100FEvent.SceneBegin,
+                        EventSendScooby = N100FEvent.False,
                         TargetAsset = 0x1F21DCB5u
                     }
                 ]);
@@ -3599,8 +3605,8 @@ namespace IndustrialPark.Randomizer
             MutateHost<HangableAsset>(
                 host,
                 chain => chain.Links.Add(CreateEvilLink(
-                    (ushort)EventScooby.Mount,
-                    (ushort)EventScooby.ButtonPress,
+                    N100FEvent.Mount,
+                    N100FEvent.Press,
                     wineButtonId)));
 
             return true;
@@ -3672,8 +3678,8 @@ namespace IndustrialPark.Randomizer
                     cond.EvaluationAmount = 0;
                     cond.Links.Clear();
                     cond.Links.Add(CreateEvilLink(
-                        (ushort)EventScooby.True,
-                        (ushort)EventScooby.Visible,
+                        N100FEvent.True,
+                        N100FEvent.Visible,
                         warpGateHost.AssetID));
                 });
 
@@ -3687,12 +3693,12 @@ namespace IndustrialPark.Randomizer
                     cond.EvaluationAmount = 0;
                     cond.Links.Clear();
                     cond.Links.Add(CreateEvilLink(
-                        (ushort)EventScooby.ScenePrepare,
-                        (ushort)EventScooby.Evaluate,
+                        N100FEvent.SceneBegin,
+                        N100FEvent.Evaluate,
                         noSmashHost.AssetID));
                     cond.Links.Add(CreateEvilLink(
-                        (ushort)EventScooby.True,
-                        (ushort)EventScooby.Evaluate,
+                        N100FEvent.True,
+                        N100FEvent.Evaluate,
                         noHelmetHost.AssetID));
                 });
         }

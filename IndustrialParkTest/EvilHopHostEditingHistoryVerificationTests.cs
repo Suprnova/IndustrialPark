@@ -166,8 +166,8 @@ public sealed class EvilHopHostEditingHistoryVerificationTests
         };
         portal.Links.Add(new EvilLink
         {
-            SourceEvent = (short)EventBFBB.ScenePrepare,
-            DestinationEvent = (short)EventBFBB.Enable,
+            SourceEvent = (short)BFBBEvent.SceneBegin,
+            DestinationEvent = (short)BFBBEvent.Enable,
             DestinationAssetId = new AssetId(0x60010002u),
             ParamWidgetAssetId = new AssetId(0x60010003u),
             CheckAssetId = new AssetId(0x60010004u),
@@ -203,8 +203,8 @@ public sealed class EvilHopHostEditingHistoryVerificationTests
             Assert.Single(inputLinks);
 
             var first = inputLinks[0];
-            Assert.Equal((ushort)EventBFBB.ScenePrepare, first.EventReceiveID);
-            Assert.Equal((ushort)EventBFBB.Enable, first.EventSendID);
+            Assert.Equal((ushort)BFBBEvent.SceneBegin, first.EventReceiveID);
+            Assert.Equal((ushort)BFBBEvent.Enable, first.EventSendID);
             Assert.Equal((AssetID)0x60010002u, first.TargetAsset);
             Assert.Equal((AssetID)0x60010003u, first.ArgumentAsset);
             Assert.Equal((AssetID)0x60010004u, first.SourceCheckAsset);
@@ -214,14 +214,14 @@ public sealed class EvilHopHostEditingHistoryVerificationTests
             Assert.Equal((AssetID)0x44332211u, first.Parameter4);
 
             // Modify first link and append a second link
-            first.EventSendID = (ushort)EventTSSM.Disable;
+            first.EventSendID = (ushort)TSSMEvent.Disable;
             first.FloatParameter1 = -3.25f;
 
             var second = new IpLink(game)
             {
                 LinkType = linkType,
-                EventReceiveID = (ushort)EventTSSM.EnterPlayer,
-                EventSendID = (ushort)EventTSSM.Reset,
+                EventReceiveID = (ushort)TSSMEvent.EnterPlayer,
+                EventSendID = (ushort)TSSMEvent.Reset,
                 TargetAsset = 0x70000001u,
                 Parameter1 = 0x00000007u,
                 FloatParameter2 = 2.5f,
@@ -246,8 +246,8 @@ public sealed class EvilHopHostEditingHistoryVerificationTests
         Assert.Equal(2, portal.Links.Count);
 
         var updated0 = portal.Links[0];
-        Assert.Equal((short)EventBFBB.ScenePrepare, updated0.SourceEvent);
-        Assert.Equal((short)EventTSSM.Disable, updated0.DestinationEvent);
+        Assert.Equal((short)BFBBEvent.SceneBegin, updated0.SourceEvent);
+        Assert.Equal((short)TSSMEvent.Disable, updated0.DestinationEvent);
         Assert.Equal(new AssetId(0x60010002u), updated0.DestinationAssetId);
         Assert.Equal(new AssetId(0x60010003u), updated0.ParamWidgetAssetId);
         Assert.Equal(new AssetId(0x60010004u), updated0.CheckAssetId);
@@ -258,8 +258,8 @@ public sealed class EvilHopHostEditingHistoryVerificationTests
         Assert.Equal(new byte[] { 0x11, 0x22, 0x33, 0x44 }, Assert.IsType<RawParameter>(updated0.Params[3]).Bytes.ToArray());
 
         var added1 = portal.Links[1];
-        Assert.Equal((short)EventTSSM.EnterPlayer, added1.SourceEvent);
-        Assert.Equal((short)EventTSSM.Reset, added1.DestinationEvent);
+        Assert.Equal((short)TSSMEvent.EnterPlayer, added1.SourceEvent);
+        Assert.Equal((short)TSSMEvent.Reset, added1.DestinationEvent);
         Assert.Equal(new AssetId(0x70000001u), added1.DestinationAssetId);
         Assert.Equal(new AssetId(0x70000002u), added1.ParamWidgetAssetId);
         Assert.Equal(new AssetId(0x70000003u), added1.CheckAssetId);

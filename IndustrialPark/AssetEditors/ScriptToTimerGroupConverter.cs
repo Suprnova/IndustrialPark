@@ -31,7 +31,7 @@ public static class ScriptToTimerGroupConverter
             timer.Links = [
                 new Link(timer.game)
                 {
-                    EventReceiveID = (ushort)EventBFBB.Expired,
+                    EventReceiveID = (ushort)BFBBEvent.Expired,
                     EventSendID = link.EventSendID,
                     TargetAsset = link.TargetAsset,
                     ArgumentAsset = link.ArgumentAsset,

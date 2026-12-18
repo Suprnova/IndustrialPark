@@ -356,8 +356,8 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
             [
                 new LegacyLink(GameVersion.TSSM)
                 {
-                    EventReceiveTSSM = EventTSSM.ScenePrepare,
-                    EventSendTSSM = EventTSSM.Drivenby,
+                    EventReceiveTSSM = TSSMEvent.SceneBegin,
+                    EventSendTSSM = TSSMEvent.Drivenby,
                     TargetAsset = plat1.assetID
                 }
             ]
@@ -391,8 +391,8 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         var kf01Csnm = CreateCsnm("TUBELET_CUTSCENE_MGR", GameVersion.BFBB,
             new LegacyLink(GameVersion.BFBB)
             {
-                EventReceiveBFBB = EventBFBB.Done,
-                EventSendBFBB = EventBFBB.Enable,
+                EventReceiveBFBB = BFBBEvent.Done,
+                EventSendBFBB = BFBBEvent.Enable,
                 TargetAsset = destTargetId,
                 Parameter1 = 0x12345678u,
                 ArgumentAsset = argWidgetId,
@@ -400,8 +400,8 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
             },
             new LegacyLink(GameVersion.BFBB)
             {
-                EventReceiveBFBB = EventBFBB.Play,
-                EventSendBFBB = EventBFBB.Preload,
+                EventReceiveBFBB = BFBBEvent.Play,
+                EventSendBFBB = BFBBEvent.Preload,
                 TargetAsset = destTargetId
             });
         var kf01Fly = new AssetDYNA_StubFlyWidget("KF01_FLYTHOUGH_WIDGET", GameVersion.BFBB);
@@ -417,8 +417,8 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         Assert.True(kf01.Randomize(cutsceneSettings));
         var kf01ResultLinks = ReadHostLinks(kf01.GetHost(kf01Fly.assetID));
         var kf01Copied = Assert.Single(kf01ResultLinks);
-        Assert.Equal((ushort)EventBFBB.Stop, kf01Copied.Receive);
-        Assert.Equal((ushort)EventBFBB.Enable, kf01Copied.Send);
+        Assert.Equal((ushort)BFBBEvent.Stop, kf01Copied.Receive);
+        Assert.Equal((ushort)BFBBEvent.Enable, kf01Copied.Send);
         Assert.Equal(destTargetId, kf01Copied.Target);
         Assert.Equal(0x12345678u, kf01Copied.Param1);
         Assert.Equal(argWidgetId, kf01Copied.Arg);
@@ -434,8 +434,8 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
             [
                 new LegacyLink(GameVersion.BFBB)
                 {
-                    EventReceiveBFBB = EventBFBB.ScenePrepare,
-                    EventSendBFBB = EventBFBB.Preload,
+                    EventReceiveBFBB = BFBBEvent.SceneBegin,
+                    EventSendBFBB = BFBBEvent.Preload,
                     TargetAsset = BKDRHash.Calculate("BOSS3_TRANSITION_CSNMANAGER")
                 }
             ]
@@ -443,15 +443,15 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         var b302Csnm = CreateCsnm("BOSS3_TRANSITION_CSNMANAGER", GameVersion.BFBB,
             new LegacyLink(GameVersion.BFBB)
             {
-                EventReceiveBFBB = EventBFBB.Play,
-                EventSendBFBB = EventBFBB.Visible,
+                EventReceiveBFBB = BFBBEvent.Play,
+                EventSendBFBB = BFBBEvent.Visible,
                 TargetAsset = destTargetId,
                 Parameter1 = 0xAABBCCDDu
             },
             new LegacyLink(GameVersion.BFBB)
             {
-                EventReceiveBFBB = EventBFBB.Done,
-                EventSendBFBB = EventBFBB.Enable,
+                EventReceiveBFBB = BFBBEvent.Done,
+                EventSendBFBB = BFBBEvent.Enable,
                 TargetAsset = destTargetId
             });
         WriteSyntheticHip(b302Path, GameVersion.BFBB, Platform.GameCube, [b302Disp, b302Vil, b302Csnm]);
@@ -464,8 +464,8 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         var b302TimerHost = b302.Hosts.Single(h => h.AssetType == AssetType.Timer);
         var b302Links = ReadHostLinks(b302TimerHost);
         Assert.Equal(2, b302Links.Count);
-        Assert.Contains(b302Links, l => l.Receive == (ushort)EventBFBB.Run && l.Send == (ushort)EventBFBB.Visible && l.Param1 == 0xAABBCCDDu);
-        Assert.Contains(b302Links, l => l.Receive == (ushort)EventBFBB.Expired && l.Send == (ushort)EventBFBB.Enable);
+        Assert.Contains(b302Links, l => l.Receive == (ushort)BFBBEvent.Run && l.Send == (ushort)BFBBEvent.Visible && l.Param1 == 0xAABBCCDDu);
+        Assert.Contains(b302Links, l => l.Receive == (ushort)BFBBEvent.Expired && l.Send == (ushort)BFBBEvent.Enable);
 
         // --- b303: KillFinalBossCutscenes ---
         var b303Dir = Path.Combine(tempRoot, $"b303_{sourceEvil}_{targetEvil}");
@@ -474,20 +474,20 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         var b303Csnm = CreateCsnm("WIN_GAME_CTSNMANAGER", GameVersion.BFBB,
             new LegacyLink(GameVersion.BFBB)
             {
-                EventReceiveBFBB = EventBFBB.Play,
-                EventSendBFBB = EventBFBB.Enable,
+                EventReceiveBFBB = BFBBEvent.Play,
+                EventSendBFBB = BFBBEvent.Enable,
                 TargetAsset = destTargetId
             },
             new LegacyLink(GameVersion.BFBB)
             {
-                EventReceiveBFBB = EventBFBB.Done,
-                EventSendBFBB = EventBFBB.Visible,
+                EventReceiveBFBB = BFBBEvent.Done,
+                EventSendBFBB = BFBBEvent.Visible,
                 TargetAsset = destTargetId
             },
             new LegacyLink(GameVersion.BFBB)
             {
-                EventReceiveBFBB = EventBFBB.Play,
-                EventSendBFBB = EventBFBB.Preload,
+                EventReceiveBFBB = BFBBEvent.Play,
+                EventSendBFBB = BFBBEvent.Preload,
                 TargetAsset = destTargetId
             });
         WriteSyntheticHip(b303Path, GameVersion.BFBB, Platform.GameCube, [b303Timer, b303Csnm]);
@@ -499,8 +499,8 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         Assert.True(b303.KillFinalBossCutscenes());
         var b303Links = ReadHostLinks(b303.GetHost(b303Timer.assetID));
         Assert.Equal(2, b303Links.Count);
-        Assert.Contains(b303Links, l => l.Receive == (ushort)EventBFBB.Run && l.Send == (ushort)EventBFBB.Enable);
-        Assert.Contains(b303Links, l => l.Receive == (ushort)EventBFBB.Expired && l.Send == (ushort)EventBFBB.Visible);
+        Assert.Contains(b303Links, l => l.Receive == (ushort)BFBBEvent.Run && l.Send == (ushort)BFBBEvent.Enable);
+        Assert.Contains(b303Links, l => l.Receive == (ushort)BFBBEvent.Expired && l.Send == (ushort)BFBBEvent.Visible);
     }
 
     [Fact]
@@ -697,8 +697,8 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
             [
                 new LegacyLink(GameVersion.BFBB)
                 {
-                    EventReceiveBFBB = EventBFBB.ScenePrepare,
-                    EventSendBFBB = EventBFBB.Disable,
+                    EventReceiveBFBB = BFBBEvent.SceneBegin,
+                    EventSendBFBB = BFBBEvent.Disable,
                     TargetAsset = 0xF70F6FEEu
                 }
             ]

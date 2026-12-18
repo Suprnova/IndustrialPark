@@ -115,8 +115,8 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
         [
             new IndustrialPark.Assets.Link(GameVersion.BFBB)
             {
-                EventReceiveBFBB = EventBFBB.ScenePrepare,
-                EventSendBFBB = EventBFBB.SetasSkydome,
+                EventReceiveBFBB = BFBBEvent.SceneBegin,
+                EventSendBFBB = BFBBEvent.SetSkyDome,
                 TargetAsset = skydome.assetID
             }
         ];
@@ -249,8 +249,8 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
         [
             new IndustrialPark.Assets.Link(GameVersion.TSSM)
             {
-                EventReceiveTSSM = EventTSSM.ScenePrepare,
-                EventSendTSSM = EventTSSM.Drivenby,
+                EventReceiveTSSM = TSSMEvent.SceneBegin,
+                EventSendTSSM = TSSMEvent.Drivenby,
                 TargetAsset = platA.assetID
             }
         ];

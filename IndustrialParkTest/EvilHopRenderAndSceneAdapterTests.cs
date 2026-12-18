@@ -974,7 +974,7 @@ public class EvilHopRenderAndSceneAdapterTests
         archive.AddNewAssetHost(wireframeHost, 0);
         Assert.Single(renderContext.SetupActions);
 
-        // 3. Fog host with EventBFBB.On link activates ActiveFogState and clears legacy Fog
+        // 3. Fog host with BFBBEvent.On link activates ActiveFogState and clears legacy Fog
         var fog = new FogAsset
         {
             Id = new AssetId(0x50000002u),
@@ -984,7 +984,7 @@ public class EvilHopRenderAndSceneAdapterTests
             StartDistance = 10f,
             StopDistance = 100f
         };
-        fog.Links.Add(new EvilLink { DestinationEvent = (short)EventBFBB.On });
+        fog.Links.Add(new EvilLink { DestinationEvent = (short)BFBBEvent.On });
         var fogHost = AssetHost.FromEvilHop(fog, GameVersion.BFBB, Platform.GameCube);
         archive.AddNewAssetHost(fogHost, 0);
 

@@ -611,20 +611,6 @@ public class ArchiveTransformer
             output.WriteLine("\nASSET LINKING INFO");
             output.WriteLine("-------------");
 
-            static string FormatEventName(GameVersion gameVersion, ushort eventId)
-            {
-                string name = gameVersion switch
-                {
-                    GameVersion.BFBB => ((EventBFBB)eventId).ToString(),
-                    GameVersion.N100F => ((EventScooby)eventId).ToString(),
-                    GameVersion.Incredibles or GameVersion.TSSM => ((EventTSSM)eventId).ToString(),
-                    GameVersion.ROTU => ((EventROTU)eventId).ToString(),
-                    GameVersion.Ratatouille => ((EventRatProto)eventId).ToString(),
-                    _ => ""
-                };
-                return string.IsNullOrEmpty(name) ? eventId.ToString() : name;
-            }
-
             foreach (var assetLinkGroup in snapshot.AssetLinks)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -984,6 +970,9 @@ public class ArchiveTransformer
 
         public bool ContainsAssetInOpenArchives(uint assetID) => AssetExists(assetID);
     }
+
+    internal static string FormatEventName(GameVersion gameVersion, ushort eventId) =>
+        GameEvents.NameOf(gameVersion, unchecked((short)eventId)) ?? eventId.ToString();
 
     private sealed class ProgressAdapter(IProgressBar progressBar) : IProgress<IndustrialPark.Async.OperationProgress>
     {
