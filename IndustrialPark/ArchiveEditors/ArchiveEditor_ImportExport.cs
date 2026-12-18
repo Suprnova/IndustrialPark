@@ -14,25 +14,24 @@ namespace IndustrialPark.ArchiveEditors;
 
 public partial class ArchiveEditor
 {
-    private void convertArchiveToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void convertArchiveToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        bool converted;
-        IEnumerable<string> unconvertable;
-        using (BeginTransactionScope())
-        {
-            converted = archive.Transformer.EditPack(out unconvertable);
-        }
-
-        if (converted)
-        {
-            OnEditorUpdate();
-
-            if (unconvertable != null && unconvertable.Any())
+        await bulkTransformCoordinator.ConvertArchiveAsync(
+            convertArchive: targetArchive =>
             {
-                var text = "The following asset types could not be converted. You might need to re-create them or replace them with the appropriate version on the game and/or platform.\n\n" + string.Join("\n", unconvertable.OrderBy(x => x));
-                new ScrollableMessageBox($"[{Path.GetFileName(archive.CurrentFilePath)}] Unconvertable assets", text).Show(Program.MainForm);
-            }
-        }
+                bool converted = targetArchive.Transformer.EditPack(out IEnumerable<string> unconvertable);
+                return (converted, unconvertable);
+            },
+            onConverted: (targetArchive, unconvertable) =>
+            {
+                OnEditorUpdate();
+
+                if (unconvertable.Count > 0)
+                {
+                    var text = "The following asset types could not be converted. You might need to re-create them or replace them with the appropriate version on the game and/or platform.\n\n" + string.Join("\n", unconvertable.OrderBy(x => x));
+                    new ScrollableMessageBox($"[{Path.GetFileName(targetArchive.CurrentFilePath)}] Unconvertable assets", text).Show(Program.MainForm);
+                }
+            });
     }
 
     private async void importHIPArchiveToolStripMenuItem_Click(object sender, EventArgs e)
@@ -386,26 +385,40 @@ public partial class ArchiveEditor
         }
     }
 
-    private void applyScaleToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void applyScaleToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        var assetTypes = ArchiveModelTransformer.ScalableAssetTypesOnArchive(archive).Select(a => new AssetTypeContainer(a)).OrderBy(t => t.ToString());
-        var applyScale = ApplyScale.GetScaleWithAssets(assetTypes);
-        if (applyScale.HasValue)
-        {
-            using (BeginTransactionScope())
+        await bulkTransformCoordinator.ApplyScaleAsync(
+            promptScale: targetArchive =>
             {
-                ArchiveModelTransformer.ApplyScale(archive, applyScale.Value.Item1, applyScale.Value.Item2, applyScale.Value.Item3, applyScale.Value.Item4);
-            }
-            Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
-        }
+                var assetTypes = ArchiveModelTransformer.ScalableAssetTypesOnArchive(targetArchive)
+                    .Select(a => new AssetTypeContainer(a))
+                    .OrderBy(t => t.ToString())
+                    .ToArray();
+                var applyScale = ApplyScale.GetScaleWithAssets(assetTypes);
+                if (!applyScale.HasValue)
+                    return null;
+
+                return new ApplyScaleRequest(
+                    applyScale.Value.Item1,
+                    applyScale.Value.Item2,
+                    applyScale.Value.Item3,
+                    applyScale.Value.Item4);
+            },
+            applyScale: (targetArchive, request) => ArchiveModelTransformer.ApplyScale(
+                targetArchive,
+                request.Scale,
+                request.AssetTypes,
+                request.BakeEntityUnproportionalScales,
+                request.BakeNpcVilScales,
+                notifyPerHost: false),
+            commitAssetPropertyChanges: mutatedHosts => CommitAssetPropertyChanges(mutatedHosts, hard: false),
+            recalculateAllMatrices: () => Program.Renderer?.Assets.RecalculateAllMatrices(Program.Renderer));
     }
 
-    private void mergeSimilarAssetsToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void mergeSimilarAssetsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        using (BeginTransactionScope())
-        {
-            archive.TableManager.MergeTableAssets();
-        }
+        await bulkTransformCoordinator.MergeSimilarAssetsAsync(
+            targetArchive => targetArchive.TableManager.MergeTableAssets());
     }
 
     internal static List<AssetMODL> ApplyBuiltCollisionTrees(

@@ -24,6 +24,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private readonly AsyncOperationRunner operationRunner = new();
     private readonly ArchiveIoCoordinator ioCoordinator;
     private readonly AsyncProgressOperationHost asyncOperationHost;
+    private readonly ArchiveEditorBulkTransformCoordinator bulkTransformCoordinator;
     private readonly AssetListController assetListController = new();
     private readonly AssetAutocompleteTracker autocompleteTracker = new();
     private readonly AssetClipboardAndTemplateCoordinator clipboardAndTemplateCoordinator;
@@ -180,6 +181,14 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             createProgressBar: (title, cancellable) => new WinFormsProgressBarAdapter(this, title, cancellable),
             sharedRunner: operationRunner,
             isExternalBusy: () => ioCoordinator.IsRunning || teardownCoordinator.IsClosing);
+        bulkTransformCoordinator = new ArchiveEditorBulkTransformCoordinator(
+            asyncOperationHost: asyncOperationHost,
+            isIoRunning: () => ioCoordinator.IsRunning,
+            isDisposed: () => IsDisposed,
+            isDisposing: () => Disposing,
+            isClosing: () => teardownCoordinator?.IsClosing ?? false,
+            getCurrentArchive: () => archive,
+            beginTransactionScope: BeginTransactionScope);
         clipboardAndTemplateCoordinator = new AssetClipboardAndTemplateCoordinator(
             getClipboardText: Clipboard.GetText,
             setClipboardText: Clipboard.SetText,

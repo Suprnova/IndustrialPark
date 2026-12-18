@@ -85,7 +85,7 @@ namespace IndustrialPark.ArchiveEditors
             SavedValue = GetValue();
         }
 
-        public static (Vector3, IEnumerable<AssetType>, bool, bool)? GetScaleWithAssets(IEnumerable<AssetTypeContainer> assetTypes)
+        public static (Vector3, IReadOnlyCollection<AssetType>, bool, bool)? GetScaleWithAssets(IEnumerable<AssetTypeContainer> assetTypes)
         {
             using ApplyScale edit = new ApplyScale(assetTypes);
             edit.ShowDialog();
@@ -100,7 +100,20 @@ namespace IndustrialPark.ArchiveEditors
 
         private Vector3 GetValue() => new Vector3((float)numericUpDownX.Value, (float)numericUpDownY.Value, (float)numericUpDownZ.Value);
 
-        private IEnumerable<AssetType> GetAssetTypes() => checkedListBoxAssetTypes.CheckedItems.Cast<AssetTypeContainer>().Where(a => a.assetType.HasValue).Select(a => a.assetType.Value.AssetType);
+        private IReadOnlyCollection<AssetType> GetAssetTypes() =>
+            MaterializeCheckedAssetTypes(checkedListBoxAssetTypes.CheckedItems);
+
+        internal static IReadOnlyCollection<AssetType> MaterializeCheckedAssetTypes(System.Collections.IEnumerable checkedItems)
+        {
+            if (checkedItems == null)
+                return Array.Empty<AssetType>();
+
+            return checkedItems
+                .OfType<AssetTypeContainer>()
+                .Where(a => a.assetType.HasValue)
+                .Select(a => a.assetType.Value.AssetType)
+                .ToArray();
+        }
 
         private bool OK = false;
 
