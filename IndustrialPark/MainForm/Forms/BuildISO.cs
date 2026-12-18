@@ -402,19 +402,30 @@ namespace IndustrialPark
             toolStripStatusLabel2.Text = BuildISOHelper.FormatIsoSizeSummary(totalISOSizeChecked, totalISOSize);
         }
 
-        private async Task RefreshCachedSizesAsync()
+        private async Task RefreshCachedSizesAsync(FileSystemRefreshBatch batch)
         {
-            if (IsDisposed || Disposing)
+            if (IsDisposed || Disposing || batch == null)
                 return;
 
             string rootDirectory = currentDirectory?.FullName ?? gameDirBox.Text;
             if (string.IsNullOrEmpty(rootDirectory))
                 return;
 
-            List<string> fileRelativeKeys = GetCheckedNodes(treeView1.Nodes, true)
-                .Where(node => node.ImageIndex != 0 && node.Tag is string)
-                .Select(node => (string)node.Tag)
-                .ToList();
+            bool fullRefresh = batch.RequiresAllKeys;
+            IReadOnlyCollection<string> fileRelativeKeys;
+            if (fullRefresh)
+            {
+                fileRelativeKeys = GetCheckedNodes(treeView1.Nodes, true)
+                    .Where(node => node.ImageIndex != 0 && node.Tag is string)
+                    .Select(node => (string)node.Tag)
+                    .ToList();
+            }
+            else
+            {
+                fileRelativeKeys = batch.DirtyRelativePaths;
+                if (fileRelativeKeys == null || fileRelativeKeys.Count == 0)
+                    return;
+            }
 
             int scanVersion = treeScanRequestVersion;
             int requestVersion = ++sizeRefreshRequestVersion;
@@ -444,7 +455,11 @@ namespace IndustrialPark
                 scanVersion != treeScanRequestVersion)
                 return;
 
-            cachedFileLengths = refreshedSizes;
+            if (fullRefresh)
+                cachedFileLengths = refreshedSizes;
+            else
+                BuildISOHelper.MergeRefreshedFileSizes(cachedFileLengths, fileRelativeKeys, refreshedSizes);
+
             CalculateTotalISOSize();
         }
 
@@ -683,36 +698,36 @@ namespace IndustrialPark
             CreateDirectoryNodeTree(gameDirBox.Text);
         }
 
-        private void ScheduleFileSystemRefresh(FileSystemRefreshKind kind)
+        private void ScheduleFileSystemRefresh(FileSystemRefreshKind kind, string relativePath = null)
         {
             if (IsDisposed || Disposing || kind == FileSystemRefreshKind.None)
                 return;
 
-            fsWatcherDebouncer.Schedule(kind);
+            fsWatcherDebouncer.Schedule(kind, relativePath);
         }
 
-        private void OnFileSystemRefreshDebounced(FileSystemRefreshKind refreshKind)
+        private void OnFileSystemRefreshDebounced(FileSystemRefreshBatch batch)
         {
-            if (refreshKind == FileSystemRefreshKind.None)
+            if (batch == null || batch.Kind == FileSystemRefreshKind.None)
                 return;
 
-            UiThreadMarshaler.PostDeferred(this, () => ApplyFileSystemRefresh(refreshKind));
+            UiThreadMarshaler.PostDeferred(this, () => ApplyFileSystemRefresh(batch));
         }
 
-        private void ApplyFileSystemRefresh(FileSystemRefreshKind refreshKind)
+        private void ApplyFileSystemRefresh(FileSystemRefreshBatch batch)
         {
-            if (IsDisposed || Disposing || refreshKind == FileSystemRefreshKind.None)
+            if (IsDisposed || Disposing || batch == null || batch.Kind == FileSystemRefreshKind.None)
                 return;
 
-            if (refreshKind == FileSystemRefreshKind.FullRebuild)
+            if (batch.Kind == FileSystemRefreshKind.FullRebuild)
             {
                 string targetPath = currentDirectory?.FullName ?? gameDirBox.Text;
                 if (!string.IsNullOrEmpty(targetPath) && Directory.Exists(targetPath))
                     CreateDirectoryNodeTree(targetPath);
             }
-            else if (refreshKind == FileSystemRefreshKind.SizeOnly)
+            else if (batch.Kind == FileSystemRefreshKind.SizeOnly)
             {
-                _ = RefreshCachedSizesAsync();
+                _ = RefreshCachedSizesAsync(batch);
             }
         }
 
@@ -735,7 +750,7 @@ namespace IndustrialPark
             if (BuildISOHelper.TryDeleteNodeByRelativePath(treeView1.Nodes, e.Name))
             {
                 BuildISOHelper.RemoveCachedFileLengths(cachedFileLengths, e.Name);
-                ScheduleFileSystemRefresh(FileSystemRefreshKind.SizeOnly);
+                CalculateTotalISOSize();
             }
             else
                 ScheduleFileSystemRefresh(FileSystemRefreshKind.FullRebuild);
@@ -744,7 +759,7 @@ namespace IndustrialPark
         private void OnFileChanged(object sender, FileSystemEventArgs e)
         {
             if (e.ChangeType != WatcherChangeTypes.Renamed)
-                ScheduleFileSystemRefresh(FileSystemRefreshKind.SizeOnly);
+                ScheduleFileSystemRefresh(FileSystemRefreshKind.SizeOnly, e.Name);
         }
 
         private void OnFileCreated(object sender, FileSystemEventArgs e)

@@ -150,19 +150,18 @@ namespace IndustrialPark
             string normalizedRoot = Path.GetFullPath(rootDirectory);
             var rootInfo = new DirectoryInfo(normalizedRoot);
             var fileLengths = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-            BuildIsoDirectorySnapshot rootSnapshot = ScanDirectorySnapshot(rootInfo, normalizedRoot, fileLengths, cancellationToken);
+            BuildIsoDirectorySnapshot rootSnapshot = ScanDirectorySnapshot(rootInfo, string.Empty, fileLengths, cancellationToken);
             return new BuildIsoScanResult(normalizedRoot, rootSnapshot, fileLengths);
         }
 
         private static BuildIsoDirectorySnapshot ScanDirectorySnapshot(
             DirectoryInfo directoryInfo,
-            string rootDirectory,
+            string dirRelativeKey,
             Dictionary<string, long> fileLengths,
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            string dirRelativeKey = GetRelativePathKey(rootDirectory, directoryInfo.FullName);
             var directories = new List<BuildIsoDirectorySnapshot>();
             var files = new List<BuildIsoFileSnapshot>();
 
@@ -183,7 +182,10 @@ namespace IndustrialPark
             foreach (var directory in childDirs)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                directories.Add(ScanDirectorySnapshot(directory, rootDirectory, fileLengths, cancellationToken));
+                string childDirRelativeKey = string.IsNullOrEmpty(dirRelativeKey)
+                    ? directory.Name
+                    : Path.Combine(dirRelativeKey, directory.Name);
+                directories.Add(ScanDirectorySnapshot(directory, childDirRelativeKey, fileLengths, cancellationToken));
             }
 
             FileInfo[] childFiles;
@@ -218,7 +220,9 @@ namespace IndustrialPark
                     continue;
                 }
 
-                string fileRelativeKey = GetRelativePathKey(rootDirectory, file.FullName);
+                string fileRelativeKey = string.IsNullOrEmpty(dirRelativeKey)
+                    ? file.Name
+                    : Path.Combine(dirRelativeKey, file.Name);
                 fileLengths[fileRelativeKey] = length;
                 files.Add(new BuildIsoFileSnapshot(file.Name, fileRelativeKey, file.FullName, file.Extension, length));
             }
@@ -279,12 +283,15 @@ namespace IndustrialPark
                     continue;
 
                 string filePath = Path.Combine(rootDirectory, normalizedKey);
-                if (!File.Exists(filePath))
-                    continue;
-
                 try
                 {
                     refreshed[normalizedKey] = new FileInfo(filePath).Length;
+                }
+                catch (FileNotFoundException)
+                {
+                }
+                catch (DirectoryNotFoundException)
+                {
                 }
                 catch (IOException)
                 {
@@ -295,6 +302,27 @@ namespace IndustrialPark
             }
 
             return refreshed;
+        }
+
+        public static void MergeRefreshedFileSizes(
+            Dictionary<string, long> cachedFileLengths,
+            IEnumerable<string> dirtyRelativeKeys,
+            IReadOnlyDictionary<string, long> refreshedSizes)
+        {
+            if (cachedFileLengths == null || dirtyRelativeKeys == null)
+                return;
+
+            foreach (string rawKey in dirtyRelativeKeys)
+            {
+                string normalizedKey = NormalizeRelativePath(rawKey);
+                if (string.IsNullOrEmpty(normalizedKey))
+                    continue;
+
+                if (refreshedSizes != null && refreshedSizes.TryGetValue(normalizedKey, out long length))
+                    cachedFileLengths[normalizedKey] = length;
+                else
+                    cachedFileLengths.Remove(normalizedKey);
+            }
         }
 
         public static void UpdateCachedFileLengthsOnRename(
@@ -470,23 +498,60 @@ namespace IndustrialPark
         FullRebuild = 2,
     }
 
+    internal sealed class FileSystemRefreshBatch(
+        FileSystemRefreshKind kind,
+        IReadOnlyList<string> dirtyRelativePaths,
+        bool requiresAllKeys)
+    {
+        public FileSystemRefreshKind Kind { get; } = kind;
+        public IReadOnlyList<string> DirtyRelativePaths { get; } = dirtyRelativePaths ?? Array.Empty<string>();
+        public bool RequiresAllKeys { get; } = requiresAllKeys;
+    }
+
     internal sealed class FileSystemEventDebouncer : IDisposable
     {
+        public const int DefaultMaxDirtyRelativePaths = 256;
+
         private readonly object syncLock = new();
         private readonly TimeSpan delay;
-        private readonly Action<FileSystemRefreshKind> onFlush;
+        private readonly Action<FileSystemRefreshBatch> onFlush;
+        private readonly int maxDirtyRelativePaths;
+        private readonly HashSet<string> pendingDirtyRelativePaths = new(StringComparer.OrdinalIgnoreCase);
         private readonly System.Threading.Timer timer;
         private FileSystemRefreshKind pendingKind = FileSystemRefreshKind.None;
+        private bool pendingRequiresAllKeys;
         private bool disposed;
 
         public FileSystemEventDebouncer(TimeSpan delay, Action<FileSystemRefreshKind> onFlush)
+            : this(delay, WrapKindCallback(onFlush))
         {
+        }
+
+        public FileSystemEventDebouncer(
+            TimeSpan delay,
+            Action<FileSystemRefreshBatch> onFlush,
+            int maxDirtyRelativePaths = DefaultMaxDirtyRelativePaths)
+        {
+            if (maxDirtyRelativePaths <= 0)
+                throw new ArgumentOutOfRangeException(nameof(maxDirtyRelativePaths), "Maximum dirty relative paths must be positive.");
+
             this.delay = delay < TimeSpan.Zero ? TimeSpan.Zero : delay;
             this.onFlush = onFlush ?? throw new ArgumentNullException(nameof(onFlush));
+            this.maxDirtyRelativePaths = maxDirtyRelativePaths;
             timer = new System.Threading.Timer(OnTimerElapsed, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         }
 
-        public void Schedule(FileSystemRefreshKind kind)
+        private static Action<FileSystemRefreshBatch> WrapKindCallback(Action<FileSystemRefreshKind> onFlush)
+        {
+            if (onFlush == null)
+                throw new ArgumentNullException(nameof(onFlush));
+
+            return batch => onFlush(batch.Kind);
+        }
+
+        public void Schedule(FileSystemRefreshKind kind) => Schedule(kind, null);
+
+        public void Schedule(FileSystemRefreshKind kind, string relativePath)
         {
             if (kind == FileSystemRefreshKind.None)
                 return;
@@ -499,6 +564,31 @@ namespace IndustrialPark
                 if (kind > pendingKind)
                     pendingKind = kind;
 
+                if (pendingKind == FileSystemRefreshKind.FullRebuild)
+                {
+                    pendingDirtyRelativePaths.Clear();
+                    pendingRequiresAllKeys = false;
+                }
+                else if (pendingKind == FileSystemRefreshKind.SizeOnly && !pendingRequiresAllKeys)
+                {
+                    string normalizedPath = BuildISOHelper.NormalizeRelativePath(relativePath);
+                    if (string.IsNullOrEmpty(normalizedPath))
+                    {
+                        pendingRequiresAllKeys = true;
+                        pendingDirtyRelativePaths.Clear();
+                    }
+                    else if (pendingDirtyRelativePaths.Count >= maxDirtyRelativePaths &&
+                             !pendingDirtyRelativePaths.Contains(normalizedPath))
+                    {
+                        pendingRequiresAllKeys = true;
+                        pendingDirtyRelativePaths.Clear();
+                    }
+                    else
+                    {
+                        pendingDirtyRelativePaths.Add(normalizedPath);
+                    }
+                }
+
                 timer.Change(delay, Timeout.InfiniteTimeSpan);
             }
         }
@@ -508,6 +598,8 @@ namespace IndustrialPark
             lock (syncLock)
             {
                 pendingKind = FileSystemRefreshKind.None;
+                pendingRequiresAllKeys = false;
+                pendingDirtyRelativePaths.Clear();
                 if (!disposed)
                     timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             }
@@ -515,17 +607,28 @@ namespace IndustrialPark
 
         private void OnTimerElapsed(object state)
         {
-            FileSystemRefreshKind kindToRun;
+            FileSystemRefreshBatch batchToRun;
             lock (syncLock)
             {
                 if (disposed || pendingKind == FileSystemRefreshKind.None)
                     return;
 
-                kindToRun = pendingKind;
+                FileSystemRefreshKind kindToRun = pendingKind;
+                bool requiresAllKeys = kindToRun == FileSystemRefreshKind.SizeOnly && pendingRequiresAllKeys;
+                string[] dirtyPaths = kindToRun == FileSystemRefreshKind.SizeOnly && !requiresAllKeys && pendingDirtyRelativePaths.Count > 0
+                    ? new string[pendingDirtyRelativePaths.Count]
+                    : Array.Empty<string>();
+                if (dirtyPaths.Length > 0)
+                    pendingDirtyRelativePaths.CopyTo(dirtyPaths);
+
                 pendingKind = FileSystemRefreshKind.None;
+                pendingRequiresAllKeys = false;
+                pendingDirtyRelativePaths.Clear();
+
+                batchToRun = new FileSystemRefreshBatch(kindToRun, dirtyPaths, requiresAllKeys);
             }
 
-            onFlush(kindToRun);
+            onFlush(batchToRun);
         }
 
         public void Dispose()
@@ -536,6 +639,8 @@ namespace IndustrialPark
                     return;
                 disposed = true;
                 pendingKind = FileSystemRefreshKind.None;
+                pendingRequiresAllKeys = false;
+                pendingDirtyRelativePaths.Clear();
             }
 
             timer.Dispose();
