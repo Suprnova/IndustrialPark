@@ -34,7 +34,8 @@ namespace IndustrialPark.Assets
         {
             base.Verify(verificationService, result);
 
-            if (!AssetService.HasWhoTargets(assetID))
+            var service = verificationService ?? AssetServices.VerificationService;
+            if (!service.HasReferencesTo(assetID))
                 result.Add("Texture appears unused; no references found.");
         }
 

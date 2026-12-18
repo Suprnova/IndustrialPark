@@ -115,7 +115,7 @@ public partial class ArchiveEditor
 
     private async void closeToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (ioCoordinator.IsRunning)
+        if (ioCoordinator.IsRunning || teardownCoordinator.IsClosing)
             return;
 
         if (UnsavedChanges)
@@ -128,11 +128,12 @@ public partial class ArchiveEditor
                 return;
         }
 
-        if (IsDisposed)
+        if (IsDisposed || teardownCoordinator.IsClosing)
             return;
 
-        CloseArchiveEditor();
-        Program.MainForm.Activate();
+        await CloseArchiveEditorAsync();
+        if (Program.MainForm != null && !Program.MainForm.IsDisposed)
+            Program.MainForm.Activate();
     }
 
     public async Task<bool> OpenFileAsync(
@@ -391,12 +392,25 @@ public partial class ArchiveEditor
         if (!TryResolveSaveTargetAndBackup(path, out string target, out bool createBackup))
             return false;
 
+        Archive targetArchive = archive;
+        ArchiveSaveSnapshot saveSnapshot;
+        try
+        {
+            saveSnapshot = targetArchive.CaptureSaveSnapshot(target, createBackup);
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+                MessageBox.Show($"Error saving archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
+
         string fileName = Path.GetFileName(target);
         ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
             $"Saving {fileName}",
             (_, _) =>
             {
-                archive.Save(target, createBackup);
+                Archive.WriteSaveSnapshot(saveSnapshot);
                 return Task.CompletedTask;
             },
             cancellable: false,
@@ -409,12 +423,16 @@ public partial class ArchiveEditor
             return false;
         }
 
+        if (outcome.Succeeded && !IsDisposed && ReferenceEquals(archive, targetArchive))
+            targetArchive.ApplySavedSnapshot(saveSnapshot);
+
         return outcome.Succeeded;
     }
 
     public void DisposeArchive(bool showProgressBar = false)
     {
-        findAssetDebounceTimer.Stop();
+        if (!IsDisposed && !Disposing)
+            findAssetDebounceTimer?.Stop();
         CancelPendingSelectionUpdate();
         Interlocked.Increment(ref filesizeUpdateGeneration);
 
@@ -423,9 +441,10 @@ public partial class ArchiveEditor
             return;
 
         var textureManager = Program.TextureManager;
+        bool canShowProgressBar = showProgressBar && !IsDisposed && !Disposing;
         disposalCoordinator.Dispose(new ArchiveDisposalContext
         {
-            ShowProgressBar = showProgressBar,
+            ShowProgressBar = canShowProgressBar,
             AssetCount = archiveToDispose.AssetCount,
             CreateProgress = () => new WinFormsArchiveDisposalProgress(this, "Closing Archive"),
             SubscribeToAssetRemoved = onAssetRemoved =>
@@ -435,7 +454,8 @@ public partial class ArchiveEditor
                 refreshCoordinator.ClearPending();
                 autocompleteTracker.Clear();
                 isSearchFilterActive = false;
-                textBoxFindAsset.AutoCompleteCustomSource.Clear();
+                if (!IsDisposed && !Disposing && textBoxFindAsset != null && !textBoxFindAsset.IsDisposed)
+                    textBoxFindAsset.AutoCompleteCustomSource.Clear();
                 ClearHostPropertySubscriptions(hostPropertySubscriptions);
                 Program.UndoBuffer?.RemoveActionsOfArchive(this);
             },

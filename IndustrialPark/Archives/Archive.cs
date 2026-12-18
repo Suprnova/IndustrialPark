@@ -308,6 +308,133 @@ public class Archive
 
     public bool LegacySave = false;
 
+    public ArchiveSaveSnapshot CaptureSaveSnapshot(string path = null, bool createBackup = false)
+    {
+        var container = BuildDetachedContainerSnapshot();
+        var target = Path.GetFullPath(path ?? session.CurrentFilePath);
+        return new ArchiveSaveSnapshot(container, target, createBackup, includeHipb: !LegacySave);
+    }
+
+    public static void WriteSaveSnapshot(ArchiveSaveSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        var target = snapshot.TargetPath;
+        var temp = Path.Combine(Path.GetDirectoryName(target), $".{Path.GetFileName(target)}.{Guid.NewGuid():N}.tmp");
+
+        try
+        {
+            ArchiveContainerAdapter.Default.Save(snapshot.Container, temp, includeHipb: snapshot.IncludeHipb);
+            if (File.Exists(target))
+            {
+                File.Replace(temp, target, snapshot.CreateBackup ? target + ".bak" : null);
+            }
+            else
+            {
+                File.Move(temp, target);
+            }
+        }
+        finally
+        {
+            if (File.Exists(temp))
+                File.Delete(temp);
+        }
+    }
+
+    public void ApplySavedSnapshot(ArchiveSaveSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        if (snapshot.Container.EvilHopArchive != null &&
+            EvilHopContainerAdapter.IsArchiveCompatible(
+                snapshot.Container.EvilHopArchive,
+                session.Game,
+                session.Platform,
+                session.FormatProfile))
+        {
+            evilArchive = snapshot.Container.EvilHopArchive;
+            if (!layerRepository.AutoLayers)
+            {
+                layerRepository.DisposeSession();
+                ReopenLiveAssetSession(syncLayersFromRepository: true);
+            }
+        }
+
+        session.CurrentFilePath = snapshot.TargetPath;
+    }
+
+    public ArchiveContainer CaptureIniExportSnapshot() => BuildDetachedContainerSnapshot();
+
+    public static void ExportContainerToIni(
+        ArchiveContainer container,
+        string path,
+        bool multiFolder = true,
+        bool alphabetical = true)
+    {
+        ArgumentNullException.ThrowIfNull(container);
+        ArchiveContainerAdapter.Default.ExportToIni(container, path, multiFolder, alphabetical);
+    }
+
+    internal ArchiveContainer BuildDetachedContainerSnapshot()
+    {
+        var container = ArchiveService.BuildContainer(
+            session,
+            assetRepository.Hosts,
+            layerRepository,
+            evilHopArchive: null,
+            assetSession: null,
+            deferEvilHopSerialization: false);
+
+        container.FormatProfile = session.FormatProfile;
+        container.AssetHosts = null;
+        container.AssetSession = null;
+        container.Package = ClonePackageMetadata(container.Package);
+        if (container.Hipb != null)
+        {
+            container.Hipb = container.Hipb with
+            {
+                LayerNames = container.Hipb.LayerNames != null
+                    ? new Dictionary<int, string>(container.Hipb.LayerNames)
+                    : []
+            };
+        }
+
+        if (container.Layers != null)
+        {
+            for (int i = 0; i < container.Layers.Count; i++)
+            {
+                var layer = container.Layers[i];
+                if (layer != null)
+                {
+                    container.Layers[i] = layer with
+                    {
+                        AssetIds = layer.AssetIds != null ? [.. layer.AssetIds] : []
+                    };
+                }
+            }
+        }
+
+        for (int i = 0; i < container.Assets.Count; i++)
+        {
+            var record = container.Assets[i];
+            if (record.Data != null)
+                container.Assets[i] = record with { Data = (byte[])record.Data.Clone() };
+        }
+
+        return container;
+    }
+
+    private static ArchivePackageMetadata ClonePackageMetadata(ArchivePackageMetadata package)
+    {
+        if (package == null)
+            return new ArchivePackageMetadata();
+
+        return package with
+        {
+            Platform = package.Platform != null ? package.Platform with { } : null
+        };
+    }
+
     public void Save(string path = null, bool createBackup = false)
     {
         var liveSession = layerRepository.AutoLayers ? null : layerRepository.AssetSession;

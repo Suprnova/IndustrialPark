@@ -1,4 +1,5 @@
 using IndustrialPark.Archives;
+using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -69,24 +70,36 @@ public static class ArchiveComparerCoordinator
         return $"{host.AssetID:X8} [{host.AssetType}] {host.AssetName}";
     }
 
+    public static string FormatAsset(AssetRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        return $"{record.AssetID:X8} [{record.AssetType}] {record.AssetName}";
+    }
+
     public static string BuildReport(ArchiveComparisonResult comparison)
     {
         ArgumentNullException.ThrowIfNull(comparison);
 
         var report = new StringBuilder();
         AppendAssetSection(report, "Assets present in source but not destination", comparison.AssetsOnlyInSource,
-            entry => FormatEntry(entry.SourceHost, entry.SourceAsset));
+            entry => FormatEntry(entry.SourceHost, entry.SourceAsset, entry.SourceRecord));
         AppendAssetSection(report, "Assets present in destination but not source", comparison.AssetsOnlyInDestination,
-            entry => FormatEntry(entry.DestinationHost, entry.DestinationAsset));
+            entry => FormatEntry(entry.DestinationHost, entry.DestinationAsset, entry.DestinationRecord));
         AppendAssetSection(report, "Assets present in both with modified data", comparison.ModifiedAssets,
-            entry => FormatEntry(entry.SourceHost, entry.SourceAsset));
+            entry => FormatEntry(entry.SourceHost, entry.SourceAsset, entry.SourceRecord));
         AppendAssetSection(report, "Assets present in both with identical data", comparison.IdenticalAssets,
-            entry => FormatEntry(entry.SourceHost, entry.SourceAsset));
+            entry => FormatEntry(entry.SourceHost, entry.SourceAsset, entry.SourceRecord));
         return report.ToString();
     }
 
-    private static string FormatEntry(AssetHost host, Asset legacyAsset) =>
-        host != null ? FormatAsset(host) : FormatAsset(legacyAsset);
+    private static string FormatEntry(AssetHost host, Asset legacyAsset, AssetRecord record)
+    {
+        if (record != null)
+            return FormatAsset(record);
+        if (host != null)
+            return FormatAsset(host);
+        return FormatAsset(legacyAsset);
+    }
 
     private static void AppendAssetSection(
         StringBuilder report,

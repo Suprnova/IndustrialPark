@@ -353,25 +353,116 @@ public class ArchiveTransformer
         }
     }
 
-    /// <summary>
-    /// Generates a report for the HIP/HOP archive to a .txt in the same directory.
-    /// </summary>
-    /// 
-    public static void GenerateReportTxt(Archive archive, bool UnsavedChanges, IArchiveHost host = null)
+    public static ArchiveReportSnapshot CaptureReportSnapshot(Archive archive, bool unsavedChanges, IArchiveHost host = null)
     {
-        host ??= archive?.Host ?? ArchiveHostDefaults.Current;
+        ArgumentNullException.ThrowIfNull(archive);
+        host ??= archive.Host ?? ArchiveHostDefaults.Current;
 
-        if (archive == null)
+        var allHosts = archive.Hosts.ToList();
+        string environmentName = allHosts.FirstOrDefault(h => h.AssetType == AssetType.Environment)?.AssetName;
+
+        var typeTotals = new Dictionary<AssetType, int>();
+        foreach (AssetType assetType in Enum.GetValues(typeof(AssetType)))
+            typeTotals[assetType] = 0;
+
+        foreach (var assetHost in allHosts)
+            typeTotals[assetHost.AssetType] = typeTotals.GetValueOrDefault(assetHost.AssetType) + 1;
+
+        var layers = new List<ArchiveReportLayerSnapshot>(archive.LayerCount);
+        for (int i = 0; i < archive.LayerCount; i++)
         {
-            // TODO: Disable the menu button if no file is open
-            host.Prompts.ShowMessage("No file is currently open.");
-            return;
+            var assetTypesOnLayer = archive.AssetTypesOnLayer(i).ToList();
+            var assetIdsOnLayer = archive.GetLayerAssetIDs(i).ToList();
+            var layerAssets = new List<ArchiveReportAssetEntry>(assetIdsOnLayer.Count);
+            foreach (uint id in assetIdsOnLayer)
+            {
+                AssetHost assetHost = archive.GetHost(id);
+                if (assetHost != null)
+                    layerAssets.Add(new ArchiveReportAssetEntry(assetHost.AssetID, assetHost.AssetName, assetHost.IsInvisible));
+            }
+            layers.Add(new ArchiveReportLayerSnapshot(archive.LayerToString(i), assetTypesOnLayer, layerAssets));
         }
 
-        bool generationWasSuccessful = true;
+        var assetLinks = new List<ArchiveReportAssetLinksSnapshot>();
+        foreach (var assetHost in allHosts)
+        {
+            if (assetHost.LegacyAsset is BaseAsset baseAsset)
+            {
+                Link[] links = baseAsset.Links;
+                if (links.Length > 0)
+                {
+                    var capturedLinks = new List<ArchiveReportLinkEntry>(links.Length);
+                    foreach (var link in links)
+                    {
+                        string targetAssetName = archive.TryGetHost(link.TargetAsset, out var targetHost)
+                            ? targetHost.AssetName
+                            : link.TargetAsset.ToString();
+                        capturedLinks.Add(new ArchiveReportLinkEntry(link.EventSendID, link.EventReceiveID, targetAssetName));
+                    }
+                    assetLinks.Add(new ArchiveReportAssetLinksSnapshot(assetHost.AssetName, capturedLinks));
+                }
+            }
+            else if (assetHost.EvilHopAsset is EvilHop.Assets.BaseAsset evilBaseAsset)
+            {
+                var links = evilBaseAsset.Links;
+                if (links.Count > 0)
+                {
+                    var capturedLinks = new List<ArchiveReportLinkEntry>(links.Count);
+                    foreach (var link in links)
+                    {
+                        string targetAssetName = archive.TryGetHost(link.DestinationAssetId.Value, out var targetHost)
+                            ? targetHost.AssetName
+                            : link.DestinationAssetId.Value.ToString();
+                        capturedLinks.Add(new ArchiveReportLinkEntry(
+                            unchecked((ushort)link.DestinationEvent),
+                            unchecked((ushort)link.SourceEvent),
+                            targetAssetName));
+                    }
+                    assetLinks.Add(new ArchiveReportAssetLinksSnapshot(assetHost.AssetName, capturedLinks));
+                }
+            }
+        }
+
+        int numOfModels = 0;
+        var unusedModels = new List<(uint AssetID, string AssetName)>();
+        foreach (var assetHost in allHosts)
+        {
+            if (assetHost.AssetType == AssetType.Model)
+            {
+                numOfModels++;
+                if (!AssetService.HasWhoTargets(assetHost.AssetID, host.Workspace))
+                    unusedModels.Add((assetHost.AssetID, assetHost.AssetName));
+            }
+        }
+
+        return new ArchiveReportSnapshot
+        {
+            CurrentFilePath = archive.CurrentFilePath,
+            Platform = archive.Platform,
+            Game = archive.Game,
+            LayerCount = archive.LayerCount,
+            AssetCount = allHosts.Count,
+            UnsavedChanges = unsavedChanges,
+            EnvironmentName = environmentName,
+            TypeTotals = typeTotals,
+            Layers = layers,
+            AssetLinks = assetLinks,
+            TotalModels = numOfModels,
+            UnusedModels = unusedModels
+        };
+    }
+
+    public static string GenerateReportTxt(ArchiveReportSnapshot snapshot, System.Threading.CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (string.IsNullOrEmpty(snapshot.CurrentFilePath))
+            throw new InvalidOperationException("No file is currently open.");
+
         bool isDebug;
         var timeOfGeneration = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss zzz");
-        string currentFilepath = archive.CurrentFilePath;
+        string currentFilepath = snapshot.CurrentFilePath;
         var stopwatch = new Stopwatch();
         Func<int, string> ConvertSize = ArchiveSizeFormatter.FormatSize;
 
@@ -381,12 +472,10 @@ public class ArchiveTransformer
             Path.GetFileName(currentFilepath) + "_IP_Report.txt");
 
 #if DEBUG
-        ArchiveContainer hip = ArchiveContainerAdapter.Default.Load(currentFilepath);
         if (!File.Exists(currentFilepath))
-        {
-            host.Prompts.ShowMessage($"HIP File \"{currentFilepath}\" not found");
-            return;
-        }
+            throw new FileNotFoundException($"HIP File \"{currentFilepath}\" not found", currentFilepath);
+
+        ArchiveContainer hip = ArchiveContainerAdapter.Default.Load(currentFilepath);
 #endif
 
         using (StreamWriter output = new StreamWriter(filepath))
@@ -409,32 +498,19 @@ public class ArchiveTransformer
             output.WriteLine("----------------");
             output.WriteLine($"File path: {currentFilepath}");
             output.WriteLine($"File size: {new FileInfo(currentFilepath).Length} Bytes");
-            output.WriteLine($"Platform: {archive.Platform}");
-            string game = archive.Game.IsIncrediblesOrTssm() ? "Incredibles/TSSM" : archive.Game.ToString();
+            output.WriteLine($"Platform: {snapshot.Platform}");
+            string game = snapshot.Game.IsIncrediblesOrTssm() ? "Incredibles/TSSM" : snapshot.Game.ToString();
             output.WriteLine($"Game: {game}");
-            output.WriteLine($"Number of Layers: {archive.LayerCount}");
-            output.WriteLine($"Number of Assets: {archive.AssetCount}");
-            output.WriteLine($"Has unsaved changes: {UnsavedChanges}");
-            if (archive.Hosts.FirstOrDefault(h => h.AssetType == AssetType.Environment) is AssetHost envHost)
-                output.WriteLine($"Environment Name: {envHost.AssetName}");
-
-            var allHosts = archive.Hosts.ToList();
-            Dictionary<AssetType, int> assetCount = new Dictionary<AssetType, int>();
+            output.WriteLine($"Number of Layers: {snapshot.LayerCount}");
+            output.WriteLine($"Number of Assets: {snapshot.AssetCount}");
+            output.WriteLine($"Has unsaved changes: {snapshot.UnsavedChanges}");
+            if (snapshot.EnvironmentName != null)
+                output.WriteLine($"Environment Name: {snapshot.EnvironmentName}");
 
             output.WriteLine("\nTYPE TOTALS");
             output.WriteLine("-------------");
 
-            foreach (AssetType assetType in Enum.GetValues(typeof(AssetType)))
-            {
-                assetCount[assetType] = 0;
-            }
-
-            foreach (var assetHost in allHosts)
-            {
-                assetCount[assetHost.AssetType] = assetCount.GetValueOrDefault(assetHost.AssetType) + 1;
-            }
-
-            foreach (KeyValuePair<AssetType, int> entry in assetCount)
+            foreach (KeyValuePair<AssetType, int> entry in snapshot.TypeTotals)
             {
                 if (entry.Value != 0)
                 {
@@ -447,13 +523,14 @@ public class ArchiveTransformer
             foreach (var record in hip.Assets)
                 recordMap.Add(record.AssetID, record);
 
-            int padding = archive.Platform == Platform.GameCube ? 0x20 : 0x800;
+            int padding = snapshot.Platform == Platform.GameCube ? 0x20 : 0x800;
 
             output.WriteLine("\n\nVerbose Layer Information\n------------------\n");
             int i = 0;
             foreach (var layer in hip.Layers)
             {
-                int specificType = LayerService.LayerTypeGenericToSpecific(layer.Type, archive.Game);
+                cancellationToken.ThrowIfCancellationRequested();
+                int specificType = LayerService.LayerTypeGenericToSpecific(layer.Type, snapshot.Game);
 
                 output.WriteLine($"Layer #{i} is Type {specificType} ({layer.Type})");
                 output.WriteLine("-------------------");
@@ -506,30 +583,22 @@ public class ArchiveTransformer
             output.WriteLine("\nLAYER INFORMATION");
             output.WriteLine("-------------");
 
-            List<uint> assetIDsOnLayer;
-            List<AssetKind> assetTypesOnLayer;
             int numOfInvisibleAssets = 0;
-
-
-            for (int i = 0; i < archive.LayerCount; i++)
+            foreach (var layer in snapshot.Layers)
             {
-                assetTypesOnLayer = archive.AssetTypesOnLayer(i).ToList();
-                output.WriteLine($"{archive.LayerToString(i)}");
-                output.Write($"{assetTypesOnLayer.Count} asset type(s) [");
-                foreach (var assetType in assetTypesOnLayer)
+                cancellationToken.ThrowIfCancellationRequested();
+                output.WriteLine($"{layer.LayerDisplay}");
+                output.Write($"{layer.AssetTypes.Count} asset type(s) [");
+                foreach (var assetType in layer.AssetTypes)
                 {
                     output.Write($"{assetType} ");
                 }
                 output.WriteLine("]");
 
-                assetIDsOnLayer = archive.GetLayerAssetIDs(i).ToList();
-
-                for (int j = 0; j < assetIDsOnLayer.Count; j++)
+                foreach (var assetEntry in layer.Assets)
                 {
-                    AssetHost assetHost = archive.GetHost(assetIDsOnLayer[j]);
-
-                    output.WriteLine($"    {Convert.ToString(assetHost.AssetID, 16)}: {assetHost.AssetName}");
-                    if (assetHost.IsInvisible)
+                    output.WriteLine($"    {Convert.ToString(assetEntry.AssetID, 16)}: {assetEntry.AssetName}");
+                    if (assetEntry.IsInvisible)
                         numOfInvisibleAssets++;
                 }
                 output.WriteLine("");
@@ -555,73 +624,27 @@ public class ArchiveTransformer
                 return string.IsNullOrEmpty(name) ? eventId.ToString() : name;
             }
 
-            foreach (var assetHost in allHosts)
+            foreach (var assetLinkGroup in snapshot.AssetLinks)
             {
-                // If Base asset (legacy or EvilHop), get list of links.
-                if (assetHost.LegacyAsset is BaseAsset baseAsset)
+                cancellationToken.ThrowIfCancellationRequested();
+                output.WriteLine($"{assetLinkGroup.AssetName}: {assetLinkGroup.Links.Count} links");
+                foreach (var link in assetLinkGroup.Links)
                 {
-                    Link[] links = baseAsset.Links;
-                    if (links.Length > 0)
-                    {
-                        output.WriteLine($"{assetHost.AssetName}: {links.Length} links");
-
-                        foreach (var link in links)
-                        {
-                            string eventSendIDName = FormatEventName(archive.Game, link.EventSendID);
-                            string eventReceiveIDName = FormatEventName(archive.Game, link.EventReceiveID);
-
-                            // FIXME: Only searches current archive
-                            string targetAssetName = archive.TryGetHost(link.TargetAsset, out var targetHost)
-                                ? targetHost.AssetName
-                                : link.TargetAsset.ToString();
-
-                            output.WriteLine($"  {eventSendIDName} => {eventReceiveIDName} => {targetAssetName}");
-                        }
-                    }
-                }
-                else if (assetHost.EvilHopAsset is EvilHop.Assets.BaseAsset evilBaseAsset)
-                {
-                    var links = evilBaseAsset.Links;
-                    if (links.Count > 0)
-                    {
-                        output.WriteLine($"{assetHost.AssetName}: {links.Count} links");
-
-                        foreach (var link in links)
-                        {
-                            string eventSendIDName = FormatEventName(archive.Game, unchecked((ushort)link.DestinationEvent));
-                            string eventReceiveIDName = FormatEventName(archive.Game, unchecked((ushort)link.SourceEvent));
-
-                            string targetAssetName = archive.TryGetHost(link.DestinationAssetId.Value, out var targetHost)
-                                ? targetHost.AssetName
-                                : link.DestinationAssetId.Value.ToString();
-
-                            output.WriteLine($"  {eventSendIDName} => {eventReceiveIDName} => {targetAssetName}");
-                        }
-                    }
+                    string eventSendIDName = FormatEventName(snapshot.Game, link.SendEventId);
+                    string eventReceiveIDName = FormatEventName(snapshot.Game, link.ReceiveEventId);
+                    output.WriteLine($"  {eventSendIDName} => {eventReceiveIDName} => {link.TargetAssetName}");
                 }
             }
 
             output.WriteLine("\nUNUSED MODELS");
             output.WriteLine("-------------");
 
-            int numOfModels = 0;
-            int numOfUnusedModels = 0;
-
-            foreach (var assetHost in allHosts)
+            foreach (var (assetId, assetName) in snapshot.UnusedModels)
             {
-                if (assetHost.AssetType == AssetType.Model)
-                {
-                    numOfModels++;
-
-                    if (!AssetService.HasWhoTargets(assetHost.AssetID, host.Workspace))
-                    {
-                        output.WriteLine($"  {Convert.ToString(assetHost.AssetID, 16)}: {assetHost.AssetName}");
-                        numOfUnusedModels++;
-                    }
-                }
+                output.WriteLine($"  {Convert.ToString(assetId, 16)}: {assetName}");
             }
 
-            output.WriteLine($"{numOfUnusedModels} unused models out of {numOfModels} total.");
+            output.WriteLine($"{snapshot.UnusedModels.Count} unused models out of {snapshot.TotalModels} total.");
 
             // Find who Targets Me throws an exception sometimes :(
 
@@ -630,19 +653,230 @@ public class ArchiveTransformer
             output.WriteLine($"Report generated in {Math.Round(stopwatch.Elapsed.TotalMilliseconds, 2)} ms.");
         }
 
-        if (generationWasSuccessful)
+        return filepath;
+    }
+
+    /// <summary>
+    /// Generates a report for the HIP/HOP archive to a .txt in the same directory.
+    /// </summary>
+    /// 
+    public static void GenerateReportTxt(Archive archive, bool UnsavedChanges, IArchiveHost host = null)
+    {
+        host ??= archive?.Host ?? ArchiveHostDefaults.Current;
+
+        if (archive == null)
         {
-            if (host.Prompts.Confirm($"Report \"{Path.GetFileName(filepath)}\" generated. Open file?",
-                "Report generated",
-                ArchivePromptIcon.Information))
+            // TODO: Disable the menu button if no file is open
+            host.Prompts.ShowMessage("No file is currently open.");
+            return;
+        }
+
+        ArchiveReportSnapshot snapshot = CaptureReportSnapshot(archive, UnsavedChanges, host);
+        string filepath;
+        try
+        {
+            filepath = GenerateReportTxt(snapshot);
+        }
+        catch (FileNotFoundException ex)
+        {
+            host.Prompts.ShowMessage(ex.Message);
+            return;
+        }
+
+        if (host.Prompts.Confirm($"Report \"{Path.GetFileName(filepath)}\" generated. Open file?",
+            "Report generated",
+            ArchivePromptIcon.Information))
+        {
+            Process.Start(new ProcessStartInfo { FileName = filepath, UseShellExecute = true });
+        }
+    }
+
+    public static ArchiveVerificationSnapshot CaptureVerificationSnapshot(
+        Archive archive,
+        IArchiveContext fallbackContext = null,
+        Func<uint, bool> hasReferencesTo = null)
+    {
+        ArgumentNullException.ThrowIfNull(archive);
+
+        IArchiveContext effectiveFallback = fallbackContext ?? AssetServices.ArchiveContext;
+        Func<uint, bool> effectiveHasReferences = hasReferencesTo ?? (id => AssetService.HasWhoTargets(id, archive.Host?.Workspace));
+
+        List<AssetHost> orderedHosts = archive.Hosts
+            .OrderBy(f => f.AssetName)
+            .OrderBy(f => f.AssetType.ToString())
+            .ToList();
+
+        var orderedRecords = new List<AssetRecord>(orderedHosts.Count);
+        var knownAssetIds = new HashSet<uint>();
+        var knownAssetNames = new Dictionary<uint, string>();
+        var referencedAssetIds = new HashSet<uint>();
+
+        foreach (AssetHost host in orderedHosts)
+        {
+            knownAssetIds.Add(host.AssetID);
+            knownAssetNames[host.AssetID] = host.AssetName;
+
+            AssetRecord record = host.ToAssetRecord(archive.Game, archive.Platform, includePayload: true);
+            if (record.Data != null)
+                record = record with { Data = (byte[])record.Data.Clone() };
+            orderedRecords.Add(record);
+
+            if (host.AssetType is AssetType.Texture or AssetType.Model or AssetType.BSP or AssetType.JSP)
             {
-                Process.Start(new ProcessStartInfo { FileName = filepath, UseShellExecute = true });
+                if (effectiveHasReferences(host.AssetID))
+                    referencedAssetIds.Add(host.AssetID);
             }
         }
-        else
+
+        // Capture known asset IDs from other open archives on the UI thread so worker verification
+        // never queries live Program.ArchiveEditors collections.
+        var workspace = archive.Host?.Workspace;
+        if (workspace != null)
         {
-            host.Prompts.ShowMessage("File could not be generated successfully.", "Error", ArchivePromptIcon.Error);
+            foreach (var openArchive in workspace.OpenArchives)
+            {
+                if (openArchive == null)
+                    continue;
+
+                foreach (var openHost in openArchive.Hosts)
+                {
+                    if (openHost == null)
+                        continue;
+                    knownAssetIds.Add(openHost.AssetID);
+                    knownAssetNames.TryAdd(openHost.AssetID, openHost.AssetName);
+                }
+            }
         }
+
+        // Also probe any referenced IDs via fallbackContext (for headless tests supplying a custom IArchiveContext).
+        if (fallbackContext != null)
+        {
+            foreach (AssetHost host in orderedHosts)
+            {
+                if (host.LegacyAsset is BaseAsset legacyBase)
+                {
+                    foreach (var link in legacyBase.Links)
+                        TryCaptureFallbackAsset(link.TargetAsset, fallbackContext, knownAssetIds, knownAssetNames);
+                }
+                else if (host.EvilHopAsset is EvilHop.Assets.BaseAsset evilBase)
+                {
+                    foreach (var link in evilBase.Links)
+                        TryCaptureFallbackAsset(link.DestinationAssetId.Value, fallbackContext, knownAssetIds, knownAssetNames);
+                }
+            }
+        }
+
+        return new ArchiveVerificationSnapshot
+        {
+            Game = archive.Game,
+            Platform = archive.Platform,
+            FormatProfile = archive.FormatProfile,
+            OrderedRecords = orderedRecords,
+            KnownAssetIds = knownAssetIds,
+            KnownAssetNames = knownAssetNames,
+            ReferencedAssetIds = referencedAssetIds
+        };
+    }
+
+    private static void TryCaptureFallbackAsset(
+        uint assetId,
+        IArchiveContext fallbackContext,
+        HashSet<uint> knownAssetIds,
+        Dictionary<uint, string> knownAssetNames)
+    {
+        if (assetId == 0 || knownAssetIds.Contains(assetId))
+            return;
+
+        if (fallbackContext.AssetExists(assetId))
+        {
+            knownAssetIds.Add(assetId);
+            string name = fallbackContext.GetAssetName(assetId);
+            if (!string.IsNullOrEmpty(name))
+                knownAssetNames.TryAdd(assetId, name);
+        }
+    }
+
+    public static string VerifyArchive(
+        ArchiveVerificationSnapshot snapshot,
+        IProgress<IndustrialPark.Async.OperationProgress> progress = null,
+        System.Threading.CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        var result = new List<string>();
+        int total = snapshot.OrderedRecords.Count;
+        progress?.Report(IndustrialPark.Async.OperationProgress.Create(0, Math.Max(1, total), "Preparing verification..."));
+
+        var archiveContext = new SnapshotArchiveContext(snapshot.KnownAssetIds, snapshot.KnownAssetNames);
+        IAssetVerificationService verificationService = new DefaultAssetVerificationService(
+            archiveContext,
+            id => snapshot.ReferencedAssetIds.Contains(id));
+
+        for (int i = 0; i < total; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            AssetRecord record = snapshot.OrderedRecords[i];
+            try
+            {
+                AssetHost detachedHost = Archive.CreateAssetHostForStorage(
+                    record,
+                    snapshot.Game,
+                    snapshot.Platform,
+                    testBuild: false,
+                    out _,
+                    snapshot.FormatProfile);
+
+                var resultAsset = new List<string>();
+                if (detachedHost.IsEvilHopBacked && detachedHost.EvilHopAsset != null)
+                    verificationService.VerifyAsset(detachedHost.EvilHopAsset, resultAsset);
+                else if (detachedHost.LegacyAsset != null)
+                    detachedHost.LegacyAsset.Verify(verificationService, resultAsset);
+                else if (detachedHost.EvilHopAsset != null)
+                    verificationService.VerifyAsset(detachedHost.EvilHopAsset, resultAsset);
+
+                foreach (string s in resultAsset)
+                    result.Add($"[{AssetTypeContainer.AssetTypeToString(record.AssetType)}] {record.AssetName}: " + s);
+            }
+            catch (Exception e)
+            {
+                result.Add($"Failed verification on [{record.AssetType}] {record.AssetName}: " + e.Message);
+            }
+
+            progress?.Report(IndustrialPark.Async.OperationProgress.Create(i + 1, total, record.AssetName));
+        }
+
+        return string.Join("\n", result);
+    }
+
+    private sealed class SnapshotArchiveContext(
+        IReadOnlySet<uint> knownAssetIds,
+        IReadOnlyDictionary<uint, string> knownAssetNames) : IArchiveContext
+    {
+        public bool AssetExists(uint assetID) => knownAssetIds.Contains(assetID);
+
+        public string GetAssetName(uint assetID) =>
+            knownAssetNames.TryGetValue(assetID, out string name) ? name : $"0x{assetID:X8}";
+
+        public bool TryGetHost(uint assetID, out AssetHost host)
+        {
+            host = null;
+            return false;
+        }
+
+        public bool TryGetAsset(uint assetID, out Asset asset)
+        {
+            asset = null;
+            return false;
+        }
+
+        public bool TryGetAsset<T>(uint assetID, out T asset) where T : Asset
+        {
+            asset = null;
+            return false;
+        }
+
+        public bool ContainsAssetInOpenArchives(uint assetID) => AssetExists(assetID);
     }
 
     public string VerifyArchive(IProgressBar progressBar)

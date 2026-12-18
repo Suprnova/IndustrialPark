@@ -137,12 +137,27 @@ public partial class ArchiveEditor
         if (openFile.ShowDialog(this) != DialogResult.OK)
             return;
 
+        if (IsDisposed || archive == null)
+            return;
+
         string outputPath = openFile.SelectedPath;
+        ArchiveContainer containerSnapshot;
+        try
+        {
+            containerSnapshot = archive.CaptureIniExportSnapshot();
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+                MessageBox.Show($"Error exporting INI: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
         ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
             "Export Assets (INI)",
             (_, _) =>
             {
-                archive.ExportToIni(outputPath);
+                Archive.ExportContainerToIni(containerSnapshot, outputPath);
                 return Task.CompletedTask;
             },
             cancellable: false,
@@ -274,33 +289,67 @@ public partial class ArchiveEditor
         }
 
         bool unsaved = UnsavedChanges;
-        AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
+        ArchiveReportSnapshot reportSnapshot;
+        try
+        {
+            reportSnapshot = ArchiveTransformer.CaptureReportSnapshot(archive, unsaved, archive.Host);
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+                MessageBox.Show($"Error generating report: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        AsyncOperationOutcome<string> outcome = await asyncOperationHost.RunWithProgressAsync(
             "Generating Report",
-            (_, ct) =>
-            {
-                ct.ThrowIfCancellationRequested();
-                ArchiveTransformer.GenerateReportTxt(archive, unsaved);
-                return Task.FromResult(true);
-            },
+            (_, ct) => Task.FromResult(ArchiveTransformer.GenerateReportTxt(reportSnapshot, ct)),
             cancellable: true,
             initialProgress: OperationProgress.Indeterminate("Generating archive report..."));
 
         if (outcome.Error != null && !IsDisposed)
             MessageBox.Show($"Error generating report: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        else if (outcome.Succeeded && !string.IsNullOrEmpty(outcome.Result) && !IsDisposed)
+        {
+            if (MessageBox.Show(
+                $"Report \"{Path.GetFileName(outcome.Result)}\" generated. Open file?",
+                "Report generated",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Information) == DialogResult.Yes)
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = outcome.Result,
+                    UseShellExecute = true
+                });
+            }
+        }
     }
 
     private async void verifyArchiveToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (asyncOperationHost.IsRunning)
+        if (asyncOperationHost.IsRunning || archive == null)
             return;
 
         if (verifyResult != null)
             if (!verifyResult.IsDisposed)
                 verifyResult.Close();
 
+        ArchiveVerificationSnapshot verificationSnapshot;
+        try
+        {
+            verificationSnapshot = ArchiveTransformer.CaptureVerificationSnapshot(archive);
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+                MessageBox.Show($"Error verifying archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
         AsyncOperationOutcome<string> outcome = await asyncOperationHost.RunWithProgressAsync(
             "Verify Archive",
-            (progress, ct) => Task.FromResult(archive.Transformer.VerifyArchive(progress, ct)),
+            (progress, ct) => Task.FromResult(ArchiveTransformer.VerifyArchive(verificationSnapshot, progress, ct)),
             cancellable: true,
             initialProgress: OperationProgress.Indeterminate("Verifying archive..."));
 

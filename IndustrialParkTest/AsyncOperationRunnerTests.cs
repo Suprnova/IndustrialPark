@@ -245,6 +245,103 @@ public class AsyncOperationRunnerTests
             runner.RunAsync((_, _) => Task.CompletedTask, cancellationToken: TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task CancelAndDrainAsync_WhenIdle_CompletesImmediately()
+    {
+        using var runner = new AsyncOperationRunner();
+
+        Assert.False(runner.HasActiveOperation);
+        await runner.DrainAsync(TestContext.Current.CancellationToken);
+        await runner.CancelAndDrainAsync(TestContext.Current.CancellationToken);
+        Assert.False(runner.HasActiveOperation);
+    }
+
+    [Fact]
+    public async Task CancelAndDrainAsync_CancelsAndWaitsForCancellableOperationToFinish()
+    {
+        using var runner = new AsyncOperationRunner();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowCleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool cleanupFinished = false;
+
+        Task active = runner.RunAsync(async (_, ct) =>
+        {
+            started.TrySetResult();
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(30), ct);
+            }
+            finally
+            {
+                await allowCleanup.Task;
+                cleanupFinished = true;
+            }
+        }, cancellationToken: TestContext.Current.CancellationToken);
+
+        await started.Task;
+        Assert.True(runner.HasActiveOperation);
+
+        Task drainTask = runner.CancelAndDrainAsync(TestContext.Current.CancellationToken);
+        Assert.False(drainTask.IsCompleted);
+
+        allowCleanup.TrySetResult();
+        await drainTask;
+
+        Assert.True(cleanupFinished);
+        Assert.False(runner.HasActiveOperation);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => active);
+    }
+
+    [Fact]
+    public async Task CancelAndDrainAsync_WaitsForNonCancellableOperationIgnoringToken()
+    {
+        using var runner = new AsyncOperationRunner();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool workCompleted = false;
+
+        Task active = runner.RunAsync(async (_, _) =>
+        {
+            started.TrySetResult();
+            await release.Task;
+            workCompleted = true;
+        }, cancellationToken: TestContext.Current.CancellationToken);
+
+        await started.Task;
+        Task drainTask = runner.CancelAndDrainAsync(TestContext.Current.CancellationToken);
+        Assert.False(drainTask.IsCompleted);
+
+        release.TrySetResult();
+        await drainTask;
+        await active;
+
+        Assert.True(workCompleted);
+        Assert.False(runner.HasActiveOperation);
+    }
+
+    [Fact]
+    public async Task CancelAndDrainAsync_SwallowsOperationFaultAndCompletesAfterCleanup()
+    {
+        using var runner = new AsyncOperationRunner();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Task active = runner.RunAsync(async (_, _) =>
+        {
+            started.TrySetResult();
+            await release.Task;
+            throw new InvalidOperationException("worker failure");
+        }, cancellationToken: TestContext.Current.CancellationToken);
+
+        await started.Task;
+        Task drainTask = runner.CancelAndDrainAsync(TestContext.Current.CancellationToken);
+        release.TrySetResult();
+
+        await drainTask;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => active);
+        Assert.False(runner.HasActiveOperation);
+    }
+
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
     {
         public void Report(T value) => handler(value);

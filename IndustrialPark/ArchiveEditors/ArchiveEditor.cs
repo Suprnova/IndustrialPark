@@ -28,6 +28,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private readonly AssetAutocompleteTracker autocompleteTracker = new();
     private readonly AssetClipboardAndTemplateCoordinator clipboardAndTemplateCoordinator;
     private readonly ArchiveEditorDockingController dockingController = new();
+    private readonly ArchiveEditorTeardownCoordinator teardownCoordinator;
     private readonly ArchiveRefreshCoordinator refreshCoordinator;
     private readonly IArchiveFileMetadataReader fileMetadataReader = FileSystemArchiveFileMetadataReader.Instance;
     private readonly IArchiveDisposalCoordinator disposalCoordinator = ArchiveDisposalCoordinator.Instance;
@@ -37,6 +38,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private bool programIsChangingStuff = false;
     private UiMutationScope BeginUiMutation() => UiMutationScope.Enter(ref programIsChangingStuff);
     private bool isClosingEditor = false;
+    private Task activeCloseTask;
     public bool Targeted => checkBoxTemplateFocus.Checked;
 
     [Obsolete("Use IArchiveSession via ArchiveEditor.Session instead.", DiagnosticId = "IP0001")]
@@ -154,23 +156,31 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             throw new ArgumentException("Synchronous archive opening in the ArchiveEditor constructor is not supported. Use OpenFileAsync or MainForm.AddArchiveEditorAsync instead.", nameof(filePath));
 
         InitializeComponent();
+        teardownCoordinator = new ArchiveEditorTeardownCoordinator(
+            hasActiveOperation: () => operationRunner.HasActiveOperation,
+            cancelOperations: CancelAllAsyncOperations,
+            cancelAndDrainAsync: ct => operationRunner.CancelAndDrainAsync(ct),
+            disposeUiResources: DisposeEditorUiResources,
+            disposeArchiveAndSubscriptions: DisposeArchiveAndResidualSubscriptions,
+            disposeCoordinators: DisposeAsyncCoordinators);
         ioCoordinator = new ArchiveIoCoordinator(
             setUiInteractive: enabled =>
             {
-                if (!IsDisposed)
+                if (!IsDisposed && !teardownCoordinator.IsClosing)
                     Enabled = enabled;
             },
             createProgressSession: (title, cancellable) => new WinFormsProgressSession(this, title, cancellable),
-            sharedRunner: operationRunner);
+            sharedRunner: operationRunner,
+            isExternalBusy: () => teardownCoordinator.IsClosing);
         asyncOperationHost = new AsyncProgressOperationHost(
             setUiEnabled: enabled =>
             {
-                if (!IsDisposed)
+                if (!IsDisposed && !teardownCoordinator.IsClosing)
                     Enabled = enabled;
             },
             createProgressBar: (title, cancellable) => new WinFormsProgressBarAdapter(this, title, cancellable),
             sharedRunner: operationRunner,
-            isExternalBusy: () => ioCoordinator.IsRunning);
+            isExternalBusy: () => ioCoordinator.IsRunning || teardownCoordinator.IsClosing);
         clipboardAndTemplateCoordinator = new AssetClipboardAndTemplateCoordinator(
             getClipboardText: Clipboard.GetText,
             setClipboardText: Clipboard.SetText,
@@ -222,8 +232,11 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     {
         if (isClosingEditor ||
             e.CloseReason == CloseReason.WindowsShutDown ||
-            e.CloseReason == CloseReason.FormOwnerClosing)
+            e.CloseReason == CloseReason.FormOwnerClosing ||
+            e.CloseReason == CloseReason.ApplicationExitCall)
         {
+            teardownCoordinator.BeginClosing();
+            CancelAllAsyncOperations();
             base.OnFormClosing(e);
             return;
         }
@@ -390,34 +403,100 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     public void CloseArchiveEditor()
     {
-        asyncOperationHost.Cancel();
-        asyncOperationHost.Dispose();
-        ioCoordinator.Cancel();
-        ioCoordinator.Dispose();
-        operationRunner.Cancel();
-        operationRunner.Dispose();
+        if (!operationRunner.HasActiveOperation)
+        {
+            teardownCoordinator.CompleteCloseSynchronously(showProgressBar: true);
+            FinalizeFormClose();
+            return;
+        }
 
-        if (AssetListDocked)
-            Program.MainForm.UndockAssetList();
+        _ = CloseArchiveEditorAsync();
+    }
 
-        if (verifyResult != null)
-            if (!verifyResult.IsDisposed)
-                verifyResult.Close();
+    public Task CloseArchiveEditorAsync(CancellationToken cancellationToken = default)
+    {
+        if (activeCloseTask != null)
+            return activeCloseTask;
 
-        DisposeArchive(true);
+        activeCloseTask = ExecuteCloseArchiveEditorAsync(cancellationToken);
+        return activeCloseTask;
+    }
 
+    private async Task ExecuteCloseArchiveEditorAsync(CancellationToken cancellationToken)
+    {
+        teardownCoordinator.BeginClosing();
+        if (!IsDisposed && !Disposing)
+            Enabled = false;
+
+        await teardownCoordinator.CloseAsync(showProgressBar: true, cancellationToken);
+        FinalizeFormClose();
+    }
+
+    private void FinalizeFormClose()
+    {
         Program.MainForm?.CloseArchiveEditor(this);
         Program.MainForm?.UpdateTitleBar();
-        isClosingEditor = true;
-        try
+        if (!IsDisposed && !Disposing)
         {
-            Close();
-        }
-        finally
-        {
-            isClosingEditor = false;
+            isClosingEditor = true;
+            try
+            {
+                Close();
+            }
+            finally
+            {
+                isClosingEditor = false;
+            }
         }
         OnEditorUpdate();
+    }
+
+    private void DisposeManagedResources()
+    {
+        teardownCoordinator?.DisposeSynchronously();
+    }
+
+    private void CancelAllAsyncOperations()
+    {
+        asyncOperationHost?.Cancel();
+        ioCoordinator?.Cancel();
+        operationRunner?.Cancel();
+    }
+
+    private void DisposeEditorUiResources()
+    {
+        if (AssetListDocked)
+            Program.MainForm?.UndockAssetList();
+
+        if (verifyResult != null)
+        {
+            var verifyBox = verifyResult;
+            verifyResult = null;
+            if (!verifyBox.IsDisposed)
+                verifyBox.Close();
+            if (!verifyBox.IsDisposed)
+                verifyBox.Dispose();
+        }
+
+        dockingController.Dispose();
+    }
+
+    private void DisposeArchiveAndResidualSubscriptions(bool showProgressBar)
+    {
+        DisposeArchive(showProgressBar && !IsDisposed && !Disposing);
+        historyManager?.Dispose();
+        historyManager = null;
+        ClearHostPropertySubscriptions(hostPropertySubscriptions);
+    }
+
+    private void DisposeAsyncCoordinators()
+    {
+        asyncOperationHost?.Cancel();
+        asyncOperationHost?.Dispose();
+        ioCoordinator?.Cancel();
+        ioCoordinator?.Dispose();
+        operationRunner?.Cancel();
+        operationRunner?.Dispose();
     }
 
     public string GetCurrentFilePath()

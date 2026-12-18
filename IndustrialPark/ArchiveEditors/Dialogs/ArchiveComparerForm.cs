@@ -61,12 +61,26 @@ public partial class ArchiveComparerForm : Form
         if (!TryGetSelectedArchives(out var source, out var destination))
             return;
 
+        ArchiveComparisonSnapshot sourceSnapshot;
+        ArchiveComparisonSnapshot destinationSnapshot;
+        try
+        {
+            sourceSnapshot = ArchiveComparisonSnapshot.Capture(source);
+            destinationSnapshot = ArchiveComparisonSnapshot.Capture(destination);
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+                System.Windows.Forms.MessageBox.Show(this, $"The archives could not be compared: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
         await progressCoordinator.RunAsync(
             "Comparing Archives",
             (_, ct) =>
             {
                 ct.ThrowIfCancellationRequested();
-                var comparison = new ArchiveComparer(source, destination).Compare();
+                var comparison = new ArchiveComparer(sourceSnapshot, destinationSnapshot).Compare();
                 ct.ThrowIfCancellationRequested();
                 return Task.FromResult(ArchiveComparerCoordinator.BuildReport(comparison));
             },
@@ -74,10 +88,17 @@ public partial class ArchiveComparerForm : Form
             initialProgress: OperationProgress.Indeterminate("Comparing archives..."),
             onSuccess: report =>
             {
-                textBoxReport.Text = report;
-                buttonSaveDelta.Enabled = true;
+                if (!IsDisposed)
+                {
+                    textBoxReport.Text = report;
+                    buttonSaveDelta.Enabled = true;
+                }
             },
-            onError: ex => System.Windows.Forms.MessageBox.Show(this, $"The archives could not be compared: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error));
+            onError: ex =>
+            {
+                if (!IsDisposed)
+                    System.Windows.Forms.MessageBox.Show(this, $"The archives could not be compared: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            });
     }
 
     private async void buttonSaveDelta_Click(object sender, EventArgs e)
@@ -100,13 +121,30 @@ public partial class ArchiveComparerForm : Form
         if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
             return;
 
+        if (IsDisposed)
+            return;
+
+        ArchiveComparisonSnapshot sourceSnapshot;
+        ArchiveComparisonSnapshot destinationSnapshot;
+        try
+        {
+            sourceSnapshot = ArchiveComparisonSnapshot.Capture(source);
+            destinationSnapshot = ArchiveComparisonSnapshot.Capture(destination);
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+                System.Windows.Forms.MessageBox.Show(this, $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
         string targetPath = saveFileDialog.FileName;
         await progressCoordinator.RunAsync(
             "Saving Delta Archive",
             (_, ct) =>
             {
                 ct.ThrowIfCancellationRequested();
-                var deltaArchive = new ArchiveComparer(source, destination).CreateDeltaArchive();
+                var deltaArchive = new ArchiveComparer(sourceSnapshot, destinationSnapshot).CreateDeltaArchive();
                 try
                 {
                     ct.ThrowIfCancellationRequested();
@@ -120,8 +158,16 @@ public partial class ArchiveComparerForm : Form
             },
             cancellable: true,
             initialProgress: OperationProgress.Indeterminate("Creating and saving delta archive..."),
-            onSuccess: () => System.Windows.Forms.MessageBox.Show(this, "The delta archive was saved successfully.", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Information),
-            onError: ex => System.Windows.Forms.MessageBox.Show(this, $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error));
+            onSuccess: () =>
+            {
+                if (!IsDisposed)
+                    System.Windows.Forms.MessageBox.Show(this, "The delta archive was saved successfully.", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            },
+            onError: ex =>
+            {
+                if (!IsDisposed)
+                    System.Windows.Forms.MessageBox.Show(this, $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            });
     }
 
     private bool TryGetSelectedArchives(out Archive source, out Archive destination)

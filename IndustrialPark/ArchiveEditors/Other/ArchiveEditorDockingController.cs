@@ -124,8 +124,15 @@ public sealed class ArchiveEditorDockingController : IDisposable
         return true;
     }
 
+    private bool disposed;
+
     public void Dispose()
     {
-        assetListContainer.Dispose();
+        if (disposed)
+            return;
+
+        disposed = true;
+        if (!assetListContainer.IsDisposed)
+            assetListContainer.Dispose();
     }
 }

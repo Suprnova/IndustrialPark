@@ -14,6 +14,7 @@ public sealed class AsyncOperationRunner : IDisposable
     private readonly Func<TimeSpan> clock;
 
     private CancellationTokenSource activeCts;
+    private TaskCompletionSource activeCompletion;
     private bool isRunning;
     private bool disposed;
 
@@ -32,6 +33,15 @@ public sealed class AsyncOperationRunner : IDisposable
         {
             lock (stateLock)
                 return isRunning;
+        }
+    }
+
+    public bool HasActiveOperation
+    {
+        get
+        {
+            lock (stateLock)
+                return activeCompletion != null && !activeCompletion.Task.IsCompleted;
         }
     }
 
@@ -57,6 +67,7 @@ public sealed class AsyncOperationRunner : IDisposable
         ArgumentNullException.ThrowIfNull(work);
 
         CancellationTokenSource linkedCts;
+        TaskCompletionSource completion;
         lock (stateLock)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -66,7 +77,9 @@ public sealed class AsyncOperationRunner : IDisposable
 
             isRunning = true;
             linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             activeCts = linkedCts;
+            activeCompletion = completion;
         }
 
         var throttledProgress = progress != null
@@ -91,11 +104,59 @@ public sealed class AsyncOperationRunner : IDisposable
             {
                 if (ReferenceEquals(activeCts, linkedCts))
                     activeCts = null;
+                if (ReferenceEquals(activeCompletion, completion))
+                    activeCompletion = null;
                 isRunning = false;
             }
 
             linkedCts.Dispose();
+            completion.TrySetResult();
         }
+    }
+
+    public Task DrainAsync(CancellationToken cancellationToken = default)
+    {
+        Task pending;
+        lock (stateLock)
+        {
+            pending = activeCompletion?.Task;
+        }
+
+        if (pending == null || pending.IsCompleted)
+            return Task.CompletedTask;
+
+        return cancellationToken.CanBeCanceled
+            ? pending.WaitAsync(cancellationToken)
+            : pending;
+    }
+
+    public Task CancelAndDrainAsync(CancellationToken cancellationToken = default)
+    {
+        CancellationTokenSource ctsToCancel;
+        Task pending;
+        lock (stateLock)
+        {
+            ctsToCancel = activeCts;
+            pending = activeCompletion?.Task;
+        }
+
+        if (ctsToCancel != null)
+        {
+            try
+            {
+                ctsToCancel.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        if (pending == null || pending.IsCompleted)
+            return Task.CompletedTask;
+
+        return cancellationToken.CanBeCanceled
+            ? pending.WaitAsync(cancellationToken)
+            : pending;
     }
 
     public void Cancel()

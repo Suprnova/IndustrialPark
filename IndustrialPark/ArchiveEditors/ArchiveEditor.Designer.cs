@@ -15,8 +15,7 @@ namespace IndustrialPark.ArchiveEditors
         {
             if (disposing)
             {
-                historyManager?.Dispose();
-                historyManager = null;
+                DisposeManagedResources();
                 components?.Dispose();
             }
             base.Dispose(disposing);
