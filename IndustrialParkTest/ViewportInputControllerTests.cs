@@ -344,4 +344,118 @@ public class ViewportInputControllerTests
         Assert.False(controller.HandleMouseMove(25, 25, MouseButtons.Left, Keys.None, false, center, camera).ShouldFinishGizmoMovement);
         Assert.False(controller.HandleMouseMove(30, 30, MouseButtons.Left | MouseButtons.Right, Keys.None, false, center, camera).ShouldFinishGizmoMovement);
     }
+
+    [Fact]
+    public void HandleMouseMove_InFlyMode_DuringGizmoDrag_SuspendsMouseLookAndWarp_KeepsCursorVisible_AndReturnsCleanDeltas()
+    {
+        var host = new FakeCursorHost();
+        var controller = new ViewportInputController(host);
+        var camera = new SharpCamera();
+        var mouseCenter = new System.Drawing.Point(400, 300);
+
+        controller.SetFlyModeCursor(FlyModeCursor.Hide);
+        controller.SetFlyMode(true, mouseCenter);
+        Assert.True(controller.IsFlyMode);
+        Assert.True(controller.IsCursorHidden);
+        Assert.Equal(1, host.HideCount);
+        Assert.Equal(1, host.PositionSetCount);
+
+        // Simulate mouse down at panel position (200, 150)
+        controller.SyncPointerPosition(200, 150);
+
+        // Dragging a gizmo while Fly Mode is active must not rotate camera or warp cursor
+        host.SetInitialCursorPosition(new System.Drawing.Point(425, 315));
+        ViewportMouseMoveResult move1 = controller.HandleMouseMove(
+            225, 165, MouseButtons.Left, Keys.None, isDrawingUi: false, mouseCenter, camera, isMovingGizmo: true);
+
+        Assert.False(move1.ShouldFinishGizmoMovement);
+        Assert.Equal(25, move1.PointerDeltaX);
+        Assert.Equal(15, move1.PointerDeltaY);
+        Assert.Equal(0f, camera.Yaw);
+        Assert.Equal(0f, camera.Pitch);
+        Assert.Equal(1, host.PositionSetCount);
+        Assert.Equal(new System.Drawing.Point(425, 315), host.CursorPosition);
+        Assert.False(controller.IsCursorHidden);
+        Assert.Equal(1, host.ShowCount);
+        Assert.Equal(ViewportCursorShape.Default, host.LastShape);
+
+        // Second drag step produces accurate incremental delta without extra ShowCursor calls
+        host.SetInitialCursorPosition(new System.Drawing.Point(440, 305));
+        ViewportMouseMoveResult move2 = controller.HandleMouseMove(
+            240, 155, MouseButtons.Left, Keys.None, isDrawingUi: false, mouseCenter, camera, isMovingGizmo: true);
+
+        Assert.False(move2.ShouldFinishGizmoMovement);
+        Assert.Equal(15, move2.PointerDeltaX);
+        Assert.Equal(-10, move2.PointerDeltaY);
+        Assert.Equal(0f, camera.Yaw);
+        Assert.Equal(0f, camera.Pitch);
+        Assert.Equal(1, host.PositionSetCount);
+        Assert.Equal(1, host.ShowCount);
+        Assert.Equal(new System.Drawing.Point(240, 155), controller.LastPointerPosition);
+    }
+
+    [Fact]
+    public void ResumeFlyModeAfterGizmoDrag_RestoresFlyModeCursor_RecentersCursor_AndPreventsStaleDeltaSpike()
+    {
+        var host = new FakeCursorHost();
+        var controller = new ViewportInputController(host);
+        var camera = new SharpCamera();
+        var mouseCenter = new System.Drawing.Point(500, 400);
+        var panelCenter = new System.Drawing.Point(250, 200);
+
+        controller.SetFlyModeCursor(FlyModeCursor.Hide);
+        controller.SetFlyMode(true, mouseCenter);
+        controller.SyncPointerPosition(panelCenter.X, panelCenter.Y);
+
+        // Perform a gizmo drag away from center
+        host.SetInitialCursorPosition(new System.Drawing.Point(560, 430));
+        controller.HandleMouseMove(310, 230, MouseButtons.Left, Keys.None, isDrawingUi: false, mouseCenter, camera, isMovingGizmo: true);
+        Assert.False(controller.IsCursorHidden);
+        Assert.Equal(new System.Drawing.Point(310, 230), controller.LastPointerPosition);
+        int warpsBeforeResume = host.PositionSetCount;
+
+        // Finish drag and resume Fly Mode
+        controller.ResumeFlyModeAfterGizmoDrag(mouseCenter, panelCenter);
+
+        Assert.True(controller.IsFlyMode);
+        Assert.True(controller.IsCursorHidden);
+        Assert.Equal(2, host.HideCount);
+        Assert.Equal(1, host.ShowCount);
+        Assert.Equal(mouseCenter, host.CursorPosition);
+        Assert.Equal(warpsBeforeResume + 1, host.PositionSetCount);
+        Assert.Equal(panelCenter, controller.LastPointerPosition);
+
+        // Next MouseMove at center produces zero delta and zero camera jump
+        ViewportMouseMoveResult postResumeMove = controller.HandleMouseMove(
+            panelCenter.X, panelCenter.Y, MouseButtons.None, Keys.None, isDrawingUi: false, mouseCenter, camera, isMovingGizmo: false);
+
+        Assert.Equal(0, postResumeMove.PointerDeltaX);
+        Assert.Equal(0, postResumeMove.PointerDeltaY);
+        Assert.Equal(0f, camera.Yaw);
+        Assert.Equal(0f, camera.Pitch);
+        Assert.Equal(warpsBeforeResume + 1, host.PositionSetCount);
+
+        // Resuming while not in Fly Mode is a no-op
+        controller.ExitFlyMode();
+        int warpsAfterExit = host.PositionSetCount;
+        controller.SyncPointerPosition(10, 20);
+        controller.ResumeFlyModeAfterGizmoDrag(mouseCenter, panelCenter);
+        Assert.Equal(warpsAfterExit, host.PositionSetCount);
+        Assert.Equal(new System.Drawing.Point(10, 20), controller.LastPointerPosition);
+        Assert.False(controller.IsCursorHidden);
+    }
+
+    [Fact]
+    public void ShouldFinishGizmoMovementOnMouseUp_OnlyReturnsTrueForLeftButton()
+    {
+        Assert.True(ViewportInputController.ShouldFinishGizmoMovementOnMouseUp(MouseButtons.Left));
+        Assert.True(ViewportInputController.ShouldFinishGizmoMovementOnMouseUp(MouseButtons.Left | MouseButtons.Right));
+
+        Assert.False(ViewportInputController.ShouldFinishGizmoMovementOnMouseUp(MouseButtons.None));
+        Assert.False(ViewportInputController.ShouldFinishGizmoMovementOnMouseUp(MouseButtons.Right));
+        Assert.False(ViewportInputController.ShouldFinishGizmoMovementOnMouseUp(MouseButtons.Middle));
+        Assert.False(ViewportInputController.ShouldFinishGizmoMovementOnMouseUp(MouseButtons.XButton1));
+        Assert.False(ViewportInputController.ShouldFinishGizmoMovementOnMouseUp(MouseButtons.XButton2));
+        Assert.False(ViewportInputController.ShouldFinishGizmoMovementOnMouseUp(MouseButtons.Right | MouseButtons.Middle));
+    }
 }

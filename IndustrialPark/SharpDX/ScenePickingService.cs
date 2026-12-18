@@ -102,10 +102,14 @@ internal static class ScenePickingService
         return resultAssetID;
     }
 
-    public static bool TryGetClickedHost(AssetRenderer owner, SharpRenderer renderer, Ray ray, bool? selectionFilter, out uint assetId, out AssetHost host)
+    public static bool TryGetClickedHost(AssetRenderer owner, SharpRenderer renderer, Ray ray, bool? selectionFilter, out uint assetId, out AssetHost host) =>
+        TryGetClickedHost(owner, renderer, ray, selectionFilter, out assetId, out host, out _);
+
+    public static bool TryGetClickedHost(AssetRenderer owner, SharpRenderer renderer, Ray ray, bool? selectionFilter, out uint assetId, out AssetHost host, out Asset legacyAsset)
     {
         assetId = 0;
         host = null;
+        legacyAsset = null;
 
         if (!PickingMath.TryNormalizeRay(ray, out Ray normalizedRay))
             return false;
@@ -116,7 +120,9 @@ internal static class ScenePickingService
 
         foreach (IAssetPickAdapter pickAdapter in owner.GetPickAdaptersSnapshot())
         {
-            if (pickAdapter.TargetAsset is not AssetHost && pickAdapter.TargetAsset is not IPositionableAsset)
+            if (pickAdapter.TargetAsset is not AssetHost &&
+                pickAdapter.TargetAsset is not Asset &&
+                pickAdapter.TargetAsset is not IPositionableAsset)
                 continue;
             if (isDrawingUI && !pickAdapter.IsUIAsset)
                 continue;
@@ -132,6 +138,7 @@ internal static class ScenePickingService
                 smallestDistance = distance;
                 assetId = pickAdapter.AssetID;
                 host = pickAdapter.TargetAsset as AssetHost;
+                legacyAsset = pickAdapter.TargetAsset as Asset;
                 found = true;
             }
         }
