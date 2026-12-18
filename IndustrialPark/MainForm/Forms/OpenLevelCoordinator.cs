@@ -110,6 +110,7 @@ namespace IndustrialPark
         {
             CancellationTokenSource previousCts;
             CancellationTokenSource localCts;
+            CancellationToken scanToken;
             long myGeneration;
 
             lock (scanLock)
@@ -125,6 +126,7 @@ namespace IndustrialPark
                 localCts = cancellationToken.CanBeCanceled
                     ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
                     : new CancellationTokenSource();
+                scanToken = localCts.Token;
                 activeScanCts = localCts;
             }
 
@@ -146,8 +148,6 @@ namespace IndustrialPark
                         Array.Empty<OpenLevelLocalizationEntry>())
                     : CreateInactiveResult(myGeneration, OpenLevelDiscoveryStatus.Stale);
             }
-
-            CancellationToken scanToken = localCts.Token;
 
             try
             {

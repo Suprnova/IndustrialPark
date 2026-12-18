@@ -33,6 +33,9 @@ public class OpenLevelCoordinatorTests
         using var coordinator = new OpenLevelCoordinator(
             fileExists: path =>
             {
+                if (Environment.CurrentManagedThreadId == callingThreadId)
+                    Interlocked.Increment(ref synchronousProbes);
+
                 probeEntered.Set();
                 if (!allowProbesToFinish.Wait(TimeSpan.FromSeconds(5)))
                     throw new TimeoutException("Timed out waiting to verify async execution.");
@@ -40,8 +43,20 @@ public class OpenLevelCoordinatorTests
                 return string.Equals(path, expectedHop, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(path, expectedBoot, StringComparison.OrdinalIgnoreCase);
             },
-            directoryExists: path => string.Equals(path, levelDir, StringComparison.OrdinalIgnoreCase),
-            getFiles: _ => new[] { locEn, locDe, locEn.ToUpperInvariant(), unrelated });
+            directoryExists: path =>
+            {
+                if (Environment.CurrentManagedThreadId == callingThreadId)
+                    Interlocked.Increment(ref synchronousProbes);
+
+                return string.Equals(path, levelDir, StringComparison.OrdinalIgnoreCase);
+            },
+            getFiles: _ =>
+            {
+                if (Environment.CurrentManagedThreadId == callingThreadId)
+                    Interlocked.Increment(ref synchronousProbes);
+
+                return new[] { locEn, locDe, locEn.ToUpperInvariant(), unrelated };
+            });
 
         Task<OpenLevelDiscoveryResult> discoveryTask = coordinator.DiscoverCorrespondingFilesAsync(
             selectedHip,
@@ -58,6 +73,8 @@ public class OpenLevelCoordinatorTests
 
         allowProbesToFinish.Set();
         OpenLevelDiscoveryResult result = await discoveryTask;
+
+        Assert.Equal(0, Volatile.Read(ref synchronousProbes));
 
         Assert.Equal(OpenLevelDiscoveryStatus.Completed, result.Status);
         Assert.True(result.IsApplicable);
