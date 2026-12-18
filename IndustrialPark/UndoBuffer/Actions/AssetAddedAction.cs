@@ -29,7 +29,7 @@ public class AssetAddedAction : IReversibleAction
     }
 
     public AssetAddedAction(ArchiveSession session, AssetRepository assetRepository, Asset asset, bool assetRemoved = false)
-        : this(session, assetRepository, AssetHost.FromLegacy(asset, session.Platform, asset.alignment), assetRemoved)
+        : this(session, assetRepository, AssetHost.FromLegacy(asset, session.Platform, asset.alignment, session.FormatProfile), assetRemoved)
     {
     }
 
@@ -51,7 +51,7 @@ public class AssetAddedAction : IReversibleAction
 
     private void AddAsset()
     {
-        var host = Archive.CreateAssetHostForStorage(Record, session.Game, session.Platform, testBuild: false, out _);
+        var host = Archive.CreateAssetHostForStorage(Record, session.Game, session.Platform, testBuild: false, out _, session.FormatProfile);
         assetRepository.AddHost(host);
     }
 

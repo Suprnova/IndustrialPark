@@ -1,3 +1,4 @@
+using EvilHop.Serialization;
 using HipHopFile;
 using IndustrialPark.Assets;
 using RenderWareFile;
@@ -549,8 +550,8 @@ public static class AssetService
                 references.Add(previousAssetID, record.AssetID);
 
             var duplicatedHost = host.IsEvilHopBacked
-                ? AssetHost.FromRecord(record, preferEvilHop: true, legacyFallback: r => ConvertRecordToAsset(r, false, out _))
-                : AssetHost.FromLegacy(ConvertRecordToAsset(record, false, out _), host.Platform, record.Alignment);
+                ? AssetHost.FromRecord(record, preferEvilHop: true, legacyFallback: r => ConvertRecordToAsset(r, false, out _), formatProfile: host.FormatProfile)
+                : AssetHost.FromLegacy(ConvertRecordToAsset(record, false, out _), host.Platform, record.Alignment, formatProfile: host.FormatProfile);
 
             if (previousAssetID != record.AssetID)
                 duplicatedHost.SyncEmbeddedSelfIds(force: true);
@@ -646,7 +647,8 @@ public static class AssetService
         Func<uint, bool> exists,
         bool isTemplate,
         List<AssetClipboard> clipboard,
-        IArchivePromptService promptService = null) =>
+        IArchivePromptService promptService = null,
+        FormatProfile formatProfile = null) =>
         ClipboardToAssetHosts(
             sessionPlatform,
             sessionGame,
@@ -655,7 +657,8 @@ public static class AssetService
             exists,
             isTemplate,
             clipboard,
-            promptService)
+            promptService,
+            formatProfile)
             .Where(host => host.LegacyAsset != null)
             .Select(host => host.LegacyAsset)
             .ToList();
@@ -668,7 +671,8 @@ public static class AssetService
         Func<uint, bool> exists,
         bool isTemplate,
         List<AssetClipboard> clipboard,
-        IArchivePromptService promptService = null)
+        IArchivePromptService promptService = null,
+        FormatProfile formatProfile = null)
     {
         promptService ??= ArchiveHostDefaults.Current.Prompts;
         var result = new List<AssetHost>();
@@ -705,7 +709,7 @@ public static class AssetService
                 }
             }
 
-            var host = Archive.CreateAssetHostForStorage(record, sessionGame, sessionPlatform, testBuild: false, out _);
+            var host = Archive.CreateAssetHostForStorage(record, sessionGame, sessionPlatform, testBuild: false, out _, formatProfile);
 
             if (previousAssetID != record.AssetID)
                 host.SyncEmbeddedSelfIds(force: true);

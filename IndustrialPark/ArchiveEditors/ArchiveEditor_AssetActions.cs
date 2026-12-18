@@ -145,7 +145,7 @@ public partial class ArchiveEditor
             archive.ContainsAsset,
             AssetTemplate.Group,
             position: new Vector3())[0];
-        AssetHost groupHost = Archive.CreateAssetHostForStorage(groupTemplate, archive.Game, archive.Platform);
+        AssetHost groupHost = Archive.CreateAssetHostForStorage(groupTemplate, archive.Game, archive.Platform, archive.FormatProfile);
         EvilHopAddSelectedAdapter.AddItems(groupHost, selectedAssetIds);
         return archive.AddNewAssetHost(groupHost, layerIndex);
     }
@@ -187,7 +187,8 @@ public partial class ArchiveEditor
                     DialogResult.No => OverwritePromptChoice.No,
                     _ => OverwritePromptChoice.Cancel,
                 };
-            });
+            },
+            formatProfile: archive.FormatProfile);
 
         if (result.Canceled)
             return;
@@ -376,7 +377,8 @@ public partial class ArchiveEditor
             comboBoxLayers.SelectedIndex,
             archive.Game,
             archive.Platform,
-            archive.ContainsAsset);
+            archive.ContainsAsset,
+            formatProfile: archive.FormatProfile);
 
         if (!placement.Succeeded)
         {

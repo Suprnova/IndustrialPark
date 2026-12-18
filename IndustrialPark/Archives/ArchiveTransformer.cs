@@ -120,13 +120,14 @@ public class ArchiveTransformer
 
         var assetIDs = new List<uint>();
         var tableManager = new TableAssetManager(session, assetRepository, layerRepository);
+        var importProfile = hip.FormatProfile ?? session.FormatProfile;
 
         foreach (AssetRecord record in hip.Assets)
         {
             var effectiveRecord = record.Game == hipGame && record.Platform == hipPlatform
                 ? record
                 : record with { Game = hipGame, Platform = hipPlatform };
-            AssetHost assetHost = Archive.CreateAssetHostForStorage(effectiveRecord, hipGame, hipPlatform, testBuild: true, out AssetError error);
+            AssetHost assetHost = Archive.CreateAssetHostForStorage(effectiveRecord, hipGame, hipPlatform, testBuild: true, out AssetError error, importProfile);
 
             if (assetRepository.ContainsType(assetHost.AssetType) && tableManager.TryMergeHost(assetHost))
             {
@@ -282,7 +283,7 @@ public class ArchiveTransformer
             if (ledgeGrabSimps)
                 simp.SolidityFlags.FlagValueByte = 0x82;
 
-            var host = Archive.CreateAssetHostForStorage(simp, session.Game, session.Platform);
+            var host = Archive.CreateAssetHostForStorage(simp, session.Game, session.Platform, session.FormatProfile);
             assetRepository.AddHost(host);
             layerRepository.AddAsset(layerIndex, host.AssetID);
             result.Add((host, simp));
