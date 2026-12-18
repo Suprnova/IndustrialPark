@@ -1,19 +1,12 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Async;
-using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
-using System.Buffers.Binary;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
-using System.Linq;
-using System.Security.Cryptography;
-using System.Threading;
-using System.Threading.Tasks;
 using System.Windows.Forms;
-using static IndustrialPark.Archives.TextureIOHelper;
 
 namespace IndustrialPark.ArchiveEditors
 {
@@ -28,99 +21,15 @@ namespace IndustrialPark.ArchiveEditors
         private int previewRequestVersion;
         private bool previewRefreshPending;
 
-        internal readonly record struct TexturePreviewQuickKey(
-            TextureNative_0015 Native,
-            TexturePlatformID PlatformType,
-            short Width,
-            short Height,
-            byte BitDepth,
-            byte Compression,
-            byte Type,
-            TextureRasterFormat RasterFormatFlags,
-            int D3dFormat,
-            bool HasAlpha,
-            byte[] Mip0Data,
-            int Mip0DataLength,
-            RenderWareFile.Color[] Palette,
-            int PaletteLength,
-            uint Ps2Width,
-            uint Ps2Height,
-            uint Ps2Depth,
-            uint Ps2FullRasterFormat,
-            int Ps2GsMipmapDataSize,
-            byte[] Ps2SectionData,
-            int Ps2SectionDataLength);
-
-        internal readonly record struct TexturePreviewDecodeResult(
-            bool SkippedDecode,
-            Bitmap Bitmap,
-            byte[] Fingerprint);
-
-        internal static TexturePreviewQuickKey CapturePreviewQuickKey(TextureNative_0015 native)
+        private sealed class AssetRwtxEditorSource(AssetRWTX asset, ArchiveEditor archiveEditor) : ITextureEditorAssetSource
         {
-            if (native == null)
-                return default;
-
-            var s = native.textureNativeStruct;
-            byte[] mip0Data = s?.mipMaps != null && s.mipMaps.Length > 0 ? s.mipMaps[0].data : null;
-            var palette = s?.palette;
-            var ps2 = native.PS2RasterFormat;
-
-            return new TexturePreviewQuickKey(
-                Native: native,
-                PlatformType: s?.platformType ?? default,
-                Width: s?.width ?? 0,
-                Height: s?.height ?? 0,
-                BitDepth: s?.bitDepth ?? 0,
-                Compression: s?.compression ?? 0,
-                Type: s?.type ?? 0,
-                RasterFormatFlags: s?.rasterFormatFlags ?? default,
-                D3dFormat: s != null ? (int)s.d3dFormat : 0,
-                HasAlpha: s?.hasAlpha ?? false,
-                Mip0Data: mip0Data,
-                Mip0DataLength: mip0Data?.Length ?? 0,
-                Palette: palette,
-                PaletteLength: palette?.Length ?? 0,
-                Ps2Width: ps2?.Width ?? 0,
-                Ps2Height: ps2?.Height ?? 0,
-                Ps2Depth: ps2?.Depth ?? 0,
-                Ps2FullRasterFormat: ps2?.FullRasterFormat ?? 0,
-                Ps2GsMipmapDataSize: ps2?.gsMipmapDataSize ?? 0,
-                Ps2SectionData: ps2?.sectionData,
-                Ps2SectionDataLength: ps2?.sectionData?.Length ?? 0);
-        }
-
-        internal static bool ShouldSchedulePreviewRefresh(
-            bool hasPreviewBitmap,
-            byte[] lastDecodedFingerprint,
-            TexturePreviewQuickKey? lastQuickKey,
-            TexturePreviewQuickKey currentQuickKey,
-            bool forceRefresh)
-        {
-            if (forceRefresh || !hasPreviewBitmap || lastDecodedFingerprint == null || !lastQuickKey.HasValue)
-                return true;
-
-            return !lastQuickKey.Value.Equals(currentQuickKey);
-        }
-
-        internal static async Task<TexturePreviewDecodeResult> EvaluateAndDecodePreviewAsync(
-            TextureNative_0015 native,
-            bool hasExistingBitmap,
-            byte[] previousFingerprint,
-            Func<TextureNative_0015, CancellationToken, Task<Bitmap>> decodeAsync,
-            CancellationToken cancellationToken)
-        {
-            ArgumentNullException.ThrowIfNull(decodeAsync);
-            cancellationToken.ThrowIfCancellationRequested();
-
-            byte[] currentFingerprint = ComputeTexturePixelFingerprint(native);
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (hasExistingBitmap && previousFingerprint != null && previousFingerprint.SequenceEqual(currentFingerprint))
-                return new TexturePreviewDecodeResult(SkippedDecode: true, Bitmap: null, Fingerprint: currentFingerprint);
-
-            Bitmap bitmap = await decodeAsync(native, cancellationToken).ConfigureAwait(false);
-            return new TexturePreviewDecodeResult(SkippedDecode: false, Bitmap: bitmap, Fingerprint: currentFingerprint);
+            public string AssetName => asset.assetName;
+            public GameVersion Game => archiveEditor.archive.Game;
+            public Platform Platform => archiveEditor.archive.Platform;
+            public Endianness Endianness => archiveEditor.archive.Platform.Endianness();
+            public TextureNative_0015 Native => asset.Native;
+            public byte[] Serialize(Endianness endianness) => asset.Serialize(endianness);
+            public void ReplaceDictionary(byte[] data) => asset.ReplaceDictionary(data);
         }
 
         public InternalTextureEditor(AssetRWTX asset, ArchiveEditor archive) : base(asset, archive)
@@ -144,6 +53,8 @@ namespace IndustrialPark.ArchiveEditors
             RefreshPropertyGrid();
         }
 
+        private ITextureEditorAssetSource CreateAssetSource() => new AssetRwtxEditorSource(asset, archiveEditor);
+
         public override void RefreshPropertyGrid()
         {
             MarshalToUiThread(() =>
@@ -151,9 +62,14 @@ namespace IndustrialPark.ArchiveEditors
                 propertyGridAsset.Refresh();
 
                 var native = asset.Native;
-                TexturePreviewQuickKey currentQuickKey = CapturePreviewQuickKey(native);
+                TexturePreviewQuickKey currentQuickKey = TextureEditorCoordinator.CapturePreviewQuickKey(native);
                 if (!previewRunner.IsRunning &&
-                    !ShouldSchedulePreviewRefresh(b != null, lastDecodedFingerprint, lastDecodedQuickKey, currentQuickKey, previewDirty))
+                    !TextureEditorCoordinator.ShouldSchedulePreviewRefresh(
+                        b != null,
+                        lastDecodedFingerprint,
+                        lastDecodedQuickKey,
+                        currentQuickKey,
+                        previewDirty))
                 {
                     return;
                 }
@@ -183,9 +99,10 @@ namespace IndustrialPark.ArchiveEditors
 
             try
             {
+                TextureNative_0015 nativeSnapshot = TextureEditorCoordinator.CaptureTextureNativeSnapshot(native);
                 TexturePreviewDecodeResult result = await previewRunner.RunAsync(
-                    (_, ct) => EvaluateAndDecodePreviewAsync(
-                        native,
+                    (_, ct) => TextureEditorCoordinator.EvaluateAndDecodePreviewAsync(
+                        nativeSnapshot,
                         hasExistingBitmap,
                         previousFingerprint,
                         TextureConverter.GetTextureAsBitmapAsync,
@@ -216,7 +133,7 @@ namespace IndustrialPark.ArchiveEditors
                 {
                     previewRefreshPending = false;
                     var latestNative = asset.Native;
-                    StartPreviewDecodeAsync(latestNative, CapturePreviewQuickKey(latestNative));
+                    StartPreviewDecodeAsync(latestNative, TextureEditorCoordinator.CapturePreviewQuickKey(latestNative));
                 }
             }
         }
@@ -278,71 +195,6 @@ namespace IndustrialPark.ArchiveEditors
             });
         }
 
-        internal static byte[] ComputeTexturePixelFingerprint(TextureNative_0015 native)
-        {
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            if (native == null)
-                return hash.GetHashAndReset();
-
-            void AppendInt32(int value)
-            {
-                Span<byte> intBuffer = stackalloc byte[4];
-                BinaryPrimitives.WriteInt32LittleEndian(intBuffer, value);
-                hash.AppendData(intBuffer);
-            }
-
-            var s = native.textureNativeStruct;
-            if (s != null)
-            {
-                AppendInt32((int)s.platformType);
-                AppendInt32(s.width);
-                AppendInt32(s.height);
-                AppendInt32(s.bitDepth);
-                AppendInt32(s.compression);
-                AppendInt32(s.type);
-                AppendInt32((int)s.rasterFormatFlags);
-                AppendInt32((int)s.d3dFormat);
-                AppendInt32(s.hasAlpha ? 1 : 0);
-
-                if (s.mipMaps != null && s.mipMaps.Length > 0 && s.mipMaps[0].data != null)
-                {
-                    AppendInt32(s.mipMaps[0].data.Length);
-                    hash.AppendData(s.mipMaps[0].data);
-                }
-
-                if (s.palette != null)
-                {
-                    AppendInt32(s.palette.Length);
-                    Span<byte> colorBuffer = stackalloc byte[4];
-                    foreach (var color in s.palette)
-                    {
-                        colorBuffer[0] = color.R;
-                        colorBuffer[1] = color.G;
-                        colorBuffer[2] = color.B;
-                        colorBuffer[3] = color.A;
-                        hash.AppendData(colorBuffer);
-                    }
-                }
-            }
-
-            var ps2 = native.PS2RasterFormat;
-            if (ps2 != null)
-            {
-                AppendInt32((int)ps2.Width);
-                AppendInt32((int)ps2.Height);
-                AppendInt32((int)ps2.Depth);
-                AppendInt32((int)ps2.FullRasterFormat);
-                AppendInt32(ps2.gsMipmapDataSize);
-                if (ps2.sectionData != null)
-                {
-                    AppendInt32(ps2.sectionData.Length);
-                    hash.AppendData(ps2.sectionData);
-                }
-            }
-
-            return hash.GetHashAndReset();
-        }
-
         protected override void OnAssetReplaced()
         {
             lastDecodedFingerprint = null;
@@ -357,55 +209,6 @@ namespace IndustrialPark.ArchiveEditors
         private void propertyGridAsset_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
         {
             asset.InvokePropertyChanged(true);
-        }
-
-        internal static byte[] CaptureTextureExportPayload(AssetRWTX currentAsset, string extension, Endianness endianness)
-        {
-            ArgumentNullException.ThrowIfNull(currentAsset);
-
-            return extension switch
-            {
-                ".txd" => currentAsset.Serialize(endianness),
-                ".rwtex" => CaptureRwtexBytes(currentAsset),
-                _ => null
-            };
-        }
-
-        private static byte[] CaptureRwtexBytes(AssetRWTX currentAsset)
-        {
-            var native = currentAsset.Native ?? throw new InvalidDataException("Texture asset has no native entry.");
-            return native.GetBytes(native.renderWareVersion);
-        }
-
-        internal static async Task<AsyncProgressResult<bool>> RunTextureExportAsync(
-            AsyncProgressCoordinator coordinator,
-            string assetName,
-            string fileName,
-            byte[] serializedPayload,
-            Bitmap bitmapCopy,
-            ImageFormat imageFormat,
-            Action<Exception> onError = null,
-            CancellationToken cancellationToken = default)
-        {
-            ArgumentNullException.ThrowIfNull(coordinator);
-
-            using (bitmapCopy)
-            {
-                return await coordinator.RunAsync(
-                    "Exporting Texture",
-                    async (_, ct) =>
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        if (serializedPayload != null)
-                            await File.WriteAllBytesAsync(fileName, serializedPayload, ct).ConfigureAwait(false);
-                        else if (bitmapCopy != null)
-                            bitmapCopy.Save(fileName, imageFormat);
-                    },
-                    cancellable: true,
-                    initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
-                    cancellationToken: cancellationToken,
-                    onError: onError);
-            }
         }
 
         private async void buttonExport_Click(object sender, EventArgs e)
@@ -431,63 +234,62 @@ namespace IndustrialPark.ArchiveEditors
                 return;
 
             string fileName = a.FileName;
-            string extension = Path.GetExtension(fileName).ToLower();
-            var currentAsset = asset;
-            string assetName = currentAsset.assetName;
-            var endianness = archiveEditor.archive.Platform.Endianness();
+            string extension = Path.GetExtension(fileName).ToLowerInvariant();
+            ITextureEditorAssetSource source = CreateAssetSource();
+            string assetName = source.AssetName;
             byte[] serializedPayload = null;
             Bitmap bitmapCopy = null;
+            TextureNative_0015 nativeSnapshot = null;
             ImageFormat imageFormat = null;
 
-            switch (extension)
+            if (extension is ".txd" or ".rwtex")
             {
-                case ".txd":
-                case ".rwtex":
+                try
+                {
+                    serializedPayload = TextureEditorCoordinator.CaptureTextureExportPayload(source, extension);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Unable to export texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+            }
+            else
+            {
+                imageFormat = TextureEditorCoordinator.ResolveImageFormat(extension);
+                if (imageFormat == null)
+                {
+                    MessageBox.Show("Unknown image format", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+
+                if (b != null)
+                {
+                    bitmapCopy = new Bitmap(b);
+                }
+                else
+                {
                     try
                     {
-                        serializedPayload = CaptureTextureExportPayload(currentAsset, extension, endianness);
+                        nativeSnapshot = TextureEditorCoordinator.CaptureTextureNativeSnapshot(source.Native)
+                            ?? throw new InvalidDataException("Texture asset has no native entry.");
                     }
                     catch (Exception ex)
                     {
                         MessageBox.Show($"Unable to export texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                         return;
                     }
-                    break;
-                case ".png":
-                case ".bmp":
-                case ".gif":
-                case ".jpg":
-                case ".jpeg":
-                case ".tiff":
-                    if (b == null)
-                    {
-                        MessageBox.Show("Unable to export image: texture preview bitmap is not available.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        return;
-                    }
-
-                    imageFormat = extension switch
-                    {
-                        ".png" => ImageFormat.Png,
-                        ".bmp" => ImageFormat.Bmp,
-                        ".gif" => ImageFormat.Gif,
-                        ".jpg" or ".jpeg" => ImageFormat.Jpeg,
-                        ".tiff" => ImageFormat.Tiff,
-                        _ => ImageFormat.Png
-                    };
-                    bitmapCopy = new Bitmap(b);
-                    break;
-                default:
-                    MessageBox.Show("Unknown image format", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return;
+                }
             }
 
-            await RunTextureExportAsync(
+            await TextureEditorCoordinator.RunTextureExportAsync(
                 importCoordinator,
                 assetName,
                 fileName,
                 serializedPayload,
                 bitmapCopy,
                 imageFormat,
+                nativeSnapshot: nativeSnapshot,
                 onError: ex => MessageBox.Show($"Unable to export texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
@@ -505,8 +307,9 @@ namespace IndustrialPark.ArchiveEditors
                 return;
 
             string filePath = a.FileName;
-            var game = archiveEditor.archive.Game;
-            var platform = archiveEditor.archive.Platform;
+            ITextureEditorAssetSource source = CreateAssetSource();
+            var game = source.Game;
+            var platform = source.Platform;
             bool flip = checkBoxFlipTextures.Checked;
             bool mipmaps = checkBoxMipmaps.Checked;
             bool compress = checkBoxCompress.Checked;
@@ -515,42 +318,17 @@ namespace IndustrialPark.ArchiveEditors
 
             await importCoordinator.RunAsync(
                 "Importing Texture",
-                async (progress, ct) =>
-                {
-                    ct.ThrowIfCancellationRequested();
-
-                    byte[] importedData;
-                    if (Path.GetExtension(filePath).ToLower().Equals(".rwtex"))
-                    {
-                        progress.Report(OperationProgress.Indeterminate($"Reading {Path.GetFileName(filePath)}..."));
-                        byte[] rawBytes = await File.ReadAllBytesAsync(filePath, ct).ConfigureAwait(false);
-                        importedData = ReadFileMethods.ExportRenderWareFile(
-                            new TextureDictionary_0016(new TextureNative_0015(rawBytes)),
-                            currentTextureVersion(game, platform));
-                    }
-                    else
-                    {
-                        var records = await CreateRWTXsFromBitmapsAsync(
-                            game,
-                            platform,
-                            [filePath],
-                            false,
-                            flip,
-                            mipmaps,
-                            compress,
-                            transFix,
-                            progress,
-                            ct).ConfigureAwait(false);
-                        importedData = records[0].Data;
-                    }
-
-                    if (isScooby)
-                    {
-                        FixTextureForScooby(ref importedData);
-                    }
-
-                    return importedData;
-                },
+                (progress, ct) => TextureEditorCoordinator.ImportTextureAsync(
+                    filePath,
+                    game,
+                    platform,
+                    flip,
+                    mipmaps,
+                    compress,
+                    transFix,
+                    isScooby,
+                    progress,
+                    ct),
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate($"Importing {Path.GetFileName(filePath)}..."),
                 onSuccess: data =>
@@ -558,7 +336,7 @@ namespace IndustrialPark.ArchiveEditors
                     if (data != null)
                     {
                         previewDirty = true;
-                        asset.ReplaceDictionary(data);
+                        source.ReplaceDictionary(data);
                         asset.InvokePropertyChanged(true);
                     }
                 },
@@ -567,14 +345,20 @@ namespace IndustrialPark.ArchiveEditors
 
         private void checkBoxTransFix_CheckedChanged(object sender, EventArgs e)
         {
-            if (checkBoxTransFix.Checked)
-                checkBoxCompress.Checked = false;
+            var flags = ImportTexturesCoordinator.ReconcileCompressionFlags(
+                checkBoxTransFix.Checked,
+                checkBoxCompress.Checked,
+                transFixChanged: true);
+            checkBoxCompress.Checked = flags.Compress;
         }
 
         private void checkBoxCompress_CheckedChanged(object sender, EventArgs e)
         {
-            if (checkBoxCompress.Checked)
-                checkBoxTransFix.Checked = false;
+            var flags = ImportTexturesCoordinator.ReconcileCompressionFlags(
+                checkBoxTransFix.Checked,
+                checkBoxCompress.Checked,
+                transFixChanged: false);
+            checkBoxTransFix.Checked = flags.TransFix;
         }
     }
 }

@@ -1,0 +1,533 @@
+using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Async;
+using RenderWareFile;
+using RenderWareFile.Sections;
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Globalization;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using Xunit;
+
+namespace IndustrialParkTest;
+
+public class TextureEditorCoordinatorTests
+{
+    private sealed class FakeProgressHost : IAsyncProgressHost
+    {
+        public bool IsDisposed { get; set; }
+        public void SetEnabled(bool enabled) { }
+    }
+
+    private sealed class FakeTextureAssetSource : ITextureEditorAssetSource
+    {
+        public string AssetName { get; set; } = "fake_tex.RW3";
+        public GameVersion Game { get; set; } = GameVersion.BFBB;
+        public Platform Platform { get; set; } = Platform.GameCube;
+        public Endianness Endianness { get; set; } = Endianness.Big;
+        public TextureNative_0015 Native { get; set; }
+        public byte[] SerializedBytes { get; set; } = [0x10, 0x20, 0x30, 0x40];
+        public Endianness? LastSerializeEndianness { get; private set; }
+        public byte[] LastReplacedDictionary { get; private set; }
+
+        public byte[] Serialize(Endianness endianness)
+        {
+            LastSerializeEndianness = endianness;
+            return SerializedBytes;
+        }
+
+        public void ReplaceDictionary(byte[] data)
+        {
+            LastReplacedDictionary = data;
+        }
+    }
+
+    [Fact]
+    public async Task CaptureTextureNativeSnapshot_IsolatesBackgroundPreviewFromPostCaptureMutation()
+    {
+        Assert.Null(TextureEditorCoordinator.CaptureTextureNativeSnapshot(null));
+
+        byte[] originalPixels = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160];
+        var liveTexture = CreatePcRgbaTexture("live_tex", 2, 2, (byte[])originalPixels.Clone());
+        byte[] expectedFingerprint = TextureEditorCoordinator.ComputeTexturePixelFingerprint(liveTexture);
+
+        TextureNative_0015 snapshot = TextureEditorCoordinator.CaptureTextureNativeSnapshot(liveTexture);
+        Assert.NotNull(snapshot);
+        Assert.NotSame(liveTexture, snapshot);
+
+        // Mutate live texture aggressively after UI-thread snapshot capture.
+        Array.Fill(liveTexture.textureNativeStruct.mipMaps[0].data, (byte)0xFF);
+        liveTexture.textureNativeStruct.textureName = "mutated_tex";
+        liveTexture.textureNativeStruct.width = 8;
+        liveTexture.textureNativeStruct.height = 8;
+
+        byte[] observedDecodedPixels = null;
+        TexturePreviewDecodeResult result = await TextureEditorCoordinator.EvaluateAndDecodePreviewAsync(
+            snapshot,
+            hasExistingBitmap: false,
+            previousFingerprint: null,
+            decodeAsync: (tex, _) =>
+            {
+                observedDecodedPixels = (byte[])tex.textureNativeStruct.mipMaps[0].data.Clone();
+                return Task.FromResult<Bitmap>(null);
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(result.SkippedDecode);
+        Assert.Equal(expectedFingerprint, result.Fingerprint);
+        Assert.NotEqual(TextureEditorCoordinator.ComputeTexturePixelFingerprint(liveTexture), result.Fingerprint);
+        Assert.Equal(originalPixels, observedDecodedPixels);
+        Assert.Equal((short)2, snapshot.textureNativeStruct.width);
+        Assert.Equal((short)2, snapshot.textureNativeStruct.height);
+        Assert.Equal("live_tex", snapshot.textureNativeStruct.textureName);
+    }
+
+    [Fact]
+    public async Task EvaluateAndDecodePreviewAsync_ValidatesArgumentsAndHonorsCancellation()
+    {
+        var tex = CreatePcRgbaTexture("cancel_tex", 1, 1, [1, 2, 3, 4]);
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            TextureEditorCoordinator.EvaluateAndDecodePreviewAsync(
+                tex,
+                hasExistingBitmap: false,
+                previousFingerprint: null,
+                decodeAsync: null,
+                cancellationToken: TestContext.Current.CancellationToken));
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        int decodeCalls = 0;
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            TextureEditorCoordinator.EvaluateAndDecodePreviewAsync(
+                tex,
+                hasExistingBitmap: false,
+                previousFingerprint: null,
+                decodeAsync: (_, _) =>
+                {
+                    decodeCalls++;
+                    return Task.FromResult<Bitmap>(null);
+                },
+                cancellationToken: cts.Token));
+
+        Assert.Equal(0, decodeCalls);
+    }
+
+    [Fact]
+    public void ComputeTexturePixelFingerprint_NullNative_ReturnsDeterministicSha256()
+    {
+        byte[] fp1 = TextureEditorCoordinator.ComputeTexturePixelFingerprint(null);
+        byte[] fp2 = TextureEditorCoordinator.ComputeTexturePixelFingerprint(null);
+
+        Assert.Equal(32, fp1.Length);
+        Assert.Equal(fp1, fp2);
+    }
+
+    [Fact]
+    public void ResolveImageFormat_MapsAllSupportedExtensionsCaseInsensitively_IncludingTurkishCulture()
+    {
+        var previousCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR");
+
+            Assert.Equal(ImageFormat.Png, TextureEditorCoordinator.ResolveImageFormat(".png"));
+            Assert.Equal(ImageFormat.Png, TextureEditorCoordinator.ResolveImageFormat(".PNG"));
+            Assert.Equal(ImageFormat.Bmp, TextureEditorCoordinator.ResolveImageFormat(".bmp"));
+            Assert.Equal(ImageFormat.Gif, TextureEditorCoordinator.ResolveImageFormat(".GIF"));
+            Assert.Equal(ImageFormat.Jpeg, TextureEditorCoordinator.ResolveImageFormat(".jpg"));
+            Assert.Equal(ImageFormat.Jpeg, TextureEditorCoordinator.ResolveImageFormat(".JPEG"));
+            Assert.Equal(ImageFormat.Tiff, TextureEditorCoordinator.ResolveImageFormat(".tiff"));
+            Assert.Equal(ImageFormat.Tiff, TextureEditorCoordinator.ResolveImageFormat(".TIFF"));
+
+            Assert.Null(TextureEditorCoordinator.ResolveImageFormat(".txd"));
+            Assert.Null(TextureEditorCoordinator.ResolveImageFormat(".rwtex"));
+            Assert.Null(TextureEditorCoordinator.ResolveImageFormat(".webp"));
+            Assert.Null(TextureEditorCoordinator.ResolveImageFormat(""));
+            Assert.Null(TextureEditorCoordinator.ResolveImageFormat(null));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previousCulture;
+        }
+    }
+
+    [Fact]
+    public void CaptureTextureExportPayload_ViaAssetSource_HandlesTxdRwtexUnsupportedAndMissingNative()
+    {
+        var native = CreatePcRgbaTexture("src_tex", 1, 1, [11, 22, 33, 44]);
+        byte[] expectedRwtex = native.GetBytes(native.renderWareVersion);
+        var source = new FakeTextureAssetSource
+        {
+            Native = native,
+            Endianness = Endianness.Big,
+            SerializedBytes = [0xAA, 0xBB, 0xCC]
+        };
+
+        byte[] txd = TextureEditorCoordinator.CaptureTextureExportPayload(source, ".TXD");
+        Assert.Equal([0xAA, 0xBB, 0xCC], txd);
+        Assert.Equal(Endianness.Big, source.LastSerializeEndianness);
+
+        byte[] rwtex = TextureEditorCoordinator.CaptureTextureExportPayload(source, ".RWTEX");
+        Assert.Equal(expectedRwtex, rwtex);
+
+        Assert.Null(TextureEditorCoordinator.CaptureTextureExportPayload(source, ".png"));
+
+        source.Native = null;
+        Assert.Throws<InvalidDataException>(() =>
+            TextureEditorCoordinator.CaptureTextureExportPayload(source, ".rwtex"));
+    }
+
+    [Fact]
+    public async Task RunTextureExportAsync_WritesSerializedPayloadToFile()
+    {
+        string tempFile = Path.Combine(Path.GetTempPath(), "ip_tex_coord_txd_" + Guid.NewGuid().ToString("N") + ".txd");
+        byte[] expected = [0x16, 0x00, 0x00, 0x00, 0xDE, 0xAD, 0xBE, 0xEF];
+        try
+        {
+            using var coordinator = new AsyncProgressCoordinator(new FakeProgressHost());
+            AsyncProgressResult<bool> result = await TextureEditorCoordinator.RunTextureExportAsync(
+                coordinator,
+                "payload_tex",
+                tempFile,
+                serializedPayload: expected,
+                bitmapCopy: null,
+                imageFormat: null,
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.True(result.Succeeded);
+            Assert.True(File.Exists(tempFile));
+            Assert.Equal(expected, await File.ReadAllBytesAsync(tempFile, TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            if (File.Exists(tempFile))
+                File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public async Task RunTextureExportAsync_WhenBitmapCopyAndSnapshotAreNull_ReportsError()
+    {
+        string tempFile = Path.Combine(Path.GetTempPath(), "ip_tex_coord_null_" + Guid.NewGuid().ToString("N") + ".png");
+        Exception capturedError = null;
+
+        using var coordinator = new AsyncProgressCoordinator(new FakeProgressHost());
+        AsyncProgressResult<bool> result = await TextureEditorCoordinator.RunTextureExportAsync(
+            coordinator,
+            "missing_tex",
+            tempFile,
+            serializedPayload: null,
+            bitmapCopy: null,
+            imageFormat: ImageFormat.Png,
+            nativeSnapshot: null,
+            onError: ex => capturedError = ex,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(result.Succeeded);
+        Assert.IsType<InvalidDataException>(capturedError);
+        Assert.False(File.Exists(tempFile));
+    }
+
+    [Fact]
+    public async Task RunTextureExportAsync_WhenBitmapCopyIsNull_InvokesOnDemandDecoderWithIsolatedSnapshot()
+    {
+        byte[] originalPixels = [0x12, 0x34, 0x56, 0x78];
+        var liveTexture = CreatePcRgbaTexture("ondemand_null_bmp", 1, 1, (byte[])originalPixels.Clone());
+        TextureNative_0015 snapshot = TextureEditorCoordinator.CaptureTextureNativeSnapshot(liveTexture);
+
+        // Mutate live texture before background export runs.
+        Array.Fill(liveTexture.textureNativeStruct.mipMaps[0].data, (byte)0x00);
+
+        byte[] observedPixels = null;
+        Exception capturedError = null;
+        using var coordinator = new AsyncProgressCoordinator(new FakeProgressHost());
+        AsyncProgressResult<bool> result = await TextureEditorCoordinator.RunTextureExportAsync(
+            coordinator,
+            "ondemand_null_bmp",
+            Path.Combine(Path.GetTempPath(), "ip_tex_coord_unused_" + Guid.NewGuid().ToString("N") + ".png"),
+            serializedPayload: null,
+            bitmapCopy: null,
+            imageFormat: ImageFormat.Png,
+            nativeSnapshot: snapshot,
+            decodeAsync: (tex, _) =>
+            {
+                observedPixels = (byte[])tex.textureNativeStruct.mipMaps[0].data.Clone();
+                return Task.FromResult<Bitmap>(null);
+            },
+            onError: ex => capturedError = ex,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(originalPixels, observedPixels);
+        Assert.False(result.Succeeded);
+        Assert.IsType<InvalidDataException>(capturedError);
+    }
+
+    [Fact]
+    public async Task RunTextureExportAsync_WhenBitmapCopyIsNull_DecodesFromSnapshotSavesAndDisposesBitmap()
+    {
+        string tempFile = Path.Combine(Path.GetTempPath(), "ip_tex_coord_ondemand_" + Guid.NewGuid().ToString("N") + ".png");
+        byte[] originalPixels = [0xAA, 0xBB, 0xCC, 0xDD];
+        var liveTexture = CreatePcRgbaTexture("ondemand_ok", 1, 1, (byte[])originalPixels.Clone());
+        TextureNative_0015 snapshot = TextureEditorCoordinator.CaptureTextureNativeSnapshot(liveTexture);
+
+        // Mutate live texture after snapshot capture.
+        Array.Fill(liveTexture.textureNativeStruct.mipMaps[0].data, (byte)0x00);
+
+        Bitmap decodedBitmap = null;
+        byte[] observedPixels = null;
+        try
+        {
+            using var coordinator = new AsyncProgressCoordinator(new FakeProgressHost());
+            AsyncProgressResult<bool> result = await TextureEditorCoordinator.RunTextureExportAsync(
+                coordinator,
+                "ondemand_ok",
+                tempFile,
+                serializedPayload: null,
+                bitmapCopy: null,
+                imageFormat: ImageFormat.Png,
+                nativeSnapshot: snapshot,
+                decodeAsync: (tex, _) =>
+                {
+                    observedPixels = (byte[])tex.textureNativeStruct.mipMaps[0].data.Clone();
+                    decodedBitmap = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+                    return Task.FromResult(decodedBitmap);
+                },
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.True(result.Succeeded);
+            Assert.Equal(originalPixels, observedPixels);
+            Assert.True(File.Exists(tempFile));
+            Assert.NotNull(decodedBitmap);
+            Assert.Throws<ArgumentException>(() => _ = decodedBitmap.Width);
+        }
+        finally
+        {
+            if (File.Exists(tempFile))
+                File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public async Task RunTextureExportAsync_DisposesOnDemandDecodedBitmapWhenSaveFails()
+    {
+        string existingDirectory = Path.Combine(Path.GetTempPath(), "ip_tex_coord_dir_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(existingDirectory);
+        var snapshot = TextureEditorCoordinator.CaptureTextureNativeSnapshot(
+            CreatePcRgbaTexture("ondemand_err", 1, 1, [1, 2, 3, 4]));
+
+        Bitmap decodedBitmap = null;
+        Exception capturedError = null;
+        try
+        {
+            using var coordinator = new AsyncProgressCoordinator(new FakeProgressHost());
+            AsyncProgressResult<bool> result = await TextureEditorCoordinator.RunTextureExportAsync(
+                coordinator,
+                "ondemand_err",
+                existingDirectory,
+                serializedPayload: null,
+                bitmapCopy: null,
+                imageFormat: ImageFormat.Png,
+                nativeSnapshot: snapshot,
+                decodeAsync: (_, _) =>
+                {
+                    decodedBitmap = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+                    return Task.FromResult(decodedBitmap);
+                },
+                onError: ex => capturedError = ex,
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.False(result.Succeeded);
+            Assert.NotNull(capturedError);
+            Assert.NotNull(decodedBitmap);
+            Assert.Throws<ArgumentException>(() => _ = decodedBitmap.Width);
+        }
+        finally
+        {
+            if (Directory.Exists(existingDirectory))
+                Directory.Delete(existingDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ImportTextureAsync_RwtexPath_WrapsInTextureDictionary_AndAppliesScoobyFixConditionally()
+    {
+        var native = CreatePcRgbaTexture("imported_rwtex", 1, 1, [0x11, 0x22, 0x33, 0x44]);
+        byte[] rawRwtex = native.GetBytes(new RWVersion(3, 5, 0, 0));
+        var reportedProgress = new List<OperationProgress>();
+        var progress = new SynchronousProgress<OperationProgress>(reportedProgress.Add);
+
+        int scoobyCalls = 0;
+        byte[] nonScooby = await TextureEditorCoordinator.ImportTextureAsync(
+            filePath: @"C:\textures\wall.RWTEX",
+            game: GameVersion.BFBB,
+            platform: Platform.GameCube,
+            flip: false,
+            mipmaps: false,
+            compress: false,
+            transFix: false,
+            isScooby: false,
+            progress: progress,
+            cancellationToken: TestContext.Current.CancellationToken,
+            readFileBytesAsync: (path, _) =>
+            {
+                Assert.Equal(@"C:\textures\wall.RWTEX", path);
+                return Task.FromResult(rawRwtex);
+            },
+            fixForScooby: data =>
+            {
+                scoobyCalls++;
+                return data;
+            });
+
+        Assert.Equal(0, scoobyCalls);
+        Assert.NotEmpty(reportedProgress);
+        RWSection[] sections = ReadFileMethods.ReadRenderWareFile(nonScooby);
+        var dictionary = Assert.IsType<TextureDictionary_0016>(Assert.Single(sections));
+        var parsedNative = Assert.Single(dictionary.textureNativeList);
+        Assert.Equal("imported_rwtex", parsedNative.textureNativeStruct.textureName);
+        Assert.Equal([0x11, 0x22, 0x33, 0x44], parsedNative.textureNativeStruct.mipMaps[0].data);
+
+        byte[] scoobyMarker = [0x99, 0x88, 0x77];
+        byte[] scoobyResult = await TextureEditorCoordinator.ImportTextureAsync(
+            filePath: @"C:\textures\scooby_wall.rwtex",
+            game: GameVersion.N100F,
+            platform: Platform.GameCube,
+            flip: false,
+            mipmaps: false,
+            compress: false,
+            transFix: false,
+            isScooby: true,
+            cancellationToken: TestContext.Current.CancellationToken,
+            readFileBytesAsync: (_, _) => Task.FromResult(rawRwtex),
+            fixForScooby: data =>
+            {
+                scoobyCalls++;
+                Assert.NotNull(data);
+                Assert.NotEmpty(data);
+                return scoobyMarker;
+            });
+
+        Assert.Equal(1, scoobyCalls);
+        Assert.Equal(scoobyMarker, scoobyResult);
+    }
+
+    [Fact]
+    public async Task ImportTextureAsync_BitmapPath_ForwardsOptionsAndAppliesScoobyFix()
+    {
+        GameVersion observedGame = default;
+        Platform observedPlatform = default;
+        string observedPath = null;
+        bool observedFlip = false;
+        bool observedMipmaps = false;
+        bool observedCompress = false;
+        bool observedTransFix = false;
+        int scoobyCalls = 0;
+
+        byte[] convertedBytes = [0x01, 0x02, 0x03];
+        byte[] fixedBytes = [0x01, 0x02, 0x03, 0xFF];
+
+        byte[] result = await TextureEditorCoordinator.ImportTextureAsync(
+            filePath: @"C:\textures\hero.png",
+            game: GameVersion.N100F,
+            platform: Platform.PlayStation2,
+            flip: true,
+            mipmaps: true,
+            compress: false,
+            transFix: true,
+            isScooby: true,
+            cancellationToken: TestContext.Current.CancellationToken,
+            importBitmapAsync: (g, p, path, flip, mipmaps, compress, transFix, _, _) =>
+            {
+                observedGame = g;
+                observedPlatform = p;
+                observedPath = path;
+                observedFlip = flip;
+                observedMipmaps = mipmaps;
+                observedCompress = compress;
+                observedTransFix = transFix;
+                return Task.FromResult(convertedBytes);
+            },
+            fixForScooby: data =>
+            {
+                scoobyCalls++;
+                Assert.Equal(convertedBytes, data);
+                return fixedBytes;
+            });
+
+        Assert.Equal(GameVersion.N100F, observedGame);
+        Assert.Equal(Platform.PlayStation2, observedPlatform);
+        Assert.Equal(@"C:\textures\hero.png", observedPath);
+        Assert.True(observedFlip);
+        Assert.True(observedMipmaps);
+        Assert.False(observedCompress);
+        Assert.True(observedTransFix);
+        Assert.Equal(1, scoobyCalls);
+        Assert.Equal(fixedBytes, result);
+    }
+
+    [Fact]
+    public async Task ImportTextureAsync_ValidatesFilePathAndHonorsCancellation()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            TextureEditorCoordinator.ImportTextureAsync(
+                filePath: "   ",
+                game: GameVersion.BFBB,
+                platform: Platform.GameCube,
+                flip: false,
+                mipmaps: false,
+                compress: false,
+                transFix: false,
+                isScooby: false,
+                cancellationToken: TestContext.Current.CancellationToken));
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            TextureEditorCoordinator.ImportTextureAsync(
+                filePath: @"C:\textures\wall.rwtex",
+                game: GameVersion.BFBB,
+                platform: Platform.GameCube,
+                flip: false,
+                mipmaps: false,
+                compress: false,
+                transFix: false,
+                isScooby: false,
+                cancellationToken: cts.Token));
+    }
+
+    private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
+    }
+
+    private static TextureNative_0015 CreatePcRgbaTexture(string name, short width, short height, byte[] rgba)
+    {
+        var raw = new TextureNative_0015
+        {
+            textureNativeStruct = new TextureNativeStruct_0001
+            {
+                platformType = TexturePlatformID.PCD3D8,
+                textureName = name,
+                alphaName = string.Empty,
+                width = width,
+                height = height,
+                bitDepth = 32,
+                mipMapCount = 1,
+                type = 4,
+                compression = 0,
+                rasterFormatFlags = TextureRasterFormat.RASTER_C8888,
+                hasAlpha = true,
+                mipMaps = [new MipMapEntry(rgba.Length, rgba)],
+            },
+            textureNativeExtension = new Extension_0003()
+        };
+        return new TextureNative_0015(raw.GetBytes(new RWVersion(3, 5, 0, 0)));
+    }
+}

@@ -220,10 +220,10 @@ public class AssetEditorAndToolHardeningTests
     }
 
     [Fact]
-    public void InternalTextureEditor_ComputeTexturePixelFingerprint_IgnoresMetadataAndDetectsPixelChanges()
+    public void TextureEditorCoordinator_ComputeTexturePixelFingerprint_IgnoresMetadataAndDetectsPixelChanges()
     {
         var tex = CreatePcRgbaTexture("meta_a", 2, 2, new byte[16]);
-        byte[] fp1 = InternalTextureEditor.ComputeTexturePixelFingerprint(tex);
+        byte[] fp1 = TextureEditorCoordinator.ComputeTexturePixelFingerprint(tex);
 
         // Metadata-only edits should not change the pixel fingerprint.
         tex.textureNativeStruct.textureName = "meta_b";
@@ -231,13 +231,13 @@ public class AssetEditorAndToolHardeningTests
         tex.textureNativeStruct.filterMode = TextureFilterMode.FILTERLINEAR;
         tex.textureNativeStruct.addressModeU = TextureAddressMode.TEXTUREADDRESSCLAMP;
         tex.textureNativeStruct.addressModeV = TextureAddressMode.TEXTUREADDRESSMIRROR;
-        byte[] fp2 = InternalTextureEditor.ComputeTexturePixelFingerprint(tex);
+        byte[] fp2 = TextureEditorCoordinator.ComputeTexturePixelFingerprint(tex);
 
         Assert.Equal(fp1, fp2);
 
         // Pixel data edit must change the fingerprint.
         tex.textureNativeStruct.mipMaps[0].data[0] = 0x7F;
-        byte[] fp3 = InternalTextureEditor.ComputeTexturePixelFingerprint(tex);
+        byte[] fp3 = TextureEditorCoordinator.ComputeTexturePixelFingerprint(tex);
 
         Assert.NotEqual(fp1, fp3);
     }
