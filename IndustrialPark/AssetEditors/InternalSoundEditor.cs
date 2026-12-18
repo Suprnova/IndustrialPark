@@ -108,7 +108,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonImportRaw_Click(object sender, EventArgs e)
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             using OpenFileDialog openFileDialog = new OpenFileDialog()
@@ -116,7 +116,10 @@ namespace IndustrialPark.ArchiveEditors
                 Title = "Select your audio file (GameCube DSP, GameCube FSB3, XBOX PCM, PS2 VAG)"
             };
 
-            if (openFileDialog.ShowDialog() != DialogResult.OK)
+            if (openFileDialog.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            if (Lifecycle.IsClosed || IsDisposed)
                 return;
 
             string fileName = openFileDialog.FileName;
@@ -134,7 +137,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonExportRaw_Click(object sender, EventArgs e)
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             var platform = archiveEditor.archive.Platform;
@@ -144,7 +147,10 @@ namespace IndustrialPark.ArchiveEditors
                 Filter = "All files|*"
             };
 
-            if (saveFileDialog.ShowDialog() != DialogResult.OK)
+            if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            if (Lifecycle.IsClosed || IsDisposed)
                 return;
 
             string fileName = saveFileDialog.FileName;
@@ -169,7 +175,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonExport_Click(object sender, EventArgs e)
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             using SaveFileDialog saveFileDialog = new SaveFileDialog()
@@ -178,10 +184,16 @@ namespace IndustrialPark.ArchiveEditors
                 Filter = "WAV files|*.wav"
             };
 
-            if (saveFileDialog.ShowDialog() != DialogResult.OK)
+            if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            if (Lifecycle.IsClosed || IsDisposed)
                 return;
 
             if (!SoundService.ConfirmVgmstreamToolsOnUiThread())
+                return;
+
+            if (Lifecycle.IsClosed || IsDisposed)
                 return;
 
             string outputPath = saveFileDialog.FileName;
@@ -212,10 +224,13 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonGenerateJawData_Click(object sender, EventArgs e)
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             if (!SoundService.ConfirmVgmstreamToolsOnUiThread(includeFfmpeg: true))
+                return;
+
+            if (Lifecycle.IsClosed || IsDisposed)
                 return;
 
             Action<Exception> showJawError = ex =>
@@ -250,7 +265,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonImportJawData_Click(object sender, EventArgs e)
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             using OpenFileDialog openFileDialog = new OpenFileDialog()
@@ -258,7 +273,10 @@ namespace IndustrialPark.ArchiveEditors
                 Title = "Select your JAW data file"
             };
 
-            if (openFileDialog.ShowDialog() != DialogResult.OK)
+            if (openFileDialog.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            if (Lifecycle.IsClosed || IsDisposed)
                 return;
 
             string fileName = openFileDialog.FileName;
@@ -289,10 +307,13 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonPlay_Click(object sender, EventArgs e)
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             if (!SoundService.ConfirmVgmstreamToolsOnUiThread())
+                return;
+
+            if (Lifecycle.IsClosed || IsDisposed)
                 return;
 
             uint assetId = asset.assetID;
@@ -329,7 +350,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonImportSound_Click(object sender, EventArgs e)
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             using OpenFileDialog openFileDialog = new OpenFileDialog()
@@ -337,7 +358,10 @@ namespace IndustrialPark.ArchiveEditors
                 Title = "Select your audio file"
             };
 
-            if (openFileDialog.ShowDialog() != DialogResult.OK)
+            if (openFileDialog.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            if (Lifecycle.IsClosed || IsDisposed)
                 return;
 
             var game = archiveEditor.archive.Game;
@@ -349,6 +373,9 @@ namespace IndustrialPark.ArchiveEditors
             int sampleRate = ResolveImportSampleRate(forceSampleRateCheckbox.Checked, samplerateNumeric.Value);
 
             if (!SoundService.ConfirmRequiredEncodeToolsOnUiThread(game, platform, compress))
+                return;
+
+            if (Lifecycle.IsClosed || IsDisposed)
                 return;
 
             importSoundStatusLabel.Text = "Import in progress...";

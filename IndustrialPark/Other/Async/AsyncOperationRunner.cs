@@ -36,6 +36,15 @@ public sealed class AsyncOperationRunner : IDisposable
         }
     }
 
+    internal bool IsDisposed
+    {
+        get
+        {
+            lock (stateLock)
+                return disposed;
+        }
+    }
+
     public bool HasActiveOperation
     {
         get

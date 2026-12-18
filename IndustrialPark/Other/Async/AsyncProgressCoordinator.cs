@@ -73,6 +73,12 @@ public sealed class AsyncProgressCoordinator : IDisposable
         runner.IsRunning ||
         (isExternalBusy?.Invoke() ?? false);
 
+    internal bool IsDisposed => Volatile.Read(ref disposed);
+
+    private bool IsHostOrCoordinatorDisposed => Volatile.Read(ref disposed) || host?.IsDisposed == true;
+
+    private bool IsUnavailable => IsHostOrCoordinatorDisposed || runner.IsDisposed;
+
     public void Cancel()
     {
         runner.Cancel();
@@ -122,9 +128,8 @@ public sealed class AsyncProgressCoordinator : IDisposable
         Action onFinally = null)
     {
         ArgumentNullException.ThrowIfNull(work);
-        ObjectDisposedException.ThrowIf(disposed, this);
 
-        if (host?.IsDisposed == true)
+        if (IsUnavailable)
             return new AsyncProgressResult<T>(Executed: false, Canceled: false, Value: default, Error: null);
 
         if (!TryEnterGate())
@@ -134,10 +139,14 @@ public sealed class AsyncProgressCoordinator : IDisposable
         EventHandler cancelHandler = null;
         CancellationTokenSource linkedCts = null;
         bool hostDisabled = false;
+        bool executed = false;
 
         try
         {
-            if (host != null && !host.IsDisposed)
+            if (IsUnavailable)
+                return new AsyncProgressResult<T>(Executed: false, Canceled: false, Value: default, Error: null);
+
+            if (host != null && !IsHostOrCoordinatorDisposed)
             {
                 host.SetEnabled(false);
                 hostDisabled = true;
@@ -177,22 +186,32 @@ public sealed class AsyncProgressCoordinator : IDisposable
                 }
             }
 
+            if (IsUnavailable)
+                return new AsyncProgressResult<T>(Executed: false, Canceled: false, Value: default, Error: null);
+
             IProgress<OperationProgress> progress = CreateEffectiveProgress(baseProgress, dialog, onProgress);
 
             T result = await runner.RunAsync(work, progress, effectiveToken);
+            executed = true;
 
-            if (host?.IsDisposed != true)
+            if (!IsHostOrCoordinatorDisposed)
                 onSuccess?.Invoke(result);
 
             return new AsyncProgressResult<T>(Executed: true, Canceled: false, Value: result, Error: null);
         }
+        catch (ObjectDisposedException) when (IsUnavailable)
+        {
+            return new AsyncProgressResult<T>(Executed: false, Canceled: false, Value: default, Error: null);
+        }
         catch (OperationCanceledException)
         {
+            executed = true;
             return new AsyncProgressResult<T>(Executed: true, Canceled: true, Value: default, Error: null);
         }
         catch (Exception ex)
         {
-            if (host?.IsDisposed != true)
+            executed = true;
+            if (!IsHostOrCoordinatorDisposed)
                 onError?.Invoke(ex);
 
             return new AsyncProgressResult<T>(Executed: true, Canceled: false, Value: default, Error: ex);
@@ -219,10 +238,10 @@ public sealed class AsyncProgressCoordinator : IDisposable
 
             Volatile.Write(ref activeGate, 0);
 
-            if (hostDisabled && host != null && !host.IsDisposed)
+            if (hostDisabled && host != null && !IsHostOrCoordinatorDisposed)
                 host.SetEnabled(true);
 
-            if (host?.IsDisposed != true)
+            if (executed && !IsHostOrCoordinatorDisposed)
                 onFinally?.Invoke();
         }
     }
@@ -243,7 +262,7 @@ public sealed class AsyncProgressCoordinator : IDisposable
             if (dialog != null && !dialog.IsDisposed)
                 baseProgress?.Report(report);
 
-            if (host?.IsDisposed != true)
+            if (!IsHostOrCoordinatorDisposed)
                 onProgress(report);
         }
 
@@ -262,10 +281,10 @@ public sealed class AsyncProgressCoordinator : IDisposable
 
     public void Dispose()
     {
-        if (disposed)
+        if (Volatile.Read(ref disposed))
             return;
 
-        disposed = true;
+        Volatile.Write(ref disposed, true);
         if (ownsRunner)
             runner.Dispose();
     }

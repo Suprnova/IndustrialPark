@@ -273,12 +273,15 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonImport_Click(object sender, EventArgs e)
         {
+            if (Lifecycle.IsClosed || IsDisposed)
+                return;
+
             await ModelExportAndCollisionCoordinator.RunGuardedModelImportAsync(
                 isBusy: () => progressCoordinator.IsRunning,
                 setBusy: busy =>
                 {
                     modelImportInProgress = busy;
-                    if (!IsDisposed)
+                    if (!Lifecycle.IsClosed && !IsDisposed)
                         Enabled = !busy;
                 },
                 acquireModelAsync: () => ImportModel.GetSingleModelAsync(archiveEditor.archive.Game, archiveEditor.archive.Platform, asset.assetType, this),
@@ -291,17 +294,17 @@ namespace IndustrialPark.ArchiveEditors
                     SetupCollButton();
                 },
                 onError: ex => MessageBox.Show($"Unable to import model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
-                isDisposed: () => IsDisposed);
+                isDisposed: () => Lifecycle.IsClosed || IsDisposed);
         }
 
         private async void buttonExport_Click(object sender, EventArgs e)
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             (bool ok, ExportFormatDescription format, string textureExtension) = ChooseTarget.GetTarget();
 
-            if (!ok)
+            if (!ok || Lifecycle.IsClosed || IsDisposed)
                 return;
 
             using SaveFileDialog a = new SaveFileDialog()
@@ -310,7 +313,10 @@ namespace IndustrialPark.ArchiveEditors
                 Filter = ModelExportAndCollisionCoordinator.BuildExportDialogFilter(format),
             };
 
-            if (a.ShowDialog() != DialogResult.OK)
+            if (a.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            if (Lifecycle.IsClosed || IsDisposed)
                 return;
 
             string fileName = a.FileName;
@@ -394,7 +400,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buildCollTreeButton_Click(object sender, EventArgs e)
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             byte[] originalData = asset.Data?.ToArray();
@@ -456,7 +462,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonImportColl_Click(object sender, EventArgs e)
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             using OpenFileDialog openFile = new OpenFileDialog()
@@ -464,7 +470,10 @@ namespace IndustrialPark.ArchiveEditors
                 Filter = GetImportFilter(),
             };
 
-            if (openFile.ShowDialog() != DialogResult.OK)
+            if (openFile.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            if (Lifecycle.IsClosed || IsDisposed)
                 return;
 
             string fileName = openFile.FileName;

@@ -213,7 +213,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonExport_Click(object sender, EventArgs e)
         {
-            if (importCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || importCoordinator.IsRunning)
                 return;
 
             using SaveFileDialog a = new SaveFileDialog()
@@ -230,7 +230,10 @@ namespace IndustrialPark.ArchiveEditors
 
                 FileName = Path.ChangeExtension(asset.assetName, ".png")
             };
-            if (a.ShowDialog() != DialogResult.OK)
+            if (a.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            if (Lifecycle.IsClosed || IsDisposed)
                 return;
 
             string fileName = a.FileName;
@@ -295,7 +298,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonImport_Click(object sender, EventArgs e)
         {
-            if (importCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || importCoordinator.IsRunning)
                 return;
 
             using OpenFileDialog a = new OpenFileDialog()
@@ -304,6 +307,9 @@ namespace IndustrialPark.ArchiveEditors
             };
 
             if (a.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            if (Lifecycle.IsClosed || IsDisposed)
                 return;
 
             string filePath = a.FileName;

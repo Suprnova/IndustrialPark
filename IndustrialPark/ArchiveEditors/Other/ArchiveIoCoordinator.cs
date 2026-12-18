@@ -104,7 +104,9 @@ public sealed class ArchiveIoCoordinator : IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(work);
-        ObjectDisposedException.ThrowIf(disposed, this);
+
+        if (IsUnavailable)
+            return new ArchiveIoOutcome<T>(Executed: false, Canceled: false, Result: default, Error: null);
 
         if (runner.IsRunning || (isExternalBusy?.Invoke() ?? false) || Interlocked.CompareExchange(ref activeGate, 1, 0) != 0)
             return new ArchiveIoOutcome<T>(Executed: false, Canceled: false, Result: default, Error: null);
@@ -115,6 +117,9 @@ public sealed class ArchiveIoCoordinator : IDisposable
 
         try
         {
+            if (IsUnavailable)
+                return new ArchiveIoOutcome<T>(Executed: false, Canceled: false, Result: default, Error: null);
+
             setUiInteractive?.Invoke(false);
             uiDisabled = true;
 
@@ -130,8 +135,15 @@ public sealed class ArchiveIoCoordinator : IDisposable
                 }
             }
 
+            if (IsUnavailable)
+                return new ArchiveIoOutcome<T>(Executed: false, Canceled: false, Result: default, Error: null);
+
             T result = await runner.RunAsync(work, progressSession?.Progress, cancellationToken);
             return new ArchiveIoOutcome<T>(Executed: true, Canceled: false, Result: result, Error: null);
+        }
+        catch (ObjectDisposedException) when (IsUnavailable)
+        {
+            return new ArchiveIoOutcome<T>(Executed: false, Canceled: false, Result: default, Error: null);
         }
         catch (OperationCanceledException)
         {
@@ -160,7 +172,7 @@ public sealed class ArchiveIoCoordinator : IDisposable
 
             Volatile.Write(ref activeGate, 0);
 
-            if (uiDisabled)
+            if (uiDisabled && !Volatile.Read(ref disposed))
                 setUiInteractive?.Invoke(true);
         }
     }
@@ -230,12 +242,14 @@ public sealed class ArchiveIoCoordinator : IDisposable
         string statusPrefix = null) =>
         new OperationProgressBarAdapter(progress, cancellationToken, statusPrefix);
 
+    private bool IsUnavailable => Volatile.Read(ref disposed) || runner.IsDisposed;
+
     public void Dispose()
     {
-        if (disposed)
+        if (Volatile.Read(ref disposed))
             return;
 
-        disposed = true;
+        Volatile.Write(ref disposed, true);
         if (ownsRunner)
             runner.Dispose();
     }

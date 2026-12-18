@@ -554,9 +554,21 @@ public class WinFormsLifecycleAndThreadingTests
         Assert.Equal(1, trackedDisposable.DisposeCount);
         Assert.Equal(1, callbackCount);
 
-        // Disposed coordinator/runner reject new work.
-        await Assert.ThrowsAsync<ObjectDisposedException>(() =>
-            coordinator.RunAsync("After close", (_, _) => Task.CompletedTask, cancellationToken: TestContext.Current.CancellationToken));
+        // Disposed coordinator returns unexecuted without throwing; low-level runner still throws ObjectDisposedException.
+        bool postCloseWorkInvoked = false;
+        AsyncProgressResult<bool> postCloseResult = await coordinator.RunAsync(
+            "After close",
+            (_, _) =>
+            {
+                postCloseWorkInvoked = true;
+                return Task.CompletedTask;
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.False(postCloseResult.Executed);
+        Assert.False(postCloseResult.Canceled);
+        Assert.Null(postCloseResult.Error);
+        Assert.False(postCloseWorkInvoked);
+
         await Assert.ThrowsAsync<ObjectDisposedException>(() =>
             runner.RunAsync((_, _) => Task.CompletedTask, cancellationToken: TestContext.Current.CancellationToken));
     }

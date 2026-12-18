@@ -169,7 +169,7 @@ public partial class InternalAssetEditor : InternalEditor
         AddRow();
         AddTool("Generate JSPInfo", async (s, e) =>
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             Action<Exception> showError = ex =>
@@ -277,11 +277,14 @@ public partial class InternalAssetEditor : InternalEditor
         AddRow();
         AddTool("Export All", async (_, _) =>
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             using var openFolder = new FolderBrowserDialog();
-            if (openFolder.ShowDialog() != DialogResult.OK)
+            if (openFolder.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            if (Lifecycle.IsClosed || IsDisposed)
                 return;
 
             var currentAsset = GetCurrentAsset<AssetCSN>();
@@ -329,7 +332,7 @@ public partial class InternalAssetEditor : InternalEditor
 
         AddTool("Import", async (_, _) =>
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             using OpenFileDialog openFile = new OpenFileDialog
@@ -337,7 +340,10 @@ public partial class InternalAssetEditor : InternalEditor
                 Filter = "OBJ Files|*.obj|All files|*.*",
             };
 
-            if (openFile.ShowDialog() != DialogResult.OK)
+            if (openFile.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            if (Lifecycle.IsClosed || IsDisposed)
                 return;
 
             var currentHost = assetHost;
@@ -365,7 +371,7 @@ public partial class InternalAssetEditor : InternalEditor
 
         AddTool("Export", async (_, _) =>
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             var currentHost = assetHost;
@@ -376,7 +382,10 @@ public partial class InternalAssetEditor : InternalEditor
                 FileName = assetName
             };
 
-            if (saveFile.ShowDialog() != DialogResult.OK)
+            if (saveFile.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            if (Lifecycle.IsClosed || IsDisposed)
                 return;
 
             WireframeExportSnapshot snapshot;

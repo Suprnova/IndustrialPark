@@ -251,4 +251,158 @@ public class AsyncProgressCoordinatorTests
         Assert.False(factory.LastDialog.Closed);
         Assert.True(factory.LastDialog.Disposed);
     }
+
+    private sealed class CallbackDialogFactory(Func<string, bool, IProgressDialog> onCreate) : IProgressDialogFactory
+    {
+        public IProgressDialog Create(string title, bool cancellable) => onCreate(title, cancellable);
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenPreDisposed_ReturnsUnexecutedWithoutInvokingWorkOrCallbacks()
+    {
+        var host = new FakeHost();
+        var factory = new FakeDialogFactory();
+        bool workCalled = false;
+        bool successCalled = false;
+        bool errorCalled = false;
+        bool finallyCalled = false;
+
+        var coordinator = new AsyncProgressCoordinator(host, factory);
+        coordinator.Dispose();
+
+        AsyncProgressResult<string> result = await coordinator.RunAsync(
+            "After Dispose",
+            (_, _) =>
+            {
+                workCalled = true;
+                return Task.FromResult("unexpected");
+            },
+            cancellationToken: TestContext.Current.CancellationToken,
+            onSuccess: _ => successCalled = true,
+            onError: _ => errorCalled = true,
+            onFinally: () => finallyCalled = true);
+
+        Assert.False(result.Executed);
+        Assert.False(result.Canceled);
+        Assert.Null(result.Value);
+        Assert.Null(result.Error);
+        Assert.False(workCalled);
+        Assert.False(successCalled);
+        Assert.False(errorCalled);
+        Assert.False(finallyCalled);
+        Assert.Empty(host.EnabledTransitions);
+        Assert.Null(factory.LastDialog);
+        Assert.False(coordinator.IsRunning);
+    }
+
+    [Fact]
+    public async Task RunAsync_DisposedDuringEntryRace_ReturnsUnexecutedWithoutErrorCallback()
+    {
+        var host = new FakeHost();
+        FakeProgressDialog createdDialog = null;
+        AsyncProgressCoordinator coordinator = null;
+        bool workCalled = false;
+        bool errorCalled = false;
+        bool finallyCalled = false;
+
+        var factory = new CallbackDialogFactory((title, cancellable) =>
+        {
+            createdDialog = new FakeProgressDialog(title, cancellable);
+            coordinator.Dispose();
+            return createdDialog;
+        });
+
+        coordinator = new AsyncProgressCoordinator(host, factory);
+
+        AsyncProgressResult<int> result = await coordinator.RunAsync(
+            "Racing Dispose",
+            (_, _) =>
+            {
+                workCalled = true;
+                return Task.FromResult(1);
+            },
+            cancellationToken: TestContext.Current.CancellationToken,
+            onError: _ => errorCalled = true,
+            onFinally: () => finallyCalled = true);
+
+        Assert.False(result.Executed);
+        Assert.False(result.Canceled);
+        Assert.Equal(0, result.Value);
+        Assert.Null(result.Error);
+        Assert.False(workCalled);
+        Assert.False(errorCalled);
+        Assert.False(finallyCalled);
+        Assert.Equal([false], host.EnabledTransitions);
+        Assert.NotNull(createdDialog);
+        Assert.True(createdDialog.Closed);
+        Assert.True(createdDialog.Disposed);
+        Assert.False(coordinator.IsRunning);
+    }
+
+    [Fact]
+    public async Task RunAsync_SharedRunnerDisposedDuringEntryRace_ReturnsUnexecutedAndRestoresLiveHost()
+    {
+        var host = new FakeHost();
+        using var sharedRunner = new AsyncOperationRunner();
+        FakeProgressDialog createdDialog = null;
+        bool workCalled = false;
+        bool errorCalled = false;
+        bool finallyCalled = false;
+
+        var factory = new CallbackDialogFactory((title, cancellable) =>
+        {
+            createdDialog = new FakeProgressDialog(title, cancellable);
+            sharedRunner.Dispose();
+            return createdDialog;
+        });
+
+        using var coordinator = new AsyncProgressCoordinator(host, factory, sharedRunner: sharedRunner);
+
+        AsyncProgressResult<int> result = await coordinator.RunAsync(
+            "Racing Shared Runner Dispose",
+            (_, _) =>
+            {
+                workCalled = true;
+                return Task.FromResult(1);
+            },
+            cancellationToken: TestContext.Current.CancellationToken,
+            onError: _ => errorCalled = true,
+            onFinally: () => finallyCalled = true);
+
+        Assert.False(result.Executed);
+        Assert.False(result.Canceled);
+        Assert.Null(result.Error);
+        Assert.False(workCalled);
+        Assert.False(errorCalled);
+        Assert.False(finallyCalled);
+        Assert.Equal([false, true], host.EnabledTransitions);
+        Assert.NotNull(createdDialog);
+        Assert.True(createdDialog.Closed);
+        Assert.True(createdDialog.Disposed);
+        Assert.False(coordinator.IsRunning);
+    }
+
+    [Fact]
+    public async Task RunAsync_WorkThrowsObjectDisposedExceptionWhileAlive_StillReportsError()
+    {
+        var host = new FakeHost();
+        Exception capturedError = null;
+        bool finallyCalled = false;
+
+        using var coordinator = new AsyncProgressCoordinator(host);
+
+        AsyncProgressResult<bool> result = await coordinator.RunAsync(
+            "Work Error",
+            (_, _) => Task.FromException(new ObjectDisposedException("InnerStream")),
+            cancellationToken: TestContext.Current.CancellationToken,
+            onError: ex => capturedError = ex,
+            onFinally: () => finallyCalled = true);
+
+        Assert.True(result.Executed);
+        Assert.False(result.Canceled);
+        Assert.IsType<ObjectDisposedException>(result.Error);
+        Assert.Same(result.Error, capturedError);
+        Assert.True(finallyCalled);
+        Assert.Equal([false, true], host.EnabledTransitions);
+    }
 }

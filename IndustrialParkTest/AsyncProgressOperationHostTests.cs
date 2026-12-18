@@ -191,4 +191,136 @@ public class AsyncProgressOperationHostTests
         AsyncOperationOutcome<bool> allowed = await host.RunGuardedAsync(() => Task.CompletedTask);
         Assert.True(allowed.Succeeded);
     }
+
+    [Fact]
+    public async Task RunGuardedAndRunWithProgress_WhenPreDisposed_ReturnUnexecutedWithoutInvokingCallbacks()
+    {
+        var enabledTransitions = new List<bool>();
+        bool progressBarCreated = false;
+        bool guardedWorkCalled = false;
+        bool progressWorkCalled = false;
+
+        var host = new AsyncProgressOperationHost(
+            setUiEnabled: enabled => enabledTransitions.Add(enabled),
+            createProgressBar: (title, cancellable) =>
+            {
+                progressBarCreated = true;
+                return new FakeProgressBar(title, cancellable);
+            });
+        host.Dispose();
+
+        AsyncOperationOutcome<int> guarded = await host.RunGuardedAsync(() =>
+        {
+            guardedWorkCalled = true;
+            return Task.FromResult(7);
+        });
+        AsyncOperationOutcome<string> withProgress = await host.RunWithProgressAsync(
+            "Disposed Op",
+            (_, _) =>
+            {
+                progressWorkCalled = true;
+                return Task.FromResult("nope");
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(guarded.Executed);
+        Assert.False(guarded.Canceled);
+        Assert.Equal(0, guarded.Result);
+        Assert.Null(guarded.Error);
+        Assert.False(guardedWorkCalled);
+
+        Assert.False(withProgress.Executed);
+        Assert.False(withProgress.Canceled);
+        Assert.Null(withProgress.Result);
+        Assert.Null(withProgress.Error);
+        Assert.False(progressWorkCalled);
+
+        Assert.Empty(enabledTransitions);
+        Assert.False(progressBarCreated);
+        Assert.False(host.IsRunning);
+    }
+
+    [Fact]
+    public async Task RunWithProgressAsync_DisposedDuringEntryRace_ReturnsUnexecutedAndSkipsReEnable()
+    {
+        var enabledTransitions = new List<bool>();
+        FakeProgressBar createdBar = null;
+        AsyncProgressOperationHost host = null;
+        bool workCalled = false;
+
+        host = new AsyncProgressOperationHost(
+            setUiEnabled: enabled => enabledTransitions.Add(enabled),
+            createProgressBar: (title, cancellable) =>
+            {
+                createdBar = new FakeProgressBar(title, cancellable);
+                host.Dispose();
+                return createdBar;
+            });
+
+        AsyncOperationOutcome<int> outcome = await host.RunWithProgressAsync(
+            "Racing Dispose",
+            (_, _) =>
+            {
+                workCalled = true;
+                return Task.FromResult(1);
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(outcome.Executed);
+        Assert.False(outcome.Canceled);
+        Assert.Null(outcome.Error);
+        Assert.False(workCalled);
+        Assert.Equal([false], enabledTransitions);
+        Assert.NotNull(createdBar);
+        Assert.True(createdBar.Closed);
+        Assert.True(createdBar.Disposed);
+        Assert.False(host.IsRunning);
+    }
+
+    [Fact]
+    public async Task RunWithProgressAsync_DisposedMidRun_CallbackProgressHostSkipsReEnable()
+    {
+        var enabledTransitions = new List<bool>();
+        AsyncProgressOperationHost host = null;
+
+        host = new AsyncProgressOperationHost(
+            setUiEnabled: enabled => enabledTransitions.Add(enabled),
+            createProgressBar: (title, cancellable) => new FakeProgressBar(title, cancellable));
+
+        AsyncOperationOutcome<string> outcome = await host.RunWithProgressAsync(
+            "Dispose Mid-Run",
+            (_, _) =>
+            {
+                host.Dispose();
+                return Task.FromResult("done");
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(outcome.Executed);
+        Assert.Null(outcome.Error);
+        Assert.Equal([false], enabledTransitions);
+        Assert.False(host.IsRunning);
+    }
+
+    [Fact]
+    public async Task RunGuardedAsync_DisposedMidRun_SkipsReEnable()
+    {
+        var enabledTransitions = new List<bool>();
+        AsyncProgressOperationHost host = null;
+
+        host = new AsyncProgressOperationHost(
+            setUiEnabled: enabled => enabledTransitions.Add(enabled));
+
+        AsyncOperationOutcome<int> outcome = await host.RunGuardedAsync(() =>
+        {
+            host.Dispose();
+            return Task.FromResult(99);
+        });
+
+        Assert.True(outcome.Executed);
+        Assert.Equal(99, outcome.Result);
+        Assert.Null(outcome.Error);
+        Assert.Equal([false], enabledTransitions);
+        Assert.False(host.IsRunning);
+    }
 }
