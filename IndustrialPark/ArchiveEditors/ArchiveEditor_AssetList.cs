@@ -79,7 +79,7 @@ public partial class ArchiveEditor
 
                 IEnumerable<AssetHost> selectedToApply = selectionSet ?? Enumerable.Empty<AssetHost>();
                 selectionManager.SetSelected(selectedToApply);
-                Program.EditorManager.OpenAutoDockedEditors(selectedToApply, this);
+                Program.EditorManager?.OpenAutoDockedEditors(selectedToApply, this);
             }
         }
         finally

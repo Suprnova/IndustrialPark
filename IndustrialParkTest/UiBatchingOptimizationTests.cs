@@ -286,8 +286,10 @@ public class UiBatchingOptimizationTests
             const int placementCount = 100;
 
             var previousManager = Program.ArchiveManager;
+            bool previousAlwaysListAllAssets = ArchiveEditor.AlwaysListAllAssets;
             var manager = new ArchiveEditorManager();
             Program.ArchiveManager = manager;
+            ArchiveEditor.AlwaysListAllAssets = true;
 
             var trigTemplate = new AssetTRIG("USER_TEMPLATE_TRIG", Vector3.Zero, AssetTemplate.Box_Trigger);
             string userTemplateJson = JsonConvert.SerializeObject(
@@ -387,6 +389,7 @@ public class UiBatchingOptimizationTests
                 Program.UndoBuffer.RemoveActionsOfArchive(otherEditor);
                 targetEditor.DisposeArchive();
                 otherEditor.DisposeArchive();
+                ArchiveEditor.AlwaysListAllAssets = previousAlwaysListAllAssets;
                 Program.ArchiveManager = previousManager;
             }
         });
