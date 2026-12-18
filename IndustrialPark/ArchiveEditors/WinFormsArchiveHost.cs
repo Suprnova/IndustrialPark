@@ -1,5 +1,6 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Async;
 using IndustrialPark.Undo;
 using RenderWareFile;
 using RenderWareFile.Sections;
@@ -26,19 +27,31 @@ public sealed class WinFormsArchiveHost : IArchiveHost
     {
         public void ShowMessage(string message, string title = null, ArchivePromptIcon icon = ArchivePromptIcon.None)
         {
-            if (title == null && icon == ArchivePromptIcon.None)
-                MessageBox.Show(message);
+            void Show()
+            {
+                if (title == null && icon == ArchivePromptIcon.None)
+                    MessageBox.Show(message);
+                else
+                    MessageBox.Show(message, title ?? string.Empty, MessageBoxButtons.OK, ToMessageBoxIcon(icon));
+            }
+
+            if (Program.MainForm != null && Program.MainForm.InvokeRequired)
+                UiThreadMarshaler.Invoke(Program.MainForm, Show);
             else
-                MessageBox.Show(message, title ?? string.Empty, MessageBoxButtons.OK, ToMessageBoxIcon(icon));
+                Show();
         }
 
         public bool Confirm(string message, string title = null, ArchivePromptIcon icon = ArchivePromptIcon.Question)
         {
-            return MessageBox.Show(
+            bool Show() => MessageBox.Show(
                 message,
                 title ?? string.Empty,
                 MessageBoxButtons.YesNo,
                 ToMessageBoxIcon(icon)) == DialogResult.Yes;
+
+            return Program.MainForm != null && Program.MainForm.InvokeRequired
+                ? UiThreadMarshaler.InvokeOrDefault(Program.MainForm, Show)
+                : Show();
         }
 
         public ArchiveHeaderEditResult? PromptEditArchiveHeader(
@@ -47,20 +60,27 @@ public sealed class WinFormsArchiveHost : IArchiveHost
             int currentCreatedDate,
             string currentCreatedDateString)
         {
-            var pack = NewArchive.GetExistingArchive(
-                currentPlatform,
-                currentGame,
-                currentCreatedDate,
-                currentCreatedDateString);
+            ArchiveHeaderEditResult? Show()
+            {
+                var pack = NewArchive.GetExistingArchive(
+                    currentPlatform,
+                    currentGame,
+                    currentCreatedDate,
+                    currentCreatedDateString);
 
-            if (!pack.HasValue)
-                return null;
+                if (!pack.HasValue)
+                    return null;
 
-            return new ArchiveHeaderEditResult(
-                pack.Value.newPlatform,
-                pack.Value.newGame,
-                pack.Value.fileDate,
-                pack.Value.dateString);
+                return new ArchiveHeaderEditResult(
+                    pack.Value.newPlatform,
+                    pack.Value.newGame,
+                    pack.Value.fileDate,
+                    pack.Value.dateString);
+            }
+
+            return Program.MainForm != null && Program.MainForm.InvokeRequired
+                ? UiThreadMarshaler.InvokeOrDefault(Program.MainForm, Show)
+                : Show();
         }
 
         public byte[] PromptChangeRenderWareVersion(
@@ -96,11 +116,21 @@ public sealed class WinFormsArchiveHost : IArchiveHost
         public Archive FindArchiveContainingAsset(Asset asset) =>
             Program.ArchiveManager?.ArchiveEditorContainingAsset(asset)?.archive;
 
-        public void CloseAssetEditor(Asset asset) =>
-            Program.EditorManager?.CloseEditor(asset);
+        public void CloseAssetEditor(Asset asset)
+        {
+            if (Program.MainForm != null && Program.MainForm.InvokeRequired)
+                UiThreadMarshaler.Post(Program.MainForm, () => Program.EditorManager?.CloseEditor(asset));
+            else
+                Program.EditorManager?.CloseEditor(asset);
+        }
 
-        public void CloseAssetEditor(AssetHost host) =>
-            Program.EditorManager?.CloseEditor(host);
+        public void CloseAssetEditor(AssetHost host)
+        {
+            if (Program.MainForm != null && Program.MainForm.InvokeRequired)
+                UiThreadMarshaler.Post(Program.MainForm, () => Program.EditorManager?.CloseEditor(host));
+            else
+                Program.EditorManager?.CloseEditor(host);
+        }
 
         public void RegisterArchiveSubscriptions(Archive archive) =>
             Program.NameRepository?.RegisterSubscriptions(archive);

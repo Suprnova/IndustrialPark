@@ -28,6 +28,7 @@ public sealed class AsyncProgressOperationHost : IDisposable
     private readonly bool ownsRunner;
     private readonly Action<bool> setUiEnabled;
     private readonly Func<bool> isExternalBusy;
+    private readonly Action<string, Exception> onError;
     private readonly AsyncProgressCoordinator coordinator;
 
     private readonly object guardedOperationGate = new();
@@ -39,7 +40,8 @@ public sealed class AsyncProgressOperationHost : IDisposable
         Action<bool> setUiEnabled = null,
         Func<string, bool, IAsyncProgressBar> createProgressBar = null,
         AsyncOperationRunner sharedRunner = null,
-        Func<bool> isExternalBusy = null)
+        Func<bool> isExternalBusy = null,
+        Action<string, Exception> onError = null)
     {
         if (sharedRunner != null)
         {
@@ -54,6 +56,7 @@ public sealed class AsyncProgressOperationHost : IDisposable
 
         this.setUiEnabled = setUiEnabled;
         this.isExternalBusy = isExternalBusy;
+        this.onError = onError;
         coordinator = new AsyncProgressCoordinator(
             host: setUiEnabled != null
                 ? new CallbackProgressHost(setUiEnabled, () => Volatile.Read(ref disposed) || (coordinator?.IsDisposed ?? false))
@@ -93,7 +96,10 @@ public sealed class AsyncProgressOperationHost : IDisposable
         }
     }
 
-    public Task<AsyncOperationOutcome<bool>> RunGuardedAsync(Func<Task> work)
+    public Task<AsyncOperationOutcome<bool>> RunGuardedAsync(
+        Func<Task> work,
+        string operationName = null,
+        bool reportError = true)
     {
         ArgumentNullException.ThrowIfNull(work);
 
@@ -101,10 +107,13 @@ public sealed class AsyncProgressOperationHost : IDisposable
         {
             await work();
             return true;
-        });
+        }, operationName, reportError);
     }
 
-    public async Task<AsyncOperationOutcome<T>> RunGuardedAsync<T>(Func<Task<T>> work)
+    public async Task<AsyncOperationOutcome<T>> RunGuardedAsync<T>(
+        Func<Task<T>> work,
+        string operationName = null,
+        bool reportError = true)
     {
         ArgumentNullException.ThrowIfNull(work);
 
@@ -115,6 +124,7 @@ public sealed class AsyncProgressOperationHost : IDisposable
             return new AsyncOperationOutcome<T>(Executed: false, Canceled: false, Result: default, Error: null);
 
         bool uiDisabled = false;
+        AsyncOperationOutcome<T> outcome;
         try
         {
             if (IsUnavailable)
@@ -124,7 +134,7 @@ public sealed class AsyncProgressOperationHost : IDisposable
             uiDisabled = true;
 
             T result = await work();
-            return new AsyncOperationOutcome<T>(Executed: true, Canceled: false, Result: result, Error: null);
+            outcome = new AsyncOperationOutcome<T>(Executed: true, Canceled: false, Result: result, Error: null);
         }
         catch (ObjectDisposedException) when (IsUnavailable)
         {
@@ -132,11 +142,11 @@ public sealed class AsyncProgressOperationHost : IDisposable
         }
         catch (OperationCanceledException)
         {
-            return new AsyncOperationOutcome<T>(Executed: true, Canceled: true, Result: default, Error: null);
+            outcome = new AsyncOperationOutcome<T>(Executed: true, Canceled: true, Result: default, Error: null);
         }
         catch (Exception ex)
         {
-            return new AsyncOperationOutcome<T>(Executed: true, Canceled: false, Result: default, Error: ex);
+            outcome = new AsyncOperationOutcome<T>(Executed: true, Canceled: false, Result: default, Error: ex);
         }
         finally
         {
@@ -152,6 +162,11 @@ public sealed class AsyncProgressOperationHost : IDisposable
 
             completionSource.TrySetResult();
         }
+
+        if (reportError && outcome.Error != null)
+            ReportError(operationName, outcome.Error);
+
+        return outcome;
     }
 
     public Task<AsyncOperationOutcome<bool>> RunWithProgressAsync(
@@ -159,7 +174,8 @@ public sealed class AsyncProgressOperationHost : IDisposable
         Func<IProgress<OperationProgress>, CancellationToken, Task> work,
         bool cancellable = true,
         OperationProgress initialProgress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool reportError = false)
     {
         ArgumentNullException.ThrowIfNull(work);
 
@@ -172,7 +188,8 @@ public sealed class AsyncProgressOperationHost : IDisposable
             },
             cancellable,
             initialProgress,
-            cancellationToken);
+            cancellationToken,
+            reportError);
     }
 
     public async Task<AsyncOperationOutcome<T>> RunWithProgressAsync<T>(
@@ -180,7 +197,8 @@ public sealed class AsyncProgressOperationHost : IDisposable
         Func<IProgress<OperationProgress>, CancellationToken, Task<T>> work,
         bool cancellable = true,
         OperationProgress initialProgress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool reportError = false)
     {
         ArgumentNullException.ThrowIfNull(work);
 
@@ -194,11 +212,24 @@ public sealed class AsyncProgressOperationHost : IDisposable
             initialProgress,
             cancellationToken);
 
-        return new AsyncOperationOutcome<T>(
+        var outcome = new AsyncOperationOutcome<T>(
             Executed: result.Executed,
             Canceled: result.Canceled,
             Result: result.Value,
             Error: result.Error);
+
+        if (reportError && outcome.Error != null)
+            ReportError(title, outcome.Error);
+
+        return outcome;
+    }
+
+    public void ReportError(string operationName, Exception error)
+    {
+        if (error == null || onError == null || IsUnavailable)
+            return;
+
+        onError(operationName, error);
     }
 
     private bool IsUnavailable => Volatile.Read(ref disposed) || coordinator.IsDisposed || runner.IsDisposed;

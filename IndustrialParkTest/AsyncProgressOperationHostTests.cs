@@ -424,4 +424,143 @@ public class AsyncProgressOperationHostTests
         Assert.Equal(1, progressBarCreations);
         Assert.Equal([false, true], enabledTransitions);
     }
+
+    [Fact]
+    public async Task RunGuardedAsync_InvokesOnErrorAfterUiReEnabledAndPopulatesOutcome()
+    {
+        var events = new List<string>();
+        AsyncProgressOperationHost host = null;
+        host = new AsyncProgressOperationHost(
+            setUiEnabled: enabled => events.Add(enabled ? "ui:true" : "ui:false"),
+            onError: (operationName, ex) =>
+            {
+                Assert.False(host.IsRunning);
+                events.Add($"error:{operationName}:{ex.Message}");
+            });
+
+        using (host)
+        {
+            AsyncOperationOutcome<bool> outcome = await host.RunGuardedAsync(
+                () => Task.FromException(new InvalidOperationException("corrupt texture")),
+                operationName: "Import Textures");
+
+            Assert.True(outcome.Executed);
+            Assert.False(outcome.Succeeded);
+            Assert.IsType<InvalidOperationException>(outcome.Error);
+            Assert.Equal("corrupt texture", outcome.Error.Message);
+            Assert.Equal(["ui:false", "ui:true", "error:Import Textures:corrupt texture"], events);
+        }
+    }
+
+    [Fact]
+    public async Task RunGuardedAsync_WhenReportErrorIsFalse_SuppressesOnErrorWhilePopulatingOutcome()
+    {
+        var reportedErrors = new List<(string Operation, Exception Error)>();
+        using var host = new AsyncProgressOperationHost(
+            onError: (operationName, ex) => reportedErrors.Add((operationName, ex)));
+
+        AsyncOperationOutcome<int> outcome = await host.RunGuardedAsync<int>(
+            () => Task.FromException<int>(new InvalidOperationException("handled by caller")),
+            operationName: "Custom Op",
+            reportError: false);
+
+        Assert.True(outcome.Executed);
+        Assert.False(outcome.Succeeded);
+        Assert.IsType<InvalidOperationException>(outcome.Error);
+        Assert.Empty(reportedErrors);
+    }
+
+    [Fact]
+    public async Task RunGuardedAsync_OnCancellationOrMidRunDisposal_SuppressesOnError()
+    {
+        var reportedErrors = new List<(string Operation, Exception Error)>();
+        var enabledTransitions = new List<bool>();
+        AsyncProgressOperationHost host = null;
+        host = new AsyncProgressOperationHost(
+            setUiEnabled: enabled => enabledTransitions.Add(enabled),
+            onError: (operationName, ex) => reportedErrors.Add((operationName, ex)));
+
+        AsyncOperationOutcome<bool> canceled = await host.RunGuardedAsync(
+            () => Task.FromException(new OperationCanceledException()),
+            operationName: "Canceled Op");
+
+        Assert.True(canceled.Executed);
+        Assert.True(canceled.Canceled);
+        Assert.Null(canceled.Error);
+        Assert.Empty(reportedErrors);
+
+        enabledTransitions.Clear();
+        AsyncOperationOutcome<bool> disposedFailure = await host.RunGuardedAsync(
+            () =>
+            {
+                host.Dispose();
+                return Task.FromException(new InvalidOperationException("disposed mid-run"));
+            },
+            operationName: "Disposed Op");
+
+        Assert.True(disposedFailure.Executed);
+        Assert.IsType<InvalidOperationException>(disposedFailure.Error);
+        Assert.Empty(reportedErrors);
+        Assert.Equal([false], enabledTransitions);
+    }
+
+    [Fact]
+    public async Task RunWithProgressAsync_ReportErrorControlsOnErrorInvocationAndRespectsDisposal()
+    {
+        var events = new List<string>();
+        FakeProgressBar createdBar = null;
+        AsyncProgressOperationHost host = null;
+        host = new AsyncProgressOperationHost(
+            setUiEnabled: enabled => events.Add(enabled ? "ui:true" : "ui:false"),
+            createProgressBar: (title, cancellable) =>
+            {
+                createdBar = new FakeProgressBar(title, cancellable);
+                return createdBar;
+            },
+            onError: (operationName, ex) =>
+            {
+                Assert.True(createdBar.Closed);
+                Assert.True(createdBar.Disposed);
+                Assert.False(host.IsRunning);
+                events.Add($"error:{operationName}:{ex.Message}");
+            });
+
+        // Default reportError: false preserves existing callers that inspect outcome.Error themselves.
+        AsyncOperationOutcome<bool> unreported = await host.RunWithProgressAsync(
+            "Explicitly Handled",
+            (_, _) => throw new InvalidOperationException("caller handles"),
+            cancellable: false,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.IsType<InvalidOperationException>(unreported.Error);
+        Assert.Equal(["ui:false", "ui:true"], events);
+
+        // Opt-in reportError: true invokes centralized onError after cleanup.
+        events.Clear();
+        AsyncOperationOutcome<bool> reported = await host.RunWithProgressAsync(
+            "Apply Scale",
+            (_, _) => throw new InvalidOperationException("scale failed"),
+            cancellable: false,
+            cancellationToken: TestContext.Current.CancellationToken,
+            reportError: true);
+
+        Assert.IsType<InvalidOperationException>(reported.Error);
+        Assert.Equal(["ui:false", "ui:true", "error:Apply Scale:scale failed"], events);
+
+        // Mid-run disposal suppresses onError even when reportError: true.
+        events.Clear();
+        AsyncOperationOutcome<bool> disposedFailure = await host.RunWithProgressAsync(
+            "Disposing Op",
+            (_, _) =>
+            {
+                host.Dispose();
+                throw new InvalidOperationException("after dispose");
+            },
+            cancellable: false,
+            cancellationToken: TestContext.Current.CancellationToken,
+            reportError: true);
+
+        Assert.IsType<InvalidOperationException>(disposedFailure.Error);
+        Assert.Equal(["ui:false"], events);
+    }
 }

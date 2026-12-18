@@ -1,4 +1,5 @@
 using IndustrialPark.Archives;
+using IndustrialPark.Async;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -15,6 +16,10 @@ public sealed record ApplyScaleRequest(
 
 public sealed class ArchiveEditorBulkTransformCoordinator
 {
+    private const string ApplyScaleOperationName = "Apply Scale";
+    private const string ConvertArchiveOperationName = "Convert Archive";
+    private const string MergeSimilarAssetsOperationName = "Merge Similar Assets";
+
     private static readonly AsyncOperationOutcome<bool> NotExecutedOutcome =
         new(Executed: false, Canceled: false, Result: false, Error: null);
 
@@ -48,7 +53,7 @@ public sealed class ArchiveEditorBulkTransformCoordinator
         this.beginTransactionScope = beginTransactionScope;
     }
 
-    public Task<AsyncOperationOutcome<bool>> ApplyScaleAsync(
+    public async Task<AsyncOperationOutcome<bool>> ApplyScaleAsync(
         Func<Archive, ApplyScaleRequest> promptScale,
         Func<Archive, ApplyScaleRequest, List<AssetHost>> applyScale,
         Action<IReadOnlyList<AssetHost>> commitAssetPropertyChanges,
@@ -59,83 +64,180 @@ public sealed class ArchiveEditorBulkTransformCoordinator
         ArgumentNullException.ThrowIfNull(commitAssetPropertyChanges);
 
         if (!TryCaptureTargetArchive(out Archive targetArchive))
-            return Task.FromResult(NotExecutedOutcome);
+            return NotExecutedOutcome;
 
-        return asyncOperationHost.RunGuardedAsync(() =>
+        ApplyScaleRequest request;
+        try
         {
-            if (!CanContinue(targetArchive))
-                return Task.FromResult(false);
+            request = promptScale(targetArchive);
+        }
+        catch (OperationCanceledException)
+        {
+            return new AsyncOperationOutcome<bool>(Executed: true, Canceled: true, Result: false, Error: null);
+        }
+        catch (Exception ex)
+        {
+            ReportErrorIfAvailable(ApplyScaleOperationName, ex);
+            return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: ex);
+        }
 
-            ApplyScaleRequest request = promptScale(targetArchive);
-            if (request == null || !CanContinue(targetArchive))
-                return Task.FromResult(false);
+        if (request == null || !CanContinue(targetArchive))
+            return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: null);
 
-            List<AssetHost> mutatedHosts;
+        List<AssetHost> mutatedHosts = [];
+        try
+        {
             using (beginTransactionScope())
             {
-                mutatedHosts = applyScale(targetArchive, request) ?? [];
-                if (mutatedHosts.Count > 0)
+                AsyncOperationOutcome<List<AssetHost>> scaleOutcome = await asyncOperationHost.RunWithProgressAsync(
+                    ApplyScaleOperationName,
+                    (_, _) => Task.FromResult(applyScale(targetArchive, request) ?? []),
+                    cancellable: false,
+                    initialProgress: OperationProgress.Indeterminate("Applying scale..."),
+                    reportError: false);
+
+                if (!scaleOutcome.Executed)
+                    return NotExecutedOutcome;
+
+                if (scaleOutcome.Canceled)
+                    return new AsyncOperationOutcome<bool>(Executed: true, Canceled: true, Result: false, Error: null);
+
+                if (scaleOutcome.Error != null)
+                {
+                    ReportErrorIfAvailable(ApplyScaleOperationName, scaleOutcome.Error);
+                    return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: scaleOutcome.Error);
+                }
+
+                mutatedHosts = scaleOutcome.Result ?? [];
+                if (mutatedHosts.Count > 0 && CanContinue(targetArchive))
                     commitAssetPropertyChanges(mutatedHosts);
             }
 
             if (mutatedHosts.Count > 0 && CanContinue(targetArchive))
                 recalculateAllMatrices?.Invoke();
 
-            return Task.FromResult(true);
-        });
+            return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: true, Error: null);
+        }
+        catch (OperationCanceledException)
+        {
+            return new AsyncOperationOutcome<bool>(Executed: true, Canceled: true, Result: false, Error: null);
+        }
+        catch (Exception ex)
+        {
+            ReportErrorIfAvailable(ApplyScaleOperationName, ex);
+            return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: ex);
+        }
     }
 
-    public Task<AsyncOperationOutcome<bool>> ConvertArchiveAsync(
+    public async Task<AsyncOperationOutcome<bool>> ConvertArchiveAsync(
         Func<Archive, (bool Converted, IEnumerable<string> Unconvertable)> convertArchive,
         Action<Archive, IReadOnlyList<string>> onConverted = null)
     {
         ArgumentNullException.ThrowIfNull(convertArchive);
 
         if (!TryCaptureTargetArchive(out Archive targetArchive))
-            return Task.FromResult(NotExecutedOutcome);
+            return NotExecutedOutcome;
 
-        return asyncOperationHost.RunGuardedAsync(() =>
+        bool converted;
+        IReadOnlyList<string> unconvertableList;
+        try
         {
-            if (!CanContinue(targetArchive))
-                return Task.FromResult(false);
-
-            bool converted;
-            IReadOnlyList<string> unconvertableList = Array.Empty<string>();
             using (beginTransactionScope())
             {
-                var (isConverted, unconvertable) = convertArchive(targetArchive);
-                converted = isConverted;
-                if (unconvertable != null)
-                    unconvertableList = unconvertable.ToArray();
+                AsyncOperationOutcome<(bool Converted, IReadOnlyList<string> Unconvertable)> convertOutcome =
+                    await asyncOperationHost.RunWithProgressAsync(
+                        ConvertArchiveOperationName,
+                        (_, _) =>
+                        {
+                            var (isConverted, unconvertable) = convertArchive(targetArchive);
+                            IReadOnlyList<string> materialized = unconvertable != null
+                                ? unconvertable.ToArray()
+                                : Array.Empty<string>();
+                            return Task.FromResult((isConverted, materialized));
+                        },
+                        cancellable: false,
+                        initialProgress: OperationProgress.Indeterminate("Converting archive..."),
+                        reportError: false);
+
+                if (!convertOutcome.Executed)
+                    return NotExecutedOutcome;
+
+                if (convertOutcome.Canceled)
+                    return new AsyncOperationOutcome<bool>(Executed: true, Canceled: true, Result: false, Error: null);
+
+                if (convertOutcome.Error != null)
+                {
+                    ReportErrorIfAvailable(ConvertArchiveOperationName, convertOutcome.Error);
+                    return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: convertOutcome.Error);
+                }
+
+                converted = convertOutcome.Result.Converted;
+                unconvertableList = convertOutcome.Result.Unconvertable ?? Array.Empty<string>();
             }
 
             if (converted && CanContinue(targetArchive))
                 onConverted?.Invoke(targetArchive, unconvertableList);
 
-            return Task.FromResult(converted);
-        });
+            return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: converted, Error: null);
+        }
+        catch (OperationCanceledException)
+        {
+            return new AsyncOperationOutcome<bool>(Executed: true, Canceled: true, Result: false, Error: null);
+        }
+        catch (Exception ex)
+        {
+            ReportErrorIfAvailable(ConvertArchiveOperationName, ex);
+            return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: ex);
+        }
     }
 
-    public Task<AsyncOperationOutcome<bool>> MergeSimilarAssetsAsync(
+    public async Task<AsyncOperationOutcome<bool>> MergeSimilarAssetsAsync(
         Action<Archive> mergeSimilarAssets)
     {
         ArgumentNullException.ThrowIfNull(mergeSimilarAssets);
 
         if (!TryCaptureTargetArchive(out Archive targetArchive))
-            return Task.FromResult(NotExecutedOutcome);
+            return NotExecutedOutcome;
 
-        return asyncOperationHost.RunGuardedAsync(() =>
+        try
         {
-            if (!CanContinue(targetArchive))
-                return Task.FromResult(false);
-
+            AsyncOperationOutcome<bool> mergeOutcome;
             using (beginTransactionScope())
             {
-                mergeSimilarAssets(targetArchive);
+                mergeOutcome = await asyncOperationHost.RunWithProgressAsync(
+                    MergeSimilarAssetsOperationName,
+                    (_, _) =>
+                    {
+                        mergeSimilarAssets(targetArchive);
+                        return Task.CompletedTask;
+                    },
+                    cancellable: false,
+                    initialProgress: OperationProgress.Indeterminate("Merging similar assets..."),
+                    reportError: false);
             }
 
-            return Task.FromResult(true);
-        });
+            if (mergeOutcome.Error != null)
+                ReportErrorIfAvailable(MergeSimilarAssetsOperationName, mergeOutcome.Error);
+
+            return mergeOutcome;
+        }
+        catch (OperationCanceledException)
+        {
+            return new AsyncOperationOutcome<bool>(Executed: true, Canceled: true, Result: false, Error: null);
+        }
+        catch (Exception ex)
+        {
+            ReportErrorIfAvailable(MergeSimilarAssetsOperationName, ex);
+            return new AsyncOperationOutcome<bool>(Executed: true, Canceled: false, Result: false, Error: ex);
+        }
+    }
+
+    private void ReportErrorIfAvailable(string operationName, Exception error)
+    {
+        if (error == null || isDisposed() || isDisposing() || isClosing())
+            return;
+
+        asyncOperationHost.ReportError(operationName, error);
     }
 
     private bool TryCaptureTargetArchive(out Archive targetArchive)

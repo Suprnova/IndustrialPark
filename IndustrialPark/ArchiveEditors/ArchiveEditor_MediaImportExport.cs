@@ -57,7 +57,7 @@ public partial class ArchiveEditor
                 if (newLayerCreated && CanContinueAsyncOperation(targetArchive))
                     MessageBox.Show("Since your previously selected layer was not a texture layer, a new texture layer was created for the imported textures.", "New Layer Created", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
-        });
+        }, operationName: "Import Textures");
     }
 
     private async void exportAllTexturesToolStripMenuItem_Click(object sender, EventArgs e)
