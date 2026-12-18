@@ -295,9 +295,7 @@ public static class ArchiveModelTransformer
 
         if (evil is PayloadAsset payload && assetHost.AssetType == AssetType.JSP)
         {
-            using var readStream = new MemoryStream();
-            payload.SaveTo(readStream);
-            byte[] data = readStream.ToArray();
+            byte[] data = payload.GetPayloadBytes();
             if (data.Length == 0)
                 return false;
 
@@ -309,16 +307,14 @@ public static class ArchiveModelTransformer
                     return false;
                 legacyJspInfo.ApplyScale(factor);
                 var scaledRecord = AssetService.BuildAssetRecord(legacyJspInfo, assetHost.Platform);
-                using var writeStream = new MemoryStream(scaledRecord.Data, writable: false);
-                payload.LoadFrom(writeStream);
+                payload.SetPayloadBytes(scaledRecord.Data);
                 return true;
             }
             else
             {
                 var tempJsp = new AssetJSP(assetHost.AssetName, AssetType.JSP, data);
                 tempJsp.ApplyScale(factor);
-                using var writeStream = new MemoryStream(tempJsp.Data, writable: false);
-                payload.LoadFrom(writeStream);
+                payload.SetPayloadBytes(tempJsp.Data);
                 return true;
             }
         }

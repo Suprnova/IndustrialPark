@@ -599,7 +599,7 @@ public static class AssetService
         {
             var record = host.ToAssetRecord(host.Game, sessionPlatform);
 
-            if (host.LegacyAsset is AssetSound)
+            if (host.LegacyAsset is AssetSound || host.AssetType is AssetType.Sound or AssetType.StreamingSound)
                 try
                 {
                     var soundData = getSoundData(record.AssetID, record.Data);
@@ -744,8 +744,12 @@ public static class AssetService
             if (host.AssetType == AssetType.SoundInfo ||
                 host.AssetType == AssetType.Sound ||
                 host.AssetType == AssetType.StreamingSound ||
+                host.AssetType == AssetType.BSP ||
                 host.AssetType == AssetType.JSP ||
                 host.AssetType == AssetType.Texture ||
+                host.AssetType == AssetType.StreamingTexture ||
+                host.AssetType == AssetType.RawImage ||
+                host.AssetType == AssetType.BinkVideo ||
                 host.AssetKind.IsJspInfo ||
                 host.SupportState == EvilHop.Assets.SupportState.Untyped)
             {

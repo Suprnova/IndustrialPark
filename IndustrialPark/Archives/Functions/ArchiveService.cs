@@ -76,7 +76,7 @@ public static class ArchiveService
                 EvilHopSoundInfoAdapter.NormalizeEntryOrder(evilSndi, session.Game, session.Platform);
             }
 
-            bool includePayload = !(deferEvilHopSerialization && host.IsEvilHopBacked);
+            bool includePayload = !(deferEvilHopSerialization && (host.IsEvilHopBacked || host.HasBackingPayloadAsset));
             assetRecords.Add(host.ToAssetRecord(session.Game, session.Platform, includePayload: includePayload));
         }
 
