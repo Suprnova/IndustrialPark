@@ -1,3 +1,4 @@
+using EvilHop.Assets;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using System;
@@ -170,6 +171,126 @@ namespace IndustrialPark.ArchiveEditors
 
             return new CollectionEditor.ReorderResult(changed, newSelected);
         }
+
+        public static Func<object> CreateItemFactory(
+            Type type,
+            GameVersion game,
+            Func<Type, IEnumerable, (object selected, bool ok)> enumChooser = null)
+        {
+            ArgumentNullException.ThrowIfNull(type);
+
+            if (type == typeof(ParticleCommand))
+            {
+                return () =>
+                {
+                    if (enumChooser == null)
+                        return null;
+                    var (selected, ok) = enumChooser(typeof(ParticleCommandType), Enum.GetValues(typeof(ParticleCommandType)));
+                    return ok ? AssetPARS.CreateEntry((ParticleCommandType)selected, game) : null;
+                };
+            }
+
+            if (type == typeof(Shrapnel))
+            {
+                return () =>
+                {
+                    if (enumChooser == null)
+                        return null;
+                    var (selected, ok) = enumChooser(typeof(IShrapnelType), AssetSHRP.GetValidShrpTypes(game));
+                    return ok ? AssetSHRP.CreateEntry((IShrapnelType)selected, game) : null;
+                };
+            }
+
+            if (type == typeof(UIMCommand))
+            {
+                return () =>
+                {
+                    if (enumChooser == null)
+                        return null;
+                    var (selected, ok) = enumChooser(typeof(UIMCommandType), Enum.GetValues(typeof(UIMCommandType)));
+                    return ok ? AssetUIM.CreateEntry((UIMCommandType)selected) : null;
+                };
+            }
+
+            if (type == typeof(ShrapnelAsset.Fragment))
+            {
+                return () =>
+                {
+                    if (enumChooser == null)
+                        return null;
+                    var (selected, ok) = enumChooser(typeof(ShrapnelAsset.FragmentKind), GetValidEvilHopShrapnelKinds(game));
+                    return ok ? CreateEvilHopShrapnelFragment((ShrapnelAsset.FragmentKind)selected) : null;
+                };
+            }
+
+            if (type == typeof(UIMotionCommand))
+            {
+                return () =>
+                {
+                    if (enumChooser == null)
+                        return null;
+                    var (selected, ok) = enumChooser(typeof(UIMotionCommand.Command), Enum.GetValues(typeof(UIMotionCommand.Command)));
+                    return ok ? CreateEvilHopUIMotionCommand((UIMotionCommand.Command)selected) : null;
+                };
+            }
+
+            return () => CreateDefaultItem(type, game);
+        }
+
+        public static List<ShrapnelAsset.FragmentKind> GetValidEvilHopShrapnelKinds(GameVersion game)
+        {
+            List<ShrapnelAsset.FragmentKind> result =
+            [
+                ShrapnelAsset.FragmentKind.Particle,
+                ShrapnelAsset.FragmentKind.Projectile,
+                ShrapnelAsset.FragmentKind.Lightning,
+                ShrapnelAsset.FragmentKind.Sound,
+            ];
+
+            if (game >= GameVersion.Incredibles)
+            {
+                result.AddRange(
+                [
+                    ShrapnelAsset.FragmentKind.Shockwave,
+                    ShrapnelAsset.FragmentKind.Explosion,
+                    ShrapnelAsset.FragmentKind.Distortion,
+                    ShrapnelAsset.FragmentKind.Fire,
+                ]);
+            }
+
+            if (game >= GameVersion.ROTU)
+            {
+                result.AddRange(
+                [
+                    ShrapnelAsset.FragmentKind.Light,
+                    ShrapnelAsset.FragmentKind.Smoke,
+                    ShrapnelAsset.FragmentKind.Goo,
+                ]);
+            }
+
+            return result;
+        }
+
+        public static ShrapnelAsset.Fragment CreateEvilHopShrapnelFragment(ShrapnelAsset.FragmentKind kind) =>
+            new()
+            {
+                Kind = kind,
+                Data = []
+            };
+
+        public static UIMotionCommand CreateEvilHopUIMotionCommand(UIMotionCommand.Command commandType) =>
+            commandType switch
+            {
+                UIMotionCommand.Command.Move => new UIMotionCommand.Move(),
+                UIMotionCommand.Command.Scale => new UIMotionCommand.Scale(),
+                UIMotionCommand.Command.Rotate => new UIMotionCommand.Rotate(),
+                UIMotionCommand.Command.Opacity => new UIMotionCommand.Opacity(),
+                UIMotionCommand.Command.AbsoluteScale => new UIMotionCommand.AbsoluteScale(),
+                UIMotionCommand.Command.Brightness => new UIMotionCommand.Brightness(),
+                UIMotionCommand.Command.Color => new UIMotionCommand.Color(),
+                UIMotionCommand.Command.UVScroll => new UIMotionCommand.UVScroll(),
+                _ => throw new ArgumentException($"Unsupported UIMotion command: {commandType}", nameof(commandType))
+            };
 
         public static object CreateDefaultItem(Type type, GameVersion game)
         {

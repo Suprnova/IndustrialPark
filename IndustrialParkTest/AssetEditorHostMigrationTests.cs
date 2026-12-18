@@ -1,5 +1,6 @@
 using EvilHop.Assets;
 using EvilHop.Serialization;
+using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
@@ -639,6 +640,448 @@ public sealed class AssetEditorHostMigrationTests
         Assert.False(textPhysical.IsBrowsable);
     }
 
+    [Fact]
+    public void InternalAssetEditor_AddSelected_SupportsAllEvilHopTypesAndLegacyFallback()
+    {
+        // 1. GroupAsset
+        var group = new GroupAsset { Id = new AssetId(0x78000001u), Name = "EVIL_GRUP" };
+        group.Items.Add(new AssetId(0x10000001u));
+        group.Items.Add(new AssetId(0u));
+        var groupHost = AssetHost.FromEvilHop(group, GameVersion.BFBB, Platform.GameCube);
+        int groupNotifies = 0;
+        groupHost.AssetPropertyChanged += hard => { if (hard) groupNotifies++; };
+        Assert.True(InternalAssetEditor.CanSetupAddSelected(groupHost));
+        Assert.Equal("group", InternalAssetEditor.GetAddSelectedItemsText(groupHost));
+        Assert.Equal([0x10000001u], InternalAssetEditor.GetAddSelectedItems(groupHost));
+        Assert.True(InternalAssetEditor.AddSelectedItemsToHost(groupHost, [0u, 0x10000001u, 0x10000002u, 0x10000002u]));
+        Assert.Equal([0x10000001u, 0x10000002u], InternalAssetEditor.GetAddSelectedItems(groupHost));
+        Assert.Equal(1, groupNotifies);
+
+        // 2. CollisionTableAsset
+        var coll = new CollisionTableAsset { Id = new AssetId(0x78000002u), Name = "EVIL_COLL" };
+        coll.Entries.Add(new CollisionTableAsset.Entry
+        {
+            ModelId = new AssetId(0x20000001u),
+            CollisionModelId = new AssetId(0x20000002u),
+            CameraCollisionModelId = new AssetId(0u)
+        });
+        var collHost = AssetHost.FromEvilHop(coll, GameVersion.BFBB, Platform.GameCube);
+        int collNotifies = 0;
+        collHost.AssetPropertyChanged += hard => { if (hard) collNotifies++; };
+        Assert.True(InternalAssetEditor.CanSetupAddSelected(collHost));
+        Assert.Equal("entries", InternalAssetEditor.GetAddSelectedItemsText(collHost));
+        Assert.Equal([0x20000001u, 0x20000002u], InternalAssetEditor.GetAddSelectedItems(collHost));
+        Assert.True(InternalAssetEditor.AddSelectedItemsToHost(collHost, [0u, 0x20000001u, 0x20000003u]));
+        Assert.Equal(2, coll.Entries.Count);
+        Assert.Equal(0x20000001u, coll.Entries[0].ModelId.Value);
+        Assert.Equal(0u, coll.Entries[0].CollisionModelId.Value);
+        Assert.Equal(0x20000003u, coll.Entries[1].ModelId.Value);
+        Assert.Equal(1, collNotifies);
+
+        // 3. LODTableAsset
+        var lodt = new LODTableAsset { Id = new AssetId(0x78000003u), Name = "EVIL_LODT" };
+        lodt.Entries.Add(new LODTableAsset.Entry
+        {
+            BaseModelId = new AssetId(0x30000001u),
+            Lod1ModelId = new AssetId(0x30000002u),
+            Lod2ModelId = new AssetId(0u),
+            Lod3ModelId = new AssetId(0x30000004u)
+        });
+        var lodtHost = AssetHost.FromEvilHop(lodt, GameVersion.BFBB, Platform.GameCube);
+        int lodtNotifies = 0;
+        lodtHost.AssetPropertyChanged += hard => { if (hard) lodtNotifies++; };
+        Assert.True(InternalAssetEditor.CanSetupAddSelected(lodtHost));
+        Assert.Equal("entries", InternalAssetEditor.GetAddSelectedItemsText(lodtHost));
+        Assert.Equal([0x30000001u, 0x30000002u, 0x30000004u], InternalAssetEditor.GetAddSelectedItems(lodtHost));
+        Assert.True(InternalAssetEditor.AddSelectedItemsToHost(lodtHost, [0u, 0x30000001u, 0x30000005u]));
+        Assert.Equal(2, lodt.Entries.Count);
+        Assert.Equal(0x30000001u, lodt.Entries[0].BaseModelId.Value);
+        Assert.Equal(100f, lodt.Entries[0].NoRenderDistance);
+        Assert.Equal(0x30000005u, lodt.Entries[1].BaseModelId.Value);
+        Assert.Equal(100f, lodt.Entries[1].NoRenderDistance);
+        Assert.Equal(1, lodtNotifies);
+
+        // 4. PipeInfoTableAsset (deduplicates, sets SubObjectBits=0xFFFFFFFF and AlphaBlend preset)
+        var pipt = new PipeInfoTableAsset { Id = new AssetId(0x78000004u), Name = "EVIL_PIPT" };
+        pipt.Entries.Add(new PipeInfoTableAsset.Entry { ModelId = new AssetId(0x40000001u) });
+        pipt.Entries.Add(new PipeInfoTableAsset.Entry { ModelId = new AssetId(0x40000001u) });
+        pipt.Entries.Add(new PipeInfoTableAsset.Entry { ModelId = new AssetId(0u) });
+        var piptHost = AssetHost.FromEvilHop(pipt, GameVersion.BFBB, Platform.GameCube);
+        int piptNotifies = 0;
+        piptHost.AssetPropertyChanged += hard => { if (hard) piptNotifies++; };
+        Assert.True(InternalAssetEditor.CanSetupAddSelected(piptHost));
+        Assert.Equal("entries", InternalAssetEditor.GetAddSelectedItemsText(piptHost));
+        Assert.Equal([0x40000001u], InternalAssetEditor.GetAddSelectedItems(piptHost));
+        Assert.True(InternalAssetEditor.AddSelectedItemsToHost(piptHost, [0u, 0x40000001u, 0x40000002u, 0x40000002u]));
+        Assert.Equal(4, pipt.Entries.Count);
+        Assert.Equal(0x40000002u, pipt.Entries[3].ModelId.Value);
+        Assert.Equal(0xFFFFFFFFu, pipt.Entries[3].SubObjectBits);
+        Assert.Equal((uint)PiptPreset.AlphaBlend, pipt.Entries[3].Flags.Value);
+        Assert.Equal(1, piptNotifies);
+
+        // 5. SimpleShadowTableAsset
+        var shdw = new SimpleShadowTableAsset { Id = new AssetId(0x78000005u), Name = "EVIL_SHDW" };
+        shdw.Entries.Add(new SimpleShadowTableAsset.Entry
+        {
+            ModelId = new AssetId(0x50000001u),
+            ShadowModelId = new AssetId(0x50000002u)
+        });
+        var shdwHost = AssetHost.FromEvilHop(shdw, GameVersion.BFBB, Platform.GameCube);
+        int shdwNotifies = 0;
+        shdwHost.AssetPropertyChanged += hard => { if (hard) shdwNotifies++; };
+        Assert.True(InternalAssetEditor.CanSetupAddSelected(shdwHost));
+        Assert.Equal("entries", InternalAssetEditor.GetAddSelectedItemsText(shdwHost));
+        Assert.Equal([0x50000001u, 0x50000002u], InternalAssetEditor.GetAddSelectedItems(shdwHost));
+        Assert.True(InternalAssetEditor.AddSelectedItemsToHost(shdwHost, [0u, 0x50000001u, 0x50000003u]));
+        Assert.Equal(2, shdw.Entries.Count);
+        Assert.Equal(0x50000001u, shdw.Entries[0].ModelId.Value);
+        Assert.Equal(0u, shdw.Entries[0].ShadowModelId.Value);
+        Assert.Equal(0x50000003u, shdw.Entries[1].ModelId.Value);
+        Assert.Equal(1, shdwNotifies);
+
+        // 6. SoundGroupAsset (deduplicates, sets default Volume = 0.8f)
+        var sgrp = new SoundGroupAsset { Id = new AssetId(0x78000006u), Name = "EVIL_SGRP" };
+        sgrp.Entries.Add(new SoundGroupAsset.Entry { SoundId = new AssetId(0x60000001u), Volume = 0.5f });
+        sgrp.Entries.Add(new SoundGroupAsset.Entry { SoundId = new AssetId(0u) });
+        var sgrpHost = AssetHost.FromEvilHop(sgrp, GameVersion.BFBB, Platform.GameCube);
+        int sgrpNotifies = 0;
+        sgrpHost.AssetPropertyChanged += hard => { if (hard) sgrpNotifies++; };
+        Assert.True(InternalAssetEditor.CanSetupAddSelected(sgrpHost));
+        Assert.Equal("entries", InternalAssetEditor.GetAddSelectedItemsText(sgrpHost));
+        Assert.Equal([0x60000001u], InternalAssetEditor.GetAddSelectedItems(sgrpHost));
+        Assert.True(InternalAssetEditor.AddSelectedItemsToHost(sgrpHost, [0u, 0x60000001u, 0x60000002u, 0x60000002u]));
+        Assert.Equal(3, sgrp.Entries.Count);
+        Assert.Equal(0x60000002u, sgrp.Entries[2].SoundId.Value);
+        Assert.Equal(0.8f, sgrp.Entries[2].Volume);
+        Assert.Equal(1, sgrpNotifies);
+
+        // 7. MovePointAsset (label "next", deduplicates)
+        var mvpt = new MovePointAsset { Id = new AssetId(0x78000007u), Name = "EVIL_MVPT" };
+        mvpt.SiblingIds.Add(new AssetId(0x70000001u));
+        mvpt.SiblingIds.Add(new AssetId(0u));
+        var mvptHost = AssetHost.FromEvilHop(mvpt, GameVersion.BFBB, Platform.GameCube);
+        int mvptNotifies = 0;
+        mvptHost.AssetPropertyChanged += hard => { if (hard) mvptNotifies++; };
+        Assert.True(InternalAssetEditor.CanSetupAddSelected(mvptHost));
+        Assert.Equal("next", InternalAssetEditor.GetAddSelectedItemsText(mvptHost));
+        Assert.Equal([0x70000001u], InternalAssetEditor.GetAddSelectedItems(mvptHost));
+        Assert.True(InternalAssetEditor.AddSelectedItemsToHost(mvptHost, [0u, 0x70000001u, 0x70000002u, 0x70000002u]));
+        Assert.Equal([0x70000001u, 0x70000002u], InternalAssetEditor.GetAddSelectedItems(mvptHost));
+        Assert.Equal(1, mvptNotifies);
+
+        // 8. AnimationListAsset (10-slot limit, fills zero slots in order, ignores zeros)
+        var alst = new AnimationListAsset { Id = new AssetId(0x78000008u), Name = "EVIL_ALST" };
+        alst.Ids = ImmutableArray.Create(
+            new AssetId(0x80000001u), new AssetId(0u), new AssetId(0x80000003u), new AssetId(0u), new AssetId(0u),
+            new AssetId(0u), new AssetId(0u), new AssetId(0u), new AssetId(0u), new AssetId(0u));
+        var alstHost = AssetHost.FromEvilHop(alst, GameVersion.BFBB, Platform.GameCube);
+        int alstNotifies = 0;
+        alstHost.AssetPropertyChanged += hard => { if (hard) alstNotifies++; };
+        Assert.True(InternalAssetEditor.CanSetupAddSelected(alstHost));
+        Assert.Equal("entries", InternalAssetEditor.GetAddSelectedItemsText(alstHost));
+        Assert.Equal([0x80000001u, 0x80000003u], InternalAssetEditor.GetAddSelectedItems(alstHost));
+        uint[] manyIds = [0u, 0x81u, 0x82u, 0x83u, 0x84u, 0x85u, 0x86u, 0x87u, 0x88u, 0x89u, 0x8Au];
+        Assert.True(InternalAssetEditor.AddSelectedItemsToHost(alstHost, manyIds));
+        Assert.Equal(10, alst.Ids.Length);
+        Assert.Equal(0x80000001u, alst.Ids[0].Value);
+        Assert.Equal(0x81u, alst.Ids[1].Value);
+        Assert.Equal(0x80000003u, alst.Ids[2].Value);
+        Assert.Equal(0x82u, alst.Ids[3].Value);
+        Assert.Equal(0x88u, alst.Ids[9].Value);
+        Assert.DoesNotContain(alst.Ids, id => id.Value == 0x89u || id.Value == 0x8Au);
+        Assert.Equal(1, alstNotifies);
+
+        // 9. RingControlDynamicAsset (label "rings", deduplicates)
+        var ringControl = new RingControlDynamicAsset { Id = new AssetId(0x78000009u), Name = "EVIL_RINGCTRL" };
+        ringControl.Rings.Add(new AssetId(0x90000001u));
+        ringControl.Rings.Add(new AssetId(0u));
+        var ringControlHost = AssetHost.FromEvilHop(ringControl, GameVersion.BFBB, Platform.GameCube);
+        int ringControlNotifies = 0;
+        ringControlHost.AssetPropertyChanged += hard => { if (hard) ringControlNotifies++; };
+        Assert.True(InternalAssetEditor.CanSetupAddSelected(ringControlHost));
+        Assert.Equal("rings", InternalAssetEditor.GetAddSelectedItemsText(ringControlHost));
+        Assert.Equal([0x90000001u], InternalAssetEditor.GetAddSelectedItems(ringControlHost));
+        Assert.True(InternalAssetEditor.AddSelectedItemsToHost(ringControlHost, [0u, 0x90000001u, 0x90000002u, 0x90000002u]));
+        Assert.Equal([0x90000001u, 0x90000002u], InternalAssetEditor.GetAddSelectedItems(ringControlHost));
+        Assert.Equal(1, ringControlNotifies);
+
+        // 10. Legacy IAssetAddSelected fallback & unsupported EvilHop host
+        var legacyColl = new AssetCOLL("LEGACY_COLL");
+        var legacyCollHost = AssetHost.FromLegacy(legacyColl, Platform.GameCube);
+        Assert.True(InternalAssetEditor.CanSetupAddSelected(legacyCollHost));
+        Assert.Equal("entries", InternalAssetEditor.GetAddSelectedItemsText(legacyCollHost));
+        Assert.True(InternalAssetEditor.AddSelectedItemsToHost(legacyCollHost, [0xA0000001u]));
+        Assert.Equal([0xA0000001u], InternalAssetEditor.GetAddSelectedItems(legacyCollHost));
+
+        var timerHost = AssetHost.FromEvilHop(new TimerAsset { Id = new AssetId(0x78000010u), Name = "EVIL_TIMR" }, GameVersion.BFBB, Platform.GameCube);
+        Assert.False(InternalAssetEditor.CanSetupAddSelected(timerHost));
+        Assert.Equal("items", InternalAssetEditor.GetAddSelectedItemsText(timerHost));
+        Assert.Empty(InternalAssetEditor.GetAddSelectedItems(timerHost));
+        Assert.False(InternalAssetEditor.AddSelectedItemsToHost(timerHost, [0xB0000001u]));
+    }
+
+    [Fact]
+    public void AssetMetadataRegistration_ResolvesCollectionEditorsAndOptionsForEvilHopTypes()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        static PropertyDescriptor GetProp(object target, string propertyName)
+        {
+            var prop = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(target))[propertyName];
+            Assert.NotNull(prop);
+            return prop;
+        }
+
+        // ShrapnelAsset.Frags
+        var shrapnelProp = GetProp(new ShrapnelAsset(), nameof(ShrapnelAsset.Frags));
+        Assert.IsType<AssetPropertyCollectionEditor>(shrapnelProp.GetEditor(typeof(UITypeEditor)));
+        var shrapnelOpts = Assert.IsType<AssetPropertyCollectionOptionsAttribute>(shrapnelProp.Attributes[typeof(AssetPropertyCollectionOptionsAttribute)]);
+        Assert.False(shrapnelOpts.AllowCopy);
+
+        // UIMotionAsset.Commands
+        var uimProp = GetProp(new UIMotionAsset(), nameof(UIMotionAsset.Commands));
+        Assert.IsType<AssetPropertyCollectionEditor>(uimProp.GetEditor(typeof(UITypeEditor)));
+        var uimOpts = Assert.IsType<AssetPropertyCollectionOptionsAttribute>(uimProp.Attributes[typeof(AssetPropertyCollectionOptionsAttribute)]);
+        Assert.False(uimOpts.AllowCopy);
+
+        // ParticleSystemAsset.Physical -> IParticleSystemAsset.CommandData
+        var pars = new ParticleSystemAsset();
+        var parsPhysicalProp = GetProp(pars, nameof(ParticleSystemAsset.Physical));
+        Assert.True(parsPhysicalProp.IsBrowsable);
+        Assert.IsAssignableFrom<ExpandableObjectConverter>(parsPhysicalProp.Converter);
+        var parsPhysicalProps = parsPhysicalProp.Converter.GetProperties(parsPhysicalProp.GetValue(pars));
+        var commandDataProp = parsPhysicalProps[nameof(EvilHop.Assets.Physical.IParticleSystemAsset.CommandData)];
+        Assert.NotNull(commandDataProp);
+        Assert.Equal("Commands", commandDataProp.DisplayName);
+        Assert.IsType<AssetPropertyCollectionEditor>(commandDataProp.GetEditor(typeof(UITypeEditor)));
+        var parsOpts = Assert.IsType<AssetPropertyCollectionOptionsAttribute>(commandDataProp.Attributes[typeof(AssetPropertyCollectionOptionsAttribute)]);
+        Assert.False(parsOpts.AllowCopy);
+
+        // Table collections
+        Assert.IsType<AssetPropertyCollectionEditor>(GetProp(new CollisionTableAsset(), nameof(CollisionTableAsset.Entries)).GetEditor(typeof(UITypeEditor)));
+        Assert.IsType<AssetPropertyCollectionEditor>(GetProp(new LODTableAsset(), nameof(LODTableAsset.Entries)).GetEditor(typeof(UITypeEditor)));
+        Assert.IsType<AssetPropertyCollectionEditor>(GetProp(new SimpleShadowTableAsset(), nameof(SimpleShadowTableAsset.Entries)).GetEditor(typeof(UITypeEditor)));
+        Assert.IsType<AssetPropertyCollectionEditor>(GetProp(new PickupTableAsset(), nameof(PickupTableAsset.Entries)).GetEditor(typeof(UITypeEditor)));
+        Assert.IsType<AssetPropertyCollectionEditor>(GetProp(new PickupTypesAsset(), nameof(PickupTypesAsset.Entries)).GetEditor(typeof(UITypeEditor)));
+        Assert.IsType<AssetPropertyCollectionEditor>(GetProp(new ThrowableTableAsset(), nameof(ThrowableTableAsset.Rows)).GetEditor(typeof(UITypeEditor)));
+
+        var piptProp = GetProp(new PipeInfoTableAsset(), nameof(PipeInfoTableAsset.Entries));
+        Assert.IsType<AssetPropertyCollectionEditor>(piptProp.GetEditor(typeof(UITypeEditor)));
+        var piptOpts = Assert.IsType<AssetPropertyCollectionOptionsAttribute>(piptProp.Attributes[typeof(AssetPropertyCollectionOptionsAttribute)]);
+        Assert.True(piptOpts.AllowSearch);
+
+        var jawProp = GetProp(new JawDataTableAsset(), nameof(JawDataTableAsset.Entries));
+        Assert.IsType<AssetPropertyCollectionEditor>(jawProp.GetEditor(typeof(UITypeEditor)));
+        var jawOpts = Assert.IsType<AssetPropertyCollectionOptionsAttribute>(jawProp.Attributes[typeof(AssetPropertyCollectionOptionsAttribute)]);
+        Assert.False(jawOpts.AllowAdd);
+        Assert.False(jawOpts.AllowCopy);
+
+        var ctocProp = GetProp(new CutsceneTableAsset(), nameof(CutsceneTableAsset.Cutscenes));
+        Assert.IsType<AssetPropertyCollectionEditor>(ctocProp.GetEditor(typeof(UITypeEditor)));
+        var ctocOpts = Assert.IsType<AssetPropertyCollectionOptionsAttribute>(ctocProp.Attributes[typeof(AssetPropertyCollectionOptionsAttribute)]);
+        Assert.False(ctocOpts.AllowAdd);
+        Assert.False(ctocOpts.AllowRemove);
+        Assert.False(ctocOpts.AllowCopy);
+        Assert.False(ctocOpts.AllowReorder);
+    }
+
+    [Fact]
+    public void AssetPropertyCollectionEditor_SupportsIListRoundTripCancelAndParticleCommandAdapter()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+        var editor = new AssetPropertyCollectionEditor();
+
+        // 1. IList<AssetId> (GroupAsset.Items) confirm mutates in place & cancel preserves original reference/contents
+        var group = new GroupAsset { Id = new AssetId(0x79000001u), Name = "LIST_GRUP" };
+        group.Items.Add(new AssetId(0x11111111u));
+        var groupHost = AssetHost.FromEvilHop(group, GameVersion.BFBB, Platform.GameCube);
+        var wrappedGroup = DynamicTypeDescriptor.Create(group);
+        var itemsProp = TypeDescriptor.GetProperties(wrappedGroup)[nameof(GroupAsset.Items)];
+        Assert.NotNull(itemsProp);
+
+        var cancelProvider = new DictionaryServiceProvider()
+            .Register<ILinkContextProvider>(InternalAssetEditor.CreateLinkContextProvider(groupHost))
+            .Register<ICollectionEditorService>(new RecordingCollectionEditorService((_, elementType, items, _) =>
+            {
+                Assert.Equal(typeof(AssetIdWrapper), elementType);
+                Assert.Single(items);
+                return null;
+            }));
+
+        object cancelResult = editor.EditValue(new SimpleTypeDescriptorContext(wrappedGroup, itemsProp), cancelProvider, group.Items);
+        Assert.Same(group.Items, cancelResult);
+        Assert.Single(group.Items);
+        Assert.Equal(0x11111111u, group.Items[0].Value);
+
+        var confirmProvider = new DictionaryServiceProvider()
+            .Register<ILinkContextProvider>(InternalAssetEditor.CreateLinkContextProvider(groupHost))
+            .Register<ICollectionEditorService>(new RecordingCollectionEditorService((game, elementType, items, _) =>
+            {
+                Assert.Equal(GameVersion.BFBB, game);
+                Assert.Equal(typeof(AssetIdWrapper), elementType);
+                return new AssetIdWrapper[] { new(0x22222222u), new(0x33333333u) };
+            }));
+
+        object confirmResult = editor.EditValue(new SimpleTypeDescriptorContext(wrappedGroup, itemsProp), confirmProvider, group.Items);
+        Assert.Same(group.Items, confirmResult);
+        Assert.Equal([0x22222222u, 0x33333333u], group.Items.Select(id => id.Value).ToArray());
+
+        // 2. List<T> confirm mutates in place & cancel preserves reference/contents
+        var list = new List<CollisionTableAsset.Entry>
+        {
+            new() { ModelId = new AssetId(0x12345678u) }
+        };
+        var listConfirmProvider = new DictionaryServiceProvider()
+            .Register<ICollectionEditorService>(new RecordingCollectionEditorService((_, elementType, items, _) =>
+            {
+                Assert.Equal(typeof(CollisionTableAsset.Entry), elementType);
+                Assert.Single(items);
+                return new CollisionTableAsset.Entry[]
+                {
+                    new() { ModelId = new AssetId(0xAAAAAAAAu) },
+                    new() { ModelId = new AssetId(0xBBBBBBBBu) }
+                };
+            }));
+
+        object editedList = editor.EditValue(new SimpleTypeDescriptorContext(null), listConfirmProvider, list);
+        Assert.Same(list, editedList);
+        Assert.Equal(2, list.Count);
+        Assert.Equal(0xAAAAAAAAu, list[0].ModelId.Value);
+        Assert.Equal(0xBBBBBBBBu, list[1].ModelId.Value);
+
+        // 3. ParticleSystemAsset.Physical.CommandData decoded command round-trip (GameCube big-endian) and cancel
+        var pars = new ParticleSystemAsset { Id = new AssetId(0x79000002u), Name = "EVIL_PARS" };
+        var initialAge = new ParticleCommand_Age { Enabled = true, Mode = 0, AgeRate = 1.5f };
+        pars.Physical.CommandCount = 1;
+        pars.Physical.CommandData = EvilHopParticleCommandAdapter.EncodeCommands([initialAge], Endianness.Big);
+
+        var parsHost = AssetHost.FromEvilHop(pars, GameVersion.BFBB, Platform.GameCube);
+        var parsPhysicalProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(pars))[nameof(ParticleSystemAsset.Physical)];
+        var commandDataProp = parsPhysicalProp.Converter.GetProperties(pars.Physical)[nameof(EvilHop.Assets.Physical.IParticleSystemAsset.CommandData)];
+        Assert.NotNull(commandDataProp);
+
+        byte[] originalBytes = pars.Physical.CommandData;
+        var parsCancelProvider = new DictionaryServiceProvider()
+            .Register<ILinkContextProvider>(InternalAssetEditor.CreateLinkContextProvider(parsHost))
+            .Register<ICollectionEditorService>(new RecordingCollectionEditorService((game, elementType, items, opts) =>
+            {
+                Assert.Equal(GameVersion.BFBB, game);
+                Assert.Equal(typeof(ParticleCommand), elementType);
+                Assert.NotNull(opts);
+                Assert.False(opts.AllowCopy);
+                var decoded = Assert.Single(items.Cast<ParticleCommand>());
+                var ageCmd = Assert.IsType<ParticleCommand_Age>(decoded);
+                Assert.Equal(1.5f, (float)ageCmd.AgeRate);
+                return null;
+            }));
+
+        object parsCancelResult = editor.EditValue(
+            new SimpleTypeDescriptorContext(pars.Physical, commandDataProp),
+            parsCancelProvider,
+            pars.Physical.CommandData);
+        Assert.Same(originalBytes, parsCancelResult);
+        Assert.Equal((byte)1, pars.Physical.CommandCount);
+
+        var parsConfirmProvider = new DictionaryServiceProvider()
+            .Register<ILinkContextProvider>(InternalAssetEditor.CreateLinkContextProvider(parsHost))
+            .Register<ICollectionEditorService>(new RecordingCollectionEditorService((_, _, items, _) =>
+            {
+                var existing = items.Cast<ParticleCommand>().ToList();
+                existing.Add(new ParticleCommand_Age { Enabled = true, Mode = 2, AgeRate = 3.25f });
+                return existing.ToArray();
+            }));
+
+        object parsConfirmResult = editor.EditValue(
+            new SimpleTypeDescriptorContext(pars.Physical, commandDataProp),
+            parsConfirmProvider,
+            pars.Physical.CommandData);
+        var updatedBytes = Assert.IsType<byte[]>(parsConfirmResult);
+        Assert.Equal((byte)2, pars.Physical.CommandCount);
+        Assert.Same(updatedBytes, pars.Physical.CommandData);
+
+        var redecoded = EvilHopParticleCommandAdapter.DecodeCommands(pars.Physical.CommandData, pars.Physical.CommandCount, GameVersion.BFBB, Endianness.Big);
+        Assert.Equal(2, redecoded.Length);
+        Assert.Equal(1.5f, (float)Assert.IsType<ParticleCommand_Age>(redecoded[0]).AgeRate);
+        Assert.Equal(3.25f, (float)Assert.IsType<ParticleCommand_Age>(redecoded[1]).AgeRate);
+    }
+
+    [Fact]
+    public void CollectionEditorCoordinator_CreateItemFactory_DispatchesEvilHopAndLegacyElementTypes()
+    {
+        // EvilHop ShrapnelAsset.Fragment valid kinds by game version
+        Assert.Equal(4, CollectionEditorCoordinator.GetValidEvilHopShrapnelKinds(GameVersion.BFBB).Count);
+        Assert.Equal(8, CollectionEditorCoordinator.GetValidEvilHopShrapnelKinds(GameVersion.Incredibles).Count);
+        Assert.Equal(11, CollectionEditorCoordinator.GetValidEvilHopShrapnelKinds(GameVersion.ROTU).Count);
+
+        var shrapnelFactory = CollectionEditorCoordinator.CreateItemFactory(
+            typeof(ShrapnelAsset.Fragment),
+            GameVersion.Incredibles,
+            (enumType, allowed) =>
+            {
+                Assert.Equal(typeof(ShrapnelAsset.FragmentKind), enumType);
+                Assert.Contains(ShrapnelAsset.FragmentKind.Explosion, allowed.Cast<ShrapnelAsset.FragmentKind>());
+                return (ShrapnelAsset.FragmentKind.Explosion, true);
+            });
+        var frag = Assert.IsType<ShrapnelAsset.Fragment>(shrapnelFactory());
+        Assert.Equal(ShrapnelAsset.FragmentKind.Explosion, frag.Kind);
+        Assert.NotNull(frag.Data);
+
+        var canceledShrapnelFactory = CollectionEditorCoordinator.CreateItemFactory(
+            typeof(ShrapnelAsset.Fragment),
+            GameVersion.BFBB,
+            (_, _) => (null, false));
+        Assert.Null(canceledShrapnelFactory());
+
+        // EvilHop UIMotionCommand all 8 concrete subclasses
+        foreach (UIMotionCommand.Command cmdKind in Enum.GetValues<UIMotionCommand.Command>())
+        {
+            var uimFactory = CollectionEditorCoordinator.CreateItemFactory(
+                typeof(UIMotionCommand),
+                GameVersion.BFBB,
+                (enumType, _) =>
+                {
+                    Assert.Equal(typeof(UIMotionCommand.Command), enumType);
+                    return (cmdKind, true);
+                });
+            var cmd = Assert.IsAssignableFrom<UIMotionCommand>(uimFactory());
+            Assert.Equal(cmdKind, cmd.Type);
+        }
+
+        // Legacy ParticleCommand, Shrapnel, UIMCommand, and default types
+        var legacyParsFactory = CollectionEditorCoordinator.CreateItemFactory(
+            typeof(ParticleCommand),
+            GameVersion.BFBB,
+            (enumType, _) =>
+            {
+                Assert.Equal(typeof(ParticleCommandType), enumType);
+                return (ParticleCommandType.Age, true);
+            });
+        Assert.IsType<ParticleCommand_Age>(legacyParsFactory());
+
+        var legacyShrpFactory = CollectionEditorCoordinator.CreateItemFactory(
+            typeof(Shrapnel),
+            GameVersion.BFBB,
+            (enumType, _) =>
+            {
+                Assert.Equal(typeof(IShrapnelType), enumType);
+                return (IShrapnelType.Particle, true);
+            });
+        Assert.IsType<ShrapnelEntry_Particle>(legacyShrpFactory());
+
+        var legacyUimFactory = CollectionEditorCoordinator.CreateItemFactory(
+            typeof(UIMCommand),
+            GameVersion.BFBB,
+            (enumType, _) =>
+            {
+                Assert.Equal(typeof(UIMCommandType), enumType);
+                return (UIMCommandType.Move, true);
+            });
+        Assert.IsType<UIMCommand_Move>(legacyUimFactory());
+
+        var defaultTableEntryFactory = CollectionEditorCoordinator.CreateItemFactory(typeof(LODTableAsset.Entry), GameVersion.BFBB);
+        Assert.IsType<LODTableAsset.Entry>(defaultTableEntryFactory());
+    }
+
     private static void RunOnSta(Action action, TimeSpan? timeout = null)
     {
         Exception failure = null;
@@ -717,5 +1160,11 @@ public sealed class AssetEditorHostMigrationTests
     {
         public IpLink[] EditLinks(GameVersion game, IpLink[] links, LinkType linkType, uint ownerAssetID) =>
             handler(game, links, linkType, ownerAssetID);
+    }
+
+    private sealed class RecordingCollectionEditorService(Func<GameVersion, Type, Array, AssetPropertyCollectionOptionsAttribute, Array> handler) : ICollectionEditorService
+    {
+        public Array EditCollection(GameVersion game, Type elementType, Array items, AssetPropertyCollectionOptionsAttribute options) =>
+            handler(game, elementType, items, options);
     }
 }

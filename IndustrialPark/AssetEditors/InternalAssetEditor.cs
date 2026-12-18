@@ -106,7 +106,7 @@ public partial class InternalAssetEditor : InternalEditor
         host?.LegacyAsset is AssetCAM || host?.EvilHopAsset is EvilCameraAsset;
 
     internal static bool CanSetupAddSelected(AssetHost host) =>
-        host?.LegacyAsset is IAssetAddSelected || host?.EvilHopAsset is EvilGroupAsset;
+        EvilHopAddSelectedAdapter.CanSetupAddSelected(host);
 
     internal static bool CanSetupScrp(AssetHost host) =>
         host?.LegacyAsset is AssetSCRP || host?.EvilHopAsset is EvilScriptAsset;
@@ -190,51 +190,14 @@ public partial class InternalAssetEditor : InternalEditor
         return false;
     }
 
-    internal static string GetAddSelectedItemsText(AssetHost host)
-    {
-        if (host?.LegacyAsset is IAssetAddSelected legacy)
-            return legacy.GetItemsText;
+    internal static string GetAddSelectedItemsText(AssetHost host) =>
+        EvilHopAddSelectedAdapter.GetItemsText(host);
 
-        if (host?.EvilHopAsset is EvilGroupAsset)
-            return "group";
+    internal static List<uint> GetAddSelectedItems(AssetHost host) =>
+        EvilHopAddSelectedAdapter.GetItems(host);
 
-        return "items";
-    }
-
-    internal static List<uint> GetAddSelectedItems(AssetHost host)
-    {
-        if (host?.LegacyAsset is IAssetAddSelected legacy)
-            return legacy.GetItems();
-
-        if (host?.EvilHopAsset is EvilGroupAsset group)
-            return group.Items.Select(id => id.Value).Where(id => id != 0).ToList();
-
-        return [];
-    }
-
-    internal static bool AddSelectedItemsToHost(AssetHost host, IEnumerable<uint> selectedIds)
-    {
-        if (host?.LegacyAsset is IAssetAddSelected legacy)
-        {
-            legacy.AddItems([.. selectedIds]);
-            ((Asset)legacy).InvokePropertyChanged(true);
-            return true;
-        }
-
-        if (host?.EvilHopAsset is EvilGroupAsset group)
-        {
-            var existing = new HashSet<uint>(group.Items.Select(id => id.Value));
-            foreach (uint id in selectedIds)
-            {
-                if (existing.Add(id))
-                    group.Items.Add(new EvilAssetId(id));
-            }
-            host.NotifyAssetChanged(true);
-            return true;
-        }
-
-        return false;
-    }
+    internal static bool AddSelectedItemsToHost(AssetHost host, IEnumerable<uint> selectedIds) =>
+        EvilHopAddSelectedAdapter.AddItems(host, selectedIds);
 
     internal static List<Asset> ConvertScriptHostToGroupOfTimers(AssetHost host, Platform platform, Func<uint, bool> exists)
     {

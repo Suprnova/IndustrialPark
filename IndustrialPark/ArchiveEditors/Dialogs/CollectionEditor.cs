@@ -1,3 +1,4 @@
+using EvilHop.Assets;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using System;
@@ -61,24 +62,7 @@ namespace IndustrialPark.ArchiveEditors
                 }
             }
 
-            CreateNewInstance = type.Name switch
-            {
-                "ParticleCommand" => () =>
-                {
-                    (var type, bool ok) = ChooseGeneric<ParticleCommandType>.Get();
-                    return ok ? AssetPARS.CreateEntry(type, game) : null;
-                }
-                ,
-                "Shrapnel" => () => {
-                    (var type, bool ok) = ChooseGeneric<IShrapnelType>.Get(AssetSHRP.GetValidShrpTypes(game));
-                    return ok ? AssetSHRP.CreateEntry(type, game) : null;
-                },
-                "UIMCommand" => () => {
-                    (var type, bool ok) = ChooseGeneric<UIMCommandType>.Get();
-                    return ok ? AssetUIM.CreateEntry(type) : null;
-                },
-                _ => CreateNewInstanceDefault,
-            };
+            CreateNewInstance = CollectionEditorCoordinator.CreateItemFactory(type, game, ChooseEnumValue);
 
             Text = GetFormTitle();
 
@@ -387,6 +371,39 @@ namespace IndustrialPark.ArchiveEditors
         internal static List<object> DeserializeItemsFromClipboard(Type type, GameVersion game, string clipboardText) =>
             CollectionEditorCoordinator.DeserializeItemsFromClipboard(type, game, clipboardText);
 
-        private object CreateNewInstanceDefault() => CreateDefaultItem(type, game);
+        private static (object selected, bool ok) ChooseEnumValue(Type enumType, IEnumerable allowedValues)
+        {
+            if (enumType == typeof(ParticleCommandType))
+            {
+                var (selected, ok) = ChooseGeneric<ParticleCommandType>.Get(allowedValues.Cast<ParticleCommandType>());
+                return (selected, ok);
+            }
+
+            if (enumType == typeof(IShrapnelType))
+            {
+                var (selected, ok) = ChooseGeneric<IShrapnelType>.Get(allowedValues.Cast<IShrapnelType>());
+                return (selected, ok);
+            }
+
+            if (enumType == typeof(UIMCommandType))
+            {
+                var (selected, ok) = ChooseGeneric<UIMCommandType>.Get(allowedValues.Cast<UIMCommandType>());
+                return (selected, ok);
+            }
+
+            if (enumType == typeof(ShrapnelAsset.FragmentKind))
+            {
+                var (selected, ok) = ChooseGeneric<ShrapnelAsset.FragmentKind>.Get(allowedValues.Cast<ShrapnelAsset.FragmentKind>());
+                return (selected, ok);
+            }
+
+            if (enumType == typeof(UIMotionCommand.Command))
+            {
+                var (selected, ok) = ChooseGeneric<UIMotionCommand.Command>.Get(allowedValues.Cast<UIMotionCommand.Command>());
+                return (selected, ok);
+            }
+
+            return (null, false);
+        }
     }
 }
