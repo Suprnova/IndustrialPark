@@ -1,6 +1,5 @@
 using EvilHop.Assets;
 using EvilHop.Common;
-using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
@@ -21,18 +20,20 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
 {
     private static AssetWIRE CreateEmptyLegacyWire(uint assetId = 0x81000001u, string name = "LEGACY_WIRE")
     {
-        var ahdr = new Section_AHDR(
-            name,
-            HipHopFile.AssetType.WireframeModel,
-            AHDRFlags.SOURCE_FILE,
-            new byte[20],
-            Game.BFBB,
-            HipHopFile.Platform.GameCube)
+        var record = new AssetRecord
         {
-            assetID = assetId
+            AssetID = assetId,
+            AssetKind = new AssetKind(AssetType.Wireframe),
+            Flags = AssetFlags.SourceFile,
+            AssetName = name,
+            Data = new byte[20],
+            Game = GameVersion.BFBB,
+            Platform = Platform.GameCube,
+            FileSize = 20
         };
-        using var reader = new EndianBinaryReader(new byte[20], Endianness.Big);
-        return new AssetWIRE(ahdr, reader);
+        var asset = AssetService.ConvertRecordToAsset(record, testBuild: false, out var error);
+        Assert.Equal(ErrorReason.NoError, error.reason);
+        return Assert.IsType<AssetWIRE>(asset);
     }
 
     #region WireframeObjCodec

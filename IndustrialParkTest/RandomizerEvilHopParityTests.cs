@@ -822,15 +822,15 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
 
     private static AssetCSNM CreateCsnm(string name, GameVersion game, params LegacyLink[] links)
     {
-        var ahdr = new HipHopFile.Section_AHDR(
+        var record = new AssetRecord(
             name,
-            HipHopFile.AssetType.CutsceneManager,
-            0,
+            new AssetKind(AssetType.CutsceneManager),
+            AssetFlags.None,
             new byte[256],
-            HipHopFile.Game.BFBB,
-            HipHopFile.Platform.GameCube);
-        using var reader = new EndianBinaryReader(ahdr.data, Endianness.Big);
-        var csnm = new AssetCSNM(ahdr, reader);
+            GameVersion.BFBB,
+            Platform.GameCube);
+        var csnm = Assert.IsType<AssetCSNM>(AssetService.ConvertRecordToAsset(record, testBuild: false, out var error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
         csnm.SetGame(game);
         csnm.Links = links;
         return csnm;

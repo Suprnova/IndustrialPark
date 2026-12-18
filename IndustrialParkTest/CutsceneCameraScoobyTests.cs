@@ -1,7 +1,6 @@
 #nullable enable
 using System;
 using System.Security.Cryptography;
-using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
@@ -130,16 +129,19 @@ public class CutsceneCameraScoobyTests
     {
         byte[] expected = CreateSyntheticCutsceneFixture();
 
-        var ahdr = new Section_AHDR(
-            0x12345678u,
-            HipHopFile.AssetType.Cutscene,
-            AHDRFlags.SOURCE_FILE,
-            new Section_ADBG(0, "N100F_XBOX_CAM_CSN", "", 0),
-            expected,
-            Game.Scooby,
-            HipHopFile.Platform.Xbox);
+        var record = new AssetRecord
+        {
+            AssetID = 0x12345678u,
+            AssetKind = new AssetKind(AssetType.Cutscene),
+            Flags = AssetFlags.SourceFile,
+            AssetName = "N100F_XBOX_CAM_CSN",
+            Data = expected,
+            Game = GameVersion.N100F,
+            Platform = Platform.Xbox,
+            FileSize = expected.Length
+        };
 
-        Asset asset = AssetService.ConvertHeaderToAsset(ahdr, testBuild: true, out var error);
+        Asset asset = AssetService.ConvertRecordToAsset(record, testBuild: true, out var error);
 
         Assert.Equal(ErrorReason.NoError, error.reason);
         var csn = Assert.IsType<AssetCSN>(asset);

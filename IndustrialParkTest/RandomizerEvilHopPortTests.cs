@@ -624,15 +624,15 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
         // BinkVideo is EvilHop Payload-backed and preserves custom Alignment = 64 on save;
         // DynaEnemyStandard on Incredibles is Untyped (legacy-backed) and carries Alignment = -1 in HIP files.
         var enemy = new DynaEnemyStandard("ALIGNED_ENEMY", AssetTemplate.Fogger_GoofyGoober, default, 0u) { alignment = -1 };
-        var bink = new AssetGeneric(
-            new HipHopFile.Section_AHDR(
-                BKDRHash.Calculate("ALIGNED_BINK"),
-                HipHopFile.AssetType.BinkVideo,
-                HipHopFile.AHDRFlags.SOURCE_FILE,
-                new HipHopFile.Section_ADBG(64, "ALIGNED_BINK", "", 0),
-                [0x42, 0x49, 0x4B, 0x69],
-                HipHopFile.Game.Incredibles,
-                HipHopFile.Platform.GameCube));
+        var binkRecord = new AssetRecord(
+            "ALIGNED_BINK",
+            new AssetKind(AssetType.BinkVideo),
+            AssetFlags.SourceFile,
+            [0x42, 0x49, 0x4B, 0x69],
+            GameVersion.Incredibles,
+            Platform.GameCube,
+            alignment: 64);
+        var bink = Assert.IsType<AssetGeneric>(AssetService.ConvertRecordToAsset(binkRecord, testBuild: false, out _));
 
         WriteSyntheticHip(sourcePath, GameVersion.Incredibles, Platform.GameCube, [enemy, bink]);
 

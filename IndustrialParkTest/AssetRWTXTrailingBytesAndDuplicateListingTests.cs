@@ -1,7 +1,6 @@
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
-using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
 using RenderWareFile;
 using RenderWareFile.Sections;
@@ -35,8 +34,8 @@ public class AssetRWTXTrailingBytesAndDuplicateListingTests : IDisposable
         byte[] trailingZeros = new byte[dictionaryBytes.Length];
         byte[] combined = [.. dictionaryBytes, .. trailingZeros];
 
-        var header = HipHopFileEnumMapper.CreateAHDR("cgang002.RW3", AssetType.Texture, 0, combined, GameVersion.N100F, Platform.PlayStation2);
-        var asset = Assert.IsType<AssetRWTX>(AssetService.ConvertHeaderToAsset(header, testBuild: true, out var error, GameVersion.N100F));
+        var record = new AssetRecord("cgang002.RW3", new AssetKind(AssetType.Texture), AssetFlags.None, combined, GameVersion.N100F, Platform.PlayStation2);
+        var asset = Assert.IsType<AssetRWTX>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
 
         Assert.Equal(ErrorReason.NoError, error.reason);
         Assert.Single(asset.Natives);
@@ -51,8 +50,8 @@ public class AssetRWTXTrailingBytesAndDuplicateListingTests : IDisposable
         byte[] trailingNonZero = Enumerable.Range(0, dictionaryBytes.Length).Select(i => (byte)((i * 37 + 0xA5) & 0xFF)).ToArray();
         byte[] combined = [.. dictionaryBytes, .. trailingNonZero];
 
-        var header = HipHopFileEnumMapper.CreateAHDR("pipe.RW3", AssetType.Texture, 0, combined, GameVersion.N100F, Platform.PlayStation2);
-        var asset = Assert.IsType<AssetRWTX>(AssetService.ConvertHeaderToAsset(header, testBuild: true, out var error, GameVersion.N100F));
+        var record = new AssetRecord("pipe.RW3", new AssetKind(AssetType.Texture), AssetFlags.None, combined, GameVersion.N100F, Platform.PlayStation2);
+        var asset = Assert.IsType<AssetRWTX>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
 
         Assert.Equal(ErrorReason.NoError, error.reason);
         Assert.Single(asset.Natives);

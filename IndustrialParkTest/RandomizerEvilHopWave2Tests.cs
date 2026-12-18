@@ -279,12 +279,11 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             DestinationEvent = (short)EventBFBB.Visible,
             DestinationAssetId = new EvilHop.Common.AssetId(bossOpen.assetID)
         });
-        var transCut = CreateLegacyFromEvilHop(
+        var transCut = CreateLegacyFromEvilHop<AssetCSNM>(
             transCutEvil,
             GameVersion.BFBB,
             Platform.GameCube,
-            AssetType.CutsceneManager,
-            (ahdr, r) => new AssetCSNM(ahdr, r));
+            AssetType.CutsceneManager);
         WriteSyntheticHip(b302Path, GameVersion.BFBB, Platform.GameCube, [bossOpen, bossNpc, transCut]);
         var b302 = OpenRandomizable(b302Path, GameVersion.BFBB, Platform.GameCube, 6);
         Assert.True(b302.KillFinalBossCutscenes());
@@ -439,12 +438,11 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             PickupHash = (uint)PickupReference.TokenGhost,
             ModelId = new EvilHop.Common.AssetId(BKDRHash.Calculate("token_ghost_modl"))
         });
-        var pickTable = CreateLegacyFromEvilHop(
+        var pickTable = CreateLegacyFromEvilHop<AssetPICK>(
             pickTableEvil,
             GameVersion.N100F,
             Platform.GameCube,
-            AssetType.PickupTable,
-            (ahdr, r) => new AssetPICK(ahdr, r));
+            AssetType.PickupTable);
         var shovel = new AssetPKUP("SHOVEL", GameVersion.N100F, new SharpDX.Vector3(1f, 2f, 3f), AssetTemplate.Null)
         {
             PickReferenceID = (uint)PickupReference.Shovel
@@ -537,22 +535,25 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         EvilHop.Assets.Asset evilAsset,
         GameVersion game,
         Platform platform,
-        AssetType assetType,
-        Func<HipHopFile.Section_AHDR, EndianBinaryReader, TLegacy> factory)
+        AssetType assetType)
         where TLegacy : IndustrialPark.Assets.Asset
     {
         var serializer = Serializer.Create(game, platform);
         byte[] data = AssetCodec.Write(evilAsset, serializer.Profile);
-        var ahdr = new HipHopFile.Section_AHDR(
-            evilAsset.Id.Value,
-            IndustrialPark.Archives.Mappers.HipHopFileEnumMapper.ToHipHop(new AssetKind(assetType)),
-            HipHopFile.AHDRFlags.SOURCE_FILE,
-            new HipHopFile.Section_ADBG(0, evilAsset.Name, "", 0),
-            data,
-            IndustrialPark.Archives.Mappers.HipHopFileEnumMapper.ToHipHop(game),
-            IndustrialPark.Archives.Mappers.HipHopFileEnumMapper.ToHipHop(platform));
-        using var reader = new EndianBinaryReader(data, platform.Endianness());
-        return factory(ahdr, reader);
+        var record = new AssetRecord
+        {
+            AssetID = evilAsset.Id.Value,
+            AssetKind = new AssetKind(assetType),
+            Flags = AssetFlags.SourceFile,
+            AssetName = evilAsset.Name,
+            Data = data,
+            Game = game,
+            Platform = platform,
+            FileSize = data.Length
+        };
+        var asset = AssetService.ConvertRecordToAsset(record, testBuild: false, out var error);
+        Assert.Equal(ErrorReason.NoError, error.reason);
+        return Assert.IsType<TLegacy>(asset);
     }
 
     private void CreateEmptyEditorHip(GameVersion game, Platform platform, string folderName, string fileName)

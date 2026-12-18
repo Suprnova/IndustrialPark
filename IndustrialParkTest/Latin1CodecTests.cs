@@ -1,5 +1,4 @@
 using EvilHop.Assets;
-using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
@@ -202,17 +201,20 @@ public class Latin1CodecTests
             Array.Reverse(expectedWireBytes);
         Assert.Equal(expectedWireBytes, rawLevelBytes);
 
-        var ahdr = new Section_AHDR(
-            portal.assetID,
-            HipHopFile.AssetType.Portal,
-            AHDRFlags.SOURCE_VIRTUAL,
-            new Section_ADBG(0, portal.assetName, "", 0),
-            serialized,
-            IndustrialPark.Archives.Mappers.HipHopFileEnumMapper.ToHipHop(game),
-            IndustrialPark.Archives.Mappers.HipHopFileEnumMapper.ToHipHop(platform));
+        var record = new AssetRecord
+        {
+            AssetID = portal.assetID,
+            AssetKind = new AssetKind(AssetType.Portal),
+            Flags = AssetFlags.SourceVirtual,
+            AssetName = portal.assetName,
+            Data = serialized,
+            Game = game,
+            Platform = platform,
+            FileSize = serialized.Length
+        };
 
-        using var reader = new EndianBinaryReader(serialized, endianness);
-        var restored = new AssetPORT(ahdr, reader);
+        var restored = Assert.IsType<AssetPORT>(AssetService.ConvertRecordToAsset(record, testBuild: false, out var error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
 
         Assert.Equal(destinationLevel, restored.DestinationLevel);
         Assert.Equal(portal.Camera, restored.Camera);
