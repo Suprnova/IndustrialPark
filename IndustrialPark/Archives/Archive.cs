@@ -768,6 +768,22 @@ public class Archive
     public AssetHost CreateDefaultAssetHost(AssetRecord record, out AssetError error) =>
         CreateDefaultAssetHost(record, session.Game, session.Platform, out error, formatProfile);
 
+    internal static AssetHost CreateDefaultAssetHost(Asset legacyAsset, GameVersion game, Platform platform)
+    {
+        ArgumentNullException.ThrowIfNull(legacyAsset);
+
+        if (!EvilHopStoragePolicy.IsOptInKind(legacyAsset.AssetKind))
+            return AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment);
+
+        legacyAsset.SetGame(game);
+        var record = AssetService.BuildAssetRecord(legacyAsset, platform);
+        if (!EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, game, platform))
+            return AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment);
+
+        var host = CreateDefaultAssetHost(record, game, platform, out _);
+        return host.IsEvilHopBacked ? host : AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment);
+    }
+
     public static AssetHost CreateDefaultAssetHost(
         AssetRecord record,
         GameVersion defaultGame,
