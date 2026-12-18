@@ -10,6 +10,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using static IndustrialPark.Models.Assimp_IO;
@@ -409,8 +410,8 @@ namespace IndustrialPark.ArchiveEditors
                 }
             }
 
-            await progressCoordinator.RunAsync(
-                "Exporting Model",
+            await RunExportModelAsync(
+                assetName,
                 (p, ct) => ModelExportAndCollisionCoordinator.ExportModelWithTextureSnapshotAsync(
                     fileName,
                     assetData,
@@ -421,15 +422,27 @@ namespace IndustrialPark.ArchiveEditors
                     textureSnapshot: textureSnapshot,
                     progress: p,
                     cancellationToken: ct),
+                warnings => MessageBox.Show(string.Join("\n", warnings), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning),
+                ex => MessageBox.Show($"Unable to export model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+        }
+
+        internal Task<AsyncProgressResult<IReadOnlyList<string>>> RunExportModelAsync(
+            string assetName,
+            Func<IProgress<OperationProgress>, CancellationToken, Task<IReadOnlyList<string>>> exportAsync,
+            Action<IReadOnlyList<string>> onWarnings,
+            Action<Exception> onError) =>
+            RunAssetGuardedAsync(
+                progressCoordinator,
+                "Exporting Model",
+                exportAsync,
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
                 onSuccess: warnings =>
                 {
-                    if (warnings != null && warnings.Count > 0 && !IsDisposed)
-                        MessageBox.Show(string.Join("\n", warnings), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    if (warnings != null && warnings.Count > 0)
+                        onWarnings?.Invoke(warnings);
                 },
-                onError: ex => MessageBox.Show($"Unable to export model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
-        }
+                onError: onError);
 
         private void buttonMaterialEditor_Click(object sender, EventArgs e)
         {
@@ -480,30 +493,31 @@ namespace IndustrialPark.ArchiveEditors
             string assetName = asset.assetName;
             GameVersion game = asset.game;
             bool isNative = asset.IsNativeData;
-            long generation = AssetGeneration;
-            AssetHost expectedHost = assetHost;
 
-            await progressCoordinator.RunAsync(
-                "Building Collision Tree",
+            await RunBuildCollisionTreeAsync(
+                assetName,
                 (_, ct) => ModelExportAndCollisionCoordinator.BuildCollisionTreeAsync(originalData, game, isNative, ct),
+                ex => MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation));
+        }
+
+        internal Task<AsyncProgressResult<(byte[] Data, RWVersion RenderWareVersion)>> RunBuildCollisionTreeAsync(
+            string assetName,
+            Func<IProgress<OperationProgress>, CancellationToken, Task<(byte[] Data, RWVersion RenderWareVersion)>> buildAsync,
+            Action<Exception> onError) =>
+            RunAssetGuardedAsync(
+                progressCoordinator,
+                "Building Collision Tree",
+                buildAsync,
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate($"Building collision tree for {assetName}..."),
                 onSuccess: result =>
                 {
-                    if (!IsAssetCurrent(generation, expectedHost))
-                        return;
-
                     asset.Data = result.Data;
                     SetupCollButton();
                     RefreshRwAnalyzeIfOpen();
                     asset.InvokePropertyChanged(true);
                 },
-                onError: ex =>
-                {
-                    if (IsAssetCurrent(generation, expectedHost))
-                        MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                });
-        }
+                onError: onError);
 
         private void removeCollPlgButton_Click(object sender, EventArgs e)
         {
@@ -567,32 +581,33 @@ namespace IndustrialPark.ArchiveEditors
             if (openFile.ShowDialog(this) != DialogResult.OK)
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive == null)
+            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive is not Archive importArchive)
                 return;
 
             string fileName = openFile.FileName;
             RWVersion rwVersion = asset.RenderWareVersion;
-            long generation = AssetGeneration;
-            AssetHost expectedHost = assetHost;
 
-            await progressCoordinator.RunAsync(
-                "Importing Collision Model",
+            await RunImportCollisionModelAsync(
+                importArchive,
+                Path.GetFileName(fileName),
                 (_, ct) => ModelExportAndCollisionCoordinator.ConvertCollisionModelAsync(fileName, rwVersion, ct),
-                cancellable: true,
-                initialProgress: OperationProgress.Indeterminate($"Converting {Path.GetFileName(fileName)}..."),
-                onSuccess: collBytes =>
-                {
-                    if (!IsAssetCurrent(generation, expectedHost))
-                        return;
-
-                    ApplyImportedCollisionBytes(collBytes);
-                },
-                onError: ex =>
-                {
-                    if (IsAssetCurrent(generation, expectedHost))
-                        MessageBox.Show($"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                });
+                ex => MessageBox.Show($"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
+
+        internal Task<AsyncProgressResult<byte[]>> RunImportCollisionModelAsync(
+            Archive importArchive,
+            string displayName,
+            Func<IProgress<OperationProgress>, CancellationToken, Task<byte[]>> convertAsync,
+            Action<Exception> onError) =>
+            RunAssetGuardedAsync(
+                progressCoordinator,
+                "Importing Collision Model",
+                convertAsync,
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate($"Converting {displayName}..."),
+                onSuccess: collBytes => ApplyImportedCollisionBytes(collBytes),
+                onError: onError,
+                expectedArchive: importArchive);
 
         private void numericHighlightAtomic_ValueChanged(object sender, EventArgs e)
         {

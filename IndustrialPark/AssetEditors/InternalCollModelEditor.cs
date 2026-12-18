@@ -8,6 +8,7 @@ using SharpDX;
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using static IndustrialPark.Models.Assimp_IO;
@@ -61,8 +62,8 @@ namespace IndustrialPark.ArchiveEditors
             byte[] assetData = asset.Data?.ToArray();
             AssetType assetType = asset.assetType;
 
-            await progressCoordinator.RunAsync(
-                "Exporting Collision Model",
+            await RunExportCollisionModelAsync(
+                assetName,
                 (p, ct) => ModelExportAndCollisionCoordinator.ExportModelAsync(
                     fileName,
                     assetData,
@@ -72,10 +73,20 @@ namespace IndustrialPark.ArchiveEditors
                     allowBspToObj: false,
                     progress: p,
                     cancellationToken: ct),
+                ex => MessageBox.Show($"Unable to export collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+        }
+
+        internal Task<AsyncProgressResult<bool>> RunExportCollisionModelAsync(
+            string assetName,
+            Func<IProgress<OperationProgress>, CancellationToken, Task> exportAsync,
+            Action<Exception> onError) =>
+            RunAssetGuardedAsync(
+                progressCoordinator,
+                "Exporting Collision Model",
+                exportAsync,
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
-                onError: ex => MessageBox.Show($"Unable to export collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
-        }
+                onError: onError);
 
         private async void importButton_Click(object sender, EventArgs e)
         {
@@ -95,29 +106,30 @@ namespace IndustrialPark.ArchiveEditors
 
             string fileName = openFile.FileName;
             RWVersion rwVersion = asset.RenderWareVersion;
-            long generation = AssetGeneration;
-            AssetHost expectedHost = assetHost;
 
-            await progressCoordinator.RunAsync(
-                "Importing Collision Model",
+            await RunImportCollisionModelAsync(
+                Path.GetFileName(fileName),
                 (_, ct) => ModelExportAndCollisionCoordinator.ConvertCollisionModelAsync(fileName, rwVersion, ct),
+                ex => MessageBox.Show($"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+        }
+
+        internal Task<AsyncProgressResult<byte[]>> RunImportCollisionModelAsync(
+            string displayName,
+            Func<IProgress<OperationProgress>, CancellationToken, Task<byte[]>> convertAsync,
+            Action<Exception> onError) =>
+            RunAssetGuardedAsync(
+                progressCoordinator,
+                "Importing Collision Model",
+                convertAsync,
                 cancellable: true,
-                initialProgress: OperationProgress.Indeterminate($"Converting {Path.GetFileName(fileName)}..."),
+                initialProgress: OperationProgress.Indeterminate($"Converting {displayName}..."),
                 onSuccess: newData =>
                 {
-                    if (!IsAssetCurrent(generation, expectedHost))
-                        return;
-
                     asset.Data = newData;
                     UpdateStats();
                     asset.InvokePropertyChanged(true);
                 },
-                onError: ex =>
-                {
-                    if (IsAssetCurrent(generation, expectedHost))
-                        MessageBox.Show($"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                });
-        }
+                onError: onError);
 
         private async void buildCollTreeButton_Click(object sender, EventArgs e)
         {
@@ -128,28 +140,29 @@ namespace IndustrialPark.ArchiveEditors
             string assetName = asset.assetName;
             GameVersion game = asset.game;
             bool isNative = asset.IsNativeData;
-            long generation = AssetGeneration;
-            AssetHost expectedHost = assetHost;
 
-            await progressCoordinator.RunAsync(
-                "Building Collision Tree",
+            await RunBuildCollisionTreeAsync(
+                assetName,
                 (_, ct) => ModelExportAndCollisionCoordinator.BuildCollisionTreeAsync(originalData, game, isNative, ct),
+                ex => MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation));
+        }
+
+        internal Task<AsyncProgressResult<(byte[] Data, RWVersion RenderWareVersion)>> RunBuildCollisionTreeAsync(
+            string assetName,
+            Func<IProgress<OperationProgress>, CancellationToken, Task<(byte[] Data, RWVersion RenderWareVersion)>> buildAsync,
+            Action<Exception> onError) =>
+            RunAssetGuardedAsync(
+                progressCoordinator,
+                "Building Collision Tree",
+                buildAsync,
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate($"Building collision tree for {assetName}..."),
                 onSuccess: result =>
                 {
-                    if (!IsAssetCurrent(generation, expectedHost))
-                        return;
-
                     asset.Data = result.Data;
                     asset.InvokePropertyChanged(true);
                 },
-                onError: ex =>
-                {
-                    if (IsAssetCurrent(generation, expectedHost))
-                        MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                });
-        }
+                onError: onError);
 
         private void removeCollTreeButton_Click(object sender, EventArgs e)
         {

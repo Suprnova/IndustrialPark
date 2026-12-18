@@ -791,6 +791,175 @@ public class TextureEditorCoordinatorTests
         Assert.False(File.Exists(tempFile));
     }
 
+    [Fact]
+    public async Task ExportTextureAsync_WritesPayload_ValidatesImageFormat_HandlesNullSnapshot_AndHonorsCancellation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        string tempFile = Path.Combine(Path.GetTempPath(), "ip_tex_export_direct_" + Guid.NewGuid().ToString("N") + ".txd");
+        byte[] expected = [0x16, 0x00, 0x00, 0x00, 0xCA, 0xFE, 0xBA, 0xBE];
+        try
+        {
+            await TextureEditorCoordinator.ExportTextureAsync(
+                tempFile,
+                serializedPayload: expected,
+                bitmapCopy: null,
+                imageFormat: null,
+                cancellationToken: ct);
+
+            Assert.True(File.Exists(tempFile));
+            Assert.Equal(expected, await File.ReadAllBytesAsync(tempFile, ct));
+        }
+        finally
+        {
+            if (File.Exists(tempFile))
+                File.Delete(tempFile);
+        }
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            TextureEditorCoordinator.ExportTextureAsync(
+                tempFile,
+                serializedPayload: null,
+                bitmapCopy: null,
+                imageFormat: null,
+                cancellationToken: ct));
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            TextureEditorCoordinator.ExportTextureAsync(
+                tempFile,
+                serializedPayload: null,
+                bitmapCopy: null,
+                imageFormat: ImageFormat.Png,
+                cancellationToken: ct));
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        int decodeCalls = 0;
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            TextureEditorCoordinator.ExportTextureAsync(
+                tempFile,
+                serializedPayload: null,
+                bitmapCopy: null,
+                imageFormat: ImageFormat.Png,
+                decodeAsync: (_, _) =>
+                {
+                    decodeCalls++;
+                    return Task.FromResult<Bitmap>(null);
+                },
+                cancellationToken: cts.Token,
+                nativeSnapshotBytes: [0xFF, 0xFF, 0xFF]));
+
+        Assert.Equal(0, decodeCalls);
+    }
+
+    [Fact]
+    public async Task ExportTextureAsync_SavesBitmapCopy_AndDecodesNativeSnapshotBytes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        string bmpFile = Path.Combine(Path.GetTempPath(), "ip_tex_export_bmp_" + Guid.NewGuid().ToString("N") + ".png");
+        string decodedFile = Path.Combine(Path.GetTempPath(), "ip_tex_export_dec_" + Guid.NewGuid().ToString("N") + ".png");
+        try
+        {
+            using (var bitmapCopy = new Bitmap(2, 2, PixelFormat.Format32bppArgb))
+            {
+                await TextureEditorCoordinator.ExportTextureAsync(
+                    bmpFile,
+                    serializedPayload: null,
+                    bitmapCopy: bitmapCopy,
+                    imageFormat: ImageFormat.Png,
+                    cancellationToken: ct);
+
+                Assert.True(File.Exists(bmpFile));
+                // ExportTextureAsync does not dispose caller-owned bitmapCopy.
+                Assert.Equal(2, bitmapCopy.Width);
+            }
+
+            byte[] snapshotBytes = TextureEditorCoordinator.CaptureTextureNativeBytes(
+                CreatePcRgbaTexture("direct_bytes", 1, 1, [0x10, 0x20, 0x30, 0x40]));
+            Bitmap decodedBitmap = null;
+
+            await TextureEditorCoordinator.ExportTextureAsync(
+                decodedFile,
+                serializedPayload: null,
+                bitmapCopy: null,
+                imageFormat: ImageFormat.Png,
+                decodeAsync: (_, _) =>
+                {
+                    decodedBitmap = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+                    return Task.FromResult(decodedBitmap);
+                },
+                cancellationToken: ct,
+                nativeSnapshotBytes: snapshotBytes);
+
+            Assert.True(File.Exists(decodedFile));
+            Assert.NotNull(decodedBitmap);
+            Assert.Throws<ArgumentException>(() => _ = decodedBitmap.Width);
+        }
+        finally
+        {
+            if (File.Exists(bmpFile))
+                File.Delete(bmpFile);
+            if (File.Exists(decodedFile))
+                File.Delete(decodedFile);
+        }
+    }
+
+    [Fact]
+    public async Task RunTextureExportAsync_DisposesBitmapCopyOnFailureAndCancellation()
+    {
+        string existingDirectory = Path.Combine(Path.GetTempPath(), "ip_tex_coord_fail_dir_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(existingDirectory);
+        try
+        {
+            // Failure path: saving to a directory path fails and still disposes bitmapCopy.
+            using (var coordinator = new AsyncProgressCoordinator(new FakeProgressHost()))
+            {
+                var bitmapCopy = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+                Exception capturedError = null;
+                AsyncProgressResult<bool> result = await TextureEditorCoordinator.RunTextureExportAsync(
+                    coordinator,
+                    "fail_bmp",
+                    existingDirectory,
+                    serializedPayload: null,
+                    bitmapCopy: bitmapCopy,
+                    imageFormat: ImageFormat.Png,
+                    onError: ex => capturedError = ex,
+                    cancellationToken: TestContext.Current.CancellationToken);
+
+                Assert.False(result.Succeeded);
+                Assert.NotNull(capturedError);
+                Assert.Throws<ArgumentException>(() => _ = bitmapCopy.Width);
+            }
+
+            // Cancellation path: pre-canceled token cancels work without reporting error and disposes bitmapCopy.
+            using (var coordinator = new AsyncProgressCoordinator(new FakeProgressHost()))
+            using (var cts = new CancellationTokenSource())
+            {
+                cts.Cancel();
+                var bitmapCopy = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+                Exception capturedError = null;
+                AsyncProgressResult<bool> result = await TextureEditorCoordinator.RunTextureExportAsync(
+                    coordinator,
+                    "cancel_bmp",
+                    Path.Combine(existingDirectory, "out.png"),
+                    serializedPayload: null,
+                    bitmapCopy: bitmapCopy,
+                    imageFormat: ImageFormat.Png,
+                    onError: ex => capturedError = ex,
+                    cancellationToken: cts.Token);
+
+                Assert.True(result.Canceled);
+                Assert.Null(capturedError);
+                Assert.Throws<ArgumentException>(() => _ = bitmapCopy.Width);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(existingDirectory))
+                Directory.Delete(existingDirectory, recursive: true);
+        }
+    }
+
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
     {
         public void Report(T value) => handler(value);

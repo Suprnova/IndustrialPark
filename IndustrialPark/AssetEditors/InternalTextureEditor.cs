@@ -6,6 +6,8 @@ using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors
@@ -354,15 +356,48 @@ namespace IndustrialPark.ArchiveEditors
                 }
             }
 
-            await TextureEditorCoordinator.RunTextureExportAsync(
-                importCoordinator,
+            await RunExportTextureAsync(
                 assetName,
                 fileName,
                 serializedPayload,
                 bitmapCopy,
                 imageFormat,
-                nativeSnapshotBytes: nativeSnapshotBytes,
-                onError: ex => MessageBox.Show($"Unable to export texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                ex => MessageBox.Show($"Unable to export texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                nativeSnapshotBytes: nativeSnapshotBytes);
+        }
+
+        internal async Task<AsyncProgressResult<bool>> RunExportTextureAsync(
+            string assetName,
+            string fileName,
+            byte[] serializedPayload,
+            Bitmap bitmapCopy,
+            ImageFormat imageFormat,
+            Action<Exception> onError,
+            TextureNative_0015 nativeSnapshot = null,
+            Func<TextureNative_0015, CancellationToken, Task<Bitmap>> decodeAsync = null,
+            CancellationToken cancellationToken = default,
+            byte[] nativeSnapshotBytes = null,
+            Func<IProgress<OperationProgress>, CancellationToken, Task> exportWorkAsync = null)
+        {
+            using (bitmapCopy)
+            {
+                return await RunAssetGuardedAsync(
+                    importCoordinator,
+                    "Exporting Texture",
+                    exportWorkAsync ?? ((_, ct) => TextureEditorCoordinator.ExportTextureAsync(
+                        fileName,
+                        serializedPayload,
+                        bitmapCopy,
+                        imageFormat,
+                        nativeSnapshot,
+                        decodeAsync,
+                        ct,
+                        nativeSnapshotBytes)),
+                    cancellable: true,
+                    initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
+                    cancellationToken: cancellationToken,
+                    onError: onError);
+            }
         }
 
         private async void buttonImport_Click(object sender, EventArgs e)
@@ -378,12 +413,10 @@ namespace IndustrialPark.ArchiveEditors
             if (a.ShowDialog(this) != DialogResult.OK)
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive == null)
+            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive is not Archive importArchive)
                 return;
 
             string filePath = a.FileName;
-            long generation = AssetGeneration;
-            AssetHost expectedHost = assetHost;
             ITextureEditorAssetSource source = CreateAssetSource();
             var game = source.Game;
             var platform = source.Platform;
@@ -393,8 +426,9 @@ namespace IndustrialPark.ArchiveEditors
             bool transFix = checkBoxTransFix.Checked;
             bool isScooby = asset.game == GameVersion.N100F;
 
-            await importCoordinator.RunAsync(
-                "Importing Texture",
+            await RunImportTextureAsync(
+                importArchive,
+                Path.GetFileName(filePath),
                 (progress, ct) => TextureEditorCoordinator.ImportTextureAsync(
                     filePath,
                     game,
@@ -406,25 +440,35 @@ namespace IndustrialPark.ArchiveEditors
                     isScooby,
                     progress,
                     ct),
+                ex => MessageBox.Show($"Unable to import texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                source);
+        }
+
+        internal Task<AsyncProgressResult<byte[]>> RunImportTextureAsync(
+            Archive importArchive,
+            string displayName,
+            Func<IProgress<OperationProgress>, CancellationToken, Task<byte[]>> importAsync,
+            Action<Exception> onError,
+            ITextureEditorAssetSource source = null)
+        {
+            ITextureEditorAssetSource targetSource = source ?? CreateAssetSource();
+            return RunAssetGuardedAsync(
+                importCoordinator,
+                "Importing Texture",
+                importAsync,
                 cancellable: true,
-                initialProgress: OperationProgress.Indeterminate($"Importing {Path.GetFileName(filePath)}..."),
+                initialProgress: OperationProgress.Indeterminate($"Importing {displayName}..."),
                 onSuccess: data =>
                 {
-                    if (!IsAssetCurrent(generation, expectedHost))
-                        return;
-
                     if (data != null)
                     {
                         InvalidateCachedPreview();
-                        source.ReplaceDictionary(data);
+                        targetSource.ReplaceDictionary(data);
                         asset.InvokePropertyChanged(true);
                     }
                 },
-                onError: ex =>
-                {
-                    if (IsAssetCurrent(generation, expectedHost))
-                        MessageBox.Show($"Unable to import texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                });
+                onError: onError,
+                expectedArchive: importArchive);
         }
 
         private void checkBoxTransFix_CheckedChanged(object sender, EventArgs e)
