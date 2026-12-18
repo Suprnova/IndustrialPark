@@ -62,9 +62,17 @@ public partial class ArchiveEditor
         }
     }
 
+    private bool CanContinueAsyncOperation(bool requireArchive = false) =>
+        ArchiveEditorAsyncGuard.CanContinue(
+            IsDisposed,
+            Disposing,
+            teardownCoordinator?.IsClosing ?? false,
+            requireArchive,
+            archive);
+
     private async void openToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (ioCoordinator.IsRunning)
+        if (ioCoordinator.IsRunning || !CanContinueAsyncOperation())
             return;
 
         if (UnsavedChanges)
@@ -77,6 +85,9 @@ public partial class ArchiveEditor
                 return;
         }
 
+        if (!CanContinueAsyncOperation())
+            return;
+
         using OpenFileDialog openFile = new OpenFileDialog()
         {
             Filter = "HIP/HOP Files|*.hip;*.hop",
@@ -84,6 +95,9 @@ public partial class ArchiveEditor
         };
         if (openFile.ShowDialog(this) == DialogResult.OK)
         {
+            if (!CanContinueAsyncOperation())
+                return;
+
             bool shouldOpenFile = true;
 
             foreach (var archiveEditor in Program.ArchiveEditors)
@@ -97,6 +111,9 @@ public partial class ArchiveEditor
                                     MessageBoxButtons.YesNo,
                                     MessageBoxIcon.Warning);
 
+                    if (!CanContinueAsyncOperation())
+                        return;
+
                     if (result != DialogResult.Yes)
                         shouldOpenFile = false;
                 }
@@ -104,7 +121,7 @@ public partial class ArchiveEditor
 
             if (shouldOpenFile)
                 await OpenFileAsync(openFile.FileName);
-            if (!IsDisposed)
+            if (CanContinueAsyncOperation())
                 _updateFilesizeStatusBarItem();
         }
     }

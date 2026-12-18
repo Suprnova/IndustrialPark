@@ -57,11 +57,14 @@ public partial class ArchiveEditor
 
     private async void exportAllTexturesToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (asyncOperationHost.IsRunning)
+        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
             return;
 
         using var saveFileDialog = new FolderBrowserDialog();
         if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        if (!CanContinueAsyncOperation(requireArchive: true))
             return;
 
         TexturePngExportSnapshot textureSnapshot = TextureConverter.CapturePngExportSnapshot(
@@ -78,9 +81,12 @@ public partial class ArchiveEditor
             cancellable: true,
             initialProgress: OperationProgress.Create(0, textureSnapshot.Count, "Exporting textures..."));
 
-        if (outcome.Error != null && !IsDisposed)
+        if (!CanContinueAsyncOperation())
+            return;
+
+        if (outcome.Error != null)
             MessageBox.Show($"Error exporting textures: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        else if (outcome.Succeeded && textureSnapshot.Warnings.Count > 0 && !IsDisposed)
+        else if (outcome.Succeeded && textureSnapshot.Warnings.Count > 0)
             MessageBox.Show(string.Join("\n", textureSnapshot.Warnings), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
@@ -98,7 +104,7 @@ public partial class ArchiveEditor
 
     private async void exportAllWavToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (asyncOperationHost.IsRunning)
+        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
             return;
 
         if (!archive.ContainsAssetWithType(AssetType.Sound) && !archive.ContainsAssetWithType(AssetType.StreamingSound))
@@ -108,7 +114,13 @@ public partial class ArchiveEditor
         if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
             return;
 
+        if (!CanContinueAsyncOperation(requireArchive: true))
+            return;
+
         if (!SoundService.ConfirmVgmstreamToolsOnUiThread())
+            return;
+
+        if (!CanContinueAsyncOperation(requireArchive: true))
             return;
 
         var soundsToExport = archive.Assets
@@ -152,9 +164,12 @@ public partial class ArchiveEditor
             cancellable: true,
             initialProgress: OperationProgress.Create(0, soundsToExport.Count, "Exporting sounds..."));
 
-        if (outcome.Error != null && !IsDisposed)
+        if (!CanContinueAsyncOperation())
+            return;
+
+        if (outcome.Error != null)
             MessageBox.Show($"Error exporting sounds: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        else if (outcome.Succeeded && errors.Count > 0 && !IsDisposed)
+        else if (outcome.Succeeded && errors.Count > 0)
             MessageBox.Show(string.Join("\n", errors), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
@@ -214,11 +229,14 @@ public partial class ArchiveEditor
 
     private async Task ImportTXDAsync()
     {
-        if (ioCoordinator.IsRunning || archive == null)
+        if (ioCoordinator.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
             return;
 
         using OpenFileDialog openTXD = new OpenFileDialog() { Filter = "TXD archives|*.txd" };
         if (openTXD.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        if (!CanContinueAsyncOperation(requireArchive: true))
             return;
 
         string fileName = openTXD.FileName;
@@ -229,7 +247,7 @@ public partial class ArchiveEditor
             cancellable: false,
             initialProgress: OperationProgress.Indeterminate($"Importing {Path.GetFileName(fileName)}..."));
 
-        if (!outcome.Executed || outcome.Canceled || IsDisposed || archive == null)
+        if (!outcome.Executed || outcome.Canceled || !CanContinueAsyncOperation())
             return;
 
         if (outcome.Error != null)
@@ -238,18 +256,29 @@ public partial class ArchiveEditor
             return;
         }
 
-        using (BeginTransactionScope())
-        {
-            archive.AddMultipleAssetHosts(
-                outcome.Result.Select(asset => Archive.CreateAssetHostForStorage(asset, archive.Game, archive.Platform, archive.FormatProfile)),
-                SelectedLayerIndex,
-                true);
-        }
+        if (!CanContinueAsyncOperation(requireArchive: true) || outcome.Result == null)
+            return;
 
-        PopulateLayerComboBox();
-        SelectFirstLayer();
-        PopulateAssetListAndComboBox();
-        OnEditorUpdate();
+        try
+        {
+            using (BeginTransactionScope())
+            {
+                archive.AddMultipleAssetHosts(
+                    outcome.Result.Select(asset => Archive.CreateAssetHostForStorage(asset, archive.Game, archive.Platform, archive.FormatProfile)),
+                    SelectedLayerIndex,
+                    true);
+            }
+
+            PopulateLayerComboBox();
+            SelectFirstLayer();
+            PopulateAssetListAndComboBox();
+            OnEditorUpdate();
+        }
+        catch (Exception ex)
+        {
+            if (CanContinueAsyncOperation())
+                MessageBox.Show($"Error importing TXD: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private async Task ExportTXDAsync()
@@ -284,7 +313,7 @@ public partial class ArchiveEditor
 
     private async Task ImportSoundsAsync(bool raw, AssetType assetType)
     {
-        if (asyncOperationHost.IsRunning)
+        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
             return;
 
         using OpenFileDialog openFile = new OpenFileDialog()
@@ -296,7 +325,13 @@ public partial class ArchiveEditor
         if (openFile.ShowDialog(this) != DialogResult.OK)
             return;
 
+        if (!CanContinueAsyncOperation(requireArchive: true))
+            return;
+
         if (!raw && !SoundService.ConfirmRequiredEncodeToolsOnUiThread(archive.Game, archive.Platform))
+            return;
+
+        if (!CanContinueAsyncOperation(requireArchive: true))
             return;
 
         string[] fileNames = openFile.FileNames;
@@ -310,38 +345,49 @@ public partial class ArchiveEditor
             cancellable: true,
             initialProgress: OperationProgress.Create(0, fileNames.Length, "Importing sounds..."));
 
-        if (outcome.Error != null && !IsDisposed)
+        if (!CanContinueAsyncOperation())
+            return;
+
+        if (outcome.Error != null)
         {
-            MessageBox.Show($"Error importing sounds: {outcome.Error.Message}");
+            MessageBox.Show($"Error importing sounds: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
 
-        if (outcome.Succeeded && !IsDisposed && archive != null)
+        if (outcome.Succeeded && CanContinueAsyncOperation(requireArchive: true))
         {
-            List<AssetHost> hosts;
-            using (BeginTransactionScope())
+            try
             {
-                hosts = archive.ImportSoundHosts(outcome.Result, overwrite);
-            }
-
-            if (hosts.Count > 0)
-            {
-                OnEditorUpdate();
-                if (!archive.AutoLayers)
+                List<AssetHost> hosts;
+                using (BeginTransactionScope())
                 {
-                    int sramLayerIndex = archive.GetOrCreateLayerOfType(LayerType.SRAM);
-                    if (comboBoxLayers.Items.Count != archive.LayerCount)
-                        PopulateLayerComboBox();
-                    if (ArchiveEditorLayerAndImportHelper.TryResolveSafeLayerSelectionIndex(
-                        archive.AutoLayers,
-                        sramLayerIndex,
-                        comboBoxLayers.Items.Count,
-                        out int safeLayerIndex))
-                    {
-                        comboBoxLayers.SelectedIndex = safeLayerIndex;
-                    }
+                    hosts = archive.ImportSoundHosts(outcome.Result, overwrite);
                 }
-                SetSelectedHosts(hosts);
+
+                if (hosts.Count > 0 && CanContinueAsyncOperation(requireArchive: true))
+                {
+                    OnEditorUpdate();
+                    if (!archive.AutoLayers)
+                    {
+                        int sramLayerIndex = archive.GetOrCreateLayerOfType(LayerType.SRAM);
+                        if (comboBoxLayers.Items.Count != archive.LayerCount)
+                            PopulateLayerComboBox();
+                        if (ArchiveEditorLayerAndImportHelper.TryResolveSafeLayerSelectionIndex(
+                            archive.AutoLayers,
+                            sramLayerIndex,
+                            comboBoxLayers.Items.Count,
+                            out int safeLayerIndex))
+                        {
+                            comboBoxLayers.SelectedIndex = safeLayerIndex;
+                        }
+                    }
+                    SetSelectedHosts(hosts);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (CanContinueAsyncOperation())
+                    MessageBox.Show($"Error importing sounds: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
     }
