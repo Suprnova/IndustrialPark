@@ -397,11 +397,7 @@ public sealed class RandomizerHeadlessTests : IDisposable
         foreach (var asset in assets)
             staging.AddNewAsset(asset, layerIndex);
 
-        var records = staging.Assets.Select(asset =>
-        {
-            asset.SetGame(game);
-            return AssetService.BuildAssetRecord(asset, platform);
-        }).ToList();
+        var records = staging.Hosts.Select(host => host.ToAssetRecord(game, platform)).ToList();
         var package = ArchiveService.GeneratePackage(
             platform,
             game,
