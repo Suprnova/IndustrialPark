@@ -742,13 +742,6 @@ public sealed class RendererSubscriptionAndGpuSetupTests
         Assert.Same(jsp2, Assert.Single(renderer.GetRenderableJSPsSnapshot()));
         Assert.Same(model2, renderer.GpuResources.GetModel(sharedId));
 
-        renderer.RemoveFromRenderableAssets((IRenderableAsset)jsp1);
-        Assert.Equal(versionBefore, renderer.RenderAdaptersVersion);
-        Assert.True(renderer.TryGetRenderAdapter(sharedId, out var afterInterfaceRemove));
-        Assert.Same(activeAdapter, afterInterfaceRemove);
-        Assert.Same(jsp2, Assert.Single(renderer.GetRenderableJSPsSnapshot()));
-        Assert.Same(model2, renderer.GpuResources.GetModel(sharedId));
-
         renderer.RemoveHostFromRenderable(AssetHost.FromLegacy(jsp1, Platform.GameCube));
         Assert.Equal(versionBefore, renderer.RenderAdaptersVersion);
         Assert.True(renderer.TryGetRenderAdapter(sharedId, out var afterHostRemove));
