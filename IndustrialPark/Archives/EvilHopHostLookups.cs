@@ -205,6 +205,27 @@ public static class EvilHopHostLookups
                     return true;
                 case TeleportDynamicAsset teleport:
                     return TryGetMarkerPosition(host, teleport.MarkerId.Value, out position);
+                case CameraPresetDynamicAsset camPreset:
+                    position = camPreset.Physical.Location;
+                    return true;
+                case ContextObjectSpringboardDynamicAsset springboard:
+                    position = springboard.Physical.Position;
+                    return true;
+                case FreezableObjectDynamicAsset freezable:
+                    position = freezable.Physical.Position;
+                    return true;
+                case INPickupDynamicAsset inPickup:
+                    position = inPickup.Physical.Position;
+                    return true;
+                case InteractionSwitchLeverDynamicAsset lever:
+                    position = lever.Physical.Position;
+                    return true;
+                case InterestPointerDynamicAsset interestPointer:
+                    position = interestPointer.Physical.Position;
+                    return true;
+                case VentDynamicAsset vent:
+                    position = vent.Physical.Location;
+                    return true;
                 default:
                     return false;
             }

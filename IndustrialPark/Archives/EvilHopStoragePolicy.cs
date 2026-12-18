@@ -9,8 +9,8 @@ namespace IndustrialPark.Archives;
 /// Explicit opt-in policy governing which asset types and dynamic kinds are stored natively as
 /// EvilHop-backed <see cref="AssetHost"/> instances in <see cref="AssetRepository"/>.
 ///
-/// Covers all parity-verified EvilHop v0.8.0 <see cref="SupportState.Typed"/> asset types (82)
-/// and <see cref="DynamicKind"/> values (19). Types with known serialization limitations
+/// Covers all parity-verified EvilHop <see cref="SupportState.Typed"/> asset types (82)
+/// and <see cref="DynamicKind"/> values (26). Types with known serialization limitations
 /// (such as <see cref="AssetType.Cutscene"/>), non-Typed/raw-bytes asset types, and
 /// <see cref="AssetKind.IsJspInfo"/> remain hosted on transitional legacy
 /// <see cref="IndustrialPark.Assets.Asset"/> models.
@@ -145,7 +145,16 @@ public static class EvilHopStoragePolicy
         DynamicKind.EnemySBTurret,
         DynamicKind.Pointer,
         DynamicKind.Ring,
-        DynamicKind.Teleport
+        DynamicKind.Teleport,
+
+        // Wave 3a gameplay dynamics (7):
+        DynamicKind.CameraPreset,
+        DynamicKind.ContextObjectSpringboard,
+        DynamicKind.FreezableObject,
+        DynamicKind.INPickup,
+        DynamicKind.InteractionSwitchLever,
+        DynamicKind.InterestPointer,
+        DynamicKind.Vent
     ];
 
     private static readonly HashSet<AssetType> optInPayloadAssetTypes =
@@ -469,6 +478,13 @@ public static class EvilHopStoragePolicy
         DynamicKind.Pointer => new PointerDynamicAsset(),
         DynamicKind.Ring => new RingDynamicAsset(),
         DynamicKind.Teleport => new TeleportDynamicAsset(),
+        DynamicKind.CameraPreset => new CameraPresetDynamicAsset(),
+        DynamicKind.ContextObjectSpringboard => new ContextObjectSpringboardDynamicAsset(),
+        DynamicKind.FreezableObject => new FreezableObjectDynamicAsset(),
+        DynamicKind.INPickup => new INPickupDynamicAsset(),
+        DynamicKind.InteractionSwitchLever => new InteractionSwitchLeverDynamicAsset(),
+        DynamicKind.InterestPointer => new InterestPointerDynamicAsset(),
+        DynamicKind.Vent => new VentDynamicAsset(),
         _ => null
     };
 }

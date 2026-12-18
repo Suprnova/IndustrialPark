@@ -143,3 +143,71 @@ internal sealed class EvilHopRingTransformAdapter : EvilHopTransformAdapterBase
         set => ring.Physical.Scale = ToNumerics(value);
     }
 }
+
+internal sealed class EvilHopSpatialDynaTransformAdapter : EvilHopTransformAdapterBase
+{
+    private readonly Func<System.Numerics.Vector3> getPosition;
+    private readonly Action<System.Numerics.Vector3> setPosition;
+    private readonly Func<System.Numerics.Vector3> getRotation;
+    private readonly Action<System.Numerics.Vector3> setRotation;
+    private readonly bool rotationInDegrees;
+    private readonly bool yawOnly;
+
+    public EvilHopSpatialDynaTransformAdapter(
+        AssetHost host,
+        Func<System.Numerics.Vector3> getPosition,
+        Action<System.Numerics.Vector3> setPosition,
+        Func<System.Numerics.Vector3> getRotation = null,
+        Action<System.Numerics.Vector3> setRotation = null,
+        bool rotationInDegrees = false,
+        bool yawOnly = false)
+        : base(host)
+    {
+        this.getPosition = getPosition ?? throw new ArgumentNullException(nameof(getPosition));
+        this.setPosition = setPosition ?? throw new ArgumentNullException(nameof(setPosition));
+        this.getRotation = getRotation;
+        this.setRotation = setRotation;
+        this.rotationInDegrees = rotationInDegrees;
+        this.yawOnly = yawOnly;
+    }
+
+    public override bool CanRotate => getRotation != null && setRotation != null;
+
+    public override Vector3 Position
+    {
+        get => ToSharp(getPosition());
+        set => setPosition(ToNumerics(value));
+    }
+
+    public override Vector3 RotationEulerDegrees
+    {
+        get
+        {
+            if (!CanRotate)
+                return Vector3.Zero;
+
+            var rot = getRotation();
+            if (yawOnly)
+            {
+                float yawDegrees = rotationInDegrees ? rot.X : MathUtil.RadiansToDegrees(rot.X);
+                return new Vector3(yawDegrees, 0f, 0f);
+            }
+
+            return rotationInDegrees ? ToSharp(rot) : RadiansToDegrees(rot);
+        }
+        set
+        {
+            if (!CanRotate)
+                return;
+
+            if (yawOnly)
+            {
+                float yaw = rotationInDegrees ? value.X : MathUtil.DegreesToRadians(value.X);
+                setRotation(new System.Numerics.Vector3(yaw, 0f, 0f));
+                return;
+            }
+
+            setRotation(rotationInDegrees ? ToNumerics(value) : DegreesToRadians(value));
+        }
+    }
+}
