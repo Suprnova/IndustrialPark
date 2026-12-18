@@ -4,7 +4,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace IndustrialPark
@@ -168,15 +170,29 @@ namespace IndustrialPark
             UpdateListBox(showErrors: false);
         }
 
-        protected override void OnFormClosing(FormClosingEventArgs e)
-        {
-            if (e.CloseReason == CloseReason.WindowsShutDown)
-                return;
-            if (e.CloseReason == CloseReason.FormOwnerClosing)
-                return;
+        protected override bool HideOnUserClose => true;
 
-            e.Cancel = true;
-            Hide();
+        internal static bool TryCopyTemplateText(string text, Action<string> setClipboardText, out string errorMessage)
+        {
+            errorMessage = null;
+            if (string.IsNullOrEmpty(text) || setClipboardText == null)
+                return false;
+
+            try
+            {
+                setClipboardText(text);
+                return true;
+            }
+            catch (ExternalException ex)
+            {
+                errorMessage = ex.Message;
+                return false;
+            }
+            catch (ThreadStateException ex)
+            {
+                errorMessage = ex.Message;
+                return false;
+            }
         }
 
         private void UpdateListBox(bool showErrors = true)
@@ -202,7 +218,9 @@ namespace IndustrialPark
             if (!listResult.Success && showErrors && !IsDisposed && !Disposing)
                 MessageBox.Show(listResult.ErrorMessage, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
 
-            Program.MainForm?.UpdateUserTemplateComboBox();
+            var mainForm = Program.MainForm;
+            if (mainForm != null && !mainForm.IsDisposed && !mainForm.Disposing)
+                mainForm.UpdateUserTemplateComboBox();
         }
 
         private void listBox1_KeyDown(object sender, KeyEventArgs e)
@@ -273,8 +291,16 @@ namespace IndustrialPark
                 return;
             }
 
-            if (!string.IsNullOrEmpty(readResult.Value))
-                Clipboard.SetText(readResult.Value);
+            if (!string.IsNullOrEmpty(readResult.Value) &&
+                !TryCopyTemplateText(readResult.Value, Clipboard.SetText, out string copyError) &&
+                !IsDisposed &&
+                !Disposing)
+            {
+                string message = string.IsNullOrEmpty(copyError)
+                    ? "Unable to copy template to clipboard."
+                    : $"Unable to copy template to clipboard: {copyError}";
+                MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void buttonPaste_Click(object sender, EventArgs e)

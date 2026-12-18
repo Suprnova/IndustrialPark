@@ -1,4 +1,4 @@
-﻿using System.Windows.Forms;
+using System.Windows.Forms;
 
 namespace IndustrialPark
 {
@@ -15,18 +15,6 @@ namespace IndustrialPark
 
         private readonly bool preventClosing;
 
-        protected override void OnFormClosing(FormClosingEventArgs e)
-        {
-            if (e.CloseReason == CloseReason.WindowsShutDown)
-                return;
-            if (e.CloseReason == CloseReason.FormOwnerClosing)
-                return;
-
-            if (preventClosing)
-            {
-                e.Cancel = true;
-                Hide();
-            }
-        }
+        protected override bool HideOnUserClose => preventClosing;
     }
 }

@@ -15,9 +15,12 @@ public partial class MainForm
 {
     internal ISettingsWorkspaceTarget CreateSettingsWorkspaceTarget() => new MainFormSettingsWorkspaceTarget(this);
 
+    internal static bool GetShowAboutOnStartup(AboutBox aboutBox) =>
+        aboutBox != null && !aboutBox.IsDisposed && !aboutBox.Disposing && aboutBox.ShowOnStartup;
+
     private sealed class MainFormSettingsWorkspaceTarget(MainForm form) : ISettingsWorkspaceTarget
     {
-        public bool ShowAboutOnStartup => Program.AboutBox.ShowOnStartup;
+        public bool ShowAboutOnStartup => GetShowAboutOnStartup(Program.AboutBox);
 
         public bool AutosaveOnClose
         {

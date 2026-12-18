@@ -61,18 +61,7 @@ namespace IndustrialPark
              ------
         */
 
-        protected override void OnFormClosing(FormClosingEventArgs e)
-        {
-            if (e.CloseReason == CloseReason.WindowsShutDown ||
-                e.CloseReason == CloseReason.FormOwnerClosing)
-            {
-                base.OnFormClosing(e);
-                return;
-            }
-
-            e.Cancel = true;
-            Hide();
-        }
+        protected override bool HideOnUserClose => true;
 
         internal static decimal ClampFieldOfViewDegrees(decimal value) => value < 1m ? 1m : value;
 

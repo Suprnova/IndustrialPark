@@ -48,6 +48,8 @@ public class EvilHopCodecParityTests
         AssetType.LobMaster,
         AssetType.NavigationMesh,
         AssetType.NPCSettings,
+        AssetType.ParticleEmitterProperty,
+        AssetType.ParticleSystem,
         AssetType.PickupTable,
         AssetType.Projectile,
         AssetType.ReactiveAnimation,
@@ -61,13 +63,28 @@ public class EvilHopCodecParityTests
 
     private static readonly HashSet<DynamicKind> RemovedLegacyDynamicKinds =
     [
+        DynamicKind.CameraPreset,
+        DynamicKind.EffectFlamethrower,
+        DynamicKind.EffectLightning,
+        DynamicKind.EffectParticleGenerator,
+        DynamicKind.EffectRumbleSphericalEmitter,
+        DynamicKind.EffectScreenWarp,
+        DynamicKind.EffectSmokeEmitter,
+        DynamicKind.EnemyNPCGate,
+        DynamicKind.EnemyNPCWalls,
+        DynamicKind.EnemyRATSLeftArm,
+        DynamicKind.EnemyRATSRightArm,
         DynamicKind.EnemySBCastNCrew,
         DynamicKind.EnemySBDennis,
         DynamicKind.EnemySBFrogFish,
         DynamicKind.EnemySBMindy,
         DynamicKind.EnemySBNeptune,
+        DynamicKind.FreezableObject,
+        DynamicKind.InteractionSwitchLever,
+        DynamicKind.InterestPointer,
         DynamicKind.RaceTimer,
-        DynamicKind.TaskBox
+        DynamicKind.TaskBox,
+        DynamicKind.Vent
     ];
 
     public static IEnumerable<object[]> TypedAssetTypeMatrix()

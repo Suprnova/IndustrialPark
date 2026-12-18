@@ -132,12 +132,27 @@ public partial class ArchiveEditor
         SetSelectedHost(host, addToSelection, toggleSelection);
     }
 
+    internal static bool TryBuildSelectionWithoutAsset(
+        Archive archive,
+        uint? assetID,
+        IEnumerable<AssetHost> selectedHosts,
+        out List<AssetHost> updatedSelection)
+    {
+        updatedSelection = null;
+        if (archive == null || !assetID.HasValue || !archive.ContainsAsset(assetID.Value))
+            return false;
+
+        var hosts = selectedHosts?.ToList() ?? [];
+        if (hosts.RemoveAll(h => h != null && h.AssetID == assetID.Value) == 0)
+            return false;
+
+        updatedSelection = hosts;
+        return true;
+    }
+
     public void RemoveFromSelection(uint? assetID)
     {
-        if (!assetID.HasValue || !archive.ContainsAsset(assetID.Value))
-            return;
-        var hosts = selectionManager.SelectedHosts.ToList();
-        if (hosts.RemoveAll(h => h.AssetID == assetID.Value) > 0)
+        if (TryBuildSelectionWithoutAsset(archive, assetID, selectionManager.SelectedHosts, out List<AssetHost> hosts))
             SetSelectedHosts(hosts);
     }
 

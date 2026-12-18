@@ -272,4 +272,55 @@ public class ArchiveEditorShortcutRouterTests
         Assert.False(result);
         Assert.Same(expected, loggedError);
     }
+
+    [Fact]
+    public async Task ExecuteGuardedSaveAsync_SkipsSaveAs_WhenArchiveIsNull()
+    {
+        bool saveAsInvoked = false;
+        Exception loggedError = null;
+
+        bool result = await ArchiveEditorShortcutRouter.ExecuteGuardedSaveAsync(
+            canContinue: () => ArchiveEditorAsyncGuard.CanContinue(
+                isDisposed: false,
+                disposing: false,
+                isClosing: false,
+                requireArchive: true,
+                archive: null),
+            isIoRunning: () => false,
+            saveAsync: () =>
+            {
+                saveAsInvoked = true;
+                return Task.FromResult(true);
+            },
+            onError: ex => loggedError = ex);
+
+        Assert.False(result);
+        Assert.False(saveAsInvoked);
+        Assert.Null(loggedError);
+    }
+
+    [Fact]
+    public async Task ExecuteGuardedSaveAsync_CatchesSaveAsException_AndReportsViaOnError()
+    {
+        var expected = new UnauthorizedAccessException("Access to path denied.");
+        Exception loggedError = null;
+
+        bool result = await ArchiveEditorShortcutRouter.ExecuteGuardedSaveAsync(
+            canContinue: () => ArchiveEditorAsyncGuard.CanContinue(
+                isDisposed: false,
+                disposing: false,
+                isClosing: false,
+                requireArchive: true,
+                archive: new object()),
+            isIoRunning: () => false,
+            saveAsync: async () =>
+            {
+                await Task.Yield();
+                throw expected;
+            },
+            onError: ex => loggedError = ex);
+
+        Assert.False(result);
+        Assert.Same(expected, loggedError);
+    }
 }

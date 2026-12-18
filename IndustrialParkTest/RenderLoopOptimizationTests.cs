@@ -672,10 +672,13 @@ public class RenderLoopOptimizationTests
         assetRenderer.AddModelAdapter(mainModel);
         assetRenderer.AddModelAdapter(pulseModel);
 
-        var inPickup = (DynaGObjectInPickup)RuntimeHelpers.GetUninitializedObject(typeof(DynaGObjectInPickup));
-        inPickup.assetID = 0x7104u;
-        inPickup.assetName = "TEST_IN_PICKUP";
-        inPickup.PickupHash = tpikHash;
+        var inPickup = new EvilHop.Assets.INPickupDynamicAsset
+        {
+            Id = new AssetId(0x7104u),
+            Name = "TEST_IN_PICKUP"
+        };
+        inPickup.Physical.TypeHash = tpikHash;
+        var host = AssetHost.FromEvilHop(inPickup, GameVersion.Incredibles, Platform.GameCube);
 
         AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
         {
@@ -689,7 +692,7 @@ public class RenderLoopOptimizationTests
 
         try
         {
-            var adapter = new DynaInPickupRenderAdapter(inPickup);
+            var adapter = new EvilHopInPickupDynaRenderAdapter(host, inPickup);
             int before = assetRenderer.ModelAdapterLookupCount;
 
             // Warmup: 1 lookup for Model + 1 lookup for PulseModel.

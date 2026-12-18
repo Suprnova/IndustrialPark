@@ -1,6 +1,5 @@
 using EvilHop.Assets;
 using EvilHop.Common;
-using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
@@ -621,5 +620,81 @@ public sealed class EvilHopReferenceMetadataTests
             AssetReferencePropertyGrid.ReferenceState.RequiredZero,
             cache.GetOrResolveSingleValue(propAfter, [nameof(DynamicMetadataSample.RefId)], new AssetId(0u), out bool hit2));
         Assert.False(hit2);
+    }
+
+    [Fact]
+    public void OptionalModelWave3Dynamics_AllowEmptyModelId_WithoutWeakeningRequiredModelAssets()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        const uint existingId = 0x5A000001u;
+        const uint missingId = 0x5A00DEADu;
+        var service = new DefaultAssetVerificationService(new StubArchiveContext(existingId));
+
+        EvilHop.Assets.Asset[] optionalModelAssets =
+        [
+            new FreezableObjectDynamicAsset { Id = new AssetId(0x5A000010u), Name = "FREEZABLE_NO_MODEL" },
+            new InteractionSwitchLeverDynamicAsset { Id = new AssetId(0x5A000011u), Name = "LEVER_NO_MODEL" },
+            new ContextObjectSpringboardDynamicAsset { Id = new AssetId(0x5A000012u), Name = "SPRINGBOARD_NO_MODEL" }
+        ];
+
+        Assert.IsAssignableFrom<IHasModel>(optionalModelAssets[0]);
+        Assert.IsAssignableFrom<IHasModel>(optionalModelAssets[1]);
+
+        foreach (EvilHop.Assets.Asset asset in optionalModelAssets)
+        {
+            // Empty ModelId (0) produces no verification warning
+            var zeroWarnings = new List<string>();
+            service.VerifyAsset(asset, zeroWarnings);
+            Assert.Empty(zeroWarnings);
+
+            // PropertyGrid reference state for Physical.ModelId == 0 is Normal (not RequiredZero)
+            PropertyDescriptor physicalProp = TypeDescriptor.GetProperties(asset)["Physical"];
+            Assert.NotNull(physicalProp);
+            object physicalObj = physicalProp.GetValue(asset);
+            PropertyDescriptor modelProp = AssetReferenceStateCache.ResolveSegmentProperty(physicalObj, nameof(IHasModel.ModelId), physicalProp);
+            Assert.NotNull(modelProp);
+            Assert.False(AssetReferenceMetadataResolver.IsValidReferenceRequired(modelProp));
+            Assert.Equal(
+                AssetReferencePropertyGrid.ReferenceState.Normal,
+                AssetReferencePropertyGrid.ResolveReferenceState(modelProp, new AssetId(0u), ["Physical", nameof(IHasModel.ModelId)], [asset]));
+
+            // Non-zero missing ModelId still produces a verification warning
+            switch (asset)
+            {
+                case FreezableObjectDynamicAsset f: f.Physical.ModelId = new AssetId(missingId); break;
+                case InteractionSwitchLeverDynamicAsset l: l.Physical.ModelId = new AssetId(missingId); break;
+                case ContextObjectSpringboardDynamicAsset s: s.Physical.ModelId = new AssetId(missingId); break;
+            }
+
+            var missingWarnings = new List<string>();
+            service.VerifyAsset(asset, missingWarnings);
+            Assert.Single(missingWarnings, w => w.Contains(nameof(IHasModel.ModelId)) && w.Contains($"0x{missingId:X8}"));
+        }
+
+        // Required-model IHasModel types must still require non-zero ModelId
+        EvilHop.Assets.Asset[] requiredModelAssets =
+        [
+            new SimpleObjectAsset { Id = new AssetId(0x5A000020u), Name = "REQ_SIMP" },
+            new EnemySBStandardDynamicAsset { Id = new AssetId(0x5A000021u), Name = "REQ_ENEMY_SB" },
+            new EnemyIN2BomberDynamicAsset { Id = new AssetId(0x5A000022u), Name = "REQ_ENEMY_IN2" },
+            new EnemyRATSWaiterDynamicAsset { Id = new AssetId(0x5A000023u), Name = "REQ_ENEMY_RATS" }
+        ];
+
+        foreach (EvilHop.Assets.Asset asset in requiredModelAssets)
+        {
+            var warnings = new List<string>();
+            service.VerifyAsset(asset, warnings);
+            Assert.Single(warnings, w => w.Contains(nameof(IHasModel.ModelId)) && w.Contains("0"));
+
+            PropertyDescriptor physicalProp = TypeDescriptor.GetProperties(asset)["Physical"];
+            Assert.NotNull(physicalProp);
+            PropertyDescriptor modelProp = AssetReferenceStateCache.ResolveSegmentProperty(physicalProp.GetValue(asset), nameof(IHasModel.ModelId), physicalProp);
+            Assert.NotNull(modelProp);
+            Assert.True(AssetReferenceMetadataResolver.IsValidReferenceRequired(modelProp));
+            Assert.Equal(
+                AssetReferencePropertyGrid.ReferenceState.RequiredZero,
+                AssetReferencePropertyGrid.ResolveReferenceState(modelProp, new AssetId(0u), ["Physical", nameof(IHasModel.ModelId)], [asset]));
+        }
     }
 }

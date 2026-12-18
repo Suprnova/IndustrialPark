@@ -483,10 +483,13 @@ public class AssimpIOTests
 
         Scene scene = Assimp_IO.BuildExportScene([world], ".png", SharpDX.Matrix.Identity);
 
-        Assert.Equal(3, scene.MeshCount);
+        Assert.Equal(3, scene.MaterialCount);
+        Assert.Equal(2, scene.MeshCount);
+        Assert.All(scene.Meshes, m => Assert.True(m.FaceCount > 0));
 
         // Material 0: only its 3 vertices from sector1
         Mesh mat0Mesh = scene.Meshes[0];
+        Assert.Equal(0, mat0Mesh.MaterialIndex);
         Assert.Equal(3, mat0Mesh.VertexCount);
         Assert.Equal(3, mat0Mesh.TextureCoordinateChannels[0].Count);
         Assert.Equal(3, mat0Mesh.VertexColorChannels[0].Count);
@@ -494,15 +497,10 @@ public class AssimpIOTests
         Assert.Equal([0, 1, 2], mat0Mesh.Faces[0].Indices);
         AssertVector3Near(new SharpDX.Vector3(1f, 0f, 0f), mat0Mesh.Vertices[1]);
 
-        // Material 1 (unused): zero vertices, UVs, colors, and faces
-        Mesh unusedMesh = scene.Meshes[1];
-        Assert.Empty(unusedMesh.Vertices);
-        Assert.Empty(unusedMesh.TextureCoordinateChannels[0]);
-        Assert.Empty(unusedMesh.VertexColorChannels[0]);
-        Assert.Empty(unusedMesh.Faces);
-
+        // Material 1 (unused): emits no mesh
         // Material 2: 4 compacted vertices from sector1 + 3 vertices from sector2 = 7
-        Mesh mat2Mesh = scene.Meshes[2];
+        Mesh mat2Mesh = scene.Meshes[1];
+        Assert.Equal(2, mat2Mesh.MaterialIndex);
         Assert.Equal(7, mat2Mesh.VertexCount);
         Assert.Equal(7, mat2Mesh.TextureCoordinateChannels[0].Count);
         Assert.Equal(7, mat2Mesh.VertexColorChannels[0].Count);
@@ -1091,5 +1089,430 @@ public class AssimpIOTests
         Assert.Equal(0, scene.Meshes[0].MaterialIndex);
         Assert.Equal("mesh_fallback_mat", scene.Meshes[0].Name);
         AssertVector3Near(new SharpDX.Vector3(1f, 7f, 3f), scene.Meshes[0].Vertices[0]);
+    }
+
+    private static System.Numerics.Matrix4x4 ToNumericsMatrix(SharpDX.Matrix m) =>
+        new System.Numerics.Matrix4x4(
+            m.M11, m.M12, m.M13, m.M14,
+            m.M21, m.M22, m.M23, m.M24,
+            m.M31, m.M32, m.M33, m.M34,
+            m.M41, m.M42, m.M43, m.M44);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BuildDFFFromScene_NestedParentChildTransforms_UsesRowVectorMultiplicationOrder(bool multiAtomic)
+    {
+        SharpDX.Matrix parentTransform =
+            SharpDX.Matrix.Scaling(2f, 1f, 0.5f) *
+            SharpDX.Matrix.RotationY(MathF.PI / 2f) *
+            SharpDX.Matrix.Translation(10f, 20f, 30f);
+
+        SharpDX.Matrix childTransform =
+            SharpDX.Matrix.Scaling(1f, 3f, 1f) *
+            SharpDX.Matrix.RotationZ(MathF.PI / 2f) *
+            SharpDX.Matrix.Translation(1f, -2f, 4f);
+
+        SharpDX.Matrix expectedTransform = childTransform * parentTransform;
+        SharpDX.Matrix reversedTransform = parentTransform * childTransform;
+        Assert.NotEqual(expectedTransform, reversedTransform);
+
+        var scene = new Scene { RootNode = new Node("root") };
+        scene.Materials.Add(new Material { Name = "mat0" });
+
+        var parentNode = new Node("parent") { Transform = ToNumericsMatrix(parentTransform) };
+        var childNode = new Node("child") { Transform = ToNumericsMatrix(childTransform) };
+        childNode.MeshIndices.Add(0);
+        parentNode.Children.Add(childNode);
+        scene.RootNode.Children.Add(parentNode);
+
+        SharpDX.Vector3[] localVertices =
+        [
+            new(1f, 2f, 3f),
+            new(4f, 2f, 3f),
+            new(1f, 5f, 3f)
+        ];
+        SharpDX.Vector3 localNormal = SharpDX.Vector3.Normalize(new SharpDX.Vector3(1f, 2f, 3f));
+
+        var mesh = new Mesh("m0", PrimitiveType.Triangle) { MaterialIndex = 0 };
+        foreach (var v in localVertices)
+        {
+            mesh.Vertices.Add(new(v.X, v.Y, v.Z));
+            mesh.Normals.Add(new(localNormal.X, localNormal.Y, localNormal.Z));
+        }
+        mesh.Faces.Add(new Face([0, 1, 2]));
+        scene.Meshes.Add(mesh);
+
+        Clump_0010 clump = Assert.IsType<Clump_0010>(Assimp_IO.BuildDFFFromScene(scene, new ImportModelSettings
+        {
+            MultiAtomic = multiAtomic,
+            Normals = true,
+            TexCoords = false,
+            GeoTriangles = true,
+            BinMesh = false
+        }));
+
+        GeometryStruct_0001 geo = Assert.Single(clump.geometryList.geometryList).geometryStruct;
+        Vertex3[] importedVertices = geo.morphTargets[0].vertices;
+        Vertex3[] importedNormals = geo.morphTargets[0].normals;
+        Assert.Equal(3, importedVertices.Length);
+        Assert.Equal(3, importedNormals.Length);
+
+        SharpDX.Vector3 expectedNormal = Assimp_IO.TransformNormal(localNormal, expectedTransform);
+        for (int i = 0; i < 3; i++)
+        {
+            SharpDX.Vector3 expectedPos = (SharpDX.Vector3)SharpDX.Vector3.Transform(localVertices[i], expectedTransform);
+            AssertVertex3Near(expectedPos, importedVertices[i]);
+            AssertVertex3Near(expectedNormal, importedNormals[i]);
+
+            float normalLength = new SharpDX.Vector3(importedNormals[i].X, importedNormals[i].Y, importedNormals[i].Z).Length();
+            Assert.InRange(normalLength, 0.9999f, 1.0001f);
+        }
+    }
+
+    [Fact]
+    public void BuildDFFFromScene_InstancedMeshUnderMultiAtomic_EmitsDistinctAtomicsAndGeometries()
+    {
+        var scene = new Scene { RootNode = new Node("root") };
+        scene.Materials.Add(new Material { Name = "mat0" });
+
+        SharpDX.Matrix transformA = SharpDX.Matrix.Translation(10f, 0f, 0f);
+        SharpDX.Matrix transformB = SharpDX.Matrix.RotationZ(MathF.PI / 2f) * SharpDX.Matrix.Translation(0f, 20f, 5f);
+
+        var nodeA = new Node("instanceA") { Transform = ToNumericsMatrix(transformA) };
+        nodeA.MeshIndices.Add(0);
+        var nodeB = new Node("instanceB") { Transform = ToNumericsMatrix(transformB) };
+        nodeB.MeshIndices.Add(0);
+
+        scene.RootNode.Children.Add(nodeA);
+        scene.RootNode.Children.Add(nodeB);
+
+        var sharedMesh = new Mesh("shared", PrimitiveType.Triangle) { MaterialIndex = 0 };
+        sharedMesh.Vertices.AddRange([new(1f, 0f, 0f), new(2f, 0f, 0f), new(1f, 1f, 0f)]);
+        sharedMesh.Normals.AddRange([new(0f, 0f, 1f), new(0f, 0f, 1f), new(0f, 0f, 1f)]);
+        sharedMesh.Faces.Add(new Face([0, 1, 2]));
+        scene.Meshes.Add(sharedMesh);
+
+        Clump_0010 clump = Assert.IsType<Clump_0010>(Assimp_IO.BuildDFFFromScene(scene, new ImportModelSettings
+        {
+            MultiAtomic = true,
+            Normals = true,
+            TexCoords = false,
+            GeoTriangles = true,
+            BinMesh = false
+        }));
+
+        Assert.Equal(2, clump.atomicList.Length);
+        Assert.Equal(2, clump.geometryList.geometryList.Length);
+
+        Vertex3[] vertsA = clump.geometryList.geometryList[0].geometryStruct.morphTargets[0].vertices;
+        Vertex3[] vertsB = clump.geometryList.geometryList[1].geometryStruct.morphTargets[0].vertices;
+
+        AssertVertex3Near((SharpDX.Vector3)SharpDX.Vector3.Transform(new SharpDX.Vector3(1f, 0f, 0f), transformA), vertsA[0]);
+        AssertVertex3Near((SharpDX.Vector3)SharpDX.Vector3.Transform(new SharpDX.Vector3(1f, 0f, 0f), transformB), vertsB[0]);
+    }
+
+    [Fact]
+    public void BuildDFFFromScene_InstancedMeshLimitCheck_ValidatesTotalInSingleAtomicAndPerInstanceInMultiAtomic()
+    {
+        var scene = new Scene { RootNode = new Node("root") };
+        scene.Materials.Add(new Material { Name = "mat0" });
+
+        var nodeA = new Node("instA");
+        nodeA.MeshIndices.Add(0);
+        var nodeB = new Node("instB");
+        nodeB.MeshIndices.Add(0);
+        scene.RootNode.Children.Add(nodeA);
+        scene.RootNode.Children.Add(nodeB);
+
+        // 40,000 vertices per instance: within 65,535 individually, exceeds 65,535 when instanced twice in single-atomic mode.
+        var mesh = new Mesh("bigShared", PrimitiveType.Triangle) { MaterialIndex = 0 };
+        for (int i = 0; i < 40000; i++)
+            mesh.Vertices.Add(new(i, 0f, 0f));
+        mesh.Faces.Add(new Face([0, 1, 2]));
+        scene.Meshes.Add(mesh);
+
+        Assert.Throws<ArgumentException>(() => Assimp_IO.BuildDFFFromScene(scene, new ImportModelSettings
+        {
+            MultiAtomic = false,
+            Normals = false,
+            TexCoords = false,
+            GeoTriangles = true,
+            BinMesh = false
+        }));
+
+        Clump_0010 clump = Assert.IsType<Clump_0010>(Assimp_IO.BuildDFFFromScene(scene, new ImportModelSettings
+        {
+            MultiAtomic = true,
+            Normals = false,
+            TexCoords = false,
+            GeoTriangles = true,
+            BinMesh = false
+        }));
+
+        Assert.Equal(2, clump.atomicList.Length);
+        Assert.Equal(2, clump.geometryList.geometryList.Length);
+    }
+
+    [Fact]
+    public void BuildDFFFromScene_MixedNormalsAndUV2InSingleAtomic_PadsMissingChannelsToVertexCount()
+    {
+        var scene = new Scene { RootNode = new Node("root") };
+        scene.Materials.Add(new Material { Name = "mat0" });
+        scene.Materials.Add(new Material { Name = "mat1" });
+
+        // Mesh 0: no normals, no UV1, no UV2
+        var mesh0 = new Mesh("plain", PrimitiveType.Triangle) { MaterialIndex = 0 };
+        mesh0.Vertices.AddRange([new(0f, 0f, 0f), new(1f, 0f, 0f), new(0f, 1f, 0f)]);
+        mesh0.Faces.Add(new Face([0, 1, 2]));
+
+        // Mesh 1: has normals and UV2, but no UV1
+        var mesh1 = new Mesh("withNormalsAndUV2", PrimitiveType.Triangle) { MaterialIndex = 1 };
+        mesh1.Vertices.AddRange([new(2f, 0f, 0f), new(3f, 0f, 0f), new(2f, 1f, 0f)]);
+        mesh1.Normals.AddRange([new(0f, 1f, 0f), new(0f, 1f, 0f), new(0f, 1f, 0f)]);
+        mesh1.TextureCoordinateChannels[1].AddRange([new(0.25f, 0.5f, 0f), new(0.75f, 0.5f, 0f), new(0.25f, 1f, 0f)]);
+        mesh1.Faces.Add(new Face([0, 1, 2]));
+
+        scene.Meshes.Add(mesh0);
+        scene.Meshes.Add(mesh1);
+
+        Clump_0010 clump = Assert.IsType<Clump_0010>(Assimp_IO.BuildDFFFromScene(scene, new ImportModelSettings
+        {
+            MultiAtomic = false,
+            Normals = true,
+            TexCoords = false,
+            GeoTriangles = true,
+            BinMesh = false
+        }));
+
+        GeometryStruct_0001 geo = Assert.Single(clump.geometryList.geometryList).geometryStruct;
+        Assert.Equal(6, geo.numVertices);
+        Assert.True((geo.geometryFlags & GeometryFlags.rpGEOMETRYNORMALS) != 0);
+        Assert.True((geo.geometryFlags & GeometryFlags.rpGEOMETRYTEXTURED2) != 0);
+
+        Assert.Equal(geo.numVertices, geo.morphTargets[0].normals.Length);
+        Assert.Equal(geo.numVertices, geo.textCoords.Length);
+        Assert.Equal(geo.numVertices, geo.textCoords2.Length);
+
+        // Mesh 0 padded normals -> (0, 0, 1) and padded UV2 -> (0, 0)
+        for (int i = 0; i < 3; i++)
+        {
+            AssertVertex3Near(new SharpDX.Vector3(0f, 0f, 1f), geo.morphTargets[0].normals[i]);
+            Assert.Equal(0f, geo.textCoords2[i].X);
+            Assert.Equal(0f, geo.textCoords2[i].Y);
+        }
+
+        // Mesh 1 preserves its normals and UV2
+        for (int i = 3; i < 6; i++)
+            AssertVertex3Near(new SharpDX.Vector3(0f, 1f, 0f), geo.morphTargets[0].normals[i]);
+        Assert.Equal(0.25f, geo.textCoords2[3].X);
+        Assert.Equal(0.5f, geo.textCoords2[3].Y);
+    }
+
+    [Fact]
+    public void BuildExportScene_GameCubeNativeWorldBsp_EmitsOnlyNonEmptyMeshesAppliesWorldTransformAndOffsetsMaterials()
+    {
+        var precedingClump = new Clump_0010(
+            frameList: new FrameList_000E([CreateTranslationFrame(0f, 0f, 0f)], [new Extension_0003()]),
+            geometryList: new GeometryList_001A([
+                new Geometry_000F(
+                    materialList: new MaterialList_0008([CreateMaterial("preceding_mat")]),
+                    geometryStruct: new GeometryStruct_0001
+                    {
+                        geometryFlags = GeometryFlags.rpGEOMETRYPOSITIONS,
+                        numTriangles = 1,
+                        numVertices = 3,
+                        numMorphTargets = 1,
+                        triangles = [new RenderWareFile.Triangle(0, 0, 1, 2)],
+                        morphTargets =
+                        [
+                            new MorphTarget
+                            {
+                                hasVertices = 1,
+                                hasNormals = 0,
+                                vertices = [new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f), new Vertex3(0f, 1f, 0f)]
+                            }
+                        ]
+                    },
+                    geometryExtension: new Extension_0003())
+            ]),
+            atomicList: [new Atomic_0014
+            {
+                atomicStruct = new AtomicStruct_0001(0, 0, AtomicFlags.CollisionTestAndRender),
+                atomicExtension = new Extension_0003()
+            }],
+            clumpExtension: new Extension_0003());
+
+        var inputNormal = SharpDX.Vector3.Normalize(new SharpDX.Vector3(1f, 2f, 0f));
+        var nativeData = new NativeDataGC
+        {
+            token = 1,
+            serialNumber = 1,
+            flags = 0,
+            attr =
+            [
+                new VertexAttribute<Vertex3>(
+                    [new Vertex3(1f, 0f, 0f), new Vertex3(2f, 0f, 0f), new Vertex3(1f, 1f, 0f)],
+                    rwGCNVertexAttribute.rwGCNVA_POS),
+                new VertexAttribute<Vertex3>(
+                    [new Vertex3(inputNormal.X, inputNormal.Y, inputNormal.Z)],
+                    rwGCNVertexAttribute.rwGCNVA_NRM)
+            ],
+            displayList =
+            [
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 0,
+                    strips = []
+                },
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 1,
+                    strips =
+                    [
+                        new TriangleStrip
+                        {
+                            primitive = GXPrimitive.GX_TRIANGLESTRIP,
+                            numIndices = 3,
+                            indices = [[0, 0], [1, 0], [2, 0]]
+                        }
+                    ]
+                }
+            ]
+        };
+
+        var nativeDataStruct = (NativeDataStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(NativeDataStruct_0001));
+        nativeDataStruct.nativeDataType = NativeDataType.GameCube;
+        nativeDataStruct.nativeData = nativeData;
+
+        var nativeDataPlg = (NativeDataPLG_0510)RuntimeHelpers.GetUninitializedObject(typeof(NativeDataPLG_0510));
+        nativeDataPlg.nativeDataStruct = nativeDataStruct;
+
+        var nativeSectorStruct = new AtomicSectorStruct_0001();
+        typeof(AtomicSectorStruct_0001).GetProperty(nameof(AtomicSectorStruct_0001.isNativeData))!.SetValue(nativeSectorStruct, true);
+
+        var nativeSector = new AtomicSector_0009
+        {
+            atomicSectorStruct = nativeSectorStruct,
+            atomicSectorExtension = new Extension_0003([nativeDataPlg])
+        };
+
+        var nativeWorld = new World_000B
+        {
+            worldStruct = new WorldStruct_0001(),
+            materialList = new MaterialList_0008([
+                CreateMaterial("gc_world_unused"),
+                CreateMaterial("gc_world_used")
+            ]),
+            firstWorldChunk = nativeSector,
+            worldExtension = new Extension_0003()
+        };
+
+        SharpDX.Matrix worldTransform =
+            SharpDX.Matrix.Scaling(2f, 1f, 1f) *
+            SharpDX.Matrix.RotationZ(MathF.PI / 2f) *
+            SharpDX.Matrix.Translation(5f, 10f, 15f);
+
+        Scene scene = Assimp_IO.BuildExportScene([precedingClump, nativeWorld], ".png", worldTransform);
+
+        Assert.Equal(3, scene.MaterialCount);
+        Assert.Equal(2, scene.MeshCount);
+        Assert.All(scene.Meshes, m => Assert.True(m.FaceCount > 0));
+
+        Mesh nativeWorldMesh = scene.Meshes[1];
+        Assert.Equal(2, nativeWorldMesh.MaterialIndex);
+        Assert.Single(nativeWorldMesh.Faces);
+
+        SharpDX.Vector3 expectedPos0 = (SharpDX.Vector3)SharpDX.Vector3.Transform(new SharpDX.Vector3(1f, 0f, 0f), worldTransform);
+        SharpDX.Vector3 expectedNormal = Assimp_IO.TransformNormal(inputNormal, worldTransform);
+        AssertVector3Near(expectedPos0, nativeWorldMesh.Vertices[0]);
+        AssertVector3Near(expectedNormal, nativeWorldMesh.Normals[0]);
+    }
+
+    [Fact]
+    public void BuildExportScene_NonNativeWorldBsp_AppliesWorldTransformOffsetsMaterialsAndOmitsUnusedMaterials()
+    {
+        var precedingClump = new Clump_0010(
+            frameList: new FrameList_000E([CreateTranslationFrame(0f, 0f, 0f)], [new Extension_0003()]),
+            geometryList: new GeometryList_001A([
+                new Geometry_000F(
+                    materialList: new MaterialList_0008([CreateMaterial("preceding_mat")]),
+                    geometryStruct: new GeometryStruct_0001
+                    {
+                        geometryFlags = GeometryFlags.rpGEOMETRYPOSITIONS,
+                        numTriangles = 1,
+                        numVertices = 3,
+                        numMorphTargets = 1,
+                        triangles = [new RenderWareFile.Triangle(0, 0, 1, 2)],
+                        morphTargets =
+                        [
+                            new MorphTarget
+                            {
+                                hasVertices = 1,
+                                hasNormals = 0,
+                                vertices = [new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f), new Vertex3(0f, 1f, 0f)]
+                            }
+                        ]
+                    },
+                    geometryExtension: new Extension_0003())
+            ]),
+            atomicList: [new Atomic_0014
+            {
+                atomicStruct = new AtomicStruct_0001(0, 0, AtomicFlags.CollisionTestAndRender),
+                atomicExtension = new Extension_0003()
+            }],
+            clumpExtension: new Extension_0003());
+
+        var sector = new AtomicSector_0009
+        {
+            atomicSectorStruct = new AtomicSectorStruct_0001
+            {
+                numVertices = 6,
+                numTriangles = 2,
+                vertexArray =
+                [
+                    new Vertex3(1f, 2f, 3f), new Vertex3(2f, 2f, 3f), new Vertex3(1f, 3f, 3f),
+                    new Vertex3(10f, 0f, 0f), new Vertex3(11f, 0f, 0f), new Vertex3(10f, 1f, 0f)
+                ],
+                triangleArray =
+                [
+                    new RenderWareFile.Triangle(0, 0, 1, 2),
+                    new RenderWareFile.Triangle(2, 3, 4, 5)
+                ]
+            },
+            atomicSectorExtension = new Extension_0003()
+        };
+
+        var world = new World_000B
+        {
+            worldStruct = new WorldStruct_0001(),
+            materialList = new MaterialList_0008([
+                CreateMaterial("world_mat0"),
+                CreateMaterial("world_unused"),
+                CreateMaterial("world_mat2")
+            ]),
+            firstWorldChunk = sector,
+            worldExtension = new Extension_0003()
+        };
+
+        SharpDX.Matrix worldTransform =
+            SharpDX.Matrix.Scaling(2f, 3f, 1f) *
+            SharpDX.Matrix.Translation(100f, -50f, 25f);
+
+        Scene scene = Assimp_IO.BuildExportScene([precedingClump, world], ".png", worldTransform);
+
+        Assert.Equal(4, scene.MaterialCount);
+        Assert.Equal(3, scene.MeshCount);
+        Assert.All(scene.Meshes, m => Assert.True(m.FaceCount > 0));
+
+        Mesh worldMat0Mesh = scene.Meshes[1];
+        Assert.Equal(1, worldMat0Mesh.MaterialIndex);
+        Assert.Equal("mesh_world_mat0", worldMat0Mesh.Name);
+        AssertVector3Near((SharpDX.Vector3)SharpDX.Vector3.Transform(new SharpDX.Vector3(1f, 2f, 3f), worldTransform), worldMat0Mesh.Vertices[0]);
+
+        Mesh worldMat2Mesh = scene.Meshes[2];
+        Assert.Equal(3, worldMat2Mesh.MaterialIndex);
+        Assert.Equal("mesh_world_mat2", worldMat2Mesh.Name);
+        AssertVector3Near((SharpDX.Vector3)SharpDX.Vector3.Transform(new SharpDX.Vector3(10f, 0f, 0f), worldTransform), worldMat2Mesh.Vertices[0]);
     }
 }

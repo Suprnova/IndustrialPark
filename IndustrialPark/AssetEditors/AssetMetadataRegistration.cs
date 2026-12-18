@@ -862,6 +862,18 @@ public static class AssetMetadataRegistration
             isValidReferenceRequired: false,
             ignoreReferenceDisplay: true);
         registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.FreezableObjectDynamicAsset),
+            nameof(EvilHop.Assets.IHasModel.ModelId),
+            isValidReferenceRequired: false);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.InteractionSwitchLeverDynamicAsset),
+            nameof(EvilHop.Assets.IHasModel.ModelId),
+            isValidReferenceRequired: false);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.ContextObjectSpringboardDynamicAsset),
+            nameof(EvilHop.Assets.IHasModel.ModelId),
+            isValidReferenceRequired: false);
+        registry.RegisterPropertyReferenceRules(
             typeof(EvilHop.Assets.Link),
             nameof(EvilHop.Assets.Link.DestinationAssetId),
             isValidReferenceRequired: true);

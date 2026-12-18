@@ -447,7 +447,27 @@ public class RenderAdapterGeometryBoundsTests
         Assert.Equal(0f, zoneRadius);
     }
 
-    // 4. DynaInPickupRenderAdapter.ShouldDraw visibility & selection combinations
+    // 4. EvilHopInPickupDynaRenderAdapter.ShouldDraw visibility & selection combinations
+
+    private static (AssetHost host, EvilHop.Assets.INPickupDynamicAsset pickup) CreateEvilHopInPickup(
+        string name,
+        Vector3 position,
+        uint typeHash = 0,
+        bool isSelected = false,
+        bool isInvisible = false)
+    {
+        var pickup = new EvilHop.Assets.INPickupDynamicAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+        };
+        pickup.Physical.Position = new System.Numerics.Vector3(position.X, position.Y, position.Z);
+        pickup.Physical.TypeHash = typeHash;
+        var host = AssetHost.FromEvilHop(pickup, GameVersion.Incredibles, Platform.GameCube);
+        host.IsSelected = isSelected;
+        host.IsInvisible = isInvisible;
+        return (host, pickup);
+    }
 
     [Theory]
     [InlineData(true, true, true, true)]    // selected overrides invisible & hidden
@@ -457,7 +477,7 @@ public class RenderAdapterGeometryBoundsTests
     [InlineData(false, false, true, false)] // Visibility.IsHidden hides unselected
     [InlineData(false, true, true, false)]  // both invisible & hidden hide unselected
     [InlineData(false, false, false, true)] // visible, not hidden, inside frustum -> draws
-    public void DynaInPickup_ShouldDraw_HonorsSelectionInvisibilityAndVisibilityState(
+    public void EvilHopInPickup_ShouldDraw_HonorsSelectionInvisibilityAndVisibilityState(
         bool isSelected,
         bool isInvisible,
         bool isTypeHidden,
@@ -467,13 +487,9 @@ public class RenderAdapterGeometryBoundsTests
         visibility.SetHidden(DynamicKind.INPickup, isTypeHidden);
 
         var renderer = CreateHeadlessRenderer(visibility);
-        var pickup = new DynaGObjectInPickup("IN_PICKUP", Vector3.Zero, AssetTemplate.Null)
-        {
-            isSelected = isSelected,
-            isInvisible = isInvisible
-        };
+        var (host, pickup) = CreateEvilHopInPickup("IN_PICKUP", Vector3.Zero, isSelected: isSelected, isInvisible: isInvisible);
 
-        var adapter = new DynaInPickupRenderAdapter(pickup);
+        var adapter = new EvilHopInPickupDynaRenderAdapter(host, pickup);
         adapter.CalculateTransformation(renderer);
 
         Assert.Equal(expected, adapter.ShouldDraw(renderer));
@@ -527,7 +543,7 @@ public class RenderAdapterGeometryBoundsTests
     }
 
     [Fact]
-    public void DynaInPickup_PrimaryOnlyModel_UsesModelBoundsAndPickingWithoutCubeFallback()
+    public void EvilHopInPickup_PrimaryOnlyModel_UsesModelBoundsAndPickingWithoutCubeFallback()
     {
         const uint tpikHash = 0x7A010001u;
         const uint primaryModelId = 0x7A010002u;
@@ -546,11 +562,8 @@ public class RenderAdapterGeometryBoundsTests
 
         try
         {
-            var pickup = new DynaGObjectInPickup("IN_PICKUP_PRIMARY", new Vector3(1f, 0f, 0f), AssetTemplate.Null)
-            {
-                PickupHash = tpikHash,
-            };
-            var adapter = new DynaInPickupRenderAdapter(pickup);
+            var (host, pickup) = CreateEvilHopInPickup("IN_PICKUP_PRIMARY", new Vector3(1f, 0f, 0f), typeHash: tpikHash);
+            var adapter = new EvilHopInPickupDynaRenderAdapter(host, pickup);
             adapter.CalculateTransformation(renderer);
 
             AssertBoundingBoxClose(
@@ -568,7 +581,7 @@ public class RenderAdapterGeometryBoundsTests
             Assert.Null(adapter.GetIntersectionPosition(renderer, cubeCenterRay));
 
             // Invisible pickup cannot be picked
-            pickup.isInvisible = true;
+            host.IsInvisible = true;
             Assert.Null(adapter.GetIntersectionPosition(renderer, primaryHitRay));
         }
         finally
@@ -578,7 +591,7 @@ public class RenderAdapterGeometryBoundsTests
     }
 
     [Fact]
-    public void DynaInPickup_PulseOnlyModel_UsesPulseBoundsAndPickingWithoutCubeFallback()
+    public void EvilHopInPickup_PulseOnlyModel_UsesPulseBoundsAndPickingWithoutCubeFallback()
     {
         const uint tpikHash = 0x7A010011u;
         const uint unresolvedPrimaryId = 0x7A010012u;
@@ -597,11 +610,8 @@ public class RenderAdapterGeometryBoundsTests
 
         try
         {
-            var pickup = new DynaGObjectInPickup("IN_PICKUP_PULSE_ONLY", Vector3.Zero, AssetTemplate.Null)
-            {
-                PickupHash = tpikHash,
-            };
-            var adapter = new DynaInPickupRenderAdapter(pickup);
+            var (host, pickup) = CreateEvilHopInPickup("IN_PICKUP_PULSE_ONLY", Vector3.Zero, typeHash: tpikHash);
+            var adapter = new EvilHopInPickupDynaRenderAdapter(host, pickup);
             adapter.CalculateTransformation(renderer);
 
             AssertBoundingBoxClose(
@@ -625,7 +635,7 @@ public class RenderAdapterGeometryBoundsTests
     }
 
     [Fact]
-    public void DynaInPickup_DualModels_MergesBoundsAndReturnsClosestIntersection()
+    public void EvilHopInPickup_DualModels_MergesBoundsAndReturnsClosestIntersection()
     {
         const uint tpikHash = 0x7A010021u;
         const uint primaryModelId = 0x7A010022u;
@@ -649,11 +659,8 @@ public class RenderAdapterGeometryBoundsTests
 
         try
         {
-            var pickup = new DynaGObjectInPickup("IN_PICKUP_DUAL", Vector3.Zero, AssetTemplate.Null)
-            {
-                PickupHash = tpikHash,
-            };
-            var adapter = new DynaInPickupRenderAdapter(pickup);
+            var (host, pickup) = CreateEvilHopInPickup("IN_PICKUP_DUAL", Vector3.Zero, typeHash: tpikHash);
+            var adapter = new EvilHopInPickupDynaRenderAdapter(host, pickup);
             adapter.CalculateTransformation(renderer);
 
             // Merged bounds must expand to include PulseModel
@@ -690,7 +697,7 @@ public class RenderAdapterGeometryBoundsTests
     }
 
     [Fact]
-    public void DynaInPickup_NeitherModelResolves_FallsBackToHalfScaleCubeForBoundsAndPicking()
+    public void EvilHopInPickup_NeitherModelResolves_FallsBackToHalfScaleCubeForBoundsAndPicking()
     {
         const uint tpikHash = 0x7A010031u;
 
@@ -704,11 +711,8 @@ public class RenderAdapterGeometryBoundsTests
 
         try
         {
-            var pickup = new DynaGObjectInPickup("IN_PICKUP_FALLBACK", Vector3.Zero, AssetTemplate.Null)
-            {
-                PickupHash = tpikHash,
-            };
-            var adapter = new DynaInPickupRenderAdapter(pickup);
+            var (host, pickup) = CreateEvilHopInPickup("IN_PICKUP_FALLBACK", Vector3.Zero, typeHash: tpikHash);
+            var adapter = new EvilHopInPickupDynaRenderAdapter(host, pickup);
             adapter.CalculateTransformation(renderer);
 
             // 0.5x unit cube spans [-0.25, 0.25]^3
@@ -733,7 +737,7 @@ public class RenderAdapterGeometryBoundsTests
     }
 
     [Fact]
-    public void DynaInPickup_ResolvedModelWithEmptyOrNullVertices_DoesNotPolluteBoundsOrFallBackToCube()
+    public void EvilHopInPickup_ResolvedModelWithEmptyOrNullVertices_DoesNotPolluteBoundsOrFallBackToCube()
     {
         const uint tpikHash = 0x7A010041u;
         const uint emptyPrimaryId = 0x7A010042u;
@@ -756,11 +760,8 @@ public class RenderAdapterGeometryBoundsTests
 
         try
         {
-            var pickup = new DynaGObjectInPickup("IN_PICKUP_EMPTY_VERT", Vector3.Zero, AssetTemplate.Null)
-            {
-                PickupHash = tpikHash,
-            };
-            var adapter = new DynaInPickupRenderAdapter(pickup);
+            var (host, pickup) = CreateEvilHopInPickup("IN_PICKUP_EMPTY_VERT", Vector3.Zero, typeHash: tpikHash);
+            var adapter = new EvilHopInPickupDynaRenderAdapter(host, pickup);
             adapter.CalculateTransformation(renderer);
 
             // Bounds must equal pulseModel alone, NOT merged with (0,0,0)
@@ -787,7 +788,7 @@ public class RenderAdapterGeometryBoundsTests
     }
 
     [Fact]
-    public void DynaInPickup_ShouldDraw_LodUsesMaxDistanceAcrossResolvedModelsAndGuardsZeroOrUnresolvedPulse()
+    public void EvilHopInPickup_ShouldDraw_LodUsesMaxDistanceAcrossResolvedModelsAndGuardsZeroOrUnresolvedPulse()
     {
         const uint tpikHash = 0x7A010051u;
         const uint primaryModelId = 0x7A010052u;
@@ -806,11 +807,8 @@ public class RenderAdapterGeometryBoundsTests
         renderer.SceneState.SetLodMaxDistance(primaryModelId, 50f);
         renderer.SceneState.SetLodMaxDistance(pulseModelId, 120f);
 
-        var pickup = new DynaGObjectInPickup("IN_PICKUP_LOD", Vector3.Zero, AssetTemplate.Null)
-        {
-            PickupHash = tpikHash,
-        };
-        var adapter = new DynaInPickupRenderAdapter(pickup);
+        var (host, pickup) = CreateEvilHopInPickup("IN_PICKUP_LOD", Vector3.Zero, typeHash: tpikHash);
+        var adapter = new EvilHopInPickupDynaRenderAdapter(host, pickup);
 
         try
         {
@@ -888,19 +886,22 @@ public class RenderAdapterGeometryBoundsTests
         }
     }
 
-    // 5. DynaPointer & DynaSpringBoard shape parity + WidgetMeshRenderer selection-color precedence
+    // 5. EvilHopPointer & EvilHopSpringBoard shape parity + WidgetMeshRenderer selection-color precedence
 
     [Fact]
-    public void DynaPointerAndDynaSpringBoard_UsePyramidGeometryForPickingAndBoundsParity()
+    public void EvilHopPointerAndSpringBoard_UsePyramidGeometryForPickingAndBoundsParity()
     {
         var renderer = CreateHeadlessRenderer();
 
-        var pointer = new DynaPointer("TEST_POINTER", Vector3.Zero);
-        var pointerAdapter = new DynaPointerRenderAdapter(pointer);
+        var pointer = new EvilHop.Assets.PointerDynamicAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate("TEST_POINTER")),
+            Name = "TEST_POINTER",
+            Position = System.Numerics.Vector3.Zero,
+        };
+        var pointerHost = AssetHost.FromEvilHop(pointer, GameVersion.BFBB, Platform.GameCube);
+        var pointerAdapter = new EvilHopPointerDynaRenderAdapter(pointerHost, pointer);
         pointerAdapter.CalculateTransformation(renderer);
-
-        Assert.Same(renderer.pyramidVertices, pointerAdapter.GetVertexSource(renderer));
-        Assert.Same(renderer.pyramidTriangles, pointerAdapter.GetTriangleSource(renderer));
 
         // Pyramid base is at Z=-0.5 and apex is at (0, 0, +0.5).
         // A ray along +X at (Y=0.4, Z=0.4) hits a unit cube (X in [-0.5, 0.5]) but misses the pyramid (width 0.1 at Z=0.4).
@@ -913,12 +914,15 @@ public class RenderAdapterGeometryBoundsTests
         Assert.NotNull(pointerHit);
         Assert.Equal(4.75f, pointerHit.Value, precision: 4);
 
-        var springBoard = new DynaCObjectSpringBoard("TEST_SPRINGBOARD", Vector3.Zero);
-        var springBoardAdapter = new DynaSpringBoardRenderAdapter(springBoard);
+        var springBoardHost = CreateStub<AssetHost>();
+        var springBoardAdapter = new EvilHopModelFallbackDynaRenderAdapter(
+            springBoardHost,
+            () => 0u,
+            () => Vector3.Zero,
+            () => (0f, 0f, 0f),
+            usePyramidFallback: true);
         springBoardAdapter.CalculateTransformation(renderer);
 
-        Assert.Same(renderer.pyramidVertices, springBoardAdapter.GetVertexSource(renderer));
-        Assert.Same(renderer.pyramidTriangles, springBoardAdapter.GetTriangleSource(renderer));
         Assert.Null(springBoardAdapter.GetIntersectionPosition(renderer, cubeOnlyCornerRay));
         // SpringBoard draws its fallback pyramid at 0.5f scale, so the pyramid side at (Y=0, Z=0) is at X=-0.125 (distance 4.875).
         float? springBoardHit = springBoardAdapter.GetIntersectionPosition(renderer, centerRay);
@@ -1369,5 +1373,385 @@ public class RenderAdapterGeometryBoundsTests
             atomicBounds);
         Assert.NotNull(hitAtomic1);
         Assert.Equal(14f, hitAtomic1.Value, precision: 3);
+    }
+
+    private static Frame CreateRwTranslationFrame(float x, float y, float z) => new()
+    {
+        rotationMatrix = new RenderWareFile.Sections.Matrix3x3
+        {
+            M11 = 1f,
+            M22 = 1f,
+            M33 = 1f
+        },
+        position = new Vertex3(x, y, z),
+        parentFrame = -1
+    };
+
+    private static Geometry_000F CreateSimpleTriangleGeometry(
+        Vertex3 v0,
+        Vertex3 v1,
+        Vertex3 v2,
+        GeometryFlags flags = GeometryFlags.rpGEOMETRYPOSITIONS,
+        int hasNormals = 0,
+        Vertex3[] normals = null,
+        RenderWareFile.Color[] vertexColors = null,
+        Vertex2[] textCoords = null,
+        Vertex2[] textCoords2 = null,
+        Extension_0003 geometryExtension = null,
+        bool includeExtension = true)
+    {
+        var material = CreateStub<Material_0007>();
+        material.materialStruct = new MaterialStruct_0001
+        {
+            color = new RenderWareFile.Color(255, 255, 255, 255),
+            ambient = 1f,
+            diffuse = 1f,
+            specular = 1f
+        };
+
+        var materialList = CreateStub<MaterialList_0008>();
+        materialList.materialList = [material];
+
+        var geometry = CreateStub<Geometry_000F>();
+        geometry.materialList = materialList;
+        geometry.geometryStruct = new GeometryStruct_0001
+        {
+            geometryFlags = flags,
+            numTriangles = 1,
+            numVertices = 3,
+            numMorphTargets = 1,
+            triangles = [new Triangle(0, 0, 1, 2)],
+            vertexColors = vertexColors,
+            textCoords = textCoords,
+            textCoords2 = textCoords2,
+            morphTargets =
+            [
+                new MorphTarget
+                {
+                    hasVertices = 1,
+                    hasNormals = hasNormals,
+                    vertices = [v0, v1, v2],
+                    normals = normals
+                }
+            ]
+        };
+        geometry.geometryExtension = includeExtension
+            ? (geometryExtension ?? new Extension_0003 { extensionSectionList = Array.Empty<RWSection>() })
+            : null;
+        return geometry;
+    }
+
+    [Fact]
+    public void RenderWareGeometryBuilder_ClumpAtomics_ResolvesByGeometryIndexSupportsSharedAndSkipsInvalidEntries()
+    {
+        Geometry_000F geo0 = CreateSimpleTriangleGeometry(
+            new Vertex3(1f, 0f, 0f),
+            new Vertex3(2f, 0f, 0f),
+            new Vertex3(1f, 1f, 0f));
+        Geometry_000F geo1 = CreateSimpleTriangleGeometry(
+            new Vertex3(0f, 2f, 0f),
+            new Vertex3(1f, 2f, 0f),
+            new Vertex3(0f, 3f, 0f));
+
+        var frameListStruct = CreateStub<FrameListStruct_0001>();
+        frameListStruct.frames =
+        [
+            CreateRwTranslationFrame(10f, 0f, 0f),
+            CreateRwTranslationFrame(0f, 20f, 0f),
+            CreateRwTranslationFrame(0f, 0f, 30f)
+        ];
+        var frameList = CreateStub<FrameList_000E>();
+        SetAutoPropertyBackingField(frameList, nameof(FrameList_000E.frameListStruct), frameListStruct);
+
+        var geometryList = CreateStub<GeometryList_001A>();
+        geometryList.geometryList = [geo0, geo1, null];
+
+        var clump = CreateStub<Clump_0010>();
+        clump.frameList = frameList;
+        clump.geometryList = geometryList;
+        clump.atomicList =
+        [
+            // Out-of-order: atomic 0 -> geo 1 at frame 0 (+10, 0, 0)
+            new Atomic_0014 { atomicStruct = new AtomicStruct_0001(frameIndex: 0, geometryIndex: 1, AtomicFlags.CollisionTestAndRender) },
+            // Out-of-order: atomic 1 -> geo 0 at frame 1 (0, +20, 0)
+            new Atomic_0014 { atomicStruct = new AtomicStruct_0001(frameIndex: 1, geometryIndex: 0, AtomicFlags.CollisionTestAndRender) },
+            // Shared geometry: atomic 2 -> geo 0 at frame 2 (0, 0, +30)
+            new Atomic_0014 { atomicStruct = new AtomicStruct_0001(frameIndex: 2, geometryIndex: 0, AtomicFlags.CollisionTestAndRender) },
+            // Invalid entries that must be skipped safely
+            null,
+            new Atomic_0014 { atomicStruct = null },
+            new Atomic_0014 { atomicStruct = new AtomicStruct_0001(frameIndex: 0, geometryIndex: -1, AtomicFlags.CollisionTestAndRender) },
+            new Atomic_0014 { atomicStruct = new AtomicStruct_0001(frameIndex: 0, geometryIndex: 99, AtomicFlags.CollisionTestAndRender) },
+            new Atomic_0014 { atomicStruct = new AtomicStruct_0001(frameIndex: 0, geometryIndex: 2, AtomicFlags.CollisionTestAndRender) }
+        ];
+
+        using var model = new RenderWareModelFile(null, [clump]);
+
+        Assert.Equal(3, model.meshList.Count);
+        Assert.Equal(3, model.atomicBounds.Count);
+        Assert.Equal(9, model.vertexListG.Count);
+        Assert.Equal(3, model.triangleList.Count);
+
+        // Atomic 0 -> geo 1 (+10 X)
+        Assert.Equal(new Vector3(10f, 2f, 0f), model.vertexListG[0]);
+        Assert.Equal(new PickingTriangle(0, 0, 1, 2), model.triangleList[0]);
+        Assert.True(model.atomicBounds[0].HasGeometry);
+        Assert.Equal(0, model.atomicBounds[0].TriangleStart);
+        Assert.Equal(1, model.atomicBounds[0].TriangleCount);
+        Assert.Equal(new Vector3(10f, 2f, 0f), model.atomicBounds[0].BoundingBox.Minimum);
+        Assert.Equal(new Vector3(11f, 3f, 0f), model.atomicBounds[0].BoundingBox.Maximum);
+
+        // Atomic 1 -> geo 0 (+20 Y)
+        Assert.Equal(new Vector3(1f, 20f, 0f), model.vertexListG[3]);
+        Assert.Equal(new PickingTriangle(0, 3, 4, 5), model.triangleList[1]);
+        Assert.True(model.atomicBounds[1].HasGeometry);
+        Assert.Equal(1, model.atomicBounds[1].TriangleStart);
+        Assert.Equal(1, model.atomicBounds[1].TriangleCount);
+        Assert.Equal(new Vector3(1f, 20f, 0f), model.atomicBounds[1].BoundingBox.Minimum);
+        Assert.Equal(new Vector3(2f, 21f, 0f), model.atomicBounds[1].BoundingBox.Maximum);
+
+        // Atomic 2 -> shared geo 0 (+30 Z)
+        Assert.Equal(new Vector3(1f, 0f, 30f), model.vertexListG[6]);
+        Assert.Equal(new PickingTriangle(0, 6, 7, 8), model.triangleList[2]);
+        Assert.True(model.atomicBounds[2].HasGeometry);
+        Assert.Equal(2, model.atomicBounds[2].TriangleStart);
+        Assert.Equal(1, model.atomicBounds[2].TriangleCount);
+        Assert.Equal(new Vector3(1f, 0f, 30f), model.atomicBounds[2].BoundingBox.Minimum);
+        Assert.Equal(new Vector3(2f, 1f, 30f), model.atomicBounds[2].BoundingBox.Maximum);
+    }
+
+    [Fact]
+    public void RenderWareGeometryBuilder_ClumpWithMissingOrEmptyAtomics_FallsBackToIdentityAndSkipsNullGeometries()
+    {
+        var frameListStruct = CreateStub<FrameListStruct_0001>();
+        frameListStruct.frames = [CreateRwTranslationFrame(100f, 200f, 300f)];
+        var frameList = CreateStub<FrameList_000E>();
+        SetAutoPropertyBackingField(frameList, nameof(FrameList_000E.frameListStruct), frameListStruct);
+
+        Geometry_000F geo = CreateSimpleTriangleGeometry(
+            new Vertex3(1f, 2f, 3f),
+            new Vertex3(4f, 2f, 3f),
+            new Vertex3(1f, 5f, 3f));
+
+        var geometryList = CreateStub<GeometryList_001A>();
+        geometryList.geometryList = [null, geo];
+
+        // Null atomicList -> identity transform fallback
+        var clumpNullAtomics = CreateStub<Clump_0010>();
+        clumpNullAtomics.frameList = frameList;
+        clumpNullAtomics.geometryList = geometryList;
+        clumpNullAtomics.atomicList = null;
+
+        using (var model = new RenderWareModelFile(null, [clumpNullAtomics]))
+        {
+            Assert.Single(model.meshList);
+            Assert.Single(model.atomicBounds);
+            Assert.Equal(3, model.vertexListG.Count);
+            Assert.Equal(new Vector3(1f, 2f, 3f), model.vertexListG[0]);
+            Assert.Single(model.triangleList);
+        }
+
+        // Empty atomicList -> identity transform fallback
+        var clumpEmptyAtomics = CreateStub<Clump_0010>();
+        clumpEmptyAtomics.frameList = frameList;
+        clumpEmptyAtomics.geometryList = geometryList;
+        clumpEmptyAtomics.atomicList = Array.Empty<Atomic_0014>();
+
+        using (var model = new RenderWareModelFile(null, [clumpEmptyAtomics]))
+        {
+            Assert.Single(model.meshList);
+            Assert.Single(model.atomicBounds);
+            Assert.Equal(3, model.vertexListG.Count);
+            Assert.Equal(new Vector3(1f, 2f, 3f), model.vertexListG[0]);
+        }
+
+        // Null geometryList -> produces empty model without crashing
+        var clumpNullGeometries = CreateStub<Clump_0010>();
+        clumpNullGeometries.frameList = frameList;
+        clumpNullGeometries.geometryList = null;
+        clumpNullGeometries.atomicList = null;
+
+        using (var model = new RenderWareModelFile(null, [clumpNullGeometries]))
+        {
+            Assert.Empty(model.meshList);
+            Assert.Empty(model.atomicBounds);
+            Assert.Empty(model.vertexListG);
+            Assert.Empty(model.triangleList);
+        }
+    }
+
+    [Fact]
+    public void RenderWareGeometryBuilder_WorldAtomicSector_GuardsNullAndShortAttributeArrays()
+    {
+        static World_000B CreateWorldWithSector(AtomicSectorStruct_0001 sectorStruct)
+        {
+            var material = CreateStub<Material_0007>();
+            material.materialStruct = new MaterialStruct_0001
+            {
+                color = new RenderWareFile.Color(255, 255, 255, 255)
+            };
+            var materialList = CreateStub<MaterialList_0008>();
+            materialList.materialList = [material];
+
+            var sector = CreateStub<AtomicSector_0009>();
+            sector.atomicSectorStruct = sectorStruct;
+
+            return new World_000B
+            {
+                worldStruct = new WorldStruct_0001
+                {
+                    numVertices = (uint)(sectorStruct.vertexArray?.Length ?? 0),
+                    numTriangles = (uint)(sectorStruct.triangleArray?.Length ?? 0),
+                    worldFlags = WorldFlags.HasVertexColors | WorldFlags.HasOneSetOfTextCoords
+                },
+                materialList = materialList,
+                firstWorldChunk = sector
+            };
+        }
+
+        Vertex3[] vertices = [new Vertex3(0f, 0f, 0f), new Vertex3(2f, 0f, 0f), new Vertex3(0f, 3f, 0f)];
+        Triangle[] triangles = [new Triangle(0, 0, 1, 2)];
+
+        // Null colorArray and uvArray
+        World_000B worldNullAttrs = CreateWorldWithSector(new AtomicSectorStruct_0001
+        {
+            vertexArray = vertices,
+            colorArray = null,
+            uvArray = null,
+            triangleArray = triangles
+        });
+
+        using (var model = new RenderWareModelFile(null, [worldNullAttrs]))
+        {
+            Assert.Single(model.meshList);
+            Assert.Single(model.atomicBounds);
+            Assert.Equal(3, model.vertexListG.Count);
+            Assert.Single(model.triangleList);
+            Assert.Equal(new PickingTriangle(0, 0, 1, 2), model.triangleList[0]);
+            Assert.True(model.atomicBounds[0].HasGeometry);
+        }
+
+        // Short colorArray (1) and uvArray (2) for 3 vertices
+        World_000B worldShortAttrs = CreateWorldWithSector(new AtomicSectorStruct_0001
+        {
+            vertexArray = vertices,
+            colorArray = [new RenderWareFile.Color(128, 64, 32, 255)],
+            uvArray = [new Vertex2(0.1f, 0.2f), new Vertex2(0.3f, 0.4f)],
+            triangleArray = triangles
+        });
+
+        using (var model = new RenderWareModelFile(null, [worldShortAttrs]))
+        {
+            Assert.Single(model.meshList);
+            Assert.Single(model.atomicBounds);
+            Assert.Equal(3, model.vertexListG.Count);
+            Assert.Single(model.triangleList);
+        }
+
+        // Null vertexArray, colorArray, uvArray, triangleArray
+        World_000B worldNullVertices = CreateWorldWithSector(new AtomicSectorStruct_0001
+        {
+            vertexArray = null,
+            colorArray = null,
+            uvArray = null,
+            triangleArray = null
+        });
+
+        using (var model = new RenderWareModelFile(null, [worldNullVertices]))
+        {
+            Assert.Single(model.meshList);
+            Assert.Single(model.atomicBounds);
+            Assert.Empty(model.vertexListG);
+            Assert.Empty(model.triangleList);
+            Assert.False(model.atomicBounds[0].HasGeometry);
+        }
+    }
+
+    [Fact]
+    public void RenderWareGeometryBuilder_Geometry_GuardsMissingOrShortAttributeArraysAndExtensions()
+    {
+        GeometryFlags allAttrFlags =
+            GeometryFlags.rpGEOMETRYPOSITIONS |
+            GeometryFlags.rpGEOMETRYNORMALS |
+            GeometryFlags.rpGEOMETRYPRELIT |
+            GeometryFlags.rpGEOMETRYTEXTURED |
+            GeometryFlags.rpGEOMETRYTEXTURED2;
+
+        // 1. All attribute flags set, all arrays null, and geometryExtension is null
+        Geometry_000F geoNullArraysAndExt = CreateSimpleTriangleGeometry(
+            new Vertex3(0f, 0f, 0f),
+            new Vertex3(1f, 0f, 0f),
+            new Vertex3(0f, 1f, 0f),
+            flags: allAttrFlags,
+            hasNormals: 1,
+            normals: null,
+            vertexColors: null,
+            textCoords: null,
+            textCoords2: null,
+            includeExtension: false);
+
+        // 2. All attribute flags set, truncated attribute arrays (length 1 < 3 vertices), and null extensionSectionList
+        Geometry_000F geoShortArraysNullExtSections = CreateSimpleTriangleGeometry(
+            new Vertex3(2f, 0f, 0f),
+            new Vertex3(3f, 0f, 0f),
+            new Vertex3(2f, 1f, 0f),
+            flags: allAttrFlags,
+            hasNormals: 1,
+            normals: [new Vertex3(0f, 1f, 0f)],
+            vertexColors: [new RenderWareFile.Color(10, 20, 30, 255)],
+            textCoords: [new Vertex2(0.5f, 0.5f)],
+            textCoords2: [new Vertex2(0.25f, 0.75f)],
+            geometryExtension: new Extension_0003 { extensionSectionList = null });
+
+        // 3. BinMeshPLG_050E with null binMeshList and null entry in extensionSectionList -> falls back to triangles
+        var nullBinMeshSection = new BinMeshPLG_050E { binMeshList = null };
+        typeof(RWSection).GetProperty(nameof(RWSection.sectionIdentifier))!.SetValue(nullBinMeshSection, Section.BinMeshPLG);
+        Geometry_000F geoNullBinMeshList = CreateSimpleTriangleGeometry(
+            new Vertex3(4f, 0f, 0f),
+            new Vertex3(5f, 0f, 0f),
+            new Vertex3(4f, 1f, 0f),
+            geometryExtension: new Extension_0003 { extensionSectionList = [null, nullBinMeshSection] });
+
+        // 4. Null geometryStruct -> skipped cleanly without emitting a mesh/bounds entry
+        var geoNullStruct = CreateStub<Geometry_000F>();
+        geoNullStruct.geometryStruct = null;
+
+        // 5. Null materialList and null morphTargets[0].vertices -> handled safely with 0 vertices
+        var geoNullVerticesAndMaterials = CreateStub<Geometry_000F>();
+        geoNullVerticesAndMaterials.materialList = null;
+        geoNullVerticesAndMaterials.geometryStruct = new GeometryStruct_0001
+        {
+            geometryFlags = GeometryFlags.rpGEOMETRYPOSITIONS,
+            numVertices = 3,
+            numTriangles = 0,
+            morphTargets = [new MorphTarget { hasVertices = 1, vertices = null }]
+        };
+        geoNullVerticesAndMaterials.geometryExtension = null;
+
+        var geometryList = CreateStub<GeometryList_001A>();
+        geometryList.geometryList =
+        [
+            geoNullArraysAndExt,
+            geoShortArraysNullExtSections,
+            geoNullBinMeshList,
+            geoNullStruct,
+            geoNullVerticesAndMaterials
+        ];
+
+        var clump = CreateStub<Clump_0010>();
+        clump.geometryList = geometryList;
+        clump.atomicList = null;
+
+        using var model = new RenderWareModelFile(null, [clump]);
+
+        // 4 valid geometries emitted (geoNullStruct returns early)
+        Assert.Equal(4, model.meshList.Count);
+        Assert.Equal(4, model.atomicBounds.Count);
+        Assert.Equal(9, model.vertexListG.Count);
+        Assert.Equal(3, model.triangleList.Count);
+        Assert.Equal(new PickingTriangle(0, 0, 1, 2), model.triangleList[0]);
+        Assert.Equal(new PickingTriangle(0, 3, 4, 5), model.triangleList[1]);
+        Assert.Equal(new PickingTriangle(0, 6, 7, 8), model.triangleList[2]);
+        Assert.False(model.atomicBounds[3].HasGeometry);
     }
 }

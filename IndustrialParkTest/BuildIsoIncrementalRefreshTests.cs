@@ -213,6 +213,99 @@ public class BuildIsoIncrementalRefreshTests
     }
 
     [Fact]
+    public void RefreshCachedFileSizes_MalformedOrInvalidKeysMixedWithValidFiles_RefreshesValidFilesWithoutThrowing()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"ip_iso_invalid_keys_{Guid.NewGuid():N}");
+        string subDir = Path.Combine(tempDir, "sub");
+        Directory.CreateDirectory(subDir);
+
+        try
+        {
+            string validFile = Path.Combine(subDir, "valid.hip");
+            File.WriteAllBytes(validFile, new byte[1234]);
+
+            string validKey = Path.Combine("sub", "valid.hip");
+            string nullCharKey = "bad\0file.hip";
+            string nullCharDirKey = Path.Combine("bad\0dir", "nested.hip");
+            string invalidColonKey = "C::invalid:path.hip";
+
+            Dictionary<string, long> refreshed = BuildISOHelper.RefreshCachedFileSizes(
+                tempDir,
+                [null, string.Empty, nullCharKey, invalidColonKey, validKey, nullCharDirKey],
+                TestContext.Current.CancellationToken);
+
+            Assert.Single(refreshed);
+            Assert.Equal(1234L, refreshed[validKey]);
+            Assert.False(refreshed.ContainsKey(nullCharKey));
+            Assert.False(refreshed.ContainsKey(nullCharDirKey));
+            Assert.False(refreshed.ContainsKey(invalidColonKey));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void RefreshCachedFileSizes_CanceledToken_PropagatesOperationCanceledException()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"ip_iso_cancel_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+
+            Assert.Throws<OperationCanceledException>((Action)(() =>
+                BuildISOHelper.RefreshCachedFileSizes(tempDir, ["valid.hip", "bad\0file.hip"], cts.Token)));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void FormatFileSystemWatcherErrorMessage_NormalException_UsesMessageWithoutStackTraceOrLeadingPeriod()
+    {
+        Exception captured;
+        try
+        {
+            throw new InternalBufferOverflowException("Too many changes at once.");
+        }
+        catch (Exception ex)
+        {
+            captured = ex;
+        }
+
+        string formatted = BuildISOHelper.FormatFileSystemWatcherErrorMessage(captured);
+
+        Assert.Contains("Too many changes at once.", formatted, StringComparison.Ordinal);
+        Assert.Contains("FileSystemWatcher is now disabled", formatted, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n.", formatted, StringComparison.Ordinal);
+        Assert.False(string.IsNullOrEmpty(captured.StackTrace));
+        Assert.DoesNotContain(captured.StackTrace, formatted, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   \t\r\n  ")]
+    public void FormatFileSystemWatcherErrorMessage_NullOrWhitespaceMessage_UsesFallback(string message)
+    {
+        Exception error = message == null ? null : new IOException(message);
+
+        string formatted = BuildISOHelper.FormatFileSystemWatcherErrorMessage(error);
+
+        Assert.Contains("Unknown filesystem watcher error.", formatted, StringComparison.Ordinal);
+        Assert.Contains("FileSystemWatcher is now disabled", formatted, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n.", formatted, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void MergeRefreshedFileSizes_UpdatesDirtyKey_RemovesMissingDirtyKey_PreservesUntouchedKeys()
     {
         string dirtyKey = Path.Combine("dirA", "edited.hip");

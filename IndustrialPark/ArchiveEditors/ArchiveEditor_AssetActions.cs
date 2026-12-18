@@ -13,43 +13,90 @@ public partial class ArchiveEditor
 {
     private int currentView = -1;
 
+    internal static AssetRecord ResolveAssetHeaderWithArchiveGuard(
+        Func<bool> canContinue,
+        Func<AssetRecord> showInitialHeaderDialog,
+        Func<AssetRecord, bool> requiresOverwriteConfirmation,
+        Func<AssetRecord, DialogResult> showOverwriteDialog,
+        Func<AssetRecord, AssetRecord> showRetryHeaderDialog,
+        Func<AssetRecord, bool> confirmAssetTypes)
+    {
+        if (canContinue == null || !canContinue() || showInitialHeaderDialog == null)
+            return null;
+
+        AssetRecord record = showInitialHeaderDialog();
+        if (record == null || !canContinue())
+            return null;
+
+        while (requiresOverwriteConfirmation != null && requiresOverwriteConfirmation(record))
+        {
+            DialogResult result = showOverwriteDialog != null
+                ? showOverwriteDialog(record)
+                : DialogResult.Cancel;
+            if (!canContinue())
+                return null;
+
+            if (result == DialogResult.Yes)
+                break;
+            if (result == DialogResult.No)
+            {
+                record = showRetryHeaderDialog != null ? showRetryHeaderDialog(record) : null;
+                if (record == null || !canContinue())
+                    return null;
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        if (confirmAssetTypes != null)
+        {
+            if (!confirmAssetTypes(record) || !canContinue())
+                return null;
+        }
+
+        return record;
+    }
+
     private void buttonImportAsset_Click(object sender, EventArgs e)
     {
-        if (!archive.AutoLayers && SelectedLayerIndex == -1)
+        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
             return;
 
-        AssetRecord record = AssetHeader.GetAsset(archive.Game, archive.Platform);
+        Archive targetArchive = archive;
+        if (!targetArchive.AutoLayers && SelectedLayerIndex == -1)
+            return;
 
-        if (record != null)
+        AssetRecord record = ResolveAssetHeaderWithArchiveGuard(
+            canContinue: () => !asyncOperationHost.IsRunning && CanContinueAsyncOperation(targetArchive),
+            showInitialHeaderDialog: () => AssetHeader.GetAsset(targetArchive.Game, targetArchive.Platform),
+            requiresOverwriteConfirmation: r => targetArchive.ContainsAsset(r.AssetID),
+            showOverwriteDialog: r => MessageBox.Show(
+                $"Archive already contains asset with id [{r.AssetID:X8}]. Do you wish to overwrite it? Select 'No' to try again, or 'Cancel' to discard changes.",
+                "Asset already exists",
+                MessageBoxButtons.YesNoCancel,
+                MessageBoxIcon.Warning),
+            showRetryHeaderDialog: r => AssetHeader.GetAsset(r.Game ?? targetArchive.Game, r.Platform ?? targetArchive.Platform, r),
+            confirmAssetTypes: r => ConfirmAssetTypes([r.AssetKind]));
+
+        if (record == null)
+            return;
+
+        AssetHost host;
+        using (BeginTransactionScope())
         {
-            while (archive.ContainsAsset(record.AssetID))
-            {
-                var result = MessageBox.Show($"Archive already contains asset with id [{record.AssetID:X8}]. Do you wish to overwrite it? Select 'No' to try again, or 'Cancel' to discard changes.", "Asset already exists", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
-                if (result == DialogResult.Yes)
-                    break;
-                else if (result == DialogResult.No)
-                    record = AssetHeader.GetAsset(record.Game ?? archive.Game, record.Platform ?? archive.Platform, record);
-                else if (result == DialogResult.Cancel)
-                    return;
-                if (record == null)
-                    return;
-            }
-
-            if (!ConfirmAssetTypes([record.AssetKind]))
-                return;
-
-            AssetHost host;
-            using (BeginTransactionScope())
-            {
-                host = archive.AddNewAssetHost(record, SelectedLayerIndex);
-            }
-
-            SetSelectedHost(host);
+            host = targetArchive.AddNewAssetHost(record, SelectedLayerIndex);
         }
+
+        SetSelectedHost(host);
     }
 
     private void buttonDuplicate_Click(object sender, EventArgs e)
     {
+        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
+            return;
+
         if (selectionManager.SelectedAssetCount == 0)
             return;
 
@@ -69,6 +116,9 @@ public partial class ArchiveEditor
 
     private void buttonCopy_Click(object sender, EventArgs e)
     {
+        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
+            return;
+
         if (!HasSelectedAssets)
             return;
 
@@ -152,6 +202,9 @@ public partial class ArchiveEditor
 
     private void ToolStripMenuItem_CreateGroup_Click(object sender, EventArgs e)
     {
+        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
+            return;
+
         AssetHost groupHost;
         using (BeginTransactionScope())
         {
@@ -301,7 +354,7 @@ public partial class ArchiveEditor
 
     public Asset EditHeader(Asset asset)
     {
-        if (asset == null)
+        if (asset == null || asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
             return null;
 
         var host = archive.TryGetHost(asset.assetID, out var existingHost)
@@ -312,37 +365,38 @@ public partial class ArchiveEditor
 
     public AssetHost EditHeader(AssetHost host)
     {
+        if (host == null || asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
+            return null;
+
+        Archive targetArchive = archive;
         try
         {
-            var oldLayer = archive.GetLayerFromAssetID(host.AssetID);
+            var oldLayer = targetArchive.GetLayerFromAssetID(host.AssetID);
             var oldAssetID = host.AssetID;
 
-            AssetRecord record = AssetHeader.GetAsset(archive.Game, archive.Platform, host.ToAssetRecord(archive.Game, archive.Platform));
+            AssetRecord record = ResolveAssetHeaderWithArchiveGuard(
+                canContinue: () => !asyncOperationHost.IsRunning && CanContinueAsyncOperation(targetArchive),
+                showInitialHeaderDialog: () => AssetHeader.GetAsset(
+                    targetArchive.Game,
+                    targetArchive.Platform,
+                    host.ToAssetRecord(targetArchive.Game, targetArchive.Platform)),
+                requiresOverwriteConfirmation: r => oldAssetID != r.AssetID && targetArchive.ContainsAsset(r.AssetID),
+                showOverwriteDialog: r => MessageBox.Show(
+                    $"Archive already contains asset with id [{r.AssetID:X8}]: {targetArchive.GetHost(r.AssetID).AssetName}. Do you wish to overwrite it? Select 'Yes' to overwrite, 'No' to return to the previous dialog, or 'Cancel' to discard the change.",
+                    "Asset already exists",
+                    MessageBoxButtons.YesNoCancel,
+                    MessageBoxIcon.Warning),
+                showRetryHeaderDialog: r => AssetHeader.GetAsset(targetArchive.Game, targetArchive.Platform, r),
+                confirmAssetTypes: r => r.AssetKind == host.AssetKind || ConfirmAssetTypes([r.AssetKind]));
 
             if (record == null)
-                return null;
-
-            while (oldAssetID != record.AssetID && archive.ContainsAsset(record.AssetID))
-            {
-                var dr = MessageBox.Show($"Archive already contains asset with id [{record.AssetID:X8}]: {archive.GetHost(record.AssetID).AssetName}. Do you wish to overwrite it? Select 'Yes' to overwrite, 'No' to return to the previous dialog, or 'Cancel' to discard the change.", "Asset already exists", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
-                if (dr == DialogResult.Yes)
-                    break;
-                else if (dr == DialogResult.No)
-                    record = AssetHeader.GetAsset(archive.Game, archive.Platform, record);
-                else if (dr == DialogResult.Cancel)
-                    return null;
-                if (record == null)
-                    return null;
-            }
-
-            if (record.AssetKind != host.AssetKind && !ConfirmAssetTypes([record.AssetKind]))
                 return null;
 
             AssetHost result;
             using (BeginTransactionScope())
             {
                 result = ApplyHeaderEditRecord(
-                    archive,
+                    targetArchive,
                     oldAssetID,
                     oldLayer,
                     record,
@@ -362,7 +416,8 @@ public partial class ArchiveEditor
         }
         catch (Exception ex)
         {
-            MessageBox.Show("Unable to edit asset: " + ex.Message);
+            if (CanContinueAsyncOperation())
+                MessageBox.Show("Unable to edit asset: " + ex.Message);
         }
 
         return null;

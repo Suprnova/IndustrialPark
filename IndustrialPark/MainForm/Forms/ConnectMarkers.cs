@@ -36,22 +36,14 @@ namespace IndustrialPark
 
         }
 
-        protected override void OnFormClosing(FormClosingEventArgs e)
+        protected override bool HideOnUserClose => true;
+
+        protected override void OnHidingOnClose()
         {
-            if (e.CloseReason == CloseReason.WindowsShutDown || e.CloseReason == CloseReason.FormOwnerClosing)
-            {
-                base.OnFormClosing(e);
-                return;
-            }
-
-            e.Cancel = true;
-
             Positions.Clear();
             ConnectingMarkerA = null;
             ConnectingMarkerB = null;
             lastCacheKey = null;
-            Hide();
-            base.OnFormClosing(e);
         }
 
         private void Setup()

@@ -1,6 +1,5 @@
 using EvilHop.Assets;
 using EvilHop.Serialization;
-using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;

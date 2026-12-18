@@ -34,10 +34,15 @@ namespace IndustrialPark.ArchiveEditors
             public void ReplaceDictionary(byte[] data) => asset.ReplaceDictionary(data);
         }
 
-        public InternalTextureEditor(AssetRWTX asset, ArchiveEditor archive) : base(asset, archive)
+        public InternalTextureEditor(AssetRWTX asset, ArchiveEditor archive)
+            : this(asset, archive, progressDialogFactory: null)
+        {
+        }
+
+        internal InternalTextureEditor(AssetRWTX asset, ArchiveEditor archive, IProgressDialogFactory progressDialogFactory) : base(asset, archive)
         {
             InitializeComponent();
-            importCoordinator = Lifecycle.Track(WinFormsAsyncProgress.CreateCoordinator(this, importRunner));
+            importCoordinator = Lifecycle.Track(WinFormsAsyncProgress.CreateCoordinator(this, importRunner, dialogFactory: progressDialogFactory));
             Lifecycle.Track(previewRunner);
             Lifecycle.Track(importRunner);
             Lifecycle.OnConfirmedClose(() =>

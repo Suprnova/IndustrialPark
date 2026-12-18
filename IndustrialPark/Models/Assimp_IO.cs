@@ -313,8 +313,39 @@ public static class Assimp_IO
             binMesh = settings.BinMesh;
         }
 
-        if (multiAtomic ? scene.Meshes.Any(m => m.VertexCount > TRI_AND_VERTEX_LIMIT || m.FaceCount > TRI_AND_VERTEX_LIMIT) :
-            scene.Meshes.Sum(m => m.VertexCount) > TRI_AND_VERTEX_LIMIT || scene.Meshes.Sum(m => m.FaceCount) > TRI_AND_VERTEX_LIMIT)
+        List<(int MeshIndex, SharpDX.Matrix Transform)> meshInstances = new();
+        void CollectMeshTransforms(Node node, SharpDX.Matrix parentTransform)
+        {
+            var nodeTransform = new SharpDX.Matrix(
+                node.Transform.M11, node.Transform.M12, node.Transform.M13, node.Transform.M14,
+                node.Transform.M21, node.Transform.M22, node.Transform.M23, node.Transform.M24,
+                node.Transform.M31, node.Transform.M32, node.Transform.M33, node.Transform.M34,
+                node.Transform.M41, node.Transform.M42, node.Transform.M43, node.Transform.M44);
+            var globalTransform = nodeTransform * parentTransform;
+
+            foreach (int meshIdx in node.MeshIndices)
+            {
+                if (meshIdx >= 0 && meshIdx < scene.MeshCount)
+                    meshInstances.Add((meshIdx, globalTransform));
+            }
+
+            foreach (var child in node.Children)
+            {
+                CollectMeshTransforms(child, globalTransform);
+            }
+        }
+        if (scene.RootNode != null)
+            CollectMeshTransforms(scene.RootNode, SharpDX.Matrix.Identity);
+
+        if (meshInstances.Count == 0)
+        {
+            for (int i = 0; i < scene.MeshCount; i++)
+                meshInstances.Add((i, SharpDX.Matrix.Identity));
+        }
+
+        if (multiAtomic
+            ? meshInstances.Any(inst => scene.Meshes[inst.MeshIndex].VertexCount > TRI_AND_VERTEX_LIMIT || scene.Meshes[inst.MeshIndex].FaceCount > TRI_AND_VERTEX_LIMIT)
+            : meshInstances.Sum(inst => (long)scene.Meshes[inst.MeshIndex].VertexCount) > TRI_AND_VERTEX_LIMIT || meshInstances.Sum(inst => (long)scene.Meshes[inst.MeshIndex].FaceCount) > TRI_AND_VERTEX_LIMIT)
             throw new ArgumentException($"Model has too many vertices or triangles. The vertex and triangle count limit for this format is {TRI_AND_VERTEX_LIMIT}");
 
         if (geoTriangles && !binMesh) // Force trilist when bin mesh is disabled
@@ -374,61 +405,59 @@ public static class Assimp_IO
         List<BinMesh> binMeshes = new();
         List<(int MaterialIndex, int[] Indices)> geometryListMeshes = new();
 
-        Dictionary<int, SharpDX.Matrix> meshTransforms = new();
-        void CollectMeshTransforms(Node node, SharpDX.Matrix parentTransform)
-        {
-            var nodeTransform = new SharpDX.Matrix(
-                node.Transform.M11, node.Transform.M12, node.Transform.M13, node.Transform.M14,
-                node.Transform.M21, node.Transform.M22, node.Transform.M23, node.Transform.M24,
-                node.Transform.M31, node.Transform.M32, node.Transform.M33, node.Transform.M34,
-                node.Transform.M41, node.Transform.M42, node.Transform.M43, node.Transform.M44);
-            var globalTransform = parentTransform * nodeTransform;
-
-            foreach (int meshIndex in node.MeshIndices)
-            {
-                meshTransforms[meshIndex] = globalTransform;
-            }
-
-            foreach (var child in node.Children)
-            {
-                CollectMeshTransforms(child, globalTransform);
-            }
-        }
-        if (scene.RootNode != null)
-            CollectMeshTransforms(scene.RootNode, SharpDX.Matrix.Identity);
+        bool singleAtomicHasAnyNormals = !multiAtomic && meshInstances.Any(inst => scene.Meshes[inst.MeshIndex].HasNormals);
+        bool singleAtomicHasAnyTexCoords1 = !multiAtomic && meshInstances.Any(inst => scene.Meshes[inst.MeshIndex].HasTextureCoords(0));
+        bool singleAtomicHasAnyTexCoords2 = !multiAtomic && meshInstances.Any(inst => scene.Meshes[inst.MeshIndex].HasTextureCoords(1));
+        bool singleAtomicHasAnyVertexColors = !multiAtomic && meshInstances.Any(inst => scene.Meshes[inst.MeshIndex].HasVertexColors(0));
 
         bool geometryTristrip = requestedTristrip;
-        int meshIndex = -1;
-        foreach (var m in scene.Meshes)
+        for (int instanceIndex = 0; instanceIndex < meshInstances.Count; instanceIndex++)
         {
+            var (meshIndex, transform) = meshInstances[instanceIndex];
+            var m = scene.Meshes[meshIndex];
+
             int totalVertices = vertices.Count;
             int materialIndex = multiAtomic ? 0 : m.MaterialIndex;
-            meshIndex++;
 
-            var transform = meshTransforms.TryGetValue(meshIndex, out SharpDX.Matrix value) ? value : SharpDX.Matrix.Identity;
+            bool geometryHasNormals = multiAtomic ? m.HasNormals : singleAtomicHasAnyNormals;
+            bool geometryHasTexCoords2 = multiAtomic ? m.HasTextureCoords(1) : singleAtomicHasAnyTexCoords2;
+            bool geometryHasTexCoords1 = texcoords || geometryHasTexCoords2 || (multiAtomic ? m.HasTextureCoords(0) : singleAtomicHasAnyTexCoords1);
+            bool geometryHasVertexColors = vertexcolors || (multiAtomic ? m.HasVertexColors(0) : singleAtomicHasAnyVertexColors);
+
             var normalMatrix = ComputeNormalTransformMatrix(transform);
 
             var transformedVertices = m.Vertices.Select(v => SharpDX.Vector3.Transform(new SharpDX.Vector3(v.X, v.Y, v.Z), transform));
             vertices.AddRange(transformedVertices.Select(v => new Vertex3(v.X, v.Y, v.Z)).ToList());
 
-            Normals.AddRange(m.Normals.Select(n =>
+            if (m.HasNormals)
             {
-                var nt = TransformNormalWithMatrix(new SharpDX.Vector3(n.X, n.Y, n.Z), normalMatrix);
-                return new Vertex3(nt.X, nt.Y, nt.Z);
-            }));
+                Normals.AddRange(m.Normals.Select(n =>
+                {
+                    var nt = TransformNormalWithMatrix(new SharpDX.Vector3(n.X, n.Y, n.Z), normalMatrix);
+                    return new Vertex3(nt.X, nt.Y, nt.Z);
+                }));
+            }
+            else if (geometryHasNormals)
+            {
+                for (int i = 0; i < m.VertexCount; i++)
+                    Normals.Add(new Vertex3(0f, 0f, 1f));
+            }
 
             if (m.HasTextureCoords(0))
                 textCoords.AddRange(m.TextureCoordinateChannels[0].Select(t => new Vertex2(t.X, t.Y)).ToList());
-            else if (texcoords)
+            else if (geometryHasTexCoords1)
                 for (int i = 0; i < m.VertexCount; i++)
                     textCoords.Add(new Vertex2(1f, 1f));
 
             if (m.HasTextureCoords(1))
                 textCoords2.AddRange(m.TextureCoordinateChannels[1].Select(t => new Vertex2(t.X, t.Y)).ToList());
+            else if (geometryHasTexCoords2)
+                for (int i = 0; i < m.VertexCount; i++)
+                    textCoords2.Add(new Vertex2(0f, 0f));
 
             if (m.HasVertexColors(0))
                 vertexColors.AddRange(m.VertexColorChannels[0].Select(c => new RenderWareFile.Color(c.X, c.Y, c.Z, c.W)).ToList());
-            else if (vertexcolors)
+            else if (geometryHasVertexColors)
                 for (int i = 0; i < m.VertexCount; i++)
                     vertexColors.Add(new RenderWareFile.Color(1f, 1f, 1f, 1f));
 
@@ -515,7 +544,7 @@ public static class Assimp_IO
                     triangles.Add(rwTri);
 
             indices.Clear();
-            if (!multiAtomic && meshIndex < (scene.MeshCount - 1))
+            if (!multiAtomic && instanceIndex < (meshInstances.Count - 1))
                 continue;
 
             if (!geoTriangles)
@@ -754,7 +783,7 @@ public static class Assimp_IO
 
         foreach (RWSection rw in bspFile)
             if (rw is World_000B w)
-                WorldToScene(scene, w, textureExtension);
+                WorldToScene(scene, w, textureExtension, worldTransform);
             else if (rw is Clump_0010 c)
                 ClumpToScene(scene, c, textureExtension, worldTransform);
 
@@ -770,11 +799,16 @@ public static class Assimp_IO
         return scene;
     }
 
-    private static void WorldToScene(Scene scene, World_000B world, string textureExtension)
+    private static void WorldToScene(Scene scene, World_000B world, string textureExtension, SharpDX.Matrix worldTransform)
     {
-        for (int i = 0; i < world.materialList.materialList.Length; i++)
+        int materialOffset = scene.Materials.Count;
+        var matList = world.materialList?.materialList ?? [];
+        Mesh[] meshes = new Mesh[matList.Length];
+        string[] meshNames = new string[matList.Length];
+
+        for (int i = 0; i < matList.Length; i++)
         {
-            var mat = world.materialList.materialList[i];
+            var mat = matList[i];
 
             var matdest = new Material()
             {
@@ -801,43 +835,48 @@ public static class Assimp_IO
 
             scene.Materials.Add(matdest);
 
-            scene.Meshes.Add(new Mesh(PrimitiveType.Triangle)
-            {
-                MaterialIndex = i,
-                Name = "mesh_" +
-                (mat.materialStruct.isTextured != 0 ? mat.texture.diffuseTextureName.stringString : ("default_" + i.ToString()))
-            });
+            meshNames[i] = "mesh_" +
+                (mat.materialStruct.isTextured != 0 ? mat.texture.diffuseTextureName.stringString : ("default_" + i.ToString()));
         }
 
-        if (world.firstWorldChunk.sectionIdentifier == Section.AtomicSector)
-            AtomicToScene(scene, (AtomicSector_0009)world.firstWorldChunk);
-        else if (world.firstWorldChunk.sectionIdentifier == Section.PlaneSector)
-            PlaneToScene(scene, (PlaneSector_000A)world.firstWorldChunk);
+        if (world.firstWorldChunk is AtomicSector_0009 atomicChunk)
+            AtomicToScene(scene, atomicChunk, meshes, meshNames, materialOffset, worldTransform);
+        else if (world.firstWorldChunk is PlaneSector_000A planeChunk)
+            PlaneToScene(scene, planeChunk, meshes, meshNames, materialOffset, worldTransform);
+
+        for (int i = 0; i < meshes.Length; i++)
+        {
+            if (meshes[i] != null && meshes[i].FaceCount > 0)
+                scene.Meshes.Add(meshes[i]);
+        }
     }
 
-    private static void PlaneToScene(Scene scene, PlaneSector_000A planeSection)
+    private static void PlaneToScene(Scene scene, PlaneSector_000A planeSection, Mesh[] meshes, string[] meshNames, int materialOffset, SharpDX.Matrix worldTransform)
     {
         if (planeSection.leftSection is AtomicSector_0009 a1)
         {
-            AtomicToScene(scene, a1);
+            AtomicToScene(scene, a1, meshes, meshNames, materialOffset, worldTransform);
         }
         else if (planeSection.leftSection is PlaneSector_000A p1)
         {
-            PlaneToScene(scene, p1);
+            PlaneToScene(scene, p1, meshes, meshNames, materialOffset, worldTransform);
         }
 
         if (planeSection.rightSection is AtomicSector_0009 a2)
         {
-            AtomicToScene(scene, a2);
+            AtomicToScene(scene, a2, meshes, meshNames, materialOffset, worldTransform);
         }
         else if (planeSection.rightSection is PlaneSector_000A p2)
         {
-            PlaneToScene(scene, p2);
+            PlaneToScene(scene, p2, meshes, meshNames, materialOffset, worldTransform);
         }
     }
 
-    private static void AtomicToScene(Scene scene, AtomicSector_0009 atomic)
+    private static void AtomicToScene(Scene scene, AtomicSector_0009 atomic, Mesh[] meshes, string[] meshNames, int materialOffset, SharpDX.Matrix worldTransform)
     {
+        if (atomic?.atomicSectorStruct == null)
+            return;
+
         if (atomic.atomicSectorStruct.isNativeData)
         {
             NativeDataGC n = null;
@@ -849,7 +888,7 @@ public static class Assimp_IO
             if (n == null)
                 throw new Exception("Unable to find native data section");
 
-            GetNativeTriangleList(scene, n);
+            GetNativeTriangleList(scene, n, materialOffset, worldTransform);
             return;
         }
 
@@ -871,7 +910,8 @@ public static class Assimp_IO
             vertexMap[sectorVertexIndex] = mappedIndex;
 
             Vertex3 v = sectorVertices[sectorVertexIndex];
-            mesh.Vertices.Add(new System.Numerics.Vector3(v.X, v.Y, v.Z));
+            var vt = SharpDX.Vector3.Transform(new SharpDX.Vector3(v.X, v.Y, v.Z), worldTransform);
+            mesh.Vertices.Add(new System.Numerics.Vector3(vt.X, vt.Y, vt.Z));
 
             if (sectorVertexIndex < sectorUvs.Length)
             {
@@ -894,7 +934,22 @@ public static class Assimp_IO
 
         foreach (RenderWareFile.Triangle t in sector.triangleArray)
         {
-            Mesh mesh = scene.Meshes[t.materialIndex];
+            if ((uint)t.materialIndex >= (uint)meshes.Length)
+                continue;
+            if ((uint)t.vertex1 >= (uint)sectorVertices.Length || (uint)t.vertex2 >= (uint)sectorVertices.Length || (uint)t.vertex3 >= (uint)sectorVertices.Length)
+                continue;
+
+            Mesh mesh = meshes[t.materialIndex];
+            if (mesh == null)
+            {
+                mesh = new Mesh(PrimitiveType.Triangle)
+                {
+                    MaterialIndex = materialOffset + t.materialIndex,
+                    Name = meshNames[t.materialIndex]
+                };
+                meshes[t.materialIndex] = mesh;
+            }
+
             if (!vertexMaps.TryGetValue(t.materialIndex, out Dictionary<int, int> vertexMap))
             {
                 vertexMap = new Dictionary<int, int>();
@@ -1020,7 +1075,8 @@ public static class Assimp_IO
                 }
             }
 
-            scene.Meshes.Add(mesh);
+            if (mesh.FaceCount > 0)
+                scene.Meshes.Add(mesh);
         }
     }
 
