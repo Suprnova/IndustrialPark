@@ -326,6 +326,134 @@ public class EditorUiStateSyncTests
         });
     }
 
+    private sealed class FakeTargetEditor(bool targeted, bool hasArchive)
+    {
+        public bool Targeted { get; } = targeted;
+        public bool HasArchive { get; } = hasArchive;
+    }
+
+    [Fact]
+    public void GetTargetArchiveEditor_SkipsNullAndEmptyEditors_AndReturnsTargetedLoadedEditor()
+    {
+        var targetedEmpty = new FakeTargetEditor(targeted: true, hasArchive: false);
+        var untargetedLoaded = new FakeTargetEditor(targeted: false, hasArchive: true);
+        var targetedLoaded = new FakeTargetEditor(targeted: true, hasArchive: true);
+
+        Assert.Null(ArchiveEditorManager.GetTargetArchiveEditor<FakeTargetEditor>(
+            null,
+            e => e.Targeted,
+            e => e.HasArchive));
+
+        Assert.Null(ArchiveEditorManager.GetTargetArchiveEditor(
+            [null, targetedEmpty, untargetedLoaded],
+            e => e.Targeted,
+            e => e.HasArchive));
+
+        var resolved = ArchiveEditorManager.GetTargetArchiveEditor(
+            [null, targetedEmpty, untargetedLoaded, targetedLoaded],
+            e => e.Targeted,
+            e => e.HasArchive);
+        Assert.Same(targetedLoaded, resolved);
+
+        Assert.Throws<ArgumentNullException>(() =>
+            ArchiveEditorManager.GetTargetArchiveEditor([targetedLoaded], null, e => e.HasArchive));
+        Assert.Throws<ArgumentNullException>(() =>
+            ArchiveEditorManager.GetTargetArchiveEditor([targetedLoaded], e => e.Targeted, null));
+    }
+
+    [Fact]
+    public void EmptyArchiveEditor_ViewportActionsAndTargeting_DoNotThrowAndSkipEmptyEditors()
+    {
+        RunOnSta(() =>
+        {
+            using var emptyEditor = new ArchiveEditor(null, null);
+            using var loadedEditor = new ArchiveEditor(null, null)
+            {
+                archive = CreateTestArchive("empty_guard_loaded_test"),
+            };
+
+            try
+            {
+                int layer = loadedEditor.archive.AddLayer();
+                var hiddenAsset = new AssetTRIG("trig_hidden_empty_guard", Vector3.Zero, AssetTemplate.Box_Trigger);
+                loadedEditor.archive.AddNewAsset(hiddenAsset, layer);
+                var hiddenHost = loadedEditor.archive.GetHost(hiddenAsset.assetID);
+                hiddenHost.IsInvisible = true;
+
+                loadedEditor.PopulateLayerComboBox();
+                loadedEditor.SelectedLayerIndex = layer;
+                loadedEditor.PopulateAssetListAndComboBox();
+
+                Assert.False(emptyEditor.UnhideAllAssets());
+                Assert.Null(Record.Exception(() => emptyEditor.HideAssets([hiddenHost])));
+                Assert.Null(Record.Exception(() => emptyEditor.PasteAssets()));
+                Assert.Null(emptyEditor.PlaceTemplateHosts(AssetTemplate.Box_Trigger, Vector3.Zero));
+
+                emptyEditor.SetTargetedOn();
+                Assert.False(emptyEditor.Targeted);
+
+                Program.ArchiveManager.ArchiveEditors.Add(emptyEditor);
+                Program.ArchiveManager.ArchiveEditors.Add(loadedEditor);
+
+                // Even if an empty editor were marked targeted, GetTargetArchiveEditor must ignore it.
+                SetTargeted(emptyEditor, true);
+                Assert.Null(Program.ArchiveManager.GetTargetArchiveEditor());
+
+                SetTargeted(loadedEditor, true);
+                Assert.Same(loadedEditor, Program.ArchiveManager.GetTargetArchiveEditor());
+
+                // UnhideAllAssets must skip empty editors and still unhide loaded editors.
+                Assert.True(Program.ArchiveManager.UnhideAllAssets());
+                Assert.False(hiddenHost.IsInvisible);
+            }
+            finally
+            {
+                loadedEditor.DisposeArchive();
+            }
+        });
+    }
+
+    [Fact]
+    public void DisposeArchive_ClearsTargetFocusAndDisablesTemplateFocusCheckBox()
+    {
+        RunOnSta(() =>
+        {
+            using var editor = new ArchiveEditor(null, null)
+            {
+                archive = CreateTestArchive("dispose_target_clear_test"),
+            };
+
+            var checkBoxField = typeof(ArchiveEditor).GetField("checkBoxTemplateFocus", BindingFlags.Instance | BindingFlags.NonPublic);
+            var setMenuItemsEnabled = typeof(ArchiveEditor).GetMethod("SetMenuItemsEnabled", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(checkBoxField);
+            Assert.NotNull(setMenuItemsEnabled);
+            var checkBox = (CheckBox)checkBoxField.GetValue(editor);
+            Assert.NotNull(checkBox);
+
+            Program.ArchiveManager.ArchiveEditors.Add(editor);
+            setMenuItemsEnabled.Invoke(editor, null);
+            SetTargeted(editor, true);
+
+            Assert.True(editor.Targeted);
+            Assert.True(checkBox.Enabled);
+            Assert.Same(editor, Program.ArchiveManager.GetTargetArchiveEditor());
+
+            editor.DisposeArchive();
+
+            Assert.Null(editor.archive);
+            Assert.False(editor.Targeted);
+            Assert.False(checkBox.Checked);
+            Assert.False(checkBox.Enabled);
+            Assert.Null(Program.ArchiveManager.GetTargetArchiveEditor());
+
+            // Defense in depth: SetMenuItemsEnabled also clears Checked when archive is null.
+            checkBox.Checked = true;
+            setMenuItemsEnabled.Invoke(editor, null);
+            Assert.False(checkBox.Checked);
+            Assert.False(editor.Targeted);
+        });
+    }
+
     private static void RunOnSta(Action action, TimeSpan? timeout = null)
     {
         Exception failure = null;

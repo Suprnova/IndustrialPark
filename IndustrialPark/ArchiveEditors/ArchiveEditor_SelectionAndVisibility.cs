@@ -276,6 +276,9 @@ public partial class ArchiveEditor
 
     public void SetTargetedOn()
     {
+        if (archive == null)
+            return;
+
         Program.ArchiveManager.ClearTemplateFocus();
         checkBoxTemplateFocus.Checked = true;
         if (Program.MainForm.AutoDockArchiveEditors && Program.MainForm.ShowToolbar)
@@ -284,7 +287,7 @@ public partial class ArchiveEditor
 
     public void HideAssets(HashSet<AssetHost> hosts)
     {
-        if (hosts == null || hosts.Count == 0 || listViewAssets.SelectedItems.Count == 0)
+        if (archive == null || hosts == null || hosts.Count == 0 || listViewAssets.SelectedItems.Count == 0)
             return;
 
         var toHide = new List<ListViewItem>();
@@ -406,6 +409,9 @@ public partial class ArchiveEditor
 
     public bool UnhideAllAssets()
     {
+        if (archive == null)
+            return false;
+
         bool unhid = false;
         foreach (var host in archive.Hosts)
             if (host.IsInvisible)

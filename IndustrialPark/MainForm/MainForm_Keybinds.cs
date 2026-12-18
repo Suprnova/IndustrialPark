@@ -50,7 +50,7 @@ public partial class MainForm
         {
             Vector3 Position = GetScreenClickedPosition(ViewRectangle, e.X, e.Y);
 
-            if (Program.ArchiveManager.GetTargetArchiveEditor() is ArchiveEditor archiveEditor)
+            if (Program.ArchiveManager.GetTargetArchiveEditor() is ArchiveEditor archiveEditor && archiveEditor.archive != null)
                 archiveEditor.PlaceTemplate(CurrentAssetTemplate, Position);
             else
             {
@@ -66,7 +66,9 @@ public partial class MainForm
             contextRedoToolStripMenuItem.Enabled = Program.UndoBuffer.CanRedo;
             contextHideToolStripMenuItem.Enabled = selected;
             contextCopyToolStripMenuItem.Enabled = selected;
-            contextPasteToolStripMenuItem.Enabled = Program.ArchiveManager.GetTargetArchiveEditor() is ArchiveEditor target && (target.archive.AutoLayers || target.SelectedLayerIndex != -1);
+            contextPasteToolStripMenuItem.Enabled = Program.ArchiveManager.GetTargetArchiveEditor() is ArchiveEditor target
+                && target.archive != null
+                && (target.archive.AutoLayers || target.SelectedLayerIndex != -1);
             contextEditDataToolStripMenuItem.Enabled = selected;
             contextRemoveToolStripMenuItem.Enabled = selected;
 
