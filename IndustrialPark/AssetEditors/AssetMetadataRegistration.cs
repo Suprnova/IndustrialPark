@@ -675,6 +675,10 @@ public static class AssetMetadataRegistration
             typeof(EvilHop.Assets.ProgressScriptAsset.ProgressEvent),
             nameof(EvilHop.Assets.ProgressScriptAsset.ProgressEvent.Param),
             CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.RawParameter),
+            nameof(EvilHop.Assets.RawParameter.Bytes),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
 
         // Explicit per-interface Physical overrides for structural field classification edge cases
         var explicitPhysicalVisible = new PropertyMetadataOverride { IsBrowsable = true };

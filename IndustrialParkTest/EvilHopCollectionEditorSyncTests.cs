@@ -1203,9 +1203,9 @@ public sealed class EvilHopCollectionEditorSyncTests
     }
 
     [Fact]
-    public void TryValidateImmutableArrayCommit_RestoresTargetsOnSuccessAndFailure_AndSingleTargetEditValueReturnsValidatedValue()
+    public void TryValidateImmutableArrayCommit_PerformsZeroWritesOnSuccessAndFailure_AndSingleTargetEditValueReturnsValidatedValue()
     {
-        // 1. Successful probe restores original target value
+        // 1. Successful validation performs zero writes on the live target
         var target = new ProbeRecordingImmutableHolder(requiredLength: null)
         {
             Values = ImmutableArray.Create(1, 2)
@@ -1226,30 +1226,31 @@ public sealed class EvilHopCollectionEditorSyncTests
         Assert.True(valid);
         Assert.Null(errorMessage);
         Assert.Equal([1, 2], target.Values.ToArray());
-        Assert.Equal(2, target.ObservedWrites.Count);
-        Assert.Equal([10, 20, 30], target.ObservedWrites[0].ToArray());
-        Assert.Equal([1, 2], target.ObservedWrites[1].ToArray());
+        Assert.Empty(target.ObservedWrites);
 
-        // 2. Failing probe restores original target value
+        // 2. Failing fixed-length metadata validation rejects without any live-target writes
         var flexible = new ProbeRecordingImmutableHolder(requiredLength: null) { Values = ImmutableArray.Create(1, 2) };
         var strict = new ProbeRecordingImmutableHolder(requiredLength: 2) { Values = ImmutableArray.Create(3, 4) };
         flexible.ObservedWrites.Clear();
         strict.ObservedWrites.Clear();
 
+        var fixedOptions = new AssetPropertyCollectionOptionsAttribute(allowAdd: false, allowRemove: false, allowCopy: false);
         var multiContext = new SimpleContext(new object[] { flexible, strict }, valuesProp);
         bool failedValid = AssetPropertyCollectionEditor.TryValidateImmutableArrayCommit(
             multiContext,
-            options: null,
+            options: fixedOptions,
             originalValue: null,
             candidateValue: ImmutableArray.Create(9, 8, 7),
             out string failError);
 
         Assert.False(failedValid);
         Assert.False(string.IsNullOrEmpty(failError));
+        Assert.Empty(flexible.ObservedWrites);
+        Assert.Empty(strict.ObservedWrites);
         Assert.Equal([1, 2], flexible.Values.ToArray());
         Assert.Equal([3, 4], strict.Values.ToArray());
 
-        // 3. Single-target EditValue returns validated value while leaving target at original value for single-write commit
+        // 3. Single-target EditValue returns validated value with zero writes before caller's single final commit
         target.ObservedWrites.Clear();
         var editor = new AssetPropertyCollectionEditor();
         var confirmProvider = new DictionaryServiceProvider()
@@ -1264,10 +1265,12 @@ public sealed class EvilHopCollectionEditorSyncTests
         object edited = editor.EditValue(context, confirmProvider, target.Values);
         var validated = Assert.IsType<ImmutableArray<int>>(edited);
         Assert.Equal([100, 200, 300], validated.ToArray());
+        Assert.Empty(target.ObservedWrites);
         Assert.Equal([1, 2], target.Values.ToArray());
 
         // Caller / PropertyGrid performs the single final commit
         valuesProp.SetValue(target, validated);
+        Assert.Single(target.ObservedWrites);
         Assert.Equal([100, 200, 300], target.Values.ToArray());
     }
 

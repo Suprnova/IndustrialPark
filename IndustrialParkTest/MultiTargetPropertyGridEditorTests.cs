@@ -349,7 +349,7 @@ public sealed class MultiTargetPropertyGridEditorTests
         Assert.Equal(new AssetId(1), box1.Stages[0]);
         Assert.Equal(new AssetId(11), box2.Stages[0]);
 
-        // 2. Heterogeneous multi-target where target 0 accepts new length and target 1 rejects it -> target 0 rolled back
+        // 2. Heterogeneous multi-target where target 0 accepts new length and target 1 rejects it during commit -> target 0 rolled back
         var flexibleTarget = new FixedLengthImmutableHolder(requiredLength: null)
         {
             Values = ImmutableArray.Create(1, 2, 3)
@@ -361,14 +361,16 @@ public sealed class MultiTargetPropertyGridEditorTests
         PropertyDescriptor valuesProp = TypeDescriptor.GetProperties(typeof(FixedLengthImmutableHolder))[nameof(FixedLengthImmutableHolder.Values)];
         var heteroContext = new SimpleContext(new object[] { flexibleTarget, strictTarget }, valuesProp);
 
-        bool valid = AssetPropertyCollectionEditor.TryValidateImmutableArrayCommit(
+        bool committed = CollectionCommitCoordinator.TryCommitMultiTargetImmutableOrArray(
             heteroContext,
+            [flexibleTarget, strictTarget],
             options: null,
-            originalValue: null,
             candidateValue: ImmutableArray.Create(10, 20),
+            out int updatedCount,
             out string errorMessage);
 
-        Assert.False(valid);
+        Assert.False(committed);
+        Assert.Equal(0, updatedCount);
         Assert.False(string.IsNullOrEmpty(errorMessage));
         Assert.Equal([1, 2, 3], flexibleTarget.Values.ToArray());
         Assert.Equal([4, 5, 6], strictTarget.Values.ToArray());
@@ -707,7 +709,7 @@ public sealed class MultiTargetPropertyGridEditorTests
             Assert.Same(originalElem2, Assert.Single(strictTarget.Items));
         }
 
-        // 3. Direct TryValidateImmutableArrayCommit clones candidateValue per target when probing multiple targets and rolls back on success
+        // 3. Direct TryValidateImmutableArrayCommit performs zero live-target writes
         {
             var originalElem1 = new MutableCollectionElement { Label = "old-1", Weight = 1 };
             var originalElem2 = new MutableCollectionElement { Label = "old-2", Weight = 2 };
@@ -738,20 +740,9 @@ public sealed class MultiTargetPropertyGridEditorTests
             Assert.True(valid);
             Assert.Null(errorMessage);
 
-            // Both targets were probed with distinct cloned values and then rolled back to their originals
-            Assert.Equal(2, target1.ObservedWrites.Count);
-            Assert.Equal(2, target2.ObservedWrites.Count);
-            ImmutableArray<MutableCollectionElement> probe1 = target1.ObservedWrites[0];
-            ImmutableArray<MutableCollectionElement> probe2 = target2.ObservedWrites[0];
-            Assert.Equal(2, probe1.Length);
-            Assert.Equal(2, probe2.Length);
-            Assert.NotSame(probe1[0], probe2[0]);
-            Assert.NotSame(probe1[0], candidate[0]);
-            Assert.NotSame(probe2[0], candidate[0]);
-
-            probe1[0].Label = "mutated";
-            Assert.Equal("probe-a", probe2[0].Label);
-
+            // Zero live-target writes during read-only validation
+            Assert.Empty(target1.ObservedWrites);
+            Assert.Empty(target2.ObservedWrites);
             Assert.Same(originalElem1, Assert.Single(target1.Items));
             Assert.Same(originalElem2, Assert.Single(target2.Items));
         }
