@@ -18,14 +18,61 @@ public class SharpSubSet
     internal MaterialEffectDualTextures DualTextureEffect { get; set; }
     internal MaterialEffectDualTextures JspDualTextureEffect { get; set; }
 
+    private static readonly SharpDevice.SamplerSettings DefaultSamplerSettings =
+        new(SharpDX.Direct3D11.TextureAddressMode.Wrap, SharpDX.Direct3D11.TextureAddressMode.Wrap);
+
+    private ShaderResourceView _diffuseMap;
+    private ShaderResourceView _lightmap;
+    private ShaderResourceView _dualTextureMap;
+    private ShaderResourceView _jspDualTextureMap;
+
+    internal SharpDevice.SamplerSettings DiffuseSamplerSettings { get; private set; } = DefaultSamplerSettings;
+    internal SharpDevice.SamplerSettings LightmapSamplerSettings { get; private set; } = DefaultSamplerSettings;
+    internal SharpDevice.SamplerSettings DualTextureSamplerSettings { get; private set; } = DefaultSamplerSettings;
+    internal SharpDevice.SamplerSettings JspDualTextureSamplerSettings { get; private set; } = DefaultSamplerSettings;
+
     /// <summary>
     /// Diffuse map
     /// </summary>
-    public ShaderResourceView DiffuseMap { get; set; }
+    public ShaderResourceView DiffuseMap
+    {
+        get => _diffuseMap;
+        set
+        {
+            _diffuseMap = value;
+            DiffuseSamplerSettings = RenderWareModelFile.ResolveSamplerSettings(value);
+        }
+    }
 
-    internal ShaderResourceView Lightmap { get; set; }
-    internal ShaderResourceView DualTextureMap { get; set; }
-    internal ShaderResourceView JspDualTextureMap { get; set; }
+    internal ShaderResourceView Lightmap
+    {
+        get => _lightmap;
+        set
+        {
+            _lightmap = value;
+            LightmapSamplerSettings = RenderWareModelFile.ResolveSamplerSettings(value);
+        }
+    }
+
+    internal ShaderResourceView DualTextureMap
+    {
+        get => _dualTextureMap;
+        set
+        {
+            _dualTextureMap = value;
+            DualTextureSamplerSettings = RenderWareModelFile.ResolveSamplerSettings(value);
+        }
+    }
+
+    internal ShaderResourceView JspDualTextureMap
+    {
+        get => _jspDualTextureMap;
+        set
+        {
+            _jspDualTextureMap = value;
+            JspDualTextureSamplerSettings = RenderWareModelFile.ResolveSamplerSettings(value);
+        }
+    }
 
     /// <summary>
     /// Diffuse Color (RGBA)

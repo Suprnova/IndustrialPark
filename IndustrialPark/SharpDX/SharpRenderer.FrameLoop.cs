@@ -181,8 +181,7 @@ public partial class SharpRenderer
         if (!Visibility.FogHidden && activeFog.HasValue)
             Camera.FarPlane = SharpCamera.ClampFarPlane(activeFog.Value.EndDistance);
 
-        frameLighting = FrameLightingData.Create(activeFog, Visibility.FogHidden, SceneState.ActiveLightKitState, Visibility.LightKitHidden);
-        frameBuffer.UpdateValue(frameLighting.ToFrameRenderData());
+        frameLighting = _shaderPipeline.UpdateFrameLighting(activeFog, Visibility.FogHidden, SceneState.ActiveLightKitState, Visibility.LightKitHidden);
 
         try
         {
@@ -287,36 +286,7 @@ public partial class SharpRenderer
                     _transparentAssets[i].Adapter.Draw(this);
 
                 _widgetAssets.Sort(TransparentAdapterDepthComparer);
-                if (WireframeWidgets)
-                {
-                    for (int i = 0; i < _widgetAssets.Count; i++)
-                    {
-                        IAssetRenderAdapter a = _widgetAssets[i].Adapter;
-                        if (a.IsSelected)
-                        {
-                            WidgetAlpha = 0.4f;
-                            device.SetFillModeSolid();
-                            a.Draw(this);
-                        }
-                        WidgetAlpha = 0.9f;
-                        device.SetFillModeWireframe();
-                        _widgetRenderer.DrawingWidgetWireframe = true;
-                        try
-                        {
-                            a.Draw(this);
-                        }
-                        finally
-                        {
-                            _widgetRenderer.DrawingWidgetWireframe = false;
-                        }
-                    }
-                }
-                else
-                {
-                    WidgetAlpha = 0.3f;
-                    for (int i = 0; i < _widgetAssets.Count; i++)
-                        _widgetAssets[i].Adapter.Draw(this);
-                }
+                DrawWidgetAssets(_widgetAssets);
 
                 if (showSelectionOutline)
                 {
@@ -361,6 +331,74 @@ public partial class SharpRenderer
         device.InvalidatePipelineStateCache();
 
         return device.Present();
+    }
+
+    internal void DrawWidgetAssets(List<TransparentAdapterEntry> widgetAssets)
+    {
+        if (widgetAssets == null || widgetAssets.Count == 0)
+            return;
+
+        if (WireframeWidgets)
+        {
+            bool hasSelected = false;
+            for (int i = 0; i < widgetAssets.Count; i++)
+            {
+                if (widgetAssets[i].Adapter.IsSelected)
+                {
+                    hasSelected = true;
+                    break;
+                }
+            }
+
+            if (hasSelected)
+            {
+                WidgetAlpha = 0.4f;
+                device.SetFillModeSolid();
+                _widgetRenderer.BeginWidgetPass(this);
+                try
+                {
+                    for (int i = 0; i < widgetAssets.Count; i++)
+                    {
+                        IAssetRenderAdapter a = widgetAssets[i].Adapter;
+                        if (a.IsSelected)
+                            a.Draw(this);
+                    }
+                }
+                finally
+                {
+                    _widgetRenderer.EndWidgetPass();
+                }
+            }
+
+            WidgetAlpha = 0.9f;
+            device.SetFillModeWireframe();
+            _widgetRenderer.DrawingWidgetWireframe = true;
+            _widgetRenderer.BeginWidgetPass(this);
+            try
+            {
+                for (int i = 0; i < widgetAssets.Count; i++)
+                    widgetAssets[i].Adapter.Draw(this);
+            }
+            finally
+            {
+                _widgetRenderer.EndWidgetPass();
+                _widgetRenderer.DrawingWidgetWireframe = false;
+            }
+        }
+        else
+        {
+            WidgetAlpha = 0.3f;
+            _widgetRenderer.BeginWidgetPass(this);
+            try
+            {
+                for (int i = 0; i < widgetAssets.Count; i++)
+                    widgetAssets[i].Adapter.Draw(this);
+            }
+            finally
+            {
+                _widgetRenderer.EndWidgetPass();
+            }
+        }
     }
 
     /// <summary>

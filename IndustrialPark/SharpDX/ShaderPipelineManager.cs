@@ -40,6 +40,54 @@ public sealed class ShaderPipelineManager : IDisposable
     private bool _hasJspObjectData;
     private JspSubsetRenderData _lastJspSubsetData;
     private bool _hasJspSubsetData;
+    private (SceneFogState? Fog, bool FogHidden, SceneLightKitState LightKit, bool LightKitHidden) _lastFrameLightingKey;
+    private FrameLightingData _lastFrameLightingData;
+    private bool _hasFrameLightingData;
+
+    public FrameLightingData UpdateFrameLighting(
+        SceneFogState? fog,
+        bool fogHidden,
+        SceneLightKitState lightKit,
+        bool lightKitHidden)
+    {
+        var key = (fog, fogHidden, lightKit, lightKitHidden);
+        if (_hasFrameLightingData && _lastFrameLightingKey.Equals(key))
+            return _lastFrameLightingData;
+
+        var lighting = FrameLightingData.Create(fog, fogHidden, lightKit, lightKitHidden);
+        var frameRenderData = lighting.ToFrameRenderData();
+        FrameBuffer.UpdateValue(in frameRenderData);
+        _lastFrameLightingKey = key;
+        _lastFrameLightingData = lighting;
+        _hasFrameLightingData = true;
+        return lighting;
+    }
+
+    internal bool TryUpdateFrameLighting(
+        SceneFogState? fog,
+        bool fogHidden,
+        SceneLightKitState lightKit,
+        bool lightKitHidden,
+        out FrameLightingData lighting,
+        Action<FrameRenderData> upload,
+        Func<SceneFogState?, bool, SceneLightKitState, bool, FrameLightingData> createLighting = null)
+    {
+        var key = (fog, fogHidden, lightKit, lightKitHidden);
+        if (_hasFrameLightingData && _lastFrameLightingKey.Equals(key))
+        {
+            lighting = _lastFrameLightingData;
+            return false;
+        }
+
+        lighting = createLighting != null
+            ? createLighting(fog, fogHidden, lightKit, lightKitHidden)
+            : FrameLightingData.Create(fog, fogHidden, lightKit, lightKitHidden);
+        upload?.Invoke(lighting.ToFrameRenderData());
+        _lastFrameLightingKey = key;
+        _lastFrameLightingData = lighting;
+        _hasFrameLightingData = true;
+        return true;
+    }
 
     public void UpdateFogLightSubsetBuffer(in FogLightSubsetRenderData data)
     {
@@ -114,6 +162,8 @@ public sealed class ShaderPipelineManager : IDisposable
         _hasFogLightSubsetData = false;
         _hasJspObjectData = false;
         _hasJspSubsetData = false;
+        _hasFrameLightingData = false;
+        _lastFrameLightingKey = default;
     }
 
     public void LoadShaders(SharpDevice device, string resourcesFolder)
