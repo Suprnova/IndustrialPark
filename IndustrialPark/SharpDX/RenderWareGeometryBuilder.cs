@@ -40,17 +40,27 @@ public sealed class RenderWareGeometryBuilder
 
     public void Build(SharpDevice device, RWSection[] rwSectionArray)
     {
+        if (rwSectionArray == null)
+            return;
+
         List<Material_0007> materialList = new();
 
         foreach (RWSection rwSection in rwSectionArray)
         {
             if (rwSection is World_000B w)
             {
-                _model.vertexAmount = w.worldStruct.numVertices;
-                _model.triangleAmount = w.worldStruct.numTriangles;
+                if (w.worldStruct != null)
+                {
+                    _model.vertexAmount = w.worldStruct.numVertices;
+                    _model.triangleAmount = w.worldStruct.numTriangles;
+                }
 
-                foreach (var material in w.materialList.materialList)
-                    materialList.Add(material.texture != null || GetDualTextureEffects(material).Model != null ? material : null);
+                if (w.materialList?.materialList != null)
+                {
+                    foreach (var material in w.materialList.materialList)
+                        materialList.Add(material != null && (material.texture != null || GetDualTextureEffects(material).Model != null) ? material : null);
+                }
+
                 if (w.firstWorldChunk is AtomicSector_0009 a)
                 {
                     AddAtomic(device, a, materialList, w);
@@ -62,9 +72,39 @@ public sealed class RenderWareGeometryBuilder
             }
             else if (rwSection is Clump_0010 c)
             {
-                for (int g = 0; g < c.geometryList.geometryList.Length; g++)
+                Geometry_000F[] geometries = c.geometryList?.geometryList;
+                if (geometries == null || geometries.Length == 0)
+                    continue;
+
+                Atomic_0014[] atomics = c.atomicList;
+                if (atomics != null && atomics.Length > 0)
                 {
-                    AddGeometry(device, c.geometryList.geometryList[g], RenderWareModelFile.CreateMatrix(c.frameList, c.atomicList[g].atomicStruct.frameIndex));
+                    foreach (Atomic_0014 atomic in atomics)
+                    {
+                        if (atomic?.atomicStruct == null)
+                            continue;
+
+                        int geometryIndex = atomic.atomicStruct.geometryIndex;
+                        if (geometryIndex < 0 || geometryIndex >= geometries.Length)
+                            continue;
+
+                        Geometry_000F geometry = geometries[geometryIndex];
+                        if (geometry == null)
+                            continue;
+
+                        AddGeometry(device, geometry, RenderWareModelFile.CreateMatrix(c.frameList, atomic.atomicStruct.frameIndex));
+                    }
+                }
+                else
+                {
+                    for (int g = 0; g < geometries.Length; g++)
+                    {
+                        Geometry_000F geometry = geometries[g];
+                        if (geometry == null)
+                            continue;
+
+                        AddGeometry(device, geometry, Matrix.Identity);
+                    }
                 }
             }
         }
@@ -97,6 +137,9 @@ public sealed class RenderWareGeometryBuilder
 
     private void AddAtomic(SharpDevice device, AtomicSector_0009 atomicSector, List<Material_0007> materialList, World_000B world)
     {
+        if (atomicSector?.atomicSectorStruct == null)
+            return;
+
         if (atomicSector.atomicSectorStruct.isNativeData)
         {
             AddNativeData(device, atomicSector.atomicSectorExtension, materialList, Matrix.Identity, world);
@@ -106,31 +149,45 @@ public sealed class RenderWareGeometryBuilder
         int vertexStart = _model.vertexListG.Count;
         int triangleStart = _model.triangleList.Count;
 
-        int vertexCount = atomicSector.atomicSectorStruct.vertexArray.Length;
+        Vertex3[] vertexArray = atomicSector.atomicSectorStruct.vertexArray;
+        int vertexCount = vertexArray?.Length ?? 0;
         List<VertexColoredTextured> vertexList = new List<VertexColoredTextured>(vertexCount);
 
-        foreach (Vertex3 v in atomicSector.atomicSectorStruct.vertexArray)
+        if (vertexArray != null)
         {
-            vertexList.Add(new VertexColoredTextured(new Vector3(v.X, v.Y, v.Z), new Vector2(), new SharpDX.Color()));
-            _model.vertexListG.Add(new Vector3(v.X, v.Y, v.Z));
+            foreach (Vertex3 v in vertexArray)
+            {
+                vertexList.Add(new VertexColoredTextured(new Vector3(v.X, v.Y, v.Z), Vector2.Zero, SharpDX.Color.White));
+                _model.vertexListG.Add(new Vector3(v.X, v.Y, v.Z));
+            }
         }
 
-        for (int i = 0; i < vertexList.Count; i++)
+        RenderWareFile.Color[] colorArray = atomicSector.atomicSectorStruct.colorArray;
+        if (colorArray != null)
         {
-            RenderWareFile.Color c = atomicSector.atomicSectorStruct.colorArray[i];
+            int colorCount = Math.Min(vertexList.Count, colorArray.Length);
+            for (int i = 0; i < colorCount; i++)
+            {
+                RenderWareFile.Color c = colorArray[i];
 
-            VertexColoredTextured v = vertexList[i];
-            v.Color = new SharpDX.Color(c.R, c.G, c.B, c.A);
-            vertexList[i] = v;
+                VertexColoredTextured v = vertexList[i];
+                v.Color = new SharpDX.Color(c.R, c.G, c.B, c.A);
+                vertexList[i] = v;
+            }
         }
 
-        for (int i = 0; i < vertexList.Count; i++)
+        Vertex2[] uvArray = atomicSector.atomicSectorStruct.uvArray;
+        if (uvArray != null)
         {
-            Vertex2 tc = atomicSector.atomicSectorStruct.uvArray[i];
+            int uvCount = Math.Min(vertexList.Count, uvArray.Length);
+            for (int i = 0; i < uvCount; i++)
+            {
+                Vertex2 tc = uvArray[i];
 
-            VertexColoredTextured v = vertexList[i];
-            v.TextureCoordinate = new Vector2(tc.X, tc.Y);
-            vertexList[i] = v;
+                VertexColoredTextured v = vertexList[i];
+                v.TextureCoordinate = new Vector2(tc.X, tc.Y);
+                vertexList[i] = v;
+            }
         }
 
         List<SharpSubSet> subsetList = new List<SharpSubSet>();
@@ -168,8 +225,8 @@ public sealed class RenderWareGeometryBuilder
                     _textureProvider?.GetTextureFromDictionary(materialList[i]),
                     materialList[i]?.texture != null ? ((AssetColor)materialList[i].materialStruct.color).ToVector4() : Vector4.One,
                     materialList[i]?.texture?.DiffuseTextureName ?? DefaultTexture,
-                    EnablePrelight: (world.worldStruct.worldFlags & WorldFlags.HasVertexColors) != 0,
-                    EnableLights: (world.worldStruct.worldFlags & WorldFlags.UseLighting) != 0)
+                    EnablePrelight: world?.worldStruct != null && (world.worldStruct.worldFlags & WorldFlags.HasVertexColors) != 0,
+                    EnableLights: world?.worldStruct != null && (world.worldStruct.worldFlags & WorldFlags.UseLighting) != 0)
                 {
                     DualTextureEffect = dualTexture,
                     JspDualTextureEffect = jspDualTexture,
@@ -198,7 +255,10 @@ public sealed class RenderWareGeometryBuilder
 
     private void AddGeometry(SharpDevice device, Geometry_000F g, Matrix transformMatrix)
     {
-        List<Material_0007> materialList = g.materialList.materialList.ToList();
+        if (g?.geometryStruct == null)
+            return;
+
+        List<Material_0007> materialList = g.materialList?.materialList?.ToList() ?? new List<Material_0007>();
 
         if ((g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYNATIVE) != 0)
         {
@@ -226,17 +286,18 @@ public sealed class RenderWareGeometryBuilder
         }
 
         bool hasTextCoords2 = (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYTEXTURED2) != 0;
+        Vertex2[] textCoords2 = hasTextCoords2 ? g.geometryStruct.textCoords2 : null;
 
         List<Vector3> vertexList1 = new List<Vector3>(parsedVertexCount);
         List<Vector3> normalList = new List<Vector3>(parsedVertexCount);
         List<Vector2> textCoordList = new List<Vector2>(parsedVertexCount);
-        List<Vector2> textCoordList2 = hasTextCoords2 ? new List<Vector2>(parsedVertexCount) : new List<Vector2>(0);
+        List<Vector2> textCoordList2 = textCoords2 != null ? new List<Vector2>(parsedVertexCount) : new List<Vector2>(0);
         List<SharpDX.Color> colorList = new List<SharpDX.Color>(parsedVertexCount);
 
         if (g.geometryStruct.morphTargets != null && g.geometryStruct.morphTargets.Length > 0)
         {
             MorphTarget m = g.geometryStruct.morphTargets[0];
-            if (m.hasVertices != 0)
+            if (m.hasVertices != 0 && m.vertices != null)
                 foreach (Vertex3 v in m.vertices)
                 {
                     Vector3 pos = Vector3.TransformCoordinate(new Vector3(v.X, v.Y, v.Z), transformMatrix);
@@ -245,52 +306,93 @@ public sealed class RenderWareGeometryBuilder
                 }
         }
 
-        if (g.geometryStruct.morphTargets != null && g.geometryStruct.morphTargets.Length > 0 && g.geometryStruct.morphTargets[0].hasNormals != 0)
+        Vertex3[] normals = g.geometryStruct.morphTargets != null &&
+            g.geometryStruct.morphTargets.Length > 0 &&
+            g.geometryStruct.morphTargets[0].hasNormals != 0
+            ? g.geometryStruct.morphTargets[0].normals
+            : null;
+        if (normals != null)
         {
             for (int i = 0; i < vertexList1.Count; i++)
             {
-                Vertex3 normal = g.geometryStruct.morphTargets[0].normals[i];
-                normalList.Add(RenderWareTriangleHelpers.TransformNormal(new Vector3(normal.X, normal.Y, normal.Z), transformMatrix));
-            }
-        }
-        else
-            for (int i = 0; i < vertexList1.Count; i++)
-                normalList.Add(new Vector3(0f, 0f, 0f));
-
-        if ((g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0)
-        {
-            for (int i = 0; i < vertexList1.Count; i++)
-            {
-                RenderWareFile.Color c = g.geometryStruct.vertexColors[i];
-                colorList.Add(new SharpDX.Color(c.R, c.G, c.B, c.A));
-            }
-        }
-        else
-        {
-            for (int i = 0; i < vertexList1.Count; i++)
-                colorList.Add(new SharpDX.Color(1f, 1f, 1f, 1f));
-        }
-
-        if ((g.geometryStruct.geometryFlags & (GeometryFlags.rpGEOMETRYTEXTURED | GeometryFlags.rpGEOMETRYTEXTURED2)) != 0)
-        {
-            for (int i = 0; i < vertexList1.Count; i++)
-            {
-                Vertex2 tc = g.geometryStruct.textCoords[i];
-                textCoordList.Add(new Vector2(tc.X, tc.Y));
+                if (i < normals.Length)
+                {
+                    Vertex3 normal = normals[i];
+                    normalList.Add(RenderWareTriangleHelpers.TransformNormal(new Vector3(normal.X, normal.Y, normal.Z), transformMatrix));
+                }
+                else
+                {
+                    normalList.Add(Vector3.Zero);
+                }
             }
         }
         else
         {
             for (int i = 0; i < vertexList1.Count; i++)
-                textCoordList.Add(new Vector2());
+                normalList.Add(Vector3.Zero);
         }
 
-        if (hasTextCoords2)
+        RenderWareFile.Color[] vertexColors = (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0
+            ? g.geometryStruct.vertexColors
+            : null;
+        if (vertexColors != null)
         {
             for (int i = 0; i < vertexList1.Count; i++)
             {
-                Vertex2 tc = g.geometryStruct.textCoords2[i];
-                textCoordList2.Add(new Vector2(tc.X, tc.Y));
+                if (i < vertexColors.Length)
+                {
+                    RenderWareFile.Color c = vertexColors[i];
+                    colorList.Add(new SharpDX.Color(c.R, c.G, c.B, c.A));
+                }
+                else
+                {
+                    colorList.Add(SharpDX.Color.White);
+                }
+            }
+        }
+        else
+        {
+            for (int i = 0; i < vertexList1.Count; i++)
+                colorList.Add(SharpDX.Color.White);
+        }
+
+        Vertex2[] textCoords = (g.geometryStruct.geometryFlags & (GeometryFlags.rpGEOMETRYTEXTURED | GeometryFlags.rpGEOMETRYTEXTURED2)) != 0
+            ? g.geometryStruct.textCoords
+            : null;
+        if (textCoords != null)
+        {
+            for (int i = 0; i < vertexList1.Count; i++)
+            {
+                if (i < textCoords.Length)
+                {
+                    Vertex2 tc = textCoords[i];
+                    textCoordList.Add(new Vector2(tc.X, tc.Y));
+                }
+                else
+                {
+                    textCoordList.Add(Vector2.Zero);
+                }
+            }
+        }
+        else
+        {
+            for (int i = 0; i < vertexList1.Count; i++)
+                textCoordList.Add(Vector2.Zero);
+        }
+
+        if (textCoords2 != null)
+        {
+            for (int i = 0; i < vertexList1.Count; i++)
+            {
+                if (i < textCoords2.Length)
+                {
+                    Vertex2 tc = textCoords2[i];
+                    textCoordList2.Add(new Vector2(tc.X, tc.Y));
+                }
+                else
+                {
+                    textCoordList2.Add(textCoordList[i]);
+                }
             }
         }
         else
@@ -303,10 +405,12 @@ public sealed class RenderWareGeometryBuilder
         List<int> indexList = new List<int>();
         int previousIndexCount = 0;
 
-        BinMesh[] binmeshes = g.geometryExtension.extensionSectionList.Where(b => b.sectionIdentifier == Section.BinMeshPLG)
+        BinMesh[] binmeshes = g.geometryExtension?.extensionSectionList?
+            .Where(b => b != null && b.sectionIdentifier == Section.BinMeshPLG)
             .OfType<BinMeshPLG_050E>()
+            .Where(b => b.binMeshList != null)
             .SelectMany(b => b.binMeshList)
-            .ToArray();
+            .ToArray() ?? Array.Empty<BinMesh>();
 
         bool hasBinMeshes = binmeshes.Length > 0;
         bool isTriStrip = (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYTRISTRIP) != 0;
