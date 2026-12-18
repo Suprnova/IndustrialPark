@@ -433,6 +433,8 @@ public partial class ArchiveEditor
             BeforeDispose = () =>
             {
                 refreshCoordinator.ClearPending();
+                autocompleteTracker.Clear();
+                isSearchFilterActive = false;
                 textBoxFindAsset.AutoCompleteCustomSource.Clear();
                 ClearHostPropertySubscriptions(hostPropertySubscriptions);
                 Program.UndoBuffer?.RemoveActionsOfArchive(this);

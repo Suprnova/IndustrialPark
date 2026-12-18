@@ -25,6 +25,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private readonly ArchiveIoCoordinator ioCoordinator;
     private readonly AsyncProgressOperationHost asyncOperationHost;
     private readonly AssetListController assetListController = new();
+    private readonly AssetAutocompleteTracker autocompleteTracker = new();
     private readonly AssetClipboardAndTemplateCoordinator clipboardAndTemplateCoordinator;
     private readonly ArchiveEditorDockingController dockingController = new();
     private readonly ArchiveRefreshCoordinator refreshCoordinator;
@@ -32,6 +33,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private readonly IArchiveDisposalCoordinator disposalCoordinator = ArchiveDisposalCoordinator.Instance;
     private int filesizeUpdateGeneration = 0;
     private readonly Dictionary<uint, ListViewItem> listViewItemsByAssetId = new();
+    private bool isSearchFilterActive = false;
     private bool programIsChangingStuff = false;
     private UiMutationScope BeginUiMutation() => UiMutationScope.Enter(ref programIsChangingStuff);
     private bool isClosingEditor = false;

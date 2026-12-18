@@ -27,7 +27,9 @@ public partial class ArchiveEditor
         ClearHostPropertySubscriptions(hostPropertySubscriptions);
 
         var initialAutocomplete = new AutoCompleteStringCollection();
-        initialAutocomplete.AddRange(archive.Hosts.Select(h => h.AssetName).ToArray());
+        string[] initialNames = autocompleteTracker.Reset(archive.Hosts.Select(h => h.AssetName));
+        if (initialNames.Length > 0)
+            initialAutocomplete.AddRange(initialNames);
         textBoxFindAsset.AutoCompleteCustomSource = initialAutocomplete;
 
         archive.Subscriber.SubscribeToArchiveHeaderSet((_, _, _, _) => NotifyArchiveStateChanged(ArchiveRefreshKind.None));
@@ -192,15 +194,25 @@ public partial class ArchiveEditor
         if (addedAutocompleteNames.Count == 0 && removedAutocompleteNames.Count == 0)
             return;
 
-        if (removedAutocompleteNames.Count == 0)
+        AssetAutocompleteDiff diff = autocompleteTracker.ApplyChanges(addedAutocompleteNames, removedAutocompleteNames);
+        if (diff.ShouldRebuild)
         {
-            textBoxFindAsset.AutoCompleteCustomSource.AddRange(addedAutocompleteNames.ToArray());
+            var updatedSource = new AutoCompleteStringCollection();
+            if (diff.FullRebuildNames.Length > 0)
+                updatedSource.AddRange(diff.FullRebuildNames);
+            textBoxFindAsset.AutoCompleteCustomSource = updatedSource;
             return;
         }
 
-        var updatedSource = new AutoCompleteStringCollection();
-        updatedSource.AddRange(archive.Hosts.Select(h => h.AssetName).ToArray());
-        textBoxFindAsset.AutoCompleteCustomSource = updatedSource;
+        if (diff.NamesToRemove.Count > 0)
+        {
+            AutoCompleteStringCollection source = textBoxFindAsset.AutoCompleteCustomSource;
+            for (int i = 0; i < diff.NamesToRemove.Count; i++)
+                source.Remove(diff.NamesToRemove[i]);
+        }
+
+        if (diff.NamesToAdd.Count > 0)
+            textBoxFindAsset.AutoCompleteCustomSource.AddRange(diff.NamesToAdd.ToArray());
     }
 
     internal static Action WireHostPropertyChanged(AssetHost host, Action<AssetHost, bool> onChanged)

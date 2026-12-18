@@ -64,20 +64,45 @@ public partial class ArchiveEditor
         SetMenuItemsEnabled();
     }
 
-    public void ClearSelectedAssets()
+    private void SyncSelectionMutation(
+        Action mutateListView,
+        IEnumerable<AssetHost> explicitSelection = null,
+        bool clearSelection = false,
+        bool useBeginUpdate = true)
     {
         CancelPendingSelectionUpdate();
-        bool prevChanging = programIsChangingStuff;
-        programIsChangingStuff = true;
-        try
+        using (BeginUiMutation())
         {
-            listViewAssets.SelectedIndices.Clear();
+            if (useBeginUpdate)
+                listViewAssets.BeginUpdate();
+            try
+            {
+                mutateListView?.Invoke();
+            }
+            finally
+            {
+                if (useBeginUpdate)
+                    listViewAssets.EndUpdate();
+            }
+        }
+
+        if (clearSelection)
             selectionManager.UnselectAll();
-        }
-        finally
-        {
-            programIsChangingStuff = prevChanging;
-        }
+        else if (explicitSelection != null)
+            selectionManager.SetSelected(explicitSelection);
+        else if (archive != null)
+            selectionManager.SetSelected(listViewAssets.SelectedItems.Cast<ListViewItem>().Select(item => archive.GetHost((uint)item.Tag)));
+
+        toolStripStatusLabelSelectionCount.Text = ArchiveEditorMenuStateCoordinator.FormatSelectionCountLabel(listViewAssets.SelectedItems.Count, listViewAssets.Items.Count);
+        SetMenuItemsEnabled();
+    }
+
+    public void ClearSelectedAssets()
+    {
+        SyncSelectionMutation(
+            () => listViewAssets.SelectedIndices.Clear(),
+            clearSelection: true,
+            useBeginUpdate: false);
     }
 
     public bool HasSelectedAssets => selectionManager.SelectedAssetCount > 0;
@@ -143,8 +168,10 @@ public partial class ArchiveEditor
 
         if (target.Action == AssetSelectionAction.ClearSelection)
         {
-            listViewAssets.SelectedIndices.Clear();
-            SetMenuItemsEnabled();
+            SyncSelectionMutation(
+                () => listViewAssets.SelectedIndices.Clear(),
+                clearSelection: true,
+                useBeginUpdate: false);
             return;
         }
 
@@ -184,14 +211,17 @@ public partial class ArchiveEditor
     /// </summary>
     private bool SelectListedHosts(IReadOnlyList<AssetHost> hosts, bool addMissingAssets = false)
     {
-        var listedAssetIDs = listViewAssets.Items
-            .Cast<ListViewItem>()
-            .Select(item => (uint)item.Tag)
-            .ToList();
+        if (hosts == null || hosts.Count == 0)
+            return false;
+
+        var wantedIds = new uint[hosts.Count];
+        for (int i = 0; i < hosts.Count; i++)
+            wantedIds[i] = hosts[i].AssetID;
 
         ListedSelectionPlan plan = AssetListController.PlanListedSelection(
-            hosts.Select(host => host.AssetID).ToList(),
-            listedAssetIDs,
+            wantedIds,
+            listViewItemsByAssetId,
+            static item => item.Index,
             addMissingAssets);
 
         if (!plan.AllFound)
@@ -204,26 +234,33 @@ public partial class ArchiveEditor
             AddHostRows(missingHosts, new HashSet<uint>());
         }
 
-        CancelPendingSelectionUpdate();
-        bool prevChanging = programIsChangingStuff;
-        programIsChangingStuff = true;
-        listViewAssets.BeginUpdate();
-        try
+        var targetItems = new List<ListViewItem>(hosts.Count);
+        var seenIds = new HashSet<uint>();
+        int firstRowIndex = int.MaxValue;
+        foreach (AssetHost host in hosts)
         {
-            listViewAssets.SelectedIndices.Clear();
-            foreach (int i in plan.SelectedRowIndices)
-                listViewAssets.SelectedIndices.Add(i);
+            if (seenIds.Add(host.AssetID) && listViewItemsByAssetId.TryGetValue(host.AssetID, out ListViewItem item))
+            {
+                targetItems.Add(item);
+                int idx = item.Index;
+                if (idx >= 0 && idx < firstRowIndex)
+                    firstRowIndex = idx;
+            }
         }
-        finally
-        {
-            listViewAssets.EndUpdate();
-            programIsChangingStuff = prevChanging;
-        }
-        listViewAssets.EnsureVisible(plan.SelectedRowIndices[0]);
 
-        selectionManager.SetSelected(hosts);
-        Program.EditorManager.OpenAutoDockedEditors(hosts, this);
-        SetMenuItemsEnabled();
+        SyncSelectionMutation(
+            () =>
+            {
+                listViewAssets.SelectedIndices.Clear();
+                foreach (ListViewItem item in targetItems)
+                    item.Selected = true;
+            },
+            explicitSelection: hosts);
+
+        if (firstRowIndex != int.MaxValue)
+            listViewAssets.EnsureVisible(firstRowIndex);
+
+        Program.EditorManager?.OpenAutoDockedEditors(hosts, this);
 
         return true;
     }
@@ -261,27 +298,14 @@ public partial class ArchiveEditor
         if (toHide.Count == 0)
             return;
 
-        CancelPendingSelectionUpdate();
-        using (BeginUiMutation())
+        SyncSelectionMutation(() =>
         {
-            listViewAssets.BeginUpdate();
-            try
+            foreach (var item in toHide)
             {
-                foreach (var item in toHide)
-                {
-                    item.Checked = false;
-                    item.Selected = false;
-                }
+                item.Checked = false;
+                item.Selected = false;
             }
-            finally
-            {
-                listViewAssets.EndUpdate();
-            }
-        }
-
-        selectionManager.SetSelected(listViewAssets.SelectedItems.Cast<ListViewItem>().Select(item => archive.GetHost((uint)item.Tag)));
-        toolStripStatusLabelSelectionCount.Text = ArchiveEditorMenuStateCoordinator.FormatSelectionCountLabel(listViewAssets.SelectedItems.Count, listViewAssets.Items.Count);
-        SetMenuItemsEnabled();
+        });
     }
 
     public void HideAssets(HashSet<Asset> assets)
@@ -299,29 +323,33 @@ public partial class ArchiveEditor
 
     public void Unhide(HashSet<AssetHost> hosts)
     {
-        if (hosts == null || hosts.Count == 0)
+        if (hosts == null || hosts.Count == 0 || archive == null)
             return;
 
-        bool prevChanging = programIsChangingStuff;
-        programIsChangingStuff = true;
-        listViewAssets.BeginUpdate();
-        try
+        var toUnhide = new List<ListViewItem>();
+        foreach (AssetHost host in hosts)
         {
-            foreach (ListViewItem item in listViewAssets.Items)
-                if (!item.Checked)
-                {
-                    if (archive.TryGetHost((uint)item.Tag, out AssetHost host) && hosts.Contains(host))
-                    {
-                        item.Checked = true;
-                        item.Selected = true;
-                    }
-                }
+            if (host != null
+                && listViewItemsByAssetId.TryGetValue(host.AssetID, out ListViewItem item)
+                && !item.Checked
+                && archive.TryGetHost(host.AssetID, out AssetHost archiveHost)
+                && hosts.Contains(archiveHost))
+            {
+                toUnhide.Add(item);
+            }
         }
-        finally
+
+        if (toUnhide.Count == 0)
+            return;
+
+        SyncSelectionMutation(() =>
         {
-            listViewAssets.EndUpdate();
-            programIsChangingStuff = prevChanging;
-        }
+            foreach (var item in toUnhide)
+            {
+                item.Checked = true;
+                item.Selected = true;
+            }
+        });
     }
 
     public void Unhide(HashSet<Asset> assets)
@@ -356,13 +384,22 @@ public partial class ArchiveEditor
         if (hiddenIDs == null || hiddenIDs.Count == 0)
             return;
 
+        var itemsToUncheck = new List<ListViewItem>();
+        foreach (uint id in hiddenIDs)
+        {
+            if (listViewItemsByAssetId.TryGetValue(id, out ListViewItem item) && item.Checked)
+                itemsToUncheck.Add(item);
+        }
+
+        if (itemsToUncheck.Count == 0)
+            return;
+
         using var _ = BeginUiMutation();
         listViewAssets.BeginUpdate();
         try
         {
-            foreach (ListViewItem item in listViewAssets.Items)
-                if (item.Checked && hiddenIDs.Contains((uint)item.Tag))
-                    item.Checked = false;
+            foreach (ListViewItem item in itemsToUncheck)
+                item.Checked = false;
         }
         finally
         {

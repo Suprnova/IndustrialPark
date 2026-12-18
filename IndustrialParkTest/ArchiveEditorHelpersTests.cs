@@ -186,6 +186,63 @@ public class ArchiveEditorHelpersTests
     }
 
     [Fact]
+    public void AssetIconPackLoader_CachesResolvedKeysCaseInsensitivelyAndInvalidatesOnReload()
+    {
+        using var loader = new AssetIconPackLoader();
+
+        // Case-insensitive lookup via cached HashSet<string>
+        loader.ConfigureHeadlessForTests(
+            ["default", "trigger", "CustomTrig"],
+            ["[Case Pack]", "Trigger_Box = CustomTrig"]);
+
+        var boxTrig = AssetHost.FromEvilHop(
+            new EvilHop.Assets.TriggerAsset { Id = new AssetId(1001), Name = "TRIG_BOX", Kind = EvilHop.Assets.TriggerAsset.Shape.Box },
+            GameVersion.BFBB,
+            Platform.GameCube);
+        var sphereTrig = AssetHost.FromEvilHop(
+            new EvilHop.Assets.TriggerAsset { Id = new AssetId(1002), Name = "TRIG_SPHERE", Kind = EvilHop.Assets.TriggerAsset.Shape.Sphere },
+            GameVersion.BFBB,
+            Platform.GameCube);
+        var marker = AssetHost.FromEvilHop(
+            new EvilHop.Assets.MarkerAsset { Id = new AssetId(1003), Name = "MRKR_1" },
+            GameVersion.BFBB,
+            Platform.GameCube);
+
+        Assert.Equal("CustomTrig", loader.GetImageKey(boxTrig));
+        Assert.Equal("Trigger", loader.GetImageKey(sphereTrig));
+        Assert.Equal("Default", loader.GetImageKey(marker));
+
+        // ApplyCustomImageKeys invalidates cached entries
+        loader.ApplyCustomImageKeys(["Trigger_Sphere = CustomTrig"]);
+        Assert.Equal("Trigger", loader.GetImageKey(boxTrig));
+        Assert.Equal("CustomTrig", loader.GetImageKey(sphereTrig));
+
+        // Verify memoization: counting lookup is only called on cache miss, not on repeated calls
+        int lookupCalls = 0;
+        loader.ConfigureHeadlessForTests(key =>
+        {
+            lookupCalls++;
+            return string.Equals(key, "Default", StringComparison.OrdinalIgnoreCase);
+        });
+
+        Assert.Equal("Default", loader.GetImageKey(marker));
+        int callsAfterFirstLookup = lookupCalls;
+        Assert.True(callsAfterFirstLookup > 0);
+
+        Assert.Equal("Default", loader.GetImageKey(marker));
+        Assert.Equal("Default", loader.GetImageKey(marker));
+        Assert.Equal(callsAfterFirstLookup, lookupCalls);
+
+        // Reconfiguring invalidates memoized results
+        loader.ConfigureHeadlessForTests(["Marker", "Default"]);
+        Assert.Equal("Marker", loader.GetImageKey(marker));
+
+        // Disposing clears cache and returns null
+        loader.Dispose();
+        Assert.Null(loader.GetImageKey(marker));
+    }
+
+    [Fact]
     public void ArchiveRefreshCoordinator_CoalescesMultipleRequestsAndBatchesAssetMutations()
     {
         Action scheduledAction = null;

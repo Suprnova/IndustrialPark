@@ -331,13 +331,11 @@ public partial class ArchiveEditor
                     Program.ArchiveEditors.Select(ae => ae.archive));
             }
 
-            for (int i = 0; i < listViewAssets.Items.Count; i++)
-                if ((uint)listViewAssets.Items[i].Tag == oldAssetID)
-                {
-                    listViewAssets.Items.RemoveAt(i);
-                    listViewItemsByAssetId.Remove(oldAssetID);
-                    break;
-                }
+            if (listViewItemsByAssetId.Remove(oldAssetID, out ListViewItem oldItem))
+            {
+                using (BeginUiMutation())
+                    listViewAssets.Items.Remove(oldItem);
+            }
 
             SetSelectedHost(result);
 
@@ -363,9 +361,10 @@ public partial class ArchiveEditor
     public void DeleteSelectedAssets()
     {
         ButtonRemoveAsset_Click(null, null);
-        foreach (ListViewItem v in listViewAssets.Items)
-            if (v.Selected)
-                v.Selected = false;
+        SyncSelectionMutation(
+            () => listViewAssets.SelectedIndices.Clear(),
+            clearSelection: true,
+            useBeginUpdate: false);
     }
 
     public List<AssetHost> PlaceTemplateHosts(AssetTemplate template, Vector3 position)

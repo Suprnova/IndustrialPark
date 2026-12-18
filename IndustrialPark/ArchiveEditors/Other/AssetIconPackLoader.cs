@@ -14,9 +14,11 @@ public sealed class AssetIconPackLoader : IDisposable
     public static AssetIconPackLoader Shared { get; } = new();
 
     private ImageList imageList;
+    private HashSet<string> availableImageKeys;
     private Func<string, bool> hasImageKeyOverride;
     private Dictionary<AssetKind, string> customImageKeys = new();
     private Dictionary<(AssetKind, string), string> subtypeImageKeys = new();
+    private readonly Dictionary<(AssetKind, string), string> resolvedKeyCache = new();
 
     public ImageList ImageList => imageList;
     public IReadOnlyDictionary<AssetKind, string> CustomImageKeys => customImageKeys;
@@ -30,6 +32,8 @@ public sealed class AssetIconPackLoader : IDisposable
 
         imageList?.Dispose();
         hasImageKeyOverride = null;
+        resolvedKeyCache.Clear();
+        availableImageKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         imageList = new ImageList
         {
             ImageSize = new Size(20, 20),
@@ -49,6 +53,7 @@ public sealed class AssetIconPackLoader : IDisposable
             {
                 imageList.Images.Add(key, image);
             }
+            availableImageKeys.Add(key);
         }
 
         customImageKeys = new Dictionary<AssetKind, string>();
@@ -63,10 +68,12 @@ public sealed class AssetIconPackLoader : IDisposable
 
     public void ApplyCustomImageKeys(IEnumerable<string> lines)
     {
-        if (imageList == null)
+        Func<string, bool> keyLookup = hasImageKeyOverride ?? (availableImageKeys != null ? availableImageKeys.Contains : imageList != null ? imageList.Images.ContainsKey : null);
+        if (keyLookup == null)
             return;
 
-        var (parsedCustom, parsedSubtype, title) = ParseCustomImageKeys(lines, imageList.Images.ContainsKey);
+        resolvedKeyCache.Clear();
+        var (parsedCustom, parsedSubtype, title) = ParseCustomImageKeys(lines, keyLookup);
         if (title != null)
             IconPackTitle = title;
         customImageKeys = parsedCustom;
@@ -75,32 +82,70 @@ public sealed class AssetIconPackLoader : IDisposable
 
     public string GetImageKey(Asset asset)
     {
-        Func<string, bool> hasImageKey = hasImageKeyOverride ?? (imageList != null ? imageList.Images.ContainsKey : null);
-        if (hasImageKey == null || asset == null)
+        if (asset == null)
             return null;
 
         string subtype = AssetHostDisplayMetadata.GetIconSubtype(asset);
-        return ResolveImageKey(asset.AssetKind, subtype, customImageKeys, subtypeImageKeys, hasImageKey);
+        return GetOrResolveImageKey(asset.AssetKind, subtype);
     }
 
     public string GetImageKey(AssetHost host)
     {
-        Func<string, bool> hasImageKey = hasImageKeyOverride ?? (imageList != null ? imageList.Images.ContainsKey : null);
-        if (hasImageKey == null || host == null)
+        if (host == null)
             return null;
 
-        return ResolveImageKey(host, customImageKeys, subtypeImageKeys, hasImageKey);
+        string subtype = AssetHostDisplayMetadata.GetIconSubtype(host);
+        return GetOrResolveImageKey(host.AssetKind, subtype);
+    }
+
+    private string GetOrResolveImageKey(AssetKind assetKind, string subtype)
+    {
+        if (hasImageKeyOverride == null && availableImageKeys == null)
+            return null;
+
+        var cacheKey = (assetKind, subtype);
+        if (resolvedKeyCache.TryGetValue(cacheKey, out string cached))
+            return cached;
+
+        string resolved = hasImageKeyOverride != null
+            ? ResolveImageKey(assetKind, subtype, customImageKeys, subtypeImageKeys, hasImageKeyOverride)
+            : ResolveImageKey(assetKind, subtype, customImageKeys, subtypeImageKeys, availableImageKeys);
+
+        resolvedKeyCache[cacheKey] = resolved;
+        return resolved;
     }
 
     internal void ConfigureHeadlessForTests(Func<string, bool> hasImageKey, IEnumerable<string> configLines = null)
     {
+        availableImageKeys = null;
         hasImageKeyOverride = hasImageKey;
         customImageKeys = new Dictionary<AssetKind, string>();
         subtypeImageKeys = new Dictionary<(AssetKind, string), string>();
+        resolvedKeyCache.Clear();
 
         if (configLines != null && hasImageKey != null)
         {
             var (parsedCustom, parsedSubtype, title) = ParseCustomImageKeys(configLines, hasImageKey);
+            if (title != null)
+                IconPackTitle = title;
+            customImageKeys = parsedCustom;
+            subtypeImageKeys = parsedSubtype;
+        }
+    }
+
+    internal void ConfigureHeadlessForTests(IEnumerable<string> imageKeys, IEnumerable<string> configLines = null)
+    {
+        hasImageKeyOverride = null;
+        availableImageKeys = imageKeys != null
+            ? new HashSet<string>(imageKeys, StringComparer.OrdinalIgnoreCase)
+            : null;
+        customImageKeys = new Dictionary<AssetKind, string>();
+        subtypeImageKeys = new Dictionary<(AssetKind, string), string>();
+        resolvedKeyCache.Clear();
+
+        if (configLines != null && availableImageKeys != null)
+        {
+            var (parsedCustom, parsedSubtype, title) = ParseCustomImageKeys(configLines, availableImageKeys.Contains);
             if (title != null)
                 IconPackTitle = title;
             customImageKeys = parsedCustom;
@@ -172,6 +217,33 @@ public sealed class AssetIconPackLoader : IDisposable
         return hasImageKey("Default") ? "Default" : null;
     }
 
+    public static string ResolveImageKey(
+        AssetKind assetKind,
+        string subtype,
+        IReadOnlyDictionary<AssetKind, string> customImageKeys,
+        IReadOnlyDictionary<(AssetKind, string), string> subtypeImageKeys,
+        IReadOnlySet<string> availableImageKeys)
+    {
+        if (subtype != null && subtypeImageKeys != null && subtypeImageKeys.TryGetValue((assetKind, subtype), out string key))
+            return key;
+
+        if (customImageKeys != null && customImageKeys.TryGetValue(assetKind, out key))
+            return key;
+
+        if (availableImageKeys == null)
+            return null;
+
+        string legacyKey = LegacyAssetNameTable.GetLegacyName(assetKind);
+        if (availableImageKeys.Contains(legacyKey))
+            return legacyKey;
+
+        if (LegacyAssetNameTable.TryGetUnambiguousCanonicalName(assetKind, out string canonicalKey)
+            && availableImageKeys.Contains(canonicalKey))
+            return canonicalKey;
+
+        return availableImageKeys.Contains("Default") ? "Default" : null;
+    }
+
     public static (Dictionary<AssetKind, string> CustomImageKeys, Dictionary<(AssetKind, string), string> SubtypeImageKeys, string IconPackTitle) ParseCustomImageKeys(
         IEnumerable<string> strings,
         Func<string, bool> hasImageKey)
@@ -230,6 +302,10 @@ public sealed class AssetIconPackLoader : IDisposable
     {
         imageList?.Dispose();
         imageList = null;
+        availableImageKeys = null;
         hasImageKeyOverride = null;
+        customImageKeys.Clear();
+        subtypeImageKeys.Clear();
+        resolvedKeyCache.Clear();
     }
 }
