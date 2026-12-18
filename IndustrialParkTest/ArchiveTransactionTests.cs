@@ -1,4 +1,5 @@
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -49,15 +50,17 @@ public class ArchiveTransactionTests
 
     private static AssetGeneric CreateAsset(string name) => new(name, AssetType.RawImage, [1]);
 
+    private static AssetHost CreateHost(string name) => AssetHost.FromLegacy(CreateAsset(name), Platform.GameCube);
+
     [Fact]
-    public void DeleteAssets_SameArchiveMultiDelete_BatchesInSingleTransactionAndDeduplicates()
+    public void DeleteHosts_SameArchiveMultiDelete_BatchesInSingleTransactionAndDeduplicates()
     {
         var archive = new FakeArchive("level");
-        var markerA = CreateAsset("marker_a");
-        var markerB = CreateAsset("marker_b");
-        var duplicateA = CreateAsset("marker_a");
+        var markerA = CreateHost("marker_a");
+        var markerB = CreateHost("marker_b");
+        var duplicateA = CreateHost("marker_a");
 
-        ArchiveEditorManager.DeleteAssets(
+        ArchiveEditorManager.DeleteHosts(
             [markerA, markerB, duplicateA],
             _ => archive,
             a => a.BeginTransactionScope(),
@@ -67,23 +70,23 @@ public class ArchiveTransactionTests
         Assert.Equal(1, archive.EndCount);
         Assert.False(archive.InTransaction);
         Assert.Single(archive.RemovedBatches);
-        Assert.Equal(new[] { markerA.assetID, markerB.assetID }, archive.RemovedBatches[0]);
+        Assert.Equal(new[] { markerA.AssetID, markerB.AssetID }, archive.RemovedBatches[0]);
         Assert.Equal(
-            new[] { "begin", $"remove:{markerA.assetID},{markerB.assetID}", "end" },
+            new[] { "begin", $"remove:{markerA.AssetID},{markerB.AssetID}", "end" },
             archive.Events);
     }
 
     [Fact]
-    public void DeleteAssets_CrossArchive_GroupsPerArchiveWithOneScopeEach()
+    public void DeleteHosts_CrossArchive_GroupsPerArchiveWithOneScopeEach()
     {
         var archive1 = new FakeArchive("archive1");
         var archive2 = new FakeArchive("archive2");
-        var a1 = CreateAsset("a1");
-        var b1 = CreateAsset("b1");
-        var a2 = CreateAsset("a2");
-        var b2 = CreateAsset("b2");
+        var a1 = CreateHost("a1");
+        var b1 = CreateHost("b1");
+        var a2 = CreateHost("a2");
+        var b2 = CreateHost("b2");
 
-        var owners = new Dictionary<Asset, FakeArchive>
+        var owners = new Dictionary<AssetHost, FakeArchive>
         {
             [a1] = archive1,
             [b1] = archive2,
@@ -93,9 +96,9 @@ public class ArchiveTransactionTests
 
         var dispatchOrder = new List<string>();
 
-        ArchiveEditorManager.DeleteAssets(
+        ArchiveEditorManager.DeleteHosts(
             [a1, b1, a2, b2],
-            asset => owners.GetValueOrDefault(asset),
+            host => owners.GetValueOrDefault(host),
             a => a.BeginTransactionScope(),
             (a, ids) =>
             {
@@ -108,22 +111,22 @@ public class ArchiveTransactionTests
         Assert.Equal(1, archive1.BeginCount);
         Assert.Equal(1, archive1.EndCount);
         Assert.Single(archive1.RemovedBatches);
-        Assert.Equal(new[] { a1.assetID, a2.assetID }, archive1.RemovedBatches[0]);
+        Assert.Equal(new[] { a1.AssetID, a2.AssetID }, archive1.RemovedBatches[0]);
 
         Assert.Equal(1, archive2.BeginCount);
         Assert.Equal(1, archive2.EndCount);
         Assert.Single(archive2.RemovedBatches);
-        Assert.Equal(new[] { b1.assetID, b2.assetID }, archive2.RemovedBatches[0]);
+        Assert.Equal(new[] { b1.AssetID, b2.AssetID }, archive2.RemovedBatches[0]);
     }
 
     [Fact]
-    public void DeleteAssets_SkipsNullAssetsMissingArchivesAndNullSequence()
+    public void DeleteHosts_SkipsNullHostsMissingArchivesAndNullSequence()
     {
         var archive = new FakeArchive("valid");
-        var owned = CreateAsset("owned_asset");
-        var orphan = CreateAsset("orphan_asset");
+        var owned = CreateHost("owned_asset");
+        var orphan = CreateHost("orphan_asset");
 
-        ArchiveEditorManager.DeleteAssets<FakeArchive>(
+        ArchiveEditorManager.DeleteHosts<FakeArchive>(
             null,
             _ => archive,
             a => a.BeginTransactionScope(),
@@ -132,27 +135,27 @@ public class ArchiveTransactionTests
         Assert.Equal(0, archive.BeginCount);
         Assert.Equal(0, archive.EndCount);
 
-        ArchiveEditorManager.DeleteAssets(
+        ArchiveEditorManager.DeleteHosts(
             [null, orphan, owned, null],
-            asset => ReferenceEquals(asset, owned) ? archive : null,
+            host => ReferenceEquals(host, owned) ? archive : null,
             a => a.BeginTransactionScope(),
             (a, ids) => a.RemoveAssets(ids));
 
         Assert.Equal(1, archive.BeginCount);
         Assert.Equal(1, archive.EndCount);
         Assert.Single(archive.RemovedBatches);
-        Assert.Equal(new[] { owned.assetID }, archive.RemovedBatches[0]);
+        Assert.Equal(new[] { owned.AssetID }, archive.RemovedBatches[0]);
     }
 
     [Fact]
-    public void DeleteAssets_WhenRemoveAssetsThrows_ClosesTransactionScope()
+    public void DeleteHosts_WhenRemoveAssetsThrows_ClosesTransactionScope()
     {
         var archive = new FakeArchive("throwing");
-        var asset = CreateAsset("boom");
+        var host = CreateHost("boom");
 
         Assert.Throws<InvalidOperationException>(() =>
-            ArchiveEditorManager.DeleteAssets(
-                [asset],
+            ArchiveEditorManager.DeleteHosts(
+                [host],
                 _ => archive,
                 a => a.BeginTransactionScope(),
                 (_, _) => throw new InvalidOperationException("remove failed")));

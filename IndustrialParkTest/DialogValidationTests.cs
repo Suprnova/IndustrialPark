@@ -137,16 +137,16 @@ public class DialogValidationTests
     }
 
     [Fact]
-    public void ArchiveEditorManager_BuildClipboardForAssets_SkipsAssetsWithMissingArchive()
+    public void ArchiveEditorManager_BuildClipboardForHosts_SkipsHostsWithMissingArchive()
     {
-        var asset1 = new AssetTRIG("trig_1", Vector3.Zero, AssetTemplate.Box_Trigger);
-        var asset2 = new AssetTRIG("trig_2", Vector3.Zero, AssetTemplate.Box_Trigger);
+        var host1 = AssetHost.FromLegacy(new AssetTRIG("trig_1", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
+        var host2 = AssetHost.FromLegacy(new AssetTRIG("trig_2", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
         var fakeArchive = new object();
 
-        // asset1 resolves to null (e.g., ArchiveEditorContainingAsset returned null); asset2 resolves to fakeArchive.
-        List<AssetClipboard> clipboard = ArchiveEditorManager.BuildClipboardForAssets(
-            [asset1, null, asset2],
-            asset => ReferenceEquals(asset, asset2) ? fakeArchive : null,
+        // host1 resolves to null (e.g., ArchiveEditorContainingAsset returned null); host2 resolves to fakeArchive.
+        List<AssetClipboard> clipboard = ArchiveEditorManager.BuildClipboardForHosts(
+            [host1, null, host2],
+            host => ReferenceEquals(host, host2) ? fakeArchive : null,
             _ => Platform.GameCube,
             _ => (_, data) => data);
 

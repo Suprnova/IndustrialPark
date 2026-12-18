@@ -1,0 +1,99 @@
+using IndustrialPark.Assets;
+using System.Collections.Generic;
+
+namespace IndustrialPark;
+
+internal sealed class FogSceneStore
+{
+    private readonly object syncLock = new();
+    private readonly List<SceneFogState> fogStates = new();
+    private readonly Dictionary<uint, AssetFOG> legacyFogs = new();
+
+    private AssetFOG _activeFog;
+    private SceneFogState? _activeFogState;
+
+    public AssetFOG ActiveFog
+    {
+        get => _activeFog;
+        set
+        {
+            _activeFog = value;
+            _activeFogState = value != null ? SceneFogState.FromLegacy(value) : null;
+        }
+    }
+
+    public SceneFogState? ActiveFogState
+    {
+        get => _activeFogState;
+        set
+        {
+            _activeFogState = value;
+            if (!value.HasValue)
+                _activeFog = null;
+        }
+    }
+
+    public void AddFog(AssetFOG fog)
+    {
+        if (fog == null)
+            return;
+
+        SceneFogState state = SceneFogState.FromLegacy(fog);
+        lock (syncLock)
+        {
+            RemoveFogStateLocked(fog.assetID);
+            fogStates.Add(state);
+            legacyFogs[fog.assetID] = fog;
+            _activeFogState = state;
+            _activeFog = fog;
+        }
+    }
+
+    public void AddFog(SceneFogState fog)
+    {
+        lock (syncLock)
+        {
+            RemoveFogStateLocked(fog.AssetID);
+            fogStates.Add(fog);
+            _activeFogState = fog;
+            _activeFog = legacyFogs.TryGetValue(fog.AssetID, out AssetFOG legacy) ? legacy : null;
+        }
+    }
+
+    public void RemoveFog(AssetFOG fog)
+    {
+        if (fog == null)
+            return;
+
+        RemoveFog(fog.assetID);
+    }
+
+    public void RemoveFog(uint assetId)
+    {
+        lock (syncLock)
+        {
+            RemoveFogStateLocked(assetId);
+            legacyFogs.Remove(assetId);
+
+            if (fogStates.Count > 0)
+            {
+                _activeFogState = fogStates[^1];
+                _activeFog = legacyFogs.TryGetValue(_activeFogState.Value.AssetID, out AssetFOG legacy) ? legacy : null;
+            }
+            else
+            {
+                _activeFogState = null;
+                _activeFog = null;
+            }
+        }
+    }
+
+    private void RemoveFogStateLocked(uint assetId)
+    {
+        for (int i = fogStates.Count - 1; i >= 0; i--)
+        {
+            if (fogStates[i].AssetID == assetId)
+                fogStates.RemoveAt(i);
+        }
+    }
+}
