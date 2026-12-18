@@ -106,7 +106,7 @@ public sealed class EvilHopWireRenderAdapter : AssetRenderAdapterBase, IGpuResou
 
         if (lineList.Count == 0)
         {
-            ReleaseGpuResources();
+            ReleaseOwnedGpuResources();
             return;
         }
 
@@ -125,11 +125,22 @@ public sealed class EvilHopWireRenderAdapter : AssetRenderAdapterBase, IGpuResou
     void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
         TrackCurrentVertexBufferIfUnset(fallbackRegistry);
 
+    internal void ReleaseOwnedGpuResources()
+    {
+        var ownedBuffer = Interlocked.Exchange(ref registeredBuffer, null);
+        if (ownedBuffer != null)
+            gpuResources?.ReleaseVertexBufferIfMatches(host.AssetID, ownedBuffer);
+    }
+
+    void ITrackedGpuResourceOwner.ReleaseOwnedGpuResources() => ReleaseOwnedGpuResources();
+
     public void ReleaseGpuResources()
     {
         var ownedBuffer = Interlocked.Exchange(ref registeredBuffer, null);
         if (ownedBuffer != null)
             gpuResources?.ReleaseVertexBufferIfMatches(host.AssetID, ownedBuffer);
+        else
+            gpuResources?.ReleaseVertexBuffer(host.AssetID);
     }
     public void RebuildGpuResources(SharpRenderer renderer) => Setup(renderer);
     public override void CalculateTransformation(SharpRenderer renderer) { }
@@ -175,7 +186,7 @@ public sealed class EvilHopSplnRenderAdapter : AssetRenderAdapterBase, IGpuResou
         var points = spln.ControlPoints;
         if (points == null || points.Count == 0)
         {
-            ReleaseGpuResources();
+            ReleaseOwnedGpuResources();
             return;
         }
 
@@ -198,11 +209,22 @@ public sealed class EvilHopSplnRenderAdapter : AssetRenderAdapterBase, IGpuResou
     void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
         TrackCurrentVertexBufferIfUnset(fallbackRegistry);
 
+    internal void ReleaseOwnedGpuResources()
+    {
+        var ownedBuffer = Interlocked.Exchange(ref registeredBuffer, null);
+        if (ownedBuffer != null)
+            gpuResources?.ReleaseVertexBufferIfMatches(host.AssetID, ownedBuffer);
+    }
+
+    void ITrackedGpuResourceOwner.ReleaseOwnedGpuResources() => ReleaseOwnedGpuResources();
+
     public void ReleaseGpuResources()
     {
         var ownedBuffer = Interlocked.Exchange(ref registeredBuffer, null);
         if (ownedBuffer != null)
             gpuResources?.ReleaseVertexBufferIfMatches(host.AssetID, ownedBuffer);
+        else
+            gpuResources?.ReleaseVertexBuffer(host.AssetID);
     }
 
     public void RebuildGpuResources(SharpRenderer renderer)

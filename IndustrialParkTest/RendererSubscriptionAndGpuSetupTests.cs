@@ -932,15 +932,11 @@ public sealed class RendererSubscriptionAndGpuSetupTests
             var spln1 = Uninitialized<AssetSPLN>(splnId, GameVersion.BFBB, "spln_1");
             var spln2 = Uninitialized<AssetSPLN>(splnId, GameVersion.BFBB, "spln_2");
 
-            var evilWireAsset1 = (WireframeAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.Wireframe, GameVersion.Incredibles, Platform.GameCube);
-            evilWireAsset1.Id = new AssetId(evilWireId);
-            var evilWireAsset2 = (WireframeAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.Wireframe, GameVersion.Incredibles, Platform.GameCube);
-            evilWireAsset2.Id = new AssetId(evilWireId);
+            var evilWireAsset1 = new WireframeAsset { Id = new AssetId(evilWireId), Name = "evil_wire_1" };
+            var evilWireAsset2 = new WireframeAsset { Id = new AssetId(evilWireId), Name = "evil_wire_2" };
 
-            var evilSplnAsset1 = (SplineAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.Spline, GameVersion.Incredibles, Platform.GameCube);
-            evilSplnAsset1.Id = new AssetId(evilSplnId);
-            var evilSplnAsset2 = (SplineAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.Spline, GameVersion.Incredibles, Platform.GameCube);
-            evilSplnAsset2.Id = new AssetId(evilSplnId);
+            var evilSplnAsset1 = new SplineAsset { Id = new AssetId(evilSplnId), Name = "evil_spln_1" };
+            var evilSplnAsset2 = new SplineAsset { Id = new AssetId(evilSplnId), Name = "evil_spln_2" };
 
             return
             [
@@ -1002,20 +998,14 @@ public sealed class RendererSubscriptionAndGpuSetupTests
             uint evilGrsmId = baseId + 5;
             uint evilDtrkId = baseId + 6;
 
-            var evilNgms1 = (NavigationMeshAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.NavigationMesh, GameVersion.Incredibles, Platform.GameCube);
-            evilNgms1.Id = new AssetId(evilNgmsId);
-            var evilNgms2 = (NavigationMeshAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.NavigationMesh, GameVersion.Incredibles, Platform.GameCube);
-            evilNgms2.Id = new AssetId(evilNgmsId);
+            var evilNgms1 = new NavigationMeshAsset { Id = new AssetId(evilNgmsId), Name = "evil_ngms_1" };
+            var evilNgms2 = new NavigationMeshAsset { Id = new AssetId(evilNgmsId), Name = "evil_ngms_2" };
 
-            var evilGrsm1 = (GrassMeshAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.GrassMesh, GameVersion.Incredibles, Platform.GameCube);
-            evilGrsm1.Id = new AssetId(evilGrsmId);
-            var evilGrsm2 = (GrassMeshAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.GrassMesh, GameVersion.Incredibles, Platform.GameCube);
-            evilGrsm2.Id = new AssetId(evilGrsmId);
+            var evilGrsm1 = new GrassMeshAsset { Id = new AssetId(evilGrsmId), Name = "evil_grsm_1" };
+            var evilGrsm2 = new GrassMeshAsset { Id = new AssetId(evilGrsmId), Name = "evil_grsm_2" };
 
-            var evilDtrk1 = (DashTrackAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.DashTrack, GameVersion.Incredibles, Platform.GameCube);
-            evilDtrk1.Id = new AssetId(evilDtrkId);
-            var evilDtrk2 = (DashTrackAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.DashTrack, GameVersion.Incredibles, Platform.GameCube);
-            evilDtrk2.Id = new AssetId(evilDtrkId);
+            var evilDtrk1 = new DashTrackAsset { Id = new AssetId(evilDtrkId), Name = "evil_dtrk_1" };
+            var evilDtrk2 = new DashTrackAsset { Id = new AssetId(evilDtrkId), Name = "evil_dtrk_2" };
 
             return
             [

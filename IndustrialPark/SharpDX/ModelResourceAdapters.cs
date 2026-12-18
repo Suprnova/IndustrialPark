@@ -71,6 +71,8 @@ public sealed class ModlModelResourceAdapter : IModelResourceAdapter, IGpuResour
     void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
         TrackCurrentModelIfUnset(fallbackRegistry);
 
+    void ITrackedGpuResourceOwner.ReleaseOwnedGpuResources() => ReleaseGpuResources();
+
     private void ReleaseOwnedGpuResources()
     {
         var ownedModel = Interlocked.Exchange(ref registeredModel, null);

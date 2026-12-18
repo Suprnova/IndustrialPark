@@ -11,6 +11,7 @@ namespace IndustrialPark;
 internal interface ITrackedGpuResourceOwner
 {
     void TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry = null);
+    void ReleaseOwnedGpuResources();
 }
 
 public sealed class GpuResourceRegistry : IDisposable

@@ -185,7 +185,9 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             }
         }
 
-        if (replaced is IGpuResourceOwner replacedGpuOwner)
+        if (replaced is ITrackedGpuResourceOwner replacedTrackedOwner)
+            replacedTrackedOwner.ReleaseOwnedGpuResources();
+        else if (replaced is IGpuResourceOwner replacedGpuOwner)
             replacedGpuOwner.ReleaseGpuResources();
 
         if (adapter is ITrackedGpuResourceOwner trackedGpuOwner)
@@ -219,7 +221,9 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             }
         }
 
-        if (removed is IGpuResourceOwner gpuOwner)
+        if (removed is ITrackedGpuResourceOwner removedTrackedOwner)
+            removedTrackedOwner.ReleaseOwnedGpuResources();
+        else if (removed is IGpuResourceOwner gpuOwner)
             gpuOwner.ReleaseGpuResources();
     }
 
@@ -264,7 +268,9 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             }
         }
 
-        if (removed is IGpuResourceOwner gpuOwner)
+        if (removed is ITrackedGpuResourceOwner removedTrackedOwner)
+            removedTrackedOwner.ReleaseOwnedGpuResources();
+        else if (removed is IGpuResourceOwner gpuOwner)
             gpuOwner.ReleaseGpuResources();
     }
 
@@ -450,7 +456,9 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             renderableAssetsDirty = true;
         }
 
-        if (replaced is IGpuResourceOwner replacedGpuOwner)
+        if (replaced is ITrackedGpuResourceOwner replacedTrackedOwner)
+            replacedTrackedOwner.ReleaseOwnedGpuResources();
+        else if (replaced is IGpuResourceOwner replacedGpuOwner)
             replacedGpuOwner.ReleaseGpuResources();
     }
 
@@ -485,7 +493,9 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             if (renderableAssets.Remove(ra))
                 renderableAssetsDirty = true;
 
-        if (removed is IGpuResourceOwner gpuOwner)
+        if (removed is ITrackedGpuResourceOwner removedTrackedOwner)
+            removedTrackedOwner.ReleaseOwnedGpuResources();
+        else if (removed is IGpuResourceOwner gpuOwner)
             gpuOwner.ReleaseGpuResources();
     }
 

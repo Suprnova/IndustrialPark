@@ -94,6 +94,8 @@ public sealed class EvilHopNgmsRenderAdapter : AssetRenderAdapterBase, IAssetPic
     void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
         TrackCurrentMeshIfUnset(fallbackRegistry);
 
+    void ITrackedGpuResourceOwner.ReleaseOwnedGpuResources() => ReleaseGpuResources();
+
     public void ReleaseGpuResources() => MeshRenderAdapterHelpers.ReleaseOwnedMesh(gpuResources, ref registeredMesh, host.AssetID);
     public void RebuildGpuResources(SharpRenderer renderer) => CalculateTransformation(renderer);
 
@@ -231,6 +233,8 @@ public sealed class EvilHopGrsmRenderAdapter : AssetRenderAdapterBase, IAssetPic
     void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
         TrackCurrentMeshIfUnset(fallbackRegistry);
 
+    void ITrackedGpuResourceOwner.ReleaseOwnedGpuResources() => ReleaseGpuResources();
+
     public void ReleaseGpuResources() => MeshRenderAdapterHelpers.ReleaseOwnedMesh(gpuResources, ref registeredMesh, host.AssetID);
     public void RebuildGpuResources(SharpRenderer renderer) => CalculateTransformation(renderer);
 
@@ -354,6 +358,8 @@ public sealed class EvilHopDtrkRenderAdapter : AssetRenderAdapterBase, IAssetPic
 
     void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
         TrackCurrentMeshIfUnset(fallbackRegistry);
+
+    void ITrackedGpuResourceOwner.ReleaseOwnedGpuResources() => ReleaseGpuResources();
 
     public void ReleaseGpuResources() => MeshRenderAdapterHelpers.ReleaseOwnedMesh(gpuResources, ref registeredMesh, host.AssetID);
     public void RebuildGpuResources(SharpRenderer renderer) => CalculateTransformation(renderer);

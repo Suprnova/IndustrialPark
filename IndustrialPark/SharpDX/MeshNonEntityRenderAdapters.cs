@@ -90,6 +90,8 @@ public sealed class NgmsRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
     void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
         TrackCurrentMeshIfUnset(fallbackRegistry);
 
+    void ITrackedGpuResourceOwner.ReleaseOwnedGpuResources() => ReleaseGpuResources();
+
     public void ReleaseGpuResources() => MeshRenderAdapterHelpers.ReleaseOwnedMesh(gpuResources, ref registeredMesh, ngms.assetID);
     public void RebuildGpuResources(SharpRenderer renderer) => CalculateTransformation(renderer);
 
@@ -223,6 +225,8 @@ public sealed class GrsmRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
     void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
         TrackCurrentMeshIfUnset(fallbackRegistry);
 
+    void ITrackedGpuResourceOwner.ReleaseOwnedGpuResources() => ReleaseGpuResources();
+
     public void ReleaseGpuResources() => MeshRenderAdapterHelpers.ReleaseOwnedMesh(gpuResources, ref registeredMesh, grsm.assetID);
     public void RebuildGpuResources(SharpRenderer renderer) => CalculateTransformation(renderer);
 
@@ -342,6 +346,8 @@ public sealed class DtrkRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
 
     void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
         TrackCurrentMeshIfUnset(fallbackRegistry);
+
+    void ITrackedGpuResourceOwner.ReleaseOwnedGpuResources() => ReleaseGpuResources();
 
     public void ReleaseGpuResources() => MeshRenderAdapterHelpers.ReleaseOwnedMesh(gpuResources, ref registeredMesh, dtrk.assetID);
     public void RebuildGpuResources(SharpRenderer renderer) => CalculateTransformation(renderer);
