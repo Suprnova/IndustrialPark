@@ -7,6 +7,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace IndustrialPark;
@@ -287,7 +288,7 @@ internal sealed class AssetReferenceRefreshCoordinator : IDisposable
     private readonly Func<Action, bool> postToUiThread;
     private readonly Action refresh;
     private IAssetReferenceNotifier subscribedNotifier;
-    private bool refreshPending;
+    private int refreshPending;
 
     public AssetReferenceRefreshCoordinator(
         Func<bool> canSchedule,
@@ -303,7 +304,7 @@ internal sealed class AssetReferenceRefreshCoordinator : IDisposable
         this.refresh = refresh ?? throw new ArgumentNullException(nameof(refresh));
     }
 
-    public bool IsRefreshPending => refreshPending;
+    public bool IsRefreshPending => Volatile.Read(ref refreshPending) != 0;
 
     public IAssetReferenceNotifier SubscribedNotifier => subscribedNotifier;
 
@@ -328,32 +329,35 @@ internal sealed class AssetReferenceRefreshCoordinator : IDisposable
             subscribedNotifier = null;
         }
 
-        refreshPending = false;
+        Interlocked.Exchange(ref refreshPending, 0);
     }
 
     public bool OnAssetReferencesChangedCore()
     {
-        if (refreshPending || !canSchedule())
+        if (!canSchedule())
             return false;
 
-        invalidateReferences();
-        refreshPending = true;
+        if (Interlocked.CompareExchange(ref refreshPending, 1, 0) != 0)
+            return false;
 
         bool posted = false;
         try
         {
             posted = postToUiThread(() =>
             {
-                refreshPending = false;
+                Interlocked.Exchange(ref refreshPending, 0);
                 if (canRefresh())
+                {
+                    invalidateReferences();
                     refresh();
+                }
             });
             return posted;
         }
         finally
         {
             if (!posted)
-                refreshPending = false;
+                Interlocked.Exchange(ref refreshPending, 0);
         }
     }
 
@@ -406,7 +410,7 @@ public class AssetReferencePropertyGrid : PropertyGrid
             canSchedule: () => IsHandleCreated && !IsDisposed && !Disposing,
             canRefresh: () => !IsDisposed && !Disposing,
             invalidateReferences: () => referenceStateCache.InvalidateReferences(),
-            postToUiThread: action => UiThreadMarshaler.Post(this, action),
+            postToUiThread: action => UiThreadMarshaler.PostDeferred(this, action),
             refresh: Refresh);
         Site = new PropertyGridServiceSite(this);
     }
