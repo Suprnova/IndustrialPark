@@ -714,7 +714,7 @@ public class GizmoPlacementStrategyTests
         var legacyScaleGizmos = legacyCalc.UpdateActiveGizmos(GizmoMode.Scale, camPos, out _);
         Assert.NotNull(legacyScaleGizmos);
         var legacyScaleSession = new GizmoDragSession();
-        legacyScaleSession.Begin(GizmoMode.Scale, legacyScaleGizmos[0], legacyCalc);
+        legacyScaleSession.Begin(GizmoMode.Scale, legacyScaleGizmos[3], legacyCalc);
         Assert.True(engine.ApplyMouseMove(legacyScaleSession, Matrix.Identity, deltaX: 10, deltaY: 0, grid: false, Vector3.One, rotationLocalAxis: false, renderContext: null));
         Assert.True(legacySfx.InnerRadius > 5f);
 
@@ -759,7 +759,7 @@ public class GizmoPlacementStrategyTests
         var evilScaleGizmos = evilCalc.UpdateActiveGizmos(GizmoMode.Scale, camPos, out _);
         Assert.NotNull(evilScaleGizmos);
         var evilScaleSession = new GizmoDragSession();
-        evilScaleSession.Begin(GizmoMode.Scale, evilScaleGizmos[0], evilCalc);
+        evilScaleSession.Begin(GizmoMode.Scale, evilScaleGizmos[3], evilCalc);
         Assert.True(engine.ApplyMouseMove(evilScaleSession, Matrix.Identity, deltaX: 10, deltaY: 0, grid: false, Vector3.One, rotationLocalAxis: false, renderContext: null));
         Assert.True(evilSfx.InnerRadius > 5f);
 
@@ -789,7 +789,7 @@ public class GizmoPlacementStrategyTests
             var mvptScaleGizmos = mvptCalc.UpdateActiveGizmos(GizmoMode.Scale, camPos, out _);
             Assert.NotNull(mvptScaleGizmos);
             var mvptScaleSession = new GizmoDragSession();
-            mvptScaleSession.Begin(GizmoMode.Scale, mvptScaleGizmos[0], mvptCalc);
+            mvptScaleSession.Begin(GizmoMode.Scale, mvptScaleGizmos[3], mvptCalc);
             Assert.True(engine.ApplyMouseMove(mvptScaleSession, Matrix.Identity, deltaX: 10, deltaY: 0, grid: false, Vector3.One, rotationLocalAxis: false, renderContext: null));
             Assert.True(mvpt.ArenaRadius > 5f);
         }
