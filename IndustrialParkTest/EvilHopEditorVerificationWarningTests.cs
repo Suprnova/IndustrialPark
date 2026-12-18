@@ -675,4 +675,277 @@ public class EvilHopEditorVerificationWarningTests
             ],
             warnings);
     }
+
+    private interface IBasePhysicalView
+    {
+        AssetId BaseRef { get; set; }
+    }
+
+    private interface IDerivedPhysicalView : IBasePhysicalView
+    {
+        AssetId DerivedRef { get; set; }
+    }
+
+    private interface IUnrelatedPhysicalView
+    {
+        AssetId UnrelatedRef { get; set; }
+    }
+
+    private class BasePhysicalHolder
+    {
+        public IBasePhysicalView Physical { get; set; }
+        public IBasePhysicalView NonPhysicalView { get; set; }
+    }
+
+    private sealed class InheritingPhysicalHolder : BasePhysicalHolder
+    {
+        public new IDerivedPhysicalView Physical { get; set; }
+        public new IDerivedPhysicalView NonPhysicalView { get; set; }
+    }
+
+    private sealed class UnrelatedPhysicalHolder : BasePhysicalHolder
+    {
+        public new IUnrelatedPhysicalView Physical { get; set; }
+    }
+
+    [Fact]
+    public void EvilHopReferenceTraversal_GetPropertiesForView_DeduplicatesShadowedPhysicalInterfaces_AndPreservesEdgeCases()
+    {
+        (Type AssetType, Type ExpectedPhysicalType)[] shadowedAssetTypes =
+        [
+            (typeof(TriggerAsset), typeof(EvilHop.Assets.Physical.ITriggerAsset)),
+            (typeof(ButtonAsset), typeof(EvilHop.Assets.Physical.IButtonAsset)),
+            (typeof(HangableAsset), typeof(EvilHop.Assets.Physical.IHangableAsset)),
+            (typeof(NPCAsset), typeof(EvilHop.Assets.Physical.INPCAsset)),
+            (typeof(EnemySBBucketOTronDynamicAsset), typeof(EvilHop.Assets.Physical.IEnemySBBucketOTronDynamicAsset)),
+            (typeof(EnemySBCritterDynamicAsset), typeof(EvilHop.Assets.Physical.IEnemySBCritterDynamicAsset)),
+            (typeof(EnemySBDennisDynamicAsset), typeof(EvilHop.Assets.Physical.IEnemySBDennisDynamicAsset)),
+            (typeof(EnemySBFrogFishDynamicAsset), typeof(EvilHop.Assets.Physical.IEnemySBFrogFishDynamicAsset)),
+            (typeof(EnemySBMindyDynamicAsset), typeof(EvilHop.Assets.Physical.IEnemySBMindyDynamicAsset)),
+            (typeof(EnemySBNeptuneDynamicAsset), typeof(EvilHop.Assets.Physical.IEnemySBNeptuneDynamicAsset)),
+            (typeof(EnemySBStandardDynamicAsset), typeof(EvilHop.Assets.Physical.IEnemySBStandardDynamicAsset)),
+            (typeof(EnemySBTurretDynamicAsset), typeof(EvilHop.Assets.Physical.IEnemySBTurretDynamicAsset)),
+        ];
+
+        foreach ((Type assetType, Type expectedPhysicalType) in shadowedAssetTypes)
+        {
+            var physicalProps = EvilHopReferenceTraversal
+                .GetPropertiesForView(assetType)
+                .Where(p => p.Name == "Physical")
+                .ToList();
+
+            var singlePhysical = Assert.Single(physicalProps);
+            Assert.Equal(expectedPhysicalType, singlePhysical.PropertyType);
+        }
+
+        // Interface viewType behavior remains unchanged and includes inherited interface properties.
+        var triggerInterfaceProps = EvilHopReferenceTraversal
+            .GetPropertiesForView(typeof(EvilHop.Assets.Physical.ITriggerAsset))
+            .Select(p => p.Name)
+            .ToHashSet();
+        Assert.Contains(nameof(EvilHop.Assets.Physical.IEntity.ModelId), triggerInterfaceProps);
+        Assert.Contains(nameof(EvilHop.Assets.Physical.IEntity.SurfaceId), triggerInterfaceProps);
+        Assert.Contains(nameof(EvilHop.Assets.Physical.IEntity.AnimListId), triggerInterfaceProps);
+        Assert.Contains(nameof(EvilHop.Assets.Physical.IBaseAsset.BaseId), triggerInterfaceProps);
+
+        // Inheriting Physical shadow keeps only the most-derived Physical property while leaving non-Physical properties untouched.
+        var inheritingProps = EvilHopReferenceTraversal.GetPropertiesForView(typeof(InheritingPhysicalHolder)).ToList();
+        var inheritingPhysical = Assert.Single(inheritingProps, p => p.Name == "Physical");
+        Assert.Equal(typeof(IDerivedPhysicalView), inheritingPhysical.PropertyType);
+        Assert.Equal(2, inheritingProps.Count(p => p.Name == nameof(BasePhysicalHolder.NonPhysicalView)));
+
+        // Non-inheriting Physical shadow retains both Physical interface declarations so neither view is dropped.
+        var unrelatedProps = EvilHopReferenceTraversal.GetPropertiesForView(typeof(UnrelatedPhysicalHolder)).ToList();
+        var unrelatedPhysicalTypes = unrelatedProps
+            .Where(p => p.Name == "Physical")
+            .Select(p => p.PropertyType)
+            .ToHashSet();
+        Assert.Equal(2, unrelatedPhysicalTypes.Count);
+        Assert.Contains(typeof(IBasePhysicalView), unrelatedPhysicalTypes);
+        Assert.Contains(typeof(IUnrelatedPhysicalView), unrelatedPhysicalTypes);
+        Assert.Single(unrelatedProps, p => p.Name == nameof(BasePhysicalHolder.NonPhysicalView));
+    }
+
+    [Fact]
+    public void DefaultAssetVerificationService_EmitsSingleMissingReferenceWarning_ForShadowedPhysicalEvilHopAssets()
+    {
+        const uint missingModelId = 0x73000010u;
+        const uint missingSurfaceId = 0x73000020u;
+        const uint missingAnimListId = 0x73000030u;
+        const uint missingPathId = 0x73000040u;
+
+        var service = new DefaultAssetVerificationService(new StubArchiveContext());
+
+        static void AssertSingleEntityReferenceWarnings(
+            DefaultAssetVerificationService svc,
+            EvilHop.Assets.Asset asset,
+            uint modelId,
+            uint surfaceId,
+            uint animListId,
+            int expectedTotalCount = 3)
+        {
+            var results = new List<string>();
+            svc.VerifyAsset(asset, results);
+
+            Assert.Single(results, r => r.Contains($"0x{modelId:X8}") && r.Contains(nameof(IHasModel.ModelId)));
+            Assert.Single(results, r => r.Contains($"0x{surfaceId:X8}") && r.Contains(nameof(IHasSurface.SurfaceId)));
+            Assert.Single(results, r => r.Contains($"0x{animListId:X8}") && r.Contains(nameof(IHasAnimList.AnimListId)));
+            Assert.Equal(expectedTotalCount, results.Count);
+        }
+
+        var trigger = new TriggerAsset { Id = new AssetId(0x73001001u), Name = "TEST_TRIG" };
+        trigger.Physical.ModelId = new AssetId(missingModelId);
+        trigger.Physical.SurfaceId = new AssetId(missingSurfaceId);
+        trigger.Physical.AnimListId = new AssetId(missingAnimListId);
+        AssertSingleEntityReferenceWarnings(service, trigger, missingModelId, missingSurfaceId, missingAnimListId);
+
+        var button = new ButtonAsset { Id = new AssetId(0x73001002u), Name = "TEST_BUTN" };
+        button.Physical.ModelId = new AssetId(missingModelId);
+        button.Physical.SurfaceId = new AssetId(missingSurfaceId);
+        button.Physical.AnimListId = new AssetId(missingAnimListId);
+        AssertSingleEntityReferenceWarnings(service, button, missingModelId, missingSurfaceId, missingAnimListId);
+
+        var hangable = new HangableAsset { Id = new AssetId(0x73001003u), Name = "TEST_HANG" };
+        hangable.Physical.ModelId = new AssetId(missingModelId);
+        hangable.Physical.SurfaceId = new AssetId(missingSurfaceId);
+        hangable.Physical.AnimListId = new AssetId(missingAnimListId);
+        AssertSingleEntityReferenceWarnings(service, hangable, missingModelId, missingSurfaceId, missingAnimListId);
+
+        var npc = new NPCAsset { Id = new AssetId(0x73001004u), Name = "TEST_NPC" };
+        npc.Physical.ModelId = new AssetId(missingModelId);
+        npc.Physical.SurfaceId = new AssetId(missingSurfaceId);
+        npc.Physical.AnimListId = new AssetId(missingAnimListId);
+        npc.Physical.PathAssetId = new AssetId(missingPathId);
+        var npcResults = new List<string>();
+        service.VerifyAsset(npc, npcResults);
+        Assert.Single(npcResults, r => r.Contains($"0x{missingModelId:X8}") && r.Contains(nameof(IHasModel.ModelId)));
+        Assert.Single(npcResults, r => r.Contains($"0x{missingSurfaceId:X8}") && r.Contains(nameof(IHasSurface.SurfaceId)));
+        Assert.Single(npcResults, r => r.Contains($"0x{missingAnimListId:X8}") && r.Contains(nameof(IHasAnimList.AnimListId)));
+        Assert.Single(npcResults, r => r.Contains($"0x{missingPathId:X8}") && r.Contains(nameof(EvilHop.Assets.Physical.INPCAsset.PathAssetId)));
+        Assert.Equal(4, npcResults.Count);
+
+        EnemySBDynamicAsset[] enemyAssets =
+        [
+            new EnemySBBucketOTronDynamicAsset { Id = new AssetId(0x73002001u), Name = "ENEMY_BUCKET" },
+            new EnemySBCritterDynamicAsset { Id = new AssetId(0x73002002u), Name = "ENEMY_CRITTER" },
+            new EnemySBDennisDynamicAsset { Id = new AssetId(0x73002003u), Name = "ENEMY_DENNIS" },
+            new EnemySBFrogFishDynamicAsset { Id = new AssetId(0x73002004u), Name = "ENEMY_FROGFISH" },
+            new EnemySBMindyDynamicAsset { Id = new AssetId(0x73002005u), Name = "ENEMY_MINDY" },
+            new EnemySBNeptuneDynamicAsset { Id = new AssetId(0x73002006u), Name = "ENEMY_NEPTUNE" },
+            new EnemySBStandardDynamicAsset { Id = new AssetId(0x73002007u), Name = "ENEMY_STANDARD" },
+            new EnemySBTurretDynamicAsset { Id = new AssetId(0x73002008u), Name = "ENEMY_TURRET" },
+        ];
+
+        foreach (EnemySBDynamicAsset enemy in enemyAssets)
+        {
+            enemy.Physical.ModelId = new AssetId(missingModelId);
+            enemy.Physical.SurfaceId = new AssetId(missingSurfaceId);
+            enemy.Physical.AnimListId = new AssetId(missingAnimListId);
+            AssertSingleEntityReferenceWarnings(service, enemy, missingModelId, missingSurfaceId, missingAnimListId);
+        }
+    }
+
+    [Fact]
+    public void AssetHost_ShadowedPhysicalEvilHopAssets_PreservesHasReferenceGetHierarchyAndReplaceReferences()
+    {
+        const uint oldModelId = 0x74000010u;
+        const uint oldSurfaceId = 0x74000020u;
+        const uint oldAnimListId = 0x74000030u;
+        const uint oldPathId = 0x74000040u;
+        const uint newModelId = 0x74001010u;
+        const uint newSurfaceId = 0x74001020u;
+        const uint newAnimListId = 0x74001030u;
+        const uint newPathId = 0x74001040u;
+        const uint unrelatedId = 0x7400FFFFu;
+
+        static void AssertHostReferenceLifecycle(
+            AssetHost host,
+            Func<AssetId> getModel,
+            Func<AssetId> getSurface,
+            Func<AssetId> getAnimList)
+        {
+            Assert.True(host.HasReference(oldModelId));
+            Assert.True(host.HasReference(oldSurfaceId));
+            Assert.True(host.HasReference(oldAnimListId));
+            Assert.False(host.HasReference(unrelatedId));
+
+            List<uint> hierarchy = host.GetHierarchy();
+            Assert.Contains(oldModelId, hierarchy);
+            Assert.Contains(oldSurfaceId, hierarchy);
+            Assert.Contains(oldAnimListId, hierarchy);
+
+            Assert.True(host.ReplaceReferences(oldModelId, newModelId));
+            Assert.True(host.ReplaceReferences(oldSurfaceId, newSurfaceId));
+            Assert.True(host.ReplaceReferences(oldAnimListId, newAnimListId));
+
+            Assert.False(host.HasReference(oldModelId));
+            Assert.False(host.HasReference(oldSurfaceId));
+            Assert.False(host.HasReference(oldAnimListId));
+            Assert.True(host.HasReference(newModelId));
+            Assert.True(host.HasReference(newSurfaceId));
+            Assert.True(host.HasReference(newAnimListId));
+
+            Assert.Equal(newModelId, getModel().Value);
+            Assert.Equal(newSurfaceId, getSurface().Value);
+            Assert.Equal(newAnimListId, getAnimList().Value);
+        }
+
+        var trigger = new TriggerAsset { Id = new AssetId(0x74002001u), Name = "HOST_TRIG" };
+        trigger.Physical.ModelId = new AssetId(oldModelId);
+        trigger.Physical.SurfaceId = new AssetId(oldSurfaceId);
+        trigger.Physical.AnimListId = new AssetId(oldAnimListId);
+        AssertHostReferenceLifecycle(
+            AssetHost.FromEvilHop(trigger, GameVersion.BFBB, Platform.GameCube),
+            () => trigger.Physical.ModelId,
+            () => trigger.Physical.SurfaceId,
+            () => trigger.Physical.AnimListId);
+
+        var button = new ButtonAsset { Id = new AssetId(0x74002002u), Name = "HOST_BUTN" };
+        button.Physical.ModelId = new AssetId(oldModelId);
+        button.Physical.SurfaceId = new AssetId(oldSurfaceId);
+        button.Physical.AnimListId = new AssetId(oldAnimListId);
+        AssertHostReferenceLifecycle(
+            AssetHost.FromEvilHop(button, GameVersion.BFBB, Platform.GameCube),
+            () => button.Physical.ModelId,
+            () => button.Physical.SurfaceId,
+            () => button.Physical.AnimListId);
+
+        var hangable = new HangableAsset { Id = new AssetId(0x74002003u), Name = "HOST_HANG" };
+        hangable.Physical.ModelId = new AssetId(oldModelId);
+        hangable.Physical.SurfaceId = new AssetId(oldSurfaceId);
+        hangable.Physical.AnimListId = new AssetId(oldAnimListId);
+        AssertHostReferenceLifecycle(
+            AssetHost.FromEvilHop(hangable, GameVersion.BFBB, Platform.GameCube),
+            () => hangable.Physical.ModelId,
+            () => hangable.Physical.SurfaceId,
+            () => hangable.Physical.AnimListId);
+
+        var npc = new NPCAsset { Id = new AssetId(0x74002004u), Name = "HOST_NPC" };
+        npc.Physical.ModelId = new AssetId(oldModelId);
+        npc.Physical.SurfaceId = new AssetId(oldSurfaceId);
+        npc.Physical.AnimListId = new AssetId(oldAnimListId);
+        npc.Physical.PathAssetId = new AssetId(oldPathId);
+        var npcHost = AssetHost.FromEvilHop(npc, GameVersion.BFBB, Platform.GameCube);
+        Assert.True(npcHost.HasReference(oldPathId));
+        Assert.Contains(oldPathId, npcHost.GetHierarchy());
+        AssertHostReferenceLifecycle(
+            npcHost,
+            () => npc.Physical.ModelId,
+            () => npc.Physical.SurfaceId,
+            () => npc.Physical.AnimListId);
+        Assert.True(npcHost.ReplaceReferences(oldPathId, newPathId));
+        Assert.False(npcHost.HasReference(oldPathId));
+        Assert.True(npcHost.HasReference(newPathId));
+        Assert.Equal(newPathId, npc.Physical.PathAssetId.Value);
+
+        var enemy = new EnemySBStandardDynamicAsset { Id = new AssetId(0x74002005u), Name = "HOST_ENEMY_STD" };
+        enemy.Physical.ModelId = new AssetId(oldModelId);
+        enemy.Physical.SurfaceId = new AssetId(oldSurfaceId);
+        enemy.Physical.AnimListId = new AssetId(oldAnimListId);
+        AssertHostReferenceLifecycle(
+            AssetHost.FromEvilHop(enemy, GameVersion.TSSM, Platform.GameCube),
+            () => enemy.Physical.ModelId,
+            () => enemy.Physical.SurfaceId,
+            () => enemy.Physical.AnimListId);
+    }
 }
