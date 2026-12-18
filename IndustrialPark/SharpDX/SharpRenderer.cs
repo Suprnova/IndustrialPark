@@ -198,6 +198,9 @@ public partial class SharpRenderer : IRenderContext, IDisposable
     public ConstantBuffer<JspObjectRenderData> jspObjectBuffer { get => _shaderPipeline.JspObjectBuffer; set => _shaderPipeline.JspObjectBuffer = value; }
     public ConstantBuffer<JspSubsetRenderData> jspSubsetBuffer { get => _shaderPipeline.JspSubsetBuffer; set => _shaderPipeline.JspSubsetBuffer = value; }
 
+    internal void UpdateFogLightObjectBuffer(in FogLightObjectRenderData data) =>
+        _shaderPipeline.UpdateFogLightObjectBuffer(in data);
+
     internal void UpdateFogLightSubsetBuffer(in FogLightSubsetRenderData data) =>
         _shaderPipeline.UpdateFogLightSubsetBuffer(in data);
 

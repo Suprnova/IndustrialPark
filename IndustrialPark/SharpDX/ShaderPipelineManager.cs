@@ -34,6 +34,8 @@ public sealed class ShaderPipelineManager : IDisposable
     public ConstantBuffer<JspObjectRenderData> JspObjectBuffer;
     public ConstantBuffer<JspSubsetRenderData> JspSubsetBuffer;
 
+    internal Action<FogLightObjectRenderData> FogLightObjectUploadOverride { get; set; }
+    internal Action<FogLightSubsetRenderData> FogLightSubsetUploadOverride { get; set; }
     internal Action<JspObjectRenderData> JspObjectUploadOverride { get; set; }
     internal Action<JspSubsetRenderData> JspSubsetUploadOverride { get; set; }
 
@@ -92,12 +94,23 @@ public sealed class ShaderPipelineManager : IDisposable
         return true;
     }
 
+    public void UpdateFogLightObjectBuffer(in FogLightObjectRenderData data)
+    {
+        if (FogLightObjectUploadOverride != null)
+            FogLightObjectUploadOverride(data);
+        else
+            FogLightObjectBuffer.UpdateValue(in data);
+    }
+
     public void UpdateFogLightSubsetBuffer(in FogLightSubsetRenderData data)
     {
         if (_hasFogLightSubsetData && _lastFogLightSubsetData.Equals(data))
             return;
 
-        FogLightSubsetBuffer.UpdateValue(in data);
+        if (FogLightSubsetUploadOverride != null)
+            FogLightSubsetUploadOverride(data);
+        else
+            FogLightSubsetBuffer.UpdateValue(in data);
         _lastFogLightSubsetData = data;
         _hasFogLightSubsetData = true;
     }

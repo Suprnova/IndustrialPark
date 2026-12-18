@@ -328,26 +328,31 @@ public partial class SharpRenderer
         bool passStarted = false;
         RenderWareModelFile.JspPassState passState = default;
 
-        for (int i = 0; i < nodes.Count; i++)
+        try
         {
-            var node = nodes[i];
-            bool matchesPass = secondPass
-                ? node.NodeInfos[node.AtomicIndex].sortOrder >= 2
-                : node.NodeInfos[node.AtomicIndex].sortOrder < 2;
-            if (!matchesPass || node.Adapter == null || node.Model == null)
-                continue;
-
-            if (!passStarted)
+            for (int i = 0; i < nodes.Count; i++)
             {
-                passState = RenderWareModelFile.BeginJspPass(this, Matrix.Identity);
-                passStarted = true;
+                var node = nodes[i];
+                bool matchesPass = secondPass
+                    ? node.NodeInfos[node.AtomicIndex].sortOrder >= 2
+                    : node.NodeInfos[node.AtomicIndex].sortOrder < 2;
+                if (!matchesPass || node.Adapter == null || node.Model == null)
+                    continue;
+
+                if (!passStarted)
+                {
+                    passState = RenderWareModelFile.BeginJspPass(this, Matrix.Identity);
+                    passStarted = true;
+                }
+
+                node.Adapter.DrawNodeInPass(this, node.Model, node.AtomicIndex, node.NodeInfos, ref passState);
             }
-
-            node.Adapter.DrawNodeInPass(this, node.Model, node.AtomicIndex, node.NodeInfos, ref passState);
         }
-
-        if (passStarted)
-            device.SetPixelShaderResource(1, null);
+        finally
+        {
+            if (passStarted)
+                device.SetPixelShaderResource(1, null);
+        }
     }
 
     internal void RenderViewportOverlays()
