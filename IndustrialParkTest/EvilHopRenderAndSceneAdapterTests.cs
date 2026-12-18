@@ -644,6 +644,87 @@ public class EvilHopRenderAndSceneAdapterTests
         Assert.Equal(Matrix.Scaling(3f, 4f, 5f), onlyNullEntryAdapter.TransformMatrix);
     }
 
+    [Fact]
+    public void EvilHopMinfModelResourceAdapter_TransformMatrix_InvalidatesOnAllParameterMutations()
+    {
+        var minf = new ModelInfoAsset
+        {
+            Id = new AssetId(0x24000004u),
+            Name = "MUTATE_SCALE.MINF"
+        };
+        var host = AssetHost.FromEvilHop(minf, GameVersion.BFBB, Platform.GameCube);
+        var adapter = new EvilHopMinfModelResourceAdapter(host, minf);
+
+        // 1. No ScaleModel parameter -> identity scale (warm cache with null value)
+        Assert.Equal(Matrix.Scaling(Vector3.One), adapter.TransformMatrix);
+        Assert.Equal(Matrix.Scaling(Vector3.One), adapter.TransformMatrix);
+
+        // 2. Parameter addition -> immediately reflected
+        var scaleParam = new ModelInfoParameter
+        {
+            HashId = (uint)EMinfParamType.ScaleModel,
+            Value = "{ 1.25, 1.5, 2.0 }"
+        };
+        minf.Parameters.Add(scaleParam);
+        Assert.Equal(Matrix.Scaling(1.25f, 1.5f, 2.0f), adapter.TransformMatrix);
+
+        // 3. Direct param.Value mutation -> immediately reflected
+        scaleParam.Value = "{ 2.0, 3.0, 4.0 }";
+        Assert.Equal(Matrix.Scaling(2.0f, 3.0f, 4.0f), adapter.TransformMatrix);
+
+        // 4. Direct param.Value replaced with a distinct equal string instance -> stays coherent
+        scaleParam.Value = new string("{ 2.0, 3.0, 4.0 }".ToCharArray());
+        Assert.Equal(Matrix.Scaling(2.0f, 3.0f, 4.0f), adapter.TransformMatrix);
+
+        // 5. ApplyScale updates existing parameter and cache coherently
+        adapter.ApplyScale(new Vector3(0.5f, 2.0f, 0.25f));
+        Assert.Equal(Matrix.Scaling(1.0f, 6.0f, 1.0f), adapter.TransformMatrix);
+
+        // 6. Parameter reordering -> always uses the first ScaleModel entry
+        var leadingScaleParam = new ModelInfoParameter
+        {
+            HashId = (uint)EMinfParamType.ScaleModel,
+            Value = "{ 5.0, 6.0, 7.0 }"
+        };
+        minf.Parameters.Insert(0, leadingScaleParam);
+        Assert.Equal(Matrix.Scaling(5.0f, 6.0f, 7.0f), adapter.TransformMatrix);
+
+        // Swap order back so scaleParam is first
+        minf.Parameters.RemoveAt(0);
+        minf.Parameters.Add(leadingScaleParam);
+        Assert.Equal(Matrix.Scaling(1.0f, 6.0f, 1.0f), adapter.TransformMatrix);
+
+        // 7. HashId change -> invalidates first entry and falls through to second, then to Vector3.One
+        scaleParam.HashId = 0xDEADBEEFu;
+        Assert.Equal(Matrix.Scaling(5.0f, 6.0f, 7.0f), adapter.TransformMatrix);
+
+        leadingScaleParam.HashId = 0xCAFEBABEu;
+        Assert.Equal(Matrix.Scaling(Vector3.One), adapter.TransformMatrix);
+
+        // Restoring HashId restores scale
+        scaleParam.HashId = (uint)EMinfParamType.ScaleModel;
+        Assert.Equal(Matrix.Scaling(1.0f, 6.0f, 1.0f), adapter.TransformMatrix);
+
+        // 8. Malformed fallback after valid cached value, and recovery
+        scaleParam.Value = "{ NaN, 2.0, 3.0 }";
+        Assert.Equal(Matrix.Scaling(Vector3.One), adapter.TransformMatrix);
+
+        scaleParam.Value = "{ 3.0, 4.0, 5.0 }";
+        Assert.Equal(Matrix.Scaling(3.0f, 4.0f, 5.0f), adapter.TransformMatrix);
+
+        // 9. Null entry inserted before valid ScaleModel entry
+        minf.Parameters.Insert(0, null);
+        Assert.Equal(Matrix.Scaling(3.0f, 4.0f, 5.0f), adapter.TransformMatrix);
+
+        // 10. Parameter removal -> falls back to Vector3.One
+        minf.Parameters.Remove(scaleParam);
+        Assert.Equal(Matrix.Scaling(Vector3.One), adapter.TransformMatrix);
+
+        // 11. ApplyScale when no ScaleModel exists -> appends parameter and updates cache
+        adapter.ApplyScale(new Vector3(2.0f, 2.5f, 3.0f));
+        Assert.Equal(Matrix.Scaling(2.0f, 2.5f, 3.0f), adapter.TransformMatrix);
+    }
+
     [Theory]
     [InlineData(AssetType.PipeInfoTable, GameVersion.BFBB)]
     [InlineData(AssetType.Environment, GameVersion.BFBB)]
