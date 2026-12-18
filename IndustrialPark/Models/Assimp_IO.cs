@@ -1024,49 +1024,78 @@ public static class Assimp_IO
         }
     }
 
-    private static void ClumpToScene(Scene scene, Clump_0010 clump, string textureExtension, SharpDX.Matrix worldTransform)
+    internal static void ClumpToScene(Scene scene, Clump_0010 clump, string textureExtension, SharpDX.Matrix worldTransform)
     {
-        int totalMaterials = scene.Materials.Count;
+        Geometry_000F[] geometries = clump?.geometryList?.geometryList;
+        if (geometries == null || geometries.Length == 0)
+            return;
 
-        for (int i = 0; i < clump.geometryList.geometryList.Length; i++)
+        Atomic_0014[] atomics = clump.atomicList;
+        if (atomics != null && atomics.Length > 0)
         {
-            SharpDX.Matrix transformMatrix = RenderWareModelFile.CreateMatrix(clump.frameList, clump.atomicList[i].atomicStruct.frameIndex);
-            SharpDX.Matrix combinedTransform = transformMatrix * worldTransform;
-            SharpDX.Matrix normalTransform = ComputeNormalTransformMatrix(combinedTransform);
-
-            var geometry = clump.geometryList.geometryList[i];
-            var geo = geometry.geometryStruct;
-            var ext = geometry.geometryExtension;
-            var matList = geometry.materialList.materialList;
-
-            for (int j = 0; j < matList.Length; j++)
+            foreach (Atomic_0014 atomic in atomics)
             {
-                var mat = matList[j];
+                if (atomic?.atomicStruct == null)
+                    continue;
 
-                Material material = new Material()
+                int geometryIndex = atomic.atomicStruct.geometryIndex;
+                if (geometryIndex < 0 || geometryIndex >= geometries.Length)
+                    continue;
+
+                SharpDX.Matrix transformMatrix = RenderWareModelFile.CreateMatrix(clump.frameList, atomic.atomicStruct.frameIndex);
+                ClumpGeometryToScene(scene, geometries[geometryIndex], textureExtension, transformMatrix, worldTransform);
+            }
+        }
+        else
+        {
+            for (int i = 0; i < geometries.Length; i++)
+                ClumpGeometryToScene(scene, geometries[i], textureExtension, SharpDX.Matrix.Identity, worldTransform);
+        }
+    }
+
+    private static void ClumpGeometryToScene(Scene scene, Geometry_000F geometry, string textureExtension, SharpDX.Matrix transformMatrix, SharpDX.Matrix worldTransform)
+    {
+        if (geometry?.geometryStruct == null)
+            return;
+
+        int totalMaterials = scene.Materials.Count;
+        SharpDX.Matrix combinedTransform = transformMatrix * worldTransform;
+        SharpDX.Matrix normalTransform = ComputeNormalTransformMatrix(combinedTransform);
+
+        var geo = geometry.geometryStruct;
+        var ext = geometry.geometryExtension;
+        var matList = geometry.materialList?.materialList ?? [];
+
+        for (int j = 0; j < matList.Length; j++)
+        {
+            var mat = matList[j];
+
+            Material material = new Material()
+            {
+                ColorDiffuse = new System.Numerics.Vector4(
+                    mat.materialStruct.color.R / 255f,
+                    mat.materialStruct.color.G / 255f,
+                    mat.materialStruct.color.B / 255f,
+                    mat.materialStruct.color.A / 255f),
+                Name = "default"
+            };
+
+            if (mat.materialStruct.isTextured != 0)
+            {
+                material.TextureDiffuse = new TextureSlot()
                 {
-                    ColorDiffuse = new System.Numerics.Vector4(
-                        mat.materialStruct.color.R / 255f,
-                        mat.materialStruct.color.G / 255f,
-                        mat.materialStruct.color.B / 255f,
-                        mat.materialStruct.color.A / 255f),
-                    Name = "default"
+                    FilePath = mat.texture.diffuseTextureName.stringString + textureExtension,
+                    TextureType = TextureType.Diffuse
                 };
-
-                if (mat.materialStruct.isTextured != 0)
-                {
-                    material.TextureDiffuse = new TextureSlot()
-                    {
-                        FilePath = mat.texture.diffuseTextureName.stringString + textureExtension,
-                        TextureType = TextureType.Diffuse
-                    };
-                    material.Name = "mat_" + mat.texture.diffuseTextureName.stringString;
-                }
-
-                scene.Materials.Add(material);
+                material.Name = "mat_" + mat.texture.diffuseTextureName.stringString;
             }
 
-            if ((geo.geometryFlags & GeometryFlags.rpGEOMETRYNATIVE) != 0)
+            scene.Materials.Add(material);
+        }
+
+        if ((geo.geometryFlags & GeometryFlags.rpGEOMETRYNATIVE) != 0)
+        {
+            if (ext?.extensionSectionList != null)
             {
                 foreach (RWSection rws in ext.extensionSectionList)
                     if (rws is NativeDataPLG_0510 native)
@@ -1075,68 +1104,148 @@ public static class Assimp_IO
                         else
                             throw new Exception("Unable to find native data section");
             }
-            else
+            return;
+        }
+
+        if (matList.Length == 0)
+            return;
+
+        Vertex3[] vertices = geo.morphTargets != null && geo.morphTargets.Length > 0
+            ? geo.morphTargets[0].vertices ?? []
+            : [];
+        bool hasNormals = (geo.geometryFlags & GeometryFlags.rpGEOMETRYNORMALS) != 0
+            && geo.morphTargets != null
+            && geo.morphTargets.Length > 0
+            && geo.morphTargets[0].normals != null;
+        Vertex3[] normals = hasNormals ? geo.morphTargets[0].normals : [];
+        bool hasTexCoords1 = (geo.geometryFlags & (GeometryFlags.rpGEOMETRYTEXTURED | GeometryFlags.rpGEOMETRYTEXTURED2)) != 0
+            && geo.textCoords != null;
+        Vertex2[] texCoords1 = hasTexCoords1 ? geo.textCoords : [];
+        bool hasTexCoords2 = (geo.geometryFlags & GeometryFlags.rpGEOMETRYTEXTURED2) != 0
+            && geo.textCoords2 != null;
+        Vertex2[] texCoords2 = hasTexCoords2 ? geo.textCoords2 : [];
+        bool hasVertexColors = (geo.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0
+            && geo.vertexColors != null;
+        RenderWareFile.Color[] vertexColors = hasVertexColors ? geo.vertexColors : [];
+
+        Mesh[] meshes = new Mesh[matList.Length];
+        Dictionary<int, int>[] vertexMaps = new Dictionary<int, int>[matList.Length];
+
+        int RemapVertex(Mesh mesh, Dictionary<int, int> vertexMap, int geoVertexIndex)
+        {
+            if (vertexMap.TryGetValue(geoVertexIndex, out int mappedIndex))
+                return mappedIndex;
+
+            mappedIndex = mesh.VertexCount;
+            vertexMap[geoVertexIndex] = mappedIndex;
+
+            Vertex3 v = vertices[geoVertexIndex];
+            var vt = SharpDX.Vector3.Transform(new SharpDX.Vector3(v.X, v.Y, v.Z), combinedTransform);
+            mesh.Vertices.Add(new System.Numerics.Vector3(vt.X, vt.Y, vt.Z));
+
+            if (hasNormals && geoVertexIndex < normals.Length)
             {
-                for (int j = 0; j < matList.Length; j++)
-                {
-                    Material material = scene.Materials[j + totalMaterials];
-
-                    Mesh mesh = new Mesh(PrimitiveType.Triangle)
-                    {
-                        MaterialIndex = j + totalMaterials,
-                        Name = "mesh_" + material.Name.Replace("mat_", "")
-                    };
-
-                    foreach (var v in geo.morphTargets[0].vertices)
-                    {
-                        var vt = SharpDX.Vector3.Transform(new SharpDX.Vector3(v.X, v.Y, v.Z), combinedTransform);
-                        mesh.Vertices.Add(new System.Numerics.Vector3(vt.X, vt.Y, vt.Z));
-                    }
-
-                    if ((geo.geometryFlags & GeometryFlags.rpGEOMETRYNORMALS) != 0 && geo.morphTargets[0].normals != null)
-                        foreach (var v in geo.morphTargets[0].normals)
-                        {
-                            var nt = TransformNormalWithMatrix(new SharpDX.Vector3(v.X, v.Y, v.Z), normalTransform);
-                            mesh.Normals.Add(new System.Numerics.Vector3(nt.X, nt.Y, nt.Z));
-                        }
-
-                    if ((geo.geometryFlags & (GeometryFlags.rpGEOMETRYTEXTURED | GeometryFlags.rpGEOMETRYTEXTURED2)) != 0)
-                        foreach (var v in geo.textCoords)
-                            mesh.TextureCoordinateChannels[0].Add(new System.Numerics.Vector3(v.X, v.Y, 0));
-
-                    if ((geo.geometryFlags & GeometryFlags.rpGEOMETRYTEXTURED2) != 0)
-                        foreach (var v in geo.textCoords2)
-                            mesh.TextureCoordinateChannels[1].Add(new Vector3(v.X, v.Y, 0));
-
-                    if ((geo.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0)
-                        foreach (var color in geo.vertexColors)
-                            mesh.VertexColorChannels[0].Add(new System.Numerics.Vector4(color.R / 255f, color.G / 255f, color.B / 255f, color.A / 255f));
-
-                    foreach (var t in geo.triangles)
-                        if (t.materialIndex == j)
-                            mesh.Faces.Add(new Face(new int[] { t.vertex1, t.vertex2, t.vertex3 }));
-
-                    if (geo.triangles.Length == 0)
-                        foreach (var ex in ext.extensionSectionList)
-                            if (ex is BinMeshPLG_050E binmesh)
-                                if ((binmesh.binMeshHeaderFlags & BinMeshHeaderFlags.TriangleStrip) != 0)
-                                    mesh.Faces.AddRange(RenderWareModelFile.FilterTriangleStrip(binmesh.binMeshList
-                                        .Where(bin => bin.materialIndex == j)
-                                        .SelectMany(list => list.vertexIndices).ToArray())
-                                        .Select(tri => new Face([tri.Vertex1, tri.Vertex2, tri.Vertex3])));
-                                else if ((binmesh.binMeshHeaderFlags & BinMeshHeaderFlags.TriangleList) != 0)
-                                    mesh.Faces.AddRange(RenderWareModelFile.FilterTriangleList(binmesh.binMeshList
-                                        .Where(bin => bin.materialIndex == j)
-                                        .SelectMany(list => list.vertexIndices).ToArray())
-                                        .Select(tri => new Face([tri.Vertex1, tri.Vertex2, tri.Vertex3])));
-                                else
-                                    throw new Exception($"Unsupported BinMeshHeaderFlags");
-
-                    scene.Meshes.Add(mesh);
-                }
+                Vertex3 n = normals[geoVertexIndex];
+                var nt = TransformNormalWithMatrix(new SharpDX.Vector3(n.X, n.Y, n.Z), normalTransform);
+                mesh.Normals.Add(new System.Numerics.Vector3(nt.X, nt.Y, nt.Z));
             }
 
-            totalMaterials = scene.Materials.Count;
+            if (hasTexCoords1 && geoVertexIndex < texCoords1.Length)
+            {
+                Vertex2 uv = texCoords1[geoVertexIndex];
+                mesh.TextureCoordinateChannels[0].Add(new System.Numerics.Vector3(uv.X, uv.Y, 0f));
+            }
+
+            if (hasTexCoords2 && geoVertexIndex < texCoords2.Length)
+            {
+                Vertex2 uv2 = texCoords2[geoVertexIndex];
+                mesh.TextureCoordinateChannels[1].Add(new System.Numerics.Vector3(uv2.X, uv2.Y, 0f));
+            }
+
+            if (hasVertexColors && geoVertexIndex < vertexColors.Length)
+            {
+                RenderWareFile.Color color = vertexColors[geoVertexIndex];
+                mesh.VertexColorChannels[0].Add(new System.Numerics.Vector4(
+                    color.R / 255f,
+                    color.G / 255f,
+                    color.B / 255f,
+                    color.A / 255f));
+            }
+
+            return mappedIndex;
+        }
+
+        void AddTriangle(int materialIndex, int v1, int v2, int v3)
+        {
+            if ((uint)materialIndex >= (uint)matList.Length)
+                return;
+            if ((uint)v1 >= (uint)vertices.Length || (uint)v2 >= (uint)vertices.Length || (uint)v3 >= (uint)vertices.Length)
+                return;
+
+            Mesh mesh = meshes[materialIndex];
+            Dictionary<int, int> vertexMap = vertexMaps[materialIndex];
+            if (mesh == null)
+            {
+                Material material = scene.Materials[materialIndex + totalMaterials];
+                mesh = new Mesh(PrimitiveType.Triangle)
+                {
+                    MaterialIndex = materialIndex + totalMaterials,
+                    Name = "mesh_" + material.Name.Replace("mat_", "")
+                };
+                vertexMap = new Dictionary<int, int>();
+                meshes[materialIndex] = mesh;
+                vertexMaps[materialIndex] = vertexMap;
+            }
+
+            int mapped1 = RemapVertex(mesh, vertexMap, v1);
+            int mapped2 = RemapVertex(mesh, vertexMap, v2);
+            int mapped3 = RemapVertex(mesh, vertexMap, v3);
+
+            mesh.Faces.Add(new Face([mapped1, mapped2, mapped3]));
+        }
+
+        if (geo.triangles != null && geo.triangles.Length > 0)
+        {
+            foreach (RenderWareFile.Triangle t in geo.triangles)
+                AddTriangle(t.materialIndex, t.vertex1, t.vertex2, t.vertex3);
+        }
+        else if (ext?.extensionSectionList != null)
+        {
+            foreach (RWSection ex in ext.extensionSectionList)
+            {
+                if (ex is not BinMeshPLG_050E binmesh)
+                    continue;
+
+                BinMeshHeaderFlags primitiveFlags = binmesh.binMeshHeaderFlags & BinMeshHeaderFlags.PrimitiveMask;
+                if (primitiveFlags == BinMeshHeaderFlags.TriangleStrip)
+                {
+                    if (binmesh.binMeshList == null)
+                        continue;
+
+                    foreach (BinMesh bin in binmesh.binMeshList)
+                        foreach (PickingTriangle tri in RenderWareModelFile.FilterTriangleStrip(bin.vertexIndices))
+                            AddTriangle(bin.materialIndex, tri.Vertex1, tri.Vertex2, tri.Vertex3);
+                }
+                else if (primitiveFlags == BinMeshHeaderFlags.TriangleList)
+                {
+                    if (binmesh.binMeshList == null)
+                        continue;
+
+                    foreach (BinMesh bin in binmesh.binMeshList)
+                        foreach (PickingTriangle tri in RenderWareModelFile.FilterTriangleList(bin.vertexIndices))
+                            AddTriangle(bin.materialIndex, tri.Vertex1, tri.Vertex2, tri.Vertex3);
+                }
+                else
+                {
+                    throw new Exception($"Unsupported BinMeshHeaderFlags");
+                }
+            }
+        }
+
+        for (int j = 0; j < meshes.Length; j++)
+        {
+            if (meshes[j] != null && meshes[j].FaceCount > 0)
+                scene.Meshes.Add(meshes[j]);
         }
     }
 }
