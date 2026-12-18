@@ -24,9 +24,34 @@ public partial class AssetRenderer
         if (modelAdapter == null)
             return;
 
-        modelAdapters[modelAdapter.AssetID] = modelAdapter;
+        IModelResourceAdapter replacedPrimary = null;
+        modelAdapters.AddOrUpdate(
+            modelAdapter.AssetID,
+            modelAdapter,
+            (_, existing) =>
+            {
+                replacedPrimary = ReferenceEquals(existing, modelAdapter) ? null : existing;
+                return modelAdapter;
+            });
+
+        IModelResourceAdapter replacedAlias = null;
         if (registerNameAlias && modelAdapter.FileNameWithoutExtension != null)
-            modelAdapters[new AssetID(modelAdapter.FileNameWithoutExtension)] = modelAdapter;
+        {
+            uint aliasId = new AssetID(modelAdapter.FileNameWithoutExtension);
+            if (aliasId != modelAdapter.AssetID)
+            {
+                modelAdapters.AddOrUpdate(
+                    aliasId,
+                    modelAdapter,
+                    (_, existing) =>
+                    {
+                        replacedAlias = ReferenceEquals(existing, modelAdapter) || ReferenceEquals(existing, replacedPrimary)
+                            ? null
+                            : existing;
+                        return modelAdapter;
+                    });
+            }
+        }
         Interlocked.Increment(ref modelAdaptersVersion);
 
         if (modelAdapter.TargetAsset is IAssetWithModel withModel)
@@ -35,6 +60,11 @@ public partial class AssetRenderer
             if (registerNameAlias && withModel.fileNameWithoutExtension != null)
                 renderingDictionary[new AssetID(withModel.fileNameWithoutExtension)] = withModel;
         }
+
+        if (replacedPrimary is IGpuResourceOwner replacedPrimaryGpuOwner)
+            replacedPrimaryGpuOwner.ReleaseGpuResources();
+        if (replacedAlias is IGpuResourceOwner replacedAliasGpuOwner)
+            replacedAliasGpuOwner.ReleaseGpuResources();
 
         // Recalculate matrices of assets which use this model
         if (!PauseMatrixRecalculation)
@@ -55,15 +85,21 @@ public partial class AssetRenderer
         if (modelAdapter == null)
             return;
 
-        bool removed = modelAdapters.TryRemove(modelAdapter.AssetID, out _);
+        bool removed = modelAdapters.TryRemove(modelAdapter.AssetID, out var removedPrimary);
+        IModelResourceAdapter removedAlias = null;
         if (modelAdapter.FileNameWithoutExtension != null)
-            removed |= modelAdapters.TryRemove(new AssetID(modelAdapter.FileNameWithoutExtension), out _);
+            removed |= modelAdapters.TryRemove(new AssetID(modelAdapter.FileNameWithoutExtension), out removedAlias);
         if (removed)
             Interlocked.Increment(ref modelAdaptersVersion);
 
         renderingDictionary.TryRemove(modelAdapter.AssetID, out _);
         if (modelAdapter.FileNameWithoutExtension != null)
             renderingDictionary.TryRemove(new AssetID(modelAdapter.FileNameWithoutExtension), out _);
+
+        if (removedPrimary is IGpuResourceOwner removedPrimaryGpuOwner)
+            removedPrimaryGpuOwner.ReleaseGpuResources();
+        if (removedAlias is IGpuResourceOwner removedAliasGpuOwner && !ReferenceEquals(removedAlias, removedPrimary))
+            removedAliasGpuOwner.ReleaseGpuResources();
     }
 
     public void AddToRenderingDictionary(object asset)
@@ -73,7 +109,7 @@ public partial class AssetRenderer
 
         if (asset is Asset concreteAsset)
         {
-            var modelAdapter = adapterFactory.CreateModelAdapter(concreteAsset);
+            var modelAdapter = adapterFactory.CreateModelAdapter(concreteAsset, this);
             if (modelAdapter != null)
                 AddModelAdapter(modelAdapter, concreteAsset.game >= GameVersion.Incredibles);
             return;
@@ -88,16 +124,22 @@ public partial class AssetRenderer
         if (withModel == null)
             return;
 
-        bool removed = modelAdapters.TryRemove(withModel.assetID, out _);
+        bool removed = modelAdapters.TryRemove(withModel.assetID, out var removedPrimary);
         renderingDictionary.TryRemove(withModel.assetID, out _);
+        IModelResourceAdapter removedAlias = null;
         if (withModel.fileNameWithoutExtension != null)
         {
             var alias = new AssetID(withModel.fileNameWithoutExtension);
-            removed |= modelAdapters.TryRemove(alias, out _);
+            removed |= modelAdapters.TryRemove(alias, out removedAlias);
             renderingDictionary.TryRemove(alias, out _);
         }
         if (removed)
             Interlocked.Increment(ref modelAdaptersVersion);
+
+        if (removedPrimary is IGpuResourceOwner removedPrimaryGpuOwner)
+            removedPrimaryGpuOwner.ReleaseGpuResources();
+        if (removedAlias is IGpuResourceOwner removedAliasGpuOwner && !ReferenceEquals(removedAlias, removedPrimary))
+            removedAliasGpuOwner.ReleaseGpuResources();
     }
 
     public IAssetWithModel GetFromRenderingDictionary(uint assetID) =>

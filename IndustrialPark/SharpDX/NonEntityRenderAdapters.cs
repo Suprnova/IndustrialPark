@@ -9,7 +9,7 @@ using Color = SharpDX.Color;
 
 namespace IndustrialPark;
 
-public sealed class JspRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, IGpuResourceOwner
+public sealed class JspRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, IGpuResourceOwner, ISetupableAdapter
 {
     private readonly AssetJSP jsp;
     private GpuResourceRegistry gpuResources;
@@ -160,7 +160,7 @@ public sealed class CamRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
     }
 }
 
-public sealed class WireRenderAdapter : AssetRenderAdapterBase, IGpuResourceOwner
+public sealed class WireRenderAdapter : AssetRenderAdapterBase, IGpuResourceOwner, ISetupableAdapter
 {
     private readonly AssetWIRE wire;
     private GpuResourceRegistry gpuResources;
@@ -216,7 +216,7 @@ public sealed class WireRenderAdapter : AssetRenderAdapterBase, IGpuResourceOwne
     public override float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => GetDistanceFrom(cameraPosition);
 }
 
-public sealed class SplnRenderAdapter : AssetRenderAdapterBase, IGpuResourceOwner
+public sealed class SplnRenderAdapter : AssetRenderAdapterBase, IGpuResourceOwner, ISetupableAdapter
 {
     private readonly AssetSPLN spln;
     private GpuResourceRegistry gpuResources;

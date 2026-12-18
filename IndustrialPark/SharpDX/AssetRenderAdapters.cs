@@ -77,11 +77,18 @@ public interface IModelResourceAdapter
         ResolveExportableModl(renderer);
 }
 
+public interface ISetupableAdapter
+{
+    void Setup(SharpRenderer renderer);
+}
+
 public interface IAssetAdapterFactory
 {
     IAssetRenderAdapter CreateRenderAdapter(Asset asset, AssetRenderer assetRenderer, IArchiveContext archiveContext);
     IAssetPickAdapter CreatePickAdapter(Asset asset, IAssetRenderAdapter renderAdapter);
     IModelResourceAdapter CreateModelAdapter(Asset asset);
+    IModelResourceAdapter CreateModelAdapter(Asset asset, AssetRenderer assetRenderer) =>
+        CreateModelAdapter(asset);
     Action<SharpRenderer> CreateSetupAction(Asset asset);
     ISceneDescriptor CreateSceneDescriptor(Asset asset) => null;
 
@@ -93,6 +100,9 @@ public interface IAssetAdapterFactory
 
     IModelResourceAdapter CreateModelAdapter(AssetHost host) =>
         host != null && !host.IsEvilHopBacked ? CreateModelAdapter(host.LegacyAsset) : null;
+
+    IModelResourceAdapter CreateModelAdapter(AssetHost host, AssetRenderer assetRenderer) =>
+        CreateModelAdapter(host);
 
     Action<SharpRenderer> CreateSetupAction(AssetHost host) =>
         host != null && !host.IsEvilHopBacked ? CreateSetupAction(host.LegacyAsset) : null;
@@ -183,20 +193,26 @@ public sealed class DefaultAssetAdapterFactory : IAssetAdapterFactory
     }
 
     public IModelResourceAdapter CreateModelAdapter(Asset asset) =>
+        CreateModelAdapter(asset, assetRenderer: null);
+
+    public IModelResourceAdapter CreateModelAdapter(Asset asset, AssetRenderer assetRenderer) =>
         asset switch
         {
-            AssetMODL modl => new ModlModelResourceAdapter(modl),
+            AssetMODL modl => new ModlModelResourceAdapter(modl, assetRenderer?.GpuResources),
             AssetMINF minf => new MinfModelResourceAdapter(minf),
             _ => null
         };
 
-    public IModelResourceAdapter CreateModelAdapter(AssetHost host)
+    public IModelResourceAdapter CreateModelAdapter(AssetHost host) =>
+        CreateModelAdapter(host, assetRenderer: null);
+
+    public IModelResourceAdapter CreateModelAdapter(AssetHost host, AssetRenderer assetRenderer)
     {
         if (host == null)
             return null;
 
         if (!host.IsEvilHopBacked)
-            return CreateModelAdapter(host.LegacyAsset);
+            return CreateModelAdapter(host.LegacyAsset, assetRenderer);
 
         return host.EvilHopAsset switch
         {
