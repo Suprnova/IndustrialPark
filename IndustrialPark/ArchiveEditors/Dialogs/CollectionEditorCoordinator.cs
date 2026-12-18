@@ -1,6 +1,7 @@
 using EvilHop.Assets;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Serialization;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -14,6 +15,17 @@ namespace IndustrialPark.ArchiveEditors
         public static string GetFormTitle(Type type)
         {
             ArgumentNullException.ThrowIfNull(type);
+            if (type == typeof(AssetIdWrapper))
+                return "Asset ID Collection Editor";
+            if (type == typeof(Vector3Wrapper))
+                return "Vector3 Collection Editor";
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(PrimitiveValueWrapper<>))
+            {
+                Type innerType = type.GetGenericArguments()[0];
+                string innerName = innerType.ToString().Replace("System.", "").Replace("IndustrialPark.", "");
+                return innerName + " Collection Editor";
+            }
+
             var result = type.ToString().Replace("IndustrialPark.", "");
             if (result == "AssetIdWrapper")
                 result = "Asset ID";
@@ -175,7 +187,9 @@ namespace IndustrialPark.ArchiveEditors
         public static Func<object> CreateItemFactory(
             Type type,
             GameVersion game,
-            Func<Type, IEnumerable, (object selected, bool ok)> enumChooser = null)
+            Func<Type, IEnumerable, (object selected, bool ok)> enumChooser = null,
+            Platform? platform = null,
+            IEnumerable existingItems = null)
         {
             ArgumentNullException.ThrowIfNull(type);
 
@@ -234,7 +248,60 @@ namespace IndustrialPark.ArchiveEditors
                 };
             }
 
+            if (type == typeof(SoundInfoAsset.SoundHeader))
+            {
+                Platform? resolvedPlatform = platform ?? InferSoundHeaderPlatform(existingItems);
+                return () =>
+                {
+                    if (resolvedPlatform.HasValue && TryCreateEvilHopSoundHeader(resolvedPlatform.Value, out var header))
+                        return header;
+
+                    if (enumChooser == null)
+                        return null;
+
+                    Platform[] allowedPlatforms = [Platform.GameCube, Platform.Xbox, Platform.PlayStation2];
+                    var (selected, ok) = enumChooser(typeof(Platform), allowedPlatforms);
+                    return ok ? CreateEvilHopSoundHeader((Platform)selected) : null;
+                };
+            }
+
             return () => CreateDefaultItem(type, game);
+        }
+
+        internal static Platform? InferSoundHeaderPlatform(IEnumerable existingItems)
+        {
+            if (existingItems == null)
+                return null;
+
+            foreach (object item in existingItems)
+            {
+                object unwrapped = UnwrapItemIfNeeded(item);
+                if (unwrapped is SoundInfoAsset.DspHeader)
+                    return Platform.GameCube;
+                if (unwrapped is SoundInfoAsset.WaveHeader)
+                    return Platform.Xbox;
+                if (unwrapped is SoundInfoAsset.VagHeader)
+                    return Platform.PlayStation2;
+            }
+
+            return null;
+        }
+
+        public static SoundInfoAsset.SoundHeader CreateEvilHopSoundHeader(Platform platform) =>
+            TryCreateEvilHopSoundHeader(platform, out var header)
+                ? header
+                : throw new ArgumentException($"Unsupported SoundHeader platform: {platform}", nameof(platform));
+
+        private static bool TryCreateEvilHopSoundHeader(Platform platform, out SoundInfoAsset.SoundHeader header)
+        {
+            header = platform switch
+            {
+                Platform.GameCube => new SoundInfoAsset.DspHeader(),
+                Platform.Xbox => new SoundInfoAsset.WaveHeader(),
+                Platform.PlayStation2 => new SoundInfoAsset.VagHeader(),
+                _ => null
+            };
+            return header != null;
         }
 
         public static List<ShrapnelAsset.FragmentKind> GetValidEvilHopShrapnelKinds(GameVersion game)
@@ -346,17 +413,37 @@ namespace IndustrialPark.ArchiveEditors
             return result;
         }
 
+        private static readonly JsonSerializerSettings ClipboardJsonSettings = new()
+        {
+            ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
+            TypeNameHandling = TypeNameHandling.Auto,
+            SerializationBinder = AllowlistedClipboardSerializationBinder.Instance,
+            ContractResolver = EvilHopClipboardContractResolver.Instance
+        };
+
         public static string SerializeItemsForClipboard(Type type, IEnumerable<object> selectedItems)
         {
+            ArgumentNullException.ThrowIfNull(type);
             bool isGenericAssetData = typeof(GenericAssetDataContainer).IsAssignableFrom(type);
-            object[] items = isGenericAssetData
-                ? selectedItems.Select(x => ((GenericAssetDataContainer)UnwrapItemIfNeeded(x)).Serialize(Endianness.Little)).ToArray()
-                : selectedItems.Select(UnwrapItemIfNeeded).ToArray();
-            return JsonConvert.SerializeObject(items);
+            if (isGenericAssetData)
+            {
+                object[] items = selectedItems
+                    .Select(x => (object)((GenericAssetDataContainer)UnwrapItemIfNeeded(x)).Serialize(Endianness.Little))
+                    .ToArray();
+                return JsonConvert.SerializeObject(items);
+            }
+
+            List<object> unwrappedItems = selectedItems.Select(UnwrapItemIfNeeded).ToList();
+            Array typedItems = Array.CreateInstance(type, unwrappedItems.Count);
+            for (int i = 0; i < unwrappedItems.Count; i++)
+                typedItems.SetValue(unwrappedItems[i], i);
+
+            return JsonConvert.SerializeObject(typedItems, type.MakeArrayType(), ClipboardJsonSettings);
         }
 
         public static List<object> DeserializeItemsFromClipboard(Type type, GameVersion game, string clipboardText)
         {
+            ArgumentNullException.ThrowIfNull(type);
             bool isGenericAssetData = typeof(GenericAssetDataContainer).IsAssignableFrom(type);
             var pastedItems = new List<object>();
             if (isGenericAssetData)
@@ -369,13 +456,85 @@ namespace IndustrialPark.ArchiveEditors
             }
             else
             {
-                var clipboard = (IEnumerable)JsonConvert.DeserializeObject(clipboardText, typeof(IEnumerable<>).MakeGenericType(type));
+                var clipboard = (IEnumerable)JsonConvert.DeserializeObject(
+                    clipboardText,
+                    typeof(IEnumerable<>).MakeGenericType(type),
+                    ClipboardJsonSettings);
                 if (clipboard == null)
                     throw new InvalidOperationException("Clipboard does not contain valid items.");
                 foreach (var item in clipboard)
                     pastedItems.Add(item);
             }
             return pastedItems;
+        }
+
+        private sealed class EvilHopClipboardContractResolver : DefaultContractResolver
+        {
+            public static readonly EvilHopClipboardContractResolver Instance = new();
+
+            protected override JsonProperty CreateProperty(MemberInfo member, MemberSerialization memberSerialization)
+            {
+                JsonProperty property = base.CreateProperty(member, memberSerialization);
+                if (string.Equals(property.PropertyName, "Physical", StringComparison.Ordinal) &&
+                    AssetTypeDescriptionProvider.IsEvilHopType(member.DeclaringType))
+                {
+                    property.Ignored = true;
+                    property.ShouldSerialize = static _ => false;
+                }
+                return property;
+            }
+        }
+
+        private sealed class AllowlistedClipboardSerializationBinder : ISerializationBinder
+        {
+            public static readonly AllowlistedClipboardSerializationBinder Instance = new();
+
+            private static readonly Type[] AllowedTypes =
+            [
+                typeof(UIMotionCommand.Move),
+                typeof(UIMotionCommand.Scale),
+                typeof(UIMotionCommand.Rotate),
+                typeof(UIMotionCommand.Opacity),
+                typeof(UIMotionCommand.AbsoluteScale),
+                typeof(UIMotionCommand.Brightness),
+                typeof(UIMotionCommand.Color),
+                typeof(UIMotionCommand.UVScroll),
+                typeof(SoundInfoAsset.DspHeader),
+                typeof(SoundInfoAsset.WaveHeader),
+                typeof(SoundInfoAsset.VagHeader)
+            ];
+
+            private static readonly Dictionary<string, Type> AllowedByFullName =
+                AllowedTypes.ToDictionary(t => t.FullName!, StringComparer.Ordinal);
+
+            public Type BindToType(string assemblyName, string typeName)
+            {
+                if (!string.IsNullOrWhiteSpace(typeName) && AllowedByFullName.TryGetValue(typeName, out Type allowed))
+                {
+                    if (string.IsNullOrWhiteSpace(assemblyName) ||
+                        string.Equals(assemblyName, allowed.Assembly.GetName().Name, StringComparison.Ordinal) ||
+                        string.Equals(assemblyName, allowed.Assembly.FullName, StringComparison.Ordinal))
+                    {
+                        return allowed;
+                    }
+                }
+
+                throw new JsonSerializationException($"Type '{typeName}' is not allowed in collection editor clipboard data.");
+            }
+
+            public void BindToName(Type serializedType, out string assemblyName, out string typeName)
+            {
+                if (serializedType != null &&
+                    serializedType.FullName != null &&
+                    AllowedByFullName.ContainsKey(serializedType.FullName))
+                {
+                    assemblyName = serializedType.Assembly.GetName().Name;
+                    typeName = serializedType.FullName;
+                    return;
+                }
+
+                throw new JsonSerializationException($"Type '{serializedType?.FullName}' is not allowed for polymorphic clipboard serialization.");
+            }
         }
 
         private static object CreatePastedInstance(Type type, GameVersion game, byte[] item)

@@ -566,6 +566,73 @@ public static class AssetMetadataRegistration
             nameof(EvilHop.Assets.AnimationTableAsset.States),
             CreateCollectionOverride("Animation Table", new AssetPropertyCollectionOptionsAttribute(allowCopy: false)));
 
+        // Fixed-length EvilHop ImmutableArray<T> properties: disallow add/remove/copy so setters never reject resized arrays
+        var fixedLengthArrayOptions = new AssetPropertyCollectionOptionsAttribute(allowAdd: false, allowRemove: false, allowCopy: false);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.AttackTableAsset.State),
+            nameof(EvilHop.Assets.AttackTableAsset.State.HitBones),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.AttackTableAsset.State),
+            nameof(EvilHop.Assets.AttackTableAsset.State.EffectBonesOutside),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.AttackTableAsset.State),
+            nameof(EvilHop.Assets.AttackTableAsset.State.EffectBonesInside),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.TaskBoxDynamicAsset),
+            nameof(EvilHop.Assets.TaskBoxDynamicAsset.Stages),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.AnimationListAsset),
+            nameof(EvilHop.Assets.AnimationListAsset.Ids),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.AnimationListAsset),
+            nameof(EvilHop.Assets.AnimationListAsset.HasPhysics),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.CutsceneManagerAsset),
+            nameof(EvilHop.Assets.CutsceneManagerAsset.EmitterCues),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.PlatformMotion.Springboard),
+            nameof(EvilHop.Assets.PlatformMotion.Springboard.JumpHeights),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.SurfaceAsset),
+            nameof(EvilHop.Assets.SurfaceAsset.TextureAnims),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.SurfaceAsset),
+            nameof(EvilHop.Assets.SurfaceAsset.Uvfxs),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IAnimationListAsset),
+            nameof(EvilHop.Assets.Physical.IAnimationListAsset.StateHashes),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IRingControlDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IRingControlDynamicAsset.Sounds),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ISurfaceAsset),
+            nameof(EvilHop.Assets.Physical.ISurfaceAsset.HitDecals),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Link),
+            nameof(EvilHop.Assets.Link.Params),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.ScriptAsset.ScriptEvent),
+            nameof(EvilHop.Assets.ScriptAsset.ScriptEvent.Param),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.ProgressScriptAsset.ProgressEvent),
+            nameof(EvilHop.Assets.ProgressScriptAsset.ProgressEvent.Param),
+            CreateCollectionOverride(null, fixedLengthArrayOptions));
+
         // Explicit per-interface Physical overrides for structural field classification edge cases
         var explicitPhysicalVisible = new PropertyMetadataOverride { IsBrowsable = true };
         var explicitPhysicalHidden = new PropertyMetadataOverride { IsBrowsable = false };
