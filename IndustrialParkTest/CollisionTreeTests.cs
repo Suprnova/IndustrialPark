@@ -2,8 +2,10 @@ using IndustrialPark.Assets;
 using IndustrialPark.Models;
 using RenderWareFile;
 using RenderWareFile.Sections;
+using SharpDX;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Xunit;
@@ -431,5 +433,750 @@ public class CollisionTreeTests
         Assert.True((result.triangles[0].flags & ClumpCollBSPTriangleFlags.kCLUMPCOLL_HASNEXT) != 0);
         Assert.True((result.triangles[1].flags & ClumpCollBSPTriangleFlags.kCLUMPCOLL_HASNEXT) != 0);
         Assert.True((result.triangles[2].flags & ClumpCollBSPTriangleFlags.kCLUMPCOLL_HASNEXT) == 0);
+    }
+
+    private static (Vertex3[] vertices, Triangle[] triangles) CreateRegularGridMesh(int cellsPerSide)
+    {
+        int vertsPerSide = cellsPerSide + 1;
+        var vertices = new Vertex3[vertsPerSide * vertsPerSide];
+        for (int z = 0; z < vertsPerSide; z++)
+        {
+            for (int x = 0; x < vertsPerSide; x++)
+            {
+                float y = (float)(Math.Sin(x * 0.25) * Math.Cos(z * 0.25) * 2.0);
+                vertices[z * vertsPerSide + x] = new Vertex3(x * 2f, y, z * 2f);
+            }
+        }
+
+        var triangles = new Triangle[cellsPerSide * cellsPerSide * 2];
+        int t = 0;
+        for (int z = 0; z < cellsPerSide; z++)
+        {
+            for (int x = 0; x < cellsPerSide; x++)
+            {
+                ushort v00 = (ushort)(z * vertsPerSide + x);
+                ushort v10 = (ushort)(v00 + 1);
+                ushort v01 = (ushort)(v00 + vertsPerSide);
+                ushort v11 = (ushort)(v01 + 1);
+                triangles[t++] = new Triangle(0, v00, v10, v01);
+                triangles[t++] = new Triangle(0, v10, v11, v01);
+            }
+        }
+
+        return (vertices, triangles);
+    }
+
+    private static Clump_0010 CreateJspClump(Vertex3[] vertices, Triangle[] triangles)
+    {
+        int[] indices = triangles.SelectMany(t => new int[] { t.vertex1, t.vertex2, t.vertex3 }).ToArray();
+        var binMesh = new BinMeshPLG_050E
+        {
+            binMeshHeaderFlags = BinMeshHeaderFlags.TriangleList,
+            numMeshes = 1,
+            totalIndexCount = indices.Length,
+            binMeshList =
+            [
+                new BinMesh
+                {
+                    materialIndex = 0,
+                    indexCount = indices.Length,
+                    vertexIndices = indices,
+                }
+            ]
+        };
+
+        var geometry = CreateGeometry(vertices, triangles, binMesh);
+        return CreateClump([geometry], [AtomicFlags.Render | AtomicFlags.CollisionTest]);
+    }
+
+    private static (Vertex3[] vertices, Triangle[] triangles) CreateMidpointSplitFallbackMesh(int count = 260)
+    {
+        var vertices = new Vertex3[]
+        {
+            new(0f, 0f, 0f),
+            new(1f, 0f, 0f),
+            new(0f, 1f, 0f),
+        };
+        var triangles = Enumerable.Range(0, count).Select(_ => new Triangle(0, 0, 1, 2)).ToArray();
+        return (vertices, triangles);
+    }
+
+    private sealed class ReferenceFullScanCollis31 : Collis_Shared
+    {
+        private RpCollBSPBranchNode[] branchNodes;
+        private RpCollBSPLeafNode[] leafNodes;
+
+        private static void FullScanSetSortVertices(BuildData data)
+        {
+            for (int iVert = 0; iVert < data.numVertices; iVert++)
+                data.vertices[iVert].flags = 0;
+
+            for (int iPoly = 0; iPoly < data.numPolygons; iPoly++)
+            {
+                Triangle poly = data.polygons[data.polygonOffset + iPoly].poly;
+                data.vertices[poly.vertex2].flags++;
+                data.vertices[poly.vertex1].flags++;
+                data.vertices[poly.vertex3].flags++;
+            }
+
+            int iSort = 0;
+            for (int iVert = 0; iVert < data.numVertices; iVert++)
+            {
+                if (data.vertices[iVert].flags != 0)
+                    data.sortVerts[iSort++] = data.vertices[iVert];
+            }
+            data.numSortVerts = iSort;
+        }
+
+        protected override BuildSector BuildTreeGenerate(BuildData data)
+        {
+            int plane = 0;
+            float value = 0;
+
+            FullScanSetSortVertices(data);
+
+            if (data.bspDepth >= rpCOLLTREE_MAXDEPTH || data.numPolygons < rpCOLLTREE_MIN_POLYGONS_FOR_SPLIT || !FindDividingPlane(data, ref plane, ref value))
+            {
+                return new BuildPolySector((ushort)data.numPolygons, (ushort)data.polygonOffset);
+            }
+
+            data.bspDepth++;
+            SetClipCodes(data.numSortVerts, data.sortVerts, plane, value);
+            GetClipStats(data, plane, value, out ClipStats stats);
+            SortPolygons(data);
+
+            BuildPlaneSector planeSector = new BuildPlaneSector(plane, stats.leftValue, stats.rightValue);
+
+            BuildData subdata = data.Clone();
+            subdata.numPolygons = stats.nLeft;
+            SETCOORD(ref subdata.bbox.Maximum, plane, stats.leftValue);
+            planeSector.leftSubTree = BuildTreeGenerate(subdata);
+
+            subdata = data.Clone();
+            subdata.numPolygons = stats.nRight;
+            subdata.polygonOffset = data.polygonOffset + stats.nLeft;
+            SETCOORD(ref subdata.bbox.Minimum, plane, stats.rightValue);
+            planeSector.rightSubTree = BuildTreeGenerate(subdata);
+
+            return planeSector;
+        }
+
+        public CollisionPLG_011D_Pre36001 Build(Vertex3[] vertices, Triangle[] triangles)
+        {
+            BuildData data = new BuildData(vertices.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray(), triangles);
+            BuildSector tree = BuildTreeGenerate(data);
+
+            leafNodes = new RpCollBSPLeafNode[BuildTreeCountLeafNodes(tree)];
+            branchNodes = new RpCollBSPBranchNode[leafNodes.Length - 1];
+
+            int iBranch = 0;
+            int iLeaf = 0;
+            int numTotalPolygons = 0;
+            ConvertNode(tree, ref iBranch, ref iLeaf, ref numTotalPolygons);
+
+            int[] triangleMap = new int[triangles.Length];
+            for (int iTri = 0; iTri < triangles.Length; iTri++)
+                triangleMap[iTri] = data.polygons[iTri].origIndex;
+
+            return new CollisionPLG_011D_Pre36001(branchNodes, leafNodes, triangleMap);
+        }
+
+        private ushort ConvertNode(BuildSector sector, ref int iBranch, ref int iLeaf, ref int numTotalPolygons)
+        {
+            if (sector.type < 0)
+            {
+                BuildPolySector polySector = (BuildPolySector)sector;
+                ref RpCollBSPLeafNode node = ref leafNodes[iLeaf];
+                node.numPolygons = polySector.numPolygons;
+                node.firstPolygon = polySector.iFirstPolygon;
+                numTotalPolygons += node.numPolygons;
+                return (ushort)iLeaf++;
+            }
+
+            BuildPlaneSector planeSector = (BuildPlaneSector)sector;
+            ref RpCollBSPBranchNode branch = ref branchNodes[iBranch];
+            branch.type = (SectorAxis)planeSector.type;
+            branch.leftValue = planeSector.leftValue;
+            branch.rightValue = planeSector.rightValue;
+            branch.leftType = (planeSector.leftSubTree.type < 0) ? SectorType.rpCOLLBSP_LEAF_NODE : SectorType.rpCOLLBSP_BRANCH_NODE;
+            branch.rightType = (planeSector.rightSubTree.type < 0) ? SectorType.rpCOLLBSP_LEAF_NODE : SectorType.rpCOLLBSP_BRANCH_NODE;
+
+            ushort currentIndex = (ushort)iBranch++;
+            branch.leftNode = ConvertNode(planeSector.leftSubTree, ref iBranch, ref iLeaf, ref numTotalPolygons);
+            branch.rightNode = ConvertNode(planeSector.rightSubTree, ref iBranch, ref iLeaf, ref numTotalPolygons);
+            return currentIndex;
+        }
+    }
+
+    private sealed class ReferenceFullScanCollis36 : Collis_Shared
+    {
+        private const int rpCOLLSECTOR_CONTENTS_MAXCOUNT = 0xef;
+        private const int rpCOLLSECTOR_CONTENTS_SPLIT = 0xff;
+        private const int rpCOLLSECTOR_TYPE_NEG = 0x1;
+
+        private static void FullScanSetSortVertices(BuildData data)
+        {
+            for (int iVert = 0; iVert < data.numVertices; iVert++)
+                data.vertices[iVert].flags = 0;
+
+            for (int iPoly = 0; iPoly < data.numPolygons; iPoly++)
+            {
+                Triangle poly = data.polygons[data.polygonOffset + iPoly].poly;
+                data.vertices[poly.vertex2].flags++;
+                data.vertices[poly.vertex1].flags++;
+                data.vertices[poly.vertex3].flags++;
+            }
+
+            int iSort = 0;
+            for (int iVert = 0; iVert < data.numVertices; iVert++)
+            {
+                if (data.vertices[iVert].flags != 0)
+                    data.sortVerts[iSort++] = data.vertices[iVert];
+            }
+            data.numSortVerts = iSort;
+        }
+
+        protected override BuildSector BuildTreeGenerate(BuildData data)
+        {
+            int plane = 0;
+            float value = 0;
+            ClipStats stats;
+
+            if (data.numPolygons < rpCOLLTREE_MIN_POLYGONS_FOR_SPLIT)
+            {
+                return new BuildPolySector((ushort)data.numPolygons, (ushort)data.polygonOffset);
+            }
+            else if (data.bspDepth < rpCOLLTREE_MAXDEPTH)
+            {
+                FullScanSetSortVertices(data);
+
+                if (FindDividingPlane(data, ref plane, ref value))
+                {
+                    SetClipCodes(data.numSortVerts, data.sortVerts, plane, value);
+                    GetClipStats(data, plane, value, out stats);
+                    SortPolygons(data);
+                }
+                else if (data.numPolygons <= rpCOLLSECTOR_CONTENTS_MAXCOUNT)
+                {
+                    return new BuildPolySector((ushort)data.numPolygons, (ushort)data.polygonOffset);
+                }
+                else
+                {
+                    plane = 0;
+                    stats = new ClipStats
+                    {
+                        leftValue = data.bbox.Maximum.X,
+                        rightValue = data.bbox.Minimum.X,
+                        nLeft = data.numPolygons >> 1,
+                        nRight = data.numPolygons - (data.numPolygons >> 1),
+                    };
+                }
+            }
+            else if (data.numPolygons <= rpCOLLSECTOR_CONTENTS_MAXCOUNT)
+            {
+                return new BuildPolySector((ushort)data.numPolygons, (ushort)data.polygonOffset);
+            }
+            else
+            {
+                throw new Exception("Max tree depth reached with too many triangles remaining for a leaf node.");
+            }
+
+            data.bspDepth++;
+            BuildPlaneSector planeSector = new BuildPlaneSector(plane, stats.leftValue, stats.rightValue);
+
+            BuildData subdata = data.Clone();
+            subdata.numPolygons = stats.nLeft;
+            SETCOORD(ref subdata.bbox.Maximum, plane, stats.leftValue);
+            planeSector.leftSubTree = BuildTreeGenerate(subdata);
+
+            subdata = data.Clone();
+            subdata.numPolygons = stats.nRight;
+            subdata.polygonOffset = data.polygonOffset + stats.nLeft;
+            SETCOORD(ref subdata.bbox.Minimum, plane, stats.rightValue);
+            planeSector.rightSubTree = BuildTreeGenerate(subdata);
+
+            return planeSector;
+        }
+
+        public ColTreeStruct_0001 Build(Vertex3[] vertices, Triangle[] triangles)
+        {
+            BuildData buildData = new BuildData(vertices.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray(), (Triangle[])triangles.Clone());
+            BuildSector rootSector = BuildTreeGenerate(buildData);
+
+            int numSplits = BuildTreeCountLeafNodes(rootSector) - 1;
+            ushort[] map = new ushort[buildData.numPolygons];
+            for (int iTri = 0; iTri < buildData.numPolygons; iTri++)
+                map[iTri] = (ushort)buildData.polygons[iTri].origIndex;
+
+            Split[] splits = new Split[numSplits];
+            for (int i = 0; i < numSplits; i++)
+                splits[i] = new Split { negativeSector = new Sector(), positiveSector = new Sector() };
+
+            if (rootSector.type >= 0)
+            {
+                int iSplit = 0;
+                void ProcessSector(BuildSector sector, Sector reff = null)
+                {
+                    Split split = splits[iSplit];
+                    BuildPlaneSector planeSector = (BuildPlaneSector)sector;
+                    if (reff != null)
+                        reff.referenceIndex = (ushort)iSplit;
+                    iSplit++;
+
+                    split.positiveSector.type = (SectorAxis)(byte)planeSector.type;
+                    split.negativeSector.type = (SectorAxis)(byte)(planeSector.type | rpCOLLSECTOR_TYPE_NEG);
+                    split.negativeSector.splitPosition = planeSector.leftValue;
+                    split.positiveSector.splitPosition = planeSector.rightValue;
+
+                    if (planeSector.rightSubTree.type < 0)
+                    {
+                        BuildPolySector polySector = (BuildPolySector)planeSector.rightSubTree;
+                        split.positiveSector.triangleAmount = (byte)polySector.numPolygons;
+                        split.positiveSector.referenceIndex = polySector.iFirstPolygon;
+                    }
+                    else
+                    {
+                        split.positiveSector.triangleAmount = rpCOLLSECTOR_CONTENTS_SPLIT;
+                        ProcessSector(planeSector.rightSubTree, split.positiveSector);
+                    }
+
+                    if (planeSector.leftSubTree.type < 0)
+                    {
+                        BuildPolySector polySector = (BuildPolySector)planeSector.leftSubTree;
+                        split.negativeSector.triangleAmount = (byte)polySector.numPolygons;
+                        split.negativeSector.referenceIndex = polySector.iFirstPolygon;
+                    }
+                    else
+                    {
+                        split.negativeSector.triangleAmount = rpCOLLSECTOR_CONTENTS_SPLIT;
+                        ProcessSector(planeSector.leftSubTree, split.negativeSector);
+                    }
+                }
+                ProcessSector(rootSector);
+            }
+
+            return new ColTreeStruct_0001
+            {
+                useMap = 1,
+                boxMaximum = new Vertex3(buildData.bbox.Maximum.X, buildData.bbox.Maximum.Y, buildData.bbox.Maximum.Z),
+                boxMinimum = new Vertex3(buildData.bbox.Minimum.X, buildData.bbox.Minimum.Y, buildData.bbox.Minimum.Z),
+                numTriangles = (ushort)buildData.numPolygons,
+                numSplits = (ushort)numSplits,
+                splitArray = splits,
+                triangleArray = map,
+            };
+        }
+    }
+
+    private sealed class ReferenceFullScanJspBuilder : Collis_Shared
+    {
+        public ReferenceFullScanJspBuilder() : base(minPolygonsForSplit: 5) { }
+
+        private static void FullScanSetSortVertices(BuildData data)
+        {
+            for (int iVert = 0; iVert < data.numVertices; iVert++)
+                data.vertices[iVert].flags = 0;
+
+            for (int iPoly = 0; iPoly < data.numPolygons; iPoly++)
+            {
+                Triangle poly = data.polygons[data.polygonOffset + iPoly].poly;
+                data.vertices[poly.vertex2].flags++;
+                data.vertices[poly.vertex1].flags++;
+                data.vertices[poly.vertex3].flags++;
+            }
+
+            int iSort = 0;
+            for (int iVert = 0; iVert < data.numVertices; iVert++)
+            {
+                if (data.vertices[iVert].flags != 0)
+                    data.sortVerts[iSort++] = data.vertices[iVert];
+            }
+            data.numSortVerts = iSort;
+        }
+
+        protected override BuildSector BuildTreeGenerate(BuildData data)
+        {
+            int plane = 0;
+            float value = 0;
+
+            FullScanSetSortVertices(data);
+
+            if (data.bspDepth >= rpCOLLTREE_MAXDEPTH || data.numPolygons < rpCOLLTREE_MIN_POLYGONS_FOR_SPLIT || !FindDividingPlane(data, ref plane, ref value))
+            {
+                return new BuildPolySector((ushort)data.numPolygons, (ushort)data.polygonOffset);
+            }
+
+            data.bspDepth++;
+            SetClipCodes(data.numSortVerts, data.sortVerts, plane, value);
+            GetClipStats(data, plane, value, out ClipStats stats);
+            SortPolygons(data);
+
+            BuildPlaneSector planeSector = new BuildPlaneSector(plane, stats.leftValue, stats.rightValue);
+
+            BuildData subdata = data.Clone();
+            subdata.numPolygons = stats.nLeft;
+            SETCOORD(ref subdata.bbox.Maximum, plane, stats.leftValue);
+            planeSector.leftSubTree = BuildTreeGenerate(subdata);
+
+            subdata = data.Clone();
+            subdata.numPolygons = stats.nRight;
+            subdata.polygonOffset = data.polygonOffset + stats.nLeft;
+            SETCOORD(ref subdata.bbox.Minimum, plane, stats.rightValue);
+            planeSector.rightSubTree = BuildTreeGenerate(subdata);
+
+            return planeSector;
+        }
+
+        public (xClumpCollBSPBranchNode[] branchNodes, xClumpCollBSPTriangle[] triangles) Build(Vertex3[] vertices, Triangle[] triangles)
+        {
+            BuildData data = new BuildData(vertices.Select(v => new Vector3(v.X, v.Y, v.Z)).ToArray(), triangles);
+            BuildSector tree = BuildTreeGenerate(data);
+
+            var branchNodes = new xClumpCollBSPBranchNode[BuildTreeCountLeafNodes(tree) - 1];
+            var outTris = new xClumpCollBSPTriangle[triangles.Length];
+            var srcTris = new xClumpCollBSPTriangle[triangles.Length];
+            for (int i = 0; i < triangles.Length; i++)
+            {
+                srcTris[i] = new xClumpCollBSPTriangle
+                {
+                    atomIndex = 0,
+                    matIndex = 0,
+                    meshVertIndex = (ushort)(i * 3),
+                    rawIdx = i * 3,
+                    flags = ClumpCollBSPTriangleFlags.kCLUMPCOLL_HASNEXT | ClumpCollBSPTriangleFlags.kCLUMPCOLL_ISVISIBLE | ClumpCollBSPTriangleFlags.kCLUMPCOLL_ISSOLID,
+                };
+            }
+
+            ushort[] triangleMap = new ushort[triangles.Length];
+            for (int i = 0; i < triangles.Length; i++)
+                triangleMap[i] = (ushort)data.polygons[i].origIndex;
+
+            int iBranch = 0;
+            int numTotalPolygons = 0;
+            ushort ConvertNode(BuildSector sector)
+            {
+                if (sector.type < 0)
+                {
+                    BuildPolySector polySector = (BuildPolySector)sector;
+                    int last = polySector.iFirstPolygon + polySector.numPolygons;
+                    for (int i = polySector.iFirstPolygon; i < last; i++)
+                    {
+                        outTris[i] = srcTris[triangleMap[i]];
+                        if (i == last - 1)
+                            outTris[i].flags &= ~ClumpCollBSPTriangleFlags.kCLUMPCOLL_HASNEXT;
+                    }
+                    int triIndex = numTotalPolygons;
+                    numTotalPolygons += polySector.numPolygons;
+                    return (ushort)triIndex;
+                }
+
+                BuildPlaneSector planeSector = (BuildPlaneSector)sector;
+                ref xClumpCollBSPBranchNode branch = ref branchNodes[iBranch];
+                branch.LeftAxis = planeSector.type switch { 0 => ClumpAxis.X, 4 => ClumpAxis.Y, 8 => ClumpAxis.Z, _ => ClumpAxis.Unknown };
+                branch.RightAxis = branch.LeftAxis;
+                branch.LeftValue = planeSector.leftValue;
+                branch.RightValue = planeSector.rightValue;
+                branch.LeftType = (planeSector.leftSubTree.type < 0) ? ClumpCollType.Leaf : ClumpCollType.Branch;
+                branch.RightType = (planeSector.rightSubTree.type < 0) ? ClumpCollType.Leaf : ClumpCollType.Branch;
+                ushort currentIndex = (ushort)iBranch++;
+                branch.LeftIndex = ConvertNode(planeSector.leftSubTree);
+                branch.RightIndex = ConvertNode(planeSector.rightSubTree);
+                return currentIndex;
+            }
+
+            ConvertNode(tree);
+            return (branchNodes, outTris);
+        }
+    }
+
+    private sealed class VisitStampTestHarness : Collis_Shared
+    {
+        public (int[] leftSortVerts, int[] rightSortVerts, int stampAfter) TestSiblingCloneStampIsolation()
+        {
+            var vertices = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0),
+                new Vector3(10, 0, 0), new Vector3(11, 0, 0), new Vector3(10, 1, 0),
+            };
+            var triangles = new[]
+            {
+                new Triangle(0, 0, 1, 2),
+                new Triangle(0, 3, 4, 5),
+            };
+
+            var root = new BuildData(vertices, triangles);
+            SetSortVertices(root);
+
+            var left = root.Clone();
+            left.polygonOffset = 0;
+            left.numPolygons = 1;
+            SetSortVertices(left);
+            int[] leftIndices = left.sortVerts.Take(left.numSortVerts).Select(v => Array.IndexOf(root.vertices, v)).OrderBy(i => i).ToArray();
+
+            var right = root.Clone();
+            right.polygonOffset = 1;
+            right.numPolygons = 1;
+            SetSortVertices(right);
+            int[] rightIndices = right.sortVerts.Take(right.numSortVerts).Select(v => Array.IndexOf(root.vertices, v)).OrderBy(i => i).ToArray();
+
+            return (leftIndices, rightIndices, root.visitStampCounter.value);
+        }
+
+        public (int numSortVerts, int counterValue, int[] vertexStamps) TestStampWraparoundReset()
+        {
+            var vertices = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0),
+                new Vector3(5, 0, 0), new Vector3(6, 0, 0),
+            };
+            var triangles = new[]
+            {
+                new Triangle(0, 0, 1, 2),
+            };
+
+            var data = new BuildData(vertices, triangles);
+            data.visitStampCounter.value = int.MaxValue;
+            for (int i = 0; i < data.numVertices; i++)
+                data.vertices[i].visitStamp = int.MaxValue;
+
+            SetSortVertices(data);
+
+            return (data.numSortVerts, data.visitStampCounter.value, data.vertices.Select(v => v.visitStamp).ToArray());
+        }
+    }
+
+    private static void AssertCollis31ExactParity(CollisionPLG_011D_Pre36001 expected, CollisionPLG_011D_Pre36001 actual)
+    {
+        Assert.Equal(expected.branchNodes.Length, actual.branchNodes.Length);
+        for (int i = 0; i < expected.branchNodes.Length; i++)
+        {
+            Assert.Equal(expected.branchNodes[i].type, actual.branchNodes[i].type);
+            Assert.Equal(expected.branchNodes[i].leftType, actual.branchNodes[i].leftType);
+            Assert.Equal(expected.branchNodes[i].rightType, actual.branchNodes[i].rightType);
+            Assert.Equal(expected.branchNodes[i].leftNode, actual.branchNodes[i].leftNode);
+            Assert.Equal(expected.branchNodes[i].rightNode, actual.branchNodes[i].rightNode);
+            Assert.Equal(expected.branchNodes[i].leftValue, actual.branchNodes[i].leftValue);
+            Assert.Equal(expected.branchNodes[i].rightValue, actual.branchNodes[i].rightValue);
+        }
+
+        Assert.Equal(expected.leafNodes.Length, actual.leafNodes.Length);
+        for (int i = 0; i < expected.leafNodes.Length; i++)
+        {
+            Assert.Equal(expected.leafNodes[i].firstPolygon, actual.leafNodes[i].firstPolygon);
+            Assert.Equal(expected.leafNodes[i].numPolygons, actual.leafNodes[i].numPolygons);
+        }
+
+        Assert.Equal(expected.triangleMap, actual.triangleMap);
+    }
+
+    private static void AssertCollis36ExactParity(ColTreeStruct_0001 expected, ColTreeStruct_0001 actual)
+    {
+        Assert.Equal(expected.useMap, actual.useMap);
+        Assert.Equal(expected.numTriangles, actual.numTriangles);
+        Assert.Equal(expected.numSplits, actual.numSplits);
+        Assert.Equal(expected.boxMinimum.X, actual.boxMinimum.X);
+        Assert.Equal(expected.boxMinimum.Y, actual.boxMinimum.Y);
+        Assert.Equal(expected.boxMinimum.Z, actual.boxMinimum.Z);
+        Assert.Equal(expected.boxMaximum.X, actual.boxMaximum.X);
+        Assert.Equal(expected.boxMaximum.Y, actual.boxMaximum.Y);
+        Assert.Equal(expected.boxMaximum.Z, actual.boxMaximum.Z);
+        Assert.Equal(expected.splitArray.Length, actual.splitArray.Length);
+
+        for (int i = 0; i < expected.splitArray.Length; i++)
+        {
+            Assert.Equal(expected.splitArray[i].negativeSector.type, actual.splitArray[i].negativeSector.type);
+            Assert.Equal(expected.splitArray[i].negativeSector.triangleAmount, actual.splitArray[i].negativeSector.triangleAmount);
+            Assert.Equal(expected.splitArray[i].negativeSector.referenceIndex, actual.splitArray[i].negativeSector.referenceIndex);
+            Assert.Equal(expected.splitArray[i].negativeSector.splitPosition, actual.splitArray[i].negativeSector.splitPosition);
+
+            Assert.Equal(expected.splitArray[i].positiveSector.type, actual.splitArray[i].positiveSector.type);
+            Assert.Equal(expected.splitArray[i].positiveSector.triangleAmount, actual.splitArray[i].positiveSector.triangleAmount);
+            Assert.Equal(expected.splitArray[i].positiveSector.referenceIndex, actual.splitArray[i].positiveSector.referenceIndex);
+            Assert.Equal(expected.splitArray[i].positiveSector.splitPosition, actual.splitArray[i].positiveSector.splitPosition);
+        }
+
+        Assert.Equal(expected.triangleArray, actual.triangleArray);
+    }
+
+    private static void AssertJspExactParity(
+        xClumpCollBSPBranchNode[] expectedBranches,
+        xClumpCollBSPTriangle[] expectedTriangles,
+        HI_Tags_BEEF01 actual)
+    {
+        Assert.Equal(expectedBranches.Length, actual.branchNodes.Length);
+        for (int i = 0; i < expectedBranches.Length; i++)
+        {
+            Assert.Equal(expectedBranches[i].LeftAxis, actual.branchNodes[i].LeftAxis);
+            Assert.Equal(expectedBranches[i].RightAxis, actual.branchNodes[i].RightAxis);
+            Assert.Equal(expectedBranches[i].LeftType, actual.branchNodes[i].LeftType);
+            Assert.Equal(expectedBranches[i].RightType, actual.branchNodes[i].RightType);
+            Assert.Equal(expectedBranches[i].LeftIndex, actual.branchNodes[i].LeftIndex);
+            Assert.Equal(expectedBranches[i].RightIndex, actual.branchNodes[i].RightIndex);
+            Assert.Equal(expectedBranches[i].LeftValue, actual.branchNodes[i].LeftValue);
+            Assert.Equal(expectedBranches[i].RightValue, actual.branchNodes[i].RightValue);
+        }
+
+        Assert.Equal(expectedTriangles.Length, actual.triangles.Length);
+        for (int i = 0; i < expectedTriangles.Length; i++)
+        {
+            Assert.Equal(expectedTriangles[i].rawIdx, actual.triangles[i].rawIdx);
+            Assert.Equal(expectedTriangles[i].meshVertIndex, actual.triangles[i].meshVertIndex);
+            Assert.Equal(expectedTriangles[i].matIndex, actual.triangles[i].matIndex);
+            Assert.Equal(expectedTriangles[i].atomIndex, actual.triangles[i].atomIndex);
+            Assert.Equal(expectedTriangles[i].flags, actual.triangles[i].flags);
+        }
+    }
+
+    [Fact]
+    public void CollisAllBuilders_ExactParity_MatchesFullScanAcrossGridSingleLeafDuplicatesAndFallback()
+    {
+        var cases = new (string name, Vertex3[] vertices, Triangle[] triangles)[]
+        {
+            ("RegularGrid16x16", CreateRegularGridMesh(16).vertices, CreateRegularGridMesh(16).triangles),
+            ("Grid24", CreateGridMesh(24).vertices, CreateGridMesh(24).triangles),
+            ("SingleLeaf3", CreateGridMesh(3).vertices, CreateGridMesh(3).triangles),
+            ("DuplicateTriangles", CreateDuplicateTriangleMesh().vertices, CreateDuplicateTriangleMesh().triangles),
+        };
+
+        foreach (var (_, vertices, triangles) in cases)
+        {
+            var expected31 = new ReferenceFullScanCollis31().Build(vertices, triangles);
+            var actual31 = new Collis_31().RpCollisionGeometryBuildData(CreateGeometry(vertices, (Triangle[])triangles.Clone()));
+            AssertCollis31ExactParity(expected31, actual31);
+
+            var expected36 = new ReferenceFullScanCollis36().Build(vertices, triangles);
+            var actual36 = GetColTreeStruct(new Collis_36().RpCollisionGeometryBuildData(CreateGeometry(vertices, (Triangle[])triangles.Clone()), sortTriangles: false));
+            AssertCollis36ExactParity(expected36, actual36);
+
+            var (expectedJspBranches, expectedJspTris) = new ReferenceFullScanJspBuilder().Build(vertices, triangles);
+            var actualJsp = new Collis_JSPINFO().HIJSPCollisionBuild(CreateJspClump(vertices, triangles));
+            AssertJspExactParity(expectedJspBranches, expectedJspTris, actualJsp);
+        }
+
+        // Collis_36 midpoint-split fallback (> 239 identical overlapping triangles)
+        var (fallbackVerts, fallbackTris) = CreateMidpointSplitFallbackMesh(260);
+        var expectedFallback36 = new ReferenceFullScanCollis36().Build(fallbackVerts, fallbackTris);
+        var actualFallback36 = GetColTreeStruct(new Collis_36().RpCollisionGeometryBuildData(CreateGeometry(fallbackVerts, (Triangle[])fallbackTris.Clone()), sortTriangles: false));
+        AssertCollis36ExactParity(expectedFallback36, actualFallback36);
+    }
+
+    [Fact]
+    public void CollisShared_VisitStamp_IsolatesSiblingClonesAndHandlesWraparound()
+    {
+        var harness = new VisitStampTestHarness();
+
+        var (leftSortVerts, rightSortVerts, stampAfter) = harness.TestSiblingCloneStampIsolation();
+        Assert.Equal([0, 1, 2], leftSortVerts);
+        Assert.Equal([3, 4, 5], rightSortVerts);
+        Assert.Equal(3, stampAfter);
+
+        var (numSortVerts, counterValue, vertexStamps) = harness.TestStampWraparoundReset();
+        Assert.Equal(3, numSortVerts);
+        Assert.Equal(1, counterValue);
+        Assert.Equal([1, 1, 1, 0, 0], vertexStamps);
+    }
+
+    [Fact]
+    public void CollisShared_LeafOnlyMeshes_SkipSetSortVertices()
+    {
+        var (vertices, triangles) = CreateGridMesh(3);
+
+        var c31 = new Collis_31();
+        c31.RpCollisionGeometryBuildData(CreateGeometry(vertices, (Triangle[])triangles.Clone()));
+        Assert.Equal(0, c31.SetSortVerticesCallCount);
+        Assert.Equal(0L, c31.SetSortVerticesVertexVisits);
+
+        var c36 = new Collis_36();
+        c36.RpCollisionGeometryBuildData(CreateGeometry(vertices, (Triangle[])triangles.Clone()));
+        Assert.Equal(0, c36.SetSortVerticesCallCount);
+        Assert.Equal(0L, c36.SetSortVerticesVertexVisits);
+
+        var cJsp = new Collis_JSPINFO();
+        cJsp.HIJSPCollisionBuild(CreateJspClump(vertices, triangles));
+        Assert.Equal(0, cJsp.SetSortVerticesCallCount);
+        Assert.Equal(0L, cJsp.SetSortVerticesVertexVisits);
+    }
+
+    [Fact]
+    public void CollisShared_SyntheticGrid_BoundsVertexVisitsBelowQuadratic()
+    {
+        var (vertices, triangles) = CreateRegularGridMesh(64);
+        long v = vertices.Length;
+        long p = triangles.Length;
+        long quadraticWork = p * v; // 34,611,200
+
+        var c31 = new Collis_31();
+        var r31 = c31.RpCollisionGeometryBuildData(CreateGeometry(vertices, (Triangle[])triangles.Clone()));
+        Assert.Equal(r31.branchNodes.Length, c31.SetSortVerticesCallCount);
+        Assert.True(c31.SetSortVerticesVertexVisits < quadraticWork / 20,
+            $"Expected Collis_31 vertex visits ({c31.SetSortVerticesVertexVisits}) to be well below O(P*V) ({quadraticWork}).");
+        Assert.True(c31.SetSortVerticesVertexVisits < c31.SetSortVerticesCallCount * v / 10,
+            $"Expected Collis_31 average visits per node ({c31.SetSortVerticesVertexVisits / Math.Max(1, c31.SetSortVerticesCallCount)}) to be well below V ({v}).");
+
+        var c36 = new Collis_36();
+        var r36 = GetColTreeStruct(c36.RpCollisionGeometryBuildData(CreateGeometry(vertices, (Triangle[])triangles.Clone()), sortTriangles: false));
+        Assert.Equal(r36.numSplits, c36.SetSortVerticesCallCount);
+        Assert.True(c36.SetSortVerticesVertexVisits < quadraticWork / 20,
+            $"Expected Collis_36 vertex visits ({c36.SetSortVerticesVertexVisits}) to be well below O(P*V) ({quadraticWork}).");
+        Assert.True(c36.SetSortVerticesVertexVisits < c36.SetSortVerticesCallCount * v / 10,
+            $"Expected Collis_36 average visits per node ({c36.SetSortVerticesVertexVisits / Math.Max(1, c36.SetSortVerticesCallCount)}) to be well below V ({v}).");
+
+        var cJsp = new Collis_JSPINFO();
+        var rJsp = cJsp.HIJSPCollisionBuild(CreateJspClump(vertices, triangles));
+        Assert.Equal(rJsp.branchNodes.Length, cJsp.SetSortVerticesCallCount);
+        Assert.True(cJsp.SetSortVerticesVertexVisits < quadraticWork / 20,
+            $"Expected Collis_JSPINFO vertex visits ({cJsp.SetSortVerticesVertexVisits}) to be well below O(P*V) ({quadraticWork}).");
+        Assert.True(cJsp.SetSortVerticesVertexVisits < cJsp.SetSortVerticesCallCount * v / 10,
+            $"Expected Collis_JSPINFO average visits per node ({cJsp.SetSortVerticesVertexVisits / Math.Max(1, cJsp.SetSortVerticesCallCount)}) to be well below V ({v}).");
+    }
+
+    [Fact(Explicit = true)]
+    [Trait("Category", "Benchmark")]
+    public void CollisShared_64x64Grid_HeadlessMicrobenchmark()
+    {
+        var (vertices, triangles) = CreateRegularGridMesh(64);
+        var geometry = CreateGeometry(vertices, triangles);
+        var clump = CreateJspClump(vertices, triangles);
+
+        static (double medianMs, long medianAllocBytes) Measure(Action action)
+        {
+            // 1 warmup + 5 measured runs
+            action();
+
+            double[] elapsedMs = new double[5];
+            long[] allocatedBytes = new long[5];
+
+            for (int i = 0; i < 5; i++)
+            {
+                long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                action();
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                long allocAfter = GC.GetAllocatedBytesForCurrentThread();
+
+                elapsedMs[i] = elapsed * 1000.0 / Stopwatch.Frequency;
+                allocatedBytes[i] = allocAfter - allocBefore;
+            }
+
+            Array.Sort(elapsedMs);
+            Array.Sort(allocatedBytes);
+            return (elapsedMs[2], allocatedBytes[2]);
+        }
+
+        var (c31Ms, c31Alloc) = Measure(() => new Collis_31().RpCollisionGeometryBuildData(geometry));
+        var (c36Ms, c36Alloc) = Measure(() => new Collis_36().RpCollisionGeometryBuildData(geometry, sortTriangles: false));
+        var (jspMs, jspAlloc) = Measure(() => new Collis_JSPINFO().HIJSPCollisionBuild(clump));
+
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"64x64 Grid (V={vertices.Length}, P={triangles.Length}, 1 warmup + 5 runs):");
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"  Collis_31:      median={c31Ms:F2} ms, alloc={c31Alloc:N0} B");
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"  Collis_36:      median={c36Ms:F2} ms, alloc={c36Alloc:N0} B");
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"  Collis_JSPINFO: median={jspMs:F2} ms, alloc={jspAlloc:N0} B");
+
+        Assert.True(c31Ms >= 0 && c36Ms >= 0 && jspMs >= 0);
+        Assert.True(c31Alloc > 0 && c36Alloc > 0 && jspAlloc > 0);
     }
 }
