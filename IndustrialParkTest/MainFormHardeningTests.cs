@@ -703,8 +703,12 @@ public class MainFormHardeningTests
             var editor2 = (ArchiveEditor)RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
             var unknownEditor = (ArchiveEditor)RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
 
+            bool item1Disposed = false;
+            bool item2Disposed = false;
             ToolStripMenuItem item1 = mainForm.RegisterArchiveEditorMenuItem(editor1, "hb01.hip");
+            item1.Disposed += (_, _) => item1Disposed = true;
             ToolStripMenuItem item2 = mainForm.RegisterArchiveEditorMenuItem(editor2, "hb02.hip");
+            item2.Disposed += (_, _) => item2Disposed = true;
 
             Assert.Equal(4, archiveMenu.DropDownItems.Count);
             Assert.Same(item1, archiveMenu.DropDownItems[2]);
@@ -719,18 +723,18 @@ public class MainFormHardeningTests
             Assert.False(mainForm.RenameArchiveEditorMenuItem(null, "ignored.hip"));
 
             Assert.True(mainForm.RemoveArchiveEditorMenuItem(editor1));
-            Assert.True(item1.IsDisposed);
+            Assert.True(item1Disposed);
             Assert.False(archiveMenu.DropDownItems.Contains(item1));
             Assert.Equal(3, archiveMenu.DropDownItems.Count);
             Assert.Same(item2, archiveMenu.DropDownItems[2]);
-            Assert.False(item2.IsDisposed);
+            Assert.False(item2Disposed);
 
             Assert.False(mainForm.RemoveArchiveEditorMenuItem(editor1));
             Assert.False(mainForm.RemoveArchiveEditorMenuItem(unknownEditor));
             Assert.False(mainForm.RemoveArchiveEditorMenuItem(null));
 
             Assert.True(mainForm.RemoveArchiveEditorMenuItem(editor2));
-            Assert.True(item2.IsDisposed);
+            Assert.True(item2Disposed);
             Assert.Equal(2, archiveMenu.DropDownItems.Count);
             Assert.Same(prefix1, archiveMenu.DropDownItems[0]);
             Assert.Same(prefix2, archiveMenu.DropDownItems[1]);
