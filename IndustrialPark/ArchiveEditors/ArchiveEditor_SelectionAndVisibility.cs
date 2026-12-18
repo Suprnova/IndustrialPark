@@ -162,8 +162,12 @@ public partial class ArchiveEditor
         SetSelectedHosts(hosts, clearIfEmpty, dontChangeType);
     }
 
+    internal int SetSelectedHostsCallCount { get; private set; }
+
     public void SetSelectedHosts(IEnumerable<AssetHost> hosts, bool clearIfEmpty = true, bool dontChangeType = false)
     {
+        SetSelectedHostsCallCount++;
+
         if (archive == null)
         {
             if (clearIfEmpty)

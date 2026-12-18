@@ -351,6 +351,29 @@ public sealed class AssetClipboardAndTemplateCoordinator
         Func<uint, bool> containsAsset,
         Func<Platform, GameVersion, bool, bool, Func<uint, bool>, bool, List<AssetClipboard>, List<AssetHost>> clipboardToAssetHosts = null,
         Func<GameVersion, Platform, Func<uint, bool>, AssetTemplate, Vector3, List<AssetHost>> generateBuiltInTemplate = null,
+        FormatProfile formatProfile = null) =>
+        PrepareTemplatePlacementHostsBatch(
+            template,
+            [position],
+            autoLayers,
+            selectedLayerIndex,
+            game,
+            platform,
+            containsAsset,
+            clipboardToAssetHosts,
+            generateBuiltInTemplate,
+            formatProfile);
+
+    public TemplateHostPlacementResult PrepareTemplatePlacementHostsBatch(
+        AssetTemplate template,
+        IReadOnlyList<Vector3> positions,
+        bool autoLayers,
+        int selectedLayerIndex,
+        GameVersion game,
+        Platform platform,
+        Func<uint, bool> containsAsset,
+        Func<Platform, GameVersion, bool, bool, Func<uint, bool>, bool, List<AssetClipboard>, List<AssetHost>> clipboardToAssetHosts = null,
+        Func<GameVersion, Platform, Func<uint, bool>, AssetTemplate, Vector3, List<AssetHost>> generateBuiltInTemplate = null,
         FormatProfile formatProfile = null)
     {
         if (!autoLayers && selectedLayerIndex == -1)
@@ -369,6 +392,13 @@ public sealed class AssetClipboardAndTemplateCoordinator
                 ErrorMessage: "Please select a template to place!",
                 ErrorTitle: "No template selected");
         }
+
+        if (positions == null || positions.Count == 0)
+            return new TemplateHostPlacementResult(Succeeded: true, Hosts: [], ErrorMessage: null);
+
+        Func<uint, bool> baseContainsAsset = containsAsset ?? (_ => false);
+        var reservedIds = new HashSet<uint>();
+        bool ContainsOrReserved(uint id) => baseContainsAsset(id) || reservedIds.Contains(id);
 
         if (template == AssetTemplate.Paste_Clipboard || template == AssetTemplate.User_Template)
         {
@@ -393,19 +423,54 @@ public sealed class AssetClipboardAndTemplateCoordinator
                 return new TemplateHostPlacementResult(Succeeded: false, Hosts: null, ErrorMessage: errorMessage);
             }
 
-            List<AssetHost> hosts = clipboardToAssetHosts != null
-                ? clipboardToAssetHosts(platform, game, true, false, containsAsset, true, clipboard)
-                : AssetService.ClipboardToAssetHosts(platform, game, true, false, containsAsset, true, clipboard, formatProfile: formatProfile);
-            AssetTransformer.SetAssetPositionsPreserveRelative(hosts, position);
-            return new TemplateHostPlacementResult(Succeeded: true, Hosts: hosts, ErrorMessage: null);
+            var allHosts = new List<AssetHost>(positions.Count * clipboard.Count);
+            for (int i = 0; i < positions.Count; i++)
+            {
+                List<AssetHost> hosts = clipboardToAssetHosts != null
+                    ? clipboardToAssetHosts(platform, game, true, false, ContainsOrReserved, true, clipboard)
+                    : AssetService.ClipboardToAssetHosts(platform, game, true, false, ContainsOrReserved, true, clipboard, formatProfile: formatProfile);
+
+                if (hosts == null || hosts.Count == 0)
+                    continue;
+
+                AssetTransformer.SetAssetPositionsPreserveRelative(hosts, positions[i]);
+                for (int j = 0; j < hosts.Count; j++)
+                {
+                    AssetHost host = hosts[j];
+                    if (host == null)
+                        continue;
+
+                    reservedIds.Add(host.AssetID);
+                    allHosts.Add(host);
+                }
+            }
+
+            return new TemplateHostPlacementResult(Succeeded: true, Hosts: allHosts, ErrorMessage: null);
         }
 
-        List<AssetHost> builtInHosts = generateBuiltInTemplate != null
-            ? generateBuiltInTemplate(game, platform, containsAsset, template, position)
-            : AssetFactory.GenerateTemplate(game, platform, containsAsset, template, position: position)
-                .Select(a => Archive.CreateDefaultAssetHost(a, game, platform, formatProfile))
-                .ToList();
+        var allBuiltInHosts = new List<AssetHost>(positions.Count);
+        for (int i = 0; i < positions.Count; i++)
+        {
+            List<AssetHost> builtInHosts = generateBuiltInTemplate != null
+                ? generateBuiltInTemplate(game, platform, ContainsOrReserved, template, positions[i])
+                : AssetFactory.GenerateTemplate(game, platform, ContainsOrReserved, template, position: positions[i])
+                    .Select(a => Archive.CreateDefaultAssetHost(a, game, platform, formatProfile))
+                    .ToList();
 
-        return new TemplateHostPlacementResult(Succeeded: true, Hosts: builtInHosts, ErrorMessage: null);
+            if (builtInHosts == null || builtInHosts.Count == 0)
+                continue;
+
+            for (int j = 0; j < builtInHosts.Count; j++)
+            {
+                AssetHost host = builtInHosts[j];
+                if (host == null)
+                    continue;
+
+                reservedIds.Add(host.AssetID);
+                allBuiltInHosts.Add(host);
+            }
+        }
+
+        return new TemplateHostPlacementResult(Succeeded: true, Hosts: allBuiltInHosts, ErrorMessage: null);
     }
 }
