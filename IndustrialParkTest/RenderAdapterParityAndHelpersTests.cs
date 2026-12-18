@@ -16,6 +16,7 @@ using Vector3 = SharpDX.Vector3;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class RenderAdapterParityAndHelpersTests
 {
     private sealed class FakeShaderResourceView : ShaderResourceView
@@ -612,7 +613,7 @@ public class RenderAdapterParityAndHelpersTests
             Position = new System.Numerics.Vector3(0f, 0f, 10f),
             Scale = System.Numerics.Vector3.One
         };
-        var enemyHost = AssetHost.FromEvilHop(enemy, GameVersion.BFBB, Platform.GameCube);
+        var enemyHost = AssetHost.FromEvilHop(enemy, GameVersion.Incredibles, Platform.GameCube);
         var enemyAdapter = new EvilHopEnemySbRenderAdapter(enemyHost, enemy);
 
         var pointer = new PointerDynamicAsset
@@ -631,7 +632,7 @@ public class RenderAdapterParityAndHelpersTests
         };
         ring.Physical.Location = new System.Numerics.Vector3(0f, 0f, 14f);
         ring.Physical.Scale = System.Numerics.Vector3.One;
-        var ringHost = AssetHost.FromEvilHop(ring, GameVersion.BFBB, Platform.GameCube);
+        var ringHost = AssetHost.FromEvilHop(ring, GameVersion.Incredibles, Platform.GameCube);
         var ringAdapter = new EvilHopRingDynaRenderAdapter(ringHost, ring);
 
         var teleport = new TeleportDynamicAsset
