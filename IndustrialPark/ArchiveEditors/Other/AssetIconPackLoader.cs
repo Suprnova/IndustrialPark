@@ -38,6 +38,7 @@ public sealed class AssetIconPackLoader : IDisposable
             ImageSize = new Size(20, 20),
             ColorDepth = ColorDepth.Depth32Bit
         };
+        _ = newImageList.Handle;
         var newCustomImageKeys = new Dictionary<AssetKind, string>();
         var newSubtypeImageKeys = new Dictionary<(AssetKind, string), string>();
         string newIconPackTitle = IconPackTitle;
