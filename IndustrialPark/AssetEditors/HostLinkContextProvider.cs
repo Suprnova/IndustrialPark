@@ -33,12 +33,13 @@ internal sealed class HostLinkContextProvider : ILinkContextProvider
                 primaryHost.Game,
                 primaryHost.Game >= GameVersion.ROTU ? LinkType.TimedRotu : LinkType.Timed,
                 primaryHost.AssetID,
-                isBigEndian);
+                isBigEndian,
+                primaryHost.Platform);
 
         if ((primaryHost.LegacyAsset is AssetPGRS && propertyName == nameof(AssetPGRS.ProgressLinks)) ||
             (primaryHost.EvilHopAsset is ProgressScriptAsset && propertyName == nameof(ProgressScriptAsset.Events)))
-            return new LinkEditContext(primaryHost.Game, LinkType.Progress, primaryHost.AssetID, isBigEndian);
+            return new LinkEditContext(primaryHost.Game, LinkType.Progress, primaryHost.AssetID, isBigEndian, primaryHost.Platform);
 
-        return new LinkEditContext(primaryHost.Game, LinkType.Normal, primaryHost.AssetID, isBigEndian);
+        return new LinkEditContext(primaryHost.Game, LinkType.Normal, primaryHost.AssetID, isBigEndian, primaryHost.Platform);
     }
 }

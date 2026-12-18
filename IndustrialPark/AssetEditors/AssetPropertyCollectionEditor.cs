@@ -9,6 +9,7 @@ using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Drawing.Design;
 using System.Linq;
+using System.Numerics;
 using System.Reflection;
 
 namespace IndustrialPark.Assets;
@@ -79,6 +80,22 @@ public class AssetPropertyCollectionEditor : UITypeEditor
         return Endianness.Little;
     }
 
+    internal static Platform? ResolvePlatform(object instance, IServiceProvider provider = null)
+    {
+        object target = UnwrapTarget(instance);
+
+        if (target is AssetHost host)
+            return host.Platform;
+
+        if (target is ILinkContextProvider instanceContextProvider)
+            return instanceContextProvider.GetLinkEditContext(null).Platform;
+
+        if (provider?.GetService(typeof(ILinkContextProvider)) is ILinkContextProvider serviceContextProvider)
+            return serviceContextProvider.GetLinkEditContext(null).Platform;
+
+        return null;
+    }
+
     private static object UnwrapTarget(object instance)
     {
         object target = instance;
@@ -91,6 +108,9 @@ public class AssetPropertyCollectionEditor : UITypeEditor
 
     private static readonly ConcurrentDictionary<Type, Func<object, Type, Array>> ImmutableArrayCopiers = new();
     private static readonly ConcurrentDictionary<Type, Func<Array, object>> ImmutableArrayBuilders = new();
+    private static readonly ConcurrentDictionary<Type, Func<object, int>> ImmutableArrayLengthGetters = new();
+    private static readonly ConcurrentDictionary<Type, Func<Array, Array>> PrimitiveWrappers = new();
+    private static readonly ConcurrentDictionary<Type, Func<Array, Array>> PrimitiveUnwrappers = new();
 
     internal static bool TryGetImmutableArrayElementType(Type type, out Type elementType)
     {
@@ -211,6 +231,34 @@ public class AssetPropertyCollectionEditor : UITypeEditor
         return builder.MoveToImmutable();
     }
 
+    private static int GetImmutableArrayLength<T>(object boxed)
+    {
+        var source = (ImmutableArray<T>)boxed;
+        return source.IsDefault ? -1 : source.Length;
+    }
+
+    internal static bool IsPrimitiveWrappedType(Type type) =>
+        type != null && (type.IsPrimitive || type.IsEnum || type == typeof(decimal));
+
+    private static Array WrapPrimitives<T>(Array array)
+    {
+        var wrapped = new PrimitiveValueWrapper<T>[array.Length];
+        for (int i = 0; i < array.Length; i++)
+            wrapped[i] = new PrimitiveValueWrapper<T>((T)array.GetValue(i));
+        return wrapped;
+    }
+
+    private static Array UnwrapPrimitives<T>(Array array)
+    {
+        var unwrapped = new T[array.Length];
+        for (int i = 0; i < array.Length; i++)
+        {
+            var wrapper = (PrimitiveValueWrapper<T>)array.GetValue(i);
+            unwrapped[i] = wrapper != null ? wrapper.Value : default;
+        }
+        return unwrapped;
+    }
+
     internal static Array WrapForEditing(Array array)
     {
         Type elementType = array?.GetType().GetElementType();
@@ -218,6 +266,19 @@ public class AssetPropertyCollectionEditor : UITypeEditor
             return array.Cast<AssetID>().Select(x => new AssetIdWrapper(x)).ToArray();
         if (elementType == typeof(AssetId))
             return array.Cast<AssetId>().Select(x => new AssetIdWrapper(x.Value)).ToArray();
+        if (elementType == typeof(Vector3))
+            return array.Cast<Vector3>().Select(x => new Vector3Wrapper(x)).ToArray();
+        if (IsPrimitiveWrappedType(elementType))
+        {
+            var wrapDelegate = PrimitiveWrappers.GetOrAdd(elementType, static t =>
+            {
+                MethodInfo method = typeof(AssetPropertyCollectionEditor)
+                    .GetMethod(nameof(WrapPrimitives), BindingFlags.NonPublic | BindingFlags.Static)!
+                    .MakeGenericMethod(t);
+                return (Func<Array, Array>)Delegate.CreateDelegate(typeof(Func<Array, Array>), method);
+            });
+            return wrapDelegate(array);
+        }
         return array;
     }
 
@@ -236,12 +297,31 @@ public class AssetPropertyCollectionEditor : UITypeEditor
         }
 
         Array unwrapped = result;
-        if (result.GetType().GetElementType() == typeof(AssetIdWrapper))
+        Type resultElementType = result.GetType().GetElementType();
+        if (resultElementType == typeof(AssetIdWrapper))
         {
             if (originalElementType == typeof(AssetId))
                 unwrapped = result.Cast<AssetIdWrapper>().Select(x => new AssetId((uint)x.Value)).ToArray();
             else
                 unwrapped = result.Cast<AssetIdWrapper>().Select(x => x.Value).ToArray();
+        }
+        else if (resultElementType == typeof(Vector3Wrapper))
+        {
+            unwrapped = result.Cast<Vector3Wrapper>().Select(x => x != null ? x.ToVector3() : default).ToArray();
+        }
+        else if (resultElementType != null &&
+                 resultElementType.IsGenericType &&
+                 resultElementType.GetGenericTypeDefinition() == typeof(PrimitiveValueWrapper<>))
+        {
+            Type innerType = resultElementType.GetGenericArguments()[0];
+            var unwrapDelegate = PrimitiveUnwrappers.GetOrAdd(innerType, static t =>
+            {
+                MethodInfo method = typeof(AssetPropertyCollectionEditor)
+                    .GetMethod(nameof(UnwrapPrimitives), BindingFlags.NonPublic | BindingFlags.Static)!
+                    .MakeGenericMethod(t);
+                return (Func<Array, Array>)Delegate.CreateDelegate(typeof(Func<Array, Array>), method);
+            });
+            unwrapped = unwrapDelegate(result);
         }
 
         if (originalValue != null && TryGetImmutableArrayElementType(originalValue.GetType(), out Type immutableElementType))
@@ -283,10 +363,11 @@ public class AssetPropertyCollectionEditor : UITypeEditor
             options = options1;
 
         var editorService = provider?.GetService(typeof(ICollectionEditorService)) as ICollectionEditorService;
+        Platform? platform = ResolvePlatform(context?.Instance, provider);
         Func<GameVersion, Type, Array, AssetPropertyCollectionOptionsAttribute, Array> openEditor =
             editorService != null
                 ? editorService.EditCollection
-                : CollectionEditor.Get;
+                : (g, t, items, opts) => CollectionEditor.Get(g, platform, t, items, opts);
 
         object target = UnwrapTarget(context?.Instance);
         if (target is Physical.IParticleSystemAsset particlePhysical &&
@@ -305,10 +386,82 @@ public class AssetPropertyCollectionEditor : UITypeEditor
         Array result = openEditor(game, editableArray.GetType().GetElementType(), editableArray, options);
 
         object applied = ApplyEditedResult(result, originalElementType, value, out bool mutatedInPlace);
+        if (!TryValidateImmutableArrayCommit(context, options, value, applied, out string validationError))
+        {
+            if (editorService == null && !string.IsNullOrEmpty(validationError))
+                MessageBox.Show("Unable to update collection: " + validationError);
+            return value;
+        }
+
         if (mutatedInPlace && provider?.GetService(typeof(IAssetPropertyChangeNotifier)) is IAssetPropertyChangeNotifier notifier)
             notifier.NotifyPropertyChanged();
 
         return applied;
+    }
+
+    internal static bool TryValidateImmutableArrayCommit(
+        ITypeDescriptorContext context,
+        AssetPropertyCollectionOptionsAttribute options,
+        object originalValue,
+        object candidateValue,
+        out string errorMessage)
+    {
+        errorMessage = null;
+        if (originalValue == null || candidateValue == null || ReferenceEquals(originalValue, candidateValue))
+            return true;
+
+        if (!TryGetImmutableArrayElementType(originalValue.GetType(), out Type elementType) ||
+            !TryGetImmutableArrayElementType(candidateValue.GetType(), out Type candidateElementType) ||
+            elementType != candidateElementType)
+        {
+            return true;
+        }
+
+        var lengthGetter = ImmutableArrayLengthGetters.GetOrAdd(elementType, static t =>
+        {
+            MethodInfo method = typeof(AssetPropertyCollectionEditor)
+                .GetMethod(nameof(GetImmutableArrayLength), BindingFlags.NonPublic | BindingFlags.Static)!
+                .MakeGenericMethod(t);
+            return (Func<object, int>)Delegate.CreateDelegate(typeof(Func<object, int>), method);
+        });
+
+        int originalLength = lengthGetter(originalValue);
+        int candidateLength = lengthGetter(candidateValue);
+        if (originalLength < 0 || originalLength == candidateLength)
+            return true;
+
+        if (options is { AllowAdd: false, AllowRemove: false })
+        {
+            errorMessage = $"Collection length is fixed at {originalLength} elements (cannot change to {candidateLength}).";
+            return false;
+        }
+
+        PropertyDescriptor prop = context?.PropertyDescriptor;
+        object rawInstance = context?.Instance;
+        if (prop == null || rawInstance == null || prop.IsReadOnly)
+            return true;
+
+        object target = prop.ComponentType.IsInstanceOfType(rawInstance)
+            ? rawInstance
+            : UnwrapTarget(rawInstance);
+        if (target == null || !prop.ComponentType.IsInstanceOfType(target))
+            return true;
+
+        try
+        {
+            prop.SetValue(target, candidateValue);
+            return true;
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException is ArgumentException argEx)
+        {
+            errorMessage = argEx.Message;
+            return false;
+        }
+        catch (ArgumentException argEx)
+        {
+            errorMessage = argEx.Message;
+            return false;
+        }
     }
 
     private static object EditParticleSystemCommands(

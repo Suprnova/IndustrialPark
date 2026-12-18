@@ -12,9 +12,12 @@ namespace IndustrialPark.ArchiveEditors
 {
     public partial class CollectionEditor : Form
     {
-        public static Array Get(GameVersion game, Type type, Array items, AssetPropertyCollectionOptionsAttribute options)
+        public static Array Get(GameVersion game, Type type, Array items, AssetPropertyCollectionOptionsAttribute options) =>
+            Get(game, null, type, items, options);
+
+        public static Array Get(GameVersion game, Platform? platform, Type type, Array items, AssetPropertyCollectionOptionsAttribute options)
         {
-            using var editor = new CollectionEditor(game, type, items, options);
+            using var editor = new CollectionEditor(game, platform, type, items, options);
             editor.ShowDialog();
 
             if (editor.OK)
@@ -29,7 +32,7 @@ namespace IndustrialPark.ArchiveEditors
         // all items, including those hidden by the search filter; listBoxItems only shows the filtered ones
         private readonly List<object> allItems = new List<object>();
 
-        private CollectionEditor(GameVersion game, Type type, Array items, AssetPropertyCollectionOptionsAttribute options)
+        private CollectionEditor(GameVersion game, Platform? platform, Type type, Array items, AssetPropertyCollectionOptionsAttribute options)
         {
             InitializeComponent();
 
@@ -64,7 +67,7 @@ namespace IndustrialPark.ArchiveEditors
                 }
             }
 
-            CreateNewInstance = CollectionEditorCoordinator.CreateItemFactory(type, game, ChooseEnumValue);
+            CreateNewInstance = CollectionEditorCoordinator.CreateItemFactory(type, game, ChooseEnumValue, platform, items);
 
             Text = GetFormTitle();
 
@@ -96,29 +99,36 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonAdd_Click(object sender, EventArgs e)
         {
-            var newItem = CreateNewInstance();
-            if (newItem != null)
+            try
             {
-                var item = WrapItemIfNeeded(newItem, isGenericAssetData);
-                allItems.Add(item);
-
-                if (MatchesFilter(item, textBoxSearch.Text))
+                var newItem = CreateNewInstance();
+                if (newItem != null)
                 {
-                    programaticallyChangingSelection = true;
-                    listBoxItems.BeginUpdate();
-                    try
+                    var item = WrapItemIfNeeded(newItem, isGenericAssetData);
+                    allItems.Add(item);
+
+                    if (MatchesFilter(item, textBoxSearch.Text))
                     {
-                        listBoxItems.Items.Add(item);
-                        listBoxItems.SelectedIndices.Clear();
-                        listBoxItems.SelectedIndex = listBoxItems.Items.Count - 1;
+                        programaticallyChangingSelection = true;
+                        listBoxItems.BeginUpdate();
+                        try
+                        {
+                            listBoxItems.Items.Add(item);
+                            listBoxItems.SelectedIndices.Clear();
+                            listBoxItems.SelectedIndex = listBoxItems.Items.Count - 1;
+                        }
+                        finally
+                        {
+                            listBoxItems.EndUpdate();
+                            programaticallyChangingSelection = false;
+                        }
+                        UpdatePropertyGridSelection();
                     }
-                    finally
-                    {
-                        listBoxItems.EndUpdate();
-                        programaticallyChangingSelection = false;
-                    }
-                    UpdatePropertyGridSelection();
                 }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Unable to add item: " + ex.Message);
             }
         }
 
@@ -163,7 +173,14 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonCopy_Click(object sender, EventArgs e)
         {
-            Clipboard.SetText(SerializeItemsForClipboard(type, listBoxItems.SelectedItems.Cast<object>()));
+            try
+            {
+                Clipboard.SetText(SerializeItemsForClipboard(type, listBoxItems.SelectedItems.Cast<object>()));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Unable to copy items: " + ex.Message);
+            }
         }
 
         private void buttonPaste_Click(object sender, EventArgs e)
@@ -402,6 +419,12 @@ namespace IndustrialPark.ArchiveEditors
             if (enumType == typeof(UIMotionCommand.Command))
             {
                 var (selected, ok) = ChooseGeneric<UIMotionCommand.Command>.Get(allowedValues.Cast<UIMotionCommand.Command>());
+                return (selected, ok);
+            }
+
+            if (enumType == typeof(Platform))
+            {
+                var (selected, ok) = ChooseGeneric<Platform>.Get(allowedValues.Cast<Platform>());
                 return (selected, ok);
             }
 
