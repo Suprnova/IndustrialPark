@@ -2,7 +2,9 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Gizmos;
 using SharpDX;
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using EvilAssetId = EvilHop.Common.AssetId;
 using EvilCameraAsset = EvilHop.Assets.CameraAsset;
 using EvilDashTrackAsset = EvilHop.Assets.DashTrackAsset;
@@ -18,6 +20,12 @@ using EvilWireframeAsset = EvilHop.Assets.WireframeAsset;
 using NumVector3 = System.Numerics.Vector3;
 
 namespace IndustrialPark.ArchiveEditors;
+
+public readonly record struct JspInfoGenerationInput(
+    AssetJSP_INFO TargetAsset,
+    GameVersion Game,
+    Platform Platform,
+    List<AssetJSP> JspAssets);
 
 public static class AssetEditorActionCoordinator
 {
@@ -280,4 +288,43 @@ public static class AssetEditorActionCoordinator
         state = default;
         return false;
     }
+
+    public static bool TryPrepareJspInfoGeneration(
+        Func<AssetJSP_INFO> getCurrentAsset,
+        Func<GameVersion> getGame,
+        Func<Platform> getPlatform,
+        Func<IEnumerable<Asset>> getArchiveAssets,
+        out JspInfoGenerationInput input,
+        out Exception error)
+    {
+        ArgumentNullException.ThrowIfNull(getCurrentAsset);
+        ArgumentNullException.ThrowIfNull(getGame);
+        ArgumentNullException.ThrowIfNull(getPlatform);
+        ArgumentNullException.ThrowIfNull(getArchiveAssets);
+
+        try
+        {
+            var currentAsset = getCurrentAsset() ?? throw new InvalidOperationException("Current asset is not a JSPInfo asset.");
+            var game = getGame();
+            var platform = getPlatform();
+            var jspIds = currentAsset.JSP_AssetIDs;
+            var archiveAssets = getArchiveAssets() ?? Array.Empty<Asset>();
+            var jsps = jspIds == null
+                ? new List<AssetJSP>()
+                : archiveAssets.OfType<AssetJSP>().Where(a => jspIds.Contains(a.assetID)).ToList();
+
+            input = new JspInfoGenerationInput(currentAsset, game, platform, jsps);
+            error = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            input = default;
+            error = ex;
+            return false;
+        }
+    }
+
+    public static string FormatPasteTransformationError(string errorMessage) =>
+        $"There was an error pasting the transformation from clipboard: {errorMessage}. Are you sure you have a transformation copied?";
 }

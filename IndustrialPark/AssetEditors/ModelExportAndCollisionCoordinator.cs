@@ -7,6 +7,7 @@ using IndustrialPark.Models;
 using RenderWareFile;
 using SharpDX;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -86,6 +87,104 @@ namespace IndustrialPark.ArchiveEditors
                 progress?.Report(OperationProgress.Indeterminate("Exporting textures..."));
                 string folderName = Path.GetDirectoryName(fileName);
                 await exportTexturesAsync(folderName, progress, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        public static async Task<IReadOnlyList<string>> ExportModelWithTextureSnapshotAsync(
+            string fileName,
+            byte[] assetData,
+            AssetType assetType,
+            ExportFormatDescription format,
+            string textureExtension,
+            bool allowBspToObj,
+            IReadOnlyList<string> textureNames,
+            Func<IReadOnlyList<string>, CancellationToken, TexturePngExportSnapshot> captureTextureSnapshot,
+            Action<TexturePngExportSnapshot, string, IProgress<OperationProgress>, CancellationToken> exportTextureSnapshot = null,
+            IProgress<OperationProgress> progress = null,
+            CancellationToken cancellationToken = default,
+            Func<string, byte[], CancellationToken, Task> writeRawBytesAsync = null,
+            Action<string, byte[]> exportBspObj = null,
+            Action<string, byte[], ExportFormatDescription, string> exportAssimp = null)
+        {
+            IReadOnlyList<string> warnings = Array.Empty<string>();
+
+            Func<string, IProgress<OperationProgress>, CancellationToken, Task> exportTexturesAsync = null;
+            if (captureTextureSnapshot != null && textureNames is { Count: > 0 })
+            {
+                exportTexturesAsync = (folderName, p, ct) =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    TexturePngExportSnapshot snapshot = captureTextureSnapshot(textureNames, ct);
+                    if (snapshot != null)
+                    {
+                        warnings = snapshot.Warnings ?? Array.Empty<string>();
+                        ct.ThrowIfCancellationRequested();
+                        if (exportTextureSnapshot != null)
+                            exportTextureSnapshot(snapshot, folderName, p, ct);
+                        else
+                            TextureConverter.ExportTexturesAsPng(snapshot, folderName, p, ct);
+                    }
+                    return Task.CompletedTask;
+                };
+            }
+
+            await ExportModelAsync(
+                fileName,
+                assetData,
+                assetType,
+                format,
+                textureExtension,
+                allowBspToObj,
+                exportTexturesAsync: exportTexturesAsync,
+                progress: progress,
+                cancellationToken: cancellationToken,
+                writeRawBytesAsync: writeRawBytesAsync,
+                exportBspObj: exportBspObj,
+                exportAssimp: exportAssimp).ConfigureAwait(false);
+
+            return warnings;
+        }
+
+        public static async Task<bool> RunGuardedModelImportAsync(
+            Func<bool> isBusy,
+            Action<bool> setBusy,
+            Func<Task<byte[]>> acquireModelAsync,
+            Action<byte[]> applyModel,
+            Action<Exception> onError = null,
+            Func<bool> isDisposed = null)
+        {
+            ArgumentNullException.ThrowIfNull(isBusy);
+            ArgumentNullException.ThrowIfNull(setBusy);
+            ArgumentNullException.ThrowIfNull(acquireModelAsync);
+            ArgumentNullException.ThrowIfNull(applyModel);
+
+            if (isBusy())
+                return false;
+
+            setBusy(true);
+            try
+            {
+                if (await acquireModelAsync() is byte[] newModel && !(isDisposed?.Invoke() ?? false))
+                {
+                    applyModel(newModel);
+                    return true;
+                }
+
+                return false;
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+            catch (Exception ex)
+            {
+                if (!(isDisposed?.Invoke() ?? false))
+                    onError?.Invoke(ex);
+                return false;
+            }
+            finally
+            {
+                setBusy(false);
             }
         }
 

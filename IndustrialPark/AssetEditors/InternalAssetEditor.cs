@@ -138,26 +138,39 @@ public partial class InternalAssetEditor : InternalEditor
             if (progressCoordinator.IsRunning)
                 return;
 
-            var currentAsset = GetCurrentAsset<AssetJSP_INFO>();
-            var game = archiveEditor.archive.Game;
-            var platform = archiveEditor.archive.Platform;
-            var jsps = archiveEditor.archive.Assets.OfType<AssetJSP>().Where(a => currentAsset.JSP_AssetIDs.Contains(a.assetID)).ToList();
+            Action<Exception> showError = ex =>
+            {
+                if (!IsDisposed)
+                    MessageBox.Show($"Unable to generate JSPInfo: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            };
+
+            if (!AssetEditorActionCoordinator.TryPrepareJspInfoGeneration(
+                    () => GetCurrentAsset<AssetJSP_INFO>(),
+                    () => archiveEditor.archive.Game,
+                    () => archiveEditor.archive.Platform,
+                    () => archiveEditor.archive.Assets,
+                    out var input,
+                    out var prepareError))
+            {
+                showError(prepareError);
+                return;
+            }
 
             await progressCoordinator.RunAsync<JspInfoBuildResult>(
                 "Generating JSPInfo",
                 (_, ct) =>
                 {
                     ct.ThrowIfCancellationRequested();
-                    return Task.FromResult(JSPService.BuildJSPInfoData(game, platform, jsps));
+                    return Task.FromResult(JSPService.BuildJSPInfoData(input.Game, input.Platform, input.JspAssets));
                 },
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate("Generating JSPInfo..."),
                 onSuccess: built =>
                 {
-                    built?.ApplyTo(currentAsset);
-                    currentAsset.InvokePropertyChanged(true);
+                    built?.ApplyTo(input.TargetAsset);
+                    input.TargetAsset.InvokePropertyChanged(true);
                 },
-                onError: ex => MessageBox.Show($"Unable to generate JSPInfo: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                onError: showError);
         });
     }
 
@@ -357,7 +370,7 @@ public partial class InternalAssetEditor : InternalEditor
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"There was an error pasting the transformation from clipboard: ${ex.Message}. Are you sure you have a transformation copied?");
+                MessageBox.Show(AssetEditorActionCoordinator.FormatPasteTransformationError(ex.Message));
                 return;
             }
             AssetEditorActionCoordinator.SetHostTransformation(assetHost, transformation);

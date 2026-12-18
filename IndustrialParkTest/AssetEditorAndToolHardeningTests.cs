@@ -427,6 +427,64 @@ public class AssetEditorAndToolHardeningTests
         });
     }
 
+    [Fact]
+    public void AssetEditorActionCoordinator_TryPrepareJspInfoGeneration_FiltersMatchingJspsAndCapturesErrors()
+    {
+        var jspInfo = new AssetJSP_INFO("LEVEL_JSP_INFO", GameVersion.BFBB, Platform.GameCube);
+        var matchingJsp = new AssetJSP("LEVEL_JSP_1", AssetType.JSP, []);
+        var otherJsp = new AssetJSP("LEVEL_JSP_2", AssetType.JSP, []);
+        jspInfo.JSP_AssetIDs = [matchingJsp.assetID];
+
+        bool ok = AssetEditorActionCoordinator.TryPrepareJspInfoGeneration(
+            () => jspInfo,
+            () => GameVersion.BFBB,
+            () => Platform.GameCube,
+            () => [matchingJsp, otherJsp],
+            out JspInfoGenerationInput input,
+            out Exception error);
+
+        Assert.True(ok);
+        Assert.Null(error);
+        Assert.Same(jspInfo, input.TargetAsset);
+        Assert.Equal(GameVersion.BFBB, input.Game);
+        Assert.Equal(Platform.GameCube, input.Platform);
+        Assert.Single(input.JspAssets);
+        Assert.Same(matchingJsp, input.JspAssets[0]);
+
+        // Null current asset is captured cleanly instead of throwing
+        bool nullAssetOk = AssetEditorActionCoordinator.TryPrepareJspInfoGeneration(
+            () => null,
+            () => GameVersion.BFBB,
+            () => Platform.GameCube,
+            () => [],
+            out _,
+            out Exception nullAssetError);
+        Assert.False(nullAssetOk);
+        Assert.IsType<InvalidOperationException>(nullAssetError);
+
+        // Exceptions during archive/asset lookup are captured cleanly
+        bool lookupFailedOk = AssetEditorActionCoordinator.TryPrepareJspInfoGeneration(
+            () => jspInfo,
+            () => GameVersion.BFBB,
+            () => Platform.GameCube,
+            () => throw new InvalidOperationException("Archive not loaded"),
+            out _,
+            out Exception lookupError);
+        Assert.False(lookupFailedOk);
+        var lookupEx = Assert.IsType<InvalidOperationException>(lookupError);
+        Assert.Equal("Archive not loaded", lookupEx.Message);
+    }
+
+    [Fact]
+    public void AssetEditorActionCoordinator_FormatPasteTransformationError_FormatsMessageWithoutStrayDollarSign()
+    {
+        string formatted = AssetEditorActionCoordinator.FormatPasteTransformationError("no transformation found");
+        Assert.Equal(
+            "There was an error pasting the transformation from clipboard: no transformation found. Are you sure you have a transformation copied?",
+            formatted);
+        Assert.DoesNotContain("$no transformation found", formatted);
+    }
+
     #endregion
 
     #region ScriptEditorForm font disposal and post-dispose AppendOutput guard
