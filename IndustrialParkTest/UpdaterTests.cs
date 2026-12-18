@@ -1,8 +1,10 @@
+using IndustrialPark;
 using IndustrialPark.Updater;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Threading.Tasks;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -204,5 +206,164 @@ public class UpdaterTests : IDisposable
         Assert.Equal("old exe", File.ReadAllText(exe));
         Assert.Equal("old library", File.ReadAllText(Path.Combine(appDir, "Library", "old.dll")));
         Assert.Equal("previous backup", File.ReadAllText(Path.Combine(appDir, "IndustrialPark_old", "previous.txt")));
+    }
+
+    [Theory]
+    [InlineData(null, "{\"version\":\"2026.01.01\"}", UpdateStatus.Error)]
+    [InlineData("", "{\"version\":\"2026.01.01\"}", UpdateStatus.Error)]
+    [InlineData("   ", "{\"version\":\"2026.01.01\"}", UpdateStatus.Error)]
+    [InlineData("null", "{\"version\":\"2026.01.01\"}", UpdateStatus.Error)]
+    [InlineData("{}", "{\"version\":\"2026.01.01\"}", UpdateStatus.Error)]
+    [InlineData("{\"version\":null}", "{\"version\":\"2026.01.01\"}", UpdateStatus.Error)]
+    [InlineData("{\"version\":\"   \"}", "{\"version\":\"2026.01.01\"}", UpdateStatus.Error)]
+    [InlineData("{malformed", "{\"version\":\"2026.01.01\"}", UpdateStatus.Error)]
+    [InlineData("{\"version\":\"2026.01.01\"}", null, UpdateStatus.Error)]
+    [InlineData("{\"version\":\"2026.01.01\"}", "null", UpdateStatus.Error)]
+    [InlineData("{\"version\":\"2026.01.01\"}", "{}", UpdateStatus.Error)]
+    [InlineData("{\"version\":\"2026.01.01\"}", "{\"version\":null}", UpdateStatus.Error)]
+    [InlineData("{\"version\":\"2026.01.01\"}", "{\"version\":\"\"}", UpdateStatus.Error)]
+    [InlineData("{\"version\":\"2026.01.01\"}", "{\"version\":123}", UpdateStatus.Error)]
+    [InlineData("{\"version\":\"2026.01.01\"}", "{not json", UpdateStatus.Error)]
+    [InlineData("{\"version\":\"2026.01.01\"}", "{\"version\":\"2026.01.01\"}", UpdateStatus.AlreadyUpToDate)]
+    [InlineData("{\"version\":\"2026.01.01\"}", "{\"version\":\"2026.02.01\"}", UpdateStatus.Available)]
+    public void CompareEditorFileVersions_ValidatesNullAndMalformedJsonPayloads(
+        string localJson,
+        string remoteJson,
+        UpdateStatus expected)
+    {
+        Assert.Equal(expected, AutomaticUpdater.CompareEditorFileVersions(localJson, remoteJson));
+    }
+
+    [Fact]
+    public async Task VerifyEditorFilesAsync_ReturnsErrorOnNullOrMalformedJsonWithoutThrowing()
+    {
+        string editorDir = Path.Combine(root, "EditorFiles");
+        string versionPath = Path.Combine(editorDir, "version.json");
+        var ct = TestContext.Current.CancellationToken;
+
+        // Missing folder/file returns DoesNotExist
+        Assert.Equal(
+            UpdateStatus.DoesNotExist,
+            await AutomaticUpdater.VerifyEditorFilesAsync(editorDir, _ => Task.FromResult("{\"version\":\"2\"}"), cancellationToken: ct));
+
+        // Local null JSON returns Error without fetching remote
+        WriteFile(versionPath, "null");
+        int remoteCalls = 0;
+        Assert.Equal(
+            UpdateStatus.Error,
+            await AutomaticUpdater.VerifyEditorFilesAsync(editorDir, _ =>
+            {
+                remoteCalls++;
+                return Task.FromResult("{\"version\":\"2\"}");
+            }, cancellationToken: ct));
+        Assert.Equal(0, remoteCalls);
+
+        // Valid local JSON + null remote JSON returns Error
+        WriteFile(versionPath, "{\"version\":\"1.0\"}");
+        Assert.Equal(
+            UpdateStatus.Error,
+            await AutomaticUpdater.VerifyEditorFilesAsync(editorDir, _ => Task.FromResult<string>(null), cancellationToken: ct));
+
+        // Valid local JSON + newer remote JSON returns Available
+        Assert.Equal(
+            UpdateStatus.Available,
+            await AutomaticUpdater.VerifyEditorFilesAsync(editorDir, _ => Task.FromResult("{\"version\":\"2.0\"}"), cancellationToken: ct));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DownloadAndUnzipCoreAsync_LockedTempFileCleanup_DoesNotThrow(bool throwUnauthorized)
+    {
+        string sourceZip = CreateDummyUpdateZip(new Dictionary<string, string>
+        {
+            ["version.json"] = "{\"version\":\"2.0\"}",
+        });
+        string destZip = Path.Combine(root, "download.zip");
+        string destFolder = Path.Combine(root, "extracted");
+        int deleteAttempts = 0;
+
+        bool succeeded = await AutomaticUpdater.DownloadAndUnzipCoreAsync(
+            "https://example.invalid/editorfiles.zip",
+            destZip,
+            destFolder,
+            "EditorFiles",
+            downloadToFileAsync: (_, path, _) =>
+            {
+                File.Copy(sourceZip, path, overwrite: true);
+                return Task.CompletedTask;
+            },
+            deleteTempFile: _ =>
+            {
+                deleteAttempts++;
+                throw throwUnauthorized
+                    ? new UnauthorizedAccessException("access denied")
+                    : new IOException("temp zip is locked");
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(succeeded);
+        Assert.Equal(1, deleteAttempts);
+        Assert.Equal("{\"version\":\"2.0\"}", File.ReadAllText(Path.Combine(destFolder, "version.json")));
+    }
+
+    [Fact]
+    public async Task DownloadAndUnzipCoreAsync_DeletesTempZipNormallyAndOnFailure()
+    {
+        string sourceZip = CreateDummyUpdateZip(new Dictionary<string, string>
+        {
+            ["hello.txt"] = "world",
+        });
+        string destZip = Path.Combine(root, "normal.zip");
+        string destFolder = Path.Combine(root, "extracted_normal");
+
+        bool succeeded = await AutomaticUpdater.DownloadAndUnzipCoreAsync(
+            "https://example.invalid/editorfiles.zip",
+            destZip,
+            destFolder,
+            "EditorFiles",
+            downloadToFileAsync: (_, path, _) =>
+            {
+                File.Copy(sourceZip, path, overwrite: true);
+                return Task.CompletedTask;
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(succeeded);
+        Assert.False(File.Exists(destZip));
+        Assert.Equal("world", File.ReadAllText(Path.Combine(destFolder, "hello.txt")));
+
+        string failedZip = Path.Combine(root, "failed.zip");
+        string reportedError = null;
+        bool failedResult = await AutomaticUpdater.DownloadAndUnzipCoreAsync(
+            "https://example.invalid/bad.zip",
+            failedZip,
+            destFolder,
+            "EditorFiles",
+            downloadToFileAsync: (_, path, _) =>
+            {
+                File.WriteAllText(path, "partial");
+                throw new IOException("network interrupted");
+            },
+            showError: msg => reportedError = msg,
+            deleteTempFile: _ => throw new IOException("still locked"),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(failedResult);
+        Assert.Contains("network interrupted", reportedError);
+    }
+
+    [Fact]
+    public void CreateApplyUpdateProcessStartInfo_PreservesApplyCliContract()
+    {
+        var start = AutomaticUpdater.CreateApplyUpdateProcessStartInfo(
+            releasePath: @"C:\Temp\release.json",
+            updaterPath: @"C:\App\Updater.exe",
+            executablePath: @"C:\App\IndustrialPark.exe",
+            processId: 4242);
+
+        Assert.Equal(@"C:\App\Updater.exe", start.FileName);
+        Assert.False(start.UseShellExecute);
+        Assert.Equal(["--apply", @"C:\App\IndustrialPark.exe", @"C:\Temp\release.json", "4242"], start.ArgumentList);
     }
 }

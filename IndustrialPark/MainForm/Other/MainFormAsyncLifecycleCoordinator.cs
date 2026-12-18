@@ -43,13 +43,43 @@ public enum CloseDecision
 /// </summary>
 public sealed class MainFormAsyncLifecycleCoordinator : IDisposable
 {
+    private sealed class AsyncGate
+    {
+        private int state;
+
+        public bool IsRunning => Volatile.Read(ref state) != 0;
+        public bool TryEnter() => Interlocked.CompareExchange(ref state, 1, 0) == 0;
+        public void Exit() => Volatile.Write(ref state, 0);
+    }
+
     private readonly object syncRoot = new();
     private readonly CancellationTokenSource shutdownCts = new();
-    private int workspaceActionGate;
+    private readonly Action<string> deleteFile;
+    private readonly AsyncGate workspaceActionGate = new();
+    private readonly AsyncGate updateCheckGate = new();
     private ShutdownState shutdownState = ShutdownState.Idle;
+    private string pendingUpdateReleasePath;
     private bool disposed;
 
-    public bool IsWorkspaceActionRunning => Volatile.Read(ref workspaceActionGate) != 0;
+    public MainFormAsyncLifecycleCoordinator(Action<string> deleteFile = null)
+    {
+        this.deleteFile = deleteFile;
+    }
+
+    public bool IsWorkspaceActionRunning => workspaceActionGate.IsRunning;
+
+    public bool IsCheckingForUpdates => updateCheckGate.IsRunning;
+
+    public string PendingUpdateReleasePath
+    {
+        get
+        {
+            lock (syncRoot)
+            {
+                return pendingUpdateReleasePath;
+            }
+        }
+    }
 
     public ShutdownState State
     {
@@ -117,17 +147,38 @@ public sealed class MainFormAsyncLifecycleCoordinator : IDisposable
     /// Runs an exclusive workspace async action, rejecting overlapping calls and cleanly
     /// suppressing <see cref="OperationCanceledException"/> and <see cref="ObjectDisposedException"/>.
     /// </summary>
-    public async Task<WorkspaceActionStatus> RunWorkspaceActionAsync(
+    public Task<WorkspaceActionStatus> RunWorkspaceActionAsync(
         Func<CancellationToken, Task> action,
         Func<bool> isUiDisposed = null,
         Action<Exception> onError = null)
+    {
+        return RunGuardedAsync(workspaceActionGate, action, isUiDisposed, onError);
+    }
+
+    /// <summary>
+    /// Runs an exclusive update check action behind a shared async error boundary, rejecting
+    /// overlapping checks, catching unexpected exceptions, and always resetting <see cref="IsCheckingForUpdates"/>.
+    /// </summary>
+    public Task<WorkspaceActionStatus> RunUpdateCheckAsync(
+        Func<CancellationToken, Task> action,
+        Func<bool> isUiDisposed = null,
+        Action<Exception> onError = null)
+    {
+        return RunGuardedAsync(updateCheckGate, action, isUiDisposed, onError);
+    }
+
+    private async Task<WorkspaceActionStatus> RunGuardedAsync(
+        AsyncGate gate,
+        Func<CancellationToken, Task> action,
+        Func<bool> isUiDisposed,
+        Action<Exception> onError)
     {
         ArgumentNullException.ThrowIfNull(action);
 
         if (IsShutdownRequested || IsClosingOrSaving || isUiDisposed?.Invoke() == true)
             return WorkspaceActionStatus.RejectedShuttingDown;
 
-        if (Interlocked.CompareExchange(ref workspaceActionGate, 1, 0) != 0)
+        if (!gate.TryEnter())
             return WorkspaceActionStatus.RejectedBusy;
 
         try
@@ -156,8 +207,89 @@ public sealed class MainFormAsyncLifecycleCoordinator : IDisposable
         }
         finally
         {
-            Volatile.Write(ref workspaceActionGate, 0);
+            gate.Exit();
         }
+    }
+
+    /// <summary>
+    /// Stages a downloaded update release file to be launched when the form actually closes.
+    /// The staged path survives deferred saves and is deleted only if close is canceled or deferred save fails.
+    /// </summary>
+    public void StagePendingUpdate(string releasePath)
+    {
+        if (string.IsNullOrWhiteSpace(releasePath))
+            throw new ArgumentException("Release path must not be null or whitespace.", nameof(releasePath));
+
+        string fileToDelete = null;
+        lock (syncRoot)
+        {
+            if (disposed || shutdownState == ShutdownState.Closing)
+            {
+                fileToDelete = releasePath;
+            }
+            else
+            {
+                if (!string.IsNullOrEmpty(pendingUpdateReleasePath) &&
+                    !string.Equals(pendingUpdateReleasePath, releasePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    fileToDelete = pendingUpdateReleasePath;
+                }
+
+                pendingUpdateReleasePath = releasePath;
+            }
+        }
+
+        TryDeletePendingReleaseFile(fileToDelete);
+    }
+
+    /// <summary>
+    /// Clears any staged pending update release path and safely deletes the temporary release file.
+    /// </summary>
+    public void CancelPendingUpdate()
+    {
+        string releasePath;
+        lock (syncRoot)
+        {
+            releasePath = pendingUpdateReleasePath;
+            pendingUpdateReleasePath = null;
+        }
+
+        TryDeletePendingReleaseFile(releasePath);
+    }
+
+    /// <summary>
+    /// Consumes any staged pending update release path and launches the updater installer.
+    /// Safe to call multiple times; launches at most once per staged update.
+    /// </summary>
+    public bool TryLaunchPendingUpdate(Action<string> launchUpdater, Action<Exception> onError = null)
+    {
+        ArgumentNullException.ThrowIfNull(launchUpdater);
+
+        string releasePath;
+        lock (syncRoot)
+        {
+            releasePath = pendingUpdateReleasePath;
+            pendingUpdateReleasePath = null;
+        }
+
+        if (string.IsNullOrEmpty(releasePath))
+            return false;
+
+        try
+        {
+            launchUpdater(releasePath);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            onError?.Invoke(ex);
+            return false;
+        }
+    }
+
+    private void TryDeletePendingReleaseFile(string releasePath)
+    {
+        AutomaticUpdater.TryDeleteFile(releasePath, deleteFile);
     }
 
     /// <summary>
@@ -200,6 +332,8 @@ public sealed class MainFormAsyncLifecycleCoordinator : IDisposable
         // Prompt outside the lock so modal UI never holds syncRoot.
         UnsavedChangesPromptChoice choice = promptUser?.Invoke() ?? UnsavedChangesPromptChoice.CancelClose;
 
+        string canceledReleasePath = null;
+        CloseDecision decision;
         lock (syncRoot)
         {
             if (disposed || shutdownState == ShutdownState.ReadyToClose || shutdownState == ShutdownState.Closing)
@@ -215,18 +349,28 @@ public sealed class MainFormAsyncLifecycleCoordinator : IDisposable
             {
                 case UnsavedChangesPromptChoice.SaveAndClose:
                     shutdownState = ShutdownState.SavingBeforeClose;
-                    return CloseDecision.CancelAndRunDeferredSave;
+                    decision = CloseDecision.CancelAndRunDeferredSave;
+                    break;
 
                 case UnsavedChangesPromptChoice.CloseWithoutSaving:
                     shutdownState = ShutdownState.Closing;
-                    return CloseDecision.AllowCloseNow;
+                    decision = CloseDecision.AllowCloseNow;
+                    break;
 
                 case UnsavedChangesPromptChoice.CancelClose:
                 default:
                     shutdownState = ShutdownState.Idle;
-                    return CloseDecision.CancelClose;
+                    canceledReleasePath = pendingUpdateReleasePath;
+                    pendingUpdateReleasePath = null;
+                    decision = CloseDecision.CancelClose;
+                    break;
             }
         }
+
+        if (canceledReleasePath != null)
+            TryDeletePendingReleaseFile(canceledReleasePath);
+
+        return decision;
     }
 
     /// <summary>
@@ -264,6 +408,7 @@ public sealed class MainFormAsyncLifecycleCoordinator : IDisposable
         }
 
         bool shouldInvokeClose = false;
+        string canceledReleasePath = null;
         lock (syncRoot)
         {
             if (disposed || shutdownState != ShutdownState.SavingBeforeClose)
@@ -277,8 +422,15 @@ public sealed class MainFormAsyncLifecycleCoordinator : IDisposable
             else
             {
                 shutdownState = ShutdownState.Idle;
-                return false;
+                canceledReleasePath = pendingUpdateReleasePath;
+                pendingUpdateReleasePath = null;
             }
+        }
+
+        if (!shouldInvokeClose)
+        {
+            TryDeletePendingReleaseFile(canceledReleasePath);
+            return false;
         }
 
         if (shouldInvokeClose && isUiDisposed?.Invoke() != true)

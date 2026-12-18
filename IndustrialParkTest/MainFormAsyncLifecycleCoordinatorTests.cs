@@ -342,4 +342,191 @@ public class MainFormAsyncLifecycleCoordinatorTests
         Assert.Equal(expectedShouldRun, executed);
         Assert.Equal(expectedShouldRun ? 1 : 0, invocations);
     }
+
+    [Fact]
+    public async Task PendingUpdate_AfterDeferredSaveSucceeds_SurvivesSaveAndLaunchesOnFormClosed()
+    {
+        var deletedPaths = new System.Collections.Generic.List<string>();
+        using var coordinator = new MainFormAsyncLifecycleCoordinator(deleteFile: path => deletedPaths.Add(path));
+        const string releasePath = "pending-release.json";
+
+        coordinator.StagePendingUpdate(releasePath);
+        Assert.Equal(releasePath, coordinator.PendingUpdateReleasePath);
+
+        CloseDecision firstDecision = coordinator.EvaluateFormClosing(
+            isOsShutdown: false,
+            hasUnsavedChanges: true,
+            promptUser: () => UnsavedChangesPromptChoice.SaveAndClose);
+        Assert.Equal(CloseDecision.CancelAndRunDeferredSave, firstDecision);
+        Assert.Equal(ShutdownState.SavingBeforeClose, coordinator.State);
+        Assert.Equal(releasePath, coordinator.PendingUpdateReleasePath);
+        Assert.Empty(deletedPaths);
+
+        int closeInvocations = 0;
+        bool saved = await coordinator.CompleteDeferredCloseSaveAsync(
+            _ => Task.FromResult(true),
+            invokeClose: () => closeInvocations++);
+        Assert.True(saved);
+        Assert.Equal(1, closeInvocations);
+        Assert.Equal(ShutdownState.ReadyToClose, coordinator.State);
+        Assert.Equal(releasePath, coordinator.PendingUpdateReleasePath);
+        Assert.Empty(deletedPaths);
+
+        CloseDecision secondDecision = coordinator.EvaluateFormClosing(
+            isOsShutdown: false,
+            hasUnsavedChanges: true,
+            promptUser: () => UnsavedChangesPromptChoice.CancelClose);
+        Assert.Equal(CloseDecision.AllowCloseNow, secondDecision);
+        Assert.Equal(ShutdownState.Closing, coordinator.State);
+        Assert.Equal(releasePath, coordinator.PendingUpdateReleasePath);
+
+        // Dispose mirrors CleanupMainFormSubscriptionsAndWindows running before TryLaunchPendingUpdate in OnFormClosed.
+        coordinator.Dispose();
+
+        string launchedPath = null;
+        int launchCount = 0;
+        bool launched = coordinator.TryLaunchPendingUpdate(path =>
+        {
+            launchCount++;
+            launchedPath = path;
+        });
+
+        Assert.True(launched);
+        Assert.Equal(1, launchCount);
+        Assert.Equal(releasePath, launchedPath);
+        Assert.Null(coordinator.PendingUpdateReleasePath);
+        Assert.Empty(deletedPaths);
+
+        // Second call is idempotent and does not relaunch.
+        Assert.False(coordinator.TryLaunchPendingUpdate(_ => launchCount++));
+        Assert.Equal(1, launchCount);
+    }
+
+    [Fact]
+    public void PendingUpdate_WhenUserCancelsClose_DeletesReleaseFileAndDoesNotLaunch()
+    {
+        var deletedPaths = new System.Collections.Generic.List<string>();
+        using var coordinator = new MainFormAsyncLifecycleCoordinator(deleteFile: path => deletedPaths.Add(path));
+        const string releasePath = "canceled-release.json";
+
+        coordinator.StagePendingUpdate(releasePath);
+
+        CloseDecision decision = coordinator.EvaluateFormClosing(
+            isOsShutdown: false,
+            hasUnsavedChanges: true,
+            promptUser: () => UnsavedChangesPromptChoice.CancelClose);
+
+        Assert.Equal(CloseDecision.CancelClose, decision);
+        Assert.Equal(ShutdownState.Idle, coordinator.State);
+        Assert.Null(coordinator.PendingUpdateReleasePath);
+        Assert.Equal([releasePath], deletedPaths);
+
+        int launchCount = 0;
+        Assert.False(coordinator.TryLaunchPendingUpdate(_ => launchCount++));
+        Assert.Equal(0, launchCount);
+    }
+
+    [Fact]
+    public async Task PendingUpdate_WhenDeferredSaveFailsOrThrows_DeletesReleaseFileAndDoesNotLaunch()
+    {
+        var deletedPaths = new System.Collections.Generic.List<string>();
+        using var coordinator = new MainFormAsyncLifecycleCoordinator(deleteFile: path => deletedPaths.Add(path));
+
+        // Case 1: Deferred save returns false
+        const string firstRelease = "failed-save-release.json";
+        coordinator.StagePendingUpdate(firstRelease);
+        Assert.Equal(
+            CloseDecision.CancelAndRunDeferredSave,
+            coordinator.EvaluateFormClosing(false, true, () => UnsavedChangesPromptChoice.SaveAndClose));
+
+        Assert.False(await coordinator.CompleteDeferredCloseSaveAsync(_ => Task.FromResult(false), invokeClose: () => { }));
+        Assert.Equal(ShutdownState.Idle, coordinator.State);
+        Assert.Null(coordinator.PendingUpdateReleasePath);
+        Assert.Equal([firstRelease], deletedPaths);
+        Assert.False(coordinator.TryLaunchPendingUpdate(_ => Assert.Fail("Updater should not launch after failed save.")));
+
+        // Case 2: Deferred save throws an exception
+        const string secondRelease = "throwing-save-release.json";
+        Exception capturedError = null;
+        coordinator.StagePendingUpdate(secondRelease);
+        Assert.Equal(
+            CloseDecision.CancelAndRunDeferredSave,
+            coordinator.EvaluateFormClosing(false, true, () => UnsavedChangesPromptChoice.SaveAndClose));
+
+        Assert.False(await coordinator.CompleteDeferredCloseSaveAsync(
+            _ => throw new InvalidOperationException("disk full"),
+            invokeClose: () => { },
+            onError: ex => capturedError = ex));
+        Assert.IsType<InvalidOperationException>(capturedError);
+        Assert.Equal(ShutdownState.Idle, coordinator.State);
+        Assert.Null(coordinator.PendingUpdateReleasePath);
+        Assert.Equal([firstRelease, secondRelease], deletedPaths);
+        Assert.False(coordinator.TryLaunchPendingUpdate(_ => Assert.Fail("Updater should not launch after throwing save.")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PendingUpdate_CleanupFailure_CatchesIOExceptionAndUnauthorizedAccessException(bool throwUnauthorized)
+    {
+        int deleteAttempts = 0;
+        using var coordinator = new MainFormAsyncLifecycleCoordinator(deleteFile: _ =>
+        {
+            deleteAttempts++;
+            throw throwUnauthorized
+                ? new System.UnauthorizedAccessException("access denied")
+                : new System.IO.IOException("file locked");
+        });
+
+        coordinator.StagePendingUpdate("locked-release.json");
+
+        CloseDecision decision = coordinator.EvaluateFormClosing(
+            isOsShutdown: false,
+            hasUnsavedChanges: true,
+            promptUser: () => UnsavedChangesPromptChoice.CancelClose);
+
+        Assert.Equal(CloseDecision.CancelClose, decision);
+        Assert.Equal(ShutdownState.Idle, coordinator.State);
+        Assert.Null(coordinator.PendingUpdateReleasePath);
+        Assert.Equal(1, deleteAttempts);
+    }
+
+    [Fact]
+    public async Task RunUpdateCheckAsync_RejectsOverlappingCatchesErrorsAndAlwaysResetsFlag()
+    {
+        using var coordinator = new MainFormAsyncLifecycleCoordinator();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Task<WorkspaceActionStatus> firstCheck = coordinator.RunUpdateCheckAsync(async _ =>
+        {
+            entered.SetResult();
+            await release.Task;
+        });
+
+        await entered.Task;
+        Assert.True(coordinator.IsCheckingForUpdates);
+
+        WorkspaceActionStatus overlapping = await coordinator.RunUpdateCheckAsync(_ => Task.CompletedTask);
+        Assert.Equal(WorkspaceActionStatus.RejectedBusy, overlapping);
+
+        release.SetResult();
+        Assert.Equal(WorkspaceActionStatus.Completed, await firstCheck);
+        Assert.False(coordinator.IsCheckingForUpdates);
+
+        Exception captured = null;
+        WorkspaceActionStatus failed = await coordinator.RunUpdateCheckAsync(
+            _ => throw new InvalidOperationException("unexpected updater error"),
+            isUiDisposed: () => false,
+            onError: ex => captured = ex);
+
+        Assert.Equal(WorkspaceActionStatus.Failed, failed);
+        Assert.IsType<InvalidOperationException>(captured);
+        Assert.False(coordinator.IsCheckingForUpdates);
+
+        // Subsequent check still succeeds after failure.
+        WorkspaceActionStatus afterFailure = await coordinator.RunUpdateCheckAsync(_ => Task.CompletedTask);
+        Assert.Equal(WorkspaceActionStatus.Completed, afterFailure);
+        Assert.False(coordinator.IsCheckingForUpdates);
+    }
 }

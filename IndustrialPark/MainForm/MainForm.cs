@@ -35,7 +35,6 @@ public partial class MainForm : Form, IViewportHost
     private bool hasUiCursorPosition;
     private bool rendererStarted;
     private bool isRenderingFrame;
-    private bool isCheckingForUpdates;
     private ToolStripStatusLabel toolStripStatusResetDeviceLink;
     private ToolStripMenuItem reset3DDeviceToolStripMenuItem;
     private ScrollableMessageBox undoBox;
@@ -166,25 +165,29 @@ public partial class MainForm : Form, IViewportHost
 
     private bool IsShutdownRequested => lifecycleCoordinator?.IsShutdownRequested ?? true;
 
-    private async System.Threading.Tasks.Task CheckForUpdatesOnStartupAsync()
+    private System.Threading.Tasks.Task<WorkspaceActionStatus> RunUpdateCheckAsync(
+        Func<CancellationToken, System.Threading.Tasks.Task> action,
+        Action<Exception> onError)
     {
-        if (isCheckingForUpdates)
-            return;
+        return lifecycleCoordinator.RunUpdateCheckAsync(
+            action,
+            isUiDisposed: () => IsDisposed || Disposing,
+            onError: onError);
+    }
 
-        isCheckingForUpdates = true;
-        try
-        {
-            var status = await AutomaticUpdater.CheckForUpdatesAsync(true, GetShutdownToken());
-            if (IsDisposed || Disposing || IsShutdownRequested)
-                return;
+    private System.Threading.Tasks.Task CheckForUpdatesOnStartupAsync()
+    {
+        return RunUpdateCheckAsync(
+            async ct =>
+            {
+                var status = await AutomaticUpdater.CheckForUpdatesAsync(true, ct);
+                if (IsDisposed || Disposing || IsShutdownRequested)
+                    return;
 
-            if (status == UpdateStatus.Downloaded)
-                AutomaticUpdater.CloseForUpdate(this);
-        }
-        finally
-        {
-            isCheckingForUpdates = false;
-        }
+                if (status == UpdateStatus.Downloaded)
+                    AutomaticUpdater.CloseForUpdate(this, lifecycleCoordinator);
+            },
+            onError: ex => Program.Logger?.Log($"Failed to check for updates on startup: {ex.Message}"));
     }
 
     private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
@@ -262,6 +265,9 @@ public partial class MainForm : Form, IViewportHost
         StopAndDisposeRenderer();
         SoundUtility_vgmstream.Dispose();
         base.OnFormClosed(e);
+        lifecycleCoordinator?.TryLaunchPendingUpdate(
+            AutomaticUpdater.StartApplyUpdateProcess,
+            onError: ex => MessageBox.Show("Failed to start the update: " + ex.Message, "Update Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     internal void CleanupMainFormSubscriptionsAndWindows()
