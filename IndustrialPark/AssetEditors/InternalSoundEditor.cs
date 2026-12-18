@@ -106,28 +106,30 @@ namespace IndustrialPark.ArchiveEditors
             RefreshPropertyGrid();
         }
 
-        private void buttonImportRaw_Click(object sender, EventArgs e)
+        private async void buttonImportRaw_Click(object sender, EventArgs e)
         {
+            if (progressCoordinator.IsRunning)
+                return;
+
             using OpenFileDialog openFileDialog = new OpenFileDialog()
             {
                 Title = "Select your audio file (GameCube DSP, GameCube FSB3, XBOX PCM, PS2 VAG)"
             };
 
-            if (openFileDialog.ShowDialog() == DialogResult.OK)
-            {
-                byte[] file;
-                try
-                {
-                    file = File.ReadAllBytes(openFileDialog.FileName);
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show($"Unable to read audio file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return;
-                }
+            if (openFileDialog.ShowDialog() != DialogResult.OK)
+                return;
 
-                ApplyRawImport(file, checkBoxSendToSNDI.Checked, checkBoxPS2Looping.Checked);
-            }
+            string fileName = openFileDialog.FileName;
+            bool sendToSndi = checkBoxSendToSNDI.Checked;
+            bool ps2Looping = checkBoxPS2Looping.Checked;
+
+            await progressCoordinator.RunAsync(
+                "Importing Raw Audio",
+                (_, ct) => SoundEditorCoordinator.ReadSoundFileBytesAsync(fileName, ct),
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate($"Reading {Path.GetFileName(fileName)}..."),
+                onSuccess: file => ApplyRawImport(file, sendToSndi, ps2Looping),
+                onError: ex => MessageBox.Show($"Unable to read audio file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         private async void buttonExportRaw_Click(object sender, EventArgs e)
@@ -185,14 +187,27 @@ namespace IndustrialPark.ArchiveEditors
             string outputPath = saveFileDialog.FileName;
             uint assetId = asset.assetID;
             string assetName = asset.assetName;
-            byte[] soundData = archiveEditor.archive.GetSoundData(asset.assetID, asset.Data);
+            Action<Exception> showExportError = ex =>
+            {
+                if (!IsDisposed)
+                    MessageBox.Show($"Unable to export [{assetId:X8}] {assetName}: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            };
+
+            if (!SoundEditorCoordinator.TrySnapshotRawSoundData(
+                    () => archiveEditor.archive.GetSoundData(asset.assetID, asset.Data),
+                    out byte[] soundData,
+                    out Exception snapshotError))
+            {
+                showExportError(snapshotError);
+                return;
+            }
 
             await progressCoordinator.RunAsync(
                 "Exporting Sound",
                 async (p, ct) => await SoundUtility_vgmstream.ExportToFileAsync(soundData, outputPath, p, ct).ConfigureAwait(false),
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
-                onError: ex => MessageBox.Show($"Unable to export [{assetId:X8}] {assetName}: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                onError: showExportError);
         }
 
         private async void buttonGenerateJawData_Click(object sender, EventArgs e)
@@ -203,7 +218,21 @@ namespace IndustrialPark.ArchiveEditors
             if (!SoundService.ConfirmVgmstreamToolsOnUiThread(includeFfmpeg: true))
                 return;
 
-            byte[] soundData = archiveEditor.archive.GetSoundData(asset.assetID, asset.Data);
+            Action<Exception> showJawError = ex =>
+            {
+                if (!IsDisposed)
+                    MessageBox.Show("Unable to convert sound: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            };
+
+            if (!SoundEditorCoordinator.TrySnapshotRawSoundData(
+                    () => archiveEditor.archive.GetSoundData(asset.assetID, asset.Data),
+                    out byte[] soundData,
+                    out Exception snapshotError))
+            {
+                showJawError(snapshotError);
+                return;
+            }
+
             float multiplier = (float)numericUpDownJawMultiplier.Value;
 
             await progressCoordinator.RunAsync(
@@ -216,27 +245,31 @@ namespace IndustrialPark.ArchiveEditors
                     if (jawData != null)
                         ApplyJawData(jawData);
                 },
-                onError: ex => MessageBox.Show("Unable to convert sound: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                onError: showJawError);
         }
 
-        private void buttonImportJawData_Click(object sender, EventArgs e)
+        private async void buttonImportJawData_Click(object sender, EventArgs e)
         {
+            if (progressCoordinator.IsRunning)
+                return;
+
             using OpenFileDialog openFileDialog = new OpenFileDialog()
             {
                 Title = "Select your JAW data file"
             };
 
-            if (openFileDialog.ShowDialog() == DialogResult.OK)
-            {
-                try
-                {
-                    ApplyJawData(File.ReadAllBytes(openFileDialog.FileName));
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show($"Unable to read JAW data file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-            }
+            if (openFileDialog.ShowDialog() != DialogResult.OK)
+                return;
+
+            string fileName = openFileDialog.FileName;
+
+            await progressCoordinator.RunAsync(
+                "Importing JAW Data",
+                (_, ct) => SoundEditorCoordinator.ReadSoundFileBytesAsync(fileName, ct),
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate($"Reading {Path.GetFileName(fileName)}..."),
+                onSuccess: jawData => ApplyJawData(jawData),
+                onError: ex => MessageBox.Show($"Unable to read JAW data file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         private void ApplyJawData(byte[] jawData)
@@ -256,14 +289,22 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonPlay_Click(object sender, EventArgs e)
         {
-            if (operationRunner.IsRunning)
+            if (progressCoordinator.IsRunning)
                 return;
 
             if (!SoundService.ConfirmVgmstreamToolsOnUiThread())
                 return;
 
             uint assetId = asset.assetID;
-            byte[] soundData = archiveEditor.archive.GetSoundData(asset.assetID, asset.Data);
+            if (!SoundEditorCoordinator.TrySnapshotRawSoundData(
+                    () => archiveEditor.archive.GetSoundData(asset.assetID, asset.Data),
+                    out byte[] soundData,
+                    out Exception snapshotError))
+            {
+                if (!IsDisposed)
+                    MessageBox.Show("Unable to play sound: " + snapshotError.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
 
             buttonPlay.Enabled = false;
             try

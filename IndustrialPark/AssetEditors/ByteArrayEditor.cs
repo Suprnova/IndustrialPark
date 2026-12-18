@@ -18,6 +18,17 @@ namespace IndustrialPark.Assets
         bool TryPickExportFile(out string filePath);
     }
 
+    public interface IByteArrayFileIoService
+    {
+        byte[] ReadAllBytes(string filePath);
+        void WriteAllBytes(string filePath, byte[] data);
+    }
+
+    public interface IByteArrayErrorReporter
+    {
+        void ReportError(string title, string message, Exception exception);
+    }
+
     internal sealed class WinFormsByteArrayFileDialogService : IByteArrayFileDialogService
     {
         public static WinFormsByteArrayFileDialogService Instance { get; } = new();
@@ -49,18 +60,49 @@ namespace IndustrialPark.Assets
         }
     }
 
+    internal sealed class SystemByteArrayFileIoService : IByteArrayFileIoService
+    {
+        public static SystemByteArrayFileIoService Instance { get; } = new();
+
+        public byte[] ReadAllBytes(string filePath) => File.ReadAllBytes(filePath);
+
+        public void WriteAllBytes(string filePath, byte[] data) => File.WriteAllBytes(filePath, data);
+    }
+
+    internal sealed class WinFormsByteArrayErrorReporter : IByteArrayErrorReporter
+    {
+        public static WinFormsByteArrayErrorReporter Instance { get; } = new();
+
+        public void ReportError(string title, string message, Exception exception)
+        {
+            MessageBox.Show(message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
     public class ByteArrayEditor : UITypeEditor
     {
         private readonly IByteArrayFileDialogService fileDialogService;
+        private readonly IByteArrayFileIoService fileIoService;
+        private readonly IByteArrayErrorReporter errorReporter;
 
         public ByteArrayEditor()
-            : this(null)
+            : this(null, null, null)
         {
         }
 
         public ByteArrayEditor(IByteArrayFileDialogService fileDialogService)
+            : this(fileDialogService, null, null)
+        {
+        }
+
+        public ByteArrayEditor(
+            IByteArrayFileDialogService fileDialogService,
+            IByteArrayFileIoService fileIoService,
+            IByteArrayErrorReporter errorReporter = null)
         {
             this.fileDialogService = fileDialogService;
+            this.fileIoService = fileIoService;
+            this.errorReporter = errorReporter;
         }
 
         public override UITypeEditorEditStyle GetEditStyle(ITypeDescriptorContext context)
@@ -79,6 +121,16 @@ namespace IndustrialPark.Assets
                 ?? fileDialogService
                 ?? WinFormsByteArrayFileDialogService.Instance;
 
+            IByteArrayFileIoService ioService =
+                provider?.GetService(typeof(IByteArrayFileIoService)) as IByteArrayFileIoService
+                ?? fileIoService
+                ?? SystemByteArrayFileIoService.Instance;
+
+            IByteArrayErrorReporter reporter =
+                provider?.GetService(typeof(IByteArrayErrorReporter)) as IByteArrayErrorReporter
+                ?? errorReporter
+                ?? WinFormsByteArrayErrorReporter.Instance;
+
             bool isImport = string.Equals(
                 context?.PropertyDescriptor?.Name,
                 nameof(CutsceneDataData.ImportData),
@@ -88,14 +140,38 @@ namespace IndustrialPark.Assets
             {
                 if (dialogService.TryPickImportFile(out string filePath) && !string.IsNullOrEmpty(filePath))
                 {
-                    target.ImportByteArray(File.ReadAllBytes(filePath));
-                    return "imported";
+                    try
+                    {
+                        byte[] imported = ioService.ReadAllBytes(filePath);
+                        target.ImportByteArray(imported);
+                        return "imported";
+                    }
+                    catch (Exception ex)
+                    {
+                        reporter.ReportError(
+                            "Error",
+                            $"Unable to import binary data from '{filePath}': {ex.Message}",
+                            ex);
+                        return value;
+                    }
                 }
             }
             else
             {
                 if (dialogService.TryPickExportFile(out string filePath) && !string.IsNullOrEmpty(filePath))
-                    File.WriteAllBytes(filePath, target.ExportByteArray() ?? Array.Empty<byte>());
+                {
+                    try
+                    {
+                        ioService.WriteAllBytes(filePath, target.ExportByteArray() ?? Array.Empty<byte>());
+                    }
+                    catch (Exception ex)
+                    {
+                        reporter.ReportError(
+                            "Error",
+                            $"Unable to export binary data to '{filePath}': {ex.Message}",
+                            ex);
+                    }
+                }
             }
 
             return value;

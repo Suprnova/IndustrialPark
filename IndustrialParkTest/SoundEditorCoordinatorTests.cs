@@ -1,5 +1,6 @@
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
+using IndustrialPark.Async;
 using System;
 using System.IO;
 using System.Threading;
@@ -150,5 +151,133 @@ public class SoundEditorCoordinatorTests
         Assert.False(writeCalled);
         var invalidOp = Assert.IsType<InvalidOperationException>(capturedError);
         Assert.Equal("SNDI entry missing", invalidOp.Message);
+    }
+
+    [Fact]
+    public async Task ReadSoundFileBytesAsync_UsesInjectedReader_ValidatesPath_AndHonorsCancellation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        byte[] expected = [0xDE, 0xAD, 0xBE, 0xEF];
+        string requestedPath = null;
+
+        byte[] actual = await SoundEditorCoordinator.ReadSoundFileBytesAsync(
+            "voice.vag",
+            ct,
+            (path, _) =>
+            {
+                requestedPath = path;
+                return Task.FromResult(expected);
+            });
+
+        Assert.Equal("voice.vag", requestedPath);
+        Assert.Same(expected, actual);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            SoundEditorCoordinator.ReadSoundFileBytesAsync("   ", ct));
+
+        bool readerCalled = false;
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            SoundEditorCoordinator.ReadSoundFileBytesAsync(
+                "voice.vag",
+                cts.Token,
+                (_, _) =>
+                {
+                    readerCalled = true;
+                    return Task.FromResult(expected);
+                }));
+        Assert.False(readerCalled);
+
+        await Assert.ThrowsAsync<IOException>(() =>
+            SoundEditorCoordinator.ReadSoundFileBytesAsync(
+                "locked.jaw",
+                ct,
+                (_, _) => Task.FromException<byte[]>(new IOException("File is locked"))));
+    }
+
+    [Fact]
+    public async Task ReadSoundFileBytesAsync_ReadsFileFromDiskWhenNoDelegateProvided()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        byte[] expected = [0x11, 0x22, 0x33, 0x44, 0x55];
+        string tempFile = Path.Combine(Path.GetTempPath(), $"ip_sound_read_{Guid.NewGuid():N}.bin");
+
+        try
+        {
+            await File.WriteAllBytesAsync(tempFile, expected, ct);
+            byte[] actual = await SoundEditorCoordinator.ReadSoundFileBytesAsync(tempFile, ct);
+            Assert.Equal(expected, actual);
+        }
+        finally
+        {
+            if (File.Exists(tempFile))
+                File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public async Task ReadSoundFileBytesAsync_WithProgressCoordinator_RejectsReentrantCallAndRoutesErrors()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var coordinator = new AsyncProgressCoordinator();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        byte[] appliedBytes = null;
+
+        Task<AsyncProgressResult<byte[]>> firstRun = coordinator.RunAsync(
+            "Importing Raw Audio",
+            (_, token) => SoundEditorCoordinator.ReadSoundFileBytesAsync(
+                "raw.dsp",
+                token,
+                async (_, _) =>
+                {
+                    entered.TrySetResult();
+                    await release.Task.ConfigureAwait(false);
+                    return [0x01, 0x02];
+                }),
+            cancellationToken: ct,
+            onSuccess: bytes => appliedBytes = bytes);
+
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.True(coordinator.IsRunning);
+
+        // Concurrent call while busy must be rejected without executing
+        bool secondWorkCalled = false;
+        AsyncProgressResult<byte[]> secondResult = await coordinator.RunAsync(
+            "Importing JAW Data",
+            (_, token) => SoundEditorCoordinator.ReadSoundFileBytesAsync(
+                "clip.jaw",
+                token,
+                (_, _) =>
+                {
+                    secondWorkCalled = true;
+                    return Task.FromResult(new byte[] { 0x09 });
+                }),
+            cancellationToken: ct);
+
+        Assert.False(secondResult.Executed);
+        Assert.False(secondWorkCalled);
+
+        release.TrySetResult();
+        AsyncProgressResult<byte[]> firstResult = await firstRun;
+        Assert.True(firstResult.Succeeded);
+        Assert.Equal(new byte[] { 0x01, 0x02 }, appliedBytes);
+        Assert.False(coordinator.IsRunning);
+
+        // I/O failure routes cleanly to onError without throwing out of RunAsync
+        Exception capturedError = null;
+        AsyncProgressResult<byte[]> failedResult = await coordinator.RunAsync(
+            "Importing JAW Data",
+            (_, token) => SoundEditorCoordinator.ReadSoundFileBytesAsync(
+                "missing.jaw",
+                token,
+                (_, _) => Task.FromException<byte[]>(new IOException("Read failed"))),
+            cancellationToken: ct,
+            onError: ex => capturedError = ex);
+
+        Assert.True(failedResult.Executed);
+        Assert.False(failedResult.Succeeded);
+        Assert.IsType<IOException>(capturedError);
     }
 }

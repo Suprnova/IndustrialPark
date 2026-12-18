@@ -3,6 +3,7 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -76,6 +77,19 @@ namespace IndustrialPark.ArchiveEditors
 
             await writeSoundDataAsync(soundData, cancellationToken).ConfigureAwait(false);
             return true;
+        }
+
+        public static Task<byte[]> ReadSoundFileBytesAsync(
+            string filePath,
+            CancellationToken cancellationToken = default,
+            Func<string, CancellationToken, Task<byte[]>> readFileBytesAsync = null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            return readFileBytesAsync != null
+                ? readFileBytesAsync(filePath, cancellationToken)
+                : File.ReadAllBytesAsync(filePath, cancellationToken);
         }
 
         public static int ResolveImportSampleRate(bool forceSampleRate, decimal numericValue) =>

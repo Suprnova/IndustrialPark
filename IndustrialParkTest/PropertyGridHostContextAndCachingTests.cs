@@ -377,6 +377,106 @@ public sealed class PropertyGridHostContextAndCachingTests
         }
     }
 
+    [Fact]
+    public void ByteArrayEditor_CatchesIoAndUnauthorizedAccessExceptions_ReportsErrorsAndReturnsOriginalValue()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        byte[] initialBytes = [0x10, 0x20, 0x30, 0x40];
+        using var reader = new EndianBinaryReader(initialBytes, Endianness.Little);
+        var cutsceneData = new CutsceneDataGeneric(reader, initialBytes.Length);
+        var wrapped = DynamicTypeDescriptor.Create(cutsceneData);
+        PropertyDescriptorCollection props = TypeDescriptor.GetProperties(wrapped);
+        PropertyDescriptor exportProp = props[nameof(CutsceneDataData.ExportData)];
+        PropertyDescriptor importProp = props[nameof(CutsceneDataData.ImportData)];
+
+        var dialogService = new FakeByteArrayFileDialogService(
+            importFilePath: "locked_import.bin",
+            exportFilePath: "readonly_export.bin",
+            confirmImport: true,
+            confirmExport: true);
+
+        // 1. Constructor-injected IByteArrayFileIoService throwing IOException on import
+        var ioErrorReporter = new RecordingByteArrayErrorReporter();
+        var failingImportIo = new FakeByteArrayFileIoService(
+            readHandler: _ => throw new IOException("Disk read failure"),
+            writeHandler: (_, _) => throw new UnauthorizedAccessException("Access denied on write"));
+        var ctorEditor = new ByteArrayEditor(dialogService, failingImportIo, ioErrorReporter);
+
+        object importFailureResult = ctorEditor.EditValue(
+            new SimpleTypeDescriptorContext(wrapped, importProp),
+            null,
+            cutsceneData.ImportData);
+        Assert.Equal("Click here ->", importFailureResult);
+        Assert.Equal(initialBytes, cutsceneData.Data);
+        Assert.Single(ioErrorReporter.Reports);
+        Assert.IsType<IOException>(ioErrorReporter.Reports[0].Exception);
+        Assert.Contains("locked_import.bin", ioErrorReporter.Reports[0].Message);
+
+        // 2. Constructor-injected IByteArrayFileIoService throwing UnauthorizedAccessException on export
+        object exportFailureResult = ctorEditor.EditValue(
+            new SimpleTypeDescriptorContext(wrapped, exportProp),
+            null,
+            cutsceneData.ExportData);
+        Assert.Equal("Click here ->", exportFailureResult);
+        Assert.Equal(2, ioErrorReporter.Reports.Count);
+        Assert.IsType<UnauthorizedAccessException>(ioErrorReporter.Reports[1].Exception);
+        Assert.Contains("readonly_export.bin", ioErrorReporter.Reports[1].Message);
+
+        // 3. IServiceProvider-injected IByteArrayFileIoService & IByteArrayErrorReporter on UnauthorizedAccessException import
+        var providerReporter = new RecordingByteArrayErrorReporter();
+        var providerIo = new FakeByteArrayFileIoService(
+            readHandler: _ => throw new UnauthorizedAccessException("Import access denied"),
+            writeHandler: (_, _) => throw new IOException("Export disk full"));
+        var serviceProvider = new DictionaryServiceProvider()
+            .Register<IByteArrayFileDialogService>(dialogService)
+            .Register<IByteArrayFileIoService>(providerIo)
+            .Register<IByteArrayErrorReporter>(providerReporter);
+
+        var defaultEditor = new ByteArrayEditor();
+        object providerImportResult = defaultEditor.EditValue(
+            new SimpleTypeDescriptorContext(wrapped, importProp),
+            serviceProvider,
+            cutsceneData.ImportData);
+        Assert.Equal("Click here ->", providerImportResult);
+        Assert.Equal(initialBytes, cutsceneData.Data);
+        Assert.Single(providerReporter.Reports);
+        Assert.IsType<UnauthorizedAccessException>(providerReporter.Reports[0].Exception);
+
+        object providerExportResult = defaultEditor.EditValue(
+            new SimpleTypeDescriptorContext(wrapped, exportProp),
+            serviceProvider,
+            cutsceneData.ExportData);
+        Assert.Equal("Click here ->", providerExportResult);
+        Assert.Equal(2, providerReporter.Reports.Count);
+        Assert.IsType<IOException>(providerReporter.Reports[1].Exception);
+
+        // 4. Successful in-memory import/export through IByteArrayFileIoService without touching disk
+        byte[] writtenBytes = null;
+        byte[] replacement = [0xAA, 0xBB, 0xCC];
+        var memoryReporter = new RecordingByteArrayErrorReporter();
+        var memoryIo = new FakeByteArrayFileIoService(
+            readHandler: _ => replacement,
+            writeHandler: (_, data) => writtenBytes = data);
+        var memoryEditor = new ByteArrayEditor(dialogService, memoryIo, memoryReporter);
+
+        object memoryExportResult = memoryEditor.EditValue(
+            new SimpleTypeDescriptorContext(wrapped, exportProp),
+            null,
+            cutsceneData.ExportData);
+        Assert.Equal("Click here ->", memoryExportResult);
+        Assert.Equal(initialBytes, writtenBytes);
+        Assert.Empty(memoryReporter.Reports);
+
+        object memoryImportResult = memoryEditor.EditValue(
+            new SimpleTypeDescriptorContext(wrapped, importProp),
+            null,
+            cutsceneData.ImportData);
+        Assert.Equal("imported", memoryImportResult);
+        Assert.Equal(replacement, cutsceneData.Data);
+        Assert.Empty(memoryReporter.Reports);
+    }
+
     private sealed class CachedValueType { }
 
     private sealed class CachedComponentType
@@ -440,6 +540,24 @@ public sealed class PropertyGridHostContextAndCachingTests
             ExportCalls++;
             filePath = confirmExport ? exportFilePath : null;
             return confirmExport;
+        }
+    }
+
+    private sealed class FakeByteArrayFileIoService(
+        Func<string, byte[]> readHandler,
+        Action<string, byte[]> writeHandler) : IByteArrayFileIoService
+    {
+        public byte[] ReadAllBytes(string filePath) => readHandler(filePath);
+        public void WriteAllBytes(string filePath, byte[] data) => writeHandler(filePath, data);
+    }
+
+    private sealed class RecordingByteArrayErrorReporter : IByteArrayErrorReporter
+    {
+        public List<(string Title, string Message, Exception Exception)> Reports { get; } = new();
+
+        public void ReportError(string title, string message, Exception exception)
+        {
+            Reports.Add((title, message, exception));
         }
     }
 }

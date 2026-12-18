@@ -2,9 +2,11 @@ using Assimp;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets.Colors;
+using IndustrialPark.Async;
 using RenderWareFile;
 using SharpDX;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -155,5 +157,145 @@ public class ModelExportAndCollisionCoordinatorTests
         Assert.Equal(MathF.PI / 2f, radians.X, 4);
         Assert.Equal(MathF.PI, radians.Y, 4);
         Assert.Equal(0f, radians.Z, 4);
+    }
+
+    [Fact]
+    public async Task RunGuardedModelImportAsync_CoordinatesBusyState_CatchesErrors_AndRespectsDisposed()
+    {
+        bool busy = false;
+        using var coordinator = new AsyncProgressCoordinator(isExternalBusy: () => busy);
+        byte[] applied = null;
+        Exception reportedError = null;
+
+        // 1. Success path coordinates busy flag with AsyncProgressCoordinator.IsRunning
+        bool imported = await ModelExportAndCollisionCoordinator.RunGuardedModelImportAsync(
+            isBusy: () => coordinator.IsRunning,
+            setBusy: state => busy = state,
+            acquireModelAsync: () =>
+            {
+                Assert.True(coordinator.IsRunning);
+                return Task.FromResult<byte[]>([0x10, 0x20]);
+            },
+            applyModel: bytes => applied = bytes,
+            onError: ex => reportedError = ex);
+
+        Assert.True(imported);
+        Assert.Equal(new byte[] { 0x10, 0x20 }, applied);
+        Assert.Null(reportedError);
+        Assert.False(busy);
+        Assert.False(coordinator.IsRunning);
+
+        // 2. Busy rejection skips acquire/apply and does not toggle busy
+        busy = true;
+        bool acquireCalled = false;
+        bool rejected = await ModelExportAndCollisionCoordinator.RunGuardedModelImportAsync(
+            isBusy: () => coordinator.IsRunning,
+            setBusy: state => busy = state,
+            acquireModelAsync: () =>
+            {
+                acquireCalled = true;
+                return Task.FromResult<byte[]>([0x99]);
+            },
+            applyModel: _ => { });
+
+        Assert.False(rejected);
+        Assert.False(acquireCalled);
+        Assert.True(busy);
+        busy = false;
+
+        // 3. Exception during applyModel is caught, routed to onError, and resets busy
+        bool failed = await ModelExportAndCollisionCoordinator.RunGuardedModelImportAsync(
+            isBusy: () => coordinator.IsRunning,
+            setBusy: state => busy = state,
+            acquireModelAsync: () => Task.FromResult<byte[]>([0xAA]),
+            applyModel: _ => throw new InvalidOperationException("Corrupt model payload"),
+            onError: ex => reportedError = ex);
+
+        Assert.False(failed);
+        var invalidOp = Assert.IsType<InvalidOperationException>(reportedError);
+        Assert.Equal("Corrupt model payload", invalidOp.Message);
+        Assert.False(busy);
+
+        // 4. Disposed form suppresses both applyModel and onError while still clearing busy
+        bool disposed = false;
+        bool applyCalledAfterDispose = false;
+        Exception errorAfterDispose = null;
+        bool disposedResult = await ModelExportAndCollisionCoordinator.RunGuardedModelImportAsync(
+            isBusy: () => coordinator.IsRunning,
+            setBusy: state => busy = state,
+            acquireModelAsync: () =>
+            {
+                disposed = true;
+                return Task.FromException<byte[]>(new IOException("Late failure"));
+            },
+            applyModel: _ => applyCalledAfterDispose = true,
+            onError: ex => errorAfterDispose = ex,
+            isDisposed: () => disposed);
+
+        Assert.False(disposedResult);
+        Assert.False(applyCalledAfterDispose);
+        Assert.Null(errorAfterDispose);
+        Assert.False(busy);
+    }
+
+    [Fact]
+    public async Task ExportModelWithTextureSnapshotAsync_CapturesSnapshotInWorkflowAndReturnsWarnings()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        bool captureCalled = false;
+        IReadOnlyList<string> capturedNames = null;
+        string exportedFolder = null;
+        TexturePngExportSnapshot exportedSnapshot = null;
+
+        var expectedSnapshot = new TexturePngExportSnapshot([], ["Missing texture tex_a"]);
+
+        IReadOnlyList<string> warnings = await ModelExportAndCollisionCoordinator.ExportModelWithTextureSnapshotAsync(
+            Path.Combine("out", "hero.dff"),
+            [0x01, 0x02, 0x03],
+            AssetType.Model,
+            format: null,
+            textureExtension: ".png",
+            allowBspToObj: true,
+            textureNames: ["tex_a", "tex_b"],
+            captureTextureSnapshot: (names, _) =>
+            {
+                captureCalled = true;
+                capturedNames = names;
+                return expectedSnapshot;
+            },
+            exportTextureSnapshot: (snapshot, folder, _, _) =>
+            {
+                exportedSnapshot = snapshot;
+                exportedFolder = folder;
+            },
+            cancellationToken: ct,
+            writeRawBytesAsync: (_, _, _) => Task.CompletedTask);
+
+        Assert.True(captureCalled);
+        Assert.Equal(new[] { "tex_a", "tex_b" }, capturedNames);
+        Assert.Same(expectedSnapshot, exportedSnapshot);
+        Assert.Equal("out", exportedFolder);
+        Assert.Equal(new[] { "Missing texture tex_a" }, warnings);
+
+        // Empty texture list skips snapshot capture and returns empty warnings
+        bool emptyCaptureCalled = false;
+        IReadOnlyList<string> emptyWarnings = await ModelExportAndCollisionCoordinator.ExportModelWithTextureSnapshotAsync(
+            Path.Combine("out", "hero.dff"),
+            [0x01],
+            AssetType.Model,
+            format: null,
+            textureExtension: ".png",
+            allowBspToObj: true,
+            textureNames: Array.Empty<string>(),
+            captureTextureSnapshot: (_, _) =>
+            {
+                emptyCaptureCalled = true;
+                return expectedSnapshot;
+            },
+            cancellationToken: ct,
+            writeRawBytesAsync: (_, _, _) => Task.CompletedTask);
+
+        Assert.False(emptyCaptureCalled);
+        Assert.Empty(emptyWarnings);
     }
 }

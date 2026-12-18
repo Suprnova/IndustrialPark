@@ -33,11 +33,15 @@ namespace IndustrialPark.ArchiveEditors
         private readonly ModelCollTableController collController;
         private readonly SingleEntryTableController<EntrySHDW> shdwController;
         private bool atomicsEditorOpen;
+        private bool modelImportInProgress;
 
         public InternalModelEditor(AssetRenderWareModel asset, ArchiveEditor archive) : base (asset, archive)
         {
             InitializeComponent();
-            progressCoordinator = Lifecycle.Track(WinFormsAsyncProgress.CreateCoordinator(this, operationRunner));
+            progressCoordinator = Lifecycle.Track(WinFormsAsyncProgress.CreateCoordinator(
+                this,
+                operationRunner,
+                isExternalBusy: () => modelImportInProgress));
             Lifecycle.Track(operationRunner);
             Func<TableAssetManager> getTableManager = () => archiveEditor.archive.TableManager;
             piptController = new ModelPiptTableController(new TableManagerPiptAccess(getTableManager));
@@ -229,6 +233,9 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonApplyVertexColors_Click(object sender, EventArgs e)
         {
+            if (progressCoordinator.IsRunning)
+                return;
+
             var (color, operation) = ApplyVertexColors.GetColor();
             if (color.HasValue)
             {
@@ -239,6 +246,9 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonApplyRotation_Click(object sender, EventArgs e)
         {
+            if (progressCoordinator.IsRunning)
+                return;
+
             var factor = ApplyScale.GetVector(true);
             if (factor.HasValue)
             {
@@ -250,6 +260,9 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonApplyScale_Click(object sender, EventArgs e)
         {
+            if (progressCoordinator.IsRunning)
+                return;
+
             var factor = ApplyScale.GetVector(false);
             if (factor.HasValue)
             {
@@ -260,26 +273,25 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonImport_Click(object sender, EventArgs e)
         {
-            if (progressCoordinator.IsRunning)
-                return;
-
-            Enabled = false;
-            try
-            {
-                if (await ImportModel.GetSingleModelAsync(archiveEditor.archive.Game, archiveEditor.archive.Platform, asset.assetType, this) is byte[] newModel && !IsDisposed)
+            await ModelExportAndCollisionCoordinator.RunGuardedModelImportAsync(
+                isBusy: () => progressCoordinator.IsRunning,
+                setBusy: busy =>
+                {
+                    modelImportInProgress = busy;
+                    if (!IsDisposed)
+                        Enabled = !busy;
+                },
+                acquireModelAsync: () => ImportModel.GetSingleModelAsync(archiveEditor.archive.Game, archiveEditor.archive.Platform, asset.assetType, this),
+                applyModel: newModel =>
                 {
                     asset.Data = newModel;
                     asset.InvokePropertyChanged(true);
                     SetupTexturesBox();
                     RefreshAtomicsBoxIfOpen();
                     SetupCollButton();
-                }
-            }
-            finally
-            {
-                if (!IsDisposed)
-                    Enabled = true;
-            }
+                },
+                onError: ex => MessageBox.Show($"Unable to import model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                isDisposed: () => IsDisposed);
         }
 
         private async void buttonExport_Click(object sender, EventArgs e)
@@ -306,36 +318,36 @@ namespace IndustrialPark.ArchiveEditors
             byte[] assetData = asset.Data?.ToArray();
             AssetType assetType = asset.assetType;
             bool exportTextures = checkBoxExportTextures.Checked;
-            TexturePngExportSnapshot textureSnapshot = exportTextures && archiveEditor?.archive != null
-                ? TextureConverter.CapturePngExportSnapshot([archiveEditor.archive], asset.Textures)
-                : null;
-
-            Func<string, IProgress<OperationProgress>, System.Threading.CancellationToken, Task> exportTexturesCallback = textureSnapshot != null
-                ? (folderName, p, ct) =>
-                {
-                    TextureConverter.ExportTexturesAsPng(textureSnapshot, folderName, p, ct);
-                    return Task.CompletedTask;
-                }
-                : null;
+            Archive exportArchive = exportTextures ? archiveEditor?.archive : null;
+            string[] textureNames = exportArchive != null
+                ? asset.Textures?.ToArray() ?? Array.Empty<string>()
+                : Array.Empty<string>();
 
             await progressCoordinator.RunAsync(
                 "Exporting Model",
-                (p, ct) => ModelExportAndCollisionCoordinator.ExportModelAsync(
+                (p, ct) => ModelExportAndCollisionCoordinator.ExportModelWithTextureSnapshotAsync(
                     fileName,
                     assetData,
                     assetType,
                     format,
                     textureExtension,
                     allowBspToObj: true,
-                    exportTexturesAsync: exportTexturesCallback,
+                    textureNames: textureNames,
+                    captureTextureSnapshot: exportArchive != null
+                        ? (names, token) =>
+                        {
+                            token.ThrowIfCancellationRequested();
+                            return TextureConverter.CapturePngExportSnapshot([exportArchive], names);
+                        }
+                        : null,
                     progress: p,
                     cancellationToken: ct),
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
-                onSuccess: () =>
+                onSuccess: warnings =>
                 {
-                    if (textureSnapshot != null && textureSnapshot.Warnings.Count > 0 && !IsDisposed)
-                        MessageBox.Show(string.Join("\n", textureSnapshot.Warnings), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    if (warnings != null && warnings.Count > 0 && !IsDisposed)
+                        MessageBox.Show(string.Join("\n", warnings), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 },
                 onError: ex => MessageBox.Show($"Unable to export model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
