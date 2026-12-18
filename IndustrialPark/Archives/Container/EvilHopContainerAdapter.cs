@@ -12,13 +12,13 @@ namespace IndustrialPark.Archives.Container;
 public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 {
 
-    public ArchiveContainer Load(string path, GameVersion? knownGame = null, Func<GameVersion?> resolveAmbiguousGame = null)
+    public ArchiveContainer Load(string path, GameVersion? knownGame = null, Func<IReadOnlyList<GameVersion>, GameVersion?> resolveAmbiguousGame = null)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         return Load(stream, knownGame, resolveAmbiguousGame);
     }
 
-    public ArchiveContainer Load(Stream stream, GameVersion? knownGame = null, Func<GameVersion?> resolveAmbiguousGame = null)
+    public ArchiveContainer Load(Stream stream, GameVersion? knownGame = null, Func<IReadOnlyList<GameVersion>, GameVersion?> resolveAmbiguousGame = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
 
@@ -33,7 +33,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         return LoadSeekable(stream, knownGame, resolveAmbiguousGame);
     }
 
-    private ArchiveContainer LoadSeekable(Stream stream, GameVersion? knownGame, Func<GameVersion?> resolveAmbiguousGame)
+    private ArchiveContainer LoadSeekable(Stream stream, GameVersion? knownGame, Func<IReadOnlyList<GameVersion>, GameVersion?> resolveAmbiguousGame)
     {
         long startPosition = stream.Position;
         using var nonClosing = new NonClosingStream(stream);
@@ -79,8 +79,9 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         {
             if (resolveAmbiguousGame != null)
             {
-                while (resolvedGame is null)
-                    resolvedGame = resolveAmbiguousGame();
+                var candidateGames = GetDistinctCandidateGames(sniff.Candidates);
+                resolvedGame = resolveAmbiguousGame(candidateGames)
+                    ?? throw new OperationCanceledException("Game selection was canceled.");
             }
             else
             {
@@ -602,6 +603,23 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
     }
 
     internal static Serializer CreateSerializer(GameVersion gameVersion) => Serializer.Create(gameVersion);
+
+    internal static IReadOnlyList<GameVersion> GetDistinctCandidateGames(
+        IReadOnlyList<EvilHop.Serialization.Sniffing.SniffCandidate> candidates)
+    {
+        if (candidates == null || candidates.Count == 0)
+            return [];
+
+        var distinct = new List<GameVersion>(candidates.Count);
+        var seen = new HashSet<GameVersion>();
+        foreach (var candidate in candidates)
+        {
+            if (seen.Add(candidate.Game))
+                distinct.Add(candidate.Game);
+        }
+
+        return distinct;
+    }
 
     private static bool AreCandidatesSameGameVersion(
         IReadOnlyList<EvilHop.Serialization.Sniffing.SniffCandidate> candidates)

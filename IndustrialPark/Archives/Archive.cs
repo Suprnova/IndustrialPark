@@ -104,9 +104,9 @@ public class Archive
         var fileGame = container.Game;
         if (fileGame is null && options.KnownGame.HasValue)
             fileGame = options.KnownGame;
-        if (options.ResolveUnknownGame != null)
-            while (fileGame is null)
-                fileGame = options.ResolveUnknownGame();
+        if (fileGame is null && options.ResolveUnknownGame != null)
+            fileGame = options.ResolveUnknownGame([])
+                ?? throw new OperationCanceledException("Game selection was canceled.");
         container.Game = fileGame;
 
         var filePlatform = container.Platform;

@@ -1,5 +1,6 @@
 using HipHopFile;
 using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
@@ -7,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using Xunit;
 using HipAssetType = HipHopFile.AssetType;
 using HipPlatform = HipHopFile.Platform;
@@ -812,14 +814,14 @@ public class EvilHopContainerAdapterTests : IDisposable
         byte[] originalBytes = adapter.SaveToBytes(container, includeHipb: false);
 
         using var ms = new MemoryStream(originalBytes);
-        var loaded = adapter.Load(ms, resolveAmbiguousGame: () => GameVersion.Incredibles);
+        var loaded = adapter.Load(ms, resolveAmbiguousGame: _ => GameVersion.Incredibles);
         Assert.Equal(GameVersion.Incredibles, loaded.Game);
         Assert.Equal(Platform.PlayStation2, loaded.Platform);
         Assert.Equal(LayerType.BSP, Assert.Single(loaded.Layers).Type);
 
         byte[] resavedBytes = adapter.SaveToBytes(loaded, includeHipb: false);
         using var ms2 = new MemoryStream(resavedBytes);
-        var reloaded = adapter.Load(ms2, resolveAmbiguousGame: () => GameVersion.Incredibles);
+        var reloaded = adapter.Load(ms2, resolveAmbiguousGame: _ => GameVersion.Incredibles);
         Assert.Equal(GameVersion.Incredibles, reloaded.Game);
         Assert.Equal(LayerType.BSP, Assert.Single(reloaded.Layers).Type);
     }
@@ -840,7 +842,7 @@ public class EvilHopContainerAdapterTests : IDisposable
         File.WriteAllBytes(badPath, notAHip);
         Assert.Throws<InvalidDataException>(() => Archive.Open(badPath, new ArchiveOpenOptions
         {
-            ResolveUnknownGame = () => GameVersion.BFBB
+            ResolveUnknownGame = _ => GameVersion.BFBB
         }));
     }
 
@@ -865,19 +867,26 @@ public class EvilHopContainerAdapterTests : IDisposable
         Assert.Null(unresolved.Game);
         Assert.Throws<InvalidDataException>(() => Archive.Open(path));
 
-        // 2. With ResolveUnknownGame selecting TSSM: callback is invoked and TSSM is preserved.
+        // 2. With ResolveUnknownGame selecting TSSM: callback is invoked with [Incredibles, TSSM] and TSSM is preserved.
         int promptCount = 0;
+        IReadOnlyList<GameVersion> receivedCandidates = null;
         var promptedResult = Archive.Open(path, new ArchiveOpenOptions
         {
             Subscriptions = false,
-            ResolveUnknownGame = () =>
+            ResolveUnknownGame = candidates =>
             {
                 promptCount++;
+                receivedCandidates = candidates;
                 return GameVersion.TSSM;
             }
         });
 
         Assert.Equal(1, promptCount);
+        Assert.NotNull(receivedCandidates);
+        Assert.Equal(2, receivedCandidates.Count);
+        Assert.Equal(
+            new HashSet<GameVersion> { GameVersion.Incredibles, GameVersion.TSSM },
+            receivedCandidates.ToHashSet());
         Assert.Equal(GameVersion.TSSM, promptedResult.Archive.Game);
         var promptedAsset = Assert.Single(promptedResult.Archive.Assets);
         Assert.Equal(GameVersion.TSSM, promptedAsset.game);
@@ -888,7 +897,7 @@ public class EvilHopContainerAdapterTests : IDisposable
         {
             Subscriptions = false,
             KnownGame = GameVersion.TSSM,
-            ResolveUnknownGame = () =>
+            ResolveUnknownGame = _ =>
             {
                 promptedWithKnownGame = true;
                 return GameVersion.Incredibles;
@@ -905,7 +914,8 @@ public class EvilHopContainerAdapterTests : IDisposable
     public void LoadPromptsOnAmbiguousDistinctGamesUnlessKnownGameOrHipbProvidesIt()
     {
         // An archive with ClientVersion.Default, PackFlags.Default, no PLAT, year 2000, and no HIPB
-        // sniffs as Ambiguous across distinct HipHopFile games (N100F vs Ratatouille).
+        // sniffs as Ambiguous across all six games under EvilHop v0.9.0
+        // (N100F, BFBB, Incredibles, TSSM, ROTU, and Ratatouille).
         var adapter = new EvilHopContainerAdapter();
         var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.Ratatouille, new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc), "2000") with
         {
@@ -928,18 +938,33 @@ public class EvilHopContainerAdapterTests : IDisposable
             KnownPlatform = Platform.PlayStation2
         }));
 
-        // 2. With ResolveUnknownGame: dialog callback is invoked and chosen game is used.
+        // 2. With ResolveUnknownGame: dialog callback is invoked with all 6 tied games and chosen game is used.
         int promptCount = 0;
+        IReadOnlyList<GameVersion> receivedCandidates = null;
         var promptedResult = Archive.Open(ambiguousPath, new ArchiveOpenOptions
         {
             KnownPlatform = Platform.PlayStation2,
-            ResolveUnknownGame = () =>
+            ResolveUnknownGame = candidates =>
             {
                 promptCount++;
+                receivedCandidates = candidates;
                 return GameVersion.Ratatouille;
             }
         });
         Assert.Equal(1, promptCount);
+        Assert.NotNull(receivedCandidates);
+        Assert.Equal(6, receivedCandidates.Count);
+        Assert.Equal(
+            new HashSet<GameVersion>
+            {
+                GameVersion.N100F,
+                GameVersion.BFBB,
+                GameVersion.Incredibles,
+                GameVersion.TSSM,
+                GameVersion.ROTU,
+                GameVersion.Ratatouille
+            },
+            receivedCandidates.ToHashSet());
         Assert.Equal(GameVersion.Ratatouille, promptedResult.Archive.Game);
         Assert.Equal(LayerType.BSP, promptedResult.Archive.GetLayerTypeGeneric(0));
 
@@ -949,7 +974,7 @@ public class EvilHopContainerAdapterTests : IDisposable
         {
             KnownGame = GameVersion.Ratatouille,
             KnownPlatform = Platform.PlayStation2,
-            ResolveUnknownGame = () =>
+            ResolveUnknownGame = _ =>
             {
                 promptedWithKnownGame = true;
                 return GameVersion.ROTU;
@@ -970,7 +995,7 @@ public class EvilHopContainerAdapterTests : IDisposable
         bool promptedWithHipb = false;
         var hipbResult = Archive.Open(withHipbPath, new ArchiveOpenOptions
         {
-            ResolveUnknownGame = () =>
+            ResolveUnknownGame = _ =>
             {
                 promptedWithHipb = true;
                 return GameVersion.ROTU;
@@ -978,6 +1003,236 @@ public class EvilHopContainerAdapterTests : IDisposable
         });
         Assert.False(promptedWithHipb);
         Assert.Equal(GameVersion.Ratatouille, hipbResult.Archive.Game);
+    }
+
+    [Fact]
+    public void LoadPassesFourWayTieCandidatesForMarkerlessArchiveWithPlatAndOutOfRangeDate()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(
+            Platform.GameCube,
+            GameVersion.ROTU,
+            new DateTime(2020, 1, 15, 0, 0, 0, DateTimeKind.Utc),
+            "2020/01/15");
+        var text = new AssetRecord("four_way_tie", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.ROTU, Platform.GameCube);
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [text.AssetID], DebugValue = -1 }
+        };
+
+        string path = Path.Combine(directory, "four_way_tie.hip");
+        adapter.Save(new ArchiveContainer(GameVersion.ROTU, Platform.GameCube, package, [text], layers, hipb: new ArchiveHipbMetadata()), path, includeHipb: false);
+
+        IReadOnlyList<GameVersion> receivedCandidates = null;
+        int promptCount = 0;
+        var loaded = adapter.Load(path, resolveAmbiguousGame: candidates =>
+        {
+            promptCount++;
+            receivedCandidates = candidates;
+            return GameVersion.ROTU;
+        });
+
+        Assert.Equal(1, promptCount);
+        Assert.NotNull(receivedCandidates);
+        Assert.Equal(4, receivedCandidates.Count);
+        Assert.Equal(
+            new HashSet<GameVersion> { GameVersion.Incredibles, GameVersion.TSSM, GameVersion.ROTU, GameVersion.Ratatouille },
+            receivedCandidates.ToHashSet());
+        Assert.Equal(GameVersion.ROTU, loaded.Game);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.N100F)]
+    [InlineData(GameVersion.BFBB)]
+    public void LoadPassesSixWayTieCandidatesAndAllowsSelectingN100FOrBfbb(GameVersion chosenGame)
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.Ratatouille, new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc), "2000") with
+        {
+            Platform = null
+        };
+        var text = new AssetRecord("six_way_tie", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.Ratatouille, Platform.PlayStation2);
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [text.AssetID], DebugValue = -1 }
+        };
+
+        string path = Path.Combine(directory, $"six_way_tie_{chosenGame}.hip");
+        adapter.Save(new ArchiveContainer(GameVersion.Ratatouille, Platform.PlayStation2, package, [text], layers, hipb: new ArchiveHipbMetadata()), path, includeHipb: false);
+
+        IReadOnlyList<GameVersion> receivedCandidates = null;
+        int promptCount = 0;
+        var result = Archive.Open(path, new ArchiveOpenOptions
+        {
+            Subscriptions = false,
+            KnownPlatform = Platform.PlayStation2,
+            ResolveUnknownGame = candidates =>
+            {
+                promptCount++;
+                receivedCandidates = candidates;
+                return chosenGame;
+            }
+        });
+
+        Assert.Equal(1, promptCount);
+        Assert.NotNull(receivedCandidates);
+        Assert.Equal(6, receivedCandidates.Count);
+        Assert.Contains(GameVersion.N100F, receivedCandidates);
+        Assert.Contains(GameVersion.BFBB, receivedCandidates);
+        Assert.Equal(chosenGame, result.Archive.Game);
+    }
+
+    [Fact]
+    public void LoadAndArchiveOpenAbortWithOperationCanceledExceptionWhenResolverReturnsNull()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.TSSM, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "Fri Oct 01 2004");
+        var text = new AssetRecord("cancel_tie", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.TSSM, Platform.PlayStation2);
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [text.AssetID], DebugValue = -1 }
+        };
+
+        string path = Path.Combine(directory, "cancel_tie.hip");
+        adapter.Save(new ArchiveContainer(GameVersion.TSSM, Platform.PlayStation2, package, [text], layers, hipb: new ArchiveHipbMetadata()), path, includeHipb: false);
+
+        int adapterCalls = 0;
+        Assert.Throws<OperationCanceledException>(() =>
+            adapter.Load(path, resolveAmbiguousGame: _ =>
+            {
+                adapterCalls++;
+                return null;
+            }));
+        Assert.Equal(1, adapterCalls);
+
+        int openCalls = 0;
+        Assert.Throws<OperationCanceledException>(() =>
+            Archive.Open(path, new ArchiveOpenOptions
+            {
+                Subscriptions = false,
+                ResolveUnknownGame = _ =>
+                {
+                    openCalls++;
+                    return null;
+                }
+            }));
+        Assert.Equal(1, openCalls);
+    }
+
+    [Fact]
+    public void GetDistinctCandidateGamesDeduplicatesRepeatedGameVersions()
+    {
+        var candidates = new List<EvilHop.Serialization.Sniffing.SniffCandidate>
+        {
+            new(GameVersion.Incredibles, 1.0, null),
+            new(GameVersion.TSSM, 1.0, null),
+            new(GameVersion.Incredibles, 1.0, null),
+            new(GameVersion.ROTU, 1.0, null),
+            new(GameVersion.TSSM, 1.0, null)
+        };
+
+        var distinct = EvilHopContainerAdapter.GetDistinctCandidateGames(candidates);
+
+        Assert.Equal([GameVersion.Incredibles, GameVersion.TSSM, GameVersion.ROTU], distinct);
+    }
+
+    [Fact]
+    public void ChooseGameBuildChoicesFiltersByCandidatesAndFallsBackToAllSixGames()
+    {
+        GameVersion[] allSix =
+        [
+            GameVersion.N100F,
+            GameVersion.BFBB,
+            GameVersion.TSSM,
+            GameVersion.Incredibles,
+            GameVersion.ROTU,
+            GameVersion.Ratatouille
+        ];
+
+        Assert.Equal(allSix, ChooseGame.BuildChoices(null).Select(c => c.Game).ToArray());
+        Assert.Equal(allSix, ChooseGame.BuildChoices([]).Select(c => c.Game).ToArray());
+        Assert.Equal(allSix, ChooseGame.BuildChoices(allSix).Select(c => c.Game).ToArray());
+
+        var fourWay = ChooseGame.BuildChoices([GameVersion.Incredibles, GameVersion.TSSM, GameVersion.ROTU, GameVersion.Ratatouille]);
+        Assert.Equal([GameVersion.TSSM, GameVersion.Incredibles, GameVersion.ROTU, GameVersion.Ratatouille], fourWay.Select(c => c.Game).ToArray());
+
+        var twoWayWithDuplicates = ChooseGame.BuildChoices([GameVersion.Incredibles, GameVersion.TSSM, GameVersion.Incredibles]);
+        Assert.Equal([GameVersion.TSSM, GameVersion.Incredibles], twoWayWithDuplicates.Select(c => c.Game).ToArray());
+
+        var n100fAndBfbb = ChooseGame.BuildChoices([GameVersion.N100F, GameVersion.BFBB]);
+        Assert.Equal([GameVersion.N100F, GameVersion.BFBB], n100fAndBfbb.Select(c => c.Game).ToArray());
+    }
+
+    [Fact]
+    public void ChooseGameDialogPopulatesDropdownWithFilteredCandidates()
+    {
+        using (var allDialog = new ChooseGame())
+        {
+            Assert.Equal(6, allDialog.DisplayedGames.Count);
+            Assert.Contains(GameVersion.N100F, allDialog.DisplayedGames);
+            Assert.Contains(GameVersion.BFBB, allDialog.DisplayedGames);
+            Assert.Equal(allDialog.DisplayedGames[0], allDialog.SelectedGame);
+        }
+
+        using (var filteredDialog = new ChooseGame([GameVersion.Incredibles, GameVersion.TSSM, GameVersion.ROTU, GameVersion.Ratatouille]))
+        {
+            Assert.Equal(4, filteredDialog.DisplayedGames.Count);
+            Assert.DoesNotContain(GameVersion.N100F, filteredDialog.DisplayedGames);
+            Assert.DoesNotContain(GameVersion.BFBB, filteredDialog.DisplayedGames);
+            Assert.Equal(filteredDialog.DisplayedGames[0], filteredDialog.SelectedGame);
+        }
+    }
+
+    [Fact]
+    public void ArchiveSoakDistinguishesSingleFilePromptCancelFromFullSoakCancel()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.TSSM, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "Fri Oct 01 2004");
+        var text = new AssetRecord("soak_tie", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.TSSM, Platform.PlayStation2);
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [text.AssetID], DebugValue = -1 }
+        };
+
+        string firstPath = Path.Combine(directory, "01_ambiguous.hip");
+        string secondPath = Path.Combine(directory, "02_ambiguous.hip");
+        adapter.Save(new ArchiveContainer(GameVersion.TSSM, Platform.PlayStation2, package, [text], layers, hipb: new ArchiveHipbMetadata()), firstPath, includeHipb: false);
+        adapter.Save(new ArchiveContainer(GameVersion.TSSM, Platform.PlayStation2, package, [text], layers, hipb: new ArchiveHipbMetadata()), secondPath, includeHipb: false);
+
+        // 1. Canceling a single file's prompt (returning null) records an error for that file and continues to the second file.
+        int promptCount = 0;
+        string singleCancelReport = ArchiveSoak.Run(
+            progress: null,
+            paths: [firstPath, secondPath],
+            selectGame: candidates =>
+            {
+                promptCount++;
+                Assert.Equal(2, candidates.Count);
+                return promptCount == 1 ? null : GameVersion.TSSM;
+            },
+            selectPlatform: () => Platform.PlayStation2,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, promptCount);
+        Assert.Contains("OperationCanceledException", singleCancelReport);
+
+        // 2. Canceling the soak's CancellationToken aborts the soak loop cleanly.
+        using var cts = new CancellationTokenSource();
+        int fullCancelPromptCount = 0;
+        string fullCancelReport = ArchiveSoak.Run(
+            progress: null,
+            paths: [firstPath, secondPath],
+            selectGame: _ =>
+            {
+                fullCancelPromptCount++;
+                cts.Cancel();
+                return null;
+            },
+            selectPlatform: () => Platform.PlayStation2,
+            cancellationToken: cts.Token);
+
+        Assert.Equal(1, fullCancelPromptCount);
+        Assert.DoesNotContain("OperationCanceledException", fullCancelReport);
     }
 
     [Fact]

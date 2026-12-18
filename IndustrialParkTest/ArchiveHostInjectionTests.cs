@@ -52,7 +52,7 @@ public class ArchiveHostInjectionTests
             {
                 Subscriptions = false,
                 KnownPlatform = Platform.GameCube,
-                ResolveUnknownGame = () => GameVersion.BFBB
+                ResolveUnknownGame = _ => GameVersion.BFBB
             });
 
             Assert.NotNull(openResult.Archive);

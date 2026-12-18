@@ -6,6 +6,7 @@ using IndustrialPark.Gizmos;
 using IndustrialPark.Scripting;
 using IndustrialPark.SoundUtility;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -396,7 +397,8 @@ public partial class MainForm
                     }
                 });
 
-                Func<GameVersion?> selectGame = () => UiThreadMarshaler.InvokeOrDefault(this, ChooseGame.GetGame, ct);
+                Func<IReadOnlyList<GameVersion>, GameVersion?> selectGame =
+                    candidates => UiThreadMarshaler.InvokeOrDefault(this, () => ChooseGame.GetGame(candidates), ct);
                 Func<Platform?> selectPlatform = () => UiThreadMarshaler.InvokeOrDefault(this, ChoosePlatformDialog.GetPlatform, ct);
 
                 return Task.Run(() => ArchiveSoak.Run(progress, selectedPaths, selectGame, selectPlatform, ct), ct);

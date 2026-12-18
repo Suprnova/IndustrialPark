@@ -37,7 +37,7 @@ namespace IndustrialPark.ArchiveEditors
             // 
             this.label1.Location = new System.Drawing.Point(12, 9);
             this.label1.Name = "label1";
-            this.label1.Size = new System.Drawing.Size(225, 57);
+            this.label1.Size = new System.Drawing.Size(276, 57);
             this.label1.TabIndex = 7;
             this.label1.Text = "I have not been able to detect the game of your HIP/HOP file.\r\nPlease pick it fro" +
     "m the dropdown (this will only be asked once upon saving)";
@@ -45,15 +45,11 @@ namespace IndustrialPark.ArchiveEditors
             // 
             // comboBoxAssetTypes
             // 
+            this.comboBoxAssetTypes.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
             this.comboBoxAssetTypes.FormattingEnabled = true;
-            this.comboBoxAssetTypes.Items.AddRange(new object[] {
-            "The SpongeBob SquarePants Movie",
-            "The Incredibles",
-            "ROTU",
-            "RatProto"});
             this.comboBoxAssetTypes.Location = new System.Drawing.Point(12, 69);
             this.comboBoxAssetTypes.Name = "comboBoxAssetTypes";
-            this.comboBoxAssetTypes.Size = new System.Drawing.Size(225, 21);
+            this.comboBoxAssetTypes.Size = new System.Drawing.Size(276, 21);
             this.comboBoxAssetTypes.TabIndex = 8;
             this.comboBoxAssetTypes.SelectedIndexChanged += new System.EventHandler(this.comboBoxAssetTypes_SelectedIndexChanged);
             // 
@@ -63,7 +59,7 @@ namespace IndustrialPark.ArchiveEditors
             this.buttonOK.Enabled = false;
             this.buttonOK.Location = new System.Drawing.Point(12, 96);
             this.buttonOK.Name = "buttonOK";
-            this.buttonOK.Size = new System.Drawing.Size(225, 23);
+            this.buttonOK.Size = new System.Drawing.Size(276, 23);
             this.buttonOK.TabIndex = 9;
             this.buttonOK.Text = "Confirm";
             this.buttonOK.UseVisualStyleBackColor = true;
@@ -74,7 +70,7 @@ namespace IndustrialPark.ArchiveEditors
             this.AcceptButton = this.buttonOK;
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.ClientSize = new System.Drawing.Size(254, 132);
+            this.ClientSize = new System.Drawing.Size(300, 132);
             this.Controls.Add(this.buttonOK);
             this.Controls.Add(this.comboBoxAssetTypes);
             this.Controls.Add(this.label1);

@@ -623,7 +623,7 @@ public sealed class AssetHostAndRendererUnificationTests
             string report = ArchiveSoak.Run(
                 progress: null,
                 paths: [hipPath],
-                selectGame: () => GameVersion.BFBB,
+                selectGame: _ => GameVersion.BFBB,
                 selectPlatform: () => Platform.GameCube,
                 cancellationToken: TestContext.Current.CancellationToken);
 

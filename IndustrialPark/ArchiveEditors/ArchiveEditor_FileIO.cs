@@ -188,7 +188,7 @@ public partial class ArchiveEditor
                         Subscriptions = false,
                         PreDecodeTextures = true,
                         KnownPlatform = knownPlatform,
-                        ResolveUnknownGame = () => InvokeOnUiThread(ChooseGame.GetGame),
+                        ResolveUnknownGame = candidates => InvokeOnUiThread(() => ChooseGame.GetGame(candidates)),
                         ResolveUnknownPlatform = () => InvokeOnUiThread(ChoosePlatformDialog.GetPlatform),
                         ProgressBar = progressAdapter,
                         Host = WinFormsArchiveHost.Instance
