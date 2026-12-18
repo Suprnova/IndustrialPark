@@ -1,3 +1,5 @@
+using EvilHop.Assets;
+using EvilHop.Common;
 using IndustrialPark;
 using IndustrialPark.Assets;
 using System.Collections.Generic;
@@ -197,9 +199,128 @@ public class AssetReferenceStateCacheTests
         // InvalidateReferences clears single-object cached entries and reflects new state.
         missingIds.Clear();
         cache.InvalidateReferences();
+        Assert.Equal(0, cache.CachedEntryCount);
         AssetReferencePropertyGrid.ReferenceState third = cache.GetOrResolveSingleValue(optionalProp, path, value, out bool thirdHit);
         Assert.False(thirdHit);
         Assert.Equal(AssetReferencePropertyGrid.ReferenceState.Normal, third);
+        Assert.Equal(2, resolverCalls);
+    }
+
+    [Fact]
+    public void CombinedSingleAndMultiValueCache_TracksEntryCountAndIsolatesMutablePathLists()
+    {
+        int resolverCalls = 0;
+        var missingIds = new HashSet<uint> { 0xDEAD0020u };
+        var cache = new AssetReferenceStateCache((id, required) =>
+        {
+            resolverCalls++;
+            if (required && id == 0)
+                return AssetReferencePropertyGrid.ReferenceState.RequiredZero;
+            return missingIds.Contains(id)
+                ? AssetReferencePropertyGrid.ReferenceState.NotLoaded
+                : AssetReferencePropertyGrid.ReferenceState.Normal;
+        });
+
+        PropertyDescriptor optionalProp = TypeDescriptor.GetProperties(typeof(SampleTarget))[nameof(SampleTarget.OptionalRef)];
+        PropertyDescriptor requiredProp = TypeDescriptor.GetProperties(typeof(SampleTarget))[nameof(SampleTarget.RequiredRef)];
+
+        // Single-value entry
+        Assert.Equal(
+            AssetReferencePropertyGrid.ReferenceState.NotLoaded,
+            cache.GetOrResolveSingleValue(optionalProp, [nameof(SampleTarget.OptionalRef)], new AssetID(0xDEAD0020u), out bool singleHit1));
+        Assert.False(singleHit1);
+        Assert.Equal(1, cache.CachedEntryCount);
+
+        // Multi-value entry using a mutable List<string> that is subsequently mutated (simulating reused pathBuffer)
+        var reusablePath = new List<string> { nameof(NestedHolder.Child), nameof(SampleTarget.OptionalRef) };
+        object[] objects =
+        [
+            new NestedHolder { Child = new SampleTarget { OptionalRef = 0x10000001u, RequiredRef = 0x10000001u } },
+            new NestedHolder { Child = new SampleTarget { OptionalRef = 0xDEAD0020u, RequiredRef = 0u } },
+        ];
+
+        Assert.Equal(
+            AssetReferencePropertyGrid.ReferenceState.NotLoaded,
+            cache.GetOrResolve(optionalProp, reusablePath, objects, out bool multiHit1));
+        Assert.False(multiHit1);
+        Assert.Equal(2, cache.CachedEntryCount);
+
+        // Mutating reusablePath to query a different property must not corrupt the previously stored key
+        reusablePath[1] = nameof(SampleTarget.RequiredRef);
+        Assert.Equal(
+            AssetReferencePropertyGrid.ReferenceState.RequiredZero,
+            cache.GetOrResolve(requiredProp, reusablePath, objects, out bool multiHit2));
+        Assert.False(multiHit2);
+        Assert.Equal(3, cache.CachedEntryCount);
+
+        // Restoring path hits the previously cached entry with zero additional resolver calls
+        int callsBeforeHit = resolverCalls;
+        reusablePath[1] = nameof(SampleTarget.OptionalRef);
+        Assert.Equal(
+            AssetReferencePropertyGrid.ReferenceState.NotLoaded,
+            cache.GetOrResolve(optionalProp, reusablePath, objects, out bool multiHit3));
+        Assert.True(multiHit3);
+        Assert.Equal(callsBeforeHit, resolverCalls);
+
+        // Invalidating selection clears both single-value and multi-value dictionaries
+        cache.InvalidateSelection();
+        Assert.Equal(0, cache.CachedEntryCount);
+    }
+
+    [Fact]
+    public void ResolveAcrossSelectedObjects_CachesSegmentDescriptorsForNestedEvilHopPhysicalObjects()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+        AssetReferenceStateCache.ClearSegmentDescriptorCache();
+
+        const uint presentId = 0x50000001u;
+        const uint missingId = 0x50000002u;
+
+        var first = new SimpleObjectAsset();
+        first.Physical.ModelId = new AssetId(presentId);
+        var second = new SimpleObjectAsset();
+        second.Physical.ModelId = new AssetId(missingId);
+
+        // Segment resolution returns cached PropertyDescriptor instances across repeated lookups
+        PropertyDescriptor physicalDesc1 = AssetReferenceStateCache.ResolveSegmentProperty(first, nameof(SimpleObjectAsset.Physical));
+        PropertyDescriptor physicalDesc2 = AssetReferenceStateCache.ResolveSegmentProperty(second, nameof(SimpleObjectAsset.Physical));
+        Assert.NotNull(physicalDesc1);
+        Assert.Same(physicalDesc1, physicalDesc2);
+
+        PropertyDescriptor modelDesc1 = AssetReferenceStateCache.ResolveSegmentProperty(
+            first.Physical,
+            nameof(EvilHop.Assets.Physical.IEntityAsset.ModelId),
+            physicalDesc1);
+        PropertyDescriptor modelDesc2 = AssetReferenceStateCache.ResolveSegmentProperty(
+            second.Physical,
+            nameof(EvilHop.Assets.Physical.IEntityAsset.ModelId),
+            physicalDesc2);
+        Assert.NotNull(modelDesc1);
+        Assert.Same(modelDesc1, modelDesc2);
+
+        // Multi-select state cache resolves nested EvilHop Physical.ModelId path and caches the result
+        int resolverCalls = 0;
+        var cache = new AssetReferenceStateCache((id, required) =>
+        {
+            resolverCalls++;
+            if (required && id == 0)
+                return AssetReferencePropertyGrid.ReferenceState.RequiredZero;
+            return id == missingId
+                ? AssetReferencePropertyGrid.ReferenceState.NotLoaded
+                : AssetReferencePropertyGrid.ReferenceState.Normal;
+        });
+
+        string[] path = [nameof(SimpleObjectAsset.Physical), nameof(EvilHop.Assets.Physical.IEntityAsset.ModelId)];
+        object[] selected = [first, second];
+
+        AssetReferencePropertyGrid.ReferenceState state1 = cache.GetOrResolve(modelDesc1, path, selected, out bool hit1);
+        Assert.False(hit1);
+        Assert.Equal(AssetReferencePropertyGrid.ReferenceState.NotLoaded, state1);
+        Assert.Equal(2, resolverCalls);
+
+        AssetReferencePropertyGrid.ReferenceState state2 = cache.GetOrResolve(modelDesc1, path, selected, out bool hit2);
+        Assert.True(hit2);
+        Assert.Equal(AssetReferencePropertyGrid.ReferenceState.NotLoaded, state2);
         Assert.Equal(2, resolverCalls);
     }
 }

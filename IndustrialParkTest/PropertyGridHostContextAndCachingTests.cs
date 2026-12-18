@@ -249,9 +249,17 @@ public sealed class PropertyGridHostContextAndCachingTests
         Assert.IsType<FirstSampleEditor>(editor1);
         Assert.Same(editor1, editor2);
 
-        // Repeated GetProperties return cached MetadataOverlayPropertyDescriptor instances and cached property editors/converters
+        // Repeated GetProperties return cached PropertyDescriptorCollection instances, cached descriptors, and cached editors/converters
         PropertyDescriptorCollection props1 = componentProvider.GetTypeDescriptor(typeof(CachedComponentType)).GetProperties();
         PropertyDescriptorCollection props2 = componentProvider.GetTypeDescriptor(typeof(CachedComponentType)).GetProperties();
+        Assert.Same(props1, props2);
+        Assert.Same(props1, componentProvider.GetTypeDescriptor(typeof(CachedComponentType)).GetProperties([]));
+
+        // Repeated GetAttributes on types with overrides return the exact same cached AttributeCollection instance
+        AttributeCollection attrs1 = valueProvider.GetTypeDescriptor(typeof(CachedValueType)).GetAttributes();
+        AttributeCollection attrs2 = valueProvider.GetTypeDescriptor(typeof(CachedValueType)).GetAttributes();
+        Assert.Same(attrs1, attrs2);
+        Assert.Equal(typeof(FirstSampleConverter).AssemblyQualifiedName, ((TypeConverterAttribute)attrs1[typeof(TypeConverterAttribute)]).ConverterTypeName);
 
         PropertyDescriptor tagged1 = props1[nameof(CachedComponentType.TaggedValue)];
         PropertyDescriptor tagged2 = props2[nameof(CachedComponentType.TaggedValue)];
@@ -261,22 +269,41 @@ public sealed class PropertyGridHostContextAndCachingTests
         Assert.Same(tagged1.Converter, tagged2.Converter);
         Assert.Same(tagged1.GetEditor(typeof(UITypeEditor)), tagged2.GetEditor(typeof(UITypeEditor)));
 
-        // Filtered GetProperties reuses the same cached PropertyDescriptor instances
-        PropertyDescriptorCollection browsableProps = componentProvider
+        // Filtered GetProperties caches PropertyDescriptorCollection for BrowsableAttribute.Yes and custom filters
+        PropertyDescriptorCollection browsableProps1 = componentProvider
             .GetTypeDescriptor(typeof(CachedComponentType))
             .GetProperties([BrowsableAttribute.Yes]);
-        Assert.Same(tagged1, browsableProps[nameof(CachedComponentType.TaggedValue)]);
+        PropertyDescriptorCollection browsableProps2 = componentProvider
+            .GetTypeDescriptor(typeof(CachedComponentType))
+            .GetProperties([new BrowsableAttribute(true)]);
+        Assert.Same(browsableProps1, browsableProps2);
+        Assert.Same(tagged1, browsableProps1[nameof(CachedComponentType.TaggedValue)]);
+        Assert.Null(browsableProps1[nameof(CachedComponentType.HiddenValue)]);
 
-        // Mutating registry via RegisterType invalidates cached type converter & editor
+        PropertyDescriptorCollection nonBrowsableProps1 = componentProvider
+            .GetTypeDescriptor(typeof(CachedComponentType))
+            .GetProperties([BrowsableAttribute.No]);
+        PropertyDescriptorCollection nonBrowsableProps2 = componentProvider
+            .GetTypeDescriptor(typeof(CachedComponentType))
+            .GetProperties([BrowsableAttribute.No]);
+        Assert.Same(nonBrowsableProps1, nonBrowsableProps2);
+        Assert.NotNull(nonBrowsableProps1[nameof(CachedComponentType.HiddenValue)]);
+        Assert.Null(nonBrowsableProps1[nameof(CachedComponentType.TaggedValue)]);
+
+        // Mutating registry via RegisterType invalidates cached type converter, editor, and AttributeCollection
         registry.RegisterType(typeof(CachedValueType), typeof(SecondSampleConverter), typeof(SecondSampleEditor), typeof(UITypeEditor));
         TypeConverter updatedConverter = valueProvider.GetTypeDescriptor(typeof(CachedValueType)).GetConverter();
         object updatedEditor = valueProvider.GetTypeDescriptor(typeof(CachedValueType)).GetEditor(typeof(UITypeEditor));
+        AttributeCollection updatedAttrs = valueProvider.GetTypeDescriptor(typeof(CachedValueType)).GetAttributes();
         Assert.IsType<SecondSampleConverter>(updatedConverter);
         Assert.IsType<SecondSampleEditor>(updatedEditor);
+        Assert.NotSame(attrs1, updatedAttrs);
+        Assert.Same(updatedAttrs, valueProvider.GetTypeDescriptor(typeof(CachedValueType)).GetAttributes());
+        Assert.Equal(typeof(SecondSampleConverter).AssemblyQualifiedName, ((TypeConverterAttribute)updatedAttrs[typeof(TypeConverterAttribute)]).ConverterTypeName);
         Assert.Same(updatedConverter, valueProvider.GetTypeDescriptor(typeof(CachedValueType)).GetConverter());
         Assert.Same(updatedEditor, valueProvider.GetTypeDescriptor(typeof(CachedValueType)).GetEditor(typeof(UITypeEditor)));
 
-        // Mutating registry via RegisterProperty invalidates cached property descriptors
+        // Mutating registry via RegisterProperty invalidates cached unfiltered and filtered PropertyDescriptorCollections
         registry.RegisterProperty(typeof(CachedComponentType), nameof(CachedComponentType.TaggedValue), new PropertyMetadataOverride
         {
             Category = "Updated",
@@ -284,13 +311,63 @@ public sealed class PropertyGridHostContextAndCachingTests
             EditorBaseType = typeof(UITypeEditor),
             TypeConverterType = typeof(SecondSampleConverter)
         });
-        PropertyDescriptor updatedTagged = componentProvider
+        PropertyDescriptorCollection updatedProps = componentProvider
             .GetTypeDescriptor(typeof(CachedComponentType))
-            .GetProperties()[nameof(CachedComponentType.TaggedValue)];
+            .GetProperties();
+        PropertyDescriptorCollection updatedBrowsableProps = componentProvider
+            .GetTypeDescriptor(typeof(CachedComponentType))
+            .GetProperties([BrowsableAttribute.Yes]);
+        Assert.NotSame(props1, updatedProps);
+        Assert.NotSame(browsableProps1, updatedBrowsableProps);
+        Assert.Same(updatedBrowsableProps, componentProvider.GetTypeDescriptor(typeof(CachedComponentType)).GetProperties([BrowsableAttribute.Yes]));
+        PropertyDescriptor updatedTagged = updatedProps[nameof(CachedComponentType.TaggedValue)];
         Assert.NotSame(tagged1, updatedTagged);
         Assert.Equal("Updated", updatedTagged.Category);
         Assert.IsType<SecondSampleConverter>(updatedTagged.Converter);
         Assert.IsType<SecondSampleEditor>(updatedTagged.GetEditor(typeof(UITypeEditor)));
+    }
+
+    [Fact]
+    public void EvilHopPhysicalTypeConverter_CachesInterfacePropertiesAndInvalidatesOnRegistryMutation()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+        EvilHopPhysicalTypeConverter.ClearCache();
+
+        var simp = new SimpleObjectAsset();
+        PropertyDescriptor physicalProp = TypeDescriptor.GetProperties(typeof(SimpleObjectAsset))[nameof(SimpleObjectAsset.Physical)];
+        Assert.NotNull(physicalProp);
+
+        var converter = new EvilHopPhysicalTypeConverter();
+        var context = new SimpleTypeDescriptorContext(simp, physicalProp);
+
+        PropertyDescriptorCollection unfiltered1 = converter.GetProperties(context, simp.Physical, null);
+        PropertyDescriptorCollection unfiltered2 = converter.GetProperties(context, simp.Physical, []);
+        Assert.Same(unfiltered1, unfiltered2);
+        Assert.NotNull(unfiltered1[nameof(EvilHop.Assets.Physical.IEntityAsset.ModelId)]);
+
+        PropertyDescriptorCollection browsable1 = converter.GetProperties(context, simp.Physical, [BrowsableAttribute.Yes]);
+        PropertyDescriptorCollection browsable2 = converter.GetProperties(context, simp.Physical, [new BrowsableAttribute(true)]);
+        Assert.Same(browsable1, browsable2);
+        Assert.NotNull(browsable1[nameof(EvilHop.Assets.Physical.IEntityAsset.ModelId)]);
+
+        // Properties declared only on IAsset / IBaseAsset remain excluded
+        Assert.Null(unfiltered1[nameof(EvilHop.Assets.Physical.IBaseAsset.BaseFlags)]);
+
+        // Explicit cache clear forces fresh collection
+        EvilHopPhysicalTypeConverter.ClearCache();
+        PropertyDescriptorCollection afterClear = converter.GetProperties(context, simp.Physical, [BrowsableAttribute.Yes]);
+        Assert.NotSame(browsable1, afterClear);
+        Assert.Same(afterClear, converter.GetProperties(context, simp.Physical, [BrowsableAttribute.Yes]));
+
+        // Mutating AssetMetadataRegistry.Default invalidates converter cache
+        AssetMetadataRegistry.Default.RegisterProperty(
+            typeof(IsolatedRegistryInvalidationMarker),
+            nameof(IsolatedRegistryInvalidationMarker.Value),
+            new PropertyMetadataOverride { Category = "CacheInvalidationTest" });
+
+        PropertyDescriptorCollection afterRegistryMutation = converter.GetProperties(context, simp.Physical, [BrowsableAttribute.Yes]);
+        Assert.NotSame(afterClear, afterRegistryMutation);
+        Assert.Same(afterRegistryMutation, converter.GetProperties(context, simp.Physical, [BrowsableAttribute.Yes]));
     }
 
     [Fact]
@@ -382,6 +459,14 @@ public sealed class PropertyGridHostContextAndCachingTests
     private sealed class CachedComponentType
     {
         public CachedValueType TaggedValue { get; set; }
+
+        [Browsable(false)]
+        public int HiddenValue { get; set; }
+    }
+
+    private sealed class IsolatedRegistryInvalidationMarker
+    {
+        public int Value { get; set; }
     }
 
     private sealed class FirstSampleConverter : TypeConverter { }

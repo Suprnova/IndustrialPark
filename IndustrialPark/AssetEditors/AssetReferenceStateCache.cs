@@ -1,18 +1,201 @@
 using IndustrialPark.Assets;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Text;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace IndustrialPark;
 
 internal sealed class AssetReferenceStateCache
 {
+    private readonly record struct SingleValueCacheKey(Type ComponentType, string PropertyName, bool Required, uint RawId)
+    {
+        public bool Equals(SingleValueCacheKey other) =>
+            RawId == other.RawId
+            && Required == other.Required
+            && ComponentType == other.ComponentType
+            && StringComparer.Ordinal.Equals(PropertyName, other.PropertyName);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(ComponentType);
+            hash.Add(PropertyName, StringComparer.Ordinal);
+            hash.Add(Required);
+            hash.Add(RawId);
+            return hash.ToHashCode();
+        }
+    }
+
+    private readonly struct MultiValueCacheKey(Type componentType, bool required, string[] propertyPath, int hashCode)
+    {
+        public Type ComponentType { get; } = componentType;
+        public bool Required { get; } = required;
+        public string[] PropertyPath { get; } = propertyPath;
+        public int HashCode { get; } = hashCode;
+    }
+
+    private readonly struct MultiValueLookupKey(Type componentType, bool required, IReadOnlyList<string> propertyPath)
+    {
+        public Type ComponentType { get; } = componentType;
+        public bool Required { get; } = required;
+        public IReadOnlyList<string> PropertyPath { get; } = propertyPath;
+    }
+
+    private sealed class MultiValueCacheKeyComparer
+        : IEqualityComparer<MultiValueCacheKey>,
+          IAlternateEqualityComparer<MultiValueLookupKey, MultiValueCacheKey>
+    {
+        public static MultiValueCacheKeyComparer Instance { get; } = new();
+
+        public bool Equals(MultiValueCacheKey x, MultiValueCacheKey y)
+        {
+            if (x.HashCode != y.HashCode || x.Required != y.Required || x.ComponentType != y.ComponentType)
+                return false;
+
+            string[] left = x.PropertyPath;
+            string[] right = y.PropertyPath;
+            if (left.Length != right.Length)
+                return false;
+
+            for (int i = 0; i < left.Length; i++)
+            {
+                if (!StringComparer.Ordinal.Equals(left[i], right[i]))
+                    return false;
+            }
+
+            return true;
+        }
+
+        public int GetHashCode(MultiValueCacheKey obj) => obj.HashCode;
+
+        public bool Equals(MultiValueLookupKey alternate, MultiValueCacheKey other)
+        {
+            if (alternate.Required != other.Required || alternate.ComponentType != other.ComponentType)
+                return false;
+
+            IReadOnlyList<string> altPath = alternate.PropertyPath;
+            string[] otherPath = other.PropertyPath;
+            if (altPath.Count != otherPath.Length)
+                return false;
+
+            for (int i = 0; i < otherPath.Length; i++)
+            {
+                if (!StringComparer.Ordinal.Equals(altPath[i], otherPath[i]))
+                    return false;
+            }
+
+            return true;
+        }
+
+        public int GetHashCode(MultiValueLookupKey alternate) =>
+            ComputeHashCode(alternate.ComponentType, alternate.Required, alternate.PropertyPath);
+
+        public MultiValueCacheKey Create(MultiValueLookupKey alternate)
+        {
+            IReadOnlyList<string> path = alternate.PropertyPath;
+            var copy = new string[path.Count];
+            for (int i = 0; i < copy.Length; i++)
+                copy[i] = path[i];
+
+            int hash = ComputeHashCode(alternate.ComponentType, alternate.Required, path);
+            return new MultiValueCacheKey(alternate.ComponentType, alternate.Required, copy, hash);
+        }
+
+        private static int ComputeHashCode(Type componentType, bool required, IReadOnlyList<string> path)
+        {
+            var hash = new HashCode();
+            hash.Add(componentType);
+            hash.Add(required);
+            for (int i = 0; i < path.Count; i++)
+                hash.Add(path[i], StringComparer.Ordinal);
+            return hash.ToHashCode();
+        }
+    }
+
+    private sealed class SegmentDescriptorCache(long version)
+    {
+        public long Version { get; } = version;
+        public ConcurrentDictionary<(Type OwnerType, Type ParentConverterType, Type ParentPropertyType, string PropertyName), PropertyDescriptor> Descriptors { get; } = new();
+    }
+
+    private sealed class SegmentTypeDescriptorContext(object instance, PropertyDescriptor propertyDescriptor) : ITypeDescriptorContext
+    {
+        public IContainer Container => null;
+        public object Instance => instance;
+        public PropertyDescriptor PropertyDescriptor => propertyDescriptor;
+        public object GetService(Type serviceType) => null;
+        public void OnComponentChanged() { }
+        public bool OnComponentChanging() => true;
+    }
+
+    private static SegmentDescriptorCache segmentCache = new(AssetMetadataRegistry.Default.Version);
+
+    private static SegmentDescriptorCache GetSegmentCache()
+    {
+        long currentVersion = AssetMetadataRegistry.Default.Version;
+        SegmentDescriptorCache current = Volatile.Read(ref segmentCache);
+        if (current != null && current.Version == currentVersion)
+            return current;
+
+        var updated = new SegmentDescriptorCache(currentVersion);
+        SegmentDescriptorCache previous = Interlocked.CompareExchange(ref segmentCache, updated, current);
+        if (previous == current)
+            return updated;
+
+        return previous != null && previous.Version == currentVersion ? previous : updated;
+    }
+
+    internal static void ClearSegmentDescriptorCache()
+    {
+        Volatile.Write(ref segmentCache, new SegmentDescriptorCache(AssetMetadataRegistry.Default.Version));
+    }
+
+    internal static PropertyDescriptor ResolveSegmentProperty(
+        object value,
+        string propertyName,
+        PropertyDescriptor parentProperty = null)
+    {
+        if (value == null || string.IsNullOrEmpty(propertyName))
+            return null;
+
+        if (value is ICustomTypeDescriptor || value is Array)
+            return ResolveSegmentPropertyUncached(value, propertyName, parentProperty);
+
+        SegmentDescriptorCache currentCache = GetSegmentCache();
+        Type parentConverterType = parentProperty?.Converter?.GetType();
+        Type parentPropertyType = parentProperty?.PropertyType;
+        return currentCache.Descriptors.GetOrAdd(
+            (value.GetType(), parentConverterType, parentPropertyType, propertyName),
+            static (key, state) => ResolveSegmentPropertyUncached(state.Value, key.PropertyName, state.ParentProperty),
+            (Value: value, ParentProperty: parentProperty));
+    }
+
+    private static PropertyDescriptor ResolveSegmentPropertyUncached(
+        object value,
+        string propertyName,
+        PropertyDescriptor parentProperty)
+    {
+        PropertyDescriptor property = TypeDescriptor.GetProperties(value)[propertyName];
+        if (property != null)
+            return property;
+
+        if (parentProperty?.Converter is TypeConverter parentConverter && parentConverter.GetPropertiesSupported())
+        {
+            property = parentConverter.GetProperties(new SegmentTypeDescriptorContext(value, parentProperty), value)?[propertyName];
+            if (property != null)
+                return property;
+        }
+
+        return TypeDescriptor.GetConverter(value).GetProperties(value)?[propertyName];
+    }
+
     private readonly Func<uint, bool, AssetReferencePropertyGrid.ReferenceState> stateResolver;
-    private readonly Dictionary<string, AssetReferencePropertyGrid.ReferenceState> cache = new(StringComparer.Ordinal);
+    private readonly Dictionary<SingleValueCacheKey, AssetReferencePropertyGrid.ReferenceState> singleValueCache = new();
+    private readonly Dictionary<MultiValueCacheKey, AssetReferencePropertyGrid.ReferenceState> multiValueCache = new(MultiValueCacheKeyComparer.Instance);
     private readonly List<string> pathBuffer = [];
-    private readonly StringBuilder keyBuilder = new();
 
     public AssetReferenceStateCache(
         Func<uint, bool, AssetReferencePropertyGrid.ReferenceState> stateResolver = null)
@@ -23,24 +206,27 @@ internal sealed class AssetReferenceStateCache
     public long SelectionGeneration { get; private set; }
     public long ReferenceGeneration { get; private set; }
     public long ValueGeneration { get; private set; }
-    public int CachedEntryCount => cache.Count;
+    public int CachedEntryCount => singleValueCache.Count + multiValueCache.Count;
 
     public void InvalidateSelection()
     {
         SelectionGeneration++;
-        cache.Clear();
+        singleValueCache.Clear();
+        multiValueCache.Clear();
     }
 
     public void InvalidatePropertyValues()
     {
         ValueGeneration++;
-        cache.Clear();
+        singleValueCache.Clear();
+        multiValueCache.Clear();
     }
 
     public void InvalidateReferences()
     {
         ReferenceGeneration++;
-        cache.Clear();
+        singleValueCache.Clear();
+        multiValueCache.Clear();
     }
 
     public IReadOnlyList<string> BuildPropertyPath(GridItem item)
@@ -82,15 +268,15 @@ internal sealed class AssetReferenceStateCache
             return AssetReferencePropertyGrid.ReferenceState.Normal;
 
         bool required = AssetReferencePropertyGrid.IsValidReferenceRequired(itemProperty, attributes);
-        string cacheKey = BuildSingleValueCacheKey(itemProperty, required, propertyPath, rawId);
-        if (cache.TryGetValue(cacheKey, out AssetReferencePropertyGrid.ReferenceState cachedState))
+        var cacheKey = new SingleValueCacheKey(itemProperty.ComponentType, itemProperty.Name, required, rawId);
+        if (singleValueCache.TryGetValue(cacheKey, out AssetReferencePropertyGrid.ReferenceState cachedState))
         {
             cacheHit = true;
             return cachedState;
         }
 
         AssetReferencePropertyGrid.ReferenceState resolved = stateResolver(rawId, required);
-        cache[cacheKey] = resolved;
+        singleValueCache[cacheKey] = resolved;
         return resolved;
     }
 
@@ -121,15 +307,17 @@ internal sealed class AssetReferenceStateCache
             return AssetReferencePropertyGrid.ReferenceState.Normal;
 
         bool required = AssetReferencePropertyGrid.IsValidReferenceRequired(itemProperty, attributes);
-        string cacheKey = BuildCacheKey(itemProperty, required, propertyPath);
-        if (cache.TryGetValue(cacheKey, out AssetReferencePropertyGrid.ReferenceState cachedState))
+        Dictionary<MultiValueCacheKey, AssetReferencePropertyGrid.ReferenceState>.AlternateLookup<MultiValueLookupKey> lookup =
+            multiValueCache.GetAlternateLookup<MultiValueLookupKey>();
+        var lookupKey = new MultiValueLookupKey(itemProperty.ComponentType, required, propertyPath);
+        if (lookup.TryGetValue(lookupKey, out AssetReferencePropertyGrid.ReferenceState cachedState))
         {
             cacheHit = true;
             return cachedState;
         }
 
         AssetReferencePropertyGrid.ReferenceState resolved = ResolveAcrossSelectedObjects(propertyPath, selectedObjects, required);
-        cache[cacheKey] = resolved;
+        lookup[lookupKey] = resolved;
         return resolved;
     }
 
@@ -142,14 +330,14 @@ internal sealed class AssetReferenceStateCache
         foreach (object selected in selectedObjects)
         {
             object value = selected;
+            PropertyDescriptor previousProperty = null;
             for (int i = 0; i < propertyPath.Count; i++)
             {
                 if (value == null)
                     break;
 
                 string name = propertyPath[i];
-                PropertyDescriptor property = TypeDescriptor.GetProperties(value)[name]
-                    ?? TypeDescriptor.GetConverter(value).GetProperties(value)?[name];
+                PropertyDescriptor property = ResolveSegmentProperty(value, name, previousProperty);
                 if (property == null)
                 {
                     value = null;
@@ -158,6 +346,7 @@ internal sealed class AssetReferenceStateCache
 
                 object owner = value is ICustomTypeDescriptor descriptor ? descriptor.GetPropertyOwner(property) : value;
                 value = property.GetValue(owner);
+                previousProperty = property;
             }
 
             if (AssetReferencePropertyGrid.TryGetAssetIdValue(value, out uint reference))
@@ -171,42 +360,5 @@ internal sealed class AssetReferenceStateCache
         }
 
         return state;
-    }
-
-    private string BuildSingleValueCacheKey(PropertyDescriptor itemProperty, bool required, IReadOnlyList<string> propertyPath, uint rawId)
-    {
-        keyBuilder.Clear();
-        keyBuilder.Append('S');
-        keyBuilder.Append('\u001F');
-        keyBuilder.Append(itemProperty.ComponentType?.FullName ?? string.Empty);
-        keyBuilder.Append('\u001F');
-        keyBuilder.Append(itemProperty.Name ?? string.Empty);
-        keyBuilder.Append('\u001F');
-        keyBuilder.Append(required ? '1' : '0');
-        keyBuilder.Append('\u001F');
-        keyBuilder.Append(rawId);
-        if (propertyPath != null)
-        {
-            for (int i = 0; i < propertyPath.Count; i++)
-            {
-                keyBuilder.Append('\u001F');
-                keyBuilder.Append(propertyPath[i]);
-            }
-        }
-        return keyBuilder.ToString();
-    }
-
-    private string BuildCacheKey(PropertyDescriptor itemProperty, bool required, IReadOnlyList<string> propertyPath)
-    {
-        keyBuilder.Clear();
-        keyBuilder.Append(itemProperty.ComponentType?.FullName ?? string.Empty);
-        keyBuilder.Append('\u001F');
-        keyBuilder.Append(required ? '1' : '0');
-        for (int i = 0; i < propertyPath.Count; i++)
-        {
-            keyBuilder.Append('\u001F');
-            keyBuilder.Append(propertyPath[i]);
-        }
-        return keyBuilder.ToString();
     }
 }

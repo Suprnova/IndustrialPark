@@ -54,6 +54,8 @@ public sealed class AssetMetadataRegistry
 
         Interlocked.Increment(ref version);
         DynamicTypeDescriptor.ClearTypeMetadataCache();
+        EvilHopPhysicalTypeConverter.ClearCache();
+        AssetReferenceStateCache.ClearSegmentDescriptorCache();
         TypeDescriptor.Refresh(type);
     }
 
@@ -70,6 +72,8 @@ public sealed class AssetMetadataRegistry
         entry.Properties[propertyName] = metadata;
         Interlocked.Increment(ref version);
         DynamicTypeDescriptor.ClearTypeMetadataCache();
+        EvilHopPhysicalTypeConverter.ClearCache();
+        AssetReferenceStateCache.ClearSegmentDescriptorCache();
         TypeDescriptor.Refresh(type);
     }
 
