@@ -212,35 +212,53 @@ public sealed class GizmoDragSession
         if (selectedGizmo == null)
             return movedHosts;
 
+        void AddMovedHost(AssetHost host, bool includeTeleportMarker = false)
+        {
+            if (host == null)
+                return;
+
+            if (!movedHosts.Contains(host))
+                movedHosts.Add(host);
+
+            if (includeTeleportMarker &&
+                host.IsEvilHopBacked &&
+                host.EvilHopAsset is EvilHop.Assets.TeleportDynamicAsset teleport &&
+                EvilHopHostLookups.TryGetMarkerHost(host, teleport.MarkerId.Value, out AssetHost markerHost) &&
+                !movedHosts.Contains(markerHost))
+            {
+                movedHosts.Add(markerHost);
+            }
+        }
+
         switch (mode)
         {
             case GizmoMode.Position:
                 for (int i = 0; i < currentlyMoving.Count; i++)
-                    movedHosts.Add(currentlyMoving[i].Host);
+                    AddMovedHost(currentlyMoving[i].Host, includeTeleportMarker: true);
                 break;
             case GizmoMode.PositionLocal:
                 if (selectedGizmo is BoxTrigPositionGizmo)
                 {
                     for (int i = 0; i < currentlyMovingBoxes.Count; i++)
-                        movedHosts.Add(currentlyMovingBoxes[i].Host);
+                        AddMovedHost(currentlyMovingBoxes[i].Host);
                 }
                 else
                 {
                     for (int i = 0; i < currentlyMoving.Count; i++)
-                        movedHosts.Add(currentlyMoving[i].Host);
+                        AddMovedHost(currentlyMoving[i].Host, includeTeleportMarker: true);
                 }
                 break;
             case GizmoMode.Rotation:
                 for (int i = 0; i < currentlyRotating.Count; i++)
-                    movedHosts.Add(currentlyRotating[i].Host);
+                    AddMovedHost(currentlyRotating[i].Host);
                 for (int i = 0; i < currentlyRotatingCameras.Count; i++)
-                    movedHosts.Add(currentlyRotatingCameras[i].Host);
+                    AddMovedHost(currentlyRotatingCameras[i].Host);
                 break;
             case GizmoMode.Scale:
                 for (int i = 0; i < currentlyScaling.Count; i++)
-                    movedHosts.Add(currentlyScaling[i].Host);
+                    AddMovedHost(currentlyScaling[i].Host);
                 for (int i = 0; i < currentlyMovingBoxes.Count; i++)
-                    movedHosts.Add(currentlyMovingBoxes[i].Host);
+                    AddMovedHost(currentlyMovingBoxes[i].Host);
                 break;
         }
 

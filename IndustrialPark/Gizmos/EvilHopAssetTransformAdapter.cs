@@ -148,7 +148,7 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
             LightAsset lite => ToSharp(lite.Position),
             SoundEffectAsset sdfx => ToSharp(sdfx.Position),
             ZipLineAsset zlin => ToSharp(zlin.Position),
-            DuplicatorAsset dupc => ToSharp(dupc.Template.Position),
+            DuplicatorAsset dupc => dupc.Template != null ? ToSharp(dupc.Template.Position) : Vector3.Zero,
             EnemySBDynamicAsset enemy => ToSharp(enemy.Position),
             PointerDynamicAsset pointer => ToSharp(pointer.Position),
             RingDynamicAsset ring => ToSharp(ring.Physical.Location),
@@ -206,7 +206,8 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
                     zlin.Position = num;
                     break;
                 case DuplicatorAsset dupc:
-                    dupc.Template.Position = num;
+                    if (dupc.Template != null)
+                        dupc.Template.Position = num;
                     break;
                 case EnemySBDynamicAsset enemy:
                     enemy.Position = num;
@@ -251,10 +252,12 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
                 MathUtil.RadiansToDegrees(e.Angle.X),
                 MathUtil.RadiansToDegrees(e.Angle.Y),
                 MathUtil.RadiansToDegrees(e.Angle.Z)),
-            DuplicatorAsset dupc => new Vector3(
-                MathUtil.RadiansToDegrees(dupc.Template.Angle.X),
-                MathUtil.RadiansToDegrees(dupc.Template.Angle.Y),
-                MathUtil.RadiansToDegrees(dupc.Template.Angle.Z)),
+            DuplicatorAsset dupc => dupc.Template != null
+                ? new Vector3(
+                    MathUtil.RadiansToDegrees(dupc.Template.Angle.X),
+                    MathUtil.RadiansToDegrees(dupc.Template.Angle.Y),
+                    MathUtil.RadiansToDegrees(dupc.Template.Angle.Z))
+                : Vector3.Zero,
             EnemySBDynamicAsset enemy => new Vector3(
                 MathUtil.RadiansToDegrees(enemy.Angle.X),
                 MathUtil.RadiansToDegrees(enemy.Angle.Y),
@@ -274,10 +277,13 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
                         MathUtil.DegreesToRadians(value.Z));
                     break;
                 case DuplicatorAsset dupc:
-                    dupc.Template.Angle = new NumVector3(
-                        MathUtil.DegreesToRadians(value.X),
-                        MathUtil.DegreesToRadians(value.Y),
-                        MathUtil.DegreesToRadians(value.Z));
+                    if (dupc.Template != null)
+                    {
+                        dupc.Template.Angle = new NumVector3(
+                            MathUtil.DegreesToRadians(value.X),
+                            MathUtil.DegreesToRadians(value.Y),
+                            MathUtil.DegreesToRadians(value.Z));
+                    }
                     break;
                 case EnemySBDynamicAsset enemy:
                     enemy.Angle = new NumVector3(
@@ -346,7 +352,7 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
                 case MovePointAsset mvpt:
                     return new Vector3(mvpt.ArenaRadius > 0f && !AssetMVPT.DrawAllAsPoints ? mvpt.ArenaRadius : 1f);
                 case DuplicatorAsset dupc:
-                    return ToSharp(dupc.Template.Scale);
+                    return dupc.Template != null ? ToSharp(dupc.Template.Scale) : Vector3.One;
                 case EnemySBDynamicAsset enemy:
                     return ToSharp(enemy.Scale);
                 case RingDynamicAsset ring:
@@ -394,7 +400,8 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
                     break;
                 }
                 case DuplicatorAsset dupc:
-                    dupc.Template.Scale = ToNumerics(value);
+                    if (dupc.Template != null)
+                        dupc.Template.Scale = ToNumerics(value);
                     break;
                 case EnemySBDynamicAsset enemy:
                     enemy.Scale = ToNumerics(value);

@@ -2,6 +2,7 @@ using EvilHop.Assets;
 using EvilHop.Common;
 using EvilHop.Primitives;
 using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Gizmos;
@@ -11,6 +12,7 @@ using SharpDX.Direct3D11;
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using Xunit;
 using EvilLink = EvilHop.Assets.Link;
@@ -812,11 +814,20 @@ public sealed class EvilHopMotionAndTeleportParityTests
         renderContext.CalculatedAdapters.Clear();
         Assert.False(markerHost.IsInvisible);
 
+        int markerNotifyCount = 0;
+        markerHost.AssetPropertyChanged += _ => markerNotifyCount++;
+
         transformAdapter.Position = new Vector3(12f, 34f, 56f);
 
         Assert.Equal(new NumVector3(12f, 34f, 56f), marker.Position);
         Assert.Equal(new Vector3(12f, 34f, 56f), transformAdapter.Position);
         Assert.True(markerHost.IsInvisible);
+        Assert.Equal(0, markerNotifyCount);
+        Assert.DoesNotContain(renderContext.CalculatedAdapters, a => a.AssetID == markerId);
+
+        // Recalculation and notification occur on commit rather than per drag frame.
+        markerHost.NotifyAssetChanged(hard: false);
+        Assert.Equal(1, markerNotifyCount);
         Assert.Contains(renderContext.CalculatedAdapters, a => a.AssetID == markerId);
     }
 
@@ -862,6 +873,9 @@ public sealed class EvilHopMotionAndTeleportParityTests
             Assert.False(markerHost.IsInvisible);
             Assert.False(legacyMarker.isInvisible);
 
+            int markerNotifyCount = 0;
+            markerHost.AssetPropertyChanged += _ => markerNotifyCount++;
+
             transformAdapter.Position = new Vector3(20f, 30f, 40f);
 
             Assert.Equal(20f, (float)legacyMarker.PositionX, 1e-4f);
@@ -870,12 +884,199 @@ public sealed class EvilHopMotionAndTeleportParityTests
             Assert.Equal(new Vector3(20f, 30f, 40f), transformAdapter.Position);
             Assert.True(markerHost.IsInvisible);
             Assert.True(legacyMarker.isInvisible);
+            Assert.Equal(0, markerNotifyCount);
             Assert.Contains(legacyMarker, invalidator.RecalculatedAssets);
-            Assert.Contains(renderContext.CalculatedAdapters, a => a.AssetID == markerId);
+            Assert.DoesNotContain(renderContext.CalculatedAdapters, a => a.AssetID == markerId);
         }
         finally
         {
             AssetServices.RenderInvalidator = previousInvalidator;
         }
+    }
+
+    private sealed class RecordingArchiveSession : IArchiveSession
+    {
+        public List<AssetHost> SelectedHostList { get; } = [];
+        public int BeginTransactionCount { get; private set; }
+        public int EndTransactionCount { get; private set; }
+        public List<(IReadOnlyList<AssetHost> Hosts, bool Hard)> HostCommits { get; } = [];
+
+        public bool HasArchive => true;
+        public string CurrentFilePath => "test.hip";
+        public string LevelName => "TEST";
+        public GameVersion Game => GameVersion.BFBB;
+        public Platform Platform => Platform.GameCube;
+        public bool AutoLayers => true;
+        public bool UnsavedChanges { get; set; }
+        public bool Targeted => true;
+        public bool HasSelectedAssets => SelectedHostList.Count > 0;
+        public int SelectedLayerIndex { get; set; }
+        public IEnumerable<LegacyAsset> Assets => SelectedHostList.Where(h => h.LegacyAsset != null).Select(h => h.LegacyAsset);
+        public IEnumerable<AssetHost> Hosts => SelectedHostList;
+        public IEnumerable<AssetType> AssetTypes => [];
+        public IEnumerable<LegacyAsset> SelectedAssets => Assets;
+        public IEnumerable<AssetHost> SelectedHosts => SelectedHostList;
+        public IEnumerable<uint> SelectedAssetIDs => SelectedHostList.Select(h => h.AssetID);
+
+        public bool ContainsAsset(uint assetID) => true;
+        public bool ContainsAsset(LegacyAsset asset) => asset != null;
+        public bool IsSameArchive(Archive other) => false;
+
+        public void BeginTransaction() => BeginTransactionCount++;
+        public void EndTransaction() => EndTransactionCount++;
+        public IDisposable BeginTransactionScope() => new ActionDisposable(() => { });
+        public void CommitAssetPropertyChanges(IEnumerable<LegacyAsset> assets, bool hard) { }
+
+        public void CommitAssetPropertyChanges(IEnumerable<AssetHost> hosts, bool hard)
+        {
+            HostCommits.Add((hosts.ToList(), hard));
+            UnsavedChanges = true;
+        }
+
+        public void CollectReferencedTransformAssets(
+            IReadOnlySet<uint> movedAssetIDs,
+            IReadOnlySet<uint> movedMarkerIDs,
+            ICollection<LegacyAsset> destination) { }
+
+        public void HideAssets(IEnumerable<uint> assetIDs) { }
+        public void CloseArchiveEditor() { }
+    }
+
+    [Fact]
+    public void TeleportDynamicAsset_GizmoDragSession_DefersNotificationsAndCommitsMarkerInSingleTransaction()
+    {
+        var archive = CreateHeadlessArchive();
+        var renderContext = new HeadlessRenderContext();
+
+        const uint markerId = 0x8201;
+        const uint teleportId = 0x8202;
+        const uint zeroMarkerTeleportId = 0x8203;
+        const uint missingMarkerTeleportId = 0x8204;
+
+        var marker = new MarkerAsset
+        {
+            Id = new AssetId(markerId),
+            Name = "DRAG_TP_MRKR",
+            Position = new NumVector3(1f, 2f, 3f)
+        };
+        var markerHost = AssetHost.FromEvilHop(marker, GameVersion.BFBB, Platform.GameCube);
+
+        var teleport = new TeleportDynamicAsset
+        {
+            Id = new AssetId(teleportId),
+            Name = "DRAG_TP_DYNA",
+            MarkerId = new AssetId(markerId)
+        };
+        var teleportHost = AssetHost.FromEvilHop(teleport, GameVersion.BFBB, Platform.GameCube);
+
+        var zeroMarkerTeleport = new TeleportDynamicAsset
+        {
+            Id = new AssetId(zeroMarkerTeleportId),
+            Name = "ZERO_MRKR_TP",
+            MarkerId = new AssetId(0u)
+        };
+        var zeroMarkerTeleportHost = AssetHost.FromEvilHop(zeroMarkerTeleport, GameVersion.BFBB, Platform.GameCube);
+
+        var missingMarkerTeleport = new TeleportDynamicAsset
+        {
+            Id = new AssetId(missingMarkerTeleportId),
+            Name = "MISSING_MRKR_TP",
+            MarkerId = new AssetId(0x99999999u)
+        };
+        var missingMarkerTeleportHost = AssetHost.FromEvilHop(missingMarkerTeleport, GameVersion.BFBB, Platform.GameCube);
+
+        archive.AddNewAssetHost(markerHost, 0);
+        archive.AddNewAssetHost(teleportHost, 0);
+        archive.AddNewAssetHost(zeroMarkerTeleportHost, 0);
+        archive.AddNewAssetHost(missingMarkerTeleportHost, 0);
+
+        Assert.True(EvilHopHostLookups.TryGetMarkerHost(teleportHost, markerId, out AssetHost resolvedMarkerHost));
+        Assert.Same(markerHost, resolvedMarkerHost);
+        Assert.False(EvilHopHostLookups.TryGetMarkerHost(zeroMarkerTeleportHost, 0u, out _));
+        Assert.False(EvilHopHostLookups.TryGetMarkerHost(missingMarkerTeleportHost, 0x99999999u, out _));
+
+        // 1. Dragging a TeleportDynamicAsset with a valid marker: no per-frame undo notifications, single commit with both hosts
+        int markerNotifications = 0;
+        markerHost.AssetPropertyChanged += _ => markerNotifications++;
+
+        var placement = new GizmoPlacementCalculator();
+        placement.RefreshSelectedHosts([teleportHost]);
+        var gizmos = placement.UpdateActiveGizmos(GizmoMode.Position, new Vector3(1f, 2f, -10f), out _);
+        Assert.NotNull(gizmos);
+
+        var session = new RecordingArchiveSession();
+        session.SelectedHostList.Add(teleportHost);
+
+        var dragSession = new GizmoDragSession();
+        dragSession.Begin(GizmoMode.Position, gizmos[0], placement, null, () => [session]);
+
+        var adapter = placement.SelectedMovableTargets[0];
+        adapter.Position = new Vector3(5f, 6f, 7f);
+        dragSession.MarkMovementApplied();
+        adapter.Position = new Vector3(8f, 9f, 10f);
+        dragSession.MarkMovementApplied();
+
+        Assert.Equal(0, markerNotifications);
+
+        dragSession.Finish(renderContext, () => [session]);
+
+        Assert.Equal(1, session.BeginTransactionCount);
+        Assert.Equal(1, session.EndTransactionCount);
+        Assert.Single(session.HostCommits);
+        Assert.Equal(2, session.HostCommits[0].Hosts.Count);
+        Assert.Contains(teleportHost, session.HostCommits[0].Hosts);
+        Assert.Contains(markerHost, session.HostCommits[0].Hosts);
+
+        // 2. Dragging TeleportDynamicAsset hosts with zero or missing MarkerId commits only the teleport hosts
+        var placementInvalid = new GizmoPlacementCalculator();
+        placementInvalid.RefreshSelectedHosts([zeroMarkerTeleportHost, missingMarkerTeleportHost]);
+        var gizmosInvalid = placementInvalid.UpdateActiveGizmos(GizmoMode.Position, new Vector3(0f, 0f, -10f), out _);
+        Assert.NotNull(gizmosInvalid);
+
+        var sessionInvalid = new RecordingArchiveSession();
+        sessionInvalid.SelectedHostList.Add(zeroMarkerTeleportHost);
+        sessionInvalid.SelectedHostList.Add(missingMarkerTeleportHost);
+
+        var dragSessionInvalid = new GizmoDragSession();
+        dragSessionInvalid.Begin(GizmoMode.Position, gizmosInvalid[0], placementInvalid, null, () => [sessionInvalid]);
+        dragSessionInvalid.MarkMovementApplied();
+        dragSessionInvalid.Finish(renderContext, () => [sessionInvalid]);
+
+        Assert.Equal(1, sessionInvalid.BeginTransactionCount);
+        Assert.Equal(1, sessionInvalid.EndTransactionCount);
+        Assert.Single(sessionInvalid.HostCommits);
+        Assert.Equal(2, sessionInvalid.HostCommits[0].Hosts.Count);
+        Assert.Contains(zeroMarkerTeleportHost, sessionInvalid.HostCommits[0].Hosts);
+        Assert.Contains(missingMarkerTeleportHost, sessionInvalid.HostCommits[0].Hosts);
+    }
+
+    [Fact]
+    public void DuplicatorAsset_NullTemplate_HandledSafelyByHostLookupsAndTransformAdapter()
+    {
+        var dupc = new DuplicatorAsset
+        {
+            Id = new AssetId(0x8301),
+            Name = "NULL_TEMPLATE_DUPC",
+            Template = null
+        };
+        var dupcHost = AssetHost.FromEvilHop(dupc, GameVersion.BFBB, Platform.GameCube);
+
+        Assert.False(EvilHopHostLookups.TryExtractWorldPosition(dupcHost, out _));
+        Assert.Null(EvilHopHostLookups.ResolveLegacyAttachAsset(dupcHost));
+
+        var adapter = EvilHopAssetTransformAdapter.Create(dupcHost);
+        Assert.NotNull(adapter);
+        Assert.Equal(Vector3.Zero, adapter.Position);
+        Assert.Equal(Vector3.Zero, adapter.RotationEulerDegrees);
+        Assert.Equal(Vector3.One, adapter.Scale);
+
+        // Setters must safely no-op without throwing NullReferenceException.
+        adapter.Position = new Vector3(1f, 2f, 3f);
+        adapter.RotationEulerDegrees = new Vector3(15f, 30f, 45f);
+        adapter.Scale = new Vector3(2f, 3f, 4f);
+
+        Assert.Equal(Vector3.Zero, adapter.Position);
+        Assert.Equal(Vector3.Zero, adapter.RotationEulerDegrees);
+        Assert.Equal(Vector3.One, adapter.Scale);
     }
 }

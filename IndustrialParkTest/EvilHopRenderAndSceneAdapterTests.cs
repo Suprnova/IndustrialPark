@@ -1201,4 +1201,213 @@ public class EvilHopRenderAndSceneAdapterTests
         Assert.Null(DefaultAssetAdapterFactory.Instance.CreateSetupAction(host));
         Assert.Null(SceneDescriptorFactory.Create(host));
     }
+
+    [Fact]
+    public void EvilHopHostLookups_TryExtractWorldPositionAndAttachLookup_SupportsVolumeZipLineAndTeleport()
+    {
+        Archive archive = CreateHeadlessArchive(GameVersion.Incredibles, Platform.GameCube);
+
+        var boxVolu = new VolumeAsset
+        {
+            Id = new AssetId(0x91000001u),
+            Name = "BOX_VOLU",
+            Shape = new VolumeAsset.Bound.Box
+            {
+                Lower = new System.Numerics.Vector3(2f, 4f, 6f),
+                Upper = new System.Numerics.Vector3(6f, 10f, 14f)
+            }
+        };
+        var boxVoluHost = AssetHost.FromEvilHop(boxVolu, GameVersion.Incredibles, Platform.GameCube);
+
+        var sphereVolu = new VolumeAsset
+        {
+            Id = new AssetId(0x91000002u),
+            Name = "SPHERE_VOLU",
+            Shape = new VolumeAsset.Bound.Sphere
+            {
+                Center = new System.Numerics.Vector3(-3f, 7f, 11f),
+                Radius = 5f
+            }
+        };
+        var sphereVoluHost = AssetHost.FromEvilHop(sphereVolu, GameVersion.Incredibles, Platform.GameCube);
+
+        var cylinderVolu = new VolumeAsset
+        {
+            Id = new AssetId(0x91000003u),
+            Name = "CYL_VOLU",
+            Shape = new VolumeAsset.Bound.Cylinder
+            {
+                Center = new System.Numerics.Vector3(9f, -2f, 4f),
+                Radius = 3f,
+                Height = 8f
+            }
+        };
+        var cylinderVoluHost = AssetHost.FromEvilHop(cylinderVolu, GameVersion.Incredibles, Platform.GameCube);
+
+        var unsupportedVolu = new VolumeAsset
+        {
+            Id = new AssetId(0x91000004u),
+            Name = "NULL_SHAPE_VOLU",
+            Shape = null
+        };
+        var unsupportedVoluHost = AssetHost.FromEvilHop(unsupportedVolu, GameVersion.Incredibles, Platform.GameCube);
+
+        var zipLine = new ZipLineAsset
+        {
+            Id = new AssetId(0x91000005u),
+            Name = "TEST_ZLIN",
+            Position = new System.Numerics.Vector3(15f, 25f, 35f)
+        };
+        var zipLineHost = AssetHost.FromEvilHop(zipLine, GameVersion.Incredibles, Platform.GameCube);
+
+        var marker = new MarkerAsset
+        {
+            Id = new AssetId(0x91000006u),
+            Name = "TP_TARGET_MRKR",
+            Position = new System.Numerics.Vector3(-8f, 16f, -24f)
+        };
+        var markerHost = AssetHost.FromEvilHop(marker, GameVersion.Incredibles, Platform.GameCube);
+
+        var validTeleport = new TeleportDynamicAsset
+        {
+            Id = new AssetId(0x91000007u),
+            Name = "VALID_TP",
+            MarkerId = new AssetId(markerHost.AssetID)
+        };
+        var validTeleportHost = AssetHost.FromEvilHop(validTeleport, GameVersion.Incredibles, Platform.GameCube);
+
+        var zeroTeleport = new TeleportDynamicAsset
+        {
+            Id = new AssetId(0x91000008u),
+            Name = "ZERO_TP",
+            MarkerId = new AssetId(0u)
+        };
+        var zeroTeleportHost = AssetHost.FromEvilHop(zeroTeleport, GameVersion.Incredibles, Platform.GameCube);
+
+        var missingMarkerTeleport = new TeleportDynamicAsset
+        {
+            Id = new AssetId(0x91000009u),
+            Name = "MISSING_TP",
+            MarkerId = new AssetId(0x99999998u)
+        };
+        var missingMarkerTeleportHost = AssetHost.FromEvilHop(missingMarkerTeleport, GameVersion.Incredibles, Platform.GameCube);
+
+        var sfx = new SoundFXAsset
+        {
+            Id = new AssetId(0x9100000Au),
+            Name = "ATTACH_TEST_SFX",
+            PlayFromEntity = true,
+            Positional = true,
+            AttachId = new AssetId(boxVoluHost.AssetID),
+            InnerRadius = 2f,
+            OuterRadius = 6f
+        };
+        var sfxHost = AssetHost.FromEvilHop(sfx, GameVersion.Incredibles, Platform.GameCube);
+
+        archive.AddNewAssetHost(boxVoluHost, 0);
+        archive.AddNewAssetHost(sphereVoluHost, 0);
+        archive.AddNewAssetHost(cylinderVoluHost, 0);
+        archive.AddNewAssetHost(unsupportedVoluHost, 0);
+        archive.AddNewAssetHost(zipLineHost, 0);
+        archive.AddNewAssetHost(markerHost, 0);
+        archive.AddNewAssetHost(validTeleportHost, 0);
+        archive.AddNewAssetHost(zeroTeleportHost, 0);
+        archive.AddNewAssetHost(missingMarkerTeleportHost, 0);
+        archive.AddNewAssetHost(sfxHost, 0);
+
+        Assert.True(EvilHopHostLookups.TryGetAttachPosition(sfxHost, boxVoluHost.AssetID, out var boxPos));
+        Assert.Equal(new System.Numerics.Vector3(4f, 7f, 10f), boxPos);
+
+        Assert.True(EvilHopHostLookups.TryGetAttachPosition(sfxHost, sphereVoluHost.AssetID, out var spherePos));
+        Assert.Equal(new System.Numerics.Vector3(-3f, 7f, 11f), spherePos);
+
+        Assert.True(EvilHopHostLookups.TryGetAttachPosition(sfxHost, cylinderVoluHost.AssetID, out var cylPos));
+        Assert.Equal(new System.Numerics.Vector3(9f, -2f, 4f), cylPos);
+
+        Assert.False(EvilHopHostLookups.TryGetAttachPosition(sfxHost, unsupportedVoluHost.AssetID, out _));
+        Assert.Null(EvilHopHostLookups.ResolveLegacyAttachAsset(unsupportedVoluHost));
+
+        Assert.True(EvilHopHostLookups.TryGetAttachPosition(sfxHost, zipLineHost.AssetID, out var zlinPos));
+        Assert.Equal(new System.Numerics.Vector3(15f, 25f, 35f), zlinPos);
+
+        Assert.True(EvilHopHostLookups.TryGetAttachPosition(sfxHost, validTeleportHost.AssetID, out var tpPos));
+        Assert.Equal(new System.Numerics.Vector3(-8f, 16f, -24f), tpPos);
+
+        Assert.False(EvilHopHostLookups.TryGetAttachPosition(sfxHost, zeroTeleportHost.AssetID, out _));
+        Assert.False(EvilHopHostLookups.TryGetAttachPosition(sfxHost, missingMarkerTeleportHost.AssetID, out _));
+
+        // Verify legacy attach resolution also works for VOLU, ZLIN, and TeleportDynamicAsset
+        var legacyAttach = Assert.IsType<AssetMRKR>(EvilHopHostLookups.ResolveLegacyAttachAsset(validTeleportHost));
+        Assert.Equal(-8f, (float)legacyAttach.PositionX, 1e-4f);
+        Assert.Equal(16f, (float)legacyAttach.PositionY, 1e-4f);
+        Assert.Equal(-24f, (float)legacyAttach.PositionZ, 1e-4f);
+    }
+
+    [Fact]
+    public void EvilHopFogSceneDescriptor_LivePreviewUpdates_PreservesUnrelatedPreviewsAndClearsOnRemoval()
+    {
+        Archive archive = CreateHeadlessArchive(GameVersion.BFBB, Platform.GameCube);
+        var renderContext = new HeadlessRenderContext();
+        var assetRenderer = new AssetRenderer(renderContext);
+        assetRenderer.RegisterSubscriptions(archive);
+
+        // Two non-On-linked EvilHop FogAssets
+        var previewedFog = new FogAsset
+        {
+            Id = new AssetId(0x92000001u),
+            Name = "PREVIEWED_FOG",
+            Color = new Rgba(0.1f, 0.2f, 0.3f, 1f),
+            BackgroundColor = new Rgba(0.4f, 0.5f, 0.6f, 1f),
+            StartDistance = 10f,
+            StopDistance = 100f
+        };
+        var previewedFogHost = AssetHost.FromEvilHop(previewedFog, GameVersion.BFBB, Platform.GameCube);
+
+        var unrelatedFog = new FogAsset
+        {
+            Id = new AssetId(0x92000002u),
+            Name = "UNRELATED_FOG",
+            Color = new Rgba(0.9f, 0.8f, 0.7f, 1f),
+            BackgroundColor = new Rgba(0.2f, 0.2f, 0.2f, 1f),
+            StartDistance = 5f,
+            StopDistance = 50f
+        };
+        var unrelatedFogHost = AssetHost.FromEvilHop(unrelatedFog, GameVersion.BFBB, Platform.GameCube);
+
+        archive.AddNewAssetHost(previewedFogHost, 0);
+        Assert.Null(renderContext.ActiveFogState);
+
+        // Activate preview for previewedFog (mimicking "Preview Fog" button in InternalAssetEditor)
+        renderContext.ActiveFogState = EvilHopFogSceneDescriptor.CreateState(previewedFogHost.AssetID, previewedFog);
+        Assert.True(renderContext.ActiveFogState.HasValue);
+        Assert.Equal(previewedFogHost.AssetID, renderContext.ActiveFogState.Value.AssetID);
+
+        // 1. Editing previewedFog refreshes ActiveFogState live
+        previewedFog.Color = new Rgba(0.25f, 0.5f, 0.75f, 1f);
+        previewedFog.BackgroundColor = new Rgba(0.15f, 0.35f, 0.55f, 1f);
+        previewedFog.StartDistance = 20f;
+        previewedFog.StopDistance = 220f;
+        previewedFogHost.NotifyAssetChanged(hard: false);
+
+        Assert.True(renderContext.ActiveFogState.HasValue);
+        Assert.Equal(previewedFogHost.AssetID, renderContext.ActiveFogState.Value.AssetID);
+        Assert.Equal(new Vector4(0.25f, 0.5f, 0.75f, 1f), renderContext.ActiveFogState.Value.FogColor);
+        Assert.Equal(new Vector4(0.15f, 0.35f, 0.55f, 1f), renderContext.ActiveFogState.Value.BackgroundColor);
+        Assert.Equal(20f, renderContext.ActiveFogState.Value.StartDistance);
+        Assert.Equal(220f, renderContext.ActiveFogState.Value.EndDistance);
+
+        // 2. Adding, editing, and removing an unrelated non-linked FogAsset preserves previewedFog's preview
+        archive.AddNewAssetHost(unrelatedFogHost, 0);
+        unrelatedFog.StartDistance = 15f;
+        unrelatedFogHost.NotifyAssetChanged(hard: false);
+        archive.RemoveAsset(unrelatedFogHost.AssetID);
+
+        Assert.True(renderContext.ActiveFogState.HasValue);
+        Assert.Equal(previewedFogHost.AssetID, renderContext.ActiveFogState.Value.AssetID);
+        Assert.Equal(20f, renderContext.ActiveFogState.Value.StartDistance);
+
+        // 3. Removing the currently previewed FogAsset clears ActiveFogState
+        archive.RemoveAsset(previewedFogHost.AssetID);
+        Assert.Null(renderContext.ActiveFogState);
+    }
 }
