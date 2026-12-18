@@ -10,6 +10,8 @@ using RenderWareFile.Sections;
 using RenderWareFile.Textures;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -515,5 +517,113 @@ public class ArchiveEditorTeardownAndSnapshotTests
         delta.Dispose();
         source.Dispose();
         destination.Dispose();
+    }
+
+    private sealed class DisposableHandle : IDisposable
+    {
+        public int DisposeCount { get; private set; }
+        public void Dispose() => DisposeCount++;
+    }
+
+    [Theory]
+    [InlineData(false, false, false, true, true, true)]
+    [InlineData(false, false, false, false, true, true)]
+    [InlineData(false, false, false, false, false, true)]
+    [InlineData(false, false, false, true, false, false)]
+    [InlineData(true, false, false, false, true, false)]
+    [InlineData(false, true, false, false, true, false)]
+    [InlineData(false, false, true, false, true, false)]
+    [InlineData(true, true, true, true, true, false)]
+    public void AsyncGuard_CanContinue_ChecksLifecycleAndArchiveRequirement(
+        bool isDisposed,
+        bool disposing,
+        bool isClosing,
+        bool requireArchive,
+        bool hasArchive,
+        bool expected)
+    {
+        object archive = hasArchive ? new object() : null;
+
+        bool actual = ArchiveEditorAsyncGuard.CanContinue(
+            isDisposed,
+            disposing,
+            isClosing,
+            requireArchive,
+            archive);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void AsyncGuard_TryOpenFileWithShell_DisposesReturnedHandleOnSuccess()
+    {
+        var handle = new DisposableHandle();
+        ProcessStartInfo capturedStartInfo = null;
+
+        bool opened = ArchiveEditorAsyncGuard.TryOpenFileWithShell(
+            "/tmp/report.txt",
+            out string errorMessage,
+            info =>
+            {
+                capturedStartInfo = info;
+                return handle;
+            });
+
+        Assert.True(opened);
+        Assert.Null(errorMessage);
+        Assert.NotNull(capturedStartInfo);
+        Assert.Equal("/tmp/report.txt", capturedStartInfo.FileName);
+        Assert.True(capturedStartInfo.UseShellExecute);
+        Assert.Equal(1, handle.DisposeCount);
+    }
+
+    [Fact]
+    public void AsyncGuard_TryOpenFileWithShell_HandlesNullProcessHandleCleanly()
+    {
+        bool invoked = false;
+
+        bool opened = ArchiveEditorAsyncGuard.TryOpenFileWithShell(
+            "/tmp/report.txt",
+            out string errorMessage,
+            _ =>
+            {
+                invoked = true;
+                return null;
+            });
+
+        Assert.True(opened);
+        Assert.True(invoked);
+        Assert.Null(errorMessage);
+    }
+
+    [Fact]
+    public void AsyncGuard_TryOpenFileWithShell_ReturnsFailureMessageWithoutThrowingOnLaunchException()
+    {
+        bool opened = ArchiveEditorAsyncGuard.TryOpenFileWithShell(
+            "/tmp/missing_report.txt",
+            out string errorMessage,
+            _ => throw new Win32Exception("The system cannot find the file specified."));
+
+        Assert.False(opened);
+        Assert.Contains("cannot find the file", errorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void AsyncGuard_TryOpenFileWithShell_RejectsBlankPathWithoutLaunching()
+    {
+        bool invoked = false;
+
+        bool opened = ArchiveEditorAsyncGuard.TryOpenFileWithShell(
+            "   ",
+            out string errorMessage,
+            _ =>
+            {
+                invoked = true;
+                return null;
+            });
+
+        Assert.False(opened);
+        Assert.False(invoked);
+        Assert.False(string.IsNullOrWhiteSpace(errorMessage));
     }
 }

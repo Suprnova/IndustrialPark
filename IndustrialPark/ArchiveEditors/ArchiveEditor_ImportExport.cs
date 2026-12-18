@@ -279,7 +279,7 @@ public partial class ArchiveEditor
 
     private async void generateToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (asyncOperationHost.IsRunning || archive == null)
+        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
             return;
 
         if (string.IsNullOrEmpty(archive.CurrentFilePath))
@@ -296,7 +296,7 @@ public partial class ArchiveEditor
         }
         catch (Exception ex)
         {
-            if (!IsDisposed)
+            if (CanContinueAsyncOperation())
                 MessageBox.Show($"Error generating report: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
@@ -307,9 +307,12 @@ public partial class ArchiveEditor
             cancellable: true,
             initialProgress: OperationProgress.Indeterminate("Generating archive report..."));
 
-        if (outcome.Error != null && !IsDisposed)
+        if (!CanContinueAsyncOperation())
+            return;
+
+        if (outcome.Error != null)
             MessageBox.Show($"Error generating report: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        else if (outcome.Succeeded && !string.IsNullOrEmpty(outcome.Result) && !IsDisposed)
+        else if (outcome.Succeeded && !string.IsNullOrEmpty(outcome.Result))
         {
             if (MessageBox.Show(
                 $"Report \"{Path.GetFileName(outcome.Result)}\" generated. Open file?",
@@ -317,11 +320,14 @@ public partial class ArchiveEditor
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Information) == DialogResult.Yes)
             {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                if (!CanContinueAsyncOperation())
+                    return;
+
+                if (!ArchiveEditorAsyncGuard.TryOpenFileWithShell(outcome.Result, out string launchError) &&
+                    CanContinueAsyncOperation())
                 {
-                    FileName = outcome.Result,
-                    UseShellExecute = true
-                });
+                    MessageBox.Show($"Error opening report: {launchError}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
             }
         }
     }
@@ -386,7 +392,7 @@ public partial class ArchiveEditor
 
     private async void BuildCollTree(object sender, EventArgs e)
     {
-        if (asyncOperationHost.IsRunning)
+        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
             return;
 
         Enum.TryParse(((ToolStripMenuItem)sender).Tag.ToString(), out CollTreeVersion collVer);
@@ -436,33 +442,44 @@ public partial class ArchiveEditor
                 cancellable: true,
                 initialProgress: OperationProgress.Create(0, models.Count, "Building collision trees..."));
 
-        if (outcome.Error is NotSupportedException notSupportedEx && !IsDisposed)
+        if (!CanContinueAsyncOperation())
+            return;
+
+        if (outcome.Error is NotSupportedException notSupportedEx)
         {
             MessageBox.Show(notSupportedEx.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
             return;
         }
 
-        if (outcome.Error != null && !IsDisposed)
+        if (outcome.Error != null)
         {
             MessageBox.Show($"Error building collision tree: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
 
-        if (outcome.Succeeded && !IsDisposed && archive != null)
+        if (outcome.Succeeded && CanContinueAsyncOperation(requireArchive: true))
         {
-            var (builtResults, skipped) = outcome.Result;
-            using (BeginTransactionScope())
+            try
             {
-                foreach (var (asset, newData) in builtResults)
+                var (builtResults, skipped) = outcome.Result;
+                using (BeginTransactionScope())
                 {
-                    asset.Data = newData;
-                    asset.InvokePropertyChanged(false);
+                    foreach (var (asset, newData) in builtResults)
+                    {
+                        asset.Data = newData;
+                        asset.InvokePropertyChanged(false);
+                    }
                 }
-            }
 
-            PopulateAssetListAndComboBox();
-            if (skipped.Any())
-                MessageBox.Show($"Following models were skipped:\n{string.Join("\n", skipped)}", $"{skipped.Count} models skipped", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                PopulateAssetListAndComboBox();
+                if (skipped.Any() && CanContinueAsyncOperation())
+                    MessageBox.Show($"Following models were skipped:\n{string.Join("\n", skipped)}", $"{skipped.Count} models skipped", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+            }
+            catch (Exception ex)
+            {
+                if (CanContinueAsyncOperation())
+                    MessageBox.Show($"Error building collision tree: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
     }
 }
