@@ -581,6 +581,409 @@ public sealed class MultiTargetPropertyGridEditorTests
         Assert.Equal((AssetID)0x33330003u, holder2.Links[0].TargetAsset);
     }
 
+    [Fact]
+    public void AssetPropertyCollectionEditor_MultiAssetImmutableArrayMutableElements_ClonesPerTargetNotifiesOncePreservesCancelAndRollsBack()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        // 1. Real EvilHop fixed-length ImmutableArray<SurfaceAsset.UVEffect> (mutable class elements)
+        {
+            var surf1 = new SurfaceAsset { Id = new AssetId(0x97000001u) };
+            surf1.Uvfxs[0].IsEnabled = true;
+            surf1.Uvfxs[0].TranslationSpeed = new System.Numerics.Vector3(1.5f, -0.5f, 0f);
+            surf1.Uvfxs[1].RotationSpeed = 12f;
+
+            var surf2 = new SurfaceAsset { Id = new AssetId(0x97000002u) };
+            surf2.Uvfxs[0].IsEnabled = false;
+            surf2.Uvfxs[0].TranslationSpeed = new System.Numerics.Vector3(9.0f, 8.0f, 0f);
+            surf2.Uvfxs[1].RotationSpeed = 45f;
+
+            object[] multiSelection = [DynamicTypeDescriptor.Create(surf1), DynamicTypeDescriptor.Create(surf2)];
+            PropertyDescriptor uvfxsProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(surf1))[nameof(SurfaceAsset.Uvfxs)];
+            Assert.NotNull(uvfxsProp);
+
+            var context = new SimpleContext(multiSelection, uvfxsProp);
+            var notifier = new RecordingChangeNotifier();
+            var editor = new AssetPropertyCollectionEditor();
+
+            // Cancel -> seeds from surf1, zero mutations, zero notifications
+            var cancelProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, items, _) =>
+                {
+                    Assert.Equal(typeof(SurfaceAsset.UVEffect), elementType);
+                    var seeded = items.Cast<SurfaceAsset.UVEffect>().ToArray();
+                    Assert.Equal(2, seeded.Length);
+                    Assert.True(seeded[0].IsEnabled);
+                    Assert.Equal(1.5f, seeded[0].TranslationSpeed.X);
+                    return null;
+                }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+
+            Assert.Null(editor.EditValue(context, cancelProvider, null));
+            Assert.Equal(0, notifier.NotificationCount);
+            Assert.Equal(1.5f, surf1.Uvfxs[0].TranslationSpeed.X);
+            Assert.Equal(9.0f, surf2.Uvfxs[0].TranslationSpeed.X);
+
+            // Invalid length (1 instead of 2) -> rejected before mutating any target, zero notifications
+            var invalidLengthProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, _, _, _) =>
+                    new[] { new SurfaceAsset.UVEffect { IsEnabled = true, RotationSpeed = 99f } }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+
+            Assert.Null(editor.EditValue(context, invalidLengthProvider, null));
+            Assert.Equal(0, notifier.NotificationCount);
+            Assert.Equal(2, surf1.Uvfxs.Length);
+            Assert.Equal(2, surf2.Uvfxs.Length);
+            Assert.Equal(1.5f, surf1.Uvfxs[0].TranslationSpeed.X);
+            Assert.Equal(9.0f, surf2.Uvfxs[0].TranslationSpeed.X);
+
+            // Confirm -> both assets updated with distinct cloned UVEffect instances, 1 notification, returns original value
+            var confirmProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, _, _, _) =>
+                    new[]
+                    {
+                        new SurfaceAsset.UVEffect
+                        {
+                            IsEnabled = true,
+                            TranslationSpeed = new System.Numerics.Vector3(3.25f, 4.5f, 0f)
+                        },
+                        new SurfaceAsset.UVEffect
+                        {
+                            IsEnabled = false,
+                            RotationSpeed = 77f
+                        }
+                    }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+
+            Assert.Null(editor.EditValue(context, confirmProvider, null));
+            Assert.Equal(1, notifier.NotificationCount);
+            Assert.Equal(2, surf1.Uvfxs.Length);
+            Assert.Equal(2, surf2.Uvfxs.Length);
+            Assert.NotSame(surf1.Uvfxs[0], surf2.Uvfxs[0]);
+            Assert.NotSame(surf1.Uvfxs[1], surf2.Uvfxs[1]);
+            Assert.Equal(new System.Numerics.Vector3(3.25f, 4.5f, 0f), surf1.Uvfxs[0].TranslationSpeed);
+            Assert.Equal(new System.Numerics.Vector3(3.25f, 4.5f, 0f), surf2.Uvfxs[0].TranslationSpeed);
+            Assert.Equal(77f, surf1.Uvfxs[1].RotationSpeed);
+            Assert.Equal(77f, surf2.Uvfxs[1].RotationSpeed);
+
+            // Post-edit mutation of surf1 must not affect surf2
+            surf1.Uvfxs[0].TranslationSpeed = new System.Numerics.Vector3(-100f, 0f, 0f);
+            surf1.Uvfxs[1].RotationSpeed = -1f;
+            Assert.Equal(new System.Numerics.Vector3(3.25f, 4.5f, 0f), surf2.Uvfxs[0].TranslationSpeed);
+            Assert.Equal(77f, surf2.Uvfxs[1].RotationSpeed);
+        }
+
+        // 2. Setter validation failure on target 1 rolls back target 0 and suppresses notification
+        {
+            var originalElem1 = new MutableCollectionElement { Label = "orig-1", Weight = 10 };
+            var originalElem2 = new MutableCollectionElement { Label = "orig-2", Weight = 20 };
+            var flexibleTarget = new MutableImmutableArrayHolder(requiredLength: null)
+            {
+                Items = ImmutableArray.Create(originalElem1)
+            };
+            var strictTarget = new MutableImmutableArrayHolder(requiredLength: 1)
+            {
+                Items = ImmutableArray.Create(originalElem2)
+            };
+
+            PropertyDescriptor itemsProp = TypeDescriptor.GetProperties(typeof(MutableImmutableArrayHolder))[nameof(MutableImmutableArrayHolder.Items)];
+            Assert.NotNull(itemsProp);
+            var context = new SimpleContext(new object[] { flexibleTarget, strictTarget }, itemsProp);
+            var notifier = new RecordingChangeNotifier();
+            var editor = new AssetPropertyCollectionEditor();
+
+            var failingProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, _, _, _) =>
+                    new[]
+                    {
+                        new MutableCollectionElement { Label = "new-a", Weight = 1 },
+                        new MutableCollectionElement { Label = "new-b", Weight = 2 }
+                    }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+
+            Assert.Null(editor.EditValue(context, failingProvider, null));
+            Assert.Equal(0, notifier.NotificationCount);
+            Assert.Same(originalElem1, Assert.Single(flexibleTarget.Items));
+            Assert.Same(originalElem2, Assert.Single(strictTarget.Items));
+        }
+
+        // 3. Direct TryValidateImmutableArrayCommit clones candidateValue per target when probing multiple targets
+        {
+            var target1 = new MutableImmutableArrayHolder(requiredLength: null)
+            {
+                Items = ImmutableArray.Create(new MutableCollectionElement { Label = "old-1", Weight = 1 })
+            };
+            var target2 = new MutableImmutableArrayHolder(requiredLength: null)
+            {
+                Items = ImmutableArray.Create(new MutableCollectionElement { Label = "old-2", Weight = 2 })
+            };
+
+            PropertyDescriptor itemsProp = TypeDescriptor.GetProperties(typeof(MutableImmutableArrayHolder))[nameof(MutableImmutableArrayHolder.Items)];
+            var context = new SimpleContext(new object[] { target1, target2 }, itemsProp);
+            var candidate = ImmutableArray.Create(
+                new MutableCollectionElement { Label = "probe-a", Weight = 5 },
+                new MutableCollectionElement { Label = "probe-b", Weight = 6 });
+
+            bool valid = AssetPropertyCollectionEditor.TryValidateImmutableArrayCommit(
+                context,
+                options: null,
+                originalValue: null,
+                candidateValue: candidate,
+                out string errorMessage);
+
+            Assert.True(valid);
+            Assert.Null(errorMessage);
+            Assert.Equal(2, target1.Items.Length);
+            Assert.Equal(2, target2.Items.Length);
+            Assert.NotSame(target1.Items[0], target2.Items[0]);
+            Assert.NotSame(target1.Items[0], candidate[0]);
+            Assert.NotSame(target2.Items[0], candidate[0]);
+
+            target1.Items[0].Label = "mutated";
+            Assert.Equal("probe-a", target2.Items[0].Label);
+        }
+    }
+
+    [Fact]
+    public void AssetPropertyCollectionEditor_MultiAssetPhysicalExplicitInterface_UpdatesAllTargetsNotifiesOnceAndPreservesCancel()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        var surf1 = new SurfaceAsset { Id = new AssetId(0x98000001u) };
+        surf1.Physical.HitDecals = ImmutableArray.Create(
+            new SurfaceAsset.HitDecal(new AssetId(0x1001u), 1.0f, 1.5f),
+            new SurfaceAsset.HitDecal(new AssetId(0x1002u), 2.0f, 2.5f),
+            new SurfaceAsset.HitDecal(new AssetId(0x1003u), 3.0f, 3.5f));
+
+        var surf2 = new SurfaceAsset { Id = new AssetId(0x98000002u) };
+        surf2.Physical.HitDecals = ImmutableArray.Create(
+            new SurfaceAsset.HitDecal(new AssetId(0x2001u), 4.0f, 4.5f),
+            new SurfaceAsset.HitDecal(new AssetId(0x2002u), 5.0f, 5.5f),
+            new SurfaceAsset.HitDecal(new AssetId(0x2003u), 6.0f, 6.5f));
+
+        PropertyDescriptor physicalProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(surf1))[nameof(SurfaceAsset.Physical)];
+        Assert.NotNull(physicalProp);
+        PropertyDescriptor hitDecalsProp = physicalProp.Converter.GetProperties(surf1.Physical)[nameof(Physical.ISurfaceAsset.HitDecals)];
+        Assert.NotNull(hitDecalsProp);
+
+        object[] multiSelection = [surf1.Physical, surf2.Physical];
+        var context = new SimpleContext(multiSelection, hitDecalsProp);
+        var notifier = new RecordingChangeNotifier();
+        var editor = new AssetPropertyCollectionEditor();
+
+        // Cancel -> seeds from surf1.Physical, zero mutations, zero notifications
+        var cancelProvider = new DictionaryServiceProvider()
+            .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, items, _) =>
+            {
+                Assert.Equal(typeof(SurfaceAsset.HitDecal), elementType);
+                var seeded = items.Cast<SurfaceAsset.HitDecal>().ToArray();
+                Assert.Equal(3, seeded.Length);
+                Assert.Equal(new AssetId(0x1001u), seeded[0].Texture);
+                return null;
+            }))
+            .Register<IAssetPropertyChangeNotifier>(notifier);
+
+        Assert.Null(editor.EditValue(context, cancelProvider, null));
+        Assert.Equal(0, notifier.NotificationCount);
+        Assert.Equal(new AssetId(0x1001u), surf1.Physical.HitDecals[0].Texture);
+        Assert.Equal(new AssetId(0x2001u), surf2.Physical.HitDecals[0].Texture);
+
+        // Invalid length (1 instead of 3) -> rejected before mutating any target, zero notifications
+        var invalidLengthProvider = new DictionaryServiceProvider()
+            .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, _, _, _) =>
+                new[] { new SurfaceAsset.HitDecal(new AssetId(0x9999u), 9f, 9f) }))
+            .Register<IAssetPropertyChangeNotifier>(notifier);
+
+        Assert.Null(editor.EditValue(context, invalidLengthProvider, null));
+        Assert.Equal(0, notifier.NotificationCount);
+        Assert.Equal(new AssetId(0x1001u), surf1.Physical.HitDecals[0].Texture);
+        Assert.Equal(new AssetId(0x2001u), surf2.Physical.HitDecals[0].Texture);
+
+        // Confirm -> updates both explicit Physical interface targets, 1 notification, returns original value
+        var confirmProvider = new DictionaryServiceProvider()
+            .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, _, _, _) =>
+                new[]
+                {
+                    new SurfaceAsset.HitDecal(new AssetId(0x3001u), 7.5f, 8.5f),
+                    new SurfaceAsset.HitDecal(new AssetId(0x3002u), 1.25f, 2.25f),
+                    new SurfaceAsset.HitDecal(new AssetId(0x3003u), 0.5f, 0.75f)
+                }))
+            .Register<IAssetPropertyChangeNotifier>(notifier);
+
+        Assert.Null(editor.EditValue(context, confirmProvider, null));
+        Assert.Equal(1, notifier.NotificationCount);
+        Assert.Equal(3, surf1.Physical.HitDecals.Length);
+        Assert.Equal(3, surf2.Physical.HitDecals.Length);
+        Assert.Equal(new AssetId(0x3001u), surf1.Physical.HitDecals[0].Texture);
+        Assert.Equal(new AssetId(0x3001u), surf2.Physical.HitDecals[0].Texture);
+        Assert.Equal(7.5f, surf1.Physical.HitDecals[0].XSize);
+        Assert.Equal(7.5f, surf2.Physical.HitDecals[0].XSize);
+        Assert.Equal(new AssetId(0x3003u), surf2.Physical.HitDecals[2].Texture);
+    }
+
+    [Fact]
+    public void AssetPropertyCollectionEditor_MultiAssetArray_ClonesArrayAndElementsNotifiesOncePreservesCancelAndRollsBack()
+    {
+        // 1. Mutable T[] array: cancel, confirm with distinct array + element references, isolated mutation
+        {
+            var holder1 = new MutableElementArrayHolder(requiredLength: null)
+            {
+                Items = [new MutableCollectionElement { Label = "h1", Weight = 1 }]
+            };
+            var holder2 = new MutableElementArrayHolder(requiredLength: null)
+            {
+                Items = [new MutableCollectionElement { Label = "h2", Weight = 2 }]
+            };
+
+            PropertyDescriptor itemsProp = TypeDescriptor.GetProperties(typeof(MutableElementArrayHolder))[nameof(MutableElementArrayHolder.Items)];
+            Assert.NotNull(itemsProp);
+            var context = new SimpleContext(new object[] { holder1, holder2 }, itemsProp);
+            var notifier = new RecordingChangeNotifier();
+            var editor = new AssetPropertyCollectionEditor();
+
+            MutableCollectionElement[] origArray1 = holder1.Items;
+            MutableCollectionElement[] origArray2 = holder2.Items;
+
+            // Cancel -> seeds from holder1, zero mutations, zero notifications
+            var cancelProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, items, _) =>
+                {
+                    Assert.Equal(typeof(MutableCollectionElement), elementType);
+                    var seeded = Assert.Single(items.Cast<MutableCollectionElement>());
+                    Assert.Equal("h1", seeded.Label);
+                    return null;
+                }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+
+            Assert.Null(editor.EditValue(context, cancelProvider, null));
+            Assert.Equal(0, notifier.NotificationCount);
+            Assert.Same(origArray1, holder1.Items);
+            Assert.Same(origArray2, holder2.Items);
+
+            // Confirm -> distinct T[] and element references per target, 1 notification, returns original value
+            var confirmProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, _, _, _) =>
+                    new[]
+                    {
+                        new MutableCollectionElement { Label = "shared-edit", Weight = 42, Payload = [1, 2, 3] }
+                    }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+
+            Assert.Null(editor.EditValue(context, confirmProvider, null));
+            Assert.Equal(1, notifier.NotificationCount);
+            Assert.NotSame(holder1.Items, holder2.Items);
+            Assert.NotSame(holder1.Items[0], holder2.Items[0]);
+            Assert.NotSame(holder1.Items[0].Payload, holder2.Items[0].Payload);
+            Assert.Equal("shared-edit", holder1.Items[0].Label);
+            Assert.Equal("shared-edit", holder2.Items[0].Label);
+            Assert.Equal(new byte[] { 1, 2, 3 }, holder1.Items[0].Payload);
+            Assert.Equal(new byte[] { 1, 2, 3 }, holder2.Items[0].Payload);
+
+            // Post-edit mutation of holder1's element, nested array, and array slot must not affect holder2
+            holder1.Items[0].Label = "changed";
+            holder1.Items[0].Payload[0] = 0xFF;
+            holder1.Items[0] = new MutableCollectionElement { Label = "replaced", Weight = 99 };
+            Assert.Equal("shared-edit", holder2.Items[0].Label);
+            Assert.Equal(42, holder2.Items[0].Weight);
+            Assert.Equal((byte)1, holder2.Items[0].Payload[0]);
+        }
+
+        // 2. Setter validation failure on target 1 rolls back target 0 and suppresses notification
+        {
+            var origArray1 = new[] { new MutableCollectionElement { Label = "keep-1", Weight = 10 } };
+            var origArray2 = new[] { new MutableCollectionElement { Label = "keep-2", Weight = 20 } };
+            var flexibleTarget = new MutableElementArrayHolder(requiredLength: null) { Items = origArray1 };
+            var strictTarget = new MutableElementArrayHolder(requiredLength: 1) { Items = origArray2 };
+
+            PropertyDescriptor itemsProp = TypeDescriptor.GetProperties(typeof(MutableElementArrayHolder))[nameof(MutableElementArrayHolder.Items)];
+            var context = new SimpleContext(new object[] { flexibleTarget, strictTarget }, itemsProp);
+            var notifier = new RecordingChangeNotifier();
+            var editor = new AssetPropertyCollectionEditor();
+
+            var failingProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, _, _, _) =>
+                    new[]
+                    {
+                        new MutableCollectionElement { Label = "bad-1", Weight = 1 },
+                        new MutableCollectionElement { Label = "bad-2", Weight = 2 }
+                    }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+
+            Assert.Null(editor.EditValue(context, failingProvider, null));
+            Assert.Equal(0, notifier.NotificationCount);
+            Assert.Same(origArray1, flexibleTarget.Items);
+            Assert.Same(origArray2, strictTarget.Items);
+        }
+
+        // 3. All read-only targets -> no mutations, no notification
+        {
+            var ro1 = new ReadOnlyArrayHolder([new MutableCollectionElement { Label = "ro-1", Weight = 1 }]);
+            var ro2 = new ReadOnlyArrayHolder([new MutableCollectionElement { Label = "ro-2", Weight = 2 }]);
+
+            PropertyDescriptor itemsProp = TypeDescriptor.GetProperties(typeof(ReadOnlyArrayHolder))[nameof(ReadOnlyArrayHolder.Items)];
+            Assert.NotNull(itemsProp);
+            Assert.True(itemsProp.IsReadOnly);
+
+            var context = new SimpleContext(new object[] { ro1, ro2 }, itemsProp);
+            var notifier = new RecordingChangeNotifier();
+            var editor = new AssetPropertyCollectionEditor();
+
+            var confirmProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, _, _, _) =>
+                    new[] { new MutableCollectionElement { Label = "ignored", Weight = 99 } }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+
+            Assert.Null(editor.EditValue(context, confirmProvider, null));
+            Assert.Equal(0, notifier.NotificationCount);
+            Assert.Equal("ro-1", ro1.Items[0].Label);
+            Assert.Equal("ro-2", ro2.Items[0].Label);
+        }
+    }
+
+    private sealed class MutableCollectionElement
+    {
+        public string Label { get; set; }
+        public int Weight { get; set; }
+        public byte[] Payload { get; set; }
+    }
+
+    private sealed class MutableImmutableArrayHolder(int? requiredLength)
+    {
+        private ImmutableArray<MutableCollectionElement> items = ImmutableArray<MutableCollectionElement>.Empty;
+
+        public ImmutableArray<MutableCollectionElement> Items
+        {
+            get => items;
+            set
+            {
+                if (requiredLength.HasValue && value.Length != requiredLength.Value)
+                    throw new ArgumentException($"Expected exactly {requiredLength.Value} elements.");
+                items = value;
+            }
+        }
+    }
+
+    private sealed class MutableElementArrayHolder(int? requiredLength)
+    {
+        private MutableCollectionElement[] items = [];
+
+        public MutableCollectionElement[] Items
+        {
+            get => items;
+            set
+            {
+                if (requiredLength.HasValue && (value == null || value.Length != requiredLength.Value))
+                    throw new ArgumentException($"Expected exactly {requiredLength.Value} elements.");
+                items = value;
+            }
+        }
+    }
+
+    private sealed class ReadOnlyArrayHolder(MutableCollectionElement[] items)
+    {
+        public MutableCollectionElement[] Items { get; } = items;
+    }
+
     private sealed class LegacyLinkHolder
     {
         public IpLink[] Links { get; set; }

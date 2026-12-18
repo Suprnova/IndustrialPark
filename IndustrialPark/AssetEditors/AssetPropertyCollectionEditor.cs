@@ -507,6 +507,22 @@ public class AssetPropertyCollectionEditor : UITypeEditor
         }
 
         object applied = ApplyEditedResult(result, originalElementType, value, propertyType, out bool mutatedInPlace);
+        IReadOnlyList<object> rawTargets = MultiTargetEditorHelper.GetRawTargets(context);
+        if (isImmutableOrArray && rawTargets.Count > 1)
+        {
+            if (!TryCommitMultiTargetImmutableOrArray(context, rawTargets, options, applied, out int updatedCount, out string multiValidationError))
+            {
+                if (editorService == null && !string.IsNullOrEmpty(multiValidationError))
+                    MessageBox.Show("Unable to update collection: " + multiValidationError);
+                return value;
+            }
+
+            if (updatedCount > 0 && provider?.GetService(typeof(IAssetPropertyChangeNotifier)) is IAssetPropertyChangeNotifier multiNotifier)
+                multiNotifier.NotifyPropertyChanged();
+
+            return value;
+        }
+
         if (!TryValidateImmutableArrayCommit(context, options, value, applied, out string validationError))
         {
             if (editorService == null && !string.IsNullOrEmpty(validationError))
@@ -518,6 +534,101 @@ public class AssetPropertyCollectionEditor : UITypeEditor
             notifier.NotifyPropertyChanged();
 
         return applied;
+    }
+
+    private static Func<object, int> GetImmutableArrayLengthGetter(Type elementType) =>
+        ImmutableArrayLengthGetters.GetOrAdd(elementType, static t =>
+        {
+            MethodInfo method = typeof(AssetPropertyCollectionEditor)
+                .GetMethod(nameof(GetImmutableArrayLength), BindingFlags.NonPublic | BindingFlags.Static)!
+                .MakeGenericMethod(t);
+            return (Func<object, int>)Delegate.CreateDelegate(typeof(Func<object, int>), method);
+        });
+
+    private static bool TryCommitMultiTargetImmutableOrArray(
+        ITypeDescriptorContext context,
+        IReadOnlyList<object> rawTargets,
+        AssetPropertyCollectionOptionsAttribute options,
+        object candidateValue,
+        out int updatedCount,
+        out string errorMessage)
+    {
+        updatedCount = 0;
+        errorMessage = null;
+
+        bool isImmutableArray = TryGetImmutableArrayElementType(candidateValue?.GetType(), out Type immutableElementType);
+        Func<object, int> lengthGetter = isImmutableArray ? GetImmutableArrayLengthGetter(immutableElementType) : null;
+        int candidateImmutableLength = isImmutableArray ? lengthGetter(candidateValue) : -1;
+        Array candidateArray = candidateValue as Array;
+
+        var writableTargets = new List<(PropertyDescriptor Descriptor, object Owner, object OriginalValue)>(rawTargets.Count);
+
+        for (int i = 0; i < rawTargets.Count; i++)
+        {
+            if (!MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(
+                    context?.PropertyDescriptor,
+                    rawTargets[i],
+                    out PropertyDescriptor targetProp,
+                    out object owner))
+            {
+                continue;
+            }
+
+            object targetOriginal = targetProp.GetValue(owner);
+
+            if (isImmutableArray &&
+                targetOriginal != null &&
+                TryGetImmutableArrayElementType(targetOriginal.GetType(), out Type targetElementType) &&
+                targetElementType == immutableElementType)
+            {
+                int targetOriginalLength = lengthGetter(targetOriginal);
+                if (targetOriginalLength >= 0 &&
+                    targetOriginalLength != candidateImmutableLength &&
+                    options is { AllowAdd: false, AllowRemove: false })
+                {
+                    errorMessage = $"Collection length is fixed at {targetOriginalLength} elements (cannot change to {candidateImmutableLength}).";
+                    return false;
+                }
+            }
+            else if (candidateArray != null &&
+                     targetOriginal is Array targetOriginalArray &&
+                     targetOriginalArray.Length != candidateArray.Length &&
+                     options is { AllowAdd: false, AllowRemove: false })
+            {
+                errorMessage = $"Collection length is fixed at {targetOriginalArray.Length} elements (cannot change to {candidateArray.Length}).";
+                return false;
+            }
+
+            if (!targetProp.IsReadOnly)
+                writableTargets.Add((targetProp, owner, targetOriginal));
+        }
+
+        var appliedTargets = new List<(PropertyDescriptor Descriptor, object Owner, object OriginalValue)>(writableTargets.Count);
+        for (int i = 0; i < writableTargets.Count; i++)
+        {
+            var (targetProp, owner, targetOriginal) = writableTargets[i];
+            try
+            {
+                object perTargetValue = MultiTargetEditorHelper.CloneElement(candidateValue);
+                targetProp.SetValue(owner, perTargetValue);
+                appliedTargets.Add((targetProp, owner, targetOriginal));
+            }
+            catch (TargetInvocationException ex) when (ex.InnerException is ArgumentException argEx)
+            {
+                RollbackTargets(appliedTargets);
+                errorMessage = argEx.Message;
+                return false;
+            }
+            catch (ArgumentException argEx)
+            {
+                RollbackTargets(appliedTargets);
+                errorMessage = argEx.Message;
+                return false;
+            }
+        }
+
+        updatedCount = appliedTargets.Count;
+        return true;
     }
 
     private static List<IList> CollectMutableTargetLists(ITypeDescriptorContext context, object value)
@@ -565,13 +676,7 @@ public class AssetPropertyCollectionEditor : UITypeEditor
             return true;
         }
 
-        var lengthGetter = ImmutableArrayLengthGetters.GetOrAdd(elementType, static t =>
-        {
-            MethodInfo method = typeof(AssetPropertyCollectionEditor)
-                .GetMethod(nameof(GetImmutableArrayLength), BindingFlags.NonPublic | BindingFlags.Static)!
-                .MakeGenericMethod(t);
-            return (Func<object, int>)Delegate.CreateDelegate(typeof(Func<object, int>), method);
-        });
+        Func<object, int> lengthGetter = GetImmutableArrayLengthGetter(elementType);
 
         int candidateLength = lengthGetter(candidateValue);
         IReadOnlyList<object> rawTargets = MultiTargetEditorHelper.GetRawTargets(context);
@@ -625,12 +730,16 @@ public class AssetPropertyCollectionEditor : UITypeEditor
         }
 
         var appliedTargets = new List<(PropertyDescriptor Descriptor, object Owner, object OriginalValue)>(targetsToProbe.Count);
+        bool clonePerTarget = rawTargets.Count > 1;
         for (int i = 0; i < targetsToProbe.Count; i++)
         {
             var (targetProp, owner, targetOriginal) = targetsToProbe[i];
             try
             {
-                targetProp.SetValue(owner, candidateValue);
+                object probeValue = clonePerTarget
+                    ? MultiTargetEditorHelper.CloneElement(candidateValue)
+                    : candidateValue;
+                targetProp.SetValue(owner, probeValue);
                 appliedTargets.Add((targetProp, owner, targetOriginal));
             }
             catch (TargetInvocationException ex) when (ex.InnerException is ArgumentException argEx)
