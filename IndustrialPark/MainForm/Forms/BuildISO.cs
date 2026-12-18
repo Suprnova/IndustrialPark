@@ -15,6 +15,7 @@ namespace IndustrialPark
 {
     public partial class BuildISO : OwnerFocusForm
     {
+        private const string FileWatchingDisabledStatus = "File watching disabled for this directory.";
         public static string PCSX2Path;
         public static string[] recentGameDirPaths;
         private FileSystemWatcher fileSystemWatcher;
@@ -120,17 +121,32 @@ namespace IndustrialPark
         {
             fsWatcherDebouncer?.CancelPending();
 
-            if (fileSystemWatcher == null)
+            FileSystemWatcher watcher = fileSystemWatcher;
+            fileSystemWatcher = null;
+            if (watcher == null)
                 return;
 
-            fileSystemWatcher.EnableRaisingEvents = false;
-            fileSystemWatcher.Renamed -= OnFileRenamed;
-            fileSystemWatcher.Changed -= OnFileChanged;
-            fileSystemWatcher.Deleted -= OnFileDeleted;
-            fileSystemWatcher.Created -= OnFileCreated;
-            fileSystemWatcher.Error -= OnFileSystemError;
-            fileSystemWatcher.Dispose();
-            fileSystemWatcher = null;
+            try
+            {
+                watcher.EnableRaisingEvents = false;
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            watcher.Renamed -= OnFileRenamed;
+            watcher.Changed -= OnFileChanged;
+            watcher.Deleted -= OnFileDeleted;
+            watcher.Created -= OnFileCreated;
+            watcher.Error -= OnFileSystemError;
+
+            try
+            {
+                watcher.Dispose();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         }
 
         private void InitializeFileSystemWatcher(string path)
@@ -155,6 +171,12 @@ namespace IndustrialPark
                 watcher.EnableRaisingEvents = true;
                 fileSystemWatcher = watcher;
                 watcher = null;
+
+                if (!IsDisposed && !Disposing &&
+                    string.Equals(toolStripStatusLabel1.Text, FileWatchingDisabledStatus, StringComparison.Ordinal))
+                {
+                    toolStripStatusLabel1.Text = "";
+                }
             }
             catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or Win32Exception)
             {
@@ -171,7 +193,7 @@ namespace IndustrialPark
                 if (!IsDisposed && !Disposing)
                 {
                     statusClearTimer.Stop();
-                    toolStripStatusLabel1.Text = "File watching disabled for this directory.";
+                    toolStripStatusLabel1.Text = FileWatchingDisabledStatus;
                     MessageBox.Show(
                         $"Failed to watch directory \"{path}\" for filesystem changes: {ex.Message}",
                         "FileSystemWatcher Error",
@@ -446,6 +468,20 @@ namespace IndustrialPark
             }
             catch (ObjectDisposedException)
             {
+                return;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"BuildISO cached file size refresh failed: {ex}");
+                if (!IsDisposed && !Disposing &&
+                    !cancellationToken.IsCancellationRequested &&
+                    requestVersion == sizeRefreshRequestVersion &&
+                    scanVersion == treeScanRequestVersion)
+                {
+                    statusClearTimer.Stop();
+                    toolStripStatusLabel1.Text = "Failed to refresh cached file sizes.";
+                    statusClearTimer.Start();
+                }
                 return;
             }
 
@@ -776,19 +812,22 @@ namespace IndustrialPark
             if (watcher == null)
                 return;
 
-            try
-            {
-                watcher.EnableRaisingEvents = false;
-            }
-            catch (ObjectDisposedException)
-            {
+            if (sender != null && !ReferenceEquals(sender, watcher))
                 return;
-            }
+
+            DisposeFileSystemWatcher();
 
             if (IsDisposed || Disposing)
                 return;
 
-            MessageBox.Show($"Failed to watch for filesystem changes ({e?.GetException()})\n.FileSystemWatcher is now disabled", "FileSystemWatcher Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            statusClearTimer.Stop();
+            toolStripStatusLabel1.Text = FileWatchingDisabledStatus;
+
+            MessageBox.Show(
+                BuildISOHelper.FormatFileSystemWatcherErrorMessage(e?.GetException()),
+                "FileSystemWatcher Error",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
         }
     }
 

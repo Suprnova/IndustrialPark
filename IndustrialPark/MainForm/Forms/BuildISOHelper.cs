@@ -2,6 +2,7 @@ using IndustrialPark.Archives;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -141,6 +142,15 @@ namespace IndustrialPark
 
         public static string FormatIsoSizeSummary(long checkedBytes, long totalBytes) =>
             $"{ArchiveSizeFormatter.FormatSize(checkedBytes)}/{ArchiveSizeFormatter.FormatSize(totalBytes)}";
+
+        public static string FormatFileSystemWatcherErrorMessage(Exception error)
+        {
+            string details = string.IsNullOrWhiteSpace(error?.Message)
+                ? "Unknown filesystem watcher error."
+                : error.Message.Trim();
+
+            return $"Failed to watch for filesystem changes: {details}\nFileSystemWatcher is now disabled. Click Refresh to re-enable watching.";
+        }
 
         public static BuildIsoScanResult ScanDirectoryTree(string rootDirectory, CancellationToken cancellationToken = default)
         {
@@ -282,9 +292,9 @@ namespace IndustrialPark
                 if (string.IsNullOrEmpty(normalizedKey))
                     continue;
 
-                string filePath = Path.Combine(rootDirectory, normalizedKey);
                 try
                 {
+                    string filePath = Path.Combine(rootDirectory, normalizedKey);
                     refreshed[normalizedKey] = new FileInfo(filePath).Length;
                 }
                 catch (FileNotFoundException)
@@ -297,6 +307,15 @@ namespace IndustrialPark
                 {
                 }
                 catch (UnauthorizedAccessException)
+                {
+                }
+                catch (ArgumentException)
+                {
+                }
+                catch (NotSupportedException)
+                {
+                }
+                catch (SecurityException)
                 {
                 }
             }
