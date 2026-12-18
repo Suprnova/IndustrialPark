@@ -47,6 +47,7 @@ public partial class SharpDevice : IDisposable
     private int _viewportHeight;
 
     internal Action<SharpMesh, int> TestDrawCallback { get; set; }
+    internal Action<int, int> TestDrawNonIndexedCallback { get; set; }
 
     public readonly record struct SamplerSettings(TextureAddressMode AddressU, TextureAddressMode AddressV);
 

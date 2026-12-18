@@ -198,6 +198,12 @@ public partial class SharpRenderer : IRenderContext, IDisposable
     public ConstantBuffer<JspObjectRenderData> jspObjectBuffer { get => _shaderPipeline.JspObjectBuffer; set => _shaderPipeline.JspObjectBuffer = value; }
     public ConstantBuffer<JspSubsetRenderData> jspSubsetBuffer { get => _shaderPipeline.JspSubsetBuffer; set => _shaderPipeline.JspSubsetBuffer = value; }
 
+    internal void UpdateBasicBuffer(in DefaultRenderData data) =>
+        _shaderPipeline.UpdateBasicBuffer(in data);
+
+    internal void UpdateTintedBuffer(in UvAnimRenderData data) =>
+        _shaderPipeline.UpdateTintedBuffer(in data);
+
     internal void UpdateFogLightObjectBuffer(in FogLightObjectRenderData data) =>
         _shaderPipeline.UpdateFogLightObjectBuffer(in data);
 

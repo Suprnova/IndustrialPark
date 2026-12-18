@@ -390,13 +390,22 @@ public sealed class WidgetMeshRenderer : IDisposable
         _renderData.worldViewProjection = world * renderer.viewProjection;
         _renderData.Color = color;
 
-        renderer.basicBuffer.UpdateValue(_renderData);
+        renderer.UpdateBasicBuffer(in _renderData);
         renderer.device.SetVertexShaderConstantBuffer(renderer.basicBuffer.Buffer);
         renderer.basicShader.Apply();
 
+        renderer.device.SetCullModeNone();
+        renderer.device.ApplyRasterState();
+        renderer.device.SetBlendStateAlphaBlend();
+        renderer.device.SetDefaultDepthState();
+        renderer.device.UpdateAllStates();
+
         renderer.device.SetPrimitiveTopology(lineList ? SharpDX.Direct3D.PrimitiveTopology.LineList : SharpDX.Direct3D.PrimitiveTopology.LineStrip);
         renderer.device.SetVertexBuffer(vertexBuffer, 12, 0);
-        renderer.device.DeviceContext.Draw(vertexCount, 0);
+        if (renderer.device.TestDrawNonIndexedCallback != null)
+            renderer.device.TestDrawNonIndexedCallback(vertexCount, 0);
+        else
+            renderer.device.DeviceContext.Draw(vertexCount, 0);
     }
 
     public void DisposeModels(GpuResourceRegistry gpuResources = null)

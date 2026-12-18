@@ -16,7 +16,6 @@ public sealed class EvilHopNgmsRenderAdapter : AssetRenderAdapterBase, IAssetPic
     private GpuResourceRegistry gpuResources;
     private List<Vector3> vertices = new();
     private List<int> indices = new();
-    private RenderData.UvAnimRenderData renderData;
 
     public EvilHopNgmsRenderAdapter(AssetHost host, NavigationMeshAsset ngms, GpuResourceRegistry gpuResources = null)
     {
@@ -108,16 +107,12 @@ public sealed class EvilHopNgmsRenderAdapter : AssetRenderAdapterBase, IAssetPic
         if (mesh == null)
             return;
 
-        renderData.worldViewProjection = renderer.viewProjection;
-        renderData.UvAnimOffset = Vector4.Zero;
-        renderData.Color = host.IsSelected ? renderer.selectedObjectColor : Vector4.One;
-        renderData.Color.W = 0.5f;
-        renderer.tintedBuffer.UpdateValue(renderData);
-        renderer.device.SetVertexShaderConstantBuffer(renderer.tintedBuffer.Buffer);
-        renderer.tintedShader.Apply();
-        renderer.device.SetBlendStateAlphaBlend();
-        renderer.device.UpdateAllStates();
-        renderer.device.DrawOverlayMesh(mesh, renderer.WireframeWidgets && !renderer.isDrawingSelectionMask && !host.IsSelected);
+        MeshRenderAdapterHelpers.DrawTintedTransparentMesh(
+            renderer,
+            mesh,
+            host.IsSelected,
+            alphaOverride: 0.5f,
+            useOverlay: true);
     }
 
     public override bool SpecialBlendMode(SharpRenderer renderer) => true;
@@ -148,7 +143,6 @@ public sealed class EvilHopGrsmRenderAdapter : AssetRenderAdapterBase, IAssetPic
     private GpuResourceRegistry gpuResources;
     private List<Vector3> vertices;
     private List<Triangle> triangles;
-    private RenderData.UvAnimRenderData renderData;
 
     public EvilHopGrsmRenderAdapter(AssetHost host, GrassMeshAsset grsm, GpuResourceRegistry gpuResources = null)
     {
@@ -233,16 +227,10 @@ public sealed class EvilHopGrsmRenderAdapter : AssetRenderAdapterBase, IAssetPic
         if (mesh == null)
             return;
 
-        renderData.worldViewProjection = renderer.viewProjection;
-        renderData.UvAnimOffset = Vector4.Zero;
-        renderData.Color = host.IsSelected ? renderer.selectedObjectColor : Vector4.One;
-
-        renderer.tintedBuffer.UpdateValue(renderData);
-        renderer.device.SetVertexShaderConstantBuffer(renderer.tintedBuffer.Buffer);
-        renderer.tintedShader.Apply();
-        renderer.device.SetBlendStateAlphaBlend();
-        renderer.device.UpdateAllStates();
-        MeshRenderAdapterHelpers.DrawSingleSubsetMesh(mesh, renderer.device);
+        MeshRenderAdapterHelpers.DrawTintedTransparentMesh(
+            renderer,
+            mesh,
+            host.IsSelected);
     }
 
     public override bool SpecialBlendMode(SharpRenderer renderer) => true;
@@ -263,7 +251,6 @@ public sealed class EvilHopDtrkRenderAdapter : AssetRenderAdapterBase, IAssetPic
     private GpuResourceRegistry gpuResources;
     private List<Vector3> vertices;
     private List<Triangle> triangles;
-    private RenderData.UvAnimRenderData renderData;
 
     public EvilHopDtrkRenderAdapter(AssetHost host, DashTrackAsset dtrk, GpuResourceRegistry gpuResources = null)
     {
@@ -356,17 +343,11 @@ public sealed class EvilHopDtrkRenderAdapter : AssetRenderAdapterBase, IAssetPic
         if (mesh == null)
             return;
 
-        renderData.worldViewProjection = renderer.viewProjection;
-        renderData.UvAnimOffset = Vector4.Zero;
-        renderData.Color = host.IsSelected ? renderer.selectedObjectColor : Vector4.One;
-        renderData.Color.W = 0.5f;
-
-        renderer.tintedBuffer.UpdateValue(renderData);
-        renderer.device.SetVertexShaderConstantBuffer(renderer.tintedBuffer.Buffer);
-        renderer.tintedShader.Apply();
-        renderer.device.SetBlendStateAlphaBlend();
-        renderer.device.UpdateAllStates();
-        MeshRenderAdapterHelpers.DrawSingleSubsetMesh(mesh, renderer.device);
+        MeshRenderAdapterHelpers.DrawTintedTransparentMesh(
+            renderer,
+            mesh,
+            host.IsSelected,
+            alphaOverride: 0.5f);
     }
 
     public override bool SpecialBlendMode(SharpRenderer renderer) => true;

@@ -34,6 +34,8 @@ public sealed class ShaderPipelineManager : IDisposable
     public ConstantBuffer<JspObjectRenderData> JspObjectBuffer;
     public ConstantBuffer<JspSubsetRenderData> JspSubsetBuffer;
 
+    internal Action<DefaultRenderData> BasicUploadOverride { get; set; }
+    internal Action<UvAnimRenderData> TintedUploadOverride { get; set; }
     internal Action<FogLightObjectRenderData> FogLightObjectUploadOverride { get; set; }
     internal Action<FogLightSubsetRenderData> FogLightSubsetUploadOverride { get; set; }
     internal Action<JspObjectRenderData> JspObjectUploadOverride { get; set; }
@@ -92,6 +94,22 @@ public sealed class ShaderPipelineManager : IDisposable
         _lastFrameLightingData = lighting;
         _hasFrameLightingData = true;
         return true;
+    }
+
+    public void UpdateBasicBuffer(in DefaultRenderData data)
+    {
+        if (BasicUploadOverride != null)
+            BasicUploadOverride(data);
+        else
+            BasicBuffer.UpdateValue(in data);
+    }
+
+    public void UpdateTintedBuffer(in UvAnimRenderData data)
+    {
+        if (TintedUploadOverride != null)
+            TintedUploadOverride(data);
+        else
+            TintedBuffer.UpdateValue(in data);
     }
 
     public void UpdateFogLightObjectBuffer(in FogLightObjectRenderData data)
