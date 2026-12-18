@@ -5,6 +5,7 @@ using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.RenderData;
+using RenderWareFile;
 using SharpDX;
 using SharpDX.Direct3D11;
 using System;
