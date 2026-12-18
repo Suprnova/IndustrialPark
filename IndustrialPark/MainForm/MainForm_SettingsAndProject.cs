@@ -6,6 +6,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -182,6 +184,83 @@ public partial class MainForm
         askReplaceAssetsOnPasteToolStripMenuItem.Checked = !value.HasValue;
     }
 
+    internal static bool IsPersistenceException(Exception ex) =>
+        ex is IOException
+            or UnauthorizedAccessException
+            or SecurityException
+            or NotSupportedException
+            or ArgumentException
+            or JsonException;
+
+    internal static bool TryRunShutdownPersistenceStep(string stepName, Action action, Action<string> logError = null)
+    {
+        if (action == null)
+            return true;
+
+        try
+        {
+            action();
+            return true;
+        }
+        catch (Exception ex) when (IsPersistenceException(ex))
+        {
+            logError?.Invoke($"Failed to {stepName} during shutdown: {ex.Message}");
+            return false;
+        }
+    }
+
+    internal static void PersistShutdownState(
+        bool autoSaveProject,
+        Action saveProject,
+        Action saveSettings,
+        Action saveNameRepository,
+        Action<string> logError = null)
+    {
+        if (autoSaveProject)
+            TryRunShutdownPersistenceStep("save project", saveProject, logError);
+
+        TryRunShutdownPersistenceStep("save settings", saveSettings, logError);
+        TryRunShutdownPersistenceStep("save name repository", saveNameRepository, logError);
+    }
+
+    internal static async Task OpenStartupArchiveCoreAsync(
+        string archivePath,
+        Func<string, CancellationToken, Task> addArchiveEditorAsync,
+        Func<bool> isDisposedOrClosing,
+        Action updateProjectStatusLabel,
+        Action<Exception> onError,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(addArchiveEditorAsync);
+        ArgumentNullException.ThrowIfNull(isDisposedOrClosing);
+
+        try
+        {
+            await addArchiveEditorAsync(archivePath, cancellationToken);
+            if (isDisposedOrClosing() || cancellationToken.IsCancellationRequested)
+                return;
+
+            updateProjectStatusLabel?.Invoke();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!isDisposedOrClosing())
+                onError?.Invoke(ex);
+        }
+    }
+
+    private Task OpenStartupArchiveAsync(string archivePath) =>
+        OpenStartupArchiveCoreAsync(
+            archivePath,
+            (path, ct) => AddArchiveEditorAsync(path, cancellationToken: ct),
+            () => IsDisposed || Disposing,
+            SetProjectToolStripStatusLabel,
+            ex => MessageBox.Show($"Unable to open archive \"{archivePath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+            formClosingCts.Token);
+
     private void SaveProject(string fileName)
     {
         if (string.IsNullOrWhiteSpace(fileName))
@@ -192,6 +271,9 @@ public partial class MainForm
 
     private void SaveProject()
     {
+        string projectDirectory = Path.GetDirectoryName(currentProjectPath);
+        if (!string.IsNullOrEmpty(projectDirectory))
+            Directory.CreateDirectory(projectDirectory);
         File.WriteAllText(currentProjectPath, JsonConvert.SerializeObject(FromCurrentInstance(), Formatting.Indented));
         SetProjectToolStripStatusLabel();
     }

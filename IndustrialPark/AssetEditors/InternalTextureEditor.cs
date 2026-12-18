@@ -23,8 +23,105 @@ namespace IndustrialPark.ArchiveEditors
         private readonly AsyncOperationRunner importRunner = new();
         private readonly AsyncProgressCoordinator importCoordinator;
         private byte[] lastDecodedFingerprint;
+        private TexturePreviewQuickKey? lastDecodedQuickKey;
+        private bool previewDirty = true;
         private int previewRequestVersion;
         private bool previewRefreshPending;
+
+        internal readonly record struct TexturePreviewQuickKey(
+            TextureNative_0015 Native,
+            TexturePlatformID PlatformType,
+            short Width,
+            short Height,
+            byte BitDepth,
+            byte Compression,
+            byte Type,
+            TextureRasterFormat RasterFormatFlags,
+            int D3dFormat,
+            bool HasAlpha,
+            byte[] Mip0Data,
+            int Mip0DataLength,
+            RenderWareFile.Color[] Palette,
+            int PaletteLength,
+            uint Ps2Width,
+            uint Ps2Height,
+            uint Ps2Depth,
+            uint Ps2FullRasterFormat,
+            int Ps2GsMipmapDataSize,
+            byte[] Ps2SectionData,
+            int Ps2SectionDataLength);
+
+        internal readonly record struct TexturePreviewDecodeResult(
+            bool SkippedDecode,
+            Bitmap Bitmap,
+            byte[] Fingerprint);
+
+        internal static TexturePreviewQuickKey CapturePreviewQuickKey(TextureNative_0015 native)
+        {
+            if (native == null)
+                return default;
+
+            var s = native.textureNativeStruct;
+            byte[] mip0Data = s?.mipMaps != null && s.mipMaps.Length > 0 ? s.mipMaps[0].data : null;
+            var palette = s?.palette;
+            var ps2 = native.PS2RasterFormat;
+
+            return new TexturePreviewQuickKey(
+                Native: native,
+                PlatformType: s?.platformType ?? default,
+                Width: s?.width ?? 0,
+                Height: s?.height ?? 0,
+                BitDepth: s?.bitDepth ?? 0,
+                Compression: s?.compression ?? 0,
+                Type: s?.type ?? 0,
+                RasterFormatFlags: s?.rasterFormatFlags ?? default,
+                D3dFormat: s != null ? (int)s.d3dFormat : 0,
+                HasAlpha: s?.hasAlpha ?? false,
+                Mip0Data: mip0Data,
+                Mip0DataLength: mip0Data?.Length ?? 0,
+                Palette: palette,
+                PaletteLength: palette?.Length ?? 0,
+                Ps2Width: ps2?.Width ?? 0,
+                Ps2Height: ps2?.Height ?? 0,
+                Ps2Depth: ps2?.Depth ?? 0,
+                Ps2FullRasterFormat: ps2?.FullRasterFormat ?? 0,
+                Ps2GsMipmapDataSize: ps2?.gsMipmapDataSize ?? 0,
+                Ps2SectionData: ps2?.sectionData,
+                Ps2SectionDataLength: ps2?.sectionData?.Length ?? 0);
+        }
+
+        internal static bool ShouldSchedulePreviewRefresh(
+            bool hasPreviewBitmap,
+            byte[] lastDecodedFingerprint,
+            TexturePreviewQuickKey? lastQuickKey,
+            TexturePreviewQuickKey currentQuickKey,
+            bool forceRefresh)
+        {
+            if (forceRefresh || !hasPreviewBitmap || lastDecodedFingerprint == null || !lastQuickKey.HasValue)
+                return true;
+
+            return !lastQuickKey.Value.Equals(currentQuickKey);
+        }
+
+        internal static async Task<TexturePreviewDecodeResult> EvaluateAndDecodePreviewAsync(
+            TextureNative_0015 native,
+            bool hasExistingBitmap,
+            byte[] previousFingerprint,
+            Func<TextureNative_0015, CancellationToken, Task<Bitmap>> decodeAsync,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(decodeAsync);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            byte[] currentFingerprint = ComputeTexturePixelFingerprint(native);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (hasExistingBitmap && previousFingerprint != null && previousFingerprint.SequenceEqual(currentFingerprint))
+                return new TexturePreviewDecodeResult(SkippedDecode: true, Bitmap: null, Fingerprint: currentFingerprint);
+
+            Bitmap bitmap = await decodeAsync(native, cancellationToken).ConfigureAwait(false);
+            return new TexturePreviewDecodeResult(SkippedDecode: false, Bitmap: bitmap, Fingerprint: currentFingerprint);
+        }
 
         public InternalTextureEditor(AssetRWTX asset, ArchiveEditor archive) : base(asset, archive)
         {
@@ -44,14 +141,17 @@ namespace IndustrialPark.ArchiveEditors
             propertyGridAsset.Refresh();
 
             var native = asset.Native;
-            byte[] currentFingerprint = ComputeTexturePixelFingerprint(native);
-            if (b != null && lastDecodedFingerprint != null && lastDecodedFingerprint.SequenceEqual(currentFingerprint))
+            TexturePreviewQuickKey currentQuickKey = CapturePreviewQuickKey(native);
+            if (!previewRunner.IsRunning &&
+                !ShouldSchedulePreviewRefresh(b != null, lastDecodedFingerprint, lastDecodedQuickKey, currentQuickKey, previewDirty))
+            {
                 return;
+            }
 
-            StartPreviewDecodeAsync(native, currentFingerprint);
+            StartPreviewDecodeAsync(native, currentQuickKey);
         }
 
-        private async void StartPreviewDecodeAsync(TextureNative_0015 native, byte[] fingerprint)
+        private async void StartPreviewDecodeAsync(TextureNative_0015 native, TexturePreviewQuickKey quickKey)
         {
             if (IsDisposed || Disposing)
                 return;
@@ -60,19 +160,34 @@ namespace IndustrialPark.ArchiveEditors
 
             if (previewRunner.IsRunning)
             {
+                previewDirty = true;
                 previewRefreshPending = true;
                 previewRunner.Cancel();
                 return;
             }
 
             previewRefreshPending = false;
+            bool hasExistingBitmap = b != null;
+            byte[] previousFingerprint = lastDecodedFingerprint;
 
             try
             {
-                Bitmap bitmap = await previewRunner.RunAsync(
-                    async (_, ct) => await TextureConverter.GetTextureAsBitmapAsync(native, ct).ConfigureAwait(false));
+                TexturePreviewDecodeResult result = await previewRunner.RunAsync(
+                    (_, ct) => EvaluateAndDecodePreviewAsync(
+                        native,
+                        hasExistingBitmap,
+                        previousFingerprint,
+                        TextureConverter.GetTextureAsBitmapAsync,
+                        ct));
 
-                ApplyDecodedPreview(bitmap, requestVersion, fingerprint);
+                if (result.SkippedDecode)
+                {
+                    ApplyUnchangedPreviewMetadata(requestVersion, result.Fingerprint, quickKey);
+                }
+                else
+                {
+                    ApplyDecodedPreview(result.Bitmap, requestVersion, result.Fingerprint, quickKey);
+                }
             }
             catch (OperationCanceledException)
             {
@@ -90,12 +205,40 @@ namespace IndustrialPark.ArchiveEditors
                 {
                     previewRefreshPending = false;
                     var latestNative = asset.Native;
-                    StartPreviewDecodeAsync(latestNative, ComputeTexturePixelFingerprint(latestNative));
+                    StartPreviewDecodeAsync(latestNative, CapturePreviewQuickKey(latestNative));
                 }
             }
         }
 
-        private void ApplyDecodedPreview(Bitmap bitmap, int requestVersion, byte[] fingerprint)
+        private void ApplyUnchangedPreviewMetadata(int requestVersion, byte[] fingerprint, TexturePreviewQuickKey quickKey)
+        {
+            if (IsDisposed || Disposing)
+                return;
+
+            if (InvokeRequired)
+            {
+                if (!IsHandleCreated)
+                    return;
+
+                try
+                {
+                    BeginInvoke(new Action(() => ApplyUnchangedPreviewMetadata(requestVersion, fingerprint, quickKey)));
+                }
+                catch
+                {
+                }
+                return;
+            }
+
+            if (requestVersion != previewRequestVersion)
+                return;
+
+            lastDecodedFingerprint = fingerprint;
+            lastDecodedQuickKey = quickKey;
+            previewDirty = false;
+        }
+
+        private void ApplyDecodedPreview(Bitmap bitmap, int requestVersion, byte[] fingerprint, TexturePreviewQuickKey quickKey)
         {
             if (IsDisposed || Disposing)
             {
@@ -113,7 +256,7 @@ namespace IndustrialPark.ArchiveEditors
 
                 try
                 {
-                    BeginInvoke(new Action(() => ApplyDecodedPreview(bitmap, requestVersion, fingerprint)));
+                    BeginInvoke(new Action(() => ApplyDecodedPreview(bitmap, requestVersion, fingerprint, quickKey)));
                 }
                 catch
                 {
@@ -132,6 +275,8 @@ namespace IndustrialPark.ArchiveEditors
             b?.Dispose();
             b = bitmap;
             lastDecodedFingerprint = fingerprint;
+            lastDecodedQuickKey = quickKey;
+            previewDirty = false;
 
             if (b != null)
             {
@@ -167,6 +312,8 @@ namespace IndustrialPark.ArchiveEditors
             b?.Dispose();
             b = null;
             lastDecodedFingerprint = null;
+            lastDecodedQuickKey = null;
+            previewDirty = true;
         }
 
         internal static byte[] ComputeTexturePixelFingerprint(TextureNative_0015 native)
@@ -237,6 +384,8 @@ namespace IndustrialPark.ArchiveEditors
         protected override void OnAssetReplaced()
         {
             lastDecodedFingerprint = null;
+            lastDecodedQuickKey = null;
+            previewDirty = true;
             propertyGridAsset.SelectedObject = DynamicTypeDescriptor.Create(asset);
         }
 
@@ -254,6 +403,7 @@ namespace IndustrialPark.ArchiveEditors
             b?.Dispose();
             b = null;
             lastDecodedFingerprint = null;
+            lastDecodedQuickKey = null;
         }
 
         private new AssetRWTX asset => (AssetRWTX)base.asset;
@@ -462,6 +612,7 @@ namespace IndustrialPark.ArchiveEditors
                 {
                     if (data != null)
                     {
+                        previewDirty = true;
                         asset.ReplaceDictionary(data);
                         asset.InvokePropertyChanged(true);
                     }

@@ -386,9 +386,12 @@ public partial class MainForm
         {
             toolStripComboBoxUserTemplate.Items.Clear();
 
-            foreach (string s in Directory.GetFiles(UserTemplateManager.UserTemplatesFolder))
+            var listResult = UserTemplateManager.TryListTemplateNames(UserTemplateManager.UserTemplatesFolder);
+            if (!listResult.Success)
+                return;
+
+            foreach (string fileName in listResult.Value)
             {
-                string fileName = Path.GetFileName(s);
                 toolStripComboBoxUserTemplate.Items.Add(fileName);
 
                 if (toolStripComboBoxUserTemplate.Size.Width < 8 * fileName.Length)

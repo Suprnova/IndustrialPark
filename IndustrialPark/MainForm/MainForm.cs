@@ -211,13 +211,19 @@ public partial class MainForm : Form, IViewportHost
 
         TextureIOHelper.closeConverter();
 
-        if (projectAutoSaveOnClosingToolStripMenuItem.Checked)
-            SaveProject(currentProjectPath);
-        IPSettings settings = SettingsFromCurrentInstance();
-
-        File.WriteAllText(PathToSettings, JsonConvert.SerializeObject(settings, Formatting.Indented));
-
-        Program.NameRepository.Save();
+        PersistShutdownState(
+            autoSaveProject: projectAutoSaveOnClosingToolStripMenuItem.Checked,
+            saveProject: () => SaveProject(currentProjectPath),
+            saveSettings: () =>
+            {
+                IPSettings settings = SettingsFromCurrentInstance();
+                string settingsDirectory = Path.GetDirectoryName(PathToSettings);
+                if (!string.IsNullOrEmpty(settingsDirectory))
+                    Directory.CreateDirectory(settingsDirectory);
+                File.WriteAllText(PathToSettings, JsonConvert.SerializeObject(settings, Formatting.Indented));
+            },
+            saveNameRepository: () => Program.NameRepository?.Save(),
+            logError: message => Program.Logger?.Log(message));
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)

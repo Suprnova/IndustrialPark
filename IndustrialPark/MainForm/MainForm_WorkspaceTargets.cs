@@ -346,8 +346,7 @@ public partial class MainForm
 
         public void OpenStartupArchive(string archivePath)
         {
-            form.AddArchiveEditor(archivePath);
-            form.SetProjectToolStripStatusLabel();
+            _ = form.OpenStartupArchiveAsync(archivePath);
         }
 
         public void OpenStartupBanner(string bannerPath)

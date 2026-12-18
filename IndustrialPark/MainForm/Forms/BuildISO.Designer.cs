@@ -18,6 +18,7 @@ namespace IndustrialPark
             if (disposing)
             {
                 DisposeFileSystemWatcher();
+                DisposeBackgroundOperations();
                 if (ReferenceEquals(Program.BuildISO, this))
                     Program.BuildISO = null;
                 components?.Dispose();
