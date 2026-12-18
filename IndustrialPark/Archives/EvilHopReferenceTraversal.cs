@@ -25,7 +25,62 @@ internal static class EvilHopReferenceTraversal
     internal static IEnumerable<PropertyInfo> GetPropertiesForView(Type viewType)
     {
         if (!viewType.IsInterface)
-            return viewType.GetProperties(BindingFlags.Public | BindingFlags.Instance);
+        {
+            PropertyInfo[] allProps = viewType.GetProperties(BindingFlags.Public | BindingFlags.Instance);
+            List<PropertyInfo> physicalProps = null;
+            foreach (PropertyInfo prop in allProps)
+            {
+                if (IsReadablePhysicalInterfaceProperty(prop))
+                {
+                    physicalProps ??= new List<PropertyInfo>();
+                    physicalProps.Add(prop);
+                }
+            }
+
+            if (physicalProps == null || physicalProps.Count <= 1)
+                return allProps;
+
+            var filtered = new List<PropertyInfo>(allProps.Length);
+            var keptPhysicalTypes = new HashSet<Type>();
+            foreach (PropertyInfo prop in allProps)
+            {
+                if (!IsReadablePhysicalInterfaceProperty(prop))
+                {
+                    filtered.Add(prop);
+                    continue;
+                }
+
+                Type physicalInterface = prop.PropertyType;
+                bool coveredByMoreDerived = false;
+                foreach (PropertyInfo other in physicalProps)
+                {
+                    if (ReferenceEquals(other, prop))
+                        continue;
+
+                    Type otherInterface = other.PropertyType;
+                    if (otherInterface != physicalInterface && physicalInterface.IsAssignableFrom(otherInterface))
+                    {
+                        coveredByMoreDerived = true;
+                        break;
+                    }
+
+                    if (otherInterface == physicalInterface
+                        && prop.DeclaringType != null
+                        && other.DeclaringType != null
+                        && prop.DeclaringType != other.DeclaringType
+                        && prop.DeclaringType.IsAssignableFrom(other.DeclaringType))
+                    {
+                        coveredByMoreDerived = true;
+                        break;
+                    }
+                }
+
+                if (!coveredByMoreDerived && keptPhysicalTypes.Add(physicalInterface))
+                    filtered.Add(prop);
+            }
+
+            return filtered;
+        }
 
         var props = new List<PropertyInfo>();
         var seen = new HashSet<PropertyInfo>();
@@ -44,6 +99,12 @@ internal static class EvilHopReferenceTraversal
         }
         return props;
     }
+
+    private static bool IsReadablePhysicalInterfaceProperty(PropertyInfo prop) =>
+        ResolveNestedViewType(prop) != null
+        && prop.CanRead
+        && prop.GetGetMethod(nonPublic: false) != null
+        && prop.GetIndexParameters().Length == 0;
 
     internal static Type ResolveNestedViewType(PropertyInfo prop) =>
         prop.Name == "Physical" && prop.PropertyType.IsInterface ? prop.PropertyType : null;
