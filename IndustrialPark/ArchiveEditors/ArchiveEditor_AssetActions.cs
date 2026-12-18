@@ -137,15 +137,16 @@ public partial class ArchiveEditor
 
     private void ToolStripMenuItem_CreateGroup_Click(object sender, EventArgs e)
     {
-        AssetGRUP group;
+        AssetHost groupHost;
         using (BeginTransactionScope())
         {
             var ids = selectionManager.SelectedAssetIDs.ToList();
-            group = (AssetGRUP)AssetFactory.GenerateTemplate(archive.Game, archive.Platform, archive.ContainsAsset, AssetTemplate.Group, position: new Vector3())[0];
+            var group = (AssetGRUP)AssetFactory.GenerateTemplate(archive.Game, archive.Platform, archive.ContainsAsset, AssetTemplate.Group, position: new Vector3())[0];
             group.AddItems([.. ids]);
-            archive.AddNewAsset(group, SelectedLayerIndex);
+            groupHost = Archive.CreateAssetHostForStorage(group, archive.Game, archive.Platform);
+            archive.AddNewAssetHost(groupHost, SelectedLayerIndex);
         }
-        SetSelectedAsset(group);
+        SetSelectedHost(groupHost);
     }
 
     private void copyAssetNamesToolStripMenuItem_Click(object sender, EventArgs e)

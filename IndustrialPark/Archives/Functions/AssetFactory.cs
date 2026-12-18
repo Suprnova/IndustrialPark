@@ -160,6 +160,7 @@ public class AssetFactory
             return null;
 
         asset.SetGame(game);
+        asset.flags = AssetService.AssetFlagsFromAssetType(asset.AssetKind, game, platform);
         assets.Add(asset);
         return asset;
     }

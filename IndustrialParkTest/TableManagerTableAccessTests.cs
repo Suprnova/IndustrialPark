@@ -82,9 +82,9 @@ public class TableManagerTableAccessTests
             var legacyShdw = new AssetSHDW("legacy_shdw");
             legacyShdw.SetGame(GameVersion.BFBB);
 
-            archive.AddNewAsset(legacyLodt, 0);
-            archive.AddNewAsset(legacyColl, 0);
-            archive.AddNewAsset(legacyShdw, 0);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(legacyLodt, archive.Platform), 0);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(legacyColl, archive.Platform), 0);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(legacyShdw, archive.Platform), 0);
         }
 
         // LODT
@@ -165,7 +165,7 @@ public class TableManagerTableAccessTests
         {
             var legacyPipt = new AssetPIPT("legacy_pipt");
             legacyPipt.SetGame(GameVersion.Incredibles);
-            archive.AddNewAsset(legacyPipt, 0);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(legacyPipt, archive.Platform), 0);
         }
 
         var piptAccess = new TableManagerPiptAccess(() => archive.TableManager);

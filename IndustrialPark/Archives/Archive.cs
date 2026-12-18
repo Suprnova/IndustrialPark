@@ -79,7 +79,7 @@ public class Archive
         {
             (var layers, var assets) = AssetFactory.GenerateDefaultAssets(session.Game, session.Platform);
             layerRepository.Add(layers);
-            assetRepository.Add(assets);
+            assetRepository.AddHost(assets.Select(asset => CreateAssetHostForStorage(asset, session.Game, session.Platform)));
         }
     }
 
@@ -520,9 +520,9 @@ public class Archive
 
     public Asset AddNewAsset(Asset asset, int layerIndex)
     {
-        layerRepository.AddAsset(layerIndex, asset.assetID);
-        assetRepository.AddHost(AssetHost.FromLegacy(asset, session.Platform, asset.alignment));
-        return asset;
+        var host = CreateAssetHostForStorage(asset, session.Game, session.Platform);
+        AddNewAssetHost(host, layerIndex);
+        return host.LegacyAsset ?? asset;
     }
 
     public AssetHost AddNewAssetHost(AssetHost host, int layerIndex)
@@ -869,17 +869,18 @@ public class Archive
 
     public byte[] GetSoundData(uint assetID, byte[] previousData) => SoundManager.GetCompleteSoundData(assetID, GetHost(assetID).AssetType, previousData);
 
-    public IEnumerable<Asset> ImportSounds(IEnumerable<AssetSound> sounds, bool forceOverwrite)
+    public List<AssetHost> ImportSoundHosts(IEnumerable<AssetSound> sounds, bool forceOverwrite)
     {
-        if (!sounds.Any())
+        var soundList = sounds as IList<AssetSound> ?? sounds.ToList();
+        if (soundList.Count == 0)
             return [];
 
         var sramLayer = GetOrCreateLayerOfType(LayerType.SRAM);
         TableManager.GetSNDIHost(true);
 
-        var assets = new List<Asset>();
+        var hosts = new List<AssetHost>();
 
-        foreach (var asset in sounds)
+        foreach (var asset in soundList)
         {
             if (ContainsAsset(asset.assetID))
             {
@@ -894,9 +895,11 @@ public class Archive
 
             try
             {
-                var sound = (AssetSound)AddNewAsset(asset, sramLayer);
-                SoundManager.AddToSoundInfo(sound);
-                assets.Add(sound);
+                var host = CreateAssetHostForStorage(asset, session.Game, session.Platform);
+                AddNewAssetHost(host, sramLayer);
+                if (host.LegacyAsset is AssetSound sound)
+                    SoundManager.AddToSoundInfo(sound);
+                hosts.Add(host);
             }
             catch (Exception ex)
             {
@@ -904,8 +907,14 @@ public class Archive
             }
         }
 
-        return assets;
+        return hosts;
     }
+
+    public IEnumerable<Asset> ImportSounds(IEnumerable<AssetSound> sounds, bool forceOverwrite) =>
+        ImportSoundHosts(sounds, forceOverwrite)
+            .Where(h => h.LegacyAsset != null)
+            .Select(h => h.LegacyAsset)
+            .ToList();
 
     public AssetJSP[] GetJspAssets(AssetJSP_INFO jspInfo)
     {

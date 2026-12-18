@@ -246,9 +246,9 @@ public class ArchiveTransactionTests
         var events = new List<string>();
         var layerTypes = new List<LayerType> { LayerType.Default };
         var comboBoxItems = new List<string> { "Default (0)" };
-        var importedAsset = CreateAsset("tex_01");
+        var importedHost = AssetHost.FromLegacy(CreateAsset("tex_01"), Platform.GameCube);
 
-        var (assets, layerIndex, newLayerCreated) = ArchiveEditorLayerAndImportHelper.ExecuteTextureImport(
+        var (hosts, layerIndex, newLayerCreated) = ArchiveEditorLayerAndImportHelper.ExecuteTextureImport(
             autoLayers: false,
             selectedLayerIndex: 0,
             layerCount: layerTypes.Count,
@@ -272,12 +272,12 @@ public class ArchiveTransactionTests
                         events.Add("endTransaction");
                     });
             },
-            importAssets: targetLayer =>
+            importAssetHosts: targetLayer =>
             {
                 Assert.True(archive.InTransaction);
                 Assert.Equal(1, targetLayer);
                 events.Add("importAssets");
-                return [importedAsset];
+                return [importedHost];
             },
             populateLayerComboBox: () =>
             {
@@ -296,7 +296,8 @@ public class ArchiveTransactionTests
 
         Assert.True(newLayerCreated);
         Assert.Equal(1, layerIndex);
-        Assert.Single(assets);
+        Assert.Single(hosts);
+        Assert.Same(importedHost, hosts[0]);
         Assert.Equal(1, archive.BeginCount);
         Assert.Equal(1, archive.EndCount);
         Assert.False(archive.InTransaction);
@@ -326,7 +327,7 @@ public class ArchiveTransactionTests
                     return layerTypes.Count - 1;
                 },
                 beginTransactionScope: archive.BeginTransactionScope,
-                importAssets: _ =>
+                importAssetHosts: _ =>
                 {
                     Assert.True(archive.InTransaction);
                     throw new InvalidOperationException("import failed");

@@ -282,10 +282,10 @@ public class Phase2NonEntityDecouplingTests
         var gpuHandle = new TrackingDisposable();
         renderer.GpuResources.SetResource(cam.assetID, gpuHandle);
 
-        archive.AddNewAsset(lkit, layer);
+        archive.AddNewAssetHost(AssetHost.FromLegacy(lkit, archive.Platform), layer);
         archive.AddNewAsset(fog, layer);
-        archive.AddNewAsset(pick, layer);
-        archive.AddNewAsset(lodt, layer);
+        archive.AddNewAssetHost(AssetHost.FromLegacy(pick, archive.Platform), layer);
+        archive.AddNewAssetHost(AssetHost.FromLegacy(lodt, archive.Platform), layer);
         archive.AddNewAsset(cam, layer);
 
         Assert.Same(lkit, renderer.SceneState.SceneLightKit);

@@ -258,20 +258,22 @@ public class ArchiveTransformer
         return jspInfos;
     }
 
-    public List<Asset> MakeSimps(List<Asset> models, bool visible, bool solid, bool ledgeGrabSimps)
+    public List<AssetHost> MakeSimpHosts(IEnumerable<AssetHost> models, bool visible, bool solid, bool ledgeGrabSimps)
     {
+        ArgumentNullException.ThrowIfNull(models);
+
         int layerIndex = layerRepository.GetOrCreateLayerOfType(LayerType.Default);
-        var result = new List<Asset>();
+        var result = new List<AssetHost>();
 
         foreach (var model in models)
         {
-            string simpName = "SIMP_" + model.assetName.Replace(".dff", "").ToUpper();
+            string simpName = "SIMP_" + model.AssetName.Replace(".dff", "").ToUpper();
 
             if (assetRepository.Contains(new AssetID(simpName)))
                 continue;
 
             var simp = (AssetSIMP)AssetFactory.GenerateTemplate(session.Game, session.Platform, assetRepository.Contains, AssetTemplate.Simple_Object, simpName, Vector3.Zero, true)[0];
-            simp.Model = model.assetID;
+            simp.Model = model.AssetID;
 
             if (!visible)
                 simp.VisibilityFlags.FlagValueByte = 0;
@@ -280,12 +282,24 @@ public class ArchiveTransformer
             if (ledgeGrabSimps)
                 simp.SolidityFlags.FlagValueByte = 0x82;
 
-            result.Add(simp);
-
-            assetRepository.Add(simp);
-            layerRepository.AddAsset(layerIndex, simp.assetID);
+            var host = Archive.CreateAssetHostForStorage(simp, session.Game, session.Platform);
+            assetRepository.AddHost(host);
+            layerRepository.AddAsset(layerIndex, host.AssetID);
+            result.Add(host);
         }
+
         return result;
+    }
+
+    public List<Asset> MakeSimps(List<Asset> models, bool visible, bool solid, bool ledgeGrabSimps)
+    {
+        var modelHosts = models.Select(m => assetRepository.TryGetHost(m.assetID, out var existing)
+            ? existing
+            : AssetHost.FromLegacy(m, session.Platform, m.alignment));
+        return MakeSimpHosts(modelHosts, visible, solid, ledgeGrabSimps)
+            .Where(h => h.LegacyAsset != null)
+            .Select(h => h.LegacyAsset)
+            .ToList();
     }
 
     public void MakePiptVcolors(List<Asset> models)

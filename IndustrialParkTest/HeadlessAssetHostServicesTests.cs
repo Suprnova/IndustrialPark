@@ -448,7 +448,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         destination.AddNewAssetHost(AssetHost.FromEvilHop(identicalDst, GameVersion.BFBB, Platform.GameCube), dstLayer);
         destination.AddNewAssetHost(AssetHost.FromEvilHop(modifiedDst, GameVersion.BFBB, Platform.GameCube), dstLayer);
         destination.AddNewAssetHost(AssetHost.FromEvilHop(destOnly, GameVersion.BFBB, Platform.GameCube), dstLayer);
-        destination.AddNewAsset(legacyDestOnly, dstLayer);
+        destination.AddNewAssetHost(AssetHost.FromLegacy(legacyDestOnly, destination.Platform), dstLayer);
 
         ArchiveComparisonResult diff = ArchiveComparer.CompareArchives(source, destination);
 

@@ -24,14 +24,14 @@ public partial class ArchiveEditor
 
             if (records != null && !IsDisposed && archive != null)
             {
-                var (assets, layerIndex, newLayerCreated) = ArchiveEditorLayerAndImportHelper.ExecuteTextureImport(
+                var (hosts, layerIndex, newLayerCreated) = ArchiveEditorLayerAndImportHelper.ExecuteTextureImport(
                     archive.AutoLayers,
                     SelectedLayerIndex,
                     archive.LayerCount,
                     archive.GetLayerTypeGeneric,
                     archive.CreateNewTextureLayer,
                     BeginTransactionScope,
-                    targetLayerIndex => archive.ImportAssets(records, targetLayerIndex, overwrite),
+                    targetLayerIndex => archive.ImportAssetHosts(records, targetLayerIndex, overwrite),
                     PopulateLayerComboBox,
                     () => comboBoxLayers.Items.Count,
                     targetLayerIndex => comboBoxLayers.Items[targetLayerIndex] = archive.LayerToString(targetLayerIndex));
@@ -48,7 +48,7 @@ public partial class ArchiveEditor
                 }
 
                 OnEditorUpdate();
-                SetSelectedAssets(assets);
+                SetSelectedHosts(hosts);
                 if (newLayerCreated)
                     MessageBox.Show("Since your previously selected layer was not a texture layer, a new texture layer was created for the imported textures.", "New Layer Created", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
@@ -240,7 +240,10 @@ public partial class ArchiveEditor
 
         using (BeginTransactionScope())
         {
-            archive.AddMultipleAssets(outcome.Result, SelectedLayerIndex, true);
+            archive.AddMultipleAssetHosts(
+                outcome.Result.Select(asset => Archive.CreateAssetHostForStorage(asset, archive.Game, archive.Platform)),
+                SelectedLayerIndex,
+                true);
         }
 
         PopulateLayerComboBox();
@@ -315,13 +318,13 @@ public partial class ArchiveEditor
 
         if (outcome.Succeeded && !IsDisposed && archive != null)
         {
-            IEnumerable<Asset> assets;
+            List<AssetHost> hosts;
             using (BeginTransactionScope())
             {
-                assets = archive.ImportSounds(outcome.Result, overwrite);
+                hosts = archive.ImportSoundHosts(outcome.Result, overwrite);
             }
 
-            if (assets.Any())
+            if (hosts.Count > 0)
             {
                 OnEditorUpdate();
                 if (!archive.AutoLayers)
@@ -338,7 +341,7 @@ public partial class ArchiveEditor
                         comboBoxLayers.SelectedIndex = safeLayerIndex;
                     }
                 }
-                SetSelectedAssets(assets);
+                SetSelectedHosts(hosts);
             }
         }
     }
