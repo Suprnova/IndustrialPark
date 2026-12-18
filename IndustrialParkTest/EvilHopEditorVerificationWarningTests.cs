@@ -489,6 +489,124 @@ public class EvilHopEditorVerificationWarningTests
     }
 
     [Fact]
+    public void DefaultAssetVerificationService_VerifiesEvilHopPhysicalReferences_SkipsSelfIds_AndHandlesDefaultImmutableArrays()
+    {
+        const uint existingModelId = 0x71000010u;
+        const uint missingModelId = 0x71000020u;
+        const uint missingSurfaceId = 0x71000030u;
+        const uint missingAnimListId = 0x71000040u;
+        const uint simpSelfId = 0x71000001u;
+        const uint simpBaseId = 0x71000002u;
+        const uint taskBoxSelfId = 0x71000003u;
+
+        var service = new DefaultAssetVerificationService(new StubArchiveContext(existingModelId));
+
+        // EvilHop entity with Physical explicit interface references and non-zero self-IDs
+        var simp = new SimpleObjectAsset
+        {
+            Id = new AssetId(simpSelfId),
+            Name = "EVIL_SIMP"
+        };
+        ((EvilHop.Assets.Physical.IBaseAsset)simp).BaseId = new AssetId(simpBaseId);
+        ((IHasModel)simp).ModelId = new AssetId(missingModelId);
+        ((IHasSurface)simp).SurfaceId = new AssetId(missingSurfaceId);
+        ((IHasAnimList)simp).AnimListId = new AssetId(missingAnimListId);
+
+        var simpResults = new List<string>();
+        service.VerifyAsset(simp, simpResults);
+
+        Assert.Single(simpResults, r => r.Contains($"0x{missingModelId:X8}") && r.Contains(nameof(IHasModel.ModelId)));
+        Assert.Single(simpResults, r => r.Contains($"0x{missingSurfaceId:X8}") && r.Contains(nameof(IHasSurface.SurfaceId)));
+        Assert.Single(simpResults, r => r.Contains($"0x{missingAnimListId:X8}") && r.Contains(nameof(IHasAnimList.AnimListId)));
+        Assert.Equal(3, simpResults.Count);
+        Assert.DoesNotContain(simpResults, r => r.Contains($"0x{simpSelfId:X8}"));
+        Assert.DoesNotContain(simpResults, r => r.Contains($"0x{simpBaseId:X8}"));
+
+        // Existing Physical reference is not reported
+        ((IHasModel)simp).ModelId = new AssetId(existingModelId);
+        var simpWithExistingModelResults = new List<string>();
+        service.VerifyAsset(simp, simpWithExistingModelResults);
+        Assert.DoesNotContain(simpWithExistingModelResults, r => r.Contains($"0x{existingModelId:X8}"));
+        Assert.Equal(2, simpWithExistingModelResults.Count);
+
+        // EvilHop asset with default ImmutableArray<T> fields and non-zero self-ID does not crash
+        var taskBox = new TaskBoxDynamicAsset
+        {
+            Id = new AssetId(taskBoxSelfId),
+            Name = "DEFAULT_TASKBOX"
+        };
+
+        var taskBoxResults = new List<string>();
+        service.VerifyAsset(taskBox, taskBoxResults);
+        Assert.Empty(taskBoxResults);
+
+        // Explicit default ImmutableArray<AssetId> and default ImmutableArray<NestedVerificationPoco> do not throw
+        var defaultArraysHolder = new DefaultImmutableArrayPoco();
+        Assert.True(defaultArraysHolder.DefaultAssetIds.IsDefault);
+        Assert.True(defaultArraysHolder.DefaultNestedItems.IsDefault);
+
+        var defaultArrayResults = new List<string>();
+        service.VerifyAsset(defaultArraysHolder, defaultArrayResults);
+        Assert.Empty(defaultArrayResults);
+    }
+
+    private sealed class DefaultImmutableArrayPoco
+    {
+        public System.Collections.Immutable.ImmutableArray<AssetId> DefaultAssetIds { get; set; }
+        public System.Collections.Immutable.ImmutableArray<NestedVerificationPoco> DefaultNestedItems { get; set; }
+    }
+
+    [Fact]
+    public void ArchiveTransformer_VerifyArchive_ReportsBrokenEvilHopPhysicalReferences_WithoutDefaultImmutableArrayCrash()
+    {
+        var archive = new Archive(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            "2025-01-01",
+            autoLayers: true,
+            addDefaultAssets: false,
+            subscriptions: false,
+            host: HeadlessArchiveHost.Instance);
+
+        const uint simpSelfId = 0x72000001u;
+        const uint taskBoxSelfId = 0x72000002u;
+        const uint missingModelId = 0x7200DEADu;
+        const uint missingSurfaceId = 0x7200BEEFu;
+        const uint missingAnimListId = 0x7200CAFEu;
+
+        int layer = archive.GetOrCreateLayerOfType(LayerType.Default);
+
+        var simp = new SimpleObjectAsset
+        {
+            Id = new AssetId(simpSelfId),
+            Name = "BROKEN_EVIL_SIMP"
+        };
+        ((IHasModel)simp).ModelId = new AssetId(missingModelId);
+        ((IHasSurface)simp).SurfaceId = new AssetId(missingSurfaceId);
+        ((IHasAnimList)simp).AnimListId = new AssetId(missingAnimListId);
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(simp, GameVersion.BFBB, Platform.GameCube), layer);
+
+        var taskBox = new TaskBoxDynamicAsset
+        {
+            Id = new AssetId(taskBoxSelfId),
+            Name = "DEFAULT_IMMUTABLE_TASKBOX"
+        };
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(taskBox, GameVersion.BFBB, Platform.GameCube), layer);
+
+        string report = archive.Transformer.VerifyArchive(progress: null, TestContext.Current.CancellationToken);
+        string[] lines = report.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+        Assert.DoesNotContain("Failed verification", report);
+        Assert.Single(lines, l => l.Contains("BROKEN_EVIL_SIMP") && l.Contains($"0x{missingModelId:X8}") && l.Contains(nameof(IHasModel.ModelId)));
+        Assert.Single(lines, l => l.Contains("BROKEN_EVIL_SIMP") && l.Contains($"0x{missingSurfaceId:X8}") && l.Contains(nameof(IHasSurface.SurfaceId)));
+        Assert.Single(lines, l => l.Contains("BROKEN_EVIL_SIMP") && l.Contains($"0x{missingAnimListId:X8}") && l.Contains(nameof(IHasAnimList.AnimListId)));
+        Assert.DoesNotContain($"0x{simpSelfId:X8}", report);
+        Assert.DoesNotContain($"0x{taskBoxSelfId:X8}", report);
+        Assert.DoesNotContain("DEFAULT_IMMUTABLE_TASKBOX", report);
+    }
+
+    [Fact]
     public void AssetServices_WarningNotifier_DefaultsToHeadlessNoOpAndHandlesNullReset()
     {
         WithWarningNotifier(null, () =>
