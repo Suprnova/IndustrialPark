@@ -79,7 +79,7 @@ internal sealed class RenderWareNativeDataDecoder
                     ? new Vector2(textCoordList[i].X, textCoordList[i].Y)
                     : Vector2.Zero;
                 Vector3 normal = i < normalList.Count
-                    ? new Vector3(normalList[i].X, normalList[i].Y, normalList[i].Z)
+                    ? RenderWareTriangleHelpers.TransformNormal(new Vector3(normalList[i].X, normalList[i].Y, normalList[i].Z), transformMatrix)
                     : Vector3.Zero;
 
                 vertexList.Add(new VertexColoredTexturedNormalized(position, texcoord, color, normal, texcoord));
@@ -97,7 +97,7 @@ internal sealed class RenderWareNativeDataDecoder
                     ? new Vector2(textCoordList[i].X, textCoordList[i].Y)
                     : Vector2.Zero;
                 Vector3 normal = i < normalList.Count
-                    ? new Vector3(normalList[i].X, normalList[i].Y, normalList[i].Z)
+                    ? RenderWareTriangleHelpers.TransformNormal(new Vector3(normalList[i].X, normalList[i].Y, normalList[i].Z), transformMatrix)
                     : Vector3.Zero;
 
                 if ((vec4vertices[i].W & 0xffff) == 0x8000 && vertexList.Count != 0)
@@ -308,10 +308,12 @@ internal sealed class RenderWareNativeDataDecoder
                                 lightmapCoordinate.Y = lightmapCoordList[objectList[j]].Y;
                                 break;
                             case rwGCNVertexAttribute.rwGCNVA_NRM:
-                                normal = new Vector3(
-                                    normalList[objectList[j]].X,
-                                    normalList[objectList[j]].Y,
-                                    normalList[objectList[j]].Z);
+                                normal = RenderWareTriangleHelpers.TransformNormal(
+                                    new Vector3(
+                                        normalList[objectList[j]].X,
+                                        normalList[objectList[j]].Y,
+                                        normalList[objectList[j]].Z),
+                                    transformMatrix);
                                 break;
                         }
                     }

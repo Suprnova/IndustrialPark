@@ -59,6 +59,16 @@ public class RenderWareModelFile : IDisposable
         RWSection[] rwSectionArray,
         ITextureProvider textureProvider = null,
         ISet<SharpMesh> meshRegistry = null)
+        : this(device, rwSectionArray, textureProvider, meshRegistry, onBuild: null)
+    {
+    }
+
+    internal RenderWareModelFile(
+        SharpDevice device,
+        RWSection[] rwSectionArray,
+        ITextureProvider textureProvider,
+        ISet<SharpMesh> meshRegistry,
+        Action<RenderWareModelFile> onBuild)
     {
         this.textureProvider = textureProvider ?? device?.TextureProvider;
         this.meshRegistry = meshRegistry ?? device?.MeshRegistry;
@@ -69,7 +79,18 @@ public class RenderWareModelFile : IDisposable
         triangleList = new List<Triangle>();
 
         geometryBuilder = new RenderWareGeometryBuilder(this, this.textureProvider);
-        geometryBuilder.Build(device, rwSectionArray);
+        try
+        {
+            if (onBuild != null)
+                onBuild(this);
+            else
+                geometryBuilder.Build(device, rwSectionArray);
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
     }
 
     public static Matrix CreateMatrix(FrameList_000E frameList, int frameIndex)
