@@ -917,7 +917,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
             for (int i = 0; i < layers.Count; i++)
             {
-                var created = assetSession.CreateLayer(layers[i].Type);
+                var created = assetSession.InsertLayer(i, layers[i].Type);
                 created.DebugValue = unchecked((uint)layers[i].DebugValue);
             }
         }

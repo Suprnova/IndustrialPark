@@ -908,4 +908,141 @@ public class AssetSessionLifecycleTests : IDisposable
             archive.Dispose();
         }
     }
+
+    public static IEnumerable<object[]> NonContiguousLayerLayouts()
+    {
+        yield return [new[] { LayerType.BSP, LayerType.JSPInfo, LayerType.BSP, LayerType.JSPInfo }];
+        yield return [new[] { LayerType.Default, LayerType.Model, LayerType.Default }];
+    }
+
+    [Theory]
+    [MemberData(nameof(NonContiguousLayerLayouts))]
+    public void EvilHopContainerAdapterSavePreservesNonContiguousLayerOrderAssetsDebugValuesAndNames(LayerType[] expectedTypes)
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(
+            Platform.PlayStation2,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test");
+
+        var assets = new List<AssetRecord>();
+        var expectedAssetIds = new uint[expectedTypes.Length];
+        var layers = new List<ArchiveLayerEntry>();
+        var expectedDebugValues = new int[expectedTypes.Length];
+        var layerNames = new Dictionary<int, string>();
+
+        for (int i = 0; i < expectedTypes.Length; i++)
+        {
+            var record = new AssetRecord(
+                $"adapter_noncontiguous_{i}_{expectedTypes[i]}",
+                AssetType.Text,
+                AssetFlags.SourceFile,
+                [(byte)(i + 1), 0xAA, 0xBB, (byte)(0x10 + i)],
+                GameVersion.BFBB,
+                Platform.PlayStation2);
+            assets.Add(record);
+            expectedAssetIds[i] = record.AssetID;
+
+            int debugValue = i == 0 ? -1 : 100 + i;
+            expectedDebugValues[i] = debugValue;
+            layers.Add(new ArchiveLayerEntry
+            {
+                Type = expectedTypes[i],
+                AssetIds = [record.AssetID],
+                DebugValue = debugValue
+            });
+            layerNames[i] = $"AdapterLayer_{i}_{expectedTypes[i]}";
+        }
+
+        var hipb = new ArchiveHipbMetadata
+        {
+            ScoobyPlatform = Platform.PlayStation2,
+            IncrediblesGame = GameVersion.BFBB,
+            LayerNames = layerNames
+        };
+
+        var container = new ArchiveContainer(
+            GameVersion.BFBB,
+            Platform.PlayStation2,
+            package,
+            assets,
+            layers,
+            hipb);
+
+        string path = Path.Combine(directory, $"adapter_noncontiguous_{expectedTypes.Length}.hip");
+        adapter.Save(container, path, includeHipb: true);
+
+        var reloaded = adapter.Load(path);
+
+        Assert.Equal(expectedTypes.Length, reloaded.Layers.Count);
+        Assert.Equal(expectedTypes, reloaded.Layers.Select(l => l.Type).ToArray());
+        for (int i = 0; i < expectedTypes.Length; i++)
+        {
+            Assert.Equal(expectedTypes[i], reloaded.Layers[i].Type);
+            Assert.Equal([expectedAssetIds[i]], reloaded.Layers[i].AssetIds.ToArray());
+            Assert.Equal(expectedDebugValues[i], reloaded.Layers[i].DebugValue);
+            Assert.Equal(layerNames[i], reloaded.Hipb.GetLayerName(i));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(NonContiguousLayerLayouts))]
+    public void ArchiveDetachedSaveSnapshotPreservesNonContiguousLayerOrderAssetsDebugValuesAndNames(LayerType[] expectedTypes)
+    {
+        var archive = new Archive(
+            Platform.PlayStation2,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false);
+
+        try
+        {
+            var expectedAssetIds = new uint[expectedTypes.Length];
+            var expectedLayerNames = new string[expectedTypes.Length];
+
+            for (int i = 0; i < expectedTypes.Length; i++)
+            {
+                int layerIndex = archive.AddLayer(expectedTypes[i]);
+                Assert.Equal(i, layerIndex);
+
+                string layerName = $"SnapshotLayer_{i}_{expectedTypes[i]}";
+                expectedLayerNames[i] = layerName;
+                archive.RenameLayer(layerIndex, layerName);
+
+                var record = new AssetRecord(
+                    $"snapshot_noncontiguous_{i}_{expectedTypes[i]}",
+                    AssetType.Text,
+                    AssetFlags.SourceFile,
+                    [(byte)(i + 1), 0xCC, 0xDD, (byte)(0x20 + i)],
+                    GameVersion.BFBB,
+                    Platform.PlayStation2);
+                archive.AddNewAsset(record, layerIndex);
+                expectedAssetIds[i] = record.AssetID;
+            }
+
+            string path = Path.Combine(directory, $"snapshot_noncontiguous_{expectedTypes.Length}.hip");
+            var snapshot = archive.CaptureSaveSnapshot(path);
+            Archive.WriteSaveSnapshot(snapshot);
+
+            var reloaded = ArchiveContainerAdapter.Default.Load(path);
+
+            Assert.Equal(expectedTypes.Length, reloaded.Layers.Count);
+            Assert.Equal(expectedTypes, reloaded.Layers.Select(l => l.Type).ToArray());
+            for (int i = 0; i < expectedTypes.Length; i++)
+            {
+                Assert.Equal(expectedTypes[i], reloaded.Layers[i].Type);
+                Assert.Equal([expectedAssetIds[i]], reloaded.Layers[i].AssetIds.ToArray());
+                Assert.Equal(-1, reloaded.Layers[i].DebugValue);
+                Assert.Equal(expectedLayerNames[i], reloaded.Hipb.GetLayerName(i));
+            }
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
 }
