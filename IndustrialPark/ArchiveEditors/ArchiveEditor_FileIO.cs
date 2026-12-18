@@ -21,47 +21,56 @@ public partial class ArchiveEditor
         if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation())
             return;
 
-        if (UnsavedChanges)
+        try
         {
-            DialogResult result = MessageBox.Show("You have unsaved changes. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+            if (UnsavedChanges)
+            {
+                DialogResult result = MessageBox.Show("You have unsaved changes. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
 
-            if (result == DialogResult.Cancel)
+                if (result == DialogResult.Cancel)
+                    return;
+                if (result == DialogResult.Yes && !await SaveAsync())
+                    return;
+            }
+
+            if (!CanContinueAsyncOperation())
                 return;
-            if (result == DialogResult.Yes && !await SaveAsync())
+
+            var getNewArchive = NewArchive.GetNewArchive();
+
+            if (!CanContinueAsyncOperation())
                 return;
+
+            if (getNewArchive.HasValue)
+            {
+                DisposeArchive(true);
+
+                archive = new Archive(
+                    getNewArchive.Value.platform,
+                    getNewArchive.Value.game,
+                    getNewArchive.Value.fileDate,
+                    getNewArchive.Value.dateString,
+                    getNewArchive.Value.autoLayers,
+                    getNewArchive.Value.addDefaultAssets,
+                    host: WinFormsArchiveHost.Instance
+                );
+
+                historyManager?.Dispose();
+                historyManager = new AssetHistoryManager(archive);
+                foreach (var (assetID, data) in archive.Hosts.Select(h => (h.AssetID, h.ToAssetRecord(archive.Game, archive.Platform).Data)))
+                    historyManager.AddAsset(assetID, data);
+
+                ArchiveSubscriptions();
+                SetMenuItemsEnabled();
+                SetAutoLayers();
+                ResetEditorMetadata();
+            }
         }
-
-        if (!CanContinueAsyncOperation())
-            return;
-
-        var getNewArchive = NewArchive.GetNewArchive();
-
-        if (!CanContinueAsyncOperation())
-            return;
-
-        if (getNewArchive.HasValue)
+        catch (Exception ex)
         {
-            DisposeArchive(true);
-
-            archive = new Archive(
-                getNewArchive.Value.platform,
-                getNewArchive.Value.game,
-                getNewArchive.Value.fileDate,
-                getNewArchive.Value.dateString,
-                getNewArchive.Value.autoLayers,
-                getNewArchive.Value.addDefaultAssets,
-                host: WinFormsArchiveHost.Instance
-            );
-
-            historyManager?.Dispose();
-            historyManager = new AssetHistoryManager(archive);
-            foreach (var (assetID, data) in archive.Hosts.Select(h => (h.AssetID, h.ToAssetRecord(archive.Game, archive.Platform).Data)))
-                historyManager.AddAsset(assetID, data);
-
-            ArchiveSubscriptions();
-            SetMenuItemsEnabled();
-            SetAutoLayers();
-            ResetEditorMetadata();
+            Program.Logger?.Log(this, $"Unexpected error creating new archive: {ex.Message}", true);
+            if (CanContinueAsyncOperation())
+                MessageBox.Show($"Error creating new archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -152,9 +161,16 @@ public partial class ArchiveEditor
         }
     }
 
-    private async void saveToolStripMenuItem_Click(object sender, EventArgs e) => await SaveAsync();
+    private Task<bool> SaveArchiveAsGuardedAsync() =>
+        ArchiveEditorShortcutRouter.ExecuteGuardedSaveAsync(
+            canContinue: () => CanContinueAsyncOperation(requireArchive: true),
+            isIoRunning: () => asyncOperationHost.IsRunning,
+            saveAsync: () => SaveAsAsync(),
+            onError: ex => Program.Logger?.Log(this, $"Unexpected error saving archive: {ex.Message}", true));
 
-    private async void saveAsToolStripMenuItem_Click(object sender, EventArgs e) => await SaveAsAsync();
+    private async void saveToolStripMenuItem_Click(object sender, EventArgs e) => await SaveArchiveFromShortcutAsync();
+
+    private async void saveAsToolStripMenuItem_Click(object sender, EventArgs e) => await SaveArchiveAsGuardedAsync();
 
     private async void closeToolStripMenuItem_Click(object sender, EventArgs e)
     {

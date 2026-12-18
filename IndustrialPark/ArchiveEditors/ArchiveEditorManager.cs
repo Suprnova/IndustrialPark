@@ -183,8 +183,24 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
             archive => archive.Platform,
             archive => archive.GetSoundData);
 
-        if (clipboard.Count != 0)
-            Clipboard.SetText(JsonConvert.SerializeObject(clipboard, Formatting.None));
+        if (!TryWriteClipboardPayload(clipboard, out string errorMessage))
+        {
+            Program.Logger?.Log($"Unable to copy selected assets: {errorMessage}");
+            MessageBox.Show("Unable to copy selected assets: " + errorMessage);
+        }
+    }
+
+    internal static bool TryWriteClipboardPayload(
+        IReadOnlyCollection<AssetClipboard> clipboard,
+        out string errorMessage,
+        Action<string> clipboardSetter = null)
+    {
+        errorMessage = null;
+        if (clipboard == null || clipboard.Count == 0)
+            return true;
+
+        string serialized = JsonConvert.SerializeObject(clipboard, Formatting.None);
+        return ArchiveEditorAsyncGuard.TrySetClipboardText(serialized, out errorMessage, clipboardSetter);
     }
 
     internal static List<AssetClipboard> BuildClipboardForHosts<TArchive>(
