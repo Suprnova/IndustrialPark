@@ -184,22 +184,36 @@ public static class TextureConverter
         }
     }
 
-    public static PreDecodedTextureBatch PreDecodeTexturesForDisplay(IEnumerable<AssetRWTX> assets)
+    public static PreDecodedTextureBatch PreDecodeTexturesForDisplay(
+        IEnumerable<AssetRWTX> assets,
+        CancellationToken cancellationToken = default)
     {
         var decoded = new List<PreDecodedTexture>();
         var errors = new List<TextureDecodeError>();
-        if (assets != null)
+        try
         {
-            foreach (var rwtx in assets)
+            if (assets != null)
             {
-                if (rwtx == null)
-                    continue;
+                foreach (var rwtx in assets)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
 
-                if (TryDecodeTextureForDisplay(rwtx, out var preDecoded, out var error))
-                    decoded.Add(preDecoded);
-                else if (error != null)
-                    errors.Add(error);
+                    if (rwtx == null)
+                        continue;
+
+                    if (TryDecodeTextureForDisplay(rwtx, out var preDecoded, out var error))
+                        decoded.Add(preDecoded);
+                    else if (error != null)
+                        errors.Add(error);
+                }
             }
+        }
+        catch (OperationCanceledException)
+        {
+            foreach (var texture in decoded)
+                texture.ReleaseBuffers();
+            decoded.Clear();
+            throw;
         }
 
         return new PreDecodedTextureBatch(decoded, errors);

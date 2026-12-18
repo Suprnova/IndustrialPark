@@ -69,9 +69,9 @@ public partial class MainForm
         Program.ViewConfig.Activate();
     }
 
-    private void refreshTexturesToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void refreshTexturesToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        RefreshTexturesAndModels();
+        await RefreshTexturesAndModelsAsync(formClosingCts.Token);
     }
 
     private void uIModeToolStripMenuItem_Click(object sender, EventArgs e)

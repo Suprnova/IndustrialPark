@@ -7,6 +7,8 @@ using System.ComponentModel;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors;
@@ -26,6 +28,9 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private readonly AssetClipboardAndTemplateCoordinator clipboardAndTemplateCoordinator;
     private readonly ArchiveEditorDockingController dockingController = new();
     private readonly ArchiveRefreshCoordinator refreshCoordinator;
+    private readonly IArchiveFileMetadataReader fileMetadataReader = FileSystemArchiveFileMetadataReader.Instance;
+    private readonly IArchiveDisposalCoordinator disposalCoordinator = ArchiveDisposalCoordinator.Instance;
+    private int filesizeUpdateGeneration = 0;
     private readonly Dictionary<uint, ListViewItem> listViewItemsByAssetId = new();
     private bool programIsChangingStuff = false;
     private UiMutationScope BeginUiMutation() => UiMutationScope.Enter(ref programIsChangingStuff);
@@ -137,8 +142,15 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     public event Action EditorUpdate;
     protected void OnEditorUpdate() => EditorUpdate?.Invoke();
 
+    public ArchiveEditor() : this(null, null)
+    {
+    }
+
     public ArchiveEditor(string filePath, Platform? scoobyPlatform)
     {
+        if (!string.IsNullOrWhiteSpace(filePath))
+            throw new ArgumentException("Synchronous archive opening in the ArchiveEditor constructor is not supported. Use OpenFileAsync or MainForm.AddArchiveEditorAsync instead.", nameof(filePath));
+
         InitializeComponent();
         ioCoordinator = new ArchiveIoCoordinator(
             setUiInteractive: enabled =>
@@ -191,9 +203,6 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         if (AssetIconPackLoader.Shared.ImageList != null && AssetIconPackLoader.Shared.ImageList.Images.Count > 0)
             listViewAssets.SmallImageList = AssetIconPackLoader.Shared.ImageList;
 
-        if (!string.IsNullOrWhiteSpace(filePath))
-            OpenFile(filePath, scoobyPlatform);
-
         _updateFilesizeStatusBarItem();
         checkBoxTemplateFocus_CheckedChanged(null, null);
 
@@ -223,7 +232,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private HashSet<Keys> PressedKeys = new HashSet<Keys>();
 
-    private void ArchiveEditor_KeyDown(object sender, KeyEventArgs e)
+    private async void ArchiveEditor_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Handled || textBoxFindAsset.Focused)
             return;
@@ -278,7 +287,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             if (PressedKeys.Contains(Keys.S))
             {
                 e.Handled = true;
-                Save();
+                if (!ioCoordinator.IsRunning)
+                    await SaveAsync();
             }
             else if (PressedKeys.Contains(Keys.I))
             {
@@ -420,11 +430,44 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     /// </summary>
     private void _updateFilesizeStatusBarItem()
     {
-        if (GetCurrentFilePath() == "Empty")
+        _ = UpdateFilesizeStatusBarItemAsync();
+    }
+
+    private async Task UpdateFilesizeStatusBarItemAsync()
+    {
+        int generation = Interlocked.Increment(ref filesizeUpdateGeneration);
+        string currentPath = GetCurrentFilePath();
+        if (currentPath == "Empty")
+        {
+            if (!IsDisposed && !Disposing)
+                toolStripStatusLabelFileSize.Text = string.Empty;
             return;
+        }
 
-        long filesizeBytes = new FileInfo(GetCurrentFilePath()).Length;
+        try
+        {
+            string formattedSize = await ArchiveFilesizeStatusHelper.FormatFilesizeStatusAsync(
+                currentPath,
+                fileMetadataReader);
 
-        toolStripStatusLabelFileSize.Text = ConvertSize(filesizeBytes);
+            if (IsDisposed || Disposing)
+                return;
+
+            if (generation != Volatile.Read(ref filesizeUpdateGeneration))
+                return;
+
+            if (!string.Equals(GetCurrentFilePath(), currentPath, StringComparison.Ordinal))
+                return;
+
+            toolStripStatusLabelFileSize.Text = formattedSize;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch
+        {
+            if (!IsDisposed && !Disposing && generation == Volatile.Read(ref filesizeUpdateGeneration))
+                toolStripStatusLabelFileSize.Text = ArchiveFilesizeStatusHelper.DefaultUnavailableText;
+        }
     }
 }

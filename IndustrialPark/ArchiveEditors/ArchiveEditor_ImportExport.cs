@@ -211,18 +211,52 @@ public partial class ArchiveEditor
         });
     }
 
-    private void importMultipleAssetsToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void importMultipleAssetsToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (asyncOperationHost.IsRunning || archive == null)
+            return;
+
         (List<AssetRecord> records, bool overwrite) = ArchiveEditors.AddMultipleAssets.GetAssets(archive.Game, archive.Platform);
 
-        if (records != null && ConfirmAssetTypes(records.Select(record => record.AssetKind)))
+        if (records == null || records.Count == 0 || IsDisposed || archive == null)
+            return;
+
+        AsyncOperationOutcome<ArchiveEditorLayerAndImportHelper.PreparedAssetRecordImport> prepareOutcome = await asyncOperationHost.RunWithProgressAsync(
+            "Preparing Assets for Import",
+            (progress, ct) => Task.FromResult(
+                ArchiveEditorLayerAndImportHelper.PrepareAssetRecordsForImport(records, progress, ct)),
+            cancellable: true,
+            initialProgress: OperationProgress.Create(0, records.Count, "Preparing assets for import..."));
+
+        if (!prepareOutcome.Executed || prepareOutcome.Canceled || IsDisposed || archive == null)
+            return;
+
+        if (prepareOutcome.Error != null)
         {
-            List<AssetHost> hosts;
+            MessageBox.Show($"Error preparing assets for import: {prepareOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        if (prepareOutcome.Result.Records.Count == 0 || !ConfirmAssetTypes(prepareOutcome.Result.AssetKinds))
+            return;
+
+        List<AssetHost> hosts;
+        try
+        {
             using (BeginTransactionScope())
             {
-                hosts = archive.ImportAssetHosts(records, SelectedLayerIndex, overwrite);
+                hosts = archive.ImportAssetHosts(prepareOutcome.Result.Records, SelectedLayerIndex, overwrite);
             }
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+                MessageBox.Show($"Error importing assets: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
 
+        if (!IsDisposed)
+        {
             OnEditorUpdate();
             SetSelectedHosts(hosts);
         }

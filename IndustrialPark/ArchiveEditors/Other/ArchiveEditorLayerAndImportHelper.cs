@@ -164,4 +164,36 @@ internal static class ArchiveEditorLayerAndImportHelper
             ApplyImportedHipContainers(loadedContainers, applyContainer);
         }
     }
+
+    internal sealed record PreparedAssetRecordImport(
+        List<AssetRecord> Records,
+        List<AssetKind> AssetKinds);
+
+    internal static PreparedAssetRecordImport PrepareAssetRecordsForImport(
+        IReadOnlyList<AssetRecord> records,
+        IProgress<OperationProgress> progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(records);
+
+        var preparedRecords = new List<AssetRecord>(records.Count);
+        var distinctKinds = new HashSet<AssetKind>();
+        var orderedKinds = new List<AssetKind>();
+
+        for (int i = 0; i < records.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            AssetRecord record = records[i];
+            if (record == null)
+                continue;
+
+            preparedRecords.Add(record);
+            if (distinctKinds.Add(record.AssetKind))
+                orderedKinds.Add(record.AssetKind);
+
+            progress?.Report(OperationProgress.Create(i + 1, records.Count, record.AssetName ?? string.Empty));
+        }
+
+        return new PreparedAssetRecordImport(preparedRecords, orderedKinds);
+    }
 }

@@ -15,10 +15,10 @@ namespace IndustrialPark;
 
 public partial class MainForm
 {
-    public ArchiveEditor AddArchiveEditor(string filePath = null, Platform? scoobyPlatform = null, bool show = true, bool recalculateMatrices = true)
+    public ArchiveEditor AddArchiveEditor(bool show = true, bool recalculateMatrices = true)
     {
-        var ae = new ArchiveEditor(filePath, scoobyPlatform);
-        RegisterArchiveEditor(ae, filePath != null, show, recalculateMatrices);
+        var ae = new ArchiveEditor();
+        RegisterArchiveEditor(ae, hasFilePath: false, show: show, recalculateMatrices: recalculateMatrices);
         return ae;
     }
 
@@ -29,7 +29,7 @@ public partial class MainForm
         bool recalculateMatrices = true,
         CancellationToken cancellationToken = default)
     {
-        var ae = new ArchiveEditor(null, null);
+        var ae = new ArchiveEditor();
         RegisterArchiveEditor(ae, hasFilePath: false, show: show, recalculateMatrices: false);
 
         if (!string.IsNullOrWhiteSpace(filePath))
@@ -435,6 +435,31 @@ public partial class MainForm
         Program.TextureManager.ClearTextures();
         TextureConverter.SetupTextureDisplay(textures);
         Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
+    }
+
+    public Task RefreshTexturesAndModelsAsync(CancellationToken cancellationToken = default)
+    {
+        if (ioCoordinator.IsRunning)
+            return Task.CompletedTask;
+
+        var textures = ArchiveEditors.SelectMany(ae => ae.archive?.Assets.OfType<AssetRWTX>() ?? []).ToList();
+        return TextureRefreshCoordinator.RefreshAsync(
+            ioCoordinator,
+            textures,
+            (assets, ct) => TextureConverter.PreDecodeTexturesForDisplay(assets, ct),
+            clearTextures: () => Program.TextureManager.ClearTextures(),
+            uploadTextures: batch => TextureConverter.UploadPreDecodedTextures(batch),
+            recalculateMatrices: () => Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer),
+            isDisposed: () => IsDisposed || Disposing,
+            onDecodeErrors: errors =>
+            {
+                string message = errors.Count == 1
+                    ? errors[0].Message
+                    : $"{errors.Count} texture(s) could not be added to texture display:\n{string.Join("\n", errors.Select(e => e.Message))}";
+                MessageBox.Show(message, "Texture Display Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            },
+            onError: ex => MessageBox.Show($"Error refreshing textures: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+            cancellationToken: cancellationToken);
     }
 
     public void UnhideAllAssets()
