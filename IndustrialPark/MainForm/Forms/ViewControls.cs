@@ -38,8 +38,6 @@ namespace IndustrialPark
             InitializeComponent();
             originalText = labelEditHelp.Text;
 
-            linkLabel1.Visible = false;
-
             foreach (var s in shortcuts)
                 s.IsPreset = !s.EditorAction.HasValue || Program.MainForm.IsKeyBindPreset(s.EditorAction.Value);
 
@@ -65,6 +63,7 @@ namespace IndustrialPark
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
+            _capturingRow = -1;
             if (Visible)
             {
                 RefreshKeybindCache();
@@ -83,13 +82,6 @@ namespace IndustrialPark
             e.Cancel = true;
             Hide();
             base.OnFormClosing(e);
-        }
-
-        private void linkLabel1_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
-        {
-            if (_capturingRow >= 0)
-                return;
-            MessageBox.Show($"Form size: {Width}, {Height}\nColumn widths: {dataGridView1.Columns[0].Width}, {dataGridView1.Columns[1].Width}, {dataGridView1.Columns[2].Width}");
         }
 
         private readonly BindingSource shortcutBindingSource = new();
@@ -164,8 +156,30 @@ namespace IndustrialPark
             return "Unassigned";
         }
 
+        internal static bool IsValidCaptureRowIndex(int capturingRow, int rowCount) =>
+            capturingRow >= 0 && capturingRow < rowCount;
+
+        internal static bool TryGetCapturableAction(
+            int capturingRow,
+            int rowCount,
+            Func<int, ShortcutInfo> getShortcut,
+            out KeyboardAction action)
+        {
+            action = default;
+            if (!IsValidCaptureRowIndex(capturingRow, rowCount) || getShortcut == null)
+                return false;
+
+            var shortcut = getShortcut(capturingRow);
+            if (shortcut == null || shortcut.IsPreset || !shortcut.EditorAction.HasValue)
+                return false;
+
+            action = shortcut.EditorAction.Value;
+            return true;
+        }
+
         private void ApplySearchFilter()
         {
+            _capturingRow = -1;
             string search = textBoxSearch.Text.Trim();
 
             shortcutBindingSource.DataSource = string.IsNullOrEmpty(search)
@@ -230,10 +244,13 @@ namespace IndustrialPark
             {
                 field = value;
 
-                if (value >= 0)
-                    labelEditHelp.Text = "Press a key to bind, or Esc to cancel";
-                else
-                    labelEditHelp.Text = originalText;
+                if (labelEditHelp != null && !labelEditHelp.IsDisposed)
+                {
+                    if (value >= 0)
+                        labelEditHelp.Text = "Press a key to bind, or Esc to cancel";
+                    else
+                        labelEditHelp.Text = originalText;
+                }
             }
         } = -1;
 
@@ -252,10 +269,19 @@ namespace IndustrialPark
             if (e.KeyCode is Keys.ControlKey or Keys.ShiftKey or Keys.Menu)
                 return;
 
+            if (!TryGetCapturableAction(
+                _capturingRow,
+                dataGridView1.Rows.Count,
+                rowIndex => dataGridView1.Rows[rowIndex].DataBoundItem as ShortcutInfo,
+                out KeyboardAction editorAction))
+            {
+                _capturingRow = -1;
+                return;
+            }
+
             Keys modifiers = ModifierKeys & (Keys.Control | Keys.Shift | Keys.Alt);
             var binding = new MainForm.KeyBinding(e.KeyCode, modifiers);
-            var shortcut = (ShortcutInfo)dataGridView1.Rows[_capturingRow].DataBoundItem;
-            Program.MainForm.SetKeyBind(shortcut.EditorAction.Value, binding, true);
+            Program.MainForm?.SetKeyBind(editorAction, binding, true);
             _capturingRow = -1;
             RefreshKeybindCache();
             ApplySearchFilter();
@@ -339,6 +365,7 @@ namespace IndustrialPark
 
         private void buttonDefaults_Click(object sender, EventArgs e)
         {
+            _capturingRow = -1;
             bool classic = false;
             if (textBoxSearch.Text.Contains("classic", StringComparison.InvariantCultureIgnoreCase))
             {
@@ -353,7 +380,10 @@ namespace IndustrialPark
 
         private void dataGridView1_CellMouseClick(object sender, DataGridViewCellMouseEventArgs e)
         {
-            if (e.RowIndex < 0 || dataGridView1.Rows[e.RowIndex].DataBoundItem is not ShortcutInfo shortcut || shortcut.IsPreset)
+            if (e.RowIndex < 0 || e.RowIndex >= dataGridView1.Rows.Count ||
+                dataGridView1.Rows[e.RowIndex].DataBoundItem is not ShortcutInfo shortcut ||
+                shortcut.IsPreset ||
+                !shortcut.EditorAction.HasValue)
                 return;
 
             if (e.Button == MouseButtons.Right)

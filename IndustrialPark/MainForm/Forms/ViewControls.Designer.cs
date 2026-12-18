@@ -1,4 +1,4 @@
-﻿namespace IndustrialPark
+namespace IndustrialPark
 {
     partial class ViewControls
     {
@@ -13,9 +13,10 @@
         /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
         protected override void Dispose(bool disposing)
         {
-            if (disposing && (components != null))
+            if (disposing)
             {
-                components.Dispose();
+                shortcutBindingSource?.Dispose();
+                components?.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -30,7 +31,6 @@
         {
             dataGridView1 = new System.Windows.Forms.DataGridView();
             textBoxSearch = new System.Windows.Forms.TextBox();
-            linkLabel1 = new System.Windows.Forms.LinkLabel();
             buttonDefaults = new System.Windows.Forms.Button();
             labelEditHelp = new System.Windows.Forms.Label();
             ((System.ComponentModel.ISupportInitialize)dataGridView1).BeginInit();
@@ -68,18 +68,6 @@
             textBoxSearch.TabIndex = 1;
             textBoxSearch.TextChanged += textBoxSearch_TextChanged;
             // 
-            // linkLabel1
-            // 
-            linkLabel1.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right;
-            linkLabel1.AutoSize = true;
-            linkLabel1.Location = new System.Drawing.Point(570, 15);
-            linkLabel1.Name = "linkLabel1";
-            linkLabel1.Size = new System.Drawing.Size(42, 13);
-            linkLabel1.TabIndex = 2;
-            linkLabel1.TabStop = true;
-            linkLabel1.Text = "Tutorial";
-            linkLabel1.LinkClicked += linkLabel1_LinkClicked;
-            // 
             // buttonDefaults
             // 
             buttonDefaults.Anchor = System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Right;
@@ -108,7 +96,6 @@
             ClientSize = new System.Drawing.Size(624, 561);
             Controls.Add(labelEditHelp);
             Controls.Add(buttonDefaults);
-            Controls.Add(linkLabel1);
             Controls.Add(textBoxSearch);
             Controls.Add(dataGridView1);
             MinimumSize = new System.Drawing.Size(280, 280);
@@ -125,7 +112,6 @@
 
         private System.Windows.Forms.DataGridView dataGridView1;
         private System.Windows.Forms.TextBox textBoxSearch;
-        private System.Windows.Forms.LinkLabel linkLabel1;
         private System.Windows.Forms.Button buttonDefaults;
         private System.Windows.Forms.Label labelEditHelp;
     }
