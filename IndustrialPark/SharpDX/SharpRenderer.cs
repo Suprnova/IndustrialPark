@@ -304,27 +304,51 @@ public partial class SharpRenderer : IRenderContext, IDisposable
     public void DrawSpline(SharpDX.Direct3D11.Buffer VertexBuffer, int vertexCount, Matrix world, Vector4 color, bool lineList) =>
         _widgetRenderer.DrawSpline(this, VertexBuffer, vertexCount, world, color, lineList);
 
-    private bool playingFly = false;
-    private bool recordingFly = false;
+    internal enum FlySessionMode
+    {
+        None,
+        Playing,
+        Recording,
+    }
+
+    private FlySessionMode flySessionMode = FlySessionMode.None;
     private InternalFlyEditor flyToPlay;
 
-    public void PlayFly(InternalFlyEditor internalFlyEditor)
+    internal FlySessionMode ActiveFlySessionMode => flySessionMode;
+    internal InternalFlyEditor ActiveFlyEditor => flyToPlay;
+
+    private static bool IsFlyEditorAlive(InternalFlyEditor editor) =>
+        editor != null && !editor.IsDisposed && !editor.Disposing;
+
+    private void BeginFlySession(InternalFlyEditor internalFlyEditor, FlySessionMode mode)
     {
-        playingFly = true;
+        if (!IsFlyEditorAlive(internalFlyEditor))
+            return;
+
+        InternalFlyEditor previous = flyToPlay;
         flyToPlay = internalFlyEditor;
+        flySessionMode = mode;
+
+        if (previous != null && !ReferenceEquals(previous, internalFlyEditor))
+            previous.StopFromRenderer();
     }
 
-    public void RecordFly(InternalFlyEditor internalFlyEditor)
-    {
-        recordingFly = true;
-        flyToPlay = internalFlyEditor;
-    }
+    public void PlayFly(InternalFlyEditor internalFlyEditor) =>
+        BeginFlySession(internalFlyEditor, FlySessionMode.Playing);
+
+    public void RecordFly(InternalFlyEditor internalFlyEditor) =>
+        BeginFlySession(internalFlyEditor, FlySessionMode.Recording);
 
     public void StopFly()
     {
-        playingFly = false;
-        recordingFly = false;
+        flySessionMode = FlySessionMode.None;
         flyToPlay = null;
+    }
+
+    public void StopFly(InternalFlyEditor internalFlyEditor)
+    {
+        if (internalFlyEditor != null && ReferenceEquals(flyToPlay, internalFlyEditor))
+            StopFly();
     }
 
     public Matrix viewProjection;
