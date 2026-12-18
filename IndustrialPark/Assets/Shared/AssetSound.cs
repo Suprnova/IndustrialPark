@@ -28,7 +28,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public AssetSound(string assetName, AssetType assetType, GameVersion game, Platform platform, byte[] data) : base(assetName, assetType, data)
+        public AssetSound(string assetName, AssetType assetType, GameVersion game, Platform platform, byte[] data) : base(assetName, assetType, game, platform, data)
         {
             SetFileType(game, platform);
         }

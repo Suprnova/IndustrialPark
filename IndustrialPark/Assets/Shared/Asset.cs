@@ -28,14 +28,19 @@ public abstract class Asset : GenericAssetDataContainer
     public virtual string TypeString => AssetTypeContainer.AssetTypeToString(AssetKind);
 
     public Asset(string assetName, AssetType assetType)
+        : this(assetName, assetType, GameVersion.BFBB, Platform.GameCube)
     {
-        _game = GameVersion.BFBB;
+    }
+
+    public Asset(string assetName, AssetType assetType, GameVersion game, Platform platform)
+    {
+        _game = game;
 
         this.assetType = assetType;
         this.assetName = assetName;
         assetID = new AssetID(assetName);
         assetFileName = "";
-        flags = AssetService.AssetFlagsFromAssetType(new AssetKind(assetType));
+        flags = AssetService.AssetFlagsFromAssetType(new AssetKind(assetType), game, platform);
     }
 
     public Asset(AssetRecord record)
