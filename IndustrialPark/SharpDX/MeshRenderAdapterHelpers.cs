@@ -128,6 +128,42 @@ internal static class MeshRenderAdapterHelpers
         }
     }
 
+    public static void DrawTintedTransparentMesh(
+        SharpRenderer renderer,
+        SharpMesh mesh,
+        bool isSelected,
+        float? alphaOverride = null,
+        bool useOverlay = false)
+    {
+        if (renderer?.device == null || mesh == null)
+            return;
+
+        var renderData = new RenderData.UvAnimRenderData
+        {
+            worldViewProjection = renderer.viewProjection,
+            UvAnimOffset = Vector4.Zero,
+            Color = isSelected ? renderer.selectedObjectColor : Vector4.One
+        };
+        if (alphaOverride.HasValue)
+            renderData.Color.W = alphaOverride.Value;
+
+        renderer.UpdateTintedBuffer(in renderData);
+        renderer.device.SetVertexShaderConstantBuffer(renderer.tintedBuffer.Buffer);
+        renderer.tintedShader.Apply();
+
+        renderer.device.SetCullModeNone();
+        renderer.device.ApplyRasterState();
+        renderer.device.SetDefaultDepthState();
+        renderer.device.SetDefaultSamplerState();
+        renderer.device.SetBlendStateAlphaBlend();
+        renderer.device.UpdateAllStates();
+
+        if (useOverlay)
+            renderer.device.DrawOverlayMesh(mesh, renderer.WireframeWidgets && !renderer.isDrawingSelectionMask && !isSelected);
+        else
+            DrawSingleSubsetMesh(mesh, renderer.device);
+    }
+
     public static void DrawSingleSubsetMesh(SharpMesh mesh, SharpDevice device) =>
         DrawSingleSubsetMesh(
             mesh,
