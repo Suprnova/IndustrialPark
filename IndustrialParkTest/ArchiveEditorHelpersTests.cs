@@ -277,7 +277,7 @@ public class ArchiveEditorHelpersTests
                 bool handleAliveDuringCallback = false;
                 ImageList notifiedImageList = null;
 
-                loader.ImageListChanged += updated =>
+                Action<ImageList> handler = updated =>
                 {
                     notificationCount++;
                     notifiedImageList = updated;
@@ -287,7 +287,15 @@ public class ArchiveEditorHelpersTests
                     listView.SmallImageList = updated;
                 };
 
-                Assert.True(loader.LoadFromDirectory(secondDir, invertForDarkMode: false));
+                loader.ImageListChanged += handler;
+                try
+                {
+                    Assert.True(loader.LoadFromDirectory(secondDir, invertForDarkMode: false));
+                }
+                finally
+                {
+                    loader.ImageListChanged -= handler;
+                }
 
                 Assert.Equal(1, notificationCount);
                 Assert.True(handleAliveDuringCallback);

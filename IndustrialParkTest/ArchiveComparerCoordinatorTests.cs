@@ -75,7 +75,7 @@ public class ArchiveComparerCoordinatorTests
     {
         Assert.Equal(ArchiveComparerCoordinator.ClosedArchiveLabel, ArchiveComparerCoordinator.FormatArchiveLabel((Archive)null));
 
-        var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UnixEpoch, "C:\\levels\\hb01.hip", autoLayers: false, addDefaultAssets: false, subscriptions: false);
+        var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UnixEpoch, "", autoLayers: false, addDefaultAssets: false, subscriptions: false);
         Assert.Equal(
             ArchiveComparerCoordinator.FormatArchiveLabel(archive.LevelName, archive.CurrentFilePath),
             ArchiveComparerCoordinator.FormatArchiveLabel(archive));
