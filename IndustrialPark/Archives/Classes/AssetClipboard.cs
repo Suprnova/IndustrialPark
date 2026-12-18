@@ -52,7 +52,7 @@ internal sealed class ClipboardAssetTypeJsonConverter : JsonConverter<AssetType>
             long raw = token.Value<long>();
             if (raw >= 0x20202020L && raw <= uint.MaxValue)
                 return new AssetKind((AssetType)(uint)raw);
-            if (AssetService.TryParseLegacyAssetTypeOrdinal((int)raw, out var legacyKind))
+            if (LegacyAssetNameTable.TryParseLegacyAssetTypeOrdinal((int)raw, out var legacyKind))
                 return legacyKind;
         }
 

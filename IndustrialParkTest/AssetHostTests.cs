@@ -1,7 +1,6 @@
 using EvilHop.Assets;
 using EvilHop.Serialization;
 using IndustrialPark.Archives;
-using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -246,7 +245,7 @@ public sealed class AssetHostTests
     }
 
     [Fact]
-    public void Alignment_PreservedAcrossAssetBuildAHDR_AssetServiceAndAssetHostRoundTrip()
+    public void Alignment_PreservedAcrossAssetServiceAndAssetHostRoundTrip()
     {
         var legacyTimer = new AssetTIMR("ALIGN_TIMER")
         {
@@ -254,9 +253,6 @@ public sealed class AssetHostTests
             alignment = 128
         };
         legacyTimer.SetGame(GameVersion.BFBB);
-
-        var ahdr = legacyTimer.BuildAHDR(Platform.GameCube);
-        Assert.Equal(128, ahdr.ADBG.alignment);
 
         var record = AssetService.BuildAssetRecord(legacyTimer, Platform.GameCube);
         Assert.Equal(128, record.Alignment);

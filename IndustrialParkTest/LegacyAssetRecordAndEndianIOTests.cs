@@ -5,7 +5,6 @@ using System.Linq;
 using System.Text;
 using IndustrialPark;
 using IndustrialPark.Archives;
-using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
 using IndustrialPark.Assets.Colors;
 using Xunit;
@@ -250,20 +249,6 @@ public class LegacyAssetRecordAndEndianIOTests
         Assert.Equal(ErrorReason.NoData, error.reason);
         var generic = Assert.IsType<AssetGeneric>(parsed);
         Assert.Empty(generic.Data);
-    }
-
-    [Fact]
-    public void AssetService_ConvertHeaderToAsset_BridgeMatchesConvertRecordToAsset()
-    {
-        var original = new AssetTEXT("BRIDGE_TEXT") { Text = "Bridge parity check" };
-        original.SetGame(GameVersion.BFBB);
-
-        var ahdr = original.BuildAHDR(Platform.GameCube);
-        Asset fromHeader = AssetService.ConvertHeaderToAsset(ahdr, testBuild: true, out AssetError error);
-
-        Assert.Equal(ErrorReason.NoError, error.reason);
-        var parsed = Assert.IsType<AssetTEXT>(fromHeader);
-        Assert.Equal(original.Text, parsed.Text);
     }
 }
 

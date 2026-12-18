@@ -5,7 +5,6 @@ using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
-using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
 using IndustrialPark.Scripting;
 using Newtonsoft.Json;
@@ -17,29 +16,39 @@ namespace IndustrialParkTest;
 public class EvilHopDirectUsageTests
 {
     [Fact]
-    public void GameVersionAndPlatformMapLosslesslyAtHipHopBoundary()
+    public void LegacyAssetNameTableOrdinalTableMatchesAllHipHopFileAssetTypes()
     {
-        Assert.Null(HipHopFileEnumMapper.FromHipHop(HipHopFile.Game.Unknown));
-        Assert.Equal(HipHopFile.Game.Unknown, HipHopFileEnumMapper.ToHipHop((GameVersion?)null));
+        foreach (HipHopFile.AssetType hipType in Enum.GetValues<HipHopFile.AssetType>())
+        {
+            bool parsed = LegacyAssetNameTable.TryParseLegacyAssetTypeOrdinal((int)hipType, out AssetKind kind);
+            if (hipType == HipHopFile.AssetType.Null)
+            {
+                Assert.False(parsed);
+                continue;
+            }
 
-        Assert.Equal(GameVersion.N100F, HipHopFileEnumMapper.FromHipHop(HipHopFile.Game.Scooby));
-        Assert.Equal(GameVersion.BFBB, HipHopFileEnumMapper.FromHipHop(HipHopFile.Game.BFBB));
-        Assert.Equal(GameVersion.Incredibles, HipHopFileEnumMapper.FromHipHop(HipHopFile.Game.Incredibles));
-        Assert.Equal(GameVersion.ROTU, HipHopFileEnumMapper.FromHipHop(HipHopFile.Game.ROTU));
-        Assert.Equal(GameVersion.Ratatouille, HipHopFileEnumMapper.FromHipHop(HipHopFile.Game.RatProto));
+            Assert.True(parsed, $"Expected ordinal {(int)hipType} ({hipType}) to parse.");
+            if (hipType == HipHopFile.AssetType.Custom)
+            {
+                Assert.Equal(default, kind.AssetType);
+            }
+            else if (hipType == HipHopFile.AssetType.JSPInfo)
+            {
+                Assert.Equal(AssetKind.JspInfo, kind);
+            }
+            else if (hipType == HipHopFile.AssetType.CustomDyna)
+            {
+                Assert.Equal(AssetType.Dynamic, kind.AssetType);
+            }
+            else
+            {
+                Assert.True(LegacyAssetNameTable.TryParse(hipType.ToString(), out AssetKind expected));
+                Assert.Equal(expected, kind);
+            }
+        }
 
-        // TSSM maps to HipHopFile.Game.Incredibles at the HipHopFile boundary
-        Assert.Equal(HipHopFile.Game.Incredibles, HipHopFileEnumMapper.ToHipHop(GameVersion.TSSM));
-
-        Assert.Null(HipHopFileEnumMapper.FromHipHop(HipHopFile.Platform.Unknown));
-        Assert.Equal(HipHopFile.Platform.Unknown, HipHopFileEnumMapper.ToHipHop((Platform?)null));
-        Assert.Equal(Platform.GameCube, HipHopFileEnumMapper.FromHipHop(HipHopFile.Platform.GameCube));
-        Assert.Equal(Platform.Xbox, HipHopFileEnumMapper.FromHipHop(HipHopFile.Platform.Xbox));
-        Assert.Equal(Platform.PlayStation2, HipHopFileEnumMapper.FromHipHop(HipHopFile.Platform.PS2));
-
-        Assert.Equal(HipHopFile.Platform.GameCube, HipHopFileEnumMapper.ToHipHop(Platform.GameCube));
-        Assert.Equal(HipHopFile.Platform.Xbox, HipHopFileEnumMapper.ToHipHop(Platform.Xbox));
-        Assert.Equal(HipHopFile.Platform.PS2, HipHopFileEnumMapper.ToHipHop(Platform.PlayStation2));
+        Assert.False(LegacyAssetNameTable.TryParseLegacyAssetTypeOrdinal(-1, out _));
+        Assert.False(LegacyAssetNameTable.TryParseLegacyAssetTypeOrdinal(9999, out _));
     }
 
     [Fact]
@@ -59,14 +68,7 @@ public class EvilHopDirectUsageTests
             var custom = EvilHopExtensions.AssetTypeFromCode(code);
             Assert.False(custom.IsKnownAssetType());
             Assert.Equal(code, custom.GetCode());
-            Assert.Equal(HipHopFile.AssetType.Custom, HipHopFileEnumMapper.ToHipHop(custom));
         }
-
-        // NPC / Villain swap at HipHopFile boundary
-        Assert.Equal(AssetType.NPC, HipHopFileEnumMapper.FromHipHop(HipHopFile.AssetType.Villain));
-        Assert.Equal(AssetType.Villain, HipHopFileEnumMapper.FromHipHop(HipHopFile.AssetType.NPC));
-        Assert.Equal(HipHopFile.AssetType.Villain, HipHopFileEnumMapper.ToHipHop(AssetType.NPC));
-        Assert.Equal(HipHopFile.AssetType.NPC, HipHopFileEnumMapper.ToHipHop(AssetType.Villain));
     }
 
     [Fact]

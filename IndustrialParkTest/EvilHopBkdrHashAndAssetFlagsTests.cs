@@ -5,7 +5,6 @@ using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
-using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using Xunit;
@@ -125,26 +124,6 @@ public class EvilHopBkdrHashAndAssetFlagsTests
         Assert.Equal((uint)AHDRFlags.SOURCE_VIRTUAL, (uint)AssetFlags.SourceVirtual);
         Assert.Equal((uint)AHDRFlags.READ_TRANSFORM, (uint)AssetFlags.ReadTransform);
         Assert.Equal((uint)AHDRFlags.WRITE_TRANSFORM, (uint)AssetFlags.WriteTransform);
-    }
-
-    [Theory]
-    [InlineData(0u)]
-    [InlineData(1u)]
-    [InlineData(2u)]
-    [InlineData(4u)]
-    [InlineData(8u)]
-    [InlineData(5u)]  // SourceFile | ReadTransform
-    [InlineData(6u)]  // SourceVirtual | ReadTransform
-    [InlineData(9u)]  // SourceFile | WriteTransform
-    [InlineData(13u)] // SourceFile | ReadTransform | WriteTransform
-    [InlineData(15u)] // All bits
-    public void HipHopFileEnumMapperRoundTripsAssetFlagsAndAHDRFlags(uint rawBits)
-    {
-        var evilFlags = (AssetFlags)rawBits;
-        var hipFlags = HipHopFileEnumMapper.ToHipHop(evilFlags);
-
-        Assert.Equal((AHDRFlags)(int)rawBits, hipFlags);
-        Assert.Equal(evilFlags, HipHopFileEnumMapper.FromHipHop(hipFlags));
     }
 
     [Theory]
@@ -308,26 +287,23 @@ public class EvilHopBkdrHashAndAssetFlagsTests
     }
 
     [Fact]
-    public void AssetFlagsRoundTripThroughAssetBuildAHDRAndAssetService()
+    public void AssetFlagsRoundTripThroughAssetServiceAndAssetRecord()
     {
         var textAsset = new AssetTEXT("flags_roundtrip_text")
         {
             flags = AssetFlags.SourceFile | AssetFlags.ReadTransform | AssetFlags.WriteTransform
         };
-
-        Section_AHDR ahdr = textAsset.BuildAHDR(Platform.PlayStation2);
-        Assert.Equal(
-            AHDRFlags.SOURCE_FILE | AHDRFlags.READ_TRANSFORM | AHDRFlags.WRITE_TRANSFORM,
-            ahdr.flags);
-
-        var restoredRecord = AssetService.FromAHDR(ahdr);
-        Assert.Equal(textAsset.flags, restoredRecord.Flags);
-
-        var rebuiltAhdr = AssetService.ToAHDR(restoredRecord);
-        Assert.Equal(ahdr.flags, rebuiltAhdr.flags);
+        textAsset.SetGame(GameVersion.BFBB);
 
         var builtRecord = AssetService.BuildAssetRecord(textAsset, Platform.PlayStation2);
         Assert.Equal(textAsset.flags, builtRecord.Flags);
+
+        var restoredAsset = Assert.IsType<AssetTEXT>(AssetService.ConvertRecordToAsset(builtRecord, testBuild: true, out AssetError error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
+        Assert.Equal(textAsset.flags, restoredAsset.flags);
+
+        var rebuiltRecord = AssetService.BuildAssetRecord(restoredAsset, Platform.PlayStation2);
+        Assert.Equal(textAsset.flags, rebuiltRecord.Flags);
     }
 
     [Fact]

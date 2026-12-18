@@ -6,6 +6,7 @@ using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
+using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using Xunit;
 
@@ -203,24 +204,21 @@ public class ArchiveContainerModelTests : IDisposable
             PlusValue = 2
         };
 
-        var ahdr = AssetService.ToAHDR(original);
-        Assert.Equal(HipHopFile.AssetType.Custom, ahdr.assetType);
-        Assert.Equal("Q1W2", ahdr.customAssetTypeCode);
-        Assert.Equal(AHDRFlags.SOURCE_VIRTUAL | AHDRFlags.READ_TRANSFORM, ahdr.flags);
-        Assert.Equal(16, ahdr.ADBG.alignment);
-        Assert.Equal(512, ahdr.fileOffset);
-        Assert.Equal(4, ahdr.fileSize);
-        Assert.Equal(2, ahdr.plusValue);
+        var asset = Assert.IsType<AssetGeneric>(AssetService.ConvertRecordToAsset(original, testBuild: false, out _));
+        Assert.Equal(original.AssetID, asset.assetID);
+        Assert.Equal(customType, asset.assetType);
+        Assert.Equal(original.Flags, asset.flags);
+        Assert.Equal(16, asset.alignment);
+        Assert.Equal(GameVersion.TSSM, asset.game);
+        Assert.Equal(original.Data, asset.Data);
 
-        var roundTripped = AssetService.FromAHDR(ahdr, GameVersion.TSSM);
+        var roundTripped = AssetService.BuildAssetRecord(asset, Platform.GameCube);
         Assert.Equal(original.AssetID, roundTripped.AssetID);
         Assert.Equal(customType, roundTripped.AssetType);
         Assert.Equal("Q1W2", roundTripped.GetAssetTypeCode());
         Assert.Equal(original.Flags, roundTripped.Flags);
         Assert.Equal(original.Alignment, roundTripped.Alignment);
-        Assert.Equal(original.FileOffset, roundTripped.FileOffset);
         Assert.Equal(original.FileSize, roundTripped.FileSize);
-        Assert.Equal(original.PlusValue, roundTripped.PlusValue);
         Assert.Equal(GameVersion.TSSM, roundTripped.Game);
         Assert.Equal(Platform.GameCube, roundTripped.Platform);
         Assert.Equal(original.Data, roundTripped.Data);

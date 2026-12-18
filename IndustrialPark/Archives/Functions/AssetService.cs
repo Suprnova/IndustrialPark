@@ -1,5 +1,4 @@
 using EvilHop.Serialization;
-using HipHopFile;
 using IndustrialPark.Assets;
 using RenderWareFile;
 using System;
@@ -89,62 +88,6 @@ public static class AssetService
 
         return newAsset;
     }
-
-    internal static bool TryParseLegacyAssetTypeOrdinal(int raw, out AssetKind kind)
-    {
-        if (Enum.IsDefined(typeof(HipHopFile.AssetType), raw))
-        {
-            kind = Mappers.HipHopFileEnumMapper.KindFromHipHop((HipHopFile.AssetType)raw);
-            return true;
-        }
-
-        kind = default;
-        return false;
-    }
-
-    internal static Section_AHDR ToAHDR(AssetRecord record)
-    {
-        var data = record.Data ?? [];
-        var hipType = Mappers.HipHopFileEnumMapper.ToHipHop(record.AssetKind, out string customCode);
-        return new Section_AHDR(
-            record.AssetID,
-            hipType,
-            Mappers.HipHopFileEnumMapper.ToHipHop(record.Flags),
-            new Section_ADBG(record.Alignment, record.AssetName ?? "", record.AssetFileName ?? "", record.Checksum),
-            data,
-            Mappers.HipHopFileEnumMapper.ToHipHop(record.Game),
-            Mappers.HipHopFileEnumMapper.ToHipHop(record.Platform))
-        {
-            fileOffset = record.FileOffset,
-            fileSize = data.Length,
-            plusValue = record.PlusValue,
-            customAssetTypeCode = record.CustomAssetTypeCode ?? customCode
-        };
-    }
-
-    internal static AssetRecord FromAHDR(Section_AHDR ahdr, GameVersion? gameOverride = null) =>
-        new AssetRecord
-        {
-            AssetID = ahdr.assetID,
-            AssetKind = Mappers.HipHopFileEnumMapper.KindFromAHDR(ahdr),
-            Flags = Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.flags),
-            AssetName = ahdr.ADBG?.assetName ?? "",
-            AssetFileName = ahdr.ADBG?.assetFileName ?? "",
-            Checksum = ahdr.ADBG?.checksum ?? 0,
-            CustomAssetTypeCode = ahdr.customAssetTypeCode,
-            Data = ahdr.data ?? [],
-            Game = gameOverride ?? Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.Game)
-                ?? throw new InvalidDataException($"Asset '{ahdr.ADBG?.assetName}' [{ahdr.assetID:X8}] has an unknown game."),
-            Platform = Mappers.HipHopFileEnumMapper.FromHipHop(ahdr.Platform)
-                ?? throw new InvalidDataException($"Asset '{ahdr.ADBG?.assetName}' [{ahdr.assetID:X8}] has an unknown platform."),
-            Alignment = ahdr.ADBG?.alignment ?? 0,
-            FileOffset = ahdr.fileOffset,
-            FileSize = ahdr.data?.Length ?? ahdr.fileSize,
-            PlusValue = ahdr.plusValue
-        };
-
-    public static Asset ConvertHeaderToAsset(Section_AHDR AHDR, bool testBuild, out AssetError error, GameVersion? gameOverride = null) =>
-        ConvertRecordToAsset(FromAHDR(AHDR, gameOverride), testBuild, out error, gameOverride);
 
     private static bool BuiltDataMatches(byte[] existingData, byte[] builtData, bool isSndiV2)
     {

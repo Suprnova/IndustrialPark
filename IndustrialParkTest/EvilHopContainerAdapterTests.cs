@@ -2,7 +2,6 @@ using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
-using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
@@ -107,8 +106,8 @@ public class EvilHopContainerAdapterTests : IDisposable
     public void AdapterMatchesHipFileByteForByteAcrossGamesAndPlatforms(GameVersion game, Platform platform)
     {
         var adapter = new EvilHopContainerAdapter();
-        var hipGame = HipHopFileEnumMapper.ToHipHop(game);
-        var hipPlatform = HipHopFileEnumMapper.ToHipHop(platform);
+        var hipGame = ToHipGame(game);
+        var hipPlatform = ToHipPlatform(platform);
         var package = ArchiveService.GeneratePackage(platform, game, new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc), "test");
         var pack = BuildOraclePack(package);
         var dict = new Section_DICT();
@@ -471,8 +470,8 @@ public class EvilHopContainerAdapterTests : IDisposable
         bool alphabetical)
     {
         var adapter = new EvilHopContainerAdapter();
-        var hipGame = HipHopFileEnumMapper.ToHipHop(game);
-        var hipPlatform = HipHopFileEnumMapper.ToHipHop(platform);
+        var hipGame = ToHipGame(game);
+        var hipPlatform = ToHipPlatform(platform);
         var package = ArchiveService.GeneratePackage(platform, game, new DateTime(2004, 5, 1, 0, 0, 0, DateTimeKind.Utc), "Sat May 01 2004");
         var pack = BuildOraclePack(package);
 
@@ -605,7 +604,7 @@ public class EvilHopContainerAdapterTests : IDisposable
         var adapterLoaded = adapter.LoadFromIni(hipIniPath);
 
         Assert.Equal(game, adapterLoaded.Game);
-        Assert.Equal(HipHopFileEnumMapper.FromHipHop(hipLoaded.platform), adapterLoaded.Platform);
+        Assert.Equal(FromHipPlatform(hipLoaded.platform), adapterLoaded.Platform);
         Assert.Equal(unchecked((uint)hipLoaded.PACK.PVER.subVersion), adapterLoaded.Package.SubVersion);
         Assert.Equal((ClientVersion)unchecked((uint)hipLoaded.PACK.PVER.clientVersion), adapterLoaded.Package.ClientVersion);
         Assert.Equal(unchecked((uint)hipLoaded.PACK.PVER.compatible), adapterLoaded.Package.CompatVersion);
@@ -642,7 +641,7 @@ public class EvilHopContainerAdapterTests : IDisposable
         foreach (var expectedAhdr in hipLoaded.DICT.ATOC.AHDRList)
         {
             var actualRecord = Assert.Single(adapterLoaded.Assets, a => a.AssetID == expectedAhdr.assetID);
-            Assert.Equal(HipHopFileEnumMapper.KindFromAHDR(expectedAhdr).AssetType, actualRecord.AssetType);
+            Assert.Equal(AssetTypeFromAhdr(expectedAhdr), actualRecord.AssetType);
             if (expectedAhdr.assetType == HipAssetType.Custom)
                 Assert.Equal(expectedAhdr.customAssetTypeCode, actualRecord.GetAssetTypeCode());
             Assert.Equal((AssetFlags)unchecked((uint)expectedAhdr.flags), actualRecord.Flags);
@@ -1174,10 +1173,11 @@ public class EvilHopContainerAdapterTests : IDisposable
         var fromRecord = AssetService.ConvertRecordToAsset(record, false, out _);
         Assert.Equal(GameVersion.TSSM, fromRecord.game);
 
-        // 2. FromAHDR preserves TSSM via gameOverride
-        var ahdr = AssetService.ToAHDR(record);
-        var roundTrippedRecord = AssetService.FromAHDR(ahdr, GameVersion.TSSM);
+        // 2. BuildAssetRecord + ConvertRecordToAsset preserve TSSM
+        var roundTrippedRecord = AssetService.BuildAssetRecord(fromRecord, Platform.PlayStation2);
         Assert.Equal(GameVersion.TSSM, roundTrippedRecord.Game);
+        var fromGameOverride = AssetService.ConvertRecordToAsset(roundTrippedRecord with { Game = GameVersion.Incredibles }, false, out _, GameVersion.TSSM);
+        Assert.Equal(GameVersion.TSSM, fromGameOverride.game);
 
         // 3. AddNewAsset + SetAssetData preserve TSSM
         archive.AddNewAsset(fromRecord, layerIndex);
@@ -1604,5 +1604,45 @@ public class EvilHopContainerAdapterTests : IDisposable
         Assert.Equal(latin1Region, loaded.Package.Platform.Region);
         Assert.Equal(latin1Language, loaded.Package.Platform.Language);
         Assert.Equal(latin1GameName, loaded.Package.Platform.GameName);
+    }
+
+    private static HipHopFile.Game ToHipGame(GameVersion game) => game switch
+    {
+        GameVersion.N100F => HipHopFile.Game.Scooby,
+        GameVersion.BFBB => HipHopFile.Game.BFBB,
+        GameVersion.Incredibles or GameVersion.TSSM => HipHopFile.Game.Incredibles,
+        GameVersion.ROTU => HipHopFile.Game.ROTU,
+        GameVersion.Ratatouille => HipHopFile.Game.RatProto,
+        _ => throw new ArgumentOutOfRangeException(nameof(game), game, "Unsupported GameVersion.")
+    };
+
+    private static HipPlatform ToHipPlatform(Platform platform) => platform switch
+    {
+        Platform.PlayStation2 => HipPlatform.PS2,
+        Platform.GameCube => HipPlatform.GameCube,
+        Platform.Xbox => HipPlatform.Xbox,
+        _ => throw new ArgumentOutOfRangeException(nameof(platform), platform, "Unsupported Platform.")
+    };
+
+    private static Platform? FromHipPlatform(HipPlatform platform) => platform switch
+    {
+        HipPlatform.Unknown => null,
+        HipPlatform.PS2 => Platform.PlayStation2,
+        HipPlatform.GameCube => Platform.GameCube,
+        HipPlatform.Xbox => Platform.Xbox,
+        _ => throw new ArgumentOutOfRangeException(nameof(platform), platform, "Unsupported HipHopFile.Platform.")
+    };
+
+    private static AssetType AssetTypeFromAhdr(Section_AHDR ahdr)
+    {
+        if (ahdr.assetType == HipAssetType.Custom)
+            return EvilHopExtensions.AssetTypeFromCode(ahdr.customAssetTypeCode);
+        if (ahdr.assetType == HipAssetType.JSPInfo)
+            return AssetType.JSP;
+        if (ahdr.assetType == HipAssetType.CustomDyna)
+            return AssetType.Dynamic;
+        if (LegacyAssetNameTable.TryParse(ahdr.assetType.ToString(), out AssetKind kind))
+            return kind.AssetType;
+        throw new ArgumentOutOfRangeException(nameof(ahdr), ahdr.assetType, "Unsupported HipHopFile.AssetType.");
     }
 }

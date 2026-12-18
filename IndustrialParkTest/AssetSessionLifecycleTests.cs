@@ -4,7 +4,6 @@ using EvilHop.Serialization;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
-using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
 using IndustrialPark.Randomizer;
 using RenderWareFile;
