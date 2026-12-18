@@ -244,7 +244,8 @@ public sealed class PlyrEntityRenderAdapter : EntityRenderAdapter
             ResolveRenderModelId(renderer),
             world,
             ref boundingBox,
-            ShouldDraw(renderer));
+            ShouldDraw(renderer),
+            fallbackScale: 1f);
 }
 
 public sealed class TrigEntityRenderAdapter : EntityRenderAdapter

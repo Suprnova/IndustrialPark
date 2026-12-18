@@ -176,7 +176,8 @@ public sealed class EvilHopPlayerEntityRenderAdapter : EvilHopEntityRenderAdapte
             ResolveRenderModelId(renderer),
             world,
             ref boundingBox,
-            ShouldDraw(renderer));
+            ShouldDraw(renderer),
+            fallbackScale: 1f);
 }
 
 public sealed class EvilHopBoulderEntityRenderAdapter : EvilHopEntityRenderAdapter

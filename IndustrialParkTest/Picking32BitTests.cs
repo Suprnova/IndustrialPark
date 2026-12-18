@@ -572,9 +572,9 @@ public class Picking32BitTests
         Assert.NotNull(teleportFallbackHit);
         Assert.NotNull(evilFallbackHit);
         Assert.NotNull(ringFallbackHit);
-        Assert.Equal(9.5f, teleportFallbackHit.Value, precision: 3);
-        Assert.Equal(9.5f, evilFallbackHit.Value, precision: 3);
-        Assert.Equal(9.5f, ringFallbackHit.Value, precision: 3);
+        Assert.Equal(9.75f, teleportFallbackHit.Value, precision: 3);
+        Assert.Equal(9.75f, evilFallbackHit.Value, precision: 3);
+        Assert.Equal(9.75f, ringFallbackHit.Value, precision: 3);
 
         // 2. With registered 32-bit models (>65,535 vertices) at z = +2 -> ray hits at distance 8
         RenderWareModelFile highIndexModel = CreateHighIndexQuadModel(zPlane: 2f);

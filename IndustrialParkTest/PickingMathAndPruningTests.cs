@@ -147,6 +147,10 @@ public class PickingMathAndPruningTests
             new Triangle(0, 1, 5, 6), new Triangle(0, 1, 6, 2), // +X
         ];
 
+        var pyramid = WidgetShapes.Pyramid();
+        renderer.pyramidVertices = pyramid.Vertices;
+        renderer.pyramidTriangles = pyramid.Triangles;
+
         // Wide frustum looking down -Z from z = +50 covering our test geometry
         Matrix view = Matrix.LookAtRH(new Vector3(0f, 0f, 50f), Vector3.Zero, Vector3.UnitY);
         Matrix proj = Matrix.PerspectiveFovRH(MathUtil.PiOverTwo, 1f, 0.1f, 500f);
@@ -491,11 +495,12 @@ public class PickingMathAndPruningTests
         var fallbackAdapter = new EntityRenderAdapter(fallbackEntity, assetRenderer);
         fallbackAdapter.CalculateTransformation(sharpRenderer);
 
-        // Cube spans [-0.5, +0.5] scaled by 2 => [-1, +1] translated to z = 10 => front face at z = 11.
-        // Ray from z = 30 pointing -Z hits at distance 19.
+        // Cube spans [-0.5, +0.5], scaled by fallbackScale 0.5 => [-0.25, +0.25],
+        // then scaled by 2 => [-0.5, +0.5], translated to z = 10 => front face at z = 10.5.
+        // Ray from z = 30 pointing -Z hits at distance 19.5.
         float? cubeHit = fallbackAdapter.GetIntersectionPosition(sharpRenderer, ray);
         Assert.NotNull(cubeHit);
-        Assert.Equal(19f, cubeHit.Value, precision: 3);
+        Assert.Equal(19.5f, cubeHit.Value, precision: 3);
     }
 
     [Fact]
@@ -540,7 +545,7 @@ public class PickingMathAndPruningTests
 
         float? cubeHit = fallbackAdapter.GetIntersectionPosition(sharpRenderer, ray);
         Assert.NotNull(cubeHit);
-        Assert.Equal(19f, cubeHit.Value, precision: 3);
+        Assert.Equal(19.5f, cubeHit.Value, precision: 3);
     }
 
     [Fact]
@@ -675,5 +680,62 @@ public class PickingMathAndPruningTests
         Assert.NotNull(hitAtomic1Flat);
         Assert.Equal(12f, hitAtomic1Bounds.Value, precision: 3);
         Assert.Equal(12f, hitAtomic1Flat.Value, precision: 3);
+    }
+
+    [Fact]
+    public void EntityRenderAdapterHelpers_RaycastModelOrCubeAndPyramid_ApplyFallbackScaleAndPreserveMatrixOrder()
+    {
+        var sharpRenderer = CreateHeadlessSharpRenderer(farPlane: 200f, isDrawingUI: false);
+
+        // Identity world at origin: default fallbackScale = 0.5f spans [-0.25, +0.25]
+        Matrix identity = Matrix.Identity;
+        BoundingBox cubeBoxHalf = EntityRenderAdapterHelpers.CreateEntityBoundingBox(sharpRenderer, 0, identity);
+        BoundingBox cubeBoxFull = EntityRenderAdapterHelpers.CreateEntityBoundingBox(sharpRenderer, 0, identity, fallbackScale: 1f);
+        BoundingBox pyramidBoxHalf = EntityRenderAdapterHelpers.CreateEntityBoundingBox(sharpRenderer, 0, identity, sharpRenderer.pyramidVertices, fallbackScale: 0.5f);
+        BoundingBox pyramidBoxFull = EntityRenderAdapterHelpers.CreateEntityBoundingBox(sharpRenderer, 0, identity, sharpRenderer.pyramidVertices, fallbackScale: 1f);
+
+        var centerRayZ = new Ray(new Vector3(0f, 0f, 10f), new Vector3(0f, 0f, -1f));
+        var outerCubeRay = new Ray(new Vector3(0.35f, 0f, 10f), new Vector3(0f, 0f, -1f));
+
+        // Default 0.5f cube: front face at z = +0.25 (hit at 9.75), misses at x = 0.35
+        float? cubeHalfHit = EntityRenderAdapterHelpers.RaycastModelOrCube(sharpRenderer, centerRayZ, 0, identity, ref cubeBoxHalf, shouldDraw: true);
+        Assert.NotNull(cubeHalfHit);
+        Assert.Equal(9.75f, cubeHalfHit.Value, precision: 3);
+        Assert.Null(EntityRenderAdapterHelpers.RaycastModelOrCube(sharpRenderer, outerCubeRay, 0, identity, ref cubeBoxHalf, shouldDraw: true));
+
+        // Explicit 1f cube: front face at z = +0.5 (hit at 9.5), hits at x = 0.35
+        float? cubeFullHit = EntityRenderAdapterHelpers.RaycastModelOrCube(sharpRenderer, centerRayZ, 0, identity, ref cubeBoxFull, shouldDraw: true, fallbackScale: 1f);
+        Assert.NotNull(cubeFullHit);
+        Assert.Equal(9.5f, cubeFullHit.Value, precision: 3);
+        Assert.NotNull(EntityRenderAdapterHelpers.RaycastModelOrCube(sharpRenderer, outerCubeRay, 0, identity, ref cubeBoxFull, shouldDraw: true, fallbackScale: 1f));
+
+        // Pyramid side along +X at (y=0, z=0): 0.5f hits at x = -0.125 (dist 4.875), 1f hits at x = -0.25 (dist 4.75)
+        var centerRayX = new Ray(new Vector3(-5f, 0f, 0f), Vector3.UnitX);
+        float? pyramidHalfHit = EntityRenderAdapterHelpers.RaycastModelOrPyramid(sharpRenderer, centerRayX, 0, identity, ref pyramidBoxHalf, shouldDraw: true);
+        float? pyramidFullHit = EntityRenderAdapterHelpers.RaycastModelOrPyramid(sharpRenderer, centerRayX, 0, identity, ref pyramidBoxFull, shouldDraw: true, fallbackScale: 1f);
+        Assert.NotNull(pyramidHalfHit);
+        Assert.NotNull(pyramidFullHit);
+        Assert.Equal(4.875f, pyramidHalfHit.Value, precision: 3);
+        Assert.Equal(4.75f, pyramidFullHit.Value, precision: 3);
+
+        // Non-uniform scale + 90-degree yaw + translation: Matrix.Scaling(0.5f) * world
+        // Local X scale 4 -> 0.5 * 4 = 2 (half-extent 1); local Z scale 2 -> 0.5 * 2 = 1 (half-extent 0.5).
+        // Yaw +90 deg maps local X to -Z and local Z to +X.
+        // Translated to (0, 0, 10): world Z spans [10 - 1, 10 + 1] = [9, 11], world X spans [-0.5, +0.5].
+        Matrix transformedWorld =
+            Matrix.Scaling(4f, 2f, 2f)
+            * Matrix.RotationY(MathUtil.PiOverTwo)
+            * Matrix.Translation(0f, 0f, 10f);
+        BoundingBox transformedBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(sharpRenderer, 0, transformedWorld);
+
+        // Ray along -Z from z = 20 hits front face at z = 11 -> distance 9
+        var transformedHitRay = new Ray(new Vector3(0f, 0f, 20f), new Vector3(0f, 0f, -1f));
+        float? transformedHit = EntityRenderAdapterHelpers.RaycastModelOrCube(sharpRenderer, transformedHitRay, 0, transformedWorld, ref transformedBox, shouldDraw: true);
+        Assert.NotNull(transformedHit);
+        Assert.Equal(9f, transformedHit.Value, precision: 3);
+
+        // Ray at x = 0.75 misses because rotated local Z half-extent is 0.5 (not 1.0)
+        var transformedMissRay = new Ray(new Vector3(0.75f, 0f, 20f), new Vector3(0f, 0f, -1f));
+        Assert.Null(EntityRenderAdapterHelpers.RaycastModelOrCube(sharpRenderer, transformedMissRay, 0, transformedWorld, ref transformedBox, shouldDraw: true));
     }
 }

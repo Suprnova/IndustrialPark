@@ -512,9 +512,10 @@ public class RenderAdapterGeometryBoundsTests
         Assert.Same(renderer.pyramidVertices, springBoardAdapter.GetVertexSource(renderer));
         Assert.Same(renderer.pyramidTriangles, springBoardAdapter.GetTriangleSource(renderer));
         Assert.Null(springBoardAdapter.GetIntersectionPosition(renderer, cubeOnlyCornerRay));
+        // SpringBoard draws its fallback pyramid at 0.5f scale, so the pyramid side at (Y=0, Z=0) is at X=-0.125 (distance 4.875).
         float? springBoardHit = springBoardAdapter.GetIntersectionPosition(renderer, centerRay);
         Assert.NotNull(springBoardHit);
-        Assert.Equal(4.75f, springBoardHit.Value, precision: 4);
+        Assert.Equal(4.875f, springBoardHit.Value, precision: 4);
     }
 
     [Fact]

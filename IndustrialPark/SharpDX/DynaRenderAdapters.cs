@@ -31,7 +31,7 @@ public sealed class DynaEnemyRenderAdapter : AssetRenderAdapterBase, IAssetPickA
             MathUtil.DegreesToRadians(enemy.Roll),
             new Vector3(enemy.PositionX, enemy.PositionY, enemy.PositionZ));
 
-        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, enemy.Model, world, fallbackScale: 1f);
+        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, enemy.Model, world);
     }
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
@@ -125,13 +125,14 @@ public class RenderableDynaRenderAdapter : AssetRenderAdapterBase, IAssetPickAda
     public override object TargetAsset => dyna;
     public override bool IsSelected => dyna.isSelected;
 
+    protected virtual float WidgetScale => 0.5f;
     protected internal virtual List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.cubeVertices;
     protected internal virtual List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.cubeTriangles;
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {
         world = Matrix.Translation(dyna.PositionX, dyna.PositionY, dyna.PositionZ);
-        boundingBox = RenderGeometryMath.CreateBoundingBox(GetVertexSource(renderer), world);
+        boundingBox = RenderGeometryMath.CreateBoundingBox(GetVertexSource(renderer), world, WidgetScale);
     }
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
@@ -151,7 +152,7 @@ public class RenderableDynaRenderAdapter : AssetRenderAdapterBase, IAssetPickAda
     public virtual float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
     {
         if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
-            return RenderGeometryMath.TriangleIntersection(ray, GetTriangleSource(renderer), GetVertexSource(renderer), world);
+            return RenderGeometryMath.TriangleIntersection(ray, GetTriangleSource(renderer), GetVertexSource(renderer), Matrix.Scaling(WidgetScale) * world);
         return null;
     }
 }
@@ -174,7 +175,7 @@ public class DynaRotatableCubeRenderAdapter : RenderableDynaRenderAdapter
                 MathUtil.DegreesToRadians(rotatable.Roll))
             * Matrix.Translation(rotatable.PositionX, rotatable.PositionY, rotatable.PositionZ);
 
-        boundingBox = RenderGeometryMath.CreateBoundingBox(GetVertexSource(renderer), world);
+        boundingBox = RenderGeometryMath.CreateBoundingBox(GetVertexSource(renderer), world, WidgetScale);
     }
 }
 
@@ -197,6 +198,7 @@ public sealed class DynaOrientedPyramidRenderAdapter : DynaRotatableCubeRenderAd
     {
     }
 
+    protected override float WidgetScale => 1f;
     protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.pyramidVertices;
     protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.pyramidTriangles;
 
@@ -209,7 +211,7 @@ public sealed class DynaOrientedPyramidRenderAdapter : DynaRotatableCubeRenderAd
                 MathUtil.DegreesToRadians(rotatable.Roll))
             * Matrix.Translation(rotatable.PositionX, rotatable.PositionY, rotatable.PositionZ);
 
-        boundingBox = RenderGeometryMath.CreateBoundingBox(GetVertexSource(renderer), world);
+        boundingBox = RenderGeometryMath.CreateBoundingBox(GetVertexSource(renderer), world, WidgetScale);
     }
 
     public override void Draw(SharpRenderer renderer) => renderer.DrawPyramid(world, dyna.isSelected, 1f);
@@ -225,6 +227,7 @@ public sealed class DynaPointerRenderAdapter : RenderableDynaRenderAdapter
         this.pointer = pointer;
     }
 
+    protected override float WidgetScale => 1f;
     protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.pyramidVertices;
     protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.pyramidTriangles;
 
@@ -235,7 +238,7 @@ public sealed class DynaPointerRenderAdapter : RenderableDynaRenderAdapter
                 MathUtil.DegreesToRadians(pointer.Pitch),
                 MathUtil.DegreesToRadians(pointer.Roll))
             * Matrix.Translation(pointer.PositionX, pointer.PositionY, pointer.PositionZ);
-        boundingBox = RenderGeometryMath.CreateBoundingBox(GetVertexSource(renderer), world);
+        boundingBox = RenderGeometryMath.CreateBoundingBox(GetVertexSource(renderer), world, WidgetScale);
     }
 
     public override void Draw(SharpRenderer renderer) => renderer.DrawPyramid(world, dyna.isSelected, 1f);

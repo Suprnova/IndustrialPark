@@ -12,7 +12,8 @@ public static partial class EntityRenderAdapterHelpers
         uint modelId,
         Matrix world,
         ref BoundingBox boundingBox,
-        bool shouldDraw) =>
+        bool shouldDraw,
+        float fallbackScale = 0.5f) =>
         RaycastModelOrFallback(
             renderer,
             ray,
@@ -21,7 +22,8 @@ public static partial class EntityRenderAdapterHelpers
             ref boundingBox,
             shouldDraw,
             renderer?.cubeTriangles,
-            renderer?.cubeVertices);
+            renderer?.cubeVertices,
+            fallbackScale);
 
     public static float? RaycastModelOrPyramid(
         SharpRenderer renderer,
@@ -29,7 +31,8 @@ public static partial class EntityRenderAdapterHelpers
         uint modelId,
         Matrix world,
         ref BoundingBox boundingBox,
-        bool shouldDraw) =>
+        bool shouldDraw,
+        float fallbackScale = 0.5f) =>
         RaycastModelOrFallback(
             renderer,
             ray,
@@ -38,7 +41,8 @@ public static partial class EntityRenderAdapterHelpers
             ref boundingBox,
             shouldDraw,
             renderer?.pyramidTriangles,
-            renderer?.pyramidVertices);
+            renderer?.pyramidVertices,
+            fallbackScale);
 
     private static float? RaycastModelOrFallback(
         SharpRenderer renderer,
@@ -48,7 +52,8 @@ public static partial class EntityRenderAdapterHelpers
         ref BoundingBox boundingBox,
         bool shouldDraw,
         List<Triangle> fallbackTriangles,
-        List<Vector3> fallbackVertices)
+        List<Vector3> fallbackVertices,
+        float fallbackScale = 0.5f)
     {
         if (!shouldDraw || !ray.Intersects(ref boundingBox))
             return null;
@@ -68,6 +73,6 @@ public static partial class EntityRenderAdapterHelpers
             ray,
             fallbackTriangles,
             fallbackVertices,
-            world);
+            Matrix.Scaling(fallbackScale) * world);
     }
 }

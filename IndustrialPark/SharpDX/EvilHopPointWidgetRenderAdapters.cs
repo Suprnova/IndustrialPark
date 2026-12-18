@@ -139,7 +139,7 @@ public sealed class EvilHopZlinRenderAdapter : AssetRenderAdapterBase, IAssetPic
     public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
     {
         if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
-            return RenderGeometryMath.TriangleIntersection(ray, renderer?.cubeTriangles, renderer?.cubeVertices, world);
+            return RenderGeometryMath.TriangleIntersection(ray, renderer?.cubeTriangles, renderer?.cubeVertices, Matrix.Scaling(0.5f) * world);
         return null;
     }
 }
@@ -176,7 +176,7 @@ public sealed class EvilHopLiteRenderAdapter : AssetRenderAdapterBase, IAssetPic
     public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
     {
         if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
-            return RenderGeometryMath.TriangleIntersection(ray, renderer?.cubeTriangles, renderer?.cubeVertices, world);
+            return RenderGeometryMath.TriangleIntersection(ray, renderer?.cubeTriangles, renderer?.cubeVertices, Matrix.Scaling(0.5f) * world);
         return null;
     }
 }

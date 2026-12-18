@@ -274,7 +274,7 @@ public class RenderAdapterParityAndDriverTrackerTests
         var cubeCornerOutsidePyramidRay = new Ray(new Vector3(0.45f, -5f, 0.45f), Vector3.UnitY);
         var box = legacyAdapter.GetBoundingBox();
         Assert.NotNull(EntityRenderAdapterHelpers.RaycastModelOrCube(
-            renderer, cubeCornerOutsidePyramidRay, 0, legacyAdapter.World, ref box, shouldDraw: true));
+            renderer, cubeCornerOutsidePyramidRay, 0, legacyAdapter.World, ref box, shouldDraw: true, fallbackScale: 1f));
         Assert.Null(legacyAdapter.GetIntersectionPosition(renderer, cubeCornerOutsidePyramidRay));
         Assert.Null(evilAdapter.GetIntersectionPosition(renderer, cubeCornerOutsidePyramidRay));
     }

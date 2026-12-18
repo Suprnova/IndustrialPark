@@ -47,16 +47,17 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {
+        uint ringModelAssetId = ResolveRingModelAssetId(renderer);
         world = EntityRenderAdapterHelpers.ComputeEntityWorld(
             renderer,
-            ResolveRingModelAssetId(renderer),
+            ringModelAssetId,
             new Vector3(ring.ScaleX, ring.ScaleY, ring.ScaleZ),
             MathUtil.DegreesToRadians(ring.Yaw),
             MathUtil.DegreesToRadians(ring.Pitch),
             MathUtil.DegreesToRadians(ring.Roll),
             new Vector3(ring.PositionX, ring.PositionY, ring.PositionZ));
 
-        boundingBox = RenderGeometryMath.CreateBoundingBox(GetVertexSource(renderer), world);
+        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, ringModelAssetId, world);
         ResetMovementPreview();
     }
 
@@ -287,6 +288,12 @@ public sealed class DynaFreezableObjectRenderAdapter : RenderableDynaRenderAdapt
 
     protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.cubeTriangles;
 
+    public override void CalculateTransformation(SharpRenderer renderer)
+    {
+        world = Matrix.Translation(freezable.PositionX, freezable.PositionY, freezable.PositionZ);
+        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, freezable.Model, world);
+    }
+
     public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
         EntityRenderAdapterHelpers.RaycastModelOrCube(
             renderer,
@@ -328,6 +335,21 @@ public sealed class DynaSwitchLeverRenderAdapter : DynaRotatableCubeRenderAdapte
     }
 
     protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.pyramidTriangles;
+
+    public override void CalculateTransformation(SharpRenderer renderer)
+    {
+        world = Matrix.RotationYawPitchRoll(
+                MathUtil.DegreesToRadians(lever.Yaw),
+                MathUtil.DegreesToRadians(lever.Pitch),
+                MathUtil.DegreesToRadians(lever.Roll))
+            * Matrix.Translation(lever.PositionX, lever.PositionY, lever.PositionZ);
+
+        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(
+            renderer,
+            lever.Model,
+            world,
+            renderer?.pyramidVertices);
+    }
 
     public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
         EntityRenderAdapterHelpers.RaycastModelOrPyramid(
@@ -388,7 +410,11 @@ public sealed class DynaSpringBoardRenderAdapter : DynaRotatableCubeRenderAdapte
                 MathUtil.DegreesToRadians(springBoard.Roll))
             * Matrix.Translation(springBoard.PositionX, springBoard.PositionY, springBoard.PositionZ);
 
-        boundingBox = RenderGeometryMath.CreateBoundingBox(GetVertexSource(renderer), world);
+        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(
+            renderer,
+            springBoard.ModelID,
+            world,
+            renderer?.pyramidVertices);
     }
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
