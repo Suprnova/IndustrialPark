@@ -119,7 +119,7 @@ public sealed class GizmoPlacementCalculator
 
     public void InvalidatePlacementCache()
     {
-        selectionState.RefreshAttachmentStates();
+        selectionState.RefreshTargetCapabilities();
         ResetPlacementCache();
     }
 

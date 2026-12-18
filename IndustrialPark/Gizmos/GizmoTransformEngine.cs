@@ -140,9 +140,9 @@ public sealed class GizmoTransformEngine
             Vector3 originalPosition = session.OriginalPositions[target.Host];
             float currentPos = GetVectorComponent(target.Position, gizmo.Type);
 
-            if (target.HasBoxBounds)
+            if (target.HasBoxBounds && session.OriginalBoxBounds.TryGetValue(target.Host, out var originalBounds))
             {
-                var (originalMax, originalMin) = session.OriginalBoxBounds[target.Host];
+                var (originalMax, originalMin) = originalBounds;
                 var (curMin, curMax) = target.BoxBounds;
                 float newPos = EvaluateAxisValue(GetVectorComponent(originalPosition, gizmo.Type), targetTotalMovement, gizmo.Type, grid, gridSize);
                 float newMin = EvaluateAxisValue(GetVectorComponent(originalMin, gizmo.Type), targetTotalMovement, gizmo.Type, grid, gridSize);
