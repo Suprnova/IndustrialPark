@@ -321,6 +321,68 @@ public sealed class EvilHopEffectDynamicsTests
     }
 
     [Fact]
+    public void RenderAdapters_EffectLightning_SelectedEndCubeAndMergedBounds_DrawBoundAndPickAccurately()
+    {
+        var renderer = CreateHeadlessRenderer();
+
+        var lightning = new EffectLightningDynamicAsset { Id = new AssetId(11), Name = "LIGHTNING_END" };
+        lightning.Physical.StartPosition = new NumVector3(2f, 3f, 4f);
+        lightning.Physical.EndPosition = new NumVector3(12f, 13f, 14f);
+        lightning.FollowStartId = new AssetId(0u);
+        lightning.FollowEndId = new AssetId(0u);
+
+        var host = AssetHost.FromEvilHop(lightning, GameVersion.Incredibles, Platform.GameCube);
+        var adapter = Assert.IsType<EvilHopLightningDynaRenderAdapter>(
+            DefaultAssetAdapterFactory.Instance.CreateRenderAdapter(host, renderer.Assets, archiveContext: null));
+        var pick = DefaultAssetAdapterFactory.Instance.CreatePickAdapter(host, adapter);
+
+        // Both FollowStartId == 0 and FollowEndId == 0 => merged bounding box covers start and end cubes.
+        adapter.CalculateTransformation(renderer);
+        BoundingBox mergedBox = adapter.GetBoundingBox();
+        AssertVectorsEqual(new Vector3(1.75f, 2.75f, 3.75f), mergedBox.Minimum);
+        AssertVectorsEqual(new Vector3(12.25f, 13.25f, 14.25f), mergedBox.Maximum);
+
+        // When FollowStartId != 0 and FollowEndId == 0:
+        // unselected stays hidden and unpickable; selected draws, bounds center at EndPosition, and picking hits end cube.
+        lightning.FollowStartId = new AssetId(0x12345678u);
+        adapter.CalculateTransformation(renderer);
+        BoundingBox endOnlyBox = adapter.GetBoundingBox();
+        AssertVectorsEqual(new Vector3(11.75f, 12.75f, 13.75f), endOnlyBox.Minimum);
+        AssertVectorsEqual(new Vector3(12.25f, 13.25f, 14.25f), endOnlyBox.Maximum);
+
+        var startRay = new Ray(new Vector3(2f, 3f, 24f), new Vector3(0f, 0f, -1f));
+        var endRay = new Ray(new Vector3(12f, 13f, 24f), new Vector3(0f, 0f, -1f));
+
+        Assert.False(adapter.ShouldDraw(renderer));
+        Assert.Null(pick.GetIntersectionPosition(renderer, endRay));
+
+        host.IsSelected = true;
+        Assert.True(adapter.ShouldDraw(renderer));
+        float? endHit = pick.GetIntersectionPosition(renderer, endRay);
+        Assert.True(endHit.HasValue);
+        Assert.Equal(9.75f, endHit.Value, 3);
+        Assert.Null(pick.GetIntersectionPosition(renderer, startRay));
+
+        // When both IDs are 0 and selected, picking returns the closest hit across both start and end cubes.
+        lightning.FollowStartId = new AssetId(0u);
+        lightning.Physical.StartPosition = new NumVector3(2f, 3f, 4f);
+        lightning.Physical.EndPosition = new NumVector3(2f, 3f, 14f);
+        adapter.CalculateTransformation(renderer);
+
+        var alignedRay = new Ray(new Vector3(2f, 3f, 24f), new Vector3(0f, 0f, -1f));
+        float? closestHit = pick.GetIntersectionPosition(renderer, alignedRay);
+        Assert.True(closestHit.HasValue);
+        Assert.Equal(9.75f, closestHit.Value, 3);
+
+        // When both FollowStartId != 0 and FollowEndId != 0, neither cube is drawn even when selected.
+        lightning.FollowStartId = new AssetId(0x11111111u);
+        lightning.FollowEndId = new AssetId(0x22222222u);
+        adapter.CalculateTransformation(renderer);
+        Assert.False(adapter.ShouldDraw(renderer));
+        Assert.Null(pick.GetIntersectionPosition(renderer, alignedRay));
+    }
+
+    [Fact]
     public void RenderAdapters_PyramidEffects_PreserveDegreesVsRadiansAndRotXPreMultiply()
     {
         var renderer = CreateHeadlessRenderer();
