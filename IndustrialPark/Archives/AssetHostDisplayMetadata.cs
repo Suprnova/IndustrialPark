@@ -63,7 +63,7 @@ public static class AssetHostDisplayMetadata
             TaskBoxDynamicAsset task => formatId(task.TalkBoxId.Value),
 
             // Wave 2a non-rendered / editor-backed EvilHop types:
-            AnimationAsset anim => FormatAnimationInfo(anim, host.Game),
+            AnimationAsset anim => FormatAnimationInfo(anim),
             AnimationListAsset => string.Empty,
             FlyAsset flyAsset => $"{flyAsset.Keys.Count} frames",
             FogAsset => string.Empty,
@@ -229,15 +229,12 @@ public static class AssetHostDisplayMetadata
     private static string FormatItems(int count, string name) =>
         count == 1 ? $"1 {name}" : $"{count} {name}s";
 
-    private static string FormatAnimationInfo(AnimationAsset anim, GameVersion game)
+    private static string FormatAnimationInfo(AnimationAsset anim)
     {
         if (anim.Times == null || anim.Times.Count == 0)
             return string.Empty;
 
-        float lastTime = anim.Times[^1];
-        return game >= GameVersion.ROTU
-            ? $"{lastTime / 30f:F3} seconds"
-            : $"{lastTime:F3} seconds";
+        return $"{anim.Times[^1]:F3} seconds";
     }
 
     private static string FormatPickupInfo(PickupAsset pkup, Func<uint, string> formatId)

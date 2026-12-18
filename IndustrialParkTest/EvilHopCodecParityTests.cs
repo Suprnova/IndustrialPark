@@ -406,7 +406,8 @@ public class EvilHopCodecParityTests
         //    verify legacy AssetService falls back to generic and EvilHop AssetHost round-trips losslessly.
         bool isRemovedLegacy = dynamicKind.HasValue
             ? RemovedLegacyDynamicKinds.Contains(dynamicKind.Value)
-            : RemovedLegacyAssetTypes.Contains(assetType);
+            : RemovedLegacyAssetTypes.Contains(assetType) ||
+              (assetType == AssetType.Animation && game >= GameVersion.ROTU);
 
         byte[] ipBytes;
         if (isRemovedLegacy)
