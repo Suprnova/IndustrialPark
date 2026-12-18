@@ -1,10 +1,8 @@
 #nullable enable
 using EvilHop.Assets;
 using EvilHop.Serialization;
-using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.Archives;
-using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
 using Link = IndustrialPark.Assets.Link;
 using System;
@@ -532,16 +530,20 @@ public class CodecLinkAndEndiannessRoundTripTests
             invalidBytes = writer.ToArray();
         }
 
-        var ahdr = new Section_AHDR(
-            0x56789ABCu,
-            HipHopFile.AssetType.Subtitles,
-            AHDRFlags.SOURCE_VIRTUAL,
-            new Section_ADBG(0, "BAD_SUBT_BYTECOUNT", "", 0),
-            invalidBytes,
-            HipHopFileEnumMapper.ToHipHop(GameVersion.Incredibles),
-            HipHopFileEnumMapper.ToHipHop(platform));
-        using var reader = new EndianBinaryReader(invalidBytes, endianness);
-        Assert.Throws<InvalidDataException>(() => new AssetSUBT(ahdr, reader));
+        var record = new AssetRecord
+        {
+            AssetID = 0x56789ABCu,
+            AssetKind = new AssetKind(AssetType.Subtitles),
+            Flags = AssetFlags.SourceVirtual,
+            AssetName = "BAD_SUBT_BYTECOUNT",
+            Data = invalidBytes,
+            Game = GameVersion.Incredibles,
+            Platform = platform,
+            FileSize = invalidBytes.Length
+        };
+        var asset = AssetService.ConvertRecordToAsset(record, testBuild: false, out var error);
+        Assert.Equal(ErrorReason.ParseException, error.reason);
+        Assert.IsType<AssetGeneric>(asset);
     }
 
     [Theory]
@@ -566,15 +568,19 @@ public class CodecLinkAndEndiannessRoundTripTests
             invalidBytes = writer.ToArray();
         }
 
-        var ahdr = new Section_AHDR(
-            0x6789ABCDu,
-            HipHopFile.AssetType.Subtitles,
-            AHDRFlags.SOURCE_VIRTUAL,
-            new Section_ADBG(0, "BAD_SUBT_UNTERM", "", 0),
-            invalidBytes,
-            HipHopFileEnumMapper.ToHipHop(GameVersion.Incredibles),
-            HipHopFileEnumMapper.ToHipHop(platform));
-        using var reader = new EndianBinaryReader(invalidBytes, endianness);
-        Assert.Throws<InvalidDataException>(() => new AssetSUBT(ahdr, reader));
+        var record = new AssetRecord
+        {
+            AssetID = 0x6789ABCDu,
+            AssetKind = new AssetKind(AssetType.Subtitles),
+            Flags = AssetFlags.SourceVirtual,
+            AssetName = "BAD_SUBT_UNTERM",
+            Data = invalidBytes,
+            Game = GameVersion.Incredibles,
+            Platform = platform,
+            FileSize = invalidBytes.Length
+        };
+        var asset = AssetService.ConvertRecordToAsset(record, testBuild: false, out var error);
+        Assert.Equal(ErrorReason.ParseException, error.reason);
+        Assert.IsType<AssetGeneric>(asset);
     }
 }

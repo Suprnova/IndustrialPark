@@ -1,6 +1,5 @@
 using IndustrialPark;
 using IndustrialPark.Archives;
-using IndustrialPark.Archives.Mappers;
 using IndustrialPark.Assets;
 using RenderWareFile;
 using RenderWareFile.Sections;
@@ -311,11 +310,10 @@ public class TextureParserTests
         }, new Extension_0003(new RWSection[] { new GenericSection(pluginReader, RenderWareFile.Section.SkyMipmapVal) }));
         dictionary.textureDictionaryStruct.deviceId = 6;
         byte[] source = ReadFileMethods.ExportRenderWareFile(dictionary, new RWVersion(3, 7, 0, 2));
-        var header = HipHopFileEnumMapper.CreateAHDR("asset.RW3", AssetType.Texture, 0, source, GameVersion.BFBB, Platform.Xbox);
-        using var reader = new EndianBinaryReader(source, Platform.Xbox);
-        var asset = new AssetRWTX(header, reader);
+        var record = new AssetRecord("asset.RW3", new AssetKind(AssetType.Texture), AssetFlags.None, source, GameVersion.BFBB, Platform.Xbox);
+        var asset = Assert.IsType<AssetRWTX>(AssetService.ConvertRecordToAsset(record, testBuild: false, out var error));
 
-        Assert.True(reader.BaseStream.CanRead);
+        Assert.Equal(ErrorReason.NoError, error.reason);
         Assert.Equal("PC", asset.GetPlatform());
         Assert.Equal(6, asset.DeviceId);
         Assert.Equal(source, asset.Serialize(Platform.Xbox.Endianness()));
@@ -334,9 +332,9 @@ public class TextureParserTests
             textureNativeExtension = new Extension_0003()
         }).ToList();
         byte[] source = ReadFileMethods.ExportRenderWareFile(new TextureDictionary_0016(textures), new RWVersion(3, 5, 0, 0));
-        var header = HipHopFileEnumMapper.CreateAHDR("asset", AssetType.Texture, 0, source, GameVersion.BFBB, Platform.Xbox);
-        using var reader = new EndianBinaryReader(source, Platform.Xbox);
-        var asset = new AssetRWTX(header, reader);
+        var record = new AssetRecord("asset", new AssetKind(AssetType.Texture), AssetFlags.None, source, GameVersion.BFBB, Platform.Xbox);
+        var asset = Assert.IsType<AssetRWTX>(AssetService.ConvertRecordToAsset(record, testBuild: false, out var error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
         Assert.Equal(2, asset.Natives.Count);
         Assert.Equal(source, asset.Serialize(Platform.Xbox.Endianness()));
     }
@@ -345,9 +343,9 @@ public class TextureParserTests
     public void ReplacingTextureDictionaryIsAtomic()
     {
         byte[] source = MakeDictionary(MakePcTexture("original"));
-        var header = HipHopFileEnumMapper.CreateAHDR("asset", AssetType.Texture, 0, source, GameVersion.BFBB, Platform.Xbox);
-        using var reader = new EndianBinaryReader(source, Platform.Xbox);
-        var asset = new AssetRWTX(header, reader);
+        var record = new AssetRecord("asset", new AssetKind(AssetType.Texture), AssetFlags.None, source, GameVersion.BFBB, Platform.Xbox);
+        var asset = Assert.IsType<AssetRWTX>(AssetService.ConvertRecordToAsset(record, testBuild: false, out var error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
         Assert.Throws<EndOfStreamException>(() => asset.ReplaceDictionary(new byte[] { 1 }));
         Assert.Equal(source, asset.Serialize(Platform.Xbox.Endianness()));
         byte[] replacement = MakeDictionary(MakePcTexture("replacement"));

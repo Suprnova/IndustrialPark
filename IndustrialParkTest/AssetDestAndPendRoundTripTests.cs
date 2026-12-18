@@ -1,7 +1,7 @@
 #nullable enable
 using System.Collections.Generic;
-using HipHopFile;
 using IndustrialPark;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
 using Xunit;
@@ -121,13 +121,9 @@ public class AssetDestAndPendRoundTripTests
         int statesSize = (52 + 2 * 4) + 52;
         Assert.Equal(headerSize + statesSize, serialized.Length);
 
-        Section_AHDR ahdr = original.BuildAHDR(platform);
-        AssetDEST parsed;
-        using (var reader = new EndianBinaryReader(serialized, endianness))
-        {
-            parsed = new AssetDEST(ahdr, reader);
-            Assert.Equal(serialized.Length, reader.BaseStream.Position);
-        }
+        AssetRecord record = AssetService.BuildAssetRecord(original, platform);
+        var parsed = Assert.IsType<AssetDEST>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
 
         Assert.Equal(original.ModelInfo, parsed.ModelInfo);
         Assert.Equal(original.HitPoints, parsed.HitPoints);
@@ -185,13 +181,9 @@ public class AssetDestAndPendRoundTripTests
         int expectedLength = game >= GameVersion.ROTU ? 60 : 40;
         Assert.Equal(expectedLength, serialized.Length);
 
-        Section_AHDR ahdr = original.BuildAHDR(platform);
-        AssetDEST parsed;
-        using (var reader = new EndianBinaryReader(serialized, endianness))
-        {
-            parsed = new AssetDEST(ahdr, reader);
-            Assert.Equal(serialized.Length, reader.BaseStream.Position);
-        }
+        AssetRecord record = AssetService.BuildAssetRecord(original, platform);
+        var parsed = Assert.IsType<AssetDEST>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
 
         Assert.Empty(parsed.States);
         Assert.Equal(original.ModelInfo, parsed.ModelInfo);
@@ -238,10 +230,9 @@ public class AssetDestAndPendRoundTripTests
         for (int i = motionEndOffset; i < ltOffset; i++)
             Assert.Equal((byte)0, serialized[i]);
 
-        Section_AHDR ahdr = original.BuildAHDR(platform);
-        AssetPEND parsed;
-        using (var reader = new EndianBinaryReader(serialized, endianness))
-            parsed = new AssetPEND(ahdr, reader);
+        AssetRecord record = AssetService.BuildAssetRecord(original, platform);
+        var parsed = Assert.IsType<AssetPEND>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
 
         Assert.Equal((float)original.Lt, (float)parsed.Lt);
         Assert.Equal((float)original.Q1t, (float)parsed.Q1t);
@@ -279,9 +270,9 @@ public class AssetDestAndPendRoundTripTests
         int expectedLength = 0x74 + (game == GameVersion.BFBB ? 4 : 0) + (game >= GameVersion.Incredibles ? 0x0C : 0) + 12;
         Assert.Equal(expectedLength, serialized.Length);
 
-        Section_AHDR ahdr = original.BuildAHDR(platform);
-        using var reader = new EndianBinaryReader(serialized, endianness);
-        var parsed = new AssetPEND(ahdr, reader);
+        AssetRecord record = AssetService.BuildAssetRecord(original, platform);
+        var parsed = Assert.IsType<AssetPEND>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
+        Assert.Equal(ErrorReason.NoError, error.reason);
 
         Assert.Empty(parsed.Links);
         Assert.Equal((float)original.Lt, (float)parsed.Lt);
