@@ -201,18 +201,40 @@ public partial class MainForm
 
     public void DockAssetEditor(InternalEditor editor)
     {
-        if (!editor.CanBeDocked)
+        if (editor == null || editor.IsDisposed || editor.Disposing || !editor.CanBeDocked)
+            return;
+        if (tabControlRight == null || tabControlRight.IsDisposed)
             return;
 
-        if (dockedEditorsCount == 0)
+        foreach (TabPage existingPage in tabControlRight.TabPages)
+        {
+            if (existingPage.Controls.Contains(editor))
+            {
+                editor.IsDocked = true;
+                if (splitContainer2 != null && !splitContainer2.IsDisposed && splitContainer2.Panel2Collapsed)
+                    splitContainer2.Panel2Collapsed = false;
+                if (!editor.Visible)
+                    editor.Visible = true;
+                if (IsDockedBatchUpdating)
+                    pendingBatchSelectedTab = existingPage;
+                else
+                    tabControlRight.SelectedTab = existingPage;
+                return;
+            }
+        }
+
+        if (dockedEditorsCount == 0 && splitContainer2 != null && !splitContainer2.IsDisposed)
             splitContainer2.Panel2Collapsed = false;
 
         if (!rightOpenFirst)
         {
             rightOpenFirst = true;
-            if (dockRightSizeInit > 0)
+            if (dockRightSizeInit > 0 && splitContainer2 != null && !splitContainer2.IsDisposed)
                 TrySetClampedSplitterDistance(splitContainer2, splitContainer2.ClientSize.Width - splitContainer2.SplitterWidth - dockRightSizeInit);
         }
+
+        if (editor.TopLevel)
+            editor.Opacity = 1f;
 
         var page = new TabPage(editor.Text);
 
@@ -222,6 +244,8 @@ public partial class MainForm
         editor.IsDocked = true;
 
         page.Controls.Add(editor);
+        if (!editor.Visible)
+            editor.Visible = true;
         tabControlRight.TabPages.Add(page);
         if (IsDockedBatchUpdating)
             pendingBatchSelectedTab = page;
@@ -236,15 +260,19 @@ public partial class MainForm
         if (tabControl == null || maxDockedEditors < 0)
             return;
 
-        while (tabControl.TabPages.Count > maxDockedEditors)
+        while (true)
         {
             int countBefore = tabControl.TabPages.Count;
-            var pageOld = tabControl.TabPages[0];
-            if (pageOld.Controls.Count == 0 || pageOld.Controls[0] is not Form editorOld)
+            Form editorOld = countBefore > 0 && tabControl.TabPages[0].Controls.Count > 0
+                ? tabControl.TabPages[0].Controls[0] as Form
+                : null;
+
+            if (AssetEditorLifecycleHelper.EvaluateEvictionStep(countBefore, maxDockedEditors, editorOld != null) != DockedEvictionStepAction.EvictOldest)
                 break;
 
-            editorOld.Close();
-            if (tabControl.TabPages.Count >= countBefore)
+            AssetEditorLifecycleHelper.CloseFormProgrammatically(editorOld);
+
+            if (AssetEditorLifecycleHelper.ShouldStopEvictionAfterClose(countBefore, tabControl.TabPages.Count, maxDockedEditors))
                 break;
         }
     }
@@ -322,7 +350,7 @@ public partial class MainForm
                     continue;
                 var editorAsset = editor.GetAsset();
                 if (editorAsset == null || !exceptList.Contains(editorAsset))
-                    editor.Close();
+                    AssetEditorLifecycleHelper.CloseFormProgrammatically(editor);
             }
         }
         finally
@@ -352,7 +380,7 @@ public partial class MainForm
                         (h.LegacyAsset != null && ReferenceEquals(h.LegacyAsset, editor.GetAsset())) ||
                         (h.EvilHopAsset != null && ReferenceEquals(h.EvilHopAsset, editorHost?.EvilHopAsset))));
                 if (!keep)
-                    editor.Close();
+                    AssetEditorLifecycleHelper.CloseFormProgrammatically(editor);
             }
         }
         finally

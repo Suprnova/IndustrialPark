@@ -8,8 +8,89 @@ using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors;
 
+public enum ExistingEditorAction
+{
+    None,
+    Activate,
+    SelectDockedTabAndActivate,
+    Dock,
+    DockAndActivate,
+}
+
+public enum EditorCloseMode
+{
+    None,
+    Close,
+    ForceClose,
+}
+
+public enum DockedEvictionStepAction
+{
+    Stop,
+    EvictOldest,
+}
+
 internal static class AssetEditorLifecycleHelper
 {
+    public static ExistingEditorAction EvaluateExistingEditorAction(
+        bool isDocked,
+        bool canBeDocked,
+        bool forceDock,
+        bool activateExisting,
+        bool hasLiveMainForm)
+    {
+        if (!isDocked && canBeDocked && forceDock && hasLiveMainForm)
+            return activateExisting
+                ? ExistingEditorAction.DockAndActivate
+                : ExistingEditorAction.Dock;
+
+        if (!activateExisting)
+            return ExistingEditorAction.None;
+
+        if (isDocked && hasLiveMainForm)
+            return ExistingEditorAction.SelectDockedTabAndActivate;
+
+        return ExistingEditorAction.Activate;
+    }
+
+    public static EditorCloseMode EvaluateCloseMode(bool isAlive, bool isInternalEditor, bool isProgrammaticClose)
+    {
+        if (!isAlive)
+            return EditorCloseMode.None;
+
+        return isProgrammaticClose && isInternalEditor
+            ? EditorCloseMode.ForceClose
+            : EditorCloseMode.Close;
+    }
+
+    public static void CloseFormProgrammatically(Form form)
+    {
+        bool isAlive = form != null && !form.IsDisposed && !form.Disposing;
+        switch (EvaluateCloseMode(isAlive, form is InternalEditor, isProgrammaticClose: true))
+        {
+            case EditorCloseMode.ForceClose:
+                ((InternalEditor)form).ForceClose();
+                break;
+            case EditorCloseMode.Close:
+                form.Close();
+                break;
+        }
+    }
+
+    public static DockedEvictionStepAction EvaluateEvictionStep(
+        int currentCount,
+        int maxDockedEditors,
+        bool oldestTabHasClosableForm)
+    {
+        if (maxDockedEditors < 0 || currentCount <= maxDockedEditors || !oldestTabHasClosableForm)
+            return DockedEvictionStepAction.Stop;
+
+        return DockedEvictionStepAction.EvictOldest;
+    }
+
+    public static bool ShouldStopEvictionAfterClose(int countBefore, int countAfter, int maxDockedEditors) =>
+        maxDockedEditors < 0 || countAfter <= maxDockedEditors || countAfter >= countBefore;
+
     public static int PruneDead<TEditor>(List<TEditor> editors, Func<TEditor, bool> isAlive)
     {
         ArgumentNullException.ThrowIfNull(editors);
@@ -221,12 +302,29 @@ public class AssetEditorManager
 
         if (AssetEditorLifecycleHelper.FindLive(internalEditors, IsEditorAlive, e => MatchesHost(e, host)) is InternalEditor existing)
         {
-            if (activateExisting)
+            var existingMainForm = Program.MainForm;
+            bool hasLiveMainForm = existingMainForm != null && !existingMainForm.IsDisposed && !existingMainForm.Disposing;
+            switch (AssetEditorLifecycleHelper.EvaluateExistingEditorAction(
+                existing.IsDocked,
+                existing.CanBeDocked,
+                forceDock,
+                activateExisting,
+                hasLiveMainForm))
             {
-                var existingMainForm = Program.MainForm;
-                if (existingMainForm != null && !existingMainForm.IsDisposed && !existingMainForm.Disposing)
+                case ExistingEditorAction.Dock:
+                    existingMainForm.DockAssetEditor(existing);
+                    break;
+                case ExistingEditorAction.DockAndActivate:
+                    existingMainForm.DockAssetEditor(existing);
+                    existing.Activate();
+                    break;
+                case ExistingEditorAction.SelectDockedTabAndActivate:
                     existingMainForm.SelectDockedTab(existing);
-                existing.Activate();
+                    existing.Activate();
+                    break;
+                case ExistingEditorAction.Activate:
+                    existing.Activate();
+                    break;
             }
             return;
         }
@@ -414,13 +512,8 @@ public class AssetEditorManager
         internalEditors.Remove(editor);
     }
 
-    private static void CloseInternalEditor(InternalEditor editor)
-    {
-        if (editor is InternalFlyEditor flyEditor)
-            flyEditor.ForceClose();
-        else
-            editor.Close();
-    }
+    private static void CloseInternalEditor(InternalEditor editor) =>
+        AssetEditorLifecycleHelper.CloseFormProgrammatically(editor);
 
     public void CloseEditor(Asset asset)
     {

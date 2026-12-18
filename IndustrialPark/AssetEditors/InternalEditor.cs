@@ -145,6 +145,14 @@ public abstract class InternalEditor : OwnerFocusForm
 
     protected void RefreshPropertyGridDelegate(bool propertyChanged) => RefreshPropertyGrid();
 
+    internal virtual void ForceClose()
+    {
+        if (IsDisposed || Disposing)
+            return;
+
+        Close();
+    }
+
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         base.OnFormClosing(e);
