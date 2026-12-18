@@ -479,6 +479,415 @@ public class RenderAdapterGeometryBoundsTests
         Assert.Equal(expected, adapter.ShouldDraw(renderer));
     }
 
+    private sealed class StubModelResourceAdapter(uint assetId, RenderWareModelFile modelFile) : IModelResourceAdapter
+    {
+        public uint AssetID => assetId;
+        public object TargetAsset => null;
+        public string FileNameWithoutExtension => null;
+        public Matrix TransformMatrix => Matrix.Identity;
+        public void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected) { }
+        public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => modelFile;
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public void ApplyScale(Vector3 factor) { }
+        public AssetMODL ResolveExportableModl(AssetRenderer renderer) => null;
+    }
+
+    private static RenderWareModelFile CreateQuadModelFile(float xMin, float xMax, float yMin, float yMax, float z)
+    {
+        var model = CreateStub<RenderWareModelFile>();
+        var vertices = new List<Vector3>
+        {
+            new(xMin, yMin, z),
+            new(xMax, yMin, z),
+            new(xMax, yMax, z),
+            new(xMin, yMax, z),
+        };
+        var triangles = new List<PickingTriangle>
+        {
+            new(0, 0, 1, 2),
+            new(0, 0, 2, 3),
+        };
+        model.vertexListG = vertices;
+        model.triangleList = triangles;
+        model.atomicBounds =
+        [
+            RenderWareModelFile.ComputeAtomicBounds(vertices, 0, vertices.Count, 0, triangles.Count)
+        ];
+        return model;
+    }
+
+    private static void AssertBoundingBoxClose(BoundingBox expected, BoundingBox actual, int precision = 4)
+    {
+        Assert.Equal(expected.Minimum.X, actual.Minimum.X, precision);
+        Assert.Equal(expected.Minimum.Y, actual.Minimum.Y, precision);
+        Assert.Equal(expected.Minimum.Z, actual.Minimum.Z, precision);
+        Assert.Equal(expected.Maximum.X, actual.Maximum.X, precision);
+        Assert.Equal(expected.Maximum.Y, actual.Maximum.Y, precision);
+        Assert.Equal(expected.Maximum.Z, actual.Maximum.Z, precision);
+    }
+
+    [Fact]
+    public void DynaInPickup_PrimaryOnlyModel_UsesModelBoundsAndPickingWithoutCubeFallback()
+    {
+        const uint tpikHash = 0x7A010001u;
+        const uint primaryModelId = 0x7A010002u;
+
+        var renderer = CreateHeadlessRenderer();
+        // Quad offset to X in [2, 4], Y in [-1, 1], Z = 0 (disjoint from the 0.5x cube at [-0.25, 0.25])
+        var primaryModel = CreateQuadModelFile(2f, 4f, -1f, 1f, 0f);
+        renderer.Assets.AddModelAdapter(new StubModelResourceAdapter(primaryModelId, primaryModel));
+
+        AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
+        {
+            PickupHash = tpikHash,
+            Model = primaryModelId,
+            PulseModel = 0,
+        };
+
+        try
+        {
+            var pickup = new DynaGObjectInPickup("IN_PICKUP_PRIMARY", new Vector3(1f, 0f, 0f), AssetTemplate.Null)
+            {
+                PickupHash = tpikHash,
+            };
+            var adapter = new DynaInPickupRenderAdapter(pickup);
+            adapter.CalculateTransformation(renderer);
+
+            AssertBoundingBoxClose(
+                new BoundingBox(new Vector3(3f, -1f, 0f), new Vector3(5f, 1f, 0f)),
+                adapter.GetBoundingBox());
+
+            // Hit primary model at world (4, 0, 0) from Z = 10 -> distance 10
+            var primaryHitRay = new Ray(new Vector3(4f, 0f, 10f), new Vector3(0f, 0f, -1f));
+            float? hit = adapter.GetIntersectionPosition(renderer, primaryHitRay);
+            Assert.NotNull(hit);
+            Assert.Equal(10f, hit.Value, precision: 4);
+
+            // Miss primary model while passing directly through the 0.5x cube center at world (1, 0, 0) -> must NOT fall back to cube
+            var cubeCenterRay = new Ray(new Vector3(1f, 0f, 10f), new Vector3(0f, 0f, -1f));
+            Assert.Null(adapter.GetIntersectionPosition(renderer, cubeCenterRay));
+
+            // Invisible pickup cannot be picked
+            pickup.isInvisible = true;
+            Assert.Null(adapter.GetIntersectionPosition(renderer, primaryHitRay));
+        }
+        finally
+        {
+            AssetTPIK.tpikEntries.Remove(tpikHash);
+        }
+    }
+
+    [Fact]
+    public void DynaInPickup_PulseOnlyModel_UsesPulseBoundsAndPickingWithoutCubeFallback()
+    {
+        const uint tpikHash = 0x7A010011u;
+        const uint unresolvedPrimaryId = 0x7A010012u;
+        const uint pulseModelId = 0x7A010013u;
+
+        var renderer = CreateHeadlessRenderer();
+        var pulseModel = CreateQuadModelFile(-5f, -3f, -2f, 2f, 1f);
+        renderer.Assets.AddModelAdapter(new StubModelResourceAdapter(pulseModelId, pulseModel));
+
+        AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
+        {
+            PickupHash = tpikHash,
+            Model = unresolvedPrimaryId,
+            PulseModel = pulseModelId,
+        };
+
+        try
+        {
+            var pickup = new DynaGObjectInPickup("IN_PICKUP_PULSE_ONLY", Vector3.Zero, AssetTemplate.Null)
+            {
+                PickupHash = tpikHash,
+            };
+            var adapter = new DynaInPickupRenderAdapter(pickup);
+            adapter.CalculateTransformation(renderer);
+
+            AssertBoundingBoxClose(
+                new BoundingBox(new Vector3(-5f, -2f, 1f), new Vector3(-3f, 2f, 1f)),
+                adapter.GetBoundingBox());
+
+            // Hit pulse model at (-4, 0, 1) from Z = 10 -> distance 9
+            var pulseHitRay = new Ray(new Vector3(-4f, 0f, 10f), new Vector3(0f, 0f, -1f));
+            float? hit = adapter.GetIntersectionPosition(renderer, pulseHitRay);
+            Assert.NotNull(hit);
+            Assert.Equal(9f, hit.Value, precision: 4);
+
+            // Miss pulse model (passing through 0.5x cube center at origin) -> must NOT fall back to cube
+            var cubeCenterRay = new Ray(new Vector3(0f, 0f, 10f), new Vector3(0f, 0f, -1f));
+            Assert.Null(adapter.GetIntersectionPosition(renderer, cubeCenterRay));
+        }
+        finally
+        {
+            AssetTPIK.tpikEntries.Remove(tpikHash);
+        }
+    }
+
+    [Fact]
+    public void DynaInPickup_DualModels_MergesBoundsAndReturnsClosestIntersection()
+    {
+        const uint tpikHash = 0x7A010021u;
+        const uint primaryModelId = 0x7A010022u;
+        const uint pulseModelId = 0x7A010023u;
+
+        var renderer = CreateHeadlessRenderer();
+        // Primary quad: X in [-1, 1], Y in [-1, 1], Z = 0
+        var primaryModel = CreateQuadModelFile(-1f, 1f, -1f, 1f, 0f);
+        // Pulse quad: wider X in [-1, 4], Y in [-2, 2], Z = 3 (closer to +Z camera)
+        var pulseModel = CreateQuadModelFile(-1f, 4f, -2f, 2f, 3f);
+
+        renderer.Assets.AddModelAdapter(new StubModelResourceAdapter(primaryModelId, primaryModel));
+        renderer.Assets.AddModelAdapter(new StubModelResourceAdapter(pulseModelId, pulseModel));
+
+        AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
+        {
+            PickupHash = tpikHash,
+            Model = primaryModelId,
+            PulseModel = pulseModelId,
+        };
+
+        try
+        {
+            var pickup = new DynaGObjectInPickup("IN_PICKUP_DUAL", Vector3.Zero, AssetTemplate.Null)
+            {
+                PickupHash = tpikHash,
+            };
+            var adapter = new DynaInPickupRenderAdapter(pickup);
+            adapter.CalculateTransformation(renderer);
+
+            // Merged bounds must expand to include PulseModel
+            AssertBoundingBoxClose(
+                new BoundingBox(new Vector3(-1f, -2f, 0f), new Vector3(4f, 2f, 3f)),
+                adapter.GetBoundingBox());
+
+            // Ray hitting only PulseModel at X = 3 -> distance from Z = 10 to Z = 3 is 7
+            var pulseOnlyRay = new Ray(new Vector3(3f, 0f, 10f), new Vector3(0f, 0f, -1f));
+            float? pulseOnlyHit = adapter.GetIntersectionPosition(renderer, pulseOnlyRay);
+            Assert.NotNull(pulseOnlyHit);
+            Assert.Equal(7f, pulseOnlyHit.Value, precision: 4);
+
+            // Ray from +Z hitting both models at (0, 0): PulseModel (Z=3, dist=7) is closer than Primary (Z=0, dist=10)
+            var bothFromPosZ = new Ray(new Vector3(0f, 0f, 10f), new Vector3(0f, 0f, -1f));
+            float? closerPulseHit = adapter.GetIntersectionPosition(renderer, bothFromPosZ);
+            Assert.NotNull(closerPulseHit);
+            Assert.Equal(7f, closerPulseHit.Value, precision: 4);
+
+            // Ray from -Z hitting both models at (0, 0): Primary (Z=0, dist=10) is closer than PulseModel (Z=3, dist=13)
+            var bothFromNegZ = new Ray(new Vector3(0f, 0f, -10f), new Vector3(0f, 0f, 1f));
+            float? closerPrimaryHit = adapter.GetIntersectionPosition(renderer, bothFromNegZ);
+            Assert.NotNull(closerPrimaryHit);
+            Assert.Equal(10f, closerPrimaryHit.Value, precision: 4);
+
+            // Ray inside merged bounds? Outside both quads -> null
+            var missRay = new Ray(new Vector3(10f, 0f, 10f), new Vector3(0f, 0f, -1f));
+            Assert.Null(adapter.GetIntersectionPosition(renderer, missRay));
+        }
+        finally
+        {
+            AssetTPIK.tpikEntries.Remove(tpikHash);
+        }
+    }
+
+    [Fact]
+    public void DynaInPickup_NeitherModelResolves_FallsBackToHalfScaleCubeForBoundsAndPicking()
+    {
+        const uint tpikHash = 0x7A010031u;
+
+        var renderer = CreateHeadlessRenderer();
+        AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
+        {
+            PickupHash = tpikHash,
+            Model = 0x7A010032u,      // unresolved
+            PulseModel = 0x7A010033u, // unresolved
+        };
+
+        try
+        {
+            var pickup = new DynaGObjectInPickup("IN_PICKUP_FALLBACK", Vector3.Zero, AssetTemplate.Null)
+            {
+                PickupHash = tpikHash,
+            };
+            var adapter = new DynaInPickupRenderAdapter(pickup);
+            adapter.CalculateTransformation(renderer);
+
+            // 0.5x unit cube spans [-0.25, 0.25]^3
+            AssertBoundingBoxClose(
+                new BoundingBox(new Vector3(-0.25f, -0.25f, -0.25f), new Vector3(0.25f, 0.25f, 0.25f)),
+                adapter.GetBoundingBox());
+
+            // Ray along -Z from (0, 0, 5) hits front face at Z = 0.25 -> distance 4.75
+            var hitRay = new Ray(new Vector3(0f, 0f, 5f), new Vector3(0f, 0f, -1f));
+            float? hit = adapter.GetIntersectionPosition(renderer, hitRay);
+            Assert.NotNull(hit);
+            Assert.Equal(4.75f, hit.Value, precision: 4);
+
+            // Ray outside 0.5x cube (at X = 0.4, inside a 1.0x cube) misses
+            var missRay = new Ray(new Vector3(0.4f, 0f, 5f), new Vector3(0f, 0f, -1f));
+            Assert.Null(adapter.GetIntersectionPosition(renderer, missRay));
+        }
+        finally
+        {
+            AssetTPIK.tpikEntries.Remove(tpikHash);
+        }
+    }
+
+    [Fact]
+    public void DynaInPickup_ResolvedModelWithEmptyOrNullVertices_DoesNotPolluteBoundsOrFallBackToCube()
+    {
+        const uint tpikHash = 0x7A010041u;
+        const uint emptyPrimaryId = 0x7A010042u;
+        const uint pulseModelId = 0x7A010043u;
+
+        var renderer = CreateHeadlessRenderer();
+        var emptyModel = CreateStub<RenderWareModelFile>();
+        emptyModel.vertexListG = [];
+        var pulseModel = CreateQuadModelFile(5f, 7f, 5f, 7f, 2f);
+
+        renderer.Assets.AddModelAdapter(new StubModelResourceAdapter(emptyPrimaryId, emptyModel));
+        renderer.Assets.AddModelAdapter(new StubModelResourceAdapter(pulseModelId, pulseModel));
+
+        AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
+        {
+            PickupHash = tpikHash,
+            Model = emptyPrimaryId,
+            PulseModel = pulseModelId,
+        };
+
+        try
+        {
+            var pickup = new DynaGObjectInPickup("IN_PICKUP_EMPTY_VERT", Vector3.Zero, AssetTemplate.Null)
+            {
+                PickupHash = tpikHash,
+            };
+            var adapter = new DynaInPickupRenderAdapter(pickup);
+            adapter.CalculateTransformation(renderer);
+
+            // Bounds must equal pulseModel alone, NOT merged with (0,0,0)
+            AssertBoundingBoxClose(
+                new BoundingBox(new Vector3(5f, 5f, 2f), new Vector3(7f, 7f, 2f)),
+                adapter.GetBoundingBox());
+
+            // When only the empty-vertex model resolves, do not fall back to the 0.5x cube
+            AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
+            {
+                PickupHash = tpikHash,
+                Model = emptyPrimaryId,
+                PulseModel = 0,
+            };
+            adapter.CalculateTransformation(renderer);
+            AssertBoundingBoxClose(new BoundingBox(), adapter.GetBoundingBox());
+            var cubeCenterRay = new Ray(new Vector3(0f, 0f, 5f), new Vector3(0f, 0f, -1f));
+            Assert.Null(adapter.GetIntersectionPosition(renderer, cubeCenterRay));
+        }
+        finally
+        {
+            AssetTPIK.tpikEntries.Remove(tpikHash);
+        }
+    }
+
+    [Fact]
+    public void DynaInPickup_ShouldDraw_LodUsesMaxDistanceAcrossResolvedModelsAndGuardsZeroOrUnresolvedPulse()
+    {
+        const uint tpikHash = 0x7A010051u;
+        const uint primaryModelId = 0x7A010052u;
+        const uint pulseModelId = 0x7A010053u;
+        const uint unresolvedPulseId = 0x7A010054u;
+
+        var renderer = CreateHeadlessRenderer(frustum: new BoundingFrustum(Matrix.OrthoLH(2000f, 2000f, -2000f, 2000f)));
+        renderer.Camera = new SharpCamera();
+        renderer.SceneState.RenderBasedOnLodt = true;
+
+        var primaryModel = CreateQuadModelFile(-1f, 1f, -1f, 1f, 0f);
+        var pulseModel = CreateQuadModelFile(-1f, 1f, -1f, 1f, 0f);
+        renderer.Assets.AddModelAdapter(new StubModelResourceAdapter(primaryModelId, primaryModel));
+        renderer.Assets.AddModelAdapter(new StubModelResourceAdapter(pulseModelId, pulseModel));
+
+        renderer.SceneState.SetLodMaxDistance(primaryModelId, 50f);
+        renderer.SceneState.SetLodMaxDistance(pulseModelId, 120f);
+
+        var pickup = new DynaGObjectInPickup("IN_PICKUP_LOD", Vector3.Zero, AssetTemplate.Null)
+        {
+            PickupHash = tpikHash,
+        };
+        var adapter = new DynaInPickupRenderAdapter(pickup);
+
+        try
+        {
+            // 1. Primary resolved (50f), PulseModel == 0 -> must NOT inflate to DefaultLODTDistance (500f)
+            AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
+            {
+                PickupHash = tpikHash,
+                Model = primaryModelId,
+                PulseModel = 0,
+            };
+            adapter.CalculateTransformation(renderer);
+
+            renderer.Camera.SetPosition(new Vector3(0f, 0f, 40f));
+            Assert.True(adapter.ShouldDraw(renderer));
+            renderer.Camera.SetPosition(new Vector3(0f, 0f, 60f));
+            Assert.False(adapter.ShouldDraw(renderer));
+
+            // 2. Primary resolved (50f), PulseModel non-zero but unresolved -> must NOT inflate to DefaultLODTDistance
+            AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
+            {
+                PickupHash = tpikHash,
+                Model = primaryModelId,
+                PulseModel = unresolvedPulseId,
+            };
+            adapter.CalculateTransformation(renderer);
+
+            renderer.Camera.SetPosition(new Vector3(0f, 0f, 60f));
+            Assert.False(adapter.ShouldDraw(renderer));
+
+            // 3. Both resolved (primary=50f, pulse=120f) -> max is 120f
+            AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
+            {
+                PickupHash = tpikHash,
+                Model = primaryModelId,
+                PulseModel = pulseModelId,
+            };
+            adapter.CalculateTransformation(renderer);
+
+            renderer.Camera.SetPosition(new Vector3(0f, 0f, 100f));
+            Assert.True(adapter.ShouldDraw(renderer));
+            renderer.Camera.SetPosition(new Vector3(0f, 0f, 130f));
+            Assert.False(adapter.ShouldDraw(renderer));
+
+            // 4. Primary unresolved, Pulse resolved (120f) -> uses pulse distance (120f)
+            AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
+            {
+                PickupHash = tpikHash,
+                Model = unresolvedPulseId,
+                PulseModel = pulseModelId,
+            };
+            adapter.CalculateTransformation(renderer);
+
+            renderer.Camera.SetPosition(new Vector3(0f, 0f, 110f));
+            Assert.True(adapter.ShouldDraw(renderer));
+            renderer.Camera.SetPosition(new Vector3(0f, 0f, 130f));
+            Assert.False(adapter.ShouldDraw(renderer));
+
+            // 5. Neither resolved -> falls back to DefaultLODTDistance
+            AssetTPIK.tpikEntries[tpikHash] = new EntryTPIK
+            {
+                PickupHash = tpikHash,
+                Model = unresolvedPulseId,
+                PulseModel = 0,
+            };
+            adapter.CalculateTransformation(renderer);
+
+            renderer.Camera.SetPosition(new Vector3(0f, 0f, SharpRenderer.DefaultLODTDistance - 10f));
+            Assert.True(adapter.ShouldDraw(renderer));
+            renderer.Camera.SetPosition(new Vector3(0f, 0f, SharpRenderer.DefaultLODTDistance + 10f));
+            Assert.False(adapter.ShouldDraw(renderer));
+        }
+        finally
+        {
+            AssetTPIK.tpikEntries.Remove(tpikHash);
+        }
+    }
+
     // 5. DynaPointer & DynaSpringBoard shape parity + WidgetMeshRenderer selection-color precedence
 
     [Fact]

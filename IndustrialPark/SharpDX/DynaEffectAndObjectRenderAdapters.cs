@@ -1,6 +1,7 @@
 using IndustrialPark.Assets;
 using RenderWareFile;
 using SharpDX;
+using System;
 using System.Collections.Generic;
 
 namespace IndustrialPark;
@@ -175,13 +176,43 @@ public sealed class DynaInPickupRenderAdapter : RenderableDynaRenderAdapter
         this.inPickup = inPickup;
     }
 
+    private static RenderWareModelFile ResolveModel(SharpRenderer renderer, uint modelId) =>
+        modelId != 0 ? renderer?.Assets?.GetModelFromRenderingDictionary(modelId) : null;
+
     public override void CalculateTransformation(SharpRenderer renderer)
     {
         world = Matrix.Translation(inPickup.PositionX, inPickup.PositionY, inPickup.PositionZ);
-        var model = AssetTPIK.tpikEntries.TryGetValue(inPickup.PickupHash, out var tpikEntry)
-            ? renderer?.Assets?.GetModelFromRenderingDictionary(tpikEntry.Model)
-            : null;
-        boundingBox = RenderGeometryMath.CreateBoundingBox(model?.vertexListG ?? renderer?.cubeVertices, world, model != null ? 1f : 0.5f);
+
+        RenderWareModelFile primaryModel = null;
+        RenderWareModelFile pulseModel = null;
+        if (AssetTPIK.tpikEntries.TryGetValue(inPickup.PickupHash, out var tpikEntry))
+        {
+            primaryModel = ResolveModel(renderer, tpikEntry.Model);
+            pulseModel = ResolveModel(renderer, tpikEntry.PulseModel);
+        }
+
+        if (primaryModel == null && pulseModel == null)
+        {
+            boundingBox = RenderGeometryMath.CreateBoundingBox(renderer?.cubeVertices, world, 0.5f);
+            return;
+        }
+
+        bool hasBounds = false;
+        BoundingBox merged = new BoundingBox();
+
+        if (primaryModel?.vertexListG is { Count: > 0 } primaryVertices)
+        {
+            merged = RenderGeometryMath.CreateBoundingBox(primaryVertices, world, 1f);
+            hasBounds = true;
+        }
+
+        if (pulseModel?.vertexListG is { Count: > 0 } pulseVertices)
+        {
+            BoundingBox pulseBox = RenderGeometryMath.CreateBoundingBox(pulseVertices, world, 1f);
+            merged = hasBounds ? BoundingBox.Merge(merged, pulseBox) : pulseBox;
+        }
+
+        boundingBox = merged;
     }
 
     public override bool ShouldDraw(SharpRenderer renderer)
@@ -194,18 +225,86 @@ public sealed class DynaInPickupRenderAdapter : RenderableDynaRenderAdapter
             return false;
         if (renderer?.SceneState?.RenderBasedOnLodt ?? false)
         {
+            float maxDistance = SharpRenderer.DefaultLODTDistance;
             if (AssetTPIK.tpikEntries.TryGetValue(inPickup.PickupHash, out var tpikEntry))
             {
-                if (GetDistanceFrom(renderer.Camera.Position) > renderer.SceneState.GetMaxDistance(tpikEntry.Model))
-                    return false;
+                bool hasResolvedModel = false;
+                float resolvedMaxDistance = 0f;
+
+                if (ResolveModel(renderer, tpikEntry.Model) != null)
+                {
+                    resolvedMaxDistance = renderer.SceneState.GetMaxDistance(tpikEntry.Model);
+                    hasResolvedModel = true;
+                }
+
+                if (ResolveModel(renderer, tpikEntry.PulseModel) != null)
+                {
+                    float pulseDistance = renderer.SceneState.GetMaxDistance(tpikEntry.PulseModel);
+                    resolvedMaxDistance = hasResolvedModel
+                        ? MathF.Max(resolvedMaxDistance, pulseDistance)
+                        : pulseDistance;
+                    hasResolvedModel = true;
+                }
+
+                if (hasResolvedModel)
+                    maxDistance = resolvedMaxDistance;
             }
-            else if (GetDistanceFrom(renderer.Camera.Position) > SharpRenderer.DefaultLODTDistance)
-            {
+
+            if (GetDistanceFrom(renderer.Camera.Position) > maxDistance)
                 return false;
-            }
         }
 
         return renderer.frustum.Intersects(ref boundingBox);
+    }
+
+    public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
+    {
+        if (!ShouldDraw(renderer) || !ray.Intersects(ref boundingBox))
+            return null;
+
+        RenderWareModelFile primaryModel = null;
+        RenderWareModelFile pulseModel = null;
+        if (AssetTPIK.tpikEntries.TryGetValue(inPickup.PickupHash, out var tpikEntry))
+        {
+            primaryModel = ResolveModel(renderer, tpikEntry.Model);
+            pulseModel = ResolveModel(renderer, tpikEntry.PulseModel);
+        }
+
+        if (primaryModel == null && pulseModel == null)
+        {
+            return RenderGeometryMath.TriangleIntersection(
+                ray,
+                GetTriangleSource(renderer),
+                GetVertexSource(renderer),
+                Matrix.Scaling(WidgetScale) * world);
+        }
+
+        float? closestHit = null;
+
+        if (primaryModel != null)
+        {
+            closestHit = PickingMath.RaycastTransformedAtomics(
+                ray,
+                world,
+                primaryModel.vertexListG,
+                primaryModel.triangleList,
+                primaryModel.atomicBounds);
+        }
+
+        if (pulseModel != null && !ReferenceEquals(pulseModel, primaryModel))
+        {
+            float? pulseHit = PickingMath.RaycastTransformedAtomics(
+                ray,
+                world,
+                pulseModel.vertexListG,
+                pulseModel.triangleList,
+                pulseModel.atomicBounds);
+
+            if (pulseHit.HasValue && (!closestHit.HasValue || pulseHit.Value < closestHit.Value))
+                closestHit = pulseHit;
+        }
+
+        return closestHit;
     }
 
     public override void Draw(SharpRenderer renderer)
