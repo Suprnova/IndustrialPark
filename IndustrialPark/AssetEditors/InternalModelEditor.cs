@@ -13,7 +13,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using static IndustrialPark.Models.Assimp_IO;
-using static IndustrialPark.Models.BSP_IO;
 
 namespace IndustrialPark.ArchiveEditors
 {

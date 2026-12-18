@@ -1,4 +1,4 @@
-﻿using RenderWareFile;
+using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
 using System.Collections.Generic;
@@ -11,29 +11,65 @@ public static class BSP_IO
 {
     public static void ConvertBSPtoOBJ(string fileName, RWSection[] bspFile, bool flipUVs)
     {
-        int totalVertexIndices = 1;
-
         string materialLibrary = Path.ChangeExtension(fileName, "MTL");
         string fileNameWithoutExtension = Path.GetFileNameWithoutExtension(fileName);
 
-        StreamWriter OBJWriter = new StreamWriter(Path.ChangeExtension(fileName, "OBJ"), false);
+        using StreamWriter objWriter = new StreamWriter(Path.ChangeExtension(fileName, "OBJ"), false);
+        WriteBSPtoOBJ(
+            objWriter,
+            fileNameWithoutExtension,
+            Path.GetFileName(materialLibrary),
+            bspFile,
+            flipUVs,
+            materialList => WriteMaterialLib(materialList, materialLibrary));
+    }
 
+    internal static void WriteBSPtoOBJ(
+        TextWriter objWriter,
+        TextWriter mtlWriter,
+        string objectName,
+        string materialLibraryFileName,
+        RWSection[] bspFile,
+        bool flipUVs)
+    {
+        WriteBSPtoOBJ(
+            objWriter,
+            objectName,
+            materialLibraryFileName,
+            bspFile,
+            flipUVs,
+            materialList =>
+            {
+                if (mtlWriter != null)
+                    WriteMaterialLib(materialList, mtlWriter);
+            });
+    }
+
+    private static void WriteBSPtoOBJ(
+        TextWriter objWriter,
+        string objectName,
+        string materialLibraryFileName,
+        RWSection[] bspFile,
+        bool flipUVs,
+        Action<MaterialList_0008> writeMaterialLib)
+    {
+        int totalVertexIndices = 1;
         List<Triangle> triangleList = new List<Triangle>();
 
         foreach (RWSection rw in bspFile)
         {
             if (rw is World_000B w)
             {
-                OBJWriter.WriteLine("# Exported by Heroes Power Plant");
-                OBJWriter.WriteLine("mtllib " + Path.GetFileName(materialLibrary));
-                OBJWriter.WriteLine();
-                if (w.firstWorldChunk.sectionIdentifier == Section.AtomicSector)
+                objWriter.WriteLine("# Exported by Heroes Power Plant");
+                objWriter.WriteLine("mtllib " + materialLibraryFileName);
+                objWriter.WriteLine();
+                if (w.firstWorldChunk?.sectionIdentifier == Section.AtomicSector)
                 {
-                    GetAtomicTriangleList(OBJWriter, (AtomicSector_0009)w.firstWorldChunk, ref triangleList, ref totalVertexIndices, flipUVs);
+                    GetAtomicTriangleList(objWriter, (AtomicSector_0009)w.firstWorldChunk, ref triangleList, ref totalVertexIndices, flipUVs);
                 }
-                else if (w.firstWorldChunk.sectionIdentifier == Section.PlaneSector)
+                else if (w.firstWorldChunk?.sectionIdentifier == Section.PlaneSector)
                 {
-                    GetPlaneTriangleList(OBJWriter, (PlaneSector_000A)w.firstWorldChunk, ref triangleList, ref totalVertexIndices, flipUVs);
+                    GetPlaneTriangleList(objWriter, (PlaneSector_000A)w.firstWorldChunk, ref triangleList, ref totalVertexIndices, flipUVs);
                 }
 
                 for (int i = 0; i < w.materialList.materialList.Length; i++)
@@ -42,81 +78,78 @@ public static class BSP_IO
                     if (w.materialList.materialList[i].materialStruct.isTextured != 0)
                         materialName = w.materialList.materialList[i].texture.diffuseTextureName.stringString;
 
-                    OBJWriter.WriteLine("g " + fileNameWithoutExtension + "_" + materialName);
-                    OBJWriter.WriteLine("usemtl " + materialName + "_m");
+                    objWriter.WriteLine("g " + objectName + "_" + materialName);
+                    objWriter.WriteLine("usemtl " + materialName + "_m");
 
                     foreach (Triangle j in triangleList)
                         if (j.materialIndex == i)
-                            OBJWriter.WriteLine("f "
+                            objWriter.WriteLine("f "
                                 + j.vertex1.ToString() + "/" + j.vertex1.ToString() + "/" + j.vertex1.ToString() + " "
                                 + j.vertex2.ToString() + "/" + j.vertex2.ToString() + "/" + j.vertex2.ToString() + " "
                                 + j.vertex3.ToString() + "/" + j.vertex3.ToString() + "/" + j.vertex3.ToString());
 
-                    OBJWriter.WriteLine();
+                    objWriter.WriteLine();
                 }
 
-                WriteMaterialLib(w.materialList, materialLibrary);
+                writeMaterialLib(w.materialList);
             }
         }
-
-
-        OBJWriter.Close();
     }
 
-    private static void GetPlaneTriangleList(StreamWriter OBJWriter, PlaneSector_000A planeSection, ref List<Triangle> triangleList, ref int totalVertexIndices, bool flipUVs)
+    private static void GetPlaneTriangleList(TextWriter objWriter, PlaneSector_000A planeSection, ref List<Triangle> triangleList, ref int totalVertexIndices, bool flipUVs)
     {
         if (planeSection.leftSection is AtomicSector_0009 a1)
         {
-            GetAtomicTriangleList(OBJWriter, a1, ref triangleList, ref totalVertexIndices, flipUVs);
+            GetAtomicTriangleList(objWriter, a1, ref triangleList, ref totalVertexIndices, flipUVs);
         }
         else if (planeSection.leftSection is PlaneSector_000A p1)
         {
-            GetPlaneTriangleList(OBJWriter, p1, ref triangleList, ref totalVertexIndices, flipUVs);
+            GetPlaneTriangleList(objWriter, p1, ref triangleList, ref totalVertexIndices, flipUVs);
         }
 
         if (planeSection.rightSection is AtomicSector_0009 a2)
         {
-            GetAtomicTriangleList(OBJWriter, a2, ref triangleList, ref totalVertexIndices, flipUVs);
+            GetAtomicTriangleList(objWriter, a2, ref triangleList, ref totalVertexIndices, flipUVs);
         }
         else if (planeSection.rightSection is PlaneSector_000A p2)
         {
-            GetPlaneTriangleList(OBJWriter, p2, ref triangleList, ref totalVertexIndices, flipUVs);
+            GetPlaneTriangleList(objWriter, p2, ref triangleList, ref totalVertexIndices, flipUVs);
         }
     }
 
-    private static void GetAtomicTriangleList(StreamWriter OBJWriter, AtomicSector_0009 AtomicSector, ref List<Triangle> triangleList, ref int totalVertexIndices, bool flipUVs)
+    private static void GetAtomicTriangleList(TextWriter objWriter, AtomicSector_0009 AtomicSector, ref List<Triangle> triangleList, ref int totalVertexIndices, bool flipUVs)
     {
         if (AtomicSector.atomicSectorStruct.isNativeData)
         {
-            GetNativeTriangleList(OBJWriter, AtomicSector.atomicSectorExtension, null, ref triangleList, ref totalVertexIndices, flipUVs);
+            GetNativeTriangleList(objWriter, AtomicSector.atomicSectorExtension, ref triangleList, ref totalVertexIndices, flipUVs);
             return;
         }
 
         //Write vertex list to obj
         if (AtomicSector.atomicSectorStruct.vertexArray != null)
             foreach (Vertex3 i in AtomicSector.atomicSectorStruct.vertexArray)
-                OBJWriter.WriteLine("v " + i.X.ToString() + " " + i.Y.ToString() + " " + i.Z.ToString());
+                objWriter.WriteLine("v " + i.X.ToString() + " " + i.Y.ToString() + " " + i.Z.ToString());
 
-        OBJWriter.WriteLine();
+        objWriter.WriteLine();
 
         //Write uv list to obj
         if (AtomicSector.atomicSectorStruct.uvArray != null)
         {
             if (flipUVs)
                 foreach (Vertex2 i in AtomicSector.atomicSectorStruct.uvArray)
-                    OBJWriter.WriteLine("vt " + i.X.ToString() + " " + (-i.Y).ToString());
+                    objWriter.WriteLine("vt " + i.X.ToString() + " " + (-i.Y).ToString());
             else
                 foreach (Vertex2 i in AtomicSector.atomicSectorStruct.uvArray)
-                    OBJWriter.WriteLine("vt " + i.X.ToString() + " " + i.Y.ToString());
+                    objWriter.WriteLine("vt " + i.X.ToString() + " " + i.Y.ToString());
         }
-        OBJWriter.WriteLine();
+        objWriter.WriteLine();
 
         // Write vcolors to obj
         if (AtomicSector.atomicSectorStruct.colorArray != null)
             foreach (Color i in AtomicSector.atomicSectorStruct.colorArray)
-                OBJWriter.WriteLine("vc " + i.R.ToString() + " " + i.G.ToString() + " " + i.B.ToString() + " " + i.A.ToString());
+                objWriter.WriteLine("vc " + i.R.ToString() + " " + i.G.ToString() + " " + i.B.ToString() + " " + i.A.ToString());
 
-        OBJWriter.WriteLine();
+        objWriter.WriteLine();
 
         if (AtomicSector.atomicSectorStruct.triangleArray != null)
         {
@@ -136,25 +169,28 @@ public static class BSP_IO
             totalVertexIndices += AtomicSector.atomicSectorStruct.vertexArray.Count();
     }
 
-    private static void GetNativeTriangleList(StreamWriter objWriter, Extension_0003 extension, List<string> materialList, ref List<Triangle> triangleList, ref int totalVertexIndices, bool flipUVs)
+    private static void GetNativeTriangleList(TextWriter objWriter, Extension_0003 extension, ref List<Triangle> triangleList, ref int totalVertexIndices, bool flipUVs)
     {
         NativeDataGC n = null;
 
-        foreach (RWSection rw in extension.extensionSectionList)
+        if (extension?.extensionSectionList != null)
         {
-            if (rw is BinMeshPLG_050E binmesh)
+            foreach (RWSection rw in extension.extensionSectionList)
             {
-                if (binmesh.numMeshes == 0)
-                    return;
-            }
-            if (rw is NativeDataPLG_0510 native)
-            {
-                n = native.nativeDataStruct.nativeData;
+                if (rw is BinMeshPLG_050E binmesh)
+                {
+                    if (binmesh.numMeshes == 0)
+                        return;
+                }
+                if (rw is NativeDataPLG_0510 native)
+                {
+                    n = native.nativeDataStruct?.nativeData;
+                }
             }
         }
 
         if (n == null)
-            throw new Exception();
+            throw new InvalidDataException("Native atomic sector is missing NativeDataPLG_0510 GameCube native data.");
 
         List<Vertex3> vertexList_init = new List<Vertex3>();
         List<Vertex3> normalList_init = new List<Vertex3>();
@@ -221,9 +257,6 @@ public static class BSP_IO
                     }
                 }
 
-                if (materialList != null)
-                    triangleList.Clear();
-
                 bool control = true;
 
                 for (int i = 2; i < vertexList_final.Count(); i++)
@@ -259,7 +292,7 @@ public static class BSP_IO
 
                 //Write normal list to obj
                 foreach (Vertex3 i in normalList_final)
-                    objWriter.WriteLine("v " + i.X.ToString() + " " + i.Y.ToString() + " " + i.Z.ToString());
+                    objWriter.WriteLine("vn " + i.X.ToString() + " " + i.Y.ToString() + " " + i.Z.ToString());
 
                 objWriter.WriteLine();
 
@@ -283,37 +316,19 @@ public static class BSP_IO
                 objWriter.WriteLine();
 
                 totalVertexIndices += vertexList_final.Count();
-
-                if (materialList == null)
-                    return;
-
-                for (int i = 0; i < materialList.Count; i++)
-                {
-                    if (!string.IsNullOrEmpty(lastMaterial) && lastMaterial != materialList[i])
-                    {
-                        objWriter.WriteLine("g obj_" + materialList[i]);
-                        objWriter.WriteLine("usemtl " + materialList[i] + "_m");
-                    }
-
-                    foreach (Triangle j in triangleList)
-                        if (j.materialIndex == i)
-                            objWriter.WriteLine("f "
-                                + j.vertex1.ToString() + "/" + j.vertex1.ToString() + "/" + j.vertex1.ToString() + " "
-                                + j.vertex2.ToString() + "/" + j.vertex2.ToString() + "/" + j.vertex2.ToString() + " "
-                                + j.vertex3.ToString() + "/" + j.vertex3.ToString() + "/" + j.vertex3.ToString());
-
-                    objWriter.WriteLine();
-
-                    lastMaterial = materialList[i];
-                }
             }
         }
     }
 
     private static void WriteMaterialLib(MaterialList_0008 materialList, string materialLibrary)
     {
-        StreamWriter MTLWriter = new StreamWriter(materialLibrary, false);
-        MTLWriter.WriteLine("# Exported by Industrial Park");
+        using StreamWriter mtlWriter = new StreamWriter(materialLibrary, false);
+        WriteMaterialLib(materialList, mtlWriter);
+    }
+
+    internal static void WriteMaterialLib(MaterialList_0008 materialList, TextWriter mtlWriter)
+    {
+        mtlWriter.WriteLine("# Exported by Industrial Park");
 
         for (int i = 0; i < materialList.materialList.Length; i++)
         {
@@ -321,204 +336,15 @@ public static class BSP_IO
             if (materialList.materialList[i].materialStruct.isTextured != 0)
                 materialName = materialList.materialList[i].texture.diffuseTextureName.stringString;
 
-            MTLWriter.WriteLine("newmtl " + materialName + "_m");
-            MTLWriter.WriteLine("Ka 0.2 0.2 0.2");
-            MTLWriter.WriteLine("Kd 0.8 0.8 0.8");
-            MTLWriter.WriteLine("Ks 0 0 0");
-            MTLWriter.WriteLine("Ns 10");
-            MTLWriter.WriteLine("d 1.0");
-            MTLWriter.WriteLine("illum 4");
-            MTLWriter.WriteLine("map_Kd " + materialName + ".png");
-            MTLWriter.WriteLine();
+            mtlWriter.WriteLine("newmtl " + materialName + "_m");
+            mtlWriter.WriteLine("Ka 0.2 0.2 0.2");
+            mtlWriter.WriteLine("Kd 0.8 0.8 0.8");
+            mtlWriter.WriteLine("Ks 0 0 0");
+            mtlWriter.WriteLine("Ns 10");
+            mtlWriter.WriteLine("d 1.0");
+            mtlWriter.WriteLine("illum 4");
+            mtlWriter.WriteLine("map_Kd " + materialName + ".png");
+            mtlWriter.WriteLine();
         }
-
-        MTLWriter.Close();
-    }
-
-    private static string lastMaterial;
-
-    public static void ConvertDFFtoOBJ(string fileName, RWSection[] dffFile, bool flipUVs)
-    {
-        lastMaterial = "";
-        int totalVertexIndices = 1;
-
-        string materialLibrary = Path.ChangeExtension(fileName, "MTL");
-        int untexturedMaterials = 0;
-        List<Triangle> triangleList = new List<Triangle>();
-
-        StreamWriter writer = new StreamWriter((Path.ChangeExtension(fileName, "obj")), false);
-        writer.WriteLine("# Exported by Industrial Park");
-        writer.WriteLine("mtllib " + Path.GetFileName(materialLibrary));
-        writer.WriteLine();
-
-        foreach (RWSection rw in dffFile)
-        {
-            if (rw is Clump_0010 w)
-            {
-                foreach (Geometry_000F rw2 in w.geometryList.geometryList)
-                {
-                    ExportGeometryToOBJ(writer, rw2, ref triangleList, ref totalVertexIndices, ref untexturedMaterials, flipUVs);
-                }
-            }
-        }
-
-        writer.Close();
-
-        StreamWriter MTLWriter = new StreamWriter(materialLibrary, false);
-        MTLWriter.WriteLine("# Exported by Industrial Park");
-        MTLWriter.WriteLine();
-
-        foreach (RWSection rw in dffFile)
-        {
-            if (rw is Clump_0010 w)
-            {
-                foreach (Geometry_000F rw2 in w.geometryList.geometryList)
-                {
-                    WriteMaterialLib(rw2, MTLWriter, ref untexturedMaterials);
-                }
-            }
-        }
-
-        MTLWriter.Close();
-    }
-
-    private static void ExportGeometryToOBJ(StreamWriter writer, Geometry_000F g, ref List<Triangle> triangleList, ref int totalVertexIndices, ref int untexturedMaterials, bool flipUVs)
-    {
-        List<string> materialList = new List<string>();
-        foreach (Material_0007 m in g.materialList.materialList)
-        {
-            if (m.texture != null)
-            {
-                string textureName = m.texture.diffuseTextureName.stringString;
-                //if (!MaterialList.Contains(textureName))
-                materialList.Add(textureName);
-            }
-            else
-                materialList.Add("default");
-        }
-
-        GeometryStruct_0001 gs = g.geometryStruct;
-
-        if ((gs.geometryFlags & GeometryFlags.rpGEOMETRYNATIVE) != 0)
-        {
-            GetNativeTriangleList(writer, g.geometryExtension, materialList, ref triangleList, ref totalVertexIndices, flipUVs);
-            return;
-        }
-
-        if (g.materialList.materialList[0].materialStruct.isTextured != 0)
-        {
-            string mn = g.materialList.materialList[0].texture.diffuseTextureName.stringString;
-
-            if (string.IsNullOrEmpty(lastMaterial) || lastMaterial != mn)
-            {
-                writer.WriteLine("g obj_" + mn);
-                writer.WriteLine("usemtl " + mn + "_m");
-            }
-
-            lastMaterial = mn;
-        }
-        else
-        {
-            writer.WriteLine("g obj_default_" + untexturedMaterials.ToString());
-            writer.WriteLine("usemtl default_" + untexturedMaterials.ToString() + "_m");
-            untexturedMaterials++;
-        }
-        writer.WriteLine();
-
-        foreach (MorphTarget m in gs.morphTargets)
-        {
-            if (m.hasVertices != 0)
-            {
-                foreach (Vertex3 v in m.vertices)
-                    writer.WriteLine("v " + v.X.ToString() + " " + v.Y.ToString() + " " + v.Z.ToString());
-                writer.WriteLine();
-            }
-
-            if (m.hasNormals != 0)
-            {
-                foreach (Vertex3 vn in m.normals)
-                    writer.WriteLine("vn " + vn.X.ToString() + " " + vn.Y.ToString() + " " + vn.Z.ToString());
-                writer.WriteLine();
-            }
-
-            if ((gs.geometryFlags & GeometryFlags.rpGEOMETRYPRELIT) != 0)
-            {
-                foreach (Color c in gs.vertexColors)
-                    writer.WriteLine("vc " + c.R.ToString() + " " + c.G.ToString() + " " + c.B.ToString() + " " + c.A.ToString());
-                writer.WriteLine();
-            }
-
-            if ((gs.geometryFlags & GeometryFlags.rpGEOMETRYTEXTURED) != 0)
-            {
-                foreach (Vertex2 tc in gs.textCoords)
-                    writer.WriteLine("vt " + tc.X.ToString() + " " + tc.Y.ToString());
-                writer.WriteLine();
-            }
-
-            foreach (RenderWareFile.Triangle t in gs.triangles)
-            {
-                List<char> v1 = new List<char>(8);
-                List<char> v2 = new List<char>(8);
-                List<char> v3 = new List<char>(8);
-
-                int n1 = t.vertex1 + totalVertexIndices;
-                int n2 = t.vertex2 + totalVertexIndices;
-                int n3 = t.vertex3 + totalVertexIndices;
-
-                if (m.hasVertices != 0)
-                {
-                    v1.AddRange(n1.ToString());
-                    v2.AddRange(n2.ToString());
-                    v3.AddRange(n3.ToString());
-                }
-                if (((gs.geometryFlags & GeometryFlags.rpGEOMETRYTEXTURED) != 0) & (m.hasNormals != 0))
-                {
-                    v1.AddRange("/" + n1.ToString() + "/" + n1.ToString());
-                    v2.AddRange("/" + n2.ToString() + "/" + n2.ToString());
-                    v3.AddRange("/" + n3.ToString() + "/" + n3.ToString());
-                }
-                else if ((gs.geometryFlags & GeometryFlags.rpGEOMETRYTEXTURED) != 0)
-                {
-                    v1.AddRange("/" + n1.ToString());
-                    v2.AddRange("/" + n2.ToString());
-                    v3.AddRange("/" + n3.ToString());
-                }
-                else if (m.hasNormals != 0)
-                {
-                    v1.AddRange("//" + n1.ToString());
-                    v2.AddRange("//" + n2.ToString());
-                    v3.AddRange("//" + n3.ToString());
-                }
-                writer.WriteLine("f " + new string(v1.ToArray()) + " " + new string(v2.ToArray()) + " " + new string(v3.ToArray()));
-            }
-
-            totalVertexIndices += m.vertices.Count();
-            writer.WriteLine();
-        }
-    }
-
-    private static void WriteMaterialLib(Geometry_000F g, StreamWriter MTLWriter, ref int untexturedMaterials)
-    {
-        string textureName;
-        if (g.materialList.materialList[0].materialStruct.isTextured != 0)
-        {
-            textureName = g.materialList.materialList[0].texture.diffuseTextureName.stringString;
-        }
-        else
-        {
-            textureName = "default_" + untexturedMaterials.ToString();
-            untexturedMaterials++;
-        }
-
-        MTLWriter.WriteLine("newmtl " + textureName + "_m");
-        MTLWriter.WriteLine("Ka 0.2 0.2 0.2");
-        MTLWriter.WriteLine("Kd 0.8 0.8 0.8");
-        MTLWriter.WriteLine("Ks 0 0 0");
-        MTLWriter.WriteLine("Ns 10");
-        MTLWriter.WriteLine("d 1.0");
-        MTLWriter.WriteLine("illum 4");
-        if (g.materialList.materialList[0].materialStruct.isTextured != 0)
-            MTLWriter.WriteLine("map_Kd " + textureName + ".png");
-        MTLWriter.WriteLine();
     }
 }
