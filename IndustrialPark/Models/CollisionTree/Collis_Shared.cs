@@ -26,6 +26,14 @@ public abstract class Collis_Shared
     protected readonly int MAXCLOSESTCHECK;
     protected readonly float RANGEEPS;
 
+    internal int SetSortVerticesCallCount { get; private set; }
+    internal long SetSortVerticesVertexVisits { get; private set; }
+
+    protected sealed class VisitStampCounter
+    {
+        public int value;
+    }
+
     protected class BuildSector
     {
         public int type;
@@ -75,6 +83,7 @@ public abstract class Collis_Shared
 
         public int numSortVerts;
         public BuildVertex[] sortVerts;
+        public VisitStampCounter visitStampCounter = new VisitStampCounter();
 
         public BuildData() { }
 
@@ -105,6 +114,7 @@ public abstract class Collis_Shared
         public Vector3 pos;
         public int flags;
         public float dist;
+        public int visitStamp;
 
         public int CompareTo(object obj)
         {
@@ -238,12 +248,17 @@ public abstract class Collis_Shared
 
     protected virtual BuildSector BuildTreeGenerate(BuildData data)
     {
+        if (data.bspDepth >= rpCOLLTREE_MAXDEPTH || data.numPolygons < rpCOLLTREE_MIN_POLYGONS_FOR_SPLIT)
+        {
+            return new BuildPolySector((ushort)data.numPolygons, (ushort)data.polygonOffset);
+        }
+
         int plane = 0;
         float value = 0;
 
         SetSortVertices(data);
 
-        if (data.bspDepth >= rpCOLLTREE_MAXDEPTH || data.numPolygons < rpCOLLTREE_MIN_POLYGONS_FOR_SPLIT || !FindDividingPlane(data, ref plane, ref value))
+        if (!FindDividingPlane(data, ref plane, ref value))
         {
             return new BuildPolySector((ushort)data.numPolygons, (ushort)data.polygonOffset);
         }
@@ -401,28 +416,55 @@ public abstract class Collis_Shared
 
     protected void SetSortVertices(BuildData data)
     {
-        int iVert;
+        SetSortVerticesCallCount++;
 
-        for (iVert = 0; iVert < data.numVertices; iVert++)
-            data.vertices[iVert].flags = 0;
-
-        for (int iPoly = 0; iPoly < data.numPolygons; iPoly++)
+        int currentStamp = data.visitStampCounter.value;
+        if (currentStamp == int.MaxValue)
         {
-            RenderWareFile.Triangle poly = data.polygons[data.polygonOffset + iPoly].poly;
-            data.vertices[poly.vertex2].flags++;
-            data.vertices[poly.vertex1].flags++;
-            data.vertices[poly.vertex3].flags++;
+            for (int iVert = 0; iVert < data.numVertices; iVert++)
+                data.vertices[iVert].visitStamp = 0;
+            SetSortVerticesVertexVisits += data.numVertices;
+            currentStamp = 1;
         }
+        else
+        {
+            currentStamp++;
+        }
+        data.visitStampCounter.value = currentStamp;
 
         int iSort = 0;
-        for (iVert = 0; iVert < data.numVertices; iVert++)
+        int endPoly = data.polygonOffset + data.numPolygons;
+        BuildVertex[] vertices = data.vertices;
+        BuildVertex[] sortVerts = data.sortVerts;
+        BuildPoly[] polygons = data.polygons;
+
+        for (int iPoly = data.polygonOffset; iPoly < endPoly; iPoly++)
         {
-            if (data.vertices[iVert].flags != 0)
+            RenderWareFile.Triangle poly = polygons[iPoly].poly;
+
+            BuildVertex v2 = vertices[poly.vertex2];
+            if (v2.visitStamp != currentStamp)
             {
-                data.sortVerts[iSort] = data.vertices[iVert];
-                iSort++;
+                v2.visitStamp = currentStamp;
+                sortVerts[iSort++] = v2;
+            }
+
+            BuildVertex v1 = vertices[poly.vertex1];
+            if (v1.visitStamp != currentStamp)
+            {
+                v1.visitStamp = currentStamp;
+                sortVerts[iSort++] = v1;
+            }
+
+            BuildVertex v3 = vertices[poly.vertex3];
+            if (v3.visitStamp != currentStamp)
+            {
+                v3.visitStamp = currentStamp;
+                sortVerts[iSort++] = v3;
             }
         }
+
+        SetSortVerticesVertexVisits += data.numPolygons * 3L;
         data.numSortVerts = iSort;
     }
 
