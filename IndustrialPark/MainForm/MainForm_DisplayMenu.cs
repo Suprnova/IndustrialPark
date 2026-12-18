@@ -216,8 +216,6 @@ public partial class MainForm
     private void fogToolStripMenuItem_Click(object sender, EventArgs e)
     {
         renderer.Visibility.FogHidden = !fogToolStripMenuItem.Checked;
-        if (renderer.Visibility.FogHidden)
-            renderer.Camera.FarPlane = SharpCamera.DEFAULT_FAR_PLANE;
     }
 
     private void movementPreviewToolStripMenuItem_Click(object sender, EventArgs e)

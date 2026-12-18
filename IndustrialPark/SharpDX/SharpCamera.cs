@@ -20,6 +20,15 @@ public class SharpCamera
         return Math.Clamp(distance, MIN_FAR_PLANE, MAX_FAR_PLANE);
     }
 
+    public static float ResolveEffectiveFarPlane(float cameraFarPlane, SceneFogState? activeFog, bool fogHidden)
+    {
+        float clampedCameraFarPlane = ClampFarPlane(cameraFarPlane);
+        if (fogHidden || !activeFog.HasValue || !float.IsFinite(activeFog.Value.EndDistance))
+            return clampedCameraFarPlane;
+
+        return MathF.Min(clampedCameraFarPlane, ClampFarPlane(activeFog.Value.EndDistance));
+    }
+
     public const float MAX_PITCH = 89.99f;
 
     private Vector3 _position = Vector3.Zero;
@@ -361,7 +370,12 @@ public class SharpCamera
         }
     }
 
-    private Matrix CreatePerspectiveProjection(float fovRadians)
+    private float GetBiggerFovRadians() =>
+        float.IsFinite(_fieldOfView) && _fieldOfView > 0f
+            ? MathF.Min(1.3f * _fieldOfView, MaxFovRadians)
+            : MathUtil.DegreesToRadians(DEFAULT_FOV);
+
+    private Matrix CreatePerspectiveProjection(float fovRadians, float farPlane)
     {
         float safeFov = float.IsFinite(fovRadians) && fovRadians > 0f
             ? Math.Clamp(fovRadians, MinFovRadians, MaxFovRadians)
@@ -372,12 +386,22 @@ public class SharpCamera
         float safeNear = float.IsFinite(_nearPlane) && _nearPlane > 0f
             ? _nearPlane
             : DEFAULT_NEAR_PLANE;
-        float safeFar = float.IsFinite(_farPlane) && _farPlane > safeNear
-            ? _farPlane
+        float safeFar = float.IsFinite(farPlane) && farPlane > safeNear
+            ? farPlane
             : MathF.Max(DEFAULT_FAR_PLANE, safeNear + 1f);
 
         return Matrix.PerspectiveFovRH(safeFov, safeAspect, safeNear, safeFar);
     }
+
+    public Matrix GetProjectionMatrix(float farPlane) =>
+        BitConverter.SingleToInt32Bits(farPlane) == BitConverter.SingleToInt32Bits(_farPlane)
+            ? ProjectionMatrix
+            : CreatePerspectiveProjection(_fieldOfView, farPlane);
+
+    public Matrix GetBiggerFovProjectionMatrix(float farPlane) =>
+        BitConverter.SingleToInt32Bits(farPlane) == BitConverter.SingleToInt32Bits(_farPlane)
+            ? BiggerFovProjectionMatrix
+            : CreatePerspectiveProjection(GetBiggerFovRadians(), farPlane);
 
     public Matrix ProjectionMatrix
     {
@@ -385,7 +409,7 @@ public class SharpCamera
         {
             if (_projectionMatrixDirty)
             {
-                _cachedProjectionMatrix = CreatePerspectiveProjection(_fieldOfView);
+                _cachedProjectionMatrix = CreatePerspectiveProjection(_fieldOfView, _farPlane);
                 _projectionMatrixDirty = false;
                 ProjectionMatrixComputeCount++;
             }
@@ -399,10 +423,7 @@ public class SharpCamera
         {
             if (_biggerFovProjectionMatrixDirty)
             {
-                _cachedBiggerFovProjectionMatrix = CreatePerspectiveProjection(
-                    float.IsFinite(_fieldOfView) && _fieldOfView > 0f
-                        ? MathF.Min(1.3f * _fieldOfView, MaxFovRadians)
-                        : MathUtil.DegreesToRadians(DEFAULT_FOV));
+                _cachedBiggerFovProjectionMatrix = CreatePerspectiveProjection(GetBiggerFovRadians(), _farPlane);
                 _biggerFovProjectionMatrixDirty = false;
                 BiggerFovProjectionMatrixComputeCount++;
             }
