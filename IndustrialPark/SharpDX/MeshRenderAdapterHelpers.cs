@@ -1,6 +1,7 @@
 using RenderWareFile;
 using SharpDX;
 using SharpDX.Direct3D11;
+using System;
 using System.Collections.Generic;
 
 namespace IndustrialPark;
@@ -125,5 +126,25 @@ internal static class MeshRenderAdapterHelpers
         {
             renderer.GpuResources.ReleaseMesh(assetId);
         }
+    }
+
+    public static void DrawSingleSubsetMesh(SharpMesh mesh, SharpDevice device) =>
+        DrawSingleSubsetMesh(
+            mesh,
+            device,
+            static (m, d) => m.Begin(d),
+            static (m, d, subset) => m.Draw(d, subset));
+
+    internal static void DrawSingleSubsetMesh(
+        SharpMesh mesh,
+        SharpDevice device,
+        Action<SharpMesh, SharpDevice> begin,
+        Action<SharpMesh, SharpDevice, int> drawSubset)
+    {
+        if (mesh == null || device == null || mesh.SubSets == null || mesh.SubSets.Count == 0)
+            return;
+
+        begin(mesh, device);
+        drawSubset(mesh, device, 0);
     }
 }

@@ -242,7 +242,7 @@ public sealed class EvilHopGrsmRenderAdapter : AssetRenderAdapterBase, IAssetPic
         renderer.tintedShader.Apply();
         renderer.device.SetBlendStateAlphaBlend();
         renderer.device.UpdateAllStates();
-        mesh.Draw(renderer.device);
+        MeshRenderAdapterHelpers.DrawSingleSubsetMesh(mesh, renderer.device);
     }
 
     public override bool SpecialBlendMode(SharpRenderer renderer) => true;
@@ -366,7 +366,7 @@ public sealed class EvilHopDtrkRenderAdapter : AssetRenderAdapterBase, IAssetPic
         renderer.tintedShader.Apply();
         renderer.device.SetBlendStateAlphaBlend();
         renderer.device.UpdateAllStates();
-        mesh.Draw(renderer.device);
+        MeshRenderAdapterHelpers.DrawSingleSubsetMesh(mesh, renderer.device);
     }
 
     public override bool SpecialBlendMode(SharpRenderer renderer) => true;

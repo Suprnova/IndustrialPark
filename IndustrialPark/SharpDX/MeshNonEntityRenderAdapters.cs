@@ -236,7 +236,7 @@ public sealed class GrsmRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
         renderer.device.SetBlendStateAlphaBlend();
         renderer.device.UpdateAllStates();
 
-        mesh.Draw(renderer.device);
+        MeshRenderAdapterHelpers.DrawSingleSubsetMesh(mesh, renderer.device);
     }
 
     public override bool SpecialBlendMode(SharpRenderer renderer) => true;
@@ -358,7 +358,7 @@ public sealed class DtrkRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
         renderer.device.SetBlendStateAlphaBlend();
         renderer.device.UpdateAllStates();
 
-        mesh.Draw(renderer.device);
+        MeshRenderAdapterHelpers.DrawSingleSubsetMesh(mesh, renderer.device);
     }
 
     public override bool SpecialBlendMode(SharpRenderer renderer) => true;
