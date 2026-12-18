@@ -3,10 +3,12 @@ using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -570,5 +572,329 @@ public class BspIoTests
             if (Directory.Exists(tempDir))
                 Directory.Delete(tempDir, recursive: true);
         }
+    }
+
+    [Fact]
+    public void WriteBSPtoOBJ_NonNativeAtomicSector_UnderCommaDecimalCulture_UsesPeriodDecimals()
+    {
+        var sector = CreateNonNativeAtomicSector(
+            vertices:
+            [
+                new Vertex3(1.5f, -2.25f, 0.75f),
+                new Vertex3(4.125f, 5.5f, -6.25f),
+                new Vertex3(7.25f, 8.75f, 9.5f),
+            ],
+            uvs:
+            [
+                new Vertex2(0.25f, 0.75f),
+                new Vertex2(0.5f, 1.25f),
+                new Vertex2(0.75f, 1.5f),
+            ],
+            colors:
+            [
+                new Color(10, 20, 30, 255),
+                new Color(40, 50, 60, 255),
+                new Color(70, 80, 90, 255),
+            ],
+            triangles:
+            [
+                new RenderWareFile.Triangle(0, 0, 1, 2),
+            ]);
+
+        var world = CreateWorld(sector, CreateMaterial("sand"));
+
+        CultureInfo previousCulture = Thread.CurrentThread.CurrentCulture;
+        try
+        {
+            Thread.CurrentThread.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+
+            using var objWriter = new StringWriter();
+            using var mtlWriter = new StringWriter();
+            BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "beach", "beach.MTL", [world], flipUVs: true);
+
+            string[] objLines = ReadLines(objWriter);
+            string[] vertexLines = objLines.Where(l => l.StartsWith("v ", StringComparison.Ordinal)).ToArray();
+            string[] uvLines = objLines.Where(l => l.StartsWith("vt ", StringComparison.Ordinal)).ToArray();
+            string[] colorLines = objLines.Where(l => l.StartsWith("vc ", StringComparison.Ordinal)).ToArray();
+            string[] faceLines = objLines.Where(l => l.StartsWith("f ", StringComparison.Ordinal)).ToArray();
+
+            Assert.Equal(
+                ["v 1.5 -2.25 0.75", "v 4.125 5.5 -6.25", "v 7.25 8.75 9.5"],
+                vertexLines);
+            Assert.Equal(
+                ["vt 0.25 -0.75", "vt 0.5 -1.25", "vt 0.75 -1.5"],
+                uvLines);
+            Assert.Equal(
+                ["vc 10 20 30 255", "vc 40 50 60 255", "vc 70 80 90 255"],
+                colorLines);
+            Assert.Equal(["f 1/1/1 2/2/2 3/3/3"], faceLines);
+            Assert.DoesNotContain(vertexLines.Concat(uvLines).Concat(colorLines).Concat(faceLines), l => l.Contains(','));
+        }
+        finally
+        {
+            Thread.CurrentThread.CurrentCulture = previousCulture;
+        }
+    }
+
+    [Fact]
+    public void WriteBSPtoOBJ_NativeGameCube_UnderCommaDecimalCulture_UsesPeriodDecimals()
+    {
+        var binMesh = new BinMeshPLG_050E
+        {
+            numMeshes = 1,
+            binMeshList = [new BinMesh { materialIndex = 0, indexCount = 3 }]
+        };
+        var nativeData = new NativeDataGC
+        {
+            attr =
+            [
+                new VertexAttribute<Vertex3>(
+                    [
+                        new Vertex3(1.25f, -0.5f, 3.75f),
+                        new Vertex3(2.5f, 0.125f, -1.5f),
+                        new Vertex3(-0.75f, 4.5f, 2.25f),
+                    ],
+                    rwGCNVertexAttribute.rwGCNVA_POS),
+                new VertexAttribute<Vertex3>(
+                    [
+                        new Vertex3(0.5f, 0.25f, -0.75f),
+                    ],
+                    rwGCNVertexAttribute.rwGCNVA_NRM),
+                new VertexAttribute<Color>(
+                    [
+                        new Color(128, 64, 32, 255),
+                    ],
+                    rwGCNVertexAttribute.rwGCNVA_CLR0),
+                new VertexAttribute<Vertex2>(
+                    [
+                        new Vertex2(0.25f, 0.5f),
+                        new Vertex2(0.75f, 1.25f),
+                        new Vertex2(1.5f, 2.75f),
+                    ],
+                    rwGCNVertexAttribute.rwGCNVA_TEX0),
+            ],
+            displayList =
+            [
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 0,
+                    strips =
+                    [
+                        new TriangleStrip
+                        {
+                            primitive = GXPrimitive.GX_TRIANGLESTRIP,
+                            numIndices = 3,
+                            indices = [[0, 0, 0, 0], [1, 0, 0, 1], [2, 0, 0, 2]]
+                        }
+                    ]
+                }
+            ]
+        };
+
+        var sector = CreateNativeAtomicSector(binMesh, CreateNativeDataPlg(nativeData));
+        var world = CreateWorld(sector, CreateMaterial("rock"));
+
+        CultureInfo previousCulture = Thread.CurrentThread.CurrentCulture;
+        try
+        {
+            Thread.CurrentThread.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+
+            using var objWriter = new StringWriter();
+            using var mtlWriter = new StringWriter();
+            BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "cave", "cave.MTL", [world], flipUVs: false);
+
+            string[] objLines = ReadLines(objWriter);
+            string[] vertexLines = objLines.Where(l => l.StartsWith("v ", StringComparison.Ordinal)).ToArray();
+            string[] normalLines = objLines.Where(l => l.StartsWith("vn ", StringComparison.Ordinal)).ToArray();
+            string[] uvLines = objLines.Where(l => l.StartsWith("vt ", StringComparison.Ordinal)).ToArray();
+            string[] colorLines = objLines.Where(l => l.StartsWith("vc ", StringComparison.Ordinal)).ToArray();
+            string[] faceLines = objLines.Where(l => l.StartsWith("f ", StringComparison.Ordinal)).ToArray();
+
+            Assert.Equal(
+                ["v 1.25 -0.5 3.75", "v 2.5 0.125 -1.5", "v -0.75 4.5 2.25"],
+                vertexLines);
+            Assert.Equal(
+                ["vn 0.5 0.25 -0.75", "vn 0.5 0.25 -0.75", "vn 0.5 0.25 -0.75"],
+                normalLines);
+            Assert.Equal(
+                ["vt 0.25 0.5", "vt 0.75 1.25", "vt 1.5 2.75"],
+                uvLines);
+            Assert.Equal(
+                ["vc 128 64 32 255", "vc 128 64 32 255", "vc 128 64 32 255"],
+                colorLines);
+            Assert.Equal(["f 1/1/1 2/2/2 3/3/3"], faceLines);
+            Assert.DoesNotContain(
+                vertexLines.Concat(normalLines).Concat(uvLines).Concat(colorLines).Concat(faceLines),
+                l => l.Contains(','));
+        }
+        finally
+        {
+            Thread.CurrentThread.CurrentCulture = previousCulture;
+        }
+    }
+
+    [Fact]
+    public void WriteBSPtoOBJ_MultiMaterialBucketing_PreservesOrderAndSkipsNegativeAndOutOfRangeMaterialIndices()
+    {
+        var binMesh = new BinMeshPLG_050E
+        {
+            numMeshes = 6,
+            binMeshList =
+            [
+                new BinMesh { materialIndex = 2, indexCount = 3 },
+                new BinMesh { materialIndex = 0, indexCount = 3 },
+                new BinMesh { materialIndex = 0, indexCount = 3 },
+                new BinMesh { materialIndex = 2, indexCount = 3 },
+                new BinMesh { materialIndex = 0, indexCount = 3 },
+                new BinMesh { materialIndex = 0, indexCount = 3 },
+            ]
+        };
+        var nativeData = new NativeDataGC
+        {
+            attr =
+            [
+                new VertexAttribute<Vertex3>(
+                    [
+                        new Vertex3(0f, 0f, 0f),
+                        new Vertex3(1f, 0f, 0f),
+                        new Vertex3(0f, 1f, 0f),
+                    ],
+                    rwGCNVertexAttribute.rwGCNVA_POS),
+            ],
+            displayList =
+            [
+                // Vertices 1..3 -> material 2
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 2,
+                    strips = [new TriangleStrip { primitive = GXPrimitive.GX_TRIANGLESTRIP, numIndices = 3, indices = [[0], [1], [2]] }]
+                },
+                // Vertices 4..6 -> material 0
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 0,
+                    strips = [new TriangleStrip { primitive = GXPrimitive.GX_TRIANGLESTRIP, numIndices = 3, indices = [[0], [1], [2]] }]
+                },
+                // Vertices 7..9 -> negative materialIndex (-1), must be skipped
+                new TriangleDeclaration
+                {
+                    MaterialIndex = -1,
+                    strips = [new TriangleStrip { primitive = GXPrimitive.GX_TRIANGLESTRIP, numIndices = 3, indices = [[0], [1], [2]] }]
+                },
+                // Vertices 10..12 -> material 2 (second face for material 2)
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 2,
+                    strips = [new TriangleStrip { primitive = GXPrimitive.GX_TRIANGLESTRIP, numIndices = 3, indices = [[0], [1], [2]] }]
+                },
+                // Vertices 13..15 -> out-of-range materialIndex (5), must be skipped
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 5,
+                    strips = [new TriangleStrip { primitive = GXPrimitive.GX_TRIANGLESTRIP, numIndices = 3, indices = [[0], [1], [2]] }]
+                },
+                // Vertices 16..18 -> material 0 (second face for material 0)
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 0,
+                    strips = [new TriangleStrip { primitive = GXPrimitive.GX_TRIANGLESTRIP, numIndices = 3, indices = [[0], [1], [2]] }]
+                },
+            ]
+        };
+
+        var sector = CreateNativeAtomicSector(binMesh, CreateNativeDataPlg(nativeData));
+        // Material 1 ("unused") intentionally has no triangles
+        var world = CreateWorld(sector, CreateMaterial("mat0"), CreateMaterial("unused"), CreateMaterial("mat2"));
+
+        using var objWriter = new StringWriter();
+        using var mtlWriter = new StringWriter();
+        BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "scene", "scene.MTL", [world], flipUVs: true);
+
+        string[] objLines = ReadLines(objWriter);
+
+        int mat0Idx = Array.IndexOf(objLines, "g scene_mat0");
+        int unusedIdx = Array.IndexOf(objLines, "g scene_unused");
+        int mat2Idx = Array.IndexOf(objLines, "g scene_mat2");
+
+        Assert.True(mat0Idx > 0);
+        Assert.True(unusedIdx > mat0Idx);
+        Assert.True(mat2Idx > unusedIdx);
+
+        Assert.Equal("usemtl mat0_m", objLines[mat0Idx + 1]);
+        Assert.Equal("f 4/4/4 5/5/5 6/6/6", objLines[mat0Idx + 2]);
+        Assert.Equal("f 16/16/16 17/17/17 18/18/18", objLines[mat0Idx + 3]);
+        Assert.Equal(string.Empty, objLines[mat0Idx + 4]);
+
+        Assert.Equal("usemtl unused_m", objLines[unusedIdx + 1]);
+        Assert.Equal(string.Empty, objLines[unusedIdx + 2]);
+
+        Assert.Equal("usemtl mat2_m", objLines[mat2Idx + 1]);
+        Assert.Equal("f 1/1/1 2/2/2 3/3/3", objLines[mat2Idx + 2]);
+        Assert.Equal("f 10/10/10 11/11/11 12/12/12", objLines[mat2Idx + 3]);
+
+        // Only the 4 valid-material triangles should be emitted
+        Assert.Equal(
+            [
+                "f 4/4/4 5/5/5 6/6/6",
+                "f 16/16/16 17/17/17 18/18/18",
+                "f 1/1/1 2/2/2 3/3/3",
+                "f 10/10/10 11/11/11 12/12/12",
+            ],
+            objLines.Where(l => l.StartsWith("f ", StringComparison.Ordinal)).ToArray());
+    }
+
+    [Fact]
+    public void WriteBSPtoOBJ_NativeGameCube_EmptyStripAndMissingUvAndColorStreams_ExportsCleanly()
+    {
+        var binMesh = new BinMeshPLG_050E
+        {
+            numMeshes = 1,
+            binMeshList = [new BinMesh { materialIndex = 0, indexCount = 3 }]
+        };
+        var nativeData = new NativeDataGC
+        {
+            attr =
+            [
+                new VertexAttribute<Vertex3>(
+                    [new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f), new Vertex3(0f, 1f, 0f)],
+                    rwGCNVertexAttribute.rwGCNVA_POS),
+            ],
+            displayList =
+            [
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 0,
+                    strips =
+                    [
+                        new TriangleStrip
+                        {
+                            primitive = GXPrimitive.GX_TRIANGLESTRIP,
+                            numIndices = 0,
+                            indices = []
+                        },
+                        new TriangleStrip
+                        {
+                            primitive = GXPrimitive.GX_TRIANGLESTRIP,
+                            numIndices = 3,
+                            indices = [[0], [1], [2]]
+                        }
+                    ]
+                }
+            ]
+        };
+
+        var sector = CreateNativeAtomicSector(binMesh, CreateNativeDataPlg(nativeData));
+        var world = CreateWorld(sector, CreateMaterial("plain"));
+
+        using var objWriter = new StringWriter();
+        using var mtlWriter = new StringWriter();
+        BSP_IO.WriteBSPtoOBJ(objWriter, mtlWriter, "minimal", "minimal.MTL", [world], flipUVs: true);
+
+        string[] objLines = ReadLines(objWriter);
+        Assert.Equal(3, objLines.Count(l => l.StartsWith("v ", StringComparison.Ordinal)));
+        Assert.DoesNotContain(objLines, l => l.StartsWith("vn ", StringComparison.Ordinal));
+        Assert.DoesNotContain(objLines, l => l.StartsWith("vt ", StringComparison.Ordinal));
+        Assert.DoesNotContain(objLines, l => l.StartsWith("vc ", StringComparison.Ordinal));
+        Assert.Equal(["f 1/1/1 2/2/2 3/3/3"], objLines.Where(l => l.StartsWith("f ", StringComparison.Ordinal)).ToArray());
     }
 }
