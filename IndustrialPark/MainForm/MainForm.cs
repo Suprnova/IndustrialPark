@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -318,22 +319,59 @@ public partial class MainForm : Form, IViewportHost
             markerConnector = null;
         }
 
+        DisposeToolbarAssetTypeChooser();
+
         DiscordRPCController.CleanupResources();
         lifecycleCoordinator?.Dispose();
     }
 
     private void OnUndoOrRedoAction(Undo.MultiAction _) => gizmoManager?.InvalidatePlacementCache();
 
+    internal static bool TryExtractDroppedFiles(IDataObject data, out string[] files)
+    {
+        files = null;
+        if (data == null)
+            return false;
+
+        try
+        {
+            if (!data.GetDataPresent(DataFormats.FileDrop))
+                return false;
+
+            if (data.GetData(DataFormats.FileDrop) is not string[] droppedFiles || droppedFiles.Length == 0)
+                return false;
+
+            files = droppedFiles;
+            return true;
+        }
+        catch (ExternalException)
+        {
+            files = null;
+            return false;
+        }
+    }
+
     private void MainForm_DragEnter(object sender, DragEventArgs e)
     {
-        if (e.Data.GetDataPresent(DataFormats.FileDrop))
-            e.Effect = DragDropEffects.Copy;
+        if (IsDisposed || Disposing || e?.Data == null)
+            return;
+
+        try
+        {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                e.Effect = DragDropEffects.Copy;
+        }
+        catch (ExternalException)
+        {
+        }
     }
 
     private async void MainForm_DragDrop(object sender, DragEventArgs e)
     {
-        string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
-        if (files == null || files.Length == 0)
+        if (IsDisposed || Disposing)
+            return;
+
+        if (!TryExtractDroppedFiles(e?.Data, out string[] files))
             return;
 
         await lifecycleCoordinator.RunWorkspaceActionAsync(

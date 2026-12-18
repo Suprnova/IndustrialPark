@@ -511,6 +511,9 @@ public partial class MainForm
 
     public void UpdateUserTemplateComboBox()
     {
+        if (IsDisposed || Disposing || toolStripComboBoxUserTemplate == null || toolStripComboBoxUserTemplate.IsDisposed)
+            return;
+
         toolStripComboBoxUserTemplate.BeginUpdate();
         try
         {

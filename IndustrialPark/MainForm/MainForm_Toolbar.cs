@@ -1,5 +1,6 @@
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
+using IndustrialPark.Async;
 using IndustrialPark.Gizmos;
 using System;
 using System.Collections.Generic;
@@ -68,8 +69,18 @@ namespace IndustrialPark
 
         private void UpdateToolbarUndoButtons()
         {
-            toolStripButtonUndo.Enabled = Program.UndoBuffer.CanUndo;
-            toolStripButtonRedo.Enabled = Program.UndoBuffer.CanRedo;
+            if (IsDisposed || Disposing || Program.UndoBuffer == null)
+                return;
+
+            bool canUndo = Program.UndoBuffer.CanUndo;
+            bool canRedo = Program.UndoBuffer.CanRedo;
+            UiThreadMarshaler.Post(this, () =>
+            {
+                if (toolStripButtonUndo != null && !toolStripButtonUndo.IsDisposed)
+                    toolStripButtonUndo.Enabled = canUndo;
+                if (toolStripButtonRedo != null && !toolStripButtonRedo.IsDisposed)
+                    toolStripButtonRedo.Enabled = canRedo;
+            });
         }
 
         private void toolStripButtonUndo_Click(object sender, EventArgs e) => Program.UndoBuffer.Undo();
@@ -320,6 +331,7 @@ namespace IndustrialPark
         private const int ToolbarAssetTypeListMaxHeight = 400;
 
         // The type chooser is a scrollable checked list hosted in the dropdown; a plain menu this long can only page with arrow buttons
+        private ToolStripDropDown toolbarAssetTypeDropDown;
         private CheckedListBox toolbarAssetTypeList;
         private ToolStripControlHost toolbarAssetTypeListHost;
         private ToolStripLabel toolbarAssetTypeCountLabel;
@@ -346,10 +358,56 @@ namespace IndustrialPark
 
             toolbarAssetTypeCountLabel = new ToolStripLabel { Margin = new Padding(4, 2, 4, 2) };
 
-            var dropDown = new ToolStripDropDown { Padding = new Padding(1) };
-            dropDown.Items.AddRange(new ToolStripItem[] { toolbarAssetTypeListHost, toolbarAssetTypeCountLabel });
-            dropDown.Opened += (sender, e) => toolbarAssetTypeList.Focus(); // so the mouse wheel scrolls the list
-            toolStripDropDownButtonShowTypes.DropDown = dropDown;
+            toolbarAssetTypeDropDown = new ToolStripDropDown { Padding = new Padding(1) };
+            toolbarAssetTypeDropDown.Items.AddRange(new ToolStripItem[] { toolbarAssetTypeListHost, toolbarAssetTypeCountLabel });
+            toolbarAssetTypeDropDown.Opened += toolbarAssetTypeDropDown_Opened;
+            toolStripDropDownButtonShowTypes.DropDown = toolbarAssetTypeDropDown;
+        }
+
+        private void toolbarAssetTypeDropDown_Opened(object sender, EventArgs e)
+        {
+            if (toolbarAssetTypeList != null && !toolbarAssetTypeList.IsDisposed && !toolbarAssetTypeList.Disposing)
+                toolbarAssetTypeList.Focus(); // so the mouse wheel scrolls the list
+        }
+
+        private void DisposeToolbarAssetTypeChooser()
+        {
+            if (toolbarAssetTypeDropDown != null)
+                toolbarAssetTypeDropDown.Opened -= toolbarAssetTypeDropDown_Opened;
+
+            if (toolbarAssetTypeList != null)
+                toolbarAssetTypeList.ItemCheck -= toolbarAssetTypeList_ItemCheck;
+
+            if (toolStripDropDownButtonShowTypes != null && !toolStripDropDownButtonShowTypes.IsDisposed)
+                toolStripDropDownButtonShowTypes.DropDown = null;
+
+            if (toolbarAssetTypeDropDown != null)
+            {
+                if (!toolbarAssetTypeDropDown.IsDisposed)
+                    toolbarAssetTypeDropDown.Dispose();
+                toolbarAssetTypeDropDown = null;
+            }
+
+            if (toolbarAssetTypeListHost != null)
+            {
+                if (!toolbarAssetTypeListHost.IsDisposed)
+                    toolbarAssetTypeListHost.Dispose();
+                toolbarAssetTypeListHost = null;
+            }
+
+            if (toolbarAssetTypeList != null)
+            {
+                if (!toolbarAssetTypeList.IsDisposed)
+                    toolbarAssetTypeList.Dispose();
+                toolbarAssetTypeList = null;
+            }
+
+            if (toolbarAssetTypeCountLabel != null)
+            {
+                if (!toolbarAssetTypeCountLabel.IsDisposed)
+                    toolbarAssetTypeCountLabel.Dispose();
+                toolbarAssetTypeCountLabel = null;
+            }
         }
 
         private void toolStripDropDownButtonShowTypes_DropDownOpening(object sender, EventArgs e)
