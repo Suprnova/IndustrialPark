@@ -8,6 +8,7 @@ using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Drawing.Design;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
@@ -193,10 +194,17 @@ public sealed record EvilHopPolymorphicSubtypeOption(
     Type Subtype,
     Func<object> Factory);
 
-public abstract class EvilHopPolymorphicSubtypeConverter<TBase> : EvilHopExpandableObjectConverter
+internal interface IEvilHopPolymorphicSubtypeConverter
+{
+    object ResolveValueForSet(object existingValue, object incomingValue);
+}
+
+public abstract class EvilHopPolymorphicSubtypeConverter<TBase> : EvilHopExpandableObjectConverter, IEvilHopPolymorphicSubtypeConverter
     where TBase : class
 {
     public const string NullDisplayLabel = "(None)";
+
+    private static readonly ConditionalWeakTable<object, EvilHopPolymorphicSubtypeOption> ConvertedSelections = new();
 
     private readonly EvilHopPolymorphicSubtypeOption[] options;
     private readonly StandardValuesCollection standardValues;
@@ -232,13 +240,29 @@ public abstract class EvilHopPolymorphicSubtypeConverter<TBase> : EvilHopExpanda
             for (int i = 0; i < options.Length; i++)
             {
                 if (string.Equals(options[i].DisplayName, trimmed, StringComparison.OrdinalIgnoreCase))
-                    return options[i].Factory();
+                {
+                    object created = options[i].Factory();
+                    if (created != null)
+                        ConvertedSelections.AddOrUpdate(created, options[i]);
+                    return created;
+                }
             }
 
             throw new FormatException($"Unknown {typeof(TBase).Name} subtype '{text}'.");
         }
 
         return base.ConvertFrom(context, culture, value);
+    }
+
+    object IEvilHopPolymorphicSubtypeConverter.ResolveValueForSet(object existingValue, object incomingValue)
+    {
+        if (incomingValue == null || !ConvertedSelections.TryGetValue(incomingValue, out EvilHopPolymorphicSubtypeOption option))
+            return incomingValue;
+
+        if (existingValue != null && existingValue.GetType() == option.Subtype)
+            return existingValue;
+
+        return option.Factory();
     }
 
     public override bool CanConvertTo(ITypeDescriptorContext context, Type destinationType) =>
@@ -890,8 +914,16 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
         public override void ResetValue(object component) => inner.ResetValue(component);
         public override void SetValue(object component, object value)
         {
-            inner.SetValue(component, value);
-            propOverride?.AfterSetValue?.Invoke(component, value);
+            object effectiveValue = value;
+            if (effectiveValue != null && Converter is IEvilHopPolymorphicSubtypeConverter polymorphicConverter)
+            {
+                object existingValue = inner.GetValue(component);
+                effectiveValue = polymorphicConverter.ResolveValueForSet(existingValue, effectiveValue);
+            }
+
+            inner.SetValue(component, effectiveValue);
+            object target = component is ICustomTypeDescriptor ctd ? ctd.GetPropertyOwner(this) ?? component : component;
+            propOverride?.AfterSetValue?.Invoke(target, effectiveValue);
         }
         public override bool ShouldSerializeValue(object component) => inner.ShouldSerializeValue(component);
     }
