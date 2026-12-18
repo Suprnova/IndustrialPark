@@ -195,6 +195,12 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
         TypeConverterType = typeof(EvilHopExpandableObjectConverter)
     };
 
+    private static readonly TypeMetadataOverride ConventionEvilHopCollectionEditorOverride = new()
+    {
+        EditorType = typeof(AssetPropertyCollectionEditor),
+        EditorBaseType = typeof(UITypeEditor)
+    };
+
     private readonly AssetMetadataRegistry registry;
     private ProviderCache cache;
 
@@ -370,6 +376,38 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
         return true;
     }
 
+    internal static bool IsEvilHopType(Type type)
+    {
+        if (type == null)
+            return false;
+
+        Type unwrapped = Nullable.GetUnderlyingType(type) ?? type;
+        string ns = unwrapped.Namespace;
+        return ns != null &&
+            (ns.Equals("EvilHop", StringComparison.Ordinal) || ns.StartsWith("EvilHop.", StringComparison.Ordinal));
+    }
+
+    internal static bool IsConventionEvilHopCollectionType(Type type)
+    {
+        if (type == null || type == typeof(string) || type == typeof(byte[]))
+            return false;
+
+        if (type.IsGenericType)
+        {
+            Type genericDef = type.GetGenericTypeDefinition();
+            if (genericDef == typeof(ImmutableArray<>) || genericDef == typeof(IList<>))
+                return true;
+        }
+
+        foreach (Type iface in type.GetInterfaces())
+        {
+            if (iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IList<>))
+                return true;
+        }
+
+        return false;
+    }
+
     internal static bool IsConventionExpandableEvilHopType(Type type)
     {
         if (type == null)
@@ -400,15 +438,14 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
             }
         }
 
-        string ns = unwrapped.Namespace;
-        return ns != null &&
-            (ns.Equals("EvilHop", StringComparison.Ordinal) || ns.StartsWith("EvilHop.", StringComparison.Ordinal));
+        return IsEvilHopType(unwrapped);
     }
 
     private PropertyDescriptor[] BuildUnfilteredProperties(ICustomTypeDescriptor baseDescriptor, Type targetType)
     {
         PropertyDescriptorCollection baseProps = baseDescriptor.GetProperties();
         var result = new PropertyDescriptor[baseProps.Count];
+        bool isEvilHopTarget = IsEvilHopType(targetType);
 
         for (int i = 0; i < baseProps.Count; i++)
         {
@@ -416,13 +453,21 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
             bool hasPropOverride = registry.TryGetPropertyOverride(targetType, prop.Name, out var propOverride);
             bool hasPropTypeOverride = registry.TryGetTypeOverride(prop.PropertyType, out var propTypeOverride);
 
-            if (!hasPropTypeOverride &&
-                propOverride?.TypeConverterType == null &&
-                propOverride?.EditorType == null &&
-                IsConventionExpandableEvilHopType(prop.PropertyType))
+            if (!hasPropTypeOverride && propOverride?.EditorType == null)
             {
-                propTypeOverride = ConventionEvilHopTypeOverride;
-                hasPropTypeOverride = true;
+                if (propOverride?.TypeConverterType == null &&
+                    IsConventionExpandableEvilHopType(prop.PropertyType))
+                {
+                    propTypeOverride = ConventionEvilHopTypeOverride;
+                    hasPropTypeOverride = true;
+                }
+                else if (isEvilHopTarget &&
+                    (propOverride?.IsBrowsable ?? prop.IsBrowsable) &&
+                    IsConventionEvilHopCollectionType(prop.PropertyType))
+                {
+                    propTypeOverride = ConventionEvilHopCollectionEditorOverride;
+                    hasPropTypeOverride = true;
+                }
             }
 
             result[i] = (hasPropOverride || hasPropTypeOverride)

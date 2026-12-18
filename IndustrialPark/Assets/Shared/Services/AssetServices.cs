@@ -43,6 +43,11 @@ public interface ILinkEditorService
     Link[] EditLinks(GameVersion game, Link[] currentLinks, LinkType linkType, uint ownerAssetID);
 }
 
+public interface IAssetPropertyChangeNotifier
+{
+    void NotifyPropertyChanged();
+}
+
 public interface IAssetRenderInvalidator
 {
     void NotifyFogBackgroundColorChanged(AssetFOG fog);

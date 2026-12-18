@@ -24,7 +24,10 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
         this.assetHosts = assetHosts ?? throw new ArgumentNullException(nameof(assetHosts));
 
         if (propertyGridAsset is AssetReferencePropertyGrid refGrid)
+        {
             refGrid.LinkContextProvider = CreateLinkContextProvider(this.assetHosts);
+            refGrid.PropertyChangeNotifier = CreatePropertyChangeNotifierForGrid();
+        }
 
         propertyGridAsset.SelectedObjects = CreateDescriptors(this.assetHosts);
 
@@ -78,7 +81,10 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
             return true;
 
         if (propertyGridAsset is AssetReferencePropertyGrid refGrid)
+        {
             refGrid.LinkContextProvider = CreateLinkContextProvider(assetHosts);
+            refGrid.PropertyChangeNotifier = CreatePropertyChangeNotifierForGrid();
+        }
 
         propertyGridAsset.SelectedObjects = CreateDescriptors(assetHosts);
         labelAssetName.Text = FormatTitleLabel(assetHosts);
@@ -141,6 +147,48 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
                 host.LegacyAsset.InvokePropertyChanged(true);
             else
                 host.NotifyAssetChanged(true);
+        }
+    }
+
+    private IAssetPropertyChangeNotifier CreatePropertyChangeNotifierForGrid() =>
+        CreatePropertyChangeNotifier(
+            assetHosts,
+            host => Program.ArchiveManager?.ArchiveEditorContainingAsset(host),
+            ae => ae.BeginTransactionScope(),
+            () => Program.MainForm?.gizmoManager?.InvalidatePlacementCache(),
+            () =>
+            {
+                if (!IsDisposed && !Disposing && propertyGridAsset != null && !propertyGridAsset.IsDisposed && !propertyGridAsset.Disposing)
+                    propertyGridAsset.Refresh();
+            });
+
+    internal static IAssetPropertyChangeNotifier CreatePropertyChangeNotifier<TArchive>(
+        IEnumerable<AssetHost> hosts,
+        Func<AssetHost, TArchive> resolveArchive,
+        Func<TArchive, IDisposable> beginTransactionScope,
+        Action invalidatePlacementCache = null,
+        Action refreshGrid = null)
+        where TArchive : class =>
+        new MultiAssetPropertyChangeNotifier<TArchive>(
+            hosts,
+            resolveArchive,
+            beginTransactionScope,
+            invalidatePlacementCache,
+            refreshGrid);
+
+    private sealed class MultiAssetPropertyChangeNotifier<TArchive>(
+        IEnumerable<AssetHost> hosts,
+        Func<AssetHost, TArchive> resolveArchive,
+        Func<TArchive, IDisposable> beginTransactionScope,
+        Action invalidatePlacementCache,
+        Action refreshGrid) : IAssetPropertyChangeNotifier
+        where TArchive : class
+    {
+        public void NotifyPropertyChanged()
+        {
+            NotifyAssetsChanged(hosts, resolveArchive, beginTransactionScope);
+            invalidatePlacementCache?.Invoke();
+            refreshGrid?.Invoke();
         }
     }
 
