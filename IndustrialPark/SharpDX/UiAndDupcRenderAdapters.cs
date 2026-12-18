@@ -150,17 +150,21 @@ public sealed class DupcRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
 
     public override void CalculateTransformation(SharpRenderer renderer) => inner.CalculateTransformation(renderer);
 
-    public override bool ShouldDraw(SharpRenderer renderer)
+    private void SyncNpcFlags()
     {
         dupc.NPC.isInvisible = dupc.isInvisible;
         dupc.NPC.isSelected = dupc.isSelected;
+    }
+
+    public override bool ShouldDraw(SharpRenderer renderer)
+    {
+        SyncNpcFlags();
         return inner.ShouldDraw(renderer);
     }
 
     public override void Draw(SharpRenderer renderer)
     {
-        dupc.NPC.isInvisible = dupc.isInvisible;
-        dupc.NPC.isSelected = dupc.isSelected;
+        SyncNpcFlags();
         inner.Draw(renderer);
     }
 
@@ -169,7 +173,11 @@ public sealed class DupcRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
     public override float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => inner.GetCameraDepth(cameraPosition, cameraForward);
     public override void UpdateMovementPreview(double frames) => inner.UpdateMovementPreview(frames);
     public override void ResetMovementPreview() => inner.ResetMovementPreview();
-    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => inner.GetIntersectionPosition(renderer, ray);
+    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
+    {
+        SyncNpcFlags();
+        return inner.GetIntersectionPosition(renderer, ray);
+    }
     public override BoundingBox GetBoundingBox() => inner.GetBoundingBox();
     public override BoundingBox GetPickingBoundingBox(SharpRenderer renderer) => inner.GetPickingBoundingBox(renderer);
 }
