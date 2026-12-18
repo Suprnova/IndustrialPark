@@ -126,7 +126,7 @@ public partial class ArchiveEditor
     private void buttonEditData_Click(object sender, EventArgs e) => OpenInternalEditors();
 
     private void buttonMultiEdit_Click(object sender, EventArgs e) =>
-        Program.EditorManager.OpenMultiAssetEditor(selectionManager.SelectedHosts, MousePosition);
+        Program.EditorManager.OpenMultiAssetEditor(selectionManager.SelectedHosts, MousePosition, archive);
 
     private void TemplateToolStripMenuItem_Click(object sender, EventArgs e)
     {

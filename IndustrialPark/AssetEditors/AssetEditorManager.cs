@@ -162,7 +162,7 @@ public class AssetEditorManager
 
         foreach (var multiEditor in AssetEditorLifecycleHelper.GetLive(multiInternalEditors, IsEditorAlive))
         {
-            if (multiEditor.TryRebindAsset(host))
+            if (multiEditor.TryRebindAsset(archive, host))
                 rebound = true;
         }
 
@@ -295,13 +295,13 @@ public class AssetEditorManager
             editor.Opacity = 0.5f;
     }
 
-    internal static void HandleEditorKeyDown(Control editor, KeyEventArgs e, UndoBuffer undoBuffer)
-    {
-        if (e == null || e.Handled || undoBuffer == null)
-            return;
+    internal static void HandleEditorKeyDown(Control editor, KeyEventArgs e, UndoBuffer undoBuffer) =>
+        TryDispatchUndoRedoKeyDown(e, IsTextInputFocused(editor), undoBuffer);
 
-        if (IsTextInputFocused(editor))
-            return;
+    internal static bool TryDispatchUndoRedoKeyDown(KeyEventArgs e, bool isTextInputFocused, UndoBuffer undoBuffer)
+    {
+        if (e == null || e.Handled || undoBuffer == null || isTextInputFocused)
+            return false;
 
         if ((e.KeyCode == Keys.Y && e.Modifiers == Keys.Control) ||
             (e.KeyCode == Keys.Z && e.Modifiers == (Keys.Control | Keys.Shift)))
@@ -309,13 +309,17 @@ public class AssetEditorManager
             e.Handled = true;
             e.SuppressKeyPress = true;
             undoBuffer.Redo();
+            return true;
         }
         else if (e.KeyCode == Keys.Z && e.Modifiers == Keys.Control)
         {
             e.Handled = true;
             e.SuppressKeyPress = true;
             undoBuffer.Undo();
+            return true;
         }
+
+        return false;
     }
 
     private static bool IsTextInputFocused(Control editor)
@@ -432,7 +436,7 @@ public class AssetEditorManager
         for (int i = multiInternalEditors.Count - 1; i >= 0; i--)
         {
             var multiEditor = multiInternalEditors[i];
-            if (IsEditorAlive(multiEditor) && multiEditor.AssetIDs.Contains(asset.assetID))
+            if (IsEditorAlive(multiEditor) && multiEditor.ContainsAsset(asset))
             {
                 multiEditor.Close();
                 multiInternalEditors.Remove(multiEditor);
@@ -454,7 +458,7 @@ public class AssetEditorManager
         for (int i = multiInternalEditors.Count - 1; i >= 0; i--)
         {
             var multiEditor = multiInternalEditors[i];
-            if (IsEditorAlive(multiEditor) && multiEditor.AssetIDs.Contains(host.AssetID))
+            if (IsEditorAlive(multiEditor) && multiEditor.ContainsHost(host))
             {
                 multiEditor.Close();
                 multiInternalEditors.Remove(multiEditor);
@@ -464,17 +468,29 @@ public class AssetEditorManager
 
     public void OpenMultiAssetEditor(IEnumerable<Asset> list, System.Drawing.Point? location)
     {
-        OpenMultiAssetEditor(list.Select(ResolveHostForAsset), location);
+        OpenMultiAssetEditor(list.Select(ResolveHostForAsset), location, archive: null);
     }
 
     public void OpenMultiAssetEditor(IEnumerable<AssetHost> list, System.Drawing.Point? location)
     {
+        OpenMultiAssetEditor(list, location, archive: null);
+    }
+
+    public void OpenMultiAssetEditor(IEnumerable<AssetHost> list, System.Drawing.Point? location, Archive archive)
+    {
         var hosts = list as IList<AssetHost> ?? list.ToList();
+        var ownerArchives = MultiAssetEditorSession.ResolveOwnerArchives(
+            hosts as IReadOnlyList<AssetHost> ?? hosts.ToArray(),
+            archive,
+            host => Program.ArchiveManager?.ArchiveEditorContainingAsset(host)?.archive);
+
         foreach (var host in hosts)
             CloseEditor(host);
 
-        var editor = new InternalMultiAssetEditor([.. hosts]);
+        var editor = new InternalMultiAssetEditor([.. hosts], ownerArchives);
         var mainForm = Program.MainForm;
+        editor.KeyPreview = true;
+        editor.KeyDown += (sender, e) => HandleEditorKeyDown(editor, e, Program.UndoBuffer);
         if (location.HasValue)
         {
             editor.StartPosition = FormStartPosition.Manual;
