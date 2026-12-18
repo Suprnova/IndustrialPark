@@ -9,7 +9,8 @@ public partial class ChooseTarget : Form
     public ChooseTarget()
     {
         InitializeComponent();
-        formats = new AssimpContext().GetSupportedExportFormats();
+        using var context = new AssimpContext();
+        formats = context.GetSupportedExportFormats();
     }
 
     ExportFormatDescription[] formats;
@@ -33,7 +34,8 @@ public partial class ChooseTarget : Form
 
     public static ExportFormatDescription GetExportFormat(string description)
     {
-        ExportFormatDescription[] formats = new AssimpContext().GetSupportedExportFormats();
+        using var context = new AssimpContext();
+        ExportFormatDescription[] formats = context.GetSupportedExportFormats();
 
         foreach (ExportFormatDescription f in formats)
             if (f.Description.ToLower().Equals(description.ToLower()))
