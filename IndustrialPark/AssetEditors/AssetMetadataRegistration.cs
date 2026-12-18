@@ -505,6 +505,10 @@ public static class AssetMetadataRegistration
         registry.RegisterProperty(typeof(EvilHop.Assets.TalkBoxDynamicAsset), nameof(EvilHop.Assets.TalkBoxDynamicAsset.Physical), dynamicPhysicalOverride);
         registry.RegisterProperty(typeof(EvilHop.Assets.TeleportDynamicAsset), nameof(EvilHop.Assets.TeleportDynamicAsset.Physical), dynamicPhysicalOverride);
         registry.RegisterProperty(typeof(EvilHop.Assets.EnemySBDynamicAsset), nameof(EvilHop.Assets.EnemySBDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EnemyIN2DynamicAsset), nameof(EvilHop.Assets.EnemyIN2DynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EnemyRATSDynamicAsset), nameof(EvilHop.Assets.EnemyRATSDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EnemyNPCGateDynamicAsset), nameof(EvilHop.Assets.EnemyNPCGateDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EnemyNPCWallsDynamicAsset), nameof(EvilHop.Assets.EnemyNPCWallsDynamicAsset.Physical), dynamicPhysicalOverride);
         registry.RegisterProperty(typeof(EvilHop.Assets.CameraPresetDynamicAsset), nameof(EvilHop.Assets.CameraPresetDynamicAsset.Physical), dynamicPhysicalOverride);
         registry.RegisterProperty(typeof(EvilHop.Assets.ContextObjectSpringboardDynamicAsset), nameof(EvilHop.Assets.ContextObjectSpringboardDynamicAsset.Physical), dynamicPhysicalOverride);
         registry.RegisterProperty(typeof(EvilHop.Assets.FreezableObjectDynamicAsset), nameof(EvilHop.Assets.FreezableObjectDynamicAsset.Physical), dynamicPhysicalOverride);
@@ -704,6 +708,10 @@ public static class AssetMetadataRegistration
             typeof(EvilHop.Assets.Physical.IContextObjectSpringboardDynamicAsset),
             nameof(EvilHop.Assets.Physical.IContextObjectSpringboardDynamicAsset.Size),
             explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEnemyRATSSwarmDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEnemyRATSSwarmDynamicAsset.MemberCount),
+            explicitPhysicalVisible);
 
         // Embedded self-ID header fields managed automatically by EvilHopSelfIdSync
         registry.RegisterProperty(
@@ -729,6 +737,14 @@ public static class AssetMetadataRegistration
         registry.RegisterProperty(
             typeof(EvilHop.Assets.Physical.IEnemySBDynamicAsset),
             nameof(EvilHop.Assets.Physical.IEnemySBDynamicAsset.EntityBaseId),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEnemyIN2DynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEnemyIN2DynamicAsset.EntityBaseId),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEnemyRATSDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEnemyRATSDynamicAsset.EntityBaseId),
             explicitPhysicalHidden);
         registry.RegisterProperty(
             typeof(EvilHop.Assets.Physical.ICutsceneHeader),

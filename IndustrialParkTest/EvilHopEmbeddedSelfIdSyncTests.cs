@@ -526,6 +526,16 @@ public sealed class EvilHopEmbeddedSelfIdSyncTests : IDisposable
             Assert.Equal(expectedId, enemySbAsset.EntityBaseId.Value);
             matchedAny = true;
         }
+        if (physical is IEnemyIN2DynamicAsset enemyIn2Asset)
+        {
+            Assert.Equal(expectedId, enemyIn2Asset.EntityBaseId.Value);
+            matchedAny = true;
+        }
+        if (physical is IEnemyRATSDynamicAsset enemyRatsAsset)
+        {
+            Assert.Equal(expectedId, enemyRatsAsset.EntityBaseId.Value);
+            matchedAny = true;
+        }
         if (physical is ISoundInfoAsset soundInfoAsset)
         {
             Assert.Equal(expectedId, soundInfoAsset.SoundInfoId.Value);

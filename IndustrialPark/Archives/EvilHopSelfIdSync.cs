@@ -41,6 +41,12 @@ internal static class EvilHopSelfIdSync
         if (physical is IEnemySBDynamicAsset enemySbAsset)
             enemySbAsset.EntityBaseId = assetId;
 
+        if (physical is IEnemyIN2DynamicAsset enemyIn2Asset)
+            enemyIn2Asset.EntityBaseId = assetId;
+
+        if (physical is IEnemyRATSDynamicAsset enemyRatsAsset)
+            enemyRatsAsset.EntityBaseId = assetId;
+
         if (physical is ISoundInfoAsset soundInfoAsset)
             soundInfoAsset.SoundInfoId = assetId;
 
@@ -76,7 +82,13 @@ internal static class EvilHopSelfIdSync
         return new SelfIdSnapshot(
             BaseId: physical is IBaseAsset baseAsset ? baseAsset.BaseId : null,
             TemplateBaseId: physical is IDuplicatorAsset duplicatorAsset ? duplicatorAsset.TemplateBaseId : null,
-            EntityBaseId: physical is IEnemySBDynamicAsset enemySbAsset ? enemySbAsset.EntityBaseId : null,
+            EntityBaseId: physical switch
+            {
+                IEnemySBDynamicAsset enemySbAsset => enemySbAsset.EntityBaseId,
+                IEnemyIN2DynamicAsset enemyIn2Asset => enemyIn2Asset.EntityBaseId,
+                IEnemyRATSDynamicAsset enemyRatsAsset => enemyRatsAsset.EntityBaseId,
+                _ => null
+            },
             SoundInfoId: physical is ISoundInfoAsset soundInfoAsset ? soundInfoAsset.SoundInfoId : null,
             CreditsId: physical is ICreditsAsset creditsAsset ? creditsAsset.CreditsId : null,
             ShrapnelId: physical is IShrapnelAsset shrapnelAsset ? shrapnelAsset.ShrapnelId : null,
@@ -95,8 +107,15 @@ internal static class EvilHopSelfIdSync
         if (snapshot.TemplateBaseId.HasValue && physical is IDuplicatorAsset duplicatorAsset)
             duplicatorAsset.TemplateBaseId = snapshot.TemplateBaseId.Value;
 
-        if (snapshot.EntityBaseId.HasValue && physical is IEnemySBDynamicAsset enemySbAsset)
-            enemySbAsset.EntityBaseId = snapshot.EntityBaseId.Value;
+        if (snapshot.EntityBaseId.HasValue)
+        {
+            if (physical is IEnemySBDynamicAsset enemySbAsset)
+                enemySbAsset.EntityBaseId = snapshot.EntityBaseId.Value;
+            else if (physical is IEnemyIN2DynamicAsset enemyIn2Asset)
+                enemyIn2Asset.EntityBaseId = snapshot.EntityBaseId.Value;
+            else if (physical is IEnemyRATSDynamicAsset enemyRatsAsset)
+                enemyRatsAsset.EntityBaseId = snapshot.EntityBaseId.Value;
+        }
 
         if (snapshot.SoundInfoId.HasValue && physical is ISoundInfoAsset soundInfoAsset)
             soundInfoAsset.SoundInfoId = snapshot.SoundInfoId.Value;

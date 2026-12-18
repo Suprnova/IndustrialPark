@@ -10,7 +10,7 @@ namespace IndustrialPark.Archives;
 /// EvilHop-backed <see cref="AssetHost"/> instances in <see cref="AssetRepository"/>.
 ///
 /// Covers all parity-verified EvilHop <see cref="SupportState.Typed"/> asset types (82)
-/// and <see cref="DynamicKind"/> values (26). Types with known serialization limitations
+/// and <see cref="DynamicKind"/> values (44). Types with known serialization limitations
 /// (such as <see cref="AssetType.Cutscene"/>), non-Typed/raw-bytes asset types, and
 /// <see cref="AssetKind.IsJspInfo"/> remain hosted on transitional legacy
 /// <see cref="IndustrialPark.Assets.Asset"/> models.
@@ -154,7 +154,27 @@ public static class EvilHopStoragePolicy
         DynamicKind.INPickup,
         DynamicKind.InteractionSwitchLever,
         DynamicKind.InterestPointer,
-        DynamicKind.Vent
+        DynamicKind.Vent,
+
+        // Wave 3b enemy and NPC dynamics (18):
+        DynamicKind.EnemyIN2Bomber,
+        DynamicKind.EnemyIN2BossUnderminerDrill,
+        DynamicKind.EnemyIN2BossUnderminerUM,
+        DynamicKind.EnemyIN2Chicken,
+        DynamicKind.EnemyIN2Driller,
+        DynamicKind.EnemyIN2Enforcer,
+        DynamicKind.EnemyIN2Humanoid,
+        DynamicKind.EnemyIN2RobotTank,
+        DynamicKind.EnemyIN2Scientist,
+        DynamicKind.EnemyIN2Shooter,
+        DynamicKind.EnemyRATSLeftArm,
+        DynamicKind.EnemyRATSRightArm,
+        DynamicKind.EnemyRATSSwarmBug,
+        DynamicKind.EnemyRATSSwarmOwl,
+        DynamicKind.EnemyRATSThief,
+        DynamicKind.EnemyRATSWaiter,
+        DynamicKind.EnemyNPCGate,
+        DynamicKind.EnemyNPCWalls
     ];
 
     private static readonly HashSet<AssetType> optInPayloadAssetTypes =
@@ -485,6 +505,24 @@ public static class EvilHopStoragePolicy
         DynamicKind.InteractionSwitchLever => new InteractionSwitchLeverDynamicAsset(),
         DynamicKind.InterestPointer => new InterestPointerDynamicAsset(),
         DynamicKind.Vent => new VentDynamicAsset(),
+        DynamicKind.EnemyIN2Bomber => new EnemyIN2BomberDynamicAsset(),
+        DynamicKind.EnemyIN2BossUnderminerDrill => new EnemyIN2BossUnderminerDrillDynamicAsset(),
+        DynamicKind.EnemyIN2BossUnderminerUM => new EnemyIN2BossUnderminerUMDynamicAsset(),
+        DynamicKind.EnemyIN2Chicken => new EnemyIN2ChickenDynamicAsset(),
+        DynamicKind.EnemyIN2Driller => new EnemyIN2DrillerDynamicAsset(),
+        DynamicKind.EnemyIN2Enforcer => new EnemyIN2EnforcerDynamicAsset(),
+        DynamicKind.EnemyIN2Humanoid => new EnemyIN2HumanoidDynamicAsset(),
+        DynamicKind.EnemyIN2RobotTank => new EnemyIN2RobotTankDynamicAsset(),
+        DynamicKind.EnemyIN2Scientist => new EnemyIN2ScientistDynamicAsset(),
+        DynamicKind.EnemyIN2Shooter => new EnemyIN2ShooterDynamicAsset(),
+        DynamicKind.EnemyRATSLeftArm => new EnemyRATSLeftArmDynamicAsset(),
+        DynamicKind.EnemyRATSRightArm => new EnemyRATSRightArmDynamicAsset(),
+        DynamicKind.EnemyRATSSwarmBug => new EnemyRATSSwarmBugDynamicAsset(),
+        DynamicKind.EnemyRATSSwarmOwl => new EnemyRATSSwarmOwlDynamicAsset(),
+        DynamicKind.EnemyRATSThief => new EnemyRATSThiefDynamicAsset(),
+        DynamicKind.EnemyRATSWaiter => new EnemyRATSWaiterDynamicAsset(),
+        DynamicKind.EnemyNPCGate => new EnemyNPCGateDynamicAsset(),
+        DynamicKind.EnemyNPCWalls => new EnemyNPCWallsDynamicAsset(),
         _ => null
     };
 }

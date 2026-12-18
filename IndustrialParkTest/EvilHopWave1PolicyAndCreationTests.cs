@@ -110,7 +110,7 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
     public void Policy_DynamicKinds_EvaluatesTypedSupportAndExcludesJspInfoAndNonLogicDynamics()
     {
         Assert.Equal(82, EvilHopStoragePolicy.OptInAssetTypes.Count);
-        Assert.Equal(26, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+        Assert.Equal(44, EvilHopStoragePolicy.OptInDynamicKinds.Count);
 
         foreach (var assetType in Wave1AssetTypes)
         {

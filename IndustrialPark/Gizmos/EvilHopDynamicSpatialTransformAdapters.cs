@@ -52,9 +52,24 @@ internal sealed class EvilHopDuplicatorTransformAdapter : EvilHopTransformAdapte
 
 internal sealed class EvilHopEnemySBTransformAdapter : EvilHopTransformAdapterBase
 {
-    private readonly EnemySBDynamicAsset enemy;
+    private readonly DynamicAsset enemy;
 
     public EvilHopEnemySBTransformAdapter(AssetHost host, EnemySBDynamicAsset enemy)
+        : this(host, (DynamicAsset)(enemy ?? throw new ArgumentNullException(nameof(enemy))))
+    {
+    }
+
+    public EvilHopEnemySBTransformAdapter(AssetHost host, EnemyIN2DynamicAsset enemy)
+        : this(host, (DynamicAsset)(enemy ?? throw new ArgumentNullException(nameof(enemy))))
+    {
+    }
+
+    public EvilHopEnemySBTransformAdapter(AssetHost host, EnemyRATSDynamicAsset enemy)
+        : this(host, (DynamicAsset)(enemy ?? throw new ArgumentNullException(nameof(enemy))))
+    {
+    }
+
+    private EvilHopEnemySBTransformAdapter(AssetHost host, DynamicAsset enemy)
         : base(host)
     {
         this.enemy = enemy ?? throw new ArgumentNullException(nameof(enemy));
@@ -65,20 +80,65 @@ internal sealed class EvilHopEnemySBTransformAdapter : EvilHopTransformAdapterBa
 
     public override Vector3 Position
     {
-        get => ToSharp(enemy.Position);
-        set => enemy.Position = ToNumerics(value);
+        get => enemy switch
+        {
+            EnemySBDynamicAsset sb => ToSharp(sb.Position),
+            EnemyIN2DynamicAsset in2 => ToSharp(in2.Position),
+            EnemyRATSDynamicAsset rats => ToSharp(rats.Position),
+            _ => Vector3.Zero
+        };
+        set
+        {
+            var pos = ToNumerics(value);
+            switch (enemy)
+            {
+                case EnemySBDynamicAsset sb: sb.Position = pos; break;
+                case EnemyIN2DynamicAsset in2: in2.Position = pos; break;
+                case EnemyRATSDynamicAsset rats: rats.Position = pos; break;
+            }
+        }
     }
 
     public override Vector3 RotationEulerDegrees
     {
-        get => RadiansToDegrees(enemy.Angle);
-        set => enemy.Angle = DegreesToRadians(value);
+        get => enemy switch
+        {
+            EnemySBDynamicAsset sb => RadiansToDegrees(sb.Angle),
+            EnemyIN2DynamicAsset in2 => RadiansToDegrees(in2.Angle),
+            EnemyRATSDynamicAsset rats => RadiansToDegrees(rats.Angle),
+            _ => Vector3.Zero
+        };
+        set
+        {
+            var angle = DegreesToRadians(value);
+            switch (enemy)
+            {
+                case EnemySBDynamicAsset sb: sb.Angle = angle; break;
+                case EnemyIN2DynamicAsset in2: in2.Angle = angle; break;
+                case EnemyRATSDynamicAsset rats: rats.Angle = angle; break;
+            }
+        }
     }
 
     public override Vector3 Scale
     {
-        get => ToSharp(enemy.Scale);
-        set => enemy.Scale = ToNumerics(value);
+        get => enemy switch
+        {
+            EnemySBDynamicAsset sb => ToSharp(sb.Scale),
+            EnemyIN2DynamicAsset in2 => ToSharp(in2.Scale),
+            EnemyRATSDynamicAsset rats => ToSharp(rats.Scale),
+            _ => Vector3.One
+        };
+        set
+        {
+            var scale = ToNumerics(value);
+            switch (enemy)
+            {
+                case EnemySBDynamicAsset sb: sb.Scale = scale; break;
+                case EnemyIN2DynamicAsset in2: in2.Scale = scale; break;
+                case EnemyRATSDynamicAsset rats: rats.Scale = scale; break;
+            }
+        }
     }
 }
 

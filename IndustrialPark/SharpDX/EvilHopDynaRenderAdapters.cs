@@ -9,9 +9,24 @@ namespace IndustrialPark;
 public sealed class EvilHopEnemySbRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
 {
     private readonly AssetHost host;
-    private readonly EnemySBDynamicAsset enemy;
+    private readonly DynamicAsset enemy;
 
     public EvilHopEnemySbRenderAdapter(AssetHost host, EnemySBDynamicAsset enemy)
+        : this(host, (DynamicAsset)(enemy ?? throw new ArgumentNullException(nameof(enemy))))
+    {
+    }
+
+    public EvilHopEnemySbRenderAdapter(AssetHost host, EnemyIN2DynamicAsset enemy)
+        : this(host, (DynamicAsset)(enemy ?? throw new ArgumentNullException(nameof(enemy))))
+    {
+    }
+
+    public EvilHopEnemySbRenderAdapter(AssetHost host, EnemyRATSDynamicAsset enemy)
+        : this(host, (DynamicAsset)(enemy ?? throw new ArgumentNullException(nameof(enemy))))
+    {
+    }
+
+    private EvilHopEnemySbRenderAdapter(AssetHost host, DynamicAsset enemy)
     {
         this.host = host ?? throw new ArgumentNullException(nameof(host));
         this.enemy = enemy ?? throw new ArgumentNullException(nameof(enemy));
@@ -21,20 +36,56 @@ public sealed class EvilHopEnemySbRenderAdapter : AssetRenderAdapterBase, IAsset
     public override object TargetAsset => host;
     public override bool IsSelected => host.IsSelected;
 
-    private uint ModelAssetId => enemy.Physical.ModelId.Value;
-    private Vector3 PositionVector => new(enemy.Position.X, enemy.Position.Y, enemy.Position.Z);
-    private Vector3 ScaleVector => new(enemy.Scale.X, enemy.Scale.Y, enemy.Scale.Z);
-    private Vector4 ColorVector => new(enemy.ColorMultiplier.R, enemy.ColorMultiplier.G, enemy.ColorMultiplier.B, enemy.ColorMultiplier.A);
+    private uint ModelAssetId => enemy switch
+    {
+        EnemySBDynamicAsset sb => sb.Physical.ModelId.Value,
+        EnemyIN2DynamicAsset in2 => in2.Physical.ModelId.Value,
+        EnemyRATSDynamicAsset rats => rats.Physical.ModelId.Value,
+        _ => 0u
+    };
+
+    private Vector3 PositionVector => enemy switch
+    {
+        EnemySBDynamicAsset sb => new(sb.Position.X, sb.Position.Y, sb.Position.Z),
+        EnemyIN2DynamicAsset in2 => new(in2.Position.X, in2.Position.Y, in2.Position.Z),
+        EnemyRATSDynamicAsset rats => new(rats.Position.X, rats.Position.Y, rats.Position.Z),
+        _ => Vector3.Zero
+    };
+
+    private System.Numerics.Vector3 AngleRadians => enemy switch
+    {
+        EnemySBDynamicAsset sb => sb.Angle,
+        EnemyIN2DynamicAsset in2 => in2.Angle,
+        EnemyRATSDynamicAsset rats => rats.Angle,
+        _ => System.Numerics.Vector3.Zero
+    };
+
+    private Vector3 ScaleVector => enemy switch
+    {
+        EnemySBDynamicAsset sb => new(sb.Scale.X, sb.Scale.Y, sb.Scale.Z),
+        EnemyIN2DynamicAsset in2 => new(in2.Scale.X, in2.Scale.Y, in2.Scale.Z),
+        EnemyRATSDynamicAsset rats => new(rats.Scale.X, rats.Scale.Y, rats.Scale.Z),
+        _ => Vector3.One
+    };
+
+    private Vector4 ColorVector => enemy switch
+    {
+        EnemySBDynamicAsset sb => new(sb.ColorMultiplier.R, sb.ColorMultiplier.G, sb.ColorMultiplier.B, sb.ColorMultiplier.A),
+        EnemyIN2DynamicAsset in2 => new(in2.ColorMultiplier.R, in2.ColorMultiplier.G, in2.ColorMultiplier.B, in2.ColorMultiplier.A),
+        EnemyRATSDynamicAsset rats => new(rats.ColorMultiplier.R, rats.ColorMultiplier.G, rats.ColorMultiplier.B, rats.ColorMultiplier.A),
+        _ => Vector4.One
+    };
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {
+        var angle = AngleRadians;
         world = EntityRenderAdapterHelpers.ComputeEntityWorld(
             renderer,
             ModelAssetId,
             ScaleVector,
-            enemy.Angle.X,
-            enemy.Angle.Y,
-            enemy.Angle.Z,
+            angle.X,
+            angle.Y,
+            angle.Z,
             PositionVector);
 
         boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, ModelAssetId, world);
