@@ -100,6 +100,11 @@ public sealed class WinFormsAssetRenderInvalidator : IAssetRenderInvalidator
         else if (asset is IRenderableAsset renderable)
             renderable.CalculateTransformation(Program.Renderer);
     }
+
+    public void RecalculateTransformation(uint assetID)
+    {
+        Program.Renderer?.Assets?.RecalculateTransformation(assetID);
+    }
 }
 
 internal static class WinFormsAssetServicesInitializer

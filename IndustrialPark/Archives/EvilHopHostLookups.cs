@@ -273,6 +273,7 @@ public static class EvilHopHostLookups
         {
             marker.Position = position;
             host.IsInvisible = true;
+            AssetServices.RenderInvalidator?.RecalculateTransformation(host.AssetID);
             return true;
         }
 
