@@ -43,8 +43,11 @@ public partial class AssetRenderer : IGpuResourceOwner
     private readonly Dictionary<uint, IAssetRenderAdapter> renderAdapters;
     private readonly Dictionary<uint, IAssetPickAdapter> pickAdapters;
     private readonly Dictionary<uint, JspRenderAdapter> jspRenderAdapters;
+    private readonly object subscriptionLock = new();
     private readonly Dictionary<HostSubscriptionKey, ISceneDescriptor> sceneDescriptors;
     private readonly Dictionary<HostSubscriptionKey, Action> propertyUnsubscribers;
+    private readonly Dictionary<HostSubscriptionKey, uint> activeSubscriptionAssetIds;
+    private readonly Dictionary<uint, int> activeSubscriptionCountsByAssetId;
     private readonly HashSet<IRenderableAsset> renderableAssets;
     private readonly LinkedList<AssetJSP> renderableJSPs;
     private readonly Dictionary<AssetJSP, LinkedListNode<AssetJSP>> renderableJspNodes;
@@ -122,6 +125,8 @@ public partial class AssetRenderer : IGpuResourceOwner
         jspRenderAdapters = new Dictionary<uint, JspRenderAdapter>();
         sceneDescriptors = new Dictionary<HostSubscriptionKey, ISceneDescriptor>();
         propertyUnsubscribers = new Dictionary<HostSubscriptionKey, Action>();
+        activeSubscriptionAssetIds = new Dictionary<HostSubscriptionKey, uint>();
+        activeSubscriptionCountsByAssetId = new Dictionary<uint, int>();
         renderableAssets = new HashSet<IRenderableAsset>();
         renderableJSPs = new LinkedList<AssetJSP>();
         renderableJspNodes = new Dictionary<AssetJSP, LinkedListNode<AssetJSP>>();
@@ -142,7 +147,7 @@ public partial class AssetRenderer : IGpuResourceOwner
 
         if (adapter.IsJsp && adapter.TargetAsset is AssetJSP jsp)
         {
-            var jspAdapter = adapter as JspRenderAdapter ?? new JspRenderAdapter(jsp);
+            var jspAdapter = adapter as JspRenderAdapter ?? new JspRenderAdapter(jsp, GpuResources);
             AddJsp(jsp, jspAdapter);
             return;
         }
@@ -243,7 +248,7 @@ public partial class AssetRenderer : IGpuResourceOwner
             jspRenderAdapterLookupCount++;
             if (!jspRenderAdapters.TryGetValue(jsp.assetID, out var adapter))
             {
-                adapter = new JspRenderAdapter(jsp);
+                adapter = new JspRenderAdapter(jsp, GpuResources);
                 jspRenderAdapters[jsp.assetID] = adapter;
                 Interlocked.Increment(ref renderAdaptersVersion);
             }
@@ -337,7 +342,7 @@ public partial class AssetRenderer : IGpuResourceOwner
         if (jsp == null)
             return;
 
-        var jspAdapter = new JspRenderAdapter(jsp);
+        var jspAdapter = new JspRenderAdapter(jsp, GpuResources);
         if (!PauseMatrixRecalculation)
             renderContext?.CalculateTransformation(jspAdapter);
 
@@ -362,7 +367,7 @@ public partial class AssetRenderer : IGpuResourceOwner
 
         if (renderable is AssetJSP jsp)
         {
-            AddJsp(jsp, new JspRenderAdapter(jsp));
+            AddJsp(jsp, new JspRenderAdapter(jsp, GpuResources));
             return;
         }
 

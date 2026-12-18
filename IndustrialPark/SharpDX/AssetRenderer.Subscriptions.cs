@@ -11,22 +11,35 @@ public partial class AssetRenderer
         if (asset == null)
             return;
 
-        var setupAction = adapterFactory.CreateSetupAction(asset);
-        if (setupAction == null)
-            return;
-
         var effectiveContext = archiveContext ?? AssetServices.ArchiveContext;
         var renderAdapter = TryGetRenderAdapter(asset.assetID, out var existingRender)
             ? existingRender
             : adapterFactory.CreateRenderAdapter(asset, this, effectiveContext);
+        var modelAdapter = TryGetModelAdapter(asset.assetID, out var existingModel)
+            ? existingModel
+            : adapterFactory.CreateModelAdapter(asset, this);
+
+        var setupAction = ResolveSetupAction(renderAdapter, modelAdapter, () => adapterFactory.CreateSetupAction(asset));
+        if (setupAction == null)
+            return;
+
         var pickAdapter = TryGetPickAdapter(asset.assetID, out var existingPick)
             ? existingPick
             : (renderAdapter != null ? adapterFactory.CreatePickAdapter(asset, renderAdapter) : null);
-        var modelAdapter = TryGetModelAdapter(asset.assetID, out var existingModel)
-            ? existingModel
-            : adapterFactory.CreateModelAdapter(asset);
 
         SetupAssetAdapter(asset, setupAction, renderAdapter, pickAdapter, modelAdapter);
+    }
+
+    private static Action<SharpRenderer> ResolveSetupAction(
+        IAssetRenderAdapter renderAdapter,
+        IModelResourceAdapter modelAdapter,
+        Func<Action<SharpRenderer>> fallbackFactory)
+    {
+        if (renderAdapter is ISetupableAdapter setupableRender)
+            return setupableRender.Setup;
+        if (modelAdapter is ISetupableAdapter setupableModel)
+            return setupableModel.Setup;
+        return fallbackFactory();
     }
 
     public void SetupAsset(ISetupableAsset setupable)
@@ -111,13 +124,16 @@ public partial class AssetRenderer
             var effectiveContext = archiveContext ?? AssetServices.ArchiveContext;
             var renderAdapter = adapterFactory.CreateRenderAdapter(host, this, effectiveContext);
             var pickAdapter = renderAdapter != null ? adapterFactory.CreatePickAdapter(host, renderAdapter) : null;
-            var modelAdapter = adapterFactory.CreateModelAdapter(host);
-            var setupAction = adapterFactory.CreateSetupAction(host);
+            var modelAdapter = adapterFactory.CreateModelAdapter(host, this);
+            var setupAction = ResolveSetupAction(renderAdapter, modelAdapter, () => adapterFactory.CreateSetupAction(host));
             var sceneDescriptor = adapterFactory.CreateSceneDescriptor(host);
 
             Action previousUnsubscribe = null;
-            lock (propertyUnsubscribers)
+            lock (subscriptionLock)
+            {
                 propertyUnsubscribers.Remove(key, out previousUnsubscribe);
+                SyncActiveSubscriptionLocked(key);
+            }
             previousUnsubscribe?.Invoke();
 
             Action<bool> propertyChangedHandler = null;
@@ -138,15 +154,21 @@ public partial class AssetRenderer
                 if (host.IsEvilHopBacked)
                 {
                     host.AssetPropertyChanged += propertyChangedHandler;
-                    lock (propertyUnsubscribers)
+                    lock (subscriptionLock)
+                    {
                         propertyUnsubscribers[key] = () => host.AssetPropertyChanged -= propertyChangedHandler;
+                        SyncActiveSubscriptionLocked(key);
+                    }
                 }
                 else if (host.LegacyAsset != null)
                 {
                     Asset legacyAsset = host.LegacyAsset;
                     legacyAsset.PropertyChanged += propertyChangedHandler;
-                    lock (propertyUnsubscribers)
+                    lock (subscriptionLock)
+                    {
                         propertyUnsubscribers[key] = () => legacyAsset.PropertyChanged -= propertyChangedHandler;
+                        SyncActiveSubscriptionLocked(key);
+                    }
                 }
             }
 
@@ -163,11 +185,12 @@ public partial class AssetRenderer
             }
 
             ISceneDescriptor previousDescriptor = null;
-            lock (sceneDescriptors)
+            lock (subscriptionLock)
             {
                 sceneDescriptors.Remove(key, out previousDescriptor);
                 if (sceneDescriptor != null)
                     sceneDescriptors[key] = sceneDescriptor;
+                SyncActiveSubscriptionLocked(key);
             }
             previousDescriptor?.OnRemoved(this, isDisposing: false);
             sceneDescriptor?.OnAdded(this, archive);
@@ -181,8 +204,11 @@ public partial class AssetRenderer
             var key = new HostSubscriptionKey(archive, host);
 
             Action unsubscribe = null;
-            lock (propertyUnsubscribers)
+            lock (subscriptionLock)
+            {
                 propertyUnsubscribers.Remove(key, out unsubscribe);
+                SyncActiveSubscriptionLocked(key);
+            }
             unsubscribe?.Invoke();
 
             if (!host.IsEvilHopBacked && host.LegacyAsset is AssetJSP jsp)
@@ -194,8 +220,11 @@ public partial class AssetRenderer
                 RemoveModelAdapter(modelAdapter);
 
             ISceneDescriptor descriptor = null;
-            lock (sceneDescriptors)
+            lock (subscriptionLock)
+            {
                 sceneDescriptors.Remove(key, out descriptor);
+                SyncActiveSubscriptionLocked(key);
+            }
             descriptor?.OnRemoved(this, isDisposing);
 
             if (!HasActiveSubscriptionForAssetId(host.AssetID))
@@ -208,26 +237,59 @@ public partial class AssetRenderer
         ReferenceEquals(targetAsset, host) ||
         (!host.IsEvilHopBacked && ReferenceEquals(targetAsset, host.LegacyAsset));
 
+    private void SyncActiveSubscriptionLocked(HostSubscriptionKey key)
+    {
+        bool isActive = propertyUnsubscribers.ContainsKey(key) || sceneDescriptors.ContainsKey(key);
+        bool wasActive = activeSubscriptionAssetIds.TryGetValue(key, out uint trackedAssetId);
+
+        if (isActive)
+        {
+            uint currentAssetId = key.Host.AssetID;
+            if (!wasActive)
+            {
+                activeSubscriptionAssetIds[key] = currentAssetId;
+                IncrementActiveSubscriptionCountLocked(currentAssetId);
+            }
+            else if (trackedAssetId != currentAssetId)
+            {
+                DecrementActiveSubscriptionCountLocked(trackedAssetId);
+                activeSubscriptionAssetIds[key] = currentAssetId;
+                IncrementActiveSubscriptionCountLocked(currentAssetId);
+            }
+        }
+        else if (wasActive)
+        {
+            activeSubscriptionAssetIds.Remove(key);
+            DecrementActiveSubscriptionCountLocked(trackedAssetId);
+        }
+    }
+
+    private void IncrementActiveSubscriptionCountLocked(uint assetId)
+    {
+        activeSubscriptionCountsByAssetId.TryGetValue(assetId, out int count);
+        activeSubscriptionCountsByAssetId[assetId] = count + 1;
+    }
+
+    private void DecrementActiveSubscriptionCountLocked(uint assetId)
+    {
+        if (!activeSubscriptionCountsByAssetId.TryGetValue(assetId, out int count))
+            return;
+
+        if (count <= 1)
+            activeSubscriptionCountsByAssetId.Remove(assetId);
+        else
+            activeSubscriptionCountsByAssetId[assetId] = count - 1;
+    }
+
+    internal int GetActiveSubscriptionCount(uint assetId)
+    {
+        lock (subscriptionLock)
+            return activeSubscriptionCountsByAssetId.TryGetValue(assetId, out int count) ? count : 0;
+    }
+
     private bool HasActiveSubscriptionForAssetId(uint assetId)
     {
-        lock (propertyUnsubscribers)
-        {
-            foreach (HostSubscriptionKey key in propertyUnsubscribers.Keys)
-            {
-                if (key.Host.AssetID == assetId)
-                    return true;
-            }
-        }
-
-        lock (sceneDescriptors)
-        {
-            foreach (HostSubscriptionKey key in sceneDescriptors.Keys)
-            {
-                if (key.Host.AssetID == assetId)
-                    return true;
-            }
-        }
-
-        return false;
+        lock (subscriptionLock)
+            return activeSubscriptionCountsByAssetId.TryGetValue(assetId, out int count) && count > 0;
     }
 }

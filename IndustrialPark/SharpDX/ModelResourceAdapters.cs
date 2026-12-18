@@ -6,7 +6,7 @@ using System.Collections.Generic;
 
 namespace IndustrialPark;
 
-public sealed class ModlModelResourceAdapter : IModelResourceAdapter, IGpuResourceOwner
+public sealed class ModlModelResourceAdapter : IModelResourceAdapter, IGpuResourceOwner, ISetupableAdapter
 {
     private readonly AssetMODL modl;
     private GpuResourceRegistry gpuResources;

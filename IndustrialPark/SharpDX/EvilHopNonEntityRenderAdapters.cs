@@ -65,7 +65,7 @@ public sealed class EvilHopCamRenderAdapter : AssetRenderAdapterBase, IAssetPick
     }
 }
 
-public sealed class EvilHopWireRenderAdapter : AssetRenderAdapterBase, IGpuResourceOwner
+public sealed class EvilHopWireRenderAdapter : AssetRenderAdapterBase, IGpuResourceOwner, ISetupableAdapter
 {
     private readonly AssetHost host;
     private readonly WireframeAsset wire;
@@ -131,7 +131,7 @@ public sealed class EvilHopWireRenderAdapter : AssetRenderAdapterBase, IGpuResou
     public override float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => GetDistanceFrom(cameraPosition);
 }
 
-public sealed class EvilHopSplnRenderAdapter : AssetRenderAdapterBase, IGpuResourceOwner
+public sealed class EvilHopSplnRenderAdapter : AssetRenderAdapterBase, IGpuResourceOwner, ISetupableAdapter
 {
     private readonly AssetHost host;
     private readonly SplineAsset spln;
