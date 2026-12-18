@@ -765,6 +765,34 @@ public class Archive
         return host.IsEvilHopBacked ? host : AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment);
     }
 
+    public AssetHost CreateDefaultAssetHost(AssetRecord record, out AssetError error) =>
+        CreateDefaultAssetHost(record, session.Game, session.Platform, out error, formatProfile);
+
+    public static AssetHost CreateDefaultAssetHost(
+        AssetRecord record,
+        GameVersion defaultGame,
+        Platform defaultPlatform,
+        out AssetError error,
+        FormatProfile formatProfile = null)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+
+        var resolvedGame = record.Game ?? defaultGame;
+        var resolvedPlatform = record.Platform ?? defaultPlatform;
+        var resolvedProfile = ResolveFormatProfile(formatProfile, resolvedGame, resolvedPlatform);
+        var normalized = record.Game == resolvedGame && record.Platform == resolvedPlatform
+            ? record
+            : record with { Game = resolvedGame, Platform = resolvedPlatform };
+
+        if ((normalized.Data == null || normalized.Data.Length == 0)
+            && EvilHopStoragePolicy.TryCreateDefaultEvilHopRecord(normalized, resolvedGame, resolvedPlatform, out var defaultRecord, resolvedProfile))
+        {
+            normalized = defaultRecord;
+        }
+
+        return CreateAssetHostForStorage(normalized, resolvedGame, resolvedPlatform, testBuild: false, out error, resolvedProfile);
+    }
+
     internal static AssetHost CreateAssetHostForStorage(
         AssetRecord record,
         GameVersion defaultGame,
@@ -779,12 +807,6 @@ public class Archive
         var normalized = record.Game == resolvedGame && record.Platform == resolvedPlatform
             ? record
             : record with { Game = resolvedGame, Platform = resolvedPlatform };
-
-        if ((normalized.Data == null || normalized.Data.Length == 0)
-            && EvilHopStoragePolicy.TryCreateDefaultEvilHopRecord(normalized, resolvedGame, resolvedPlatform, out var defaultRecord, resolvedProfile))
-        {
-            normalized = defaultRecord;
-        }
 
         if (EvilHopStoragePolicy.ShouldStoreAsEvilHop(normalized, resolvedGame, resolvedPlatform, resolvedProfile)
             && normalized.Data is { Length: > 0 })

@@ -430,7 +430,7 @@ public class EvilHopWave2HostGapsAndOptInTests : IDisposable
             Assert.NotNull(normalized.Data);
             Assert.NotEmpty(normalized.Data);
 
-            AssetHost host = Archive.CreateAssetHostForStorage(emptyRecord, game, Platform.GameCube, testBuild: false, out var error);
+            AssetHost host = Archive.CreateDefaultAssetHost(emptyRecord, game, Platform.GameCube, out var error);
             Assert.Equal(ErrorReason.NoError, error.reason);
             Assert.True(host.IsEvilHopBacked, $"Expected AssetType.{assetType} ({game}) to be EvilHop-backed.");
             Assert.Null(host.LegacyAsset);
@@ -458,7 +458,7 @@ public class EvilHopWave2HostGapsAndOptInTests : IDisposable
             Assert.NotNull(normalized.Data);
             Assert.NotEmpty(normalized.Data);
 
-            AssetHost host = Archive.CreateAssetHostForStorage(emptyRecord, game, Platform.GameCube, testBuild: false, out var error);
+            AssetHost host = Archive.CreateDefaultAssetHost(emptyRecord, game, Platform.GameCube, out var error);
             Assert.Equal(ErrorReason.NoError, error.reason);
             Assert.True(host.IsEvilHopBacked, $"Expected DynamicKind.{dynamicKind} ({game}) to be EvilHop-backed.");
             Assert.Null(host.LegacyAsset);

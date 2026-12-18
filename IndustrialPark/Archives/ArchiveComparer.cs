@@ -81,9 +81,29 @@ public class ArchiveComparer
         foreach (var assetComparison in comparison.AssetsOnlyInDestination.Concat(comparison.ModifiedAssets))
         {
             if (assetComparison.DestinationHost != null)
-                delta.AddNewAssetHost(assetComparison.DestinationHost, -1);
+            {
+                var record = assetComparison.DestinationHost.ToAssetRecord(destination.Game, destination.Platform);
+                var clonedHost = Archive.CreateAssetHostForStorage(
+                    record,
+                    destination.Game,
+                    destination.Platform,
+                    testBuild: false,
+                    out _,
+                    destination.FormatProfile);
+                delta.AddNewAssetHost(clonedHost, -1);
+            }
             else if (assetComparison.DestinationAsset != null)
-                delta.AddNewAsset(assetComparison.DestinationAsset, -1);
+            {
+                var record = AssetService.BuildAssetRecord(assetComparison.DestinationAsset, destination.Platform);
+                var clonedHost = Archive.CreateAssetHostForStorage(
+                    record,
+                    destination.Game,
+                    destination.Platform,
+                    testBuild: false,
+                    out _,
+                    destination.FormatProfile);
+                delta.AddNewAssetHost(clonedHost, -1);
+            }
         }
 
         foreach (var assetComparison in comparison.AssetsOnlyInSource)
