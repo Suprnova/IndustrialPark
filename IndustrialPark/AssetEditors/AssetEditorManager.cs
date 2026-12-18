@@ -100,13 +100,18 @@ public class AssetEditorManager
     public void OpenAssetEditors(IEnumerable<AssetHost> hosts, bool openAnyway = false, System.Drawing.Point? location = null, bool forceDock = false)
     {
         var hostList = hosts as IList<AssetHost> ?? hosts.ToList();
+        OpenAssetEditorsCore(hostList, openAnyway, location, forceDock, activateExisting: true);
+    }
+
+    private void OpenAssetEditorsCore(IList<AssetHost> hostList, bool openAnyway, System.Drawing.Point? location, bool forceDock, bool activateExisting)
+    {
         bool willOpen = true;
         if (hostList.Count > MainForm.MaxDockedEditors && !openAnyway)
             willOpen = MessageBox.Show($"Warning: you're going to open {hostList.Count} Asset Data Editor windows. Are you sure you want to do that?", "Warning", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
 
         if (willOpen)
             foreach (var host in hostList)
-                OpenAssetEditor(host, hostList.Count == 1 ? location : null, forceDock);
+                OpenAssetEditorCore(host, hostList.Count == 1 ? location : null, forceDock, activateExisting);
     }
 
     public void OpenAssetEditor(Asset asset, System.Drawing.Point? location = null, bool forceDock = false)
@@ -117,19 +122,30 @@ public class AssetEditorManager
 
     public void OpenAssetEditor(AssetHost host, System.Drawing.Point? location = null, bool forceDock = false)
     {
+        OpenAssetEditorCore(host, location, forceDock, activateExisting: true);
+    }
+
+    private void OpenAssetEditorCore(AssetHost host, System.Drawing.Point? location, bool forceDock, bool activateExisting)
+    {
         ArgumentNullException.ThrowIfNull(host);
 
         if (internalEditors.FirstOrDefault(e => MatchesHost(e, host)) is InternalEditor existing)
         {
-            Program.MainForm.SelectDockedTab(existing);
-            existing.Activate();
+            if (activateExisting)
+            {
+                var existingMainForm = Program.MainForm;
+                if (existingMainForm != null && !existingMainForm.IsDisposed && !existingMainForm.Disposing)
+                    existingMainForm.SelectDockedTab(existing);
+                existing.Activate();
+            }
             return;
         }
 
         CloseEditor(host);
 
-        var archiveEditor = Program.ArchiveManager.ArchiveEditorContainingAsset(host);
+        var archiveEditor = Program.ArchiveManager?.ArchiveEditorContainingAsset(host);
         var editor = CreateAssetEditor(host, archiveEditor);
+        var mainForm = Program.MainForm;
         editor.Text = host.AssetName;
         editor.Activated += (sender, e) =>
         {
@@ -138,13 +154,7 @@ public class AssetEditorManager
                 child.SendToBack();
             editor.BringToFront();
         };
-        editor.Deactivate += (sender, e) =>
-        {
-            if (editor.IsDisposed || editor.Disposing)
-                return;
-            if (Program.MainForm.TranslucentWhenOutOfFocus && editor.CanFocus && !editor.OwnedForms.Any())
-                editor.Opacity = 0.5f;
-        };
+        editor.Deactivate += (sender, e) => HandleEditorDeactivate(editor, Program.MainForm);
         editor.KeyPreview = true;
         editor.KeyDown += (sender, e) =>
         {
@@ -153,21 +163,40 @@ public class AssetEditorManager
             else if (e.KeyCode == Keys.Z && e.Modifiers == Keys.Control)
                 Program.UndoBuffer.Undo();
         };
-        editor.FormClosing += (sender, e) => { if (!e.Cancel) Program.EditorManager.CloseEditor(editor); };
+        editor.FormClosing += (sender, e) =>
+        {
+            if (!e.Cancel)
+            {
+                if (mainForm != null)
+                    editor.FormDropped -= mainForm.editor_FormDropped;
+                CloseEditor(editor);
+            }
+        };
         if (location.HasValue)
         {
             editor.StartPosition = FormStartPosition.Manual;
             editor.Location = new System.Drawing.Point(Math.Max(0, location.Value.X - editor.Size.Width / 2), Math.Max(0, location.Value.Y - editor.Size.Height / 2));
         }
-        editor.Owner = Program.MainForm;
-        if (editor.CanBeDocked)
+        if (mainForm != null && !mainForm.IsDisposed && !mainForm.Disposing)
+            editor.Owner = mainForm;
+        if (editor.CanBeDocked && mainForm != null && !mainForm.IsDisposed && !mainForm.Disposing)
         {
-            editor.FormDropped += Program.MainForm.editor_FormDropped;
-            if (forceDock || (AutoDockAssetEditors && Program.MainForm.dockedEditorsCount < MainForm.MaxDockedEditors))
-                Program.MainForm.DockAssetEditor(editor);
+            editor.FormDropped += mainForm.editor_FormDropped;
+            if (forceDock || (AutoDockAssetEditors && mainForm.dockedEditorsCount < MainForm.MaxDockedEditors))
+                mainForm.DockAssetEditor(editor);
         }
         editor.Show();
         internalEditors.Add(editor);
+    }
+
+    internal static void HandleEditorDeactivate(InternalEditor editor, MainForm mainForm)
+    {
+        if (editor == null || editor.IsDisposed || editor.Disposing)
+            return;
+        if (mainForm == null || mainForm.IsDisposed || mainForm.Disposing)
+            return;
+        if (mainForm.TranslucentWhenOutOfFocus && editor.CanFocus && !editor.OwnedForms.Any())
+            editor.Opacity = 0.5f;
     }
 
     internal static InternalEditor CreateAssetEditor(AssetHost host, ArchiveEditor ae)
@@ -224,7 +253,16 @@ public class AssetEditorManager
 
     public void CloseEditor(InternalEditor editor)
     {
-        Program.MainForm.CloseTab(editor);
+        if (editor == null)
+            return;
+
+        var mainForm = Program.MainForm;
+        if (mainForm != null)
+        {
+            editor.FormDropped -= mainForm.editor_FormDropped;
+            if (!mainForm.IsDisposed && !mainForm.Disposing)
+                mainForm.CloseTab(editor);
+        }
         internalEditors.Remove(editor);
     }
 
@@ -302,25 +340,87 @@ public class AssetEditorManager
             ie.Opacity = (translucentEnabled && !ie.OwnedForms.Any() && !ie.Focused) ? 0.5f : 1.0f;
     }
 
+    public static IReadOnlyList<AssetHost> PlanAutoDockedHosts(
+        IEnumerable<AssetHost> hosts,
+        int maxDockedEditors = MainForm.MaxDockedEditors)
+    {
+        if (hosts == null || maxDockedEditors <= 0)
+            return Array.Empty<AssetHost>();
+
+        var hostList = hosts as IReadOnlyList<AssetHost> ?? hosts.ToList();
+        if (hostList.Count == 0)
+            return Array.Empty<AssetHost>();
+
+        var selected = new List<AssetHost>(Math.Min(hostList.Count, maxDockedEditors));
+        var seenHosts = new HashSet<AssetHost>(ReferenceEqualityComparer.Instance);
+        HashSet<Asset> seenLegacy = null;
+        HashSet<EvilHop.Assets.Asset> seenEvilHop = null;
+
+        for (int i = hostList.Count - 1; i >= 0 && selected.Count < maxDockedEditors; i--)
+        {
+            var host = hostList[i];
+            if (!InternalEditor.CanDockAssetEditor(host))
+                continue;
+
+            if (!seenHosts.Add(host))
+                continue;
+
+            if (host.LegacyAsset != null)
+            {
+                seenLegacy ??= new HashSet<Asset>(ReferenceEqualityComparer.Instance);
+                if (!seenLegacy.Add(host.LegacyAsset))
+                    continue;
+            }
+
+            if (host.EvilHopAsset != null)
+            {
+                seenEvilHop ??= new HashSet<EvilHop.Assets.Asset>(ReferenceEqualityComparer.Instance);
+                if (!seenEvilHop.Add(host.EvilHopAsset))
+                    continue;
+            }
+
+            selected.Add(host);
+        }
+
+        selected.Reverse();
+        return selected;
+    }
+
     public void OpenAutoDockedEditors(IEnumerable<Asset> assets, ArchiveEditor archive)
     {
+        if (assets == null)
+            return;
         OpenAutoDockedEditors(assets.Select(ResolveHostForAsset), archive);
     }
 
     public void OpenAutoDockedEditors(IEnumerable<AssetHost> hosts, ArchiveEditor archive)
     {
-        var hostList = hosts as IList<AssetHost> ?? hosts.ToList();
-        if (!AutoDockSelectedAssetEditors || !hostList.Any(InternalEditor.CanDockAssetEditor))
+        var mainForm = Program.MainForm;
+        if (!AutoDockSelectedAssetEditors || hosts == null || mainForm == null || mainForm.IsDisposed || mainForm.Disposing)
             return;
 
-        Program.MainForm.ClearDockedAssetEditors(except: hostList);
-        OpenAssetEditors(hostList, true, forceDock: true);
-        foreach (var item in internalEditors.Where(ie => hostList.Any(u => u.AssetID == ie.GetAssetID())))
+        var plannedHosts = PlanAutoDockedHosts(hosts, MainForm.MaxDockedEditors);
+        if (plannedHosts.Count == 0)
+            return;
+
+        InternalEditor finalEditor = null;
+        mainForm.RunDockedBatchUpdate(() =>
         {
-            Program.MainForm.SelectDockedTab(item);
-            item.Activate();
-        }
-        Program.MainForm.CloseDockPanelIfEmpty();
+            mainForm.ClearDockedAssetEditors(except: plannedHosts);
+            OpenAssetEditorsCore((IList<AssetHost>)plannedHosts, openAnyway: true, location: null, forceDock: true, activateExisting: false);
+
+            var finalHost = plannedHosts[^1];
+            finalEditor = internalEditors.LastOrDefault(ie => !ie.IsDisposed && !ie.Disposing && MatchesHost(ie, finalHost))
+                ?? internalEditors.LastOrDefault(ie => !ie.IsDisposed && !ie.Disposing && plannedHosts.Any(h => MatchesHost(ie, h)));
+
+            if (finalEditor != null)
+                mainForm.SelectDockedTab(finalEditor);
+
+            mainForm.CloseDockPanelIfEmpty();
+        });
+
+        if (finalEditor != null && !finalEditor.IsDisposed && !finalEditor.Disposing)
+            finalEditor.Activate();
     }
 
     public void ClearModelTemplateFocus(InternalModelEditor except)
