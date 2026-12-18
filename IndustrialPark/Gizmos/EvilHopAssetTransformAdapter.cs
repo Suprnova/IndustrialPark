@@ -27,6 +27,65 @@ public static class EvilHopAssetTransformAdapter
             PointerDynamicAsset pointer => new EvilHopPointerTransformAdapter(host, pointer),
             RingDynamicAsset ring => new EvilHopRingTransformAdapter(host, ring),
             TeleportDynamicAsset teleport => new EvilHopTeleportTransformAdapter(host, teleport),
+            FreezableObjectDynamicAsset freezable => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => freezable.Physical.Position,
+                pos => freezable.Physical.Position = pos),
+            INPickupDynamicAsset inPickup => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => inPickup.Physical.Position,
+                pos => inPickup.Physical.Position = pos),
+            InteractionSwitchLeverDynamicAsset lever => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => lever.Physical.Position,
+                pos => lever.Physical.Position = pos,
+                () => new System.Numerics.Vector3(lever.Physical.Yaw, 0f, 0f),
+                rot => lever.Physical.Yaw = rot.X,
+                rotationInDegrees: false,
+                yawOnly: true),
+            InterestPointerDynamicAsset interestPointer => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => interestPointer.Physical.Position,
+                pos => interestPointer.Physical.Position = pos,
+                () => new System.Numerics.Vector3(interestPointer.Physical.Yaw, interestPointer.Physical.Pitch, interestPointer.Physical.Roll),
+                rot =>
+                {
+                    interestPointer.Physical.Yaw = rot.X;
+                    interestPointer.Physical.Pitch = rot.Y;
+                    interestPointer.Physical.Roll = rot.Z;
+                },
+                rotationInDegrees: true),
+            CameraPresetDynamicAsset camPreset => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => camPreset.Physical.Location,
+                pos => camPreset.Physical.Location = pos,
+                () => new System.Numerics.Vector3(camPreset.Physical.Yaw, camPreset.Physical.Pitch, camPreset.Physical.Roll),
+                rot =>
+                {
+                    camPreset.Physical.Yaw = rot.X;
+                    camPreset.Physical.Pitch = rot.Y;
+                    camPreset.Physical.Roll = rot.Z;
+                },
+                rotationInDegrees: false),
+            ContextObjectSpringboardDynamicAsset springboard => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => springboard.Physical.Position,
+                pos => springboard.Physical.Position = pos,
+                () => new System.Numerics.Vector3(springboard.Physical.Yaw, springboard.Physical.Pitch, springboard.Physical.Roll),
+                rot =>
+                {
+                    springboard.Physical.Yaw = rot.X;
+                    springboard.Physical.Pitch = rot.Y;
+                    springboard.Physical.Roll = rot.Z;
+                },
+                rotationInDegrees: false),
+            VentDynamicAsset vent => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => vent.Physical.Location,
+                pos => vent.Physical.Location = pos,
+                () => vent.Physical.Direction,
+                rot => vent.Physical.Direction = rot,
+                rotationInDegrees: false),
             DashTrackAsset or
             GrassMeshAsset or
             NavigationMeshAsset => new EvilHopNonMovableTransformAdapter(host),

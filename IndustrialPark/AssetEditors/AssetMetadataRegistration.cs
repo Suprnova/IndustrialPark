@@ -505,6 +505,13 @@ public static class AssetMetadataRegistration
         registry.RegisterProperty(typeof(EvilHop.Assets.TalkBoxDynamicAsset), nameof(EvilHop.Assets.TalkBoxDynamicAsset.Physical), dynamicPhysicalOverride);
         registry.RegisterProperty(typeof(EvilHop.Assets.TeleportDynamicAsset), nameof(EvilHop.Assets.TeleportDynamicAsset.Physical), dynamicPhysicalOverride);
         registry.RegisterProperty(typeof(EvilHop.Assets.EnemySBDynamicAsset), nameof(EvilHop.Assets.EnemySBDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.CameraPresetDynamicAsset), nameof(EvilHop.Assets.CameraPresetDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.ContextObjectSpringboardDynamicAsset), nameof(EvilHop.Assets.ContextObjectSpringboardDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.FreezableObjectDynamicAsset), nameof(EvilHop.Assets.FreezableObjectDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.INPickupDynamicAsset), nameof(EvilHop.Assets.INPickupDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.InteractionSwitchLeverDynamicAsset), nameof(EvilHop.Assets.InteractionSwitchLeverDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.InterestPointerDynamicAsset), nameof(EvilHop.Assets.InterestPointerDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.VentDynamicAsset), nameof(EvilHop.Assets.VentDynamicAsset.Physical), dynamicPhysicalOverride);
 
         // EvilHop custom CollectionEditor registrations for shrapnel, UI motion, particle commands, tables, and Wave 2 collections
         static PropertyMetadataOverride CreateCollectionOverride(string category, AssetPropertyCollectionOptionsAttribute options = null, string displayName = null) =>
@@ -692,6 +699,10 @@ public static class AssetMetadataRegistration
         registry.RegisterProperty(
             typeof(EvilHop.Assets.Physical.IRingControlDynamicAsset),
             nameof(EvilHop.Assets.Physical.IRingControlDynamicAsset.NumNextRingsToShow),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IContextObjectSpringboardDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IContextObjectSpringboardDynamicAsset.Size),
             explicitPhysicalVisible);
 
         // Embedded self-ID header fields managed automatically by EvilHopSelfIdSync
@@ -952,6 +963,10 @@ public static class AssetMetadataRegistration
         registry.RegisterPropertyReferenceRules(
             typeof(EvilHop.Assets.TeleportDynamicAsset),
             nameof(EvilHop.Assets.TeleportDynamicAsset.TargetId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.VentDynamicAsset),
+            nameof(EvilHop.Assets.VentDynamicAsset.VentTypeId),
             isValidReferenceRequired: true);
 
         // IgnoreVerification rules

@@ -29,7 +29,10 @@ public static class ArchiveModelTransformer
                 or BoulderAsset or SoundGroupAsset or PickupAsset or EvilEntityAsset
                 or DuplicatorAsset or LightAsset or ZipLineAsset or RingDynamicAsset
                 or EnemySBDynamicAsset or CameraAsset or MarkerAsset or PointerDynamicAsset
-                or LODTableAsset or FlyAsset)
+                or CameraPresetDynamicAsset or ContextObjectSpringboardDynamicAsset
+                or FreezableObjectDynamicAsset or INPickupDynamicAsset
+                or InteractionSwitchLeverDynamicAsset or InterestPointerDynamicAsset
+                or VentDynamicAsset or LODTableAsset or FlyAsset)
                 return true;
 
             if (archive.Game == GameVersion.BFBB && host.AssetType == AssetType.JSP && evil is PayloadAsset)
@@ -291,6 +294,48 @@ public static class ArchiveModelTransformer
         if (evil is PointerDynamicAsset pointer)
         {
             pointer.Position *= numFactor;
+            return true;
+        }
+
+        if (evil is CameraPresetDynamicAsset camPreset)
+        {
+            camPreset.Physical.Location *= numFactor;
+            return true;
+        }
+
+        if (evil is ContextObjectSpringboardDynamicAsset springboard)
+        {
+            springboard.Physical.Position *= numFactor;
+            return true;
+        }
+
+        if (evil is FreezableObjectDynamicAsset freezable)
+        {
+            freezable.Physical.Position *= numFactor;
+            return true;
+        }
+
+        if (evil is INPickupDynamicAsset inPickup)
+        {
+            inPickup.Physical.Position *= numFactor;
+            return true;
+        }
+
+        if (evil is InteractionSwitchLeverDynamicAsset lever)
+        {
+            lever.Physical.Position *= numFactor;
+            return true;
+        }
+
+        if (evil is InterestPointerDynamicAsset interestPointer)
+        {
+            interestPointer.Physical.Position *= numFactor;
+            return true;
+        }
+
+        if (evil is VentDynamicAsset vent)
+        {
+            vent.Physical.Location *= numFactor;
             return true;
         }
 

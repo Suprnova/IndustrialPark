@@ -103,7 +103,15 @@ public static class AssetHostDisplayMetadata
             EnemySBSupplyCrateDynamicAsset e => ((EnemySupplyCrateType)e.Physical.ModelId.Value).ToString(),
             EnemySBTurretDynamicAsset e => ((EnemyTurretType)e.Physical.ModelId.Value).ToString(),
             TeleportDynamicAsset teleport => $"{formatId(teleport.MarkerId.Value)} {formatId(teleport.TargetId.Value)}",
-            PointerDynamicAsset or RingDynamicAsset => string.Empty,
+            PointerDynamicAsset or RingDynamicAsset or InterestPointerDynamicAsset => string.Empty,
+
+            // Wave 3a gameplay DynamicKind types:
+            INPickupDynamicAsset inPickup => FormatInPickupInfo(inPickup, formatId),
+            VentDynamicAsset vent => formatId(vent.VentTypeId.Value),
+            CameraPresetDynamicAsset camPreset => formatId(camPreset.CheckpointId.Value),
+            FreezableObjectDynamicAsset freezable => formatId(freezable.Physical.ModelId.Value),
+            InteractionSwitchLeverDynamicAsset lever => formatId(lever.Physical.ModelId.Value),
+            ContextObjectSpringboardDynamicAsset springboard => formatId(springboard.Physical.ModelId.Value),
 
             // PayloadAsset types:
             PayloadAsset payload => FormatPayloadInfo(payload, host.Game, host.Platform),
@@ -247,6 +255,15 @@ public static class AssetHostDisplayMetadata
             ? modelId
             : pickupHash;
         return formatId(resolvedModel);
+    }
+
+    private static string FormatInPickupInfo(INPickupDynamicAsset inPickup, Func<uint, string> formatId)
+    {
+        uint typeHash = inPickup.Physical.TypeHash;
+        uint resolvedId = AssetTPIK.tpikEntries.TryGetValue(typeHash, out var entry)
+            ? entry.Model
+            : typeHash;
+        return $"game_object:IN_pickup {formatId(resolvedId)}";
     }
 
     private static string FormatPlatformSubtype(PlatformType platformType) => platformType switch
