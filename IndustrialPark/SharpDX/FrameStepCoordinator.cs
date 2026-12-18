@@ -99,6 +99,7 @@ internal sealed class FrameStepCoordinator
             var probeTransition = RenderLoopPolicy.ApplyPresentOutcome(isOccluded, probeOutcome);
             if (probeTransition.IsDeviceLost)
             {
+                isOccluded = false;
                 handleDeviceLoss(probeTransition.DeviceLossKind);
                 return recoveryState.NextRetryDelayMs;
             }
@@ -121,6 +122,7 @@ internal sealed class FrameStepCoordinator
             DxgiDeviceLossKind loss = RenderLoopPolicy.ClassifyDeviceLoss(ex);
             if (loss != DxgiDeviceLossKind.None)
             {
+                isOccluded = false;
                 handleDeviceLoss(loss);
                 return recoveryState.NextRetryDelayMs;
             }
@@ -132,6 +134,7 @@ internal sealed class FrameStepCoordinator
         var transition = RenderLoopPolicy.ApplyPresentOutcome(isOccluded, presentOutcome);
         if (transition.IsDeviceLost)
         {
+            isOccluded = false;
             handleDeviceLoss(transition.DeviceLossKind);
             return recoveryState.NextRetryDelayMs;
         }

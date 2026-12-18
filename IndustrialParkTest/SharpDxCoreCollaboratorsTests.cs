@@ -569,6 +569,51 @@ public class SharpDxCoreCollaboratorsTests
     }
 
     [Fact]
+    public void FrameStepCoordinator_ClearsIsOccludedWhenOcclusionProbeDetectsDeviceLoss()
+    {
+        long nowMs = 1000;
+        var coordinator = new FrameStepCoordinator(
+            getTimestamp: () => nowMs,
+            getElapsedMilliseconds: (start, end) => end - start);
+
+        var recoveryState = DeviceRecoverySnapshot.Active;
+        bool isOccluded = true;
+        long lastRecoveryTs = 0;
+        long lastOcclusionTs = 0;
+        int renderCalls = 0;
+        DxgiDeviceLossKind observedLoss = DxgiDeviceLossKind.None;
+
+        // Intentionally do NOT mutate isOccluded inside handleDeviceLoss (mirroring SharpRenderer.StepFrame's ref local).
+        void HandleDeviceLossWithoutMutatingOccluded(DxgiDeviceLossKind kind)
+        {
+            observedLoss = kind;
+            recoveryState = RenderLoopPolicy.BeginDeviceRecovery(recoveryState, kind, maxAttempts: 2, initialDelayMs: 250);
+            lastRecoveryTs = nowMs;
+        }
+
+        int? delay = coordinator.Step(
+            isDisposed: false,
+            hasDeviceOrRecoveryOverride: true,
+            isWindowPaused: false,
+            ref recoveryState,
+            ref isOccluded,
+            ref lastRecoveryTs,
+            ref lastOcclusionTs,
+            resetStopwatch: () => { },
+            tryRecoverDevice: () => false,
+            onRecoveryStateChanged: _ => { },
+            testPresent: () => PresentOutcome.DeviceRemoved,
+            renderFrame: () => { renderCalls++; return PresentOutcome.Presented; },
+            handleDeviceLoss: HandleDeviceLossWithoutMutatingOccluded);
+
+        Assert.False(isOccluded);
+        Assert.Equal(DxgiDeviceLossKind.DeviceRemoved, observedLoss);
+        Assert.Equal(DeviceRecoveryState.Recovering, recoveryState.State);
+        Assert.Equal(250, delay);
+        Assert.Equal(0, renderCalls);
+    }
+
+    [Fact]
     public void SynchronizedGpuStore_DisposesStrictlyOutsideLockAndIsThreadSafe()
     {
         var syncLock = new object();
