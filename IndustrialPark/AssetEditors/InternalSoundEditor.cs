@@ -4,6 +4,7 @@ using IndustrialPark.Async;
 using IndustrialPark.SoundUtility;
 using System;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -14,6 +15,7 @@ namespace IndustrialPark.ArchiveEditors
         private readonly AsyncOperationRunner operationRunner = new();
         private readonly AsyncProgressCoordinator progressCoordinator;
         private readonly SoundTableSyncCoordinator soundTableSyncCoordinator;
+        internal Action StopSoundAction { get; set; } = SoundUtility_vgmstream.StopSound;
 
         public InternalSoundEditor(AssetSound asset, ArchiveEditor ae) : base(asset, ae)
         {
@@ -34,6 +36,11 @@ namespace IndustrialPark.ArchiveEditors
                 checkBoxPS2Looping.Enabled = false;
             if (capabilities.ForceMonoEnabled)
                 forceMonoCheckBox.Enabled = true;
+        }
+
+        protected override void OnAssetReplaced()
+        {
+            StopSoundAction?.Invoke();
         }
 
         private void OnSoundTableChanged()
@@ -156,7 +163,8 @@ namespace IndustrialPark.ArchiveEditors
             bool sendToSndi = checkBoxSendToSNDI.Checked;
             bool ps2Looping = checkBoxPS2Looping.Checked;
 
-            await progressCoordinator.RunAsync(
+            await RunAssetGuardedAsync(
+                progressCoordinator,
                 "Importing Raw Audio",
                 (_, ct) => SoundEditorCoordinator.ReadSoundFileBytesAsync(fileName, ct),
                 cancellable: true,
@@ -190,7 +198,8 @@ namespace IndustrialPark.ArchiveEditors
 
             await SoundEditorCoordinator.ExportRawSoundAsync(
                 () => SoundEditorCoordinator.GetRequiredSoundData(archiveEditor?.archive, asset.assetID, asset.Data),
-                async (soundData, _) => await progressCoordinator.RunAsync(
+                async (soundData, _) => await RunAssetGuardedAsync(
+                    progressCoordinator,
                     "Exporting Raw Audio",
                     async (_, ct) =>
                     {
@@ -244,7 +253,8 @@ namespace IndustrialPark.ArchiveEditors
                 return;
             }
 
-            await progressCoordinator.RunAsync(
+            await RunAssetGuardedAsync(
+                progressCoordinator,
                 "Exporting Sound",
                 async (p, ct) => await SoundUtility_vgmstream.ExportToFileAsync(soundData, outputPath, p, ct).ConfigureAwait(false),
                 cancellable: true,
@@ -280,7 +290,8 @@ namespace IndustrialPark.ArchiveEditors
 
             float multiplier = (float)numericUpDownJawMultiplier.Value;
 
-            await progressCoordinator.RunAsync(
+            await RunAssetGuardedAsync(
+                progressCoordinator,
                 "Generating JAW Data",
                 async (p, ct) => await SoundUtility_vgmstream.GenerateJawDataAsync(soundData, multiplier, p, ct).ConfigureAwait(false),
                 cancellable: true,
@@ -311,7 +322,8 @@ namespace IndustrialPark.ArchiveEditors
 
             string fileName = openFileDialog.FileName;
 
-            await progressCoordinator.RunAsync(
+            await RunAssetGuardedAsync(
+                progressCoordinator,
                 "Importing JAW Data",
                 (_, ct) => SoundEditorCoordinator.ReadSoundFileBytesAsync(fileName, ct),
                 cancellable: true,
@@ -361,23 +373,34 @@ namespace IndustrialPark.ArchiveEditors
                 return;
             }
 
+            await PlaySoundSnapshotAsync(
+                (p, ct) => SoundUtility_vgmstream.PlaySoundAsync(assetId, soundData, p, ct),
+                ex => MessageBox.Show("Unable to play sound: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+        }
+
+        internal async Task PlaySoundSnapshotAsync(
+            Func<IProgress<OperationProgress>, CancellationToken, Task> playAsync,
+            Action<Exception> onError)
+        {
+            long capturedGeneration = AssetGeneration;
+            AssetHost expectedHost = assetHost;
+
             buttonPlay.Enabled = false;
             try
             {
-                await operationRunner.RunAsync(
-                    async (p, ct) => await SoundUtility_vgmstream.PlaySoundAsync(assetId, soundData, p, ct).ConfigureAwait(false));
+                await operationRunner.RunAsync(playAsync);
             }
             catch (OperationCanceledException)
             {
             }
             catch (Exception ex)
             {
-                if (!IsDisposed)
-                    MessageBox.Show("Unable to play sound: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (IsAssetCurrent(capturedGeneration, expectedHost))
+                    onError?.Invoke(ex);
             }
             finally
             {
-                if (!IsDisposed)
+                if (!Lifecycle.IsClosed && !IsDisposed && !Disposing)
                     buttonPlay.Enabled = true;
             }
         }
@@ -409,16 +432,13 @@ namespace IndustrialPark.ArchiveEditors
             if (!SoundService.ConfirmRequiredEncodeToolsOnUiThread(game, platform, compress))
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive == null)
+            if (Lifecycle.IsClosed || IsDisposed || !IsForArchive(importArchive))
                 return;
 
-            importSoundStatusLabel.Text = "Import in progress...";
-            soundLengthLabel.Visible = false;
-            soundSizeLabel.Visible = false;
-
-            await progressCoordinator.RunAsync(
-                "Importing Sound",
-                async (p, ct) => await SoundService.CreateSoundFileAsync(
+            await RunImportSoundAsync(
+                importArchive,
+                Path.GetFileName(fileName),
+                (p, ct) => SoundService.CreateSoundFileAsync(
                     game,
                     platform,
                     fileName,
@@ -427,9 +447,26 @@ namespace IndustrialPark.ArchiveEditors
                     forceMono,
                     sampleRate,
                     p,
-                    ct).ConfigureAwait(false),
+                    ct),
+                ex => MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+        }
+
+        internal Task<AsyncProgressResult<byte[]>> RunImportSoundAsync(
+            Archive importArchive,
+            string displayName,
+            Func<IProgress<OperationProgress>, CancellationToken, Task<byte[]>> encodeSoundAsync,
+            Action<Exception> onError)
+        {
+            importSoundStatusLabel.Text = "Import in progress...";
+            soundLengthLabel.Visible = false;
+            soundSizeLabel.Visible = false;
+
+            return RunAssetGuardedAsync(
+                progressCoordinator,
+                "Importing Sound",
+                encodeSoundAsync,
                 cancellable: true,
-                initialProgress: OperationProgress.Indeterminate($"Encoding {Path.GetFileName(fileName)}..."),
+                initialProgress: OperationProgress.Indeterminate($"Encoding {displayName}..."),
                 onProgress: report =>
                 {
                     if (!string.IsNullOrEmpty(report.Status))
@@ -437,7 +474,7 @@ namespace IndustrialPark.ArchiveEditors
                 },
                 onSuccess: data =>
                 {
-                    if (data == null || Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive is not Archive currentArchive)
+                    if (data == null || archiveEditor?.archive is not Archive currentArchive)
                         return;
 
                     using (SuppressSoundTableSync())
@@ -451,11 +488,7 @@ namespace IndustrialPark.ArchiveEditors
                     }
                     SoundUtility_vgmstream.ClearSound();
                 },
-                onError: ex =>
-                {
-                    if (!IsDisposed)
-                        MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                },
+                onError: onError,
                 onFinally: () =>
                 {
                     if (Lifecycle.IsClosed || IsDisposed)
@@ -465,7 +498,8 @@ namespace IndustrialPark.ArchiveEditors
                     importSoundStatusLabel.Text = "";
                     soundLengthLabel.Visible = true;
                     soundSizeLabel.Visible = true;
-                });
+                },
+                expectedArchive: importArchive);
         }
 
         private void buttonStop_Click(object sender, EventArgs e)

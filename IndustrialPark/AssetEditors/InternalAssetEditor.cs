@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -195,23 +196,33 @@ public partial class InternalAssetEditor : InternalEditor
             Platform platform = input.Platform;
             IReadOnlyList<byte[]> jspData = input.JspData;
 
-            await progressCoordinator.RunAsync<JspInfoBuildResult>(
-                "Generating JSPInfo",
+            await RunGenerateJspInfoAsync(
+                targetAsset,
                 (_, ct) =>
                 {
                     ct.ThrowIfCancellationRequested();
                     return Task.FromResult(JSPService.BuildJSPInfoData(game, platform, jspData, ct));
                 },
-                cancellable: true,
-                initialProgress: OperationProgress.Indeterminate("Generating JSPInfo..."),
-                onSuccess: built =>
-                {
-                    built?.ApplyTo(targetAsset);
-                    targetAsset.InvokePropertyChanged(true);
-                },
-                onError: showError);
+                showError);
         });
     }
+
+    internal Task<AsyncProgressResult<JspInfoBuildResult>> RunGenerateJspInfoAsync(
+        AssetJSP_INFO targetAsset,
+        Func<IProgress<OperationProgress>, CancellationToken, Task<JspInfoBuildResult>> buildAsync,
+        Action<Exception> onError) =>
+        RunAssetGuardedAsync(
+            progressCoordinator,
+            "Generating JSPInfo",
+            buildAsync,
+            cancellable: true,
+            initialProgress: OperationProgress.Indeterminate("Generating JSPInfo..."),
+            onSuccess: built =>
+            {
+                built?.ApplyTo(targetAsset);
+                targetAsset.InvokePropertyChanged(true);
+            },
+            onError: onError);
 
     private void SetupForCam()
     {
@@ -303,7 +314,8 @@ public partial class InternalAssetEditor : InternalEditor
                 return;
             }
 
-            await progressCoordinator.RunAsync(
+            await RunAssetGuardedAsync(
+                progressCoordinator,
                 "Exporting Cutscene",
                 (_, ct) =>
                 {
@@ -349,69 +361,98 @@ public partial class InternalAssetEditor : InternalEditor
             var currentHost = assetHost;
             string filePath = openFile.FileName;
 
-            await progressCoordinator.RunAsync<ParsedWireframeObj>(
-                "Importing Wireframe OBJ",
+            await RunWireframeImportAsync(
+                currentHost,
+                Path.GetFileName(filePath),
                 (_, ct) =>
                 {
                     ct.ThrowIfCancellationRequested();
                     return Task.FromResult(ParseWireframeObj(filePath));
                 },
-                cancellable: true,
-                initialProgress: OperationProgress.Indeterminate($"Importing {Path.GetFileName(filePath)}..."),
-                onSuccess: parsed =>
-                {
-                    ApplyParsedWireframe(currentHost, parsed);
-                    if (currentHost.LegacyAsset != null)
-                        currentHost.LegacyAsset.InvokePropertyChanged(true);
-                    else
-                        currentHost.NotifyAssetChanged(true);
-                },
-                onError: ex => MessageBox.Show($"Unable to import OBJ: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                ex => MessageBox.Show($"Unable to import OBJ: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         });
 
         AddTool("Export", async (_, _) =>
         {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
-                return;
+            await RunWireframeExportAsync(
+                initialFileName =>
+                {
+                    using SaveFileDialog saveFile = new SaveFileDialog()
+                    {
+                        Filter = "OBJ Files|*.obj|All files|*.*",
+                        FileName = initialFileName
+                    };
 
-            var currentHost = assetHost;
-            string assetName = currentHost.AssetName;
-            using SaveFileDialog saveFile = new SaveFileDialog()
-            {
-                Filter = "OBJ Files|*.obj|All files|*.*",
-                FileName = assetName
-            };
-
-            if (saveFile.ShowDialog(this) != DialogResult.OK)
-                return;
-
-            if (Lifecycle.IsClosed || IsDisposed)
-                return;
-
-            WireframeExportSnapshot snapshot;
-            try
-            {
-                snapshot = WireframeObjCodec.CaptureExportSnapshot(currentHost);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Unable to export OBJ: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-
-            string filePath = saveFile.FileName;
-            await progressCoordinator.RunAsync(
-                "Exporting Wireframe OBJ",
-                (_, ct) =>
+                    return saveFile.ShowDialog(this) == DialogResult.OK ? saveFile.FileName : null;
+                },
+                (snapshot, filePath, ct) =>
                 {
                     ct.ThrowIfCancellationRequested();
                     WireframeObjCodec.ExportToFile(snapshot, filePath, ct);
                     return Task.CompletedTask;
                 },
-                cancellable: true,
-                initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
-                onError: ex => MessageBox.Show($"Unable to export OBJ: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                ex => MessageBox.Show($"Unable to export OBJ: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         });
+    }
+
+    internal Task<AsyncProgressResult<ParsedWireframeObj>> RunWireframeImportAsync(
+        AssetHost targetHost,
+        string displayName,
+        Func<IProgress<OperationProgress>, CancellationToken, Task<ParsedWireframeObj>> parseAsync,
+        Action<Exception> onError) =>
+        RunAssetGuardedAsync(
+            progressCoordinator,
+            "Importing Wireframe OBJ",
+            parseAsync,
+            cancellable: true,
+            initialProgress: OperationProgress.Indeterminate($"Importing {displayName}..."),
+            onSuccess: parsed =>
+            {
+                ApplyParsedWireframe(targetHost, parsed);
+                if (targetHost.LegacyAsset != null)
+                    targetHost.LegacyAsset.InvokePropertyChanged(true);
+                else
+                    targetHost.NotifyAssetChanged(true);
+            },
+            onError: onError);
+
+    internal async Task<AsyncProgressResult<bool>> RunWireframeExportAsync(
+        Func<string, string> selectOutputPath,
+        Func<WireframeExportSnapshot, string, CancellationToken, Task> exportAsync,
+        Action<Exception> onError)
+    {
+        if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+            return new AsyncProgressResult<bool>(Executed: false, Canceled: false, Value: false, Error: null);
+
+        string initialFileName = assetHost.AssetName;
+        string filePath = selectOutputPath(initialFileName);
+        if (string.IsNullOrEmpty(filePath))
+            return new AsyncProgressResult<bool>(Executed: false, Canceled: false, Value: false, Error: null);
+
+        if (Lifecycle.IsClosed || IsDisposed)
+            return new AsyncProgressResult<bool>(Executed: false, Canceled: false, Value: false, Error: null);
+
+        var currentHost = assetHost;
+        string assetName = currentHost.AssetName;
+
+        WireframeExportSnapshot snapshot;
+        try
+        {
+            snapshot = WireframeObjCodec.CaptureExportSnapshot(currentHost);
+        }
+        catch (Exception ex)
+        {
+            onError?.Invoke(ex);
+            return new AsyncProgressResult<bool>(Executed: false, Canceled: false, Value: false, Error: ex);
+        }
+
+        return await RunAssetGuardedAsync(
+            progressCoordinator,
+            "Exporting Wireframe OBJ",
+            (_, ct) => exportAsync(snapshot, filePath, ct),
+            cancellable: true,
+            initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
+            onError: onError);
     }
 
     private void SetupForCopyPasteTransformation()
