@@ -471,6 +471,8 @@ public class AssetPropertyCollectionEditor : UITypeEditor
         GameVersion game = ResolveGameVersion(context?.Instance, provider);
         Array sourceArray = CopyToTypedArray(seedValue, originalElementType);
         Array editableArray = WrapForEditing(sourceArray);
+        if (ReferenceEquals(editableArray, sourceArray))
+            CloneElementsInPlace(editableArray);
 
         Array result = openEditor(game, editableArray.GetType().GetElementType(), editableArray, options);
         if (result == null)
@@ -731,32 +733,50 @@ public class AssetPropertyCollectionEditor : UITypeEditor
 
         var appliedTargets = new List<(PropertyDescriptor Descriptor, object Owner, object OriginalValue)>(targetsToProbe.Count);
         bool clonePerTarget = rawTargets.Count > 1;
-        for (int i = 0; i < targetsToProbe.Count; i++)
+        try
         {
-            var (targetProp, owner, targetOriginal) = targetsToProbe[i];
-            try
+            for (int i = 0; i < targetsToProbe.Count; i++)
             {
-                object probeValue = clonePerTarget
-                    ? MultiTargetEditorHelper.CloneElement(candidateValue)
-                    : candidateValue;
-                targetProp.SetValue(owner, probeValue);
-                appliedTargets.Add((targetProp, owner, targetOriginal));
+                var (targetProp, owner, targetOriginal) = targetsToProbe[i];
+                try
+                {
+                    object probeValue = clonePerTarget
+                        ? MultiTargetEditorHelper.CloneElement(candidateValue)
+                        : candidateValue;
+                    targetProp.SetValue(owner, probeValue);
+                    appliedTargets.Add((targetProp, owner, targetOriginal));
+                }
+                catch (TargetInvocationException ex) when (ex.InnerException is ArgumentException argEx)
+                {
+                    errorMessage = argEx.Message;
+                    return false;
+                }
+                catch (ArgumentException argEx)
+                {
+                    errorMessage = argEx.Message;
+                    return false;
+                }
             }
-            catch (TargetInvocationException ex) when (ex.InnerException is ArgumentException argEx)
-            {
-                RollbackTargets(appliedTargets);
-                errorMessage = argEx.Message;
-                return false;
-            }
-            catch (ArgumentException argEx)
-            {
-                RollbackTargets(appliedTargets);
-                errorMessage = argEx.Message;
-                return false;
-            }
-        }
 
-        return true;
+            return true;
+        }
+        finally
+        {
+            RollbackTargets(appliedTargets);
+        }
+    }
+
+    private static void CloneElementsInPlace(Array array)
+    {
+        if (array == null || array.Length == 0)
+            return;
+
+        for (int i = 0; i < array.Length; i++)
+        {
+            object item = array.GetValue(i);
+            if (item != null)
+                array.SetValue(MultiTargetEditorHelper.CloneElement(item), i);
+        }
     }
 
     private static void RollbackTargets(List<(PropertyDescriptor Descriptor, object Owner, object OriginalValue)> appliedTargets)

@@ -143,4 +143,78 @@ public class CollectionEditorTests
         Assert.Equal([existing, nonMatching, matchA, skipB, matchC], all);
         Assert.Equal([existing, matchA, matchC], visible);
     }
+
+    [Fact]
+    public void RemoveItems_DuplicateReferencesUnfiltered_RemovesOnlySelectedIndices()
+    {
+        var dup = new TestItem("dup");
+        var other = new TestItem("other");
+        var all = new List<object> { dup, other, dup, dup };
+        var visible = new List<object> { dup, other, dup, dup };
+
+        // Remove only the middle duplicate at index 2.
+        var result = CollectionEditorCoordinator.RemoveItems(all, visible, [2]);
+
+        Assert.True(result.Changed);
+        Assert.Equal(2, result.NewSelectedIndex);
+        Assert.Equal([dup, other, dup], visible);
+        Assert.Equal([dup, other, dup], all);
+        Assert.Same(dup, all[0]);
+        Assert.Same(other, all[1]);
+        Assert.Same(dup, all[2]);
+    }
+
+    [Fact]
+    public void RemoveItems_DuplicateReferencesWithActiveSearchFilter_RemovesOnlySelectedVisibleOccurrences()
+    {
+        var dup = new TestItem("match_dup");
+        var skip1 = new TestItem("other_1");
+        var skip2 = new TestItem("other_2");
+        var unique = new TestItem("match_unique");
+
+        // allItems has 3 occurrences of the exact same reference `dup` interleaved with non-matching items.
+        var all = new List<object> { dup, skip1, dup, unique, skip2, dup };
+        var visible = CollectionEditorCoordinator.FilterItems(all, "match");
+        Assert.Equal([dup, dup, unique, dup], visible);
+
+        // Remove visible indices [1, 3] (the second and third occurrences of `dup`).
+        var result = CollectionEditorCoordinator.RemoveItems(all, visible, [1, 3]);
+
+        Assert.True(result.Changed);
+        Assert.Equal(1, result.NewSelectedIndex);
+        Assert.Equal([dup, unique], visible);
+        // The first `dup` at index 0 and all non-matching items remain intact in their relative positions.
+        Assert.Equal([dup, skip1, unique, skip2], all);
+        Assert.Equal([dup, unique], CollectionEditorCoordinator.FilterItems(all, "match"));
+    }
+
+    [Fact]
+    public void RemoveItems_EmptyOutOfRangeAndCompleteRemoval_ReturnsExpectedSelection()
+    {
+        var a = new TestItem("A");
+        var b = new TestItem("B");
+        var all = new List<object> { a, b };
+        var visible = new List<object> { a, b };
+
+        // Out-of-range / empty selections are no-ops.
+        var noOp = CollectionEditorCoordinator.RemoveItems(all, visible, [-1, 5]);
+        Assert.False(noOp.Changed);
+        Assert.Equal(-1, noOp.NewSelectedIndex);
+        Assert.Equal([a, b], all);
+        Assert.Equal([a, b], visible);
+
+        // Removing the last item clamps selection to the new last index.
+        var removeLast = CollectionEditorCoordinator.RemoveItems(all, visible, [1]);
+        Assert.True(removeLast.Changed);
+        Assert.Equal(0, removeLast.NewSelectedIndex);
+        Assert.Equal([a], all);
+        Assert.Equal([a], visible);
+
+        // Removing the final remaining item yields NewSelectedIndex == -1.
+        var removeAll = CollectionEditorCoordinator.RemoveItems(all, visible, [0]);
+        Assert.True(removeAll.Changed);
+        Assert.Equal(-1, removeAll.NewSelectedIndex);
+        Assert.Empty(all);
+        Assert.Empty(visible);
+    }
 }
