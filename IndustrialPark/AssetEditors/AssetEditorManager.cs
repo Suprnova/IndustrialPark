@@ -1,5 +1,6 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Undo;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -245,13 +246,7 @@ public class AssetEditorManager
         };
         editor.Deactivate += (sender, e) => HandleEditorDeactivate(editor, Program.MainForm);
         editor.KeyPreview = true;
-        editor.KeyDown += (sender, e) =>
-        {
-            if ((e.KeyCode == Keys.Y && e.Modifiers == Keys.Control) || (e.KeyCode == Keys.Z && e.Modifiers == (Keys.Control | Keys.Shift)))
-                Program.UndoBuffer.Redo();
-            else if (e.KeyCode == Keys.Z && e.Modifiers == Keys.Control)
-                Program.UndoBuffer.Undo();
-        };
+        editor.KeyDown += (sender, e) => HandleEditorKeyDown(editor, e, Program.UndoBuffer);
         void UnregisterEditor()
         {
             if (mainForm != null)
@@ -298,6 +293,54 @@ public class AssetEditorManager
             return;
         if (mainForm.TranslucentWhenOutOfFocus && editor.CanFocus && !editor.OwnedForms.Any())
             editor.Opacity = 0.5f;
+    }
+
+    internal static void HandleEditorKeyDown(Control editor, KeyEventArgs e, UndoBuffer undoBuffer)
+    {
+        if (e == null || e.Handled || undoBuffer == null)
+            return;
+
+        if (IsTextInputFocused(editor))
+            return;
+
+        if ((e.KeyCode == Keys.Y && e.Modifiers == Keys.Control) ||
+            (e.KeyCode == Keys.Z && e.Modifiers == (Keys.Control | Keys.Shift)))
+        {
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+            undoBuffer.Redo();
+        }
+        else if (e.KeyCode == Keys.Z && e.Modifiers == Keys.Control)
+        {
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+            undoBuffer.Undo();
+        }
+    }
+
+    private static bool IsTextInputFocused(Control editor)
+    {
+        Control current = editor;
+        while (current != null)
+        {
+            if (current is TextBoxBase ||
+                current is UpDownBase ||
+                (current is ComboBox comboBox && comboBox.DropDownStyle != ComboBoxStyle.DropDownList))
+            {
+                return true;
+            }
+
+            if (current is not IContainerControl container)
+                break;
+
+            Control next = container.ActiveControl;
+            if (next == null || ReferenceEquals(next, current))
+                break;
+
+            current = next;
+        }
+
+        return false;
     }
 
     internal static InternalEditor CreateAssetEditor(AssetHost host, ArchiveEditor ae)
@@ -431,14 +474,32 @@ public class AssetEditorManager
             CloseEditor(host);
 
         var editor = new InternalMultiAssetEditor([.. hosts]);
+        var mainForm = Program.MainForm;
         if (location.HasValue)
         {
             editor.StartPosition = FormStartPosition.Manual;
             editor.Location = new System.Drawing.Point(Math.Max(0, location.Value.X - editor.Size.Width / 2), Math.Max(0, location.Value.Y - editor.Size.Height / 2));
         }
-        editor.FormClosed += (_, _) => multiInternalEditors.Remove(editor);
-        multiInternalEditors.Add(editor);
-        editor.Show(Program.MainForm);
+        void UnregisterEditor()
+        {
+            multiInternalEditors.Remove(editor);
+        }
+        editor.FormClosed += (_, _) => UnregisterEditor();
+        editor.Disposed += (_, _) => UnregisterEditor();
+
+        AssetEditorLifecycleHelper.OpenWithRollback(
+            editor,
+            dockAndShow: ed =>
+            {
+                if (mainForm != null && !mainForm.IsDisposed && !mainForm.Disposing)
+                    ed.Show(mainForm);
+                else
+                    ed.Show();
+            },
+            register: ed => multiInternalEditors.Add(ed),
+            cleanupOnFailure: _ => UnregisterEditor(),
+            isDisposed: ed => ed.IsDisposed,
+            disposeEditor: ed => ed.Dispose());
     }
 
     public void SetAllOpacity(bool translucentEnabled)
