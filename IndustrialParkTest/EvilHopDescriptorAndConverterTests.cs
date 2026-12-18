@@ -16,7 +16,9 @@ using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Windows.Forms;
+using System.Windows.Forms.Design;
 using Xunit;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
@@ -251,6 +253,61 @@ public sealed class EvilHopDescriptorAndConverterTests
             Assert.Equal(0x34, paintedLegacy.G);
             Assert.Equal(0x56, paintedLegacy.B);
         }
+    }
+
+    [Fact]
+    public void AssetColorEditor_EditValue_DoesNotRetainEditorService_AndReturnsOriginalValueWhenProviderIsNull()
+    {
+        var editor = new AssetColorEditor();
+
+        WeakReference weakService = InvokeEditValueWithTransientEditorService(editor);
+
+        for (int i = 0; i < 5 && weakService.IsAlive; i++)
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        }
+
+        Assert.False(weakService.IsAlive);
+
+        // Subsequent EditValue calls with a null provider (and no custom picker) must return original values unchanged
+        var originalAssetColor = new AssetColor(0x12, 0x34, 0x56, 0x78);
+        object unchangedAssetColor = editor.EditValue(null, null, originalAssetColor);
+        Assert.Equal(originalAssetColor, Assert.IsType<AssetColor>(unchangedAssetColor));
+
+        var originalRgba = new Rgba(0.25f, 0.5f, 0.75f, 0.9f);
+        object unchangedRgba = editor.EditValue(null, null, originalRgba);
+        Assert.Equal(originalRgba, Assert.IsType<Rgba>(unchangedRgba));
+
+        // Unexpected object returned for IWindowsFormsEditorService must not throw InvalidCastException
+        var unexpectedProvider = new SingleServiceProvider(typeof(IWindowsFormsEditorService), new object());
+        Assert.Equal(originalAssetColor, Assert.IsType<AssetColor>(editor.EditValue(null, unexpectedProvider, originalAssetColor)));
+        Assert.Equal(originalRgba, Assert.IsType<Rgba>(editor.EditValue(null, unexpectedProvider, originalRgba)));
+
+        GC.KeepAlive(editor);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference InvokeEditValueWithTransientEditorService(AssetColorEditor editor)
+    {
+        var transientService = new FakeWindowsFormsEditorService();
+        var provider = new CompositeServiceProvider(
+            (typeof(IWindowsFormsEditorService), transientService),
+            (typeof(IColorDialogService), new FakeColorDialogService(DialogResult.OK, Color.FromArgb(0xFF, 0x11, 0x22, 0x33))));
+
+        var editedAssetColor = Assert.IsType<AssetColor>(editor.EditValue(null, provider, new AssetColor(0x01, 0x02, 0x03, 0xFF)));
+        Assert.Equal(0x11, editedAssetColor.R);
+        Assert.Equal(0x22, editedAssetColor.G);
+        Assert.Equal(0x33, editedAssetColor.B);
+
+        var editedRgba = Assert.IsType<Rgba>(editor.EditValue(null, provider, new Rgba(0f, 0f, 0f, 0.4f)));
+        Assert.Equal(0x11 / 255f, editedRgba.R, 5);
+        Assert.Equal(0x22 / 255f, editedRgba.G, 5);
+        Assert.Equal(0x33 / 255f, editedRgba.B, 5);
+        Assert.Equal(0.4f, editedRgba.A);
+
+        return new WeakReference(transientService);
     }
 
     [Fact]
@@ -511,5 +568,26 @@ public sealed class EvilHopDescriptorAndConverterTests
     private sealed class FakeColorDialogService(DialogResult result, Color color) : IColorDialogService
     {
         public (DialogResult Result, Color Color) PickColor(Color initialColor) => (result, color);
+    }
+
+    private sealed class CompositeServiceProvider(params (Type ServiceType, object Service)[] services) : IServiceProvider
+    {
+        public object GetService(Type requestedType)
+        {
+            foreach (var (serviceType, service) in services)
+            {
+                if (requestedType == serviceType)
+                    return service;
+            }
+
+            return null;
+        }
+    }
+
+    private sealed class FakeWindowsFormsEditorService : IWindowsFormsEditorService
+    {
+        public void CloseDropDown() { }
+        public void DropDownControl(Control control) { }
+        public DialogResult ShowDialog(Form dialog) => DialogResult.Cancel;
     }
 }
