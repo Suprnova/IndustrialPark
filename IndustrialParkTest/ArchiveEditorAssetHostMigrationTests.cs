@@ -253,8 +253,8 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
         // 5. ComputeHostMutationDiff returns visible added native host and removed IDs
         AssetHostMutationDiff diff = AssetListController.ComputeHostMutationDiff(
             addedAssetIds: [nativeHost.AssetID, nativeHost.AssetID, legacyHost.AssetID, 0xDEADBEEFu],
-            removedAssetIds: [0x11111111u],
-            currentlyListedIds: new HashSet<uint>(),
+            removedAssetIds: [0x11111111u, 0x22222222u],
+            currentlyListedIds: new HashSet<uint> { 0x11111111u },
             containsAsset: byId.ContainsKey,
             getHost: id => byId[id],
             selectedType: null,

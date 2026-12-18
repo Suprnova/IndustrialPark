@@ -171,7 +171,7 @@ public class AssetListControllerTests
         AssetMutationDiff diff = AssetListController.ComputeMutationDiff(
             addedAssetIds: [existingListed.assetID, newVisible.assetID, newVisible.assetID, wrongType.assetID, otherLayer.assetID, 0xDEADBEEFu],
             removedAssetIds: [0x11111111u, 0x22222222u],
-            currentlyListedIds: new HashSet<uint> { existingListed.assetID },
+            currentlyListedIds: new HashSet<uint> { existingListed.assetID, 0x11111111u },
             containsAsset: byId.ContainsKey,
             getAsset: id => byId[id],
             selectedType: AssetType.Trigger,
@@ -179,9 +179,83 @@ public class AssetListControllerTests
             selectedLayerIndex: 0,
             getLayerFromAssetId: id => layers[id]);
 
-        Assert.Equal([0x11111111u, 0x22222222u], diff.RemovedIds.OrderBy(x => x).ToArray());
+        Assert.Equal([0x11111111u], diff.RemovedIds.OrderBy(x => x).ToArray());
         Assert.Single(diff.AssetsToAdd);
         Assert.Same(newVisible, diff.AssetsToAdd[0]);
+    }
+
+    [Fact]
+    public void ComputeMutationDiff_AndComputeHostMutationDiff_FilterRemovedIdsAgainstCurrentlyListedIds()
+    {
+        AssetTRIG listedRemoved = CreateTrigger("LISTED_REMOVED");
+        AssetTRIG replacedListed = CreateTrigger("REPLACED_LISTED");
+        AssetTRIG alreadyRemoved = CreateTrigger("ALREADY_REMOVED");
+
+        var assetById = new Dictionary<uint, Asset>
+        {
+            [replacedListed.assetID] = replacedListed,
+        };
+        var hostById = new Dictionary<uint, AssetHost>
+        {
+            [replacedListed.assetID] = AssetHost.FromLegacy(replacedListed, Platform.GameCube, 0),
+        };
+        var layers = new Dictionary<uint, int>
+        {
+            [listedRemoved.assetID] = 0,
+            [replacedListed.assetID] = 0,
+            [alreadyRemoved.assetID] = 0,
+        };
+
+        var currentlyListed = new HashSet<uint> { listedRemoved.assetID, replacedListed.assetID };
+
+        AssetMutationDiff legacyDiff = AssetListController.ComputeMutationDiff(
+            addedAssetIds: [replacedListed.assetID],
+            removedAssetIds: [listedRemoved.assetID, replacedListed.assetID, alreadyRemoved.assetID],
+            currentlyListedIds: currentlyListed,
+            containsAsset: assetById.ContainsKey,
+            getAsset: id => assetById[id],
+            selectedType: null,
+            autoLayers: true,
+            selectedLayerIndex: 0,
+            getLayerFromAssetId: id => layers[id]);
+
+        Assert.Equal(
+            new[] { (uint)listedRemoved.assetID, (uint)replacedListed.assetID }.OrderBy(x => x).ToArray(),
+            legacyDiff.RemovedIds.OrderBy(x => x).ToArray());
+        Assert.DoesNotContain((uint)alreadyRemoved.assetID, legacyDiff.RemovedIds);
+        Assert.Single(legacyDiff.AssetsToAdd);
+        Assert.Same(replacedListed, legacyDiff.AssetsToAdd[0]);
+
+        AssetHostMutationDiff hostDiff = AssetListController.ComputeHostMutationDiff(
+            addedAssetIds: [replacedListed.assetID],
+            removedAssetIds: [listedRemoved.assetID, replacedListed.assetID, alreadyRemoved.assetID],
+            currentlyListedIds: currentlyListed,
+            containsAsset: hostById.ContainsKey,
+            getHost: id => hostById[id],
+            selectedType: null,
+            autoLayers: true,
+            selectedLayerIndex: 0,
+            getLayerFromAssetId: id => layers[id]);
+
+        Assert.Equal(
+            new[] { (uint)listedRemoved.assetID, (uint)replacedListed.assetID }.OrderBy(x => x).ToArray(),
+            hostDiff.RemovedIds.OrderBy(x => x).ToArray());
+        Assert.DoesNotContain((uint)alreadyRemoved.assetID, hostDiff.RemovedIds);
+        Assert.Single(hostDiff.HostsToAdd);
+        Assert.Same(hostById[replacedListed.assetID], hostDiff.HostsToAdd[0]);
+
+        // When all removed IDs are already absent from the list, RemovedIds is empty
+        AssetHostMutationDiff alreadyClearedDiff = AssetListController.ComputeHostMutationDiff(
+            addedAssetIds: [],
+            removedAssetIds: [alreadyRemoved.assetID],
+            currentlyListedIds: new HashSet<uint>(),
+            containsAsset: _ => false,
+            getHost: _ => null,
+            selectedType: null,
+            autoLayers: true,
+            selectedLayerIndex: 0,
+            getLayerFromAssetId: _ => 0);
+        Assert.Empty(alreadyClearedDiff.RemovedIds);
     }
 
     [Fact]

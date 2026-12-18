@@ -117,9 +117,9 @@ public class AssetReferencePropertyGrid : PropertyGrid
 
     private void ReferencesChanged()
     {
-        referenceStateCache.InvalidateReferences();
         if (refreshPending || !IsHandleCreated || IsDisposed)
             return;
+        referenceStateCache.InvalidateReferences();
         refreshPending = true;
         BeginInvoke(() =>
         {

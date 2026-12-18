@@ -48,6 +48,9 @@ namespace IndustrialPark.ArchiveEditors
             });
         }
 
+        internal static bool IsSubscribedTo(ArchiveEditorManager manager) =>
+            manager != null && ReferenceEquals(subscribedArchiveManager, manager);
+
         internal static void InvalidateAutocompleteCache()
         {
             autocompleteCacheValid = false;
