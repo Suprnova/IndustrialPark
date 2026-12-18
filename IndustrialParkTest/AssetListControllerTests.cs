@@ -981,4 +981,191 @@ public class AssetListControllerTests
         Assert.Equal(-1, autoExit.TargetLayerIndex);
         Assert.Equal(marker, autoExit.TargetType);
     }
+
+    [Fact]
+    public void ResolveHostSelectionTarget_EnforcesHostOwnershipAndNullGuards_RegardlessOfClearIfEmpty()
+    {
+        AssetHost localHost = AssetHost.FromLegacy(CreateTrigger("LOCAL_OWNERSHIP_TRIG"), Platform.GameCube, 0);
+        AssetHost collidingForeignHost = AssetHost.FromLegacy(CreateTrigger("LOCAL_OWNERSHIP_TRIG"), Platform.GameCube, 0);
+        AssetHost foreignHost = AssetHost.FromLegacy(CreateMarker("FOREIGN_OWNERSHIP_MRKR"), Platform.GameCube, 0);
+
+        Assert.Equal(localHost.AssetID, collidingForeignHost.AssetID);
+        Assert.NotSame(localHost, collidingForeignHost);
+
+        var ownedHosts = new Dictionary<uint, AssetHost>
+        {
+            [localHost.AssetID] = localHost,
+        };
+        bool ContainsOwnedHost(AssetHost host) =>
+            ownedHosts.TryGetValue(host.AssetID, out var found) && ReferenceEquals(found, host);
+
+        var listedSearchIds = new HashSet<uint> { localHost.AssetID };
+        int getLayerCalls = 0;
+        int GetLayer(uint id)
+        {
+            getLayerCalls++;
+            return 0;
+        }
+
+        // Foreign host with clearIfEmpty: false returns NoOp and never calls getLayerFromAssetId.
+        AssetSelectionTarget foreignNoOp = AssetListController.ResolveHostSelectionTarget(
+            [foreignHost],
+            clearIfEmpty: false,
+            dontChangeType: false,
+            alwaysListAllAssets: false,
+            currentSelectedType: AssetType.Trigger,
+            autoLayers: false,
+            currentLayerIndex: 1,
+            containsHost: ContainsOwnedHost,
+            getLayerFromAssetId: GetLayer,
+            isSearchActive: false,
+            currentlyListedIds: listedSearchIds);
+        Assert.Equal(AssetSelectionAction.NoOp, foreignNoOp.Action);
+        Assert.Equal((AssetKind)AssetType.Trigger, foreignNoOp.TargetType);
+        Assert.Equal(1, foreignNoOp.TargetLayerIndex);
+        Assert.False(foreignNoOp.LayerChanged);
+        Assert.False(foreignNoOp.PreserveSearchState);
+        Assert.False(foreignNoOp.ExitSearch);
+        Assert.Equal(0, getLayerCalls);
+
+        // Foreign host with clearIfEmpty: true returns ClearSelection and never calls getLayerFromAssetId.
+        AssetSelectionTarget foreignClear = AssetListController.ResolveHostSelectionTarget(
+            [foreignHost],
+            clearIfEmpty: true,
+            dontChangeType: false,
+            alwaysListAllAssets: false,
+            currentSelectedType: AssetType.Trigger,
+            autoLayers: false,
+            currentLayerIndex: 1,
+            containsHost: ContainsOwnedHost,
+            getLayerFromAssetId: GetLayer,
+            isSearchActive: false,
+            currentlyListedIds: listedSearchIds);
+        Assert.Equal(AssetSelectionAction.ClearSelection, foreignClear.Action);
+        Assert.Equal(0, getLayerCalls);
+
+        // Existing Func<uint, bool> overload delegates and also rejects foreign hosts when clearIfEmpty is false.
+        AssetSelectionTarget idOverloadForeignNoOp = AssetListController.ResolveHostSelectionTarget(
+            [foreignHost],
+            clearIfEmpty: false,
+            dontChangeType: false,
+            alwaysListAllAssets: false,
+            currentSelectedType: null,
+            autoLayers: false,
+            currentLayerIndex: 0,
+            containsAsset: ownedHosts.ContainsKey,
+            getLayerFromAssetId: GetLayer,
+            isSearchActive: true,
+            currentlyListedIds: listedSearchIds);
+        Assert.Equal(AssetSelectionAction.NoOp, idOverloadForeignNoOp.Action);
+        Assert.True(idOverloadForeignNoOp.PreserveSearchState);
+        Assert.False(idOverloadForeignNoOp.ExitSearch);
+        Assert.Equal(0, getLayerCalls);
+
+        // Colliding AssetID host instance is rejected even when ID is currently listed during active search.
+        AssetSelectionTarget collidingNoOp = AssetListController.ResolveHostSelectionTarget(
+            [collidingForeignHost],
+            clearIfEmpty: false,
+            dontChangeType: false,
+            alwaysListAllAssets: false,
+            currentSelectedType: null,
+            autoLayers: false,
+            currentLayerIndex: -1,
+            containsHost: ContainsOwnedHost,
+            getLayerFromAssetId: GetLayer,
+            isSearchActive: true,
+            currentlyListedIds: listedSearchIds);
+        Assert.Equal(AssetSelectionAction.NoOp, collidingNoOp.Action);
+        Assert.True(collidingNoOp.PreserveSearchState);
+        Assert.False(collidingNoOp.ExitSearch);
+        Assert.Equal(0, getLayerCalls);
+
+        AssetSelectionTarget collidingClear = AssetListController.ResolveHostSelectionTarget(
+            [collidingForeignHost],
+            clearIfEmpty: true,
+            dontChangeType: false,
+            alwaysListAllAssets: false,
+            currentSelectedType: null,
+            autoLayers: false,
+            currentLayerIndex: -1,
+            containsHost: ContainsOwnedHost,
+            getLayerFromAssetId: GetLayer,
+            isSearchActive: true,
+            currentlyListedIds: listedSearchIds);
+        Assert.Equal(AssetSelectionAction.ClearSelection, collidingClear.Action);
+        Assert.True(collidingClear.PreserveSearchState);
+        Assert.False(collidingClear.ExitSearch);
+        Assert.Equal(0, getLayerCalls);
+
+        // Mixed local + foreign hosts are rejected even when clearIfEmpty is false.
+        AssetSelectionTarget mixedNoOp = AssetListController.ResolveHostSelectionTarget(
+            [localHost, collidingForeignHost],
+            clearIfEmpty: false,
+            dontChangeType: false,
+            alwaysListAllAssets: false,
+            currentSelectedType: null,
+            autoLayers: false,
+            currentLayerIndex: 0,
+            containsHost: ContainsOwnedHost,
+            getLayerFromAssetId: GetLayer,
+            isSearchActive: true,
+            currentlyListedIds: listedSearchIds);
+        Assert.Equal(AssetSelectionAction.NoOp, mixedNoOp.Action);
+        Assert.True(mixedNoOp.PreserveSearchState);
+        Assert.False(mixedNoOp.ExitSearch);
+        Assert.Equal(0, getLayerCalls);
+
+        // Null entries are rejected cleanly with search-state preservation and without calling getLayerFromAssetId.
+        AssetSelectionTarget nullEntryNoOp = AssetListController.ResolveHostSelectionTarget(
+            [localHost, null],
+            clearIfEmpty: false,
+            dontChangeType: false,
+            alwaysListAllAssets: false,
+            currentSelectedType: null,
+            autoLayers: false,
+            currentLayerIndex: -1,
+            containsHost: ContainsOwnedHost,
+            getLayerFromAssetId: GetLayer,
+            isSearchActive: true,
+            currentlyListedIds: listedSearchIds);
+        Assert.Equal(AssetSelectionAction.NoOp, nullEntryNoOp.Action);
+        Assert.True(nullEntryNoOp.PreserveSearchState);
+        Assert.False(nullEntryNoOp.ExitSearch);
+        Assert.Equal(0, getLayerCalls);
+
+        AssetSelectionTarget nullEntryClear = AssetListController.ResolveHostSelectionTarget(
+            [null],
+            clearIfEmpty: true,
+            dontChangeType: false,
+            alwaysListAllAssets: false,
+            currentSelectedType: null,
+            autoLayers: false,
+            currentLayerIndex: -1,
+            containsHost: ContainsOwnedHost,
+            getLayerFromAssetId: GetLayer,
+            isSearchActive: true,
+            currentlyListedIds: listedSearchIds);
+        Assert.Equal(AssetSelectionAction.ClearSelection, nullEntryClear.Action);
+        Assert.True(nullEntryClear.PreserveSearchState);
+        Assert.False(nullEntryClear.ExitSearch);
+        Assert.Equal(0, getLayerCalls);
+
+        // Owned host listed during active search still selects in current list and preserves search state.
+        AssetSelectionTarget ownedListed = AssetListController.ResolveHostSelectionTarget(
+            [localHost],
+            clearIfEmpty: false,
+            dontChangeType: false,
+            alwaysListAllAssets: false,
+            currentSelectedType: null,
+            autoLayers: false,
+            currentLayerIndex: -1,
+            containsHost: ContainsOwnedHost,
+            getLayerFromAssetId: GetLayer,
+            isSearchActive: true,
+            currentlyListedIds: listedSearchIds);
+        Assert.Equal(AssetSelectionAction.SelectInCurrentList, ownedListed.Action);
+        Assert.True(ownedListed.PreserveSearchState);
+        Assert.False(ownedListed.ExitSearch);
+        Assert.Equal(0, getLayerCalls);
+    }
 }

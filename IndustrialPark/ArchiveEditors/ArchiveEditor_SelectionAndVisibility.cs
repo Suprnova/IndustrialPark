@@ -143,16 +143,34 @@ public partial class ArchiveEditor
 
     public void SetSelectedAssets(IEnumerable<Asset> assets, bool clearIfEmpty = true, bool dontChangeType = false)
     {
-        var hosts = assets?
-            .Where(a => a != null)
-            .Select(a => archive != null && archive.TryGetHost(a.assetID, out var existingHost)
-                ? existingHost
-                : AssetHost.FromLegacy(a, archive?.Platform ?? Platform.GameCube, a.alignment));
+        if (archive == null)
+        {
+            SetSelectedHosts(null, clearIfEmpty, dontChangeType);
+            return;
+        }
+
+        var hosts = new List<AssetHost>();
+        if (assets != null)
+        {
+            foreach (Asset a in assets)
+            {
+                if (a != null && archive.TryGetHost(a.assetID, out var existingHost) && ReferenceEquals(existingHost.LegacyAsset, a))
+                    hosts.Add(existingHost);
+            }
+        }
+
         SetSelectedHosts(hosts, clearIfEmpty, dontChangeType);
     }
 
     public void SetSelectedHosts(IEnumerable<AssetHost> hosts, bool clearIfEmpty = true, bool dontChangeType = false)
     {
+        if (archive == null)
+        {
+            if (clearIfEmpty)
+                ClearSelectedAssets();
+            return;
+        }
+
         var hostList = hosts?.ToList() ?? [];
 
         AssetSelectionTarget target = AssetListController.ResolveHostSelectionTarget(
@@ -163,7 +181,7 @@ public partial class ArchiveEditor
             curSelectedType,
             archive.AutoLayers,
             SelectedLayerIndex,
-            archive.ContainsAsset,
+            host => archive.TryGetHost(host.AssetID, out var existingHost) && ReferenceEquals(existingHost, host),
             archive.GetLayerFromAssetID,
             isSearchActive: assetListController.IsSearchActive,
             currentlyListedIds: new ListedAssetIdSet(listViewItemsByAssetId));

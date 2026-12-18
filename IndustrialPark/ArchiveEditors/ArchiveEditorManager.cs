@@ -84,17 +84,85 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
 
     public void SetSelectedHosts(IEnumerable<AssetHost> hosts, bool clearIfEmpty = true)
     {
-        var hostList = hosts?.ToList() ?? [];
-        foreach (ArchiveEditor ae in ArchiveEditors)
-            if (ae.archive != null)
-                ae.SetSelectedHosts(hostList, clearIfEmpty);
+        SetSelectedHosts(
+            ArchiveEditors,
+            hosts,
+            clearIfEmpty,
+            ae => ae.archive != null,
+            (ae, host) => ae.archive.TryGetHost(host.AssetID, out var found) && ReferenceEquals(found, host),
+            (ae, matchingHosts, clear) => ae.SetSelectedHosts(matchingHosts, clear));
+    }
+
+    internal static void SetSelectedHosts<TEditor>(
+        IEnumerable<TEditor> editors,
+        IEnumerable<AssetHost> hosts,
+        bool clearIfEmpty,
+        Func<TEditor, bool> hasArchive,
+        Func<TEditor, AssetHost, bool> containsHost,
+        Action<TEditor, IReadOnlyList<AssetHost>, bool> setSelectedHosts)
+        where TEditor : class
+    {
+        ArgumentNullException.ThrowIfNull(hasArchive);
+        ArgumentNullException.ThrowIfNull(containsHost);
+        ArgumentNullException.ThrowIfNull(setSelectedHosts);
+
+        if (editors == null)
+            return;
+
+        var hostList = hosts?.Where(h => h != null).ToList() ?? [];
+        foreach (var ae in editors)
+        {
+            if (ae == null || !hasArchive(ae))
+                continue;
+
+            var matchingHosts = hostList.Where(host => containsHost(ae, host)).ToList();
+            setSelectedHosts(ae, matchingHosts, clearIfEmpty);
+        }
     }
 
     public void SetSelectedAssets(List<Asset> assets, bool clearIfEmpty = true)
     {
-        foreach (ArchiveEditor ae in ArchiveEditors)
-            if (ae.archive != null)
-                ae.SetSelectedAssets(assets, clearIfEmpty);
+        SetSelectedAssets(
+            ArchiveEditors,
+            assets,
+            clearIfEmpty,
+            ae => ae.archive != null,
+            (ae, asset) => ae.archive.TryGetHost(asset.assetID, out var found) && ReferenceEquals(found.LegacyAsset, asset) ? found : null,
+            (ae, matchingHosts, clear) => ae.SetSelectedHosts(matchingHosts, clear));
+    }
+
+    internal static void SetSelectedAssets<TEditor>(
+        IEnumerable<TEditor> editors,
+        IEnumerable<Asset> assets,
+        bool clearIfEmpty,
+        Func<TEditor, bool> hasArchive,
+        Func<TEditor, Asset, AssetHost> resolveOwnedHost,
+        Action<TEditor, IReadOnlyList<AssetHost>, bool> setSelectedHosts)
+        where TEditor : class
+    {
+        ArgumentNullException.ThrowIfNull(hasArchive);
+        ArgumentNullException.ThrowIfNull(resolveOwnedHost);
+        ArgumentNullException.ThrowIfNull(setSelectedHosts);
+
+        if (editors == null)
+            return;
+
+        var assetList = assets?.Where(a => a != null).ToList() ?? [];
+        foreach (var ae in editors)
+        {
+            if (ae == null || !hasArchive(ae))
+                continue;
+
+            var matchingHosts = new List<AssetHost>();
+            foreach (var asset in assetList)
+            {
+                var host = resolveOwnedHost(ae, asset);
+                if (host != null)
+                    matchingHosts.Add(host);
+            }
+
+            setSelectedHosts(ae, matchingHosts, clearIfEmpty);
+        }
     }
 
     public int GetNumberOfSelectedAssets()
