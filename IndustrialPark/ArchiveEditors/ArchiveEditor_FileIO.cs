@@ -70,6 +70,15 @@ public partial class ArchiveEditor
             requireArchive,
             archive);
 
+    private bool CanContinueAsyncOperation(Archive expectedArchive) =>
+        ArchiveEditorAsyncGuard.CanContinue(
+            IsDisposed,
+            Disposing,
+            teardownCoordinator?.IsClosing ?? false,
+            requireArchive: true,
+            archive: archive,
+            expectedArchive: expectedArchive);
+
     private async void openToolStripMenuItem_Click(object sender, EventArgs e)
     {
         if (ioCoordinator.IsRunning || !CanContinueAsyncOperation())

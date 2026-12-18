@@ -10,10 +10,14 @@ internal static class ArchiveEditorAsyncGuard
         bool disposing,
         bool isClosing,
         bool requireArchive = false,
-        object archive = null)
+        object archive = null,
+        object expectedArchive = null)
     {
         if (isDisposed || disposing || isClosing)
             return false;
+
+        if (expectedArchive != null)
+            return ReferenceEquals(archive, expectedArchive);
 
         return !requireArchive || archive != null;
     }
