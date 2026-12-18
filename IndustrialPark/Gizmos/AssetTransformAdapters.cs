@@ -107,6 +107,13 @@ internal static class CameraOrientationMath
     }
 }
 
+public readonly record struct TransformMovabilityCacheKey(
+    bool CanMove,
+    bool UsesAttachmentKey,
+    bool Positional,
+    bool PlayFromEntity,
+    uint AttachId);
+
 public interface IAssetTransformAdapter
 {
     AssetHost Host { get; }
@@ -121,6 +128,9 @@ public interface IAssetTransformAdapter
     bool IsUiAsset { get; }
     bool IsMarker { get; }
     bool SyncTriggerMinimumWithPosition { get; }
+
+    TransformMovabilityCacheKey GetMovabilityCacheKey() => new(CanMove, false, false, false, 0);
+    void RefreshAttachmentState() { }
 
     Vector3 Position { get; set; }
     Vector3 GetScaleGizmoPosition();
