@@ -155,6 +155,50 @@ public partial class MainForm
         return true;
     }
 
+    private int dockedBatchUpdateDepth;
+    private TabPage pendingBatchSelectedTab;
+    internal bool IsDockedBatchUpdating => dockedBatchUpdateDepth > 0;
+
+    public void BeginDockedBatchUpdate()
+    {
+        if (dockedBatchUpdateDepth == 0 && tabControlRight != null && !tabControlRight.IsDisposed)
+            tabControlRight.SuspendLayout();
+        dockedBatchUpdateDepth++;
+    }
+
+    public void EndDockedBatchUpdate(bool performLayout = true)
+    {
+        if (dockedBatchUpdateDepth == 0)
+            return;
+
+        dockedBatchUpdateDepth--;
+        if (dockedBatchUpdateDepth == 0)
+        {
+            var selectedTab = pendingBatchSelectedTab;
+            pendingBatchSelectedTab = null;
+            if (tabControlRight != null && !tabControlRight.IsDisposed)
+            {
+                if (selectedTab != null && !selectedTab.IsDisposed && tabControlRight.TabPages.Contains(selectedTab))
+                    tabControlRight.SelectedTab = selectedTab;
+                tabControlRight.ResumeLayout(performLayout);
+            }
+        }
+    }
+
+    public void RunDockedBatchUpdate(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        BeginDockedBatchUpdate();
+        try
+        {
+            action();
+        }
+        finally
+        {
+            EndDockedBatchUpdate(performLayout: true);
+        }
+    }
+
     public void DockAssetEditor(InternalEditor editor)
     {
         if (!editor.CanBeDocked)
@@ -179,7 +223,10 @@ public partial class MainForm
 
         page.Controls.Add(editor);
         tabControlRight.TabPages.Add(page);
-        tabControlRight.SelectedTab = page;
+        if (IsDockedBatchUpdating)
+            pendingBatchSelectedTab = page;
+        else
+            tabControlRight.SelectedTab = page;
 
         EvictOverflowDockedEditors(tabControlRight, MaxDockedEditors);
     }
@@ -248,7 +295,10 @@ public partial class MainForm
         {
             if (page.Controls.Contains(editor))
             {
-                tabControlRight.SelectedTab = page;
+                if (IsDockedBatchUpdating)
+                    pendingBatchSelectedTab = page;
+                else
+                    tabControlRight.SelectedTab = page;
                 return;
             }
         }
@@ -258,33 +308,57 @@ public partial class MainForm
 
     public void ClearDockedAssetEditors(System.Collections.Generic.IEnumerable<Asset> except)
     {
+        if (tabControlRight == null || tabControlRight.IsDisposed)
+            return;
+
+        var exceptList = except?.ToList() ?? [];
+        bool previousCollapse = collapse;
         collapse = false;
-        foreach (TabPage page in tabControlRight.TabPages.Cast<TabPage>().ToList())
+        try
         {
-            InternalEditor editor = (InternalEditor)page.Controls[0];
-            var editorAsset = editor.GetAsset();
-            if (editorAsset == null || !except.Contains(editorAsset))
-                editor.Close();
+            foreach (TabPage page in tabControlRight.TabPages.Cast<TabPage>().ToList())
+            {
+                if (page.Controls.Count == 0 || page.Controls[0] is not InternalEditor editor)
+                    continue;
+                var editorAsset = editor.GetAsset();
+                if (editorAsset == null || !exceptList.Contains(editorAsset))
+                    editor.Close();
+            }
         }
-        collapse = true;
+        finally
+        {
+            collapse = previousCollapse;
+        }
     }
 
     public void ClearDockedAssetEditors(System.Collections.Generic.IEnumerable<IndustrialPark.Archives.AssetHost> except)
     {
-        var exceptList = except.ToList();
+        if (tabControlRight == null || tabControlRight.IsDisposed)
+            return;
+
+        var exceptList = except?.ToList() ?? [];
+        bool previousCollapse = collapse;
         collapse = false;
-        foreach (TabPage page in tabControlRight.TabPages.Cast<TabPage>().ToList())
+        try
         {
-            InternalEditor editor = (InternalEditor)page.Controls[0];
-            var editorHost = editor.GetAssetHost();
-            bool keep = exceptList.Any(h =>
-                ReferenceEquals(h, editorHost) ||
-                (h.LegacyAsset != null && ReferenceEquals(h.LegacyAsset, editor.GetAsset())) ||
-                (h.EvilHopAsset != null && ReferenceEquals(h.EvilHopAsset, editorHost?.EvilHopAsset)));
-            if (!keep)
-                editor.Close();
+            foreach (TabPage page in tabControlRight.TabPages.Cast<TabPage>().ToList())
+            {
+                if (page.Controls.Count == 0 || page.Controls[0] is not InternalEditor editor)
+                    continue;
+                var editorHost = editor.GetAssetHost();
+                bool keep = exceptList.Any(h =>
+                    h != null && (
+                        ReferenceEquals(h, editorHost) ||
+                        (h.LegacyAsset != null && ReferenceEquals(h.LegacyAsset, editor.GetAsset())) ||
+                        (h.EvilHopAsset != null && ReferenceEquals(h.EvilHopAsset, editorHost?.EvilHopAsset))));
+                if (!keep)
+                    editor.Close();
+            }
         }
-        collapse = true;
+        finally
+        {
+            collapse = previousCollapse;
+        }
     }
 
     public void CloseDockPanelIfEmpty()
