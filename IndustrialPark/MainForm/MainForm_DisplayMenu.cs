@@ -71,7 +71,10 @@ public partial class MainForm
 
     private async void refreshTexturesToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        await RefreshTexturesAndModelsAsync(formClosingCts.Token);
+        await lifecycleCoordinator.RunWorkspaceActionAsync(
+            ct => RefreshTexturesAndModelsAsync(ct),
+            isUiDisposed: () => IsDisposed || Disposing,
+            onError: ex => MessageBox.Show($"Error refreshing textures: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     private void uIModeToolStripMenuItem_Click(object sender, EventArgs e)

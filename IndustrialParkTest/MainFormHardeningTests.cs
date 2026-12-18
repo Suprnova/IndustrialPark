@@ -1,6 +1,9 @@
+using DiscordRPC;
 using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Undo;
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
@@ -10,6 +13,7 @@ using Xunit;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class MainFormHardeningTests
 {
     [Theory]
@@ -164,6 +168,46 @@ public class MainFormHardeningTests
             {
                 Program.Logger = previousLogger;
                 Program.UndoBuffer = previousUndoBuffer;
+            }
+        });
+    }
+
+    [Fact]
+    public void MainForm_CleanupMainFormSubscriptionsAndWindows_DisposesDiscordRpcResources()
+    {
+        RunOnSta(() =>
+        {
+            var previousFactory = DiscordRPCController.ClientFactory;
+            var previousAutoInit = DiscordRPCController.AutoInitializeClient;
+            var previousArchiveEditors = DiscordRPCController.archiveEditors;
+
+            try
+            {
+                DiscordRPCController.CleanupResources();
+                DiscordRPCController.AutoInitializeClient = false;
+                DiscordRPCController.ClientFactory = () => new DiscordRpcClient("000000000000000000");
+                DiscordRPCController.archiveEditors = new List<ArchiveEditor>();
+
+                DiscordRPCController.ToggleDiscordRichPresence(true);
+                var createdClient = DiscordRPCController.client;
+                var createdTimer = DiscordRPCController.timer1;
+                Assert.NotNull(createdClient);
+                Assert.NotNull(createdTimer);
+
+                var mainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+                mainForm.CleanupMainFormSubscriptionsAndWindows();
+
+                Assert.Null(DiscordRPCController.client);
+                Assert.Null(DiscordRPCController.timer1);
+                Assert.True(createdClient.IsDisposed);
+                Assert.False(createdTimer.Enabled);
+            }
+            finally
+            {
+                DiscordRPCController.CleanupResources();
+                DiscordRPCController.ClientFactory = previousFactory;
+                DiscordRPCController.AutoInitializeClient = previousAutoInit;
+                DiscordRPCController.archiveEditors = previousArchiveEditors;
             }
         });
     }

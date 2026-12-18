@@ -259,7 +259,7 @@ public partial class MainForm
             () => IsDisposed || Disposing,
             SetProjectToolStripStatusLabel,
             ex => MessageBox.Show($"Unable to open archive \"{archivePath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
-            formClosingCts.Token);
+            GetShutdownToken());
 
     private void SaveProject(string fileName)
     {
@@ -285,8 +285,8 @@ public partial class MainForm
     {
         try
         {
-            string json = await File.ReadAllTextAsync(projectPath, formClosingCts.Token);
-            if (IsDisposed || Disposing || formClosingCts.IsCancellationRequested)
+            string json = await File.ReadAllTextAsync(projectPath, GetShutdownToken());
+            if (IsDisposed || Disposing || IsShutdownRequested)
                 return;
 
             ProjectJson project = JsonConvert.DeserializeObject<ProjectJson>(json);
@@ -319,7 +319,7 @@ public partial class MainForm
             new MainFormProjectWorkspaceTarget(this),
             showEditors,
             File.Exists,
-            formClosingCts.Token);
+            GetShutdownToken());
     }
 
     internal static void ApplyProjectHiddenAssets(IEnumerable<ArchiveEditor> editors, IReadOnlyCollection<uint> hiddenAssetIDs)
