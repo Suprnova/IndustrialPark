@@ -372,9 +372,9 @@ public sealed class EditorAsyncGenerationGuardTests
             using var editor = new InternalSoundEditor(sound, archiveEditor);
             editor.Show();
 
-            var statusLabel = GetPrivateField<Label>(editor, "importSoundStatusLabel");
-            var lengthLabel = GetPrivateField<Label>(editor, "soundLengthLabel");
-            var sizeLabel = GetPrivateField<Label>(editor, "soundSizeLabel");
+            var statusLabel = GetPrivateField<ToolStripStatusLabel>(editor, "importSoundStatusLabel");
+            var lengthLabel = GetPrivateField<ToolStripStatusLabel>(editor, "soundLengthLabel");
+            var sizeLabel = GetPrivateField<ToolStripStatusLabel>(editor, "soundSizeLabel");
 
             // 1. Archive changes during encoding -> onSuccess suppressed, sound untouched, onFinally restores labels.
             using (var started = new ManualResetEventSlim(false))
