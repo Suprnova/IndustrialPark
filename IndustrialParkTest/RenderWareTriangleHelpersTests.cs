@@ -2,8 +2,10 @@ using IndustrialPark;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using SharpDX;
+using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.CompilerServices;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -165,5 +167,231 @@ public class RenderWareTriangleHelpersTests
         Assert.Throws<InvalidDataException>(() => RenderWareTriangleHelpers.GetMaterialAt(new List<Material_0007>(), 0, "test"));
         Assert.Throws<InvalidDataException>(() => RenderWareTriangleHelpers.GetMaterialAt(list, -1, "test"));
         Assert.Throws<InvalidDataException>(() => RenderWareTriangleHelpers.GetMaterialAt(list, 1, "test"));
+    }
+
+    [Fact]
+    public void TransformNormal_IdentityRotationAndZeroNormals()
+    {
+        // Identity preserves unit normal and normalizes non-unit normal
+        Vector3 identityUnit = RenderWareTriangleHelpers.TransformNormal(new Vector3(0f, 1f, 0f), Matrix.Identity);
+        Assert.Equal(0f, identityUnit.X, 4);
+        Assert.Equal(1f, identityUnit.Y, 4);
+        Assert.Equal(0f, identityUnit.Z, 4);
+
+        Vector3 identityScaled = RenderWareTriangleHelpers.TransformNormal(new Vector3(0f, 3f, 0f), Matrix.Identity);
+        Assert.Equal(0f, identityScaled.X, 4);
+        Assert.Equal(1f, identityScaled.Y, 4);
+        Assert.Equal(0f, identityScaled.Z, 4);
+
+        // 90-degree rotation around Y with translation rotates (1, 0, 0) -> (0, 0, -1) and ignores translation
+        Matrix rotY90WithTranslation = Matrix.RotationY(MathUtil.PiOverTwo) * Matrix.Translation(10f, -20f, 30f);
+        Vector3 rotatedY = RenderWareTriangleHelpers.TransformNormal(new Vector3(1f, 0f, 0f), rotY90WithTranslation);
+        Assert.Equal(0f, rotatedY.X, 4);
+        Assert.Equal(0f, rotatedY.Y, 4);
+        Assert.Equal(-1f, rotatedY.Z, 4);
+
+        // 90-degree rotation around Z with uniform scale rotates (1, 0, 0) -> (0, 1, 0) and normalizes
+        Matrix rotZ90Scaled = Matrix.Scaling(2f) * Matrix.RotationZ(MathUtil.PiOverTwo);
+        Vector3 rotatedZ = RenderWareTriangleHelpers.TransformNormal(new Vector3(1f, 0f, 0f), rotZ90Scaled);
+        Assert.Equal(0f, rotatedZ.X, 4);
+        Assert.Equal(1f, rotatedZ.Y, 4);
+        Assert.Equal(0f, rotatedZ.Z, 4);
+
+        // Zero normal stays zero under rotation/translation
+        Assert.Equal(Vector3.Zero, RenderWareTriangleHelpers.TransformNormal(Vector3.Zero, rotY90WithTranslation));
+
+        // Zero-scale matrix or non-finite normal returns Vector3.Zero instead of NaN
+        Assert.Equal(Vector3.Zero, RenderWareTriangleHelpers.TransformNormal(new Vector3(1f, 0f, 0f), Matrix.Scaling(0f)));
+        Assert.Equal(Vector3.Zero, RenderWareTriangleHelpers.TransformNormal(new Vector3(float.NaN, 1f, 0f), Matrix.Identity));
+    }
+
+    [Fact]
+    public void DecodePS2NativeGeometry_TransformsNormalsInLinearAndVec4Loops()
+    {
+        Matrix rotZ90 = Matrix.RotationZ(MathUtil.PiOverTwo) * Matrix.Translation(5f, 6f, 7f);
+
+        // Linear path (vec4vertices.Count == 0)
+        var linearNative = (NativeDataPS2)RuntimeHelpers.GetUninitializedObject(typeof(NativeDataPS2));
+        linearNative.Batches =
+        [
+            new Batch
+            {
+                Clusters =
+                [
+                    new Cluster<Vertex3>(
+                        new Cluster { VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V3_32 } },
+                        [new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f), new Vertex3(0f, 1f, 0f)]),
+                    new Cluster<Vertex3>(
+                        new Cluster { VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V3_8 } },
+                        [new Vertex3(1f, 0f, 0f), new Vertex3(0f, 0f, 0f), new Vertex3(0f, 1f, 0f)]),
+                ]
+            }
+        ];
+
+        var vertexListG = new List<Vector3>();
+        var triangleList = new List<Triangle>();
+        int offset = 0;
+        var linearVerts = RenderWareNativeDataDecoder.DecodePS2NativeGeometry(linearNative, rotZ90, vertexListG, triangleList, ref offset);
+
+        Assert.Equal(3, linearVerts.Count);
+        Assert.Equal(0f, linearVerts[0].Normal.X, 4);
+        Assert.Equal(1f, linearVerts[0].Normal.Y, 4);
+        Assert.Equal(0f, linearVerts[0].Normal.Z, 4);
+        Assert.Equal(Vector3.Zero, linearVerts[1].Normal);
+        Assert.Equal(-1f, linearVerts[2].Normal.X, 4);
+        Assert.Equal(0f, linearVerts[2].Normal.Y, 4);
+        Assert.Equal(0f, linearVerts[2].Normal.Z, 4);
+
+        // Vec4 path (vec4vertices.Count > 0)
+        var vec4Native = (NativeDataPS2)RuntimeHelpers.GetUninitializedObject(typeof(NativeDataPS2));
+        vec4Native.Batches =
+        [
+            new Batch
+            {
+                Clusters =
+                [
+                    new Cluster<Vertex4>(
+                        new Cluster { VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V4_32 } },
+                        [new Vertex4(0f, 0f, 0f, 0), new Vertex4(1f, 0f, 0f, 0), new Vertex4(0f, 1f, 0f, 0)]),
+                    new Cluster<Vertex3>(
+                        new Cluster { VIFCode4 = new VIFCode { VIFInstruct = VIFInstruction.UNPACK, UnpackDataType = DataType.V3_8 } },
+                        [new Vertex3(1f, 0f, 0f), new Vertex3(0f, 0f, 0f), new Vertex3(0f, 1f, 0f)]),
+                ]
+            }
+        ];
+
+        var vec4Verts = RenderWareNativeDataDecoder.DecodePS2NativeGeometry(vec4Native, rotZ90, vertexListG, triangleList, ref offset);
+
+        Assert.Equal(3, vec4Verts.Count);
+        Assert.Equal(0f, vec4Verts[0].Normal.X, 4);
+        Assert.Equal(1f, vec4Verts[0].Normal.Y, 4);
+        Assert.Equal(0f, vec4Verts[0].Normal.Z, 4);
+        Assert.Equal(Vector3.Zero, vec4Verts[1].Normal);
+        Assert.Equal(-1f, vec4Verts[2].Normal.X, 4);
+        Assert.Equal(0f, vec4Verts[2].Normal.Y, 4);
+        Assert.Equal(0f, vec4Verts[2].Normal.Z, 4);
+    }
+
+    [Fact]
+    public void AppendBinMeshIndices_StitchesMultiStripSubsetsAndFiltersPickingPerStrip()
+    {
+        // Material 0: two strips [0, 1, 2] (odd length 3) and [3, 4, 5]
+        // Material 1: two strips [6, 7, 8, 9] (even length 4) and [10, 11, 12]
+        var mat0Meshes = new List<BinMesh>
+        {
+            new BinMesh { materialIndex = 0, vertexIndices = [0, 1, 2] },
+            new BinMesh { materialIndex = 0, vertexIndices = [3, 4, 5] },
+        };
+        var mat1Meshes = new List<BinMesh>
+        {
+            new BinMesh { materialIndex = 1, vertexIndices = [6, 7, 8, 9] },
+            new BinMesh { materialIndex = 1, vertexIndices = [10, 11, 12] },
+        };
+
+        var indexList = new List<int>();
+        var triangleList = new List<Triangle>();
+
+        int mat0Start = indexList.Count;
+        RenderWareTriangleHelpers.AppendBinMeshIndices(
+            indexList, triangleList, mat0Start, mat0Meshes, isTriStrip: true, materialIndex: 0, triangleListOffset: 100);
+        int mat0Count = indexList.Count - mat0Start;
+
+        int mat1Start = indexList.Count;
+        RenderWareTriangleHelpers.AppendBinMeshIndices(
+            indexList, triangleList, mat1Start, mat1Meshes, isTriStrip: true, materialIndex: 1, triangleListOffset: 100);
+        int mat1Count = indexList.Count - mat1Start;
+
+        // Material 0 subset: [0, 1, 2] + odd bridge [2, 2, 3] + [3, 4, 5]
+        Assert.Equal([0, 1, 2, 2, 2, 3, 3, 4, 5], indexList.GetRange(mat0Start, mat0Count));
+        // Material 1 subset: starts fresh without bridging from Material 0: [6, 7, 8, 9] + even bridge [9, 10] + [10, 11, 12]
+        Assert.Equal([6, 7, 8, 9, 9, 10, 10, 11, 12], indexList.GetRange(mat1Start, mat1Count));
+
+        // Picking triangles: exactly 5 real triangles (1 + 1 from mat 0, 2 + 1 from mat 1), zero cross-boundary phantoms
+        Assert.Equal(5, triangleList.Count);
+        Assert.Equal(new Triangle(0, 100, 101, 102), triangleList[0]);
+        Assert.Equal(new Triangle(0, 103, 104, 105), triangleList[1]);
+        Assert.Equal(new Triangle(1, 106, 107, 108), triangleList[2]);
+        Assert.Equal(new Triangle(1, 108, 107, 109), triangleList[3]);
+        Assert.Equal(new Triangle(1, 110, 111, 112), triangleList[4]);
+    }
+
+    [Fact]
+    public void AppendNonDegenerateStripTriangles_SkipsOutOfRangeUInt16Indices()
+    {
+        var positions = new List<Vector3>
+        {
+            new Vector3(0, 0, 0),
+            new Vector3(1, 0, 0),
+            new Vector3(0, 1, 0),
+            new Vector3(1, 1, 0),
+        };
+
+        // Negative offset makes index 0 -> -1 (skip first triangle), while second triangle uses (1, 2, 3) -> (0, 1, 2)
+        var negativeTriangles = new List<Triangle>();
+        RenderWareTriangleHelpers.AppendNonDegenerateStripTriangles(
+            negativeTriangles, positions, startIndex: 0, vertexCount: 4, indexOffset: -1, materialIndex: 2);
+        Assert.Single(negativeTriangles);
+        Assert.Equal(new Triangle(2, 1, 0, 2), negativeTriangles[0]);
+
+        // Overflow offset makes index 3 -> 65536 (skip second triangle), while first triangle uses (0, 1, 2) -> (65533, 65534, 65535)
+        var overflowTriangles = new List<Triangle>();
+        RenderWareTriangleHelpers.AppendNonDegenerateStripTriangles(
+            overflowTriangles, positions, startIndex: 0, vertexCount: 4, indexOffset: ushort.MaxValue - 2, materialIndex: 4);
+        Assert.Single(overflowTriangles);
+        Assert.Equal(new Triangle(4, 65533, 65534, 65535), overflowTriangles[0]);
+    }
+
+    [Fact]
+    public void RenderWareModelFile_PartialBuildFailure_DisposesPartialMeshesAndUnregistersFromMeshRegistry()
+    {
+        var meshRegistry = new HashSet<SharpMesh>();
+        var partialMesh1 = new SharpMesh();
+        var partialMesh2 = new SharpMesh();
+        RenderWareModelFile failedModel = null;
+
+        var ex = Assert.Throws<InvalidDataException>(() =>
+        {
+            _ = new RenderWareModelFile(
+                device: null,
+                rwSectionArray: Array.Empty<RWSection>(),
+                textureProvider: null,
+                meshRegistry: meshRegistry,
+                onBuild: model =>
+                {
+                    failedModel = model;
+                    model.AddToMeshList(partialMesh1);
+                    model.AddToMeshList(partialMesh2);
+                    Assert.Equal(2, meshRegistry.Count);
+                    throw new InvalidDataException("Simulated partial build failure");
+                });
+        });
+
+        Assert.Equal("Simulated partial build failure", ex.Message);
+        Assert.Empty(meshRegistry);
+        Assert.NotNull(failedModel);
+        Assert.Empty(failedModel.meshList);
+        Assert.Empty(failedModel.atomicBounds);
+    }
+
+    [Fact]
+    public void RenderWareModelFile_PublicConstructorFailure_RethrowsAndLeavesMeshRegistryEmpty()
+    {
+        var meshRegistry = new HashSet<SharpMesh>();
+        var materialList = (MaterialList_0008)RuntimeHelpers.GetUninitializedObject(typeof(MaterialList_0008));
+        materialList.materialList = Array.Empty<Material_0007>();
+        var planeSector = (PlaneSector_000A)RuntimeHelpers.GetUninitializedObject(typeof(PlaneSector_000A));
+        planeSector.leftSection = null;
+        planeSector.rightSection = null;
+
+        var malformedWorld = new World_000B
+        {
+            worldStruct = new WorldStruct_0001(),
+            materialList = materialList,
+            firstWorldChunk = planeSector
+        };
+
+        Assert.Throws<InvalidDataException>(() =>
+            new RenderWareModelFile(null, [malformedWorld], meshRegistry: meshRegistry));
+        Assert.Empty(meshRegistry);
     }
 }

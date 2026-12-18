@@ -22,15 +22,31 @@ public static class RenderWareTriangleHelpers
         return materialStream[materialIndex];
     }
 
-    internal static void AppendGameCubeTriangleStrip<TVertex>(List<TVertex> target, int subsetStartIndex, IReadOnlyList<TVertex> strip)
+    public static Vector3 TransformNormal(Vector3 normal, Matrix transformMatrix)
     {
-        if (strip == null || strip.Count == 0)
+        if (normal == Vector3.Zero)
+            return Vector3.Zero;
+
+        Vector3 transformed = Vector3.TransformNormal(normal, transformMatrix);
+        float lengthSquared = transformed.LengthSquared();
+        if (!float.IsFinite(lengthSquared) || lengthSquared <= 0f)
+            return Vector3.Zero;
+
+        transformed /= MathF.Sqrt(lengthSquared);
+        return float.IsFinite(transformed.X) && float.IsFinite(transformed.Y) && float.IsFinite(transformed.Z)
+            ? transformed
+            : Vector3.Zero;
+    }
+
+    public static void AppendTriangleStrip<T>(List<T> target, int subsetStartIndex, IReadOnlyList<T> strip)
+    {
+        if (target == null || strip == null || strip.Count == 0)
             return;
 
         if (target.Count > subsetStartIndex)
         {
             int localCount = target.Count - subsetStartIndex;
-            TVertex last = target[^1];
+            T last = target[^1];
             target.Add(last);
             if ((localCount & 1) != 0)
                 target.Add(last);
@@ -39,6 +55,53 @@ public static class RenderWareTriangleHelpers
 
         for (int i = 0; i < strip.Count; i++)
             target.Add(strip[i]);
+    }
+
+    internal static void AppendGameCubeTriangleStrip<TVertex>(List<TVertex> target, int subsetStartIndex, IReadOnlyList<TVertex> strip) =>
+        AppendTriangleStrip(target, subsetStartIndex, strip);
+
+    internal static void AppendBinMeshIndices(
+        List<int> indexList,
+        List<Triangle> triangleList,
+        int subsetStartIndex,
+        IReadOnlyList<BinMesh> materialBinMeshes,
+        bool isTriStrip,
+        int materialIndex = 0,
+        int triangleListOffset = 0)
+    {
+        if (materialBinMeshes == null)
+            return;
+
+        for (int j = 0; j < materialBinMeshes.Count; j++)
+        {
+            int[] stripIndices = materialBinMeshes[j].vertexIndices;
+            if (stripIndices == null || stripIndices.Length == 0)
+                continue;
+
+            if (isTriStrip)
+            {
+                AppendTriangleStrip(indexList, subsetStartIndex, stripIndices);
+                triangleList?.AddRange(FilterTriangleStrip(stripIndices, materialIndex: materialIndex, offset: triangleListOffset));
+            }
+            else
+            {
+                indexList.AddRange(stripIndices);
+                triangleList?.AddRange(FilterTriangleList(stripIndices, materialIndex: materialIndex, offset: triangleListOffset));
+            }
+        }
+    }
+
+    private static bool TryToUInt16Index(int index, int offset, out ushort result)
+    {
+        long adjusted = (long)index + offset;
+        if (adjusted < 0 || adjusted > ushort.MaxValue)
+        {
+            result = 0;
+            return false;
+        }
+
+        result = (ushort)adjusted;
+        return true;
     }
 
     internal static void AppendNonDegenerateStripTriangles(
@@ -62,10 +125,15 @@ public static class RenderWareTriangleHelpers
             if (p0 == p1 || p1 == p2 || p0 == p2)
                 continue;
 
+            if (!TryToUInt16Index(i0, indexOffset, out ushort v0) ||
+                !TryToUInt16Index(i1, indexOffset, out ushort v1) ||
+                !TryToUInt16Index(i2, indexOffset, out ushort v2))
+                continue;
+
             if ((localIndex & 1) == 0)
-                target.Add(new Triangle(materialIndex, (ushort)(i0 + indexOffset), (ushort)(i1 + indexOffset), (ushort)(i2 + indexOffset)));
+                target.Add(new Triangle(materialIndex, v0, v1, v2));
             else
-                target.Add(new Triangle(materialIndex, (ushort)(i1 + indexOffset), (ushort)(i0 + indexOffset), (ushort)(i2 + indexOffset)));
+                target.Add(new Triangle(materialIndex, v1, v0, v2));
         }
     }
 
@@ -130,14 +198,17 @@ public static class RenderWareTriangleHelpers
     public static List<Triangle> FilterTriangleList(int[] indices, int materialIndex = 0, int offset = 0)
     {
         List<Triangle> triangles = new();
+        if (indices == null)
+            return triangles;
 
-        for (int i = 0; i < indices.Length; i += 3)
+        for (int i = 0; i + 2 < indices.Length; i += 3)
         {
-            int i1 = indices[i] + offset;
-            int i2 = indices[i + 1] + offset;
-            int i3 = indices[i + 2] + offset;
+            if (!TryToUInt16Index(indices[i], offset, out ushort v1) ||
+                !TryToUInt16Index(indices[i + 1], offset, out ushort v2) ||
+                !TryToUInt16Index(indices[i + 2], offset, out ushort v3))
+                continue;
 
-            triangles.Add(new Triangle((ushort)materialIndex, (ushort)i1, (ushort)i2, (ushort)i3));
+            triangles.Add(new Triangle((ushort)materialIndex, v1, v2, v3));
         }
 
         return triangles;
@@ -146,16 +217,26 @@ public static class RenderWareTriangleHelpers
     public static List<Triangle> FilterTriangleStrip(int[] indices, int materialIndex = 0, int offset = 0)
     {
         List<Triangle> triangles = new();
+        if (indices == null)
+            return triangles;
 
         for (int i = 2; i < indices.Length; i++)
         {
-            if (IsDegenerate(indices[i - 2], indices[i - 1], indices[i]))
+            int raw0 = indices[i - 2];
+            int raw1 = indices[i - 1];
+            int raw2 = indices[i];
+            if (IsDegenerate(raw0, raw1, raw2))
+                continue;
+
+            if (!TryToUInt16Index(raw0, offset, out ushort v0) ||
+                !TryToUInt16Index(raw1, offset, out ushort v1) ||
+                !TryToUInt16Index(raw2, offset, out ushort v2))
                 continue;
 
             if (i % 2 == 0)
-                triangles.Add(new Triangle((ushort)materialIndex, (ushort)(indices[i - 2] + offset), (ushort)(indices[i - 1] + offset), (ushort)(indices[i] + offset)));
+                triangles.Add(new Triangle((ushort)materialIndex, v0, v1, v2));
             else
-                triangles.Add(new Triangle((ushort)materialIndex, (ushort)(indices[i - 1] + offset), (ushort)(indices[i - 2] + offset), (ushort)(indices[i] + offset)));
+                triangles.Add(new Triangle((ushort)materialIndex, v1, v0, v2));
         }
 
         return triangles;

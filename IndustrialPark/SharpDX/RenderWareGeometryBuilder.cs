@@ -247,7 +247,10 @@ public sealed class RenderWareGeometryBuilder
         if (g.geometryStruct.morphTargets != null && g.geometryStruct.morphTargets.Length > 0 && g.geometryStruct.morphTargets[0].hasNormals != 0)
         {
             for (int i = 0; i < vertexList1.Count; i++)
-                normalList.Add(new Vector3(g.geometryStruct.morphTargets[0].normals[i].X, g.geometryStruct.morphTargets[0].normals[i].Y, g.geometryStruct.morphTargets[0].normals[i].Z));
+            {
+                Vertex3 normal = g.geometryStruct.morphTargets[0].normals[i];
+                normalList.Add(RenderWareTriangleHelpers.TransformNormal(new Vector3(normal.X, normal.Y, normal.Z), transformMatrix));
+            }
         }
         else
             for (int i = 0; i < vertexList1.Count; i++)
@@ -305,6 +308,7 @@ public sealed class RenderWareGeometryBuilder
             .ToArray();
 
         bool hasBinMeshes = binmeshes.Length > 0;
+        bool isTriStrip = (g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYTRISTRIP) != 0;
         List<BinMesh>[] binMeshesByMaterial = hasBinMeshes
             ? GroupBinMeshesByMaterial(binmeshes, materialList.Count)
             : null;
@@ -316,15 +320,14 @@ public sealed class RenderWareGeometryBuilder
         {
             if (hasBinMeshes)
             {
-                List<BinMesh> materialBinMeshes = binMeshesByMaterial[i];
-                if (materialBinMeshes != null)
-                {
-                    for (int j = 0; j < materialBinMeshes.Count; j++)
-                    {
-                        if (materialBinMeshes[j].vertexIndices != null)
-                            indexList.AddRange(materialBinMeshes[j].vertexIndices);
-                    }
-                }
+                RenderWareTriangleHelpers.AppendBinMeshIndices(
+                    indexList,
+                    _model.triangleList,
+                    previousIndexCount,
+                    binMeshesByMaterial[i],
+                    isTriStrip,
+                    materialIndex: i,
+                    triangleListOffset: _triangleListOffset);
             }
             else
             {
@@ -369,9 +372,7 @@ public sealed class RenderWareGeometryBuilder
         }
 
         int[] indices = indexList.ToArray();
-        if ((g.geometryStruct.geometryFlags & GeometryFlags.rpGEOMETRYTRISTRIP) != 0 && hasBinMeshes)
-            _model.triangleList.AddRange(FilterTriangleStrip(indices, offset: _triangleListOffset));
-        else
+        if (!hasBinMeshes)
             _model.triangleList.AddRange(FilterTriangleList(indices, offset: _triangleListOffset));
 
         _triangleListOffset += vertexList1.Count;
