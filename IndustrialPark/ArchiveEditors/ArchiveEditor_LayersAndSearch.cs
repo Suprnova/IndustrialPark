@@ -224,15 +224,17 @@ public partial class ArchiveEditor
         if (searchResult.IsEmptyQuery)
         {
             textBoxFindAsset.BackColor = defaultColor;
-            PopulateAssetList();
+            if (isSearchFilterActive)
+            {
+                isSearchFilterActive = false;
+                PopulateAssetList();
+            }
             return;
         }
 
         textBoxFindAsset.BackColor = searchResult.HasInvalidAssetId ? Color.Red : defaultColor;
 
-        bool prevChanging = programIsChangingStuff;
-        programIsChangingStuff = true;
-        try
+        using (BeginUiMutation())
         {
             if (!archive.AutoLayers && searchResult.Hosts.Count != 0)
                 comboBoxLayers.SelectedIndex = -1;
@@ -240,12 +242,16 @@ public partial class ArchiveEditor
             if (comboBoxAssetTypes.Items.Count > 0)
                 comboBoxAssetTypes.SelectedIndex = 0;
         }
-        finally
+
+        if (AssetListController.MatchesListedAssetIds(searchResult.Hosts, listViewItemsByAssetId))
         {
-            programIsChangingStuff = prevChanging;
+            curSelectedType = null;
+            isSearchFilterActive = true;
+            return;
         }
 
         PopulateAssetList(null, searchResult.Hosts);
+        isSearchFilterActive = true;
     }
 
     private void PopulateLayerTypeComboBox()

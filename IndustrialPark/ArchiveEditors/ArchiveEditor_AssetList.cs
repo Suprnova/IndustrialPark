@@ -32,6 +32,7 @@ public partial class ArchiveEditor
     private void PopulateAssetList(AssetKind? type = null, IEnumerable<AssetHost> hosts = null, bool select = false, IEnumerable<AssetHost> selectionHosts = null)
     {
         curSelectedType = type;
+        isSearchFilterActive = false;
         CancelPendingSelectionUpdate();
 
         bool prevChanging = programIsChangingStuff;

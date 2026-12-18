@@ -150,8 +150,8 @@ public sealed class AssetListController
         {
             foreach (Asset a in assets)
             {
-                if (a.assetName.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
-                    getTypeDisplayName(a.assetType).Contains(query, StringComparison.CurrentCultureIgnoreCase))
+                if ((a.assetName?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (getTypeDisplayName(a.assetType)?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
                 {
                     matched.Add(a);
                     if (assetID != 0 && a.assetID == assetID)
@@ -205,8 +205,8 @@ public sealed class AssetListController
         {
             foreach (AssetHost h in hosts)
             {
-                if (h.AssetName.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
-                    getTypeDisplayName(h.AssetType).Contains(query, StringComparison.CurrentCultureIgnoreCase))
+                if ((h.AssetName?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (getTypeDisplayName(h.AssetType)?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
                 {
                     matched.Add(h);
                     if (assetID != 0 && h.AssetID == assetID)
@@ -510,5 +510,75 @@ public sealed class AssetListController
 
         bool allFound = indices.Count == wanted.Count && wanted.Count > 0 && indices[0] < totalRows;
         return new ListedSelectionPlan(allFound, missing, indices);
+    }
+
+    public static ListedSelectionPlan PlanListedSelection(
+        IReadOnlyList<uint> wantedAssetIds,
+        IReadOnlyDictionary<uint, int> listedRowIndicesByAssetId,
+        bool addMissingAssets) =>
+        PlanListedSelection(wantedAssetIds, listedRowIndicesByAssetId, static index => index, addMissingAssets);
+
+    public static ListedSelectionPlan PlanListedSelection<TItem>(
+        IReadOnlyList<uint> wantedAssetIds,
+        IReadOnlyDictionary<uint, TItem> listedItemsByAssetId,
+        Func<TItem, int> getRowIndex,
+        bool addMissingAssets)
+    {
+        ArgumentNullException.ThrowIfNull(getRowIndex);
+
+        var seenWanted = new HashSet<uint>();
+        var missing = new List<uint>();
+        var indices = new List<int>();
+        int listedCount = listedItemsByAssetId?.Count ?? 0;
+
+        if (wantedAssetIds != null)
+        {
+            for (int i = 0; i < wantedAssetIds.Count; i++)
+            {
+                uint id = wantedAssetIds[i];
+                if (!seenWanted.Add(id))
+                    continue;
+
+                if (listedItemsByAssetId != null && listedItemsByAssetId.TryGetValue(id, out TItem item))
+                {
+                    int rowIndex = getRowIndex(item);
+                    if (rowIndex >= 0)
+                        indices.Add(rowIndex);
+                }
+                else if (addMissingAssets)
+                {
+                    indices.Add(listedCount + missing.Count);
+                    missing.Add(id);
+                }
+            }
+        }
+
+        indices.Sort();
+        int totalRows = listedCount + missing.Count;
+        bool allFound = seenWanted.Count > 0 && indices.Count == seenWanted.Count && indices[0] < totalRows;
+        return new ListedSelectionPlan(allFound, missing, indices);
+    }
+
+    public static bool MatchesListedAssetIds<TItem>(
+        IReadOnlyList<AssetHost> hosts,
+        IReadOnlyDictionary<uint, TItem> listedItemsByAssetId)
+    {
+        int hostCount = hosts?.Count ?? 0;
+        int listedCount = listedItemsByAssetId?.Count ?? 0;
+        if (hostCount != listedCount)
+            return false;
+
+        if (hostCount == 0)
+            return true;
+
+        var seen = new HashSet<uint>(hostCount);
+        for (int i = 0; i < hostCount; i++)
+        {
+            AssetHost host = hosts[i];
+            if (host == null || !seen.Add(host.AssetID) || !listedItemsByAssetId.ContainsKey(host.AssetID))
+                return false;
+        }
+
+        return true;
     }
 }

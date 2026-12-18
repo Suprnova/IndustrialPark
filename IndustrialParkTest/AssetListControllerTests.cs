@@ -365,4 +365,108 @@ public class AssetListControllerTests
         Assert.True(emptyLayerFallback.SelectAllOption);
         Assert.True(emptyLayerFallback.RequiresFullListRebuild);
     }
+
+    [Fact]
+    public void PlanListedSelection_DictionaryOverloads_ResolveOnlyTargetIdsAndSortIndices()
+    {
+        var listedRows = new Dictionary<uint, (string Name, int RowIndex)>
+        {
+            [0x10u] = ("A", 0),
+            [0x20u] = ("B", 1),
+            [0x30u] = ("C", 2),
+        };
+
+        // Out-of-order and duplicate wanted IDs -> sorted unique row indices
+        ListedSelectionPlan found = AssetListController.PlanListedSelection(
+            wantedAssetIds: [0x30u, 0x10u, 0x30u],
+            listedItemsByAssetId: listedRows,
+            getRowIndex: static item => item.RowIndex,
+            addMissingAssets: false);
+        Assert.True(found.AllFound);
+        Assert.Empty(found.MissingAssetIds);
+        Assert.Equal([0, 2], found.SelectedRowIndices);
+
+        // Missing IDs appended when addMissingAssets is true
+        var indexMap = new Dictionary<uint, int> { [0x10u] = 0, [0x20u] = 1 };
+        ListedSelectionPlan withMissing = AssetListController.PlanListedSelection(
+            wantedAssetIds: [0x20u, 0x40u, 0x50u, 0x40u],
+            listedRowIndicesByAssetId: indexMap,
+            addMissingAssets: true);
+        Assert.True(withMissing.AllFound);
+        Assert.Equal([0x40u, 0x50u], withMissing.MissingAssetIds);
+        Assert.Equal([1, 2, 3], withMissing.SelectedRowIndices);
+
+        // Missing IDs fail when addMissingAssets is false
+        ListedSelectionPlan incomplete = AssetListController.PlanListedSelection(
+            wantedAssetIds: [0x20u, 0x40u],
+            listedRowIndicesByAssetId: indexMap,
+            addMissingAssets: false);
+        Assert.False(incomplete.AllFound);
+        Assert.Empty(incomplete.MissingAssetIds);
+
+        // Empty wanted list yields AllFound == false
+        ListedSelectionPlan empty = AssetListController.PlanListedSelection(
+            wantedAssetIds: [],
+            listedRowIndicesByAssetId: indexMap,
+            addMissingAssets: true);
+        Assert.False(empty.AllFound);
+        Assert.Empty(empty.SelectedRowIndices);
+    }
+
+    [Fact]
+    public void FilterHosts_UsesOrdinalIgnoreCaseUnderTurkishCulture()
+    {
+        AssetHost triggerHost = AssetHost.FromLegacy(CreateTrigger("ITEM_TRIGGER_01"), Platform.GameCube, 0);
+        AssetHost markerHost = AssetHost.FromLegacy(CreateMarker("SPAWN_MARKER"), Platform.GameCube, 0);
+        AssetHost[] all = [triggerHost, markerHost];
+        var byId = all.ToDictionary(h => h.AssetID);
+
+        var previousCulture = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("tr-TR");
+
+            // Under tr-TR, CurrentCultureIgnoreCase fails to match ASCII 'i' with ASCII 'I',
+            // while OrdinalIgnoreCase matches reliably.
+            AssetHostSearchResult byLowerI = AssetListController.FilterHosts(
+                "item_trigger",
+                all,
+                byId.ContainsKey,
+                id => byId[id],
+                t => t.ToString());
+            Assert.Single(byLowerI.Hosts);
+            Assert.Same(triggerHost, byLowerI.Hosts[0]);
+
+            AssetHostSearchResult byTypeLowerI = AssetListController.FilterHosts(
+                "TRIGGER",
+                all,
+                byId.ContainsKey,
+                id => byId[id],
+                t => t.ToString());
+            Assert.Single(byTypeLowerI.Hosts);
+            Assert.Same(triggerHost, byTypeLowerI.Hosts[0]);
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = previousCulture;
+        }
+    }
+
+    [Fact]
+    public void MatchesListedAssetIds_DetectsUnchangedAndChangedFilterSets()
+    {
+        AssetHost trig = AssetHost.FromLegacy(CreateTrigger("TRIG_1"), Platform.GameCube, 0);
+        AssetHost mrkr = AssetHost.FromLegacy(CreateMarker("MRKR_1"), Platform.GameCube, 0);
+
+        var listed = new Dictionary<uint, int>
+        {
+            [trig.AssetID] = 0,
+            [mrkr.AssetID] = 1,
+        };
+
+        Assert.True(AssetListController.MatchesListedAssetIds([mrkr, trig], listed));
+        Assert.False(AssetListController.MatchesListedAssetIds([trig], listed));
+        Assert.False(AssetListController.MatchesListedAssetIds([trig, trig], listed));
+        Assert.True(AssetListController.MatchesListedAssetIds([], new Dictionary<uint, int>()));
+    }
 }
