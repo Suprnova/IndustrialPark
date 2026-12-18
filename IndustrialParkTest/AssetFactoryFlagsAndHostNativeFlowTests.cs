@@ -15,6 +15,7 @@ using Asset = IndustrialPark.Assets.Asset;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class AssetFactoryFlagsAndHostNativeFlowTests
 {
     private sealed class RecordingPromptService : IArchivePromptService
@@ -50,6 +51,7 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
         Platform platform,
         bool addDefaultAssets = false,
         bool autoLayers = false,
+        bool subscriptions = false,
         IArchiveHost host = null) =>
         new(
             platform,
@@ -58,7 +60,7 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
             "Thu Jan 01 00:00:00 1970",
             autoLayers,
             addDefaultAssets,
-            subscriptions: false,
+            subscriptions: subscriptions,
             host: host);
 
     private static byte[] BuildSyntheticXboxWav(short formatTag, int sampleRate, byte[] audioData)
@@ -249,6 +251,33 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
         Assert.Equal(
             AssetService.AssetFlagsFromAssetType(secondSimp.AssetKind, archive.Game, archive.Platform),
             secondSimp.Flags);
+
+        // MakeSimps skips already-created SIMPs, returns the created AssetSIMP template for EvilHop-backed hosts,
+        // and registers the corresponding EvilHop SimpleObjectAsset host in the archive.
+        var model3 = new AssetMODL("third_prop.dff", []);
+        var model3Host = Archive.CreateAssetHostForStorage(model3, archive.Game, archive.Platform);
+        archive.AddNewAssetHost(model3Host, modelLayer);
+
+        var makeSimpsResult = archive.Transformer.MakeSimps([model, model2, model3], visible: false, solid: false, ledgeGrabSimps: true);
+        var returnedSimp = Assert.IsType<AssetSIMP>(Assert.Single(makeSimpsResult));
+        Assert.Equal("SIMP_THIRD_PROP", returnedSimp.assetName);
+        Assert.Equal(model3.assetID, (uint)returnedSimp.Model);
+        Assert.Equal((byte)0, returnedSimp.VisibilityFlags.FlagValueByte);
+        Assert.Equal((byte)0, returnedSimp.CollType.FlagValueByte);
+        Assert.Equal((byte)0x82, returnedSimp.SolidityFlags.FlagValueByte);
+
+        Assert.True(archive.TryGetHost(returnedSimp.assetID, out var thirdSimpHost));
+        Assert.True(thirdSimpHost.IsEvilHopBacked);
+        Assert.Null(thirdSimpHost.LegacyAsset);
+        Assert.Equal(
+            AssetService.AssetFlagsFromAssetType(thirdSimpHost.AssetKind, archive.Game, archive.Platform),
+            thirdSimpHost.Flags);
+
+        var thirdEvilSimp = Assert.IsType<EvilHop.Assets.SimpleObjectAsset>(thirdSimpHost.EvilHopAsset);
+        Assert.Equal(model3.assetID, thirdEvilSimp.Physical.ModelId.Value);
+        Assert.Equal((byte)0, (byte)thirdEvilSimp.EntityFlags);
+        Assert.Equal((byte)0x82, (byte)thirdEvilSimp.Physical.CollisionFlags);
+        Assert.Equal((byte)0, thirdEvilSimp.Physical.PFlags);
     }
 
     [Fact]
@@ -324,5 +353,187 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
         var replacedHost = Assert.Single(replacedHosts);
         Assert.Same(replacedHost, archive.GetHost(sound3.assetID));
         Assert.Same(sound3, replacedHost.LegacyAsset);
+    }
+
+    [Fact]
+    public void ArchiveModelTransformer_ApplyBakeScaleLocal_LegacyOverload_ScalesEvilHopModelInfoAssetAndSkipsDuplicates()
+    {
+        var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
+        int defaultLayer = archive.AddLayer(LayerType.Default);
+
+        var minf = new AssetMINF("hero_minf");
+        archive.AddNewAsset(minf, defaultLayer);
+
+        var scale = new Vector3(2f, 3f, 4f);
+        uint scaledId = ArchiveModelTransformer.ApplyBakeScaleLocal(archive, minf, scale);
+
+        Assert.True(archive.TryGetHost(scaledId, out var scaledHost));
+        Assert.True(scaledHost.IsEvilHopBacked);
+        Assert.Null(scaledHost.LegacyAsset);
+        Assert.True(scaledHost.TryGetEvilHopAsset(out ModelInfoAsset evilMinf));
+
+        var scaleParam = Assert.Single(evilMinf.Parameters, p => (uint)p.HashId == (uint)EMinfParamType.ScaleModel);
+        Assert.Equal("{ 2.0, 3.0, 4.0 }", scaleParam.Value);
+
+        int countAfterFirstBake = archive.AssetCount;
+
+        // Re-running with the same scale returns the existing asset ID without duplicating or rescaling.
+        uint duplicateId = ArchiveModelTransformer.ApplyBakeScaleLocal(archive, minf, scale);
+        Assert.Equal(scaledId, duplicateId);
+        Assert.Equal(countAfterFirstBake, archive.AssetCount);
+        Assert.Equal("{ 2.0, 3.0, 4.0 }", scaleParam.Value);
+
+        // Existing ScaleModel parameter is multiplied rather than overwritten.
+        var prescaledMinf = new AssetMINF("prescaled_minf")
+        {
+            Parameters =
+            [
+                new MinfParam
+                {
+                    Type_Enum = EMinfParamType.ScaleModel,
+                    Value = "{ 2.0, 0.5, 4.0 }"
+                }
+            ]
+        };
+        archive.AddNewAsset(prescaledMinf, defaultLayer);
+
+        uint multipliedId = ArchiveModelTransformer.ApplyBakeScaleLocal(archive, prescaledMinf, new Vector3(1.5f, 4f, 0.25f));
+        Assert.True(archive.TryGetHost(multipliedId, out var multipliedHost));
+        Assert.True(multipliedHost.IsEvilHopBacked);
+        Assert.True(multipliedHost.TryGetEvilHopAsset(out ModelInfoAsset multipliedEvilMinf));
+
+        var multipliedParam = Assert.Single(multipliedEvilMinf.Parameters, p => (uint)p.HashId == (uint)EMinfParamType.ScaleModel);
+        Assert.Equal("{ 3.0, 2.0, 1.0 }", multipliedParam.Value);
+    }
+
+    [Fact]
+    public void ArchiveSubscriber_TpikGlobalEntries_AreScopedPerHostAcrossArchivesAndRemoveStaleHashes()
+    {
+        const uint hashA1 = 0x7A010001u;
+        const uint hashA2 = 0x7A010002u;
+        const uint hashA3 = 0x7A010003u;
+        const uint hashB1 = 0x7A020001u;
+        const uint modelA1 = 0x11110001u;
+        const uint modelA1Updated = 0x11110099u;
+        const uint modelA2 = 0x11110002u;
+        const uint modelA3 = 0x11110003u;
+        const uint modelB1 = 0x22220001u;
+
+        try
+        {
+            var archiveA = CreateArchive(GameVersion.Incredibles, Platform.GameCube, subscriptions: true);
+            int layerA = archiveA.AddLayer(LayerType.Default);
+
+            var archiveB = CreateArchive(GameVersion.Incredibles, Platform.GameCube, subscriptions: true);
+            int layerB = archiveB.AddLayer(LayerType.Default);
+
+            var tpikA = new PickupTypesAsset
+            {
+                Id = new AssetId(new AssetID("MULTI_ARCHIVE_TPIK_A")),
+                Name = "MULTI_ARCHIVE_TPIK_A"
+            };
+            tpikA.Entries.Add(new PickupTypesAsset.Entry { TypeHash = new AssetId(hashA1), ModelId = new AssetId(modelA1) });
+            tpikA.Entries.Add(new PickupTypesAsset.Entry { TypeHash = new AssetId(hashA2), ModelId = new AssetId(modelA2) });
+
+            var hostA = AssetHost.FromEvilHop(tpikA, GameVersion.Incredibles, Platform.GameCube);
+            archiveA.AddNewAssetHost(hostA, layerA);
+
+            var tpikB = new PickupTypesAsset
+            {
+                Id = new AssetId(new AssetID("MULTI_ARCHIVE_TPIK_B")),
+                Name = "MULTI_ARCHIVE_TPIK_B"
+            };
+            tpikB.Entries.Add(new PickupTypesAsset.Entry { TypeHash = new AssetId(hashB1), ModelId = new AssetId(modelB1) });
+
+            var hostB = AssetHost.FromEvilHop(tpikB, GameVersion.Incredibles, Platform.GameCube);
+            archiveB.AddNewAssetHost(hostB, layerB);
+
+            // Adding Archive B's TPIK must not clear Archive A's entries.
+            Assert.True(AssetTPIK.tpikEntries.TryGetValue(hashA1, out EntryTPIK entryA1));
+            Assert.Equal(modelA1, (uint)entryA1.Model);
+            Assert.True(AssetTPIK.tpikEntries.TryGetValue(hashA2, out EntryTPIK entryA2));
+            Assert.Equal(modelA2, (uint)entryA2.Model);
+            Assert.True(AssetTPIK.tpikEntries.TryGetValue(hashB1, out EntryTPIK entryB1));
+            Assert.Equal(modelB1, (uint)entryB1.Model);
+
+            // Mutating Archive A's TPIK removes stale hashA2, updates hashA1, adds hashA3, and preserves Archive B's hashB1.
+            tpikA.Entries[0].ModelId = new AssetId(modelA1Updated);
+            tpikA.Entries[1] = new PickupTypesAsset.Entry { TypeHash = new AssetId(hashA3), ModelId = new AssetId(modelA3) };
+            hostA.NotifyAssetChanged(false);
+
+            Assert.False(AssetTPIK.tpikEntries.ContainsKey(hashA2));
+            Assert.True(AssetTPIK.tpikEntries.TryGetValue(hashA1, out entryA1));
+            Assert.Equal(modelA1Updated, (uint)entryA1.Model);
+            Assert.True(AssetTPIK.tpikEntries.TryGetValue(hashA3, out EntryTPIK entryA3));
+            Assert.Equal(modelA3, (uint)entryA3.Model);
+            Assert.True(AssetTPIK.tpikEntries.TryGetValue(hashB1, out entryB1));
+            Assert.Equal(modelB1, (uint)entryB1.Model);
+
+            // Emptying Archive A's TPIK removes only Archive A's hashes and leaves Archive B's entries intact.
+            tpikA.Entries.Clear();
+            hostA.NotifyAssetChanged(false);
+
+            Assert.False(AssetTPIK.tpikEntries.ContainsKey(hashA1));
+            Assert.False(AssetTPIK.tpikEntries.ContainsKey(hashA3));
+            Assert.True(AssetTPIK.tpikEntries.TryGetValue(hashB1, out entryB1));
+            Assert.Equal(modelB1, (uint)entryB1.Model);
+
+            archiveB.RemoveAsset(hostB.AssetID);
+            Assert.False(AssetTPIK.tpikEntries.ContainsKey(hashB1));
+        }
+        finally
+        {
+            AssetTPIK.tpikEntries.Remove(hashA1);
+            AssetTPIK.tpikEntries.Remove(hashA2);
+            AssetTPIK.tpikEntries.Remove(hashA3);
+            AssetTPIK.tpikEntries.Remove(hashB1);
+        }
+    }
+
+    [Fact]
+    public void ArchiveSubscriber_TpikHandlerReRegistration_UnsubscribesPreviousHandler()
+    {
+        const uint initialHash = 0x7A030001u;
+        const uint leakedCheckHash = 0x7A030002u;
+
+        try
+        {
+            var archive = CreateArchive(GameVersion.Incredibles, Platform.GameCube);
+            var session = new ArchiveSession(Platform.GameCube, GameVersion.Incredibles, DateTime.UnixEpoch, "Thu Jan 01 00:00:00 1970");
+            var assetRepository = new AssetRepository(Platform.GameCube);
+            var layerRepository = new LayerRepository();
+            var subscriber = new ArchiveSubscriber(archive, session, assetRepository, layerRepository, HeadlessArchiveHost.Instance);
+            subscriber.RegisterPreAssetsSubscriptions();
+
+            var tpik = new PickupTypesAsset
+            {
+                Id = new AssetId(new AssetID("REREGISTER_TPIK")),
+                Name = "REREGISTER_TPIK"
+            };
+            tpik.Entries.Add(new PickupTypesAsset.Entry { TypeHash = new AssetId(initialHash), ModelId = new AssetId(0x33330001u) });
+
+            var tpikHost = AssetHost.FromEvilHop(tpik, GameVersion.Incredibles, Platform.GameCube);
+            assetRepository.AddHost(tpikHost);
+            Assert.True(AssetTPIK.tpikEntries.ContainsKey(initialHash));
+
+            // Fire HostAdded a second time for the same host without removing it first.
+            assetRepository.ReplayExisting();
+            Assert.True(AssetTPIK.tpikEntries.ContainsKey(initialHash));
+
+            // Removing the host must unsubscribe the single active handler with no leaked previousHandler remaining.
+            assetRepository.Remove(tpikHost.AssetID);
+            Assert.False(AssetTPIK.tpikEntries.ContainsKey(initialHash));
+
+            tpik.Entries.Add(new PickupTypesAsset.Entry { TypeHash = new AssetId(leakedCheckHash), ModelId = new AssetId(0x33330002u) });
+            tpikHost.NotifyAssetChanged(false);
+
+            Assert.False(AssetTPIK.tpikEntries.ContainsKey(initialHash));
+            Assert.False(AssetTPIK.tpikEntries.ContainsKey(leakedCheckHash));
+        }
+        finally
+        {
+            AssetTPIK.tpikEntries.Remove(initialHash);
+            AssetTPIK.tpikEntries.Remove(leakedCheckHash);
+        }
     }
 }
