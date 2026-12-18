@@ -479,7 +479,7 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
             }
 
             result[i] = (hasPropOverride || hasPropTypeOverride)
-                ? new MetadataOverlayPropertyDescriptor(prop, propOverride, propTypeOverride, this)
+                ? new MetadataOverlayPropertyDescriptor(prop, propOverride, propTypeOverride, this, targetType)
                 : prop;
         }
 
@@ -551,12 +551,31 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
             provider.GetOrCreateProperties(targetType, parent, attributes);
     }
 
+    internal static PropertyDescriptor CreateOverlayPropertyDescriptor(
+        PropertyDescriptor inner,
+        PropertyMetadataOverride propOverride,
+        Type targetType,
+        AssetMetadataRegistry registry = null)
+    {
+        if (inner == null || propOverride == null)
+            return inner;
+
+        AssetMetadataRegistry effectiveRegistry = registry ?? AssetMetadataRegistry.Default;
+        effectiveRegistry.TryGetTypeOverride(inner.PropertyType, out var propTypeOverride);
+        var provider = new AssetTypeDescriptionProvider(TypeDescriptor.GetProvider(targetType ?? inner.ComponentType), effectiveRegistry);
+        return new MetadataOverlayPropertyDescriptor(inner, propOverride, propTypeOverride, provider, targetType);
+    }
+
+    internal static Type GetOverlayTargetType(PropertyDescriptor property) =>
+        property is MetadataOverlayPropertyDescriptor overlay ? overlay.TargetType : null;
+
     private sealed class MetadataOverlayPropertyDescriptor : PropertyDescriptor
     {
         private readonly PropertyDescriptor inner;
         private readonly PropertyMetadataOverride propOverride;
         private readonly TypeMetadataOverride propTypeOverride;
         private readonly AssetTypeDescriptionProvider provider;
+        private readonly Type targetType;
         private readonly bool hasDeclaredTypeConverter;
         private readonly bool hasDeclaredEditor;
         private readonly AttributeCollection mergedAttributes;
@@ -566,13 +585,15 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
             PropertyDescriptor inner,
             PropertyMetadataOverride propOverride,
             TypeMetadataOverride propTypeOverride,
-            AssetTypeDescriptionProvider provider)
+            AssetTypeDescriptionProvider provider,
+            Type targetType = null)
             : base(inner)
         {
             this.inner = inner;
             this.propOverride = propOverride;
             this.propTypeOverride = propTypeOverride;
             this.provider = provider;
+            this.targetType = targetType ?? inner.ComponentType;
             hasDeclaredTypeConverter = HasDeclaredPropertyAttribute(inner.ComponentType, inner.Name, typeof(TypeConverterAttribute));
             hasDeclaredEditor = HasDeclaredPropertyAttribute(inner.ComponentType, inner.Name, typeof(EditorAttribute));
             mergedAttributes = BuildMergedAttributes(
@@ -582,6 +603,8 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
                 hasDeclaredTypeConverter,
                 hasDeclaredEditor);
         }
+
+        internal Type TargetType => targetType;
 
         private static bool HasDeclaredPropertyAttribute(Type componentType, string propertyName, Type attributeType)
         {
@@ -613,7 +636,7 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
             bool applyEditorOverride = propOverride?.EditorType != null ||
                 (!hasDeclaredEditor && propTypeOverride?.EditorType != null);
 
-            var attrs = new List<Attribute>(baseAttrs.Count + 6);
+            var attrs = new List<Attribute>(baseAttrs.Count + 9);
             foreach (Attribute attr in baseAttrs)
             {
                 if (propOverride?.Category != null && attr is CategoryAttribute) continue;
@@ -621,6 +644,9 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
                 if (propOverride?.Description != null && attr is DescriptionAttribute) continue;
                 if (propOverride?.IsBrowsable != null && attr is BrowsableAttribute) continue;
                 if (propOverride?.IsReadOnly != null && attr is ReadOnlyAttribute) continue;
+                if (propOverride?.IsValidReferenceRequired != null && attr is ValidReferenceRequiredAttribute) continue;
+                if (propOverride?.IgnoreVerification != null && attr is IgnoreVerificationAttribute) continue;
+                if (propOverride?.IgnoreReferenceDisplay != null && attr is IgnoreReferenceDisplayAttribute) continue;
                 if (applyTypeConverterOverride && attr is TypeConverterAttribute) continue;
                 if (applyEditorOverride && attr is EditorAttribute) continue;
                 attrs.Add(attr);
@@ -636,6 +662,12 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
                 attrs.Add(new BrowsableAttribute(propOverride.IsBrowsable.Value));
             if (propOverride?.IsReadOnly != null)
                 attrs.Add(new ReadOnlyAttribute(propOverride.IsReadOnly.Value));
+            if (propOverride?.IsValidReferenceRequired == true)
+                attrs.Add(new ValidReferenceRequiredAttribute());
+            if (propOverride?.IgnoreVerification == true)
+                attrs.Add(new IgnoreVerificationAttribute());
+            if (propOverride?.IgnoreReferenceDisplay == true)
+                attrs.Add(new IgnoreReferenceDisplayAttribute());
 
             if (applyTypeConverterOverride)
             {

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace IndustrialPark;
@@ -149,7 +150,28 @@ public class AssetReferencePropertyGrid : PropertyGrid
         referenceRefreshCoordinator.OnAssetReferencesChangedCore();
     }
 
-    private static readonly ConcurrentDictionary<(Type ComponentType, string PropertyName), bool> validReferenceRequiredCache = new();
+    private sealed class RequiredReferenceCache(long version)
+    {
+        public long Version { get; } = version;
+        public ConcurrentDictionary<(Type EffectiveTargetType, Type ComponentType, string PropertyName), bool> Entries { get; } = new();
+    }
+
+    private static RequiredReferenceCache validReferenceRequiredCache = new(AssetMetadataRegistry.Default.Version);
+
+    private static RequiredReferenceCache GetValidReferenceRequiredCache()
+    {
+        long currentVersion = AssetMetadataRegistry.Default.Version;
+        RequiredReferenceCache current = Volatile.Read(ref validReferenceRequiredCache);
+        if (current != null && current.Version == currentVersion)
+            return current;
+
+        var updated = new RequiredReferenceCache(currentVersion);
+        RequiredReferenceCache previous = Interlocked.CompareExchange(ref validReferenceRequiredCache, updated, current);
+        if (previous == current)
+            return updated;
+
+        return previous != null && previous.Version == currentVersion ? previous : updated;
+    }
 
     internal enum ReferenceState
     {
@@ -181,15 +203,20 @@ public class AssetReferencePropertyGrid : PropertyGrid
         required && assetID == 0 ? ReferenceState.RequiredZero :
         AssetReferenceDisplay.IsMissing(assetID) ? ReferenceState.NotLoaded : ReferenceState.Normal;
 
+    internal static bool IsIgnoreReferenceDisplay(PropertyDescriptor property, AttributeCollection attributes) =>
+        AssetReferenceMetadataResolver.IgnoreReferenceDisplay(property, attributes);
+
     internal static bool IsValidReferenceRequired(PropertyDescriptor property, AttributeCollection attributes)
     {
-        if (attributes[typeof(ValidReferenceRequiredAttribute)] == null)
+        if (property == null)
             return false;
 
-        // TypeDescriptor merges base property attributes even when AttributeUsage.Inherited is false.
-        return validReferenceRequiredCache.GetOrAdd((property.ComponentType, property.Name), static key =>
-            key.ComponentType.GetProperty(key.PropertyName) is not PropertyInfo declaration
-            || declaration.IsDefined(typeof(ValidReferenceRequiredAttribute), inherit: false));
+        Type effectiveTargetType = AssetTypeDescriptionProvider.GetOverlayTargetType(property) ?? property.ComponentType;
+        RequiredReferenceCache currentCache = GetValidReferenceRequiredCache();
+        return currentCache.Entries.GetOrAdd(
+            (effectiveTargetType, property.ComponentType, property.Name),
+            static (_, state) => AssetReferenceMetadataResolver.IsValidReferenceRequired(state.Property, state.Attributes),
+            (Property: property, Attributes: attributes));
     }
 
     internal static ReferenceState ResolveReferenceState(
@@ -202,7 +229,7 @@ public class AssetReferencePropertyGrid : PropertyGrid
             return ReferenceState.Normal;
 
         AttributeCollection attributes = itemProperty.Attributes;
-        if (attributes[typeof(IgnoreReferenceDisplayAttribute)] != null)
+        if (IsIgnoreReferenceDisplay(itemProperty, attributes))
             return ReferenceState.Normal;
 
         bool required = IsValidReferenceRequired(itemProperty, attributes);
