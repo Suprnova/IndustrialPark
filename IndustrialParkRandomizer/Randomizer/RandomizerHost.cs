@@ -1,9 +1,11 @@
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
+using IndustrialPark.Async;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace IndustrialPark.Randomizer
@@ -88,11 +90,48 @@ namespace IndustrialPark.Randomizer
 
         private readonly IArchiveHost archiveHost;
         private readonly string editorFilesFolder;
+        private readonly Control owner;
+        private readonly CancellationToken cancellationToken;
+        private readonly Func<Platform?> resolveUnknownPlatformDialog;
+        private readonly Action<string> showDiagnosticMessage;
+        private readonly Func<Control, Func<Platform?>, CancellationToken, Platform?> marshalPlatform;
+        private readonly Func<Control, Action, CancellationToken, bool> marshalAction;
 
-        public WinFormsRandomizerHost(IArchiveHost archiveHost = null, string editorFilesFolder = null)
+        public WinFormsRandomizerHost(
+            IArchiveHost archiveHost = null,
+            string editorFilesFolder = null,
+            Control owner = null,
+            CancellationToken cancellationToken = default)
+            : this(
+                archiveHost,
+                editorFilesFolder,
+                owner,
+                cancellationToken,
+                resolveUnknownPlatformDialog: null,
+                showDiagnosticMessage: null,
+                marshalPlatform: null,
+                marshalAction: null)
+        {
+        }
+
+        internal WinFormsRandomizerHost(
+            IArchiveHost archiveHost,
+            string editorFilesFolder,
+            Control owner,
+            CancellationToken cancellationToken,
+            Func<Platform?> resolveUnknownPlatformDialog,
+            Action<string> showDiagnosticMessage,
+            Func<Control, Func<Platform?>, CancellationToken, Platform?> marshalPlatform,
+            Func<Control, Action, CancellationToken, bool> marshalAction)
         {
             this.archiveHost = archiveHost;
             this.editorFilesFolder = editorFilesFolder;
+            this.owner = owner;
+            this.cancellationToken = cancellationToken;
+            this.resolveUnknownPlatformDialog = resolveUnknownPlatformDialog ?? ChoosePlatformDialog.GetPlatform;
+            this.showDiagnosticMessage = showDiagnosticMessage ?? (message => MessageBox.Show(message));
+            this.marshalPlatform = marshalPlatform ?? ((ctrl, fn, ct) => UiThreadMarshaler.InvokeOrDefault(ctrl, fn, ct, defaultValue: null));
+            this.marshalAction = marshalAction ?? UiThreadMarshaler.Invoke;
         }
 
         public IArchiveHost ArchiveHost => archiveHost ?? ArchiveHostDefaults.Current;
@@ -101,14 +140,37 @@ namespace IndustrialPark.Randomizer
             ? AutomaticUpdater.editorFilesFolder
             : editorFilesFolder;
 
-        public UpdateStatus CheckForUpdatesOnEditorFiles() => AutomaticUpdater.CheckForUpdatesOnEditorFilesAsync(true).GetAwaiter().GetResult();
+        public UpdateStatus CheckForUpdatesOnEditorFiles()
+        {
+            if (cancellationToken.IsCancellationRequested)
+                return UpdateStatus.UserDeclined;
 
-        public Platform? ResolveUnknownPlatform() => ChoosePlatformDialog.GetPlatform();
+            return AutomaticUpdater.CheckForUpdatesOnEditorFilesAsync(true, cancellationToken).GetAwaiter().GetResult();
+        }
+
+        public Platform? ResolveUnknownPlatform()
+        {
+            if (cancellationToken.IsCancellationRequested)
+                return null;
+
+            if (owner != null)
+                return marshalPlatform(owner, resolveUnknownPlatformDialog, cancellationToken);
+
+            return resolveUnknownPlatformDialog();
+        }
 
         public void ReportDiagnostic(RandomizerDiagnostic diagnostic)
         {
-            if (diagnostic != null && !string.IsNullOrEmpty(diagnostic.Message))
-                MessageBox.Show(diagnostic.Message);
+            if (diagnostic == null || string.IsNullOrEmpty(diagnostic.Message) || cancellationToken.IsCancellationRequested)
+                return;
+
+            if (owner != null)
+            {
+                marshalAction(owner, () => showDiagnosticMessage(diagnostic.Message), cancellationToken);
+                return;
+            }
+
+            showDiagnosticMessage(diagnostic.Message);
         }
     }
 

@@ -1,9 +1,12 @@
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Async;
 using IndustrialParkRandomizer.Helpers;
 using IndustrialParkRandomizer.Properties;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Windows.Forms;
@@ -12,7 +15,11 @@ namespace IndustrialPark.Randomizer
 {
     public partial class RandomizerMenu : Form
     {
+        private const string HelpWikiUrl = "https://www.heavyironmodding.org/wiki/Randomizer";
+
         private readonly MainFormAsyncLifecycleCoordinator lifecycleCoordinator = new();
+        private readonly RandomizerRunCoordinator runCoordinator;
+        private ProgressBar activeProgressBar;
         private Randomizer randomizer;
         private string pathToSettings => Path.Combine(MainForm.PathToUserFolder, "randomizer_settings.json");
         private string heavyModManagerPath;
@@ -20,6 +27,7 @@ namespace IndustrialPark.Randomizer
 
         public RandomizerMenu()
         {
+            runCoordinator = new RandomizerRunCoordinator(lifecycleCoordinator);
             InitializeComponent();
 
             if (!Directory.Exists(MainForm.PathToUserFolder))
@@ -75,6 +83,7 @@ namespace IndustrialPark.Randomizer
         private void RandomizerMenu_FormClosing(object sender, FormClosingEventArgs e)
         {
             lifecycleCoordinator.CancelShutdown();
+            CloseProgressBarSafe(Interlocked.Exchange(ref activeProgressBar, null));
             File.WriteAllText(pathToSettings, JsonConvert.SerializeObject(new Randomizer_JSON_Settings
             {
                 checkForUpdatesOnStartup = checkForUpdatesOnStartupToolStripMenuItem.Checked,
@@ -84,13 +93,14 @@ namespace IndustrialPark.Randomizer
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            CloseProgressBarSafe(Interlocked.Exchange(ref activeProgressBar, null));
             lifecycleCoordinator.Dispose();
             base.OnFormClosed(e);
         }
 
         private void setHeavyModManagerPathToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            var openFile = new OpenFileDialog()
+            using var openFile = new OpenFileDialog()
             {
                 Filter = "HeavyModManager.exe|HeavyModManager.exe"
             };
@@ -124,7 +134,7 @@ namespace IndustrialPark.Randomizer
 
         private void buttonSelectMainFiles_Click(object sender, EventArgs e)
         {
-            var openFile = new OpenFileDialog()
+            using var openFile = new OpenFileDialog()
             {
                 Filter = "main.dol|main.dol",
                 Title = "Select main.dol on your extracted files sys folder"
@@ -152,8 +162,11 @@ namespace IndustrialPark.Randomizer
             }
         }
 
-        private void buttonPerform_Click(object sender, EventArgs e)
+        private async void buttonPerform_Click(object sender, EventArgs e)
         {
+            if (runCoordinator.IsRunning || IsDisposed || Disposing || lifecycleCoordinator.IsShutdownRequested)
+                return;
+
             var mod = new Mod();
             string gameFolderName;
             string gameIniName;
@@ -232,62 +245,126 @@ namespace IndustrialPark.Randomizer
                 destinationDir = filesFolder;
             }
 
-            ProgressBar progressBar = new ProgressBar("Randomizing...");
-            progressBar.Show(this);
+            await runCoordinator.RunAsync(
+                executeRandomizer: (progressBar, ct) =>
+                {
+                    var host = new WinFormsRandomizerHost(owner: this, cancellationToken: ct);
+                    return randomizer.PerformWithResult(backupDir, destinationDir, progressBar, host, ct);
+                },
+                writeOutputs: result => RandomizerRunCoordinator.TryWriteOutputs(
+                    result,
+                    isHmm,
+                    mod,
+                    modDir,
+                    destinationDir,
+                    gameIniName),
+                createProgress: () =>
+                {
+                    var progressBar = new ProgressBar("Randomizing...");
+                    activeProgressBar = progressBar;
+                    progressBar.Show(this);
+                    return progressBar;
+                },
+                closeProgress: progressBar => CloseProgressBarSafe(progressBar as ProgressBar),
+                setUiEnabled: enabled => UiThreadMarshaler.Invoke(
+                    this,
+                    () => Enabled = enabled,
+                    lifecycleCoordinator.GetShutdownToken()),
+                onCompleted: result => UiThreadMarshaler.Invoke(
+                    this,
+                    () => HandleRunCompleted(result),
+                    lifecycleCoordinator.GetShutdownToken()),
+                isUiDisposed: () => IsDisposed || Disposing);
+        }
 
-            Enabled = false;
-            new Thread(new ThreadStart(() =>
+        private void CloseProgressBarSafe(ProgressBar progressBar)
+        {
+            if (progressBar == null)
+                return;
+
+            Interlocked.CompareExchange(ref activeProgressBar, null, progressBar);
+
+            void CloseAndDispose()
             {
-                string message;
-                bool failed = false;
+                if (progressBar.IsDisposed)
+                    return;
+
                 try
                 {
-                    message = randomizer.Perform(backupDir, destinationDir, progressBar, WinFormsRandomizerHost.Instance);
-
-                    if (isHmm)
-                    {
-                        mod.RemoveFiles = randomizer.RemoveFiles;
-                        mod.INIReplacements = randomizer.INI;
-
-                        if (!Directory.Exists(destinationDir))
-                            Directory.CreateDirectory(destinationDir);
-                        File.WriteAllText(Path.Combine(modDir, "mod.json"), JsonConvert.SerializeObject(mod));
-                    }
-                    else
-                    {
-                        var iniLocation = Path.Combine(destinationDir, gameIniName);
-                        if (File.Exists(iniLocation))
-                        {
-                            var newIni = PerformIniSubstitutions(File.ReadAllLines(iniLocation), randomizer.INI.Split('\n'));
-                            File.WriteAllLines(iniLocation, newIni);
-                        }
-                    }
+                    if (progressBar.IsHandleCreated)
+                        progressBar.Close();
                 }
-                catch (Exception ex)
+                catch (ObjectDisposedException)
                 {
-                    message = $"Randomization failed: {ex.Message}";
-                    failed = true;
                 }
-                ThreadDone(progressBar, message, failed);
-            })).Start();
+                catch (InvalidOperationException)
+                {
+                }
+
+                try
+                {
+                    progressBar.Dispose();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
+
+            if (!UiThreadMarshaler.Invoke(progressBar, CloseAndDispose) &&
+                !UiThreadMarshaler.Invoke(this, CloseAndDispose) &&
+                !progressBar.IsDisposed &&
+                !progressBar.InvokeRequired)
+            {
+                CloseAndDispose();
+            }
         }
 
-        private void ThreadDone(ProgressBar progressBar, string message, bool failed)
+        private void HandleRunCompleted(RandomizerRunResult result)
         {
-            Invoke(new Action(() =>
+            if (result == null || IsDisposed || Disposing || lifecycleCoordinator.IsShutdownRequested)
+                return;
+
+            UpdateInterfaceFromRandomizer();
+
+            switch (result.Status)
             {
-                progressBar.Close();
-                Enabled = true;
-                UpdateInterfaceFromRandomizer();
-                MessageBox.Show(message, failed ? "Randomization Error" : "Randomization Complete",
-                    MessageBoxButtons.OK, failed ? MessageBoxIcon.Error : MessageBoxIcon.Information);
-                Activate();
-            }));
+                case RandomizerRunStatus.Succeeded:
+                    MessageBox.Show(result.Message, "Randomization Complete",
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    Activate();
+                    break;
+                case RandomizerRunStatus.Canceled:
+                    MessageBox.Show(
+                        string.IsNullOrEmpty(result.Message) ? "Randomization was canceled." : result.Message,
+                        "Randomization Canceled",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    Activate();
+                    break;
+                case RandomizerRunStatus.Failed:
+                    MessageBox.Show(
+                        string.IsNullOrEmpty(result.Message) ? "Randomization failed." : result.Message,
+                        "Randomization Error",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                    Activate();
+                    break;
+            }
         }
+
+        internal static ProcessStartInfo CreateHelpProcessStartInfo(string url = HelpWikiUrl) =>
+            new ProcessStartInfo(url) { UseShellExecute = true };
 
         private void ButtonHelp_Click(object sender, EventArgs e)
         {
-            System.Diagnostics.Process.Start("https://www.heavyironmodding.org/wiki/Randomizer");
+            try
+            {
+                using (Process.Start(CreateHelpProcessStartInfo())) { }
+            }
+            catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+            {
+                MessageBox.Show($"Failed to open link:\n{ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void buttonReset_Click(object sender, EventArgs e)
@@ -336,9 +413,12 @@ namespace IndustrialPark.Randomizer
 
         private void UpdateInterfaceFromRandomizer()
         {
+            if (IsDisposed || Disposing)
+                return;
+
             if (InvokeRequired)
             {
-                Invoke(new Action(UpdateInterfaceFromRandomizer));
+                UiThreadMarshaler.Invoke(this, UpdateInterfaceFromRandomizer, lifecycleCoordinator.GetShutdownToken());
                 return;
             }
             programIsChangingStuff = true;
@@ -436,19 +516,6 @@ namespace IndustrialPark.Randomizer
         private void toolStripMenuItemHelp_Click(object sender, EventArgs e)
         {
             MessageBox.Show(Resources.HelpText, "Industrial Park Randomizer", MessageBoxButtons.OK);
-        }
-
-        private string[] PerformIniSubstitutions(string[] original, string[] replacements)
-        {
-            foreach (var s in replacements)
-            {
-                var split = s.Split('=');
-                var key = split[0];
-                for (int i = 0; i < original.Length; i++)
-                    if (original[i].Trim().StartsWith(key))
-                        original[i] = s;
-            }
-            return original;
         }
 
         private void propertyGridSettings_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
