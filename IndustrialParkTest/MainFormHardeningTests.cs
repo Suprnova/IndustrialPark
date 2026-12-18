@@ -5,11 +5,13 @@ using IndustrialPark.Assets;
 using IndustrialPark.Undo;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using System.Security;
 using System.Threading;
 using System.Windows.Forms;
 using Xunit;
@@ -738,6 +740,184 @@ public class MainFormHardeningTests
             Assert.Equal(2, archiveMenu.DropDownItems.Count);
             Assert.Same(prefix1, archiveMenu.DropDownItems[0]);
             Assert.Same(prefix2, archiveMenu.DropDownItems[1]);
+        });
+    }
+
+    [Theory]
+    [InlineData(-1, 5, false)]
+    [InlineData(-10, 0, false)]
+    [InlineData(0, 0, false)]
+    [InlineData(5, 5, false)]
+    [InlineData(6, 5, false)]
+    [InlineData(0, 5, true)]
+    [InlineData(4, 5, true)]
+    public void ViewControls_IsValidCaptureRowIndex_EnforcesBounds(int capturingRow, int rowCount, bool expected)
+    {
+        Assert.Equal(expected, ViewControls.IsValidCaptureRowIndex(capturingRow, rowCount));
+    }
+
+    [Fact]
+    public void ViewControls_TryGetCapturableAction_GuardsBoundsNullActionsPresetsAndFilterShrink()
+    {
+        var rows = new List<ViewControls.ShortcutInfo>
+        {
+            new("W / A / S / D", "Move camera", "Camera"),
+            new("Copy selected assets", "Selection", KeyboardAction.Copy),
+            new("Preset action", "Tools", KeyboardAction.SaveAllOpenHIPs) { IsPreset = true },
+            null,
+        };
+
+        // Out-of-bounds and negative indexes must fail without invoking row lookup.
+        bool lookupCalled = false;
+        Assert.False(ViewControls.TryGetCapturableAction(-1, rows.Count, _ => { lookupCalled = true; return null; }, out _));
+        Assert.False(ViewControls.TryGetCapturableAction(rows.Count, rows.Count, _ => { lookupCalled = true; return null; }, out _));
+        Assert.False(ViewControls.TryGetCapturableAction(0, 0, _ => { lookupCalled = true; return null; }, out _));
+        Assert.False(lookupCalled);
+
+        // Null lookup delegate must fail safely.
+        Assert.False(ViewControls.TryGetCapturableAction(1, rows.Count, null, out _));
+
+        // Shortcut without EditorAction, preset shortcut, and null row item must all be rejected.
+        Assert.False(ViewControls.TryGetCapturableAction(0, rows.Count, i => rows[i], out _));
+        Assert.False(ViewControls.TryGetCapturableAction(2, rows.Count, i => rows[i], out _));
+        Assert.False(ViewControls.TryGetCapturableAction(3, rows.Count, i => rows[i], out _));
+
+        // Editable shortcut succeeds and returns the expected action.
+        Assert.True(ViewControls.TryGetCapturableAction(1, rows.Count, i => rows[i], out KeyboardAction action));
+        Assert.Equal(KeyboardAction.Copy, action);
+
+        // Simulating a search filter shrink invalidates the previously valid capture row index.
+        var filteredRows = new List<ViewControls.ShortcutInfo> { rows[0] };
+        Assert.False(ViewControls.TryGetCapturableAction(1, filteredRows.Count, i => filteredRows[i], out _));
+    }
+
+    [Fact]
+    public void ViewConfig_TryApplyFieldOfViewChange_ClampsWithoutReentrancyAndRestoresFlag()
+    {
+        bool isUpdating = false;
+        decimal controlValue = 0m;
+        int controlWrites = 0;
+        int reentrantCallsBlocked = 0;
+        float? appliedRadians = null;
+
+        bool applied = ViewConfig.TryApplyFieldOfViewChange(
+            controlValue,
+            () => isUpdating,
+            updating => isUpdating = updating,
+            clamped =>
+            {
+                controlWrites++;
+                Assert.True(isUpdating);
+                controlValue = clamped;
+
+                // Simulate WinForms re-firing NumericFOV_ValueChanged during NumericFOV.Value = 1.
+                bool reentered = ViewConfig.TryApplyFieldOfViewChange(
+                    controlValue,
+                    () => isUpdating,
+                    updating => isUpdating = updating,
+                    _ => throw new InvalidOperationException("Re-entrant clamp write should not occur."),
+                    _ => throw new InvalidOperationException("Re-entrant camera write should not occur."));
+                if (!reentered)
+                    reentrantCallsBlocked++;
+            },
+            radians => appliedRadians = radians);
+
+        Assert.True(applied);
+        Assert.False(isUpdating);
+        Assert.Equal(1m, controlValue);
+        Assert.Equal(1, controlWrites);
+        Assert.Equal(1, reentrantCallsBlocked);
+        Assert.NotNull(appliedRadians);
+        Assert.Equal(SharpDX.MathUtil.DegreesToRadians(1f), appliedRadians.Value, precision: 5);
+
+        // When ProgramIsUpdatingValues is already true, handler must no-op.
+        isUpdating = true;
+        appliedRadians = null;
+        bool skipped = ViewConfig.TryApplyFieldOfViewChange(
+            0m,
+            () => isUpdating,
+            updating => isUpdating = updating,
+            _ => throw new InvalidOperationException("Should not clamp while updating."),
+            radians => appliedRadians = radians);
+        Assert.False(skipped);
+        Assert.True(isUpdating);
+        Assert.Null(appliedRadians);
+
+        // Valid FOV >= 1 skips clamping and updates camera directly.
+        isUpdating = false;
+        controlWrites = 0;
+        bool directApplied = ViewConfig.TryApplyFieldOfViewChange(
+            60m,
+            () => isUpdating,
+            updating => isUpdating = updating,
+            _ => controlWrites++,
+            radians => appliedRadians = radians);
+        Assert.True(directApplied);
+        Assert.Equal(0, controlWrites);
+        Assert.Equal(SharpDX.MathUtil.DegreesToRadians(60f), appliedRadians!.Value, precision: 5);
+
+        // Even if setting the control value throws, the finally block must restore ProgramIsUpdatingValues.
+        isUpdating = false;
+        Assert.Throws<InvalidOperationException>(() =>
+            ViewConfig.TryApplyFieldOfViewChange(
+                -5m,
+                () => isUpdating,
+                updating => isUpdating = updating,
+                _ => throw new InvalidOperationException("Simulated control error"),
+                _ => { }));
+        Assert.False(isUpdating);
+    }
+
+    [Fact]
+    public void MainForm_TryRunOsAction_ContainsExpectedOsExceptionsAndPropagatesUnexpectedOnes()
+    {
+        Assert.False(MainForm.TryRunOsAction(null));
+
+        int calls = 0;
+        Exception reported = null;
+        Assert.True(MainForm.TryRunOsAction(() => calls++, ex => reported = ex));
+        Assert.Equal(1, calls);
+        Assert.Null(reported);
+
+        Exception[] handledExceptions =
+        [
+            new UnauthorizedAccessException("Registry write denied"),
+            new SecurityException("Security policy blocked registry access"),
+            new Win32Exception(5, "No shell handler"),
+            new IOException("File association I/O error"),
+        ];
+
+        foreach (Exception expected in handledExceptions)
+        {
+            Assert.True(MainForm.IsOsInvocationException(expected));
+            reported = null;
+            bool succeeded = MainForm.TryRunOsAction(() => throw expected, ex => reported = ex);
+            Assert.False(succeeded);
+            Assert.Same(expected, reported);
+        }
+
+        Assert.False(MainForm.IsOsInvocationException(new InvalidOperationException("Bug")));
+        Assert.Throws<InvalidOperationException>(() =>
+            MainForm.TryRunOsAction(() => throw new InvalidOperationException("Bug")));
+    }
+
+    [Fact]
+    public void MainForm_CloseTab_NoOpsSafelyWhenEditorOrTabControlIsNullOrDisposed()
+    {
+        RunOnSta(() =>
+        {
+            var mainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+            using var editor = new TestDockedInternalEditor(new AssetTEXT("close_tab_guard_test")) { TopLevel = false };
+
+            // Null tabControlRight and null editor must no-op cleanly.
+            mainForm.CloseTab(null);
+            mainForm.CloseTab(editor);
+
+            // Disposed tabControlRight must no-op cleanly without ObjectDisposedException.
+            var tabControl = new TabControl();
+            SetPrivateField(mainForm, "tabControlRight", tabControl);
+            tabControl.Dispose();
+            mainForm.CloseTab(editor);
         });
     }
 

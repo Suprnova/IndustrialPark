@@ -70,9 +70,16 @@ namespace IndustrialPark
 
         private void LinkLabel_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
         {
-            string url = ((LinkLabel)sender).Tag as string;
-            if (!string.IsNullOrWhiteSpace(url))
-                using (Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })) { }
+            string url = (sender as LinkLabel)?.Tag as string;
+            if (string.IsNullOrWhiteSpace(url))
+                return;
+
+            MainForm.TryRunOsAction(
+                () =>
+                {
+                    using (Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })) { }
+                },
+                ex => MessageBox.Show($"Failed to open link:\n{ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         private void buttonClose_Click(object sender, EventArgs e)

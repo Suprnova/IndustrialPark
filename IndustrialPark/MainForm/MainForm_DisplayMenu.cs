@@ -49,6 +49,9 @@ public partial class MainForm
 
     private void viewConfigToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (Program.ViewConfig == null || Program.ViewConfig.IsDisposed || Program.ViewConfig.Disposing)
+            Program.ViewConfig = new ViewConfig();
+
         if (Program.ViewConfig.WindowState == FormWindowState.Minimized)
             Program.ViewConfig.WindowState = FormWindowState.Normal;
 

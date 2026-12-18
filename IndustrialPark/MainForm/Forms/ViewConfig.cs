@@ -74,54 +74,122 @@ namespace IndustrialPark
             Hide();
         }
 
-        private void NumericCamera_ValueChanged(object sender, EventArgs e)
-        {
-            if (!ProgramIsUpdatingValues)
-                Program.Renderer.Camera.SetPosition(new Vector3((float)NumericCameraX.Value, (float)NumericCameraY.Value, (float)NumericCameraZ.Value));
-        }
+        internal static decimal ClampFieldOfViewDegrees(decimal value) => value < 1m ? 1m : value;
 
-        private void NumericCameraRot_ValueChanged(object sender, EventArgs e)
+        internal static bool TryApplyFieldOfViewChange(
+            decimal currentValue,
+            Func<bool> isProgramUpdatingValues,
+            Action<bool> setProgramUpdatingValues,
+            Action<decimal> setControlValue,
+            Action<float> setCameraFieldOfViewRadians)
         {
-            if (!ProgramIsUpdatingValues)
+            if (isProgramUpdatingValues())
+                return false;
+
+            decimal clamped = ClampFieldOfViewDegrees(currentValue);
+            if (clamped != currentValue)
             {
-                Program.Renderer.Camera.Pitch = (float)NumericCameraPitch.Value;
-                Program.Renderer.Camera.Yaw = (float)NumericCameraYaw.Value;
-                Program.Renderer.Camera.Roll = (float)NumericCameraRoll.Value;
+                setProgramUpdatingValues(true);
+                try
+                {
+                    setControlValue(clamped);
+                }
+                finally
+                {
+                    setProgramUpdatingValues(false);
+                }
             }
+
+            setCameraFieldOfViewRadians?.Invoke(MathUtil.DegreesToRadians((float)clamped));
+            return true;
         }
 
-        private void NumericInterval_ValueChanged(object sender, EventArgs e)
-        {
-            if (!ProgramIsUpdatingValues)
-                Program.Renderer.Camera.Speed = (float)NumericInterval.Value;
-        }
-
-        private void NumericIntervalRotation_ValueChanged(object sender, EventArgs e)
-        {
-            if (!ProgramIsUpdatingValues)
-                Program.Renderer.Camera.SpeedRot = (float)NumericIntervalRotation.Value;
-        }
-
-        private void NumericDrawD_ValueChanged(object sender, EventArgs e)
-        {
-            if (!ProgramIsUpdatingValues)
-                Program.Renderer.Camera.FarPlane = (float)NumericDrawD.Value;
-        }
-
-        private void NumericFOV_ValueChanged(object sender, EventArgs e)
+        private void NumericCamera_ValueChanged(object sender, EventArgs e)
         {
             if (ProgramIsUpdatingValues)
                 return;
 
-            if (NumericFOV.Value < 1)
-                NumericFOV.Value = 1;
-            Program.Renderer.Camera.FieldOfView = MathUtil.DegreesToRadians((float)NumericFOV.Value);
+            var camera = Program.Renderer?.Camera;
+            if (camera == null)
+                return;
+
+            camera.SetPosition(new Vector3((float)NumericCameraX.Value, (float)NumericCameraY.Value, (float)NumericCameraZ.Value));
+        }
+
+        private void NumericCameraRot_ValueChanged(object sender, EventArgs e)
+        {
+            if (ProgramIsUpdatingValues)
+                return;
+
+            var camera = Program.Renderer?.Camera;
+            if (camera == null)
+                return;
+
+            camera.Pitch = (float)NumericCameraPitch.Value;
+            camera.Yaw = (float)NumericCameraYaw.Value;
+            camera.Roll = (float)NumericCameraRoll.Value;
+        }
+
+        private void NumericInterval_ValueChanged(object sender, EventArgs e)
+        {
+            if (ProgramIsUpdatingValues)
+                return;
+
+            var camera = Program.Renderer?.Camera;
+            if (camera == null)
+                return;
+
+            camera.Speed = (float)NumericInterval.Value;
+        }
+
+        private void NumericIntervalRotation_ValueChanged(object sender, EventArgs e)
+        {
+            if (ProgramIsUpdatingValues)
+                return;
+
+            var camera = Program.Renderer?.Camera;
+            if (camera == null)
+                return;
+
+            camera.SpeedRot = (float)NumericIntervalRotation.Value;
+        }
+
+        private void NumericDrawD_ValueChanged(object sender, EventArgs e)
+        {
+            if (ProgramIsUpdatingValues)
+                return;
+
+            var camera = Program.Renderer?.Camera;
+            if (camera == null)
+                return;
+
+            camera.FarPlane = (float)NumericDrawD.Value;
+        }
+
+        private void NumericFOV_ValueChanged(object sender, EventArgs e)
+        {
+            var camera = Program.Renderer?.Camera;
+            if (camera == null)
+                return;
+
+            TryApplyFieldOfViewChange(
+                NumericFOV.Value,
+                () => ProgramIsUpdatingValues,
+                updating => ProgramIsUpdatingValues = updating,
+                clamped => NumericFOV.Value = clamped,
+                radians => camera.FieldOfView = radians);
         }
 
         private void numericGrid_ValueChanged(object sender, EventArgs e)
         {
-            if (!ProgramIsUpdatingValues)
-                Program.MainForm.gizmoManager.Grid = new Vector3((float)numericGridX.Value, (float)numericGridY.Value, (float)numericGridZ.Value);
+            if (ProgramIsUpdatingValues)
+                return;
+
+            var gizmoManager = Program.MainForm?.gizmoManager;
+            if (gizmoManager == null)
+                return;
+
+            gizmoManager.Grid = new Vector3((float)numericGridX.Value, (float)numericGridY.Value, (float)numericGridZ.Value);
         }
 
         private void ViewConfig_VisibleChanged(object sender, EventArgs e)
@@ -188,6 +256,12 @@ namespace IndustrialPark
 
         private void buttonViewControls_Click(object sender, EventArgs e)
         {
+            if (Program.ViewControls == null || Program.ViewControls.IsDisposed || Program.ViewControls.Disposing)
+                Program.ViewControls = new ViewControls();
+
+            if (Program.ViewControls.WindowState == FormWindowState.Minimized)
+                Program.ViewControls.WindowState = FormWindowState.Normal;
+
             if (!Program.ViewControls.Visible)
                 Program.ViewControls.Show(Program.MainForm);
             Program.ViewControls.Activate();
@@ -195,6 +269,12 @@ namespace IndustrialPark
 
         private void buttonAbout_Click(object sender, EventArgs e)
         {
+            if (Program.AboutBox == null || Program.AboutBox.IsDisposed || Program.AboutBox.Disposing)
+                Program.AboutBox = new AboutBox();
+
+            if (Program.AboutBox.WindowState == FormWindowState.Minimized)
+                Program.AboutBox.WindowState = FormWindowState.Normal;
+
             if (!Program.AboutBox.Visible)
                 Program.AboutBox.Show(Program.MainForm);
             Program.AboutBox.Activate();
@@ -202,14 +282,22 @@ namespace IndustrialPark
 
         private void buttonResetView_Click(object sender, EventArgs e)
         {
-            Program.Renderer.Camera.Reset();
+            var camera = Program.Renderer?.Camera;
+            if (camera == null)
+                return;
+
+            camera.Reset();
             UpdateValues();
         }
 
         private void buttonResetSpeeds_Click(object sender, EventArgs e)
         {
-            Program.Renderer.Camera.Speed = SharpCamera.DEFAULT_SPEED;
-            Program.Renderer.Camera.SpeedRot = SharpCamera.DEFAULT_SPEED_ROT;
+            var camera = Program.Renderer?.Camera;
+            if (camera == null)
+                return;
+
+            camera.Speed = SharpCamera.DEFAULT_SPEED;
+            camera.SpeedRot = SharpCamera.DEFAULT_SPEED_ROT;
             UpdateValues();
         }
     }

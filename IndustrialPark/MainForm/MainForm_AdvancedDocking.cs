@@ -380,6 +380,9 @@ public partial class MainForm
 
     public void CloseTab(InternalEditor editor)
     {
+        if (editor == null || tabControlRight == null || tabControlRight.IsDisposed)
+            return;
+
         foreach (TabPage page in tabControlRight.TabPages)
         {
             if (page.Controls.Contains(editor))
@@ -396,6 +399,9 @@ public partial class MainForm
 
     public void SelectDockedTab(InternalEditor editor)
     {
+        if (editor == null || tabControlRight == null || tabControlRight.IsDisposed)
+            return;
+
         foreach (TabPage page in tabControlRight.TabPages)
         {
             if (page.Controls.Contains(editor))
@@ -468,6 +474,9 @@ public partial class MainForm
 
     public void CloseDockPanelIfEmpty()
     {
+        if (tabControlRight == null || tabControlRight.IsDisposed || splitContainer2 == null || splitContainer2.IsDisposed)
+            return;
+
         if (dockedEditorsCount == 0)
         {
             imaginaryDockingZone = tabControlRight.RectangleToScreen(tabControlRight.ClientRectangle);

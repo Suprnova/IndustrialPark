@@ -7,8 +7,10 @@ using IndustrialPark.Scripting;
 using IndustrialPark.SoundUtility;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Security;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -251,6 +253,29 @@ public partial class MainForm
             onError: ex => MessageBox.Show($"Failed to download vgmstream:\n{ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
+    internal static bool IsOsInvocationException(Exception ex) =>
+        ex is UnauthorizedAccessException
+            or SecurityException
+            or Win32Exception
+            or IOException;
+
+    internal static bool TryRunOsAction(Action action, Action<Exception> onError = null)
+    {
+        if (action == null)
+            return false;
+
+        try
+        {
+            action();
+            return true;
+        }
+        catch (Exception ex) when (IsOsInvocationException(ex))
+        {
+            onError?.Invoke(ex);
+            return false;
+        }
+    }
+
     private void ensureAssociationsToolStripMenuItem_Click(object sender, EventArgs e)
     {
         if (DialogResult.OK == MessageBox.Show(
@@ -258,7 +283,11 @@ public partial class MainForm
             "Associate HIP/HOP files",
             MessageBoxButtons.OKCancel,
             MessageBoxIcon.Information))
-            FileAssociations.FileAssociations.EnsureAssociationsSet();
+        {
+            TryRunOsAction(
+                () => FileAssociations.FileAssociations.EnsureAssociationsSet(),
+                ex => MessageBox.Show($"Failed to set file associations:\n{ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+        }
     }
 
     private void setDolphinPathToolStripMenuItem_Click(object sender, EventArgs e)
@@ -278,6 +307,9 @@ public partial class MainForm
 
     private void viewControlsToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (Program.ViewControls == null || Program.ViewControls.IsDisposed || Program.ViewControls.Disposing)
+            Program.ViewControls = new ViewControls();
+
         if (Program.ViewControls.WindowState == FormWindowState.Minimized)
             Program.ViewControls.WindowState = FormWindowState.Normal;
 
@@ -288,6 +320,12 @@ public partial class MainForm
 
     private void aboutToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (Program.AboutBox == null || Program.AboutBox.IsDisposed || Program.AboutBox.Disposing)
+            Program.AboutBox = new AboutBox();
+
+        if (Program.AboutBox.WindowState == FormWindowState.Minimized)
+            Program.AboutBox.WindowState = FormWindowState.Normal;
+
         if (!Program.AboutBox.Visible)
             Program.AboutBox.Show(this);
         Program.AboutBox.Activate();
@@ -334,9 +372,15 @@ public partial class MainForm
 
     private void assetIDGeneratorToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        Program.AssetIDGenerator ??= new AssetIDGenerator();
+        if (Program.AssetIDGenerator == null || Program.AssetIDGenerator.IsDisposed || Program.AssetIDGenerator.Disposing)
+            Program.AssetIDGenerator = new AssetIDGenerator();
+
+        if (Program.AssetIDGenerator.WindowState == FormWindowState.Minimized)
+            Program.AssetIDGenerator.WindowState = FormWindowState.Normal;
+
         if (!Program.AssetIDGenerator.Visible)
             Program.AssetIDGenerator.Show(this);
+        Program.AssetIDGenerator.Activate();
     }
 
     private async void soakToolStripMenuItem_Click(object sender, EventArgs e)
@@ -460,8 +504,14 @@ public partial class MainForm
 
     private void connectMarkersToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (markerConnector == null || markerConnector.IsDisposed || markerConnector.Disposing)
+            markerConnector = new ConnectMarkers(() => ArchiveEditors.SelectMany(ae => ae.SelectedHosts).Where(h => Archives.EvilHopHostLookups.TryExtractMarkerPosition(h, out _)));
+
         if (markerConnector.SetupConnectMarkers())
         {
+            if (markerConnector.WindowState == FormWindowState.Minimized)
+                markerConnector.WindowState = FormWindowState.Normal;
+
             if (!markerConnector.Visible)
                 markerConnector.Show(this);
             markerConnector.Activate();

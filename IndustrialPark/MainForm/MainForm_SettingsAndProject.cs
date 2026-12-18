@@ -128,6 +128,12 @@ public partial class MainForm
 
     private void manageUserTemplatesToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (Program.UserTemplateManager == null || Program.UserTemplateManager.IsDisposed || Program.UserTemplateManager.Disposing)
+            Program.UserTemplateManager = new UserTemplateManager();
+
+        if (Program.UserTemplateManager.WindowState == FormWindowState.Minimized)
+            Program.UserTemplateManager.WindowState = FormWindowState.Normal;
+
         if (!Program.UserTemplateManager.Visible)
             Program.UserTemplateManager.Show(this);
         Program.UserTemplateManager.Activate();
@@ -140,7 +146,8 @@ public partial class MainForm
 
     public void checkForUpdatesDailyToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        Program.AboutBox.SetCheckForUpdatesOnStartup(checkForUpdatesDailyToolStripMenuItem.Checked);
+        if (Program.AboutBox != null && !Program.AboutBox.IsDisposed && !Program.AboutBox.Disposing)
+            Program.AboutBox.SetCheckForUpdatesOnStartup(checkForUpdatesDailyToolStripMenuItem.Checked);
     }
 
     public void discordRichPresenceToolStripMenuItem_Click(object sender, EventArgs e)
