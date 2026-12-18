@@ -453,4 +453,34 @@ public sealed class EvilHopPayloadAssetTests : IDisposable
         };
         Assert.False(EvilHopStoragePolicy.ShouldStoreAsEvilHop(customRecord, GameVersion.BFBB, Platform.GameCube));
     }
+
+    [Fact]
+    public void AssetWithData_And_AssetGeneric_PreserveNullDataSemantics_WhileSynchronizingPayloadBacking()
+    {
+        var nullJsp = new AssetJSP("corrupt_jsp", AssetType.JSP, null);
+        Assert.Null(nullJsp.Data);
+        Assert.Empty(((IPayloadBackedAsset)nullJsp).BackingPayloadAsset.GetPayloadBytes());
+        Assert.EndsWith("0 B", nullJsp.AssetInfo);
+
+        byte[] populated = [0x01, 0x02, 0x03];
+        var host = AssetHost.FromLegacy(nullJsp, Platform.GameCube);
+        Assert.True(host.TrySetPayloadBytes(populated));
+        Assert.Equal(populated, nullJsp.Data);
+        Assert.Equal(populated, ((IPayloadBackedAsset)nullJsp).BackingPayloadAsset.GetPayloadBytes());
+
+        nullJsp.Data = null;
+        Assert.Null(nullJsp.Data);
+        Assert.Empty(((IPayloadBackedAsset)nullJsp).BackingPayloadAsset.GetPayloadBytes());
+
+        var nullRawImage = new AssetGeneric("null_raw", AssetType.RawImage, null);
+        Assert.Null(nullRawImage.Data);
+        Assert.Empty(((IPayloadBackedAsset)nullRawImage).BackingPayloadAsset.GetPayloadBytes());
+
+        nullRawImage.Data = populated;
+        Assert.Equal(populated, nullRawImage.Data);
+        Assert.Equal(populated, ((IPayloadBackedAsset)nullRawImage).BackingPayloadAsset.GetPayloadBytes());
+
+        var nullCutscene = new AssetGeneric("null_cutscene", AssetType.Cutscene, null);
+        Assert.Null(nullCutscene.Data);
+    }
 }

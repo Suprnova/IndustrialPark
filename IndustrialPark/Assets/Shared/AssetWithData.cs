@@ -14,7 +14,7 @@ namespace IndustrialPark.Assets
         [Browsable(false)]
         public byte[] Data
         {
-            get => payload.GetBytes();
+            get => payload.IsNull ? null : payload.GetBytes();
             set => payload.SetBytes(value);
         }
 

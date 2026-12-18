@@ -14,6 +14,8 @@ internal sealed class EvilHopPayloadAsset : PayloadAsset
 {
     private byte[] cachedBytes = [];
 
+    public bool IsNull { get; private set; }
+
     public EvilHopPayloadAsset(AssetType assetType, byte[] data = null) : base(assetType)
     {
         SetBytes(data);
@@ -25,6 +27,7 @@ internal sealed class EvilHopPayloadAsset : PayloadAsset
 
     public void SetBytes(byte[] data)
     {
+        IsNull = data == null;
         byte[] normalized = data ?? [];
         using var stream = new MemoryStream(normalized, writable: false);
         LoadFrom(stream);

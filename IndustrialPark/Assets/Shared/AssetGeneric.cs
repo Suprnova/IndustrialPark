@@ -22,13 +22,15 @@ public class AssetGeneric : Asset, IPayloadBackedAsset
     [Category(categoryName)]
     public byte[] Data
     {
-        get => payload != null ? payload.GetBytes() : rawData;
+        get => payload != null
+            ? (payload.IsNull ? null : payload.GetBytes())
+            : rawData;
         set
         {
             if (payload != null)
                 payload.SetBytes(value);
             else
-                rawData = value ?? [];
+                rawData = value;
         }
     }
 
@@ -37,7 +39,7 @@ public class AssetGeneric : Asset, IPayloadBackedAsset
         if (ShouldUsePayloadBacking(AssetKind))
             payload = new EvilHopPayloadAsset(assetType, data);
         else
-            rawData = data ?? [];
+            rawData = data;
     }
 
     public AssetGeneric(AssetRecord record) : base(record)
@@ -45,7 +47,7 @@ public class AssetGeneric : Asset, IPayloadBackedAsset
         if (ShouldUsePayloadBacking(AssetKind))
             payload = new EvilHopPayloadAsset(record.AssetType, record.Data);
         else
-            rawData = record.Data ?? [];
+            rawData = record.Data;
         endianness = record.Platform.Endianness();
     }
 
