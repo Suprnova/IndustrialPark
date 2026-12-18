@@ -15,6 +15,188 @@ public class WorkspaceWorkflowCoordinatorTests
         public void Dispose() => DisposeCount++;
     }
 
+    private sealed class FakeArchiveEditor
+    {
+        public string Name { get; }
+        public FakeArchiveEditor(string name) => Name = name;
+    }
+
+    #region Add Archive Editor
+
+    [Fact]
+    public async Task AddArchiveEditor_OpenReturnsFalse_RollsBackSkipsRefreshAndReturnsNull()
+    {
+        var events = new List<string>();
+        var createdEditor = new FakeArchiveEditor("editor-1");
+
+        FakeArchiveEditor result = await WorkspaceWorkflowCoordinator.RunAddArchiveEditorAsync(
+            filePath: "hb01.hip",
+            createEditor: () =>
+            {
+                events.Add("create");
+                return createdEditor;
+            },
+            registerEditor: editor => events.Add($"register:{editor.Name}"),
+            openFileAsync: (editor, path, _) =>
+            {
+                events.Add($"open:{editor.Name}:{path}");
+                return Task.FromResult(false);
+            },
+            rollbackEditorAsync: editor =>
+            {
+                events.Add($"rollback:{editor.Name}");
+                return Task.CompletedTask;
+            },
+            refreshAfterOpen: () => events.Add("refresh"),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Null(result);
+        Assert.Equal(
+            ["create", "register:editor-1", "open:editor-1:hb01.hip", "rollback:editor-1"],
+            events);
+    }
+
+    [Fact]
+    public async Task AddArchiveEditor_OpenThrowsException_RollsBackSkipsRefreshAndRethrows()
+    {
+        var events = new List<string>();
+        var createdEditor = new FakeArchiveEditor("editor-2");
+
+        InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            WorkspaceWorkflowCoordinator.RunAddArchiveEditorAsync(
+                filePath: "corrupt.hip",
+                createEditor: () =>
+                {
+                    events.Add("create");
+                    return createdEditor;
+                },
+                registerEditor: editor => events.Add($"register:{editor.Name}"),
+                openFileAsync: (editor, path, _) =>
+                {
+                    events.Add($"open:{editor.Name}:{path}");
+                    return Task.FromException<bool>(new InvalidOperationException("corrupt archive"));
+                },
+                rollbackEditorAsync: editor =>
+                {
+                    events.Add($"rollback:{editor.Name}");
+                    return Task.CompletedTask;
+                },
+                refreshAfterOpen: () => events.Add("refresh"),
+                cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal("corrupt archive", ex.Message);
+        Assert.Equal(
+            ["create", "register:editor-2", "open:editor-2:corrupt.hip", "rollback:editor-2"],
+            events);
+    }
+
+    [Fact]
+    public async Task AddArchiveEditor_OpenSucceeds_RefreshesAndReturnsEditorWithoutRollback()
+    {
+        var events = new List<string>();
+        var createdEditor = new FakeArchiveEditor("editor-3");
+
+        FakeArchiveEditor result = await WorkspaceWorkflowCoordinator.RunAddArchiveEditorAsync(
+            filePath: "hb01.hip",
+            createEditor: () =>
+            {
+                events.Add("create");
+                return createdEditor;
+            },
+            registerEditor: editor => events.Add($"register:{editor.Name}"),
+            openFileAsync: (editor, path, _) =>
+            {
+                events.Add($"open:{editor.Name}:{path}");
+                return Task.FromResult(true);
+            },
+            rollbackEditorAsync: editor =>
+            {
+                events.Add($"rollback:{editor.Name}");
+                return Task.CompletedTask;
+            },
+            refreshAfterOpen: () => events.Add("refresh"),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Same(createdEditor, result);
+        Assert.Equal(
+            ["create", "register:editor-3", "open:editor-3:hb01.hip", "refresh"],
+            events);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task AddArchiveEditor_BlankOrNullFilePath_SkipsOpenRunsRefreshAndReturnsEditor(string filePath)
+    {
+        var events = new List<string>();
+        var createdEditor = new FakeArchiveEditor("empty-editor");
+
+        FakeArchiveEditor result = await WorkspaceWorkflowCoordinator.RunAddArchiveEditorAsync(
+            filePath: filePath,
+            createEditor: () =>
+            {
+                events.Add("create");
+                return createdEditor;
+            },
+            registerEditor: editor => events.Add($"register:{editor.Name}"),
+            openFileAsync: (editor, path, _) =>
+            {
+                events.Add($"open:{editor.Name}:{path}");
+                return Task.FromResult(true);
+            },
+            rollbackEditorAsync: editor =>
+            {
+                events.Add($"rollback:{editor.Name}");
+                return Task.CompletedTask;
+            },
+            refreshAfterOpen: () => events.Add("refresh"),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Same(createdEditor, result);
+        Assert.Equal(
+            ["create", "register:empty-editor", "refresh"],
+            events);
+    }
+
+    [Fact]
+    public async Task AddArchiveEditor_DisposedDuringFailedOpen_SkipsRollbackAndRefresh()
+    {
+        var events = new List<string>();
+        var createdEditor = new FakeArchiveEditor("editor-4");
+        bool disposed = false;
+
+        FakeArchiveEditor result = await WorkspaceWorkflowCoordinator.RunAddArchiveEditorAsync(
+            filePath: "hb01.hip",
+            createEditor: () =>
+            {
+                events.Add("create");
+                return createdEditor;
+            },
+            registerEditor: editor => events.Add($"register:{editor.Name}"),
+            openFileAsync: (editor, path, _) =>
+            {
+                events.Add($"open:{editor.Name}:{path}");
+                disposed = true;
+                return Task.FromResult(false);
+            },
+            rollbackEditorAsync: editor =>
+            {
+                events.Add($"rollback:{editor.Name}");
+                return Task.CompletedTask;
+            },
+            refreshAfterOpen: () => events.Add("refresh"),
+            isUiDisposed: () => disposed,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Null(result);
+        Assert.Equal(
+            ["create", "register:editor-4", "open:editor-4:hb01.hip"],
+            events);
+    }
+
+    #endregion
+
     #region Save & Run
 
     [Fact]
@@ -315,6 +497,7 @@ public class WorkspaceWorkflowCoordinatorTests
                     enteredFirstImport.SetResult();
                     await allowFirstImportFinish.Task;
                 }
+                return true;
             },
             updateCloseAllState: _ => closeAllUpdates++,
             recalculateMatricesAfterImport: () => recalcCalls++,
@@ -372,7 +555,7 @@ public class WorkspaceWorkflowCoordinatorTests
             addArchiveEditorAsync: (_, _) =>
             {
                 importCalls++;
-                return Task.CompletedTask;
+                return Task.FromResult(true);
             },
             updateCloseAllState: _ => { },
             recalculateMatricesAfterImport: () => recalcCalls++,
@@ -410,7 +593,7 @@ public class WorkspaceWorkflowCoordinatorTests
             addArchiveEditorAsync: (_, _) =>
             {
                 importCalls++;
-                return Task.CompletedTask;
+                return Task.FromResult(true);
             },
             updateCloseAllState: _ => { },
             recalculateMatricesAfterImport: () => { },
@@ -444,7 +627,7 @@ public class WorkspaceWorkflowCoordinatorTests
             {
                 coordinator.CancelShutdown();
                 ct.ThrowIfCancellationRequested();
-                return Task.CompletedTask;
+                return Task.FromResult(true);
             },
             updateCloseAllState: _ => { },
             recalculateMatricesAfterImport: () => recalcCalls++,
@@ -483,7 +666,7 @@ public class WorkspaceWorkflowCoordinatorTests
                 if (path == "hb01.hip")
                     throw new InvalidOperationException("corrupt hip");
                 openedFiles.Add(path);
-                return Task.CompletedTask;
+                return Task.FromResult(true);
             },
             updateCloseAllState: _ => { },
             recalculateMatricesAfterImport: () => recalcCalls++,
@@ -495,6 +678,46 @@ public class WorkspaceWorkflowCoordinatorTests
         Assert.False(outcome.ShouldCloseDialog);
         Assert.Equal(["HIP"], errorEntries);
         Assert.Equal(["hb01.hop"], openedFiles);
+        Assert.Equal(1, pauseScope.DisposeCount);
+        Assert.Equal(1, recalcCalls);
+        Assert.Equal([false, true], enabledStates);
+    }
+
+    [Fact]
+    public async Task OpenLevelImport_EntryReturnsFalse_MarksFailureAndKeepsDialogOpenWithoutCallingOnEntryError()
+    {
+        using var coordinator = new MainFormAsyncLifecycleCoordinator();
+        var pauseScope = new DisposableTracker();
+        var openedFiles = new List<string>();
+        var errorEntries = new List<string>();
+        var closeAllStates = new List<bool>();
+        var enabledStates = new List<bool>();
+        int recalcCalls = 0;
+
+        OpenLevelImportOutcome outcome = await WorkspaceWorkflowCoordinator.RunOpenLevelImportAsync(
+            coordinator,
+            entries: new[]
+            {
+                new OpenLevelImportEntry("hb01.hip", "HIP", UpdateCloseAll: true),
+                new OpenLevelImportEntry("hb01.hop", "HOP", UpdateCloseAll: false),
+            },
+            beginPauseMatrixRecalculation: () => pauseScope,
+            addArchiveEditorAsync: (path, _) =>
+            {
+                openedFiles.Add(path);
+                return Task.FromResult(path != "hb01.hip");
+            },
+            updateCloseAllState: succeeded => closeAllStates.Add(succeeded),
+            recalculateMatricesAfterImport: () => recalcCalls++,
+            onEntryError: (entry, _) => errorEntries.Add(entry.Label),
+            setDialogEnabled: enabled => enabledStates.Add(enabled));
+
+        Assert.Equal(WorkspaceActionStatus.Completed, outcome.GateStatus);
+        Assert.False(outcome.ImportSucceeded);
+        Assert.False(outcome.ShouldCloseDialog);
+        Assert.Empty(errorEntries);
+        Assert.Equal(["hb01.hip", "hb01.hop"], openedFiles);
+        Assert.Equal([false], closeAllStates);
         Assert.Equal(1, pauseScope.DisposeCount);
         Assert.Equal(1, recalcCalls);
         Assert.Equal([false, true], enabledStates);

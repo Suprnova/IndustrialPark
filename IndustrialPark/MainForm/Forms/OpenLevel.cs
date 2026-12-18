@@ -72,8 +72,8 @@ namespace IndustrialPark
                         ? renderer.Assets.BeginPauseMatrixRecalculation()
                         : null;
                 },
-                addArchiveEditorAsync: (filePath, ct) =>
-                    mainForm.AddArchiveEditorAsync(filePath, recalculateMatrices: false, cancellationToken: ct),
+                addArchiveEditorAsync: async (filePath, ct) =>
+                    await mainForm.AddArchiveEditorAsync(filePath, recalculateMatrices: false, cancellationToken: ct) != null,
                 updateCloseAllState: importSuccessful =>
                 {
                     if (!mainForm.IsDisposed && !mainForm.Disposing)

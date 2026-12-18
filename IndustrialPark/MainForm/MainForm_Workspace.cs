@@ -55,31 +55,38 @@ public partial class MainForm
         return ae;
     }
 
-    public async Task<ArchiveEditor> AddArchiveEditorAsync(
+    public Task<ArchiveEditor> AddArchiveEditorAsync(
         string filePath = null,
         Platform? scoobyPlatform = null,
         bool show = true,
         bool recalculateMatrices = true,
         CancellationToken cancellationToken = default)
     {
-        var ae = new ArchiveEditor();
-        RegisterArchiveEditor(ae, hasFilePath: false, show: show, recalculateMatrices: false);
-
-        if (!string.IsNullOrWhiteSpace(filePath))
-        {
-            await ae.OpenFileAsync(filePath, scoobyPlatform, notifyEditorUpdate: false, cancellationToken: cancellationToken);
-            if (!IsDisposed)
+        bool hasFilePath = !string.IsNullOrWhiteSpace(filePath);
+        return WorkspaceWorkflowCoordinator.RunAddArchiveEditorAsync(
+            filePath: filePath,
+            createEditor: () => new ArchiveEditor(),
+            registerEditor: ae => RegisterArchiveEditor(ae, hasFilePath: false, show: show, recalculateMatrices: false),
+            openFileAsync: (ae, path, ct) => ae.OpenFileAsync(path, scoobyPlatform, notifyEditorUpdate: false, cancellationToken: ct),
+            rollbackEditorAsync: async ae =>
             {
-                UpdateTitleBar();
-                SetupAssetVisibilityButtons();
-                UpdateToolbarArchives();
-            }
-        }
+                if (!IsDisposed && !Disposing && !ae.IsDisposed && !ae.Disposing)
+                    await ae.CloseArchiveEditorAsync(CancellationToken.None);
+            },
+            refreshAfterOpen: () =>
+            {
+                if (hasFilePath)
+                {
+                    UpdateTitleBar();
+                    SetupAssetVisibilityButtons();
+                    UpdateToolbarArchives();
+                }
 
-        if (recalculateMatrices && !IsDisposed)
-            Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
-
-        return ae;
+                if (recalculateMatrices && Program.Renderer != null && !Program.Renderer.IsDisposed)
+                    Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
+            },
+            isUiDisposed: () => IsDisposed || Disposing,
+            cancellationToken: cancellationToken);
     }
 
     private void RegisterArchiveEditor(ArchiveEditor ae, bool hasFilePath, bool show, bool recalculateMatrices)
