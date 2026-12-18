@@ -11,6 +11,28 @@ internal readonly record struct ArchiveTitleEntry(string FileName, bool HasUnsav
 
 internal readonly record struct AssetVisibilityMenuEntry(AssetKind Kind, string Label, bool IsVisible);
 
+internal enum AssetVisibilityMenuDiffKind
+{
+    Unchanged,
+    UpdateVisibilityOnly,
+    Rebuild,
+}
+
+internal enum BulkAssetVisibilityAction
+{
+    EnableAll,
+    DisableAll,
+    EnableUiMode,
+    DisableUiMode,
+    UnhideAll,
+}
+
+internal readonly record struct AssetVisibilityChange(AssetKind Kind, bool IsVisible);
+
+internal readonly record struct BulkAssetVisibilityPlan(
+    IReadOnlyList<AssetVisibilityChange> Changes,
+    bool ReopenDropDowns);
+
 internal static class MainFormWorkspaceCoordinator
 {
     internal const int MaxRecentArchives = 15;
@@ -123,5 +145,134 @@ internal static class MainFormWorkspaceCoordinator
             .OrderBy(f => f.Value)
             .Select(kvp => new AssetVisibilityMenuEntry(kvp.Key, kvp.Value, !visibilityRegistry.IsHidden(kvp.Key)))
             .ToList();
+    }
+
+    internal static AssetVisibilityMenuDiffKind DiffVisibilityMenuEntries(
+        IReadOnlyList<AssetVisibilityMenuEntry> currentEntries,
+        IReadOnlyList<AssetVisibilityMenuEntry> nextEntries)
+    {
+        ArgumentNullException.ThrowIfNull(nextEntries);
+
+        if (currentEntries == null || currentEntries.Count != nextEntries.Count)
+            return AssetVisibilityMenuDiffKind.Rebuild;
+
+        bool visibilityChanged = false;
+        for (int i = 0; i < nextEntries.Count; i++)
+        {
+            var current = currentEntries[i];
+            var next = nextEntries[i];
+
+            if (current.Kind != next.Kind || !string.Equals(current.Label, next.Label, StringComparison.Ordinal))
+                return AssetVisibilityMenuDiffKind.Rebuild;
+
+            if (current.IsVisible != next.IsVisible)
+                visibilityChanged = true;
+        }
+
+        return visibilityChanged
+            ? AssetVisibilityMenuDiffKind.UpdateVisibilityOnly
+            : AssetVisibilityMenuDiffKind.Unchanged;
+    }
+
+    internal static BulkAssetVisibilityPlan PlanBulkVisibilityUpdate(
+        BulkAssetVisibilityAction action,
+        IEnumerable<AssetKind> displayedKinds)
+    {
+        var changes = new List<AssetVisibilityChange>();
+        var seen = new HashSet<AssetKind>();
+
+        switch (action)
+        {
+            case BulkAssetVisibilityAction.EnableAll:
+                AddDisplayedKindChanges(displayedKinds, isVisible: true, seen, changes);
+                return new BulkAssetVisibilityPlan(changes, ReopenDropDowns: true);
+
+            case BulkAssetVisibilityAction.DisableAll:
+                AddDisplayedKindChanges(displayedKinds, isVisible: false, seen, changes);
+                return new BulkAssetVisibilityPlan(changes, ReopenDropDowns: true);
+
+            case BulkAssetVisibilityAction.EnableUiMode:
+                AddUiModeChanges(displayedKinds, uiVisible: true, seen, changes);
+                return new BulkAssetVisibilityPlan(changes, ReopenDropDowns: false);
+
+            case BulkAssetVisibilityAction.DisableUiMode:
+                AddUiModeChanges(displayedKinds, uiVisible: false, seen, changes);
+                return new BulkAssetVisibilityPlan(changes, ReopenDropDowns: false);
+
+            case BulkAssetVisibilityAction.UnhideAll:
+                AddDisplayedKindChanges(displayedKinds, isVisible: true, seen, changes);
+                return new BulkAssetVisibilityPlan(changes, ReopenDropDowns: false);
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(action), action, "Unsupported bulk asset visibility action.");
+        }
+    }
+
+    internal static BulkAssetVisibilityPlan ApplyBulkVisibilityUpdate(
+        BulkAssetVisibilityAction action,
+        IEnumerable<AssetKind> displayedKinds,
+        IAssetVisibilityRegistry visibilityRegistry,
+        Action syncMenuCheckStates = null,
+        Action updateToolbarVisibilityButtons = null,
+        Action showDropDowns = null)
+    {
+        ArgumentNullException.ThrowIfNull(visibilityRegistry);
+
+        var plan = PlanBulkVisibilityUpdate(action, displayedKinds);
+
+        for (int i = 0; i < plan.Changes.Count; i++)
+        {
+            var change = plan.Changes[i];
+            visibilityRegistry.SetVisible(change.Kind, change.IsVisible);
+        }
+
+        syncMenuCheckStates?.Invoke();
+        updateToolbarVisibilityButtons?.Invoke();
+
+        if (plan.ReopenDropDowns)
+            showDropDowns?.Invoke();
+
+        return plan;
+    }
+
+    private static void AddDisplayedKindChanges(
+        IEnumerable<AssetKind> displayedKinds,
+        bool isVisible,
+        HashSet<AssetKind> seen,
+        List<AssetVisibilityChange> changes)
+    {
+        if (displayedKinds == null)
+            return;
+
+        foreach (var kind in displayedKinds)
+        {
+            if (seen.Add(kind))
+                changes.Add(new AssetVisibilityChange(kind, isVisible));
+        }
+    }
+
+    private static void AddUiModeChanges(
+        IEnumerable<AssetKind> displayedKinds,
+        bool uiVisible,
+        HashSet<AssetKind> seen,
+        List<AssetVisibilityChange> changes)
+    {
+        AssetKind uiKind = AssetType.UI;
+        AssetKind uiFontKind = AssetType.UIFont;
+
+        if (seen.Add(uiKind))
+            changes.Add(new AssetVisibilityChange(uiKind, uiVisible));
+        if (seen.Add(uiFontKind))
+            changes.Add(new AssetVisibilityChange(uiFontKind, uiVisible));
+
+        if (displayedKinds == null)
+            return;
+
+        bool otherVisible = !uiVisible;
+        foreach (var kind in displayedKinds)
+        {
+            if (seen.Add(kind))
+                changes.Add(new AssetVisibilityChange(kind, otherVisible));
+        }
     }
 }
