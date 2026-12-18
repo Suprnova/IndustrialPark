@@ -23,6 +23,9 @@
     <Copyright>Copyright ©  2019</Copyright>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="IndustrialParkTest" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\IndustrialPark\IndustrialPark.csproj" />
     <ProjectReference Include="..\RenderWareFile\RenderWareFile\RenderWareFile.csproj" />
   </ItemGroup>

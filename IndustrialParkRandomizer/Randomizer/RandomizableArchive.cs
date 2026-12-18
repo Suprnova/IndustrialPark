@@ -397,18 +397,6 @@ namespace IndustrialPark.Randomizer
             return false;
         }
 
-        private Asset PlaceTemplate(AssetTemplate template, string assetName = null, Vector3 position = new Vector3())
-        {
-            var assets = AssetFactory.GenerateTemplate(Game, Platform, ContainsAsset, template, assetName, position);
-
-            AddMultipleAssets(assets, -1, false);
-
-            return assets[0];
-        }
-
-        private Asset PlaceTemplateAt(AssetTemplate template, string assetName, float x, float y, float z)
-            => PlaceTemplate(template, assetName, new Vector3(x, y, z));
-
         private static bool ReplacementAllowedAt(string levelName, PickupReference pickup, float x, float y, float z)
             => ReplacementAllowed(levelName, pickup, new Vector3(x, y, z));
 

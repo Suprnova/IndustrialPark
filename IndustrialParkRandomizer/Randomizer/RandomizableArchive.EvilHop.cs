@@ -116,7 +116,8 @@ namespace IndustrialPark.Randomizer
                 return host;
             }
 
-            return CreateAssetHost(host.LegacyAsset);
+            var preferred = CreateAssetHost(host.LegacyAsset);
+            return preferred.IsEvilHopBacked ? preferred : host;
         }
 
         private AssetHost CreateAssetHost(IndustrialPark.Assets.Asset legacy)
@@ -232,6 +233,53 @@ namespace IndustrialPark.Randomizer
             return result;
         }
 
+        private bool TryMutateHost<TEvil>(
+            AssetHost host,
+            Func<TEvil, bool> mutateEvil)
+            where TEvil : EvilAsset
+        {
+            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out TEvil evilAsset) && mutateEvil(evilAsset))
+            {
+                CommitAssetHost(host);
+                return true;
+            }
+
+            return false;
+        }
+
+        private bool MutateHost<TEvil>(
+            AssetHost host,
+            Action<TEvil> mutateEvil)
+            where TEvil : EvilAsset =>
+            TryMutateHost<TEvil>(host, evil => { mutateEvil(evil); return true; });
+
+        private bool MutateHostById<TEvil>(
+            uint assetId,
+            Action<TEvil> mutateEvil)
+            where TEvil : EvilAsset
+        {
+            if (!TryGetHost(assetId, out var host))
+                return false;
+
+            return MutateHost(host, mutateEvil);
+        }
+
+        private bool MutateHosts<TEvil>(
+            IEnumerable<AssetHost> hosts,
+            Func<AssetHost, TEvil, bool> mutateEvil)
+            where TEvil : EvilAsset
+        {
+            var committed = new List<AssetHost>();
+            foreach (var host in hosts)
+            {
+                if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out TEvil evilAsset) && mutateEvil(host, evilAsset))
+                    committed.Add(host);
+            }
+
+            CommitAssetHosts(committed);
+            return committed.Count > 0;
+        }
+
         private bool TryMutateHost<TEvil, TLegacy>(
             AssetHost host,
             Func<TEvil, bool> mutateEvil,
@@ -345,10 +393,141 @@ namespace IndustrialPark.Randomizer
             return false;
         }
 
-        private AssetHost PlaceTemplateHost(AssetTemplate template, string assetName = null, Vector3 position = default)
+        internal AssetHost PlaceTemplateHost(AssetTemplate template, string assetName = null, Vector3 position = default)
         {
-            var created = PlaceTemplateAt(template, assetName, position.X, position.Y, position.Z);
-            return GetAssetHost(created.assetID);
+            string baseName = string.IsNullOrEmpty(assetName)
+                ? template.ToString().ToUpperInvariant()
+                : assetName;
+            string resolvedName = AssetService.GetUniqueAssetName(
+                baseName,
+                BKDRHash.Calculate(baseName),
+                forceNumber: true,
+                ignoreNumber: false,
+                ContainsAsset);
+
+            var (evilAsset, assetType) = CreateRandomizerTemplateAsset(template, resolvedName, position);
+            AssetFlags flags = AssetService.AssetFlagsFromAssetType(assetType, Game, Platform);
+            evilAsset.Physical.Flags = flags;
+
+            var host = AssetHost.FromEvilHop(evilAsset, Game, Platform, flags: flags);
+            return AddNewAssetHost(host, -1);
+        }
+
+        private (EvilBaseAsset Asset, AssetType AssetType) CreateRandomizerTemplateAsset(AssetTemplate template, string assetName, Vector3 position)
+        {
+            const BaseAssetFlags DefaultBaseFlags =
+                BaseAssetFlags.Enabled |
+                BaseAssetFlags.Valid |
+                BaseAssetFlags.VisibleDuringCutscenes |
+                BaseAssetFlags.ReceiveShadows;
+
+            static void InitializeBase(EvilBaseAsset asset, string name, BaseAssetFlags baseFlags = DefaultBaseFlags)
+            {
+                asset.Id = new AssetId(BKDRHash.Calculate(name));
+                asset.Name = name;
+                asset.Physical.BaseFlags = baseFlags;
+            }
+
+            static void InitializeEntity(EvilEntityAsset entity, string name, Vector3 pos, BaseAssetFlags baseFlags = DefaultBaseFlags)
+            {
+                InitializeBase(entity, name, baseFlags);
+                entity.EntityFlags = EntityFlags.Visible;
+                entity.Physical.CollisionFlags = CollisionFlags.PreciseCollision;
+                entity.Position = pos;
+                entity.Scale = Vector3.One;
+                entity.ColorMultiplier = new Rgba(1f, 1f, 1f, 1f);
+                entity.Physical.SeeThroughSpeed = 255f;
+            }
+
+            switch (template)
+            {
+                case AssetTemplate.Dispatcher:
+                {
+                    var dpat = new DispatcherAsset();
+                    InitializeBase(dpat, assetName);
+                    return (dpat, AssetType.Dispatcher);
+                }
+                case AssetTemplate.Group:
+                {
+                    var grup = new GroupAsset();
+                    InitializeBase(grup, assetName);
+                    return (grup, AssetType.Group);
+                }
+                case AssetTemplate.Timer:
+                {
+                    var timr = new TimerAsset { Seconds = 1f };
+                    InitializeBase(timr, assetName);
+                    return (timr, AssetType.Timer);
+                }
+                case AssetTemplate.Conditional:
+                {
+                    var cond = new ConditionalAsset();
+                    InitializeBase(cond, assetName);
+                    return (cond, AssetType.Conditional);
+                }
+                case AssetTemplate.Platform:
+                {
+                    var plat = new PlatformAsset
+                    {
+                        Motion = new EntityMotion.Mechanism()
+                    };
+                    InitializeEntity(plat, assetName, position);
+                    plat.Physical.PlatformType = PlatformType.Mechanism;
+                    plat.Physical.PlatformFlags = PlatformAsset.Behavior.Solid;
+                    if (AssetFactoryService.TemplateModelAssetID != 0)
+                        plat.Physical.ModelId = new AssetId(AssetFactoryService.TemplateModelAssetID);
+                    return (plat, AssetType.Platform);
+                }
+                case AssetTemplate.Spatula:
+                case AssetTemplate.Warp_Gate:
+                {
+                    uint pickupHash = template == AssetTemplate.Spatula ? 0x8BDFE8DDu : 0xE16EE363u;
+                    var pkup = new PickupAsset
+                    {
+                        Kind = (PickupAsset.PickupKind)(byte)(pickupHash >> 24),
+                        Flags = Game != GameVersion.N100F
+                            ? PickupAsset.Behavior.EnabledOnStart
+                            : PickupAsset.Behavior.None,
+                        PickupHash = pickupHash,
+                        PickupValue = template == AssetTemplate.Spatula ? (short)4 : (short)0
+                    };
+                    InitializeEntity(
+                        pkup,
+                        assetName,
+                        new Vector3(position.X, position.Y + 0.5f, position.Z),
+                        DefaultBaseFlags | BaseAssetFlags.Persistent);
+                    pkup.Physical.ModelId = new AssetId(
+                        Game >= GameVersion.Incredibles
+                            ? 0x94E25463u
+                            : BKDRHash.Calculate(AssetFactory.pkupsMinfName));
+                    return (pkup, AssetType.Pickup);
+                }
+                case AssetTemplate.ArfDog:
+                {
+                    var vil = new VillainAsset
+                    {
+                        NpcModelId = new AssetId((uint)NpcType_BFBB.robot_arf_dog_bind)
+                    };
+                    InitializeEntity(vil, assetName, position);
+                    vil.Physical.ModelId = new AssetId(BKDRHash.Calculate("robot_arf_dog_bind.MINF"));
+                    return (vil, AssetType.Villain);
+                }
+                case AssetTemplate.TubeletSlave:
+                {
+                    var vil = new VillainAsset
+                    {
+                        NpcModelId = new AssetId((uint)NpcType_BFBB.tubelet_slave_bind)
+                    };
+                    InitializeEntity(vil, assetName, position);
+                    vil.Physical.ModelId = new AssetId(BKDRHash.Calculate("tubelet_slave_bind.MINF"));
+                    return (vil, AssetType.Villain);
+                }
+                default:
+                    throw new ArgumentOutOfRangeException(
+                        nameof(template),
+                        template,
+                        $"Unsupported randomizer template: {template}");
+            }
         }
 
         private AssetHost DuplicateHost(AssetHost host)
@@ -1375,7 +1554,7 @@ namespace IndustrialPark.Randomizer
             float maxMultiTime = settings.speedMin == 0 ? 0 : 1f / settings.speedMin;
 
             var hosts = GetHostsByTypes(AssetType.Platform, AssetType.Pendulum);
-            return MutateHosts<EvilAsset, AssetWithMotion>(
+            return MutateHosts<EvilAsset>(
                 hosts,
                 (_, evilAsset) =>
                 {
@@ -1392,57 +1571,6 @@ namespace IndustrialPark.Randomizer
                     }
 
                     return false;
-                },
-                (_, legacyMot) =>
-                {
-                    if (legacyMot is AssetBUTN)
-                        return false;
-
-                    if (legacyMot is AssetPLAT plat)
-                    {
-                        if (plat.PlatformSpecific is PlatSpecific_ConveryorBelt p)
-                        {
-                            p.Speed *= NextRandomFloat(minMultiSpeed, maxMultiSpeed);
-                        }
-                        else if (plat.PlatformSpecific is PlatSpecific_FallingPlatform pf)
-                        {
-                            pf.Speed *= NextRandomFloat(minMultiSpeed, maxMultiSpeed);
-                        }
-                        else if (plat.PlatformSpecific is PlatSpecific_BreakawayPlatform b)
-                        {
-                            b.BreakawayDelay *= NextRandomFloat(minMultiTime, maxMultiTime);
-                            b.ResetDelay *= NextRandomFloat(minMultiTime, maxMultiTime);
-                        }
-                        else if (plat.PlatformSpecific is PlatSpecific_TeeterTotter tt)
-                        {
-                            tt.InverseMass *= NextRandomFloat(minMultiSpeed, maxMultiSpeed);
-                        }
-                    }
-
-                    if (legacyMot.Motion is Motion_MovePoint mp)
-                    {
-                        mp.Speed *= NextRandomFloat(minMultiSpeed, maxMultiSpeed);
-                    }
-                    else if (legacyMot.Motion is Motion_Mechanism mc)
-                    {
-                        mc.PostRetractDelay *= NextRandomFloat(minMultiTime, maxMultiTime);
-                        mc.RetractDelay *= NextRandomFloat(minMultiTime, maxMultiTime);
-                        mc.RotateAccelTime *= NextRandomFloat(minMultiTime, maxMultiTime);
-                        mc.RotateDecelTime *= NextRandomFloat(minMultiTime, maxMultiTime);
-                        mc.RotateTime *= NextRandomFloat(minMultiTime, maxMultiTime);
-                        mc.SlideAccelTime *= NextRandomFloat(minMultiTime, maxMultiTime);
-                        mc.SlideDecelTime *= NextRandomFloat(minMultiTime, maxMultiTime);
-                        mc.SlideTime *= NextRandomFloat(minMultiTime, maxMultiTime);
-                    }
-                    else if (legacyMot.Motion is Motion_Pendulum pend)
-                    {
-                        pend.Length *= NextRandomFloat(minMultiTime, maxMultiTime);
-                        pend.Period *= NextRandomFloat(minMultiTime, maxMultiTime);
-                        pend.Phase *= NextRandomFloat(minMultiTime, maxMultiTime);
-                        pend.Range *= NextRandomFloat(minMultiTime, maxMultiTime);
-                    }
-
-                    return true;
                 });
         }
 
@@ -1581,18 +1709,10 @@ namespace IndustrialPark.Randomizer
                             host.AssetName.Contains("dizzy", StringComparison.OrdinalIgnoreCase) ||
                             (LevelName == "fb03" && (host.AssetName.Equals("SPRING_SPRING_06") || host.AssetName.Equals("SPRING_DRIVE_MECH_06")));
 
-                        if (!exclude)
+                        if (!exclude && host.IsEvilHopBacked && host.TryGetEvilHopAsset(out PlatformAsset evilPlat))
                         {
-                            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out PlatformAsset evilPlat))
-                            {
-                                exclude = evilPlat.Physical.ModelId.Value == fbPlatformHash ||
-                                          evilPlat.Links.Any(l => l.DestinationEvent == (short)EventTSSM.Drivenby);
-                            }
-                            else if (host.TryGetLegacyAsset(out AssetPLAT legacyPlat))
-                            {
-                                exclude = legacyPlat.Model.Equals("fb_platform") ||
-                                          legacyPlat.Links.Any(l => l.EventSendTSSM == EventTSSM.Drivenby);
-                            }
+                            exclude = evilPlat.Physical.ModelId.Value == fbPlatformHash ||
+                                      evilPlat.Links.Any(l => l.DestinationEvent == (short)EventTSSM.Drivenby);
                         }
 
                         if (exclude)
@@ -1764,7 +1884,7 @@ namespace IndustrialPark.Randomizer
             ];
 
             var hosts = GetHostsByType(AssetType.SimpleObject);
-            return MutateHosts<SimpleObjectAsset, AssetSIMP>(
+            return MutateHosts<SimpleObjectAsset>(
                 hosts,
                 (_, simp) =>
                 {
@@ -1774,15 +1894,6 @@ namespace IndustrialPark.Randomizer
                     var c = simp.ColorMultiplier;
                     simp.ColorMultiplier = new Rgba(c.R, c.G, c.B, 0f);
                     simp.EntityFlags = EntityFlags.None;
-                    return true;
-                },
-                (_, legacySimp) =>
-                {
-                    if (Array.IndexOf(keepVisible, (uint)legacySimp.Model) >= 0)
-                        return false;
-
-                    legacySimp.ColorAlpha = 0f;
-                    legacySimp.VisibilityFlags.FlagValueByte = 0;
                     return true;
                 });
         }
@@ -1800,10 +1911,9 @@ namespace IndustrialPark.Randomizer
             foreach (var id in scaledIds)
             {
                 var host = GetAssetHost(id);
-                MutateHost<UIAsset, AssetUI>(
+                MutateHost<UIAsset>(
                     host,
-                    ui => ui.Scale = new Vector3(ui.Scale.X * 4f / 3f, ui.Scale.Y, ui.Scale.Z),
-                    legacyUi => legacyUi.ScaleX *= 4f / 3f);
+                    ui => ui.Scale = new Vector3(ui.Scale.X * 4f / 3f, ui.Scale.Y, ui.Scale.Z));
             }
 
             uint[] widenedIds =
@@ -1816,17 +1926,12 @@ namespace IndustrialPark.Randomizer
             foreach (var id in widenedIds)
             {
                 var host = GetAssetHost(id);
-                MutateHost<UIAsset, AssetUI>(
+                MutateHost<UIAsset>(
                     host,
                     ui =>
                     {
                         ui.Width = unchecked((ushort)(short)(ui.Width * 4f / 3f));
                         ui.Position = new Vector3(ui.Position.X - 107f, ui.Position.Y, ui.Position.Z);
-                    },
-                    legacyUi =>
-                    {
-                        legacyUi.Width = (short)(legacyUi.Width * 4f / 3f);
-                        legacyUi.PositionX -= 107f;
                     });
             }
 
@@ -1843,7 +1948,7 @@ namespace IndustrialPark.Randomizer
                 h.AssetType == AssetType.Group &&
                 h.AssetName.Contains("volume", StringComparison.OrdinalIgnoreCase));
 
-            MutateHosts<GroupAsset, AssetGRUP>(
+            MutateHosts<GroupAsset>(
                 volumeGroups,
                 (_, group) =>
                 {
@@ -1858,15 +1963,6 @@ namespace IndustrialPark.Randomizer
                         }
                     }
                     return removed;
-                },
-                (_, legacyGroup) =>
-                {
-                    var items = legacyGroup.Items.Select(v => (uint)v).ToList();
-                    if (!items.Remove(assetID))
-                        return false;
-
-                    legacyGroup.Items = items.Select(v => new AssetID(v)).ToArray();
-                    return true;
                 });
         }
 
@@ -1875,10 +1971,9 @@ namespace IndustrialPark.Randomizer
 
         private void SetTaskDynasForVil(uint vilAssetID)
         {
-            MutateHostById<VillainAsset, AssetVIL>(
+            MutateHostById<VillainAsset>(
                 vilAssetID,
-                vil => vil.TaskWidgetSecondId = vil.TaskWidgetPrimeId,
-                legacyVil => legacyVil.TaskBox2 = legacyVil.TaskBox1);
+                vil => vil.TaskWidgetSecondId = vil.TaskWidgetPrimeId);
         }
 
         private bool OpenTeleportBoxes()
@@ -1888,7 +1983,7 @@ namespace IndustrialPark.Randomizer
                 return false;
 
             var dispatcherHost = PlaceTemplateHost(AssetTemplate.Dispatcher, "IP_TELEBOX");
-            MutateHost<DispatcherAsset, AssetDPAT>(
+            MutateHost<DispatcherAsset>(
                 dispatcherHost,
                 dispatcher =>
                 {
@@ -1900,15 +1995,6 @@ namespace IndustrialPark.Randomizer
                             (ushort)EventBFBB.OpenTeleportBox,
                             box.AssetID));
                     }
-                },
-                legacyDispatcher =>
-                {
-                    legacyDispatcher.Links = teleportBoxes.Select(box => new LegacyLink(Game)
-                    {
-                        EventReceiveBFBB = EventBFBB.ScenePrepare,
-                        EventSendBFBB = EventBFBB.OpenTeleportBox,
-                        TargetAsset = box.AssetID
-                    }).ToArray();
                 });
 
             return true;
@@ -1924,7 +2010,7 @@ namespace IndustrialPark.Randomizer
             {
                 int characterIndex = i;
                 var timerHost = PlaceTemplateHost(AssetTemplate.Timer, "IP_RANDO_PLAYER_TIMR");
-                MutateHost<TimerAsset, AssetTIMR>(
+                MutateHost<TimerAsset>(
                     timerHost,
                     timer =>
                     {
@@ -1939,32 +2025,12 @@ namespace IndustrialPark.Randomizer
                             (ushort)EventBFBB.Expired,
                             (ushort)EventBFBB.Reset,
                             timerHost.AssetID));
-                    },
-                    legacyTimer =>
-                    {
-                        legacyTimer.Time = 0.1f;
-                        legacyTimer.Links =
-                        [
-                            new LegacyLink(Game)
-                            {
-                                FloatParameter1 = characterIndex,
-                                EventReceiveBFBB = EventBFBB.Expired,
-                                EventSendBFBB = EventBFBB.SwitchPlayerCharacter,
-                                TargetAsset = "SPONGEBOB"
-                            },
-                            new LegacyLink(Game)
-                            {
-                                EventReceiveBFBB = EventBFBB.Expired,
-                                EventSendBFBB = EventBFBB.Reset,
-                                TargetAsset = legacyTimer.assetID
-                            }
-                        ];
                     });
 
                 timerIds.Add(timerHost.AssetID);
             }
 
-            MutateHost<GroupAsset, AssetGRUP>(
+            MutateHost<GroupAsset>(
                 groupHost,
                 group =>
                 {
@@ -1977,20 +2043,6 @@ namespace IndustrialPark.Randomizer
                     group.Items.Clear();
                     foreach (var id in timerIds)
                         group.Items.Add(new AssetId(id));
-                },
-                legacyGroup =>
-                {
-                    legacyGroup.ReceiveEventDelegation = Delegation.RandomItem;
-                    legacyGroup.Links =
-                    [
-                        new LegacyLink(Game)
-                        {
-                            EventReceiveBFBB = EventBFBB.ScenePrepare,
-                            EventSendBFBB = EventBFBB.Run,
-                            TargetAsset = legacyGroup.assetID
-                        }
-                    ];
-                    legacyGroup.Items = timerIds.Select(id => new AssetID(id)).ToArray();
                 });
 
             return true;
@@ -2061,12 +2113,6 @@ namespace IndustrialPark.Randomizer
                 return true;
             }
 
-            if (host.TryGetLegacyAsset(out AssetVIL legacyVil))
-            {
-                npcType = legacyVil.NpcType_BFBB;
-                return true;
-            }
-
             npcType = default;
             return false;
         }
@@ -2076,12 +2122,6 @@ namespace IndustrialPark.Randomizer
             if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out VillainAsset vil))
             {
                 modelId = vil.Physical.ModelId.Value;
-                return true;
-            }
-
-            if (host.TryGetLegacyAsset(out AssetVIL legacyVil))
-            {
-                modelId = legacyVil.Model;
                 return true;
             }
 
@@ -2095,11 +2135,6 @@ namespace IndustrialPark.Randomizer
             {
                 vil.NpcModelId = new AssetId((uint)npcType);
                 vil.Physical.ModelId = new AssetId(modelId);
-            }
-            else if (host.TryGetLegacyAsset(out AssetVIL legacyVil))
-            {
-                legacyVil.NpcType_BFBB = npcType;
-                legacyVil.Model = modelId;
             }
         }
 
@@ -2183,10 +2218,6 @@ namespace IndustrialPark.Randomizer
                         vil.Links.RemoveAt(i);
                 }
             }
-            else if (vilHost.TryGetLegacyAsset(out AssetVIL legacyVil))
-            {
-                legacyVil.Links = legacyVil.Links.Where(l => !l.EventSendBFBB.Equals(EventBFBB.Connect_IOwnYou)).ToArray();
-            }
         }
 
         private void CreateKids(AssetHost vilHost)
@@ -2225,33 +2256,6 @@ namespace IndustrialPark.Randomizer
                 vil.Links.Clear();
                 foreach (var link in newLinks)
                     vil.Links.Add(link);
-            }
-            else if (vilHost.TryGetLegacyAsset(out AssetVIL legacyVil))
-            {
-                var newLinks = new List<LegacyLink>();
-                foreach (var childId in childIds)
-                {
-                    newLinks.Add(new LegacyLink(Game)
-                    {
-                        TargetAsset = childId,
-                        EventReceiveBFBB = EventBFBB.ScenePrepare,
-                        EventSendBFBB = EventBFBB.Connect_IOwnYou
-                    });
-                    newLinks.Add(new LegacyLink(Game)
-                    {
-                        TargetAsset = childId,
-                        EventReceiveBFBB = EventBFBB.NPCSetActiveOff,
-                        EventSendBFBB = EventBFBB.NPCSetActiveOff
-                    });
-                    newLinks.Add(new LegacyLink(Game)
-                    {
-                        TargetAsset = childId,
-                        EventReceiveBFBB = EventBFBB.NPCSetActiveOn,
-                        EventSendBFBB = EventBFBB.NPCSetActiveOn
-                    });
-                }
-                newLinks.AddRange(legacyVil.Links);
-                legacyVil.Links = newLinks.ToArray();
             }
         }
 
@@ -2431,7 +2435,7 @@ namespace IndustrialPark.Randomizer
                             }
                         });
 
-                    MutateHostById<ScriptAsset, AssetSCRP>(
+                    MutateHostById<ScriptAsset>(
                         BKDRHash.Calculate("BOSS_DEATH_HAVE_TOKEN_SCRIPT"),
                         script =>
                         {
@@ -2440,20 +2444,10 @@ namespace IndustrialPark.Randomizer
                                 script.Events[0].ParamEvent = (uint)EventTSSM.Run;
                                 script.Events[0].WidgetId = new AssetId(frenchNarrId);
                             }
-                        },
-                        legacyScrp =>
-                        {
-                            var timedLinks = legacyScrp.TimedLinks;
-                            if (timedLinks.Length > 0)
-                            {
-                                timedLinks[0].EventSendTSSM = EventTSSM.Run;
-                                timedLinks[0].TargetAsset = "FRENCH_NARR2PORTAL_SCRIPT";
-                                legacyScrp.TimedLinks = timedLinks;
-                            }
                         });
 
                     uint frogFishId = BKDRHash.Calculate("FROG_FISH_NME");
-                    MutateHostById<DispatcherAsset, AssetDPAT>(
+                    MutateHostById<DispatcherAsset>(
                         BKDRHash.Calculate("CIN_PLAY_DISP"),
                         dpat =>
                         {
@@ -2461,16 +2455,6 @@ namespace IndustrialPark.Randomizer
                             {
                                 dpat.Links[0].DestinationEvent = (short)EventTSSM.BossStageSet;
                                 dpat.Links[0].DestinationAssetId = new AssetId(frogFishId);
-                            }
-                        },
-                        legacyDpat =>
-                        {
-                            var links = legacyDpat.Links;
-                            if (links.Length > 0)
-                            {
-                                links[0].EventSendTSSM = EventTSSM.BossStageSet;
-                                links[0].TargetAsset = "FROG_FISH_NME";
-                                legacyDpat.Links = links;
                             }
                         });
 
@@ -2483,21 +2467,12 @@ namespace IndustrialPark.Randomizer
                     if (ContainsAsset(introDispId))
                         RemoveAsset(introDispId);
 
-                    MutateHostById<ScriptAsset, AssetSCRP>(
+                    MutateHostById<ScriptAsset>(
                         BKDRHash.Calculate("PRE_END_CUTSCENE_SCRIPT"),
                         script =>
                         {
                             if (script.Events.Count > 6)
                                 script.Events[6].ParamEvent = (uint)EventTSSM.Done;
-                        },
-                        legacyScrp =>
-                        {
-                            var timedLinks = legacyScrp.TimedLinks;
-                            if (timedLinks.Length > 6)
-                            {
-                                timedLinks[6].EventSendTSSM = EventTSSM.Done;
-                                legacyScrp.TimedLinks = timedLinks;
-                            }
                         });
 
                     return true;
@@ -2582,12 +2557,6 @@ namespace IndustrialPark.Randomizer
             if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out TeleportDynamicAsset tele))
             {
                 markerId = tele.MarkerId.Value;
-                return true;
-            }
-
-            if (host.TryGetLegacyAsset(out DynaGObjectTeleport legacyTele))
-            {
-                markerId = legacyTele.Marker;
                 return true;
             }
 
@@ -2685,7 +2654,7 @@ namespace IndustrialPark.Randomizer
                 return false;
 
             var spatulaHost = PlaceTemplateHost(AssetTemplate.Spatula, "SPATULA_EXTRA_FIX", new Vector3(8.774022f, 5.877692f, -23.492590f));
-            MutateHost<PickupAsset, AssetPKUP>(
+            MutateHost<PickupAsset>(
                 spatulaHost,
                 spatula =>
                 {
@@ -2694,18 +2663,6 @@ namespace IndustrialPark.Randomizer
                         (ushort)EventBFBB.Pickup,
                         (ushort)EventBFBB.Count2,
                         0x5F45B82Au));
-                },
-                legacySpatula =>
-                {
-                    legacySpatula.Links =
-                    [
-                        new LegacyLink(Game)
-                        {
-                            EventReceiveBFBB = EventBFBB.Pickup,
-                            EventSendBFBB = EventBFBB.Count2,
-                            TargetAsset = 0x5F45B82Au
-                        }
-                    ];
                 });
 
             MutateHostById<EvilBaseAsset, LegacyBaseAsset>(
@@ -2713,10 +2670,9 @@ namespace IndustrialPark.Randomizer
                 talkbox => talkbox.Links.Clear(),
                 legacyTalkbox => legacyTalkbox.Links = []);
 
-            MutateHostById<TextAsset, AssetTEXT>(
+            MutateHostById<TextAsset>(
                 BKDRHash.Calculate("exit_hb05_text"),
-                text => text.Text = "You have been forbidden from entering this level :3.",
-                legacyText => legacyText.Text = "You have been forbidden from entering this level :3.");
+                text => text.Text = "You have been forbidden from entering this level :3.");
 
             return true;
         }
@@ -2729,24 +2685,22 @@ namespace IndustrialPark.Randomizer
                 {
                     uint dpatId = BKDRHash.Calculate("BOSS3_OPEN_DISP");
                     if (TryGetHost(dpatId, out var dpatHost) &&
-                        (dpatHost.TryGetEvilHopAsset<DispatcherAsset>(out _) || dpatHost.TryGetLegacyAsset<AssetDPAT>(out _)))
+                        dpatHost.TryGetEvilHopAsset<DispatcherAsset>(out _))
                     {
-                        MutateHost<DispatcherAsset, AssetDPAT>(
+                        MutateHost<DispatcherAsset>(
                             dpatHost,
-                            dpat => dpat.IsEnabled = false,
-                            legacyDpat => legacyDpat.EnabledOnStart = false);
+                            dpat => dpat.IsEnabled = false);
 
                         var timerHost = PlaceTemplateHost(AssetTemplate.Timer);
-                        MutateHost<TimerAsset, AssetTIMR>(
+                        MutateHost<TimerAsset>(
                             timerHost,
-                            t => t.Seconds = 1f,
-                            lt => lt.Time = 1f);
+                            t => t.Seconds = 1f);
 
                         uint bossId = BKDRHash.Calculate("BOSS_NPC");
                         if (TryGetHost(bossId, out var bossHost) &&
-                            (bossHost.TryGetEvilHopAsset<VillainAsset>(out _) || bossHost.TryGetLegacyAsset<AssetVIL>(out _)))
+                            bossHost.TryGetEvilHopAsset<VillainAsset>(out _))
                         {
-                            MutateHost<VillainAsset, AssetVIL>(
+                            MutateHost<VillainAsset>(
                                 bossHost,
                                 vil =>
                                 {
@@ -2758,27 +2712,13 @@ namespace IndustrialPark.Randomizer
                                             link.DestinationEvent = (short)EventBFBB.Run;
                                         }
                                     }
-                                },
-                                legacyVil =>
-                                {
-                                    var links = legacyVil.Links;
-                                    for (int i = 0; i < links.Length; i++)
-                                    {
-                                        if (links[i].EventSendBFBB == EventBFBB.Preload)
-                                        {
-                                            links[i].TargetAsset = timerHost.AssetID;
-                                            links[i].EventSendBFBB = EventBFBB.Run;
-                                        }
-                                    }
-                                    legacyVil.Links = links;
                                 });
 
                             uint transCutId = BKDRHash.Calculate("BOSS3_TRANSITION_CSNMANAGER");
                             if (TryGetHost(transCutId, out var cutHost) &&
-                                TryGetHostLinksAsEvil(cutHost, out var evilCutLinks) &&
-                                TryGetHostLinksAsLegacy(cutHost, out var legacyCutLinks))
+                                TryGetHostLinksAsEvil(cutHost, out var evilCutLinks))
                             {
-                                MutateHost<TimerAsset, AssetTIMR>(
+                                MutateHost<TimerAsset>(
                                     timerHost,
                                     timer =>
                                     {
@@ -2792,18 +2732,6 @@ namespace IndustrialPark.Randomizer
                                                 remapped.SourceEvent = (short)EventBFBB.Expired;
                                             timer.Links.Add(remapped);
                                         }
-                                    },
-                                    legacyTimer =>
-                                    {
-                                        var cutLinks = legacyCutLinks.Select(l => l.Clone()).ToArray();
-                                        for (int i = 0; i < cutLinks.Length; i++)
-                                        {
-                                            if (cutLinks[i].EventReceiveBFBB == EventBFBB.Play)
-                                                cutLinks[i].EventReceiveBFBB = EventBFBB.Run;
-                                            else if (cutLinks[i].EventReceiveBFBB == EventBFBB.Done)
-                                                cutLinks[i].EventReceiveBFBB = EventBFBB.Expired;
-                                        }
-                                        legacyTimer.Links = cutLinks;
                                     });
                             }
                         }
@@ -2817,14 +2745,13 @@ namespace IndustrialPark.Randomizer
                 {
                     uint cutTimerId = BKDRHash.Calculate("CUTSCN_TIMER");
                     if (TryGetHost(cutTimerId, out var cutTimerHost) &&
-                        (cutTimerHost.TryGetEvilHopAsset<TimerAsset>(out _) || cutTimerHost.TryGetLegacyAsset<AssetTIMR>(out _)))
+                        cutTimerHost.TryGetEvilHopAsset<TimerAsset>(out _))
                     {
                         uint cutId = BKDRHash.Calculate("WIN_GAME_CTSNMANAGER");
                         if (TryGetHost(cutId, out var cutHost) &&
-                            TryGetHostLinksAsEvil(cutHost, out var evilCutLinks) &&
-                            TryGetHostLinksAsLegacy(cutHost, out var legacyCutLinks))
+                            TryGetHostLinksAsEvil(cutHost, out var evilCutLinks))
                         {
-                            MutateHost<TimerAsset, AssetTIMR>(
+                            MutateHost<TimerAsset>(
                                 cutTimerHost,
                                 timer =>
                                 {
@@ -2840,23 +2767,6 @@ namespace IndustrialPark.Randomizer
                                         else if (timer.Links[i].SourceEvent == (short)EventBFBB.Done)
                                             timer.Links[i].SourceEvent = (short)EventBFBB.Expired;
                                     }
-                                },
-                                legacyTimer =>
-                                {
-                                    var links = legacyTimer.Links.ToList();
-                                    links.AddRange(legacyCutLinks.Select(l => l.Clone()));
-
-                                    for (int i = 0; i < links.Count; i++)
-                                    {
-                                        if (links[i].EventSendBFBB == EventBFBB.Preload)
-                                            links.RemoveAt(i--);
-                                        else if (links[i].EventReceiveBFBB == EventBFBB.Play)
-                                            links[i].EventReceiveBFBB = EventBFBB.Run;
-                                        else if (links[i].EventReceiveBFBB == EventBFBB.Done)
-                                            links[i].EventReceiveBFBB = EventBFBB.Expired;
-                                    }
-
-                                    legacyTimer.Links = links.ToArray();
                                 });
                         }
 
@@ -2937,7 +2847,7 @@ namespace IndustrialPark.Randomizer
 
                 int trackIndex = i;
                 var timerHost = PlaceTemplateHost(AssetTemplate.Timer, "IP_RANDO_TIMR");
-                MutateHost<TimerAsset, AssetTIMR>(
+                MutateHost<TimerAsset>(
                     timerHost,
                     timer =>
                     {
@@ -2952,32 +2862,12 @@ namespace IndustrialPark.Randomizer
                             (ushort)EventBFBB.Expired,
                             (ushort)EventBFBB.Reset,
                             timerHost.AssetID));
-                    },
-                    legacyTimer =>
-                    {
-                        legacyTimer.Time = 0.1f;
-                        legacyTimer.Links =
-                        [
-                            new LegacyLink(Game)
-                            {
-                                FloatParameter1 = trackIndex,
-                                EventReceiveBFBB = EventBFBB.Expired,
-                                EventSendBFBB = EventBFBB.PlayMusic,
-                                TargetAsset = dpatHost.AssetID
-                            },
-                            new LegacyLink(Game)
-                            {
-                                EventReceiveBFBB = EventBFBB.Expired,
-                                EventSendBFBB = EventBFBB.Reset,
-                                TargetAsset = legacyTimer.assetID
-                            }
-                        ];
                     });
 
                 timerIds.Add(timerHost.AssetID);
             }
 
-            MutateHost<GroupAsset, AssetGRUP>(
+            MutateHost<GroupAsset>(
                 groupHost,
                 group =>
                 {
@@ -2990,20 +2880,6 @@ namespace IndustrialPark.Randomizer
                     group.Items.Clear();
                     foreach (var id in timerIds)
                         group.Items.Add(new AssetId(id));
-                },
-                legacyGroup =>
-                {
-                    legacyGroup.ReceiveEventDelegation = Delegation.RandomItem;
-                    legacyGroup.Links =
-                    [
-                        new LegacyLink(Game)
-                        {
-                            EventReceiveBFBB = EventBFBB.ScenePrepare,
-                            EventSendBFBB = EventBFBB.Run,
-                            TargetAsset = legacyGroup.assetID
-                        }
-                    ];
-                    legacyGroup.Items = timerIds.Select(id => new AssetID(id)).ToArray();
                 });
 
             return true;
@@ -3023,60 +2899,34 @@ namespace IndustrialPark.Randomizer
                     // Downtown
                     {
                         uint spatMechAssetID = BKDRHash.Calculate("SPATULA_BB_MECH_01");
-                        MutateHostById<PlatformAsset, AssetPLAT>(
+                        MutateHostById<PlatformAsset>(
                             spatMechAssetID,
-                            plat => plat.Position = new Vector3(87.315510f, plat.Position.Y, 10.411270f),
-                            legacyPlat =>
-                            {
-                                legacyPlat.PositionX = 87.315510f;
-                                legacyPlat.PositionZ = 10.411270f;
-                            });
+                            plat => plat.Position = new Vector3(87.315510f, plat.Position.Y, 10.411270f));
 
                         var platAssetIDs = new List<uint>();
 
                         uint numRightAssetID = BKDRHash.Calculate("NUMBER_5_BB_MECH_01");
                         if (TryGetHost(numRightAssetID, out var numRightHost))
                         {
-                            MutateHost<PlatformAsset, AssetPLAT>(
+                            MutateHost<PlatformAsset>(
                                 numRightHost,
-                                plat => plat.Position = new Vector3(87.481760f, plat.Position.Y, 9.643267f),
-                                legacyPlat =>
-                                {
-                                    legacyPlat.PositionX = 87.481760f;
-                                    legacyPlat.PositionZ = 9.643267f;
-                                });
+                                plat => plat.Position = new Vector3(87.481760f, plat.Position.Y, 9.643267f));
 
                             var plat2Host = DuplicateHost(numRightHost);
-                            MutateHost<PlatformAsset, AssetPLAT>(
+                            MutateHost<PlatformAsset>(
                                 plat2Host,
-                                plat2 => plat2.Position = new Vector3(87.692600f, plat2.Position.Y, 8.692189f),
-                                legacyPlat2 =>
-                                {
-                                    legacyPlat2.PositionX = 87.692600f;
-                                    legacyPlat2.PositionZ = 8.692189f;
-                                });
+                                plat2 => plat2.Position = new Vector3(87.692600f, plat2.Position.Y, 8.692189f));
 
                             platAssetIDs.Add(numRightAssetID);
                             platAssetIDs.Add(plat2Host.AssetID);
 
-                            MutateHost<PlatformAsset, AssetPLAT>(
+                            MutateHost<PlatformAsset>(
                                 numRightHost,
                                 plat => plat.Links.Add(CreateEvilLink(
                                     (ushort)EventBFBB.Invisible,
                                     (ushort)EventBFBB.Invisible,
                                     plat2Host.AssetID,
-                                    77f)),
-                                legacyPlat => legacyPlat.Links =
-                                [
-                                    .. legacyPlat.Links,
-                                    new LegacyLink(Game)
-                                    {
-                                        EventReceiveBFBB = EventBFBB.Invisible,
-                                        EventSendBFBB = EventBFBB.Invisible,
-                                        TargetAsset = plat2Host.AssetID,
-                                        FloatParameter1 = 77
-                                    }
-                                ]);
+                                    77f)));
                         }
 
                         int value = random.Next(settings.spatReqMin, settings.spatReqMax + 1);
@@ -3181,10 +3031,9 @@ namespace IndustrialPark.Randomizer
 
         private void RotatePlatformYaw180(uint assetId)
         {
-            MutateHostById<PlatformAsset, AssetPLAT>(
+            MutateHostById<PlatformAsset>(
                 assetId,
-                plat => plat.Angle = new Vector3(plat.Angle.X + MathF.PI, plat.Angle.Y, plat.Angle.Z),
-                legacyPlat => legacyPlat.Yaw += 180f);
+                plat => plat.Angle = new Vector3(plat.Angle.X + MathF.PI, plat.Angle.Y, plat.Angle.Z));
         }
 
         private bool ShuffleShinyGates(RandomizerSettings settings, out bool needToAddNumbers)
@@ -3452,7 +3301,7 @@ namespace IndustrialPark.Randomizer
             if (!TryGetHost(assetID, out var host))
                 return;
 
-            TryMutateHost<TextAsset, AssetTEXT>(
+            TryMutateHost<TextAsset>(
                 host,
                 text =>
                 {
@@ -3460,22 +3309,14 @@ namespace IndustrialPark.Randomizer
                         return false;
                     text.Text = text.Text.Replace(originalText, newText);
                     return true;
-                },
-                legacyText =>
-                {
-                    if (legacyText.Text == null || !legacyText.Text.Contains(originalText))
-                        return false;
-                    legacyText.Text = legacyText.Text.Replace(originalText, newText);
-                    return true;
                 });
         }
 
         private void SetCondEvaluationAmount(int shinyAmount, uint assetID)
         {
-            MutateHostById<ConditionalAsset, AssetCOND>(
+            MutateHostById<ConditionalAsset>(
                 assetID,
-                cond => cond.EvaluationAmount = unchecked((uint)shinyAmount),
-                legacyCond => legacyCond.EvaluationAmount = shinyAmount);
+                cond => cond.EvaluationAmount = unchecked((uint)shinyAmount));
         }
 
         private void SetGiveShinyObjects(int shinyAmount, uint assetID)
@@ -3542,11 +3383,6 @@ namespace IndustrialPark.Randomizer
                 {
                     foreach (var entry in pickTable.Entries)
                         pickEntries[entry.PickupHash] = entry.ModelId.Value;
-                }
-                else if (host.TryGetLegacyAsset(out AssetPICK legacyPick))
-                {
-                    foreach (var entry in legacyPick.Entries)
-                        pickEntries[entry.PickupHash] = entry.Model;
                 }
             }
         }
@@ -3682,53 +3518,34 @@ namespace IndustrialPark.Randomizer
                     case "h001":
                     {
                         var condVar = GetConditionalVariableScooby(selectedRef);
-                        MutateHostById<ConditionalAsset, AssetCOND>(
+                        MutateHostById<ConditionalAsset>(
                             BKDRHash.Calculate("CHECK SHOVEL CONDITIONAL"),
-                            cond => cond.Variable = (ConditionalAsset.VariableKind)(uint)condVar,
-                            legacyCond => legacyCond.Conditional_Scooby = condVar);
+                            cond => cond.Variable = (ConditionalAsset.VariableKind)(uint)condVar);
                         break;
                     }
                     case "e002":
                     {
-                        MutateHostById<PlatformAsset, AssetPLAT>(
+                        MutateHostById<PlatformAsset>(
                             0x5E356230u,
                             plat =>
                             {
                                 plat.Physical.ModelId = new AssetId(modelAssetId);
                                 plat.Scale = new Vector3(targetScale, targetScale, targetScale);
-                            },
-                            legacyPlat =>
-                            {
-                                legacyPlat.Model = modelAssetId;
-                                legacyPlat.ScaleX = targetScale;
-                                legacyPlat.ScaleY = targetScale;
-                                legacyPlat.ScaleZ = targetScale;
                             });
 
-                        MutateHostById<CounterAsset, AssetCNTR>(
+                        MutateHostById<CounterAsset>(
                             BKDRHash.Calculate("GROUNDSGONE COUNTER"),
-                            cntr => cntr.Links.Clear(),
-                            legacyCntr => legacyCntr.Links = []);
+                            cntr => cntr.Links.Clear());
                         break;
                     }
                     case "e007":
                     {
-                        MutateHostById<TriggerAsset, AssetTRIG>(
+                        MutateHostById<TriggerAsset>(
                             0xF5024627u,
                             trig => trig.Links.Add(CreateEvilLink(
                                 (ushort)EventScooby.ScenePrepare,
                                 (ushort)EventScooby.EnterPlayer,
-                                0xF5024627u)),
-                            legacyTrig => legacyTrig.Links =
-                            [
-                                .. legacyTrig.Links,
-                                new LegacyLink(GameVersion.N100F)
-                                {
-                                    EventReceiveScooby = EventScooby.ScenePrepare,
-                                    EventSendScooby = EventScooby.EnterPlayer,
-                                    TargetAsset = legacyTrig.assetID
-                                }
-                            ]);
+                                0xF5024627u)));
                         break;
                     }
                 }
@@ -3752,7 +3569,7 @@ namespace IndustrialPark.Randomizer
                     }
 
                     var platHost = PlaceTemplateHost(AssetTemplate.Platform, position: position);
-                    MutateHost<PlatformAsset, AssetPLAT>(
+                    MutateHost<PlatformAsset>(
                         platHost,
                         plat =>
                         {
@@ -3771,25 +3588,6 @@ namespace IndustrialPark.Randomizer
                             };
                             plat.Scale = new Vector3(targetScale, targetScale, targetScale);
                             plat.IsPersistent = true;
-                        },
-                        legacyPlat =>
-                        {
-                            legacyPlat.Model = modelAssetId;
-                            legacyPlat.ColorAlpha = 0.8f;
-                            legacyPlat.SolidityFlags.FlagValueByte = 3;
-                            legacyPlat.PlatformFlags.FlagValueShort = 0;
-                            legacyPlat.Motion = new Motion_Mechanism(GameVersion.N100F)
-                            {
-                                MovementType = EMovementType.Rotate,
-                                RotateAxis = Axis.Y,
-                                RotateDistance = 360f,
-                                RotateTime = 5f
-                            };
-                            legacyPlat.Motion.MotionFlags.FlagValueShort = 0;
-                            legacyPlat.ScaleX = targetScale;
-                            legacyPlat.ScaleY = targetScale;
-                            legacyPlat.ScaleZ = targetScale;
-                            legacyPlat.StateIsPersistent = true;
                         });
 
                     MutateHost<PickupAsset, AssetPKUP>(
@@ -3847,22 +3645,12 @@ namespace IndustrialPark.Randomizer
 
             uint wineButtonId = BKDRHash.Calculate("WINEBUTTON0");
             var host = GetAssetHost(0xCC43FFE8u);
-            MutateHost<HangableAsset, AssetHANG>(
+            MutateHost<HangableAsset>(
                 host,
                 chain => chain.Links.Add(CreateEvilLink(
                     (ushort)EventScooby.Mount,
                     (ushort)EventScooby.ButtonPress,
-                    wineButtonId)),
-                legacyChain => legacyChain.Links =
-                [
-                    .. legacyChain.Links,
-                    new LegacyLink(GameVersion.N100F)
-                    {
-                        EventReceiveScooby = EventScooby.Mount,
-                        EventSendScooby = EventScooby.ButtonPress,
-                        TargetAsset = wineButtonId
-                    }
-                ]);
+                    wineButtonId)));
 
             return true;
         }
@@ -3873,10 +3661,9 @@ namespace IndustrialPark.Randomizer
                 return false;
 
             var host = GetAssetHost(0xC91CA497u);
-            MutateHost<TriggerAsset, AssetTRIG>(
+            MutateHost<TriggerAsset>(
                 host,
-                trig => trig.IsEnabled = true,
-                legacyTrig => legacyTrig.EnabledOnStart = true);
+                trig => trig.IsEnabled = true);
 
             return true;
         }
@@ -3887,10 +3674,9 @@ namespace IndustrialPark.Randomizer
                 return false;
 
             var host = GetAssetHost(BKDRHash.Calculate("DECK_OF_SHIP"));
-            MutateHost<SurfaceAsset, AssetSURF>(
+            MutateHost<SurfaceAsset>(
                 host,
-                surf => surf.PhysFlags = (SurfaceAsset.PhysicsBehavior)3,
-                legacySurf => legacySurf.PhysicsFlags.FlagValueByte = 3);
+                surf => surf.PhysFlags = (SurfaceAsset.PhysicsBehavior)3);
 
             return true;
         }
@@ -3905,15 +3691,9 @@ namespace IndustrialPark.Randomizer
 
             if (TryGetPositionableHostPosition(markerHost, out var markerPos))
             {
-                MutateHost<PlayerAsset, AssetPLYR>(
+                MutateHost<PlayerAsset>(
                     playerHost,
-                    player => player.Position = markerPos,
-                    legacyPlayer =>
-                    {
-                        legacyPlayer.PositionX = markerPos.X;
-                        legacyPlayer.PositionY = markerPos.Y;
-                        legacyPlayer.PositionZ = markerPos.Z;
-                    });
+                    player => player.Position = markerPos);
             }
 
             return true;
@@ -3927,13 +3707,12 @@ namespace IndustrialPark.Randomizer
             ProgImportHip("Pickups", "warp_gate.hip");
 
             var warpGateHost = PlaceTemplateHost(AssetTemplate.Warp_Gate, position: new Vector3(1.75f, 1.38f, 11.0f));
-            MutateHost<PickupAsset, AssetPKUP>(
+            MutateHost<PickupAsset>(
                 warpGateHost,
-                wg => wg.EntityFlags = EntityFlags.None,
-                legacyWg => legacyWg.VisibilityFlags.FlagValueByte = 0);
+                wg => wg.EntityFlags = EntityFlags.None);
 
             var noHelmetHost = PlaceTemplateHost(AssetTemplate.Conditional, "NoHelmetCond");
-            MutateHost<ConditionalAsset, AssetCOND>(
+            MutateHost<ConditionalAsset>(
                 noHelmetHost,
                 cond =>
                 {
@@ -3945,25 +3724,10 @@ namespace IndustrialPark.Randomizer
                         (ushort)EventScooby.True,
                         (ushort)EventScooby.Visible,
                         warpGateHost.AssetID));
-                },
-                legacyCond =>
-                {
-                    legacyCond.Conditional_Scooby = ConditionalVariableScooby.FootballHelmet;
-                    legacyCond.Operation = ConditionalOperation.EQUAL_TO;
-                    legacyCond.EvaluationAmount = 0;
-                    legacyCond.Links =
-                    [
-                        new LegacyLink(GameVersion.N100F)
-                        {
-                            EventReceiveScooby = EventScooby.True,
-                            EventSendScooby = EventScooby.Visible,
-                            TargetAsset = warpGateHost.AssetID
-                        }
-                    ];
                 });
 
             var noSmashHost = PlaceTemplateHost(AssetTemplate.Conditional, "NoSmashCond");
-            MutateHost<ConditionalAsset, AssetCOND>(
+            MutateHost<ConditionalAsset>(
                 noSmashHost,
                 cond =>
                 {
@@ -3979,27 +3743,6 @@ namespace IndustrialPark.Randomizer
                         (ushort)EventScooby.True,
                         (ushort)EventScooby.Evaluate,
                         noHelmetHost.AssetID));
-                },
-                legacyCond =>
-                {
-                    legacyCond.Conditional_Scooby = ConditionalVariableScooby.LightningBolt;
-                    legacyCond.Operation = ConditionalOperation.EQUAL_TO;
-                    legacyCond.EvaluationAmount = 0;
-                    legacyCond.Links =
-                    [
-                        new LegacyLink(GameVersion.N100F)
-                        {
-                            EventReceiveScooby = EventScooby.ScenePrepare,
-                            EventSendScooby = EventScooby.Evaluate,
-                            TargetAsset = noSmashHost.AssetID
-                        },
-                        new LegacyLink(GameVersion.N100F)
-                        {
-                            EventReceiveScooby = EventScooby.True,
-                            EventSendScooby = EventScooby.Evaluate,
-                            TargetAsset = noHelmetHost.AssetID
-                        }
-                    ];
                 });
         }
 
@@ -4072,7 +3815,11 @@ namespace IndustrialPark.Randomizer
                 }
                 else
                 {
-                    result |= RandomizeSoundInfoLegacyFallback(host, mixTypes, scoobyBoot, limited);
+                    if (RandomizeSoundInfoLegacyFallback(host, mixTypes, scoobyBoot, limited, modifiedHosts))
+                    {
+                        result = true;
+                        modifiedHosts.Add(host);
+                    }
                 }
             }
 
@@ -4294,7 +4041,12 @@ namespace IndustrialPark.Randomizer
             return true;
         }
 
-        private bool RandomizeSoundInfoLegacyFallback(AssetHost host, bool mixTypes, bool scoobyBoot, bool limited)
+        internal bool RandomizeSoundInfoLegacyFallback(
+            AssetHost host,
+            bool mixTypes,
+            bool scoobyBoot,
+            bool limited,
+            List<AssetHost> modifiedHosts)
         {
             if (host.LegacyAsset is AssetSNDI_GCN_V2 sndi2)
             {
@@ -4328,7 +4080,231 @@ namespace IndustrialPark.Randomizer
                 return true;
             }
 
+            if (host.LegacyAsset is AssetSNDI_GCN_V1 sndi1)
+            {
+                return RandomizeLegacySoundEntries(
+                    sndi1.Entries_SND ?? [],
+                    sndi1.Entries_SNDS ?? [],
+                    e => (uint)e.Sound,
+                    (e, id) => e.Sound = id,
+                    mixTypes,
+                    scoobyBoot,
+                    limited,
+                    modifiedHosts);
+            }
+
+            if (host.LegacyAsset is AssetSNDI_PS2 sndiPs2)
+            {
+                return RandomizeLegacySoundEntries(
+                    sndiPs2.Entries_SND ?? [],
+                    sndiPs2.Entries_SNDS ?? [],
+                    e => (uint)e.SoundAssetID,
+                    (e, id) => e.SoundAssetID = id,
+                    mixTypes,
+                    scoobyBoot,
+                    limited,
+                    modifiedHosts);
+            }
+
+            if (host.LegacyAsset is AssetSNDI_XBOX sndiXbox)
+            {
+                return RandomizeLegacySoundEntries(
+                    sndiXbox.Entries_SND ?? [],
+                    sndiXbox.Entries_SNDS ?? [],
+                    e => (uint)e.Sound,
+                    (e, id) => e.Sound = id,
+                    mixTypes,
+                    scoobyBoot,
+                    limited,
+                    modifiedHosts);
+            }
+
             return false;
+        }
+
+        private bool RandomizeLegacySoundEntries<TEntry>(
+            TEntry[] effects,
+            TEntry[] streams,
+            Func<TEntry, uint> getId,
+            Action<TEntry, uint> setId,
+            bool mixTypes,
+            bool scoobyBoot,
+            bool limited,
+            List<AssetHost> modifiedHosts)
+        {
+            var soundHostsById = new Dictionary<uint, AssetHost>();
+
+            AssetHost ResolveSoundHost(uint soundAssetId)
+            {
+                if (!soundHostsById.TryGetValue(soundAssetId, out var soundHost))
+                {
+                    soundHost = GetAssetHost(soundAssetId);
+                    soundHostsById[soundAssetId] = soundHost;
+                }
+                return soundHost;
+            }
+
+            byte[] ReadSoundPayload(uint soundAssetId)
+            {
+                var soundHost = ResolveSoundHost(soundAssetId);
+                return TryGetPayloadData(soundHost, out var data) ? data : [];
+            }
+
+            void WriteSoundPayload(uint soundAssetId, byte[] data)
+            {
+                var soundHost = ResolveSoundHost(soundAssetId);
+                SetPayloadData(soundHost, data);
+                if (!modifiedHosts.Contains(soundHost))
+                    modifiedHosts.Add(soundHost);
+            }
+
+            if (scoobyBoot)
+            {
+                var pool = new List<(TEntry Entry, byte[] Data)>();
+                var targets = new List<(int Index, uint OriginalId)>();
+
+                for (int i = 0; i < streams.Length; i++)
+                {
+                    uint soundId = getId(streams[i]);
+                    var soundHost = ResolveSoundHost(soundId);
+                    if (!soundHost.AssetName.Contains("thera"))
+                    {
+                        pool.Add((streams[i], ReadSoundPayload(soundId)));
+                        targets.Add((i, soundId));
+                    }
+                }
+
+                foreach (var (i, originalId) in targets)
+                {
+                    int index = random.Next(0, pool.Count);
+                    var (pickedEntry, pickedData) = pool[index];
+                    pool.RemoveAt(index);
+
+                    setId(pickedEntry, originalId);
+                    streams[i] = pickedEntry;
+                    WriteSoundPayload(originalId, pickedData);
+                }
+            }
+            else if (mixTypes)
+            {
+                var pool = new List<(TEntry Entry, byte[] Data)>(effects.Length + streams.Length);
+                var originalEffectIds = new uint[effects.Length];
+                var originalStreamIds = new uint[streams.Length];
+
+                for (int i = 0; i < effects.Length; i++)
+                {
+                    uint id = getId(effects[i]);
+                    originalEffectIds[i] = id;
+                    pool.Add((effects[i], ReadSoundPayload(id)));
+                }
+
+                for (int i = 0; i < streams.Length; i++)
+                {
+                    uint id = getId(streams[i]);
+                    originalStreamIds[i] = id;
+                    pool.Add((streams[i], ReadSoundPayload(id)));
+                }
+
+                for (int i = 0; i < originalEffectIds.Length; i++)
+                {
+                    uint originalId = originalEffectIds[i];
+                    int index = random.Next(0, pool.Count);
+                    var (pickedEntry, pickedData) = pool[index];
+                    pool.RemoveAt(index);
+
+                    setId(pickedEntry, originalId);
+                    effects[i] = pickedEntry;
+                    WriteSoundPayload(originalId, pickedData);
+                }
+
+                if (Platform != Platform.PlayStation2)
+                {
+                    for (int i = 0; i < originalStreamIds.Length; i++)
+                    {
+                        uint originalId = originalStreamIds[i];
+                        int index = random.Next(0, pool.Count);
+                        var (pickedEntry, pickedData) = pool[index];
+                        pool.RemoveAt(index);
+
+                        setId(pickedEntry, originalId);
+                        streams[i] = pickedEntry;
+                        WriteSoundPayload(originalId, pickedData);
+                    }
+                }
+            }
+            else
+            {
+                var effectPool = new List<(TEntry Entry, byte[] Data)>();
+                var effectTargets = new List<(int Index, uint OriginalId)>();
+
+                if (limited)
+                {
+                    foreach (string soundName in GetLimitedSoundRandomizerNamesBfbb(LevelName))
+                    {
+                        uint targetId = new AssetID(soundName);
+                        int idx = -1;
+                        for (int j = 0; j < effects.Length; j++)
+                        {
+                            if (getId(effects[j]) == targetId)
+                            {
+                                idx = j;
+                                break;
+                            }
+                        }
+                        if (idx >= 0)
+                        {
+                            effectPool.Add((effects[idx], ReadSoundPayload(targetId)));
+                            effectTargets.Add((idx, targetId));
+                        }
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < effects.Length; i++)
+                    {
+                        uint id = getId(effects[i]);
+                        effectPool.Add((effects[i], ReadSoundPayload(id)));
+                        effectTargets.Add((i, id));
+                    }
+                }
+
+                foreach (var (i, originalId) in effectTargets)
+                {
+                    int index = random.Next(0, effectPool.Count);
+                    var (pickedEntry, pickedData) = effectPool[index];
+                    effectPool.RemoveAt(index);
+
+                    setId(pickedEntry, originalId);
+                    effects[i] = pickedEntry;
+                    WriteSoundPayload(originalId, pickedData);
+                }
+
+                if (!limited)
+                {
+                    var streamPool = new List<(TEntry Entry, byte[] Data)>(streams.Length);
+                    var originalStreamIds = new uint[streams.Length];
+                    for (int i = 0; i < streams.Length; i++)
+                    {
+                        uint id = getId(streams[i]);
+                        originalStreamIds[i] = id;
+                        streamPool.Add((streams[i], ReadSoundPayload(id)));
+                    }
+
+                    for (int i = 0; i < originalStreamIds.Length; i++)
+                    {
+                        uint originalId = originalStreamIds[i];
+                        int index = random.Next(0, streamPool.Count);
+                        var (pickedEntry, pickedData) = streamPool[index];
+                        streamPool.RemoveAt(index);
+
+                        setId(pickedEntry, originalId);
+                        streams[i] = pickedEntry;
+                        WriteSoundPayload(originalId, pickedData);
+                    }
+                }
+            }
+
+            return true;
         }
 
         private bool MakeLevelInvisible()
@@ -4473,18 +4449,6 @@ namespace IndustrialPark.Randomizer
                     {
                         for (int i = 0; i < state.Tiles.Count; i++)
                             state.Tiles[i] = (DiscoFloorAsset.TileState)random.Next(0, 3);
-                    }
-                    committed.Add(host);
-                }
-                else if (host.TryGetLegacyAsset(out AssetDSCO legacyDsco))
-                {
-                    var patterns = legacyDsco.Patterns;
-                    for (int i = 0; i < patterns.Length; i++)
-                    {
-                        var result = new DiscoTileState[legacyDsco.AmountOfTiles];
-                        for (int j = 0; j < result.Length; j++)
-                            result[j] = (DiscoTileState)random.Next(0, 3);
-                        patterns[i].Pattern = result;
                     }
                     committed.Add(host);
                 }
