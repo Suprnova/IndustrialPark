@@ -1,4 +1,4 @@
-﻿namespace IndustrialPark
+namespace IndustrialPark
 {
     partial class OpenLevel
     {
@@ -13,9 +13,10 @@
         /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
         protected override void Dispose(bool disposing)
         {
-            if (disposing && (components != null))
+            if (disposing)
             {
-                components.Dispose();
+                coordinator?.Dispose();
+                components?.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -188,16 +189,19 @@
             // 
             resources.ApplyResources(this.txtBOOT, "txtBOOT");
             this.txtBOOT.Name = "txtBOOT";
+            this.txtBOOT.TextChanged += new System.EventHandler(this.checkBoxUpdated);
             // 
             // txtHOP
             // 
             resources.ApplyResources(this.txtHOP, "txtHOP");
             this.txtHOP.Name = "txtHOP";
+            this.txtHOP.TextChanged += new System.EventHandler(this.checkBoxUpdated);
             // 
             // txtHIP
             // 
             resources.ApplyResources(this.txtHIP, "txtHIP");
             this.txtHIP.Name = "txtHIP";
+            this.txtHIP.TextChanged += new System.EventHandler(this.checkBoxUpdated);
             // 
             // lblLocalization
             // 
