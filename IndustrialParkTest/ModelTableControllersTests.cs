@@ -144,6 +144,71 @@ public class ModelTableControllersTests
     }
 
     [Fact]
+    public void PiptController_Refresh_ClampsIndexSelectsZeroWhenPreviouslyEmptyAndClearsWhenEmpty()
+    {
+        const uint modelId = 0x12345679u;
+        var access = new FakePiptTableAccess();
+        var controller = new ModelPiptTableController(access);
+
+        // Start empty -> Refresh stays empty (-1)
+        PiptEditorViewState empty = controller.Refresh(modelId);
+        Assert.Equal(-1, empty.CurrentIndex);
+        Assert.Equal(0, empty.TotalCount);
+        Assert.Equal("0/0 entries", empty.CountLabel);
+        Assert.False(empty.PropertyGridEnabled);
+
+        // Entries added externally while previously empty -> Refresh selects index 0
+        PipeInfo first = PipeInfo.Create(GameVersion.BFBB);
+        first.Model = modelId;
+        first.SubObjectBits.FlagValueInt = 11;
+        PipeInfo second = PipeInfo.Create(GameVersion.BFBB);
+        second.Model = modelId;
+        second.SubObjectBits.FlagValueInt = 22;
+        PipeInfo third = PipeInfo.Create(GameVersion.BFBB);
+        third.Model = modelId;
+        third.SubObjectBits.FlagValueInt = 33;
+        access.StoredEntries.AddRange([first, second, third]);
+
+        PiptEditorViewState populated = controller.Refresh(modelId);
+        Assert.Equal(0, populated.CurrentIndex);
+        Assert.Equal(3, populated.TotalCount);
+        Assert.Equal("1/3 entries", populated.CountLabel);
+        Assert.Equal(11u, populated.CurrentEntry.SubObjectBits.FlagValueInt);
+
+        // Move to last entry (index 2 of 3), then remove last entry externally -> clamps to index 1
+        controller.Select(modelId, 2);
+        Assert.Equal(2, controller.CurrentIndex);
+
+        access.StoredEntries.RemoveAt(2);
+        PiptEditorViewState clampedTo1 = controller.Refresh(modelId);
+        Assert.Equal(1, clampedTo1.CurrentIndex);
+        Assert.Equal(2, clampedTo1.TotalCount);
+        Assert.Equal("2/2 entries", clampedTo1.CountLabel);
+        Assert.Equal(22u, clampedTo1.CurrentEntry.SubObjectBits.FlagValueInt);
+        Assert.True(clampedTo1.CanMoveUp);
+        Assert.False(clampedTo1.CanMoveDown);
+
+        // Remove another entry externally -> clamps from index 1 to index 0
+        access.StoredEntries.RemoveAt(1);
+        PiptEditorViewState clampedTo0 = controller.Refresh(modelId);
+        Assert.Equal(0, clampedTo0.CurrentIndex);
+        Assert.Equal(1, clampedTo0.TotalCount);
+        Assert.Equal("1/1 entries", clampedTo0.CountLabel);
+        Assert.Equal(11u, clampedTo0.CurrentEntry.SubObjectBits.FlagValueInt);
+        Assert.False(clampedTo0.CanMoveUp);
+        Assert.False(clampedTo0.CanMoveDown);
+
+        // Remove remaining entry externally -> drops cleanly to empty state (-1)
+        access.StoredEntries.Clear();
+        PiptEditorViewState cleared = controller.Refresh(modelId);
+        Assert.Equal(-1, cleared.CurrentIndex);
+        Assert.Equal(0, cleared.TotalCount);
+        Assert.Equal("0/0 entries", cleared.CountLabel);
+        Assert.False(cleared.PropertyGridEnabled);
+        Assert.False(cleared.CanDelete);
+    }
+
+    [Fact]
     public void LodtController_MissingEntry_ResetsButtonTextToCreate()
     {
         const uint modelId = 0x22222222u;
