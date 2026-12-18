@@ -227,6 +227,9 @@ public class ArchiveSubscriber
 
     private void RegisterEvilHopTpikGlobalEntries(AssetHost addedHost, PickupTypesAsset tpik)
     {
+        if (globalTablePropertyHandlers.Remove(addedHost.AssetID, out Action<bool> previousHandler))
+            addedHost.AssetPropertyChanged -= previousHandler;
+
         ApplyEvilHopTpikEntries(addedHost.AssetID, tpik);
         Action<bool> handler = _ => ApplyEvilHopTpikEntries(addedHost.AssetID, tpik);
         globalTablePropertyHandlers[addedHost.AssetID] = handler;
@@ -235,7 +238,12 @@ public class ArchiveSubscriber
 
     private void ApplyEvilHopTpikEntries(uint hostAssetId, PickupTypesAsset tpik)
     {
-        AssetTPIK.tpikEntries.Clear();
+        if (registeredPickupTypeHashes.TryGetValue(hostAssetId, out uint[] previousHashes))
+        {
+            foreach (uint previousHash in previousHashes)
+                AssetTPIK.tpikEntries.Remove(previousHash);
+        }
+
         if (tpik?.Entries == null || tpik.Entries.Count == 0)
         {
             registeredPickupTypeHashes[hostAssetId] = Array.Empty<uint>();

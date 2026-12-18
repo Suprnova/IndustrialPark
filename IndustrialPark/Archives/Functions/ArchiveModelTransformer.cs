@@ -608,12 +608,17 @@ public static class ArchiveModelTransformer
 
             var layerIndex = archive.GetLayerFromAssetID(model.assetID);
 
-            var newModel = archive.AddNewAsset(record, layerIndex);
-            if (newModel is AssetMODL modl)
+            var newHost = archive.AddNewAssetHost(record, layerIndex);
+            if (newHost.IsEvilHopBacked && newHost.TryGetEvilHopAsset(out ModelInfoAsset evilMinf))
+            {
+                ApplyScaleToModelInfoAsset(evilMinf, scale);
+                newHost.NotifyAssetChanged(false);
+            }
+            else if (newHost.LegacyAsset is AssetMODL modl)
                 modl.ApplyScale(scale);
-            else if (newModel is AssetMINF minf)
+            else if (newHost.LegacyAsset is AssetMINF minf)
                 minf.ApplyScale(scale);
-            else if (newModel is IAssetWithModel withModel)
+            else if (newHost.LegacyAsset is IAssetWithModel withModel)
                 withModel.ApplyScale(scale);
         }
 

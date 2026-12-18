@@ -258,12 +258,12 @@ public class ArchiveTransformer
         return jspInfos;
     }
 
-    public List<AssetHost> MakeSimpHosts(IEnumerable<AssetHost> models, bool visible, bool solid, bool ledgeGrabSimps)
+    private List<(AssetHost Host, AssetSIMP Template)> MakeSimpHostsCore(IEnumerable<AssetHost> models, bool visible, bool solid, bool ledgeGrabSimps)
     {
         ArgumentNullException.ThrowIfNull(models);
 
         int layerIndex = layerRepository.GetOrCreateLayerOfType(LayerType.Default);
-        var result = new List<AssetHost>();
+        var result = new List<(AssetHost Host, AssetSIMP Template)>();
 
         foreach (var model in models)
         {
@@ -285,20 +285,26 @@ public class ArchiveTransformer
             var host = Archive.CreateAssetHostForStorage(simp, session.Game, session.Platform);
             assetRepository.AddHost(host);
             layerRepository.AddAsset(layerIndex, host.AssetID);
-            result.Add(host);
+            result.Add((host, simp));
         }
 
         return result;
     }
 
+    public List<AssetHost> MakeSimpHosts(IEnumerable<AssetHost> models, bool visible, bool solid, bool ledgeGrabSimps) =>
+        MakeSimpHostsCore(models, visible, solid, ledgeGrabSimps)
+            .Select(entry => entry.Host)
+            .ToList();
+
     public List<Asset> MakeSimps(List<Asset> models, bool visible, bool solid, bool ledgeGrabSimps)
     {
+        ArgumentNullException.ThrowIfNull(models);
+
         var modelHosts = models.Select(m => assetRepository.TryGetHost(m.assetID, out var existing)
             ? existing
             : AssetHost.FromLegacy(m, session.Platform, m.alignment));
-        return MakeSimpHosts(modelHosts, visible, solid, ledgeGrabSimps)
-            .Where(h => h.LegacyAsset != null)
-            .Select(h => h.LegacyAsset)
+        return MakeSimpHostsCore(modelHosts, visible, solid, ledgeGrabSimps)
+            .Select(entry => entry.Host.LegacyAsset ?? entry.Template)
             .ToList();
     }
 
