@@ -131,7 +131,7 @@ public static class AssetService
         return assetType switch
         {
             AssetType.Animation when game == GameVersion.N100F && record.AssetName.EndsWith("mp") => new AssetGeneric(record),
-            AssetType.Animation when game >= GameVersion.ROTU => new AssetANIM_V2(record, reader),
+            AssetType.Animation when game >= GameVersion.ROTU => new AssetGeneric(record),
             AssetType.Animation => new AssetANIM_V1(record, reader),
             AssetType.BSP or AssetType.JSP => new AssetJSP(record),
             AssetType.Model => new AssetMODL(record),
