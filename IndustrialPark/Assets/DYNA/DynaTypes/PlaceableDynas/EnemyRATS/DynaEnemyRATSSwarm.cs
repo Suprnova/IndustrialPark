@@ -53,7 +53,7 @@ public abstract class DynaEnemyRATSSwarm : DynaEnemyRATS
         writer.Write(SpawnRadius);
         writer.Write(Attractor);
         writer.Write(Repeller);
-        writer.Write(Flags.FlagValueInt);
+        writer.Write(Flags_Swarm.FlagValueInt);
         writer.Write(LoopSound);
         writer.Write(OneShotSound);
         writer.Write(OneShotSoundMinTime);

@@ -114,7 +114,7 @@ public static class AssetHostDisplayMetadata
             ContextObjectSpringboardDynamicAsset springboard => formatId(springboard.Physical.ModelId.Value),
 
             // Wave 3b enemy and NPC DynamicKind types:
-            EnemyNPCGateDynamicAsset gate => formatId(gate.NPCGroupId.Value),
+            EnemyNPCGateDynamicAsset gate => formatId(gate.TriggerId.Value),
             EnemyNPCWallsDynamicAsset walls => formatId(walls.WallsGroupId.Value),
             EnemyIN2DynamicAsset or EnemyRATSDynamicAsset => string.Empty,
 

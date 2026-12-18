@@ -681,4 +681,124 @@ public sealed class EvilHopEffectDynamicsTests
         Assert.IsType<EffectParticleGeneratorDynamicAsset.VolumeData.Box>(reloadedPg.Volume);
         Assert.IsType<EffectParticleGeneratorDynamicAsset.SystemSettings.Rain>(reloadedPg.Settings);
     }
+
+    [Fact]
+    public void ParticleGenerator_PolymorphicSubtypeSelection_IsolatesMultiSelectHostsPreservesSameSubtypeAndAllowsDirectSet()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        var pg1 = new EffectParticleGeneratorDynamicAsset
+        {
+            Id = new AssetId(0x55550011u),
+            Name = "PG_MULTI_1"
+        };
+        pg1.Physical.Version = 1;
+
+        var pg2 = new EffectParticleGeneratorDynamicAsset
+        {
+            Id = new AssetId(0x55550012u),
+            Name = "PG_MULTI_2"
+        };
+        pg2.Physical.Version = 1;
+
+        var wrapped1 = DynamicTypeDescriptor.Create(pg1);
+        var wrapped2 = DynamicTypeDescriptor.Create(pg2);
+        var props = TypeDescriptor.GetProperties(wrapped1);
+        var attachProp = props[nameof(EffectParticleGeneratorDynamicAsset.Attach)];
+        var motionProp = props[nameof(EffectParticleGeneratorDynamicAsset.Motion)];
+        var volumeProp = props[nameof(EffectParticleGeneratorDynamicAsset.Volume)];
+        var settingsProp = props[nameof(EffectParticleGeneratorDynamicAsset.Settings)];
+
+        Assert.NotNull(attachProp);
+        Assert.NotNull(motionProp);
+        Assert.NotNull(volumeProp);
+        Assert.NotNull(settingsProp);
+
+        // Single ConvertFromInvariantString result applied to two hosts (simulating multi-select PropertyGrid edit)
+        object convertedAttach = attachProp.Converter.ConvertFromInvariantString("Entity");
+        attachProp.SetValue(wrapped1, convertedAttach);
+        attachProp.SetValue(wrapped2, convertedAttach);
+
+        object convertedMotion = motionProp.Converter.ConvertFromInvariantString("Spiral");
+        motionProp.SetValue(wrapped1, convertedMotion);
+        motionProp.SetValue(wrapped2, convertedMotion);
+
+        object convertedVolume = volumeProp.Converter.ConvertFromInvariantString("Sphere");
+        volumeProp.SetValue(wrapped1, convertedVolume);
+        volumeProp.SetValue(wrapped2, convertedVolume);
+
+        object convertedSettings = settingsProp.Converter.ConvertFromInvariantString("Rain");
+        settingsProp.SetValue(wrapped1, convertedSettings);
+        settingsProp.SetValue(wrapped2, convertedSettings);
+
+        var attach1 = Assert.IsType<EffectParticleGeneratorDynamicAsset.AttachData.Entity>(pg1.Attach);
+        var attach2 = Assert.IsType<EffectParticleGeneratorDynamicAsset.AttachData.Entity>(pg2.Attach);
+        Assert.NotSame(attach1, attach2);
+        attach1.EntityId = new AssetId(0x11112222u);
+        attach1.Bone = 7;
+        Assert.Equal(new AssetId(0u), attach2.EntityId);
+        Assert.Equal((byte)0, attach2.Bone);
+
+        var motion1 = Assert.IsType<EffectParticleGeneratorDynamicAsset.MotionData.Spiral>(pg1.Motion);
+        var motion2 = Assert.IsType<EffectParticleGeneratorDynamicAsset.MotionData.Spiral>(pg2.Motion);
+        Assert.NotSame(motion1, motion2);
+        motion1.RadiusInner = 3.5f;
+        Assert.Equal(0f, motion2.RadiusInner);
+
+        var volume1 = Assert.IsType<EffectParticleGeneratorDynamicAsset.VolumeData.Sphere>(pg1.Volume);
+        var volume2 = Assert.IsType<EffectParticleGeneratorDynamicAsset.VolumeData.Sphere>(pg2.Volume);
+        Assert.NotSame(volume1, volume2);
+        volume1.Radius = 9.25f;
+        Assert.Equal(0f, volume2.Radius);
+
+        var settings1 = Assert.IsType<EffectParticleGeneratorDynamicAsset.SystemSettings.Rain>(pg1.Settings);
+        var settings2 = Assert.IsType<EffectParticleGeneratorDynamicAsset.SystemSettings.Rain>(pg2.Settings);
+        Assert.NotSame(settings1, settings2);
+        settings1.DropWidth = 2.75f;
+        Assert.Equal(0f, settings2.DropWidth);
+
+        // Re-selecting the same subtype preserves existing instance + field values AND syncs Physical.*Type discriminators
+        pg1.Physical.AttachType = 0;
+        pg1.Physical.MotionType = 0;
+        pg1.Physical.VolumeType = 0;
+        pg1.Physical.SystemType = 0;
+
+        attachProp.SetValue(wrapped1, attachProp.Converter.ConvertFromInvariantString("Entity"));
+        motionProp.SetValue(wrapped1, motionProp.Converter.ConvertFromInvariantString("Spiral"));
+        volumeProp.SetValue(wrapped1, volumeProp.Converter.ConvertFromInvariantString("Sphere"));
+        settingsProp.SetValue(wrapped1, settingsProp.Converter.ConvertFromInvariantString("Rain"));
+
+        Assert.Same(attach1, pg1.Attach);
+        Assert.Equal(new AssetId(0x11112222u), attach1.EntityId);
+        Assert.Equal((byte)7, attach1.Bone);
+        Assert.Equal((byte)1, pg1.Physical.AttachType);
+
+        Assert.Same(motion1, pg1.Motion);
+        Assert.Equal(3.5f, motion1.RadiusInner);
+        Assert.Equal((byte)1, pg1.Physical.MotionType);
+
+        Assert.Same(volume1, pg1.Volume);
+        Assert.Equal(9.25f, volume1.Radius);
+        Assert.Equal((byte)1, pg1.Physical.VolumeType);
+
+        Assert.Same(settings1, pg1.Settings);
+        Assert.Equal(2.75f, settings1.DropWidth);
+        Assert.Equal((byte)5, pg1.Physical.SystemType);
+
+        // Direct programmatic SetValue with caller-constructed instances replaces the existing instance normally
+        var customAttach = new EffectParticleGeneratorDynamicAsset.AttachData.Entity { EntityId = new AssetId(0x33334444u), Bone = 3 };
+        var customMotion = new EffectParticleGeneratorDynamicAsset.MotionData.Spiral { RadiusInner = 6.5f };
+        var customVolume = new EffectParticleGeneratorDynamicAsset.VolumeData.Sphere { Radius = 12.5f };
+        var customSettings = new EffectParticleGeneratorDynamicAsset.SystemSettings.Rain { DropWidth = 4.25f };
+
+        attachProp.SetValue(wrapped1, customAttach);
+        motionProp.SetValue(wrapped1, customMotion);
+        volumeProp.SetValue(wrapped1, customVolume);
+        settingsProp.SetValue(wrapped1, customSettings);
+
+        Assert.Same(customAttach, pg1.Attach);
+        Assert.Same(customMotion, pg1.Motion);
+        Assert.Same(customVolume, pg1.Volume);
+        Assert.Same(customSettings, pg1.Settings);
+    }
 }
