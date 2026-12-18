@@ -17,33 +17,10 @@ public sealed class PickupEntityRenderAdapter : EntityRenderAdapter
         pkup = entity;
     }
 
-    private uint ResolvePickupModel(SharpRenderer renderer)
+    protected override uint ResolveRenderModelId(SharpRenderer renderer)
     {
         var sceneState = renderer?.SceneState ?? SceneStateService.Default;
         return sceneState.TryGetPickupModel(pkup.PickReferenceID, out uint modelId) ? modelId : 0;
-    }
-
-    protected override void CreateBoundingBox(SharpRenderer renderer)
-    {
-        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, ResolvePickupModel(renderer), world);
-    }
-
-    public override void Draw(SharpRenderer renderer)
-    {
-        EntityRenderAdapterHelpers.DrawModelOrCube(
-            renderer,
-            ResolvePickupModel(renderer),
-            LocalWorld(renderer),
-            pkup.ColorVector,
-            UvAnimOffset,
-            pkup.isSelected);
-    }
-
-    public override bool SpecialBlendMode(SharpRenderer renderer)
-    {
-        var sceneState = renderer?.SceneState ?? SceneStateService.Default;
-        return !sceneState.TryGetPickupModel(pkup.PickReferenceID, out uint modelID) ||
-            EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, modelID);
     }
 
     public override bool TryGetExportableModel(AssetRenderer renderer, out uint modelAssetId, out string assetName, out Matrix exportWorld)
@@ -73,29 +50,26 @@ public sealed class PickupEntityRenderAdapter : EntityRenderAdapter
     {
         if (MovementPreview)
         {
-            if (TryBeginDriverTraversal(ref visited, out bool ownsVisited, out bool addedSelf))
+            if (driverTracker.HasDriver)
             {
-                try
+                Matrix localTransform = PlatLocalRotation()
+                    * Matrix.Scaling(pkup.ScaleVector)
+                    * Matrix.RotationYawPitchRoll(pkup.YawRadians, pkup.PitchRadians, pkup.RollRadians);
+                if (driverTracker.TryComputeDrivenLocalWorld(
+                    pkup.assetID,
+                    renderer,
+                    visited,
+                    in localTransform,
+                    pkup.PositionVector,
+                    out Matrix drivenWorld))
                 {
-                    var driverAdapter = ResolveDriverEntityAdapter(renderer);
-                    if (driverAdapter != null)
-                    {
-                        return PlatLocalRotation() * Matrix.Scaling(pkup.ScaleVector)
-                            * Matrix.RotationYawPitchRoll(pkup.YawRadians, pkup.PitchRadians, pkup.RollRadians)
-                            * Matrix.Translation(pkup.PositionVector - driver.Value.Position)
-                            * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
-                            * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
-                    }
-                }
-                finally
-                {
-                    EndDriverTraversal(visited, ownsVisited, addedSelf);
+                    return drivenWorld;
                 }
             }
 
             return EntityRenderAdapterHelpers.ComputePickupLocalWorld(
                 renderer,
-                ResolvePickupModel(renderer),
+                ResolveRenderModelId(renderer),
                 PlatLocalRotation(),
                 pkup.ScaleVector,
                 pkup.YawRadians,
@@ -226,43 +200,6 @@ public sealed class VilEntityRenderAdapter : EntityRenderAdapter
 
         return base.LocalWorld(renderer, visited);
     }
-
-    private AssetMVPT FindMVPT(out bool found)
-    {
-        var context = ResolveArchiveContext();
-        if (context != null && context.TryGetAsset<AssetMVPT>(vil.MovePoint, out var mvpt))
-            return FindMVPTWithRadius(context, mvpt, out found, [vil.MovePoint]);
-
-        found = false;
-        return null;
-    }
-
-    internal static AssetMVPT FindMVPTWithRadius(IArchiveContext context, AssetMVPT mvpt, out bool found, List<uint> visited)
-    {
-        if (mvpt != null)
-        {
-            if (mvpt.ZoneRadius != -1f)
-            {
-                found = true;
-                return mvpt;
-            }
-            if (mvpt.NextMovePoints != null)
-            {
-                foreach (AssetID assetID in mvpt.NextMovePoints)
-                {
-                    if (context.TryGetAsset<AssetMVPT>(assetID, out var nextMvpt) && !visited.Contains(nextMvpt.assetID))
-                    {
-                        visited.Add(nextMvpt.assetID);
-                        var result = FindMVPTWithRadius(context, nextMvpt, out found, visited);
-                        if (found)
-                            return result;
-                    }
-                }
-            }
-        }
-        found = false;
-        return null;
-    }
 }
 
 public sealed class PlyrEntityRenderAdapter : EntityRenderAdapter
@@ -276,7 +213,7 @@ public sealed class PlyrEntityRenderAdapter : EntityRenderAdapter
     {
         boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(
             renderer,
-            entity.Model,
+            ResolveRenderModelId(renderer),
             world,
             renderer?.pyramidVertices,
             fallbackScale: 1f);
@@ -286,13 +223,22 @@ public sealed class PlyrEntityRenderAdapter : EntityRenderAdapter
     {
         EntityRenderAdapterHelpers.DrawModelOrPyramid(
             renderer,
-            entity.Model,
+            ResolveRenderModelId(renderer),
             LocalWorld(renderer),
             entity.ColorVector,
             UvAnimOffset,
             entity.isSelected,
             ensureOpaqueAlpha: true);
     }
+
+    public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
+        EntityRenderAdapterHelpers.RaycastModelOrPyramid(
+            renderer,
+            ray,
+            ResolveRenderModelId(renderer),
+            world,
+            ref boundingBox,
+            ShouldDraw(renderer));
 }
 
 public sealed class TrigEntityRenderAdapter : EntityRenderAdapter

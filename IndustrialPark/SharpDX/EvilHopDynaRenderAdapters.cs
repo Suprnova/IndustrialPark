@@ -143,17 +143,14 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
     private readonly AssetHost host;
     private readonly RingDynamicAsset ring;
     private readonly IArchiveContext archiveContext;
-    private DriverEntityReference? driver;
-    private AssetRenderer cachedDriverRenderer;
-    private int cachedDriverRendererVersion = -1;
-    private uint cachedDriverAssetId;
-    private IDriverEntityRenderAdapter cachedDriverAdapter;
+    private readonly DriverAttachmentTracker driverTracker;
 
     public EvilHopRingDynaRenderAdapter(AssetHost host, RingDynamicAsset ring, IArchiveContext archiveContext = null)
     {
         this.host = host ?? throw new ArgumentNullException(nameof(host));
         this.ring = ring ?? throw new ArgumentNullException(nameof(ring));
         this.archiveContext = archiveContext;
+        driverTracker = new DriverAttachmentTracker(archiveContext: archiveContext, allowFallbackAdapter: false);
     }
 
     public override uint AssetID => host.AssetID;
@@ -221,58 +218,34 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
     {
         var context = archiveContext ?? AssetServices.ArchiveContext;
         uint drivenById = ring.Physical.DrivenById.Value;
-        driver = drivenById != 0 &&
+        DriverEntityReference? resolvedDriver = drivenById != 0 &&
             EntityRenderAdapterHelpers.TryResolveDriverEntity(context, drivenById, out var driverRef)
             ? driverRef
             : null;
-        cachedDriverAssetId = 0;
-        cachedDriverRenderer = null;
-        cachedDriverRendererVersion = -1;
-        cachedDriverAdapter = null;
-    }
-
-    private IDriverEntityRenderAdapter ResolveDriverAdapter(SharpRenderer renderer)
-    {
-        if (!driver.HasValue)
-            return null;
-
-        var driverRef = driver.Value;
-        var activeAssetRenderer = renderer?.Assets;
-        if (activeAssetRenderer == null)
-            return null;
-
-        int version = activeAssetRenderer.RenderAdaptersVersion;
-        if (cachedDriverAssetId == driverRef.AssetID &&
-            ReferenceEquals(cachedDriverRenderer, activeAssetRenderer) &&
-            cachedDriverRendererVersion == version)
-        {
-            return cachedDriverAdapter;
-        }
-
-        cachedDriverAdapter = activeAssetRenderer.TryGetRenderAdapter(driverRef.AssetID, out var adapter) &&
-            adapter is IDriverEntityRenderAdapter driverAdapter
-            ? driverAdapter
-            : null;
-        cachedDriverAssetId = driverRef.AssetID;
-        cachedDriverRenderer = activeAssetRenderer;
-        cachedDriverRendererVersion = version;
-        return cachedDriverAdapter;
+        driverTracker.SetDriver(resolvedDriver, useRotation: true);
     }
 
     internal Matrix LocalWorld(SharpRenderer renderer)
     {
-        if (EntityRenderAdapter.MovementPreview && driver.HasValue && ResolveDriverAdapter(renderer) is IDriverEntityRenderAdapter driverAdapter)
+        if (EntityRenderAdapter.MovementPreview && driverTracker.HasDriver)
         {
             var phys = ring.Physical;
             Vector3 pos = new Vector3(phys.Location.X, phys.Location.Y, phys.Location.Z);
-            return Matrix.Scaling(phys.Scale.X, phys.Scale.Y, phys.Scale.Z)
+            Matrix localTransform = Matrix.Scaling(phys.Scale.X, phys.Scale.Y, phys.Scale.Z)
                 * Matrix.RotationYawPitchRoll(
                     MathUtil.DegreesToRadians(phys.Direction.X),
                     MathUtil.DegreesToRadians(phys.Direction.Y),
-                    MathUtil.DegreesToRadians(phys.Direction.Z))
-                * Matrix.Translation(pos - driver.Value.Position)
-                * driverAdapter.PlatLocalRotation()
-                * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, null)));
+                    MathUtil.DegreesToRadians(phys.Direction.Z));
+            if (driverTracker.TryComputeDrivenLocalWorld(
+                host.AssetID,
+                renderer,
+                visited: null,
+                in localTransform,
+                pos,
+                out Matrix drivenWorld))
+            {
+                return drivenWorld;
+            }
         }
 
         return world;

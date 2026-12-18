@@ -8,16 +8,13 @@ namespace IndustrialPark;
 public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
 {
     private readonly DynaGObjectRing ring;
-    private DriverEntityReference? driver;
-    private AssetRenderer cachedDriverRenderer;
-    private int cachedDriverRendererVersion = -1;
-    private uint cachedDriverAssetId;
-    private IDriverEntityRenderAdapter cachedDriverAdapter;
+    private readonly DriverAttachmentTracker driverTracker;
 
     public DynaRingRenderAdapter(DynaGObjectRing ring, IArchiveContext archiveContext = null)
         : base(ring, archiveContext)
     {
         this.ring = ring;
+        driverTracker = new DriverAttachmentTracker(archiveContext: archiveContext, allowFallbackAdapter: false);
     }
 
     private static uint ResolveRingModelAssetId(SharpRenderer renderer) =>
@@ -84,57 +81,33 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
     public override void ResetMovementPreview()
     {
         var context = archiveContext ?? AssetServices.ArchiveContext;
-        driver = ring.DriverPlatform != 0 &&
+        DriverEntityReference? resolvedDriver = ring.DriverPlatform != 0 &&
             EntityRenderAdapterHelpers.TryResolveDriverEntity(context, ring.DriverPlatform, out var driverRef)
             ? driverRef
             : null;
-        cachedDriverAssetId = 0;
-        cachedDriverRenderer = null;
-        cachedDriverRendererVersion = -1;
-        cachedDriverAdapter = null;
-    }
-
-    private IDriverEntityRenderAdapter ResolveDriverAdapter(SharpRenderer renderer)
-    {
-        if (!driver.HasValue)
-            return null;
-
-        var driverRef = driver.Value;
-        var activeAssetRenderer = renderer?.Assets;
-        if (activeAssetRenderer == null)
-            return null;
-
-        int version = activeAssetRenderer.RenderAdaptersVersion;
-        if (cachedDriverAssetId == driverRef.AssetID &&
-            ReferenceEquals(cachedDriverRenderer, activeAssetRenderer) &&
-            cachedDriverRendererVersion == version)
-        {
-            return cachedDriverAdapter;
-        }
-
-        cachedDriverAdapter = activeAssetRenderer.TryGetRenderAdapter(driverRef.AssetID, out var adapter) &&
-            adapter is IDriverEntityRenderAdapter driverAdapter
-            ? driverAdapter
-            : null;
-        cachedDriverAssetId = driverRef.AssetID;
-        cachedDriverRenderer = activeAssetRenderer;
-        cachedDriverRendererVersion = version;
-        return cachedDriverAdapter;
+        driverTracker.SetDriver(resolvedDriver, useRotation: true);
     }
 
     internal Matrix LocalWorld(SharpRenderer renderer)
     {
-        if (EntityRenderAdapter.MovementPreview && driver.HasValue && ResolveDriverAdapter(renderer) is IDriverEntityRenderAdapter driverAdapter)
+        if (EntityRenderAdapter.MovementPreview && driverTracker.HasDriver)
         {
             Vector3 pos = new Vector3(ring.PositionX, ring.PositionY, ring.PositionZ);
-            return Matrix.Scaling(ring.ScaleX, ring.ScaleY, ring.ScaleZ)
+            Matrix localTransform = Matrix.Scaling(ring.ScaleX, ring.ScaleY, ring.ScaleZ)
                 * Matrix.RotationYawPitchRoll(
                     MathUtil.DegreesToRadians(ring.Yaw),
                     MathUtil.DegreesToRadians(ring.Pitch),
-                    MathUtil.DegreesToRadians(ring.Roll))
-                * Matrix.Translation(pos - driver.Value.Position)
-                * driverAdapter.PlatLocalRotation()
-                * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, null)));
+                    MathUtil.DegreesToRadians(ring.Roll));
+            if (driverTracker.TryComputeDrivenLocalWorld(
+                ring.assetID,
+                renderer,
+                visited: null,
+                in localTransform,
+                pos,
+                out Matrix drivenWorld))
+            {
+                return drivenWorld;
+            }
         }
 
         return world;
