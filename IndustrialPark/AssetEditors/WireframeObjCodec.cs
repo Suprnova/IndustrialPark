@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Numerics;
 using System.Text;
+using System.Threading;
 using EvilWireframeAsset = EvilHop.Assets.WireframeAsset;
 
 namespace IndustrialPark.ArchiveEditors;
@@ -17,6 +18,10 @@ public readonly record struct WireframeObjData(
     IReadOnlyList<WireframeEdge> Edges);
 
 public sealed record ParsedWireframeObj(
+    IReadOnlyList<Vector3> Vertices,
+    IReadOnlyList<WireframeEdge> Edges);
+
+public sealed record WireframeExportSnapshot(
     IReadOnlyList<Vector3> Vertices,
     IReadOnlyList<WireframeEdge> Edges);
 
@@ -83,24 +88,59 @@ public static class WireframeObjCodec
         return new WireframeObjData(vertices, edges);
     }
 
-    public static void ExportToFile(AssetHost host, string filePath)
+    public static WireframeExportSnapshot CaptureExportSnapshot(AssetHost host)
     {
         if (host?.LegacyAsset is AssetWIRE legacyWire)
         {
-            legacyWire.ToObj(filePath);
-            return;
+            var sourcePoints = legacyWire.Points ?? Array.Empty<WireVector>();
+            var vertices = new Vector3[sourcePoints.Length];
+            for (int i = 0; i < sourcePoints.Length; i++)
+                vertices[i] = new Vector3(sourcePoints[i].X, sourcePoints[i].Y, sourcePoints[i].Z);
+
+            var sourceLines = legacyWire.Lines ?? Array.Empty<Line>();
+            var edges = new WireframeEdge[sourceLines.Length];
+            for (int i = 0; i < sourceLines.Length; i++)
+                edges[i] = new WireframeEdge(sourceLines[i].Vertex0, sourceLines[i].Vertex1);
+
+            return new WireframeExportSnapshot(vertices, edges);
         }
 
-        if (host?.EvilHopAsset is not EvilWireframeAsset evilWire)
+        if (host?.EvilHopAsset is EvilWireframeAsset evilWire)
+        {
+            var vertices = new Vector3[evilWire.Vertices.Count];
+            for (int i = 0; i < evilWire.Vertices.Count; i++)
+                vertices[i] = evilWire.Vertices[i];
+
+            var edges = new WireframeEdge[evilWire.Lines.Count];
+            for (int i = 0; i < evilWire.Lines.Count; i++)
+                edges[i] = new WireframeEdge(evilWire.Lines[i].Start, evilWire.Lines[i].End);
+
+            return new WireframeExportSnapshot(vertices, edges);
+        }
+
+        return null;
+    }
+
+    public static void ExportToFile(WireframeExportSnapshot snapshot, string filePath, CancellationToken cancellationToken = default)
+    {
+        if (snapshot == null)
             return;
 
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        cancellationToken.ThrowIfCancellationRequested();
 
-        var edges = new WireframeEdge[evilWire.Lines.Count];
-        for (int i = 0; i < evilWire.Lines.Count; i++)
-            edges[i] = new WireframeEdge(evilWire.Lines[i].Start, evilWire.Lines[i].End);
+        string objText = Serialize(snapshot.Vertices, snapshot.Edges);
+        cancellationToken.ThrowIfCancellationRequested();
+        File.WriteAllText(filePath, objText);
+    }
 
-        File.WriteAllText(filePath, Serialize(evilWire.Vertices, edges));
+    public static void ExportToFile(AssetHost host, string filePath)
+    {
+        var snapshot = CaptureExportSnapshot(host);
+        if (snapshot == null)
+            return;
+
+        ExportToFile(snapshot, filePath);
     }
 
     public static ParsedWireframeObj ParseFromFile(string filePath)

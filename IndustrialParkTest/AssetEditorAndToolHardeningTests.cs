@@ -431,8 +431,9 @@ public class AssetEditorAndToolHardeningTests
     public void AssetEditorActionCoordinator_TryPrepareJspInfoGeneration_FiltersMatchingJspsAndCapturesErrors()
     {
         var jspInfo = new AssetJSP_INFO("LEVEL_JSP_INFO", GameVersion.BFBB, Platform.GameCube);
-        var matchingJsp = new AssetJSP("LEVEL_JSP_1", AssetType.JSP, []);
-        var otherJsp = new AssetJSP("LEVEL_JSP_2", AssetType.JSP, []);
+        byte[] matchingData = [0x10, 0x20, 0x30];
+        var matchingJsp = new AssetJSP("LEVEL_JSP_1", AssetType.JSP, matchingData);
+        var otherJsp = new AssetJSP("LEVEL_JSP_2", AssetType.JSP, [0x99]);
         jspInfo.JSP_AssetIDs = [matchingJsp.assetID];
 
         bool ok = AssetEditorActionCoordinator.TryPrepareJspInfoGeneration(
@@ -448,8 +449,13 @@ public class AssetEditorAndToolHardeningTests
         Assert.Same(jspInfo, input.TargetAsset);
         Assert.Equal(GameVersion.BFBB, input.Game);
         Assert.Equal(Platform.GameCube, input.Platform);
-        Assert.Single(input.JspAssets);
-        Assert.Same(matchingJsp, input.JspAssets[0]);
+        Assert.Single(input.JspData);
+        Assert.NotSame(matchingData, input.JspData[0]);
+        Assert.Equal(new byte[] { 0x10, 0x20, 0x30 }, input.JspData[0]);
+
+        // Mutating the live AssetJSP.Data after preparation does not affect the snapshot
+        matchingData[0] = 0xFF;
+        Assert.Equal(0x10, input.JspData[0][0]);
 
         // Null current asset is captured cleanly instead of throwing
         bool nullAssetOk = AssetEditorActionCoordinator.TryPrepareJspInfoGeneration(

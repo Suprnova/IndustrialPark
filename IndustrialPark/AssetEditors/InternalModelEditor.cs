@@ -318,10 +318,21 @@ namespace IndustrialPark.ArchiveEditors
             byte[] assetData = asset.Data?.ToArray();
             AssetType assetType = asset.assetType;
             bool exportTextures = checkBoxExportTextures.Checked;
-            Archive exportArchive = exportTextures ? archiveEditor?.archive : null;
-            string[] textureNames = exportArchive != null
-                ? asset.Textures?.ToArray() ?? Array.Empty<string>()
-                : Array.Empty<string>();
+            TexturePngExportSnapshot textureSnapshot = null;
+            if (exportTextures && archiveEditor?.archive is Archive exportArchive)
+            {
+                try
+                {
+                    string[] textureNames = asset.Textures?.ToArray() ?? Array.Empty<string>();
+                    if (textureNames.Length > 0)
+                        textureSnapshot = TextureConverter.CapturePngExportSnapshot([exportArchive], textureNames);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Unable to export model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+            }
 
             await progressCoordinator.RunAsync(
                 "Exporting Model",
@@ -332,14 +343,7 @@ namespace IndustrialPark.ArchiveEditors
                     format,
                     textureExtension,
                     allowBspToObj: true,
-                    textureNames: textureNames,
-                    captureTextureSnapshot: exportArchive != null
-                        ? (names, token) =>
-                        {
-                            token.ThrowIfCancellationRequested();
-                            return TextureConverter.CapturePngExportSnapshot([exportArchive], names);
-                        }
-                        : null,
+                    textureSnapshot: textureSnapshot,
                     progress: p,
                     cancellationToken: ct),
                 cancellable: true,
@@ -393,7 +397,8 @@ namespace IndustrialPark.ArchiveEditors
             if (progressCoordinator.IsRunning)
                 return;
 
-            byte[] originalData = asset.Data;
+            byte[] originalData = asset.Data?.ToArray();
+            string assetName = asset.assetName;
             GameVersion game = asset.game;
             bool isNative = asset.IsNativeData;
 
@@ -401,7 +406,7 @@ namespace IndustrialPark.ArchiveEditors
                 "Building Collision Tree",
                 (_, ct) => ModelExportAndCollisionCoordinator.BuildCollisionTreeAsync(originalData, game, isNative, ct),
                 cancellable: true,
-                initialProgress: OperationProgress.Indeterminate($"Building collision tree for {asset.assetName}..."),
+                initialProgress: OperationProgress.Indeterminate($"Building collision tree for {assetName}..."),
                 onSuccess: result =>
                 {
                     asset.Data = result.Data;

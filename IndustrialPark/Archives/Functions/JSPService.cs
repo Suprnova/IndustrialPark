@@ -1,10 +1,12 @@
 using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using IndustrialPark.Models;
+using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 namespace IndustrialPark.Archives;
 
@@ -34,11 +36,50 @@ public static class JSPService
             return null;
 
         Clump_0010[] clumps = [.. jsps.Select(i => i.GetClump())];
+        return BuildJSPInfoDataFromClumps(game, platform, clumps, CancellationToken.None);
+    }
+
+    public static JspInfoBuildResult BuildJSPInfoData(
+        GameVersion game,
+        Platform platform,
+        IEnumerable<byte[]> jspData,
+        CancellationToken cancellationToken = default)
+    {
+        if (jspData == null)
+            return null;
+
+        var dataList = jspData as IReadOnlyList<byte[]> ?? jspData.ToList();
+        if (dataList.Count == 0)
+            return null;
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var clumps = new Clump_0010[dataList.Count];
+        for (int i = 0; i < dataList.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ReadFileMethods.treatStuffAsByteArray = false;
+            RWSection[] sections = ReadFileMethods.ReadRenderWareFile(dataList[i]);
+            clumps[i] = (Clump_0010)sections[0];
+        }
+
+        return BuildJSPInfoDataFromClumps(game, platform, clumps, cancellationToken);
+    }
+
+    private static JspInfoBuildResult BuildJSPInfoDataFromClumps(
+        GameVersion game,
+        Platform platform,
+        Clump_0010[] clumps,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         HI_Tags_BEEF03 beef03 = new HI_Tags_BEEF03(clumps);
 
+        cancellationToken.ThrowIfCancellationRequested();
         var section1 = new Collis_JSPINFO().HIJSPCollisionBuild(clumps);
         section1.SetGame(game);
 
+        cancellationToken.ThrowIfCancellationRequested();
         var section2 = new HI_Tags_BEEF02(game, platform);
         section2.jspNodeList = Enumerable.Range(0, clumps.Sum(c => c.atomicList.Length)).Select(_ => new xJSPNodeInfo() { nodeFlags = 1, originalMatIndex = -1 }).ToArray();
         if (section2.Version == 5)

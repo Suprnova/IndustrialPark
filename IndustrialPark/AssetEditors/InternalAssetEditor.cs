@@ -156,19 +156,24 @@ public partial class InternalAssetEditor : InternalEditor
                 return;
             }
 
+            AssetJSP_INFO targetAsset = input.TargetAsset;
+            GameVersion game = input.Game;
+            Platform platform = input.Platform;
+            IReadOnlyList<byte[]> jspData = input.JspData;
+
             await progressCoordinator.RunAsync<JspInfoBuildResult>(
                 "Generating JSPInfo",
                 (_, ct) =>
                 {
                     ct.ThrowIfCancellationRequested();
-                    return Task.FromResult(JSPService.BuildJSPInfoData(input.Game, input.Platform, input.JspAssets));
+                    return Task.FromResult(JSPService.BuildJSPInfoData(game, platform, jspData, ct));
                 },
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate("Generating JSPInfo..."),
                 onSuccess: built =>
                 {
-                    built?.ApplyTo(input.TargetAsset);
-                    input.TargetAsset.InvokePropertyChanged(true);
+                    built?.ApplyTo(targetAsset);
+                    targetAsset.InvokePropertyChanged(true);
                 },
                 onError: showError);
         });
@@ -246,19 +251,31 @@ public partial class InternalAssetEditor : InternalEditor
                 return;
 
             var currentAsset = GetCurrentAsset<AssetCSN>();
+            string assetName = currentAsset.assetName;
             string targetFolder = openFolder.SelectedPath;
             var endianness = archiveEditor.archive.Platform.Endianness();
+
+            CutsceneExtractionSnapshot snapshot;
+            try
+            {
+                snapshot = currentAsset.CaptureExtractionSnapshot(endianness);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Unable to export cutscene: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
 
             await progressCoordinator.RunAsync(
                 "Exporting Cutscene",
                 (_, ct) =>
                 {
                     ct.ThrowIfCancellationRequested();
-                    currentAsset.ExtractToFolder(targetFolder, endianness);
+                    AssetCSN.WriteExtractionSnapshot(snapshot, targetFolder, ct);
                     return Task.CompletedTask;
                 },
                 cancellable: true,
-                initialProgress: OperationProgress.Indeterminate($"Exporting {currentAsset.assetName}..."),
+                initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
                 onError: ex => MessageBox.Show($"Unable to export cutscene: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }, true);
     }
@@ -318,14 +335,26 @@ public partial class InternalAssetEditor : InternalEditor
                 return;
 
             var currentHost = assetHost;
+            string assetName = currentHost.AssetName;
             using SaveFileDialog saveFile = new SaveFileDialog()
             {
                 Filter = "OBJ Files|*.obj|All files|*.*",
-                FileName = currentHost.AssetName
+                FileName = assetName
             };
 
             if (saveFile.ShowDialog() != DialogResult.OK)
                 return;
+
+            WireframeExportSnapshot snapshot;
+            try
+            {
+                snapshot = WireframeObjCodec.CaptureExportSnapshot(currentHost);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Unable to export OBJ: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
 
             string filePath = saveFile.FileName;
             await progressCoordinator.RunAsync(
@@ -333,11 +362,11 @@ public partial class InternalAssetEditor : InternalEditor
                 (_, ct) =>
                 {
                     ct.ThrowIfCancellationRequested();
-                    WireframeObjCodec.ExportToFile(currentHost, filePath);
+                    WireframeObjCodec.ExportToFile(snapshot, filePath, ct);
                     return Task.CompletedTask;
                 },
                 cancellable: true,
-                initialProgress: OperationProgress.Indeterminate($"Exporting {currentHost.AssetName}..."),
+                initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
                 onError: ex => MessageBox.Show($"Unable to export OBJ: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         });
     }

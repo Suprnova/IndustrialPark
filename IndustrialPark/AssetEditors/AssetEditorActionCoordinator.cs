@@ -25,7 +25,7 @@ public readonly record struct JspInfoGenerationInput(
     AssetJSP_INFO TargetAsset,
     GameVersion Game,
     Platform Platform,
-    List<AssetJSP> JspAssets);
+    IReadOnlyList<byte[]> JspData);
 
 public static class AssetEditorActionCoordinator
 {
@@ -309,11 +309,15 @@ public static class AssetEditorActionCoordinator
             var platform = getPlatform();
             var jspIds = currentAsset.JSP_AssetIDs;
             var archiveAssets = getArchiveAssets() ?? Array.Empty<Asset>();
-            var jsps = jspIds == null
-                ? new List<AssetJSP>()
-                : archiveAssets.OfType<AssetJSP>().Where(a => jspIds.Contains(a.assetID)).ToList();
+            var jspData = jspIds == null
+                ? Array.Empty<byte[]>()
+                : archiveAssets
+                    .OfType<AssetJSP>()
+                    .Where(a => jspIds.Contains(a.assetID))
+                    .Select(a => a.Data?.ToArray())
+                    .ToArray();
 
-            input = new JspInfoGenerationInput(currentAsset, game, platform, jsps);
+            input = new JspInfoGenerationInput(currentAsset, game, platform, jspData);
             error = null;
             return true;
         }
