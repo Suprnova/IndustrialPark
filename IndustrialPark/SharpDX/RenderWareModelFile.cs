@@ -48,7 +48,7 @@ public class RenderWareModelFile : IDisposable
     public uint triangleAmount;
 
     public List<Vector3> vertexListG;
-    public List<Triangle> triangleList;
+    public List<PickingTriangle> triangleList;
     private readonly ITextureProvider textureProvider;
     private readonly ISet<SharpMesh> meshRegistry;
     private readonly RenderWareGeometryBuilder geometryBuilder;
@@ -76,7 +76,7 @@ public class RenderWareModelFile : IDisposable
         atomicBounds = new List<AtomicBounds>();
 
         vertexListG = new List<Vector3>();
-        triangleList = new List<Triangle>();
+        triangleList = new List<PickingTriangle>();
 
         geometryBuilder = new RenderWareGeometryBuilder(this, this.textureProvider);
         try
@@ -130,12 +130,12 @@ public class RenderWareModelFile : IDisposable
         RenderWareGeometryBuilder.AppendGameCubeTriangleStrip(target, subsetStartIndex, strip);
 
     internal static void AppendNonDegenerateStripTriangles(
-        List<Triangle> target,
+        List<PickingTriangle> target,
         IReadOnlyList<Vector3> positions,
         int startIndex,
         int vertexCount,
         int indexOffset = 0,
-        ushort materialIndex = 0) =>
+        int materialIndex = 0) =>
         RenderWareGeometryBuilder.AppendNonDegenerateStripTriangles(target, positions, startIndex, vertexCount, indexOffset, materialIndex);
 
     internal static string GetJspLightmapName(Material_0007 material, bool hasLightmapCoordinates) =>
@@ -507,23 +507,23 @@ public class RenderWareModelFile : IDisposable
         RenderWareGeometryBuilder.IsDegenerate(i1, i2, i3);
 
     /// <summary>
-    /// Create a list of RenderWareFile.Triangles from a raw triangle list indices array (like used in BinMesh PLG).
+    /// Create a list of 32-bit picking triangles from a raw triangle list indices array (like used in BinMesh PLG).
     /// </summary>
     /// <param name="indices">Raw indices array</param>
     /// <param name="materialIndex">Material index, default is 0</param>
     /// <param name="offset">Offset to apply to every index</param>
     /// <returns></returns>
-    public static List<Triangle> FilterTriangleList(int[] indices, int materialIndex = 0, int offset = 0) =>
+    public static List<PickingTriangle> FilterTriangleList(int[] indices, int materialIndex = 0, int offset = 0) =>
         RenderWareGeometryBuilder.FilterTriangleList(indices, materialIndex, offset);
 
     /// <summary>
-    /// Create a list of RenderWareFile.Triangles from a raw triangle strip indices array (like used in BinMesh PLG).
+    /// Create a list of 32-bit picking triangles from a raw triangle strip indices array (like used in BinMesh PLG).
     /// </summary>
     /// <param name="indices">Raw indices array</param>
     /// <param name="materialIndex">Material index, default is 0</param>
     /// <param name="offset">Offset to apply to every index</param>
-    /// <returns>List of RenderWareFile.Triangles excluding degenerated triangles</returns>
-    public static List<Triangle> FilterTriangleStrip(int[] indices, int materialIndex = 0, int offset = 0) =>
+    /// <returns>List of 32-bit picking triangles excluding degenerated triangles</returns>
+    public static List<PickingTriangle> FilterTriangleStrip(int[] indices, int materialIndex = 0, int offset = 0) =>
         RenderWareGeometryBuilder.FilterTriangleStrip(indices, materialIndex, offset);
 
     internal static List<Triangle>[] GroupTrianglesByMaterial(Triangle[] triangles, int materialCount) =>

@@ -54,7 +54,7 @@ internal sealed class RenderWareNativeDataDecoder
         NativeDataPS2 nativeps2,
         Matrix transformMatrix,
         List<Vector3> vertexListG,
-        List<Triangle> triangleList,
+        List<PickingTriangle> triangleList,
         ref int triangleListOffset)
     {
         int vertexStart = vertexListG.Count;
@@ -171,7 +171,7 @@ internal sealed class RenderWareNativeDataDecoder
             JspDualTextureMap = _builder.TryResolveSecondaryTexture(jspDualTexture)
         });
 
-        if (vertexList.Count > 0)
+        if (device != null && vertexList.Count > 0)
         {
             RenderWareModelFile.AtomicBounds bounds = RenderWareModelFile.ComputeAtomicBounds(
                 model.vertexListG,
@@ -374,8 +374,15 @@ internal sealed class RenderWareNativeDataDecoder
                 model.vertexListG.Count - vertexStart,
                 triangleStart,
                 model.triangleList.Count - triangleStart);
-            VertexColoredTexturedNormalized[] vertices = vertexList.ToArray();
-            model.AddToMeshList(SharpMesh.Create(device, vertices, subSetList), bounds);
+            if (device != null)
+            {
+                VertexColoredTexturedNormalized[] vertices = vertexList.ToArray();
+                model.AddToMeshList(SharpMesh.Create(device, vertices, subSetList), bounds);
+            }
+            else
+            {
+                model.AddToMeshList(null, bounds);
+            }
         }
         else
         {

@@ -15,12 +15,12 @@ namespace IndustrialParkTest;
 
 public class PickingMathAndPruningTests
 {
-    private sealed class CountingTriangleList : IReadOnlyList<Triangle>
+    private sealed class CountingTriangleList : IReadOnlyList<PickingTriangle>
     {
-        private readonly Triangle[] items;
+        private readonly PickingTriangle[] items;
         private readonly int[] accessCounts;
 
-        public CountingTriangleList(params Triangle[] items)
+        public CountingTriangleList(params PickingTriangle[] items)
         {
             this.items = items;
             accessCounts = new int[items.Length];
@@ -30,7 +30,7 @@ public class PickingMathAndPruningTests
 
         public int GetAccessCount(int index) => accessCounts[index];
 
-        public Triangle this[int index]
+        public PickingTriangle this[int index]
         {
             get
             {
@@ -39,7 +39,7 @@ public class PickingMathAndPruningTests
             }
         }
 
-        public IEnumerator<Triangle> GetEnumerator()
+        public IEnumerator<PickingTriangle> GetEnumerator()
         {
             for (int i = 0; i < items.Length; i++)
                 yield return this[i];
@@ -177,10 +177,10 @@ public class PickingMathAndPruningTests
         // so any failure to prune them immediately throws ArgumentOutOfRangeException.
         model.triangleList =
         [
-            new Triangle(0, 0, 1, 2),
-            new Triangle(0, 0, 2, 3),
-            new Triangle(0, 9999, 9999, 9999), // Atomic 1 decoy (missed)
-            new Triangle(0, 9999, 9999, 9999), // Atomic 2 decoy (distant)
+            new PickingTriangle(0, 0, 1, 2),
+            new PickingTriangle(0, 0, 2, 3),
+            new PickingTriangle(0, 9999, 9999, 9999), // Atomic 1 decoy (missed)
+            new PickingTriangle(0, 9999, 9999, 9999), // Atomic 2 decoy (distant)
         ];
 
         model.atomicBounds =
@@ -393,7 +393,7 @@ public class PickingMathAndPruningTests
         // at entry distance 30 >= smallestDistance 5, GetIntersectionPosition would throw.
         var decoyJspModel = (RenderWareModelFile)RuntimeHelpers.GetUninitializedObject(typeof(RenderWareModelFile));
         decoyJspModel.vertexListG = [new Vector3(0f, 0f, 30f)];
-        decoyJspModel.triangleList = [new Triangle(0, 9999, 9999, 9999)];
+        decoyJspModel.triangleList = [new PickingTriangle(0, 9999, 9999, 9999)];
         decoyJspModel.atomicBounds = [];
         assetRenderer.AddToRenderableAssets(nearAsset);
         assetRenderer.AddToRenderableAssets(distantAsset);
@@ -424,9 +424,9 @@ public class PickingMathAndPruningTests
             new(-1f, -1f, -10f), new(1f, -1f, -10f), new(1f, 1f, -10f),
         };
         var countingTriangles = new CountingTriangleList(
-            new Triangle(0, 0, 1, 2),
-            new Triangle(0, 3, 4, 5),
-            new Triangle(0, 6, 7, 8));
+            new PickingTriangle(0, 0, 1, 2),
+            new PickingTriangle(0, 3, 4, 5),
+            new PickingTriangle(0, 6, 7, 8));
         var atomicBounds = new List<RenderWareModelFile.AtomicBounds>
         {
             new(new BoundingBox(new Vector3(-1f, -1f, 2f), new Vector3(1f, 1f, 2f)), 0, 1, true),
@@ -552,17 +552,19 @@ public class PickingMathAndPruningTests
             new( 1f, -1f, 2f),
             new( 0f,  1f, 2f),
         };
-        var outOfRangeOnly = new List<Triangle>
+        var outOfRangeOnly = new List<PickingTriangle>
         {
             new(0, 3, 0, 1),
             new(0, 0, 4, 1),
             new(0, 0, 1, 99),
+            new(0, -1, 0, 1),
         };
-        var mixedTriangles = new List<Triangle>
+        var mixedTriangles = new List<PickingTriangle>
         {
             new(0, 3, 0, 1),
             new(0, 0, 4, 1),
             new(0, 0, 1, 99),
+            new(0, -1, 0, 1),
             new(0, 0, 1, 2),
         };
         var fullBox = new BoundingBox(new Vector3(-1f, -1f, 2f), new Vector3(1f, 1f, 2f));
@@ -640,7 +642,7 @@ public class PickingMathAndPruningTests
         ]);
 
         var vertices = new List<Vector3>();
-        var triangles = new List<Triangle>();
+        var triangles = new List<PickingTriangle>();
         var atomicBounds = new List<RenderWareModelFile.AtomicBounds>();
         int offset = 0;
 

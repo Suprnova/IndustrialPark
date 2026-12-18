@@ -246,20 +246,20 @@ namespace IndustrialParkTest
             var expectedTriangles = new List<(Vector3, Vector3, Vector3)>();
             foreach (var strip in new[] { strip1, strip2, strip3 })
             {
-                var tris = new List<Triangle>();
+                var tris = new List<PickingTriangle>();
                 RenderWareModelFile.AppendNonDegenerateStripTriangles(tris, strip, 0, strip.Length);
                 foreach (var t in tris)
-                    expectedTriangles.Add((strip[t.vertex1], strip[t.vertex2], strip[t.vertex3]));
+                    expectedTriangles.Add((strip[t.Vertex1], strip[t.Vertex2], strip[t.Vertex3]));
             }
 
-            var actualTriangles = new List<Triangle>();
+            var actualTriangles = new List<PickingTriangle>();
             RenderWareModelFile.AppendNonDegenerateStripTriangles(actualTriangles, stitched, 0, stitched.Count);
 
             Assert.Equal(expectedTriangles.Count, actualTriangles.Count);
             for (int i = 0; i < expectedTriangles.Count; i++)
             {
                 var tri = actualTriangles[i];
-                var actual = (stitched[tri.vertex1], stitched[tri.vertex2], stitched[tri.vertex3]);
+                var actual = (stitched[tri.Vertex1], stitched[tri.Vertex2], stitched[tri.Vertex3]);
                 Assert.Equal(expectedTriangles[i], actual);
             }
         }
@@ -279,7 +279,7 @@ namespace IndustrialParkTest
             RenderWareModelFile.AppendGameCubeTriangleStrip(positions, subsetStart, [p0, p1, p2]);
             RenderWareModelFile.AppendGameCubeTriangleStrip(positions, subsetStart, [p3, p4, p5]);
 
-            var triangles = new List<Triangle>();
+            var triangles = new List<PickingTriangle>();
             RenderWareModelFile.AppendNonDegenerateStripTriangles(
                 triangles,
                 positions,
@@ -289,9 +289,9 @@ namespace IndustrialParkTest
                 materialIndex: 2);
 
             Assert.Equal(2, triangles.Count);
-            Assert.Equal(new Triangle(2, 12, 13, 14), triangles[0]);
+            Assert.Equal(new PickingTriangle(2, 12, 13, 14), triangles[0]);
             // After 3 vertices + 3 bridge vertices, second strip starts at subsetStart + 6 = 8
-            Assert.Equal(new Triangle(2, 18, 19, 20), triangles[1]);
+            Assert.Equal(new PickingTriangle(2, 18, 19, 20), triangles[1]);
         }
 
         [Fact]
