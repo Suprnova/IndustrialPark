@@ -17,6 +17,7 @@ using Xunit;
 
 namespace IndustrialParkTest;
 
+[Collection("MovementPreviewTests")]
 public class Phase1AssetDecouplingTests
 {
     private sealed class RecordingRenderContext : IRenderContext

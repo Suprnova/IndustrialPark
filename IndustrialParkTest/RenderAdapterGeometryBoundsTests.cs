@@ -16,6 +16,7 @@ using Link = IndustrialPark.Assets.Link;
 
 namespace IndustrialParkTest;
 
+[Collection("MovementPreviewTests")]
 public class RenderAdapterGeometryBoundsTests
 {
     private sealed class DictionaryArchiveContext : IArchiveContext

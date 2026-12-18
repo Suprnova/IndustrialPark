@@ -19,6 +19,7 @@ using NumVector3 = System.Numerics.Vector3;
 
 namespace IndustrialParkTest;
 
+[Collection("MovementPreviewTests")]
 public class RenderHotPathOptimizationTests
 {
     private sealed class CullingTestAdapter : AssetRenderAdapterBase

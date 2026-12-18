@@ -12,6 +12,7 @@ using Buffer = SharpDX.Direct3D11.Buffer;
 
 namespace IndustrialParkTest;
 
+[Collection("MovementPreviewTests")]
 public class Phase2NonEntityDecouplingTests
 {
     private sealed class TrackingDisposable : IDisposable
