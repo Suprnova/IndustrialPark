@@ -102,21 +102,6 @@ public class RenderableDynaRenderAdapter : AssetRenderAdapterBase, IAssetPickAda
     public static RenderableDynaRenderAdapter Create(RenderableDynaBase dyna, IArchiveContext archiveContext = null) =>
         dyna switch
         {
-            DynaGObjectRing ring => new DynaRingRenderAdapter(ring, archiveContext),
-            DynaGObjectInPickup inPickup => new DynaInPickupRenderAdapter(inPickup, archiveContext),
-            DynaGObjectTeleport teleport => new DynaTeleportRenderAdapter(teleport, archiveContext),
-            DynaGObjectFreezableObject freezable => new DynaFreezableObjectRenderAdapter(freezable, archiveContext),
-            DynaInteractionSwitchLever lever => new DynaSwitchLeverRenderAdapter(lever, archiveContext),
-            DynaCObjectSpringBoard springBoard => new DynaSpringBoardRenderAdapter(springBoard, archiveContext),
-            DynaEffectLight light => new DynaEffectLightRenderAdapter(light, archiveContext),
-            DynaEffectScreenWarp screenWarp => new DynaScreenWarpRenderAdapter(screenWarp, archiveContext),
-            DynaEffectRumbleSphere rumble => new DynaRumbleSphereRenderAdapter(rumble, archiveContext),
-            DynaEffectLightning lightning => new DynaLightningRenderAdapter(lightning, archiveContext),
-            DynaEffectParticleGenerator particle => new DynaOrientedPyramidRenderAdapter(particle, archiveContext),
-            DynaGObjectVent vent => new DynaOrientedPyramidRenderAdapter(vent, archiveContext),
-            DynaPointer pointer => new DynaPointerRenderAdapter(pointer, archiveContext),
-            DynaEffectSmokeEmitter or DynaCameraPreset or DynaEffectFlamethrower or DynaInterestPointer =>
-                new DynaPyramidRenderAdapter((RenderableRotatableDynaBase)dyna, archiveContext),
             RenderableRotatableDynaBase rotatable => new DynaRotatableCubeRenderAdapter(rotatable, archiveContext),
             _ => new RenderableDynaRenderAdapter(dyna, archiveContext),
         };
@@ -177,69 +162,4 @@ public class DynaRotatableCubeRenderAdapter : RenderableDynaRenderAdapter
 
         boundingBox = RenderGeometryMath.CreateBoundingBox(GetVertexSource(renderer), world, WidgetScale);
     }
-}
-
-public sealed class DynaPyramidRenderAdapter : DynaRotatableCubeRenderAdapter
-{
-    public DynaPyramidRenderAdapter(RenderableRotatableDynaBase rotatable, IArchiveContext archiveContext = null)
-        : base(rotatable, archiveContext)
-    {
-    }
-
-    protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.pyramidVertices;
-    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.pyramidTriangles;
-    public override void Draw(SharpRenderer renderer) => renderer.DrawPyramid(world, dyna.isSelected);
-}
-
-public sealed class DynaOrientedPyramidRenderAdapter : DynaRotatableCubeRenderAdapter
-{
-    public DynaOrientedPyramidRenderAdapter(RenderableRotatableDynaBase rotatable, IArchiveContext archiveContext = null)
-        : base(rotatable, archiveContext)
-    {
-    }
-
-    protected override float WidgetScale => 1f;
-    protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.pyramidVertices;
-    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.pyramidTriangles;
-
-    public override void CalculateTransformation(SharpRenderer renderer)
-    {
-        world = Matrix.RotationX(-MathUtil.PiOverTwo)
-            * Matrix.RotationYawPitchRoll(
-                MathUtil.DegreesToRadians(rotatable.Yaw),
-                MathUtil.DegreesToRadians(rotatable.Pitch),
-                MathUtil.DegreesToRadians(rotatable.Roll))
-            * Matrix.Translation(rotatable.PositionX, rotatable.PositionY, rotatable.PositionZ);
-
-        boundingBox = RenderGeometryMath.CreateBoundingBox(GetVertexSource(renderer), world, WidgetScale);
-    }
-
-    public override void Draw(SharpRenderer renderer) => renderer.DrawPyramid(world, dyna.isSelected, 1f);
-}
-
-public sealed class DynaPointerRenderAdapter : RenderableDynaRenderAdapter
-{
-    private readonly DynaPointer pointer;
-
-    public DynaPointerRenderAdapter(DynaPointer pointer, IArchiveContext archiveContext = null)
-        : base(pointer, archiveContext)
-    {
-        this.pointer = pointer;
-    }
-
-    protected override float WidgetScale => 1f;
-    protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.pyramidVertices;
-    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.pyramidTriangles;
-
-    public override void CalculateTransformation(SharpRenderer renderer)
-    {
-        world = Matrix.RotationYawPitchRoll(
-                MathUtil.DegreesToRadians(pointer.Yaw),
-                MathUtil.DegreesToRadians(pointer.Pitch),
-                MathUtil.DegreesToRadians(pointer.Roll))
-            * Matrix.Translation(pointer.PositionX, pointer.PositionY, pointer.PositionZ);
-        boundingBox = RenderGeometryMath.CreateBoundingBox(GetVertexSource(renderer), world, WidgetScale);
-    }
-
-    public override void Draw(SharpRenderer renderer) => renderer.DrawPyramid(world, dyna.isSelected, 1f);
 }

@@ -541,38 +541,33 @@ public class Picking32BitTests
     }
 
     [Fact]
-    public void DynaAndEvilHopTeleportAdapters_PickBoth32BitModelsAndFallbackWidgets()
+    public void EvilHopTeleportAndRingAdapters_PickBoth32BitModelsAndFallbackWidgets()
     {
         var renderer = CreateHeadlessRenderer();
         uint teleportModelId = new AssetID("teleportation_box_bind");
         uint ringModelId = 0x77770001u;
         renderer.SceneState.RingModelAssetId = ringModelId;
 
-        var teleport = new DynaGObjectTeleport("TELEPORT_TEST", 0u);
-        var teleportAdapter = new DynaTeleportRenderAdapter(teleport);
-
         var evilTeleport = new TeleportDynamicAsset { LaunchAngle = 0u };
-        var evilHost = CreateStub<AssetHost>();
-        var evilTeleportAdapter = new EvilHopTeleportDynaRenderAdapter(evilHost, evilTeleport);
+        var evilTeleportHost = CreateStub<AssetHost>();
+        var evilTeleportAdapter = new EvilHopTeleportDynaRenderAdapter(evilTeleportHost, evilTeleport);
 
-        var ring = new DynaGObjectRing("RING_TEST", Vector3.Zero);
-        var ringAdapter = new DynaRingRenderAdapter(ring);
+        var evilRing = new RingDynamicAsset { Name = "RING_TEST" };
+        evilRing.Physical.Scale = System.Numerics.Vector3.One;
+        var evilRingHost = CreateStub<AssetHost>();
+        var evilRingAdapter = new EvilHopRingDynaRenderAdapter(evilRingHost, evilRing);
 
         var ray = new Ray(new Vector3(0f, 0f, 10f), new Vector3(0f, 0f, -1f));
 
         // 1. Without registered models -> fallback pyramid/cube widgets are picked
-        teleportAdapter.CalculateTransformation(renderer);
         evilTeleportAdapter.CalculateTransformation(renderer);
-        ringAdapter.CalculateTransformation(renderer);
+        evilRingAdapter.CalculateTransformation(renderer);
 
-        float? teleportFallbackHit = teleportAdapter.GetIntersectionPosition(renderer, ray);
         float? evilFallbackHit = evilTeleportAdapter.GetIntersectionPosition(renderer, ray);
-        float? ringFallbackHit = ringAdapter.GetIntersectionPosition(renderer, ray);
+        float? ringFallbackHit = evilRingAdapter.GetIntersectionPosition(renderer, ray);
 
-        Assert.NotNull(teleportFallbackHit);
         Assert.NotNull(evilFallbackHit);
         Assert.NotNull(ringFallbackHit);
-        Assert.Equal(9.75f, teleportFallbackHit.Value, precision: 3);
         Assert.Equal(9.75f, evilFallbackHit.Value, precision: 3);
         Assert.Equal(9.75f, ringFallbackHit.Value, precision: 3);
 
@@ -581,18 +576,14 @@ public class Picking32BitTests
         renderer.Assets.AddModelAdapter(new StubModelAdapter(teleportModelId, highIndexModel));
         renderer.Assets.AddModelAdapter(new StubModelAdapter(ringModelId, highIndexModel));
 
-        teleportAdapter.CalculateTransformation(renderer);
         evilTeleportAdapter.CalculateTransformation(renderer);
-        ringAdapter.CalculateTransformation(renderer);
+        evilRingAdapter.CalculateTransformation(renderer);
 
-        float? teleportModelHit = teleportAdapter.GetIntersectionPosition(renderer, ray);
         float? evilModelHit = evilTeleportAdapter.GetIntersectionPosition(renderer, ray);
-        float? ringModelHit = ringAdapter.GetIntersectionPosition(renderer, ray);
+        float? ringModelHit = evilRingAdapter.GetIntersectionPosition(renderer, ray);
 
-        Assert.NotNull(teleportModelHit);
         Assert.NotNull(evilModelHit);
         Assert.NotNull(ringModelHit);
-        Assert.Equal(8f, teleportModelHit.Value, precision: 3);
         Assert.Equal(8f, evilModelHit.Value, precision: 3);
         Assert.Equal(8f, ringModelHit.Value, precision: 3);
     }

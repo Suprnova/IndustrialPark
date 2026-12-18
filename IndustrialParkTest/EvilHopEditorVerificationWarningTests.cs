@@ -648,19 +648,13 @@ public class EvilHopEditorVerificationWarningTests
             Assert.NotNull(sphereTrigger.GetTransformation());
             sphereTrigger.SetTransformation(new AssetTransformation());
 
-            // 3: AssetPARP.Structs invalid length warns and normalizes to 14
-            var parp = (AssetPARP)RuntimeHelpers.GetUninitializedObject(typeof(AssetPARP));
-            parp.Structs = [new StructPARP(0)];
-            Assert.Equal(14, parp.Structs.Length);
-            parp.Structs = Enumerable.Range(0, 14).Select(i => new StructPARP(i)).ToArray();
-
-            // 4: DynaLogicTask.RequiredTask invalid length warns and normalizes to 16
+            // 3: DynaLogicTask.RequiredTask invalid length warns and normalizes to 16
             var task = (DynaLogicTask)RuntimeHelpers.GetUninitializedObject(typeof(DynaLogicTask));
             task.RequiredTask = [0x1u];
             Assert.Equal(16, task.RequiredTask.Length);
             task.RequiredTask = new AssetID[16];
 
-            // 5 & 6: DynaLogicMission.RequiredMission (4) and Task (16) invalid lengths warn and normalize
+            // 4 & 5: DynaLogicMission.RequiredMission (4) and Task (16) invalid lengths warn and normalize
             var mission = (DynaLogicMission)RuntimeHelpers.GetUninitializedObject(typeof(DynaLogicMission));
             mission.RequiredMission = [0x1u];
             Assert.Equal(4, mission.RequiredMission.Length);
@@ -675,7 +669,6 @@ public class EvilHopEditorVerificationWarningTests
             [
                 "Cannot copy transformation for box triggers",
                 "Cannot paste transformation for box triggers",
-                "Array of PARP structs must have exactly 14 entries!",
                 "Array of RequiredTask AssetID's must have exactly 16 entries!",
                 "Array of RequiredMission AssetID's must have exactly 4 entries!",
                 "Array of Task AssetID's must have exactly 16 entries!",

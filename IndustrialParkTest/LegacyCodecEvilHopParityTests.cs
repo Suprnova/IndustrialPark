@@ -362,32 +362,35 @@ public class LegacyCodecEvilHopParityTests
         Assert.Equal(expectedBodyBeforeLinks + IpLink.sizeOfStruct, initialBytes.Length);
 
         AssetRecord record = CreateRecord($"TEST_PARS_{game}_{platform}", assetId, AssetType.ParticleSystem, initialBytes, game, platform);
-        var parsed = Assert.IsType<AssetPARS>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
-        Assert.Equal(ErrorReason.NoError, error.reason);
-        Assert.Equal(0x11112222u, (uint)parsed.ParticleSystem);
-        Assert.Equal(0x33334444u, (uint)parsed.Texture);
-        if (expectParFlags)
-            Assert.Equal(0x000000A5u, parsed.ParFlags.FlagValueInt);
-        Assert.Single(parsed.Links);
+        Assert.IsType<AssetGeneric>(AssetService.ConvertRecordToAsset(record, testBuild: false, out _));
 
-        byte[] reserialized = parsed.Serialize(endianness);
+        var host = AssetHost.FromRecord(record, preferEvilHop: true);
+        Assert.Null(host.LoadDiagnostic);
+
+        byte[] reserialized = host.ToAssetRecord(game, platform).Data;
         Assert.Equal(initialBytes, reserialized);
-
-        var descriptor = DynamicTypeDescriptor.Create(parsed);
-        bool hasParFlagsProp = descriptor.Properties["ParFlags"] != null;
-        Assert.Equal(expectParFlags, hasParFlagsProp);
 
         if (AssetSupport.Of(AssetType.ParticleSystem, game) == SupportState.Typed)
         {
+            Assert.True(host.IsEvilHopBacked);
+            var pars = Assert.IsType<ParticleSystemAsset>(host.EvilHopAsset);
+            Assert.Equal(0x11112222u, pars.ParentId.Value);
+            Assert.Equal(0x33334444u, pars.TextureId.Value);
+            Assert.Single(pars.Links);
+
             byte[] reloadedBytes = ReloadThroughEvilHopAndVerifyZeroDiagnostics(
                 record.AssetName, assetId, AssetType.ParticleSystem, reserialized, game, platform);
             Assert.Equal(reserialized, reloadedBytes);
+        }
+        else
+        {
+            Assert.False(host.IsEvilHopBacked);
         }
     }
 
     [Theory]
     [MemberData(nameof(ParsGamesAndPlatforms))]
-    public void AssetPARS_WithPopulatedCommand_PreservesGameLayoutIncludingTssm(GameVersion game, Platform platform)
+    public void ParticleSystem_WithPopulatedCommand_PreservesGameLayoutIncludingTssm(GameVersion game, Platform platform)
     {
         bool expectParFlags = game == GameVersion.Incredibles;
         int expectedBodyBeforeLinks = (expectParFlags ? 36 : 32) + 12; // 12-byte ParticleCommand_Age
@@ -422,22 +425,33 @@ public class LegacyCodecEvilHopParityTests
         Assert.Equal(expectedBodyBeforeLinks + IpLink.sizeOfStruct, initialBytes.Length);
 
         AssetRecord record = CreateRecord($"TEST_PARS_CMD_{game}_{platform}", assetId, AssetType.ParticleSystem, initialBytes, game, platform);
-        var parsed = Assert.IsType<AssetPARS>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
-        Assert.Equal(ErrorReason.NoError, error.reason);
-        Assert.Equal(game, parsed.game);
-        var ageCmd = Assert.IsType<ParticleCommand_Age>(Assert.Single(parsed.Commands));
-        Assert.True(ageCmd.Enabled);
-        Assert.Equal(1.5f, (float)ageCmd.AgeRate);
-        Assert.Single(parsed.Links);
+        Assert.IsType<AssetGeneric>(AssetService.ConvertRecordToAsset(record, testBuild: false, out _));
 
-        byte[] reserialized = parsed.Serialize(endianness);
+        var host = AssetHost.FromRecord(record, preferEvilHop: true);
+        Assert.Null(host.LoadDiagnostic);
+
+        byte[] reserialized = host.ToAssetRecord(game, platform).Data;
         Assert.Equal(initialBytes, reserialized);
 
         if (AssetSupport.Of(AssetType.ParticleSystem, game) == SupportState.Typed)
         {
+            Assert.True(host.IsEvilHopBacked);
+            var pars = Assert.IsType<ParticleSystemAsset>(host.EvilHopAsset);
+            ParticleCommand[] decoded = EvilHopParticleCommandAdapter.DecodeCommands(
+                pars.Physical.CommandData, pars.Physical.CommandCount, game, endianness);
+            var ageCmd = Assert.IsType<ParticleCommand_Age>(Assert.Single(decoded));
+            Assert.True(ageCmd.Enabled);
+            Assert.Equal(1.5f, (float)ageCmd.AgeRate);
+            Assert.Equal(pars.Physical.CommandData, EvilHopParticleCommandAdapter.EncodeCommands(decoded, endianness));
+            Assert.Single(pars.Links);
+
             byte[] reloadedBytes = ReloadThroughEvilHopAndVerifyZeroDiagnostics(
                 record.AssetName, assetId, AssetType.ParticleSystem, reserialized, game, platform);
             Assert.Equal(reserialized, reloadedBytes);
+        }
+        else
+        {
+            Assert.False(host.IsEvilHopBacked);
         }
     }
 }

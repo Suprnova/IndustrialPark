@@ -447,7 +447,27 @@ public class RenderAdapterGeometryBoundsTests
         Assert.Equal(0f, zoneRadius);
     }
 
-    // 4. DynaInPickupRenderAdapter.ShouldDraw visibility & selection combinations
+    // 4. EvilHopInPickupDynaRenderAdapter.ShouldDraw visibility & selection combinations
+
+    private static (AssetHost host, EvilHop.Assets.INPickupDynamicAsset pickup) CreateEvilHopInPickup(
+        string name,
+        Vector3 position,
+        uint typeHash = 0,
+        bool isSelected = false,
+        bool isInvisible = false)
+    {
+        var pickup = new EvilHop.Assets.INPickupDynamicAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+        };
+        pickup.Physical.Position = new System.Numerics.Vector3(position.X, position.Y, position.Z);
+        pickup.Physical.TypeHash = typeHash;
+        var host = AssetHost.FromEvilHop(pickup, GameVersion.Incredibles, Platform.GameCube);
+        host.IsSelected = isSelected;
+        host.IsInvisible = isInvisible;
+        return (host, pickup);
+    }
 
     [Theory]
     [InlineData(true, true, true, true)]    // selected overrides invisible & hidden
@@ -457,7 +477,7 @@ public class RenderAdapterGeometryBoundsTests
     [InlineData(false, false, true, false)] // Visibility.IsHidden hides unselected
     [InlineData(false, true, true, false)]  // both invisible & hidden hide unselected
     [InlineData(false, false, false, true)] // visible, not hidden, inside frustum -> draws
-    public void DynaInPickup_ShouldDraw_HonorsSelectionInvisibilityAndVisibilityState(
+    public void EvilHopInPickup_ShouldDraw_HonorsSelectionInvisibilityAndVisibilityState(
         bool isSelected,
         bool isInvisible,
         bool isTypeHidden,
@@ -467,13 +487,9 @@ public class RenderAdapterGeometryBoundsTests
         visibility.SetHidden(DynamicKind.INPickup, isTypeHidden);
 
         var renderer = CreateHeadlessRenderer(visibility);
-        var pickup = new DynaGObjectInPickup("IN_PICKUP", Vector3.Zero, AssetTemplate.Null)
-        {
-            isSelected = isSelected,
-            isInvisible = isInvisible
-        };
+        var (host, pickup) = CreateEvilHopInPickup("IN_PICKUP", Vector3.Zero, isSelected: isSelected, isInvisible: isInvisible);
 
-        var adapter = new DynaInPickupRenderAdapter(pickup);
+        var adapter = new EvilHopInPickupDynaRenderAdapter(host, pickup);
         adapter.CalculateTransformation(renderer);
 
         Assert.Equal(expected, adapter.ShouldDraw(renderer));
@@ -527,7 +543,7 @@ public class RenderAdapterGeometryBoundsTests
     }
 
     [Fact]
-    public void DynaInPickup_PrimaryOnlyModel_UsesModelBoundsAndPickingWithoutCubeFallback()
+    public void EvilHopInPickup_PrimaryOnlyModel_UsesModelBoundsAndPickingWithoutCubeFallback()
     {
         const uint tpikHash = 0x7A010001u;
         const uint primaryModelId = 0x7A010002u;
@@ -546,11 +562,8 @@ public class RenderAdapterGeometryBoundsTests
 
         try
         {
-            var pickup = new DynaGObjectInPickup("IN_PICKUP_PRIMARY", new Vector3(1f, 0f, 0f), AssetTemplate.Null)
-            {
-                PickupHash = tpikHash,
-            };
-            var adapter = new DynaInPickupRenderAdapter(pickup);
+            var (host, pickup) = CreateEvilHopInPickup("IN_PICKUP_PRIMARY", new Vector3(1f, 0f, 0f), typeHash: tpikHash);
+            var adapter = new EvilHopInPickupDynaRenderAdapter(host, pickup);
             adapter.CalculateTransformation(renderer);
 
             AssertBoundingBoxClose(
@@ -568,7 +581,7 @@ public class RenderAdapterGeometryBoundsTests
             Assert.Null(adapter.GetIntersectionPosition(renderer, cubeCenterRay));
 
             // Invisible pickup cannot be picked
-            pickup.isInvisible = true;
+            host.IsInvisible = true;
             Assert.Null(adapter.GetIntersectionPosition(renderer, primaryHitRay));
         }
         finally
@@ -578,7 +591,7 @@ public class RenderAdapterGeometryBoundsTests
     }
 
     [Fact]
-    public void DynaInPickup_PulseOnlyModel_UsesPulseBoundsAndPickingWithoutCubeFallback()
+    public void EvilHopInPickup_PulseOnlyModel_UsesPulseBoundsAndPickingWithoutCubeFallback()
     {
         const uint tpikHash = 0x7A010011u;
         const uint unresolvedPrimaryId = 0x7A010012u;
@@ -597,11 +610,8 @@ public class RenderAdapterGeometryBoundsTests
 
         try
         {
-            var pickup = new DynaGObjectInPickup("IN_PICKUP_PULSE_ONLY", Vector3.Zero, AssetTemplate.Null)
-            {
-                PickupHash = tpikHash,
-            };
-            var adapter = new DynaInPickupRenderAdapter(pickup);
+            var (host, pickup) = CreateEvilHopInPickup("IN_PICKUP_PULSE_ONLY", Vector3.Zero, typeHash: tpikHash);
+            var adapter = new EvilHopInPickupDynaRenderAdapter(host, pickup);
             adapter.CalculateTransformation(renderer);
 
             AssertBoundingBoxClose(
@@ -625,7 +635,7 @@ public class RenderAdapterGeometryBoundsTests
     }
 
     [Fact]
-    public void DynaInPickup_DualModels_MergesBoundsAndReturnsClosestIntersection()
+    public void EvilHopInPickup_DualModels_MergesBoundsAndReturnsClosestIntersection()
     {
         const uint tpikHash = 0x7A010021u;
         const uint primaryModelId = 0x7A010022u;
@@ -649,11 +659,8 @@ public class RenderAdapterGeometryBoundsTests
 
         try
         {
-            var pickup = new DynaGObjectInPickup("IN_PICKUP_DUAL", Vector3.Zero, AssetTemplate.Null)
-            {
-                PickupHash = tpikHash,
-            };
-            var adapter = new DynaInPickupRenderAdapter(pickup);
+            var (host, pickup) = CreateEvilHopInPickup("IN_PICKUP_DUAL", Vector3.Zero, typeHash: tpikHash);
+            var adapter = new EvilHopInPickupDynaRenderAdapter(host, pickup);
             adapter.CalculateTransformation(renderer);
 
             // Merged bounds must expand to include PulseModel
@@ -690,7 +697,7 @@ public class RenderAdapterGeometryBoundsTests
     }
 
     [Fact]
-    public void DynaInPickup_NeitherModelResolves_FallsBackToHalfScaleCubeForBoundsAndPicking()
+    public void EvilHopInPickup_NeitherModelResolves_FallsBackToHalfScaleCubeForBoundsAndPicking()
     {
         const uint tpikHash = 0x7A010031u;
 
@@ -704,11 +711,8 @@ public class RenderAdapterGeometryBoundsTests
 
         try
         {
-            var pickup = new DynaGObjectInPickup("IN_PICKUP_FALLBACK", Vector3.Zero, AssetTemplate.Null)
-            {
-                PickupHash = tpikHash,
-            };
-            var adapter = new DynaInPickupRenderAdapter(pickup);
+            var (host, pickup) = CreateEvilHopInPickup("IN_PICKUP_FALLBACK", Vector3.Zero, typeHash: tpikHash);
+            var adapter = new EvilHopInPickupDynaRenderAdapter(host, pickup);
             adapter.CalculateTransformation(renderer);
 
             // 0.5x unit cube spans [-0.25, 0.25]^3
@@ -733,7 +737,7 @@ public class RenderAdapterGeometryBoundsTests
     }
 
     [Fact]
-    public void DynaInPickup_ResolvedModelWithEmptyOrNullVertices_DoesNotPolluteBoundsOrFallBackToCube()
+    public void EvilHopInPickup_ResolvedModelWithEmptyOrNullVertices_DoesNotPolluteBoundsOrFallBackToCube()
     {
         const uint tpikHash = 0x7A010041u;
         const uint emptyPrimaryId = 0x7A010042u;
@@ -756,11 +760,8 @@ public class RenderAdapterGeometryBoundsTests
 
         try
         {
-            var pickup = new DynaGObjectInPickup("IN_PICKUP_EMPTY_VERT", Vector3.Zero, AssetTemplate.Null)
-            {
-                PickupHash = tpikHash,
-            };
-            var adapter = new DynaInPickupRenderAdapter(pickup);
+            var (host, pickup) = CreateEvilHopInPickup("IN_PICKUP_EMPTY_VERT", Vector3.Zero, typeHash: tpikHash);
+            var adapter = new EvilHopInPickupDynaRenderAdapter(host, pickup);
             adapter.CalculateTransformation(renderer);
 
             // Bounds must equal pulseModel alone, NOT merged with (0,0,0)
@@ -787,7 +788,7 @@ public class RenderAdapterGeometryBoundsTests
     }
 
     [Fact]
-    public void DynaInPickup_ShouldDraw_LodUsesMaxDistanceAcrossResolvedModelsAndGuardsZeroOrUnresolvedPulse()
+    public void EvilHopInPickup_ShouldDraw_LodUsesMaxDistanceAcrossResolvedModelsAndGuardsZeroOrUnresolvedPulse()
     {
         const uint tpikHash = 0x7A010051u;
         const uint primaryModelId = 0x7A010052u;
@@ -806,11 +807,8 @@ public class RenderAdapterGeometryBoundsTests
         renderer.SceneState.SetLodMaxDistance(primaryModelId, 50f);
         renderer.SceneState.SetLodMaxDistance(pulseModelId, 120f);
 
-        var pickup = new DynaGObjectInPickup("IN_PICKUP_LOD", Vector3.Zero, AssetTemplate.Null)
-        {
-            PickupHash = tpikHash,
-        };
-        var adapter = new DynaInPickupRenderAdapter(pickup);
+        var (host, pickup) = CreateEvilHopInPickup("IN_PICKUP_LOD", Vector3.Zero, typeHash: tpikHash);
+        var adapter = new EvilHopInPickupDynaRenderAdapter(host, pickup);
 
         try
         {
@@ -888,19 +886,22 @@ public class RenderAdapterGeometryBoundsTests
         }
     }
 
-    // 5. DynaPointer & DynaSpringBoard shape parity + WidgetMeshRenderer selection-color precedence
+    // 5. EvilHopPointer & EvilHopSpringBoard shape parity + WidgetMeshRenderer selection-color precedence
 
     [Fact]
-    public void DynaPointerAndDynaSpringBoard_UsePyramidGeometryForPickingAndBoundsParity()
+    public void EvilHopPointerAndSpringBoard_UsePyramidGeometryForPickingAndBoundsParity()
     {
         var renderer = CreateHeadlessRenderer();
 
-        var pointer = new DynaPointer("TEST_POINTER", Vector3.Zero);
-        var pointerAdapter = new DynaPointerRenderAdapter(pointer);
+        var pointer = new EvilHop.Assets.PointerDynamicAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate("TEST_POINTER")),
+            Name = "TEST_POINTER",
+            Position = System.Numerics.Vector3.Zero,
+        };
+        var pointerHost = AssetHost.FromEvilHop(pointer, GameVersion.BFBB, Platform.GameCube);
+        var pointerAdapter = new EvilHopPointerDynaRenderAdapter(pointerHost, pointer);
         pointerAdapter.CalculateTransformation(renderer);
-
-        Assert.Same(renderer.pyramidVertices, pointerAdapter.GetVertexSource(renderer));
-        Assert.Same(renderer.pyramidTriangles, pointerAdapter.GetTriangleSource(renderer));
 
         // Pyramid base is at Z=-0.5 and apex is at (0, 0, +0.5).
         // A ray along +X at (Y=0.4, Z=0.4) hits a unit cube (X in [-0.5, 0.5]) but misses the pyramid (width 0.1 at Z=0.4).
@@ -913,12 +914,15 @@ public class RenderAdapterGeometryBoundsTests
         Assert.NotNull(pointerHit);
         Assert.Equal(4.75f, pointerHit.Value, precision: 4);
 
-        var springBoard = new DynaCObjectSpringBoard("TEST_SPRINGBOARD", Vector3.Zero);
-        var springBoardAdapter = new DynaSpringBoardRenderAdapter(springBoard);
+        var springBoardHost = CreateStub<AssetHost>();
+        var springBoardAdapter = new EvilHopModelFallbackDynaRenderAdapter(
+            springBoardHost,
+            () => 0u,
+            () => Vector3.Zero,
+            () => (0f, 0f, 0f),
+            usePyramidFallback: true);
         springBoardAdapter.CalculateTransformation(renderer);
 
-        Assert.Same(renderer.pyramidVertices, springBoardAdapter.GetVertexSource(renderer));
-        Assert.Same(renderer.pyramidTriangles, springBoardAdapter.GetTriangleSource(renderer));
         Assert.Null(springBoardAdapter.GetIntersectionPosition(renderer, cubeOnlyCornerRay));
         // SpringBoard draws its fallback pyramid at 0.5f scale, so the pyramid side at (Y=0, Z=0) is at X=-0.125 (distance 4.875).
         float? springBoardHit = springBoardAdapter.GetIntersectionPosition(renderer, centerRay);

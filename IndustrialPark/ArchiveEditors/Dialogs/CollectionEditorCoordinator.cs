@@ -449,7 +449,7 @@ namespace IndustrialPark.ArchiveEditors
                     if (enumChooser == null)
                         return null;
                     var (selected, ok) = enumChooser(typeof(ParticleCommandType), Enum.GetValues(typeof(ParticleCommandType)));
-                    return ok ? AssetPARS.CreateEntry((ParticleCommandType)selected, game) : null;
+                    return ok ? EvilHopParticleCommandAdapter.CreateEntry((ParticleCommandType)selected, game) : null;
                 };
             }
 

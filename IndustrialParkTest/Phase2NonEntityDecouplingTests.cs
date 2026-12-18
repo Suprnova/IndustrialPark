@@ -380,6 +380,13 @@ public class Phase2NonEntityDecouplingTests
         var assembly = typeof(AssetRenderer).Assembly;
         Assert.Null(assembly.GetType("IndustrialPark.LegacyRenderableAssetAdapter"));
         Assert.Null(assembly.GetType("IndustrialPark.LegacyModelResourceAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.DynaRingRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.DynaPointerRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.DynaEffectLightRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.DynaTeleportRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.DynaInPickupRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.DynaPyramidRenderAdapter"));
+        Assert.Null(assembly.GetType("IndustrialPark.DynaOrientedPyramidRenderAdapter"));
 
         var factory = new DefaultAssetAdapterFactory();
         var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
@@ -395,11 +402,14 @@ public class Phase2NonEntityDecouplingTests
         Assert.IsType<LiteRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetLITE>(13), renderer, null));
         Assert.IsType<SdfxRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetSDFX>(14), renderer, null));
         Assert.IsType<DynaEnemyRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<DynaEnemyStandard>(15), renderer, null));
-        Assert.IsType<DynaRingRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<DynaGObjectRing>(16), renderer, null));
-        Assert.IsType<DynaPointerRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<DynaPointer>(17), renderer, null));
-        Assert.IsType<DynaEffectLightRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<DynaEffectLight>(18), renderer, null));
-        Assert.IsType<DynaTeleportRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<DynaGObjectTeleport>(19), renderer, null));
-        Assert.IsType<DynaInPickupRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<DynaGObjectInPickup>(20), renderer, null));
+
+        // RenderableDynaRenderAdapter.Create fallback routing for untyped RenderableDynaBase vs RenderableRotatableDynaBase
+        var untypedDyna = Uninitialized<DynaPointer>(16);
+        var untypedRotatableDyna = Uninitialized<DynaGObjectRing>(17);
+        Assert.IsType<RenderableDynaRenderAdapter>(RenderableDynaRenderAdapter.Create(untypedDyna));
+        Assert.IsType<DynaRotatableCubeRenderAdapter>(RenderableDynaRenderAdapter.Create(untypedRotatableDyna));
+        Assert.IsType<RenderableDynaRenderAdapter>(factory.CreateRenderAdapter(untypedDyna, renderer, null));
+        Assert.IsType<DynaRotatableCubeRenderAdapter>(factory.CreateRenderAdapter(untypedRotatableDyna, renderer, null));
 
         // Model adapters
         Assert.IsType<ModlModelResourceAdapter>(factory.CreateModelAdapter(Uninitialized<AssetMODL>(21)));
@@ -559,18 +569,19 @@ public class Phase2NonEntityDecouplingTests
         var context = new SimpleArchiveContext();
         context.Add(driver);
 
-        var ring = Uninitialized<DynaGObjectRing>(0x5202u);
-        ring.DriverPlatform = driver.assetID;
-        ring.PositionX = 4f;
-        ring.PositionY = 5f;
-        ring.PositionZ = 6f;
-        ring.ScaleX = 1f;
-        ring.ScaleY = 1f;
-        ring.ScaleZ = 1f;
+        var ring = new EvilHop.Assets.RingDynamicAsset
+        {
+            Id = new AssetId(0x5202u),
+            Name = "RING_DRIVEN"
+        };
+        ring.Physical.DrivenById = new AssetId(driver.assetID);
+        ring.Physical.Location = new System.Numerics.Vector3(4f, 5f, 6f);
+        ring.Physical.Scale = System.Numerics.Vector3.One;
+        var ringHost = AssetHost.FromEvilHop(ring, GameVersion.BFBB, Platform.GameCube);
 
         var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
         var sharpRenderer = CreateHeadlessSharpRenderer(assetRenderer);
-        var ringAdapter = new DynaRingRenderAdapter(ring, context);
+        var ringAdapter = new EvilHopRingDynaRenderAdapter(ringHost, ring, context);
         ringAdapter.CalculateTransformation(null);
 
         bool prevPreview = EntityRenderAdapter.MovementPreview;
@@ -629,8 +640,12 @@ public class Phase2NonEntityDecouplingTests
         try
         {
             // 1. Ring
-            var ring = Uninitialized<DynaGObjectRing>(0x6201u);
-            var ringAdapter = new DynaRingRenderAdapter(ring);
+            var ring = new EvilHop.Assets.RingDynamicAsset
+            {
+                Id = new AssetId(0x6201u),
+                Name = "RING_BLEND"
+            };
+            var ringAdapter = new EvilHopRingDynaRenderAdapter(AssetHost.FromEvilHop(ring, GameVersion.BFBB, Platform.GameCube), ring);
             DynaGObjectRingControl.RingModelAssetID = opaqueModelId;
             Assert.False(ringAdapter.SpecialBlendMode(sharpRenderer));
             DynaGObjectRingControl.RingModelAssetID = transparentModelId;
@@ -643,18 +658,26 @@ public class Phase2NonEntityDecouplingTests
             AssetTPIK.tpikEntries[pickupHashTransparent] = new EntryTPIK { PickupHash = pickupHashTransparent, Model = opaqueModelId, PulseModel = transparentModelId };
             AssetTPIK.tpikEntries[pickupHashMissing] = new EntryTPIK { PickupHash = pickupHashMissing, Model = missingModelId, PulseModel = 0 };
 
-            var inPickup = Uninitialized<DynaGObjectInPickup>(0x6202u);
-            var inPickupAdapter = new DynaInPickupRenderAdapter(inPickup);
-            inPickup.PickupHash = pickupHashOpaque;
+            var inPickup = new EvilHop.Assets.INPickupDynamicAsset
+            {
+                Id = new AssetId(0x6202u),
+                Name = "INPICKUP_BLEND"
+            };
+            var inPickupAdapter = new EvilHopInPickupDynaRenderAdapter(AssetHost.FromEvilHop(inPickup, GameVersion.Incredibles, Platform.GameCube), inPickup);
+            inPickup.Physical.TypeHash = pickupHashOpaque;
             Assert.False(inPickupAdapter.SpecialBlendMode(sharpRenderer));
-            inPickup.PickupHash = pickupHashTransparent;
+            inPickup.Physical.TypeHash = pickupHashTransparent;
             Assert.True(inPickupAdapter.SpecialBlendMode(sharpRenderer));
-            inPickup.PickupHash = pickupHashMissing;
+            inPickup.Physical.TypeHash = pickupHashMissing;
             Assert.True(inPickupAdapter.SpecialBlendMode(sharpRenderer));
 
             // 3. Teleport
-            var teleport = Uninitialized<DynaGObjectTeleport>(0x6203u);
-            var teleportAdapter = new DynaTeleportRenderAdapter(teleport);
+            var teleport = new EvilHop.Assets.TeleportDynamicAsset
+            {
+                Id = new AssetId(0x6203u),
+                Name = "TELEPORT_BLEND"
+            };
+            var teleportAdapter = new EvilHopTeleportDynaRenderAdapter(AssetHost.FromEvilHop(teleport, GameVersion.BFBB, Platform.GameCube), teleport);
             Assert.True(teleportAdapter.SpecialBlendMode(sharpRenderer)); // missing model -> fallback pyramid
             var teleportModel = new StubModelResourceAdapter(actualTeleportModelId, specialBlendMode: false);
             assetRenderer.AddModelAdapter(teleportModel);
@@ -663,37 +686,52 @@ public class Phase2NonEntityDecouplingTests
             Assert.True(teleportAdapter.SpecialBlendMode(sharpRenderer));
 
             // 4. FreezableObject
-            var freezable = Uninitialized<DynaGObjectFreezableObject>(0x6204u);
-            var freezableAdapter = new DynaFreezableObjectRenderAdapter(freezable);
-            freezable.Model = opaqueModelId;
+            uint freezableModelId = opaqueModelId;
+            var freezableAdapter = new EvilHopModelFallbackDynaRenderAdapter(
+                (AssetHost)RuntimeHelpers.GetUninitializedObject(typeof(AssetHost)),
+                () => freezableModelId,
+                () => Vector3.Zero);
             Assert.False(freezableAdapter.SpecialBlendMode(sharpRenderer));
-            freezable.Model = transparentModelId;
+            freezableModelId = transparentModelId;
             Assert.True(freezableAdapter.SpecialBlendMode(sharpRenderer));
-            freezable.Model = missingModelId;
+            freezableModelId = missingModelId;
             Assert.True(freezableAdapter.SpecialBlendMode(sharpRenderer));
 
             // 5. SwitchLever
-            var lever = Uninitialized<DynaInteractionSwitchLever>(0x6205u);
-            var leverAdapter = new DynaSwitchLeverRenderAdapter(lever);
-            lever.Model = opaqueModelId;
+            uint leverModelId = opaqueModelId;
+            var leverAdapter = new EvilHopModelFallbackDynaRenderAdapter(
+                (AssetHost)RuntimeHelpers.GetUninitializedObject(typeof(AssetHost)),
+                () => leverModelId,
+                () => Vector3.Zero,
+                () => (0f, 0f, 0f),
+                usePyramidFallback: true);
             Assert.False(leverAdapter.SpecialBlendMode(sharpRenderer));
-            lever.Model = transparentModelId;
+            leverModelId = transparentModelId;
             Assert.True(leverAdapter.SpecialBlendMode(sharpRenderer));
-            lever.Model = missingModelId;
+            leverModelId = missingModelId;
             Assert.True(leverAdapter.SpecialBlendMode(sharpRenderer));
 
             // 6. SpringBoard
-            var springBoard = Uninitialized<DynaCObjectSpringBoard>(0x6206u);
-            var springBoardAdapter = new DynaSpringBoardRenderAdapter(springBoard);
-            springBoard.ModelID = opaqueModelId;
+            uint springBoardModelId = opaqueModelId;
+            var springBoardAdapter = new EvilHopModelFallbackDynaRenderAdapter(
+                (AssetHost)RuntimeHelpers.GetUninitializedObject(typeof(AssetHost)),
+                () => springBoardModelId,
+                () => Vector3.Zero,
+                () => (0f, 0f, 0f),
+                usePyramidFallback: true);
             Assert.False(springBoardAdapter.SpecialBlendMode(sharpRenderer));
-            springBoard.ModelID = transparentModelId;
+            springBoardModelId = transparentModelId;
             Assert.True(springBoardAdapter.SpecialBlendMode(sharpRenderer));
-            springBoard.ModelID = missingModelId;
+            springBoardModelId = missingModelId;
             Assert.True(springBoardAdapter.SpecialBlendMode(sharpRenderer));
 
             // Non-model DYNA stays transparent (true).
-            var pointerAdapter = new DynaPointerRenderAdapter(Uninitialized<DynaPointer>(0x6207u));
+            var pointer = new EvilHop.Assets.PointerDynamicAsset
+            {
+                Id = new AssetId(0x6207u),
+                Name = "POINTER_BLEND"
+            };
+            var pointerAdapter = new EvilHopPointerDynaRenderAdapter(AssetHost.FromEvilHop(pointer, GameVersion.BFBB, Platform.GameCube), pointer);
             Assert.True(pointerAdapter.SpecialBlendMode(sharpRenderer));
             _ = teleportModelId;
         }
