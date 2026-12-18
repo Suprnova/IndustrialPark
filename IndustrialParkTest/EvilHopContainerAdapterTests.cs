@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Xunit;
 using HipAssetType = HipHopFile.AssetType;
 using HipPlatform = HipHopFile.Platform;
@@ -1117,6 +1118,47 @@ public class EvilHopContainerAdapterTests : IDisposable
                 }
             }));
         Assert.Equal(1, openCalls);
+    }
+
+    [Fact]
+    public async Task ArchiveIoCoordinatorMarksOpenCanceledWithoutErrorWhenGameResolverReturnsNull()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var package = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.TSSM, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "Fri Oct 01 2004");
+        var text = new AssetRecord("coordinator_cancel", AssetType.Text, AssetFlags.SourceFile, [1, 2, 3, 4], GameVersion.TSSM, Platform.PlayStation2);
+        var layers = new List<ArchiveLayerEntry>
+        {
+            new() { Type = LayerType.Default, AssetIds = [text.AssetID], DebugValue = -1 }
+        };
+
+        string path = Path.Combine(directory, "coordinator_cancel.hip");
+        adapter.Save(new ArchiveContainer(GameVersion.TSSM, Platform.PlayStation2, package, [text], layers, hipb: new ArchiveHipbMetadata()), path, includeHipb: false);
+
+        int resolverCalls = 0;
+        using var coordinator = new ArchiveIoCoordinator();
+        var outcome = await coordinator.RunAsync(
+            "Opening coordinator_cancel.hip",
+            (_, _) =>
+            {
+                var result = Archive.Open(path, new ArchiveOpenOptions
+                {
+                    Subscriptions = false,
+                    ResolveUnknownGame = _ =>
+                    {
+                        resolverCalls++;
+                        return null;
+                    }
+                });
+                return Task.FromResult(result);
+            },
+            cancellable: false,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, resolverCalls);
+        Assert.True(outcome.Executed);
+        Assert.True(outcome.Canceled);
+        Assert.Null(outcome.Error);
+        Assert.Null(outcome.Result);
     }
 
     [Fact]
