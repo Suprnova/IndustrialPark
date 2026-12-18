@@ -836,13 +836,7 @@ public class RenderAdapterParityAndHelpersTests
         };
         evilEnemy.Physical.ModelId = new AssetId(0);
 
-        // 2. EvilHopRingDynaRenderAdapter & DynaRingRenderAdapter (0.5f fallback cube)
-        var legacyRing = new DynaGObjectRing("LEGACY_RING", new Vector3(0f, 0f, 10f))
-        {
-            ScaleX = 1f,
-            ScaleY = 1f,
-            ScaleZ = 1f
-        };
+        // 2. EvilHopRingDynaRenderAdapter (0.5f fallback cube)
         var evilRing = new RingDynamicAsset
         {
             Id = new AssetId(0x92000111u),
@@ -851,12 +845,14 @@ public class RenderAdapterParityAndHelpersTests
         evilRing.Physical.Location = new System.Numerics.Vector3(0f, 0f, 10f);
         evilRing.Physical.Scale = System.Numerics.Vector3.One;
 
-        // 3. DynaFreezableObjectRenderAdapter (0.5f fallback cube)
-        var freezable = CreateStub<DynaGObjectFreezableObject>();
-        freezable.PositionX = 0f;
-        freezable.PositionY = 0f;
-        freezable.PositionZ = 10f;
-        freezable.Model = 0;
+        // 3. EvilHopModelFallbackDynaRenderAdapter cube fallback (FreezableObject, 0.5f fallback cube)
+        uint freezableModelId = 0;
+        Vector3 freezablePos = new(0f, 0f, 10f);
+        var freezableHost = CreateStub<AssetHost>();
+        var freezableAdapter = new EvilHopModelFallbackDynaRenderAdapter(
+            freezableHost,
+            () => freezableModelId,
+            () => freezablePos);
 
         // 4. RenderableDynaRenderAdapter & DynaRotatableCubeRenderAdapter (0.5f cube)
         var baseDyna = new TestRenderableDyna("BASE_DYNA", new Vector3(0f, 0f, 10f));
@@ -870,9 +866,8 @@ public class RenderAdapterParityAndHelpersTests
         [
             new DynaEnemyRenderAdapter(legacyEnemy),
             new EvilHopEnemySbRenderAdapter(AssetHost.FromEvilHop(evilEnemy, GameVersion.Incredibles, Platform.GameCube), evilEnemy),
-            new DynaRingRenderAdapter(legacyRing),
             new EvilHopRingDynaRenderAdapter(AssetHost.FromEvilHop(evilRing, GameVersion.Incredibles, Platform.GameCube), evilRing),
-            new DynaFreezableObjectRenderAdapter(freezable),
+            freezableAdapter,
             new RenderableDynaRenderAdapter(baseDyna),
             new DynaRotatableCubeRenderAdapter(rotDyna)
         ];
@@ -889,18 +884,32 @@ public class RenderAdapterParityAndHelpersTests
             Assert.Null(pickAdapter.GetIntersectionPosition(renderer, outerRayZ));
         }
 
-        // 5. Pyramid fallback adapters at 0.5f: DynaPyramidRenderAdapter, EvilHopTeleportDynaRenderAdapter,
-        //    DynaSwitchLeverRenderAdapter, DynaSpringBoardRenderAdapter
-        var pyramidDyna = new TestRotatableDyna("PYR_DYNA", Vector3.Zero);
+        // 5. Pyramid fallback adapters at 0.5f: EvilHopPyramidDynaRenderAdapter, EvilHopTeleportDynaRenderAdapter,
+        //    EvilHopModelFallbackDynaRenderAdapter (SwitchLever / SpringBoard)
         var evilTeleport = new TeleportDynamicAsset
         {
             Id = new AssetId(0x92000112u),
             Name = "EVIL_TELEPORT",
             LaunchAngle = 0u
         };
-        var switchLever = CreateStub<DynaInteractionSwitchLever>();
-        switchLever.Model = 0;
-        var springBoard = new DynaCObjectSpringBoard("SPRINGBOARD", Vector3.Zero) { ModelID = 0 };
+        uint switchLeverModelId = 0;
+        uint springBoardModelId = 0;
+        var pyramidHost = CreateStub<AssetHost>();
+        var switchLeverHost = CreateStub<AssetHost>();
+        var springBoardHost = CreateStub<AssetHost>();
+
+        var switchLeverAdapter = new EvilHopModelFallbackDynaRenderAdapter(
+            switchLeverHost,
+            () => switchLeverModelId,
+            () => Vector3.Zero,
+            () => (0f, 0f, 0f),
+            usePyramidFallback: true);
+        var springBoardAdapter = new EvilHopModelFallbackDynaRenderAdapter(
+            springBoardHost,
+            () => springBoardModelId,
+            () => Vector3.Zero,
+            () => (0f, 0f, 0f),
+            usePyramidFallback: true);
 
         var expectedPyramidBox = new BoundingBox(new Vector3(-0.25f, -0.25f, -0.25f), new Vector3(0.25f, 0.25f, 0.25f));
         var centerRayX = new Ray(new Vector3(-5f, 0f, 0f), Vector3.UnitX);
@@ -908,10 +917,10 @@ public class RenderAdapterParityAndHelpersTests
 
         AssetRenderAdapterBase[] pyramidFallbackAdapters =
         [
-            new DynaPyramidRenderAdapter(pyramidDyna),
+            new EvilHopPyramidDynaRenderAdapter(pyramidHost, () => Vector3.Zero, () => (0f, 0f, 0f)),
             new EvilHopTeleportDynaRenderAdapter(AssetHost.FromEvilHop(evilTeleport, GameVersion.BFBB, Platform.GameCube), evilTeleport),
-            new DynaSwitchLeverRenderAdapter(switchLever),
-            new DynaSpringBoardRenderAdapter(springBoard)
+            switchLeverAdapter,
+            springBoardAdapter
         ];
 
         foreach (var adapter in pyramidFallbackAdapters)
@@ -926,7 +935,7 @@ public class RenderAdapterParityAndHelpersTests
             Assert.Null(pickAdapter.GetIntersectionPosition(renderer, outerRayX));
         }
 
-        // 6. Loaded models still compute 1f bounding boxes on DynaRing, DynaFreezableObject, DynaSwitchLever, DynaSpringBoard
+        // 6. Loaded models still compute 1f bounding boxes on EvilHopRing, FreezableObject, SwitchLever, SpringBoard
         const uint loadedModelId = 0x92000120u;
         var modelFile = CreateStub<RenderWareModelFile>();
         modelFile.vertexListG =
@@ -937,21 +946,19 @@ public class RenderAdapterParityAndHelpersTests
         renderer.Assets.AddModelAdapter(new CountingModelAdapter(loadedModelId, Matrix.Identity, modelFile));
         renderer.SceneState.RingModelAssetId = loadedModelId;
 
-        legacyRing.PositionX = 0f;
-        legacyRing.PositionY = 0f;
-        legacyRing.PositionZ = 0f;
-        freezable.PositionZ = 0f;
-        freezable.Model = loadedModelId;
-        switchLever.Model = loadedModelId;
-        springBoard.ModelID = loadedModelId;
+        evilRing.Physical.Location = System.Numerics.Vector3.Zero;
+        freezablePos = Vector3.Zero;
+        freezableModelId = loadedModelId;
+        switchLeverModelId = loadedModelId;
+        springBoardModelId = loadedModelId;
 
         var expectedModelBox = new BoundingBox(new Vector3(-2f, -2f, -2f), new Vector3(2f, 2f, 2f));
         AssetRenderAdapterBase[] modelAdapters =
         [
-            new DynaRingRenderAdapter(legacyRing),
-            new DynaFreezableObjectRenderAdapter(freezable),
-            new DynaSwitchLeverRenderAdapter(switchLever),
-            new DynaSpringBoardRenderAdapter(springBoard)
+            new EvilHopRingDynaRenderAdapter(AssetHost.FromEvilHop(evilRing, GameVersion.Incredibles, Platform.GameCube), evilRing),
+            freezableAdapter,
+            switchLeverAdapter,
+            springBoardAdapter
         ];
 
         foreach (var adapter in modelAdapters)
@@ -977,9 +984,14 @@ public class RenderAdapterParityAndHelpersTests
         };
         evilPlyr.Physical.ModelId = new AssetId(0);
 
-        // 1f-scaled DynaPointer and DynaOrientedPyramid
-        var pointer = new DynaPointer("TEST_POINTER_1F", Vector3.Zero);
-        var orientedDyna = new TestRotatableDyna("TEST_ORIENTED_1F", Vector3.Zero);
+        // 1f-scaled EvilHopPointerDynaRenderAdapter and EvilHopPyramidDynaRenderAdapter (oriented)
+        var evilPointer = new PointerDynamicAsset
+        {
+            Id = new AssetId(0x92000131u),
+            Name = "TEST_POINTER_1F",
+            Position = System.Numerics.Vector3.Zero
+        };
+        var orientedHost = CreateStub<AssetHost>();
 
         var expectedUnitBox = new BoundingBox(new Vector3(-0.5f, -0.5f, -0.5f), new Vector3(0.5f, 0.5f, 0.5f));
         var centerRayX = new Ray(new Vector3(-5f, 0f, 0f), Vector3.UnitX);
@@ -988,8 +1000,8 @@ public class RenderAdapterParityAndHelpersTests
         [
             new PlyrEntityRenderAdapter(legacyPlyr),
             new EvilHopPlayerEntityRenderAdapter(AssetHost.FromEvilHop(evilPlyr, GameVersion.BFBB, Platform.GameCube), evilPlyr),
-            new DynaPointerRenderAdapter(pointer),
-            new DynaOrientedPyramidRenderAdapter(orientedDyna)
+            new EvilHopPointerDynaRenderAdapter(AssetHost.FromEvilHop(evilPointer, GameVersion.BFBB, Platform.GameCube), evilPointer),
+            new EvilHopPyramidDynaRenderAdapter(orientedHost, () => Vector3.Zero, () => (0f, 0f, 0f), widgetScale: 1f, preRotation: Matrix.RotationX(-MathUtil.PiOverTwo))
         ];
 
         foreach (var adapter in unitPyramids)
@@ -1004,18 +1016,11 @@ public class RenderAdapterParityAndHelpersTests
         }
 
         // 1f-scaled sphere DYNA adapters (radius = 2 -> hit from z = 10 along -Z at distance ~8)
-        var effectLight = new DynaEffectLight("EFFECT_LIGHT", Vector3.Zero) { Radius = 2f };
-        var screenWarp = CreateStub<DynaEffectScreenWarp>();
-        screenWarp.Radius = 2f;
-        var rumbleSphere = CreateStub<DynaEffectRumbleSphere>();
-        rumbleSphere.Radius = 2f;
-
         var sphereRay = new Ray(new Vector3(0f, 0f, 10f), new Vector3(0f, 0f, -1f));
         AssetRenderAdapterBase[] sphereAdapters =
         [
-            new DynaEffectLightRenderAdapter(effectLight),
-            new DynaScreenWarpRenderAdapter(screenWarp),
-            new DynaRumbleSphereRenderAdapter(rumbleSphere)
+            new EvilHopSphereDynaRenderAdapter(CreateStub<AssetHost>(), () => Vector3.Zero, () => 2f, useBoundingSphere: false),
+            new EvilHopSphereDynaRenderAdapter(CreateStub<AssetHost>(), () => Vector3.Zero, () => 2f, useBoundingSphere: true)
         ];
 
         foreach (var adapter in sphereAdapters)

@@ -657,18 +657,6 @@ public class DynamicPickingBoundsTests
         var driverAdapter = new PlatEntityRenderAdapter(driver, assetRenderer, context);
         assetRenderer.AddRenderAdapter(driverAdapter, driverAdapter);
 
-        // Legacy driven ring at (-30, 3, 0) -> animates to (0, 3, 0)
-        var legacyRing = new DynaGObjectRing("LEGACY_RING", new Vector3(-30f, 3f, 0f))
-        {
-            assetID = 0x55000002u,
-            DriverPlatform = driver.assetID,
-            ScaleX = 1f,
-            ScaleY = 1f,
-            ScaleZ = 1f,
-        };
-        var legacyRingAdapter = new DynaRingRenderAdapter(legacyRing, context);
-        assetRenderer.AddRenderAdapter(legacyRingAdapter, legacyRingAdapter);
-
         // EvilHop driven ring at (-30, -3, 0) -> animates to (0, -3, 0)
         var evilRing = new RingDynamicAsset
         {
@@ -683,7 +671,6 @@ public class DynamicPickingBoundsTests
         assetRenderer.AddRenderAdapter(evilRingAdapter, evilRingAdapter);
 
         driverAdapter.CalculateTransformation(renderer);
-        legacyRingAdapter.CalculateTransformation(renderer);
         evilRingAdapter.CalculateTransformation(renderer);
 
         bool prev = EntityRenderAdapter.MovementPreview;
@@ -693,29 +680,20 @@ public class DynamicPickingBoundsTests
 
             // Static mode: rest pose at X = -30 is outside frustum -> ShouldDraw is false
             EntityRenderAdapter.MovementPreview = false;
-            Assert.False(legacyRingAdapter.ShouldDraw(renderer));
             Assert.False(evilRingAdapter.ShouldDraw(renderer));
 
             // Movement preview: ShouldDraw returns true despite rest pose being outside frustum
             EntityRenderAdapter.MovementPreview = true;
-            Assert.True(legacyRingAdapter.ShouldDraw(renderer));
             Assert.True(evilRingAdapter.ShouldDraw(renderer));
 
             // Picking hits at animated pose (X = 0) and rejects vacated rest pose (X = -30)
-            var legacyAnimRay = new Ray(new Vector3(0f, 3f, 10f), -Vector3.UnitZ);
-            var legacyRestRay = new Ray(new Vector3(-30f, 3f, 10f), -Vector3.UnitZ);
-            Assert.Equal(legacyRing.assetID, ScenePickingService.GetClickedAssetID(assetRenderer, renderer, legacyAnimRay, null));
-            Assert.Null(ScenePickingService.GetClickedAssetID(assetRenderer, renderer, legacyRestRay, null));
-
             var evilAnimRay = new Ray(new Vector3(0f, -3f, 10f), -Vector3.UnitZ);
             var evilRestRay = new Ray(new Vector3(-30f, -3f, 10f), -Vector3.UnitZ);
             Assert.Equal(evilRingHost.AssetID, ScenePickingService.GetClickedAssetID(assetRenderer, renderer, evilAnimRay, null));
             Assert.Null(ScenePickingService.GetClickedAssetID(assetRenderer, renderer, evilRestRay, null));
 
             // Invisible rings still stay hidden even in movement preview
-            legacyRing.isInvisible = true;
             evilRingHost.IsInvisible = true;
-            Assert.False(legacyRingAdapter.ShouldDraw(renderer));
             Assert.False(evilRingAdapter.ShouldDraw(renderer));
         }
         finally

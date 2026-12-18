@@ -1,5 +1,4 @@
 using EvilHop.Assets;
-using HipHopFile;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
@@ -468,6 +467,51 @@ public class CollectionEditorHelpersAndValidationTests
                 values = value;
             }
         }
+    }
+
+    [Fact]
+    public void EvilHopParticleCommandAdapter_CreateEntry_AndCollectionEditorFactory_CreateSupportedCommands()
+    {
+        var supportedTypes = Enum.GetValues<ParticleCommandType>();
+
+        Assert.NotEmpty(supportedTypes);
+
+        foreach (var commandType in supportedTypes)
+        {
+            ParticleCommand direct = EvilHopParticleCommandAdapter.CreateEntry(commandType, GameVersion.Incredibles);
+            Assert.NotNull(direct);
+            Assert.Equal(commandType, direct.CommandType);
+
+            Func<object> factory = CollectionEditorCoordinator.CreateItemFactory(
+                typeof(ParticleCommand),
+                GameVersion.BFBB,
+                enumChooser: (enumType, values) =>
+                {
+                    Assert.Equal(typeof(ParticleCommandType), enumType);
+                    Assert.NotNull(values);
+                    return ((object)commandType, true);
+                });
+
+            var viaFactory = Assert.IsAssignableFrom<ParticleCommand>(factory());
+            Assert.Equal(commandType, viaFactory.CommandType);
+        }
+
+        // Cancelled chooser or null chooser returns null.
+        Func<object> cancelledFactory = CollectionEditorCoordinator.CreateItemFactory(
+            typeof(ParticleCommand),
+            GameVersion.BFBB,
+            enumChooser: (_, _) => ((object)ParticleCommandType.Age, false));
+        Assert.Null(cancelledFactory());
+
+        Func<object> nullChooserFactory = CollectionEditorCoordinator.CreateItemFactory(
+            typeof(ParticleCommand),
+            GameVersion.BFBB,
+            enumChooser: null);
+        Assert.Null(nullChooserFactory());
+
+        // Unsupported command type throws InvalidOperationException.
+        Assert.Throws<InvalidOperationException>((Action)(() =>
+            EvilHopParticleCommandAdapter.CreateEntry((ParticleCommandType)(-1), GameVersion.BFBB)));
     }
 
     private sealed class RecordingErrorReporter : ICollectionEditorErrorReporter

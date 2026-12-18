@@ -304,29 +304,12 @@ public class EntityBoundingBoxPerformanceTests
         var evilRingAdapter = new EvilHopRingDynaRenderAdapter(
             AssetHost.FromEvilHop(evilRing, GameVersion.BFBB, Platform.GameCube), evilRing);
 
-        // 6. DynaRingRenderAdapter
-        var legacyRing = new DynaGObjectRing("LEGACY_RING", new Vector3(3f, 4f, 5f))
-        {
-            assetID = 0x92000006u,
-            ScaleX = 1f,
-            ScaleY = 1f,
-            ScaleZ = 1f
-        };
-        var legacyRingAdapter = new DynaRingRenderAdapter(legacyRing);
-
-        // 7. EvilHopInPickupDynaRenderAdapter & 8. DynaInPickupRenderAdapter
+        // 6. EvilHopInPickupDynaRenderAdapter
         var evilInPickup = new INPickupDynamicAsset { Id = new AssetId(0x92000007u), Name = "EVIL_INPKUP" };
         evilInPickup.Physical.TypeHash = tpikHash;
         evilInPickup.Physical.Position = new NumVector3(5f, 6f, 7f);
         var evilInPickupAdapter = new EvilHopInPickupDynaRenderAdapter(
             AssetHost.FromEvilHop(evilInPickup, GameVersion.Incredibles, Platform.GameCube), evilInPickup);
-
-        var legacyInPickup = new DynaGObjectInPickup("LEGACY_INPKUP", new Vector3(5f, 6f, 7f), AssetTemplate.Health_10)
-        {
-            assetID = 0x92000008u,
-            PickupHash = tpikHash
-        };
-        var legacyInPickupAdapter = new DynaInPickupRenderAdapter(legacyInPickup);
 
         bool hadPrevious = AssetTPIK.tpikEntries.TryGetValue(tpikHash, out var previousEntry);
         try
@@ -355,14 +338,8 @@ public class EntityBoundingBoxPerformanceTests
                 evilRing.Physical.Location = new NumVector3(i, 4f, 5f);
                 evilRingAdapter.CalculateTransformation(renderer);
 
-                legacyRing.PositionX = i;
-                legacyRingAdapter.CalculateTransformation(renderer);
-
                 evilInPickup.Physical.Position = new NumVector3(i, 6f, 7f);
                 evilInPickupAdapter.CalculateTransformation(renderer);
-
-                legacyInPickup.PositionX = i;
-                legacyInPickupAdapter.CalculateTransformation(renderer);
             }
 
             Assert.Equal(1, evilEntityModel.LocalBoundsComputeCount);
@@ -378,7 +355,6 @@ public class EntityBoundingBoxPerformanceTests
                 RenderGeometryMath.CreateBoundingBox(pickupPrimaryModel.vertexListG, Matrix.Translation(24f, 6f, 7f), 1f),
                 RenderGeometryMath.CreateBoundingBox(pickupPulseModel.vertexListG, Matrix.Translation(24f, 6f, 7f), 1f));
             AssertBoundingBoxWithinTolerance(expectedMerged, evilInPickupAdapter.GetBoundingBox());
-            AssertBoundingBoxWithinTolerance(expectedMerged, legacyInPickupAdapter.GetBoundingBox());
         }
         finally
         {

@@ -502,15 +502,15 @@ public class TransparentMeshSplineAndRumblePipelineStateTests
     }
 
     [Fact]
-    public void DynaRumbleSphereRenderAdapter_IsWidgetMatchesSiblingSphereAdapters()
+    public void EvilHopSphereDynaRenderAdapter_IsWidgetMatchesAllSphereConfigurations()
     {
-        var effectLight = new DynaEffectLight("EFFECT_LIGHT", Vector3.Zero) { Radius = 2f };
-        var screenWarp = CreateStub<DynaEffectScreenWarp>();
-        var rumbleSphere = CreateStub<DynaEffectRumbleSphere>();
+        var lightHost = CreateStub<AssetHost>();
+        var screenWarpHost = CreateStub<AssetHost>();
+        var rumbleHost = CreateStub<AssetHost>();
 
-        var lightAdapter = new DynaEffectLightRenderAdapter(effectLight);
-        var screenWarpAdapter = new DynaScreenWarpRenderAdapter(screenWarp);
-        var rumbleAdapter = new DynaRumbleSphereRenderAdapter(rumbleSphere);
+        var lightAdapter = new EvilHopSphereDynaRenderAdapter(lightHost, () => Vector3.Zero, () => 2f, useBoundingSphere: false);
+        var screenWarpAdapter = new EvilHopSphereDynaRenderAdapter(screenWarpHost, () => Vector3.Zero, () => 2f, useBoundingSphere: true);
+        var rumbleAdapter = new EvilHopSphereDynaRenderAdapter(rumbleHost, () => Vector3.Zero, () => 2f, useBoundingSphere: true);
 
         Assert.True(lightAdapter.IsWidget);
         Assert.True(screenWarpAdapter.IsWidget);
@@ -518,16 +518,14 @@ public class TransparentMeshSplineAndRumblePipelineStateTests
     }
 
     [Fact]
-    public void DynaRumbleSphereRenderAdapter_WhenRoutedThroughDrawWidgetAssets_RestoresDefaultDepthAfterPass()
+    public void EvilHopSphereDynaRenderAdapter_WhenRoutedThroughDrawWidgetAssets_RestoresDefaultDepthAfterPass()
     {
         var harness = CreateHarness();
         using var renderer = harness.Renderer;
         renderer.WireframeWidgets = true;
 
-        var rumble = CreateStub<DynaEffectRumbleSphere>();
-        rumble.Radius = 3f;
-        rumble.isSelected = false;
-        var rumbleAdapter = new DynaRumbleSphereRenderAdapter(rumble);
+        var rumbleHost = CreateStub<AssetHost>();
+        var rumbleAdapter = new EvilHopSphereDynaRenderAdapter(rumbleHost, () => Vector3.Zero, () => 3f, useBoundingSphere: true);
         Assert.True(rumbleAdapter.IsWidget);
 
         var widgets = new List<SharpRenderer.TransparentAdapterEntry>
@@ -547,9 +545,9 @@ public class TransparentMeshSplineAndRumblePipelineStateTests
 
     private sealed class WidgetPassProbeAdapter : IAssetRenderAdapter
     {
-        private readonly DynaRumbleSphereRenderAdapter inner;
+        private readonly EvilHopSphereDynaRenderAdapter inner;
 
-        public WidgetPassProbeAdapter(DynaRumbleSphereRenderAdapter inner) => this.inner = inner;
+        public WidgetPassProbeAdapter(EvilHopSphereDynaRenderAdapter inner) => this.inner = inner;
 
         public uint AssetID => inner.AssetID;
         public object TargetAsset => inner.TargetAsset;

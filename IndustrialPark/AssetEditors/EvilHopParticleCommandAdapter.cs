@@ -87,6 +87,46 @@ internal static class EvilHopParticleCommandAdapter
         return writer.ToArray();
     }
 
+    internal static ParticleCommand CreateEntry(ParticleCommandType type, GameVersion game) =>
+        type switch
+        {
+            ParticleCommandType.Move => new ParticleCommand_Move(),
+            ParticleCommandType.MoveRandom => new ParticleCommand_MoveRandom(),
+            ParticleCommandType.MoveRandomPar => new ParticleCommand_MoveRandomPar(),
+            ParticleCommandType.Accelerate => new ParticleCommand_Accelerate(),
+            ParticleCommandType.VelocityApply => new ParticleCommand_VelocityApply(),
+            ParticleCommandType.Jet => new ParticleCommand_Jet(),
+            ParticleCommandType.KillSlow => new ParticleCommand_KillSlow(),
+            ParticleCommandType.Follow => new ParticleCommand_Follow(),
+            ParticleCommandType.OrbitPoint => new ParticleCommand_OrbitPoint(),
+            ParticleCommandType.OrbitLine => new ParticleCommand_OrbitLine(),
+            ParticleCommandType.Scale3rdPolyReg => new ParticleCommand_Scale3rdPolyReg(),
+            ParticleCommandType.Alpha3rdPolyReg => new ParticleCommand_Alpha3rdPolyReg(),
+            ParticleCommandType.Tex => new ParticleCommand_Tex(),
+            ParticleCommandType.TexAnim => new ParticleCommand_TexAnim(),
+            ParticleCommandType.PlayerCollision => new ParticleCommand_PlayerCollision(),
+            ParticleCommandType.RotPar => new ParticleCommand_RotPar(),
+            ParticleCommandType.RandomVelocityPar => new ParticleCommand_RandomVelocityPar(),
+            ParticleCommandType.Custom => new ParticleCommand_Custom(),
+            ParticleCommandType.KillDistance => new ParticleCommand_KillDistance(),
+            ParticleCommandType.Age => new ParticleCommand_Age(),
+            ParticleCommandType.ApplyWind => new ParticleCommand_ApplyWind(),
+            ParticleCommandType.ApplyCamMat => new ParticleCommand_ApplyCamMat(),
+            ParticleCommandType.RotateAround => new ParticleCommand_RotateAround(),
+            ParticleCommandType.SmokeAlpha => new ParticleCommand_SmokeAlpha(),
+            ParticleCommandType.Scale => new ParticleCommand_Scale(),
+            ParticleCommandType.ClipVolumes => new ParticleCommand_ClipVolumes(),
+            ParticleCommandType.AnimalMagentism => new ParticleCommand_AnimalMagentism(),
+            ParticleCommandType.DamagePlayer => new ParticleCommand_DamagePlayer(game),
+            ParticleCommandType.CollideFall => new ParticleCommand_CollideFall(),
+            ParticleCommandType.FallSticky => new ParticleCommand_CollideFallSticky(),
+            ParticleCommandType.Shaper => new ParticleCommand_Shaper(),
+            ParticleCommandType.AlphaInOut => new ParticleCommand_AlphaInOut(),
+            ParticleCommandType.SizeInOut => new ParticleCommand_SizeInOut(),
+            ParticleCommandType.DampenSpeed => new ParticleCommand_DampenData(),
+            _ => throw new InvalidOperationException($"Unsupported Particle command: {type}")
+        };
+
     private static ParticleCommand ReadCommand(ParticleCommandType parType, EndianReader reader, GameVersion game) =>
         parType switch
         {
