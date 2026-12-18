@@ -299,6 +299,7 @@ public class RenderAdapterParityAndHelpersTests
 
             var legacyPkup = new AssetPKUP("LEGACY_PKUP", GameVersion.BFBB, new Vector3(4f, 5f, 6f), AssetTemplate.Shiny_Red)
             {
+                PositionY = 5f,
                 PickReferenceID = pickupHash,
                 ScaleX = 1.5f,
                 ScaleY = 2f,
@@ -366,7 +367,7 @@ public class RenderAdapterParityAndHelpersTests
         const float yawDegrees = 90f;
         float yawRadians = MathUtil.DegreesToRadians(yawDegrees);
 
-        var legacyTrig = new AssetTRIG("LEGACY_SPHERE_TRIG", pivot, AssetTemplate.Box_Trigger)
+        var legacyTrig = new AssetTRIG("LEGACY_SPHERE_TRIG", pivot, AssetTemplate.Sphere_Trigger)
         {
             Shape = TriggerShape.Sphere,
             Yaw = yawDegrees,
