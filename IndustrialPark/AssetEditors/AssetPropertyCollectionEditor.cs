@@ -96,15 +96,8 @@ public class AssetPropertyCollectionEditor : UITypeEditor
         return null;
     }
 
-    private static object UnwrapTarget(object instance)
-    {
-        object target = instance;
-        if (target is DynamicTypeDescriptor dtd)
-            target = dtd.Component;
-        else if (target is object[] array && array.Length > 0)
-            target = array[0] is DynamicTypeDescriptor firstDtd ? firstDtd.Component : array[0];
-        return target;
-    }
+    private static object UnwrapTarget(object instance) =>
+        MultiTargetEditorHelper.UnwrapTarget(instance);
 
     private static readonly ConcurrentDictionary<Type, Func<object, Type, Array>> ImmutableArrayCopiers = new();
     private static readonly ConcurrentDictionary<Type, Func<Array, object>> ImmutableArrayBuilders = new();
@@ -323,14 +316,8 @@ public class AssetPropertyCollectionEditor : UITypeEditor
     internal static object ApplyEditedResult(Array result, Type originalElementType, object originalValue, out bool mutatedInPlace) =>
         ApplyEditedResult(result, originalElementType, originalValue, null, out mutatedInPlace);
 
-    internal static object ApplyEditedResult(Array result, Type originalElementType, object originalValue, Type targetPropertyType, out bool mutatedInPlace)
+    private static Array UnwrapEditedArray(Array result, Type originalElementType)
     {
-        if (result == null)
-        {
-            mutatedInPlace = false;
-            return originalValue;
-        }
-
         Array unwrapped = result;
         Type resultElementType = result.GetType().GetElementType();
         if (resultElementType == typeof(AssetIdWrapper))
@@ -358,6 +345,19 @@ public class AssetPropertyCollectionEditor : UITypeEditor
             });
             unwrapped = unwrapDelegate(result);
         }
+
+        return unwrapped;
+    }
+
+    internal static object ApplyEditedResult(Array result, Type originalElementType, object originalValue, Type targetPropertyType, out bool mutatedInPlace)
+    {
+        if (result == null)
+        {
+            mutatedInPlace = false;
+            return originalValue;
+        }
+
+        Array unwrapped = UnwrapEditedArray(result, originalElementType);
 
         Type effectiveTargetType = targetPropertyType ?? originalValue?.GetType();
 
@@ -451,22 +451,60 @@ public class AssetPropertyCollectionEditor : UITypeEditor
                 ? editorService.EditCollection
                 : (g, t, items, opts) => CollectionEditor.Get(g, platform, t, items, opts);
 
-        object target = UnwrapTarget(context?.Instance);
-        if (target is Physical.IParticleSystemAsset particlePhysical &&
+        List<Physical.IParticleSystemAsset> particleTargets = MultiTargetEditorHelper.UnwrapTargets(context?.Instance)
+            .OfType<Physical.IParticleSystemAsset>()
+            .ToList();
+        if (particleTargets.Count > 0 &&
             string.Equals(context?.PropertyDescriptor?.Name, nameof(Physical.IParticleSystemAsset.CommandData), StringComparison.Ordinal))
         {
-            return EditParticleSystemCommands(particlePhysical, context?.Instance, provider, options, value, openEditor);
+            return EditParticleSystemCommands(particleTargets, context?.Instance, provider, options, value, openEditor);
         }
 
+        object seedValue = value;
+        if (seedValue == null && MultiTargetEditorHelper.TryGetFirstTargetPropertyValue(context, out object firstTargetValue))
+            seedValue = firstTargetValue;
+
         Type propertyType = context?.PropertyDescriptor?.PropertyType;
-        if (!TryResolveCollectionElementType(value, propertyType, out Type originalElementType))
+        if (!TryResolveCollectionElementType(seedValue, propertyType, out Type originalElementType))
             return value;
 
         GameVersion game = ResolveGameVersion(context?.Instance, provider);
-        Array sourceArray = CopyToTypedArray(value, originalElementType);
+        Array sourceArray = CopyToTypedArray(seedValue, originalElementType);
         Array editableArray = WrapForEditing(sourceArray);
 
         Array result = openEditor(game, editableArray.GetType().GetElementType(), editableArray, options);
+        if (result == null)
+            return value;
+
+        Type effectiveTargetType = propertyType ?? seedValue?.GetType();
+        bool isImmutableOrArray =
+            TryGetImmutableArrayElementType(effectiveTargetType, out _) ||
+            (effectiveTargetType?.IsArray == true);
+
+        if (!isImmutableOrArray)
+        {
+            List<IList> targetLists = CollectMutableTargetLists(context, value);
+            if (targetLists.Count > 0)
+            {
+                Array unwrapped = UnwrapEditedArray(result, originalElementType);
+                bool clonePerTarget = targetLists.Count > 1;
+                for (int i = 0; i < targetLists.Count; i++)
+                {
+                    IList targetList = targetLists[i];
+                    targetList.Clear();
+                    foreach (object item in unwrapped)
+                        targetList.Add(clonePerTarget ? MultiTargetEditorHelper.CloneElement(item) : item);
+                }
+
+                if (provider?.GetService(typeof(IAssetPropertyChangeNotifier)) is IAssetPropertyChangeNotifier inPlaceNotifier)
+                    inPlaceNotifier.NotifyPropertyChanged();
+
+                if (targetLists.Count > 1 && context?.PropertyDescriptor is { IsReadOnly: false })
+                    return value;
+
+                return value ?? targetLists[0];
+            }
+        }
 
         object applied = ApplyEditedResult(result, originalElementType, value, propertyType, out bool mutatedInPlace);
         if (!TryValidateImmutableArrayCommit(context, options, value, applied, out string validationError))
@@ -482,6 +520,30 @@ public class AssetPropertyCollectionEditor : UITypeEditor
         return applied;
     }
 
+    private static List<IList> CollectMutableTargetLists(ITypeDescriptorContext context, object value)
+    {
+        var result = new List<IList>();
+        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+
+        IReadOnlyList<object> rawTargets = MultiTargetEditorHelper.GetRawTargets(context);
+        for (int i = 0; i < rawTargets.Count; i++)
+        {
+            if (MultiTargetEditorHelper.TryGetTargetPropertyValue(context, rawTargets[i], out object targetValue) &&
+                targetValue is IList targetList &&
+                !targetList.IsReadOnly &&
+                !targetList.IsFixedSize &&
+                seen.Add(targetList))
+            {
+                result.Add(targetList);
+            }
+        }
+
+        if (result.Count == 0 && value is IList valueList && !valueList.IsReadOnly && !valueList.IsFixedSize && seen.Add(valueList))
+            result.Add(valueList);
+
+        return result;
+    }
+
     internal static bool TryValidateImmutableArrayCommit(
         ITypeDescriptorContext context,
         AssetPropertyCollectionOptionsAttribute options,
@@ -490,12 +552,15 @@ public class AssetPropertyCollectionEditor : UITypeEditor
         out string errorMessage)
     {
         errorMessage = null;
-        if (originalValue == null || candidateValue == null || ReferenceEquals(originalValue, candidateValue))
+        if (candidateValue == null || ReferenceEquals(originalValue, candidateValue))
             return true;
 
-        if (!TryGetImmutableArrayElementType(originalValue.GetType(), out Type elementType) ||
-            !TryGetImmutableArrayElementType(candidateValue.GetType(), out Type candidateElementType) ||
-            elementType != candidateElementType)
+        if (!TryGetImmutableArrayElementType(candidateValue.GetType(), out Type elementType))
+            return true;
+
+        if (originalValue != null &&
+            (!TryGetImmutableArrayElementType(originalValue.GetType(), out Type originalElementType) ||
+             originalElementType != elementType))
         {
             return true;
         }
@@ -508,60 +573,115 @@ public class AssetPropertyCollectionEditor : UITypeEditor
             return (Func<object, int>)Delegate.CreateDelegate(typeof(Func<object, int>), method);
         });
 
-        int originalLength = lengthGetter(originalValue);
         int candidateLength = lengthGetter(candidateValue);
-        if (originalLength < 0 || originalLength == candidateLength)
-            return true;
+        IReadOnlyList<object> rawTargets = MultiTargetEditorHelper.GetRawTargets(context);
 
-        if (options is { AllowAdd: false, AllowRemove: false })
+        if (rawTargets.Count == 0)
         {
-            errorMessage = $"Collection length is fixed at {originalLength} elements (cannot change to {candidateLength}).";
-            return false;
-        }
-
-        PropertyDescriptor prop = context?.PropertyDescriptor;
-        object rawInstance = context?.Instance;
-        if (prop == null || rawInstance == null || prop.IsReadOnly)
-            return true;
-
-        object target = prop.ComponentType.IsInstanceOfType(rawInstance)
-            ? rawInstance
-            : UnwrapTarget(rawInstance);
-        if (target == null || !prop.ComponentType.IsInstanceOfType(target))
-            return true;
-
-        try
-        {
-            prop.SetValue(target, candidateValue);
+            if (originalValue != null)
+            {
+                int originalLength = lengthGetter(originalValue);
+                if (originalLength >= 0 && originalLength != candidateLength && options is { AllowAdd: false, AllowRemove: false })
+                {
+                    errorMessage = $"Collection length is fixed at {originalLength} elements (cannot change to {candidateLength}).";
+                    return false;
+                }
+            }
             return true;
         }
-        catch (TargetInvocationException ex) when (ex.InnerException is ArgumentException argEx)
+
+        var targetsToProbe = new List<(PropertyDescriptor Descriptor, object Owner, object OriginalValue)>(rawTargets.Count);
+
+        for (int i = 0; i < rawTargets.Count; i++)
         {
-            errorMessage = argEx.Message;
-            return false;
+            if (!MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(
+                    context?.PropertyDescriptor,
+                    rawTargets[i],
+                    out PropertyDescriptor targetProp,
+                    out object owner))
+            {
+                continue;
+            }
+
+            object targetOriginal = targetProp.GetValue(owner);
+            int targetOriginalLength = -1;
+            if (targetOriginal != null &&
+                TryGetImmutableArrayElementType(targetOriginal.GetType(), out Type targetElementType) &&
+                targetElementType == elementType)
+            {
+                targetOriginalLength = lengthGetter(targetOriginal);
+                if (targetOriginalLength >= 0 && targetOriginalLength != candidateLength)
+                {
+                    if (options is { AllowAdd: false, AllowRemove: false })
+                    {
+                        errorMessage = $"Collection length is fixed at {targetOriginalLength} elements (cannot change to {candidateLength}).";
+                        return false;
+                    }
+                }
+            }
+
+            if (!targetProp.IsReadOnly && (targetOriginalLength < 0 || targetOriginalLength != candidateLength))
+                targetsToProbe.Add((targetProp, owner, targetOriginal));
         }
-        catch (ArgumentException argEx)
+
+        var appliedTargets = new List<(PropertyDescriptor Descriptor, object Owner, object OriginalValue)>(targetsToProbe.Count);
+        for (int i = 0; i < targetsToProbe.Count; i++)
         {
-            errorMessage = argEx.Message;
-            return false;
+            var (targetProp, owner, targetOriginal) = targetsToProbe[i];
+            try
+            {
+                targetProp.SetValue(owner, candidateValue);
+                appliedTargets.Add((targetProp, owner, targetOriginal));
+            }
+            catch (TargetInvocationException ex) when (ex.InnerException is ArgumentException argEx)
+            {
+                RollbackTargets(appliedTargets);
+                errorMessage = argEx.Message;
+                return false;
+            }
+            catch (ArgumentException argEx)
+            {
+                RollbackTargets(appliedTargets);
+                errorMessage = argEx.Message;
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static void RollbackTargets(List<(PropertyDescriptor Descriptor, object Owner, object OriginalValue)> appliedTargets)
+    {
+        for (int i = appliedTargets.Count - 1; i >= 0; i--)
+        {
+            var (descriptor, owner, originalValue) = appliedTargets[i];
+            try
+            {
+                descriptor.SetValue(owner, originalValue);
+            }
+            catch
+            {
+                // Best-effort rollback when restoring pre-validation value.
+            }
         }
     }
 
     private static object EditParticleSystemCommands(
-        Physical.IParticleSystemAsset particlePhysical,
+        IReadOnlyList<Physical.IParticleSystemAsset> particleTargets,
         object instance,
         IServiceProvider provider,
         AssetPropertyCollectionOptionsAttribute options,
         object originalValue,
         Func<GameVersion, Type, Array, AssetPropertyCollectionOptionsAttribute, Array> openEditor)
     {
+        Physical.IParticleSystemAsset primaryTarget = particleTargets[0];
         GameVersion game = ResolveGameVersion(instance, provider);
         Endianness endianness = ResolveEndianness(instance, provider);
-        byte[] rawBytes = originalValue as byte[] ?? particlePhysical.CommandData;
+        byte[] rawBytes = originalValue as byte[] ?? primaryTarget.CommandData;
 
         ParticleCommand[] decoded = EvilHopParticleCommandAdapter.DecodeCommands(
             rawBytes,
-            particlePhysical.CommandCount,
+            primaryTarget.CommandCount,
             game,
             endianness);
 
@@ -571,8 +691,21 @@ public class AssetPropertyCollectionEditor : UITypeEditor
 
         ParticleCommand[] edited = result.Cast<ParticleCommand>().ToArray();
         byte[] encoded = EvilHopParticleCommandAdapter.EncodeCommands(edited, endianness);
-        particlePhysical.CommandCount = (byte)Math.Min(edited.Length, byte.MaxValue);
-        particlePhysical.CommandData = encoded;
+        byte commandCount = (byte)Math.Min(edited.Length, byte.MaxValue);
+
+        for (int i = 0; i < particleTargets.Count; i++)
+        {
+            particleTargets[i].CommandCount = commandCount;
+            particleTargets[i].CommandData = i == 0 ? encoded : (byte[])encoded.Clone();
+        }
+
+        if (particleTargets.Count > 1)
+        {
+            if (provider?.GetService(typeof(IAssetPropertyChangeNotifier)) is IAssetPropertyChangeNotifier notifier)
+                notifier.NotifyPropertyChanged();
+            return originalValue;
+        }
+
         return encoded;
     }
 }

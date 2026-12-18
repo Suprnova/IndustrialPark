@@ -1,0 +1,384 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.ComponentModel;
+using System.Reflection;
+
+namespace IndustrialPark.Assets;
+
+/// <summary>
+/// Shared helper for custom <see cref="System.Drawing.Design.UITypeEditor"/> implementations
+/// operating under WinForms <see cref="System.Windows.Forms.PropertyGrid"/> single- and multi-selection.
+/// </summary>
+internal static class MultiTargetEditorHelper
+{
+    private static readonly Func<object, object> MemberwiseCloneDelegate =
+        (Func<object, object>)Delegate.CreateDelegate(
+            typeof(Func<object, object>),
+            typeof(object).GetMethod("MemberwiseClone", BindingFlags.Instance | BindingFlags.NonPublic)!);
+
+    /// <summary>
+    /// Unwraps a single <see cref="DynamicTypeDescriptor"/> to its underlying component.
+    /// </summary>
+    internal static object UnwrapSingle(object item) =>
+        item is DynamicTypeDescriptor dtd ? dtd.Component : item;
+
+    /// <summary>
+    /// Unwraps the primary target from <see cref="ITypeDescriptorContext.Instance"/>
+    /// (single object, <see cref="DynamicTypeDescriptor"/>, or first element of <see cref="object"/>[]).
+    /// </summary>
+    internal static object UnwrapTarget(object instance)
+    {
+        if (instance is DynamicTypeDescriptor dtd)
+            return dtd.Component;
+
+        if (instance is object[] array)
+        {
+            for (int i = 0; i < array.Length; i++)
+            {
+                object unwrapped = UnwrapSingle(array[i]);
+                if (unwrapped != null)
+                    return unwrapped;
+            }
+
+            return null;
+        }
+
+        return instance;
+    }
+
+    /// <summary>
+    /// Returns all non-null raw target instances from <see cref="ITypeDescriptorContext.Instance"/>,
+    /// preserving <see cref="DynamicTypeDescriptor"/> wrappers for <see cref="ICustomTypeDescriptor.GetPropertyOwner"/>.
+    /// </summary>
+    internal static IReadOnlyList<object> GetRawTargets(ITypeDescriptorContext context) =>
+        GetRawTargets(context?.Instance);
+
+    /// <summary>
+    /// Returns all non-null raw target instances from an instance object or <see cref="object"/>[].
+    /// </summary>
+    internal static IReadOnlyList<object> GetRawTargets(object instance)
+    {
+        if (instance == null)
+            return Array.Empty<object>();
+
+        if (instance is object[] array)
+        {
+            if (array.Length == 0)
+                return Array.Empty<object>();
+
+            var list = new List<object>(array.Length);
+            for (int i = 0; i < array.Length; i++)
+            {
+                if (array[i] != null)
+                    list.Add(array[i]);
+            }
+            return list;
+        }
+
+        return [instance];
+    }
+
+    /// <summary>
+    /// Unwraps all non-null target components from <see cref="ITypeDescriptorContext.Instance"/>,
+    /// supporting single objects, <see cref="DynamicTypeDescriptor"/>, and <see cref="object"/>[] arrays.
+    /// </summary>
+    internal static IReadOnlyList<object> UnwrapTargets(ITypeDescriptorContext context) =>
+        UnwrapTargets(context?.Instance);
+
+    /// <summary>
+    /// Unwraps all non-null target components from an instance object, <see cref="DynamicTypeDescriptor"/>, or <see cref="object"/>[].
+    /// </summary>
+    internal static IReadOnlyList<object> UnwrapTargets(object instance)
+    {
+        if (instance == null)
+            return Array.Empty<object>();
+
+        if (instance is object[] array)
+        {
+            if (array.Length == 0)
+                return Array.Empty<object>();
+
+            var list = new List<object>(array.Length);
+            for (int i = 0; i < array.Length; i++)
+            {
+                object unwrapped = UnwrapSingle(array[i]);
+                if (unwrapped != null)
+                    list.Add(unwrapped);
+            }
+            return list;
+        }
+
+        object single = UnwrapSingle(instance);
+        return single != null ? [single] : Array.Empty<object>();
+    }
+
+    /// <summary>
+    /// Resolves property type metadata from a non-null <paramref name="value"/> or falls back to
+    /// <see cref="PropertyDescriptor.PropertyType"/> when WinForms <c>MergePropertyDescriptor</c> passes <see langword="null"/>.
+    /// </summary>
+    internal static Type ResolvePropertyType(ITypeDescriptorContext context, object value) =>
+        value?.GetType() ?? context?.PropertyDescriptor?.PropertyType;
+
+    /// <summary>
+    /// Resolves the concrete <see cref="PropertyDescriptor"/> and property owner for a specific target.
+    /// Supports standard descriptors, <see cref="DynamicTypeDescriptor"/>, WinForms <c>MergePropertyDescriptor</c>,
+    /// and explicit interface implementations (such as EvilHop <c>Physical</c> interfaces).
+    /// </summary>
+    internal static bool TryResolvePropertyDescriptorForTarget(
+        PropertyDescriptor propertyDescriptor,
+        object rawTarget,
+        out PropertyDescriptor targetDescriptor,
+        out object propertyOwner)
+    {
+        targetDescriptor = null;
+        propertyOwner = null;
+
+        if (propertyDescriptor == null || rawTarget == null)
+            return false;
+
+        object unwrapped = UnwrapSingle(rawTarget);
+
+        if (!IsMergePropertyDescriptor(propertyDescriptor))
+        {
+            if (rawTarget is ICustomTypeDescriptor ctd)
+            {
+                object owner = ctd.GetPropertyOwner(propertyDescriptor);
+                if (owner != null && propertyDescriptor.ComponentType.IsInstanceOfType(owner))
+                {
+                    targetDescriptor = propertyDescriptor;
+                    propertyOwner = owner;
+                    return true;
+                }
+            }
+
+            if (propertyDescriptor.ComponentType.IsInstanceOfType(rawTarget))
+            {
+                targetDescriptor = propertyDescriptor;
+                propertyOwner = rawTarget;
+                return true;
+            }
+
+            if (unwrapped != null && propertyDescriptor.ComponentType.IsInstanceOfType(unwrapped))
+            {
+                targetDescriptor = propertyDescriptor;
+                propertyOwner = unwrapped;
+                return true;
+            }
+        }
+
+        string propertyName = propertyDescriptor.Name;
+        if (string.IsNullOrEmpty(propertyName))
+            return false;
+
+        PropertyDescriptor rawProp = TypeDescriptor.GetProperties(rawTarget)[propertyName];
+        if (rawProp != null)
+        {
+            object owner = rawTarget is ICustomTypeDescriptor ctd
+                ? ctd.GetPropertyOwner(rawProp) ?? unwrapped ?? rawTarget
+                : (rawProp.ComponentType.IsInstanceOfType(rawTarget) ? rawTarget : unwrapped);
+
+            if (owner != null && rawProp.ComponentType.IsInstanceOfType(owner))
+            {
+                targetDescriptor = rawProp;
+                propertyOwner = owner;
+                return true;
+            }
+        }
+
+        if (unwrapped != null)
+        {
+            PropertyDescriptor unwrappedProp = TypeDescriptor.GetProperties(unwrapped)[propertyName];
+            if (unwrappedProp != null && unwrappedProp.ComponentType.IsInstanceOfType(unwrapped))
+            {
+                targetDescriptor = unwrappedProp;
+                propertyOwner = unwrapped;
+                return true;
+            }
+
+            foreach (Type iface in unwrapped.GetType().GetInterfaces())
+            {
+                PropertyDescriptor ifaceProp = TypeDescriptor.GetProperties(iface)[propertyName];
+                if (ifaceProp != null && ifaceProp.ComponentType.IsInstanceOfType(unwrapped))
+                {
+                    targetDescriptor = ifaceProp;
+                    propertyOwner = unwrapped;
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Reads the property value for a specific target using <see cref="TryResolvePropertyDescriptorForTarget"/>.
+    /// </summary>
+    internal static bool TryGetTargetPropertyValue(
+        ITypeDescriptorContext context,
+        object rawTarget,
+        out object propertyValue)
+    {
+        if (TryResolvePropertyDescriptorForTarget(context?.PropertyDescriptor, rawTarget, out PropertyDescriptor targetProp, out object owner))
+        {
+            propertyValue = targetProp.GetValue(owner);
+            return true;
+        }
+
+        propertyValue = null;
+        return false;
+    }
+
+    /// <summary>
+    /// Reads the property value from the first selected target in <paramref name="context"/>.
+    /// </summary>
+    internal static bool TryGetFirstTargetPropertyValue(
+        ITypeDescriptorContext context,
+        out object propertyValue)
+    {
+        IReadOnlyList<object> targets = GetRawTargets(context);
+        if (targets.Count > 0 && TryGetTargetPropertyValue(context, targets[0], out propertyValue))
+            return true;
+
+        propertyValue = null;
+        return false;
+    }
+
+    /// <summary>
+    /// Deep-clones mutable reference-type elements so multi-selected assets never alias mutable objects or arrays.
+    /// Returns immutable values (primitives, enums, strings, immutable structs) as-is.
+    /// </summary>
+    internal static object CloneElement(object item)
+    {
+        if (item == null || IsImmutableType(item.GetType()))
+            return item;
+
+        var visited = new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
+        return CloneCore(item, visited);
+    }
+
+    private static bool IsMergePropertyDescriptor(PropertyDescriptor descriptor) =>
+        descriptor != null && string.Equals(descriptor.GetType().Name, "MergePropertyDescriptor", StringComparison.Ordinal);
+
+    private static bool IsImmutableType(Type type)
+    {
+        if (type == null)
+            return true;
+
+        if (type.IsPrimitive ||
+            type.IsEnum ||
+            type == typeof(string) ||
+            type == typeof(decimal) ||
+            type == typeof(DateTime) ||
+            type == typeof(DateTimeOffset) ||
+            type == typeof(TimeSpan) ||
+            type == typeof(Guid) ||
+            typeof(Type).IsAssignableFrom(type) ||
+            typeof(MemberInfo).IsAssignableFrom(type) ||
+            typeof(Assembly).IsAssignableFrom(type) ||
+            typeof(Delegate).IsAssignableFrom(type))
+        {
+            return true;
+        }
+
+        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ImmutableArray<>))
+            return IsImmutableType(type.GetGenericArguments()[0]);
+
+        if (type.IsValueType)
+        {
+            foreach (FieldInfo field in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (!IsImmutableType(field.FieldType))
+                    return false;
+            }
+            return true;
+        }
+
+        return false;
+    }
+
+    private static object CloneCore(object item, Dictionary<object, object> visited)
+    {
+        if (item == null)
+            return null;
+
+        Type type = item.GetType();
+        if (IsImmutableType(type))
+            return item;
+
+        if (!type.IsValueType && visited.TryGetValue(item, out object existing))
+            return existing;
+
+        if (item is Array array)
+        {
+            Type elementType = type.GetElementType();
+            if (IsImmutableType(elementType))
+            {
+                Array shallowCopy = (Array)array.Clone();
+                visited[item] = shallowCopy;
+                return shallowCopy;
+            }
+
+            if (array.Rank == 1)
+            {
+                Array copy = Array.CreateInstance(elementType!, array.Length);
+                visited[item] = copy;
+                for (int i = 0; i < array.Length; i++)
+                    copy.SetValue(CloneCore(array.GetValue(i), visited), i);
+                return copy;
+            }
+
+            Array multiCopy = (Array)array.Clone();
+            visited[item] = multiCopy;
+            int[] indices = new int[array.Rank];
+            CloneMultiDimensionalArray(array, multiCopy, indices, 0, visited);
+            return multiCopy;
+        }
+
+        object clone = MemberwiseCloneDelegate(item);
+        if (!type.IsValueType)
+            visited[item] = clone;
+
+        for (Type current = type; current != null && current != typeof(object); current = current.BaseType)
+        {
+            FieldInfo[] fields = current.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+            for (int i = 0; i < fields.Length; i++)
+            {
+                FieldInfo field = fields[i];
+                if (IsImmutableType(field.FieldType))
+                    continue;
+
+                object fieldValue = field.GetValue(item);
+                if (fieldValue == null)
+                    continue;
+
+                field.SetValue(clone, CloneCore(fieldValue, visited));
+            }
+        }
+
+        return clone;
+    }
+
+    private static void CloneMultiDimensionalArray(
+        Array source,
+        Array target,
+        int[] indices,
+        int dimension,
+        Dictionary<object, object> visited)
+    {
+        int lower = source.GetLowerBound(dimension);
+        int upper = source.GetUpperBound(dimension);
+        for (int i = lower; i <= upper; i++)
+        {
+            indices[dimension] = i;
+            if (dimension == source.Rank - 1)
+            {
+                target.SetValue(CloneCore(source.GetValue(indices), visited), indices);
+            }
+            else
+            {
+                CloneMultiDimensionalArray(source, target, indices, dimension + 1, visited);
+            }
+        }
+    }
+}
