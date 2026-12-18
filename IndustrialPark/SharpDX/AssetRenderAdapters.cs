@@ -162,6 +162,8 @@ public sealed class DefaultAssetAdapterFactory : IAssetAdapterFactory
             LightAsset lite => new EvilHopLiteRenderAdapter(host, lite),
             SoundEffectAsset sdfx => new EvilHopSdfxRenderAdapter(host, sdfx),
             EnemySBDynamicAsset enemy => new EvilHopEnemySbRenderAdapter(host, enemy),
+            EnemyIN2DynamicAsset enemy => new EvilHopEnemySbRenderAdapter(host, enemy),
+            EnemyRATSDynamicAsset enemy => new EvilHopEnemySbRenderAdapter(host, enemy),
             PointerDynamicAsset pointer => new EvilHopPointerDynaRenderAdapter(host, pointer),
             RingDynamicAsset ring => new EvilHopRingDynaRenderAdapter(host, ring, archiveContext),
             TeleportDynamicAsset teleport => new EvilHopTeleportDynaRenderAdapter(host, teleport),

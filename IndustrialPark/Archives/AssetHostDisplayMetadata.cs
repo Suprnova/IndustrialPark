@@ -113,6 +113,11 @@ public static class AssetHostDisplayMetadata
             InteractionSwitchLeverDynamicAsset lever => formatId(lever.Physical.ModelId.Value),
             ContextObjectSpringboardDynamicAsset springboard => formatId(springboard.Physical.ModelId.Value),
 
+            // Wave 3b enemy and NPC DynamicKind types:
+            EnemyNPCGateDynamicAsset gate => formatId(gate.NPCGroupId.Value),
+            EnemyNPCWallsDynamicAsset walls => formatId(walls.WallsGroupId.Value),
+            EnemyIN2DynamicAsset or EnemyRATSDynamicAsset => string.Empty,
+
             // PayloadAsset types:
             PayloadAsset payload => FormatPayloadInfo(payload, host.Game, host.Platform),
 

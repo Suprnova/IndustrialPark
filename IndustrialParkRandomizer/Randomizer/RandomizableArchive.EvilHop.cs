@@ -1813,13 +1813,33 @@ namespace IndustrialPark.Randomizer
         private bool ShufflePlaceableDynaColors(bool brightColors, bool strongColors)
         {
             var hosts = GetHostsWhere(h => h.AssetKind.IsDynamic);
-            return MutateHosts<EnemySBDynamicAsset, DynaEnemy>(
+            return MutateHosts<DynamicAsset, DynaEnemy>(
                 hosts,
-                (_, evilEnemy) =>
+                (_, evilDynamic) =>
                 {
-                    var color = GetRandomColorVector(brightColors, strongColors);
-                    evilEnemy.ColorMultiplier = new Rgba(color.X, color.Y, color.Z, evilEnemy.ColorMultiplier.A);
-                    return true;
+                    switch (evilDynamic)
+                    {
+                        case EnemySBDynamicAsset enemySb:
+                        {
+                            var color = GetRandomColorVector(brightColors, strongColors);
+                            enemySb.ColorMultiplier = new Rgba(color.X, color.Y, color.Z, enemySb.ColorMultiplier.A);
+                            return true;
+                        }
+                        case EnemyIN2DynamicAsset enemyIn2:
+                        {
+                            var color = GetRandomColorVector(brightColors, strongColors);
+                            enemyIn2.ColorMultiplier = new Rgba(color.X, color.Y, color.Z, enemyIn2.ColorMultiplier.A);
+                            return true;
+                        }
+                        case EnemyRATSDynamicAsset enemyRats:
+                        {
+                            var color = GetRandomColorVector(brightColors, strongColors);
+                            enemyRats.ColorMultiplier = new Rgba(color.X, color.Y, color.Z, enemyRats.ColorMultiplier.A);
+                            return true;
+                        }
+                        default:
+                            return false;
+                    }
                 },
                 (_, legacyEnemy) =>
                 {

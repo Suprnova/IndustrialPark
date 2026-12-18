@@ -24,6 +24,8 @@ public static class EvilHopAssetTransformAdapter
             ZipLineAsset zipLine => new EvilHopZipLineTransformAdapter(host, zipLine),
             DuplicatorAsset duplicator => new EvilHopDuplicatorTransformAdapter(host, duplicator),
             EnemySBDynamicAsset enemy => new EvilHopEnemySBTransformAdapter(host, enemy),
+            EnemyIN2DynamicAsset enemy => new EvilHopEnemySBTransformAdapter(host, enemy),
+            EnemyRATSDynamicAsset enemy => new EvilHopEnemySBTransformAdapter(host, enemy),
             PointerDynamicAsset pointer => new EvilHopPointerTransformAdapter(host, pointer),
             RingDynamicAsset ring => new EvilHopRingTransformAdapter(host, ring),
             TeleportDynamicAsset teleport => new EvilHopTeleportTransformAdapter(host, teleport),

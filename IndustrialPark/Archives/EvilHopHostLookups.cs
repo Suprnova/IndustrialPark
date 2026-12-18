@@ -197,6 +197,12 @@ public static class EvilHopHostLookups
                 case EnemySBDynamicAsset enemy:
                     position = enemy.Position;
                     return true;
+                case EnemyIN2DynamicAsset enemy:
+                    position = enemy.Position;
+                    return true;
+                case EnemyRATSDynamicAsset enemy:
+                    position = enemy.Position;
+                    return true;
                 case PointerDynamicAsset pointer:
                     position = pointer.Position;
                     return true;

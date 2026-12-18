@@ -28,7 +28,8 @@ public static class ArchiveModelTransformer
             if (evil is VolumeAsset or TriggerAsset or MovePointAsset or SoundFXAsset or SoundEffectAsset
                 or BoulderAsset or SoundGroupAsset or PickupAsset or EvilEntityAsset
                 or DuplicatorAsset or LightAsset or ZipLineAsset or RingDynamicAsset
-                or EnemySBDynamicAsset or CameraAsset or MarkerAsset or PointerDynamicAsset
+                or EnemySBDynamicAsset or EnemyIN2DynamicAsset or EnemyRATSDynamicAsset
+                or CameraAsset or MarkerAsset or PointerDynamicAsset
                 or CameraPresetDynamicAsset or ContextObjectSpringboardDynamicAsset
                 or FreezableObjectDynamicAsset or INPickupDynamicAsset
                 or InteractionSwitchLeverDynamicAsset or InterestPointerDynamicAsset
@@ -276,6 +277,18 @@ public static class ArchiveModelTransformer
         if (evil is EnemySBDynamicAsset enemySb)
         {
             enemySb.Position *= numFactor;
+            return true;
+        }
+
+        if (evil is EnemyIN2DynamicAsset enemyIn2)
+        {
+            enemyIn2.Position *= numFactor;
+            return true;
+        }
+
+        if (evil is EnemyRATSDynamicAsset enemyRats)
+        {
+            enemyRats.Position *= numFactor;
             return true;
         }
 
