@@ -1,19 +1,15 @@
 using EvilHop.Assets;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using RenderWareFile;
 using SharpDX;
 using System;
-using System.Collections.Generic;
 
 namespace IndustrialPark;
 
-public sealed class EvilHopEnemySbRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
+public sealed class EvilHopEnemySbRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
 {
     private readonly AssetHost host;
     private readonly EnemySBDynamicAsset enemy;
-    private Matrix world = Matrix.Identity;
-    private BoundingBox boundingBox;
 
     public EvilHopEnemySbRenderAdapter(AssetHost host, EnemySBDynamicAsset enemy)
     {
@@ -21,101 +17,63 @@ public sealed class EvilHopEnemySbRenderAdapter : IAssetRenderAdapter, IAssetPic
         this.enemy = enemy ?? throw new ArgumentNullException(nameof(enemy));
     }
 
-    public uint AssetID => host.AssetID;
-    public object TargetAsset => host;
-    public bool IsSelected => host.IsSelected;
-    public bool IsJsp => false;
-    public bool IsWidget => false;
-    public bool IsUI => false;
-    public float UiSortZ => 0f;
-    public bool IsUIAsset => false;
-    public Matrix World => world;
+    public override uint AssetID => host.AssetID;
+    public override object TargetAsset => host;
+    public override bool IsSelected => host.IsSelected;
 
     private uint ModelAssetId => enemy.Physical.ModelId.Value;
     private Vector3 PositionVector => new(enemy.Position.X, enemy.Position.Y, enemy.Position.Z);
     private Vector3 ScaleVector => new(enemy.Scale.X, enemy.Scale.Y, enemy.Scale.Z);
     private Vector4 ColorVector => new(enemy.ColorMultiplier.R, enemy.ColorMultiplier.G, enemy.ColorMultiplier.B, enemy.ColorMultiplier.A);
 
-    public void CalculateTransformation(SharpRenderer renderer)
+    public override void CalculateTransformation(SharpRenderer renderer)
     {
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(ModelAssetId);
-        world = (modelAdapter != null ? modelAdapter.TransformMatrix : Matrix.Identity)
-            * Matrix.Scaling(ScaleVector)
-            * Matrix.RotationYawPitchRoll(enemy.Angle.X, enemy.Angle.Y, enemy.Angle.Z)
-            * Matrix.Translation(PositionVector);
+        world = EntityRenderAdapterHelpers.ComputeEntityWorld(
+            renderer,
+            ModelAssetId,
+            ScaleVector,
+            enemy.Angle.X,
+            enemy.Angle.Y,
+            enemy.Angle.Z,
+            PositionVector);
 
-        var model = renderer?.Assets?.GetModelFromRenderingDictionary(ModelAssetId);
-        boundingBox = RenderGeometryMath.CreateBoundingBox(model?.vertexListG ?? renderer?.cubeVertices, world);
+        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, ModelAssetId, world, fallbackScale: 1f);
     }
 
-    public bool ShouldDraw(SharpRenderer renderer)
-    {
-        if (host.IsSelected)
-            return true;
-        if (renderer?.Visibility?.IsHidden(host) ?? AssetVisibilityState.Default.IsHidden(host))
-            return false;
-        if (host.IsInvisible)
-            return false;
-        if ((renderer?.SceneState?.RenderBasedOnLodt ?? false) &&
-            GetDistanceFrom(renderer.Camera.Position) > renderer.SceneState.GetMaxDistance(ModelAssetId))
-            return false;
+    public override bool ShouldDraw(SharpRenderer renderer) =>
+        ShouldDrawEntity(
+            renderer,
+            host.IsSelected,
+            host.IsInvisible,
+            IsAssetHidden(renderer, host),
+            movementPreview: false,
+            ModelAssetId,
+            ref boundingBox);
 
-        return renderer.frustum.Intersects(ref boundingBox);
-    }
+    public override void Draw(SharpRenderer renderer) =>
+        EntityRenderAdapterHelpers.DrawModelOrCube(
+            renderer,
+            ModelAssetId,
+            world,
+            ColorVector,
+            Vector3.Zero,
+            host.IsSelected);
 
-    public void Draw(SharpRenderer renderer)
-    {
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(ModelAssetId);
-        if (modelAdapter != null)
-            modelAdapter.Draw(renderer, world, ColorVector, Vector3.Zero, host.IsSelected);
-        else
-            renderer.DrawCube(world, host.IsSelected);
-    }
+    public override bool SpecialBlendMode(SharpRenderer renderer) =>
+        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ModelAssetId);
 
-    public bool SpecialBlendMode(SharpRenderer renderer)
-    {
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(ModelAssetId);
-        return modelAdapter == null || modelAdapter.SpecialBlendMode(renderer);
-    }
+    public override float GetDistanceFrom(Vector3 cameraPosition) => Vector3.Distance(cameraPosition, PositionVector);
 
-    public float GetDistanceFrom(Vector3 cameraPosition) => Vector3.Distance(cameraPosition, PositionVector);
+    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
+        EntityRenderAdapterHelpers.RaycastModelOrCube(
+            renderer,
+            ray,
+            ModelAssetId,
+            world,
+            ref boundingBox,
+            ShouldDraw(renderer));
 
-    public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward)
-    {
-        if (boundingBox.Minimum != boundingBox.Maximum)
-        {
-            Vector3 center = (boundingBox.Minimum + boundingBox.Maximum) * 0.5f;
-            return Vector3.Dot(center - cameraPosition, cameraForward);
-        }
-        return GetDistanceFrom(cameraPosition);
-    }
-
-    public void UpdateMovementPreview(double frames) { }
-    public void ResetMovementPreview() { }
-
-    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
-    {
-        if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
-        {
-            var model = renderer?.Assets?.GetModelFromRenderingDictionary(ModelAssetId);
-            if (model != null)
-            {
-                return PickingMath.RaycastTransformedAtomics(
-                    ray,
-                    world,
-                    model.vertexListG,
-                    model.triangleList,
-                    model.atomicBounds);
-            }
-
-            return RenderGeometryMath.TriangleIntersection(ray, renderer?.cubeTriangles, renderer?.cubeVertices, world);
-        }
-        return null;
-    }
-
-    public BoundingBox GetBoundingBox() => boundingBox;
-
-    public bool TryGetExportableModel(AssetRenderer renderer, out uint modelAssetId, out string assetName, out Matrix exportWorld)
+    public override bool TryGetExportableModel(AssetRenderer renderer, out uint modelAssetId, out string assetName, out Matrix exportWorld)
     {
         var visibility = renderer?.Visibility ?? AssetVisibilityState.Default;
         if (host.IsInvisible || visibility.IsHidden(host))
@@ -133,12 +91,10 @@ public sealed class EvilHopEnemySbRenderAdapter : IAssetRenderAdapter, IAssetPic
     }
 }
 
-public sealed class EvilHopPointerDynaRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
+public sealed class EvilHopPointerDynaRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
 {
     private readonly AssetHost host;
     private readonly PointerDynamicAsset pointer;
-    private Matrix world = Matrix.Identity;
-    private BoundingBox boundingBox;
 
     public EvilHopPointerDynaRenderAdapter(AssetHost host, PointerDynamicAsset pointer)
     {
@@ -146,17 +102,11 @@ public sealed class EvilHopPointerDynaRenderAdapter : IAssetRenderAdapter, IAsse
         this.pointer = pointer ?? throw new ArgumentNullException(nameof(pointer));
     }
 
-    public uint AssetID => host.AssetID;
-    public object TargetAsset => host;
-    public bool IsSelected => host.IsSelected;
-    public bool IsJsp => false;
-    public bool IsWidget => false;
-    public bool IsUI => false;
-    public float UiSortZ => 0f;
-    public bool IsUIAsset => false;
-    public Matrix World => world;
+    public override uint AssetID => host.AssetID;
+    public override object TargetAsset => host;
+    public override bool IsSelected => host.IsSelected;
 
-    public void CalculateTransformation(SharpRenderer renderer)
+    public override void CalculateTransformation(SharpRenderer renderer)
     {
         world = Matrix.RotationYawPitchRoll(
                 MathUtil.DegreesToRadians(pointer.Yaw),
@@ -166,36 +116,19 @@ public sealed class EvilHopPointerDynaRenderAdapter : IAssetRenderAdapter, IAsse
         boundingBox = RenderGeometryMath.CreateBoundingBox(renderer?.pyramidVertices, world);
     }
 
-    public bool ShouldDraw(SharpRenderer renderer)
-    {
-        if (host.IsSelected)
-            return true;
-        if (renderer?.Visibility?.IsHidden(host) ?? AssetVisibilityState.Default.IsHidden(host))
-            return false;
-        if (host.IsInvisible)
-            return false;
-        if ((renderer?.SceneState?.RenderBasedOnLodt ?? false) &&
-            GetDistanceFrom(renderer.Camera.Position) > SharpRenderer.DefaultLODTDistance)
-            return false;
+    public override bool ShouldDraw(SharpRenderer renderer) =>
+        ShouldDrawWidget(
+            renderer,
+            host.IsSelected,
+            host.IsInvisible,
+            IsAssetHidden(renderer, host),
+            ref boundingBox);
 
-        return renderer.frustum.Intersects(ref boundingBox);
-    }
+    public override void Draw(SharpRenderer renderer) => renderer.DrawPyramid(world, host.IsSelected, 1f);
+    public override bool SpecialBlendMode(SharpRenderer renderer) => true;
 
-    public void Draw(SharpRenderer renderer) => renderer.DrawPyramid(world, host.IsSelected, 1f);
-    public bool SpecialBlendMode(SharpRenderer renderer) => true;
-    public float GetDistanceFrom(Vector3 position) =>
+    public override float GetDistanceFrom(Vector3 position) =>
         Vector3.Distance(position, new Vector3(pointer.Position.X, pointer.Position.Y, pointer.Position.Z));
-    public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward)
-    {
-        if (boundingBox.Minimum != boundingBox.Maximum)
-        {
-            Vector3 center = (boundingBox.Minimum + boundingBox.Maximum) * 0.5f;
-            return Vector3.Dot(center - cameraPosition, cameraForward);
-        }
-        return GetDistanceFrom(cameraPosition);
-    }
-    public void UpdateMovementPreview(double frames) { }
-    public void ResetMovementPreview() { }
 
     public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
     {
@@ -203,17 +136,13 @@ public sealed class EvilHopPointerDynaRenderAdapter : IAssetRenderAdapter, IAsse
             return RenderGeometryMath.TriangleIntersection(ray, renderer?.pyramidTriangles, renderer?.pyramidVertices, world);
         return null;
     }
-
-    public BoundingBox GetBoundingBox() => boundingBox;
 }
 
-public sealed class EvilHopRingDynaRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
+public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
 {
     private readonly AssetHost host;
     private readonly RingDynamicAsset ring;
     private readonly IArchiveContext archiveContext;
-    private Matrix world = Matrix.Identity;
-    private BoundingBox boundingBox;
     private DriverEntityReference? driver;
     private AssetRenderer cachedDriverRenderer;
     private int cachedDriverRendererVersion = -1;
@@ -227,89 +156,56 @@ public sealed class EvilHopRingDynaRenderAdapter : IAssetRenderAdapter, IAssetPi
         this.archiveContext = archiveContext;
     }
 
-    public uint AssetID => host.AssetID;
-    public object TargetAsset => host;
-    public bool IsSelected => host.IsSelected;
-    public bool IsJsp => false;
-    public bool IsWidget => false;
-    public bool IsUI => false;
-    public float UiSortZ => 0f;
-    public bool IsUIAsset => false;
-    public Matrix World => world;
+    public override uint AssetID => host.AssetID;
+    public override object TargetAsset => host;
+    public override bool IsSelected => host.IsSelected;
 
-    private List<Vector3> GetVertexSource(SharpRenderer renderer)
-    {
-        var model = renderer?.Assets?.GetModelFromRenderingDictionary(DynaGObjectRingControl.RingModelAssetID);
-        return model?.vertexListG ?? renderer?.cubeVertices;
-    }
-
-    private List<Triangle> GetTriangleSource(SharpRenderer renderer)
-    {
-        var model = renderer?.Assets?.GetModelFromRenderingDictionary(DynaGObjectRingControl.RingModelAssetID);
-        return model?.triangleList ?? renderer?.cubeTriangles;
-    }
-
-    public void CalculateTransformation(SharpRenderer renderer)
+    public override void CalculateTransformation(SharpRenderer renderer)
     {
         var phys = ring.Physical;
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(DynaGObjectRingControl.RingModelAssetID);
-        world = (modelAdapter != null ? modelAdapter.TransformMatrix : Matrix.Identity)
-            * Matrix.Scaling(phys.Scale.X, phys.Scale.Y, phys.Scale.Z)
-            * Matrix.RotationYawPitchRoll(
-                MathUtil.DegreesToRadians(phys.Direction.X),
-                MathUtil.DegreesToRadians(phys.Direction.Y),
-                MathUtil.DegreesToRadians(phys.Direction.Z))
-            * Matrix.Translation(phys.Location.X, phys.Location.Y, phys.Location.Z);
+        world = EntityRenderAdapterHelpers.ComputeEntityWorld(
+            renderer,
+            DynaGObjectRingControl.RingModelAssetID,
+            new Vector3(phys.Scale.X, phys.Scale.Y, phys.Scale.Z),
+            MathUtil.DegreesToRadians(phys.Direction.X),
+            MathUtil.DegreesToRadians(phys.Direction.Y),
+            MathUtil.DegreesToRadians(phys.Direction.Z),
+            new Vector3(phys.Location.X, phys.Location.Y, phys.Location.Z));
 
-        boundingBox = RenderGeometryMath.CreateBoundingBox(GetVertexSource(renderer), world);
+        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(
+            renderer,
+            DynaGObjectRingControl.RingModelAssetID,
+            world,
+            fallbackScale: 1f);
         ResetMovementPreview();
     }
 
-    public bool ShouldDraw(SharpRenderer renderer)
-    {
-        if (host.IsSelected)
-            return true;
-        if (host.IsInvisible)
-            return false;
-        if (renderer?.Visibility?.IsHidden(host) ?? AssetVisibilityState.Default.IsHidden(host))
-            return false;
-        if ((renderer?.SceneState?.RenderBasedOnLodt ?? false) &&
-            GetDistanceFrom(renderer.Camera.Position) > renderer.SceneState.GetMaxDistance(DynaGObjectRingControl.RingModelAssetID))
-            return false;
+    public override bool ShouldDraw(SharpRenderer renderer) =>
+        ShouldDrawEntity(
+            renderer,
+            host.IsSelected,
+            host.IsInvisible,
+            IsAssetHidden(renderer, host),
+            movementPreview: false,
+            DynaGObjectRingControl.RingModelAssetID,
+            ref boundingBox);
 
-        return renderer.frustum.Intersects(ref boundingBox);
-    }
+    public override void Draw(SharpRenderer renderer) =>
+        EntityRenderAdapterHelpers.DrawModelOrCube(
+            renderer,
+            DynaGObjectRingControl.RingModelAssetID,
+            LocalWorld(renderer),
+            Vector4.One,
+            Vector3.Zero,
+            host.IsSelected);
 
-    public void Draw(SharpRenderer renderer)
-    {
-        var drawWorld = LocalWorld(renderer);
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(DynaGObjectRingControl.RingModelAssetID);
-        if (modelAdapter != null)
-            modelAdapter.Draw(renderer, drawWorld, Vector4.One, Vector3.Zero, host.IsSelected);
-        else
-            renderer.DrawCube(drawWorld, host.IsSelected);
-    }
+    public override bool SpecialBlendMode(SharpRenderer renderer) =>
+        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, DynaGObjectRingControl.RingModelAssetID);
 
-    public bool SpecialBlendMode(SharpRenderer renderer)
-    {
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(DynaGObjectRingControl.RingModelAssetID);
-        return modelAdapter == null || modelAdapter.SpecialBlendMode(renderer);
-    }
-
-    public float GetDistanceFrom(Vector3 position) =>
+    public override float GetDistanceFrom(Vector3 position) =>
         Vector3.Distance(position, new Vector3(ring.Physical.Location.X, ring.Physical.Location.Y, ring.Physical.Location.Z));
-    public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward)
-    {
-        if (boundingBox.Minimum != boundingBox.Maximum)
-        {
-            Vector3 center = (boundingBox.Minimum + boundingBox.Maximum) * 0.5f;
-            return Vector3.Dot(center - cameraPosition, cameraForward);
-        }
-        return GetDistanceFrom(cameraPosition);
-    }
-    public void UpdateMovementPreview(double frames) { }
 
-    public void ResetMovementPreview()
+    public override void ResetMovementPreview()
     {
         var context = archiveContext ?? AssetServices.ArchiveContext;
         uint drivenById = ring.Physical.DrivenById.Value;
@@ -370,16 +266,16 @@ public sealed class EvilHopRingDynaRenderAdapter : IAssetRenderAdapter, IAssetPi
         return world;
     }
 
-    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
-    {
-        if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
-            return RenderGeometryMath.TriangleIntersection(ray, GetTriangleSource(renderer), GetVertexSource(renderer), world);
-        return null;
-    }
+    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
+        EntityRenderAdapterHelpers.RaycastModelOrCube(
+            renderer,
+            ray,
+            DynaGObjectRingControl.RingModelAssetID,
+            world,
+            ref boundingBox,
+            ShouldDraw(renderer));
 
-    public BoundingBox GetBoundingBox() => boundingBox;
-
-    public bool TryGetExportableModel(AssetRenderer renderer, out uint modelAssetId, out string assetName, out Matrix exportWorld)
+    public override bool TryGetExportableModel(AssetRenderer renderer, out uint modelAssetId, out string assetName, out Matrix exportWorld)
     {
         var visibility = renderer?.Visibility ?? AssetVisibilityState.Default;
         if (host.IsInvisible || visibility.IsHidden(host))
@@ -397,13 +293,11 @@ public sealed class EvilHopRingDynaRenderAdapter : IAssetRenderAdapter, IAssetPi
     }
 }
 
-public sealed class EvilHopTeleportDynaRenderAdapter : IAssetRenderAdapter, IAssetPickAdapter
+public sealed class EvilHopTeleportDynaRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
 {
     private static readonly uint ModelAssetId = new AssetID("teleportation_box_bind");
     private readonly AssetHost host;
     private readonly TeleportDynamicAsset teleport;
-    private Matrix world = Matrix.Identity;
-    private BoundingBox boundingBox;
 
     public EvilHopTeleportDynaRenderAdapter(AssetHost host, TeleportDynamicAsset teleport)
     {
@@ -411,47 +305,38 @@ public sealed class EvilHopTeleportDynaRenderAdapter : IAssetRenderAdapter, IAss
         this.teleport = teleport ?? throw new ArgumentNullException(nameof(teleport));
     }
 
-    public uint AssetID => host.AssetID;
-    public object TargetAsset => host;
-    public bool IsSelected => host.IsSelected;
-    public bool IsJsp => false;
-    public bool IsWidget => false;
-    public bool IsUI => false;
-    public float UiSortZ => 0f;
-    public bool IsUIAsset => false;
-    public Matrix World => world;
+    public override uint AssetID => host.AssetID;
+    public override object TargetAsset => host;
+    public override bool IsSelected => host.IsSelected;
 
     private Vector3 ResolvePosition() =>
         EvilHopHostLookups.TryGetMarkerPosition(host, teleport.MarkerId.Value, out var pos)
             ? new Vector3(pos.X, pos.Y, pos.Z)
             : Vector3.Zero;
 
-    public void CalculateTransformation(SharpRenderer renderer)
+    public override void CalculateTransformation(SharpRenderer renderer)
     {
         Vector3 position = ResolvePosition();
         world = Matrix.RotationY(MathUtil.DegreesToRadians(teleport.LaunchAngle))
             * Matrix.Translation(position);
 
-        var model = renderer?.Assets?.GetModelFromRenderingDictionary(ModelAssetId);
-        boundingBox = RenderGeometryMath.CreateBoundingBox(model?.vertexListG ?? renderer?.pyramidVertices, world, model == null ? 0.5f : 1f);
+        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(
+            renderer,
+            ModelAssetId,
+            world,
+            renderer?.pyramidVertices,
+            fallbackScale: 0.5f);
     }
 
-    public bool ShouldDraw(SharpRenderer renderer)
-    {
-        if (host.IsSelected)
-            return true;
-        if (renderer?.Visibility?.IsHidden(host) ?? AssetVisibilityState.Default.IsHidden(host))
-            return false;
-        if (host.IsInvisible)
-            return false;
-        if ((renderer?.SceneState?.RenderBasedOnLodt ?? false) &&
-            GetDistanceFrom(renderer.Camera.Position) > SharpRenderer.DefaultLODTDistance)
-            return false;
+    public override bool ShouldDraw(SharpRenderer renderer) =>
+        ShouldDrawWidget(
+            renderer,
+            host.IsSelected,
+            host.IsInvisible,
+            IsAssetHidden(renderer, host),
+            ref boundingBox);
 
-        return renderer.frustum.Intersects(ref boundingBox);
-    }
-
-    public void Draw(SharpRenderer renderer)
+    public override void Draw(SharpRenderer renderer)
     {
         var modelAdapter = renderer?.Assets?.GetModelAdapter(ModelAssetId);
         if (modelAdapter != null)
@@ -460,23 +345,10 @@ public sealed class EvilHopTeleportDynaRenderAdapter : IAssetRenderAdapter, IAss
             renderer.DrawPyramid(world, host.IsSelected);
     }
 
-    public bool SpecialBlendMode(SharpRenderer renderer)
-    {
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(ModelAssetId);
-        return modelAdapter == null || modelAdapter.SpecialBlendMode(renderer);
-    }
-    public float GetDistanceFrom(Vector3 position) => Vector3.Distance(position, ResolvePosition());
-    public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward)
-    {
-        if (boundingBox.Minimum != boundingBox.Maximum)
-        {
-            Vector3 center = (boundingBox.Minimum + boundingBox.Maximum) * 0.5f;
-            return Vector3.Dot(center - cameraPosition, cameraForward);
-        }
-        return GetDistanceFrom(cameraPosition);
-    }
-    public void UpdateMovementPreview(double frames) { }
-    public void ResetMovementPreview() { }
+    public override bool SpecialBlendMode(SharpRenderer renderer) =>
+        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ModelAssetId);
+
+    public override float GetDistanceFrom(Vector3 position) => Vector3.Distance(position, ResolvePosition());
 
     public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
     {
@@ -491,6 +363,4 @@ public sealed class EvilHopTeleportDynaRenderAdapter : IAssetRenderAdapter, IAss
         }
         return null;
     }
-
-    public BoundingBox GetBoundingBox() => boundingBox;
 }

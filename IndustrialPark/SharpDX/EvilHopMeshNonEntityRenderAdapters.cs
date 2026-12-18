@@ -62,13 +62,13 @@ public sealed class EvilHopNgmsRenderAdapter : AssetRenderAdapterBase, IAssetPic
                 {
                     foreach (var triangle in subMesh.Triangles)
                     {
-                        if (triangle.A >= subMeshVertexCount || triangle.B >= subMeshVertexCount ||
-                            triangle.C >= subMeshVertexCount)
-                            continue;
-
-                        newIndices.Add(offset + triangle.A);
-                        newIndices.Add(offset + triangle.B);
-                        newIndices.Add(offset + triangle.C);
+                        MeshRenderAdapterHelpers.TryAppendTriangleIndices(
+                            newIndices,
+                            offset,
+                            triangle.A,
+                            triangle.B,
+                            triangle.C,
+                            subMeshVertexCount);
                     }
                 }
             }
@@ -78,21 +78,13 @@ public sealed class EvilHopNgmsRenderAdapter : AssetRenderAdapterBase, IAssetPic
         indices = newIndices;
         boundingBox = vertices.Count == 0 ? new BoundingBox() : new BoundingBox(min, max);
 
-        if (renderer?.device != null)
-        {
-            gpuResources = renderer.GpuResources ?? gpuResources;
-            if (indices.Count != 0)
-            {
-                var mesh = SharpMesh.Create(renderer.device, coloredVertices.ToArray(), indices.ToArray(),
-                    new List<SharpSubSet> { new SharpSubSet(0, indices.Count, renderer.whiteDefault) },
-                    SharpDX.Direct3D.PrimitiveTopology.TriangleList);
-                renderer.GpuResources.SetMesh(host.AssetID, mesh);
-            }
-            else
-            {
-                renderer.GpuResources.ReleaseMesh(host.AssetID);
-            }
-        }
+        MeshRenderAdapterHelpers.UploadOrReleaseTriangleListMesh(
+            renderer,
+            ref gpuResources,
+            host.AssetID,
+            coloredVertices,
+            indices,
+            renderer?.whiteDefault);
     }
 
     public void ReleaseGpuResources() => gpuResources?.ReleaseMesh(host.AssetID);
@@ -204,7 +196,7 @@ public sealed class EvilHopGrsmRenderAdapter : AssetRenderAdapterBase, IAssetPic
         {
             foreach (var f in grsm.Faces)
             {
-                if (f.VertexA >= verticesCT.Count || f.VertexB >= verticesCT.Count || f.VertexC >= verticesCT.Count)
+                if (!MeshRenderAdapterHelpers.IsTriangleInRange(f.VertexA, f.VertexB, f.VertexC, verticesCT.Count))
                     continue;
 
                 triangles.Add(new Triangle
@@ -220,29 +212,13 @@ public sealed class EvilHopGrsmRenderAdapter : AssetRenderAdapterBase, IAssetPic
         foreach (var v in verticesCT)
             vertices.Add((Vector3)v.Position);
 
-        if (renderer?.device != null)
-        {
-            gpuResources = renderer.GpuResources ?? gpuResources;
-            if (triangles.Count > 0 && verticesCT.Count > 0)
-            {
-                var indices = new List<int>(triangles.Count * 3);
-                foreach (var t in triangles)
-                {
-                    indices.Add(t.vertex1);
-                    indices.Add(t.vertex2);
-                    indices.Add(t.vertex3);
-                }
-
-                var mesh = SharpMesh.Create(renderer.device, verticesCT.ToArray(), indices.ToArray(),
-                    new List<SharpSubSet> { new SharpSubSet(0, indices.Count, renderer.whiteDefault) },
-                    SharpDX.Direct3D.PrimitiveTopology.TriangleList);
-                renderer.GpuResources.SetMesh(host.AssetID, mesh);
-            }
-            else
-            {
-                renderer.GpuResources.ReleaseMesh(host.AssetID);
-            }
-        }
+        MeshRenderAdapterHelpers.UploadOrReleaseTriangleListMesh(
+            renderer,
+            ref gpuResources,
+            host.AssetID,
+            verticesCT,
+            triangles,
+            renderer?.whiteDefault);
     }
 
     public void ReleaseGpuResources() => gpuResources?.ReleaseMesh(host.AssetID);
@@ -335,14 +311,14 @@ public sealed class EvilHopDtrkRenderAdapter : AssetRenderAdapterBase, IAssetPic
         {
             foreach (var tri in sourceTriangles)
             {
-                if (tri.VertexA >= initialVertexCount || tri.VertexB >= initialVertexCount || tri.VertexC >= initialVertexCount)
+                if (!MeshRenderAdapterHelpers.IsTriangleInRange(tri.VertexA, tri.VertexB, tri.VertexC, initialVertexCount))
                     continue;
 
                 var t = new Triangle
                 {
-                    vertex1 = ResolveCornerVertex(verticesCT, tri.VertexA, tri.U.X, tri.V.X),
-                    vertex2 = ResolveCornerVertex(verticesCT, tri.VertexB, tri.U.Y, tri.V.Y),
-                    vertex3 = ResolveCornerVertex(verticesCT, tri.VertexC, tri.U.Z, tri.V.Z)
+                    vertex1 = MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verticesCT, tri.VertexA, tri.U.X, tri.V.X),
+                    vertex2 = MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verticesCT, tri.VertexB, tri.U.Y, tri.V.Y),
+                    vertex3 = MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verticesCT, tri.VertexC, tri.U.Z, tri.V.Z)
                 };
 
                 builtTriangles.Add(t);
@@ -352,30 +328,6 @@ public sealed class EvilHopDtrkRenderAdapter : AssetRenderAdapterBase, IAssetPic
         return (verticesCT, builtTriangles, builtBoundingBox);
     }
 
-    private static ushort ResolveCornerVertex(List<VertexColoredTextured> verticesCT, ushort vertexIndex, float u, float vCoord)
-    {
-        var v = verticesCT[vertexIndex];
-        if (v.Color.A == 0)
-        {
-            v.TextureCoordinate.X = u;
-            v.TextureCoordinate.Y = vCoord;
-            v.Color.A = 255;
-            verticesCT[vertexIndex] = v;
-            return vertexIndex;
-        }
-
-        if (v.TextureCoordinate.X != u || v.TextureCoordinate.Y != vCoord)
-        {
-            v.TextureCoordinate.X = u;
-            v.TextureCoordinate.Y = vCoord;
-            ushort splitIndex = (ushort)verticesCT.Count;
-            verticesCT.Add(v);
-            return splitIndex;
-        }
-
-        return vertexIndex;
-    }
-
     public override void CalculateTransformation(SharpRenderer renderer)
     {
         var (verticesCT, builtTriangles, builtBoundingBox) = BuildGeometry(dtrk.Vertices, dtrk.Triangles);
@@ -383,29 +335,13 @@ public sealed class EvilHopDtrkRenderAdapter : AssetRenderAdapterBase, IAssetPic
         boundingBox = builtBoundingBox;
         vertices = verticesCT.Select(v => (Vector3)v.Position).ToList();
 
-        if (renderer?.device != null)
-        {
-            gpuResources = renderer.GpuResources ?? gpuResources;
-            if (triangles.Count > 0 && verticesCT.Count > 0)
-            {
-                var indices = new List<int>(triangles.Count * 3);
-                foreach (var t in triangles)
-                {
-                    indices.Add(t.vertex1);
-                    indices.Add(t.vertex2);
-                    indices.Add(t.vertex3);
-                }
-
-                var mesh = SharpMesh.Create(renderer.device, verticesCT.ToArray(), indices.ToArray(),
-                    new List<SharpSubSet> { new SharpSubSet(0, indices.Count, renderer.arrowDefault) },
-                    SharpDX.Direct3D.PrimitiveTopology.TriangleList);
-                renderer.GpuResources.SetMesh(host.AssetID, mesh);
-            }
-            else
-            {
-                renderer.GpuResources.ReleaseMesh(host.AssetID);
-            }
-        }
+        MeshRenderAdapterHelpers.UploadOrReleaseTriangleListMesh(
+            renderer,
+            ref gpuResources,
+            host.AssetID,
+            verticesCT,
+            triangles,
+            renderer?.arrowDefault);
     }
 
     public void ReleaseGpuResources() => gpuResources?.ReleaseMesh(host.AssetID);

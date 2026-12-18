@@ -93,10 +93,15 @@ public sealed class PickupEntityRenderAdapter : EntityRenderAdapter
                 }
             }
 
-            return PlatLocalRotation()
-                * Matrix.Scaling(pkup.ScaleVector)
-                * Matrix.RotationYawPitchRoll(pkup.YawRadians, pkup.PitchRadians, pkup.RollRadians)
-                * Matrix.Translation(pkup.PositionVector);
+            return EntityRenderAdapterHelpers.ComputePickupLocalWorld(
+                renderer,
+                ResolvePickupModel(renderer),
+                PlatLocalRotation(),
+                pkup.ScaleVector,
+                pkup.YawRadians,
+                pkup.PitchRadians,
+                pkup.RollRadians,
+                pkup.PositionVector);
         }
 
         return world;
@@ -329,8 +334,7 @@ public sealed class TrigEntityRenderAdapter : EntityRenderAdapter
     {
         if (trig.Shape == TriggerShape.Sphere)
         {
-            boundingSphere = new BoundingSphere(new Vector3(trig.MinimumX, trig.MinimumY, trig.MinimumZ), trig.Radius);
-            boundingBox = BoundingBox.FromSphere(boundingSphere);
+            boundingSphere = EntityRenderAdapterHelpers.ComputeTriggerSphereBounds(in world, trig.Radius, out boundingBox);
         }
         else
         {

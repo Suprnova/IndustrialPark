@@ -132,7 +132,7 @@ public static class EntityRenderAdapterHelpers
         List<Vector3> fallbackVertices = null,
         float? fallbackScale = 0.5f)
     {
-        var model = renderer?.Assets?.GetModelFromRenderingDictionary(modelId);
+        var model = modelId != 0 ? renderer?.Assets?.GetModelFromRenderingDictionary(modelId) : null;
         if (model != null)
             return RenderGeometryMath.CreateBoundingBox(model.vertexListG, world, 1f);
 
@@ -140,6 +140,24 @@ public static class EntityRenderAdapterHelpers
             fallbackVertices ?? renderer?.cubeVertices,
             world,
             fallbackScale ?? 1f);
+    }
+
+    public static Matrix ComputePickupLocalWorld(
+        SharpRenderer renderer,
+        uint modelId,
+        Matrix localRotation,
+        Vector3 scale,
+        float yawRadians,
+        float pitchRadians,
+        float rollRadians,
+        Vector3 position)
+    {
+        var modelAdapter = renderer?.Assets?.GetModelAdapter(modelId);
+        return (modelAdapter != null ? modelAdapter.TransformMatrix : Matrix.Identity)
+            * localRotation
+            * Matrix.Scaling(scale)
+            * Matrix.RotationYawPitchRoll(yawRadians, pitchRadians, rollRadians)
+            * Matrix.Translation(position);
     }
 
     public static Vector4 EnsureOpaqueAlpha(Vector4 color)
@@ -292,6 +310,13 @@ public static class EntityRenderAdapterHelpers
             * Matrix.Translation(position);
     }
 
+    public static BoundingSphere ComputeTriggerSphereBounds(in Matrix world, float radius, out BoundingBox boundingBox)
+    {
+        var sphere = new BoundingSphere(world.TranslationVector, radius);
+        boundingBox = BoundingBox.FromSphere(sphere);
+        return sphere;
+    }
+
     public static Matrix ComputeUiWorld(
         SharpRenderer renderer,
         uint modelId,
@@ -304,23 +329,19 @@ public static class EntityRenderAdapterHelpers
         float rollRadians,
         Vector3 position)
     {
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(modelId);
-        Matrix world = modelAdapter != null ? modelAdapter.TransformMatrix : Matrix.Identity;
-
         if (isModelUi)
         {
-            world *= Matrix.Scaling(scale)
+            var modelAdapter = renderer?.Assets?.GetModelAdapter(modelId);
+            Matrix world = modelAdapter != null ? modelAdapter.TransformMatrix : Matrix.Identity;
+            return world
+                * Matrix.Scaling(scale)
                 * Matrix.Scaling(width, height, 1f)
                 * Matrix.RotationYawPitchRoll(yawRadians, pitchRadians, rollRadians)
                 * Matrix.Translation(position.X, -position.Y, -position.Z);
         }
-        else
-        {
-            world *= Matrix.Scaling(width, height, 1f)
-                * Matrix.Translation(position.X, -position.Y, -position.Z);
-        }
 
-        return world;
+        return Matrix.Scaling(width, height, 1f)
+            * Matrix.Translation(position.X, -position.Y, -position.Z);
     }
 
     public static Matrix ComputeCameraWidgetWorld(

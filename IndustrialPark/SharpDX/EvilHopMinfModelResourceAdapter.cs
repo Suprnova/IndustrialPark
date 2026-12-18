@@ -10,16 +10,12 @@ namespace IndustrialPark;
 
 public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
 {
+    private static readonly Func<IList<ModelInfoAsset.Instance>, int, uint> GetInstanceModelId =
+        static (instances, index) => instances[index].ModelId.Value;
+
     private readonly AssetHost host;
     private readonly ModelInfoAsset minf;
-    private AssetRenderer cachedAssets;
-    private int cachedModelAdaptersVersion = -1;
-    private uint cachedPrimaryModelId;
-    private IModelResourceAdapter cachedPrimaryModelAdapter;
-    private AssetRenderer cachedAllAssets;
-    private int cachedAllModelAdaptersVersion = -1;
-    private uint[] cachedAllModelIds;
-    private IModelResourceAdapter[] cachedAllModelAdapters;
+    private readonly MinfModelAdapterCache cache = new();
 
     public EvilHopMinfModelResourceAdapter(AssetHost host, ModelInfoAsset minf)
     {
@@ -38,69 +34,6 @@ public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
         ? minf.ModelInstances[0].ModelId.Value
         : 0;
 
-    private IModelResourceAdapter ResolvePrimaryModelAdapter(AssetRenderer assets)
-    {
-        uint primaryId = PrimaryModelId;
-        if (assets == null || primaryId == 0)
-            return null;
-
-        int version = assets.ModelAdaptersVersion;
-        if (ReferenceEquals(cachedAssets, assets) &&
-            cachedModelAdaptersVersion == version &&
-            cachedPrimaryModelId == primaryId)
-        {
-            return cachedPrimaryModelAdapter;
-        }
-
-        cachedPrimaryModelAdapter = assets.GetModelAdapter(primaryId);
-        cachedAssets = assets;
-        cachedModelAdaptersVersion = version;
-        cachedPrimaryModelId = primaryId;
-        return cachedPrimaryModelAdapter;
-    }
-
-    private IModelResourceAdapter[] ResolveAllModelAdapters(AssetRenderer assets)
-    {
-        var instances = minf.ModelInstances;
-        if (assets == null || instances == null || instances.Count == 0)
-            return Array.Empty<IModelResourceAdapter>();
-
-        int version = assets.ModelAdaptersVersion;
-        if (ReferenceEquals(cachedAllAssets, assets) &&
-            cachedAllModelAdaptersVersion == version &&
-            cachedAllModelIds != null &&
-            cachedAllModelIds.Length == instances.Count)
-        {
-            bool match = true;
-            for (int i = 0; i < instances.Count; i++)
-            {
-                if (cachedAllModelIds[i] != instances[i].ModelId.Value)
-                {
-                    match = false;
-                    break;
-                }
-            }
-
-            if (match)
-                return cachedAllModelAdapters;
-        }
-
-        var ids = new uint[instances.Count];
-        var adapters = new IModelResourceAdapter[instances.Count];
-        for (int i = 0; i < instances.Count; i++)
-        {
-            uint modelId = instances[i].ModelId.Value;
-            ids[i] = modelId;
-            adapters[i] = modelId != 0 ? assets.GetModelAdapter(modelId) : null;
-        }
-
-        cachedAllAssets = assets;
-        cachedAllModelAdaptersVersion = version;
-        cachedAllModelIds = ids;
-        cachedAllModelAdapters = adapters;
-        return adapters;
-    }
-
     public void Draw(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected) =>
         Draw(renderer, world, color, uvAnimOffset, isSelected, visited: null);
 
@@ -109,53 +42,19 @@ public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
 
     internal void Draw(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected, HashSet<uint> visited)
     {
-        bool ownsVisited = visited == null;
-        visited ??= EntityRenderAdapterHelpers.RentMinfVisited();
-        bool added = false;
-
-        try
-        {
-            added = visited.Add(AssetID);
-            if (!added)
-                return;
-
-            bool noneDrawn = true;
-            var instances = minf.ModelInstances;
-            if (instances != null && instances.Count > 0)
-            {
-                if (AssetMINF.drawOnlyFirst || instances.Count == 1)
-                {
-                    var modelAdapter = ResolvePrimaryModelAdapter(renderer?.Assets);
-                    if (modelAdapter != null && !visited.Contains(modelAdapter.AssetID))
-                    {
-                        modelAdapter.Draw(renderer, world, color, uvAnimOffset, isSelected || host.IsSelected, visited);
-                        noneDrawn = false;
-                    }
-                }
-                else
-                {
-                    var adapters = ResolveAllModelAdapters(renderer?.Assets);
-                    for (int i = 0; i < adapters.Length; i++)
-                    {
-                        var modelAdapter = adapters[i];
-                        if (modelAdapter != null && !visited.Contains(modelAdapter.AssetID))
-                        {
-                            modelAdapter.Draw(renderer, world, color, uvAnimOffset, isSelected || host.IsSelected, visited);
-                            noneDrawn = false;
-                        }
-                    }
-                }
-            }
-            if (noneDrawn && renderer?.device != null)
-                renderer.DrawCube(world, isSelected || host.IsSelected);
-        }
-        finally
-        {
-            if (ownsVisited)
-                EntityRenderAdapterHelpers.ReturnMinfVisited(visited);
-            else if (added)
-                visited.Remove(AssetID);
-        }
+        var instances = minf.ModelInstances;
+        cache.Draw(
+            AssetID,
+            host.IsSelected,
+            renderer,
+            world,
+            color,
+            uvAnimOffset,
+            isSelected,
+            visited,
+            instances,
+            instances?.Count ?? 0,
+            GetInstanceModelId);
     }
 
     public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) =>
@@ -164,34 +63,8 @@ public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
     RenderWareModelFile IModelResourceAdapter.GetRenderWareModelFile(AssetRenderer rendererA, HashSet<uint> visited) =>
         GetRenderWareModelFile(rendererA, visited);
 
-    internal RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA, HashSet<uint> visited)
-    {
-        if (rendererA == null)
-            return null;
-
-        bool ownsVisited = visited == null;
-        visited ??= EntityRenderAdapterHelpers.RentMinfVisited();
-        bool added = false;
-
-        try
-        {
-            added = visited.Add(AssetID);
-            if (!added)
-                return null;
-
-            var modelAdapter = ResolvePrimaryModelAdapter(rendererA);
-            return modelAdapter != null
-                ? modelAdapter.GetRenderWareModelFile(rendererA, visited)
-                : null;
-        }
-        finally
-        {
-            if (ownsVisited)
-                EntityRenderAdapterHelpers.ReturnMinfVisited(visited);
-            else if (added)
-                visited.Remove(AssetID);
-        }
-    }
+    internal RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA, HashSet<uint> visited) =>
+        cache.GetRenderWareModelFile(AssetID, PrimaryModelId, rendererA, visited);
 
     public bool SpecialBlendMode(SharpRenderer renderer) =>
         SpecialBlendMode(renderer, visited: null);
@@ -199,29 +72,8 @@ public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
     bool IModelResourceAdapter.SpecialBlendMode(SharpRenderer renderer, HashSet<uint> visited) =>
         SpecialBlendMode(renderer, visited);
 
-    internal bool SpecialBlendMode(SharpRenderer renderer, HashSet<uint> visited)
-    {
-        bool ownsVisited = visited == null;
-        visited ??= EntityRenderAdapterHelpers.RentMinfVisited();
-        bool added = false;
-
-        try
-        {
-            added = visited.Add(AssetID);
-            if (!added)
-                return true;
-
-            var modelAdapter = ResolvePrimaryModelAdapter(renderer?.Assets);
-            return modelAdapter != null && modelAdapter.SpecialBlendMode(renderer, visited);
-        }
-        finally
-        {
-            if (ownsVisited)
-                EntityRenderAdapterHelpers.ReturnMinfVisited(visited);
-            else if (added)
-                visited.Remove(AssetID);
-        }
-    }
+    internal bool SpecialBlendMode(SharpRenderer renderer, HashSet<uint> visited) =>
+        cache.SpecialBlendMode(AssetID, PrimaryModelId, renderer, visited);
 
     public void ApplyScale(Vector3 factor)
     {
@@ -257,32 +109,8 @@ public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
     AssetMODL IModelResourceAdapter.ResolveExportableModl(AssetRenderer renderer, HashSet<uint> visited) =>
         ResolveExportableModl(renderer, visited);
 
-    internal AssetMODL ResolveExportableModl(AssetRenderer renderer, HashSet<uint> visited)
-    {
-        if (renderer == null)
-            return null;
-
-        bool ownsVisited = visited == null;
-        visited ??= EntityRenderAdapterHelpers.RentMinfVisited();
-        bool added = false;
-
-        try
-        {
-            added = visited.Add(AssetID);
-            if (!added)
-                return null;
-
-            var referencedAdapter = ResolvePrimaryModelAdapter(renderer);
-            return referencedAdapter?.ResolveExportableModl(renderer, visited);
-        }
-        finally
-        {
-            if (ownsVisited)
-                EntityRenderAdapterHelpers.ReturnMinfVisited(visited);
-            else if (added)
-                visited.Remove(AssetID);
-        }
-    }
+    internal AssetMODL ResolveExportableModl(AssetRenderer renderer, HashSet<uint> visited) =>
+        cache.ResolveExportableModl(AssetID, PrimaryModelId, renderer, visited);
 
     private Vector3 GetScaleParameter()
     {
