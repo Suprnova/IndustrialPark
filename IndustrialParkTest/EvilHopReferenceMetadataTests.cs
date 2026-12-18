@@ -578,7 +578,7 @@ public sealed class EvilHopReferenceMetadataTests
         var legacyTrig = new AssetTRIG("WRAP_LEGACY_TRIG", new SharpDX.Vector3(), AssetTemplate.Box_Trigger);
         PropertyDescriptor wrappedLegacyTrigModelProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(legacyTrig))[nameof(AssetTRIG.Model)];
         Assert.IsType<DynamicTypeDescriptor.DynamicProperty>(wrappedLegacyTrigModelProp);
-        Assert.Null(AssetTypeDescriptionProvider.GetOverlayTargetType(wrappedLegacyTrigModelProp));
+        Assert.Equal(typeof(AssetTRIG), AssetTypeDescriptionProvider.GetOverlayTargetType(wrappedLegacyTrigModelProp));
         Assert.False(AssetReferencePropertyGrid.IsValidReferenceRequired(wrappedLegacyTrigModelProp, wrappedLegacyTrigModelProp.Attributes));
         Assert.False(AssetReferenceMetadataResolver.IsValidReferenceRequired(wrappedLegacyTrigModelProp));
         Assert.True(AssetReferenceMetadataResolver.IgnoreReferenceDisplay(wrappedLegacyTrigModelProp));
