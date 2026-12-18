@@ -6,7 +6,9 @@ using IndustrialPark.Assets;
 using RenderWareFile;
 using SharpDX;
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -91,6 +93,108 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
         bw.Flush();
 
         return ms.ToArray();
+    }
+
+    private static byte[] BuildSyntheticDspSound(uint sampleRate = 32000, uint numSamples = 64000, byte[] payload = null)
+    {
+        var entry = new EntrySoundInfo_GCN_V1
+        {
+            num_samples = numSamples,
+            num_adpcm_nibbles = numSamples,
+            sample_rate = sampleRate,
+            Loop = false,
+            format = 0,
+            loop_start_offset = 0,
+            loop_end_offset = 0,
+            initial_offset_value = 2,
+            gain_factor = 0,
+            pred_scale = 0x1234,
+            yn1 = 1,
+            yn2 = 2
+        };
+        entry.coefs[0] = 100;
+        entry.coefs[1] = -50;
+        byte[] header = entry.SoundHeader;
+        byte[] body = payload ?? [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
+        return [.. header, .. body];
+    }
+
+    private static byte[] BuildSyntheticPs2Vag(uint sampleRate = 22050, string trackName = "TEST_VAG", byte[] payload = null)
+    {
+        byte[] body = payload ?? new byte[64];
+        for (int i = 16; i < body.Length; i++)
+            body[i] = (byte)(i & 0xFF);
+
+        byte[] header = new byte[0x30];
+        header[0] = (byte)'V';
+        header[1] = (byte)'A';
+        header[2] = (byte)'G';
+        header[3] = (byte)'p';
+        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(4, 4), 3u);
+        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(12, 4), (uint)body.Length);
+        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(16, 4), sampleRate);
+        byte[] nameBytes = Encoding.ASCII.GetBytes(trackName.PadRight(16, '\0'));
+        Buffer.BlockCopy(nameBytes, 0, header, 32, 16);
+
+        return [.. header, .. body];
+    }
+
+    private static byte[] BuildSyntheticGcnV2Fsb3(string sampleName = "TEST_FSB", uint sampleRate = 32000, uint sampleCount = 32000, byte[] payload = null)
+    {
+        byte[] data = payload ?? [0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x10, 0x20];
+        var bank = new SoundInfoAsset.SoundBank
+        {
+            Version = 196609u,
+            Mode = SoundInfoAsset.BankMode.None,
+            Padding = ImmutableArray<byte>.Empty
+        };
+        var sample = new SoundInfoAsset.Sample
+        {
+            Name = sampleName,
+            SampleCount = sampleCount,
+            LoopStart = 0,
+            LoopEnd = sampleCount > 0 ? sampleCount - 1 : 0,
+            Mode = SoundInfoAsset.SampleMode.LoopOff | SoundInfoAsset.SampleMode.Mono | SoundInfoAsset.SampleMode.Hardware3D | SoundInfoAsset.SampleMode.GcAdpcm,
+            SampleRate = sampleRate,
+            Volume = 255,
+            Pan = 128,
+            Priority = 255,
+            ChannelCount = 1,
+            MinDistance = 1f,
+            MaxDistance = 1000000f,
+            Data = ImmutableArray.Create(data)
+        };
+        var ch = new SoundInfoAsset.DspChannel
+        {
+            Gain = 0,
+            PredictorScale = 0x10,
+            History1 = 1,
+            History2 = 2
+        };
+        ch.Coefficients.Clear();
+        for (int i = 0; i < 16; i++)
+            ch.Coefficients.Add((short)(i * 10));
+        sample.DspChannels.Add(ch);
+        bank.Samples.Add(sample);
+
+        using var ms = new MemoryStream();
+        bank.SaveTo(ms);
+        return ms.ToArray();
+    }
+
+    private static byte[] BuildSyntheticSoundForTarget(GameVersion game, Platform platform) =>
+        (game, platform) switch
+        {
+            (_, Platform.PlayStation2) => BuildSyntheticPs2Vag(),
+            (_, Platform.Xbox) => BuildSyntheticXboxWav((short)XboxFormat.XboxADPCM, 22050, [0x01, 0x02, 0x03, 0x04]),
+            ( >= GameVersion.Incredibles, Platform.GameCube) => BuildSyntheticGcnV2Fsb3(),
+            (_, Platform.GameCube) => BuildSyntheticDspSound(),
+            _ => [0x01, 0x02, 0x03, 0x04]
+        };
+
+    private sealed class LegacyDefaultAsset(string assetName, AssetType assetType) : Asset(assetName, assetType)
+    {
+        public override void Serialize(EvilHop.Primitives.EndianWriter writer) { }
     }
 
     [Fact]
@@ -353,6 +457,87 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
         var replacedHost = Assert.Single(replacedHosts);
         Assert.Same(replacedHost, archive.GetHost(sound3.assetID));
         Assert.Same(sound3, replacedHost.LegacyAsset);
+    }
+
+    [Theory]
+    [InlineData(GameVersion.N100F, Platform.GameCube, "GameCube DSP ")]
+    [InlineData(GameVersion.N100F, Platform.PlayStation2, "PS2 VAG ")]
+    [InlineData(GameVersion.N100F, Platform.Xbox, "Xbox WAV ")]
+    [InlineData(GameVersion.BFBB, Platform.PlayStation2, "PS2 VAG ")]
+    [InlineData(GameVersion.BFBB, Platform.Xbox, "Xbox WAV ")]
+    [InlineData(GameVersion.TSSM, Platform.GameCube, "GameCube FSB3 ")]
+    [InlineData(GameVersion.TSSM, Platform.PlayStation2, "PS2 VAG ")]
+    [InlineData(GameVersion.TSSM, Platform.Xbox, "Xbox WAV ")]
+    [InlineData(GameVersion.Incredibles, Platform.GameCube, "GameCube FSB3 ")]
+    [InlineData(GameVersion.Incredibles, Platform.PlayStation2, "PS2 VAG ")]
+    [InlineData(GameVersion.Incredibles, Platform.Xbox, "Xbox WAV ")]
+    [InlineData(GameVersion.ROTU, Platform.GameCube, "GameCube FSB3 ")]
+    [InlineData(GameVersion.ROTU, Platform.PlayStation2, "PS2 VAG ")]
+    [InlineData(GameVersion.ROTU, Platform.Xbox, "Xbox WAV ")]
+    public void AssetSound_And_ImportSoundHosts_PreserveTargetGameAndFlags(
+        GameVersion game,
+        Platform platform,
+        string expectedFileTypePrefix)
+    {
+        var prompts = new RecordingPromptService();
+        var archive = CreateArchive(game, platform, host: new HeadlessArchiveHost(prompts: prompts));
+
+        foreach (var assetType in new[] { AssetType.Sound, AssetType.StreamingSound })
+        {
+            byte[] rawSound = BuildSyntheticSoundForTarget(game, platform);
+            var sound = new AssetSound($"target_{assetType}_{game}_{platform}", assetType, game, platform, rawSound);
+            var expectedFlags = AssetService.AssetFlagsFromAssetType(new AssetKind(assetType), game, platform);
+
+            Assert.Equal(game, sound.game);
+            Assert.Equal(expectedFlags, sound.flags);
+            Assert.StartsWith(expectedFileTypePrefix, sound.AssetInfo, StringComparison.Ordinal);
+            Assert.Equal(rawSound, sound.Data);
+
+            var importedHosts = archive.ImportSoundHosts([sound], forceOverwrite: true);
+            var importedHost = Assert.Single(importedHosts);
+
+            Assert.Empty(prompts.ShownMessages);
+            Assert.Same(importedHost, archive.GetHost(sound.assetID));
+            Assert.Equal(expectedFlags, importedHost.Flags);
+            Assert.NotNull(importedHost.LegacyAsset);
+            Assert.Equal(game, importedHost.LegacyAsset.game);
+            Assert.Equal(expectedFlags, importedHost.LegacyAsset.flags);
+        }
+    }
+
+    [Fact]
+    public void LegacyAssetAndAssetWithDataConstructors_PreserveDefaultBfbbGameCubeGameAndFlags()
+    {
+        foreach (var assetType in new[] { AssetType.Sound, AssetType.StreamingSound, AssetType.BSP, AssetType.Texture })
+        {
+            var expectedDefaultFlags = AssetService.AssetFlagsFromAssetType(
+                new AssetKind(assetType),
+                GameVersion.BFBB,
+                Platform.GameCube);
+
+            var legacyAsset = new LegacyDefaultAsset($"legacy_asset_{assetType}", assetType);
+            Assert.Equal(GameVersion.BFBB, legacyAsset.game);
+            Assert.Equal(expectedDefaultFlags, legacyAsset.flags);
+
+            byte[] payload = [0x10, 0x20, 0x30, 0x40];
+            var legacyWithData = new AssetWithData($"legacy_data_{assetType}", assetType, payload);
+            Assert.Equal(GameVersion.BFBB, legacyWithData.game);
+            Assert.Equal(expectedDefaultFlags, legacyWithData.flags);
+            Assert.Equal(payload, legacyWithData.Data);
+        }
+
+        byte[] customPayload = [0xAA, 0xBB, 0xCC, 0xDD];
+        var targetedWithData = new AssetWithData(
+            "targeted_data_sound",
+            AssetType.Sound,
+            GameVersion.Incredibles,
+            Platform.PlayStation2,
+            customPayload);
+        Assert.Equal(GameVersion.Incredibles, targetedWithData.game);
+        Assert.Equal(
+            AssetService.AssetFlagsFromAssetType(new AssetKind(AssetType.Sound), GameVersion.Incredibles, Platform.PlayStation2),
+            targetedWithData.flags);
+        Assert.Equal(customPayload, targetedWithData.Data);
     }
 
     [Fact]

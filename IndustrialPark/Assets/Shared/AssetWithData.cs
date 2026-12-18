@@ -20,7 +20,13 @@ namespace IndustrialPark.Assets
 
         public override string AssetInfo => payload.ByteLength.ToString() + " B";
 
-        public AssetWithData(string assetName, AssetType assetType, byte[] data) : base(assetName, assetType)
+        public AssetWithData(string assetName, AssetType assetType, byte[] data)
+            : this(assetName, assetType, GameVersion.BFBB, Platform.GameCube, data)
+        {
+        }
+
+        public AssetWithData(string assetName, AssetType assetType, GameVersion game, Platform platform, byte[] data)
+            : base(assetName, assetType, game, platform)
         {
             payload = new EvilHopPayloadAsset(assetType, data);
         }
