@@ -95,13 +95,6 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
         }
 
         DisposeTexture(textureName);
-        if (updateDepth != 0)
-        {
-            hasPendingRemovals = true;
-            return;
-        }
-
-        ReapplyTextures();
     }
 
     public void AddTextureMipmaps(string name, TextureNativeStruct_0001 texture, int width, int height, byte[][] mipmaps)
@@ -360,13 +353,18 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
             foreach (ShaderResourceView activeTexture in Textures.Values)
                 activeTexturesScratch.Add(activeTexture);
 
+            var device = renderContext?.Device;
             retiredTextures.RemoveWhere(texture =>
             {
                 if (activeTexturesScratch.Contains(texture))
                     return false;
 
-                if (texture != null && !texture.IsDisposed)
-                    texture.Dispose();
+                if (texture != null)
+                {
+                    device?.EvictPixelShaderResource(texture);
+                    if (!texture.IsDisposed)
+                        texture.Dispose();
+                }
                 return true;
             });
         }
@@ -398,11 +396,19 @@ public class TextureManager : ITextureProvider, IGpuResourceOwner
 
     public void DisposeTexture(string textureName)
     {
-        if (Textures.Remove(textureName, out ShaderResourceView texture))
+        if (textureName == null || !Textures.Remove(textureName, out ShaderResourceView texture))
+            return;
+
+        RemoveTextureNameFromHashIndex(textureName);
+        RetireTexture(texture);
+
+        if (updateDepth != 0)
         {
-            RemoveTextureNameFromHashIndex(textureName);
-            RetireTexture(texture);
+            hasPendingRemovals = true;
+            return;
         }
+
+        ReapplyTextures();
     }
 
     public void DisposeTextures()

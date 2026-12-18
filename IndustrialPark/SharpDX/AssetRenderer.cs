@@ -417,9 +417,10 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup
             return;
         }
 
+        IAssetRenderAdapter removed = null;
         lock (renderAdapters)
         {
-            if (renderAdapters.Remove(ra.assetID))
+            if (renderAdapters.Remove(ra.assetID, out removed))
             {
                 renderAdaptersDirty = true;
                 Interlocked.Increment(ref renderAdaptersVersion);
@@ -435,6 +436,9 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup
         lock (renderableAssets)
             if (renderableAssets.Remove(ra))
                 renderableAssetsDirty = true;
+
+        if (removed is IGpuResourceOwner gpuOwner)
+            gpuOwner.ReleaseGpuResources();
     }
 
     private void AddJsp(AssetJSP jsp, JspRenderAdapter adapter)

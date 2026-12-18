@@ -216,6 +216,11 @@ public partial class SharpDevice
             DeviceContext.PixelShader.SetShaderResource(slot, resource);
     }
 
+    public void EvictPixelShaderResource(ShaderResourceView resource)
+    {
+        _stateCache.EvictPixelShaderResource(resource);
+    }
+
     public void SetPrimitiveTopology(PrimitiveTopology topology)
     {
         if (!_stateCache.TrySetPrimitiveTopology(topology))
