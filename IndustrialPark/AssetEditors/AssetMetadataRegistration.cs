@@ -21,7 +21,7 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
     private sealed class ConverterCache(long version)
     {
         public long Version { get; } = version;
-        public ConcurrentDictionary<(Type InterfaceType, AttributeFilterKey Filter), PropertyDescriptorCollection> Properties { get; } = new();
+        public ConcurrentDictionary<(Type InterfaceType, Type OwnerComponentType, AttributeFilterKey Filter), PropertyDescriptorCollection> Properties { get; } = new();
     }
 
     private static ConverterCache cache = new(AssetMetadataRegistry.Default.Version);
@@ -56,22 +56,64 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
         Type interfaceType = context?.PropertyDescriptor?.PropertyType;
         if (interfaceType == null || !interfaceType.IsInterface)
         {
-            interfaceType = TypeDescriptor.GetProperties(value.GetType())["Physical"]?.PropertyType;
+            interfaceType = TypeDescriptor.GetProperties(value.GetType())[nameof(EvilAsset.Physical)]?.PropertyType;
         }
 
         if (interfaceType == null || !interfaceType.IsInterface)
             return base.GetProperties(context, value, attributes);
 
+        Type ownerComponentType = ResolveOwnerComponentType(context, value);
         AttributeFilterKey filterKey = AttributeFilterKey.Create(attributes);
         ConverterCache currentCache = GetCache();
         return currentCache.Properties.GetOrAdd(
-            (interfaceType, filterKey),
-            static (key, attrs) => BuildInterfaceProperties(key.InterfaceType, attrs),
+            (interfaceType, ownerComponentType, filterKey),
+            static (key, attrs) => BuildInterfaceProperties(key.InterfaceType, key.OwnerComponentType, attrs),
             attributes);
     }
 
-    private static PropertyDescriptorCollection BuildInterfaceProperties(Type interfaceType, Attribute[] attributes)
+    private static Type ResolveOwnerComponentType(ITypeDescriptorContext context, object value)
     {
+        if (value is EvilAsset)
+            return value.GetType();
+
+        if (context?.Instance is EvilAsset assetInstance)
+            return assetInstance.GetType();
+
+        if (context?.Instance is ICustomTypeDescriptor customDescriptor)
+        {
+            object owner = customDescriptor.GetPropertyOwner(context.PropertyDescriptor);
+            if (owner is EvilAsset unwrappedAsset)
+                return unwrappedAsset.GetType();
+            if (owner != null && !ReferenceEquals(owner, context.Instance))
+                return owner.GetType();
+        }
+
+        if (context?.Instance is object[] multiInstances && multiInstances.Length > 0)
+        {
+            object first = multiInstances[0];
+            if (first is EvilAsset firstAsset)
+                return firstAsset.GetType();
+            if (first is ICustomTypeDescriptor firstDescriptor)
+            {
+                object owner = firstDescriptor.GetPropertyOwner(context.PropertyDescriptor);
+                if (owner is EvilAsset unwrappedFirst)
+                    return unwrappedFirst.GetType();
+            }
+        }
+
+        Type propComponentType = context?.PropertyDescriptor?.ComponentType;
+        if (propComponentType != null && !propComponentType.IsInterface)
+            return propComponentType;
+
+        return value?.GetType();
+    }
+
+    private static PropertyDescriptorCollection BuildInterfaceProperties(
+        Type interfaceType,
+        Type ownerComponentType,
+        Attribute[] attributes)
+    {
+        HashSet<string> ownerPropertyNames = EvilHopPhysicalPropertyPolicy.GetOwnerPropertyNames(ownerComponentType);
         var seenNames = new HashSet<string>(StringComparer.Ordinal);
         var collected = new List<PropertyDescriptor>();
 
@@ -86,8 +128,16 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
             AssetMetadataRegistration.EnsureProviderRegisteredForEvilHopType(iface);
             foreach (PropertyDescriptor prop in TypeDescriptor.GetProperties(iface, attributes))
             {
-                if (seenNames.Add(prop.Name))
-                    collected.Add(prop);
+                if (!seenNames.Add(prop.Name))
+                    continue;
+
+                if (ownerPropertyNames != null && ownerPropertyNames.Contains(prop.Name))
+                    continue;
+
+                if (EvilHopPhysicalPropertyPolicy.ShouldSuppressProperty(interfaceType, iface, prop.Name, AssetMetadataRegistry.Default))
+                    continue;
+
+                collected.Add(prop);
             }
         }
 
@@ -515,6 +565,50 @@ public static class AssetMetadataRegistration
             typeof(EvilHop.Assets.AnimationTableAsset),
             nameof(EvilHop.Assets.AnimationTableAsset.States),
             CreateCollectionOverride("Animation Table", new AssetPropertyCollectionOptionsAttribute(allowCopy: false)));
+
+        // Explicit per-interface Physical overrides for structural field classification edge cases
+        var explicitPhysicalVisible = new PropertyMetadataOverride { IsBrowsable = true };
+        var explicitPhysicalHidden = new PropertyMetadataOverride { IsBrowsable = false };
+
+        // Gameplay/configuration properties whose names match structural count/num heuristics
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ISoundFXAsset),
+            nameof(EvilHop.Assets.Physical.ISoundFXAsset.LoopCount),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IRingControlDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IRingControlDynamicAsset.NumNextRingsToShow),
+            explicitPhysicalVisible);
+
+        // Embedded self-ID header fields managed automatically by EvilHopSelfIdSync
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IShrapnelAsset),
+            nameof(EvilHop.Assets.Physical.IShrapnelAsset.ShrapnelId),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ISoundInfoAsset),
+            nameof(EvilHop.Assets.Physical.ISoundInfoAsset.SoundInfoId),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ISurfaceMapperAsset),
+            nameof(EvilHop.Assets.Physical.ISurfaceMapperAsset.SelfId),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ICreditsAsset),
+            nameof(EvilHop.Assets.Physical.ICreditsAsset.CreditsId),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IDuplicatorAsset),
+            nameof(EvilHop.Assets.Physical.IDuplicatorAsset.TemplateBaseId),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEnemySBDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEnemySBDynamicAsset.EntityBaseId),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ICutsceneHeader),
+            nameof(EvilHop.Assets.Physical.ICutsceneHeader.AssetId),
+            explicitPhysicalHidden);
 
         // EvilHop Group and Wave 2 collections
         registry.RegisterProperty(
