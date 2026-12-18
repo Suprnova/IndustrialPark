@@ -68,7 +68,7 @@ public sealed class EvilHopLinkParameterSubtypeTests
         Assert.Equal(LinkParameterKind.AssetId, link.ParameterKind3);
 
         string json = LinkEditorCoordinator.SerializeLinks([link]);
-        List<IpLink> pasted = LinkEditorCoordinator.DeserializeAndNormalizeLinks(json, LinkType.Normal);
+        List<IpLink> pasted = LinkEditorCoordinator.DeserializeAndNormalizeLinks(json, GameVersion.BFBB, LinkType.Normal);
         Assert.Single(pasted);
         Assert.Equal(LinkParameterKind.Int, pasted[0].ParameterKind1);
         Assert.Equal(LinkParameterKind.Float, pasted[0].ParameterKind2);
@@ -91,7 +91,7 @@ public sealed class EvilHopLinkParameterSubtypeTests
 
         // Legacy JSON without ParameterKind1..4 deserializes as Unknown and converts to IntParameter
         string legacyJson = unknownJson;
-        List<IpLink> legacyPasted = LinkEditorCoordinator.DeserializeAndNormalizeLinks(legacyJson, LinkType.Normal);
+        List<IpLink> legacyPasted = LinkEditorCoordinator.DeserializeAndNormalizeLinks(legacyJson, GameVersion.BFBB, LinkType.Normal);
         Assert.Single(legacyPasted);
         Assert.Equal(LinkParameterKind.Unknown, legacyPasted[0].ParameterKind1);
         Assert.Equal(LinkParameterKind.Unknown, legacyPasted[0].ParameterKind2);
@@ -155,7 +155,7 @@ public sealed class EvilHopLinkParameterSubtypeTests
 
             // Clipboard copy/paste of linkB
             string clipboard = LinkEditorCoordinator.SerializeLinks([state.Links[0]]);
-            List<IpLink> pasted = LinkEditorCoordinator.DeserializeAndNormalizeLinks(clipboard, linkType);
+            List<IpLink> pasted = LinkEditorCoordinator.DeserializeAndNormalizeLinks(clipboard, game, linkType);
             state.Links.Add(pasted[0]);
 
             // Insert a brand-new link at index 0 (shifts original linkB -> 1 and pasted linkB -> 2)
@@ -246,7 +246,7 @@ public sealed class EvilHopLinkParameterSubtypeTests
         var wrappedScript = DynamicTypeDescriptor.Create(script);
         var eventsProp = TypeDescriptor.GetProperties(wrappedScript)[nameof(ScriptAsset.Events)];
 
-        var fakeLinkService = new RecordingLinkEditorService((_, inputLinks, linkType, _) =>
+        var fakeLinkService = new RecordingLinkEditorService((game, inputLinks, linkType, _) =>
         {
             Assert.Equal(2, inputLinks.Length);
 
@@ -254,7 +254,7 @@ public sealed class EvilHopLinkParameterSubtypeTests
 
             // Copy event 0 (Time=5.0f), paste it and give it Time=0.25f so FinalizeLinks sorts it first
             string clipboard = LinkEditorCoordinator.SerializeLinks([state.Links[0]]);
-            List<IpLink> pasted = LinkEditorCoordinator.DeserializeAndNormalizeLinks(clipboard, linkType);
+            List<IpLink> pasted = LinkEditorCoordinator.DeserializeAndNormalizeLinks(clipboard, game, linkType);
             pasted[0].Time = 0.25f;
             state.Links.Add(pasted[0]);
 
@@ -339,7 +339,7 @@ public sealed class EvilHopLinkParameterSubtypeTests
         var wrappedProgress = DynamicTypeDescriptor.Create(progress);
         var eventsProp = TypeDescriptor.GetProperties(wrappedProgress)[nameof(ProgressScriptAsset.Events)];
 
-        var fakeLinkService = new RecordingLinkEditorService((_, inputLinks, linkType, _) =>
+        var fakeLinkService = new RecordingLinkEditorService((game, inputLinks, linkType, _) =>
         {
             Assert.Equal(2, inputLinks.Length);
 
@@ -351,7 +351,7 @@ public sealed class EvilHopLinkParameterSubtypeTests
             state.Links.RemoveAt(1);
 
             string clipboard = LinkEditorCoordinator.SerializeLinks([state.Links[0]]);
-            List<IpLink> pasted = LinkEditorCoordinator.DeserializeAndNormalizeLinks(clipboard, linkType);
+            List<IpLink> pasted = LinkEditorCoordinator.DeserializeAndNormalizeLinks(clipboard, game, linkType);
             state.Links.Add(pasted[0]);
 
             return LinkEditorCoordinator.FinalizeLinks(state.Links, linkType);

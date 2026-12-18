@@ -956,4 +956,229 @@ public class EvilHopEditorVerificationWarningTests
             () => enemy.Physical.SurfaceId,
             () => enemy.Physical.AnimListId);
     }
+
+    [Fact]
+    public void DefaultAssetVerificationService_ValidatesEvilHopLinkScriptAndProgressEvents_AcrossGameBoundaries()
+    {
+        const uint targetId = 0x75000010u;
+        var context = new StubArchiveContext(targetId);
+
+        // 1. EvilHop.Assets.Link: valid, zero, negative, and cross-game (803 invalid in TSSM, valid in Incredibles)
+        var portal = new PortalAsset
+        {
+            Id = new AssetId(0x75000001u),
+            Name = "EVENT_PORTAL",
+            CameraId = new AssetId(targetId),
+            MarkerId = new AssetId(targetId),
+        };
+        portal.Links.Add(new EvilHop.Assets.Link
+        {
+            SourceEvent = (short)TSSMEvent.SceneBegin,
+            DestinationEvent = (short)TSSMEvent.Enable,
+            DestinationAssetId = new AssetId(targetId),
+        });
+        portal.Links.Add(new EvilHop.Assets.Link
+        {
+            SourceEvent = 0,
+            DestinationEvent = -5,
+            DestinationAssetId = new AssetId(targetId),
+        });
+        portal.Links.Add(new EvilHop.Assets.Link
+        {
+            SourceEvent = 803,
+            DestinationEvent = 803,
+            DestinationAssetId = new AssetId(targetId),
+        });
+
+        var tssmService = new DefaultAssetVerificationService(context, game: GameVersion.TSSM);
+        var tssmPortalResults = new List<string>();
+        tssmService.VerifyAsset(portal, tssmPortalResults);
+        Assert.Contains("Link receives event of unknown type: 0", tssmPortalResults);
+        Assert.Contains("Link sends event of unknown type: -5", tssmPortalResults);
+        Assert.Contains("Link receives event of unknown type: 803", tssmPortalResults);
+        Assert.Contains("Link sends event of unknown type: 803", tssmPortalResults);
+        Assert.Equal(4, tssmPortalResults.Count);
+
+        var incService = new DefaultAssetVerificationService(context, game: GameVersion.Incredibles);
+        var incPortalResults = new List<string>();
+        incService.VerifyAsset(portal, incPortalResults);
+        Assert.Contains("Link receives event of unknown type: 0", incPortalResults);
+        Assert.Contains("Link sends event of unknown type: -5", incPortalResults);
+        Assert.DoesNotContain(incPortalResults, r => r.Contains("803"));
+        Assert.Equal(2, incPortalResults.Count);
+
+        // 2. EvilHop.Assets.ScriptAsset.ScriptEvent
+        var script = new ScriptAsset
+        {
+            Id = new AssetId(0x75000002u),
+            Name = "EVENT_SCRIPT",
+        };
+        script.Events.Add(new ScriptAsset.ScriptEvent
+        {
+            Time = 1.0f,
+            WidgetId = new AssetId(targetId),
+            ParamEvent = (uint)TSSMEvent.Enable,
+        });
+        script.Events.Add(new ScriptAsset.ScriptEvent
+        {
+            Time = 2.0f,
+            WidgetId = new AssetId(targetId),
+            ParamEvent = 0u,
+        });
+        script.Events.Add(new ScriptAsset.ScriptEvent
+        {
+            Time = 3.0f,
+            WidgetId = new AssetId(targetId),
+            ParamEvent = 803u,
+        });
+        script.Events.Add(new ScriptAsset.ScriptEvent
+        {
+            Time = 4.0f,
+            WidgetId = new AssetId(targetId),
+            ParamEvent = uint.MaxValue,
+        });
+
+        var tssmScriptResults = new List<string>();
+        tssmService.VerifyAsset(script, tssmScriptResults);
+        Assert.Contains("Link sends event of unknown type: 0", tssmScriptResults);
+        Assert.Contains("Link sends event of unknown type: 803", tssmScriptResults);
+        Assert.Contains($"Link sends event of unknown type: {uint.MaxValue}", tssmScriptResults);
+        Assert.Equal(3, tssmScriptResults.Count);
+
+        var incScriptResults = new List<string>();
+        incService.VerifyAsset(script, incScriptResults);
+        Assert.Contains("Link sends event of unknown type: 0", incScriptResults);
+        Assert.Contains($"Link sends event of unknown type: {uint.MaxValue}", incScriptResults);
+        Assert.DoesNotContain(incScriptResults, r => r.Contains("803"));
+        Assert.Equal(2, incScriptResults.Count);
+
+        // 3. EvilHop.Assets.ProgressScriptAsset.ProgressEvent
+        var progress = new ProgressScriptAsset
+        {
+            Id = new AssetId(0x75000003u),
+            Name = "EVENT_PROGRESS",
+        };
+        progress.Events.Add(new ProgressScriptAsset.ProgressEvent
+        {
+            Percent = 0.5f,
+            WidgetId = new AssetId(targetId),
+            ParamEvent = (uint)TSSMEvent.Reset,
+        });
+        progress.Events.Add(new ProgressScriptAsset.ProgressEvent
+        {
+            Percent = 0.75f,
+            WidgetId = new AssetId(targetId),
+            ParamEvent = 0u,
+        });
+        progress.Events.Add(new ProgressScriptAsset.ProgressEvent
+        {
+            Percent = 1.0f,
+            WidgetId = new AssetId(targetId),
+            ParamEvent = 803u,
+        });
+
+        var tssmProgressResults = new List<string>();
+        tssmService.VerifyAsset(progress, tssmProgressResults);
+        Assert.Contains("Link sends event of unknown type: 0", tssmProgressResults);
+        Assert.Contains("Link sends event of unknown type: 803", tssmProgressResults);
+        Assert.Equal(2, tssmProgressResults.Count);
+
+        var incProgressResults = new List<string>();
+        incService.VerifyAsset(progress, incProgressResults);
+        Assert.Contains("Link sends event of unknown type: 0", incProgressResults);
+        Assert.DoesNotContain(incProgressResults, r => r.Contains("803"));
+        Assert.Single(incProgressResults);
+
+        // 4. Null and unsupported GameVersion skip game-dependent event checks without throwing
+        var noGameService = new DefaultAssetVerificationService(context);
+        var noGameResults = new List<string>();
+        noGameService.VerifyAsset(portal, noGameResults);
+        noGameService.VerifyAsset(script, noGameResults);
+        noGameService.VerifyAsset(progress, noGameResults);
+        Assert.Empty(noGameResults);
+
+        var unsupportedGameService = new DefaultAssetVerificationService(context, game: (GameVersion)999);
+        var unsupportedGameResults = new List<string>();
+        unsupportedGameService.VerifyAsset(portal, unsupportedGameResults);
+        unsupportedGameService.VerifyAsset(script, unsupportedGameResults);
+        unsupportedGameService.VerifyAsset(progress, unsupportedGameResults);
+        Assert.Empty(unsupportedGameResults);
+    }
+
+    [Fact]
+    public void ArchiveTransformer_VerifyArchive_BothOverloads_ReportInvalidEvilHopEventIds()
+    {
+        var archive = new Archive(
+            Platform.GameCube,
+            GameVersion.TSSM,
+            new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            "2025-01-01",
+            autoLayers: true,
+            addDefaultAssets: false,
+            subscriptions: false,
+            host: HeadlessArchiveHost.Instance);
+
+        int layer = archive.GetOrCreateLayerOfType(LayerType.Default);
+
+        var target = new PortalAsset
+        {
+            Id = new AssetId(0x76000010u),
+            Name = "TARGET_PORTAL",
+            SceneId = "HB01",
+        };
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(target, GameVersion.TSSM, Platform.GameCube), layer);
+
+        var portalWithBadLink = new PortalAsset
+        {
+            Id = new AssetId(0x76000001u),
+            Name = "BAD_LINK_PORTAL",
+            SceneId = "HB01",
+        };
+        portalWithBadLink.Links.Add(new EvilHop.Assets.Link
+        {
+            SourceEvent = (short)TSSMEvent.SceneBegin,
+            DestinationEvent = 803,
+            DestinationAssetId = new AssetId(0x76000010u),
+        });
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(portalWithBadLink, GameVersion.TSSM, Platform.GameCube), layer);
+
+        var scriptWithBadEvent = new ScriptAsset
+        {
+            Id = new AssetId(0x76000002u),
+            Name = "BAD_SCRIPT",
+        };
+        scriptWithBadEvent.Events.Add(new ScriptAsset.ScriptEvent
+        {
+            Time = 1.0f,
+            WidgetId = new AssetId(0x76000010u),
+            ParamEvent = 803u,
+        });
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(scriptWithBadEvent, GameVersion.TSSM, Platform.GameCube), layer);
+
+        var progressWithBadEvent = new ProgressScriptAsset
+        {
+            Id = new AssetId(0x76000003u),
+            Name = "BAD_PROGRESS",
+        };
+        progressWithBadEvent.Events.Add(new ProgressScriptAsset.ProgressEvent
+        {
+            Percent = 0.5f,
+            WidgetId = new AssetId(0x76000010u),
+            ParamEvent = 0u,
+        });
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(progressWithBadEvent, GameVersion.TSSM, Platform.GameCube), layer);
+
+        string liveReport = archive.Transformer.VerifyArchive(progress: null, TestContext.Current.CancellationToken);
+        ArchiveVerificationSnapshot snapshot = ArchiveTransformer.CaptureVerificationSnapshot(archive);
+        string snapshotReport = ArchiveTransformer.VerifyArchive(snapshot, progress: null, TestContext.Current.CancellationToken);
+
+        foreach (string report in new[] { liveReport, snapshotReport })
+        {
+            string[] lines = report.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Assert.DoesNotContain("Failed verification", report);
+            Assert.Single(lines, l => l.Contains("BAD_LINK_PORTAL") && l.Contains("Link sends event of unknown type: 803"));
+            Assert.Single(lines, l => l.Contains("BAD_SCRIPT") && l.Contains("Link sends event of unknown type: 803"));
+            Assert.Single(lines, l => l.Contains("BAD_PROGRESS") && l.Contains("Link sends event of unknown type: 0"));
+        }
+    }
 }

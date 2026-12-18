@@ -272,11 +272,8 @@ public class Link : GenericAssetDataContainer
     {
         base.Verify(verificationService, result);
 
-        var eventCount = GameEvents.CountOf(game);
-
-        if (EventReceiveID == 0 || EventReceiveID >= eventCount)
-            result.Add("Link receives event of unknown type: " + EventReceiveID.ToString());
-        if (EventSendID == 0 || EventSendID >= eventCount)
-            result.Add("Link sends event of unknown type: " + EventSendID.ToString());
+        if (LinkType == LinkType.Normal)
+            LinkEventValidation.VerifyReceiveEvent(game, EventReceiveID, result);
+        LinkEventValidation.VerifySendEvent(game, EventSendID, result);
     }
 }

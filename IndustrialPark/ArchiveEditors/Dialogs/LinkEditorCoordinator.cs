@@ -38,8 +38,13 @@ namespace IndustrialPark.ArchiveEditors
 
         internal static float ParseLinkFloatParameter(string text) => float.Parse(text);
 
-        internal static void NormalizePastedLink(Link link, LinkType linkType)
+        internal static void NormalizePastedLink(Link link, GameVersion game, LinkType linkType)
         {
+            ArgumentNullException.ThrowIfNull(link);
+
+            link.SetGame(game);
+            link.LinkType = linkType;
+
             if (linkType == LinkType.Normal)
             {
                 link.Time = 0;
@@ -69,14 +74,18 @@ namespace IndustrialPark.ArchiveEditors
             return JsonConvert.SerializeObject(links.ToList(), Formatting.Indented);
         }
 
-        internal static List<Link> DeserializeAndNormalizeLinks(string clipboardText, LinkType linkType)
+        internal static List<Link> DeserializeAndNormalizeLinks(string clipboardText, GameVersion game, LinkType linkType)
         {
             var links = JsonConvert.DeserializeObject<List<Link>>(clipboardText);
             if (links == null)
                 throw new InvalidOperationException("Clipboard does not contain valid links.");
 
             foreach (var link in links)
-                NormalizePastedLink(link, linkType);
+            {
+                if (link == null)
+                    throw new InvalidOperationException("Clipboard does not contain valid links.");
+                NormalizePastedLink(link, game, linkType);
+            }
 
             return links;
         }

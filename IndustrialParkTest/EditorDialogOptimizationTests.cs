@@ -134,29 +134,37 @@ public class EditorDialogOptimizationTests
     [Fact]
     public void LinkEditor_NormalizePastedLink_NormalizesForAllLinkTypes()
     {
-        var normal = new Link(GameVersion.BFBB) { EventReceiveID = 5, Time = 2.5f, Flags = 7, Enabled = false };
-        LinkEditor.NormalizePastedLink(normal, LinkType.Normal);
+        var normal = new Link(GameVersion.Incredibles) { EventReceiveID = 5, Time = 2.5f, Flags = 7, Enabled = false, LinkType = LinkType.Timed };
+        LinkEditor.NormalizePastedLink(normal, GameVersion.BFBB, LinkType.Normal);
+        Assert.Equal(GameVersion.BFBB, normal.game);
+        Assert.Equal(LinkType.Normal, normal.LinkType);
         Assert.Equal((ushort)5, normal.EventReceiveID);
         Assert.Equal(0f, normal.Time);
         Assert.Equal(0, normal.Flags);
         Assert.False(normal.Enabled);
 
-        var timed = new Link(GameVersion.BFBB) { EventReceiveID = 5, Time = 2.5f, Flags = 7, Enabled = false };
-        LinkEditor.NormalizePastedLink(timed, LinkType.Timed);
+        var timed = new Link(GameVersion.Incredibles) { EventReceiveID = 5, Time = 2.5f, Flags = 7, Enabled = false };
+        LinkEditor.NormalizePastedLink(timed, GameVersion.BFBB, LinkType.Timed);
+        Assert.Equal(GameVersion.BFBB, timed.game);
+        Assert.Equal(LinkType.Timed, timed.LinkType);
         Assert.Equal((ushort)0, timed.EventReceiveID);
         Assert.Equal(2.5f, timed.Time);
         Assert.Equal(7, timed.Flags);
         Assert.False(timed.Enabled);
 
-        var progress = new Link(GameVersion.BFBB) { EventReceiveID = 5, Time = 0.5f, Flags = 7, Enabled = false };
-        LinkEditor.NormalizePastedLink(progress, LinkType.Progress);
+        var progress = new Link(GameVersion.Incredibles) { EventReceiveID = 5, Time = 0.5f, Flags = 7, Enabled = false };
+        LinkEditor.NormalizePastedLink(progress, GameVersion.BFBB, LinkType.Progress);
+        Assert.Equal(GameVersion.BFBB, progress.game);
+        Assert.Equal(LinkType.Progress, progress.LinkType);
         Assert.Equal((ushort)0, progress.EventReceiveID);
         Assert.Equal(0.5f, progress.Time);
         Assert.Equal(0, progress.Flags);
         Assert.False(progress.Enabled);
 
-        var timedRotu = new Link(GameVersion.ROTU) { EventReceiveID = 5, Time = 3.0f, Flags = 7, Enabled = false };
-        LinkEditor.NormalizePastedLink(timedRotu, LinkType.TimedRotu);
+        var timedRotu = new Link(GameVersion.BFBB) { EventReceiveID = 5, Time = 3.0f, Flags = 7, Enabled = false };
+        LinkEditor.NormalizePastedLink(timedRotu, GameVersion.ROTU, LinkType.TimedRotu);
+        Assert.Equal(GameVersion.ROTU, timedRotu.game);
+        Assert.Equal(LinkType.TimedRotu, timedRotu.LinkType);
         Assert.Equal((ushort)0, timedRotu.EventReceiveID);
         Assert.Equal(3.0f, timedRotu.Time);
         Assert.Equal(7, timedRotu.Flags);

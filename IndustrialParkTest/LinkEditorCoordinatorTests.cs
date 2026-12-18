@@ -58,19 +58,23 @@ public class LinkEditorCoordinatorTests
 
         string json = LinkEditorCoordinator.SerializeLinks([source]);
 
-        var pastedNormal = LinkEditorCoordinator.DeserializeAndNormalizeLinks(json, LinkType.Normal);
+        var pastedNormal = LinkEditorCoordinator.DeserializeAndNormalizeLinks(json, GameVersion.BFBB, LinkType.Normal);
         Assert.Single(pastedNormal);
+        Assert.Equal(GameVersion.BFBB, pastedNormal[0].game);
+        Assert.Equal(LinkType.Normal, pastedNormal[0].LinkType);
         Assert.Equal(0f, pastedNormal[0].Time);
         Assert.Equal(0, pastedNormal[0].Flags);
         Assert.Equal(42, pastedNormal[0].EventReceiveID);
 
-        var pastedRotu = LinkEditorCoordinator.DeserializeAndNormalizeLinks(json, LinkType.TimedRotu);
+        var pastedRotu = LinkEditorCoordinator.DeserializeAndNormalizeLinks(json, GameVersion.ROTU, LinkType.TimedRotu);
         Assert.Single(pastedRotu);
+        Assert.Equal(GameVersion.ROTU, pastedRotu[0].game);
+        Assert.Equal(LinkType.TimedRotu, pastedRotu[0].LinkType);
         Assert.Equal(0, pastedRotu[0].EventReceiveID);
         Assert.True(pastedRotu[0].Enabled);
 
         Assert.Throws<InvalidOperationException>((Action)(() =>
-            LinkEditorCoordinator.DeserializeAndNormalizeLinks("null", LinkType.Normal)));
+            LinkEditorCoordinator.DeserializeAndNormalizeLinks("null", GameVersion.BFBB, LinkType.Normal)));
     }
 
     [Fact]
@@ -110,5 +114,58 @@ public class LinkEditorCoordinatorTests
         bool success = LinkEditorCoordinator.TryIncrementSequenceName(input, out string incremented);
         Assert.Equal(expectedSuccess, success);
         Assert.Equal(expectedOutput, incremented);
+    }
+
+    [Fact]
+    public void DeserializeAndNormalizeLinks_RebindsTargetGameAndLinkType_WithoutMutatingOutOfRangeEvents()
+    {
+        var source = new Link(GameVersion.Incredibles)
+        {
+            LinkType = LinkType.Normal,
+            EventReceiveID = 803,
+            EventSendID = 804,
+            TargetAsset = 0x12345678,
+            Parameter1 = 10,
+            ParameterKind1 = LinkParameterKind.Int,
+            ParameterKind2 = LinkParameterKind.Float,
+            ParameterKind3 = LinkParameterKind.AssetId,
+            ParameterKind4 = LinkParameterKind.Raw,
+            Time = 2.5f,
+            Flags = 3
+        };
+
+        string clipboard = LinkEditorCoordinator.SerializeLinks([source]);
+
+        // Paste into TSSM Normal editor: rebinds game to TSSM, keeps out-of-range event IDs intact for user inspection
+        var pastedTssmNormal = LinkEditorCoordinator.DeserializeAndNormalizeLinks(clipboard, GameVersion.TSSM, LinkType.Normal);
+        Assert.Single(pastedTssmNormal);
+        Link normalLink = pastedTssmNormal[0];
+        Assert.Equal(GameVersion.TSSM, normalLink.game);
+        Assert.Equal(LinkType.Normal, normalLink.LinkType);
+        Assert.Equal((ushort)803, normalLink.EventReceiveID);
+        Assert.Equal((ushort)804, normalLink.EventSendID);
+        Assert.Equal(LinkParameterKind.Int, normalLink.ParameterKind1);
+        Assert.Equal(LinkParameterKind.Float, normalLink.ParameterKind2);
+        Assert.Equal(LinkParameterKind.AssetId, normalLink.ParameterKind3);
+        Assert.Equal(LinkParameterKind.Raw, normalLink.ParameterKind4);
+        Assert.StartsWith("803 => 804 => ", normalLink.ToString());
+
+        // Verification now evaluates against the target game (TSSM), catching 803 and 804
+        var verifier = new DefaultAssetVerificationService(HeadlessArchiveContext.Instance, game: GameVersion.TSSM);
+        var normalErrors = new List<string>();
+        normalLink.Verify(verifier, normalErrors);
+        Assert.Contains(normalErrors, e => e.Contains("receives event of unknown type: 803"));
+        Assert.Contains(normalErrors, e => e.Contains("sends event of unknown type: 804"));
+
+        // Paste into BFBB Progress editor: rebinds game to BFBB and LinkType to Progress, clears EventReceiveID and Flags, preserves EventSendID
+        var pastedBfbbProgress = LinkEditorCoordinator.DeserializeAndNormalizeLinks(clipboard, GameVersion.BFBB, LinkType.Progress);
+        Assert.Single(pastedBfbbProgress);
+        Link progressLink = pastedBfbbProgress[0];
+        Assert.Equal(GameVersion.BFBB, progressLink.game);
+        Assert.Equal(LinkType.Progress, progressLink.LinkType);
+        Assert.Equal((ushort)0, progressLink.EventReceiveID);
+        Assert.Equal((ushort)804, progressLink.EventSendID);
+        Assert.Equal(0, progressLink.Flags);
+        Assert.Equal(2.5f, progressLink.Time);
     }
 }
