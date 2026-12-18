@@ -273,7 +273,7 @@ namespace IndustrialPark.ArchiveEditors
             };
             cb.Items.AddRange(CachedAtomicFlags);
             cb.SelectedItem = a;
-            cb.SelectedIndexChanged += (object sender, EventArgs e) =>
+            cb.SelectedIndexChanged += async (object sender, EventArgs e) =>
             {
                 if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                     return;
@@ -283,54 +283,105 @@ namespace IndustrialPark.ArchiveEditors
                 if (index < 0 || index >= flags.Length)
                     return;
                 flags[index] = selectedFlag;
-                asset.AtomicFlags = flags;
-                RefreshRwAnalyzeIfOpen();
-                asset.InvokePropertyChanged(true);
+
+                byte[] originalData = asset.Data?.ToArray();
+                string assetName = asset.assetName;
+
+                var result = await RunModelTransformAsync(
+                    "Updating Atomic Flags",
+                    $"Updating atomic flags for {assetName}...",
+                    (_, ct) => ModelExportAndCollisionCoordinator.ApplyAtomicFlagsAsync(originalData, flags, ct),
+                    onError: ex =>
+                    {
+                        RefreshAtomicsBoxIfOpen();
+                        MessageBox.Show($"Unable to update atomic flags: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    });
+
+                if (result.Canceled && !Lifecycle.IsClosed && !IsDisposed)
+                    RefreshAtomicsBoxIfOpen();
             };
             return cb;
         }
 
-        private void buttonApplyVertexColors_Click(object sender, EventArgs e)
+        internal Task<AsyncProgressResult<(byte[] Data, RWVersion RenderWareVersion)>> RunModelTransformAsync(
+            string title,
+            string statusMessage,
+            Func<IProgress<OperationProgress>, CancellationToken, Task<(byte[] Data, RWVersion RenderWareVersion)>> transformAsync,
+            Action<(byte[] Data, RWVersion RenderWareVersion)> onAfterApply = null,
+            Action<Exception> onError = null) =>
+            RunAssetGuardedAsync(
+                progressCoordinator,
+                title,
+                transformAsync,
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate(statusMessage),
+                onSuccess: result =>
+                {
+                    asset.Data = result.Data;
+                    onAfterApply?.Invoke(result);
+                    RefreshRwAnalyzeIfOpen();
+                    asset.InvokePropertyChanged(true);
+                },
+                onError: onError);
+
+        private async void buttonApplyVertexColors_Click(object sender, EventArgs e)
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             var (color, operation) = ApplyVertexColors.GetColor();
-            if (color.HasValue)
-            {
-                asset.ApplyVertexColors(ModelExportAndCollisionCoordinator.CreateVertexColorTransform(color.Value, operation));
-                RefreshRwAnalyzeIfOpen();
-                asset.InvokePropertyChanged(true);
-            }
+            if (!color.HasValue || Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+                return;
+
+            byte[] originalData = asset.Data?.ToArray();
+            string assetName = asset.assetName;
+            var colorTransform = ModelExportAndCollisionCoordinator.CreateVertexColorTransform(color.Value, operation);
+
+            await RunModelTransformAsync(
+                "Applying Vertex Colors",
+                $"Applying vertex colors to {assetName}...",
+                (_, ct) => ModelExportAndCollisionCoordinator.ApplyVertexColorsAsync(originalData, colorTransform, ct),
+                onError: ex => MessageBox.Show($"Unable to apply vertex colors: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
-        private void buttonApplyRotation_Click(object sender, EventArgs e)
+        private async void buttonApplyRotation_Click(object sender, EventArgs e)
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             var factor = ApplyScale.GetVector(true);
-            if (factor.HasValue)
-            {
-                var radians = ModelExportAndCollisionCoordinator.DegreesToRadians(factor.Value);
-                asset.ApplyRotation(radians.X, radians.Y, radians.Z);
-                RefreshRwAnalyzeIfOpen();
-                asset.InvokePropertyChanged(true);
-            }
+            if (!factor.HasValue || Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+                return;
+
+            byte[] originalData = asset.Data?.ToArray();
+            string assetName = asset.assetName;
+            var radians = ModelExportAndCollisionCoordinator.DegreesToRadians(factor.Value);
+
+            await RunModelTransformAsync(
+                "Applying Rotation",
+                $"Applying rotation to {assetName}...",
+                (_, ct) => ModelExportAndCollisionCoordinator.ApplyRotationAsync(originalData, radians.X, radians.Y, radians.Z, ct),
+                onError: ex => MessageBox.Show($"Unable to apply rotation: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
-        private void buttonApplyScale_Click(object sender, EventArgs e)
+        private async void buttonApplyScale_Click(object sender, EventArgs e)
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             var factor = ApplyScale.GetVector(false);
-            if (factor.HasValue)
-            {
-                asset.ApplyScale(factor.Value);
-                RefreshRwAnalyzeIfOpen();
-                asset.InvokePropertyChanged(true);
-            }
+            if (!factor.HasValue || Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+                return;
+
+            byte[] originalData = asset.Data?.ToArray();
+            string assetName = asset.assetName;
+            Vector3 scale = factor.Value;
+
+            await RunModelTransformAsync(
+                "Applying Scale",
+                $"Applying scale to {assetName}...",
+                (_, ct) => ModelExportAndCollisionCoordinator.ApplyScaleAsync(originalData, scale, ct),
+                onError: ex => MessageBox.Show($"Unable to apply scale: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         private async void buttonImport_Click(object sender, EventArgs e)
@@ -394,32 +445,21 @@ namespace IndustrialPark.ArchiveEditors
             byte[] assetData = asset.Data?.ToArray();
             AssetType assetType = asset.assetType;
             bool exportTextures = checkBoxExportTextures.Checked;
-            TexturePngExportSnapshot textureSnapshot = null;
-            if (exportTextures && archiveEditor?.archive is Archive exportArchive)
-            {
-                try
-                {
-                    string[] textureNames = asset.Textures?.ToArray() ?? Array.Empty<string>();
-                    if (textureNames.Length > 0)
-                        textureSnapshot = TextureConverter.CapturePngExportSnapshot([exportArchive], textureNames);
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show($"Unable to export model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return;
-                }
-            }
+            TextureArchiveReferenceSnapshot archiveTextures =
+                exportTextures && archiveEditor?.archive is Archive exportArchive
+                    ? TextureConverter.CaptureArchiveTextureReferences([exportArchive])
+                    : null;
 
             await RunExportModelAsync(
                 assetName,
-                (p, ct) => ModelExportAndCollisionCoordinator.ExportModelWithTextureSnapshotAsync(
+                (p, ct) => ModelExportAndCollisionCoordinator.ExportModelWithArchiveTexturesAsync(
                     fileName,
                     assetData,
                     assetType,
                     format,
                     textureExtension,
                     allowBspToObj: true,
-                    textureSnapshot: textureSnapshot,
+                    archiveTextures: archiveTextures,
                     progress: p,
                     cancellationToken: ct),
                 warnings => MessageBox.Show(string.Join("\n", warnings), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning),
@@ -444,19 +484,36 @@ namespace IndustrialPark.ArchiveEditors
                 },
                 onError: onError);
 
-        private void buttonMaterialEditor_Click(object sender, EventArgs e)
+        private async void buttonMaterialEditor_Click(object sender, EventArgs e)
         {
             if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
-            var materials = MaterialEffectEditor.GetMaterials(asset.Materials);
-            if (materials != null)
+            Material_0007[] currentMaterials;
+            try
             {
-                asset.Materials = materials;
-                RefreshRwAnalyzeIfOpen();
-                asset.InvokePropertyChanged(true);
-                SetupTexturesBox();
+                AssetRenderWareModel.ReadValidatedRenderWareSections(asset.Data);
+                currentMaterials = asset.Materials;
             }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Unable to read model materials: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            var materials = MaterialEffectEditor.GetMaterials(currentMaterials);
+            if (materials == null || Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+                return;
+
+            byte[] originalData = asset.Data?.ToArray();
+            string assetName = asset.assetName;
+
+            await RunModelTransformAsync(
+                "Applying Materials",
+                $"Applying materials to {assetName}...",
+                (_, ct) => ModelExportAndCollisionCoordinator.ApplyMaterialsAsync(originalData, materials, ct),
+                onAfterApply: _ => SetupTexturesBox(),
+                onError: ex => MessageBox.Show($"Unable to apply materials: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         private void checkBoxUseTemplates_CheckedChanged(object sender, EventArgs e)
@@ -519,15 +576,20 @@ namespace IndustrialPark.ArchiveEditors
                 },
                 onError: onError);
 
-        private void removeCollPlgButton_Click(object sender, EventArgs e)
+        private async void removeCollPlgButton_Click(object sender, EventArgs e)
         {
             if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
-            asset.RemoveCollisionTree();
-            removeCollPlgButton.Enabled = false;
-            RefreshRwAnalyzeIfOpen();
-            asset.InvokePropertyChanged(true);
+            byte[] originalData = asset.Data?.ToArray();
+            string assetName = asset.assetName;
+
+            await RunModelTransformAsync(
+                "Removing Collision Tree",
+                $"Removing collision tree from {assetName}...",
+                (_, ct) => ModelExportAndCollisionCoordinator.RemoveCollisionTreeAsync(originalData, ct),
+                onAfterApply: _ => SetupCollButton(),
+                onError: ex => MessageBox.Show($"Unable to remove collision tree: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         internal bool ApplyImportedCollisionBytes(byte[] collBytes)
@@ -670,14 +732,22 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonRWanalyze_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
-            CloseRwAnalyze();
-            var window = new RWAnalyze(asset.ModelAsRWSections);
-            window.FormClosed += RwAnalyze_FormClosed;
-            rwAnalyze = window;
-            window.Show(this);
+            try
+            {
+                var (sections, _) = AssetRenderWareModel.ReadValidatedRenderWareSections(asset.Data);
+                CloseRwAnalyze();
+                var window = new RWAnalyze(sections);
+                window.FormClosed += RwAnalyze_FormClosed;
+                rwAnalyze = window;
+                window.Show(this);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Unable to analyze RenderWare model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void buttonEditHeader_Click(object sender, EventArgs e)

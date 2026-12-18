@@ -5,6 +5,7 @@ using IndustrialPark.Assets.Colors;
 using IndustrialPark.Async;
 using IndustrialPark.Models;
 using RenderWareFile;
+using RenderWareFile.Sections;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -139,6 +140,78 @@ namespace IndustrialPark.ArchiveEditors
             return warnings;
         }
 
+        public static async Task<IReadOnlyList<string>> ExportModelWithArchiveTexturesAsync(
+            string fileName,
+            byte[] assetData,
+            AssetType assetType,
+            ExportFormatDescription format,
+            string textureExtension,
+            bool allowBspToObj,
+            TextureArchiveReferenceSnapshot archiveTextures,
+            Func<byte[], CancellationToken, string[]> extractTextureNames = null,
+            Func<TextureArchiveReferenceSnapshot, IEnumerable<string>, CancellationToken, TexturePngExportSnapshot> captureTextureSnapshot = null,
+            Action<TexturePngExportSnapshot, string, IProgress<OperationProgress>, CancellationToken> exportTextureSnapshot = null,
+            IProgress<OperationProgress> progress = null,
+            CancellationToken cancellationToken = default,
+            Func<string, byte[], CancellationToken, Task> writeRawBytesAsync = null,
+            Action<string, byte[]> exportBspObj = null,
+            Action<string, byte[], ExportFormatDescription, string> exportAssimp = null)
+        {
+            IReadOnlyList<string> warnings = Array.Empty<string>();
+
+            Func<string, IProgress<OperationProgress>, CancellationToken, Task> exportTexturesAsync = null;
+            if (archiveTextures != null && archiveTextures.Count > 0)
+            {
+                exportTexturesAsync = (folderName, p, ct) =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    p?.Report(OperationProgress.Indeterminate("Preparing textures..."));
+
+                    string[] textureNames = extractTextureNames != null
+                        ? extractTextureNames(assetData, ct)
+                        : AssetRenderWareModel.ExtractTextureNames(assetData, ct);
+
+                    if (textureNames == null || textureNames.Length == 0)
+                        return Task.CompletedTask;
+
+                    ct.ThrowIfCancellationRequested();
+
+                    TexturePngExportSnapshot textureSnapshot = captureTextureSnapshot != null
+                        ? captureTextureSnapshot(archiveTextures, textureNames, ct)
+                        : TextureConverter.CapturePngExportSnapshot(archiveTextures, textureNames, ct);
+
+                    warnings = textureSnapshot?.Warnings ?? Array.Empty<string>();
+
+                    if (textureSnapshot != null && textureSnapshot.Count > 0)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (exportTextureSnapshot != null)
+                            exportTextureSnapshot(textureSnapshot, folderName, p, ct);
+                        else
+                            TextureConverter.ExportTexturesAsPng(textureSnapshot, folderName, p, ct);
+                    }
+
+                    return Task.CompletedTask;
+                };
+            }
+
+            await ExportModelAsync(
+                fileName,
+                assetData,
+                assetType,
+                format,
+                textureExtension,
+                allowBspToObj,
+                exportTexturesAsync: exportTexturesAsync,
+                progress: progress,
+                cancellationToken: cancellationToken,
+                writeRawBytesAsync: writeRawBytesAsync,
+                exportBspObj: exportBspObj,
+                exportAssimp: exportAssimp).ConfigureAwait(false);
+
+            return warnings;
+        }
+
         public static async Task<bool> RunGuardedModelImportAsync(
             Func<bool> isBusy,
             Action<bool> setBusy,
@@ -198,6 +271,100 @@ namespace IndustrialPark.ArchiveEditors
             var result = builder != null
                 ? builder(originalData, game, isNativeData, cancellationToken)
                 : AssetRenderWareModel.BuildCollisionTreeData(originalData, game, isNativeData, cancellationToken: cancellationToken);
+
+            return Task.FromResult(result);
+        }
+
+        public static Task<(byte[] Data, RWVersion RenderWareVersion)> RemoveCollisionTreeAsync(
+            byte[] originalData,
+            CancellationToken cancellationToken = default,
+            Func<byte[], CancellationToken, (byte[] Data, RWVersion RenderWareVersion)> remover = null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var result = remover != null
+                ? remover(originalData, cancellationToken)
+                : AssetRenderWareModel.RemoveCollisionTreeData(originalData, cancellationToken);
+
+            return Task.FromResult(result);
+        }
+
+        public static Task<(byte[] Data, RWVersion RenderWareVersion)> ApplyVertexColorsAsync(
+            byte[] originalData,
+            Func<Vector4, Vector4> getColor,
+            CancellationToken cancellationToken = default,
+            Func<byte[], Func<Vector4, Vector4>, CancellationToken, (byte[] Data, RWVersion RenderWareVersion)> applier = null)
+        {
+            ArgumentNullException.ThrowIfNull(getColor);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var result = applier != null
+                ? applier(originalData, getColor, cancellationToken)
+                : AssetRenderWareModel.ApplyVertexColorsData(originalData, getColor, cancellationToken);
+
+            return Task.FromResult(result);
+        }
+
+        public static Task<(byte[] Data, RWVersion RenderWareVersion)> ApplyScaleAsync(
+            byte[] originalData,
+            Vector3 factor,
+            CancellationToken cancellationToken = default,
+            Func<byte[], Vector3, CancellationToken, (byte[] Data, RWVersion RenderWareVersion)> applier = null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var result = applier != null
+                ? applier(originalData, factor, cancellationToken)
+                : AssetRenderWareModel.ApplyScaleData(originalData, factor, cancellationToken);
+
+            return Task.FromResult(result);
+        }
+
+        public static Task<(byte[] Data, RWVersion RenderWareVersion)> ApplyRotationAsync(
+            byte[] originalData,
+            float yaw,
+            float pitch,
+            float roll,
+            CancellationToken cancellationToken = default,
+            Func<byte[], float, float, float, CancellationToken, (byte[] Data, RWVersion RenderWareVersion)> applier = null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var result = applier != null
+                ? applier(originalData, yaw, pitch, roll, cancellationToken)
+                : AssetRenderWareModel.ApplyRotationData(originalData, yaw, pitch, roll, cancellationToken);
+
+            return Task.FromResult(result);
+        }
+
+        public static Task<(byte[] Data, RWVersion RenderWareVersion)> ApplyAtomicFlagsAsync(
+            byte[] originalData,
+            AtomicFlags[] flags,
+            CancellationToken cancellationToken = default,
+            Func<byte[], AtomicFlags[], CancellationToken, (byte[] Data, RWVersion RenderWareVersion)> applier = null)
+        {
+            ArgumentNullException.ThrowIfNull(flags);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var result = applier != null
+                ? applier(originalData, flags, cancellationToken)
+                : AssetRenderWareModel.ApplyAtomicFlagsData(originalData, flags, cancellationToken);
+
+            return Task.FromResult(result);
+        }
+
+        public static Task<(byte[] Data, RWVersion RenderWareVersion)> ApplyMaterialsAsync(
+            byte[] originalData,
+            Material_0007[] materials,
+            CancellationToken cancellationToken = default,
+            Func<byte[], Material_0007[], CancellationToken, (byte[] Data, RWVersion RenderWareVersion)> applier = null)
+        {
+            ArgumentNullException.ThrowIfNull(materials);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var result = applier != null
+                ? applier(originalData, materials, cancellationToken)
+                : AssetRenderWareModel.ApplyMaterialsData(originalData, materials, cancellationToken);
 
             return Task.FromResult(result);
         }

@@ -164,14 +164,36 @@ namespace IndustrialPark.ArchiveEditors
                 },
                 onError: onError);
 
-        private void removeCollTreeButton_Click(object sender, EventArgs e)
+        private async void removeCollTreeButton_Click(object sender, EventArgs e)
         {
             if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
-            asset.RemoveCollisionTree();
-            asset.InvokePropertyChanged(true);
+            byte[] originalData = asset.Data?.ToArray();
+            string assetName = asset.assetName;
+
+            await RunRemoveCollisionTreeAsync(
+                assetName,
+                (_, ct) => ModelExportAndCollisionCoordinator.RemoveCollisionTreeAsync(originalData, ct),
+                ex => MessageBox.Show($"Unable to remove collision tree: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
+
+        internal Task<AsyncProgressResult<(byte[] Data, RWVersion RenderWareVersion)>> RunRemoveCollisionTreeAsync(
+            string assetName,
+            Func<IProgress<OperationProgress>, CancellationToken, Task<(byte[] Data, RWVersion RenderWareVersion)>> removeAsync,
+            Action<Exception> onError) =>
+            RunAssetGuardedAsync(
+                progressCoordinator,
+                "Removing Collision Tree",
+                removeAsync,
+                cancellable: true,
+                initialProgress: OperationProgress.Indeterminate($"Removing collision tree from {assetName}..."),
+                onSuccess: result =>
+                {
+                    asset.Data = result.Data;
+                    asset.InvokePropertyChanged(true);
+                },
+                onError: onError);
 
         private void UpdateStats()
         {
