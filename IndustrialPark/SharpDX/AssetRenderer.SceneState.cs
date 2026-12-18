@@ -155,14 +155,23 @@ public partial class AssetRenderer
         }
     }
 
-    public void AddToJspNodeInfos(uint id, xJSPNodeInfo[] info) =>
+    public void AddToJspNodeInfos(uint id, xJSPNodeInfo[] info)
+    {
         jspInfoNodeInfo[id] = info;
+        Interlocked.Increment(ref jspNodeInfosVersion);
+    }
 
-    public void RemoveFromJspNodeInfos(uint id) =>
-        jspInfoNodeInfo.TryRemove(id, out _);
+    public void RemoveFromJspNodeInfos(uint id)
+    {
+        if (jspInfoNodeInfo.TryRemove(id, out _))
+            Interlocked.Increment(ref jspNodeInfosVersion);
+    }
 
-    public xJSPNodeInfo[] GetFromJspNodeInfos(uint id) =>
-        jspInfoNodeInfo.TryGetValue(id, out xJSPNodeInfo[] info) ? info : null;
+    public xJSPNodeInfo[] GetFromJspNodeInfos(uint id)
+    {
+        Interlocked.Increment(ref jspNodeInfoLookupCount);
+        return jspInfoNodeInfo.TryGetValue(id, out xJSPNodeInfo[] info) ? info : null;
+    }
 
     internal bool TryResolveExportableModel(IAssetRenderAdapter renderAdapter, out AssetMODL modl, out string assetName, out Matrix world, out string skippedAssetName) =>
         SceneExportService.TryResolveExportableModel(this, modelAdapters, renderAdapter, out modl, out assetName, out world, out skippedAssetName);

@@ -15,6 +15,12 @@ public sealed class JspRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
     private readonly AssetJSP jsp;
     private GpuResourceRegistry gpuResources;
     private RenderWareModelFile registeredModel;
+    private GpuResourceRegistry cachedModelRegistry;
+    private int cachedModelVersion = -1;
+    private RenderWareModelFile cachedModel;
+    private AssetRenderer cachedNodeInfoRenderer;
+    private int cachedNodeInfoVersion = -1;
+    private xJSPNodeInfo[] cachedNodeInfos;
 
     public JspRenderAdapter(AssetJSP jsp, GpuResourceRegistry gpuResources = null)
     {
@@ -73,6 +79,9 @@ public sealed class JspRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
 
     internal void ReleaseOwnedGpuResources()
     {
+        cachedModel = null;
+        cachedModelRegistry = null;
+        cachedModelVersion = -1;
         var ownedModel = Interlocked.Exchange(ref registeredModel, null);
         if (ownedModel != null)
             gpuResources?.ReleaseModelIfMatches(jsp.assetID, ownedModel);
@@ -80,8 +89,41 @@ public sealed class JspRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
 
     public void ReleaseGpuResources()
     {
+        cachedModel = null;
+        cachedModelRegistry = null;
+        cachedModelVersion = -1;
         Volatile.Write(ref registeredModel, null);
         gpuResources?.ReleaseModel(jsp.assetID);
+    }
+
+    internal RenderWareModelFile ResolveModel(GpuResourceRegistry registry)
+    {
+        if (registry == null)
+            return null;
+
+        int version = registry.ModelVersion;
+        if (ReferenceEquals(cachedModelRegistry, registry) && cachedModelVersion == version)
+            return cachedModel;
+
+        cachedModel = registry.GetModel(jsp.assetID);
+        cachedModelRegistry = registry;
+        cachedModelVersion = version;
+        return cachedModel;
+    }
+
+    internal xJSPNodeInfo[] ResolveNodeInfos(AssetRenderer assetRenderer)
+    {
+        if (assetRenderer == null)
+            return null;
+
+        int version = assetRenderer.JspNodeInfosVersion;
+        if (ReferenceEquals(cachedNodeInfoRenderer, assetRenderer) && cachedNodeInfoVersion == version)
+            return cachedNodeInfos;
+
+        cachedNodeInfos = assetRenderer.GetFromJspNodeInfos(jsp.assetID);
+        cachedNodeInfoRenderer = assetRenderer;
+        cachedNodeInfoVersion = version;
+        return cachedNodeInfos;
     }
 
     public void RebuildGpuResources(SharpRenderer renderer)
@@ -92,7 +134,7 @@ public sealed class JspRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {
-        var model = renderer?.GpuResources?.GetModel(jsp.assetID);
+        var model = ResolveModel(renderer?.GpuResources);
         if (model != null)
             boundingBox = model.ComputeBoundingBox();
     }
@@ -102,8 +144,8 @@ public sealed class JspRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
 
     public override void Draw(SharpRenderer renderer)
     {
-        var model = renderer?.GpuResources?.GetModel(jsp.assetID);
-        xJSPNodeInfo[] nodeInfos = renderer?.Assets?.GetFromJspNodeInfos(jsp.assetID);
+        var model = ResolveModel(renderer?.GpuResources);
+        xJSPNodeInfo[] nodeInfos = ResolveNodeInfos(renderer?.Assets);
         model?.RenderJsp(renderer, Matrix.Identity, jsp.isSelected, jsp.DontDrawMeshNumber, nodeInfos);
     }
 
@@ -124,18 +166,18 @@ public sealed class JspRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
 
     public void DrawNode(SharpRenderer renderer, int atomicIndex, xJSPNodeInfo[] nodeInfos)
     {
-        DrawNode(renderer, renderer?.GpuResources?.GetModel(jsp.assetID), atomicIndex, nodeInfos);
+        DrawNode(renderer, ResolveModel(renderer?.GpuResources), atomicIndex, nodeInfos);
     }
 
     public RenderWareModelFile GetRenderWareModelFile(AssetRenderer assetRenderer) =>
-        assetRenderer?.GpuResources?.GetModel(jsp.assetID);
+        ResolveModel(assetRenderer?.GpuResources);
 
     public override float GetDistanceFrom(Vector3 position) => 0f;
     public override float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => 0f;
 
     public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
     {
-        var model = renderer?.GpuResources?.GetModel(jsp.assetID);
+        var model = ResolveModel(renderer?.GpuResources);
         if (!ShouldDraw(renderer) || model == null)
             return null;
 

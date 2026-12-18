@@ -88,8 +88,37 @@ public partial class AssetRenderer
         return renderableJSPsSnapshot;
     }
 
+    private JspRenderAdapter[] GetJspRenderAdaptersArray()
+    {
+        if (jspRenderAdaptersDirty)
+        {
+            lock (renderableJSPs)
+            {
+                if (jspRenderAdaptersDirty)
+                {
+                    if (renderableJSPs.Count == 0)
+                        jspRenderAdaptersSnapshot = Array.Empty<JspRenderAdapter>();
+                    else
+                    {
+                        var snapshot = new JspRenderAdapter[renderableJSPs.Count];
+                        int index = 0;
+                        for (var node = renderableJSPs.First; node != null; node = node.Next)
+                            snapshot[index++] = GetOrCreateJspRenderAdapterForSnapshotLocked(node.Value);
+                        jspRenderAdaptersSnapshot = snapshot;
+                    }
+                    jspRenderAdaptersDirty = false;
+                    JspRenderAdaptersSnapshotRebuilds++;
+                }
+            }
+        }
+        return jspRenderAdaptersSnapshot;
+    }
+
     public ImmutableArray<IAssetRenderAdapter> GetRenderAdaptersSnapshot() =>
         ImmutableCollectionsMarshal.AsImmutableArray(GetRenderAdaptersArray());
+
+    public ImmutableArray<JspRenderAdapter> GetJspRenderAdaptersSnapshot() =>
+        ImmutableCollectionsMarshal.AsImmutableArray(GetJspRenderAdaptersArray());
 
     public ImmutableArray<IAssetPickAdapter> GetPickAdaptersSnapshot() =>
         ImmutableCollectionsMarshal.AsImmutableArray(GetPickAdaptersArray());

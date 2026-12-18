@@ -44,6 +44,8 @@ public class SharpCamera
             {
                 _position = value;
                 _viewMatrixDirty = true;
+                _viewProjectionDirty = true;
+                _frustumDirty = true;
             }
         }
     }
@@ -57,6 +59,8 @@ public class SharpCamera
             {
                 _forward = value;
                 _viewMatrixDirty = true;
+                _viewProjectionDirty = true;
+                _frustumDirty = true;
             }
         }
     }
@@ -72,6 +76,8 @@ public class SharpCamera
             {
                 _up = value;
                 _viewMatrixDirty = true;
+                _viewProjectionDirty = true;
+                _frustumDirty = true;
             }
         }
     }
@@ -89,12 +95,20 @@ public class SharpCamera
     private Matrix _cachedOverrideBiggerFovProjectionMatrix;
     private int _cachedOverrideBiggerFovProjectionFarPlaneBits;
     private bool _overrideBiggerFovProjectionMatrixDirty = true;
+    private Matrix _cachedViewProjectionMatrix;
+    private int _cachedViewProjectionFarPlaneBits;
+    private bool _viewProjectionDirty = true;
+    private BoundingFrustum _cachedFrustum;
+    private int _cachedFrustumFarPlaneBits;
+    private bool _frustumDirty = true;
 
     internal int ViewMatrixComputeCount { get; private set; }
     internal int ProjectionMatrixComputeCount { get; private set; }
     internal int BiggerFovProjectionMatrixComputeCount { get; private set; }
     internal int OverrideProjectionMatrixComputeCount { get; private set; }
     internal int OverrideBiggerFovProjectionMatrixComputeCount { get; private set; }
+    internal int ViewProjectionComputeCount { get; private set; }
+    internal int FrustumComputeCount { get; private set; }
     private static readonly float MinFovRadians = MathUtil.DegreesToRadians(1f);
     private static readonly float MaxFovRadians = MathUtil.DegreesToRadians(179f);
 
@@ -192,6 +206,8 @@ public class SharpCamera
             _biggerFovProjectionMatrixDirty = true;
             _overrideProjectionMatrixDirty = true;
             _overrideBiggerFovProjectionMatrixDirty = true;
+            _viewProjectionDirty = true;
+            _frustumDirty = true;
         }
     }
 
@@ -208,6 +224,8 @@ public class SharpCamera
             _biggerFovProjectionMatrixDirty = true;
             _overrideProjectionMatrixDirty = true;
             _overrideBiggerFovProjectionMatrixDirty = true;
+            _viewProjectionDirty = true;
+            _frustumDirty = true;
         }
     }
 
@@ -224,6 +242,8 @@ public class SharpCamera
             _biggerFovProjectionMatrixDirty = true;
             _overrideProjectionMatrixDirty = true;
             _overrideBiggerFovProjectionMatrixDirty = true;
+            _viewProjectionDirty = true;
+            _frustumDirty = true;
         }
     }
 
@@ -238,6 +258,8 @@ public class SharpCamera
             _farPlane = value;
             _projectionMatrixDirty = true;
             _biggerFovProjectionMatrixDirty = true;
+            _viewProjectionDirty = true;
+            _frustumDirty = true;
         }
     }
 
@@ -467,6 +489,40 @@ public class SharpCamera
             }
             return _cachedBiggerFovProjectionMatrix;
         }
+    }
+
+    public Matrix GetViewProjectionMatrix(float farPlane)
+    {
+        int farPlaneBits = BitConverter.SingleToInt32Bits(farPlane);
+        if (_viewProjectionDirty || _cachedViewProjectionFarPlaneBits != farPlaneBits)
+        {
+            _cachedViewProjectionMatrix = ViewMatrix * GetProjectionMatrix(farPlane);
+            _cachedViewProjectionFarPlaneBits = farPlaneBits;
+            _viewProjectionDirty = false;
+            ViewProjectionComputeCount++;
+        }
+
+        return _cachedViewProjectionMatrix;
+    }
+
+    public BoundingFrustum GetFrustum(float farPlane)
+    {
+        int farPlaneBits = BitConverter.SingleToInt32Bits(farPlane);
+        if (_frustumDirty || _cachedFrustumFarPlaneBits != farPlaneBits)
+        {
+            _cachedFrustum = new BoundingFrustum(ViewMatrix * GetBiggerFovProjectionMatrix(farPlane));
+            _cachedFrustumFarPlaneBits = farPlaneBits;
+            _frustumDirty = false;
+            FrustumComputeCount++;
+        }
+
+        return _cachedFrustum;
+    }
+
+    public void GetViewProjectionAndFrustum(float farPlane, out Matrix viewProjection, out BoundingFrustum frustum)
+    {
+        viewProjection = GetViewProjectionMatrix(farPlane);
+        frustum = GetFrustum(farPlane);
     }
 
     public override string ToString() => string.Format("Position: [{0:0.0000}, {1:0.0000}, {2:0.0000}] Rotation: [{3:0.0000}, {4:0.0000}, {5:0.0000}]",
