@@ -72,7 +72,17 @@ public partial class InternalAssetEditor : InternalEditor
     {
         object editableTarget = (object)assetHost.EvilHopAsset ?? asset;
         if (propertyGridAsset is AssetReferencePropertyGrid refGrid)
+        {
             refGrid.LinkContextProvider = new HostLinkContextProvider(assetHost);
+            refGrid.PropertyChangeNotifier = CreatePropertyChangeNotifier(
+                () => assetHost,
+                () => Program.MainForm?.gizmoManager?.InvalidatePlacementCache(),
+                () =>
+                {
+                    if (!IsDisposed && !Disposing && propertyGridAsset != null && !propertyGridAsset.IsDisposed && !propertyGridAsset.Disposing)
+                        propertyGridAsset.Refresh();
+                });
+        }
         propertyGridAsset.SelectedObject = editableTarget != null ? DynamicTypeDescriptor.Create(editableTarget) : null;
         viewToolStripMenuItem.Visible = CanViewAssetHost(assetHost);
     }
@@ -98,6 +108,30 @@ public partial class InternalAssetEditor : InternalEditor
 
     internal static ILinkContextProvider CreateLinkContextProvider(AssetHost host) =>
         new HostLinkContextProvider(host);
+
+    internal static IAssetPropertyChangeNotifier CreatePropertyChangeNotifier(
+        Func<AssetHost> getHost,
+        Action invalidatePlacementCache = null,
+        Action refreshGrid = null) =>
+        new SingleAssetPropertyChangeNotifier(getHost, invalidatePlacementCache, refreshGrid);
+
+    private sealed class SingleAssetPropertyChangeNotifier(
+        Func<AssetHost> getHost,
+        Action invalidatePlacementCache,
+        Action refreshGrid) : IAssetPropertyChangeNotifier
+    {
+        public void NotifyPropertyChanged()
+        {
+            var currentHost = getHost?.Invoke();
+            if (currentHost?.LegacyAsset != null)
+                currentHost.LegacyAsset.InvokePropertyChanged(true);
+            else
+                currentHost?.NotifyAssetChanged(true);
+
+            invalidatePlacementCache?.Invoke();
+            refreshGrid?.Invoke();
+        }
+    }
 
     private readonly List<int> RowSizes = new List<int>() { -1 };
     private const int ButtonSize = 28;

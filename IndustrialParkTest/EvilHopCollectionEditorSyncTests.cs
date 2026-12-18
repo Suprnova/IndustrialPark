@@ -1,0 +1,664 @@
+using EvilHop.Assets;
+using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.ComponentModel;
+using System.Drawing.Design;
+using System.Linq;
+using System.Reflection;
+using Xunit;
+using EvilAsset = EvilHop.Assets.Asset;
+using EvilBaseAsset = EvilHop.Assets.BaseAsset;
+using EvilLink = EvilHop.Assets.Link;
+using IpLink = IndustrialPark.Assets.Link;
+
+namespace IndustrialParkTest;
+
+public sealed class EvilHopCollectionEditorSyncTests
+{
+    [Fact]
+    public void LinkListEditor_EvilHopInPlaceLists_NotifyOnConfirmAndNotOnCancel()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        // 1. BaseAsset.Links
+        var portal = new PortalAsset { Id = new AssetId(0x10000001u) };
+        var linksProp = TypeDescriptor.GetProperties(typeof(PortalAsset))[nameof(EvilBaseAsset.Links)];
+        Assert.NotNull(linksProp);
+        VerifyLinkListInPlaceNotification(
+            portal,
+            linksProp,
+            portal.Links,
+            LinkType.Normal,
+            () => [new IpLink(GameVersion.BFBB) { LinkType = LinkType.Normal, TargetAsset = 0x20000001u }],
+            () => portal.Links.Count);
+
+        // 2. ScriptAsset.Events
+        var script = new ScriptAsset { Id = new AssetId(0x10000002u) };
+        var scriptEventsProp = TypeDescriptor.GetProperties(typeof(ScriptAsset))[nameof(ScriptAsset.Events)];
+        Assert.NotNull(scriptEventsProp);
+        VerifyLinkListInPlaceNotification(
+            script,
+            scriptEventsProp,
+            script.Events,
+            LinkType.Timed,
+            () => [new IpLink(GameVersion.BFBB) { LinkType = LinkType.Timed, Time = 1.5f, TargetAsset = 0x20000002u }],
+            () => script.Events.Count);
+
+        // 3. ProgressScriptAsset.Events
+        var progress = new ProgressScriptAsset { Id = new AssetId(0x10000003u) };
+        var progressEventsProp = TypeDescriptor.GetProperties(typeof(ProgressScriptAsset))[nameof(ProgressScriptAsset.Events)];
+        Assert.NotNull(progressEventsProp);
+        VerifyLinkListInPlaceNotification(
+            progress,
+            progressEventsProp,
+            progress.Events,
+            LinkType.Progress,
+            () => [new IpLink(GameVersion.BFBB) { LinkType = LinkType.Progress, Time = 0.5f, TargetAsset = 0x20000003u }],
+            () => progress.Events.Count);
+    }
+
+    private static void VerifyLinkListInPlaceNotification(
+        EvilAsset asset,
+        PropertyDescriptor prop,
+        object listValue,
+        LinkType linkType,
+        Func<IpLink[]> makeEditedLinks,
+        Func<int> getCount)
+    {
+        var notifier = new RecordingChangeNotifier();
+        var context = new SimpleContext(DynamicTypeDescriptor.Create(asset), prop);
+        var editor = new LinkListEditor();
+
+        // Cancel -> 0 notifications, list untouched
+        var cancelProvider = new DictionaryServiceProvider()
+            .Register<ILinkEditorService>(new FakeLinkEditorService((_, _, _, _) => null))
+            .Register<ILinkContextProvider>(new StaticLinkContextProvider(new LinkEditContext(GameVersion.BFBB, linkType, asset.Id.Value)))
+            .Register<IAssetPropertyChangeNotifier>(notifier);
+
+        object cancelResult = editor.EditValue(context, cancelProvider, listValue);
+        Assert.Same(listValue, cancelResult);
+        Assert.Equal(0, getCount());
+        Assert.Equal(0, notifier.NotificationCount);
+
+        // Confirm -> same list reference mutated in place, exactly 1 notification
+        var confirmProvider = new DictionaryServiceProvider()
+            .Register<ILinkEditorService>(new FakeLinkEditorService((_, _, _, _) => makeEditedLinks()))
+            .Register<ILinkContextProvider>(new StaticLinkContextProvider(new LinkEditContext(GameVersion.BFBB, linkType, asset.Id.Value)))
+            .Register<IAssetPropertyChangeNotifier>(notifier);
+
+        object confirmResult = editor.EditValue(context, confirmProvider, listValue);
+        Assert.Same(listValue, confirmResult);
+        Assert.Equal(1, getCount());
+        Assert.Equal(1, notifier.NotificationCount);
+    }
+
+    [Fact]
+    public void LinkListEditor_ReplacementArrays_DoNotTriggerInPlaceNotifier()
+    {
+        var notifier = new RecordingChangeNotifier();
+        var editor = new LinkListEditor();
+        var context = new SimpleContext(null, null);
+
+        var provider = new DictionaryServiceProvider()
+            .Register<ILinkEditorService>(new FakeLinkEditorService((game, _, linkType, _) =>
+                [new IpLink(game) { LinkType = linkType, TargetAsset = 0x30000001u }]))
+            .Register<ILinkContextProvider>(new StaticLinkContextProvider(new LinkEditContext(GameVersion.BFBB, LinkType.Normal, 0x10u)))
+            .Register<IAssetPropertyChangeNotifier>(notifier);
+
+        // Legacy Link[] returns a new array -> PropertyValueChanged handles sync, so notifier must not fire
+        IpLink[] originalLegacy = [];
+        object editedLegacy = editor.EditValue(context, provider, originalLegacy);
+        Assert.NotSame(originalLegacy, editedLegacy);
+        var updatedLegacy = Assert.IsType<IpLink[]>(editedLegacy);
+        Assert.Single(updatedLegacy);
+        Assert.Equal(0, notifier.NotificationCount);
+
+        // Fixed-size EvilLink[] returns a new array -> notifier must not fire
+        EvilLink[] originalEvil = [];
+        object editedEvil = editor.EditValue(context, provider, originalEvil);
+        Assert.NotSame(originalEvil, editedEvil);
+        var updatedEvil = Assert.IsType<EvilLink[]>(editedEvil);
+        Assert.Single(updatedEvil);
+        Assert.Equal(0, notifier.NotificationCount);
+    }
+
+    [Fact]
+    public void AssetPropertyCollectionEditor_InPlaceIList_NotifiesOnConfirmAndNotOnCancel()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        var lightKit = new LightKitAsset();
+        var lightsProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(lightKit))[nameof(LightKitAsset.Lights)];
+        Assert.NotNull(lightsProp);
+
+        var notifier = new RecordingChangeNotifier();
+        var editor = new AssetPropertyCollectionEditor();
+        var context = new SimpleContext(DynamicTypeDescriptor.Create(lightKit), lightsProp);
+
+        // Cancel -> 0 notifications, list untouched
+        var cancelProvider = new DictionaryServiceProvider()
+            .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, _, _, _) => null))
+            .Register<IAssetPropertyChangeNotifier>(notifier);
+
+        object cancelResult = editor.EditValue(context, cancelProvider, lightKit.Lights);
+        Assert.Same(lightKit.Lights, cancelResult);
+        Assert.Empty(lightKit.Lights);
+        Assert.Equal(0, notifier.NotificationCount);
+
+        // Confirm -> mutates in place, exactly 1 notification
+        var newLight = new LightKitAsset.Light();
+        var confirmProvider = new DictionaryServiceProvider()
+            .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, _, _) =>
+            {
+                Assert.Equal(typeof(LightKitAsset.Light), elementType);
+                return new[] { newLight };
+            }))
+            .Register<IAssetPropertyChangeNotifier>(notifier);
+
+        object confirmResult = editor.EditValue(context, confirmProvider, lightKit.Lights);
+        Assert.Same(lightKit.Lights, confirmResult);
+        Assert.Single(lightKit.Lights);
+        Assert.Same(newLight, lightKit.Lights[0]);
+        Assert.Equal(1, notifier.NotificationCount);
+    }
+
+    [Fact]
+    public void AssetPropertyCollectionEditor_ReplacementArrayAndImmutableArray_DoNotTriggerInPlaceNotifier()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        var notifier = new RecordingChangeNotifier();
+        var editor = new AssetPropertyCollectionEditor();
+        var context = new SimpleContext(null, null);
+
+        // Plain array -> replacement returned, 0 notifier calls
+        var arrayProvider = new DictionaryServiceProvider()
+            .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, _, _, _) => new[] { 10, 20 }))
+            .Register<IAssetPropertyChangeNotifier>(notifier);
+
+        int[] originalArray = [1];
+        object editedArray = editor.EditValue(context, arrayProvider, originalArray);
+        Assert.NotSame(originalArray, editedArray);
+        Assert.Equal([10, 20], Assert.IsType<int[]>(editedArray));
+        Assert.Equal(0, notifier.NotificationCount);
+
+        // ImmutableArray<AssetId> -> replacement returned, 0 notifier calls
+        var immProvider = new DictionaryServiceProvider()
+            .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, _, _) =>
+            {
+                Assert.Equal(typeof(AssetIdWrapper), elementType);
+                return new[] { new AssetIdWrapper(0x11111111u), new AssetIdWrapper(0x22222222u) };
+            }))
+            .Register<IAssetPropertyChangeNotifier>(notifier);
+
+        ImmutableArray<AssetId> originalImmutable = ImmutableArray.Create(new AssetId(0x00000001u));
+        object editedImmutable = editor.EditValue(context, immProvider, originalImmutable);
+        var updatedImmutable = Assert.IsType<ImmutableArray<AssetId>>(editedImmutable);
+        Assert.Equal([new AssetId(0x11111111u), new AssetId(0x22222222u)], updatedImmutable.ToArray());
+        Assert.Equal(0, notifier.NotificationCount);
+    }
+
+    [Fact]
+    public void AssetPropertyCollectionEditor_ImmutableArray_RoundTripsAndHandlesDefaultWithoutThrowing()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        // 1. default(ImmutableArray<AssetId>) and default(ImmutableArray<float>) do not throw
+        ImmutableArray<AssetId> defaultIds = default;
+        Assert.True(AssetPropertyCollectionEditor.TryResolveCollectionElementType(defaultIds, out Type idElemType));
+        Assert.Equal(typeof(AssetId), idElemType);
+
+        Array copiedDefaultIds = AssetPropertyCollectionEditor.CopyToTypedArray(defaultIds, idElemType);
+        Assert.Empty(Assert.IsType<AssetId[]>(copiedDefaultIds));
+
+        ImmutableArray<float> defaultFloats = default;
+        Assert.True(AssetPropertyCollectionEditor.TryResolveCollectionElementType(defaultFloats, out Type floatElemType));
+        Assert.Equal(typeof(float), floatElemType);
+        Assert.Empty(Assert.IsType<float[]>(AssetPropertyCollectionEditor.CopyToTypedArray(defaultFloats, floatElemType)));
+
+        object appliedEmpty = AssetPropertyCollectionEditor.ApplyEditedResult(
+            Array.Empty<AssetIdWrapper>(),
+            typeof(AssetId),
+            defaultIds,
+            out bool mutatedEmpty);
+        Assert.False(mutatedEmpty);
+        var emptyResult = Assert.IsType<ImmutableArray<AssetId>>(appliedEmpty);
+        Assert.False(emptyResult.IsDefault);
+        Assert.Empty(emptyResult);
+
+        // 2. TaskBoxDynamicAsset.Stages round-trip via PropertyDescriptor.SetValue (fixed 6 elements in EvilHop)
+        var taskBox = new TaskBoxDynamicAsset();
+        DynamicTypeDescriptor wrappedTaskBox = DynamicTypeDescriptor.Create(taskBox);
+        PropertyDescriptor stagesProp = TypeDescriptor.GetProperties(wrappedTaskBox)[nameof(TaskBoxDynamicAsset.Stages)];
+        Assert.NotNull(stagesProp);
+        Assert.IsType<AssetPropertyCollectionEditor>(stagesProp.GetEditor(typeof(UITypeEditor)));
+
+        AssetId[] expectedStages =
+        [
+            new AssetId(0xAAAA0001u),
+            new AssetId(0xAAAA0002u),
+            new AssetId(0xAAAA0003u),
+            new AssetId(0xAAAA0004u),
+            new AssetId(0xAAAA0005u),
+            new AssetId(0xAAAA0006u)
+        ];
+
+        var editor = new AssetPropertyCollectionEditor();
+        var stagesService = new FakeCollectionEditorService((_, elementType, items, _) =>
+        {
+            Assert.Equal(typeof(AssetIdWrapper), elementType);
+            Assert.Equal(6, items.Length);
+            return expectedStages.Select(id => new AssetIdWrapper(id.Value)).ToArray();
+        });
+        var stagesProvider = new DictionaryServiceProvider().Register<ICollectionEditorService>(stagesService);
+
+        object editedStages = editor.EditValue(
+            new SimpleContext(wrappedTaskBox, stagesProp),
+            stagesProvider,
+            stagesProp.GetValue(taskBox));
+        Assert.IsType<ImmutableArray<AssetId>>(editedStages);
+
+        stagesProp.SetValue(taskBox, editedStages);
+        Assert.Equal(expectedStages, taskBox.Stages.ToArray());
+
+        // 3. RingControlDynamicAsset.Physical.Sounds round-trip via EvilHopPhysicalTypeConverter + PropertyDescriptor.SetValue
+        var ringControl = new RingControlDynamicAsset();
+
+        PropertyDescriptor physicalProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(ringControl))[nameof(RingControlDynamicAsset.Physical)];
+        Assert.NotNull(physicalProp);
+        PropertyDescriptorCollection physicalChildren = physicalProp.Converter.GetProperties(
+            new SimpleContext(ringControl, physicalProp),
+            ringControl.Physical,
+            [BrowsableAttribute.Yes]);
+        PropertyDescriptor soundsProp = physicalChildren[nameof(Physical.IRingControlDynamicAsset.Sounds)];
+        Assert.NotNull(soundsProp);
+        Assert.IsType<AssetPropertyCollectionEditor>(soundsProp.GetEditor(typeof(UITypeEditor)));
+
+        AssetId[] expectedSounds = null;
+        var soundsService = new FakeCollectionEditorService((_, elementType, items, _) =>
+        {
+            Assert.Equal(typeof(AssetIdWrapper), elementType);
+            int count = items.Length > 0 ? items.Length : 4;
+            expectedSounds = Enumerable.Range(1, count).Select(i => new AssetId(0xBBBB0000u + (uint)i)).ToArray();
+            return expectedSounds.Select(id => new AssetIdWrapper(id.Value)).ToArray();
+        });
+        var soundsProvider = new DictionaryServiceProvider().Register<ICollectionEditorService>(soundsService);
+
+        object editedSounds = editor.EditValue(
+            new SimpleContext(ringControl.Physical, soundsProp),
+            soundsProvider,
+            soundsProp.GetValue(ringControl.Physical));
+        Assert.IsType<ImmutableArray<AssetId>>(editedSounds);
+
+        soundsProp.SetValue(ringControl.Physical, editedSounds);
+        Assert.NotNull(expectedSounds);
+        Assert.Equal(expectedSounds, ringControl.Physical.Sounds.ToArray());
+    }
+
+    [Fact]
+    public void AssetReferencePropertyGrid_ExposesPropertyChangeNotifierViaSite()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using var grid = new AssetReferencePropertyGrid();
+        Assert.NotNull(grid.Site);
+        Assert.Null(grid.Site.GetService(typeof(IAssetPropertyChangeNotifier)));
+
+        var notifier = new RecordingChangeNotifier();
+        grid.PropertyChangeNotifier = notifier;
+
+        Assert.Same(notifier, grid.Site.GetService(typeof(IAssetPropertyChangeNotifier)));
+    }
+
+    [Fact]
+    public void SingleAndMultiAssetEditor_PropertyChangeNotifiers_SyncHostsScopesGizmoCacheAndGridRefresh()
+    {
+        // Single-edit EvilHop host
+        var evilHost = AssetHost.FromEvilHop(new LightKitAsset { Id = new AssetId(0x50000001u) }, GameVersion.BFBB, Platform.GameCube);
+        var singleEvents = new List<bool>();
+        evilHost.AssetPropertyChanged += hard => singleEvents.Add(hard);
+
+        int gizmoInvalidations = 0;
+        int gridRefreshes = 0;
+        IAssetPropertyChangeNotifier singleNotifier = InternalAssetEditor.CreatePropertyChangeNotifier(
+            () => evilHost,
+            () => gizmoInvalidations++,
+            () => gridRefreshes++);
+
+        singleNotifier.NotifyPropertyChanged();
+
+        Assert.Equal([true], singleEvents);
+        Assert.Equal(1, gizmoInvalidations);
+        Assert.Equal(1, gridRefreshes);
+
+        // Multi-edit EvilHop hosts grouped into one transaction scope
+        var host1 = AssetHost.FromEvilHop(new LightKitAsset { Id = new AssetId(0x50000002u) }, GameVersion.BFBB, Platform.GameCube);
+        var host2 = AssetHost.FromEvilHop(new LightKitAsset { Id = new AssetId(0x50000003u) }, GameVersion.BFBB, Platform.GameCube);
+        var log = new List<string>();
+        host1.AssetPropertyChanged += hard => log.Add($"host1:{hard}");
+        host2.AssetPropertyChanged += hard => log.Add($"host2:{hard}");
+
+        var fakeArchive = new object();
+        IAssetPropertyChangeNotifier multiNotifier = InternalMultiAssetEditor.CreatePropertyChangeNotifier(
+            [host1, host2],
+            _ => fakeArchive,
+            _ => new CallbackDisposable(
+                () => log.Add("scope:enter"),
+                () => log.Add("scope:exit")),
+            () => log.Add("gizmo:invalidate"),
+            () => log.Add("grid:refresh"));
+
+        multiNotifier.NotifyPropertyChanged();
+
+        Assert.Equal(
+            ["scope:enter", "host1:False", "host2:False", "scope:exit", "gizmo:invalidate", "grid:refresh"],
+            log);
+    }
+
+    [Fact]
+    public void ReflectionSweep_AllOptInEvilHopAssetsDynamicKindsPhysicalInterfacesAndNestedTypes_BindCollectionEditors()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        MethodInfo createAssetMethod = typeof(EvilHopStoragePolicy).GetMethod(
+            "CreateDefaultAsset",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        MethodInfo createDynamicMethod = typeof(EvilHopStoragePolicy).GetMethod(
+            "CreateDefaultDynamicAsset",
+            BindingFlags.NonPublic | BindingFlags.Static);
+
+        Assert.NotNull(createAssetMethod);
+        Assert.NotNull(createDynamicMethod);
+
+        Assert.Equal(82, EvilHopStoragePolicy.OptInAssetTypes.Count);
+        Assert.Equal(19, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+
+        var visitedTypes = new HashSet<Type>();
+        int collectionPropsChecked = 0;
+        int linkPropsChecked = 0;
+        int byteArrayPropsChecked = 0;
+        int stringPropsChecked = 0;
+
+        foreach (AssetType assetType in EvilHopStoragePolicy.OptInAssetTypes)
+        {
+            var instance = (EvilAsset)createAssetMethod.Invoke(null, [assetType]);
+            Assert.NotNull(instance);
+            VerifyTypeRecursive(
+                instance.GetType(),
+                instance,
+                visitedTypes,
+                ref collectionPropsChecked,
+                ref linkPropsChecked,
+                ref byteArrayPropsChecked,
+                ref stringPropsChecked);
+        }
+
+        foreach (DynamicKind dynamicKind in EvilHopStoragePolicy.OptInDynamicKinds)
+        {
+            var instance = (EvilAsset)createDynamicMethod.Invoke(null, [dynamicKind]);
+            Assert.NotNull(instance);
+            VerifyTypeRecursive(
+                instance.GetType(),
+                instance,
+                visitedTypes,
+                ref collectionPropsChecked,
+                ref linkPropsChecked,
+                ref byteArrayPropsChecked,
+                ref stringPropsChecked);
+        }
+
+        // Also explicitly verify direct TypeDescriptor lookup on nested collection-bearing types and Physical interfaces
+        Assert.IsType<AssetPropertyCollectionEditor>(
+            TypeDescriptor.GetProperties(typeof(DestructibleAsset.State))[nameof(DestructibleAsset.State.AnimationIds)]?.GetEditor(typeof(UITypeEditor)));
+        Assert.IsType<AssetPropertyCollectionEditor>(
+            TypeDescriptor.GetProperties(typeof(CreditsAsset.Section))[nameof(CreditsAsset.Section.Presets)]?.GetEditor(typeof(UITypeEditor)));
+        Assert.IsType<AssetPropertyCollectionEditor>(
+            TypeDescriptor.GetProperties(typeof(CreditsAsset.Section))[nameof(CreditsAsset.Section.Hunks)]?.GetEditor(typeof(UITypeEditor)));
+        Assert.IsType<AssetPropertyCollectionEditor>(
+            TypeDescriptor.GetProperties(typeof(CreditsAsset.Preset))[nameof(CreditsAsset.Preset.Textboxes)]?.GetEditor(typeof(UITypeEditor)));
+        Assert.IsType<AssetPropertyCollectionEditor>(
+            TypeDescriptor.GetProperties(typeof(CreditsAsset.Preset))[nameof(CreditsAsset.Preset.Textures)]?.GetEditor(typeof(UITypeEditor)));
+        Assert.IsType<AssetPropertyCollectionEditor>(
+            TypeDescriptor.GetProperties(typeof(Physical.IRingControlDynamicAsset))[nameof(Physical.IRingControlDynamicAsset.Sounds)]?.GetEditor(typeof(UITypeEditor)));
+        Assert.IsType<AssetPropertyCollectionEditor>(
+            TypeDescriptor.GetProperties(typeof(TaskBoxDynamicAsset))[nameof(TaskBoxDynamicAsset.Stages)]?.GetEditor(typeof(UITypeEditor)));
+
+        // Verify explicit registrations preserve custom categories, display names, and AssetPropertyCollectionOptionsAttribute
+        PropertyDescriptor shrapnelFrags = TypeDescriptor.GetProperties(typeof(ShrapnelAsset))[nameof(ShrapnelAsset.Frags)];
+        Assert.Equal("Shrapnel", shrapnelFrags.Category);
+        var shrapnelOpts = Assert.IsType<AssetPropertyCollectionOptionsAttribute>(shrapnelFrags.Attributes[typeof(AssetPropertyCollectionOptionsAttribute)]);
+        Assert.False(shrapnelOpts.AllowCopy);
+
+        PropertyDescriptor pipeEntries = TypeDescriptor.GetProperties(typeof(PipeInfoTableAsset))[nameof(PipeInfoTableAsset.Entries)];
+        Assert.Equal("Pipe Info Table", pipeEntries.Category);
+        var pipeOpts = Assert.IsType<AssetPropertyCollectionOptionsAttribute>(pipeEntries.Attributes[typeof(AssetPropertyCollectionOptionsAttribute)]);
+        Assert.True(pipeOpts.AllowSearch);
+
+        PropertyDescriptor particleCmds = TypeDescriptor.GetProperties(typeof(Physical.IParticleSystemAsset))[nameof(Physical.IParticleSystemAsset.CommandData)];
+        Assert.Equal("Commands", particleCmds.DisplayName);
+        Assert.Equal("Particle System", particleCmds.Category);
+        Assert.IsType<AssetPropertyCollectionEditor>(particleCmds.GetEditor(typeof(UITypeEditor)));
+
+        // Verify non-EvilHop types are NOT auto-bound by AssetTypeDescriptionProvider
+        var nonEvilProps = TypeDescriptor.GetProperties(typeof(NonEvilHopSample));
+        Assert.IsNotType<AssetPropertyCollectionEditor>(nonEvilProps[nameof(NonEvilHopSample.Numbers)].GetEditor(typeof(UITypeEditor)));
+        Assert.IsNotType<AssetPropertyCollectionEditor>(nonEvilProps[nameof(NonEvilHopSample.ImmutableNumbers)].GetEditor(typeof(UITypeEditor)));
+
+        Assert.True(collectionPropsChecked >= 40, $"Expected broad EvilHop collection coverage, checked {collectionPropsChecked}.");
+        Assert.True(linkPropsChecked > 0);
+        Assert.True(stringPropsChecked > 0);
+    }
+
+    private static void VerifyTypeRecursive(
+        Type type,
+        object instance,
+        HashSet<Type> visitedTypes,
+        ref int collectionPropsChecked,
+        ref int linkPropsChecked,
+        ref int byteArrayPropsChecked,
+        ref int stringPropsChecked)
+    {
+        if (type == null || !visitedTypes.Add(type))
+            return;
+
+        PropertyDescriptorCollection props = instance is EvilAsset
+            ? TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(instance))
+            : TypeDescriptor.GetProperties(type);
+
+        foreach (PropertyDescriptor prop in props)
+        {
+            if (!prop.IsBrowsable)
+                continue;
+
+            Type propType = prop.PropertyType;
+            object editor = prop.GetEditor(typeof(UITypeEditor));
+
+            if (propType == typeof(string))
+            {
+                Assert.IsNotType<AssetPropertyCollectionEditor>(editor);
+                stringPropsChecked++;
+                continue;
+            }
+
+            if (propType == typeof(byte[]))
+            {
+                bool isExplicitParticleCommandData =
+                    type == typeof(Physical.IParticleSystemAsset) &&
+                    prop.Name == nameof(Physical.IParticleSystemAsset.CommandData);
+                if (isExplicitParticleCommandData)
+                    Assert.IsType<AssetPropertyCollectionEditor>(editor);
+                else
+                    Assert.IsNotType<AssetPropertyCollectionEditor>(editor);
+                byteArrayPropsChecked++;
+                continue;
+            }
+
+            if (prop.Name == "Physical" && propType.IsInterface && AssetTypeDescriptionProvider.IsEvilHopType(propType))
+            {
+                var ifaces = new List<Type> { propType };
+                ifaces.AddRange(propType.GetInterfaces());
+                foreach (Type iface in ifaces)
+                {
+                    if (iface == typeof(Physical.IAsset) || iface == typeof(Physical.IBaseAsset))
+                        continue;
+
+                    VerifyTypeRecursive(
+                        iface,
+                        null,
+                        visitedTypes,
+                        ref collectionPropsChecked,
+                        ref linkPropsChecked,
+                        ref byteArrayPropsChecked,
+                        ref stringPropsChecked);
+                }
+                continue;
+            }
+
+            if (AssetTypeDescriptionProvider.IsConventionEvilHopCollectionType(propType))
+            {
+                bool isLinkProperty =
+                    (typeof(EvilBaseAsset).IsAssignableFrom(type) && prop.Name == nameof(EvilBaseAsset.Links)) ||
+                    (typeof(ScriptAsset).IsAssignableFrom(type) && prop.Name == nameof(ScriptAsset.Events)) ||
+                    (typeof(ProgressScriptAsset).IsAssignableFrom(type) && prop.Name == nameof(ProgressScriptAsset.Events));
+
+                if (isLinkProperty)
+                {
+                    Assert.IsType<LinkListEditor>(editor);
+                    linkPropsChecked++;
+                }
+                else
+                {
+                    Assert.IsType<AssetPropertyCollectionEditor>(editor);
+                    collectionPropsChecked++;
+                }
+
+                if (TryGetCollectionElementType(propType, out Type elemType) &&
+                    AssetTypeDescriptionProvider.IsEvilHopType(elemType) &&
+                    !elemType.IsEnum &&
+                    !elemType.IsPrimitive)
+                {
+                    VerifyTypeRecursive(
+                        elemType,
+                        null,
+                        visitedTypes,
+                        ref collectionPropsChecked,
+                        ref linkPropsChecked,
+                        ref byteArrayPropsChecked,
+                        ref stringPropsChecked);
+                }
+                continue;
+            }
+
+            if (AssetTypeDescriptionProvider.IsConventionExpandableEvilHopType(propType))
+            {
+                VerifyTypeRecursive(
+                    propType,
+                    null,
+                    visitedTypes,
+                    ref collectionPropsChecked,
+                    ref linkPropsChecked,
+                    ref byteArrayPropsChecked,
+                    ref stringPropsChecked);
+            }
+        }
+    }
+
+    private static bool TryGetCollectionElementType(Type type, out Type elementType)
+    {
+        if (type.IsArray)
+        {
+            elementType = type.GetElementType();
+            return elementType != null;
+        }
+
+        if (type.IsGenericType)
+        {
+            Type genericDef = type.GetGenericTypeDefinition();
+            if (genericDef == typeof(ImmutableArray<>) || genericDef == typeof(IList<>))
+            {
+                elementType = type.GetGenericArguments()[0];
+                return true;
+            }
+        }
+
+        foreach (Type iface in type.GetInterfaces())
+        {
+            if (iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IList<>))
+            {
+                elementType = iface.GetGenericArguments()[0];
+                return true;
+            }
+        }
+
+        elementType = null;
+        return false;
+    }
+
+    private sealed class NonEvilHopSample
+    {
+        public List<int> Numbers { get; } = [];
+        public ImmutableArray<int> ImmutableNumbers { get; set; } = ImmutableArray<int>.Empty;
+    }
+
+    private sealed class RecordingChangeNotifier : IAssetPropertyChangeNotifier
+    {
+        public int NotificationCount { get; private set; }
+        public void NotifyPropertyChanged() => NotificationCount++;
+    }
+
+    private sealed class SimpleContext(object instance, PropertyDescriptor propertyDescriptor) : ITypeDescriptorContext
+    {
+        public IContainer Container => null;
+        public object Instance => instance;
+        public PropertyDescriptor PropertyDescriptor => propertyDescriptor;
+        public object GetService(Type serviceType) => null;
+        public void OnComponentChanged() { }
+        public bool OnComponentChanging() => true;
+    }
+
+    private sealed class DictionaryServiceProvider : IServiceProvider
+    {
+        private readonly Dictionary<Type, object> services = new();
+        public DictionaryServiceProvider Register<T>(T service)
+        {
+            services[typeof(T)] = service;
+            return this;
+        }
+        public object GetService(Type serviceType) => services.TryGetValue(serviceType, out object service) ? service : null;
+    }
+
+    private sealed class StaticLinkContextProvider(LinkEditContext context) : ILinkContextProvider
+    {
+        public LinkEditContext GetLinkEditContext(string propertyName) => context;
+    }
+
+    private sealed class FakeLinkEditorService(Func<GameVersion, IpLink[], LinkType, uint, IpLink[]> callback) : ILinkEditorService
+    {
+        public IpLink[] EditLinks(GameVersion game, IpLink[] currentLinks, LinkType linkType, uint ownerAssetID) =>
+            callback(game, currentLinks, linkType, ownerAssetID);
+    }
+
+    private sealed class FakeCollectionEditorService(Func<GameVersion, Type, Array, AssetPropertyCollectionOptionsAttribute, Array> callback) : ICollectionEditorService
+    {
+        public Array EditCollection(GameVersion game, Type elementType, Array items, AssetPropertyCollectionOptionsAttribute options) =>
+            callback(game, elementType, items, options);
+    }
+
+    private sealed class CallbackDisposable : IDisposable
+    {
+        private readonly Action onDispose;
+        public CallbackDisposable(Action onEnter, Action onDispose)
+        {
+            onEnter();
+            this.onDispose = onDispose;
+        }
+        public void Dispose() => onDispose();
+    }
+}

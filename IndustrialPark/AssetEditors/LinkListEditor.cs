@@ -56,6 +56,7 @@ namespace IndustrialPark.Assets
                     evilLinks.Clear();
                     foreach (var convertedLink in converted)
                         evilLinks.Add(convertedLink);
+                    NotifyInPlaceChange(provider);
                     return evilLinks;
                 }
 
@@ -84,6 +85,7 @@ namespace IndustrialPark.Assets
                     scriptEvents.Clear();
                     foreach (var convertedEvent in converted)
                         scriptEvents.Add(convertedEvent);
+                    NotifyInPlaceChange(provider);
                     return scriptEvents;
                 }
 
@@ -109,6 +111,7 @@ namespace IndustrialPark.Assets
                     progressEvents.Clear();
                     foreach (var convertedEvent in converted)
                         progressEvents.Add(convertedEvent);
+                    NotifyInPlaceChange(provider);
                     return progressEvents;
                 }
 
@@ -119,6 +122,12 @@ namespace IndustrialPark.Assets
             }
 
             return value;
+        }
+
+        private static void NotifyInPlaceChange(IServiceProvider provider)
+        {
+            if (provider?.GetService(typeof(IAssetPropertyChangeNotifier)) is IAssetPropertyChangeNotifier notifier)
+                notifier.NotifyPropertyChanged();
         }
 
         private static ILinkEditorService ResolveLinkEditorService(IServiceProvider provider)

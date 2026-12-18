@@ -8,6 +8,7 @@ using System.ComponentModel;
 using System.Drawing.Design;
 using System.Globalization;
 using System.Numerics;
+using System.Reflection;
 using System.Threading;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
@@ -126,6 +127,34 @@ public static class AssetMetadataRegistration
         RegisterProviderForType(typeof(EvilBaseAsset));
         RegisterProviderForType(typeof(EvilEntityAsset));
         RegisterProviderForType(typeof(EvilHop.Assets.Physical.IParticleSystemAsset));
+        RegisterEvilHopCollectionAndPhysicalProviders();
+    }
+
+    private static void RegisterEvilHopCollectionAndPhysicalProviders()
+    {
+        foreach (Type iface in typeof(EvilHop.Assets.Physical).GetNestedTypes(BindingFlags.Public))
+        {
+            if (iface.IsInterface)
+                EnsureProviderRegisteredForEvilHopType(iface);
+        }
+
+        foreach (Type type in typeof(EvilAsset).Assembly.GetExportedTypes())
+        {
+            if (type.IsInterface || type.IsEnum || typeof(EvilAsset).IsAssignableFrom(type))
+                continue;
+
+            if (!AssetTypeDescriptionProvider.IsEvilHopType(type))
+                continue;
+
+            foreach (PropertyInfo prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            {
+                if (AssetTypeDescriptionProvider.IsConventionEvilHopCollectionType(prop.PropertyType))
+                {
+                    EnsureProviderRegisteredForEvilHopType(type);
+                    break;
+                }
+            }
+        }
     }
 
     internal static void EnsureProviderRegisteredForEvilHopType(Type type)

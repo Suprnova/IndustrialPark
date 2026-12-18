@@ -382,6 +382,9 @@ public class AssetReferencePropertyGrid : PropertyGrid
     public ILinkContextProvider LinkContextProvider { get; set; }
 
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public IAssetPropertyChangeNotifier PropertyChangeNotifier { get; set; }
+
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public IAssetReferenceNotifier AssetReferenceNotifier
     {
         get => assetReferenceNotifier;
@@ -421,6 +424,8 @@ public class AssetReferencePropertyGrid : PropertyGrid
             return ArchiveContext ?? AssetServices.ArchiveContext;
         if (service == typeof(ILinkContextProvider))
             return LinkContextProvider;
+        if (service == typeof(IAssetPropertyChangeNotifier))
+            return PropertyChangeNotifier;
         return null;
     }
 
