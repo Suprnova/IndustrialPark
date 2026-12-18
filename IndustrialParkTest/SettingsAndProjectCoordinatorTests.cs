@@ -685,4 +685,249 @@ public class SettingsAndProjectCoordinatorTests
             ],
             target.LifecycleEvents);
     }
+
+    private sealed class AsyncFakeArchiveSession : IArchiveSession
+    {
+        public bool HasArchive { get; set; } = true;
+        public string CurrentFilePath { get; set; } = string.Empty;
+        public string LevelName { get; set; } = string.Empty;
+        public GameVersion Game { get; set; } = GameVersion.BFBB;
+        public Platform Platform { get; set; } = Platform.GameCube;
+        public bool AutoLayers { get; set; }
+        public bool UnsavedChanges { get; set; }
+        public bool Targeted { get; set; }
+        public bool HasSelectedAssets { get; set; }
+        public int SelectedLayerIndex { get; set; }
+
+        public IEnumerable<Asset> Assets => [];
+        public IEnumerable<AssetType> AssetTypes => [];
+        public IEnumerable<Asset> SelectedAssets => [];
+        public IEnumerable<uint> SelectedAssetIDs => [];
+
+        public Func<CancellationToken, Task> OnCloseAsync { get; set; }
+        public int SyncCloseCalls { get; private set; }
+        public int AsyncCloseCalls { get; private set; }
+        public CancellationToken LastCloseToken { get; private set; }
+
+        public bool ContainsAsset(uint assetID) => false;
+        public bool ContainsAsset(Asset asset) => false;
+        public bool IsSameArchive(Archive other) => false;
+        public void BeginTransaction() { }
+        public void EndTransaction() { }
+        public IDisposable BeginTransactionScope() => null;
+        public void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard) { }
+        public void CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<Asset> destination) { }
+        public void HideAssets(IEnumerable<uint> assetIDs) { }
+        public void CloseArchiveEditor() => SyncCloseCalls++;
+
+        public Task CloseArchiveEditorAsync(CancellationToken cancellationToken = default)
+        {
+            AsyncCloseCalls++;
+            LastCloseToken = cancellationToken;
+            return OnCloseAsync != null ? OnCloseAsync(cancellationToken) : Task.CompletedTask;
+        }
+    }
+
+    private sealed class AsyncSessionProjectTarget : IProjectWorkspaceTarget
+    {
+        public List<IArchiveSession> Sessions { get; } = [];
+        public IEnumerable<IArchiveSession> OpenSessions => Sessions;
+        public FakeVisibilityRegistry FakeVisibility { get; } = new();
+        public IAssetVisibilityRegistry VisibilityRegistry => FakeVisibility;
+        public bool IsDisposed { get; set; }
+        public int ClearTexturesCalls { get; private set; }
+        public bool PauseMatrixRecalculation { get; set; }
+        public List<string> LifecycleEvents { get; } = [];
+        public int RecalculateAllMatricesCalls { get; private set; }
+        public int SyncVisibilityUiCalls { get; private set; }
+        public List<(int ProjectVersion, int CurrentVersion)> VersionMismatches { get; } = [];
+        public List<string> MissingFiles { get; } = [];
+        public List<string> OpenedArchives { get; } = [];
+
+        public void ClearTextures() => ClearTexturesCalls++;
+
+        public IDisposable BeginPauseMatrixRecalculation()
+        {
+            PauseMatrixRecalculation = true;
+            LifecycleEvents.Add("pause:begin");
+            return new CallbackDisposable(() =>
+            {
+                PauseMatrixRecalculation = false;
+                LifecycleEvents.Add("pause:end");
+            });
+        }
+
+        public void RecalculateAllMatrices()
+        {
+            RecalculateAllMatricesCalls++;
+            LifecycleEvents.Add("recalculate");
+        }
+
+        public Task OpenArchiveAsync(string path, Platform? scoobyPlatform, bool showEditors, CancellationToken cancellationToken)
+        {
+            OpenedArchives.Add(path);
+            LifecycleEvents.Add($"open:{path}");
+            return Task.CompletedTask;
+        }
+
+        public void OnProjectVersionMismatch(int projectVersion, int currentVersion) =>
+            VersionMismatches.Add((projectVersion, currentVersion));
+
+        public void OnArchiveFileNotFound(string path) => MissingFiles.Add(path);
+
+        public Vector3 CameraPosition { get; set; }
+        public float CameraYaw { get; set; }
+        public float CameraPitch { get; set; }
+        public float CameraFieldOfView { get; set; }
+        public float CameraFarPlane { get; set; }
+        public Color4 BackgroundColor { get; set; }
+        public RendererColors Colors { get; set; } = new();
+        public Vector3 Grid { get; set; }
+        public bool IsDrawingUI { get; set; }
+
+        public void SyncVisibilityUi() => SyncVisibilityUiCalls++;
+
+        private sealed class CallbackDisposable(Action onDispose) : IDisposable
+        {
+            private Action onDispose = onDispose;
+            public void Dispose() => Interlocked.Exchange(ref onDispose, null)?.Invoke();
+        }
+    }
+
+    [Fact]
+    public async Task ApplyProjectAsync_AwaitsAsyncSessionCloseBeforeOpeningNewArchives()
+    {
+        var coordinator = new SettingsAndProjectCoordinator();
+        var target = new AsyncSessionProjectTarget();
+        var closeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowCloseFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var asyncSession = new AsyncFakeArchiveSession
+        {
+            CurrentFilePath = "/levels/old.hip",
+            OnCloseAsync = async _ =>
+            {
+                target.LifecycleEvents.Add("close-async:begin");
+                closeEntered.SetResult();
+                await allowCloseFinish.Task;
+                target.LifecycleEvents.Add("close-async:end");
+            }
+        };
+        target.Sessions.Add(asyncSession);
+
+        var project = new ProjectJson
+        {
+            version = ProjectJson.getCurrentVersion,
+            hipPaths = ["/levels/new.hip"],
+        };
+
+        using var cts = new CancellationTokenSource();
+        Task applyTask = coordinator.ApplyProjectAsync(
+            project,
+            target,
+            showEditors: false,
+            fileExists: _ => true,
+            cancellationToken: cts.Token);
+
+        await closeEntered.Task;
+        Assert.Empty(target.OpenedArchives);
+        Assert.Equal(0, asyncSession.SyncCloseCalls);
+        Assert.Equal(1, asyncSession.AsyncCloseCalls);
+        Assert.Equal(cts.Token, asyncSession.LastCloseToken);
+
+        allowCloseFinish.SetResult();
+        await applyTask;
+
+        Assert.Equal(
+            [
+                "pause:begin",
+                "close-async:begin",
+                "close-async:end",
+                "open:/levels/new.hip",
+                "pause:end",
+                "recalculate",
+            ],
+            target.LifecycleEvents);
+        Assert.False(target.PauseMatrixRecalculation);
+        Assert.Equal(1, target.RecalculateAllMatricesCalls);
+    }
+
+    [Fact]
+    public async Task ApplyProjectAsync_CanceledDuringTeardown_SuppressesMissingFileDialogAndPostLoadUpdates()
+    {
+        var coordinator = new SettingsAndProjectCoordinator();
+        var target = new AsyncSessionProjectTarget
+        {
+            CameraPosition = new Vector3(9, 9, 9),
+            CameraYaw = 45f,
+            IsDrawingUI = false,
+        };
+
+        using var cts = new CancellationTokenSource();
+        var asyncSession = new AsyncFakeArchiveSession
+        {
+            CurrentFilePath = "/levels/old.hip",
+            OnCloseAsync = _ =>
+            {
+                cts.Cancel();
+                return Task.CompletedTask;
+            }
+        };
+        target.Sessions.Add(asyncSession);
+
+        var project = new ProjectJson
+        {
+            version = ProjectJson.getCurrentVersion,
+            hipPaths = ["/levels/missing.hip", "/levels/also_missing.hip"],
+            CamPos = new Vector3(1, 2, 3),
+            Yaw = 15f,
+            isDrawingUI = true,
+            dontRender = new Dictionary<string, bool> { ["CAM "] = true },
+        };
+
+        await coordinator.ApplyProjectAsync(
+            project,
+            target,
+            showEditors: false,
+            fileExists: _ => false,
+            cancellationToken: cts.Token);
+
+        Assert.Empty(target.MissingFiles);
+        Assert.Empty(target.OpenedArchives);
+        Assert.False(target.PauseMatrixRecalculation);
+        Assert.Equal(0, target.RecalculateAllMatricesCalls);
+        Assert.Equal(0, target.SyncVisibilityUiCalls);
+        Assert.Null(target.FakeVisibility.ImportedFlags);
+        Assert.Equal(new Vector3(9, 9, 9), target.CameraPosition);
+        Assert.Equal(45f, target.CameraYaw);
+        Assert.False(target.IsDrawingUI);
+    }
+
+    [Fact]
+    public async Task ApplyProjectAsync_PreCanceledToken_SkipsPromptsAndUpdates()
+    {
+        var coordinator = new SettingsAndProjectCoordinator();
+        var target = new AsyncSessionProjectTarget();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var project = new ProjectJson
+        {
+            version = ProjectJson.getCurrentVersion - 1,
+            hipPaths = ["/levels/missing.hip"],
+        };
+
+        await coordinator.ApplyProjectAsync(
+            project,
+            target,
+            showEditors: false,
+            fileExists: _ => false,
+            cancellationToken: cts.Token);
+
+        Assert.Empty(target.VersionMismatches);
+        Assert.Equal(0, target.ClearTexturesCalls);
+        Assert.Empty(target.MissingFiles);
+        Assert.Equal(0, target.RecalculateAllMatricesCalls);
+        Assert.Equal(0, target.SyncVisibilityUiCalls);
+    }
 }

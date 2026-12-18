@@ -352,8 +352,14 @@ public sealed class SettingsAndProjectCoordinator
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(target);
 
+        if (target.IsDisposed || cancellationToken.IsCancellationRequested)
+            return;
+
         if (project.version != ProjectJson.getCurrentVersion)
             target.OnProjectVersionMismatch(project.version, ProjectJson.getCurrentVersion);
+
+        if (target.IsDisposed || cancellationToken.IsCancellationRequested)
+            return;
 
         target.ClearTextures();
 
@@ -364,10 +370,11 @@ public sealed class SettingsAndProjectCoordinator
         {
             foreach (IArchiveSession session in existingSessions)
             {
-                if (target.IsDisposed)
+                if (target.IsDisposed || cancellationToken.IsCancellationRequested)
                     return;
 
-                session?.CloseArchiveEditor();
+                if (session != null)
+                    await session.CloseArchiveEditorAsync(cancellationToken);
             }
 
             List<string> hipPaths = project.hipPaths ?? [];
@@ -375,7 +382,7 @@ public sealed class SettingsAndProjectCoordinator
 
             for (int i = 0; i < hipPaths.Count; i++)
             {
-                if (target.IsDisposed)
+                if (target.IsDisposed || cancellationToken.IsCancellationRequested)
                     return;
 
                 string hipPath = hipPaths[i];
@@ -384,19 +391,26 @@ public sealed class SettingsAndProjectCoordinator
 
                 Platform? scoobyPlatform = i < scoobyPlatforms.Count ? scoobyPlatforms[i] : null;
                 if (exists(hipPath))
+                {
                     await target.OpenArchiveAsync(hipPath, scoobyPlatform, showEditors, cancellationToken);
+                }
                 else
+                {
+                    if (target.IsDisposed || cancellationToken.IsCancellationRequested)
+                        return;
+
                     target.OnArchiveFileNotFound(hipPath);
+                }
             }
         }
         finally
         {
             pauseScope?.Dispose();
-            if (!target.IsDisposed)
+            if (!target.IsDisposed && !cancellationToken.IsCancellationRequested)
                 target.RecalculateAllMatrices();
         }
 
-        if (target.IsDisposed)
+        if (target.IsDisposed || cancellationToken.IsCancellationRequested)
             return;
 
         // Target newly opened sessions from target.OpenSessions, never the closed existingSessions snapshot.

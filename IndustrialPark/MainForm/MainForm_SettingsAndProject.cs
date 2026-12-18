@@ -252,14 +252,21 @@ public partial class MainForm
         }
     }
 
-    private Task OpenStartupArchiveAsync(string archivePath) =>
+    private Task OpenStartupArchiveAsync(string archivePath, CancellationToken cancellationToken = default) =>
         OpenStartupArchiveCoreAsync(
             archivePath,
             (path, ct) => AddArchiveEditorAsync(path, cancellationToken: ct),
-            () => IsDisposed || Disposing,
+            () => IsDisposed || Disposing || IsShutdownRequested,
             SetProjectToolStripStatusLabel,
             ex => MessageBox.Show($"Unable to open archive \"{archivePath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
-            GetShutdownToken());
+            cancellationToken);
+
+    internal Task<WorkspaceActionStatus> OpenStartupArchiveWorkflowAsync(string archivePath) =>
+        WorkspaceWorkflowCoordinator.RunStartupArchiveLoadAsync(
+            lifecycleCoordinator,
+            archivePath,
+            OpenStartupArchiveAsync,
+            isUiDisposed: () => IsDisposed || Disposing);
 
     private void SaveProject(string fileName)
     {
@@ -281,12 +288,12 @@ public partial class MainForm
     public ProjectJson FromCurrentInstance() =>
         settingsAndProjectCoordinator.CaptureProject(new MainFormProjectWorkspaceTarget(this));
 
-    private async Task ApplyProjectAsync(string projectPath, bool showEditors = true)
+    private async Task ApplyProjectAsync(string projectPath, bool showEditors = true, CancellationToken cancellationToken = default)
     {
         try
         {
-            string json = await File.ReadAllTextAsync(projectPath, GetShutdownToken());
-            if (IsDisposed || Disposing || IsShutdownRequested)
+            string json = await File.ReadAllTextAsync(projectPath, cancellationToken);
+            if (IsDisposed || Disposing || IsShutdownRequested || cancellationToken.IsCancellationRequested)
                 return;
 
             ProjectJson project = JsonConvert.DeserializeObject<ProjectJson>(json);
@@ -295,31 +302,39 @@ public partial class MainForm
 
             currentProjectPath = projectPath;
             SetProjectToolStripStatusLabel();
-            await ApplyProjectAsync(project, showEditors);
+            await ApplyProjectAsync(project, showEditors, cancellationToken);
         }
         catch (OperationCanceledException)
         {
         }
         catch (Exception ex)
         {
-            if (!IsDisposed && !Disposing)
+            if (!IsDisposed && !Disposing && !IsShutdownRequested && !cancellationToken.IsCancellationRequested)
                 MessageBox.Show($"Failed to load project \"{projectPath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
     private void ApplyProject(string projectPath, bool showEditors = true)
     {
-        _ = ApplyProjectAsync(projectPath, showEditors);
+        _ = ApplyStartupProjectWorkflowAsync(projectPath, showEditors);
     }
 
-    private async Task ApplyProjectAsync(ProjectJson project, bool showEditors = true)
+    internal Task<WorkspaceActionStatus> ApplyStartupProjectWorkflowAsync(string projectPath, bool showEditors = true) =>
+        WorkspaceWorkflowCoordinator.RunStartupProjectLoadAsync(
+            lifecycleCoordinator,
+            projectPath,
+            showEditors,
+            ApplyProjectAsync,
+            isUiDisposed: () => IsDisposed || Disposing);
+
+    private async Task ApplyProjectAsync(ProjectJson project, bool showEditors = true, CancellationToken cancellationToken = default)
     {
         await settingsAndProjectCoordinator.ApplyProjectAsync(
             project,
             new MainFormProjectWorkspaceTarget(this),
             showEditors,
             File.Exists,
-            GetShutdownToken());
+            cancellationToken);
     }
 
     internal static void ApplyProjectHiddenAssets(IEnumerable<ArchiveEditor> editors, IReadOnlyCollection<uint> hiddenAssetIDs)

@@ -348,62 +348,78 @@ public partial class MainForm
 
     private async void soakToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        using var openFolder = new FolderBrowserDialog() { Multiselect = true };
-        if (openFolder.ShowDialog() != DialogResult.OK)
-            return;
+        ProgressBar progressBar = null;
 
-        string[] selectedPaths = openFolder.SelectedPaths;
-        soakToolStripMenuItem.Enabled = false;
-        using var progressBar = new ProgressBar("Soaking archives...");
-        progressBar.Show(this);
-
-        var progress = new Progress<ArchiveSoakProgress>(report =>
-        {
-            if (progressBar.IsDisposed)
-                return;
-
-            if (report.Completed == 0)
+        await WorkspaceWorkflowCoordinator.RunArchiveSoakAsync(
+            lifecycleCoordinator,
+            selectPaths: () =>
             {
-                if (report.Total > 0)
-                    progressBar.SetProgressBar(0, report.Total, 1);
-            }
-            else if (report.Total > 0)
+                using var openFolder = new FolderBrowserDialog() { Multiselect = true };
+                return openFolder.ShowDialog() == DialogResult.OK ? openFolder.SelectedPaths : null;
+            },
+            setMenuEnabled: enabled =>
             {
-                progressBar.PerformStep(report.Message);
-            }
-        });
-
-        Func<GameVersion?> selectGame = () => UiThreadMarshaler.InvokeOrDefault(this, ChooseGame.GetGame, GetShutdownToken());
-        Func<Platform?> selectPlatform = () => UiThreadMarshaler.InvokeOrDefault(this, ChoosePlatformDialog.GetPlatform, GetShutdownToken());
-
-        try
-        {
-            string result = await Task.Run(() => ArchiveSoak.Run(progress, selectedPaths, selectGame, selectPlatform, GetShutdownToken()));
-            if (!progressBar.IsDisposed)
-                progressBar.Close();
-            if (!IsDisposed && !Disposing && !IsShutdownRequested)
+                if (!IsDisposed && !Disposing)
+                    soakToolStripMenuItem.Enabled = enabled;
+            },
+            beginProgress: linkedCts =>
             {
-                if (soakResultsBox != null && !soakResultsBox.IsDisposed)
-                    soakResultsBox.Dispose();
-                soakResultsBox = new ScrollableMessageBox("Soak Results", result);
-                soakResultsBox.Show(this);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            if (!IsDisposed && !Disposing)
-                MessageBox.Show($"Soak failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
-        finally
-        {
-            if (!progressBar.IsDisposed)
-                progressBar.Close();
-            if (!IsDisposed && !Disposing)
-                soakToolStripMenuItem.Enabled = true;
-        }
+                progressBar = new ProgressBar("Soaking archives...", linkedCts);
+                progressBar.Show(this);
+                return new SoakProgressScope(() =>
+                {
+                    var current = Interlocked.Exchange(ref progressBar, null);
+                    if (current != null)
+                    {
+                        if (!current.IsDisposed)
+                            current.Close();
+                        current.Dispose();
+                    }
+                });
+            },
+            runSoakAsync: (selectedPaths, ct) =>
+            {
+                var currentBar = progressBar;
+                var progress = new Progress<ArchiveSoakProgress>(report =>
+                {
+                    if (currentBar == null || currentBar.IsDisposed)
+                        return;
+
+                    if (report.Completed == 0)
+                    {
+                        if (report.Total > 0)
+                            currentBar.SetProgressBar(0, report.Total, 1);
+                    }
+                    else if (report.Total > 0)
+                    {
+                        currentBar.PerformStep(report.Message);
+                    }
+                });
+
+                Func<GameVersion?> selectGame = () => UiThreadMarshaler.InvokeOrDefault(this, ChooseGame.GetGame, ct);
+                Func<Platform?> selectPlatform = () => UiThreadMarshaler.InvokeOrDefault(this, ChoosePlatformDialog.GetPlatform, ct);
+
+                return Task.Run(() => ArchiveSoak.Run(progress, selectedPaths, selectGame, selectPlatform, ct), ct);
+            },
+            onResults: result =>
+            {
+                if (!IsDisposed && !Disposing && !IsShutdownRequested)
+                {
+                    if (soakResultsBox != null && !soakResultsBox.IsDisposed)
+                        soakResultsBox.Dispose();
+                    soakResultsBox = new ScrollableMessageBox("Soak Results", result);
+                    soakResultsBox.Show(this);
+                }
+            },
+            isUiDisposed: () => IsDisposed || Disposing,
+            onError: ex => MessageBox.Show($"Soak failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+    }
+
+    private sealed class SoakProgressScope(Action onDispose) : IDisposable
+    {
+        private Action onDispose = onDispose;
+
+        public void Dispose() => Interlocked.Exchange(ref onDispose, null)?.Invoke();
     }
 
     private void toolStripStatusLabel1_Click(object sender, EventArgs e)
