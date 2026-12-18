@@ -23,40 +23,181 @@ public sealed class PropertyMetadataOverride
 
 public sealed class TypeMetadataOverride
 {
+    public TypeMetadataOverride()
+    {
+        Properties = new ConcurrentDictionary<string, PropertyMetadataOverride>(StringComparer.Ordinal);
+    }
+
+    internal TypeMetadataOverride(
+        Type typeConverterType,
+        Type editorType,
+        Type editorBaseType,
+        ConcurrentDictionary<string, PropertyMetadataOverride> properties)
+    {
+        TypeConverterType = typeConverterType;
+        EditorType = editorType;
+        EditorBaseType = editorBaseType ?? typeof(UITypeEditor);
+        Properties = properties ?? new ConcurrentDictionary<string, PropertyMetadataOverride>(StringComparer.Ordinal);
+    }
+
     public Type TypeConverterType { get; set; }
     public Type EditorType { get; set; }
     public Type EditorBaseType { get; set; } = typeof(UITypeEditor);
-    public ConcurrentDictionary<string, PropertyMetadataOverride> Properties { get; } = new(StringComparer.Ordinal);
+    public ConcurrentDictionary<string, PropertyMetadataOverride> Properties { get; }
 }
 
 public sealed class AssetMetadataRegistry
 {
+    internal sealed class ProviderCache(long version)
+    {
+        public long Version { get; } = version;
+        public ConcurrentDictionary<Type, TypeConverter> Converters { get; } = new();
+        public ConcurrentDictionary<Type, object> Editors { get; } = new();
+        public ConcurrentDictionary<Type, PropertyDescriptor[]> UnfilteredProperties { get; } = new();
+        public ConcurrentDictionary<Type, PropertyDescriptorCollection> UnfilteredPropertyCollections { get; } = new();
+        public ConcurrentDictionary<Type, PropertyDescriptorCollection> BrowsablePropertyCollections { get; } = new();
+        public ConcurrentDictionary<(Type TargetType, AttributeFilterKey Filter), PropertyDescriptorCollection> FilteredPropertyCollections { get; } = new();
+        public ConcurrentDictionary<Type, AttributeCollection> Attributes { get; } = new();
+    }
+
+    private sealed class RegistrationBatchScope(AssetMetadataRegistry owner) : IDisposable
+    {
+        private int disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) == 0)
+                owner.EndRegistrationBatch();
+        }
+    }
+
     public static AssetMetadataRegistry Default { get; } = new();
 
     private readonly ConcurrentDictionary<Type, TypeMetadataOverride> typeOverrides = new();
+    private readonly Action<Type> refreshType;
+    private readonly object batchLock = new();
+    private int activeBatchDepth;
+    private bool batchHasChanges;
+    private HashSet<Type> pendingRefreshTypes;
+    private ProviderCache providerCache;
     private long version;
 
+    public AssetMetadataRegistry()
+        : this(TypeDescriptor.Refresh)
+    {
+    }
+
+    internal AssetMetadataRegistry(Action<Type> refreshType)
+    {
+        this.refreshType = refreshType ?? TypeDescriptor.Refresh;
+    }
+
     internal long Version => Volatile.Read(ref version);
+
+    internal ProviderCache GetProviderCache()
+    {
+        long currentVersion = Version;
+        ProviderCache current = Volatile.Read(ref providerCache);
+        if (current != null && current.Version == currentVersion)
+            return current;
+
+        var updated = new ProviderCache(currentVersion);
+        ProviderCache previous = Interlocked.CompareExchange(ref providerCache, updated, current);
+        if (previous == current)
+            return updated;
+
+        return previous != null && previous.Version == currentVersion ? previous : updated;
+    }
+
+    internal IDisposable BeginRegistrationBatch()
+    {
+        lock (batchLock)
+        {
+            activeBatchDepth++;
+        }
+
+        return new RegistrationBatchScope(this);
+    }
+
+    private void EndRegistrationBatch()
+    {
+        bool shouldBumpVersion = false;
+        Type[] typesToRefresh = null;
+
+        lock (batchLock)
+        {
+            if (activeBatchDepth <= 0)
+                return;
+
+            activeBatchDepth--;
+            if (activeBatchDepth == 0)
+            {
+                shouldBumpVersion = batchHasChanges;
+                batchHasChanges = false;
+                if (pendingRefreshTypes != null && pendingRefreshTypes.Count > 0)
+                {
+                    typesToRefresh = new Type[pendingRefreshTypes.Count];
+                    pendingRefreshTypes.CopyTo(typesToRefresh);
+                    pendingRefreshTypes.Clear();
+                }
+            }
+        }
+
+        if (shouldBumpVersion)
+            Interlocked.Increment(ref version);
+
+        if (typesToRefresh != null)
+        {
+            for (int i = 0; i < typesToRefresh.Length; i++)
+                refreshType(typesToRefresh[i]);
+        }
+    }
+
+    internal void NotifyMetadataChanged(Type type)
+    {
+        bool deferred = false;
+        lock (batchLock)
+        {
+            if (activeBatchDepth > 0)
+            {
+                batchHasChanges = true;
+                if (type != null)
+                {
+                    pendingRefreshTypes ??= new HashSet<Type>();
+                    pendingRefreshTypes.Add(type);
+                }
+
+                deferred = true;
+            }
+        }
+
+        if (!deferred)
+        {
+            Interlocked.Increment(ref version);
+            if (type != null)
+                refreshType(type);
+        }
+    }
 
     public void RegisterType(Type type, Type typeConverterType = null, Type editorType = null, Type editorBaseType = null)
     {
         if (type == null)
             throw new ArgumentNullException(nameof(type));
 
-        var entry = typeOverrides.GetOrAdd(type, static _ => new TypeMetadataOverride());
-        if (typeConverterType != null)
-            entry.TypeConverterType = typeConverterType;
-        if (editorType != null)
-        {
-            entry.EditorType = editorType;
-            entry.EditorBaseType = editorBaseType ?? typeof(UITypeEditor);
-        }
+        typeOverrides.AddOrUpdate(
+            type,
+            _ => new TypeMetadataOverride(
+                typeConverterType,
+                editorType,
+                editorType != null ? (editorBaseType ?? typeof(UITypeEditor)) : typeof(UITypeEditor),
+                properties: null),
+            (_, existing) => new TypeMetadataOverride(
+                typeConverterType ?? existing.TypeConverterType,
+                editorType ?? existing.EditorType,
+                editorType != null ? (editorBaseType ?? typeof(UITypeEditor)) : existing.EditorBaseType,
+                existing.Properties));
 
-        Interlocked.Increment(ref version);
-        DynamicTypeDescriptor.ClearTypeMetadataCache();
-        EvilHopPhysicalTypeConverter.ClearCache();
-        AssetReferenceStateCache.ClearSegmentDescriptorCache();
-        TypeDescriptor.Refresh(type);
+        NotifyMetadataChanged(type);
     }
 
     public void RegisterProperty(Type type, string propertyName, PropertyMetadataOverride metadata)
@@ -70,11 +211,7 @@ public sealed class AssetMetadataRegistry
 
         var entry = typeOverrides.GetOrAdd(type, static _ => new TypeMetadataOverride());
         entry.Properties[propertyName] = metadata;
-        Interlocked.Increment(ref version);
-        DynamicTypeDescriptor.ClearTypeMetadataCache();
-        EvilHopPhysicalTypeConverter.ClearCache();
-        AssetReferenceStateCache.ClearSegmentDescriptorCache();
-        TypeDescriptor.Refresh(type);
+        NotifyMetadataChanged(type);
     }
 
     public bool TryGetTypeOverride(Type type, out TypeMetadataOverride typeOverride)

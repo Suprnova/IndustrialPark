@@ -155,30 +155,35 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
 
 public static class AssetMetadataRegistration
 {
-    private static int initialized;
+    private static readonly AssetMetadataBootstrapCoordinator bootstrapCoordinator = new();
     private static readonly ConcurrentDictionary<Type, byte> registeredProviderTypes = new();
 
     public static void EnsureRegistered()
     {
-        if (Interlocked.Exchange(ref initialized, 1) != 0)
-            return;
+        bootstrapCoordinator.EnsureInitialized(RegisterStartupDefaults);
+    }
 
-        RegisterDefaultMetadata(AssetMetadataRegistry.Default);
-        RegisterProviderForType(typeof(AssetID));
-        RegisterProviderForType(typeof(AssetId));
-        RegisterProviderForType(typeof(AssetColor));
-        RegisterProviderForType(typeof(Vector2));
-        RegisterProviderForType(typeof(Vector3));
-        RegisterProviderForType(typeof(Vector4));
-        RegisterProviderForType(typeof(Rgba));
-        RegisterProviderForType(typeof(Rgb));
-        RegisterProviderForType(typeof(GenericAssetDataContainer));
-        RegisterProviderForType(typeof(CutsceneDataData));
-        RegisterProviderForType(typeof(EvilAsset));
-        RegisterProviderForType(typeof(EvilBaseAsset));
-        RegisterProviderForType(typeof(EvilEntityAsset));
-        RegisterProviderForType(typeof(EvilHop.Assets.Physical.IParticleSystemAsset));
-        RegisterEvilHopCollectionAndPhysicalProviders();
+    private static void RegisterStartupDefaults()
+    {
+        using (AssetMetadataRegistry.Default.BeginRegistrationBatch())
+        {
+            RegisterDefaultMetadata(AssetMetadataRegistry.Default);
+            RegisterProviderForType(typeof(AssetID));
+            RegisterProviderForType(typeof(AssetId));
+            RegisterProviderForType(typeof(AssetColor));
+            RegisterProviderForType(typeof(Vector2));
+            RegisterProviderForType(typeof(Vector3));
+            RegisterProviderForType(typeof(Vector4));
+            RegisterProviderForType(typeof(Rgba));
+            RegisterProviderForType(typeof(Rgb));
+            RegisterProviderForType(typeof(GenericAssetDataContainer));
+            RegisterProviderForType(typeof(CutsceneDataData));
+            RegisterProviderForType(typeof(EvilAsset));
+            RegisterProviderForType(typeof(EvilBaseAsset));
+            RegisterProviderForType(typeof(EvilEntityAsset));
+            RegisterProviderForType(typeof(EvilHop.Assets.Physical.IParticleSystemAsset));
+            RegisterEvilHopCollectionAndPhysicalProviders();
+        }
     }
 
     private static void RegisterEvilHopCollectionAndPhysicalProviders()
@@ -208,6 +213,20 @@ public static class AssetMetadataRegistration
         }
     }
 
+    internal static bool IsProviderRegisteredForType(Type type) =>
+        type != null && registeredProviderTypes.ContainsKey(Nullable.GetUnderlyingType(type) ?? type);
+
+    private static bool HasRegisteredProviderInHierarchy(Type type)
+    {
+        for (Type current = type; current != null; current = current.BaseType)
+        {
+            if (registeredProviderTypes.ContainsKey(current))
+                return true;
+        }
+
+        return false;
+    }
+
     internal static void EnsureProviderRegisteredForEvilHopType(Type type)
     {
         if (type == null)
@@ -218,12 +237,16 @@ public static class AssetMetadataRegistration
         if (ns == null || (!ns.Equals("EvilHop", StringComparison.Ordinal) && !ns.StartsWith("EvilHop.", StringComparison.Ordinal)))
             return;
 
+        if (HasRegisteredProviderInHierarchy(unwrapped))
+            return;
+
         if (registeredProviderTypes.TryAdd(unwrapped, 0))
         {
             var existing = TypeDescriptor.GetProvider(unwrapped);
             if (existing is not AssetTypeDescriptionProvider)
             {
                 TypeDescriptor.AddProvider(new AssetTypeDescriptionProvider(existing, AssetMetadataRegistry.Default), unwrapped);
+                AssetMetadataRegistry.Default.NotifyMetadataChanged(unwrapped);
             }
         }
     }
@@ -235,15 +258,14 @@ public static class AssetMetadataRegistration
 
         if (registeredProviderTypes.TryAdd(type, 0))
         {
+            AssetMetadataRegistry targetRegistry = registry ?? AssetMetadataRegistry.Default;
             var existing = TypeDescriptor.GetProvider(type);
-            TypeDescriptor.AddProvider(new AssetTypeDescriptionProvider(existing, registry ?? AssetMetadataRegistry.Default), type);
-            DynamicTypeDescriptor.ClearTypeMetadataCache();
-            EvilHopPhysicalTypeConverter.ClearCache();
-            AssetReferenceStateCache.ClearSegmentDescriptorCache();
+            TypeDescriptor.AddProvider(new AssetTypeDescriptionProvider(existing, targetRegistry), type);
+            targetRegistry.NotifyMetadataChanged(type);
         }
     }
 
-    private static void RegisterDefaultMetadata(AssetMetadataRegistry registry)
+    internal static void RegisterDefaultMetadata(AssetMetadataRegistry registry)
     {
         // Core ID, Vector & Color types mapped to converters & editors in the UI descriptor layer
         registry.RegisterType(typeof(AssetID), typeof(HexUIntTypeConverter), typeof(AssetIDEditor), typeof(UITypeEditor));
