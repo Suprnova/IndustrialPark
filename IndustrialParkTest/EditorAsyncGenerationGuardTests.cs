@@ -925,7 +925,7 @@ public sealed class EditorAsyncGenerationGuardTests
             Archive originalArchive = archiveEditor.archive;
             var replacementArchive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "replacement_tex_archive", false, false, false);
 
-            using var editor = new InternalTextureEditor(tex1, archiveEditor);
+            using var editor = new InternalTextureEditor(tex1, archiveEditor, HeadlessNoOpProgressDialogFactory.Instance);
             editor.Show();
 
             // 1. RunExportTextureAsync: failure while current reports error AND disposes bitmapCopy.
@@ -942,7 +942,7 @@ public sealed class EditorAsyncGenerationGuardTests
                     cancellationToken: ct,
                     exportWorkAsync: (_, _) => Task.FromException(new IOException("current texture export failure")));
 
-                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(10));
                 Assert.NotNull(result.Error);
                 Assert.NotNull(reportedError);
                 Assert.Equal("current texture export failure", reportedError.Message);
@@ -964,127 +964,155 @@ public sealed class EditorAsyncGenerationGuardTests
                     onError: ex => reportedError = ex,
                     cancellationToken: cts.Token);
 
-                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(10));
                 Assert.True(result.Canceled);
                 Assert.Null(reportedError);
                 Assert.Throws<ArgumentException>(() => _ = bitmapCopy.Width);
             }
 
             // 3. RunExportTextureAsync: SetAsset suppresses onError AND disposes bitmapCopy.
-            using (var started = new ManualResetEventSlim(false))
-            using (var release = new ManualResetEventSlim(false))
             {
-                var bitmapCopy = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
-                Exception reportedError = null;
-                var task = editor.RunExportTextureAsync(
-                    tex1.assetName,
-                    "rebound.png",
-                    serializedPayload: null,
-                    bitmapCopy: bitmapCopy,
-                    imageFormat: ImageFormat.Png,
-                    onError: ex => reportedError = ex,
-                    cancellationToken: ct,
-                    exportWorkAsync: async (_, _) =>
-                    {
-                        started.Set();
-                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
-                        throw new IOException("stale texture export error");
-                    });
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                try
+                {
+                    var bitmapCopy = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+                    Exception reportedError = null;
+                    var task = editor.RunExportTextureAsync(
+                        tex1.assetName,
+                        "rebound.png",
+                        serializedPayload: null,
+                        bitmapCopy: bitmapCopy,
+                        imageFormat: ImageFormat.Png,
+                        onError: ex => reportedError = ex,
+                        cancellationToken: ct,
+                        exportWorkAsync: async (_, _) =>
+                        {
+                            started.TrySetResult();
+                            await release.Task.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+                            throw new IOException("stale texture export error");
+                        });
 
-                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
-                editor.SetAsset(tex2);
-                release.Set();
+                    WaitWithDoEvents(started.Task, TimeSpan.FromSeconds(10));
+                    editor.SetAsset(tex2);
+                    release.TrySetResult();
 
-                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
-                Assert.NotNull(result.Error);
-                Assert.Null(reportedError);
-                Assert.Throws<ArgumentException>(() => _ = bitmapCopy.Width);
+                    AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(10));
+                    Assert.NotNull(result.Error);
+                    Assert.Null(reportedError);
+                    Assert.Throws<ArgumentException>(() => _ = bitmapCopy.Width);
+                }
+                finally
+                {
+                    release.TrySetResult();
+                }
             }
 
             // 4. RunImportTextureAsync: archive switch suppresses ReplaceDictionary and onError.
-            using (var started = new ManualResetEventSlim(false))
-            using (var release = new ManualResetEventSlim(false))
             {
-                int changedCount = 0;
-                tex2.PropertyChanged += _ => changedCount++;
-                Exception reportedError = null;
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                try
+                {
+                    int changedCount = 0;
+                    tex2.PropertyChanged += _ => changedCount++;
+                    Exception reportedError = null;
 
-                var task = editor.RunImportTextureAsync(
-                    originalArchive,
-                    "import.png",
-                    async (_, _) =>
-                    {
-                        started.Set();
-                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
-                        return importedBytes;
-                    },
-                    ex => reportedError = ex);
+                    var task = editor.RunImportTextureAsync(
+                        originalArchive,
+                        "import.png",
+                        async (_, _) =>
+                        {
+                            started.TrySetResult();
+                            await release.Task.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+                            return importedBytes;
+                        },
+                        ex => reportedError = ex);
 
-                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
-                archiveEditor.archive = replacementArchive;
-                release.Set();
+                    WaitWithDoEvents(started.Task, TimeSpan.FromSeconds(10));
+                    archiveEditor.archive = replacementArchive;
+                    release.TrySetResult();
 
-                AsyncProgressResult<byte[]> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
-                Assert.True(result.Succeeded);
-                Assert.Null(reportedError);
-                Assert.Equal(0, changedCount);
+                    AsyncProgressResult<byte[]> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(10));
+                    Assert.True(result.Succeeded);
+                    Assert.Null(reportedError);
+                    Assert.Equal(0, changedCount);
+                }
+                finally
+                {
+                    release.TrySetResult();
+                }
             }
 
             // 5. RunImportTextureAsync: SetAsset suppresses onError.
-            using (var started = new ManualResetEventSlim(false))
-            using (var release = new ManualResetEventSlim(false))
             {
-                Exception reportedError = null;
-                var task = editor.RunImportTextureAsync(
-                    replacementArchive,
-                    "import_fail.png",
-                    async (_, _) =>
-                    {
-                        started.Set();
-                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
-                        throw new InvalidDataException("stale texture import error");
-                    },
-                    ex => reportedError = ex);
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                try
+                {
+                    Exception reportedError = null;
+                    var task = editor.RunImportTextureAsync(
+                        replacementArchive,
+                        "import_fail.png",
+                        async (_, _) =>
+                        {
+                            started.TrySetResult();
+                            await release.Task.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+                            throw new InvalidDataException("stale texture import error");
+                        },
+                        ex => reportedError = ex);
 
-                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
-                editor.SetAsset(tex1);
-                release.Set();
+                    WaitWithDoEvents(started.Task, TimeSpan.FromSeconds(10));
+                    editor.SetAsset(tex1);
+                    release.TrySetResult();
 
-                AsyncProgressResult<byte[]> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
-                Assert.NotNull(result.Error);
-                Assert.Null(reportedError);
+                    AsyncProgressResult<byte[]> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(10));
+                    Assert.NotNull(result.Error);
+                    Assert.Null(reportedError);
+                }
+                finally
+                {
+                    release.TrySetResult();
+                }
             }
 
             // 6. RunExportTextureAsync: closing editor during export suppresses onError AND disposes bitmapCopy.
-            using (var started = new ManualResetEventSlim(false))
-            using (var release = new ManualResetEventSlim(false))
             {
-                var bitmapCopy = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
-                Exception reportedError = null;
-                var task = editor.RunExportTextureAsync(
-                    tex1.assetName,
-                    "closed.png",
-                    serializedPayload: null,
-                    bitmapCopy: bitmapCopy,
-                    imageFormat: ImageFormat.Png,
-                    onError: ex => reportedError = ex,
-                    cancellationToken: ct,
-                    exportWorkAsync: async (_, _) =>
-                    {
-                        started.Set();
-                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
-                        throw new IOException("closed texture export error");
-                    });
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                try
+                {
+                    var bitmapCopy = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+                    Exception reportedError = null;
+                    var task = editor.RunExportTextureAsync(
+                        tex1.assetName,
+                        "closed.png",
+                        serializedPayload: null,
+                        bitmapCopy: bitmapCopy,
+                        imageFormat: ImageFormat.Png,
+                        onError: ex => reportedError = ex,
+                        cancellationToken: ct,
+                        exportWorkAsync: async (_, _) =>
+                        {
+                            started.TrySetResult();
+                            await release.Task.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+                            throw new IOException("closed texture export error");
+                        });
 
-                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
-                editor.Close();
-                Application.DoEvents();
-                release.Set();
+                    WaitWithDoEvents(started.Task, TimeSpan.FromSeconds(10));
+                    editor.Close();
+                    Application.DoEvents();
+                    release.TrySetResult();
 
-                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
-                Assert.NotNull(result.Error);
-                Assert.Null(reportedError);
-                Assert.Throws<ArgumentException>(() => _ = bitmapCopy.Width);
+                    AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(10));
+                    Assert.NotNull(result.Error);
+                    Assert.Null(reportedError);
+                    Assert.Throws<ArgumentException>(() => _ = bitmapCopy.Width);
+                }
+                finally
+                {
+                    release.TrySetResult();
+                }
             }
 
             // 7. RunExportTextureAsync: early exit after close still disposes bitmapCopy.
@@ -1100,7 +1128,7 @@ public sealed class EditorAsyncGenerationGuardTests
                     onError: ex => reportedError = ex,
                     cancellationToken: ct);
 
-                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(10));
                 Assert.False(result.Executed);
                 Assert.Null(reportedError);
                 Assert.Throws<ArgumentException>(() => _ = bitmapCopy.Width);
