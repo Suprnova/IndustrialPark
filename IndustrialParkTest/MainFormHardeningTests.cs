@@ -1,9 +1,11 @@
 using DiscordRPC;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
+using IndustrialPark.Assets;
 using IndustrialPark.Undo;
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
@@ -212,6 +214,295 @@ public class MainFormHardeningTests
         });
     }
 
+    [Fact]
+    public void MainForm_DockWidthSeeding_PreservesLoadedWidthsAcrossCollapsedPanelsAndUpdatesOnSplitterMove()
+    {
+        RunOnSta(() =>
+        {
+            var mainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+            mainForm.SetDockLeftSizeInit(240);
+            mainForm.SetDockRightSizeInit(310);
+
+            Assert.Equal(240, GetPrivateField<int>(mainForm, "dockLeftSizeInit"));
+            Assert.Equal(240, GetPrivateField<int>(mainForm, "dockLeftSizeSave"));
+            Assert.Equal(310, GetPrivateField<int>(mainForm, "dockRightSizeInit"));
+            Assert.Equal(310, GetPrivateField<int>(mainForm, "dockRightSizeSave"));
+
+            mainForm.SetDockLeftSizeInit(-25);
+            mainForm.SetDockRightSizeInit(-80);
+            Assert.Equal(0, GetPrivateField<int>(mainForm, "dockLeftSizeInit"));
+            Assert.Equal(0, GetPrivateField<int>(mainForm, "dockLeftSizeSave"));
+            Assert.Equal(0, GetPrivateField<int>(mainForm, "dockRightSizeInit"));
+            Assert.Equal(0, GetPrivateField<int>(mainForm, "dockRightSizeSave"));
+
+            mainForm.SetDockLeftSizeInit(240);
+            mainForm.SetDockRightSizeInit(310);
+
+            using var hostForm = new Form { Size = new Size(1000, 600) };
+            using var splitContainer1 = new SplitContainer { Dock = DockStyle.Fill, Size = new Size(1000, 600) };
+            using var splitContainer2 = new SplitContainer { Dock = DockStyle.Fill, Size = new Size(800, 600) };
+            splitContainer1.Panel2.Controls.Add(splitContainer2);
+            hostForm.Controls.Add(splitContainer1);
+
+            SetPrivateField(mainForm, "splitContainer1", splitContainer1);
+            SetPrivateField(mainForm, "splitContainer2", splitContainer2);
+
+            splitContainer1.Panel1Collapsed = true;
+            splitContainer2.Panel2Collapsed = true;
+            hostForm.Show();
+
+            // Collapsed panels must not overwrite seeded dock widths with 0.
+            mainForm.SaveDockPanelDistances(splitContainer1, new SplitterEventArgs(0, 0, 0, 0));
+            Assert.Equal(240, GetPrivateField<int>(mainForm, "dockLeftSizeSave"));
+            Assert.Equal(310, GetPrivateField<int>(mainForm, "dockRightSizeSave"));
+
+            // Expanding panels and moving splitters updates the saved widths.
+            splitContainer1.Panel1Collapsed = false;
+            splitContainer2.Panel2Collapsed = false;
+            splitContainer1.SplitterDistance = 260;
+            splitContainer2.SplitterDistance = 420;
+            hostForm.PerformLayout();
+
+            int expectedLeft = splitContainer1.SplitterDistance;
+            int expectedRight = splitContainer2.Panel2.Width;
+            Assert.True(expectedLeft > 0);
+            Assert.True(expectedRight > 0);
+
+            mainForm.SaveDockPanelDistances(splitContainer1, new SplitterEventArgs(0, 0, 0, 0));
+            Assert.Equal(expectedLeft, GetPrivateField<int>(mainForm, "dockLeftSizeSave"));
+            Assert.Equal(expectedRight, GetPrivateField<int>(mainForm, "dockRightSizeSave"));
+        });
+    }
+
+    [Fact]
+    public void MainForm_InitAdvancedDocking_ClearsTabDragStateOnMouseUpCaptureLossAndNonLeftMove()
+    {
+        RunOnSta(() =>
+        {
+            using var hostForm = new Form { Size = new Size(800, 600) };
+            using var splitContainer1 = new SplitContainer();
+            using var splitContainer2 = new SplitContainer();
+            using var tabControlRight = new TabControl { Dock = DockStyle.Fill };
+            using var renderPanel = new Panel();
+
+            hostForm.Controls.Add(tabControlRight);
+            hostForm.Show();
+
+            var mainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+            SetPrivateField(mainForm, "splitContainer1", splitContainer1);
+            SetPrivateField(mainForm, "splitContainer2", splitContainer2);
+            SetPrivateField(mainForm, "tabControlRight", tabControlRight);
+            SetPrivateField(mainForm, "renderPanel", renderPanel);
+
+            mainForm.InitAdvancedDocking();
+
+            MethodInfo onMouseDown = typeof(Control).GetMethod("OnMouseDown", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            MethodInfo onMouseUp = typeof(Control).GetMethod("OnMouseUp", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            MethodInfo onMouseCaptureChanged = typeof(Control).GetMethod("OnMouseCaptureChanged", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            MethodInfo onMouseMove = typeof(Control).GetMethod("OnMouseMove", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+            // MouseUp clears active drag state.
+            onMouseDown.Invoke(tabControlRight, [new MouseEventArgs(MouseButtons.Left, 1, 12, 14, 0)]);
+            Assert.True(GetPrivateField<bool>(mainForm, "isDraggingTab"));
+            Assert.Equal(new Point(12, 14), GetPrivateField<Point>(mainForm, "dragStartPoint"));
+            Assert.NotEqual(Rectangle.Empty, GetPrivateField<Rectangle>(mainForm, "initialDragRectangle"));
+
+            onMouseUp.Invoke(tabControlRight, [new MouseEventArgs(MouseButtons.Left, 1, 12, 14, 0)]);
+            Assert.False(GetPrivateField<bool>(mainForm, "isDraggingTab"));
+            Assert.Equal(Point.Empty, GetPrivateField<Point>(mainForm, "dragStartPoint"));
+            Assert.Equal(Rectangle.Empty, GetPrivateField<Rectangle>(mainForm, "initialDragRectangle"));
+
+            // MouseCaptureChanged clears active drag state.
+            onMouseDown.Invoke(tabControlRight, [new MouseEventArgs(MouseButtons.Left, 1, 16, 18, 0)]);
+            Assert.True(GetPrivateField<bool>(mainForm, "isDraggingTab"));
+
+            onMouseCaptureChanged.Invoke(tabControlRight, [EventArgs.Empty]);
+            Assert.False(GetPrivateField<bool>(mainForm, "isDraggingTab"));
+            Assert.Equal(Point.Empty, GetPrivateField<Point>(mainForm, "dragStartPoint"));
+            Assert.Equal(Rectangle.Empty, GetPrivateField<Rectangle>(mainForm, "initialDragRectangle"));
+
+            // Non-left MouseMove clears stale drag state.
+            onMouseDown.Invoke(tabControlRight, [new MouseEventArgs(MouseButtons.Left, 1, 20, 22, 0)]);
+            Assert.True(GetPrivateField<bool>(mainForm, "isDraggingTab"));
+
+            onMouseMove.Invoke(tabControlRight, [new MouseEventArgs(MouseButtons.None, 0, 25, 25, 0)]);
+            Assert.False(GetPrivateField<bool>(mainForm, "isDraggingTab"));
+            Assert.Equal(Point.Empty, GetPrivateField<Point>(mainForm, "dragStartPoint"));
+            Assert.Equal(Rectangle.Empty, GetPrivateField<Rectangle>(mainForm, "initialDragRectangle"));
+        });
+    }
+
+    [Fact]
+    public void MainForm_TryGetDockedEditor_AndUndockEditor_NoOpSafelyOnInvalidTabs()
+    {
+        RunOnSta(() =>
+        {
+            Assert.False(MainForm.TryGetDockedEditor(null, 0, out _, out _));
+
+            var mainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+            mainForm.UndockEditor(0); // null tabControlRight must no-op
+
+            using var hostForm = new Form { Size = new Size(600, 300) };
+            using var tabControl = new TabControl { Dock = DockStyle.Fill };
+            hostForm.Controls.Add(tabControl);
+
+            var emptyPage = new TabPage("Empty");
+            var nonEditorPage = new TabPage("NonEditor");
+            nonEditorPage.Controls.Add(new Panel());
+
+            var disposedEditor = new TestDockedInternalEditor(new AssetTEXT("disposed_dock_test")) { TopLevel = false };
+            var disposedPage = new TabPage("DisposedEditor");
+            disposedPage.Controls.Add(disposedEditor);
+
+            var liveEditor = new TestDockedInternalEditor(new AssetTEXT("live_dock_test")) { TopLevel = false };
+            var livePage = new TabPage("LiveEditor");
+            livePage.Controls.Add(liveEditor);
+
+            tabControl.TabPages.Add(emptyPage);
+            tabControl.TabPages.Add(nonEditorPage);
+            tabControl.TabPages.Add(disposedPage);
+            tabControl.TabPages.Add(livePage);
+
+            try
+            {
+                disposedEditor.Dispose();
+
+                Assert.False(MainForm.TryGetDockedEditor(tabControl, -1, out _, out _));
+                Assert.False(MainForm.TryGetDockedEditor(tabControl, tabControl.TabPages.Count, out _, out _));
+                Assert.False(MainForm.TryGetDockedEditor(tabControl, 0, out _, out _));
+                Assert.False(MainForm.TryGetDockedEditor(tabControl, 1, out _, out _));
+                Assert.False(MainForm.TryGetDockedEditor(tabControl, 2, out _, out _));
+
+                Assert.True(MainForm.TryGetDockedEditor(tabControl, 3, out TabPage resolvedPage, out InternalEditor resolvedEditor));
+                Assert.Same(livePage, resolvedPage);
+                Assert.Same(liveEditor, resolvedEditor);
+
+                SetPrivateField(mainForm, "tabControlRight", tabControl);
+                mainForm.UndockEditor(-1);
+                mainForm.UndockEditor(99);
+                mainForm.UndockEditor(0);
+                mainForm.UndockEditor(1);
+                mainForm.UndockEditor(2);
+                Assert.Equal(4, tabControl.TabPages.Count);
+
+                tabControl.Dispose();
+                Assert.False(MainForm.TryGetDockedEditor(tabControl, 3, out _, out _));
+                mainForm.UndockEditor(3);
+            }
+            finally
+            {
+                if (!disposedEditor.IsDisposed)
+                    disposedEditor.Dispose();
+                if (!liveEditor.IsDisposed)
+                    liveEditor.Dispose();
+            }
+        });
+    }
+
+    [Fact]
+    public void MainForm_TabControlMiddleClick_NoOpsOnInvalidTabsAndClosesLiveEditorRespectingCancellation()
+    {
+        RunOnSta(() =>
+        {
+            using var hostForm = new Form { Size = new Size(600, 300) };
+            using var tabControl = new TabControl { Dock = DockStyle.Fill };
+            hostForm.Controls.Add(tabControl);
+
+            var emptyPage = new TabPage("Empty");
+            var nonEditorPage = new TabPage("NonEditor");
+            nonEditorPage.Controls.Add(new Panel());
+
+            var disposedEditor = new TestDockedInternalEditor(new AssetTEXT("disposed_click_test")) { TopLevel = false };
+            var disposedPage = new TabPage("DisposedEditor");
+            disposedPage.Controls.Add(disposedEditor);
+
+            var liveEditor = new TestDockedInternalEditor(new AssetTEXT("live_click_test"))
+            {
+                TopLevel = false,
+                CancelClose = true,
+            };
+            var livePage = new TabPage("LiveEditor");
+            livePage.Controls.Add(liveEditor);
+
+            tabControl.TabPages.Add(emptyPage);
+            tabControl.TabPages.Add(nonEditorPage);
+            tabControl.TabPages.Add(disposedPage);
+            tabControl.TabPages.Add(livePage);
+
+            var mainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+            MethodInfo mouseClick = typeof(MainForm).GetMethod("tabControl1_MouseClick", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+            try
+            {
+                tabControl.SelectedTab = livePage;
+                hostForm.Show();
+                liveEditor.Show();
+                Assert.True(liveEditor.IsHandleCreated);
+                disposedEditor.Dispose();
+
+                // Non-TabControl sender must no-op cleanly.
+                using var nonTabControl = new Panel();
+                mouseClick.Invoke(mainForm, [nonTabControl, new MouseEventArgs(MouseButtons.Middle, 1, 5, 5, 0)]);
+
+                // Empty, non-editor, and disposed-editor tabs must no-op cleanly.
+                for (int i = 0; i < 3; i++)
+                {
+                    Rectangle rect = tabControl.GetTabRect(i);
+                    Point center = new Point(rect.Left + (rect.Width / 2), rect.Top + (rect.Height / 2));
+                    mouseClick.Invoke(mainForm, [tabControl, new MouseEventArgs(MouseButtons.Middle, 1, center.X, center.Y, 0)]);
+                }
+
+                // Live editor middle-click calls Close() and preserves user-initiated FormClosing cancellation.
+                Rectangle liveRect = tabControl.GetTabRect(3);
+                Point liveCenter = new Point(liveRect.Left + (liveRect.Width / 2), liveRect.Top + (liveRect.Height / 2));
+                mouseClick.Invoke(mainForm, [tabControl, new MouseEventArgs(MouseButtons.Middle, 1, liveCenter.X, liveCenter.Y, 0)]);
+
+                Assert.Equal(1, liveEditor.CloseAttempts);
+                Assert.False(liveEditor.IsDisposed);
+
+                // Allowing close succeeds cleanly.
+                liveEditor.CancelClose = false;
+                mouseClick.Invoke(mainForm, [tabControl, new MouseEventArgs(MouseButtons.Middle, 1, liveCenter.X, liveCenter.Y, 0)]);
+
+                Assert.Equal(2, liveEditor.CloseAttempts);
+                Assert.True(liveEditor.IsDisposed);
+
+                // Disposed TabControl sender must no-op cleanly.
+                tabControl.Dispose();
+                mouseClick.Invoke(mainForm, [tabControl, new MouseEventArgs(MouseButtons.Middle, 1, liveCenter.X, liveCenter.Y, 0)]);
+            }
+            finally
+            {
+                if (!disposedEditor.IsDisposed)
+                    disposedEditor.Dispose();
+                if (!liveEditor.IsDisposed)
+                    liveEditor.Dispose();
+            }
+        });
+    }
+
+    private sealed class TestDockedInternalEditor : InternalEditor
+    {
+        public bool CancelClose;
+        public int CloseAttempts;
+
+        public TestDockedInternalEditor(Asset asset) : base(asset, archiveEditor: null)
+        {
+            FormClosing += (_, e) =>
+            {
+                CloseAttempts++;
+                if (CancelClose)
+                    e.Cancel = true;
+            };
+        }
+    }
+
+    private static T GetPrivateField<T>(object instance, string fieldName) =>
+        (T)instance.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(instance)!;
+
+    private static void SetPrivateField(object instance, string fieldName, object value) =>
+        instance.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(instance, value);
+
     private static void RunOnSta(Action action)
     {
         Exception captured = null;
@@ -225,7 +516,10 @@ public class MainFormHardeningTests
             {
                 captured = ex;
             }
-        });
+        })
+        {
+            IsBackground = true,
+        };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         thread.Join();

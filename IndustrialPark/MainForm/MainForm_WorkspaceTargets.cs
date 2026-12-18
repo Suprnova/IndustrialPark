@@ -13,6 +13,8 @@ namespace IndustrialPark;
 
 public partial class MainForm
 {
+    internal ISettingsWorkspaceTarget CreateSettingsWorkspaceTarget() => new MainFormSettingsWorkspaceTarget(this);
+
     private sealed class MainFormSettingsWorkspaceTarget(MainForm form) : ISettingsWorkspaceTarget
     {
         public bool ShowAboutOnStartup => Program.AboutBox.ShowOnStartup;
@@ -258,8 +260,8 @@ public partial class MainForm
             set => form.renderer.colors = value;
         }
 
-        public int DockLeftSizeInit { set => form.dockLeftSizeInit = value; }
-        public int DockRightSizeInit { set => form.dockRightSizeInit = value; }
+        public int DockLeftSizeInit { set => form.SetDockLeftSizeInit(value); }
+        public int DockRightSizeInit { set => form.SetDockRightSizeInit(value); }
         public int DockLeftSizeSave => form.dockLeftSizeSave;
         public int DockRightSizeSave => form.dockRightSizeSave;
 

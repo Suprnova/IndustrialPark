@@ -44,6 +44,8 @@ public partial class MainForm
         tabControlRight.Padding = new Point(15, 4);
         tabControlRight.MouseDown += tabControl1_MouseDown;
         tabControlRight.MouseMove += tabControl1_MouseMove;
+        tabControlRight.MouseUp += tabControl1_MouseUp;
+        tabControlRight.MouseCaptureChanged += tabControl1_MouseCaptureChanged;
 
         this.LocationChanged += (_, _) => UpdateInitialDockingArea();
         this.SizeChanged += (_, _) => UpdateInitialDockingArea();
@@ -69,32 +71,90 @@ public partial class MainForm
         imaginaryDockingZone = new Rectangle(bounds.Right - width, bounds.Top, width, bounds.Height);
     }
 
-    private void SaveDockPanelDistances(object sender, SplitterEventArgs e)
+    internal void SetDockLeftSizeInit(int size)
     {
-        if (!splitContainer1.Panel1Collapsed && !splitContainer1.Panel2Collapsed)
+        int clamped = Math.Max(0, size);
+        dockLeftSizeInit = clamped;
+        dockLeftSizeSave = clamped;
+    }
+
+    internal void SetDockRightSizeInit(int size)
+    {
+        int clamped = Math.Max(0, size);
+        dockRightSizeInit = clamped;
+        dockRightSizeSave = clamped;
+    }
+
+    internal void SaveDockPanelDistances(object sender, SplitterEventArgs e)
+    {
+        if (splitContainer1 != null && !splitContainer1.IsDisposed &&
+            !splitContainer1.Panel1Collapsed && !splitContainer1.Panel2Collapsed &&
+            splitContainer1.SplitterDistance > 0)
+        {
             dockLeftSizeSave = splitContainer1.SplitterDistance;
-        if (!splitContainer2.Panel1Collapsed && !splitContainer2.Panel2Collapsed)
+        }
+
+        if (splitContainer2 != null && !splitContainer2.IsDisposed &&
+            !splitContainer2.Panel1Collapsed && !splitContainer2.Panel2Collapsed &&
+            splitContainer2.Panel2.Width > 0)
+        {
             dockRightSizeSave = splitContainer2.Panel2.Width;
+        }
+    }
+
+    internal void ResetTabDragState()
+    {
+        isDraggingTab = false;
+        dragStartPoint = Point.Empty;
+        initialDragRectangle = Rectangle.Empty;
+    }
+
+    internal static bool TryGetDockedEditor(TabControl tabControl, int index, out TabPage page, out InternalEditor editor)
+    {
+        page = null;
+        editor = null;
+
+        if (tabControl == null || tabControl.IsDisposed)
+            return false;
+
+        if (index < 0 || index >= tabControl.TabPages.Count)
+            return false;
+
+        TabPage candidatePage = tabControl.TabPages[index];
+        if (candidatePage == null || candidatePage.IsDisposed || candidatePage.Controls.Count == 0)
+            return false;
+
+        if (candidatePage.Controls[0] is not InternalEditor candidateEditor ||
+            candidateEditor.IsDisposed ||
+            candidateEditor.Disposing)
+        {
+            return false;
+        }
+
+        page = candidatePage;
+        editor = candidateEditor;
+        return true;
     }
 
     private void tabControl1_MouseClick(object sender, MouseEventArgs e)
     {
-        if (e.Button == MouseButtons.Middle)
+        if (e == null || e.Button != MouseButtons.Middle || sender is not TabControl tc || tc.IsDisposed)
+            return;
+
+        for (int i = 0; i < tc.TabCount; i++)
         {
-            TabControl tc = (TabControl)sender;
-            for (int i = 0; i < tc.TabCount; i++)
-                if (tc.GetTabRect(i).Contains(e.Location))
-                {
-                    InternalEditor editor = (InternalEditor)tc.TabPages[i].Controls[0];
+            if (tc.GetTabRect(i).Contains(e.Location))
+            {
+                if (TryGetDockedEditor(tc, i, out _, out InternalEditor editor))
                     editor.Close();
-                    return;
-                }
+                return;
+            }
         }
     }
 
     private void tabControl1_MouseDown(object sender, MouseEventArgs e)
     {
-        if (e.Button == MouseButtons.Left)
+        if (e != null && e.Button == MouseButtons.Left && tabControlRight != null && !tabControlRight.IsDisposed)
         {
             dragStartPoint = e.Location;
             isDraggingTab = true;
@@ -102,18 +162,35 @@ public partial class MainForm
         }
     }
 
+    private void tabControl1_MouseUp(object sender, MouseEventArgs e)
+    {
+        ResetTabDragState();
+    }
+
+    private void tabControl1_MouseCaptureChanged(object sender, EventArgs e)
+    {
+        ResetTabDragState();
+    }
+
     private void tabControl1_MouseMove(object sender, MouseEventArgs e)
     {
-        if (!isDraggingTab || e.Button != MouseButtons.Left)
+        if (!isDraggingTab)
             return;
+
+        if (e == null || e.Button != MouseButtons.Left || tabControlRight == null || tabControlRight.IsDisposed)
+        {
+            ResetTabDragState();
+            return;
+        }
 
         if (!initialDragRectangle.Contains(Cursor.Position))
         {
-            isDraggingTab = false;
+            Point startPoint = dragStartPoint;
+            ResetTabDragState();
 
             for (int i = 0; i < tabControlRight.TabCount; i++)
             {
-                if (tabControlRight.GetTabRect(i).Contains(dragStartPoint))
+                if (tabControlRight.GetTabRect(i).Contains(startPoint))
                 {
                     UndockEditor(i);
                     break;
@@ -279,8 +356,8 @@ public partial class MainForm
 
     public void UndockEditor(int index)
     {
-        TabPage page = tabControlRight.TabPages[index];
-        InternalEditor editor = (InternalEditor)page.Controls[0];
+        if (!TryGetDockedEditor(tabControlRight, index, out TabPage page, out InternalEditor editor))
+            return;
 
         page.Controls.Remove(editor);
         tabControlRight.TabPages.RemoveAt(index);
