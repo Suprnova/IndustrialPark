@@ -42,23 +42,6 @@ public class LegacyCodecEvilHopParityTests
         }
     }
 
-    public static IEnumerable<object[]> CsnmGamesAndPlatforms()
-    {
-        foreach (var game in new[]
-        {
-            GameVersion.N100F,
-            GameVersion.BFBB,
-            GameVersion.Incredibles,
-            GameVersion.TSSM,
-            GameVersion.ROTU,
-            GameVersion.Ratatouille
-        })
-        {
-            foreach (var platform in BothEndianPlatforms)
-                yield return [game, platform];
-        }
-    }
-
     public static IEnumerable<object[]> ParsGamesAndPlatforms()
     {
         foreach (var game in new[]
@@ -344,61 +327,6 @@ public class LegacyCodecEvilHopParityTests
     }
 
     [Theory]
-    [MemberData(nameof(CsnmGamesAndPlatforms))]
-    public void AssetCSNM_SubtitlesLayoutAndVisibility_MatchesGameVersion(GameVersion game, Platform platform)
-    {
-        bool expectSubtitles = game is GameVersion.Incredibles or GameVersion.TSSM or GameVersion.Ratatouille;
-        int expectedBodyBeforeLinks = expectSubtitles ? 204 : 200;
-        Endianness endianness = platform.Endianness();
-
-        // Build a valid CSNM payload with 1 link via EndianBinaryWriter.
-        byte[] initialBytes;
-        uint assetId = BKDRHash.Calculate($"TEST_CSNM_{game}_{platform}");
-        using (var writer = new EndianBinaryWriter(endianness))
-        {
-            writer.Write(assetId);
-            writer.Write((byte)BaseAssetType.CutsceneMgr);
-            writer.Write((byte)1); // 1 link
-            writer.Write((ushort)0x001D);
-            writer.Write(0xAABBCCDDu); // Cutscene
-            writer.Write(0x00000003u); // Flags
-            writer.Write(2.5f);        // InterpSpeed
-            if (expectSubtitles)
-                writer.Write(0x12345678u); // Subtitles
-            for (int i = 0; i < 15; i++) writer.Write(1.0f + i); // StartTime1..15
-            for (int i = 0; i < 15; i++) writer.Write(2.0f + i); // EndTime1..15
-            for (int i = 0; i < 15; i++) writer.Write(0x1000u + (uint)i); // Emitter1..15
-            CreateIpLink(game, 1, 2, 0x11223344u, 7u, 1.5f).Serialize(LinkType.Normal, writer);
-            initialBytes = writer.ToArray();
-        }
-
-        Assert.Equal(expectedBodyBeforeLinks + IpLink.sizeOfStruct, initialBytes.Length);
-
-        AssetRecord record = CreateRecord($"TEST_CSNM_{game}_{platform}", assetId, AssetType.CutsceneManager, initialBytes, game, platform);
-        var parsed = Assert.IsType<AssetCSNM>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
-        Assert.Equal(ErrorReason.NoError, error.reason);
-        Assert.Equal(0xAABBCCDDu, (uint)parsed.Cutscene);
-        Assert.Equal(2.5f, (float)parsed.InterpSpeed);
-        if (expectSubtitles)
-            Assert.Equal(0x12345678u, (uint)parsed.Subtitles);
-        Assert.Single(parsed.Links);
-
-        byte[] reserialized = parsed.Serialize(endianness);
-        Assert.Equal(initialBytes, reserialized);
-
-        var descriptor = DynamicTypeDescriptor.Create(parsed);
-        bool hasSubtitlesProp = descriptor.Properties["Subtitles"] != null;
-        Assert.Equal(expectSubtitles, hasSubtitlesProp);
-
-        if (AssetSupport.Of(AssetType.CutsceneManager, game) == SupportState.Typed)
-        {
-            byte[] reloadedBytes = ReloadThroughEvilHopAndVerifyZeroDiagnostics(
-                record.AssetName, assetId, AssetType.CutsceneManager, reserialized, game, platform);
-            Assert.Equal(reserialized, reloadedBytes);
-        }
-    }
-
-    [Theory]
     [MemberData(nameof(ParsGamesAndPlatforms))]
     public void AssetPARS_ParFlagsLayoutAndVisibility_MatchesGameVersion(GameVersion game, Platform platform)
     {
@@ -511,102 +439,5 @@ public class LegacyCodecEvilHopParityTests
                 record.AssetName, assetId, AssetType.ParticleSystem, reserialized, game, platform);
             Assert.Equal(reserialized, reloadedBytes);
         }
-    }
-
-    [Theory]
-    [MemberData(nameof(BothPlatforms))]
-    public void AssetDTRK_EmptyAndPopulatedTables_WithAndWithoutLinks_AndEvilHopParity(Platform platform)
-    {
-        const GameVersion game = GameVersion.Incredibles;
-        Endianness endianness = platform.Endianness();
-
-        // 1. Bidirectional EvilHop parity with populated vertices, triangles, and portals.
-        var evilDtrk = new DashTrackAsset
-        {
-            Name = $"TEST_DTRK_POP_{platform}",
-            IsEnabled = true,
-            VisibleDuringCutscenes = true,
-            ReceivesShadows = true,
-            LandableStart = 1,
-            LeavableStart = 2
-        };
-        evilDtrk.CalculateId();
-        evilDtrk.Vertices.Add(new Vector3(1.0f, 2.0f, 3.0f));
-        evilDtrk.Vertices.Add(new Vector3(4.0f, 5.0f, 6.0f));
-        evilDtrk.Vertices.Add(new Vector3(7.0f, 8.0f, 9.0f));
-        evilDtrk.Triangles.Add(new DashTrackAsset.Triangle
-        {
-            VertexA = 0,
-            VertexB = 1,
-            VertexC = 2,
-            Flags = 3,
-            U = new Vector3(0.1f, 0.2f, 0.3f),
-            V = new Vector3(0.4f, 0.5f, 0.6f)
-        });
-        evilDtrk.Portals.Add(new DashTrackAsset.Portal
-        {
-            Neighbor0 = 0,
-            Neighbor1 = 1,
-            Neighbor2 = 2
-        });
-
-        byte[] evilBytes = CommitAndExtractEvilHopBytes(evilDtrk, game, platform);
-        Assert.Equal(8 + 28 + 3 * 12 + 1 * 32 + 1 * 6, evilBytes.Length);
-
-        AssetRecord record = CreateRecord(evilDtrk.Name, evilDtrk.Id.Value, AssetType.DashTrack, evilBytes, game, platform);
-        var parsed = Assert.IsType<AssetDTRK>(AssetService.ConvertRecordToAsset(record, testBuild: true, out var error));
-        Assert.Equal(ErrorReason.NoError, error.reason);
-        Assert.Equal(3, parsed.Vertices.Length);
-        Assert.Single(parsed.Triangles);
-        Assert.Single(parsed.Portals);
-        Assert.Empty(parsed.Links);
-
-        byte[] ipBytes = parsed.Serialize(endianness);
-        string? diff = EvilHopCodecParityTests.CompareBytes("AssetDTRK(populated)", game, platform, evilBytes, ipBytes);
-        Assert.Null(diff);
-
-        byte[] reloadedBytes = ReloadThroughEvilHopAndVerifyZeroDiagnostics(
-            evilDtrk.Name, evilDtrk.Id.Value, AssetType.DashTrack, ipBytes, game, platform);
-        Assert.Equal(ipBytes, reloadedBytes);
-
-        // 2. Verify unused trailing properties are hidden in DynamicTypeDescriptor.
-        var descriptor = DynamicTypeDescriptor.Create(parsed);
-        Assert.Null(descriptor.Properties["LastTriangle"]);
-        Assert.Null(descriptor.Properties["LastPositionX"]);
-        Assert.Null(descriptor.Properties["LastPositionY"]);
-
-        // 3. Verify links round-trip safely on both populated and empty DTRK assets without reading past EOF.
-        parsed.Links =
-        [
-            CreateIpLink(game, 0x0001, 0x0002, 0x11223344u, 0x10203040u, 2.5f),
-            CreateIpLink(game, 0x0003, 0x0004, 0x55667788u, 0x50607080u, -1.25f)
-        ];
-        byte[] populatedWithLinks = parsed.Serialize(endianness);
-        Assert.Equal(evilBytes.Length + 2 * IpLink.sizeOfStruct, populatedWithLinks.Length);
-
-        var reparsedPopulated = Assert.IsType<AssetDTRK>(AssetService.ConvertRecordToAsset(
-            CreateRecord(evilDtrk.Name, evilDtrk.Id.Value, AssetType.DashTrack, populatedWithLinks, game, platform),
-            testBuild: true,
-            out var popLinkError));
-        Assert.Equal(ErrorReason.NoError, popLinkError.reason);
-        AssertLinksEqual(parsed.Links, reparsedPopulated.Links);
-
-        // 4. Empty tables + 1 link (36 + 32 = 68 bytes).
-        parsed.Vertices = [];
-        parsed.Triangles = [];
-        parsed.Portals = [];
-        parsed.Links = [CreateIpLink(game, 0x0005, 0x0006, 0x99AABBCCu, 0x00000001u, 0.5f)];
-        byte[] emptyWithLink = parsed.Serialize(endianness);
-        Assert.Equal(36 + IpLink.sizeOfStruct, emptyWithLink.Length);
-
-        var reparsedEmpty = Assert.IsType<AssetDTRK>(AssetService.ConvertRecordToAsset(
-            CreateRecord(evilDtrk.Name, evilDtrk.Id.Value, AssetType.DashTrack, emptyWithLink, game, platform),
-            testBuild: true,
-            out var emptyLinkError));
-        Assert.Equal(ErrorReason.NoError, emptyLinkError.reason);
-        Assert.Empty(reparsedEmpty.Vertices);
-        Assert.Empty(reparsedEmpty.Triangles);
-        Assert.Empty(reparsedEmpty.Portals);
-        AssertLinksEqual(parsed.Links, reparsedEmpty.Links);
     }
 }

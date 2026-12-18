@@ -189,7 +189,7 @@ public sealed class SceneStateService : IPickupTableLookup
     }
 
     /// <summary>
-    /// Legacy mutable backing dictionary exposed for <see cref="AssetPICK.pickEntries"/> compatibility.
+    /// Mutable backing dictionary for pickup table entries.
     /// Direct writes bypass <see cref="PickupTableVersion"/>; prefer <see cref="SetPickEntry"/> or <see cref="ClearPickEntries"/>.
     /// </summary>
     internal Dictionary<uint, uint> PickEntriesBacking => pickupTables.PickEntriesBacking;
@@ -224,20 +224,11 @@ public sealed class SceneStateService : IPickupTableLookup
 
     public void RemoveFog(uint assetId) => fogs.RemoveFog(assetId);
 
-    public void RegisterPickEntries(IEnumerable<EntryPICK> entries, bool clearExisting = true) =>
-        pickupTables.RegisterPickEntries(entries, clearExisting);
-
     public void RegisterPickEntries(IEnumerable<PickupTableEntry> entries, bool clearExisting = true) =>
         pickupTables.RegisterPickEntries(entries, clearExisting);
 
-    public void RegisterPickEntries(object source, IEnumerable<EntryPICK> entries) =>
-        pickupTables.RegisterPickEntries(source, entries);
-
     public void RegisterPickEntries(object source, IEnumerable<PickupTableEntry> entries) =>
         pickupTables.RegisterPickEntries(source, entries);
-
-    public void UnregisterPickEntries(IEnumerable<EntryPICK> entries) =>
-        pickupTables.UnregisterPickEntries(entries);
 
     public void UnregisterPickEntries(IEnumerable<PickupTableEntry> entries) =>
         pickupTables.UnregisterPickEntries(entries);

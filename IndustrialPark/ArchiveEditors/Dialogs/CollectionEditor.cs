@@ -435,12 +435,6 @@ namespace IndustrialPark.ArchiveEditors
                 return (selected, ok);
             }
 
-            if (enumType == typeof(UIMCommandType))
-            {
-                var (selected, ok) = ChooseGeneric<UIMCommandType>.Get(allowedValues.Cast<UIMCommandType>());
-                return (selected, ok);
-            }
-
             if (enumType == typeof(ShrapnelAsset.FragmentKind))
             {
                 var (selected, ok) = ChooseGeneric<ShrapnelAsset.FragmentKind>.Get(allowedValues.Cast<ShrapnelAsset.FragmentKind>());

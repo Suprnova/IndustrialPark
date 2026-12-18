@@ -148,36 +148,6 @@ internal sealed class JspInfoSceneDescriptor : ISceneDescriptor
     }
 }
 
-internal sealed class PickSceneDescriptor : ISceneDescriptor
-{
-    private readonly AssetPICK pick;
-    private Action<bool> propertyChangedHandler;
-
-    public PickSceneDescriptor(AssetPICK pick)
-    {
-        this.pick = pick ?? throw new ArgumentNullException(nameof(pick));
-    }
-
-    public uint AssetID => pick.assetID;
-
-    public void OnAdded(AssetRenderer renderer, Archive archive)
-    {
-        renderer.SceneState.RegisterPickEntries(this, pick.Entries);
-        propertyChangedHandler = _ => renderer.SceneState.RegisterPickEntries(this, pick.Entries);
-        pick.PropertyChanged += propertyChangedHandler;
-    }
-
-    public void OnRemoved(AssetRenderer renderer, bool isDisposing)
-    {
-        if (propertyChangedHandler != null)
-        {
-            pick.PropertyChanged -= propertyChangedHandler;
-            propertyChangedHandler = null;
-        }
-        renderer.SceneState.UnregisterPickEntries(this);
-    }
-}
-
 internal sealed class LodtSceneDescriptor : ISceneDescriptor
 {
     private readonly AssetLODT lodt;
@@ -248,7 +218,6 @@ public static class SceneDescriptorFactory
             AssetFOG fog => new FogSceneDescriptor(fog),
             AssetLKIT lkit => new LkitSceneDescriptor(lkit),
             AssetJSP_INFO jspInfo => new JspInfoSceneDescriptor(jspInfo),
-            AssetPICK pick => new PickSceneDescriptor(pick),
             AssetLODT lodt => new LodtSceneDescriptor(lodt),
             DynaGObjectRingControl ringControl => new RingControlSceneDescriptor(ringControl),
             _ => null

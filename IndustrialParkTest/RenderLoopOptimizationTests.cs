@@ -184,13 +184,12 @@ public class RenderLoopOptimizationTests
     }
 
     [Fact]
-    public void AssetPICKAndTPIK_UnsubscribedLoadDoesNotMutateGlobalDictionaries()
+    public void AssetTPIK_UnsubscribedLoadDoesNotMutateGlobalDictionary()
     {
         const uint existingHash = 0x33333333u;
         const uint existingModel = 0x44444444u;
         const uint soakHash = 0x55555555u;
 
-        AssetPICK.pickEntries.Clear();
         AssetTPIK.tpikEntries.Clear();
 
         var activeTpik = new AssetTPIK("ACTIVE_TPIK")
@@ -199,42 +198,8 @@ public class RenderLoopOptimizationTests
         };
         activeTpik.RegisterGlobalEntries();
 
-        byte[] pickData;
-        using (var writer = new EndianBinaryWriter(Endianness.Big))
-        {
-            writer.WriteMagic("PICK");
-            writer.Write(1);
-            new EntryPICK { PickupHash = soakHash, Model = 0x66666666u }.Serialize(writer);
-            pickData = writer.ToArray();
-        }
-        var pickRecord = new AssetRecord
-        {
-            AssetID = 0x100,
-            AssetKind = new AssetKind(AssetType.PickupTable),
-            Flags = default,
-            AssetName = "SOAK_PICK",
-            AssetFileName = "",
-            Checksum = 0,
-            Data = pickData,
-            Game = GameVersion.BFBB,
-            Platform = Platform.GameCube,
-            FileSize = pickData.Length
-        };
-
         try
         {
-            AssetPICK.pickEntries[existingHash] = existingModel;
-
-            var soakPick = Assert.IsType<AssetPICK>(AssetService.ConvertRecordToAsset(pickRecord, testBuild: false, out var error));
-            Assert.Equal(ErrorReason.NoError, error.reason);
-
-            Assert.True(AssetPICK.pickEntries.TryGetValue(existingHash, out uint pickModel));
-            Assert.Equal(existingModel, pickModel);
-            Assert.False(AssetPICK.pickEntries.ContainsKey(soakHash));
-
-            soakPick.Dispose();
-            Assert.True(AssetPICK.pickEntries.ContainsKey(existingHash));
-
             var soakTpik = new AssetTPIK("SOAK_TPIK")
             {
                 Entries = [new EntryTPIK { PickupHash = soakHash, Model = 0x77777777u }]
@@ -250,7 +215,6 @@ public class RenderLoopOptimizationTests
         finally
         {
             activeTpik.Dispose();
-            AssetPICK.pickEntries.Clear();
             AssetTPIK.tpikEntries.Clear();
         }
     }

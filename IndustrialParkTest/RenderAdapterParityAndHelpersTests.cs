@@ -423,27 +423,9 @@ public class RenderAdapterParityAndHelpersTests
     // 4. NGMS out-of-range index handling parity & shared mesh helpers
 
     [Fact]
-    public void NgmsAdapters_OutOfRangeTriangleIndices_SkipInvalidAndPreserveValidAcrossLegacyAndEvilHop()
+    public void EvilHopNgmsAdapter_OutOfRangeTriangleIndices_SkipInvalidAndPreserveValid()
     {
         var renderer = CreateHeadlessRenderer();
-
-        var legacySubMesh = CreateStub<NavigationMeshSubMesh>();
-        SetAutoPropertyBackingField(legacySubMesh, nameof(NavigationMeshSubMesh.Vertices), new[]
-        {
-            new WireVector { X = 0f, Y = 0f, Z = 0f },
-            new WireVector { X = 2f, Y = 0f, Z = 0f },
-            new WireVector { X = 0f, Y = 2f, Z = 0f }
-        });
-        SetAutoPropertyBackingField(legacySubMesh, nameof(NavigationMeshSubMesh.Triangles), new[]
-        {
-            new NavigationMeshTriangle { A = 0, B = 1, C = 99 },
-            new NavigationMeshTriangle { A = 5, B = 1, C = 2 },
-            new NavigationMeshTriangle { A = 0, B = 3, C = 2 },
-            new NavigationMeshTriangle { A = 0, B = 1, C = 2 }
-        });
-        var legacyNgms = CreateStub<AssetNGMS>();
-        legacyNgms.assetID = 0x92000040u;
-        SetAutoPropertyBackingField(legacyNgms, nameof(AssetNGMS.SubMeshes), new[] { legacySubMesh });
 
         var evilNgms = new NavigationMeshAsset
         {
@@ -460,23 +442,19 @@ public class RenderAdapterParityAndHelpersTests
         evilSubMesh.Triangles.Add(new NavigationMeshAsset.Triangle { A = 0, B = 1, C = 2 });
         evilNgms.SubMeshes.Add(evilSubMesh);
 
-        var legacyAdapter = new NgmsRenderAdapter(legacyNgms);
         var evilAdapter = new EvilHopNgmsRenderAdapter(
             AssetHost.FromEvilHop(evilNgms, GameVersion.Incredibles, Platform.GameCube),
             evilNgms);
 
-        legacyAdapter.CalculateTransformation(renderer);
         evilAdapter.CalculateTransformation(renderer);
 
-        AssertBoundingBoxEqual(legacyAdapter.GetBoundingBox(), evilAdapter.GetBoundingBox());
+        var expectedBounds = new BoundingBox(new Vector3(0f, 0f, 0f), new Vector3(2f, 2f, 0f));
+        AssertBoundingBoxEqual(expectedBounds, evilAdapter.GetBoundingBox());
 
         var ray = new Ray(new Vector3(0.5f, 0.5f, -5f), Vector3.UnitZ);
-        float? legacyHit = legacyAdapter.GetIntersectionPosition(renderer, ray);
         float? evilHit = evilAdapter.GetIntersectionPosition(renderer, ray);
-        Assert.NotNull(legacyHit);
         Assert.NotNull(evilHit);
-        Assert.Equal(5f, legacyHit.Value, precision: 4);
-        Assert.Equal(legacyHit.Value, evilHit.Value, precision: 4);
+        Assert.Equal(5f, evilHit.Value, precision: 4);
     }
 
     [Fact]

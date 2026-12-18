@@ -42,7 +42,7 @@ public static class AssetEditorActionCoordinator
         host?.LegacyAsset is AssetSCRP || host?.EvilHopAsset is EvilScriptAsset;
 
     public static bool CanSetupWire(AssetHost host) =>
-        host?.LegacyAsset is AssetWIRE || host?.EvilHopAsset is EvilWireframeAsset;
+        host?.EvilHopAsset is EvilWireframeAsset;
 
     public static bool CanSetupFog(AssetHost host) =>
         host?.LegacyAsset is AssetFOG || host?.EvilHopAsset is EvilFogAsset;

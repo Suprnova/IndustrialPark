@@ -1046,7 +1046,7 @@ public sealed class AssetEditorHostMigrationTests
             Assert.Equal(cmdKind, cmd.Type);
         }
 
-        // Legacy ParticleCommand, Shrapnel, UIMCommand, and default types
+        // Legacy ParticleCommand, Shrapnel, and default types
         var legacyParsFactory = CollectionEditorCoordinator.CreateItemFactory(
             typeof(ParticleCommand),
             GameVersion.BFBB,
@@ -1066,16 +1066,6 @@ public sealed class AssetEditorHostMigrationTests
                 return (IShrapnelType.Particle, true);
             });
         Assert.IsType<ShrapnelEntry_Particle>(legacyShrpFactory());
-
-        var legacyUimFactory = CollectionEditorCoordinator.CreateItemFactory(
-            typeof(UIMCommand),
-            GameVersion.BFBB,
-            (enumType, _) =>
-            {
-                Assert.Equal(typeof(UIMCommandType), enumType);
-                return (UIMCommandType.Move, true);
-            });
-        Assert.IsType<UIMCommand_Move>(legacyUimFactory());
 
         var defaultTableEntryFactory = CollectionEditorCoordinator.CreateItemFactory(typeof(LODTableAsset.Entry), GameVersion.BFBB);
         Assert.IsType<LODTableAsset.Entry>(defaultTableEntryFactory());

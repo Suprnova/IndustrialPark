@@ -425,7 +425,7 @@ public class EvilHopDirectUsageTests
     }
 
     [Fact]
-    public void TssmMatchesIncrediblesInExtensionsAssetTypesAndNgmsFormat()
+    public void TssmMatchesIncrediblesInExtensionsAndAssetTypes()
     {
         Assert.True(GameVersion.Incredibles.IsIncrediblesOrTssm());
         Assert.True(GameVersion.TSSM.IsIncrediblesOrTssm());
@@ -437,32 +437,6 @@ public class EvilHopDirectUsageTests
         Assert.Equal(
             AssetTypes.IsSupported(GameVersion.Incredibles, AssetType.NavigationMesh),
             AssetTypes.IsSupported(GameVersion.TSSM, AssetType.NavigationMesh));
-
-        // Verify AssetNGMS uses v1 format for both Incredibles and TSSM, and v2 for ROTU
-        static byte[] BuildNgmsData(GameVersion game)
-        {
-            var ahdr = HipHopFileEnumMapper.CreateAHDR("test_ngms", AssetType.NavigationMesh, 0, BuildMinimalV1Ngms(), game, Platform.GameCube);
-            var ngms = new AssetNGMS(ahdr, new EndianBinaryReader(ahdr.data, Endianness.Big));
-            ngms.SetGame(game);
-            return ngms.Serialize(Endianness.Big);
-        }
-
-        static byte[] BuildMinimalV1Ngms()
-        {
-            using var w = new EndianBinaryWriter(Endianness.Big);
-            w.Write(0u); // GridAssetID
-            w.Write(0u); // MeshAssetID
-            w.Write(0);  // SubMeshCount
-            w.Write(0);  // ExitCount
-            w.Write(0);  // SubMeshExitsCount
-            w.Write(0);  // MaxExits
-            return w.ToArray();
-        }
-
-        var incrediblesBytes = BuildNgmsData(GameVersion.Incredibles);
-        var tssmBytes = BuildNgmsData(GameVersion.TSSM);
-        Assert.Equal(incrediblesBytes, tssmBytes);
-        Assert.Equal(24, tssmBytes.Length); // v1 header is 6 * 4 = 24 bytes (v2 adds extra fields)
     }
 
     [Fact]

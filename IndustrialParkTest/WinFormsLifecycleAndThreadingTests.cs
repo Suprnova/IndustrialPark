@@ -585,14 +585,6 @@ public class WinFormsLifecycleAndThreadingTests
         evilWire.Lines.Add(new EvilHop.Assets.WireframeAsset.Line(0, 0));
         var evilHost = AssetHost.FromEvilHop(evilWire, GameVersion.BFBB, Platform.GameCube);
 
-        var legacyWire = (AssetWIRE)RuntimeHelpers.GetUninitializedObject(typeof(AssetWIRE));
-        legacyWire.assetID = 0x88000002u;
-        legacyWire.assetName = "LIVE_LEGACY_WIRE";
-        legacyWire.assetType = AssetType.Wireframe;
-        legacyWire.Points = [new WireVector(9f, 8f, 7f)];
-        legacyWire.Lines = [new Line(0, 0)];
-        var legacyHost = AssetHost.FromLegacy(legacyWire, Platform.GameCube);
-
         string tempPath = Path.Combine(Path.GetTempPath(), $"wire_parse_apply_{Guid.NewGuid():N}.obj");
         try
         {
@@ -604,29 +596,18 @@ public class WinFormsLifecycleAndThreadingTests
             Assert.Equal(2, parsed.Edges.Count);
             Assert.Equal(new NumVector3(4f, 5f, 6f), parsed.Vertices[1]);
 
-            // Parsing must NOT have mutated either live asset.
+            // Parsing must NOT have mutated the live asset.
             Assert.Single(evilWire.Vertices);
             Assert.Equal(new NumVector3(10f, 20f, 30f), evilWire.Vertices[0]);
             Assert.Single(evilWire.Lines);
 
-            Assert.Single(legacyWire.Points);
-            Assert.Equal(9f, (float)legacyWire.Points[0].X);
-            Assert.Single(legacyWire.Lines);
-
-            // Applying on the UI thread updates both EvilHop and legacy hosts.
+            // Applying on the UI thread updates the EvilHop host.
             InternalAssetEditor.ApplyParsedWireframe(evilHost, parsed);
             Assert.Equal(3, evilWire.Vertices.Count);
             Assert.Equal(new NumVector3(7f, 8f, 9f), evilWire.Vertices[2]);
             Assert.Equal(2, evilWire.Lines.Count);
             Assert.Equal((ushort)1, evilWire.Lines[1].Start);
             Assert.Equal((ushort)2, evilWire.Lines[1].End);
-
-            InternalAssetEditor.ApplyParsedWireframe(legacyHost, parsed);
-            Assert.Equal(3, legacyWire.Points.Length);
-            Assert.Equal(7f, (float)legacyWire.Points[2].X);
-            Assert.Equal(2, legacyWire.Lines.Length);
-            Assert.Equal((ushort)0, legacyWire.Lines[0].Vertex0);
-            Assert.Equal((ushort)1, legacyWire.Lines[0].Vertex1);
         }
         finally
         {

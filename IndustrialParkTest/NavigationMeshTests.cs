@@ -1,3 +1,4 @@
+using EvilHop.Assets;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
@@ -33,8 +34,9 @@ public class NavigationMeshTests
             Platform = Platform.PlayStation2,
             FileSize = source.Length
         };
-        var asset = Assert.IsType<AssetNGMS>(AssetService.ConvertRecordToAsset(record, true, out _));
+        var host = AssetHost.FromRecord(record, preferEvilHop: true);
+        Assert.True(host.TryGetEvilHopAsset<NavigationMeshAsset>(out var asset));
         Assert.Empty(asset.SubMeshes);
-        Assert.Equal(source, asset.Serialize(Endianness.Little));
+        Assert.Equal(source, host.ToAssetRecord().Data);
     }
 }

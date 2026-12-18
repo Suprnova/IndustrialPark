@@ -242,14 +242,10 @@ public class TransparentMeshSplineAndRumblePipelineStateTests
     }
 
     [Theory]
-    [InlineData(false, false, false)]
-    [InlineData(false, true, false)]
-    [InlineData(false, true, true)]
-    [InlineData(true, false, false)]
-    [InlineData(true, true, false)]
-    [InlineData(true, true, true)]
-    public void NgmsAdapters_RestorePoisonedStateBeforeOverlayDraw_AndPreserveTintAndWireframe(
-        bool useEvilHop,
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void EvilHopNgmsAdapter_RestoresPoisonedStateBeforeOverlayDraw_AndPreservesTintAndWireframe(
         bool wireframeWidgets,
         bool isSelected)
     {
@@ -281,21 +277,10 @@ public class TransparentMeshSplineAndRumblePipelineStateTests
 
         SeedPoisonedPipelineState(harness);
 
-        IAssetRenderAdapter adapter;
-        if (useEvilHop)
-        {
-            var ngms = new NavigationMeshAsset { Id = new AssetId(assetId), Name = "EVIL_NGMS" };
-            var host = AssetHost.FromEvilHop(ngms, GameVersion.BFBB, Platform.GameCube);
-            host.IsSelected = isSelected;
-            adapter = new EvilHopNgmsRenderAdapter(host, ngms, renderer.GpuResources);
-        }
-        else
-        {
-            var ngms = CreateStub<AssetNGMS>();
-            ngms.assetID = assetId;
-            ngms.isSelected = isSelected;
-            adapter = new NgmsRenderAdapter(ngms, renderer.GpuResources);
-        }
+        var ngms = new NavigationMeshAsset { Id = new AssetId(assetId), Name = "EVIL_NGMS" };
+        var host = AssetHost.FromEvilHop(ngms, GameVersion.BFBB, Platform.GameCube);
+        host.IsSelected = isSelected;
+        IAssetRenderAdapter adapter = new EvilHopNgmsRenderAdapter(host, ngms, renderer.GpuResources);
 
         adapter.Draw(renderer);
 
@@ -320,12 +305,8 @@ public class TransparentMeshSplineAndRumblePipelineStateTests
     }
 
     [Theory]
-    [InlineData("LegacyGrsm", false)]
-    [InlineData("LegacyGrsm", true)]
     [InlineData("EvilHopGrsm", false)]
     [InlineData("EvilHopGrsm", true)]
-    [InlineData("LegacyDtrk", false)]
-    [InlineData("LegacyDtrk", true)]
     [InlineData("EvilHopDtrk", false)]
     [InlineData("EvilHopDtrk", true)]
     public void GrsmAndDtrkAdapters_RestorePoisonedStateBeforeSingleSubsetDraw_AndPreserveTint(
@@ -361,9 +342,7 @@ public class TransparentMeshSplineAndRumblePipelineStateTests
 
         IAssetRenderAdapter adapter = adapterKind switch
         {
-            "LegacyGrsm" => CreateLegacyGrsmAdapter(assetId, isSelected, renderer.GpuResources),
             "EvilHopGrsm" => CreateEvilHopGrsmAdapter(assetId, isSelected, renderer.GpuResources),
-            "LegacyDtrk" => CreateLegacyDtrkAdapter(assetId, isSelected, renderer.GpuResources),
             "EvilHopDtrk" => CreateEvilHopDtrkAdapter(assetId, isSelected, renderer.GpuResources),
             _ => throw new ArgumentOutOfRangeException(nameof(adapterKind))
         };
@@ -384,28 +363,12 @@ public class TransparentMeshSplineAndRumblePipelineStateTests
         Assert.Equal(renderer.viewProjection, uploaded.Value.worldViewProjection);
     }
 
-    private static GrsmRenderAdapter CreateLegacyGrsmAdapter(uint assetId, bool isSelected, GpuResourceRegistry gpuResources)
-    {
-        var grsm = CreateStub<AssetGRSM>();
-        grsm.assetID = assetId;
-        grsm.isSelected = isSelected;
-        return new GrsmRenderAdapter(grsm, gpuResources);
-    }
-
     private static EvilHopGrsmRenderAdapter CreateEvilHopGrsmAdapter(uint assetId, bool isSelected, GpuResourceRegistry gpuResources)
     {
         var grsm = new GrassMeshAsset { Id = new AssetId(assetId), Name = "EVIL_GRSM" };
         var host = AssetHost.FromEvilHop(grsm, GameVersion.BFBB, Platform.GameCube);
         host.IsSelected = isSelected;
         return new EvilHopGrsmRenderAdapter(host, grsm, gpuResources);
-    }
-
-    private static DtrkRenderAdapter CreateLegacyDtrkAdapter(uint assetId, bool isSelected, GpuResourceRegistry gpuResources)
-    {
-        var dtrk = CreateStub<AssetDTRK>();
-        dtrk.assetID = assetId;
-        dtrk.isSelected = isSelected;
-        return new DtrkRenderAdapter(dtrk, gpuResources);
     }
 
     private static EvilHopDtrkRenderAdapter CreateEvilHopDtrkAdapter(uint assetId, bool isSelected, GpuResourceRegistry gpuResources)
@@ -475,9 +438,7 @@ public class TransparentMeshSplineAndRumblePipelineStateTests
     }
 
     [Theory]
-    [InlineData("LegacyWire", true)]
     [InlineData("EvilHopWire", true)]
-    [InlineData("LegacySpln", false)]
     [InlineData("EvilHopSpln", false)]
     public void WireAndSplnAdapters_RestorePoisonedStateViaDrawSpline(string adapterKind, bool expectedLineList)
     {
@@ -510,9 +471,7 @@ public class TransparentMeshSplineAndRumblePipelineStateTests
 
         IAssetRenderAdapter adapter = adapterKind switch
         {
-            "LegacyWire" => CreateLegacyWireAdapter(assetId, renderer.GpuResources),
             "EvilHopWire" => CreateEvilHopWireAdapter(assetId, renderer.GpuResources),
-            "LegacySpln" => CreateLegacySplnAdapter(assetId, renderer.GpuResources),
             "EvilHopSpln" => CreateEvilHopSplnAdapter(assetId, renderer.GpuResources),
             _ => throw new ArgumentOutOfRangeException(nameof(adapterKind))
         };
@@ -526,28 +485,12 @@ public class TransparentMeshSplineAndRumblePipelineStateTests
         Assert.Equal(expectedLineList ? PrimitiveTopology.LineList : PrimitiveTopology.LineStrip, topologyAtDraw);
     }
 
-    private static WireRenderAdapter CreateLegacyWireAdapter(uint assetId, GpuResourceRegistry gpuResources)
-    {
-        var wire = CreateStub<AssetWIRE>();
-        wire.assetID = assetId;
-        wire.isSelected = true;
-        return new WireRenderAdapter(wire, gpuResources);
-    }
-
     private static EvilHopWireRenderAdapter CreateEvilHopWireAdapter(uint assetId, GpuResourceRegistry gpuResources)
     {
         var wire = new WireframeAsset { Id = new AssetId(assetId), Name = "EVIL_WIRE" };
         var host = AssetHost.FromEvilHop(wire, GameVersion.BFBB, Platform.GameCube);
         host.IsSelected = true;
         return new EvilHopWireRenderAdapter(host, wire, gpuResources);
-    }
-
-    private static SplnRenderAdapter CreateLegacySplnAdapter(uint assetId, GpuResourceRegistry gpuResources)
-    {
-        var spln = CreateStub<AssetSPLN>();
-        spln.assetID = assetId;
-        spln.isSelected = false;
-        return new SplnRenderAdapter(spln, gpuResources);
     }
 
     private static EvilHopSplnRenderAdapter CreateEvilHopSplnAdapter(uint assetId, GpuResourceRegistry gpuResources)

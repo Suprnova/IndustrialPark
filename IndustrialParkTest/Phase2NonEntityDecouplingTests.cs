@@ -168,7 +168,7 @@ public class Phase2NonEntityDecouplingTests
         // PICK table
         var pickEntries = new[]
         {
-            new EntryPICK { PickupHash = 0xAAu, Model = 0xBBu },
+            new PickupTableEntry(0xAAu, 0xBBu),
         };
         scene.RegisterPickEntries(pickEntries);
         Assert.True(scene.TryGetPickupModel(0xAAu, out uint modelId));
@@ -271,9 +271,8 @@ public class Phase2NonEntityDecouplingTests
             assetID = 0x3002u,
             Links = [new Link(GameVersion.BFBB) { EventSendBFBB = EventBFBB.On }]
         };
-        var pick = Uninitialized<AssetPICK>(0x3003u);
-        pick.assetType = AssetType.PickupTable;
-        pick.Entries = [new EntryPICK { PickupHash = 0x5555u, Model = 0x6666u }];
+        var pick = new EvilHop.Assets.PickupTableAsset { Id = new EvilHop.Common.AssetId(0x3003u), Name = "TEST_PICK" };
+        pick.Entries.Add(new EvilHop.Assets.PickupTableAsset.Entry { PickupHash = 0x5555u, ModelId = new EvilHop.Common.AssetId(0x6666u) });
         var lodt = new AssetLODT("TEST_LODT")
         {
             assetID = 0x3004u,
@@ -285,7 +284,7 @@ public class Phase2NonEntityDecouplingTests
 
         archive.AddNewAssetHost(AssetHost.FromLegacy(lkit, archive.Platform), layer);
         archive.AddNewAssetHost(AssetHost.FromLegacy(fog, archive.Platform), layer);
-        archive.AddNewAssetHost(AssetHost.FromLegacy(pick, archive.Platform), layer);
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(pick, archive.Game, archive.Platform), layer);
         archive.AddNewAssetHost(AssetHost.FromLegacy(lodt, archive.Platform), layer);
         archive.AddNewAsset(cam, layer);
 
@@ -298,7 +297,7 @@ public class Phase2NonEntityDecouplingTests
         // Removing assets unregisters scene state and disposes GPU resources
         archive.RemoveAsset(lkit.assetID);
         archive.RemoveAsset(fog.assetID);
-        archive.RemoveAsset(pick.assetID);
+        archive.RemoveAsset(pick.Id.Value);
         archive.RemoveAsset(lodt.assetID);
         archive.RemoveAsset(cam.assetID);
 
@@ -334,7 +333,7 @@ public class Phase2NonEntityDecouplingTests
         Assert.Null(simpSkipped);
 
         // 2) AssetPKUP via SceneState PICK table
-        renderer.SceneState.RegisterPickEntries([new EntryPICK { PickupHash = 0x7777u, Model = modl.assetID }]);
+        renderer.SceneState.RegisterPickEntries([new PickupTableEntry(0x7777u, modl.assetID)]);
         var pkup = new AssetPKUP("EXPORT_PKUP", GameVersion.BFBB, Vector3.Zero, AssetTemplate.Shiny_Red)
         {
             assetID = 0x4011u,
@@ -388,11 +387,6 @@ public class Phase2NonEntityDecouplingTests
         // Render adapters for all non-Entity renderables
         Assert.IsType<JspRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetJSP>(1), renderer, null));
         Assert.IsType<CamRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetCAM>(2), renderer, null));
-        Assert.IsType<WireRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetWIRE>(3), renderer, null));
-        Assert.IsType<SplnRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetSPLN>(4), renderer, null));
-        Assert.IsType<NgmsRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetNGMS>(5), renderer, null));
-        Assert.IsType<GrsmRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetGRSM>(6), renderer, null));
-        Assert.IsType<DtrkRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetDTRK>(7), renderer, null));
         Assert.IsType<MvptRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetMVPT>(8), renderer, null));
         Assert.IsType<MrkrRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetMRKR>(9), renderer, null));
         Assert.IsType<ZlinRenderAdapter>(factory.CreateRenderAdapter(Uninitialized<AssetZLIN>(10), renderer, null));
@@ -417,7 +411,6 @@ public class Phase2NonEntityDecouplingTests
         Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetFOG>(32)));
         Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetLKIT>(33)));
         Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetJSP_INFO>(34)));
-        Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetPICK>(35)));
         Assert.NotNull(factory.CreateSceneDescriptor(Uninitialized<AssetLODT>(36)));
 
         // Non-renderable asset returns null
@@ -440,11 +433,6 @@ public class Phase2NonEntityDecouplingTests
             typeof(AssetJSP),
             typeof(AssetMINF),
             typeof(AssetCAM),
-            typeof(AssetWIRE),
-            typeof(AssetSPLN),
-            typeof(AssetNGMS),
-            typeof(AssetGRSM),
-            typeof(AssetDTRK),
             typeof(AssetMVPT),
             typeof(AssetMRKR),
             typeof(AssetZLIN),

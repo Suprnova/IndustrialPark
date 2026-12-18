@@ -487,25 +487,23 @@ public sealed class EditorAsyncGenerationGuardTests
             }
 
             // 2. SetupForWire Import & Export: stale import rejected; post-dialog export captures replacement host.
-            var wire1 = CreateEmptyLegacyWire(0x88000001u, "GUARD_WIRE");
-            wire1.Points = [new WireVector { X = 1f, Y = 2f, Z = 3f }];
-            wire1.Lines = [];
+            var wire1Asset = CreateEmptyWireframe(0x88000001u, "GUARD_WIRE");
+            wire1Asset.Vertices.Add(new Vector3(1f, 2f, 3f));
+            var wire1 = AssetHost.FromEvilHop(wire1Asset, GameVersion.Incredibles, Platform.GameCube);
 
-            var wire2 = CreateEmptyLegacyWire(0x88000001u, "GUARD_WIRE");
-            wire2.Points =
-            [
-                new WireVector { X = 10f, Y = 20f, Z = 30f },
-                new WireVector { X = 40f, Y = 50f, Z = 60f }
-            ];
-            wire2.Lines = [new Line { Vertex0 = 0, Vertex1 = 1 }];
+            var wire2Asset = CreateEmptyWireframe(0x88000001u, "GUARD_WIRE");
+            wire2Asset.Vertices.Add(new Vector3(10f, 20f, 30f));
+            wire2Asset.Vertices.Add(new Vector3(40f, 50f, 60f));
+            wire2Asset.Lines.Add(new EvilHop.Assets.WireframeAsset.Line(0, 1));
+            var wire2 = AssetHost.FromEvilHop(wire2Asset, GameVersion.Incredibles, Platform.GameCube);
 
-            var wire3 = CreateEmptyLegacyWire(0x88000001u, "GUARD_WIRE");
-            wire3.Points = [new WireVector { X = 7f, Y = 8f, Z = 9f }];
-            wire3.Lines = [];
+            var wire3Asset = CreateEmptyWireframe(0x88000001u, "GUARD_WIRE");
+            wire3Asset.Vertices.Add(new Vector3(7f, 8f, 9f));
+            var wire3 = AssetHost.FromEvilHop(wire3Asset, GameVersion.Incredibles, Platform.GameCube);
 
             int wireChangedCount = 0;
-            wire1.PropertyChanged += _ => wireChangedCount++;
-            wire2.PropertyChanged += _ => wireChangedCount++;
+            wire1.AssetPropertyChanged += _ => wireChangedCount++;
+            wire2.AssetPropertyChanged += _ => wireChangedCount++;
 
             using (var wireEditor = new InternalAssetEditor(wire1, archiveEditor))
             {
@@ -537,12 +535,12 @@ public sealed class EditorAsyncGenerationGuardTests
                     AsyncProgressResult<ParsedWireframeObj> importResult = WaitWithDoEvents(importTask, TimeSpan.FromSeconds(5));
                     Assert.True(importResult.Succeeded);
                     Assert.Null(reportedError);
-                    Assert.Single(wire1.Points);
-                    Assert.Equal(2, wire2.Points.Length);
+                    Assert.Single(wire1Asset.Vertices);
+                    Assert.Equal(2, wire2Asset.Vertices.Count);
                     Assert.Equal(0, wireChangedCount);
                 }
 
-                // 2b. SetupForWire Export: SetAsset during save dialog -> snapshot captures post-dialog replacement host (wire3).
+                // 2b. SetupForWire Export: SetAssetHost during save dialog -> snapshot captures post-dialog replacement host (wire3).
                 WireframeExportSnapshot capturedSnapshot = null;
                 Exception exportError = null;
 
@@ -566,7 +564,7 @@ public sealed class EditorAsyncGenerationGuardTests
                 var exportedVertex = Assert.Single(capturedSnapshot.Vertices);
                 Assert.Equal(new Vector3(7f, 8f, 9f), exportedVertex);
 
-                // 2c. Stale export error after SetAsset is suppressed.
+                // 2c. Stale export error after SetAssetHost is suppressed.
                 using (var started = new ManualResetEventSlim(false))
                 using (var release = new ManualResetEventSlim(false))
                 {
@@ -593,23 +591,12 @@ public sealed class EditorAsyncGenerationGuardTests
         });
     }
 
-    private static AssetWIRE CreateEmptyLegacyWire(uint assetId, string name)
-    {
-        var record = new AssetRecord
+    private static EvilHop.Assets.WireframeAsset CreateEmptyWireframe(uint assetId, string name) =>
+        new()
         {
-            AssetID = assetId,
-            AssetKind = new AssetKind(AssetType.Wireframe),
-            Flags = AssetFlags.SourceFile,
-            AssetName = name,
-            Data = new byte[20],
-            Game = GameVersion.BFBB,
-            Platform = Platform.GameCube,
-            FileSize = 20
+            Id = new EvilHop.Common.AssetId(assetId),
+            Name = name
         };
-        var asset = AssetService.ConvertRecordToAsset(record, testBuild: false, out var error);
-        Assert.Equal(ErrorReason.NoError, error.reason);
-        return Assert.IsType<AssetWIRE>(asset);
-    }
 
     private static ArchiveEditor CreateArchiveEditor(Platform platform, GameVersion game) =>
         new(null, null)
