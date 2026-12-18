@@ -475,7 +475,7 @@ public class SharpCamera
     private static bool IsFinite(Vector3 v) =>
         float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
 
-    private static Vector3 SanitizeFinite(Vector3 v) =>
+    internal static Vector3 SanitizeFinite(Vector3 v) =>
         new(
             float.IsFinite(v.X) ? v.X : 0f,
             float.IsFinite(v.Y) ? v.Y : 0f,
@@ -506,7 +506,7 @@ public class SharpCamera
             _roll = 0f;
     }
 
-    private void SetCameraBasis(Vector3 position, Vector3 rawForward, Vector3 rawUp)
+    public void SetCameraBasis(Vector3 position, Vector3 rawForward, Vector3 rawUp)
     {
         const float minLengthSquared = 1e-12f;
 
@@ -537,27 +537,7 @@ public class SharpCamera
         RaiseCameraChangedEvent();
     }
 
-    public void SetPositionCamera(AssetCAM cam)
-    {
-        ArgumentNullException.ThrowIfNull(cam);
-
-        SetCameraBasis(
-            new Vector3(cam.PositionX, cam.PositionY, cam.PositionZ),
-            new Vector3(cam.NormalizedForwardX, cam.NormalizedForwardY, cam.NormalizedForwardZ),
-            new Vector3(cam.NormalizedUpX, cam.NormalizedUpY, cam.NormalizedUpZ));
-    }
-
-    public void SetPositionFlyEntry(FlyFrame cam)
-    {
-        ArgumentNullException.ThrowIfNull(cam);
-
-        SetCameraBasis(
-            cam.CameraPosition,
-            -cam.CameraNormalizedBackward,
-            cam.CameraNormalizedUp);
-    }
-
-    private void FrameBoundingBox(BoundingBox box)
+    public void FrameBoundingBox(BoundingBox box)
     {
         Vector3 center = SanitizeFinite(box.Center);
         float radius = 0.5f * box.Size.Length();
@@ -565,65 +545,18 @@ public class SharpCamera
         SetPosition(center - distance * Forward);
     }
 
-    public void ShowAssetOnViewport(IClickableAsset asset)
-    {
-        if (asset is AssetCAM cam)
-            SetPositionCamera(cam);
-        else if (asset != null)
-            FrameBoundingBox(asset.GetBoundingBox());
-    }
+    public void SetPositionCamera(AssetCAM cam) =>
+        ViewportCameraFramer.Default.SetPositionCamera(this, cam);
 
-    public void ShowAssetOnViewport(IPositionableAsset asset, AssetRenderer assetRenderer = null)
-    {
-        if (asset is AssetCAM cam)
-            SetPositionCamera(cam);
-        else if (assetRenderer != null && assetRenderer.TryGetBoundingBox(asset.assetID, out BoundingBox box))
-            FrameBoundingBox(box);
-        else if (asset is IClickableAsset clickable)
-            FrameBoundingBox(clickable.GetBoundingBox());
-        else if (asset != null)
-            SetPosition(SanitizeFinite(new Vector3(asset.PositionX, asset.PositionY, asset.PositionZ)) - 10f * Forward);
-    }
+    public void SetPositionFlyEntry(FlyFrame cam) =>
+        ViewportCameraFramer.Default.SetPositionFlyEntry(this, cam);
 
-    public void ShowAssetOnViewport(IndustrialPark.Archives.AssetHost host, AssetRenderer assetRenderer = null)
-    {
-        if (host == null)
-            return;
+    public void ShowAssetOnViewport(IClickableAsset asset) =>
+        ViewportCameraFramer.Default.ShowAssetOnViewport(this, asset);
 
-        if (host.LegacyAsset is AssetCAM legacyCam)
-        {
-            SetPositionCamera(legacyCam);
-            return;
-        }
+    public void ShowAssetOnViewport(IPositionableAsset asset, AssetRenderer assetRenderer = null) =>
+        ViewportCameraFramer.Default.ShowAssetOnViewport(this, asset, assetRenderer);
 
-        if (host.EvilHopAsset is EvilHop.Assets.CameraAsset evilCam)
-        {
-            SetCameraBasis(
-                new Vector3(evilCam.Position.X, evilCam.Position.Y, evilCam.Position.Z),
-                new Vector3(evilCam.Forward.X, evilCam.Forward.Y, evilCam.Forward.Z),
-                new Vector3(evilCam.Up.X, evilCam.Up.Y, evilCam.Up.Z));
-            return;
-        }
-
-        if (assetRenderer != null && assetRenderer.TryGetBoundingBox(host.AssetID, out BoundingBox box))
-        {
-            FrameBoundingBox(box);
-            return;
-        }
-
-        if (host.LegacyAsset is IClickableAsset clickable)
-        {
-            FrameBoundingBox(clickable.GetBoundingBox());
-            return;
-        }
-
-        var adapter = IndustrialPark.Gizmos.DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
-        if (adapter == null)
-            return;
-
-        if (adapter.HasBoxBounds || host.EvilHopAsset is EvilHop.Assets.VolumeAsset)
-            FrameBoundingBox(adapter.GetFallbackBoundingBox());
-        else if (adapter.IsPositionable)
-            SetPosition(SanitizeFinite(adapter.Position) - 10f * Forward);
-    }
+    public void ShowAssetOnViewport(IndustrialPark.Archives.AssetHost host, AssetRenderer assetRenderer = null) =>
+        ViewportCameraFramer.Default.ShowAssetOnViewport(this, host, assetRenderer);
 }
