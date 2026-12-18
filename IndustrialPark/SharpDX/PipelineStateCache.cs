@@ -323,6 +323,24 @@ internal struct PipelineStateCache
         return true;
     }
 
+    public void EvictPixelShaderResource(ShaderResourceView resource)
+    {
+        if (resource == null)
+            return;
+
+        if (_pixelShaderResource0Known && ReferenceEquals(_pixelShaderResource0, resource))
+        {
+            _pixelShaderResource0 = null;
+            _pixelShaderResource0Known = false;
+        }
+
+        if (_pixelShaderResource1Known && ReferenceEquals(_pixelShaderResource1, resource))
+        {
+            _pixelShaderResource1 = null;
+            _pixelShaderResource1Known = false;
+        }
+    }
+
     public bool TrySetPrimitiveTopology(PrimitiveTopology topology)
     {
         if (_primitiveTopologyKnown && _primitiveTopology == topology)

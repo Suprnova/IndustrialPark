@@ -58,6 +58,7 @@ public class AssetRendererAndTextureBatchTests
         public List<IAssetRenderAdapter> CalculatedTransformAdapters { get; } = [];
         public int SetupActionCallCount { get; private set; }
         public Action<IRenderableAsset> OnCalculateTransformation { get; set; }
+        public Action<ISetupableAsset> OnSetupAsset { get; set; }
 
         public void CalculateTransformation(IRenderableAsset asset)
         {
@@ -70,7 +71,10 @@ public class AssetRendererAndTextureBatchTests
             CalculatedTransformAdapters.Add(adapter);
         }
 
-        public void SetupAsset(ISetupableAsset asset) { }
+        public void SetupAsset(ISetupableAsset asset)
+        {
+            OnSetupAsset?.Invoke(asset);
+        }
 
         public void SetupAsset(Action<SharpRenderer> setupAction)
         {
@@ -897,6 +901,303 @@ public class AssetRendererAndTextureBatchTests
             manager.SetTextureForAnimation("anim_base", null);
             Assert.Null(subset.AnimatedTextureName);
             Assert.Same(whiteDefault, subset.DiffuseMap);
+        }
+        finally
+        {
+            renderContext.TrackedMeshes.Remove(mesh);
+        }
+    }
+
+    private sealed class FakeSetupableRenderableAsset : IRenderableAsset, ISetupableAsset
+    {
+        public uint assetID { get; init; }
+        public void Setup(SharpRenderer renderer) { }
+        public void CalculateTransformation(SharpRenderer renderer) { }
+        public float GetDistanceFrom(Vector3 position) => 0f;
+        public bool ShouldDraw(SharpRenderer renderer) => true;
+        public void Draw(SharpRenderer renderer) { }
+        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+    }
+
+    private sealed class FakeGpuOwningRenderAdapter(uint assetId, object targetAsset = null) : IAssetRenderAdapter, IGpuResourceOwner
+    {
+        public uint AssetID { get; } = assetId;
+        public object TargetAsset { get; } = targetAsset;
+        public bool IsSelected => false;
+        public bool IsJsp => false;
+        public bool IsWidget => false;
+        public bool IsUI => false;
+        public float UiSortZ => 0f;
+        public Matrix World => Matrix.Identity;
+
+        public int ReleaseCount { get; private set; }
+        public Action OnReleaseGpuResources { get; set; }
+
+        public void CalculateTransformation(SharpRenderer renderer) { }
+        public bool ShouldDraw(SharpRenderer renderer) => true;
+        public void Draw(SharpRenderer renderer) { }
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public float GetDistanceFrom(Vector3 position) => 0f;
+        public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => 0f;
+        public void UpdateMovementPreview(double frames) { }
+        public void ResetMovementPreview() { }
+
+        public void ReleaseGpuResources()
+        {
+            ReleaseCount++;
+            OnReleaseGpuResources?.Invoke();
+        }
+
+        public void RebuildGpuResources(SharpRenderer renderer) { }
+    }
+
+    private sealed class CallbackShaderResourceView : ShaderResourceView
+    {
+        private readonly Action onDispose;
+
+        public CallbackShaderResourceView(int id, Action onDispose) : base(new IntPtr(id))
+        {
+            this.onDispose = onDispose;
+            GC.SuppressFinalize(this);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            onDispose?.Invoke();
+            NativePointer = IntPtr.Zero;
+        }
+    }
+
+    [Fact]
+    public void AssetRenderer_RemoveFromRenderableAssets_ReleasesGpuResourceOwnerAdapterOutsideLocks()
+    {
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var renderable = new FakeRenderableAsset { assetID = 0x9001u };
+        var adapter = new FakeGpuOwningRenderAdapter(renderable.assetID, renderable);
+
+        object renderAdaptersLock = typeof(AssetRenderer)
+            .GetField("renderAdapters", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(renderer)!;
+        object pickAdaptersLock = typeof(AssetRenderer)
+            .GetField("pickAdapters", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(renderer)!;
+        object renderableAssetsLock = typeof(AssetRenderer)
+            .GetField("renderableAssets", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(renderer)!;
+
+        bool heldRenderAdaptersLock = true;
+        bool heldPickAdaptersLock = true;
+        bool heldRenderableAssetsLock = true;
+        adapter.OnReleaseGpuResources = () =>
+        {
+            heldRenderAdaptersLock = Monitor.IsEntered(renderAdaptersLock);
+            heldPickAdaptersLock = Monitor.IsEntered(pickAdaptersLock);
+            heldRenderableAssetsLock = Monitor.IsEntered(renderableAssetsLock);
+        };
+
+        renderer.AddRenderAdapter(adapter);
+        Assert.True(renderer.TryGetRenderAdapter(renderable.assetID, out var registered));
+        Assert.Same(adapter, registered);
+
+        renderer.RemoveFromRenderableAssets(renderable);
+
+        Assert.Equal(1, adapter.ReleaseCount);
+        Assert.False(heldRenderAdaptersLock);
+        Assert.False(heldPickAdaptersLock);
+        Assert.False(heldRenderableAssetsLock);
+        Assert.False(renderer.TryGetRenderAdapter(renderable.assetID, out _));
+        Assert.Empty(renderer.GetRenderableAssetsSnapshot());
+    }
+
+    [Fact]
+    public void AssetRenderer_SetupAssetRollback_ReleasesGpuResourceOwnerAdapter()
+    {
+        var renderContext = new FakeRenderContext
+        {
+            OnSetupAsset = _ => throw new InvalidOperationException("Simulated setup failure")
+        };
+        var renderer = new AssetRenderer(renderContext) { PauseMatrixRecalculation = true };
+        var setupable = new FakeSetupableRenderableAsset { assetID = 0x9002u };
+        var adapter = new FakeGpuOwningRenderAdapter(setupable.assetID, setupable);
+
+        renderer.AddRenderAdapter(adapter);
+        Assert.True(renderer.TryGetRenderAdapter(setupable.assetID, out _));
+
+        renderer.SetupAsset(setupable);
+
+        Assert.Equal(1, adapter.ReleaseCount);
+        Assert.False(renderer.TryGetRenderAdapter(setupable.assetID, out _));
+    }
+
+    [Fact]
+    public void TextureManager_DisposeTexture_UnbatchedRebindsSubsetsBeforeDisposal_AndGuardsNullOrMissing()
+    {
+        using var whiteDefault = new FakeShaderResourceView(970);
+        using var lightmapTex = new FakeShaderResourceView(972);
+        using var dualTex = new FakeShaderResourceView(973);
+        using var jspDualTex = new FakeShaderResourceView(974);
+
+        var renderContext = new FakeRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(renderContext, () => []);
+
+        var dualEffect = new MaterialEffectDualTextures();
+        dualEffect.Texture.DiffuseTextureName = "direct_dual";
+        var jspDualEffect = new MaterialEffectDualTextures();
+        jspDualEffect.Texture.DiffuseTextureName = "direct_jsp_dual";
+
+        var subset = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "direct_diffuse")
+        {
+            LightmapName = "direct_lm",
+            DualTextureEffect = dualEffect,
+            JspDualTextureEffect = jspDualEffect
+        };
+        var mesh = CreateMeshWithSubSet(subset);
+
+        bool subsetAlreadyReboundBeforeDispose = false;
+        using var diffuseTex = new CallbackShaderResourceView(971, () =>
+        {
+            subsetAlreadyReboundBeforeDispose = ReferenceEquals(subset.DiffuseMap, whiteDefault);
+        });
+
+        renderContext.TrackedMeshes.Add(mesh);
+        try
+        {
+            // Null and missing names must be ignored without throwing or scanning meshes.
+            int reapplyInitial = manager.ReapplyTexturesCallCount;
+            manager.DisposeTexture(null);
+            manager.DisposeTexture("does_not_exist");
+            Assert.Equal(reapplyInitial, manager.ReapplyTexturesCallCount);
+
+            manager.ReplaceTexture("direct_diffuse", diffuseTex);
+            manager.ReplaceTexture("direct_lm", lightmapTex);
+            manager.ReplaceTexture("direct_dual", dualTex);
+            manager.ReplaceTexture("direct_jsp_dual", jspDualTex);
+
+            Assert.Same(diffuseTex, subset.DiffuseMap);
+            Assert.Same(lightmapTex, subset.Lightmap);
+            Assert.Same(dualTex, subset.DualTextureMap);
+            Assert.Same(jspDualTex, subset.JspDualTextureMap);
+
+            int reapplyBefore = manager.ReapplyTexturesCallCount;
+            manager.DisposeTexture("direct_diffuse");
+            Assert.Equal(reapplyBefore + 1, manager.ReapplyTexturesCallCount);
+            Assert.True(subsetAlreadyReboundBeforeDispose);
+            Assert.Same(whiteDefault, subset.DiffuseMap);
+            Assert.True(diffuseTex.IsDisposed);
+
+            manager.DisposeTexture("direct_lm");
+            manager.DisposeTexture("direct_dual");
+            manager.DisposeTexture("direct_jsp_dual");
+
+            Assert.Equal(reapplyBefore + 4, manager.ReapplyTexturesCallCount);
+            Assert.Same(whiteDefault, subset.Lightmap);
+            Assert.Null(subset.DualTextureMap);
+            Assert.Null(subset.JspDualTextureMap);
+            Assert.True(lightmapTex.IsDisposed);
+            Assert.True(dualTex.IsDisposed);
+            Assert.True(jspDualTex.IsDisposed);
+            Assert.False(whiteDefault.IsDisposed);
+        }
+        finally
+        {
+            renderContext.TrackedMeshes.Remove(mesh);
+        }
+    }
+
+    [Fact]
+    public void TextureManager_DisposeTexture_BatchedDefersRebindAndDisposalUntilEndTextureUpdates()
+    {
+        using var whiteDefault = new FakeShaderResourceView(980);
+        using var diffuseTex = new FakeShaderResourceView(981);
+        using var lightmapTex = new FakeShaderResourceView(982);
+
+        var renderContext = new FakeRenderContext { WhiteDefault = whiteDefault };
+        var manager = new TextureManager(renderContext, () => []);
+
+        var subset = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "batched_direct_diffuse")
+        {
+            LightmapName = "batched_direct_lm"
+        };
+        var mesh = CreateMeshWithSubSet(subset);
+
+        renderContext.TrackedMeshes.Add(mesh);
+        try
+        {
+            manager.ReplaceTexture("batched_direct_diffuse", diffuseTex);
+            manager.ReplaceTexture("batched_direct_lm", lightmapTex);
+
+            int reapplyBefore = manager.ReapplyTexturesCallCount;
+            manager.BeginTextureUpdates();
+            manager.BeginTextureUpdates();
+
+            manager.DisposeTexture("batched_direct_diffuse");
+            manager.DisposeTexture("batched_direct_lm");
+            manager.DisposeTexture("missing_in_batch");
+            manager.DisposeTexture(null);
+
+            Assert.Equal(reapplyBefore, manager.ReapplyTexturesCallCount);
+            Assert.Same(diffuseTex, subset.DiffuseMap);
+            Assert.Same(lightmapTex, subset.Lightmap);
+            Assert.False(diffuseTex.IsDisposed);
+            Assert.False(lightmapTex.IsDisposed);
+
+            manager.EndTextureUpdates();
+            Assert.Equal(reapplyBefore, manager.ReapplyTexturesCallCount);
+            Assert.False(diffuseTex.IsDisposed);
+
+            manager.EndTextureUpdates();
+            Assert.Equal(reapplyBefore + 1, manager.ReapplyTexturesCallCount);
+            Assert.Same(whiteDefault, subset.DiffuseMap);
+            Assert.Same(whiteDefault, subset.Lightmap);
+            Assert.True(diffuseTex.IsDisposed);
+            Assert.True(lightmapTex.IsDisposed);
+            Assert.False(whiteDefault.IsDisposed);
+        }
+        finally
+        {
+            renderContext.TrackedMeshes.Remove(mesh);
+        }
+    }
+
+    [Fact]
+    public void TextureManager_RemoveTexture_RunsSingleReapplyPass_AndSkipsSharedOrMissingTextures()
+    {
+        using var whiteDefault = new FakeShaderResourceView(990);
+        using var removedTex = new FakeShaderResourceView(991);
+        using var sharedTex = new FakeShaderResourceView(992);
+
+        var renderContext = new FakeRenderContext { WhiteDefault = whiteDefault };
+        var otherSession = new FakeArchiveSession();
+        otherSession.RegisterAssetId(0x44444444u);
+
+        var manager = new TextureManager(renderContext, () => [otherSession]);
+
+        var subset = new SharpSubSet(0, 3, whiteDefault, Vector4.One, "single_remove_tex");
+        var mesh = CreateMeshWithSubSet(subset);
+
+        renderContext.TrackedMeshes.Add(mesh);
+        try
+        {
+            manager.ReplaceTexture("single_remove_tex", removedTex);
+            manager.ReplaceTexture("shared_remove_tex", sharedTex);
+
+            int reapplyBefore = manager.ReapplyTexturesCallCount;
+
+            // Shared texture owned by another session is skipped without running ReapplyTextures.
+            manager.RemoveTexture("shared_remove_tex", sender: null, assetID: 0x44444444u);
+            Assert.Equal(reapplyBefore, manager.ReapplyTexturesCallCount);
+            Assert.False(sharedTex.IsDisposed);
+
+            // Missing texture is skipped without running ReapplyTextures.
+            manager.RemoveTexture("missing_remove_tex", sender: null, assetID: 0x11111111u);
+            Assert.Equal(reapplyBefore, manager.ReapplyTexturesCallCount);
+
+            // Unbatched RemoveTexture runs exactly one ReapplyTextures pass.
+            manager.RemoveTexture("single_remove_tex", sender: null, assetID: 0x22222222u);
+            Assert.Equal(reapplyBefore + 1, manager.ReapplyTexturesCallCount);
+            Assert.Same(whiteDefault, subset.DiffuseMap);
+            Assert.True(removedTex.IsDisposed);
         }
         finally
         {

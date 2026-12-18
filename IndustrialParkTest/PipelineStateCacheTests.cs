@@ -538,6 +538,126 @@ public class PipelineStateCacheTests
         Assert.Equal(5, ctx.Binder.PixelShaderResources.Count);
     }
 
+    private sealed class FakeDisposableShaderResourceView : ShaderResourceView
+    {
+        public FakeDisposableShaderResourceView(int id) : base(new IntPtr(id))
+        {
+            GC.SuppressFinalize(this);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            NativePointer = IntPtr.Zero;
+        }
+    }
+
+    private sealed class DeviceOnlyRenderContext(SharpDevice device, ShaderResourceView whiteDefault) : IRenderContext
+    {
+        public SharpDevice Device { get; } = device;
+        public ShaderResourceView WhiteDefault { get; } = whiteDefault;
+        public ITextureProvider TextureProvider => null;
+        public ISet<SharpMesh> TrackedMeshes { get; } = new HashSet<SharpMesh>();
+        public IndustrialPark.Assets.AssetFOG Fog { get; set; }
+        public SharpMesh Cone => null;
+        public SharpMesh Pyramid => null;
+        public SharpMesh Torus => null;
+        public SharpMesh Cube => null;
+        public List<SharpDX.Vector3> ConeVertices => null;
+        public List<RenderWareFile.Triangle> ConeTriangles => null;
+        public List<SharpDX.Vector3> PyramidVertices => null;
+        public List<RenderWareFile.Triangle> PyramidTriangles => null;
+        public List<SharpDX.Vector3> TorusVertices => null;
+        public List<RenderWareFile.Triangle> TorusTriangles => null;
+        public List<SharpDX.Vector3> CubeVertices => null;
+        public List<RenderWareFile.Triangle> CubeTriangles => null;
+        public void CalculateTransformation(IndustrialPark.Assets.IRenderableAsset asset) { }
+        public void CalculateTransformation(IAssetRenderAdapter adapter) { }
+        public void SetupAsset(IndustrialPark.Assets.ISetupableAsset asset) { }
+        public void SetupAsset(Action<SharpRenderer> setupAction) { }
+    }
+
+    [Fact]
+    public void PixelShaderResources_EvictPixelShaderResource_ClearsMatchingSlotsOnlyAndForcesRebind()
+    {
+        var ctx = CreateTestDevice();
+        var srv0 = CreateStub<ShaderResourceView>();
+        var srv1 = CreateStub<ShaderResourceView>();
+        var srvShared = CreateStub<ShaderResourceView>();
+
+        ctx.Device.SetPixelShaderResource(0, srv0);
+        ctx.Device.SetPixelShaderResource(1, srv1);
+        Assert.Equal(2, ctx.Binder.PixelShaderResources.Count);
+
+        // Evicting slot 0 clears slot 0 only; slot 1 stays cached and deduplicated.
+        ctx.Device.EvictPixelShaderResource(srv0);
+        ctx.Device.SetPixelShaderResource(1, srv1);
+        Assert.Equal(2, ctx.Binder.PixelShaderResources.Count);
+        ctx.Device.SetPixelShaderResource(0, srv0);
+        Assert.Equal(3, ctx.Binder.PixelShaderResources.Count);
+        Assert.Equal((0, srv0), ctx.Binder.PixelShaderResources[^1]);
+
+        // Evicting slot 1 clears slot 1 only; slot 0 stays cached and deduplicated.
+        ctx.Device.EvictPixelShaderResource(srv1);
+        ctx.Device.SetPixelShaderResource(0, srv0);
+        Assert.Equal(3, ctx.Binder.PixelShaderResources.Count);
+        ctx.Device.SetPixelShaderResource(1, srv1);
+        Assert.Equal(4, ctx.Binder.PixelShaderResources.Count);
+        Assert.Equal((1, srv1), ctx.Binder.PixelShaderResources[^1]);
+
+        // Evicting a view cached in both slots clears both slots.
+        ctx.Device.SetPixelShaderResource(0, srvShared);
+        ctx.Device.SetPixelShaderResource(1, srvShared);
+        Assert.Equal(6, ctx.Binder.PixelShaderResources.Count);
+
+        ctx.Device.EvictPixelShaderResource(srvShared);
+        ctx.Device.SetPixelShaderResource(0, srvShared);
+        ctx.Device.SetPixelShaderResource(1, srvShared);
+        Assert.Equal(8, ctx.Binder.PixelShaderResources.Count);
+        Assert.Equal((0, srvShared), ctx.Binder.PixelShaderResources[^2]);
+        Assert.Equal((1, srvShared), ctx.Binder.PixelShaderResources[^1]);
+
+        // Evicting null must not disturb cached null slots.
+        ctx.Device.SetPixelShaderResource(0, null);
+        ctx.Device.SetPixelShaderResource(1, null);
+        Assert.Equal(10, ctx.Binder.PixelShaderResources.Count);
+
+        ctx.Device.EvictPixelShaderResource(null);
+        ctx.Device.SetPixelShaderResource(0, null);
+        ctx.Device.SetPixelShaderResource(1, null);
+        Assert.Equal(10, ctx.Binder.PixelShaderResources.Count);
+    }
+
+    [Fact]
+    public void TextureManager_DisposeTexture_EvictsDisposedViewFromPipelineStateCache()
+    {
+        var ctx = CreateTestDevice();
+        using var whiteDefault = new FakeDisposableShaderResourceView(800);
+        using var disposedTex = new FakeDisposableShaderResourceView(801);
+        using var untouchedTex = new FakeDisposableShaderResourceView(802);
+
+        var renderContext = new DeviceOnlyRenderContext(ctx.Device, whiteDefault);
+        var manager = new TextureManager(renderContext, () => []);
+
+        manager.ReplaceTexture("evict_me", disposedTex);
+        manager.ReplaceTexture("keep_me", untouchedTex);
+
+        ctx.Device.SetPixelShaderResource(0, disposedTex);
+        ctx.Device.SetPixelShaderResource(1, untouchedTex);
+        Assert.Equal(2, ctx.Binder.PixelShaderResources.Count);
+
+        manager.DisposeTexture("evict_me");
+        Assert.True(disposedTex.IsDisposed);
+        Assert.False(untouchedTex.IsDisposed);
+
+        // Slot 1 remains cached; slot 0 was evicted so rebinding forces a new bind.
+        ctx.Device.SetPixelShaderResource(1, untouchedTex);
+        Assert.Equal(2, ctx.Binder.PixelShaderResources.Count);
+
+        ctx.Device.SetPixelShaderResource(0, disposedTex);
+        Assert.Equal(3, ctx.Binder.PixelShaderResources.Count);
+        Assert.Equal((0, (ShaderResourceView)disposedTex), ctx.Binder.PixelShaderResources[^1]);
+    }
+
     [Fact]
     public void InputAssembler_TopologyVertexAndIndexBuffers_SkipRedundantBinds_AndInvalidateForcesRebind()
     {
