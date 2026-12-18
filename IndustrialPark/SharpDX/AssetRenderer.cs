@@ -481,8 +481,13 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup
     private void RemoveJsp(AssetJSP jsp)
     {
         JspRenderAdapter removedJspAdapter = null;
-        if (jspRenderAdapters.TryRemove(jsp.assetID, out removedJspAdapter))
+        if (jspRenderAdapters.TryGetValue(jsp.assetID, out var currentAdapter) &&
+            ReferenceEquals(currentAdapter.JspAsset, jsp) &&
+            jspRenderAdapters.TryRemove(new KeyValuePair<uint, JspRenderAdapter>(jsp.assetID, currentAdapter)))
+        {
+            removedJspAdapter = currentAdapter;
             Interlocked.Increment(ref renderAdaptersVersion);
+        }
 
         lock (renderableJSPs)
         {
@@ -493,8 +498,7 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup
             }
         }
 
-        if (removedJspAdapter is IGpuResourceOwner gpuOwner)
-            gpuOwner.ReleaseGpuResources();
+        removedJspAdapter?.ReleaseOwnedGpuResources();
     }
 
     private int matrixRecalculationPauseCount;

@@ -593,4 +593,195 @@ public sealed class RendererSubscriptionAndGpuSetupTests
 
         Assert.Null(DefaultAssetAdapterFactory.Instance.CreateModelAdapter(host, renderer));
     }
+
+    [Fact]
+    public void MultiArchiveJsp_ClosingOlderArchive_PreservesNewerAdapterRenderableAndGpuModel()
+    {
+        const uint sharedId = 0xCC000010u;
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var archive1 = CreateHeadlessArchive();
+        var archive2 = CreateHeadlessArchive();
+        try
+        {
+            renderer.RegisterSubscriptions(archive1);
+            renderer.RegisterSubscriptions(archive2);
+
+            var jsp1 = Uninitialized<AssetJSP>(sharedId, GameVersion.BFBB, "shared_jsp_1");
+            var jsp2 = Uninitialized<AssetJSP>(sharedId, GameVersion.BFBB, "shared_jsp_2");
+            var model1 = CreateUninitializedModelFile();
+            var model2 = CreateUninitializedModelFile();
+
+            renderer.GpuResources.SetModel(sharedId, model1);
+            archive1.AddNewAssetHost(AssetHost.FromLegacy(jsp1, Platform.GameCube), 0);
+
+            Assert.Equal(1, renderer.GetActiveSubscriptionCount(sharedId));
+            Assert.True(renderer.TryGetRenderAdapter(sharedId, out var adapter1));
+            Assert.Same(jsp1, adapter1.TargetAsset);
+            Assert.Same(jsp1, Assert.Single(renderer.GetRenderableJSPsSnapshot()));
+            Assert.Same(model1, renderer.GpuResources.GetModel(sharedId));
+
+            renderer.GpuResources.SetModel(sharedId, model2);
+            archive2.AddNewAssetHost(AssetHost.FromLegacy(jsp2, Platform.GameCube), 0);
+
+            Assert.Equal(2, renderer.GetActiveSubscriptionCount(sharedId));
+            Assert.True(renderer.TryGetRenderAdapter(sharedId, out var adapter2));
+            Assert.IsType<JspRenderAdapter>(adapter2);
+            Assert.NotSame(adapter1, adapter2);
+            Assert.Same(jsp2, adapter2.TargetAsset);
+            Assert.Same(jsp2, Assert.Single(renderer.GetRenderableJSPsSnapshot()));
+            Assert.Same(model2, renderer.GpuResources.GetModel(sharedId));
+
+            // Closing the older archive must preserve the newer archive's JSP adapter, renderable entry, and GPU model.
+            archive1.Dispose();
+
+            Assert.Equal(1, renderer.GetActiveSubscriptionCount(sharedId));
+            Assert.True(renderer.TryGetRenderAdapter(sharedId, out var remainingAdapter));
+            Assert.Same(adapter2, remainingAdapter);
+            Assert.Same(jsp2, Assert.Single(renderer.GetRenderableJSPsSnapshot()));
+            Assert.Same(model2, renderer.GpuResources.GetModel(sharedId));
+
+            // Closing the newer archive must release its JSP adapter, renderable entry, and GPU model.
+            archive2.Dispose();
+
+            Assert.Equal(0, renderer.GetActiveSubscriptionCount(sharedId));
+            Assert.False(renderer.TryGetRenderAdapter(sharedId, out _));
+            Assert.Empty(renderer.GetRenderableJSPsSnapshot());
+            Assert.Null(renderer.GpuResources.GetModel(sharedId));
+        }
+        finally
+        {
+            archive1.Dispose();
+            archive2.Dispose();
+        }
+    }
+
+    [Fact]
+    public void MultiArchiveJsp_RemovingOlderArchiveAsset_PreservesNewerAdapterRenderableAndGpuModel()
+    {
+        const uint sharedId = 0xCC000011u;
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var archive1 = CreateHeadlessArchive();
+        var archive2 = CreateHeadlessArchive();
+        try
+        {
+            renderer.RegisterSubscriptions(archive1);
+            renderer.RegisterSubscriptions(archive2);
+
+            var jsp1 = Uninitialized<AssetJSP>(sharedId, GameVersion.BFBB, "shared_jsp_remove_1");
+            var jsp2 = Uninitialized<AssetJSP>(sharedId, GameVersion.BFBB, "shared_jsp_remove_2");
+            var model1 = CreateUninitializedModelFile();
+            var model2 = CreateUninitializedModelFile();
+
+            renderer.GpuResources.SetModel(sharedId, model1);
+            archive1.AddNewAssetHost(AssetHost.FromLegacy(jsp1, Platform.GameCube), 0);
+
+            renderer.GpuResources.SetModel(sharedId, model2);
+            archive2.AddNewAssetHost(AssetHost.FromLegacy(jsp2, Platform.GameCube), 0);
+
+            Assert.True(renderer.TryGetRenderAdapter(sharedId, out var adapter2));
+            Assert.Same(jsp2, adapter2.TargetAsset);
+
+            // Removing the superseded JSP from archive1 must not disturb archive2's active JSP or GPU model.
+            archive1.RemoveAsset(sharedId);
+
+            Assert.Equal(1, renderer.GetActiveSubscriptionCount(sharedId));
+            Assert.True(renderer.TryGetRenderAdapter(sharedId, out var remainingAdapter));
+            Assert.Same(adapter2, remainingAdapter);
+            Assert.Same(jsp2, Assert.Single(renderer.GetRenderableJSPsSnapshot()));
+            Assert.Same(model2, renderer.GpuResources.GetModel(sharedId));
+
+            // Removing the active JSP from archive2 must release its adapter and GPU model.
+            archive2.RemoveAsset(sharedId);
+
+            Assert.Equal(0, renderer.GetActiveSubscriptionCount(sharedId));
+            Assert.False(renderer.TryGetRenderAdapter(sharedId, out _));
+            Assert.Empty(renderer.GetRenderableJSPsSnapshot());
+            Assert.Null(renderer.GpuResources.GetModel(sharedId));
+        }
+        finally
+        {
+            archive1.Dispose();
+            archive2.Dispose();
+        }
+    }
+
+    [Fact]
+    public void RemoveJspDirectPaths_SupersededJsp_PreservesActiveAdapterRenderableAndGpuModel()
+    {
+        const uint sharedId = 0xCC000012u;
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var jsp1 = Uninitialized<AssetJSP>(sharedId, GameVersion.BFBB, "superseded_jsp");
+        var jsp2 = Uninitialized<AssetJSP>(sharedId, GameVersion.BFBB, "active_jsp");
+        var model1 = CreateUninitializedModelFile();
+        var model2 = CreateUninitializedModelFile();
+
+        renderer.GpuResources.SetModel(sharedId, model1);
+        renderer.AddToRenderableAssets(jsp1);
+
+        renderer.GpuResources.SetModel(sharedId, model2);
+        renderer.AddToRenderableAssets(jsp2);
+
+        Assert.True(renderer.TryGetRenderAdapter(sharedId, out var activeAdapter));
+        Assert.Same(jsp2, activeAdapter.TargetAsset);
+        Assert.Same(jsp2, Assert.Single(renderer.GetRenderableJSPsSnapshot()));
+        Assert.Same(model2, renderer.GpuResources.GetModel(sharedId));
+
+        int versionBefore = renderer.RenderAdaptersVersion;
+
+        renderer.RemoveFromRenderableAssets(jsp1);
+        Assert.Equal(versionBefore, renderer.RenderAdaptersVersion);
+        Assert.True(renderer.TryGetRenderAdapter(sharedId, out var afterTypedRemove));
+        Assert.Same(activeAdapter, afterTypedRemove);
+        Assert.Same(jsp2, Assert.Single(renderer.GetRenderableJSPsSnapshot()));
+        Assert.Same(model2, renderer.GpuResources.GetModel(sharedId));
+
+        renderer.RemoveAssetFromRenderable(jsp1);
+        Assert.Equal(versionBefore, renderer.RenderAdaptersVersion);
+        Assert.True(renderer.TryGetRenderAdapter(sharedId, out var afterAssetRemove));
+        Assert.Same(activeAdapter, afterAssetRemove);
+        Assert.Same(jsp2, Assert.Single(renderer.GetRenderableJSPsSnapshot()));
+        Assert.Same(model2, renderer.GpuResources.GetModel(sharedId));
+
+        renderer.RemoveFromRenderableAssets((IRenderableAsset)jsp1);
+        Assert.Equal(versionBefore, renderer.RenderAdaptersVersion);
+        Assert.True(renderer.TryGetRenderAdapter(sharedId, out var afterInterfaceRemove));
+        Assert.Same(activeAdapter, afterInterfaceRemove);
+        Assert.Same(jsp2, Assert.Single(renderer.GetRenderableJSPsSnapshot()));
+        Assert.Same(model2, renderer.GpuResources.GetModel(sharedId));
+
+        renderer.RemoveHostFromRenderable(AssetHost.FromLegacy(jsp1, Platform.GameCube));
+        Assert.Equal(versionBefore, renderer.RenderAdaptersVersion);
+        Assert.True(renderer.TryGetRenderAdapter(sharedId, out var afterHostRemove));
+        Assert.Same(activeAdapter, afterHostRemove);
+        Assert.Same(jsp2, Assert.Single(renderer.GetRenderableJSPsSnapshot()));
+        Assert.Same(model2, renderer.GpuResources.GetModel(sharedId));
+
+        // Removing the active JSP must release its adapter, renderable entry, and GPU model.
+        renderer.RemoveFromRenderableAssets(jsp2);
+        Assert.False(renderer.TryGetRenderAdapter(sharedId, out _));
+        Assert.Empty(renderer.GetRenderableJSPsSnapshot());
+        Assert.Null(renderer.GpuResources.GetModel(sharedId));
+    }
+
+    [Fact]
+    public void RemoveJsp_OwnedGpuResourceRelease_DoesNotDisposeUnrelatedModel()
+    {
+        const uint assetId = 0xCC000013u;
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var jsp = Uninitialized<AssetJSP>(assetId, GameVersion.BFBB, "owned_gpu_jsp");
+        var ownedModel = CreateUninitializedModelFile();
+        var unrelatedModel = CreateUninitializedModelFile();
+
+        renderer.GpuResources.SetModel(assetId, ownedModel);
+        renderer.AddToRenderableAssets(jsp);
+
+        // Replace the model in GpuResources without replacing the adapter.
+        renderer.GpuResources.SetModel(assetId, unrelatedModel);
+
+        // Removing the adapter must only release its tracked model and leave the unrelated model intact.
+        renderer.RemoveFromRenderableAssets(jsp);
+        Assert.False(renderer.TryGetRenderAdapter(assetId, out _));
+        Assert.Empty(renderer.GetRenderableJSPsSnapshot());
+        Assert.Same(unrelatedModel, renderer.GpuResources.GetModel(assetId));
+    }
 }
