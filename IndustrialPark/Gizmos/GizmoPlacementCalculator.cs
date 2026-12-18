@@ -138,10 +138,17 @@ public sealed class GizmoPlacementCalculator
 
         if (hasCachedPlacement &&
             mode == cachedMode &&
-            cameraPosition == cachedCameraPosition &&
             selectionState.SelectionVersion == cachedSelectionVersion &&
             (strategy == null || strategy.IsCacheValid(selectionState)))
         {
+            if (cameraPosition != cachedCameraPosition)
+            {
+                if (activeGizmos != null)
+                    strategy?.UpdateCameraPosition(cameraPosition);
+
+                cachedCameraPosition = cameraPosition;
+            }
+
             sortByCameraDistance = cachedSortByCameraDistance;
             return activeGizmos;
         }

@@ -37,6 +37,7 @@ internal interface IGizmoPlacementStrategy
         GizmoSelectionState selection,
         Vector3 cameraPosition,
         Func<IAssetTransformAdapter, BoundingBox> getBoundingBox);
+    void UpdateCameraPosition(Vector3 cameraPosition);
     void ResetCache();
 }
 
@@ -64,6 +65,8 @@ internal sealed class PositionGizmoPlacementStrategy(PositionGizmo[] positionGiz
     private bool hasEmptyCache;
     private bool hasSingleCache;
     private bool hasMultiCache;
+    private bool hasActivePlacement;
+    private Vector3 cachedGizmoPosition;
 
     public bool IsCacheValid(GizmoSelectionState selection)
     {
@@ -158,6 +161,8 @@ internal sealed class PositionGizmoPlacementStrategy(PositionGizmo[] positionGiz
             if (!canMove)
                 return new GizmoPlacementResult(null, SortByCameraDistance: true, IsTriggerGizmo: false);
 
+            cachedGizmoPosition = gizmoPosition;
+            hasActivePlacement = true;
             PlacePositionGizmos(gizmoPosition, cameraPosition);
             return new GizmoPlacementResult(positionGizmos, SortByCameraDistance: true, IsTriggerGizmo: false);
         }
@@ -222,8 +227,18 @@ internal sealed class PositionGizmoPlacementStrategy(PositionGizmo[] positionGiz
             ? boundingBox.Center
             : firstMovable.Position;
 
+        cachedGizmoPosition = center;
+        hasActivePlacement = true;
         PlacePositionGizmos(center, cameraPosition);
         return new GizmoPlacementResult(positionGizmos, SortByCameraDistance: true, IsTriggerGizmo: false);
+    }
+
+    public void UpdateCameraPosition(Vector3 cameraPosition)
+    {
+        if (!hasActivePlacement)
+            return;
+
+        PlacePositionGizmos(cachedGizmoPosition, cameraPosition);
     }
 
     public void ResetCache()
@@ -231,6 +246,8 @@ internal sealed class PositionGizmoPlacementStrategy(PositionGizmo[] positionGiz
         hasEmptyCache = false;
         hasSingleCache = false;
         hasMultiCache = false;
+        hasActivePlacement = false;
+        cachedGizmoPosition = default;
         singleCache = default;
         multiSnapshots.Clear();
     }
@@ -252,6 +269,8 @@ internal sealed class RotationGizmoPlacementStrategy(RotationGizmo[] rotationGiz
 
     private bool hasCache;
     private RotationCacheEntry cache;
+    private bool hasActivePlacement;
+    private Matrix cachedGizmoRotation;
 
     public bool IsCacheValid(GizmoSelectionState selection)
     {
@@ -279,6 +298,8 @@ internal sealed class RotationGizmoPlacementStrategy(RotationGizmo[] rotationGiz
         {
             cache = default;
             hasCache = true;
+            hasActivePlacement = false;
+            cachedGizmoRotation = default;
             return new GizmoPlacementResult(null, SortByCameraDistance: true, IsTriggerGizmo: false);
         }
 
@@ -288,18 +309,35 @@ internal sealed class RotationGizmoPlacementStrategy(RotationGizmo[] rotationGiz
 
         cache = new RotationCacheEntry(target, gizmoPosition, orientation);
         hasCache = true;
+        cachedGizmoRotation = gizmoRotation;
+        hasActivePlacement = true;
 
-        float distance = Vector3.Distance(cameraPosition, gizmoPosition);
-        for (int i = 0; i < rotationGizmos.Length; i++)
-            rotationGizmos[i].SetPosition(gizmoPosition, distance, gizmoRotation);
+        PlaceRotationGizmos(gizmoPosition, gizmoRotation, cameraPosition);
 
         return new GizmoPlacementResult(rotationGizmos, SortByCameraDistance: false, IsTriggerGizmo: false);
+    }
+
+    public void UpdateCameraPosition(Vector3 cameraPosition)
+    {
+        if (!hasActivePlacement)
+            return;
+
+        PlaceRotationGizmos(cache.Position, cachedGizmoRotation, cameraPosition);
     }
 
     public void ResetCache()
     {
         hasCache = false;
         cache = default;
+        hasActivePlacement = false;
+        cachedGizmoRotation = default;
+    }
+
+    private void PlaceRotationGizmos(Vector3 gizmoPosition, Matrix gizmoRotation, Vector3 cameraPosition)
+    {
+        float distance = Vector3.Distance(cameraPosition, gizmoPosition);
+        for (int i = 0; i < rotationGizmos.Length; i++)
+            rotationGizmos[i].SetPosition(gizmoPosition, distance, gizmoRotation);
     }
 
     private static IAssetTransformAdapter ResolveTarget(GizmoSelectionState selection) =>
@@ -322,6 +360,9 @@ internal sealed class ScaleGizmoPlacementStrategy(ScaleGizmo[] scaleGizmos) : IG
 
     private bool hasCache;
     private ScaleCacheEntry cache;
+    private bool hasActivePlacement;
+    private Vector3 cachedGizmoPosition;
+    private Matrix cachedGizmoRotation;
 
     public bool IsCacheValid(GizmoSelectionState selection)
     {
@@ -410,10 +451,11 @@ internal sealed class ScaleGizmoPlacementStrategy(ScaleGizmo[] scaleGizmos) : IG
                     max,
                     orientation);
                 hasCache = true;
+                cachedGizmoPosition = gizmoPosition;
+                cachedGizmoRotation = gizmoRotation;
+                hasActivePlacement = true;
 
-                float distance = Vector3.Distance(cameraPosition, gizmoPosition);
-                for (int g = 0; g < scaleGizmos.Length; g++)
-                    scaleGizmos[g].SetPosition(gizmoPosition, distance, gizmoRotation);
+                PlaceScaleGizmos(gizmoPosition, gizmoRotation, cameraPosition);
 
                 return new GizmoPlacementResult(scaleGizmos, SortByCameraDistance: true, IsTriggerGizmo: true);
             }
@@ -438,10 +480,11 @@ internal sealed class ScaleGizmoPlacementStrategy(ScaleGizmo[] scaleGizmos) : IG
                     Vector3.Zero,
                     orientation);
                 hasCache = true;
+                cachedGizmoPosition = gizmoPosition;
+                cachedGizmoRotation = gizmoRotation;
+                hasActivePlacement = true;
 
-                float distance = Vector3.Distance(cameraPosition, gizmoPosition);
-                for (int g = 0; g < scaleGizmos.Length; g++)
-                    scaleGizmos[g].SetPosition(gizmoPosition, distance, gizmoRotation);
+                PlaceScaleGizmos(gizmoPosition, gizmoRotation, cameraPosition);
 
                 return new GizmoPlacementResult(scaleGizmos, SortByCameraDistance: true, IsTriggerGizmo: false);
             }
@@ -449,13 +492,34 @@ internal sealed class ScaleGizmoPlacementStrategy(ScaleGizmo[] scaleGizmos) : IG
 
         cache = new ScaleCacheEntry(null, -1, false, default, default, default, default, default);
         hasCache = true;
+        hasActivePlacement = false;
+        cachedGizmoPosition = default;
+        cachedGizmoRotation = default;
         return new GizmoPlacementResult(null, SortByCameraDistance: true, IsTriggerGizmo: false);
+    }
+
+    public void UpdateCameraPosition(Vector3 cameraPosition)
+    {
+        if (!hasActivePlacement)
+            return;
+
+        PlaceScaleGizmos(cachedGizmoPosition, cachedGizmoRotation, cameraPosition);
     }
 
     public void ResetCache()
     {
         hasCache = false;
         cache = default;
+        hasActivePlacement = false;
+        cachedGizmoPosition = default;
+        cachedGizmoRotation = default;
+    }
+
+    private void PlaceScaleGizmos(Vector3 gizmoPosition, Matrix gizmoRotation, Vector3 cameraPosition)
+    {
+        float distance = Vector3.Distance(cameraPosition, gizmoPosition);
+        for (int g = 0; g < scaleGizmos.Length; g++)
+            scaleGizmos[g].SetPosition(gizmoPosition, distance, gizmoRotation);
     }
 }
 
@@ -475,6 +539,10 @@ internal sealed class PositionLocalGizmoPlacementStrategy(
     private readonly List<TransformMovabilityCacheKey> multiMovabilityKeys = [];
     private bool hasCache;
     private PositionLocalCacheEntry cache;
+    private bool hasActivePlacement;
+    private Vector3 cachedGizmoCenter;
+    private Vector3 cachedHalfExtents;
+    private Matrix cachedGizmoRotation;
 
     public bool IsCacheValid(GizmoSelectionState selection)
     {
@@ -556,6 +624,7 @@ internal sealed class PositionLocalGizmoPlacementStrategy(
             {
                 cache = new PositionLocalCacheEntry(null, singleKey, false, default, default, default, default);
                 hasCache = true;
+                ClearCachedPlacement();
                 return new GizmoPlacementResult(null, SortByCameraDistance: true, IsTriggerGizmo: false);
             }
 
@@ -579,6 +648,7 @@ internal sealed class PositionLocalGizmoPlacementStrategy(
             {
                 cache = default;
                 hasCache = true;
+                ClearCachedPlacement();
                 return new GizmoPlacementResult(null, SortByCameraDistance: true, IsTriggerGizmo: false);
             }
         }
@@ -586,6 +656,7 @@ internal sealed class PositionLocalGizmoPlacementStrategy(
         {
             cache = default;
             hasCache = true;
+            ClearCachedPlacement();
             return new GizmoPlacementResult(null, SortByCameraDistance: true, IsTriggerGizmo: false);
         }
 
@@ -601,10 +672,12 @@ internal sealed class PositionLocalGizmoPlacementStrategy(
 
             Vector3 halfExtents = (max - min) / 2f;
             Vector3 center = getBoundingBox(target).Center;
-            float distance = Vector3.Distance(cameraPosition, center);
+            cachedGizmoCenter = center;
+            cachedHalfExtents = halfExtents;
+            cachedGizmoRotation = gizmoRotation;
+            hasActivePlacement = true;
 
-            for (int i = 0; i < triggerPositionGizmos.Length; i++)
-                triggerPositionGizmos[i].SetPosition(center, halfExtents, distance, gizmoRotation);
+            PlaceTriggerPositionGizmos(center, halfExtents, gizmoRotation, cameraPosition);
 
             return new GizmoPlacementResult(triggerPositionGizmos, SortByCameraDistance: true, IsTriggerGizmo: true);
         }
@@ -612,12 +685,25 @@ internal sealed class PositionLocalGizmoPlacementStrategy(
         Vector3 gizmoPosition = target.Position;
         cache = new PositionLocalCacheEntry(target, singleKey, WasBox: false, gizmoPosition, default, default, orientation);
         hasCache = true;
+        cachedGizmoCenter = gizmoPosition;
+        cachedHalfExtents = default;
+        cachedGizmoRotation = gizmoRotation;
+        hasActivePlacement = true;
 
-        float posDistance = Vector3.Distance(cameraPosition, gizmoPosition);
-        for (int i = 0; i < positionGizmos.Length; i++)
-            positionGizmos[i].SetPosition(gizmoPosition, posDistance, gizmoRotation);
+        PlaceLocalPositionGizmos(gizmoPosition, gizmoRotation, cameraPosition);
 
         return new GizmoPlacementResult(positionGizmos, SortByCameraDistance: true, IsTriggerGizmo: false);
+    }
+
+    public void UpdateCameraPosition(Vector3 cameraPosition)
+    {
+        if (!hasActivePlacement)
+            return;
+
+        if (cache.WasBox)
+            PlaceTriggerPositionGizmos(cachedGizmoCenter, cachedHalfExtents, cachedGizmoRotation, cameraPosition);
+        else
+            PlaceLocalPositionGizmos(cachedGizmoCenter, cachedGizmoRotation, cameraPosition);
     }
 
     public void ResetCache()
@@ -625,5 +711,28 @@ internal sealed class PositionLocalGizmoPlacementStrategy(
         hasCache = false;
         cache = default;
         multiMovabilityKeys.Clear();
+        ClearCachedPlacement();
+    }
+
+    private void ClearCachedPlacement()
+    {
+        hasActivePlacement = false;
+        cachedGizmoCenter = default;
+        cachedHalfExtents = default;
+        cachedGizmoRotation = default;
+    }
+
+    private void PlaceTriggerPositionGizmos(Vector3 center, Vector3 halfExtents, Matrix gizmoRotation, Vector3 cameraPosition)
+    {
+        float distance = Vector3.Distance(cameraPosition, center);
+        for (int i = 0; i < triggerPositionGizmos.Length; i++)
+            triggerPositionGizmos[i].SetPosition(center, halfExtents, distance, gizmoRotation);
+    }
+
+    private void PlaceLocalPositionGizmos(Vector3 gizmoPosition, Matrix gizmoRotation, Vector3 cameraPosition)
+    {
+        float posDistance = Vector3.Distance(cameraPosition, gizmoPosition);
+        for (int i = 0; i < positionGizmos.Length; i++)
+            positionGizmos[i].SetPosition(gizmoPosition, posDistance, gizmoRotation);
     }
 }
