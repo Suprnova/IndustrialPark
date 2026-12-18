@@ -90,13 +90,16 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
 {
     private readonly IArchiveContext archiveContext;
     private readonly Func<uint, bool> hasReferencesTo;
+    private readonly GameVersion? game;
 
     public DefaultAssetVerificationService(
         IArchiveContext archiveContext,
-        Func<uint, bool> hasReferencesTo = null)
+        Func<uint, bool> hasReferencesTo = null,
+        GameVersion? game = null)
     {
         this.archiveContext = archiveContext ?? HeadlessArchiveContext.Instance;
         this.hasReferencesTo = hasReferencesTo ?? (static id => Archives.AssetService.HasWhoTargets(id));
+        this.game = game;
     }
 
     public bool AssetExists(uint assetID) => archiveContext.AssetExists(assetID);
@@ -196,6 +199,8 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
 
         if (viewType == null)
         {
+            VerifyEvilHopEvents(instance, result);
+
             if (instance is EvilHop.Assets.IHasModel hasModel)
             {
                 AssetMetadataRegistry.ResolvedEffectiveReferenceFlags modelFlags =
@@ -369,6 +374,26 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
             {
                 VerifyObjectProperties(nestedValue, result, visited, plan.NestedViewType);
             }
+        }
+    }
+
+    private void VerifyEvilHopEvents(object instance, List<string> result)
+    {
+        if (!game.HasValue)
+            return;
+
+        if (instance is EvilHop.Assets.Link evilLink)
+        {
+            LinkEventValidation.VerifyReceiveEvent(game, evilLink.SourceEvent, result);
+            LinkEventValidation.VerifySendEvent(game, evilLink.DestinationEvent, result);
+        }
+        else if (instance is EvilHop.Assets.ScriptAsset.ScriptEvent scriptEvent)
+        {
+            LinkEventValidation.VerifySendEvent(game, scriptEvent.ParamEvent, result);
+        }
+        else if (instance is EvilHop.Assets.ProgressScriptAsset.ProgressEvent progressEvent)
+        {
+            LinkEventValidation.VerifySendEvent(game, progressEvent.ParamEvent, result);
         }
     }
 

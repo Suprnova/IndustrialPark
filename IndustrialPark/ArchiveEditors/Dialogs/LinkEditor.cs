@@ -42,8 +42,8 @@ namespace IndustrialPark.ArchiveEditors
         internal static float ParseLinkFloatParameter(string text) =>
             LinkEditorCoordinator.ParseLinkFloatParameter(text);
 
-        internal static void NormalizePastedLink(Link link, LinkType linkType) =>
-            LinkEditorCoordinator.NormalizePastedLink(link, linkType);
+        internal static void NormalizePastedLink(Link link, GameVersion game, LinkType linkType) =>
+            LinkEditorCoordinator.NormalizePastedLink(link, game, linkType);
 
         private LinkEditor(GameVersion game, Link[] events, LinkType linkType, uint thisAssetID)
         {
@@ -241,7 +241,7 @@ namespace IndustrialPark.ArchiveEditors
         {
             try
             {
-                var links = LinkEditorCoordinator.DeserializeAndNormalizeLinks(Clipboard.GetText(), linkType);
+                var links = LinkEditorCoordinator.DeserializeAndNormalizeLinks(Clipboard.GetText(), game, linkType);
 
                 bool prevShouldUpdate = ListBoxShouldUpdate;
                 ListBoxShouldUpdate = false;

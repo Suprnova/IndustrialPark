@@ -870,7 +870,8 @@ public class ArchiveTransformer
         var archiveContext = new SnapshotArchiveContext(snapshot.KnownAssetIds, snapshot.KnownAssetNames);
         IAssetVerificationService verificationService = new DefaultAssetVerificationService(
             archiveContext,
-            id => snapshot.ReferencedAssetIds.Contains(id));
+            id => snapshot.ReferencedAssetIds.Contains(id),
+            snapshot.Game);
 
         for (int i = 0; i < total; i++)
         {
@@ -999,7 +1000,9 @@ public class ArchiveTransformer
     }
 
     private DefaultAssetVerificationService CreateVerificationService() =>
-        new DefaultAssetVerificationService(new RepositoryArchiveContext(assetRepository, AssetServices.ArchiveContext));
+        new DefaultAssetVerificationService(
+            new RepositoryArchiveContext(assetRepository, AssetServices.ArchiveContext),
+            game: session.Game);
 
     private sealed class RepositoryArchiveContext(AssetRepository repository, IArchiveContext fallback) : IArchiveContext
     {

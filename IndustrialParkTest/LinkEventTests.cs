@@ -202,7 +202,7 @@ public class LinkEventTests
         second["EventSendTSSM"] = "CollisionVisibleOff";
 
         string legacyJson = legacyArray.ToString();
-        var links = LinkEditorCoordinator.DeserializeAndNormalizeLinks(legacyJson, LinkType.Normal);
+        var links = LinkEditorCoordinator.DeserializeAndNormalizeLinks(legacyJson, GameVersion.BFBB, LinkType.Normal);
 
         Assert.NotNull(links);
         Assert.Equal(2, links.Count);
@@ -225,5 +225,79 @@ public class LinkEventTests
         Assert.Null(reserializedObj["EventReceiveBFBB"]);
         Assert.Null(reserializedObj["EventSendTSSM"]);
         Assert.Null(reserializedObj["EventReceiveIncredibles"]);
+    }
+
+    [Theory]
+    [InlineData(LinkType.Timed)]
+    [InlineData(LinkType.TimedRotu)]
+    [InlineData(LinkType.Progress)]
+    public void Link_Verify_NonNormalLinkTypes_AllowZeroReceiveEvent_AndValidateSendEvent(LinkType linkType)
+    {
+        var verifier = new StubVerificationService();
+
+        var validLink = new Link(GameVersion.TSSM)
+        {
+            LinkType = linkType,
+            EventReceiveID = 0,
+            EventSendID = (ushort)TSSMEvent.Enable,
+            TargetAsset = 1
+        };
+        var validErrors = new List<string>();
+        validLink.Verify(verifier, validErrors);
+        Assert.Empty(validErrors);
+
+        var zeroSendLink = new Link(GameVersion.TSSM)
+        {
+            LinkType = linkType,
+            EventReceiveID = 0,
+            EventSendID = 0,
+            TargetAsset = 1
+        };
+        var zeroSendErrors = new List<string>();
+        zeroSendLink.Verify(verifier, zeroSendErrors);
+        Assert.Single(zeroSendErrors);
+        Assert.Contains("sends event of unknown type: 0", zeroSendErrors[0]);
+
+        var outOfRangeSendLink = new Link(GameVersion.TSSM)
+        {
+            LinkType = linkType,
+            EventReceiveID = 0,
+            EventSendID = 803,
+            TargetAsset = 1
+        };
+        var outOfRangeSendErrors = new List<string>();
+        outOfRangeSendLink.Verify(verifier, outOfRangeSendErrors);
+        Assert.Single(outOfRangeSendErrors);
+        Assert.Contains("sends event of unknown type: 803", outOfRangeSendErrors[0]);
+    }
+
+    [Fact]
+    public void Link_Verify_NormalLinkType_StillRejectsZeroAndOutOfRangeReceiveEvent()
+    {
+        var verifier = new StubVerificationService();
+
+        var zeroReceive = new Link(GameVersion.TSSM)
+        {
+            LinkType = LinkType.Normal,
+            EventReceiveID = 0,
+            EventSendID = (ushort)TSSMEvent.Enable,
+            TargetAsset = 1
+        };
+        var zeroReceiveErrors = new List<string>();
+        zeroReceive.Verify(verifier, zeroReceiveErrors);
+        Assert.Single(zeroReceiveErrors);
+        Assert.Contains("receives event of unknown type: 0", zeroReceiveErrors[0]);
+
+        var outOfRangeReceive = new Link(GameVersion.TSSM)
+        {
+            LinkType = LinkType.Normal,
+            EventReceiveID = 803,
+            EventSendID = (ushort)TSSMEvent.Enable,
+            TargetAsset = 1
+        };
+        var outOfRangeReceiveErrors = new List<string>();
+        outOfRangeReceive.Verify(verifier, outOfRangeReceiveErrors);
+        Assert.Single(outOfRangeReceiveErrors);
+        Assert.Contains("receives event of unknown type: 803", outOfRangeReceiveErrors[0]);
     }
 }
