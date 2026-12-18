@@ -707,16 +707,20 @@ public sealed class MultiTargetPropertyGridEditorTests
             Assert.Same(originalElem2, Assert.Single(strictTarget.Items));
         }
 
-        // 3. Direct TryValidateImmutableArrayCommit clones candidateValue per target when probing multiple targets
+        // 3. Direct TryValidateImmutableArrayCommit clones candidateValue per target when probing multiple targets and rolls back on success
         {
+            var originalElem1 = new MutableCollectionElement { Label = "old-1", Weight = 1 };
+            var originalElem2 = new MutableCollectionElement { Label = "old-2", Weight = 2 };
             var target1 = new MutableImmutableArrayHolder(requiredLength: null)
             {
-                Items = ImmutableArray.Create(new MutableCollectionElement { Label = "old-1", Weight = 1 })
+                Items = ImmutableArray.Create(originalElem1)
             };
             var target2 = new MutableImmutableArrayHolder(requiredLength: null)
             {
-                Items = ImmutableArray.Create(new MutableCollectionElement { Label = "old-2", Weight = 2 })
+                Items = ImmutableArray.Create(originalElem2)
             };
+            target1.ObservedWrites.Clear();
+            target2.ObservedWrites.Clear();
 
             PropertyDescriptor itemsProp = TypeDescriptor.GetProperties(typeof(MutableImmutableArrayHolder))[nameof(MutableImmutableArrayHolder.Items)];
             var context = new SimpleContext(new object[] { target1, target2 }, itemsProp);
@@ -733,14 +737,23 @@ public sealed class MultiTargetPropertyGridEditorTests
 
             Assert.True(valid);
             Assert.Null(errorMessage);
-            Assert.Equal(2, target1.Items.Length);
-            Assert.Equal(2, target2.Items.Length);
-            Assert.NotSame(target1.Items[0], target2.Items[0]);
-            Assert.NotSame(target1.Items[0], candidate[0]);
-            Assert.NotSame(target2.Items[0], candidate[0]);
 
-            target1.Items[0].Label = "mutated";
-            Assert.Equal("probe-a", target2.Items[0].Label);
+            // Both targets were probed with distinct cloned values and then rolled back to their originals
+            Assert.Equal(2, target1.ObservedWrites.Count);
+            Assert.Equal(2, target2.ObservedWrites.Count);
+            ImmutableArray<MutableCollectionElement> probe1 = target1.ObservedWrites[0];
+            ImmutableArray<MutableCollectionElement> probe2 = target2.ObservedWrites[0];
+            Assert.Equal(2, probe1.Length);
+            Assert.Equal(2, probe2.Length);
+            Assert.NotSame(probe1[0], probe2[0]);
+            Assert.NotSame(probe1[0], candidate[0]);
+            Assert.NotSame(probe2[0], candidate[0]);
+
+            probe1[0].Label = "mutated";
+            Assert.Equal("probe-a", probe2[0].Label);
+
+            Assert.Same(originalElem1, Assert.Single(target1.Items));
+            Assert.Same(originalElem2, Assert.Single(target2.Items));
         }
     }
 
@@ -950,6 +963,7 @@ public sealed class MultiTargetPropertyGridEditorTests
     private sealed class MutableImmutableArrayHolder(int? requiredLength)
     {
         private ImmutableArray<MutableCollectionElement> items = ImmutableArray<MutableCollectionElement>.Empty;
+        public List<ImmutableArray<MutableCollectionElement>> ObservedWrites { get; } = [];
 
         public ImmutableArray<MutableCollectionElement> Items
         {
@@ -958,6 +972,7 @@ public sealed class MultiTargetPropertyGridEditorTests
             {
                 if (requiredLength.HasValue && value.Length != requiredLength.Value)
                     throw new ArgumentException($"Expected exactly {requiredLength.Value} elements.");
+                ObservedWrites.Add(value);
                 items = value;
             }
         }

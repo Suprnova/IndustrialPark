@@ -1083,6 +1083,298 @@ public sealed class EvilHopCollectionEditorSyncTests
         }
     }
 
+    [Fact]
+    public void AssetPropertyCollectionEditor_CancelLeavesLiveEvilHopAndGenericAssetDataContainerElementsUnchanged()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+        var editor = new AssetPropertyCollectionEditor();
+
+        // 1. EvilHop IList<ShrapnelAsset.Fragment> with mutable reference element and nested byte[]
+        {
+            var shrapnel = new ShrapnelAsset { Id = new AssetId(0x61000001u) };
+            var liveFrag = new ShrapnelAsset.Fragment
+            {
+                Kind = ShrapnelAsset.FragmentKind.Particle,
+                Data = [1, 2, 3]
+            };
+            shrapnel.Frags.Add(liveFrag);
+
+            PropertyDescriptor fragsProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(shrapnel))[nameof(ShrapnelAsset.Frags)];
+            Assert.NotNull(fragsProp);
+            var context = new SimpleContext(DynamicTypeDescriptor.Create(shrapnel), fragsProp);
+            var notifier = new RecordingChangeNotifier();
+
+            var cancelProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, items, _) =>
+                {
+                    Assert.Equal(typeof(ShrapnelAsset.Fragment), elementType);
+                    var workingCopy = Assert.Single(items.Cast<ShrapnelAsset.Fragment>());
+                    Assert.NotSame(liveFrag, workingCopy);
+                    Assert.NotSame(liveFrag.Data, workingCopy.Data);
+
+                    // Mutate working copy heavily, then Cancel (return null)
+                    workingCopy.Kind = ShrapnelAsset.FragmentKind.Explosion;
+                    workingCopy.Data[0] = 0xFF;
+                    return null;
+                }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+
+            object cancelResult = editor.EditValue(context, cancelProvider, shrapnel.Frags);
+            Assert.Same(shrapnel.Frags, cancelResult);
+            Assert.Equal(0, notifier.NotificationCount);
+            Assert.Same(liveFrag, Assert.Single(shrapnel.Frags));
+            Assert.Equal(ShrapnelAsset.FragmentKind.Particle, liveFrag.Kind);
+            Assert.Equal(new byte[] { 1, 2, 3 }, liveFrag.Data);
+        }
+
+        // 2. EvilHop ImmutableArray<SurfaceAsset.UVEffect> with mutable class elements
+        {
+            var surface = new SurfaceAsset { Id = new AssetId(0x61000002u) };
+            surface.Uvfxs[0].IsEnabled = false;
+            surface.Uvfxs[0].RotationSpeed = 12.5f;
+
+            PropertyDescriptor uvfxsProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(surface))[nameof(SurfaceAsset.Uvfxs)];
+            Assert.NotNull(uvfxsProp);
+            var context = new SimpleContext(DynamicTypeDescriptor.Create(surface), uvfxsProp);
+
+            var cancelProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, items, _) =>
+                {
+                    Assert.Equal(typeof(SurfaceAsset.UVEffect), elementType);
+                    var workingCopies = items.Cast<SurfaceAsset.UVEffect>().ToArray();
+                    Assert.NotSame(surface.Uvfxs[0], workingCopies[0]);
+
+                    workingCopies[0].IsEnabled = true;
+                    workingCopies[0].RotationSpeed = 999f;
+                    return null;
+                }));
+
+            object original = surface.Uvfxs;
+            object cancelResult = editor.EditValue(context, cancelProvider, original);
+            Assert.Equal(original, cancelResult);
+            Assert.False(surface.Uvfxs[0].IsEnabled);
+            Assert.Equal(12.5f, surface.Uvfxs[0].RotationSpeed);
+        }
+
+        // 3. Legacy GenericAssetDataContainer[] (PipeInfo[])
+        {
+            var livePipe = PipeInfo.Create(GameVersion.BFBB);
+            livePipe.Model = 0x11111111u;
+            livePipe.SubObjectBits.FlagValueInt = 0x00000005u;
+
+            var holder = new GenericDataArrayHolder { Entries = [livePipe] };
+            PropertyDescriptor entriesProp = TypeDescriptor.GetProperties(holder)[nameof(GenericDataArrayHolder.Entries)];
+            Assert.NotNull(entriesProp);
+            var context = new SimpleContext(holder, entriesProp);
+
+            var cancelProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, items, _) =>
+                {
+                    Assert.Equal(typeof(PipeInfo), elementType);
+                    var workingCopy = Assert.Single(items.Cast<PipeInfo>());
+                    Assert.NotSame(livePipe, workingCopy);
+                    Assert.NotSame(livePipe.SubObjectBits, workingCopy.SubObjectBits);
+
+                    workingCopy.Model = 0xDEADBEEFu;
+                    workingCopy.SubObjectBits.FlagValueInt = 0xFFFFFFFFu;
+                    return null;
+                }));
+
+            object cancelResult = editor.EditValue(context, cancelProvider, holder.Entries);
+            Assert.Same(holder.Entries, cancelResult);
+            Assert.Same(livePipe, Assert.Single(holder.Entries));
+            Assert.Equal((AssetID)0x11111111u, livePipe.Model);
+            Assert.Equal(0x00000005u, livePipe.SubObjectBits.FlagValueInt);
+
+            // Confirm commits the mutated working copy
+            var confirmProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, _, items, _) =>
+                {
+                    var workingCopy = Assert.Single(items.Cast<PipeInfo>());
+                    workingCopy.Model = 0x22222222u;
+                    return items;
+                }));
+
+            var committed = Assert.IsType<PipeInfo[]>(editor.EditValue(context, confirmProvider, holder.Entries));
+            Assert.Equal((AssetID)0x22222222u, Assert.Single(committed).Model);
+            // Live element still untouched until caller assigns the returned array
+            Assert.Equal((AssetID)0x11111111u, livePipe.Model);
+        }
+    }
+
+    [Fact]
+    public void TryValidateImmutableArrayCommit_RestoresTargetsOnSuccessAndFailure_AndSingleTargetEditValueReturnsValidatedValue()
+    {
+        // 1. Successful probe restores original target value
+        var target = new ProbeRecordingImmutableHolder(requiredLength: null)
+        {
+            Values = ImmutableArray.Create(1, 2)
+        };
+        target.ObservedWrites.Clear();
+
+        PropertyDescriptor valuesProp = TypeDescriptor.GetProperties(target)[nameof(ProbeRecordingImmutableHolder.Values)];
+        Assert.NotNull(valuesProp);
+        var context = new SimpleContext(target, valuesProp);
+
+        bool valid = AssetPropertyCollectionEditor.TryValidateImmutableArrayCommit(
+            context,
+            options: null,
+            originalValue: target.Values,
+            candidateValue: ImmutableArray.Create(10, 20, 30),
+            out string errorMessage);
+
+        Assert.True(valid);
+        Assert.Null(errorMessage);
+        Assert.Equal([1, 2], target.Values.ToArray());
+        Assert.Equal(2, target.ObservedWrites.Count);
+        Assert.Equal([10, 20, 30], target.ObservedWrites[0].ToArray());
+        Assert.Equal([1, 2], target.ObservedWrites[1].ToArray());
+
+        // 2. Failing probe restores original target value
+        var flexible = new ProbeRecordingImmutableHolder(requiredLength: null) { Values = ImmutableArray.Create(1, 2) };
+        var strict = new ProbeRecordingImmutableHolder(requiredLength: 2) { Values = ImmutableArray.Create(3, 4) };
+        flexible.ObservedWrites.Clear();
+        strict.ObservedWrites.Clear();
+
+        var multiContext = new SimpleContext(new object[] { flexible, strict }, valuesProp);
+        bool failedValid = AssetPropertyCollectionEditor.TryValidateImmutableArrayCommit(
+            multiContext,
+            options: null,
+            originalValue: null,
+            candidateValue: ImmutableArray.Create(9, 8, 7),
+            out string failError);
+
+        Assert.False(failedValid);
+        Assert.False(string.IsNullOrEmpty(failError));
+        Assert.Equal([1, 2], flexible.Values.ToArray());
+        Assert.Equal([3, 4], strict.Values.ToArray());
+
+        // 3. Single-target EditValue returns validated value while leaving target at original value for single-write commit
+        target.ObservedWrites.Clear();
+        var editor = new AssetPropertyCollectionEditor();
+        var confirmProvider = new DictionaryServiceProvider()
+            .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, _, _, _) =>
+                new[]
+                {
+                    new PrimitiveValueWrapper<int>(100),
+                    new PrimitiveValueWrapper<int>(200),
+                    new PrimitiveValueWrapper<int>(300)
+                }));
+
+        object edited = editor.EditValue(context, confirmProvider, target.Values);
+        var validated = Assert.IsType<ImmutableArray<int>>(edited);
+        Assert.Equal([100, 200, 300], validated.ToArray());
+        Assert.Equal([1, 2], target.Values.ToArray());
+
+        // Caller / PropertyGrid performs the single final commit
+        valuesProp.SetValue(target, validated);
+        Assert.Equal([100, 200, 300], target.Values.ToArray());
+    }
+
+    [Fact]
+    public void CollectionEditor_PropertyChangeNotifier_InvokedByNestedAssetPropertyCollectionEditorAndLinkListEditor()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        int itemRefreshes = 0;
+        int gridRefreshes = 0;
+        IAssetPropertyChangeNotifier notifier = CollectionEditor.CreatePropertyChangeNotifier(
+            () => itemRefreshes++,
+            () => gridRefreshes++);
+
+        // 1. Nested AssetPropertyCollectionEditor editing an in-place IList on a collection item (CreditsAsset.Section.Presets)
+        var section = new CreditsAsset.Section();
+        PropertyDescriptor presetsProp = TypeDescriptor.GetProperties(section)[nameof(CreditsAsset.Section.Presets)];
+        Assert.NotNull(presetsProp);
+        var collectionEditor = new AssetPropertyCollectionEditor();
+        var sectionContext = new SimpleContext(section, presetsProp);
+
+        // Cancel -> 0 refreshes
+        var cancelCollectionProvider = new DictionaryServiceProvider()
+            .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, _, _, _) => null))
+            .Register<IAssetPropertyChangeNotifier>(notifier);
+        collectionEditor.EditValue(sectionContext, cancelCollectionProvider, section.Presets);
+        Assert.Equal(0, itemRefreshes);
+        Assert.Equal(0, gridRefreshes);
+
+        // Confirm -> 1 item refresh + 1 grid refresh
+        var confirmCollectionProvider = new DictionaryServiceProvider()
+            .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, _, _, _) =>
+                new[] { new CreditsAsset.Preset() }))
+            .Register<IAssetPropertyChangeNotifier>(notifier);
+        collectionEditor.EditValue(sectionContext, confirmCollectionProvider, section.Presets);
+        Assert.Single(section.Presets);
+        Assert.Equal(1, itemRefreshes);
+        Assert.Equal(1, gridRefreshes);
+
+        // 2. Nested LinkListEditor editing an in-place IList<EvilLink>
+        var portal = new PortalAsset { Id = new AssetId(0x62000001u) };
+        PropertyDescriptor linksProp = TypeDescriptor.GetProperties(typeof(PortalAsset))[nameof(EvilBaseAsset.Links)];
+        Assert.NotNull(linksProp);
+        var linkEditor = new LinkListEditor();
+        var portalContext = new SimpleContext(DynamicTypeDescriptor.Create(portal), linksProp);
+
+        // Cancel -> no additional refreshes
+        var cancelLinkProvider = new DictionaryServiceProvider()
+            .Register<ILinkEditorService>(new FakeLinkEditorService((_, _, _, _) => null))
+            .Register<ILinkContextProvider>(new StaticLinkContextProvider(new LinkEditContext(GameVersion.BFBB, LinkType.Normal, portal.Id.Value)))
+            .Register<IAssetPropertyChangeNotifier>(notifier);
+        linkEditor.EditValue(portalContext, cancelLinkProvider, portal.Links);
+        Assert.Equal(1, itemRefreshes);
+        Assert.Equal(1, gridRefreshes);
+
+        // Confirm -> increments both item refresh and grid refresh
+        var confirmLinkProvider = new DictionaryServiceProvider()
+            .Register<ILinkEditorService>(new FakeLinkEditorService((game, _, linkType, _) =>
+                [new IpLink(game) { LinkType = linkType, TargetAsset = 0x62000099u }]))
+            .Register<ILinkContextProvider>(new StaticLinkContextProvider(new LinkEditContext(GameVersion.BFBB, LinkType.Normal, portal.Id.Value)))
+            .Register<IAssetPropertyChangeNotifier>(notifier);
+        linkEditor.EditValue(portalContext, confirmLinkProvider, portal.Links);
+        Assert.Single(portal.Links);
+        Assert.Equal(2, itemRefreshes);
+        Assert.Equal(2, gridRefreshes);
+
+        // 3. On Windows, verify CollectionEditor wires propertyGridItem.PropertyChangeNotifier on construction
+        if (OperatingSystem.IsWindows())
+        {
+            ConstructorInfo ctor = typeof(CollectionEditor).GetConstructor(
+                BindingFlags.Instance | BindingFlags.NonPublic,
+                null,
+                [typeof(GameVersion), typeof(Platform?), typeof(Type), typeof(Array), typeof(AssetPropertyCollectionOptionsAttribute)],
+                null);
+            Assert.NotNull(ctor);
+            using var dialog = (CollectionEditor)ctor.Invoke([GameVersion.BFBB, null, typeof(CreditsAsset.Section), new[] { section }, null]);
+            FieldInfo gridField = typeof(CollectionEditor).GetField("propertyGridItem", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(gridField);
+            var refGrid = Assert.IsType<AssetReferencePropertyGrid>(gridField.GetValue(dialog));
+            Assert.NotNull(refGrid.PropertyChangeNotifier);
+            Assert.Same(refGrid.PropertyChangeNotifier, refGrid.Site?.GetService(typeof(IAssetPropertyChangeNotifier)));
+        }
+    }
+
+    private sealed class GenericDataArrayHolder
+    {
+        public PipeInfo[] Entries { get; set; }
+    }
+
+    private sealed class ProbeRecordingImmutableHolder(int? requiredLength)
+    {
+        private ImmutableArray<int> values = ImmutableArray<int>.Empty;
+        public List<ImmutableArray<int>> ObservedWrites { get; } = [];
+
+        public ImmutableArray<int> Values
+        {
+            get => values;
+            set
+            {
+                if (requiredLength.HasValue && value.Length != requiredLength.Value)
+                    throw new ArgumentException($"Expected exactly {requiredLength.Value} elements.");
+                ObservedWrites.Add(value);
+                values = value;
+            }
+        }
+    }
+
     private sealed class CustomIntCollection : Collection<int>
     {
     }

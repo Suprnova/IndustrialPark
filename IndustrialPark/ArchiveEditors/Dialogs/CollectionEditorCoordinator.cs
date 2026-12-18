@@ -76,6 +76,95 @@ namespace IndustrialPark.ArchiveEditors
             return addedVisibleIndices;
         }
 
+        public readonly record struct RemoveResult(bool Changed, int NewSelectedIndex);
+
+        public static RemoveResult RemoveItems(
+            IList<object> allItems,
+            IList<object> visibleItems,
+            IEnumerable<int> selectedVisibleIndices)
+        {
+            ArgumentNullException.ThrowIfNull(allItems);
+            ArgumentNullException.ThrowIfNull(visibleItems);
+
+            if (selectedVisibleIndices == null || visibleItems.Count == 0)
+                return new RemoveResult(false, -1);
+
+            var selectedSet = new SortedSet<int>();
+            foreach (int index in selectedVisibleIndices)
+            {
+                if (index >= 0 && index < visibleItems.Count)
+                    selectedSet.Add(index);
+            }
+
+            if (selectedSet.Count == 0)
+                return new RemoveResult(false, -1);
+
+            var selected = new List<int>(selectedSet);
+            int firstSelected = selected[0];
+
+            int[] visibleToAll = MapVisibleToAllIndices(allItems, visibleItems);
+            var allIndicesToRemove = new SortedSet<int>();
+            for (int i = 0; i < selected.Count; i++)
+            {
+                int allIndex = visibleToAll[selected[i]];
+                if (allIndex >= 0)
+                    allIndicesToRemove.Add(allIndex);
+            }
+
+            for (int i = selected.Count - 1; i >= 0; i--)
+                visibleItems.RemoveAt(selected[i]);
+
+            if (!ReferenceEquals(allItems, visibleItems) && allIndicesToRemove.Count > 0)
+            {
+                var sortedAllIndices = new List<int>(allIndicesToRemove);
+                for (int i = sortedAllIndices.Count - 1; i >= 0; i--)
+                    allItems.RemoveAt(sortedAllIndices[i]);
+            }
+
+            int newSelectedIndex = visibleItems.Count > 0
+                ? Math.Min(firstSelected, visibleItems.Count - 1)
+                : -1;
+
+            return new RemoveResult(true, newSelectedIndex);
+        }
+
+        private static int[] MapVisibleToAllIndices(IList<object> allItems, IList<object> visibleItems)
+        {
+            var indexMap = new Dictionary<object, Queue<int>>(allItems.Count, ReferenceEqualityComparer.Instance);
+            Queue<int> nullIndices = null;
+            for (int i = 0; i < allItems.Count; i++)
+            {
+                var item = allItems[i];
+                if (item == null)
+                {
+                    nullIndices ??= new Queue<int>();
+                    nullIndices.Enqueue(i);
+                    continue;
+                }
+
+                if (!indexMap.TryGetValue(item, out var queue))
+                {
+                    queue = new Queue<int>();
+                    indexMap[item] = queue;
+                }
+                queue.Enqueue(i);
+            }
+
+            int[] visibleToAll = new int[visibleItems.Count];
+            for (int i = 0; i < visibleItems.Count; i++)
+            {
+                var item = visibleItems[i];
+                if (item == null)
+                    visibleToAll[i] = nullIndices != null && nullIndices.Count > 0 ? nullIndices.Dequeue() : -1;
+                else if (indexMap.TryGetValue(item, out var queue) && queue.Count > 0)
+                    visibleToAll[i] = queue.Dequeue();
+                else
+                    visibleToAll[i] = -1;
+            }
+
+            return visibleToAll;
+        }
+
         internal static CollectionEditor.ReorderResult ReorderItems(
             IList<object> allItems,
             IList<object> visibleItems,
@@ -99,31 +188,7 @@ namespace IndustrialPark.ArchiveEditors
                 return new CollectionEditor.ReorderResult(false, []);
 
             var selected = new List<int>(selectedSet);
-
-            var indexMap = new Dictionary<object, Queue<int>>(allItems.Count, ReferenceEqualityComparer.Instance);
-            for (int i = 0; i < allItems.Count; i++)
-            {
-                var item = allItems[i];
-                if (item == null)
-                    continue;
-
-                if (!indexMap.TryGetValue(item, out var queue))
-                {
-                    queue = new Queue<int>();
-                    indexMap[item] = queue;
-                }
-                queue.Enqueue(i);
-            }
-
-            int[] visibleToAll = new int[visibleItems.Count];
-            for (int i = 0; i < visibleItems.Count; i++)
-            {
-                var item = visibleItems[i];
-                if (item != null && indexMap.TryGetValue(item, out var queue) && queue.Count > 0)
-                    visibleToAll[i] = queue.Dequeue();
-                else
-                    visibleToAll[i] = -1;
-            }
+            int[] visibleToAll = MapVisibleToAllIndices(allItems, visibleItems);
 
             bool changed = false;
             var newSelected = new List<int>(selected.Count);

@@ -36,6 +36,17 @@ namespace IndustrialPark.ArchiveEditors
         {
             InitializeComponent();
 
+            if (propertyGridItem is AssetReferencePropertyGrid refGrid)
+            {
+                refGrid.PropertyChangeNotifier = CreatePropertyChangeNotifier(
+                    RefreshSelectedListBoxItems,
+                    () =>
+                    {
+                        if (!IsDisposed && !Disposing && propertyGridItem != null && !propertyGridItem.IsDisposed && !propertyGridItem.Disposing)
+                            propertyGridItem.Refresh();
+                    });
+            }
+
             this.game = game;
             this.type = type;
             AssetMetadataRegistration.EnsureRegistered();
@@ -137,30 +148,23 @@ namespace IndustrialPark.ArchiveEditors
             if (listBoxItems.SelectedIndices.Count == 0)
                 return;
 
-            var selection = new List<int>(listBoxItems.SelectedIndices.Count);
-            foreach (int v in listBoxItems.SelectedIndices)
-                selection.Add(v);
-            selection.Sort();
-            int firstSelected = selection[0];
-
-            var removedItems = new HashSet<object>(ReferenceEqualityComparer.Instance);
+            var visibleItems = listBoxItems.Items.Cast<object>().ToList();
+            var selectedIndices = listBoxItems.SelectedIndices.Cast<int>().ToList();
+            CollectionEditorCoordinator.RemoveResult result = RemoveItems(allItems, visibleItems, selectedIndices);
+            if (!result.Changed)
+                return;
 
             programaticallyChangingSelection = true;
             listBoxItems.BeginUpdate();
             try
             {
                 listBoxItems.ClearSelected();
-                for (int i = selection.Count - 1; i >= 0; i--)
-                {
-                    int index = selection[i];
-                    removedItems.Add(listBoxItems.Items[index]);
-                    listBoxItems.Items.RemoveAt(index);
-                }
+                listBoxItems.Items.Clear();
+                if (visibleItems.Count > 0)
+                    listBoxItems.Items.AddRange(visibleItems.ToArray());
 
-                allItems.RemoveAll(removedItems.Contains);
-
-                if (listBoxItems.Items.Count > 0)
-                    listBoxItems.SelectedIndex = Math.Min(firstSelected, listBoxItems.Items.Count - 1);
+                if (result.NewSelectedIndex >= 0 && result.NewSelectedIndex < listBoxItems.Items.Count)
+                    listBoxItems.SelectedIndex = result.NewSelectedIndex;
             }
             finally
             {
@@ -257,6 +261,12 @@ namespace IndustrialPark.ArchiveEditors
             string searchText) =>
             CollectionEditorCoordinator.AddItemsWithFilter(allItems, visibleItems, itemsToAdd, searchText);
 
+        internal static CollectionEditorCoordinator.RemoveResult RemoveItems(
+            IList<object> allItems,
+            IList<object> visibleItems,
+            IEnumerable<int> selectedVisibleIndices) =>
+            CollectionEditorCoordinator.RemoveItems(allItems, visibleItems, selectedVisibleIndices);
+
         internal static ReorderResult ReorderItems(
             IList<object> allItems,
             IList<object> visibleItems,
@@ -347,9 +357,25 @@ namespace IndustrialPark.ArchiveEditors
             Close();
         }
 
-        private void propertyGridItem_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
+        internal static IAssetPropertyChangeNotifier CreatePropertyChangeNotifier(
+            Action refreshSelectedItems,
+            Action refreshGrid) =>
+            new CollectionItemPropertyChangeNotifier(refreshSelectedItems, refreshGrid);
+
+        private sealed class CollectionItemPropertyChangeNotifier(
+            Action refreshSelectedItems,
+            Action refreshGrid) : IAssetPropertyChangeNotifier
         {
-            if (listBoxItems.SelectedIndices.Count == 0)
+            public void NotifyPropertyChanged()
+            {
+                refreshSelectedItems?.Invoke();
+                refreshGrid?.Invoke();
+            }
+        }
+
+        private void RefreshSelectedListBoxItems()
+        {
+            if (IsDisposed || Disposing || listBoxItems == null || listBoxItems.IsDisposed || listBoxItems.Disposing || listBoxItems.SelectedIndices.Count == 0)
                 return;
 
             var selectedIndices = listBoxItems.SelectedIndices.Cast<int>().ToList();
@@ -368,6 +394,11 @@ namespace IndustrialPark.ArchiveEditors
                 listBoxItems.EndUpdate();
                 programaticallyChangingSelection = false;
             }
+        }
+
+        private void propertyGridItem_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
+        {
+            RefreshSelectedListBoxItems();
         }
 
         private string GetFormTitle() => CollectionEditorCoordinator.GetFormTitle(type);
