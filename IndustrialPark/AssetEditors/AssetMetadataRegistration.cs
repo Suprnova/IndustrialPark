@@ -15,6 +15,34 @@ namespace IndustrialPark;
 
 public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
 {
+    private sealed class ConverterCache(long version)
+    {
+        public long Version { get; } = version;
+        public ConcurrentDictionary<(Type InterfaceType, AttributeFilterKey Filter), PropertyDescriptorCollection> Properties { get; } = new();
+    }
+
+    private static ConverterCache cache = new(AssetMetadataRegistry.Default.Version);
+
+    private static ConverterCache GetCache()
+    {
+        long currentVersion = AssetMetadataRegistry.Default.Version;
+        ConverterCache current = Volatile.Read(ref cache);
+        if (current != null && current.Version == currentVersion)
+            return current;
+
+        var updated = new ConverterCache(currentVersion);
+        ConverterCache previous = Interlocked.CompareExchange(ref cache, updated, current);
+        if (previous == current)
+            return updated;
+
+        return previous != null && previous.Version == currentVersion ? previous : updated;
+    }
+
+    internal static void ClearCache()
+    {
+        Volatile.Write(ref cache, new ConverterCache(AssetMetadataRegistry.Default.Version));
+    }
+
     public override bool GetPropertiesSupported(ITypeDescriptorContext context) => true;
 
     public override PropertyDescriptorCollection GetProperties(ITypeDescriptorContext context, object value, Attribute[] attributes)
@@ -31,6 +59,16 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
         if (interfaceType == null || !interfaceType.IsInterface)
             return base.GetProperties(context, value, attributes);
 
+        AttributeFilterKey filterKey = AttributeFilterKey.Create(attributes);
+        ConverterCache currentCache = GetCache();
+        return currentCache.Properties.GetOrAdd(
+            (interfaceType, filterKey),
+            static (key, attrs) => BuildInterfaceProperties(key.InterfaceType, attrs),
+            attributes);
+    }
+
+    private static PropertyDescriptorCollection BuildInterfaceProperties(Type interfaceType, Attribute[] attributes)
+    {
         var seenNames = new HashSet<string>(StringComparer.Ordinal);
         var collected = new List<PropertyDescriptor>();
 
@@ -93,6 +131,8 @@ public static class AssetMetadataRegistration
             var existing = TypeDescriptor.GetProvider(type);
             TypeDescriptor.AddProvider(new AssetTypeDescriptionProvider(existing, registry ?? AssetMetadataRegistry.Default), type);
             DynamicTypeDescriptor.ClearTypeMetadataCache();
+            EvilHopPhysicalTypeConverter.ClearCache();
+            AssetReferenceStateCache.ClearSegmentDescriptorCache();
         }
     }
 

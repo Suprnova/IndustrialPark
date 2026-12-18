@@ -12,6 +12,121 @@ using EvilEntityAsset = EvilHop.Assets.EntityAsset;
 
 namespace IndustrialPark;
 
+internal readonly struct AttributeFilterKey : IEquatable<AttributeFilterKey>
+{
+    private enum FilterKind : byte
+    {
+        Unfiltered = 0,
+        BrowsableYes = 1,
+        Custom = 2,
+    }
+
+    private readonly FilterKind kind;
+    private readonly Attribute[] attributes;
+    private readonly int hashCode;
+
+    public static AttributeFilterKey Unfiltered => new(FilterKind.Unfiltered, null, 0);
+    public static AttributeFilterKey BrowsableYes => new(FilterKind.BrowsableYes, null, 1);
+
+    private AttributeFilterKey(FilterKind kind, Attribute[] attributes, int hashCode)
+    {
+        this.kind = kind;
+        this.attributes = attributes;
+        this.hashCode = hashCode;
+    }
+
+    public bool IsUnfiltered => kind == FilterKind.Unfiltered;
+    public bool IsBrowsableYes => kind == FilterKind.BrowsableYes;
+    public Attribute[] Attributes => attributes;
+
+    public static AttributeFilterKey Create(Attribute[] attributes)
+    {
+        if (attributes == null || attributes.Length == 0)
+            return Unfiltered;
+
+        if (attributes.Length == 1)
+        {
+            Attribute single = attributes[0];
+            if (single == null)
+                return Unfiltered;
+            if (single is BrowsableAttribute browsable && browsable.Browsable)
+                return BrowsableYes;
+
+            var singleCopy = new[] { single };
+            return new AttributeFilterKey(FilterKind.Custom, singleCopy, ComputeHashCode(singleCopy));
+        }
+
+        int nonNullCount = 0;
+        Attribute onlyAttribute = null;
+        for (int i = 0; i < attributes.Length; i++)
+        {
+            Attribute attr = attributes[i];
+            if (attr != null)
+            {
+                nonNullCount++;
+                onlyAttribute = attr;
+            }
+        }
+
+        if (nonNullCount == 0)
+            return Unfiltered;
+
+        if (nonNullCount == 1 && onlyAttribute is BrowsableAttribute singleBrowsable && singleBrowsable.Browsable)
+            return BrowsableYes;
+
+        var copy = new Attribute[nonNullCount];
+        int dest = 0;
+        for (int i = 0; i < attributes.Length; i++)
+        {
+            Attribute attr = attributes[i];
+            if (attr != null)
+                copy[dest++] = attr;
+        }
+
+        return new AttributeFilterKey(FilterKind.Custom, copy, ComputeHashCode(copy));
+    }
+
+    private static int ComputeHashCode(Attribute[] attributes)
+    {
+        var hash = new HashCode();
+        hash.Add((byte)FilterKind.Custom);
+        for (int i = 0; i < attributes.Length; i++)
+            hash.Add(attributes[i]);
+        return hash.ToHashCode();
+    }
+
+    public bool Equals(AttributeFilterKey other)
+    {
+        if (kind != other.kind)
+            return false;
+
+        if (kind != FilterKind.Custom)
+            return true;
+
+        if (hashCode != other.hashCode)
+            return false;
+
+        Attribute[] left = attributes;
+        Attribute[] right = other.attributes;
+        if (ReferenceEquals(left, right))
+            return true;
+        if (left == null || right == null || left.Length != right.Length)
+            return false;
+
+        for (int i = 0; i < left.Length; i++)
+        {
+            if (!Equals(left[i], right[i]))
+                return false;
+        }
+
+        return true;
+    }
+
+    public override bool Equals(object obj) => obj is AttributeFilterKey other && Equals(other);
+
+    public override int GetHashCode() => hashCode;
+}
+
 public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
 {
     private readonly AssetMetadataRegistry registry;
@@ -45,8 +160,149 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
     private object GetOrCreateEditor(Type editorType) =>
         GetCache().Editors.GetOrAdd(editorType, static type => Activator.CreateInstance(type));
 
-    private PropertyDescriptor[] GetOrCreateUnfilteredProperties(Type targetType, ICustomTypeDescriptor baseDescriptor) =>
-        GetCache().UnfilteredProperties.GetOrAdd(targetType, _ => BuildUnfilteredProperties(baseDescriptor, targetType));
+    private PropertyDescriptor[] GetOrCreateUnfilteredProperties(
+        ProviderCache currentCache,
+        Type targetType,
+        ICustomTypeDescriptor baseDescriptor) =>
+        currentCache.UnfilteredProperties.GetOrAdd(targetType, _ => BuildUnfilteredProperties(baseDescriptor, targetType));
+
+    private PropertyDescriptorCollection GetOrCreateUnfilteredPropertyCollection(
+        ProviderCache currentCache,
+        Type targetType,
+        ICustomTypeDescriptor baseDescriptor) =>
+        currentCache.UnfilteredPropertyCollections.GetOrAdd(
+            targetType,
+            t => new PropertyDescriptorCollection(GetOrCreateUnfilteredProperties(currentCache, t, baseDescriptor), readOnly: true));
+
+    private PropertyDescriptorCollection GetOrCreateProperties(
+        Type targetType,
+        ICustomTypeDescriptor baseDescriptor,
+        Attribute[] attributes)
+    {
+        ProviderCache currentCache = GetCache();
+        AttributeFilterKey filterKey = AttributeFilterKey.Create(attributes);
+
+        if (filterKey.IsUnfiltered)
+            return GetOrCreateUnfilteredPropertyCollection(currentCache, targetType, baseDescriptor);
+
+        if (filterKey.IsBrowsableYes)
+        {
+            return currentCache.BrowsablePropertyCollections.GetOrAdd(
+                targetType,
+                t => BuildBrowsablePropertyCollection(currentCache, t, baseDescriptor));
+        }
+
+        return currentCache.FilteredPropertyCollections.GetOrAdd(
+            (targetType, filterKey),
+            key => BuildFilteredPropertyCollection(currentCache, key.TargetType, baseDescriptor, key.Filter.Attributes));
+    }
+
+    private PropertyDescriptorCollection BuildBrowsablePropertyCollection(
+        ProviderCache currentCache,
+        Type targetType,
+        ICustomTypeDescriptor baseDescriptor)
+    {
+        PropertyDescriptor[] allProps = GetOrCreateUnfilteredProperties(currentCache, targetType, baseDescriptor);
+        var result = new List<PropertyDescriptor>(allProps.Length);
+        for (int i = 0; i < allProps.Length; i++)
+        {
+            PropertyDescriptor prop = allProps[i];
+            if (prop.IsBrowsable)
+                result.Add(prop);
+        }
+
+        return new PropertyDescriptorCollection(result.ToArray(), readOnly: true);
+    }
+
+    private PropertyDescriptorCollection BuildFilteredPropertyCollection(
+        ProviderCache currentCache,
+        Type targetType,
+        ICustomTypeDescriptor baseDescriptor,
+        Attribute[] filter)
+    {
+        PropertyDescriptor[] allProps = GetOrCreateUnfilteredProperties(currentCache, targetType, baseDescriptor);
+        var result = new List<PropertyDescriptor>(allProps.Length);
+        for (int i = 0; i < allProps.Length; i++)
+        {
+            PropertyDescriptor prop = allProps[i];
+            if (MatchesAttributeFilter(prop, filter))
+                result.Add(prop);
+        }
+
+        return new PropertyDescriptorCollection(result.ToArray(), readOnly: true);
+    }
+
+    private AttributeCollection GetOrCreateAttributes(
+        Type targetType,
+        ICustomTypeDescriptor baseDescriptor,
+        TypeMetadataOverride typeOverride)
+    {
+        ProviderCache currentCache = GetCache();
+        return currentCache.Attributes.GetOrAdd(
+            targetType,
+            _ => BuildMergedTypeAttributes(baseDescriptor?.GetAttributes() ?? AttributeCollection.Empty, typeOverride));
+    }
+
+    private static AttributeCollection BuildMergedTypeAttributes(
+        AttributeCollection baseAttrs,
+        TypeMetadataOverride typeOverride)
+    {
+        var list = new List<Attribute>(baseAttrs.Count + 2);
+        foreach (Attribute attr in baseAttrs)
+        {
+            if (typeOverride.TypeConverterType != null && attr is TypeConverterAttribute)
+                continue;
+            if (typeOverride.EditorType != null && attr is EditorAttribute)
+                continue;
+            list.Add(attr);
+        }
+
+        if (typeOverride.TypeConverterType != null)
+            list.Add(new TypeConverterAttribute(typeOverride.TypeConverterType));
+        if (typeOverride.EditorType != null)
+            list.Add(new EditorAttribute(typeOverride.EditorType, typeOverride.EditorBaseType ?? typeof(UITypeEditor)));
+
+        return new AttributeCollection(list.ToArray());
+    }
+
+    private static bool MatchesAttributeFilter(PropertyDescriptor prop, Attribute[] filter)
+    {
+        if (filter == null || filter.Length == 0)
+            return true;
+
+        foreach (Attribute required in filter)
+        {
+            if (required == null)
+                continue;
+
+            if (required is BrowsableAttribute browsableFilter)
+            {
+                if (prop.IsBrowsable != browsableFilter.Browsable)
+                    return false;
+                continue;
+            }
+
+            if (required is ReadOnlyAttribute readOnlyFilter)
+            {
+                if (prop.IsReadOnly != readOnlyFilter.IsReadOnly)
+                    return false;
+                continue;
+            }
+
+            Attribute existing = prop.Attributes[required.GetType()];
+            if (existing == null)
+            {
+                if (!required.IsDefaultAttribute())
+                    return false;
+            }
+            else if (!existing.Match(required))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private PropertyDescriptor[] BuildUnfilteredProperties(ICustomTypeDescriptor baseDescriptor, Type targetType)
     {
@@ -83,6 +339,10 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
         public ConcurrentDictionary<Type, TypeConverter> Converters { get; } = new();
         public ConcurrentDictionary<Type, object> Editors { get; } = new();
         public ConcurrentDictionary<Type, PropertyDescriptor[]> UnfilteredProperties { get; } = new();
+        public ConcurrentDictionary<Type, PropertyDescriptorCollection> UnfilteredPropertyCollections { get; } = new();
+        public ConcurrentDictionary<Type, PropertyDescriptorCollection> BrowsablePropertyCollections { get; } = new();
+        public ConcurrentDictionary<(Type TargetType, AttributeFilterKey Filter), PropertyDescriptorCollection> FilteredPropertyCollections { get; } = new();
+        public ConcurrentDictionary<Type, AttributeCollection> Attributes { get; } = new();
     }
 
     private sealed class AssetRegistryCustomTypeDescriptor : CustomTypeDescriptor
@@ -107,26 +367,10 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
 
         public override AttributeCollection GetAttributes()
         {
-            AttributeCollection baseAttrs = base.GetAttributes();
             if (!registry.TryGetTypeOverride(targetType, out var typeOverride))
-                return baseAttrs;
+                return base.GetAttributes();
 
-            var list = new List<Attribute>(baseAttrs.Count + 2);
-            foreach (Attribute attr in baseAttrs)
-            {
-                if (typeOverride.TypeConverterType != null && attr is TypeConverterAttribute)
-                    continue;
-                if (typeOverride.EditorType != null && attr is EditorAttribute)
-                    continue;
-                list.Add(attr);
-            }
-
-            if (typeOverride.TypeConverterType != null)
-                list.Add(new TypeConverterAttribute(typeOverride.TypeConverterType));
-            if (typeOverride.EditorType != null)
-                list.Add(new EditorAttribute(typeOverride.EditorType, typeOverride.EditorBaseType ?? typeof(UITypeEditor)));
-
-            return new AttributeCollection(list.ToArray());
+            return provider.GetOrCreateAttributes(targetType, parent, typeOverride);
         }
 
         public override TypeConverter GetConverter()
@@ -152,60 +396,8 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
 
         public override PropertyDescriptorCollection GetProperties() => GetProperties(null);
 
-        public override PropertyDescriptorCollection GetProperties(Attribute[] attributes)
-        {
-            PropertyDescriptor[] allProps = provider.GetOrCreateUnfilteredProperties(targetType, parent);
-            if (attributes == null || attributes.Length == 0)
-                return new PropertyDescriptorCollection(allProps, readOnly: true);
-
-            var result = new List<PropertyDescriptor>(allProps.Length);
-            foreach (PropertyDescriptor prop in allProps)
-            {
-                if (MatchesAttributeFilter(prop, attributes))
-                    result.Add(prop);
-            }
-
-            return new PropertyDescriptorCollection(result.ToArray(), readOnly: true);
-        }
-
-        private static bool MatchesAttributeFilter(PropertyDescriptor prop, Attribute[] filter)
-        {
-            if (filter == null || filter.Length == 0)
-                return true;
-
-            foreach (Attribute required in filter)
-            {
-                if (required == null)
-                    continue;
-
-                if (required is BrowsableAttribute browsableFilter)
-                {
-                    if (prop.IsBrowsable != browsableFilter.Browsable)
-                        return false;
-                    continue;
-                }
-
-                if (required is ReadOnlyAttribute readOnlyFilter)
-                {
-                    if (prop.IsReadOnly != readOnlyFilter.IsReadOnly)
-                        return false;
-                    continue;
-                }
-
-                Attribute existing = prop.Attributes[required.GetType()];
-                if (existing == null)
-                {
-                    if (!required.IsDefaultAttribute())
-                        return false;
-                }
-                else if (!existing.Match(required))
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
+        public override PropertyDescriptorCollection GetProperties(Attribute[] attributes) =>
+            provider.GetOrCreateProperties(targetType, parent, attributes);
     }
 
     private sealed class MetadataOverlayPropertyDescriptor : PropertyDescriptor
