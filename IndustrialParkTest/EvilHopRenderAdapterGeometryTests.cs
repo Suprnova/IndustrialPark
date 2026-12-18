@@ -14,6 +14,10 @@ using Vector3 = SharpDX.Vector3;
 
 namespace IndustrialParkTest;
 
+[CollectionDefinition("MovementPreviewTests", DisableParallelization = true)]
+public class MovementPreviewTestsCollection;
+
+[Collection("MovementPreviewTests")]
 public class EvilHopRenderAdapterGeometryTests
 {
     private sealed class StubModelAdapter(
