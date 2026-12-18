@@ -6,6 +6,7 @@ using SharpDX;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -61,8 +62,8 @@ public class SettingsAndProjectCoordinatorTests
 
         public int DockLeftSizeInit { get; set; }
         public int DockRightSizeInit { get; set; }
-        public int DockLeftSizeSave => DockLeftSizeInit;
-        public int DockRightSizeSave => DockRightSizeInit;
+        public int DockLeftSizeSave { get; set; }
+        public int DockRightSizeSave { get; set; }
 
         public string Pcsx2Path { get; set; } = string.Empty;
         public string[] RecentBuildIsoGamePaths { get; set; } = [];
@@ -307,6 +308,13 @@ public class SettingsAndProjectCoordinatorTests
         Assert.Equal("/projects/level.json", loadedProjectPath);
         Assert.False(loadedShowEditors);
         Assert.Equal(1, target.LoadNameRepositoryCalls);
+        Assert.Equal(input.dockLeftSize, target.DockLeftSizeInit);
+        Assert.Equal(input.dockRightSize, target.DockRightSizeInit);
+        Assert.Equal(0, target.DockLeftSizeSave);
+        Assert.Equal(0, target.DockRightSizeSave);
+
+        target.DockLeftSizeSave = 265;
+        target.DockRightSizeSave = 335;
 
         IPSettings captured = coordinator.CaptureSettings(target);
         Assert.True(captured.ShowAboutOnStartup);
@@ -319,11 +327,107 @@ public class SettingsAndProjectCoordinatorTests
         Assert.Equal(input.toolbarAssetTypes, captured.toolbarAssetTypes);
         Assert.Equal(input.Speed, captured.Speed);
         Assert.Equal(input.SpeedRot, captured.SpeedRot);
-        Assert.Equal(input.dockLeftSize, captured.dockLeftSize);
-        Assert.Equal(input.dockRightSize, captured.dockRightSize);
+        Assert.Equal(265, captured.dockLeftSize);
+        Assert.Equal(335, captured.dockRightSize);
         Assert.Equal(input.ColorMode, captured.ColorMode);
         Assert.Equal(input.UserKeyBindings, captured.UserKeyBindings);
         Assert.Equal(input.recentArchivePaths, captured.recentArchivePaths);
+    }
+
+    private sealed class DockForwardingSettingsTarget(ISettingsWorkspaceTarget dockTarget) : ISettingsWorkspaceTarget
+    {
+        private readonly FakeSettingsTarget fallback = new();
+
+        public bool ShowAboutOnStartup => fallback.ShowAboutOnStartup;
+        public bool AutosaveOnClose { get => fallback.AutosaveOnClose; set => fallback.AutosaveOnClose = value; }
+        public bool AutoloadOnStartup { get => fallback.AutoloadOnStartup; set => fallback.AutoloadOnStartup = value; }
+        public string CurrentProjectPath => fallback.CurrentProjectPath;
+        public bool? CreateBackupWhenSaving { get => fallback.CreateBackupWhenSaving; set => fallback.CreateBackupWhenSaving = value; }
+        public bool? ReplaceAssetsOnPaste { get => fallback.ReplaceAssetsOnPaste; set => fallback.ReplaceAssetsOnPaste = value; }
+        public bool CheckForUpdatesOnStartup { get => fallback.CheckForUpdatesOnStartup; set => fallback.CheckForUpdatesOnStartup = value; }
+        public DateTime LastCheckedForUpdate { get => fallback.LastCheckedForUpdate; set => fallback.LastCheckedForUpdate = value; }
+        public bool DrawOnlyFirstMinf { get => fallback.DrawOnlyFirstMinf; set => fallback.DrawOnlyFirstMinf = value; }
+        public bool RenderBasedOnLodt { get => fallback.RenderBasedOnLodt; set => fallback.RenderBasedOnLodt = value; }
+        public bool RenderBasedOnPipt { get => fallback.RenderBasedOnPipt; set => fallback.RenderBasedOnPipt = value; }
+        public bool DrawMvptsAsPoints { get => fallback.DrawMvptsAsPoints; set => fallback.DrawMvptsAsPoints = value; }
+        public bool DontDrawInvisible { get => fallback.DontDrawInvisible; set => fallback.DontDrawInvisible = value; }
+        public bool ShowToolbar { get => fallback.ShowToolbar; set => fallback.ShowToolbar = value; }
+        public string[] ToolbarAssetTypes => fallback.ToolbarAssetTypes;
+        public void ApplyToolbarAssetTypes(string[] toolbarAssetTypes) => fallback.ApplyToolbarAssetTypes(toolbarAssetTypes);
+        public bool PersistentShinies { get => fallback.PersistentShinies; set => fallback.PersistentShinies = value; }
+        public TemplateNameCase TemplateCase { get => fallback.TemplateCase; set => fallback.TemplateCase = value; }
+        public bool LegacyAssetIDFormat { get => fallback.LegacyAssetIDFormat; set => fallback.LegacyAssetIDFormat = value; }
+        public bool LegacyAssetTypeFormat { get => fallback.LegacyAssetTypeFormat; set => fallback.LegacyAssetTypeFormat = value; }
+        public bool DiscordRichPresence { get => fallback.DiscordRichPresence; set => fallback.DiscordRichPresence = value; }
+        public bool AlwaysListAllAssets { get => fallback.AlwaysListAllAssets; set => fallback.AlwaysListAllAssets = value; }
+        public bool RotationGizmoLocalAxis { get => fallback.RotationGizmoLocalAxis; set => fallback.RotationGizmoLocalAxis = value; }
+        public bool EnableAssetToolButtons { get => fallback.EnableAssetToolButtons; set => fallback.EnableAssetToolButtons = value; }
+        public bool AutoDockArchiveEditors { get => fallback.AutoDockArchiveEditors; set => fallback.AutoDockArchiveEditors = value; }
+        public bool AutoDockAssetEditors { get => fallback.AutoDockAssetEditors; set => fallback.AutoDockAssetEditors = value; }
+        public bool AutoDockSelectedAssetEditors { get => fallback.AutoDockSelectedAssetEditors; set => fallback.AutoDockSelectedAssetEditors = value; }
+        public bool GizmoCones { get => fallback.GizmoCones; set => fallback.GizmoCones = value; }
+        public bool WireframeWidgets { get => fallback.WireframeWidgets; set => fallback.WireframeWidgets = value; }
+        public bool Fog { get => fallback.Fog; set => fallback.Fog = value; }
+        public RendererColors Colors { get => fallback.Colors; set => fallback.Colors = value; }
+
+        public int DockLeftSizeInit { set => dockTarget.DockLeftSizeInit = value; }
+        public int DockRightSizeInit { set => dockTarget.DockRightSizeInit = value; }
+        public int DockLeftSizeSave => dockTarget.DockLeftSizeSave;
+        public int DockRightSizeSave => dockTarget.DockRightSizeSave;
+
+        public string Pcsx2Path { get => fallback.Pcsx2Path; set => fallback.Pcsx2Path = value; }
+        public string[] RecentBuildIsoGamePaths { get => fallback.RecentBuildIsoGamePaths; set => fallback.RecentBuildIsoGamePaths = value; }
+        public string DolphinPath { get => fallback.DolphinPath; set => fallback.DolphinPath = value; }
+        public float CameraSpeed { get => fallback.CameraSpeed; set => fallback.CameraSpeed = value; }
+        public float CameraSpeedRot { get => fallback.CameraSpeedRot; set => fallback.CameraSpeedRot = value; }
+        public bool ShowEditorsWhenLoadingProject { get => fallback.ShowEditorsWhenLoadingProject; set => fallback.ShowEditorsWhenLoadingProject = value; }
+        public int FlyModeCursor { get => fallback.FlyModeCursor; set => fallback.FlyModeCursor = value; }
+        public bool TranslucentWhenOutOfFocus { get => fallback.TranslucentWhenOutOfFocus; set => fallback.TranslucentWhenOutOfFocus = value; }
+        public SystemColorMode ColorMode { get => fallback.ColorMode; set => fallback.ColorMode = value; }
+        public bool PersistentNameRepository { get => fallback.PersistentNameRepository; set => fallback.PersistentNameRepository = value; }
+        public void LoadNameRepository() => fallback.LoadNameRepository();
+        public IReadOnlyList<(KeyboardAction Action, MainForm.KeyBinding Binding)> DefaultKeyBindings => fallback.DefaultKeyBindings;
+        public List<(KeyboardAction Action, MainForm.KeyBinding Binding)> GetUserKeyBindings() => fallback.GetUserKeyBindings();
+        public void SetKeyBinding(KeyboardAction action, MainForm.KeyBinding binding) => fallback.SetKeyBinding(action, binding);
+        public string[] RecentArchivePaths => fallback.RecentArchivePaths;
+        public void AddRecentArchivePath(string path) => fallback.AddRecentArchivePath(path);
+        public void OpenStartupArchive(string archivePath) => fallback.OpenStartupArchive(archivePath);
+        public void OpenStartupBanner(string bannerPath) => fallback.OpenStartupBanner(bannerPath);
+    }
+
+    [Fact]
+    public void ApplySettings_AndCaptureSettings_RealMainFormSettingsTarget_SeedsSavedDockWidthsAndClampsNegatives()
+    {
+        var coordinator = new SettingsAndProjectCoordinator();
+        var mainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+        ISettingsWorkspaceTarget realTarget = mainForm.CreateSettingsWorkspaceTarget();
+        var target = new DockForwardingSettingsTarget(realTarget);
+
+        coordinator.ApplySettings(
+            new IPSettings
+            {
+                dockLeftSize = 240,
+                dockRightSize = 310,
+            },
+            target,
+            commandLineArgs: []);
+
+        IPSettings captured = coordinator.CaptureSettings(target);
+        Assert.Equal(240, captured.dockLeftSize);
+        Assert.Equal(310, captured.dockRightSize);
+
+        coordinator.ApplySettings(
+            new IPSettings
+            {
+                dockLeftSize = -40,
+                dockRightSize = -120,
+            },
+            target,
+            commandLineArgs: []);
+
+        IPSettings clamped = coordinator.CaptureSettings(target);
+        Assert.Equal(0, clamped.dockLeftSize);
+        Assert.Equal(0, clamped.dockRightSize);
     }
 
     [Fact]
