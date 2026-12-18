@@ -1076,10 +1076,10 @@ public sealed class EvilHopCollectionEditorSyncTests
                 .Register<IAssetPropertyChangeNotifier>(notifier);
 
             object edited = editor.EditValue(context, confirmProvider, null);
-            var updated = Assert.IsType<ImmutableArray<AssetId>>(edited);
-            Assert.True(stagesProp.PropertyType.IsInstanceOfType(edited));
-            Assert.Equal(expectedStages, updated.ToArray());
-            Assert.Equal(0, notifier.NotificationCount);
+            Assert.Null(edited);
+            Assert.Equal(expectedStages, box1.Stages.ToArray());
+            Assert.Equal(expectedStages, box2.Stages.ToArray());
+            Assert.Equal(1, notifier.NotificationCount);
         }
     }
 
