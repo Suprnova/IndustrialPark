@@ -5,6 +5,7 @@ using SharpDX;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -46,13 +47,16 @@ public class SharpDxFixesTests
     [Theory]
     [InlineData(0, 0, 1)]
     [InlineData(1, 1, 1)]
-    [InlineData(2, 1, 1)]
-    [InlineData(2, 2, 1)]
-    [InlineData(4, 4, 2)]
-    [InlineData(16, 16, 4)]
-    [InlineData(128, 128, 7)]
-    [InlineData(256, 128, 8)]
-    [InlineData(1, 64, 6)]
+    [InlineData(2, 1, 2)]
+    [InlineData(2, 2, 2)]
+    [InlineData(3, 3, 2)]
+    [InlineData(4, 4, 3)]
+    [InlineData(5, 3, 3)]
+    [InlineData(16, 16, 5)]
+    [InlineData(100, 50, 7)]
+    [InlineData(128, 128, 8)]
+    [InlineData(256, 128, 9)]
+    [InlineData(1, 64, 7)]
     public void CalculateMipLevels_ReturnsValidCountFor1x1AndPowerOfTwoDimensions(int width, int height, int expectedMipLevels)
     {
         Assert.Equal(expectedMipLevels, TextureRenderer.CalculateMipLevels(width, height));
@@ -319,5 +323,168 @@ public class SharpDxFixesTests
 
         Assert.Empty(model.meshList);
         Assert.DoesNotContain(null, meshRegistry);
+    }
+
+    private sealed class TrackingGpuRenderPickAdapter(uint assetId) : IAssetRenderAdapter, IAssetPickAdapter, IGpuResourceOwner
+    {
+        public uint AssetID { get; } = assetId;
+        public object TargetAsset => null;
+        public bool IsSelected => false;
+        public bool IsJsp => false;
+        public bool IsWidget => false;
+        public bool IsUI => false;
+        public float UiSortZ => 0f;
+        public bool IsUIAsset => false;
+        public Matrix World => Matrix.Identity;
+
+        public int ReleaseCalls { get; private set; }
+        public int RebuildCalls { get; private set; }
+
+        public void CalculateTransformation(SharpRenderer renderer) { }
+        public bool ShouldDraw(SharpRenderer renderer) => true;
+        public void Draw(SharpRenderer renderer) { }
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public float GetDistanceFrom(Vector3 position) => 0f;
+        public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => 0f;
+        public void UpdateMovementPreview(double frames) { }
+        public void ResetMovementPreview() { }
+        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
+        public BoundingBox GetBoundingBox() => default;
+        public void ReleaseGpuResources() => ReleaseCalls++;
+        public void RebuildGpuResources(SharpRenderer renderer) => RebuildCalls++;
+    }
+
+    private static AssetJSP CreateUninitializedJsp(uint assetId)
+    {
+        var jsp = (AssetJSP)RuntimeHelpers.GetUninitializedObject(typeof(AssetJSP));
+        jsp.assetID = assetId;
+        return jsp;
+    }
+
+    [Fact]
+    public void AssetRenderer_AddRenderAdapter_NullPickRemovesExistingPickEntryAndPreservesSameInstanceGpuResources()
+    {
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var adapter1 = new TrackingGpuRenderPickAdapter(0x9001u);
+
+        renderer.AddRenderAdapter(adapter1, adapter1);
+        Assert.True(renderer.TryGetPickAdapter(adapter1.AssetID, out var initialPick));
+        Assert.Same(adapter1, initialPick);
+        Assert.Contains(adapter1, renderer.GetPickAdaptersSnapshot());
+
+        // Re-registering the exact same adapter with pickAdapter == null must remove the pick entry
+        // without calling ReleaseGpuResources() on the same instance.
+        renderer.AddRenderAdapter(adapter1, pickAdapter: null);
+        Assert.False(renderer.TryGetPickAdapter(adapter1.AssetID, out _));
+        Assert.DoesNotContain(adapter1, renderer.GetPickAdaptersSnapshot());
+        Assert.Equal(0, adapter1.ReleaseCalls);
+
+        // Replacing a clickable adapter with a different non-clickable adapter removes the pick entry
+        // and releases the replaced adapter's GPU resources.
+        renderer.AddRenderAdapter(adapter1, adapter1);
+        Assert.Contains(adapter1, renderer.GetPickAdaptersSnapshot());
+
+        var adapter2 = new TrackingGpuRenderPickAdapter(0x9001u);
+        renderer.AddRenderAdapter(adapter2, pickAdapter: null);
+        Assert.False(renderer.TryGetPickAdapter(adapter2.AssetID, out _));
+        Assert.Empty(renderer.GetPickAdaptersSnapshot());
+        Assert.Equal(1, adapter1.ReleaseCalls);
+        Assert.Equal(0, adapter2.ReleaseCalls);
+    }
+
+    [Fact]
+    public void AssetRenderer_AddToRenderableAssets_OverwriteReleasesReplacedGpuOwnerAndRemovesStalePickEntry()
+    {
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        const uint assetId = 0x9002u;
+
+        var existingAdapter = new TrackingGpuRenderPickAdapter(assetId);
+        renderer.AddRenderAdapter(existingAdapter, existingAdapter);
+        Assert.True(renderer.TryGetPickAdapter(assetId, out _));
+        Assert.Contains(existingAdapter, renderer.GetPickAdaptersSnapshot());
+
+        // DummyRenderableAsset implements IRenderableAsset but not IClickableAsset, so bridge.IsClickable is false.
+        var replacementRenderable = new DummyRenderableAsset(assetId);
+        renderer.AddToRenderableAssets(replacementRenderable);
+
+        Assert.Equal(1, existingAdapter.ReleaseCalls);
+        Assert.False(renderer.TryGetPickAdapter(assetId, out _));
+        Assert.Empty(renderer.GetPickAdaptersSnapshot());
+        Assert.True(renderer.TryGetRenderAdapter(assetId, out var activeAdapter));
+        Assert.Same(replacementRenderable, activeAdapter.TargetAsset);
+    }
+
+    [Fact]
+    public void AssetRenderer_AddJsp_OverwriteWithoutReplacementModelReleasesPreviousModelAndRemovesStaleJsp()
+    {
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        const uint jspId = 0x9003u;
+
+        var jsp1 = CreateUninitializedJsp(jspId);
+        var jsp2 = CreateUninitializedJsp(jspId);
+        var model1 = new RenderWareModelFile(null, Array.Empty<RWSection>());
+
+        renderer.GpuResources.SetModel(jspId, model1);
+        renderer.AddToRenderableAssets(jsp1);
+        Assert.Same(model1, renderer.GpuResources.GetModel(jspId));
+        Assert.Equal(new[] { jsp1 }, renderer.GetRenderableJSPsSnapshot());
+
+        // Overwriting jsp1 with jsp2 without pre-registering a replacement model must release model1
+        // and remove the stale jsp1 reference from renderableJSPs.
+        renderer.AddToRenderableAssets(jsp2);
+
+        Assert.Null(renderer.GpuResources.GetModel(jspId));
+        Assert.Equal(new[] { jsp2 }, renderer.GetRenderableJSPsSnapshot());
+    }
+
+    [Fact]
+    public void AssetRenderer_AddJsp_OverwriteWithPreRegisteredReplacementModelPreservesNewerModelAndRemoveJspReleasesIt()
+    {
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        const uint jspId = 0x9004u;
+
+        var jsp1 = CreateUninitializedJsp(jspId);
+        var jsp2 = CreateUninitializedJsp(jspId);
+        var model1 = new RenderWareModelFile(null, Array.Empty<RWSection>());
+        var model2 = new RenderWareModelFile(null, Array.Empty<RWSection>());
+
+        renderer.GpuResources.SetModel(jspId, model1);
+        renderer.AddToRenderableAssets(jsp1);
+        Assert.Same(model1, renderer.GpuResources.GetModel(jspId));
+
+        // Simulate SetupAssetAdapter / SetupHostAdapter storing the new model before AddJsp runs.
+        renderer.GpuResources.SetModel(jspId, model2);
+        renderer.AddToRenderableAssets(jsp2);
+
+        Assert.Same(model2, renderer.GpuResources.GetModel(jspId));
+        Assert.Equal(new[] { jsp2 }, renderer.GetRenderableJSPsSnapshot());
+
+        // Removing the active JSP must still release the active model.
+        renderer.RemoveFromRenderableAssets(jsp2);
+        Assert.Null(renderer.GpuResources.GetModel(jspId));
+        Assert.Empty(renderer.GetRenderableJSPsSnapshot());
+    }
+
+    [Fact]
+    public void AssetRenderer_AddJsp_ReRegisteringSameAdapterInstanceDoesNotReleaseGpuResources()
+    {
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        const uint jspId = 0x9005u;
+
+        var jsp = CreateUninitializedJsp(jspId);
+        var adapter = new JspRenderAdapter(jsp, renderer.GpuResources);
+        var model = new RenderWareModelFile(null, Array.Empty<RWSection>());
+
+        renderer.GpuResources.SetModel(jspId, model);
+        renderer.AddRenderAdapter(adapter);
+        Assert.Same(model, renderer.GpuResources.GetModel(jspId));
+
+        // Re-registering the exact same JspRenderAdapter instance must not release its model.
+        renderer.AddRenderAdapter(adapter);
+        Assert.Same(model, renderer.GpuResources.GetModel(jspId));
+        Assert.Equal(new[] { jsp }, renderer.GetRenderableJSPsSnapshot());
+
+        renderer.RemoveAssetFromRenderable(jsp);
+        Assert.Null(renderer.GpuResources.GetModel(jspId));
     }
 }

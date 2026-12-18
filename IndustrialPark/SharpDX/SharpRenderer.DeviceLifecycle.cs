@@ -135,14 +135,6 @@ public partial class SharpRenderer
     private void DisposeTrackedBuffers()
     {
         completeMeshList?.DisposeAll();
-
-        if (completeVertexBufferList != null)
-        {
-            foreach (var buffer in completeVertexBufferList)
-                buffer?.Dispose();
-            completeVertexBufferList.Clear();
-        }
-
         GpuResources?.DisposeAll();
     }
 

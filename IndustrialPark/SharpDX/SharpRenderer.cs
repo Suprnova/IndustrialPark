@@ -298,8 +298,6 @@ public partial class SharpRenderer : IRenderContext, IDisposable
     public void DrawPlaneText(Matrix world, bool isSelected, Vector3 uvAnimOffset, ShaderResourceView texture = null) =>
         _widgetRenderer.DrawPlaneText(this, world, isSelected, uvAnimOffset, texture);
 
-    public List<SharpDX.Direct3D11.Buffer> completeVertexBufferList = new List<SharpDX.Direct3D11.Buffer>();
-
     public void DrawSpline(SharpDX.Direct3D11.Buffer VertexBuffer, int vertexCount, Matrix world, Vector4 color, bool lineList) =>
         _widgetRenderer.DrawSpline(this, VertexBuffer, vertexCount, world, color, lineList);
 
