@@ -314,7 +314,13 @@ public class Archive
     public void Save(string path = null, bool createBackup = false)
     {
         var liveSession = layerRepository.AutoLayers ? null : layerRepository.AssetSession;
-        var container = ArchiveService.BuildContainer(session, assetRepository.Hosts, layerRepository, evilArchive, liveSession);
+        var container = ArchiveService.BuildContainer(
+            session,
+            assetRepository.Hosts,
+            layerRepository,
+            evilArchive,
+            liveSession,
+            deferEvilHopSerialization: ArchiveContainerAdapter.Default is EvilHopContainerAdapter);
         container.FormatProfile = formatProfile;
 
         var target = Path.GetFullPath(path ?? session.CurrentFilePath);
@@ -342,7 +348,7 @@ public class Archive
 
             if (liveSession != null && container.AssetSession == null)
             {
-                layerRepository.DetachSession();
+                layerRepository.DisposeSession();
                 if (!layerRepository.AutoLayers)
                     ReopenLiveAssetSession();
             }

@@ -556,9 +556,10 @@ public sealed class AssetHost : INotifyPropertyChanged
     /// <summary>
     /// Serializes the hosted asset back into an <see cref="AssetRecord"/> for the specified
     /// <paramref name="game"/> and <paramref name="platform"/> using <see cref="AssetCodec.Write"/>
-    /// when EvilHop-backed, or the transitional legacy serializer otherwise.
+    /// when EvilHop-backed (unless <paramref name="includePayload"/> is <see langword="false"/>),
+    /// or the transitional legacy serializer otherwise.
     /// </summary>
-    public AssetRecord ToAssetRecord(GameVersion game, Platform platform)
+    public AssetRecord ToAssetRecord(GameVersion game, Platform platform, bool includePayload = true)
     {
         if (EvilHopAsset != null)
         {
@@ -568,15 +569,19 @@ public sealed class AssetHost : INotifyPropertyChanged
             var currentFlags = Flags;
             var currentChecksum = Checksum;
 
-            EvilHopAsset.Id = new AssetId(id);
-            EvilHopAsset.Name = name;
-            EvilHopAsset.FileName = fileName;
-            EvilHopAsset.Physical.Flags = currentFlags;
-            EvilHopAsset.Physical.Checksum = unchecked((uint)currentChecksum);
-            EvilHopAsset.Physical.Alignment = Alignment;
+            byte[] data = null;
+            if (includePayload)
+            {
+                EvilHopAsset.Id = new AssetId(id);
+                EvilHopAsset.Name = name;
+                EvilHopAsset.FileName = fileName;
+                EvilHopAsset.Physical.Flags = currentFlags;
+                EvilHopAsset.Physical.Checksum = unchecked((uint)currentChecksum);
+                EvilHopAsset.Physical.Alignment = Alignment;
 
-            var profile = ResolveProfile(FormatProfile, game, platform);
-            var data = AssetCodec.Write(EvilHopAsset, profile);
+                var profile = ResolveProfile(FormatProfile, game, platform);
+                data = AssetCodec.Write(EvilHopAsset, profile);
+            }
 
             return new AssetRecord
             {
@@ -591,7 +596,7 @@ public sealed class AssetHost : INotifyPropertyChanged
                 Game = game,
                 Platform = platform,
                 Alignment = Alignment,
-                FileSize = data.Length
+                FileSize = data?.Length ?? 0
             };
         }
 
