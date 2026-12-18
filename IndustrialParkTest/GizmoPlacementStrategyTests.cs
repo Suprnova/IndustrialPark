@@ -1385,4 +1385,140 @@ public class GizmoPlacementStrategyTests
         var freshActivated = freshCalc.UpdateActiveGizmos(GizmoMode.Position, camPos2, out bool freshActivatedSort);
         AssertGizmoParity(activated, activatedSort, calculator.IsTriggerGizmo, freshActivated, freshActivatedSort, freshCalc.IsTriggerGizmo, camPos2);
     }
+
+    [Fact]
+    public void EvilHopTeleportDynamicAsset_IdleValidation_CachesMarkerLookupAndInvalidatesOnMarkerIdEditsAndExplicitRefresh()
+    {
+        const uint markerAId = 0x65550001u;
+        const uint markerBId = 0x65550002u;
+        const uint missingMarkerId = 0x99990001u;
+
+        var markerA = new MarkerAsset
+        {
+            Id = new AssetId(markerAId),
+            Name = "TELE_CACHE_MRKR_A",
+            Position = new NumVector3(10f, 2f, 3f)
+        };
+        var markerAHost = AssetHost.FromEvilHop(markerA, GameVersion.BFBB, Platform.GameCube);
+
+        var markerB = new MarkerAsset
+        {
+            Id = new AssetId(markerBId),
+            Name = "TELE_CACHE_MRKR_B",
+            Position = new NumVector3(40f, 5f, 6f)
+        };
+        var markerBHost = AssetHost.FromEvilHop(markerB, GameVersion.BFBB, Platform.GameCube);
+
+        var teleport = new TeleportDynamicAsset
+        {
+            Id = new AssetId(0x65550010u),
+            Name = "TELE_CACHE_DYNA",
+            MarkerId = new AssetId(0u)
+        };
+        var teleportHost = AssetHost.FromEvilHop(teleport, GameVersion.BFBB, Platform.GameCube);
+
+        int markerHostLookupCalls = 0;
+        bool markerAAvailable = true;
+        EvilHopHostLookups.SetMarkerHostLookup(teleportHost, id =>
+        {
+            markerHostLookupCalls++;
+            if (id == markerAId && markerAAvailable)
+                return markerAHost;
+            if (id == markerBId)
+                return markerBHost;
+            return null;
+        });
+        EvilHopHostLookups.SetMarkerPositionLookup(teleportHost, id =>
+        {
+            if (id == markerAId && markerAAvailable)
+                return markerA.Position;
+            if (id == markerBId)
+                return markerB.Position;
+            return null;
+        });
+
+        try
+        {
+            var calculator = new GizmoPlacementCalculator();
+            var camPos = new Vector3(10f, 2f, -15f);
+
+            // Initially MarkerId == 0 -> unmovable, no gizmos in Position or PositionLocal
+            calculator.RefreshSelectedHosts([teleportHost]);
+            Assert.Empty(calculator.SelectedMovableTargets);
+            Assert.Equal(0, markerHostLookupCalls);
+
+            Assert.Null(calculator.UpdateActiveGizmos(GizmoMode.Position, camPos, out _));
+            Assert.Null(calculator.UpdateActiveGizmos(GizmoMode.PositionLocal, camPos, out _));
+            Assert.Equal(0, markerHostLookupCalls);
+
+            // External edit: MarkerId 0 -> markerAId invalidates Position and PositionLocal caches
+            teleport.MarkerId = new AssetId(markerAId);
+            var posGizmosA = calculator.UpdateActiveGizmos(GizmoMode.Position, camPos, out _);
+            Assert.NotNull(posGizmosA);
+            Assert.Equal(new Vector3(10f, 2f, 3f), new Vector3(posGizmosA[1].Position.X, posGizmosA[0].Position.Y, posGizmosA[0].Position.Z));
+            Assert.Equal(1, markerHostLookupCalls);
+
+            // Idle frames must execute zero additional TryGetMarkerHost calls
+            for (int i = 0; i < 5; i++)
+                Assert.Same(posGizmosA, calculator.UpdateActiveGizmos(GizmoMode.Position, camPos, out _));
+            Assert.Equal(1, markerHostLookupCalls);
+
+            var localGizmosA = calculator.UpdateActiveGizmos(GizmoMode.PositionLocal, camPos, out _);
+            Assert.NotNull(localGizmosA);
+            Assert.Equal(new Vector3(10f, 2f, 3f), new Vector3(localGizmosA[1].Position.X, localGizmosA[0].Position.Y, localGizmosA[0].Position.Z));
+            Assert.Equal(1, markerHostLookupCalls);
+
+            for (int i = 0; i < 5; i++)
+                Assert.Same(localGizmosA, calculator.UpdateActiveGizmos(GizmoMode.PositionLocal, camPos, out _));
+            Assert.Equal(1, markerHostLookupCalls);
+
+            // External edit: MarkerId markerAId -> markerBId invalidates both Position and PositionLocal caches
+            teleport.MarkerId = new AssetId(markerBId);
+            var posGizmosB = calculator.UpdateActiveGizmos(GizmoMode.Position, camPos, out _);
+            Assert.NotNull(posGizmosB);
+            Assert.Equal(new Vector3(40f, 5f, 6f), new Vector3(posGizmosB[1].Position.X, posGizmosB[0].Position.Y, posGizmosB[0].Position.Z));
+            Assert.Equal(2, markerHostLookupCalls);
+
+            var localGizmosB = calculator.UpdateActiveGizmos(GizmoMode.PositionLocal, camPos, out _);
+            Assert.NotNull(localGizmosB);
+            Assert.Equal(new Vector3(40f, 5f, 6f), new Vector3(localGizmosB[1].Position.X, localGizmosB[0].Position.Y, localGizmosB[0].Position.Z));
+            Assert.Equal(2, markerHostLookupCalls);
+
+            // External edit: MarkerId -> unresolved ID hides gizmos
+            teleport.MarkerId = new AssetId(missingMarkerId);
+            Assert.Null(calculator.UpdateActiveGizmos(GizmoMode.Position, camPos, out _));
+            Assert.Null(calculator.UpdateActiveGizmos(GizmoMode.PositionLocal, camPos, out _));
+            Assert.Equal(3, markerHostLookupCalls);
+
+            // External edit: MarkerId -> 0 hides gizmos without extra host lookup
+            teleport.MarkerId = new AssetId(0u);
+            Assert.Null(calculator.UpdateActiveGizmos(GizmoMode.Position, camPos, out _));
+            Assert.Null(calculator.UpdateActiveGizmos(GizmoMode.PositionLocal, camPos, out _));
+            Assert.Equal(3, markerHostLookupCalls);
+
+            // Explicit InvalidatePlacementCache clears cached marker resolution when target marker appears later
+            markerAAvailable = false;
+            teleport.MarkerId = new AssetId(markerAId);
+            Assert.Null(calculator.UpdateActiveGizmos(GizmoMode.Position, camPos, out _));
+            Assert.Equal(4, markerHostLookupCalls);
+
+            markerAAvailable = true;
+            // Still cached as unresolved until explicit InvalidatePlacementCache
+            Assert.Null(calculator.UpdateActiveGizmos(GizmoMode.Position, camPos, out _));
+            Assert.Equal(4, markerHostLookupCalls);
+
+            calculator.InvalidatePlacementCache();
+            Assert.Single(calculator.SelectedMovableTargets);
+            Assert.Equal(5, markerHostLookupCalls);
+
+            var restoredGizmos = calculator.UpdateActiveGizmos(GizmoMode.Position, camPos, out _);
+            Assert.NotNull(restoredGizmos);
+            Assert.Equal(new Vector3(10f, 2f, 3f), new Vector3(restoredGizmos[1].Position.X, restoredGizmos[0].Position.Y, restoredGizmos[0].Position.Z));
+            Assert.Equal(5, markerHostLookupCalls);
+        }
+        finally
+        {
+            EvilHopHostLookups.Clear(teleportHost);
+        }
+    }
 }

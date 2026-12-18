@@ -53,6 +53,7 @@ public interface IAssetRenderInvalidator
     void NotifyFogBackgroundColorChanged(AssetFOG fog);
     void SetupAsset(Asset asset);
     void RecalculateTransformation(Asset asset);
+    void RecalculateTransformation(uint assetID) { }
 }
 
 public sealed class HeadlessArchiveContext : IArchiveContext

@@ -112,7 +112,8 @@ public readonly record struct TransformMovabilityCacheKey(
     bool UsesAttachmentKey,
     bool Positional,
     bool PlayFromEntity,
-    uint AttachId);
+    uint AttachId,
+    uint LinkedMarkerId = 0);
 
 public interface IAssetTransformAdapter
 {
@@ -128,6 +129,13 @@ public interface IAssetTransformAdapter
     bool IsUiAsset { get; }
     bool IsMarker { get; }
     bool SyncTriggerMinimumWithPosition { get; }
+
+    uint LinkedMarkerAssetId => 0;
+    bool TryGetLinkedMarkerHost(out AssetHost markerHost)
+    {
+        markerHost = null;
+        return false;
+    }
 
     TransformMovabilityCacheKey GetMovabilityCacheKey() => new(CanMove, false, false, false, 0);
     void RefreshAttachmentState() { }

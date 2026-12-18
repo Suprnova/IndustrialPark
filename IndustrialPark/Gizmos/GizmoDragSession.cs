@@ -212,18 +212,18 @@ public sealed class GizmoDragSession
         if (selectedGizmo == null)
             return movedHosts;
 
-        void AddMovedHost(AssetHost host, bool includeTeleportMarker = false)
+        void AddMovedTarget(IAssetTransformAdapter target, bool includeLinkedMarker = false)
         {
+            AssetHost host = target?.Host;
             if (host == null)
                 return;
 
             if (!movedHosts.Contains(host))
                 movedHosts.Add(host);
 
-            if (includeTeleportMarker &&
-                host.IsEvilHopBacked &&
-                host.EvilHopAsset is EvilHop.Assets.TeleportDynamicAsset teleport &&
-                EvilHopHostLookups.TryGetMarkerHost(host, teleport.MarkerId.Value, out AssetHost markerHost) &&
+            if (includeLinkedMarker &&
+                target.TryGetLinkedMarkerHost(out AssetHost markerHost) &&
+                markerHost != null &&
                 !movedHosts.Contains(markerHost))
             {
                 movedHosts.Add(markerHost);
@@ -234,31 +234,31 @@ public sealed class GizmoDragSession
         {
             case GizmoMode.Position:
                 for (int i = 0; i < currentlyMoving.Count; i++)
-                    AddMovedHost(currentlyMoving[i].Host, includeTeleportMarker: true);
+                    AddMovedTarget(currentlyMoving[i], includeLinkedMarker: true);
                 break;
             case GizmoMode.PositionLocal:
                 if (selectedGizmo is BoxTrigPositionGizmo)
                 {
                     for (int i = 0; i < currentlyMovingBoxes.Count; i++)
-                        AddMovedHost(currentlyMovingBoxes[i].Host);
+                        AddMovedTarget(currentlyMovingBoxes[i]);
                 }
                 else
                 {
                     for (int i = 0; i < currentlyMoving.Count; i++)
-                        AddMovedHost(currentlyMoving[i].Host, includeTeleportMarker: true);
+                        AddMovedTarget(currentlyMoving[i], includeLinkedMarker: true);
                 }
                 break;
             case GizmoMode.Rotation:
                 for (int i = 0; i < currentlyRotating.Count; i++)
-                    AddMovedHost(currentlyRotating[i].Host);
+                    AddMovedTarget(currentlyRotating[i]);
                 for (int i = 0; i < currentlyRotatingCameras.Count; i++)
-                    AddMovedHost(currentlyRotatingCameras[i].Host);
+                    AddMovedTarget(currentlyRotatingCameras[i]);
                 break;
             case GizmoMode.Scale:
                 for (int i = 0; i < currentlyScaling.Count; i++)
-                    AddMovedHost(currentlyScaling[i].Host);
+                    AddMovedTarget(currentlyScaling[i]);
                 for (int i = 0; i < currentlyMovingBoxes.Count; i++)
-                    AddMovedHost(currentlyMovingBoxes[i].Host);
+                    AddMovedTarget(currentlyMovingBoxes[i]);
                 break;
         }
 
@@ -349,6 +349,19 @@ public sealed class GizmoDragSession
                 dragMovedAssetIDs.Add(target.AssetID);
                 if (target.IsMarker)
                     dragMovedMarkerIDs.Add(target.AssetID);
+            }
+
+            uint linkedMarkerId = target.LinkedMarkerAssetId;
+            if (linkedMarkerId != 0)
+            {
+                dragMovedMarkerIDs.Add(linkedMarkerId);
+                dragMovedAssetIDs.Add(linkedMarkerId);
+                if (target.TryGetLinkedMarkerHost(out AssetHost markerHost) &&
+                    markerHost != null &&
+                    !dragDependentHosts.Contains(markerHost))
+                {
+                    dragDependentHosts.Add(markerHost);
+                }
             }
         }
 

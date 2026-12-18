@@ -18,6 +18,9 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
     private uint cachedAttachId;
     private bool cachedHasResolvedAttachment;
     private NumVector3 cachedAttachPosition;
+    private bool hasCachedMarkerResolution;
+    private uint cachedMarkerId;
+    private AssetHost cachedMarkerHost;
 
     private EvilHopAssetTransformAdapter(AssetHost host, EvilAsset asset)
     {
@@ -63,8 +66,22 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
         DashTrackAsset or GrassMeshAsset or NavigationMeshAsset => false,
         SoundFXAsset sfx => sfx.Positional && (!sfx.PlayFromEntity || !TryGetCachedAttachPosition(sfx, out _)),
         VolumeAsset volu => volu.Shape is VolumeAsset.Bound.Box or VolumeAsset.Bound.Sphere or VolumeAsset.Bound.Cylinder,
+        DuplicatorAsset dupc => dupc.Template != null,
+        TeleportDynamicAsset teleport => teleport.MarkerId.Value != 0 && TryGetCachedMarkerHost(teleport, out _),
         _ => true
     };
+
+    public uint LinkedMarkerAssetId =>
+        asset is TeleportDynamicAsset teleport ? teleport.MarkerId.Value : 0;
+
+    public bool TryGetLinkedMarkerHost(out AssetHost markerHost)
+    {
+        if (asset is TeleportDynamicAsset teleport)
+            return TryGetCachedMarkerHost(teleport, out markerHost);
+
+        markerHost = null;
+        return false;
+    }
 
     public TransformMovabilityCacheKey GetMovabilityCacheKey()
     {
@@ -78,6 +95,17 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
                 AttachId: sfx.AttachId.Value);
         }
 
+        if (asset is TeleportDynamicAsset teleport)
+        {
+            return new TransformMovabilityCacheKey(
+                CanMove: false,
+                UsesAttachmentKey: false,
+                Positional: false,
+                PlayFromEntity: false,
+                AttachId: 0,
+                LinkedMarkerId: teleport.MarkerId.Value);
+        }
+
         return new TransformMovabilityCacheKey(CanMove, false, false, false, 0);
     }
 
@@ -87,6 +115,9 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
         cachedAttachId = 0;
         cachedHasResolvedAttachment = false;
         cachedAttachPosition = default;
+        hasCachedMarkerResolution = false;
+        cachedMarkerId = 0;
+        cachedMarkerHost = null;
     }
 
     private bool TryGetCachedAttachPosition(SoundFXAsset sfx, out NumVector3 attachedPosition)
@@ -103,19 +134,47 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
         return cachedHasResolvedAttachment;
     }
 
-    public bool CanRotate => asset is
+    private bool TryGetCachedMarkerHost(TeleportDynamicAsset teleport, out AssetHost markerHost)
+    {
+        uint markerId = teleport.MarkerId.Value;
+        if (markerId == 0)
+        {
+            hasCachedMarkerResolution = true;
+            cachedMarkerId = 0;
+            cachedMarkerHost = null;
+            markerHost = null;
+            return false;
+        }
+
+        if (!hasCachedMarkerResolution || cachedMarkerId != markerId)
+        {
+            cachedMarkerId = markerId;
+            cachedMarkerHost = EvilHopHostLookups.TryGetMarkerHost(host, markerId, out AssetHost resolved)
+                ? resolved
+                : null;
+            hasCachedMarkerResolution = true;
+        }
+
+        markerHost = cachedMarkerHost;
+        return markerHost != null;
+    }
+
+    public bool CanRotate => asset switch
+    {
+        DuplicatorAsset dupc => dupc.Template != null,
         EvilHop.Assets.EntityAsset or
-        DuplicatorAsset or
         EnemySBDynamicAsset or
         PointerDynamicAsset or
-        RingDynamicAsset;
+        RingDynamicAsset => true,
+        _ => false
+    };
 
     public bool CanScale => asset switch
     {
         SoundFXAsset sfx => sfx.Positional,
         MovePointAsset mvpt => mvpt.ArenaRadius > 0f && !AssetMVPT.DrawAllAsPoints,
+        DuplicatorAsset dupc => dupc.Template != null,
         EvilHop.Assets.EntityAsset or
-        DuplicatorAsset or
         EnemySBDynamicAsset or
         RingDynamicAsset => true,
         _ => false
