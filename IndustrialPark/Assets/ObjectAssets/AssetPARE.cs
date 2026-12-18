@@ -274,8 +274,8 @@ namespace IndustrialPark.Assets
             writer.Write(Velocity_AngleVariation_Rad);
             if (game == GameVersion.N100F)
             {
-                writer.Write(StartColor);
-                writer.Write(EndColor);
+                writer.WriteColor(StartColor);
+                writer.WriteColor(EndColor);
                 writer.Write(SizeBirth);
                 writer.Write(SizeBirthVariation);
                 writer.Write(SizeDeath);

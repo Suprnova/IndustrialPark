@@ -86,7 +86,7 @@ public class DynaEffectLightning : RenderableDynaBase
         writer.Write(_positionEnd.X);
         writer.Write(_positionEnd.Y);
         writer.Write(_positionEnd.Z);
-        writer.Write(Color);
+        writer.WriteColor(Color);
         writer.Write(Width);
         writer.Write(BranchSpeed);
         writer.Write(LightningTexture);

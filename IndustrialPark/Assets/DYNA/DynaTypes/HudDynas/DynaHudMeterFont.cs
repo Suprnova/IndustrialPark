@@ -62,8 +62,8 @@ namespace IndustrialPark.Assets
             writer.Write(FontSpace);
             writer.Write(ShadowXOffset);
             writer.Write(ShadowYOffset);
-            writer.Write(Color);
-            writer.Write(ShadowColor);
+            writer.WriteColor(Color);
+            writer.WriteColor(ShadowColor);
             if (Version == 3)
             {
                 writer.Write(CounterModeFlag);

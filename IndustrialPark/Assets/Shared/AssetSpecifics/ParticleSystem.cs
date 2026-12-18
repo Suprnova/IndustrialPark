@@ -93,7 +93,7 @@ namespace IndustrialPark.Assets
             writer.Write(HeightMax);
             writer.Write(IntensityMin);
             writer.Write(IntensityMax);
-            writer.Write(Color);
+            writer.WriteColor(Color);
             writer.Write(Gravity);
             writer.Write(Kill_Y_Offset);
         }
@@ -147,7 +147,7 @@ namespace IndustrialPark.Assets
             writer.Write(RotationVelocityMax);
             writer.Write(IntensityMin);
             writer.Write(IntensityMax);
-            writer.Write(Color);
+            writer.WriteColor(Color);
             writer.Write(new byte[0x18]);
         }
     }
@@ -201,7 +201,7 @@ namespace IndustrialPark.Assets
             writer.Write(VelocityPitchMax);
             writer.Write(IntensityMin);
             writer.Write(IntensityMax);
-            writer.Write(Color);
+            writer.WriteColor(Color);
             writer.Write(Gravity);
             writer.Write(Kill_YOffset);
             writer.Write(new byte[0x14]);

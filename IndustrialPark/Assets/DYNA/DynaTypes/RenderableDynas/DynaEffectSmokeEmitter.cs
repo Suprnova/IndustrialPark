@@ -119,8 +119,8 @@ public class DynaEffectSmokeEmitter : RenderableRotatableDynaBase
         writer.Write(VelDirZ);
         writer.Write(VelDirVary);
         writer.Write(Wind);
-        writer.Write(ColorBirth);
-        writer.Write(ColorDeath);
+        writer.WriteColor(ColorBirth);
+        writer.WriteColor(ColorDeath);
     }
 
 

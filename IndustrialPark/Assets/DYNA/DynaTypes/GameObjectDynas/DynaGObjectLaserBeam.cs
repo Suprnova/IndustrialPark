@@ -49,7 +49,7 @@ namespace IndustrialPark.Assets
             writer.Write(Volume);
             writer.Write(BlendMode);
             writer.Write((short)0);
-            writer.Write(Color);
+            writer.WriteColor(Color);
         }
     }
 

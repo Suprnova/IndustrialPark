@@ -97,10 +97,10 @@ namespace IndustrialPark.Assets
             writer.Write(UIImageFlags.FlagValueShort);
             writer.Write(addreasMoveU);
             writer.Write(addreasMoveV);
-            writer.Write(Color1);
-            writer.Write(Color2);
-            writer.Write(Color3);
-            writer.Write(Color4);
+            writer.WriteColor(Color1);
+            writer.WriteColor(Color2);
+            writer.WriteColor(Color3);
+            writer.WriteColor(Color4);
 
             if (AssetVersion == EVersionIncrediblesOthers.Incredibles)
                 writer.Write(Unknown);

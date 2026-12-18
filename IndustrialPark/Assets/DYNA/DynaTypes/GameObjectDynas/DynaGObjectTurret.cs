@@ -124,7 +124,7 @@ namespace IndustrialPark.Assets
             writer.Write(CameraOffsetY);
             writer.Write(CameraOffsetZ);
             writer.Write(FinalPointer);
-            writer.Write(LaserColor);
+            writer.WriteColor(LaserColor);
             writer.Write(Offset1X);
             writer.Write(Offset1Y);
             writer.Write(Offset1Z);

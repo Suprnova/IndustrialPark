@@ -41,8 +41,8 @@ public static class AssetService
             ?? throw new InvalidDataException($"Asset '{record.AssetName}' [{record.AssetID:X8}] has an unknown game.");
         var platform = record.Platform
             ?? throw new InvalidDataException($"Asset '{record.AssetName}' [{record.AssetID:X8}] has an unknown platform.");
-        if (record.Game != resolvedGame)
-            record = record with { Game = resolvedGame };
+        if (record.Game != resolvedGame || record.Data is null)
+            record = record with { Game = resolvedGame, Data = record.Data ?? [] };
         error = new AssetError() { reason = ErrorReason.NoError, assetType = assetKind, assetID = record.AssetID, assetName = record.AssetName };
 
         Asset newAsset;
@@ -163,7 +163,7 @@ public static class AssetService
         var assetKind = record.AssetKind;
         var assetType = assetKind.AssetType;
 
-        if (record.Data.Length == 0)
+        if (record.Data is null || record.Data.Length == 0)
         {
             if (platform == Platform.GameCube && game >= GameVersion.Incredibles && (assetType is AssetType.Sound or AssetType.StreamingSound))
                 return new AssetSound(record);

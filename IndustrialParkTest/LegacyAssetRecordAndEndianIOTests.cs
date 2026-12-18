@@ -47,7 +47,7 @@ public class LegacyAssetRecordAndEndianIOTests
             writer.Write((short)-1234);
             writer.Write((ushort)0xBEEF);
             writer.Write(3.25f);
-            writer.Write(color);
+            writer.WriteColor(color);
             writer.WriteMagic("PORT");
             writer.WritePaddedString("HELLO", 8);
             writer.WriteRawString(sampleText);
@@ -66,7 +66,11 @@ public class LegacyAssetRecordAndEndianIOTests
         Assert.Equal((short)-1234, reader.ReadInt16());
         Assert.Equal((ushort)0xBEEF, reader.ReadUInt16());
         Assert.Equal(3.25f, reader.ReadSingle());
-        Assert.Equal(color, reader.ReadColor());
+        AssetColor readColor = reader.ReadColor();
+        Assert.Equal(color.R, readColor.R);
+        Assert.Equal(color.G, readColor.G);
+        Assert.Equal(color.B, readColor.B);
+        Assert.Equal(color.A, readColor.A);
 
         byte[] magicBytes = reader.ReadBytes(4);
         string magic = Encoding.ASCII.GetString(endianness == Endianness.Little ? magicBytes : magicBytes.Reverse().ToArray());
@@ -224,6 +228,28 @@ public class LegacyAssetRecordAndEndianIOTests
         var soundAsset = Assert.IsType<AssetSound>(parsed);
         Assert.Contains("GameCube FSB3", soundAsset.AssetInfo);
         Assert.Empty(soundAsset.Data);
+    }
+
+    [Fact]
+    public void AssetService_ConvertRecordToAsset_NullData_ReturnsNoDataAndAssetGeneric()
+    {
+        var record = new AssetRecord
+        {
+            AssetID = new AssetID("NULL_DATA_ASSET"),
+            AssetKind = new AssetKind(AssetType.Counter),
+            Flags = AssetFlags.SourceVirtual,
+            AssetName = "NULL_DATA_ASSET",
+            AssetFileName = "",
+            Data = null!,
+            Game = GameVersion.BFBB,
+            Platform = Platform.GameCube
+        };
+
+        Asset parsed = AssetService.ConvertRecordToAsset(record, testBuild: false, out AssetError error);
+
+        Assert.Equal(ErrorReason.NoData, error.reason);
+        var generic = Assert.IsType<AssetGeneric>(parsed);
+        Assert.Empty(generic.Data);
     }
 
     [Fact]

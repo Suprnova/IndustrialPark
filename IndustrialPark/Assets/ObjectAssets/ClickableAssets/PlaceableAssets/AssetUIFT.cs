@@ -88,8 +88,8 @@ namespace IndustrialPark.Assets
             writer.Write(UIFontMode);
             writer.Write((byte)FontID);
             writer.Write(Text);
-            writer.Write(BackgroundColor);
-            writer.Write(FontColor);
+            writer.WriteColor(BackgroundColor);
+            writer.WriteColor(FontColor);
             writer.Write(Padding_Top);
             writer.Write(Padding_Bottom);
             writer.Write(Padding_Left);

@@ -59,7 +59,7 @@ namespace IndustrialPark.Assets
             writer.Write((byte)0);
             writer.Write(OnLength);
             writer.Write(OffLength);
-            writer.Write(Color);
+            writer.WriteColor(Color);
             writer.Write(Damage);
             writer.Write(Knockback);
             writer.Write(DamageRadius);

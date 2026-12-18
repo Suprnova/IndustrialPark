@@ -55,8 +55,8 @@ namespace IndustrialPark.Assets
         {
             base.Serialize(writer);
 
-            writer.Write(_backgroundColor);
-            writer.Write(FogColor);
+            writer.WriteColor(_backgroundColor);
+            writer.WriteColor(FogColor);
             writer.Write(FogDensity);
             writer.Write(StartDistance);
             writer.Write(EndDistance);

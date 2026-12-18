@@ -88,7 +88,7 @@ namespace IndustrialPark.Assets
             writer.Write(justifyX);
             writer.Write(justifyY);
             writer.Write(textFlags);
-            writer.Write(ShadowColor);
+            writer.WriteColor(ShadowColor);
             writer.Write(shadowOffsetX);
             writer.Write(shadowOffsetY);
             writer.Write(shadowScaleX);

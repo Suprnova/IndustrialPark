@@ -47,7 +47,7 @@ namespace IndustrialPark.Assets
         public override void Serialize(EndianWriter writer)
         {
             writer.Write(Texture);
-            writer.Write(Color);
+            writer.WriteColor(Color);
             writer.Write(uv1u);
             writer.Write(uv1v);
             writer.Write(uv2u);

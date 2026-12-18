@@ -84,10 +84,10 @@ namespace IndustrialPark.Assets
             writer.Write(Radius);
             writer.Write(ViewAngle_Rad);
             writer.Write(MaxDist);
-            writer.Write(LightColor);
-            writer.Write(AuraColor);
+            writer.WriteColor(LightColor);
+            writer.WriteColor(AuraColor);
             writer.Write(FlareTexture);
-            writer.Write(FlareColor);
+            writer.WriteColor(FlareColor);
             writer.Write(SizeMin);
             writer.Write(SizeMax);
             writer.Write(GlowMin);

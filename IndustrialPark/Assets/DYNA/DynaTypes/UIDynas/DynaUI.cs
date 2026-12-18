@@ -71,7 +71,7 @@ namespace IndustrialPark.Assets
             writer.Write(Width);
             writer.Write(Height);
             writer.Write(Flags.FlagValueInt);
-            writer.Write(Color);
+            writer.WriteColor(Color);
             writer.Write(UIMotion_Selected);
             writer.Write(UIMotion_Unselected);
             writer.Write(Brightness);

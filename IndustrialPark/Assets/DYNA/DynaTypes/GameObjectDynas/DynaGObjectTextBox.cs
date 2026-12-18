@@ -160,7 +160,7 @@ namespace IndustrialPark.Assets
             writer.Write(TextHeight);
             writer.Write(CharSpacingX);
             writer.Write(CharSpacingY);
-            writer.Write(Color);
+            writer.WriteColor(Color);
             writer.Write(LeftMargin);
             writer.Write(TopMargin);
             writer.Write(RightMargin);
@@ -171,7 +171,7 @@ namespace IndustrialPark.Assets
             writer.Write((int)ExpandMode);
             writer.Write(MaxHeight);
             writer.Write(BackgroundMode);
-            writer.Write(BackdropColor);
+            writer.WriteColor(BackdropColor);
             writer.Write(BackgroundTextureID);
             if (Version >= 3)
             {
@@ -179,7 +179,7 @@ namespace IndustrialPark.Assets
                 writer.Write(BackgroundBorderV);
                 writer.Write(BackgroundBorderWidth);
                 writer.Write(BackgroundBorderHeight);
-                writer.Write(ShadowColor);
+                writer.WriteColor(ShadowColor);
                 writer.Write(ShadowOffsetX);
                 writer.Write(ShadowOffsetY);
             }

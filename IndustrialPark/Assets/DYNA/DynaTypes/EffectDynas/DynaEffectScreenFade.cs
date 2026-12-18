@@ -29,7 +29,7 @@ namespace IndustrialPark.Assets
 
         protected override void SerializeDyna(EndianWriter writer)
         {
-            writer.Write(Color);
+            writer.WriteColor(Color);
             writer.Write(FadeDownTime);
             writer.Write(WaitTime);
             writer.Write(FadeUpTime);

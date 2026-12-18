@@ -128,7 +128,7 @@ public static class EndianIOExtensions
         writer.BaseStream.Write(bytes);
     }
 
-    public static void Write(this EndianWriter writer, AssetColor color)
+    public static void WriteColor(this EndianWriter writer, AssetColor color)
     {
         writer.Write(color.R);
         writer.Write(color.G);
