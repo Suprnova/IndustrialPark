@@ -1063,7 +1063,7 @@ public class EvilHopRenderAndSceneAdapterTests
     {
         Archive archive = CreateHeadlessArchive(GameVersion.Incredibles, Platform.GameCube);
         var renderContext = new HeadlessRenderContext();
-        var assetRenderer = new AssetRenderer(renderContext);
+        var assetRenderer = new AssetRenderer(renderContext, visibility: new AssetVisibilityState());
         assetRenderer.RegisterSubscriptions(archive);
 
         // Register a legacy MODL in the rendering dictionary.
@@ -1138,9 +1138,11 @@ public class EvilHopRenderAndSceneAdapterTests
         Assert.Same(modl, enemyModl);
         Assert.Equal("EXPORT_ENEMY", enemyName);
 
-        // 4. EvilHop RingDynamicAsset referencing DynaGObjectRingControl.RingModelAssetID
+        // 4. EvilHop RingDynamicAsset referencing per-renderer ring model state
+        const uint ringModelId = 0x70000008u;
+        assetRenderer.SceneState.RingModelAssetId = ringModelId;
         var ringModl = (AssetMODL)RuntimeHelpers.GetUninitializedObject(typeof(AssetMODL));
-        ringModl.assetID = DynaGObjectRingControl.RingModelAssetID;
+        ringModl.assetID = ringModelId;
         ringModl.assetName = "RING_MESH.MODL";
         assetRenderer.AddToRenderingDictionary(ringModl);
 
