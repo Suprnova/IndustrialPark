@@ -22,7 +22,6 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private readonly Color defaultColor;
     private readonly AsyncOperationRunner operationRunner = new();
-    private readonly ArchiveIoCoordinator ioCoordinator;
     private readonly AsyncProgressOperationHost asyncOperationHost;
     private readonly ArchiveEditorBulkTransformCoordinator bulkTransformCoordinator;
     private readonly AssetListController assetListController = new();
@@ -163,15 +162,6 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             disposeUiResources: DisposeEditorUiResources,
             disposeArchiveAndSubscriptions: DisposeArchiveAndResidualSubscriptions,
             disposeCoordinators: DisposeAsyncCoordinators);
-        ioCoordinator = new ArchiveIoCoordinator(
-            setUiInteractive: enabled =>
-            {
-                if (!IsDisposed && !teardownCoordinator.IsClosing)
-                    Enabled = enabled;
-            },
-            createProgressSession: (title, cancellable) => new WinFormsProgressSession(this, title, cancellable),
-            sharedRunner: operationRunner,
-            isExternalBusy: () => teardownCoordinator.IsClosing || (asyncOperationHost?.HasActiveGuardedOperation ?? false));
         asyncOperationHost = new AsyncProgressOperationHost(
             setUiEnabled: enabled =>
             {
@@ -180,10 +170,10 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             },
             createProgressBar: (title, cancellable) => new WinFormsProgressBarAdapter(this, title, cancellable),
             sharedRunner: operationRunner,
-            isExternalBusy: () => ioCoordinator.IsRunning || teardownCoordinator.IsClosing);
+            isExternalBusy: () => teardownCoordinator.IsClosing);
         bulkTransformCoordinator = new ArchiveEditorBulkTransformCoordinator(
             asyncOperationHost: asyncOperationHost,
-            isIoRunning: () => ioCoordinator.IsRunning,
+            isIoRunning: null,
             isDisposed: () => IsDisposed,
             isDisposing: () => Disposing,
             isClosing: () => teardownCoordinator?.IsClosing ?? false,
@@ -332,13 +322,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private Task<bool> SaveArchiveFromShortcutAsync() =>
         ArchiveEditorShortcutRouter.ExecuteGuardedSaveAsync(
-            canContinue: () => ArchiveEditorAsyncGuard.CanContinue(
-                IsDisposed,
-                Disposing,
-                teardownCoordinator?.IsClosing ?? false,
-                requireArchive: true,
-                archive: archive),
-            isIoRunning: () => ioCoordinator.IsRunning,
+            canContinue: () => CanContinueAsyncOperation(requireArchive: true),
+            isIoRunning: () => asyncOperationHost.IsRunning,
             saveAsync: () => SaveAsync(),
             onError: ex => Program.Logger?.Log(this, $"Unexpected error saving archive: {ex.Message}", true));
 
@@ -456,7 +441,6 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private void CancelAllAsyncOperations()
     {
         asyncOperationHost?.Cancel();
-        ioCoordinator?.Cancel();
         operationRunner?.Cancel();
     }
 
@@ -490,8 +474,6 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     {
         asyncOperationHost?.Cancel();
         asyncOperationHost?.Dispose();
-        ioCoordinator?.Cancel();
-        ioCoordinator?.Dispose();
         operationRunner?.Cancel();
         operationRunner?.Dispose();
     }

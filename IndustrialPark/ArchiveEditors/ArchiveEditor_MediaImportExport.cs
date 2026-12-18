@@ -180,29 +180,33 @@ public partial class ArchiveEditor
 
     private async void exportAllRawToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (ioCoordinator.IsRunning || archive == null)
+        if (!TryPromptWithArchiveGuard(
+                currentArchive =>
+                {
+                    if (!currentArchive.ContainsAssetWithType(AssetType.Sound) && !currentArchive.ContainsAssetWithType(AssetType.StreamingSound))
+                        return (false, (string)null);
+
+                    using var saveFileDialog = new FolderBrowserDialog();
+                    return saveFileDialog.ShowDialog(this) == DialogResult.OK
+                        ? (true, saveFileDialog.SelectedPath)
+                        : (false, (string)null);
+                },
+                out Archive targetArchive,
+                out string outputFolder))
             return;
 
-        if (!archive.ContainsAssetWithType(AssetType.Sound) && !archive.ContainsAssetWithType(AssetType.StreamingSound))
-            return;
-
-        using var saveFileDialog = new FolderBrowserDialog();
-        if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
-            return;
-
-        Platform platform = archive.Platform;
-        string outputFolder = saveFileDialog.SelectedPath;
-        var soundsToExport = archive.Assets
+        Platform platform = targetArchive.Platform;
+        var soundsToExport = targetArchive.Assets
             .OfType<AssetWithData>()
             .Where(asset => asset.assetType == AssetType.Sound || asset.assetType == AssetType.StreamingSound)
             .Select(asset => (
                 DisplayName: asset.ToString(),
                 FileName: ArchiveEditorMenuStateCoordinator.ResolveRawSoundExportFileName(asset.assetName, platform, asset.game),
-                Data: archive.GetSoundData(asset.assetID, asset.Data)))
+                Data: targetArchive.GetSoundData(asset.assetID, asset.Data)))
             .ToList();
 
         var errors = new List<string>();
-        ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
+        AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
             "Export All (Raw)",
             (progress, ct) =>
             {
@@ -226,28 +230,31 @@ public partial class ArchiveEditor
             cancellable: true,
             initialProgress: OperationProgress.Create(0, soundsToExport.Count, "Exporting raw sounds..."));
 
-        if (outcome.Error != null && !IsDisposed)
+        if (!CanContinueAsyncOperation(targetArchive))
+            return;
+
+        if (outcome.Error != null)
             MessageBox.Show($"Error exporting raw sounds: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        else if (errors.Count > 0 && !IsDisposed)
+        else if (errors.Count > 0)
             MessageBox.Show(string.Join("\n", errors), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     private async Task ImportTXDAsync()
     {
-        if (ioCoordinator.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
+        if (!TryPromptWithArchiveGuard(
+                _ =>
+                {
+                    using OpenFileDialog openTXD = new OpenFileDialog() { Filter = "TXD archives|*.txd" };
+                    return openTXD.ShowDialog(this) == DialogResult.OK
+                        ? (true, openTXD.FileName)
+                        : (false, (string)null);
+                },
+                out Archive targetArchive,
+                out string fileName))
             return;
 
-        Archive targetArchive = archive;
-        using OpenFileDialog openTXD = new OpenFileDialog() { Filter = "TXD archives|*.txd" };
-        if (openTXD.ShowDialog(this) != DialogResult.OK)
-            return;
-
-        if (!CanContinueAsyncOperation(targetArchive))
-            return;
-
-        string fileName = openTXD.FileName;
         GameVersion game = targetArchive.Game;
-        ArchiveIoOutcome<List<AssetRWTX>> outcome = await ioCoordinator.RunAsync(
+        AsyncOperationOutcome<List<AssetRWTX>> outcome = await asyncOperationHost.RunWithProgressAsync(
             "Import TXD",
             (_, _) => Task.FromResult(TextureConverter.ImportTXD(fileName, game)),
             cancellable: false,
@@ -307,19 +314,23 @@ public partial class ArchiveEditor
 
     private async Task ExportTXDAsync()
     {
-        if (ioCoordinator.IsRunning || archive == null)
+        if (!TryPromptWithArchiveGuard(
+                _ =>
+                {
+                    using SaveFileDialog saveTXD = new SaveFileDialog() { Filter = "TXD archives|*.txd" };
+                    return saveTXD.ShowDialog(this) == DialogResult.OK
+                        ? (true, saveTXD.FileName)
+                        : (false, (string)null);
+                },
+                out Archive targetArchive,
+                out string fileName))
             return;
 
-        using SaveFileDialog saveTXD = new SaveFileDialog() { Filter = "TXD archives|*.txd" };
-        if (saveTXD.ShowDialog(this) != DialogResult.OK)
-            return;
-
-        string fileName = saveTXD.FileName;
         TextureTxdExportSnapshot txdSnapshot = TextureConverter.CaptureTxdExportSnapshot(
-            archive.Assets.OfType<AssetRWTX>());
+            targetArchive.Assets.OfType<AssetRWTX>());
         var promptCollector = new CollectingPromptService();
 
-        ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
+        AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
             "Export TXD",
             (_, _) =>
             {
@@ -329,9 +340,12 @@ public partial class ArchiveEditor
             cancellable: false,
             initialProgress: OperationProgress.Indeterminate($"Exporting {Path.GetFileName(fileName)}..."));
 
-        if (outcome.Error != null && !IsDisposed)
+        if (!CanContinueAsyncOperation(targetArchive))
+            return;
+
+        if (outcome.Error != null)
             MessageBox.Show($"Error exporting TXD: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        else if (promptCollector.Messages.Count > 0 && !IsDisposed)
+        else if (promptCollector.Messages.Count > 0)
             MessageBox.Show(string.Join("\n", promptCollector.Messages), "Export TXD Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
@@ -478,30 +492,35 @@ public partial class ArchiveEditor
 
     private async void buttonExportRaw_Click(object sender, EventArgs e)
     {
-        if (ioCoordinator.IsRunning || archive == null || listViewAssets.SelectedItems.Count == 0)
+        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true) || listViewAssets.SelectedItems.Count == 0)
             return;
 
         var selected = selectionManager.SelectedHosts.ToList();
         if (selected.Count == 0)
             return;
 
-        GameVersion game = archive.Game;
-        Platform platform = archive.Platform;
         if (selected.Count == 1)
         {
             var host = selected[0];
             var assetFileName = ArchiveEditorMenuStateCoordinator.ResolveRawAssetExportFileName(host.AssetName, host.AssetFileName);
 
-            using SaveFileDialog saveFileDialog = new SaveFileDialog()
-            {
-                FileName = assetFileName
-            };
-            if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
+            if (!TryPromptWithArchiveGuard(
+                    _ =>
+                    {
+                        using SaveFileDialog saveFileDialog = new SaveFileDialog()
+                        {
+                            FileName = assetFileName
+                        };
+                        return saveFileDialog.ShowDialog(this) == DialogResult.OK
+                            ? (true, saveFileDialog.FileName)
+                            : (false, (string)null);
+                    },
+                    out Archive targetArchive,
+                    out string targetFileName))
                 return;
 
-            if (IsDisposed || archive == null)
-                return;
-
+            GameVersion game = targetArchive.Game;
+            Platform platform = targetArchive.Platform;
             byte[] detachedData;
             try
             {
@@ -510,13 +529,12 @@ public partial class ArchiveEditor
             }
             catch (Exception ex)
             {
-                if (!IsDisposed)
+                if (CanContinueAsyncOperation(targetArchive))
                     MessageBox.Show("Unable to export asset raw data: " + ex.Message);
                 return;
             }
 
-            string targetFileName = saveFileDialog.FileName;
-            ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
+            AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
                 "Export Raw Asset",
                 (_, _) =>
                 {
@@ -526,30 +544,39 @@ public partial class ArchiveEditor
                 cancellable: false,
                 initialProgress: OperationProgress.Indeterminate($"Exporting {assetFileName}..."));
 
-            if (outcome.Error != null && !IsDisposed)
+            if (outcome.Error != null && CanContinueAsyncOperation(targetArchive))
                 MessageBox.Show("Unable to export asset raw data: " + outcome.Error.Message);
         }
         else
         {
-            using FolderBrowserDialog folderBrowserDialog = new FolderBrowserDialog();
-            if (folderBrowserDialog.ShowDialog(this) != DialogResult.OK)
+            if (!TryPromptWithArchiveGuard(
+                    _ =>
+                    {
+                        using FolderBrowserDialog folderBrowserDialog = new FolderBrowserDialog();
+                        return folderBrowserDialog.ShowDialog(this) == DialogResult.OK
+                            ? (true, folderBrowserDialog.SelectedPath)
+                            : (false, (string)null);
+                    },
+                    out Archive targetArchive,
+                    out string outputFolder))
                 return;
 
-            if (IsDisposed || archive == null)
-                return;
-
-            string outputFolder = folderBrowserDialog.SelectedPath;
+            GameVersion game = targetArchive.Game;
+            Platform platform = targetArchive.Platform;
             List<RawAssetExportItem> exportItems = CaptureRawAssetExportSnapshot(selected, game, platform);
 
-            ArchiveIoOutcome<List<string>> outcome = await ioCoordinator.RunAsync(
+            AsyncOperationOutcome<List<string>> outcome = await asyncOperationHost.RunWithProgressAsync(
                 "Export Raw Assets",
                 (progress, ct) => Task.FromResult(ExportRawAssetSnapshot(exportItems, outputFolder, progress, ct)),
                 cancellable: true,
                 initialProgress: OperationProgress.Create(0, exportItems.Count, "Exporting raw assets..."));
 
-            if (outcome.Error != null && !IsDisposed)
+            if (!CanContinueAsyncOperation(targetArchive))
+                return;
+
+            if (outcome.Error != null)
                 MessageBox.Show("Unable to export asset raw data: " + outcome.Error.Message);
-            else if (outcome.Succeeded && outcome.Result is { Count: > 0 } && !IsDisposed)
+            else if (outcome.Succeeded && outcome.Result is { Count: > 0 })
                 MessageBox.Show(string.Join("\n", outcome.Result), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }

@@ -18,7 +18,7 @@ public partial class ArchiveEditor
 
     private async void newToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (ioCoordinator.IsRunning)
+        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation())
             return;
 
         if (UnsavedChanges)
@@ -31,10 +31,13 @@ public partial class ArchiveEditor
                 return;
         }
 
-        if (IsDisposed)
+        if (!CanContinueAsyncOperation())
             return;
 
         var getNewArchive = NewArchive.GetNewArchive();
+
+        if (!CanContinueAsyncOperation())
+            return;
 
         if (getNewArchive.HasValue)
         {
@@ -79,9 +82,23 @@ public partial class ArchiveEditor
             archive: archive,
             expectedArchive: expectedArchive);
 
+    private bool TryPromptWithArchiveGuard<TResult>(
+        Func<Archive, (bool Confirmed, TResult Value)> showDialog,
+        out Archive targetArchive,
+        out TResult dialogResult) =>
+        ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => asyncOperationHost.IsRunning,
+            isDisposed: () => IsDisposed,
+            isDisposing: () => Disposing,
+            isClosing: () => teardownCoordinator?.IsClosing ?? false,
+            getCurrentArchive: () => archive,
+            showDialog: showDialog,
+            out targetArchive,
+            out dialogResult);
+
     private async void openToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (ioCoordinator.IsRunning || !CanContinueAsyncOperation())
+        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation())
             return;
 
         if (UnsavedChanges)
@@ -141,7 +158,7 @@ public partial class ArchiveEditor
 
     private async void closeToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (ioCoordinator.IsRunning || teardownCoordinator.IsClosing)
+        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation())
             return;
 
         if (UnsavedChanges)
@@ -154,7 +171,7 @@ public partial class ArchiveEditor
                 return;
         }
 
-        if (IsDisposed || teardownCoordinator.IsClosing)
+        if (!CanContinueAsyncOperation())
             return;
 
         await CloseArchiveEditorAsync();
@@ -169,7 +186,7 @@ public partial class ArchiveEditor
         bool showErrorDialog = true,
         CancellationToken cancellationToken = default)
     {
-        if (ioCoordinator.IsRunning)
+        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation())
             return false;
 
         DisposeArchive(true);
@@ -178,7 +195,7 @@ public partial class ArchiveEditor
         try
         {
             string displayName = Path.GetFileName(fileName);
-            ArchiveIoOutcome<ArchiveOpenResult> outcome = await ioCoordinator.RunAsync(
+            AsyncOperationOutcome<ArchiveOpenResult> outcome = await asyncOperationHost.RunWithProgressAsync(
                 "Opening " + displayName,
                 (progress, ct) =>
                 {
@@ -210,12 +227,12 @@ public partial class ArchiveEditor
             {
                 outcome.Result?.PreDecodedTextures?.ReleaseBuffers();
                 outcome.Result?.Archive?.Dispose();
-                if (showErrorDialog && !IsDisposed)
+                if (showErrorDialog && CanContinueAsyncOperation())
                     MessageBox.Show($"There was an error opening the archive: {outcome.Error.Message}");
                 return false;
             }
 
-            if (IsDisposed)
+            if (!CanContinueAsyncOperation())
             {
                 outcome.Result?.PreDecodedTextures?.ReleaseBuffers();
                 outcome.Result?.Archive?.Dispose();
@@ -228,7 +245,7 @@ public partial class ArchiveEditor
         finally
         {
             pauseScope?.Dispose();
-            if (notifyEditorUpdate && !IsDisposed)
+            if (notifyEditorUpdate && CanContinueAsyncOperation())
                 OnEditorUpdate(EditorUpdateKind.All);
         }
     }
@@ -276,38 +293,21 @@ public partial class ArchiveEditor
         Program.MainForm.SetRecentOpenedArchives(fileName);
     }
 
-    public bool Save()
-    {
-        SoundUtility_vgmstream.StopSound();
-
-        if (archive.CurrentFilePath == null)
-            return SaveAs();
-        else
-        {
-            if (!SaveArchive())
-                return false;
-
-            UnsavedChanges = false;
-            _updateFilesizeStatusBarItem();
-        }
-
-        return true;
-    }
-
     public async Task<bool> SaveAsync(CancellationToken cancellationToken = default)
     {
-        if (archive == null || ioCoordinator.IsRunning)
+        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
             return false;
 
+        Archive targetArchive = archive;
         SoundUtility_vgmstream.StopSound();
 
-        if (archive.CurrentFilePath == null)
+        if (targetArchive.CurrentFilePath == null)
             return await SaveAsAsync(cancellationToken);
 
         if (!await SaveArchiveAsync(cancellationToken: cancellationToken))
             return false;
 
-        if (!IsDisposed)
+        if (CanContinueAsyncOperation(targetArchive))
         {
             UnsavedChanges = false;
             _updateFilesizeStatusBarItem();
@@ -316,45 +316,30 @@ public partial class ArchiveEditor
         return true;
     }
 
-    private bool SaveAs()
-    {
-        using SaveFileDialog saveFileDialog = new SaveFileDialog()
-        {
-            FileName = archive.CurrentFilePath,
-            Filter = "HIP/HOP Files|*.hip;*.hop",
-            Title = "Please choose a HIP or HOP file to save as"
-        };
-        if (saveFileDialog.ShowDialog() == DialogResult.OK)
-        {
-            if (!SaveArchive(saveFileDialog.FileName))
-                return false;
-
-            ApplySaveAsUiUpdate(saveFileDialog.FileName);
-            return true;
-        }
-
-        return false;
-    }
-
     private async Task<bool> SaveAsAsync(CancellationToken cancellationToken = default)
     {
-        if (archive == null || ioCoordinator.IsRunning)
+        if (!TryPromptWithArchiveGuard(
+                currentArchive =>
+                {
+                    using SaveFileDialog saveFileDialog = new SaveFileDialog()
+                    {
+                        FileName = currentArchive.CurrentFilePath,
+                        Filter = "HIP/HOP Files|*.hip;*.hop",
+                        Title = "Please choose a HIP or HOP file to save as"
+                    };
+                    return saveFileDialog.ShowDialog(this) == DialogResult.OK
+                        ? (true, saveFileDialog.FileName)
+                        : (false, (string)null);
+                },
+                out Archive targetArchive,
+                out string fileName))
             return false;
 
-        using SaveFileDialog saveFileDialog = new SaveFileDialog()
-        {
-            FileName = archive.CurrentFilePath,
-            Filter = "HIP/HOP Files|*.hip;*.hop",
-            Title = "Please choose a HIP or HOP file to save as"
-        };
-        if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
+        if (!await SaveArchiveAsync(fileName, cancellationToken))
             return false;
 
-        if (!await SaveArchiveAsync(saveFileDialog.FileName, cancellationToken))
-            return false;
-
-        if (!IsDisposed)
-            ApplySaveAsUiUpdate(saveFileDialog.FileName);
+        if (CanContinueAsyncOperation(targetArchive))
+            ApplySaveAsUiUpdate(fileName);
         return true;
     }
 
@@ -373,10 +358,11 @@ public partial class ArchiveEditor
         target = null;
         createBackup = false;
 
-        if (archive == null)
+        if (!CanContinueAsyncOperation(requireArchive: true))
             return false;
 
-        target = path ?? archive.CurrentFilePath;
+        Archive targetArchive = archive;
+        target = path ?? targetArchive.CurrentFilePath;
         bool? shouldCreateBackup = CreateBackupWhenSaving;
         if (!File.Exists(target))
             shouldCreateBackup ??= false;
@@ -387,6 +373,8 @@ public partial class ArchiveEditor
             var result = System.Windows.Forms.MessageBox.Show(this,
                 $"Saving {localFileName}.\nWould you like to create a backup as {localFileName}.bak?\nYou can change the default behavior in Options.",
                 "Create Backup", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button3);
+            if (!CanContinueAsyncOperation(targetArchive))
+                return false;
             if (result != DialogResult.Yes && result != DialogResult.No)
                 return false;
             shouldCreateBackup = result == DialogResult.Yes;
@@ -396,29 +384,15 @@ public partial class ArchiveEditor
         return true;
     }
 
-    private bool SaveArchive(string path = null)
-    {
-        if (!TryResolveSaveTargetAndBackup(path, out string target, out bool createBackup))
-            return false;
-
-        try
-        {
-            archive.Save(target, createBackup);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show($"Error saving archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return false;
-        }
-    }
-
     private async Task<bool> SaveArchiveAsync(string path = null, CancellationToken cancellationToken = default)
     {
         if (!TryResolveSaveTargetAndBackup(path, out string target, out bool createBackup))
             return false;
 
         Archive targetArchive = archive;
+        if (!CanContinueAsyncOperation(targetArchive))
+            return false;
+
         ArchiveSaveSnapshot saveSnapshot;
         try
         {
@@ -426,13 +400,13 @@ public partial class ArchiveEditor
         }
         catch (Exception ex)
         {
-            if (!IsDisposed)
+            if (CanContinueAsyncOperation(targetArchive))
                 MessageBox.Show($"Error saving archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
 
         string fileName = Path.GetFileName(target);
-        ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
+        AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
             $"Saving {fileName}",
             (_, _) =>
             {
@@ -443,13 +417,14 @@ public partial class ArchiveEditor
             initialProgress: OperationProgress.Indeterminate($"Saving {fileName}..."),
             cancellationToken: cancellationToken);
 
-        if (outcome.Error != null && !IsDisposed)
+        if (outcome.Error != null)
         {
-            MessageBox.Show($"Error saving archive: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (CanContinueAsyncOperation(targetArchive))
+                MessageBox.Show($"Error saving archive: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
         }
 
-        if (outcome.Succeeded && !IsDisposed && ReferenceEquals(archive, targetArchive))
+        if (outcome.Succeeded && CanContinueAsyncOperation(targetArchive))
             targetArchive.ApplySavedSnapshot(saveSnapshot);
 
         return outcome.Succeeded;
