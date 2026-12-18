@@ -1053,4 +1053,94 @@ public class RenderAdapterParityAndHelpersTests
             Assert.InRange(hit.Value, 7.95f, 8.05f);
         }
     }
+
+    [Fact]
+    public void SfxRenderAdapter_SelectedNon3D_DoesNotDrawOrPickAtOrigin()
+    {
+        var renderer = CreateHeadlessRenderer();
+
+        var sfx = new AssetSFX("NON_3D_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.SFX_OnEvent)
+        {
+            PlayIn3D = false,
+            isSelected = true,
+            InnerRadius = 2f,
+            OuterRadius = 5f
+        };
+
+        var adapter = new SfxRenderAdapter(sfx);
+        adapter.CalculateTransformation(renderer);
+
+        Assert.False(adapter.ShouldDraw(renderer));
+        Assert.Null(adapter.GetIntersectionPosition(renderer, new Ray(new Vector3(0f, 0f, -5f), Vector3.UnitZ)));
+        Assert.Null(adapter.GetIntersectionPosition(renderer, new Ray(Vector3.Zero, Vector3.UnitZ)));
+
+        // Positional 3D SFX still honors selection override even when invisible
+        sfx.PlayIn3D = true;
+        sfx.isInvisible = true;
+        adapter.CalculateTransformation(renderer);
+
+        Assert.True(adapter.ShouldDraw(renderer));
+        float? hit = adapter.GetIntersectionPosition(renderer, new Ray(new Vector3(0f, 0f, -5f), Vector3.UnitZ));
+        Assert.NotNull(hit);
+        Assert.InRange(hit.Value, 2.95f, 3.05f);
+    }
+
+    [Fact]
+    public void SfxRenderAdapter_GetDistanceFrom_UsesResolvedAttachedEntityPosition()
+    {
+        var attachTarget = new AssetPLYR("SFX_ATTACH_TARGET", new Vector3(100f, 0f, 0f), GameVersion.BFBB);
+        var sfx = new AssetSFX("ATTACHED_LEGACY_SFX", Vector3.Zero, GameVersion.BFBB, AssetTemplate.SFX_OnRadius)
+        {
+            UseAttach = true,
+            Attach = attachTarget.assetID,
+            GetAttach = id => id == attachTarget.assetID ? attachTarget : null,
+            InnerRadius = 2f,
+            OuterRadius = 10f
+        };
+
+        var adapter = new SfxRenderAdapter(sfx);
+        adapter.CalculateTransformation(null);
+
+        // Camera at (110, 0, 0) is 10 units from attached target (100, 0, 0), minus innerRadius 2 => 8.
+        float distance = adapter.GetDistanceFrom(new Vector3(110f, 0f, 0f));
+        Assert.Equal(8f, distance, precision: 4);
+    }
+
+    [Fact]
+    public void DupcRenderAdapter_GetIntersectionPosition_SyncsNpcFlagsWithoutPriorShouldDrawOrDraw()
+    {
+        var renderer = CreateHeadlessRenderer();
+
+        var dupc = new AssetDUPC("TEST_DUPC", Vector3.Zero);
+        dupc.NPC.Model = 0;
+
+        var adapter = new DupcRenderAdapter(dupc);
+        adapter.CalculateTransformation(renderer);
+
+        var ray = new Ray(new Vector3(0f, 0f, 10f), new Vector3(0f, 0f, -1f));
+
+        // Visible and unselected: picking hits
+        dupc.isInvisible = false;
+        dupc.isSelected = false;
+        Assert.NotNull(adapter.GetIntersectionPosition(renderer, ray));
+
+        // Hide without calling ShouldDraw or Draw: picking must be blocked immediately
+        dupc.isInvisible = true;
+        dupc.isSelected = false;
+        Assert.Null(adapter.GetIntersectionPosition(renderer, ray));
+        Assert.True(dupc.NPC.isInvisible);
+        Assert.False(dupc.NPC.isSelected);
+
+        // Select hidden DUPC without calling ShouldDraw or Draw: picking must be allowed immediately
+        dupc.isSelected = true;
+        Assert.NotNull(adapter.GetIntersectionPosition(renderer, ray));
+        Assert.True(dupc.NPC.isInvisible);
+        Assert.True(dupc.NPC.isSelected);
+
+        // Deselect hidden DUPC without calling ShouldDraw or Draw: picking must be blocked again
+        dupc.isSelected = false;
+        Assert.Null(adapter.GetIntersectionPosition(renderer, ray));
+        Assert.True(dupc.NPC.isInvisible);
+        Assert.False(dupc.NPC.isSelected);
+    }
 }

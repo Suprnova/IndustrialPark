@@ -209,11 +209,13 @@ public sealed class SfxRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
 
     public override bool ShouldDraw(SharpRenderer renderer)
     {
+        if (!sfx.PlayIn3D)
+            return false;
         if (sfx.isSelected)
             return true;
         if (IsAssetHidden(renderer, AssetType.SoundFX))
             return false;
-        if (sfx.isInvisible || !sfx.PlayIn3D)
+        if (sfx.isInvisible)
             return false;
 
         return ShouldDrawSphereWidget(renderer, false, false, false, ref boundingSphere);
@@ -228,7 +230,7 @@ public sealed class SfxRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
 
     public override bool SpecialBlendMode(SharpRenderer renderer) => true;
     public override float GetDistanceFrom(Vector3 position) =>
-        Vector3.Distance(position, new Vector3(sfx.PositionX, sfx.PositionY, sfx.PositionZ)) - sfx.InnerRadius;
+        Vector3.Distance(position, boundingSphere.Center) - boundingSphere.Radius;
 
     public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
     {

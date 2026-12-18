@@ -565,6 +565,41 @@ public class EvilHopRenderAdapterGeometryTests
     }
 
     [Fact]
+    public void EvilHopSfxRenderAdapter_SelectedNonPositional_DoesNotDrawOrPickAtOrigin()
+    {
+        var renderer = CreateHeadlessRenderer();
+
+        var sfx = new SoundFXAsset
+        {
+            Id = new AssetId(0x91000032u),
+            Name = "NON_POSITIONAL_SFX",
+            Positional = false,
+            Position = System.Numerics.Vector3.Zero,
+            InnerRadius = 2f,
+            OuterRadius = 10f
+        };
+        var host = AssetHost.FromEvilHop(sfx, GameVersion.Incredibles, Platform.GameCube);
+        host.IsSelected = true;
+
+        var adapter = new EvilHopSfxRenderAdapter(host, sfx);
+        adapter.CalculateTransformation(renderer);
+
+        Assert.False(adapter.ShouldDraw(renderer));
+        Assert.Null(adapter.GetIntersectionPosition(renderer, new Ray(new Vector3(0f, 0f, -5f), Vector3.UnitZ)));
+        Assert.Null(adapter.GetIntersectionPosition(renderer, new Ray(Vector3.Zero, Vector3.UnitZ)));
+
+        // Positional SFX still honors selection override even when invisible
+        sfx.Positional = true;
+        host.IsInvisible = true;
+        adapter.CalculateTransformation(renderer);
+
+        Assert.True(adapter.ShouldDraw(renderer));
+        float? hit = adapter.GetIntersectionPosition(renderer, new Ray(new Vector3(0f, 0f, -5f), Vector3.UnitZ));
+        Assert.NotNull(hit);
+        Assert.InRange(hit.Value, 2.95f, 3.05f);
+    }
+
+    [Fact]
     public void EvilHopPickupEntityRenderAdapter_LocalWorld_IncludesModelTransformMatrixDuringMovementPreview()
     {
         bool previousPreview = EntityRenderAdapter.MovementPreview;

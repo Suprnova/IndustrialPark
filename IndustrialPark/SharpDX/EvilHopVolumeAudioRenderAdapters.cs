@@ -156,11 +156,13 @@ public sealed class EvilHopSfxRenderAdapter : AssetRenderAdapterBase, IAssetPick
 
     public override bool ShouldDraw(SharpRenderer renderer)
     {
+        if (!sfx.Positional)
+            return false;
         if (host.IsSelected)
             return true;
         if (IsAssetHidden(renderer, host))
             return false;
-        if (host.IsInvisible || !sfx.Positional)
+        if (host.IsInvisible)
             return false;
 
         return ShouldDrawSphereWidget(renderer, false, false, false, ref boundingSphere);
