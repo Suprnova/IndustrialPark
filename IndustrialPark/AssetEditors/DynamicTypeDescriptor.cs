@@ -93,6 +93,7 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
             throw new ArgumentNullException(nameof(type));
 
         IndustrialPark.AssetMetadataRegistration.EnsureRegistered();
+        IndustrialPark.AssetMetadataRegistration.EnsureProviderRegisteredForEvilHopType(type);
         TypeMetadata metadata = _typeMetadataCache.GetOrAdd(type, static t => new TypeMetadata(t));
 
         _type = type;

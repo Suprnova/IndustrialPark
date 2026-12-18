@@ -1,3 +1,4 @@
+using EvilHop.Primitives;
 using IndustrialPark.Assets;
 using IndustrialPark.Assets.Colors;
 using System;
@@ -6,6 +7,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
 using System.Globalization;
+using System.Numerics;
 using System.Threading;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
@@ -80,6 +82,7 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
             if (iface == typeof(EvilHop.Assets.Physical.IAsset) || iface == typeof(EvilHop.Assets.Physical.IBaseAsset))
                 continue;
 
+            AssetMetadataRegistration.EnsureProviderRegisteredForEvilHopType(iface);
             foreach (PropertyDescriptor prop in TypeDescriptor.GetProperties(iface, attributes))
             {
                 if (seenNames.Add(prop.Name))
@@ -113,12 +116,36 @@ public static class AssetMetadataRegistration
         RegisterProviderForType(typeof(AssetID));
         RegisterProviderForType(typeof(AssetId));
         RegisterProviderForType(typeof(AssetColor));
+        RegisterProviderForType(typeof(Vector2));
+        RegisterProviderForType(typeof(Vector3));
+        RegisterProviderForType(typeof(Vector4));
+        RegisterProviderForType(typeof(Rgba));
         RegisterProviderForType(typeof(GenericAssetDataContainer));
         RegisterProviderForType(typeof(CutsceneDataData));
         RegisterProviderForType(typeof(EvilAsset));
         RegisterProviderForType(typeof(EvilBaseAsset));
         RegisterProviderForType(typeof(EvilEntityAsset));
         RegisterProviderForType(typeof(EvilHop.Assets.Physical.IParticleSystemAsset));
+    }
+
+    internal static void EnsureProviderRegisteredForEvilHopType(Type type)
+    {
+        if (type == null)
+            return;
+
+        Type unwrapped = Nullable.GetUnderlyingType(type) ?? type;
+        string ns = unwrapped.Namespace;
+        if (ns == null || (!ns.Equals("EvilHop", StringComparison.Ordinal) && !ns.StartsWith("EvilHop.", StringComparison.Ordinal)))
+            return;
+
+        if (registeredProviderTypes.TryAdd(unwrapped, 0))
+        {
+            var existing = TypeDescriptor.GetProvider(unwrapped);
+            if (existing is not AssetTypeDescriptionProvider)
+            {
+                TypeDescriptor.AddProvider(new AssetTypeDescriptionProvider(existing, AssetMetadataRegistry.Default), unwrapped);
+            }
+        }
     }
 
     public static void RegisterProviderForType(Type type, AssetMetadataRegistry registry = null)
@@ -138,10 +165,14 @@ public static class AssetMetadataRegistration
 
     private static void RegisterDefaultMetadata(AssetMetadataRegistry registry)
     {
-        // Core ID & Color types mapped to converters & editors in the UI descriptor layer
+        // Core ID, Vector & Color types mapped to converters & editors in the UI descriptor layer
         registry.RegisterType(typeof(AssetID), typeof(HexUIntTypeConverter), typeof(AssetIDEditor), typeof(UITypeEditor));
         registry.RegisterType(typeof(AssetId), typeof(AssetIdHexUIntTypeConverter), typeof(AssetIDEditor), typeof(UITypeEditor));
         registry.RegisterType(typeof(AssetColor), typeof(AssetColorTypeConverter), typeof(AssetColorEditor), typeof(UITypeEditor));
+        registry.RegisterType(typeof(Vector2), typeof(Vector2TypeConverter));
+        registry.RegisterType(typeof(Vector3), typeof(Vector3TypeConverter));
+        registry.RegisterType(typeof(Vector4), typeof(Vector4TypeConverter));
+        registry.RegisterType(typeof(Rgba), typeof(EvilHopRgbaTypeConverter), typeof(AssetColorEditor), typeof(UITypeEditor));
 
         // CutsceneDataData relocated ByteArrayEditor bindings
         registry.RegisterProperty(typeof(CutsceneDataData), nameof(CutsceneDataData.ExportData), new PropertyMetadataOverride
