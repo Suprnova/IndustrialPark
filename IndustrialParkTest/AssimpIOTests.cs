@@ -669,4 +669,427 @@ public class AssimpIOTests
         Assert.Equal(3, binMesh.binMeshList[1].indexCount);
         Assert.Equal([4, 5, 6], binMesh.binMeshList[1].vertexIndices);
     }
+
+    private static Frame CreateTranslationFrame(float x, float y, float z, int parentFrame = -1) =>
+        new Frame
+        {
+            rotationMatrix = RenderWareFile.Sections.Matrix3x3.Identity,
+            position = new Vertex3(x, y, z),
+            parentFrame = parentFrame
+        };
+
+    [Fact]
+    public void BuildExportScene_MultiMaterialClump_RemapsOnlyReferencedVerticesAndOmitsEmptyMaterials()
+    {
+        var clump = new Clump_0010(
+            frameList: new FrameList_000E([CreateTranslationFrame(5f, 0f, 0f)], [new Extension_0003()]),
+            geometryList: new GeometryList_001A([
+                new Geometry_000F(
+                    materialList: new MaterialList_0008([
+                        CreateMaterial("tex_a"),
+                        CreateMaterial("tex_unused"),
+                        CreateMaterial("tex_c")
+                    ]),
+                    geometryStruct: new GeometryStruct_0001
+                    {
+                        geometryFlags = GeometryFlags.rpGEOMETRYPOSITIONS
+                            | GeometryFlags.rpGEOMETRYNORMALS
+                            | GeometryFlags.rpGEOMETRYTEXTURED
+                            | GeometryFlags.rpGEOMETRYTEXTURED2
+                            | GeometryFlags.rpGEOMETRYPRELIT,
+                        numTriangles = 3,
+                        numVertices = 8,
+                        numMorphTargets = 1,
+                        ambient = 1f,
+                        specular = 1f,
+                        diffuse = 1f,
+                        triangles =
+                        [
+                            new RenderWareFile.Triangle(0, 0, 1, 2), // mat 0: verts 0, 1, 2
+                            new RenderWareFile.Triangle(2, 2, 3, 4), // mat 2: verts 2, 3, 4 (shares vert 2 with mat 0)
+                            new RenderWareFile.Triangle(2, 3, 5, 4)  // mat 2: verts 3, 5, 4 (shares verts 3 & 4 within mat 2)
+                        ],
+                        textCoords =
+                        [
+                            new Vertex2(0.0f, 0.1f), new Vertex2(0.2f, 0.3f), new Vertex2(0.4f, 0.5f),
+                            new Vertex2(0.6f, 0.7f), new Vertex2(0.8f, 0.9f), new Vertex2(0.15f, 0.25f),
+                            new Vertex2(0.99f, 0.99f), new Vertex2(0.88f, 0.88f)
+                        ],
+                        textCoords2 =
+                        [
+                            new Vertex2(1.0f, 1.1f), new Vertex2(1.2f, 1.3f), new Vertex2(1.4f, 1.5f),
+                            new Vertex2(1.6f, 1.7f), new Vertex2(1.8f, 1.9f), new Vertex2(1.15f, 1.25f),
+                            new Vertex2(1.99f, 1.99f), new Vertex2(1.88f, 1.88f)
+                        ],
+                        vertexColors =
+                        [
+                            new RenderWareFile.Color(255, 0, 0, 255),
+                            new RenderWareFile.Color(0, 255, 0, 255),
+                            new RenderWareFile.Color(0, 0, 255, 255),
+                            new RenderWareFile.Color(10, 20, 30, 255),
+                            new RenderWareFile.Color(40, 50, 60, 255),
+                            new RenderWareFile.Color(70, 80, 90, 255),
+                            new RenderWareFile.Color(1, 2, 3, 4),
+                            new RenderWareFile.Color(5, 6, 7, 8)
+                        ],
+                        morphTargets =
+                        [
+                            new MorphTarget
+                            {
+                                hasVertices = 1,
+                                hasNormals = 1,
+                                vertices =
+                                [
+                                    new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f), new Vertex3(0f, 1f, 0f),
+                                    new Vertex3(2f, 0f, 0f), new Vertex3(2f, 1f, 0f), new Vertex3(3f, 0f, 0f),
+                                    new Vertex3(99f, 99f, 99f), new Vertex3(88f, 88f, 88f) // unreferenced
+                                ],
+                                normals =
+                                [
+                                    new Vertex3(0f, 0f, 1f), new Vertex3(0f, 0f, 1f), new Vertex3(0f, 1f, 0f),
+                                    new Vertex3(1f, 0f, 0f), new Vertex3(0f, 1f, 0f), new Vertex3(0f, 0f, -1f),
+                                    new Vertex3(1f, 0f, 0f), new Vertex3(1f, 0f, 0f)
+                                ]
+                            }
+                        ]
+                    },
+                    geometryExtension: new Extension_0003())
+            ]),
+            atomicList:
+            [
+                new Atomic_0014
+                {
+                    atomicStruct = new AtomicStruct_0001(0, 0, AtomicFlags.CollisionTestAndRender),
+                    atomicExtension = new Extension_0003()
+                }
+            ],
+            clumpExtension: new Extension_0003());
+
+        SharpDX.Matrix worldTransform = SharpDX.Matrix.Translation(0f, 10f, 0f);
+        Scene scene = Assimp_IO.BuildExportScene([clump], ".png", worldTransform);
+
+        // All 3 materials preserved in order, but empty material 1 emits no mesh
+        Assert.Equal(3, scene.MaterialCount);
+        Assert.Equal(2, scene.MeshCount);
+
+        // Combined vertex count = distinct referenced (material, vertex) pairs: 3 + 4 = 7 (not 3 * 8 = 24)
+        Assert.Equal(7, scene.Meshes.Sum(m => m.VertexCount));
+
+        Mesh mat0Mesh = scene.Meshes[0];
+        Assert.Equal(0, mat0Mesh.MaterialIndex);
+        Assert.Equal("mesh_tex_a", mat0Mesh.Name);
+        Assert.Equal(3, mat0Mesh.VertexCount);
+        Assert.Equal(3, mat0Mesh.Normals.Count);
+        Assert.Equal(3, mat0Mesh.TextureCoordinateChannels[0].Count);
+        Assert.Equal(3, mat0Mesh.TextureCoordinateChannels[1].Count);
+        Assert.Equal(3, mat0Mesh.VertexColorChannels[0].Count);
+        Assert.Single(mat0Mesh.Faces);
+        Assert.Equal([0, 1, 2], mat0Mesh.Faces[0].Indices);
+        AssertVector3Near(new SharpDX.Vector3(5f, 10f, 0f), mat0Mesh.Vertices[0]);
+        AssertVector3Near(new SharpDX.Vector3(6f, 10f, 0f), mat0Mesh.Vertices[1]);
+        AssertVector3Near(new SharpDX.Vector3(5f, 11f, 0f), mat0Mesh.Vertices[2]);
+        AssertVector3Near(new SharpDX.Vector3(0.4f, 0.5f, 0f), mat0Mesh.TextureCoordinateChannels[0][2]);
+        AssertVector3Near(new SharpDX.Vector3(1.4f, 1.5f, 0f), mat0Mesh.TextureCoordinateChannels[1][2]);
+
+        Mesh mat2Mesh = scene.Meshes[1];
+        Assert.Equal(2, mat2Mesh.MaterialIndex);
+        Assert.Equal("mesh_tex_c", mat2Mesh.Name);
+        Assert.Equal(4, mat2Mesh.VertexCount);
+        Assert.Equal(4, mat2Mesh.Normals.Count);
+        Assert.Equal(4, mat2Mesh.TextureCoordinateChannels[0].Count);
+        Assert.Equal(4, mat2Mesh.TextureCoordinateChannels[1].Count);
+        Assert.Equal(4, mat2Mesh.VertexColorChannels[0].Count);
+        Assert.Equal(2, mat2Mesh.Faces.Count);
+        // Face 0: geo verts (2, 3, 4) -> remapped (0, 1, 2); Face 1: geo verts (3, 5, 4) -> remapped (1, 3, 2)
+        Assert.Equal([0, 1, 2], mat2Mesh.Faces[0].Indices);
+        Assert.Equal([1, 3, 2], mat2Mesh.Faces[1].Indices);
+        AssertVector3Near(new SharpDX.Vector3(5f, 11f, 0f), mat2Mesh.Vertices[0]);
+        AssertVector3Near(new SharpDX.Vector3(7f, 10f, 0f), mat2Mesh.Vertices[1]);
+        AssertVector3Near(new SharpDX.Vector3(7f, 11f, 0f), mat2Mesh.Vertices[2]);
+        AssertVector3Near(new SharpDX.Vector3(8f, 10f, 0f), mat2Mesh.Vertices[3]);
+        AssertVector3Near(new SharpDX.Vector3(0f, 0f, -1f), mat2Mesh.Normals[3]);
+        AssertVector3Near(new SharpDX.Vector3(0.15f, 0.25f, 0f), mat2Mesh.TextureCoordinateChannels[0][3]);
+        AssertVector3Near(new SharpDX.Vector3(1.15f, 1.25f, 0f), mat2Mesh.TextureCoordinateChannels[1][3]);
+        Assert.InRange(mat2Mesh.VertexColorChannels[0][3].X, 70f / 255f - 1e-4f, 70f / 255f + 1e-4f);
+    }
+
+    [Theory]
+    [InlineData(BinMeshHeaderFlags.TriangleStrip)]
+    [InlineData(BinMeshHeaderFlags.TriangleList)]
+    public void BuildExportScene_ClumpBinMeshStripsAndLists_RemapsVerticesAndOmitsEmptyMaterials(BinMeshHeaderFlags flags)
+    {
+        int[] mat0Indices = flags == BinMeshHeaderFlags.TriangleStrip
+            ? [0, 1, 2, 3]       // 2 triangles from 4 strip vertices
+            : [0, 1, 2, 2, 1, 3]; // 2 triangles from 6 list indices
+        int[] mat2Indices = [4, 5, 6]; // 1 triangle
+
+        var binMeshPlg = new BinMeshPLG_050E
+        {
+            binMeshHeaderFlags = flags,
+            numMeshes = 3,
+            totalIndexCount = mat0Indices.Length + mat2Indices.Length,
+            binMeshList =
+            [
+                new BinMesh { materialIndex = 0, indexCount = mat0Indices.Length, vertexIndices = mat0Indices },
+                new BinMesh { materialIndex = 1, indexCount = 0, vertexIndices = [] },
+                new BinMesh { materialIndex = 2, indexCount = mat2Indices.Length, vertexIndices = mat2Indices }
+            ]
+        };
+
+        var clump = new Clump_0010(
+            frameList: new FrameList_000E([CreateTranslationFrame(0f, 0f, 0f)], [new Extension_0003()]),
+            geometryList: new GeometryList_001A([
+                new Geometry_000F(
+                    materialList: new MaterialList_0008([
+                        CreateMaterial("bin_mat0"),
+                        CreateMaterial("bin_empty"),
+                        CreateMaterial("bin_mat2")
+                    ]),
+                    geometryStruct: new GeometryStruct_0001
+                    {
+                        geometryFlags = GeometryFlags.rpGEOMETRYPOSITIONS,
+                        numTriangles = 0,
+                        numVertices = 8,
+                        numMorphTargets = 1,
+                        ambient = 1f,
+                        specular = 1f,
+                        diffuse = 1f,
+                        triangles = [],
+                        morphTargets =
+                        [
+                            new MorphTarget
+                            {
+                                hasVertices = 1,
+                                hasNormals = 0,
+                                vertices =
+                                [
+                                    new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f), new Vertex3(0f, 1f, 0f), new Vertex3(1f, 1f, 0f),
+                                    new Vertex3(10f, 0f, 0f), new Vertex3(11f, 0f, 0f), new Vertex3(10f, 1f, 0f),
+                                    new Vertex3(50f, 50f, 50f) // unreferenced
+                                ]
+                            }
+                        ]
+                    },
+                    geometryExtension: new Extension_0003([binMeshPlg]))
+            ]),
+            atomicList:
+            [
+                new Atomic_0014
+                {
+                    atomicStruct = new AtomicStruct_0001(0, 0, AtomicFlags.CollisionTestAndRender),
+                    atomicExtension = new Extension_0003()
+                }
+            ],
+            clumpExtension: new Extension_0003());
+
+        Scene scene = Assimp_IO.BuildExportScene([clump], ".png", SharpDX.Matrix.Identity);
+
+        Assert.Equal(3, scene.MaterialCount);
+        Assert.Equal(2, scene.MeshCount);
+
+        Mesh mat0Mesh = scene.Meshes[0];
+        Assert.Equal(0, mat0Mesh.MaterialIndex);
+        Assert.Equal("mesh_bin_mat0", mat0Mesh.Name);
+        Assert.Equal(4, mat0Mesh.VertexCount);
+        Assert.Equal(2, mat0Mesh.FaceCount);
+
+        Mesh mat2Mesh = scene.Meshes[1];
+        Assert.Equal(2, mat2Mesh.MaterialIndex);
+        Assert.Equal("mesh_bin_mat2", mat2Mesh.Name);
+        Assert.Equal(3, mat2Mesh.VertexCount);
+        Assert.Single(mat2Mesh.Faces);
+        AssertVector3Near(new SharpDX.Vector3(10f, 0f, 0f), mat2Mesh.Vertices[0]);
+    }
+
+    [Fact]
+    public void BuildExportScene_ClumpUnsupportedBinMeshHeaderFlags_Throws()
+    {
+        var binMeshPlg = new BinMeshPLG_050E
+        {
+            binMeshHeaderFlags = BinMeshHeaderFlags.TriangleFan,
+            numMeshes = 1,
+            totalIndexCount = 3,
+            binMeshList = [new BinMesh { materialIndex = 0, indexCount = 3, vertexIndices = [0, 1, 2] }]
+        };
+
+        var clump = new Clump_0010(
+            frameList: new FrameList_000E([CreateTranslationFrame(0f, 0f, 0f)], [new Extension_0003()]),
+            geometryList: new GeometryList_001A([
+                new Geometry_000F(
+                    materialList: new MaterialList_0008([CreateMaterial("fan_mat")]),
+                    geometryStruct: new GeometryStruct_0001
+                    {
+                        geometryFlags = GeometryFlags.rpGEOMETRYPOSITIONS,
+                        numTriangles = 0,
+                        numVertices = 3,
+                        numMorphTargets = 1,
+                        triangles = [],
+                        morphTargets =
+                        [
+                            new MorphTarget
+                            {
+                                hasVertices = 1,
+                                hasNormals = 0,
+                                vertices = [new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f), new Vertex3(0f, 1f, 0f)]
+                            }
+                        ]
+                    },
+                    geometryExtension: new Extension_0003([binMeshPlg]))
+            ]),
+            atomicList:
+            [
+                new Atomic_0014
+                {
+                    atomicStruct = new AtomicStruct_0001(0, 0, AtomicFlags.CollisionTestAndRender),
+                    atomicExtension = new Extension_0003()
+                }
+            ],
+            clumpExtension: new Extension_0003());
+
+        Exception ex = Assert.Throws<Exception>(() => Assimp_IO.BuildExportScene([clump], ".png", SharpDX.Matrix.Identity));
+        Assert.Contains("Unsupported BinMeshHeaderFlags", ex.Message);
+    }
+
+    [Fact]
+    public void BuildExportScene_ClumpNonOneToOneAtomics_ResolvesGeometryIndexAndFrameTransforms()
+    {
+        Geometry_000F geo0 = new Geometry_000F(
+            materialList: new MaterialList_0008([CreateMaterial("geo0_mat")]),
+            geometryStruct: new GeometryStruct_0001
+            {
+                geometryFlags = GeometryFlags.rpGEOMETRYPOSITIONS,
+                numTriangles = 1,
+                numVertices = 3,
+                numMorphTargets = 1,
+                triangles = [new RenderWareFile.Triangle(0, 0, 1, 2)],
+                morphTargets =
+                [
+                    new MorphTarget
+                    {
+                        hasVertices = 1,
+                        hasNormals = 0,
+                        vertices = [new Vertex3(1f, 0f, 0f), new Vertex3(2f, 0f, 0f), new Vertex3(1f, 1f, 0f)]
+                    }
+                ]
+            },
+            geometryExtension: new Extension_0003());
+
+        Geometry_000F geo1 = new Geometry_000F(
+            materialList: new MaterialList_0008([CreateMaterial("geo1_mat")]),
+            geometryStruct: new GeometryStruct_0001
+            {
+                geometryFlags = GeometryFlags.rpGEOMETRYPOSITIONS,
+                numTriangles = 1,
+                numVertices = 3,
+                numMorphTargets = 1,
+                triangles = [new RenderWareFile.Triangle(0, 0, 1, 2)],
+                morphTargets =
+                [
+                    new MorphTarget
+                    {
+                        hasVertices = 1,
+                        hasNormals = 0,
+                        vertices = [new Vertex3(0f, 2f, 0f), new Vertex3(1f, 2f, 0f), new Vertex3(0f, 3f, 0f)]
+                    }
+                ]
+            },
+            geometryExtension: new Extension_0003());
+
+        var clump = new Clump_0010(
+            frameList: new FrameList_000E(
+                [
+                    CreateTranslationFrame(10f, 0f, 0f),
+                    CreateTranslationFrame(0f, 20f, 0f),
+                    CreateTranslationFrame(0f, 0f, 30f)
+                ],
+                [new Extension_0003(), new Extension_0003(), new Extension_0003()]),
+            geometryList: new GeometryList_001A([geo0, geo1]),
+            atomicList:
+            [
+                // Out-of-order: atomic 0 -> geo 1 with frame 0 (+10 X)
+                new Atomic_0014
+                {
+                    atomicStruct = new AtomicStruct_0001(frameIndex: 0, geometryIndex: 1, AtomicFlags.CollisionTestAndRender),
+                    atomicExtension = new Extension_0003()
+                },
+                // Out-of-order: atomic 1 -> geo 0 with frame 1 (+20 Y)
+                new Atomic_0014
+                {
+                    atomicStruct = new AtomicStruct_0001(frameIndex: 1, geometryIndex: 0, AtomicFlags.CollisionTestAndRender),
+                    atomicExtension = new Extension_0003()
+                },
+                // Shared geometry: atomic 2 -> geo 0 with frame 2 (+30 Z)
+                new Atomic_0014
+                {
+                    atomicStruct = new AtomicStruct_0001(frameIndex: 2, geometryIndex: 0, AtomicFlags.CollisionTestAndRender),
+                    atomicExtension = new Extension_0003()
+                },
+                // Out-of-bounds geometryIndex must be skipped safely
+                new Atomic_0014
+                {
+                    atomicStruct = new AtomicStruct_0001(frameIndex: 0, geometryIndex: 99, AtomicFlags.CollisionTestAndRender),
+                    atomicExtension = new Extension_0003()
+                }
+            ],
+            clumpExtension: new Extension_0003());
+
+        Scene scene = Assimp_IO.BuildExportScene([clump], ".png", SharpDX.Matrix.Identity);
+
+        Assert.Equal(3, scene.MaterialCount);
+        Assert.Equal(3, scene.MeshCount);
+
+        // Atomic 0 -> geo 1 at frame 0 (+10, 0, 0)
+        Assert.Equal(0, scene.Meshes[0].MaterialIndex);
+        Assert.Equal("mesh_geo1_mat", scene.Meshes[0].Name);
+        AssertVector3Near(new SharpDX.Vector3(10f, 2f, 0f), scene.Meshes[0].Vertices[0]);
+
+        // Atomic 1 -> geo 0 at frame 1 (0, +20, 0)
+        Assert.Equal(1, scene.Meshes[1].MaterialIndex);
+        Assert.Equal("mesh_geo0_mat", scene.Meshes[1].Name);
+        AssertVector3Near(new SharpDX.Vector3(1f, 20f, 0f), scene.Meshes[1].Vertices[0]);
+
+        // Atomic 2 -> shared geo 0 at frame 2 (0, 0, +30)
+        Assert.Equal(2, scene.Meshes[2].MaterialIndex);
+        Assert.Equal("mesh_geo0_mat", scene.Meshes[2].Name);
+        AssertVector3Near(new SharpDX.Vector3(1f, 0f, 30f), scene.Meshes[2].Vertices[0]);
+    }
+
+    [Fact]
+    public void BuildExportScene_ClumpWithEmptyAtomicList_FallsBackSafelyWithIdentityFrameTransform()
+    {
+        var clump = new Clump_0010(
+            frameList: new FrameList_000E([CreateTranslationFrame(100f, 0f, 0f)], [new Extension_0003()]),
+            geometryList: new GeometryList_001A([
+                new Geometry_000F(
+                    materialList: new MaterialList_0008([CreateMaterial("fallback_mat")]),
+                    geometryStruct: new GeometryStruct_0001
+                    {
+                        geometryFlags = GeometryFlags.rpGEOMETRYPOSITIONS,
+                        numTriangles = 1,
+                        numVertices = 3,
+                        numMorphTargets = 1,
+                        triangles = [new RenderWareFile.Triangle(0, 0, 1, 2)],
+                        morphTargets =
+                        [
+                            new MorphTarget
+                            {
+                                hasVertices = 1,
+                                hasNormals = 0,
+                                vertices = [new Vertex3(1f, 2f, 3f), new Vertex3(2f, 2f, 3f), new Vertex3(1f, 3f, 3f)]
+                            }
+                        ]
+                    },
+                    geometryExtension: new Extension_0003())
+            ]),
+            atomicList: [],
+            clumpExtension: new Extension_0003());
+
+        Scene scene = Assimp_IO.BuildExportScene([clump], ".png", SharpDX.Matrix.Translation(0f, 5f, 0f));
+
+        Assert.Single(scene.Materials);
+        Assert.Single(scene.Meshes);
+        Assert.Equal(0, scene.Meshes[0].MaterialIndex);
+        Assert.Equal("mesh_fallback_mat", scene.Meshes[0].Name);
+        AssertVector3Near(new SharpDX.Vector3(1f, 7f, 3f), scene.Meshes[0].Vertices[0]);
+    }
 }
