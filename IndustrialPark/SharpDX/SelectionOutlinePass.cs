@@ -1,7 +1,10 @@
 using IndustrialPark.RenderData;
 using SharpDX;
+using SharpDX.Direct3D;
+using SharpDX.Direct3D11;
 using System;
 using System.Collections.Generic;
+using Buffer11 = SharpDX.Direct3D11.Buffer;
 
 namespace IndustrialPark;
 
@@ -24,7 +27,6 @@ public sealed class SelectionOutlinePass
         void SetDepthStateNone();
         void SetBlendStateAlphaBlend();
         void UpdateAllStates();
-        void InvalidatePipelineStateCache();
         void ClearOutlineShaderResource();
         void DrawFullscreenOutline(int thickness);
     }
@@ -56,8 +58,7 @@ public sealed class SelectionOutlinePass
         public void SetDepthStateNone() => Device.SetDepthStateNone();
         public void SetBlendStateAlphaBlend() => Device.SetBlendStateAlphaBlend();
         public void UpdateAllStates() => Device.UpdateAllStates();
-        public void InvalidatePipelineStateCache() => Device.InvalidatePipelineStateCache();
-        public void ClearOutlineShaderResource() => Device.SetPixelShaderResource(0, null);
+        public void ClearOutlineShaderResource() => SelectionOutlinePass.ClearOutlineShaderResource(Device);
 
         public void DrawFullscreenOutline(int thickness)
         {
@@ -69,19 +70,37 @@ public sealed class SelectionOutlinePass
                 Settings = new Vector4(thickness, 0, 0, 0)
             });
 
-            context.InputAssembler.InputLayout = null;
-            context.InputAssembler.PrimitiveTopology = SharpDX.Direct3D.PrimitiveTopology.TriangleList;
-            context.VertexShader.Set(renderer.outlineVertexShader);
-            context.PixelShader.Set(renderer.outlinePixelShader);
-            context.GeometryShader.Set(null);
-            context.DomainShader.Set(null);
-            context.HullShader.Set(null);
-            context.PixelShader.SetConstantBuffer(0, renderer.outlineBuffer.Buffer);
-            context.PixelShader.SetShaderResource(0, device.SelectionMaskResourceView);
+            BindFullscreenOutlineState(
+                device,
+                renderer.outlineVertexShader,
+                renderer.outlinePixelShader,
+                renderer.outlineBuffer.Buffer,
+                device.SelectionMaskResourceView);
 
             context.Draw(3, 0);
         }
     }
+
+    internal static void BindFullscreenOutlineState(
+        SharpDevice device,
+        VertexShader vertexShader,
+        PixelShader pixelShader,
+        Buffer11 outlineConstantBuffer,
+        ShaderResourceView selectionMaskResourceView)
+    {
+        device.SetInputLayout(null);
+        device.SetPrimitiveTopology(PrimitiveTopology.TriangleList);
+        device.SetVertexShader(vertexShader);
+        device.SetPixelShader(pixelShader);
+        device.SetGeometryShader(null);
+        device.SetDomainShader(null);
+        device.SetHullShader(null);
+        device.SetPixelShaderConstantBuffer(0, outlineConstantBuffer);
+        device.SetPixelShaderResource(0, selectionMaskResourceView);
+    }
+
+    internal static void ClearOutlineShaderResource(SharpDevice device) =>
+        device.SetPixelShaderResource(0, null);
 
     private SharpRenderer cachedRenderer;
     private IOutlineBackend cachedBackend;
@@ -172,7 +191,6 @@ public sealed class SelectionOutlinePass
         {
             IsDrawingSelectionMask = false;
             backend.SelectionMaskMode = false;
-            backend.InvalidatePipelineStateCache();
             backend.ClearOutlineShaderResource();
             if (!defaultTargetsRestored)
                 backend.SetDefaultTargets();
