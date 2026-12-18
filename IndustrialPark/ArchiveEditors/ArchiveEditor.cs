@@ -211,8 +211,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
         selectionManager = new AssetSelectionManager();
 
-        if (AssetIconPackLoader.Shared.ImageList != null && AssetIconPackLoader.Shared.ImageList.Images.Count > 0)
-            listViewAssets.SmallImageList = AssetIconPackLoader.Shared.ImageList;
+        AssetIconPackLoader.Shared.ImageListChanged += HandleAssetIconImageListChanged;
+        ApplyAssetIconImageList(AssetIconPackLoader.Shared.ImageList);
 
         _updateFilesizeStatusBarItem();
         checkBoxTemplateFocus_CheckedChanged(null, null);
@@ -456,8 +456,46 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         operationRunner?.Cancel();
     }
 
+    private void HandleAssetIconImageListChanged(ImageList imageList)
+    {
+        if (IsDisposed || Disposing)
+            return;
+
+        if (InvokeRequired)
+        {
+            try
+            {
+                Invoke((Action)(() => ApplyAssetIconImageList(imageList)));
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
+            }
+            return;
+        }
+
+        ApplyAssetIconImageList(imageList);
+    }
+
+    private void ApplyAssetIconImageList(ImageList imageList)
+    {
+        if (IsDisposed || Disposing || listViewAssets == null || listViewAssets.IsDisposed)
+            return;
+
+        listViewAssets.SmallImageList = imageList != null && imageList.Images.Count > 0
+            ? imageList
+            : null;
+    }
+
     private void DisposeEditorUiResources()
     {
+        AssetIconPackLoader.Shared.ImageListChanged -= HandleAssetIconImageListChanged;
+
+        if (listViewAssets != null && !listViewAssets.IsDisposed)
+            listViewAssets.SmallImageList = null;
+
         if (AssetListDocked)
             Program.MainForm?.UndockAssetList();
 

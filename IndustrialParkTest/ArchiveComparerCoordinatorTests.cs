@@ -71,6 +71,17 @@ public class ArchiveComparerCoordinatorTests
     }
 
     [Fact]
+    public void FormatArchiveLabel_ArchiveOverload_HandlesNullAndNonNullArchive()
+    {
+        Assert.Equal(ArchiveComparerCoordinator.ClosedArchiveLabel, ArchiveComparerCoordinator.FormatArchiveLabel((Archive)null));
+
+        var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UnixEpoch, "C:\\levels\\hb01.hip", autoLayers: false, addDefaultAssets: false, subscriptions: false);
+        Assert.Equal(
+            ArchiveComparerCoordinator.FormatArchiveLabel(archive.LevelName, archive.CurrentFilePath),
+            ArchiveComparerCoordinator.FormatArchiveLabel(archive));
+    }
+
+    [Fact]
     public void BuildReport_FormatsAllFourComparisonSections()
     {
         var sourceOnly = new AssetGeneric("SRC_ONLY", AssetType.Texture, [1, 2]) { assetID = 0x11111111 };

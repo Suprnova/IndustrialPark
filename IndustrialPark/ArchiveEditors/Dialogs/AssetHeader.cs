@@ -3,6 +3,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors
@@ -268,25 +269,42 @@ namespace IndustrialPark.ArchiveEditors
             UseWaitCursor = loading;
         }
 
+        internal static bool CanStartRawDataImport(bool isLoading, bool isDisposed, bool disposing, bool loadCtsDisposed) =>
+            !isLoading && !isDisposed && !disposing && !loadCtsDisposed;
+
+        internal static bool ShouldAbortRawDataImport(bool isDisposed, bool disposing, bool loadCtsDisposed, CancellationToken token) =>
+            isDisposed || disposing || loadCtsDisposed || token.IsCancellationRequested;
+
         private async void buttonImportRawData_Click(object sender, EventArgs e)
         {
-            if (isLoadingRawData || loadCtsDisposed)
+            if (!CanStartRawDataImport(isLoadingRawData, IsDisposed, Disposing, loadCtsDisposed))
                 return;
 
             using OpenFileDialog openFileDialog = new OpenFileDialog();
             if (openFileDialog.ShowDialog(this) != DialogResult.OK || string.IsNullOrEmpty(openFileDialog.FileName))
                 return;
 
-            string selectedFile = openFileDialog.FileName;
+            if (!CanStartRawDataImport(isLoadingRawData, IsDisposed, Disposing, loadCtsDisposed))
+                return;
+
+            await ImportRawDataFileAsync(openFileDialog.FileName);
+        }
+
+        internal async Task ImportRawDataFileAsync(string selectedFile)
+        {
+            if (!CanStartRawDataImport(isLoadingRawData, IsDisposed, Disposing, loadCtsDisposed) || string.IsNullOrEmpty(selectedFile))
+                return;
+
+            CancellationToken token = loadCts.Token;
             SetLoadingState(true);
             try
             {
                 RawAssetFileLoadResult loadResult = await RawAssetFileLoaderHelper.LoadFilesAsync(
                     [selectedFile],
                     rawAssetFileLoader,
-                    loadCts.Token);
+                    token);
 
-                if (IsDisposed || Disposing || loadCts.IsCancellationRequested)
+                if (ShouldAbortRawDataImport(IsDisposed, Disposing, loadCtsDisposed, token))
                     return;
 
                 if (loadResult.LoadedFiles.Count > 0)

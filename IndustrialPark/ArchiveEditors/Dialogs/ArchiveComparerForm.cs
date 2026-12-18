@@ -178,8 +178,8 @@ public partial class ArchiveComparerForm : Form
 
     private bool TryGetSelectedArchives(out Archive source, out Archive destination)
     {
-        source = (comboBoxSource.SelectedItem as ArchiveEditorItem)?.Editor.archive;
-        destination = (comboBoxDestination.SelectedItem as ArchiveEditorItem)?.Editor.archive;
+        source = (comboBoxSource.SelectedItem as ArchiveEditorItem)?.Editor?.archive;
+        destination = (comboBoxDestination.SelectedItem as ArchiveEditorItem)?.Editor?.archive;
 
         var validation = ArchiveComparerCoordinator.ValidateSelection(source, destination);
         if (!validation.IsValid)
@@ -197,6 +197,6 @@ public partial class ArchiveComparerForm : Form
 
         public ArchiveEditorItem(ArchiveEditor editor) => Editor = editor;
 
-        public override string ToString() => ArchiveComparerCoordinator.FormatArchiveLabel(Editor.archive.LevelName, Editor.archive.CurrentFilePath);
+        public override string ToString() => ArchiveComparerCoordinator.FormatArchiveLabel(Editor?.archive);
     }
 }
