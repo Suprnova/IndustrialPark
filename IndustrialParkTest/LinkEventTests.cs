@@ -1,6 +1,7 @@
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using Xunit;
@@ -164,64 +165,65 @@ public class LinkEventTests
     [Fact]
     public void LegacyClipboardJson_WithOldEnumWrapperFields_DeserializesCleanly()
     {
-        const string legacyJson = """
-        [
-          {
-            "TargetAsset": { "value": 305419896 },
-            "EventReceiveID": 87,
-            "EventSendID": 306,
-            "Parameter1": { "value": 0 },
-            "Parameter2": { "value": 0 },
-            "Parameter3": { "value": 0 },
-            "Parameter4": { "value": 0 },
-            "ArgumentAsset": { "value": 0 },
-            "SourceCheckAsset": { "value": 0 },
-            "Time": 0.0,
-            "Flags": 0,
-            "Enabled": true,
-            "EventReceiveScooby": 87,
-            "EventSendScooby": 306,
-            "EventReceiveBFBB": 87,
-            "EventSendBFBB": 306,
-            "EventReceiveTSSM": 87,
-            "EventSendTSSM": 306,
-            "EventReceiveROTU": 87,
-            "EventSendROTU": 306,
-            "EventReceiveRatProto": 87,
-            "EventSendRatProto": 306
-          },
-          {
-            "TargetAsset": { "value": 305419896 },
-            "EventReceiveID": 87,
-            "EventSendID": 307,
-            "EventReceiveBFBB": "ScenePrepare",
-            "EventSendBFBB": "Connect_IOwnYou",
-            "EventSendTSSM": "CollisionVisibleOff"
-          }
-        ]
-        """;
+        var baseLinks = new[]
+        {
+            new Link(GameVersion.BFBB)
+            {
+                TargetAsset = 0x12345678,
+                EventReceiveID = 87,
+                EventSendID = 306,
+                Enabled = true
+            },
+            new Link(GameVersion.BFBB)
+            {
+                TargetAsset = 0x12345678,
+                EventReceiveID = 87,
+                EventSendID = 307,
+                Enabled = true
+            }
+        };
 
+        var legacyArray = JArray.Parse(LinkEditorCoordinator.SerializeLinks(baseLinks));
+        var first = (JObject)legacyArray[0];
+        first["EventReceiveScooby"] = 87;
+        first["EventSendScooby"] = 306;
+        first["EventReceiveBFBB"] = 87;
+        first["EventSendBFBB"] = 306;
+        first["EventReceiveTSSM"] = 87;
+        first["EventSendTSSM"] = 306;
+        first["EventReceiveROTU"] = 87;
+        first["EventSendROTU"] = 306;
+        first["EventReceiveRatProto"] = 87;
+        first["EventSendRatProto"] = 306;
+
+        var second = (JObject)legacyArray[1];
+        second["EventReceiveBFBB"] = "ScenePrepare";
+        second["EventSendBFBB"] = "Connect_IOwnYou";
+        second["EventSendTSSM"] = "CollisionVisibleOff";
+
+        string legacyJson = legacyArray.ToString();
         var links = LinkEditorCoordinator.DeserializeAndNormalizeLinks(legacyJson, LinkType.Normal);
 
         Assert.NotNull(links);
         Assert.Equal(2, links.Count);
-        Assert.Equal((uint)305419896, (uint)links[0].TargetAsset);
+        Assert.Equal((uint)0x12345678, (uint)links[0].TargetAsset);
         Assert.Equal((ushort)87, links[0].EventReceiveID);
         Assert.Equal((ushort)306, links[0].EventSendID);
         Assert.Equal(BFBBEvent.SceneBegin, links[0].EventReceiveBFBB);
         Assert.Equal(BFBBEvent.SetSkyDome, links[0].EventSendBFBB);
 
-        Assert.Equal((uint)305419896, (uint)links[1].TargetAsset);
+        Assert.Equal((uint)0x12345678, (uint)links[1].TargetAsset);
         Assert.Equal((ushort)87, links[1].EventReceiveID);
         Assert.Equal((ushort)307, links[1].EventSendID);
         Assert.Equal(BFBBEvent.ConnectToChild, links[1].EventSendBFBB);
 
         // Re-serializing should omit [JsonIgnore] wrapper properties while keeping EventReceiveID/EventSendID
         string reserialized = LinkEditorCoordinator.SerializeLinks([links[0]]);
-        Assert.Contains("\"EventReceiveID\": 87", reserialized);
-        Assert.Contains("\"EventSendID\": 306", reserialized);
-        Assert.DoesNotContain("EventReceiveBFBB", reserialized);
-        Assert.DoesNotContain("EventSendTSSM", reserialized);
-        Assert.DoesNotContain("EventReceiveIncredibles", reserialized);
+        var reserializedObj = (JObject)JArray.Parse(reserialized)[0];
+        Assert.Equal(87, reserializedObj["EventReceiveID"]!.Value<int>());
+        Assert.Equal(306, reserializedObj["EventSendID"]!.Value<int>());
+        Assert.Null(reserializedObj["EventReceiveBFBB"]);
+        Assert.Null(reserializedObj["EventSendTSSM"]);
+        Assert.Null(reserializedObj["EventReceiveIncredibles"]);
     }
 }
