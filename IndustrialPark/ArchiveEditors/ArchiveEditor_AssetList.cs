@@ -246,7 +246,8 @@ public partial class ArchiveEditor
 
     private void RefreshAssetMutations(IEnumerable<uint> addedAssetIDs, IEnumerable<uint> removedAssetIDs)
     {
-        RefreshAssetTypeComboBoxIfNeeded();
+        if (RefreshAssetTypeComboBoxIfNeeded())
+            return;
 
         var currentlyListedIds = new HashSet<uint>(listViewAssets.Items.Count);
         foreach (ListViewItem item in listViewAssets.Items)
@@ -279,7 +280,7 @@ public partial class ArchiveEditor
     private bool IsAssetVisibleInCurrentList(AssetHost host) =>
         AssetListController.IsAssetVisible(host, curSelectedType, archive.AutoLayers, SelectedLayerIndex, archive.GetLayerFromAssetID);
 
-    private void RefreshAssetTypeComboBoxIfNeeded()
+    private bool RefreshAssetTypeComboBoxIfNeeded()
     {
         var expectedTypes = archive.AssetTypesOnLayer(SelectedLayerIndex).ToHashSet();
         var currentTypes = comboBoxAssetTypes.Items
@@ -288,25 +289,39 @@ public partial class ArchiveEditor
             .Where(type => type.HasValue)
             .Select(type => type.Value);
 
-        if (!AssetListController.HasAssetTypesChanged(expectedTypes, currentTypes))
-            return;
+        AssetTypeFilterRefreshResult refreshResult = AssetListController.ResolveTypeFilterRefresh(
+            curSelectedType,
+            expectedTypes,
+            currentTypes);
 
-        var selectedType = curSelectedType;
-        PopulateAssetTypeComboBox(false);
+        if (!refreshResult.TypesChanged)
+            return false;
 
-        AssetKind? nextType = AssetListController.ResolveSelectedTypeAfterRefresh(selectedType, expectedTypes);
-        if (nextType.HasValue)
+        using (BeginUiMutation())
         {
-            comboBoxAssetTypes.SelectedItem = comboBoxAssetTypes.Items
-                .Cast<AssetTypeContainer>()
-                .FirstOrDefault(container => container.assetType == nextType);
+            PopulateAssetTypeComboBox(false);
+
+            if (refreshResult.NextSelectedType.HasValue)
+            {
+                comboBoxAssetTypes.SelectedItem = comboBoxAssetTypes.Items
+                    .Cast<AssetTypeContainer>()
+                    .FirstOrDefault(container => container.assetType == refreshResult.NextSelectedType);
+            }
+            else
+            {
+                curSelectedType = null;
+                if (refreshResult.SelectAllOption && comboBoxAssetTypes.Items.Count > 0)
+                    comboBoxAssetTypes.SelectedIndex = 0;
+            }
         }
-        else if (selectedType.HasValue)
+
+        if (refreshResult.RequiresFullListRebuild)
         {
-            curSelectedType = null;
-            comboBoxAssetTypes.SelectedIndex = 0;
             PopulateAssetList();
+            return true;
         }
+
+        return false;
     }
 
     public void AddToAssetList(Asset asset) => AddToAssetList([asset]);
@@ -338,6 +353,7 @@ public partial class ArchiveEditor
         if (itemsToAdd.Count == 0)
             return;
 
+        using var _ = BeginUiMutation();
         listViewAssets.BeginUpdate();
         try
         {

@@ -233,4 +233,62 @@ public class AssetListControllerTests
             addMissingAssets: false);
         Assert.False(incomplete.AllFound);
     }
+
+    [Fact]
+    public void ResolveTypeFilterRefresh_PreservesAllRetainsSpecificAndFallsBackToAllWhenTypeDisappears()
+    {
+        AssetKind trigger = AssetType.Trigger;
+        AssetKind marker = AssetType.Marker;
+        AssetKind timer = AssetType.Timer;
+
+        // No type set change -> no dropdown rebuild or list rebuild
+        AssetTypeFilterRefreshResult unchanged = AssetListController.ResolveTypeFilterRefresh(
+            currentSelectedType: trigger,
+            expectedTypes: [trigger, marker],
+            currentTypes: [marker, trigger]);
+        Assert.False(unchanged.TypesChanged);
+        Assert.Equal(trigger, unchanged.NextSelectedType);
+        Assert.False(unchanged.SelectAllOption);
+        Assert.False(unchanged.RequiresFullListRebuild);
+
+        // Active filter is All (null) and types change -> stay on All without full list rebuild
+        AssetTypeFilterRefreshResult allPreserved = AssetListController.ResolveTypeFilterRefresh(
+            currentSelectedType: null,
+            expectedTypes: [trigger, marker, timer],
+            currentTypes: [trigger, marker]);
+        Assert.True(allPreserved.TypesChanged);
+        Assert.Null(allPreserved.NextSelectedType);
+        Assert.True(allPreserved.SelectAllOption);
+        Assert.False(allPreserved.RequiresFullListRebuild);
+
+        // Active filter is specific type and remains present -> keep specific type without full list rebuild
+        AssetTypeFilterRefreshResult specificRetained = AssetListController.ResolveTypeFilterRefresh(
+            currentSelectedType: trigger,
+            expectedTypes: [trigger, timer],
+            currentTypes: [trigger, marker]);
+        Assert.True(specificRetained.TypesChanged);
+        Assert.Equal(trigger, specificRetained.NextSelectedType);
+        Assert.False(specificRetained.SelectAllOption);
+        Assert.False(specificRetained.RequiresFullListRebuild);
+
+        // Active filter is specific type and disappears -> fall back to All and trigger full list rebuild
+        AssetTypeFilterRefreshResult fallbackToAll = AssetListController.ResolveTypeFilterRefresh(
+            currentSelectedType: marker,
+            expectedTypes: [trigger, timer],
+            currentTypes: [trigger, marker]);
+        Assert.True(fallbackToAll.TypesChanged);
+        Assert.Null(fallbackToAll.NextSelectedType);
+        Assert.True(fallbackToAll.SelectAllOption);
+        Assert.True(fallbackToAll.RequiresFullListRebuild);
+
+        // Active filter is specific type and layer becomes empty -> fall back to All and trigger full list rebuild
+        AssetTypeFilterRefreshResult emptyLayerFallback = AssetListController.ResolveTypeFilterRefresh(
+            currentSelectedType: trigger,
+            expectedTypes: [],
+            currentTypes: [trigger]);
+        Assert.True(emptyLayerFallback.TypesChanged);
+        Assert.Null(emptyLayerFallback.NextSelectedType);
+        Assert.True(emptyLayerFallback.SelectAllOption);
+        Assert.True(emptyLayerFallback.RequiresFullListRebuild);
+    }
 }

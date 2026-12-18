@@ -261,19 +261,27 @@ public partial class ArchiveEditor
         if (toHide.Count == 0)
             return;
 
-        listViewAssets.BeginUpdate();
-        try
+        CancelPendingSelectionUpdate();
+        using (BeginUiMutation())
         {
-            foreach (var item in toHide)
+            listViewAssets.BeginUpdate();
+            try
             {
-                item.Checked = false;
-                item.Selected = false;
+                foreach (var item in toHide)
+                {
+                    item.Checked = false;
+                    item.Selected = false;
+                }
+            }
+            finally
+            {
+                listViewAssets.EndUpdate();
             }
         }
-        finally
-        {
-            listViewAssets.EndUpdate();
-        }
+
+        selectionManager.SetSelected(listViewAssets.SelectedItems.Cast<ListViewItem>().Select(item => archive.GetHost((uint)item.Tag)));
+        toolStripStatusLabelSelectionCount.Text = ArchiveEditorMenuStateCoordinator.FormatSelectionCountLabel(listViewAssets.SelectedItems.Count, listViewAssets.Items.Count);
+        SetMenuItemsEnabled();
     }
 
     public void HideAssets(HashSet<Asset> assets)

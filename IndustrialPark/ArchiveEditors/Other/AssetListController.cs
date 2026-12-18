@@ -49,6 +49,12 @@ public sealed record ListedSelectionPlan(
     IReadOnlyList<uint> MissingAssetIds,
     IReadOnlyList<int> SelectedRowIndices);
 
+public sealed record AssetTypeFilterRefreshResult(
+    bool TypesChanged,
+    AssetKind? NextSelectedType,
+    bool SelectAllOption,
+    bool RequiresFullListRebuild);
+
 public sealed class AssetListController
 {
     public int SortColumn { get; private set; } = -1;
@@ -358,6 +364,30 @@ public sealed class AssetListController
         return expectedTypes != null && expectedTypes.Contains(currentSelectedType.Value)
             ? currentSelectedType
             : null;
+    }
+
+    public static AssetTypeFilterRefreshResult ResolveTypeFilterRefresh(
+        AssetKind? currentSelectedType,
+        IEnumerable<AssetKind> expectedTypes,
+        IEnumerable<AssetKind> currentTypes)
+    {
+        var expected = expectedTypes?.ToHashSet() ?? [];
+        if (!HasAssetTypesChanged(expected, currentTypes))
+        {
+            return new AssetTypeFilterRefreshResult(
+                TypesChanged: false,
+                NextSelectedType: currentSelectedType,
+                SelectAllOption: false,
+                RequiresFullListRebuild: false);
+        }
+
+        AssetKind? nextType = ResolveSelectedTypeAfterRefresh(currentSelectedType, expected);
+        bool fallbackToAll = currentSelectedType.HasValue && !nextType.HasValue;
+        return new AssetTypeFilterRefreshResult(
+            TypesChanged: true,
+            NextSelectedType: nextType,
+            SelectAllOption: !nextType.HasValue,
+            RequiresFullListRebuild: fallbackToAll);
     }
 
     public static AssetSelectionTarget ResolveSelectionTarget(

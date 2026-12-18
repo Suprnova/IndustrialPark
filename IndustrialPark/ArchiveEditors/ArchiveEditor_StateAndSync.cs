@@ -149,12 +149,15 @@ public partial class ArchiveEditor
         else if (!archive.AutoLayers && refreshKind.HasFlag(ArchiveRefreshKind.LayerList))
         {
             PopulateLayerComboBox();
-            if (selectedLayer >= 0 && selectedLayer < comboBoxLayers.Items.Count)
-                SelectedLayerIndex = selectedLayer;
-            else
-                SelectFirstLayer();
-            if (SelectedLayerIndex >= 0)
-                ShowSelectedLayerType();
+            using (BeginUiMutation())
+            {
+                if (selectedLayer >= 0 && selectedLayer < comboBoxLayers.Items.Count)
+                    SelectedLayerIndex = selectedLayer;
+                else
+                    SelectFirstLayer();
+                if (SelectedLayerIndex >= 0)
+                    ShowSelectedLayerType();
+            }
         }
 
         if (!archive.AutoLayers && refreshKind.HasFlag(ArchiveRefreshKind.LayerMetadata))
