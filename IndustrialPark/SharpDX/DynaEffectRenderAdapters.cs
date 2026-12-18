@@ -16,6 +16,7 @@ public sealed class DynaEffectLightRenderAdapter : RenderableDynaRenderAdapter
     }
 
     public override bool IsWidget => true;
+    protected override float WidgetScale => 1f;
     protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.sphereVertices;
     protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.sphereTriangles;
 
@@ -40,6 +41,7 @@ public sealed class DynaScreenWarpRenderAdapter : RenderableDynaRenderAdapter
     }
 
     public override bool IsWidget => true;
+    protected override float WidgetScale => 1f;
     protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.sphereVertices;
     protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.sphereTriangles;
 
@@ -65,6 +67,7 @@ public sealed class DynaRumbleSphereRenderAdapter : RenderableDynaRenderAdapter
         this.rumble = rumble;
     }
 
+    protected override float WidgetScale => 1f;
     protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer) => renderer?.sphereVertices;
     protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.sphereTriangles;
 

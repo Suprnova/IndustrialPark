@@ -37,7 +37,7 @@ public sealed class EvilHopEnemySbRenderAdapter : AssetRenderAdapterBase, IAsset
             enemy.Angle.Z,
             PositionVector);
 
-        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, ModelAssetId, world, fallbackScale: 1f);
+        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, ModelAssetId, world);
     }
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
@@ -184,8 +184,7 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
         boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(
             renderer,
             ringModelAssetId,
-            world,
-            fallbackScale: 1f);
+            world);
         ResetMovementPreview();
     }
 

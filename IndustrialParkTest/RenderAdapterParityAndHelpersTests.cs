@@ -757,4 +757,300 @@ public class RenderAdapterParityAndHelpersTests
             renderer.Camera.SetPosition(Vector3.Zero);
         }
     }
+
+    // 7. Fallback widget picking and AABB scale alignment
+
+    private sealed class TestRenderableDyna : RenderableDynaBase
+    {
+        public TestRenderableDyna(string name, Vector3 position)
+            : base(name, DynamicKind.Pointer, position)
+        {
+        }
+
+        protected override void SerializeDyna(EndianBinaryWriter writer) { }
+    }
+
+    private sealed class TestRotatableDyna : RenderableRotatableDynaBase
+    {
+        public TestRotatableDyna(string name, Vector3 position)
+            : base(name, DynamicKind.CameraPreset, position)
+        {
+        }
+
+        protected override void SerializeDyna(EndianBinaryWriter writer) { }
+    }
+
+    private sealed class TestScaleDynaEnemy : DynaEnemy
+    {
+        public TestScaleDynaEnemy(string name, Vector3 position)
+            : base(name, DynamicKind.EnemySBStandard, position)
+        {
+        }
+
+        protected override void SerializeDyna(EndianBinaryWriter writer) { }
+    }
+
+    [Fact]
+    public void PointWidgetAdapters_ZlinAndLite_PickAndBoundAtHalfScaleAcrossLegacyAndEvilHop()
+    {
+        var renderer = CreateHeadlessRenderer();
+        var pos = new Vector3(0f, 0f, 10f);
+
+        var legacyZlin = new AssetZLIN("TEST_ZLIN", pos);
+        var legacyLite = new AssetLITE("TEST_LITE", pos, AssetTemplate.Null);
+        var evilZlin = new ZipLineAsset
+        {
+            Id = new AssetId(0x92000101u),
+            Name = "EVIL_ZLIN",
+            Position = new System.Numerics.Vector3(pos.X, pos.Y, pos.Z)
+        };
+        var evilLite = new LightAsset
+        {
+            Id = new AssetId(0x92000102u),
+            Name = "EVIL_LITE",
+            Position = new System.Numerics.Vector3(pos.X, pos.Y, pos.Z)
+        };
+
+        AssetRenderAdapterBase[] adapters =
+        [
+            new ZlinRenderAdapter(legacyZlin),
+            new LiteRenderAdapter(legacyLite),
+            new EvilHopZlinRenderAdapter(AssetHost.FromEvilHop(evilZlin, GameVersion.Incredibles, Platform.GameCube), evilZlin),
+            new EvilHopLiteRenderAdapter(AssetHost.FromEvilHop(evilLite, GameVersion.BFBB, Platform.GameCube), evilLite)
+        ];
+
+        var expectedBox = new BoundingBox(new Vector3(-0.25f, -0.25f, 9.75f), new Vector3(0.25f, 0.25f, 10.25f));
+        var centerRay = new Ray(new Vector3(0f, 0f, 20f), new Vector3(0f, 0f, -1f));
+        var outsideHalfInsideFullRay = new Ray(new Vector3(0.35f, 0f, 20f), new Vector3(0f, 0f, -1f));
+
+        foreach (var adapter in adapters)
+        {
+            adapter.CalculateTransformation(renderer);
+            AssertBoundingBoxEqual(expectedBox, adapter.GetBoundingBox());
+
+            var pickAdapter = (IAssetPickAdapter)adapter;
+            float? hit = pickAdapter.GetIntersectionPosition(renderer, centerRay);
+            Assert.NotNull(hit);
+            Assert.Equal(9.75f, hit.Value, precision: 3);
+            Assert.Null(pickAdapter.GetIntersectionPosition(renderer, outsideHalfInsideFullRay));
+        }
+    }
+
+    [Fact]
+    public void DynaFallbackAdapters_BoundAndPickAtHalfScale_AndUseFullScaleForLoadedModels()
+    {
+        var renderer = CreateHeadlessRenderer();
+
+        // 1. DynaEnemyRenderAdapter & EvilHopEnemySbRenderAdapter (0.5f fallback cube)
+        var legacyEnemy = new TestScaleDynaEnemy("LEGACY_ENEMY", new Vector3(0f, 0f, 10f))
+        {
+            Model = 0,
+            ScaleX = 1f,
+            ScaleY = 1f,
+            ScaleZ = 1f
+        };
+        var evilEnemy = new EnemySBStandardDynamicAsset
+        {
+            Id = new AssetId(0x92000110u),
+            Name = "EVIL_ENEMY",
+            Position = new System.Numerics.Vector3(0f, 0f, 10f),
+            Scale = System.Numerics.Vector3.One
+        };
+        evilEnemy.Physical.ModelId = new AssetId(0);
+
+        // 2. EvilHopRingDynaRenderAdapter & DynaRingRenderAdapter (0.5f fallback cube)
+        var legacyRing = new DynaGObjectRing("LEGACY_RING", new Vector3(0f, 0f, 10f))
+        {
+            ScaleX = 1f,
+            ScaleY = 1f,
+            ScaleZ = 1f
+        };
+        var evilRing = new RingDynamicAsset
+        {
+            Id = new AssetId(0x92000111u),
+            Name = "EVIL_RING"
+        };
+        evilRing.Physical.Location = new System.Numerics.Vector3(0f, 0f, 10f);
+        evilRing.Physical.Scale = System.Numerics.Vector3.One;
+
+        // 3. DynaFreezableObjectRenderAdapter (0.5f fallback cube)
+        var freezable = CreateStub<DynaGObjectFreezableObject>();
+        freezable.PositionX = 0f;
+        freezable.PositionY = 0f;
+        freezable.PositionZ = 10f;
+        freezable.Model = 0;
+
+        // 4. RenderableDynaRenderAdapter & DynaRotatableCubeRenderAdapter (0.5f cube)
+        var baseDyna = new TestRenderableDyna("BASE_DYNA", new Vector3(0f, 0f, 10f));
+        var rotDyna = new TestRotatableDyna("ROT_DYNA", new Vector3(0f, 0f, 10f));
+
+        var expectedCubeBox = new BoundingBox(new Vector3(-0.25f, -0.25f, 9.75f), new Vector3(0.25f, 0.25f, 10.25f));
+        var centerRayZ = new Ray(new Vector3(0f, 0f, 20f), new Vector3(0f, 0f, -1f));
+        var outerRayZ = new Ray(new Vector3(0.35f, 0f, 20f), new Vector3(0f, 0f, -1f));
+
+        AssetRenderAdapterBase[] cubeFallbackAdapters =
+        [
+            new DynaEnemyRenderAdapter(legacyEnemy),
+            new EvilHopEnemySbRenderAdapter(AssetHost.FromEvilHop(evilEnemy, GameVersion.Incredibles, Platform.GameCube), evilEnemy),
+            new DynaRingRenderAdapter(legacyRing),
+            new EvilHopRingDynaRenderAdapter(AssetHost.FromEvilHop(evilRing, GameVersion.Incredibles, Platform.GameCube), evilRing),
+            new DynaFreezableObjectRenderAdapter(freezable),
+            new RenderableDynaRenderAdapter(baseDyna),
+            new DynaRotatableCubeRenderAdapter(rotDyna)
+        ];
+
+        foreach (var adapter in cubeFallbackAdapters)
+        {
+            adapter.CalculateTransformation(renderer);
+            AssertBoundingBoxEqual(expectedCubeBox, adapter.GetBoundingBox());
+
+            var pickAdapter = (IAssetPickAdapter)adapter;
+            float? hit = pickAdapter.GetIntersectionPosition(renderer, centerRayZ);
+            Assert.NotNull(hit);
+            Assert.Equal(9.75f, hit.Value, precision: 3);
+            Assert.Null(pickAdapter.GetIntersectionPosition(renderer, outerRayZ));
+        }
+
+        // 5. Pyramid fallback adapters at 0.5f: DynaPyramidRenderAdapter, EvilHopTeleportDynaRenderAdapter,
+        //    DynaSwitchLeverRenderAdapter, DynaSpringBoardRenderAdapter
+        var pyramidDyna = new TestRotatableDyna("PYR_DYNA", Vector3.Zero);
+        var evilTeleport = new TeleportDynamicAsset
+        {
+            Id = new AssetId(0x92000112u),
+            Name = "EVIL_TELEPORT",
+            LaunchAngle = 0u
+        };
+        var switchLever = CreateStub<DynaInteractionSwitchLever>();
+        switchLever.Model = 0;
+        var springBoard = new DynaCObjectSpringBoard("SPRINGBOARD", Vector3.Zero) { ModelID = 0 };
+
+        var expectedPyramidBox = new BoundingBox(new Vector3(-0.25f, -0.25f, -0.25f), new Vector3(0.25f, 0.25f, 0.25f));
+        var centerRayX = new Ray(new Vector3(-5f, 0f, 0f), Vector3.UnitX);
+        var outerRayX = new Ray(new Vector3(-5f, 0.35f, 0f), Vector3.UnitX);
+
+        AssetRenderAdapterBase[] pyramidFallbackAdapters =
+        [
+            new DynaPyramidRenderAdapter(pyramidDyna),
+            new EvilHopTeleportDynaRenderAdapter(AssetHost.FromEvilHop(evilTeleport, GameVersion.BFBB, Platform.GameCube), evilTeleport),
+            new DynaSwitchLeverRenderAdapter(switchLever),
+            new DynaSpringBoardRenderAdapter(springBoard)
+        ];
+
+        foreach (var adapter in pyramidFallbackAdapters)
+        {
+            adapter.CalculateTransformation(renderer);
+            AssertBoundingBoxEqual(expectedPyramidBox, adapter.GetBoundingBox());
+
+            var pickAdapter = (IAssetPickAdapter)adapter;
+            float? hit = pickAdapter.GetIntersectionPosition(renderer, centerRayX);
+            Assert.NotNull(hit);
+            Assert.Equal(4.875f, hit.Value, precision: 3);
+            Assert.Null(pickAdapter.GetIntersectionPosition(renderer, outerRayX));
+        }
+
+        // 6. Loaded models still compute 1f bounding boxes on DynaRing, DynaFreezableObject, DynaSwitchLever, DynaSpringBoard
+        const uint loadedModelId = 0x92000120u;
+        var modelFile = CreateStub<RenderWareModelFile>();
+        modelFile.vertexListG =
+        [
+            new Vector3(-2f, -2f, -2f),
+            new Vector3(2f, 2f, 2f)
+        ];
+        renderer.Assets.AddModelAdapter(new CountingModelAdapter(loadedModelId, Matrix.Identity, modelFile));
+        renderer.SceneState.RingModelAssetId = loadedModelId;
+
+        legacyRing.PositionX = 0f;
+        legacyRing.PositionY = 0f;
+        legacyRing.PositionZ = 0f;
+        freezable.PositionZ = 0f;
+        freezable.Model = loadedModelId;
+        switchLever.Model = loadedModelId;
+        springBoard.ModelID = loadedModelId;
+
+        var expectedModelBox = new BoundingBox(new Vector3(-2f, -2f, -2f), new Vector3(2f, 2f, 2f));
+        AssetRenderAdapterBase[] modelAdapters =
+        [
+            new DynaRingRenderAdapter(legacyRing),
+            new DynaFreezableObjectRenderAdapter(freezable),
+            new DynaSwitchLeverRenderAdapter(switchLever),
+            new DynaSpringBoardRenderAdapter(springBoard)
+        ];
+
+        foreach (var adapter in modelAdapters)
+        {
+            adapter.CalculateTransformation(renderer);
+            AssertBoundingBoxEqual(expectedModelBox, adapter.GetBoundingBox());
+        }
+    }
+
+    [Fact]
+    public void FullScaleWidgets_PlayerPointerOrientedPyramidAndSpheres_PreserveFullScaleBoundsAndPicking()
+    {
+        var renderer = CreateHeadlessRenderer();
+
+        // 1f-scaled player fallback pyramids (legacy + EvilHop)
+        var legacyPlyr = new AssetPLYR("LEGACY_PLYR", Vector3.Zero, GameVersion.BFBB) { Model = 0 };
+        var evilPlyr = new PlayerAsset
+        {
+            Id = new AssetId(0x92000130u),
+            Name = "EVIL_PLYR",
+            Position = System.Numerics.Vector3.Zero,
+            Scale = System.Numerics.Vector3.One
+        };
+        evilPlyr.Physical.ModelId = new AssetId(0);
+
+        // 1f-scaled DynaPointer and DynaOrientedPyramid
+        var pointer = new DynaPointer("TEST_POINTER_1F", Vector3.Zero);
+        var orientedDyna = new TestRotatableDyna("TEST_ORIENTED_1F", Vector3.Zero);
+
+        var expectedUnitBox = new BoundingBox(new Vector3(-0.5f, -0.5f, -0.5f), new Vector3(0.5f, 0.5f, 0.5f));
+        var centerRayX = new Ray(new Vector3(-5f, 0f, 0f), Vector3.UnitX);
+
+        AssetRenderAdapterBase[] unitPyramids =
+        [
+            new PlyrEntityRenderAdapter(legacyPlyr),
+            new EvilHopPlayerEntityRenderAdapter(AssetHost.FromEvilHop(evilPlyr, GameVersion.BFBB, Platform.GameCube), evilPlyr),
+            new DynaPointerRenderAdapter(pointer),
+            new DynaOrientedPyramidRenderAdapter(orientedDyna)
+        ];
+
+        foreach (var adapter in unitPyramids)
+        {
+            adapter.CalculateTransformation(renderer);
+            AssertBoundingBoxEqual(expectedUnitBox, adapter.GetBoundingBox());
+
+            var pickAdapter = (IAssetPickAdapter)adapter;
+            float? hit = pickAdapter.GetIntersectionPosition(renderer, centerRayX);
+            Assert.NotNull(hit);
+            Assert.Equal(4.75f, hit.Value, precision: 3);
+        }
+
+        // 1f-scaled sphere DYNA adapters (radius = 2 -> hit from z = 10 along -Z at distance ~8)
+        var effectLight = new DynaEffectLight("EFFECT_LIGHT", Vector3.Zero) { Radius = 2f };
+        var screenWarp = CreateStub<DynaEffectScreenWarp>();
+        screenWarp.Radius = 2f;
+        var rumbleSphere = CreateStub<DynaEffectRumbleSphere>();
+        rumbleSphere.Radius = 2f;
+
+        var sphereRay = new Ray(new Vector3(0f, 0f, 10f), new Vector3(0f, 0f, -1f));
+        AssetRenderAdapterBase[] sphereAdapters =
+        [
+            new DynaEffectLightRenderAdapter(effectLight),
+            new DynaScreenWarpRenderAdapter(screenWarp),
+            new DynaRumbleSphereRenderAdapter(rumbleSphere)
+        ];
+
+        foreach (var adapter in sphereAdapters)
+        {
+            adapter.CalculateTransformation(renderer);
+            var box = adapter.GetBoundingBox();
+            Assert.InRange(box.Maximum.Z, 1.95f, 2.05f);
+            Assert.InRange(box.Minimum.Z, -2.05f, -1.95f);
+
+            var pickAdapter = (IAssetPickAdapter)adapter;
+            float? hit = pickAdapter.GetIntersectionPosition(renderer, sphereRay);
+            Assert.NotNull(hit);
+            Assert.InRange(hit.Value, 7.95f, 8.05f);
+        }
+    }
 }
