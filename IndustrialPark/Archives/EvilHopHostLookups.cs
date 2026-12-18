@@ -361,7 +361,8 @@ public static class EvilHopHostLookups
             {
                 base.PositionX = value;
                 Vector3 current = TryExtractMarkerPosition(host, out Vector3 pos) ? pos : default;
-                TryWriteMarkerPosition(host, new Vector3(value, current.Y, current.Z));
+                if (TryWriteMarkerPosition(host, new Vector3(value, current.Y, current.Z)))
+                    host.NotifyAssetChanged(hard: false);
             }
         }
 
@@ -372,7 +373,8 @@ public static class EvilHopHostLookups
             {
                 base.PositionY = value;
                 Vector3 current = TryExtractMarkerPosition(host, out Vector3 pos) ? pos : default;
-                TryWriteMarkerPosition(host, new Vector3(current.X, value, current.Z));
+                if (TryWriteMarkerPosition(host, new Vector3(current.X, value, current.Z)))
+                    host.NotifyAssetChanged(hard: false);
             }
         }
 
@@ -383,7 +385,8 @@ public static class EvilHopHostLookups
             {
                 base.PositionZ = value;
                 Vector3 current = TryExtractMarkerPosition(host, out Vector3 pos) ? pos : default;
-                TryWriteMarkerPosition(host, new Vector3(current.X, current.Y, value));
+                if (TryWriteMarkerPosition(host, new Vector3(current.X, current.Y, value)))
+                    host.NotifyAssetChanged(hard: false);
             }
         }
     }
