@@ -440,7 +440,7 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
                 Platform = platform
             };
 
-            AssetHost host = Archive.CreateAssetHostForStorage(emptyRecord, game, platform, testBuild: false, out AssetError error);
+            AssetHost host = Archive.CreateDefaultAssetHost(emptyRecord, game, platform, out AssetError error);
             Assert.Equal(ErrorReason.NoError, error.reason);
             Assert.True(host.IsEvilHopBacked, $"Expected empty record for {assetType} ({game}) to create EvilHop-backed host.");
             Assert.Null(host.LegacyAsset);
@@ -450,10 +450,10 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
             Assert.NotNull(serialized.Data);
             Assert.NotEmpty(serialized.Data);
 
-            // Round-trip through Archive.AddNewAssetHost + Save + Open.
+            // Round-trip through Archive.CreateDefaultAssetHost + Archive.AddNewAssetHost + Save + Open.
             var archive = new Archive(platform, game, new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc), "2025-01-01", autoLayers: false, addDefaultAssets: false, subscriptions: false);
             int layer = archive.AddLayer(LayerType.Default);
-            AssetHost added = archive.AddNewAssetHost(emptyRecord, layer);
+            AssetHost added = archive.AddNewAssetHost(archive.CreateDefaultAssetHost(emptyRecord, out _), layer);
             Assert.True(added.IsEvilHopBacked);
 
             string path = Path.Combine(tempRoot, $"empty_{assetType}_{game}.hip");
@@ -487,7 +487,7 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
                 Platform = platform
             };
 
-            AssetHost host = Archive.CreateAssetHostForStorage(emptyRecord, game, platform, testBuild: false, out AssetError error);
+            AssetHost host = Archive.CreateDefaultAssetHost(emptyRecord, game, platform, out AssetError error);
             Assert.Equal(ErrorReason.NoError, error.reason);
             Assert.True(host.IsEvilHopBacked, $"Expected empty record for DynamicKind.{dynamicKind} ({game}) to create EvilHop-backed host.");
             Assert.Null(host.LegacyAsset);
@@ -522,7 +522,7 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
                 Platform = Platform.GameCube
             };
 
-            AssetHost host = Archive.CreateAssetHostForStorage(emptyRecord, GameVersion.BFBB, Platform.GameCube, testBuild: false, out _);
+            AssetHost host = Archive.CreateDefaultAssetHost(emptyRecord, GameVersion.BFBB, Platform.GameCube, out _);
             Assert.False(host.IsEvilHopBacked);
             Assert.NotNull(host.LegacyAsset);
         }
@@ -579,7 +579,9 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
 
             // 2. Environment (BFBB) -> EvilHop-backed, SceneDescriptorFactory creates descriptor.
             var envHost = archive.AddNewAssetHost(
-                new AssetRecord("WAVE1_ENV", AssetType.Environment, AssetFlags.SourceVirtual, [], GameVersion.BFBB, Platform.GameCube),
+                archive.CreateDefaultAssetHost(
+                    new AssetRecord("WAVE1_ENV", AssetType.Environment, AssetFlags.SourceVirtual, [], GameVersion.BFBB, Platform.GameCube),
+                    out _),
                 layer);
             Assert.True(envHost.IsEvilHopBacked);
             Assert.Null(envHost.LegacyAsset);
@@ -587,7 +589,9 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
 
             // 3. LightKit (BFBB) -> EvilHop-backed, SceneDescriptorFactory creates descriptor.
             var lkitHost = archive.AddNewAssetHost(
-                new AssetRecord("WAVE1_LKIT", AssetType.LightKit, AssetFlags.SourceVirtual, [], GameVersion.BFBB, Platform.GameCube),
+                archive.CreateDefaultAssetHost(
+                    new AssetRecord("WAVE1_LKIT", AssetType.LightKit, AssetFlags.SourceVirtual, [], GameVersion.BFBB, Platform.GameCube),
+                    out _),
                 layer);
             Assert.True(lkitHost.IsEvilHopBacked);
             Assert.Null(lkitHost.LegacyAsset);
@@ -636,5 +640,121 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
         {
             AssetTPIK.tpikEntries.Clear();
         }
+    }
+
+    [Fact]
+    public void CreateAssetHostForStorage_EmptyOrNullData_PreservesNoDataForOptInTypesAndDynamics_AndKeepsGameCubeSoundHandling()
+    {
+        // Null and 0-byte records for opted-in AssetTypes must route to legacy AssetGeneric with ErrorReason.NoData.
+        foreach (byte[] payload in new byte[][] { null, [] })
+        {
+            var optInRecord = new AssetRecord
+            {
+                AssetID = new AssetID("EMPTY_CNTR"),
+                AssetKind = new AssetKind(AssetType.Counter),
+                Flags = AssetFlags.SourceVirtual,
+                AssetName = "EMPTY_CNTR",
+                AssetFileName = "",
+                Data = payload,
+                Game = GameVersion.BFBB,
+                Platform = Platform.GameCube
+            };
+
+            AssetHost host = Archive.CreateAssetHostForStorage(optInRecord, GameVersion.BFBB, Platform.GameCube, testBuild: false, out AssetError error);
+            Assert.Equal(ErrorReason.NoData, error.reason);
+            Assert.False(host.IsEvilHopBacked);
+            Assert.IsType<AssetGeneric>(host.LegacyAsset);
+            Assert.Empty(host.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data);
+
+            var dynaRecord = new AssetRecord
+            {
+                AssetID = new AssetID("EMPTY_TASKBOX"),
+                AssetKind = AssetKind.FromDynamic(DynamicKind.TaskBox),
+                Flags = AssetFlags.SourceVirtual,
+                AssetName = "EMPTY_TASKBOX",
+                AssetFileName = "",
+                Data = payload,
+                Game = GameVersion.BFBB,
+                Platform = Platform.GameCube
+            };
+
+            AssetHost dynaHost = Archive.CreateAssetHostForStorage(dynaRecord, GameVersion.BFBB, Platform.GameCube, testBuild: false, out AssetError dynaError);
+            Assert.Equal(ErrorReason.NoData, dynaError.reason);
+            Assert.False(dynaHost.IsEvilHopBacked);
+            Assert.IsType<AssetGeneric>(dynaHost.LegacyAsset);
+            Assert.Empty(dynaHost.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data);
+        }
+
+        // Guardrail: 0-byte GameCube sound assets on Incredibles and later remain AssetSound without ErrorReason.NoData.
+        var gcnSoundRecord = new AssetRecord
+        {
+            AssetID = new AssetID("EMPTY_GCN_SND"),
+            AssetKind = new AssetKind(AssetType.Sound),
+            Flags = AssetFlags.SourceVirtual,
+            AssetName = "EMPTY_GCN_SND",
+            AssetFileName = "",
+            Data = [],
+            Game = GameVersion.Incredibles,
+            Platform = Platform.GameCube
+        };
+        AssetHost soundHost = Archive.CreateAssetHostForStorage(gcnSoundRecord, GameVersion.Incredibles, Platform.GameCube, testBuild: false, out AssetError soundError);
+        Assert.Equal(ErrorReason.NoError, soundError.reason);
+        Assert.False(soundHost.IsEvilHopBacked);
+        Assert.IsType<AssetSound>(soundHost.LegacyAsset);
+    }
+
+    [Fact]
+    public void ArchiveOpen_ZeroByteOptInAssets_PreserveAssetGenericNoDataAndRoundTripAsZeroBytes()
+    {
+        var archive = new Archive(
+            Platform.GameCube,
+            GameVersion.BFBB,
+            new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            "2025-01-01",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false,
+            host: HeadlessArchiveHost.Instance);
+        int layer = archive.AddLayer(LayerType.Default);
+
+        var emptyTimerRecord = new AssetRecord("ZERO_TIMR", AssetType.Timer, AssetFlags.SourceVirtual, [], GameVersion.BFBB, Platform.GameCube);
+        var emptyCounterRecord = new AssetRecord("ZERO_CNTR", AssetType.Counter, AssetFlags.SourceVirtual, [], GameVersion.BFBB, Platform.GameCube);
+
+        AssetHost addedTimer = archive.AddNewAssetHost(emptyTimerRecord, layer);
+        AssetHost addedCounter = archive.AddNewAssetHost(emptyCounterRecord, layer);
+        Assert.False(addedTimer.IsEvilHopBacked);
+        Assert.False(addedCounter.IsEvilHopBacked);
+        Assert.IsType<AssetGeneric>(addedTimer.LegacyAsset);
+        Assert.IsType<AssetGeneric>(addedCounter.LegacyAsset);
+
+        string hipPath = Path.Combine(tempRoot, "zero_byte_optin.hip");
+        archive.Save(hipPath);
+
+        ArchiveOpenResult opened = Archive.Open(hipPath, new ArchiveOpenOptions
+        {
+            Subscriptions = false,
+            Host = HeadlessArchiveHost.Instance,
+            KnownGame = GameVersion.BFBB,
+            KnownPlatform = Platform.GameCube
+        });
+
+        Assert.Contains(opened.Errors, e => e.assetID == emptyTimerRecord.AssetID && e.reason == ErrorReason.NoData);
+        Assert.Contains(opened.Errors, e => e.assetID == emptyCounterRecord.AssetID && e.reason == ErrorReason.NoData);
+
+        AssetHost reopenedTimer = opened.Archive.GetHost(emptyTimerRecord.AssetID);
+        AssetHost reopenedCounter = opened.Archive.GetHost(emptyCounterRecord.AssetID);
+        Assert.False(reopenedTimer.IsEvilHopBacked);
+        Assert.False(reopenedCounter.IsEvilHopBacked);
+        Assert.IsType<AssetGeneric>(reopenedTimer.LegacyAsset);
+        Assert.IsType<AssetGeneric>(reopenedCounter.LegacyAsset);
+        Assert.Empty(reopenedTimer.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data);
+        Assert.Empty(reopenedCounter.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data);
+
+        string resavedPath = Path.Combine(tempRoot, "zero_byte_optin_resaved.hip");
+        opened.Archive.Save(resavedPath);
+
+        ArchiveContainer resavedContainer = ArchiveContainerAdapter.Default.Load(resavedPath, knownGame: GameVersion.BFBB);
+        Assert.Empty(Assert.Single(resavedContainer.Assets, a => a.AssetID == emptyTimerRecord.AssetID).Data);
+        Assert.Empty(Assert.Single(resavedContainer.Assets, a => a.AssetID == emptyCounterRecord.AssetID).Data);
     }
 }

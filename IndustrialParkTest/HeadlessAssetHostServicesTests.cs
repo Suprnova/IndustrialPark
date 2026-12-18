@@ -424,8 +424,8 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
     [Fact]
     public void ArchiveComparer_CompareAndCreateDeltaArchive_IncludesEvilHopNativeAndLegacyHosts()
     {
-        var source = CreateArchive();
-        var destination = CreateArchive();
+        var source = CreateArchive(GameVersion.ROTU, Platform.GameCube);
+        var destination = CreateArchive(GameVersion.ROTU, Platform.GameCube);
         int srcLayer = source.AddLayer();
         int dstLayer = destination.AddLayer();
 
@@ -439,15 +439,15 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         var destOnly = new CameraCurveAsset { Id = new AssetId(0x01000004), Name = "DST_ONLY_CCRV" };
 
         var legacyDestOnly = new AssetTIMR("LEGACY_TIMR") { Time = 2.0f };
-        legacyDestOnly.SetGame(GameVersion.BFBB);
+        legacyDestOnly.SetGame(GameVersion.ROTU);
 
-        source.AddNewAssetHost(AssetHost.FromEvilHop(identicalSrc, GameVersion.BFBB, Platform.GameCube), srcLayer);
-        source.AddNewAssetHost(AssetHost.FromEvilHop(modifiedSrc, GameVersion.BFBB, Platform.GameCube), srcLayer);
-        source.AddNewAssetHost(AssetHost.FromEvilHop(sourceOnly, GameVersion.BFBB, Platform.GameCube), srcLayer);
+        source.AddNewAssetHost(AssetHost.FromEvilHop(identicalSrc, GameVersion.ROTU, Platform.GameCube), srcLayer);
+        source.AddNewAssetHost(AssetHost.FromEvilHop(modifiedSrc, GameVersion.ROTU, Platform.GameCube), srcLayer);
+        source.AddNewAssetHost(AssetHost.FromEvilHop(sourceOnly, GameVersion.ROTU, Platform.GameCube), srcLayer);
 
-        destination.AddNewAssetHost(AssetHost.FromEvilHop(identicalDst, GameVersion.BFBB, Platform.GameCube), dstLayer);
-        destination.AddNewAssetHost(AssetHost.FromEvilHop(modifiedDst, GameVersion.BFBB, Platform.GameCube), dstLayer);
-        destination.AddNewAssetHost(AssetHost.FromEvilHop(destOnly, GameVersion.BFBB, Platform.GameCube), dstLayer);
+        destination.AddNewAssetHost(AssetHost.FromEvilHop(identicalDst, GameVersion.ROTU, Platform.GameCube), dstLayer);
+        destination.AddNewAssetHost(AssetHost.FromEvilHop(modifiedDst, GameVersion.ROTU, Platform.GameCube), dstLayer);
+        destination.AddNewAssetHost(AssetHost.FromEvilHop(destOnly, GameVersion.ROTU, Platform.GameCube), dstLayer);
         destination.AddNewAssetHost(AssetHost.FromLegacy(legacyDestOnly, destination.Platform), dstLayer);
 
         ArchiveComparisonResult diff = ArchiveComparer.CompareArchives(source, destination);
@@ -483,9 +483,116 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         Assert.True(delta.ContainsAsset(0x01000002u));
         Assert.True(delta.GetHost(0x01000002u).IsEvilHopBacked);
         Assert.True(delta.ContainsAsset(0x01000003u)); // tombstone
+        AssetHost tombstoneHost = delta.GetHost(0x01000003u);
+        Assert.False(tombstoneHost.IsEvilHopBacked);
+        Assert.IsType<AssetGeneric>(tombstoneHost.LegacyAsset);
+        Assert.Empty(tombstoneHost.ToAssetRecord(delta.Game, delta.Platform).Data);
         Assert.True(delta.ContainsAsset(0x01000004u));
         Assert.True(delta.GetHost(0x01000004u).IsEvilHopBacked);
         Assert.True(delta.ContainsAsset(legacyDestOnly.assetID));
+    }
+
+    [Fact]
+    public void ArchiveComparer_CreateDeltaArchive_ClonesDestinationHostsAndPreservesEmptyTombstones()
+    {
+        var source = CreateArchive();
+        var destination = CreateArchive();
+        int srcLayer = source.AddLayer();
+        int dstLayer = destination.AddLayer();
+
+        var srcOnlyCounter = new CounterAsset { Id = new AssetId(0x09000001), Name = "SRC_ONLY_CNTR", InitialValue = 2 };
+        var srcOnlyTask = new TaskBoxDynamicAsset { Id = new AssetId(0x09000002), Name = "SRC_ONLY_TASK" };
+        srcOnlyTask.Physical.Version = 2;
+
+        var modifiedSrcCounter = new CounterAsset { Id = new AssetId(0x09000003), Name = "MOD_CNTR", InitialValue = 1 };
+        var modifiedDstCounter = new CounterAsset { Id = new AssetId(0x09000003), Name = "MOD_CNTR", InitialValue = 5 };
+
+        var destOnlyCounter = new CounterAsset { Id = new AssetId(0x09000004), Name = "DST_ONLY_CNTR", InitialValue = 3 };
+        var destOnlyLegacy = new AssetGeneric("DST_ONLY_RAW", AssetType.RawImage, [1, 2, 3, 4]) { assetID = 0x09000005u };
+        destOnlyLegacy.SetGame(GameVersion.BFBB);
+
+        source.AddNewAssetHost(AssetHost.FromEvilHop(srcOnlyCounter, GameVersion.BFBB, Platform.GameCube), srcLayer);
+        source.AddNewAssetHost(AssetHost.FromEvilHop(srcOnlyTask, GameVersion.BFBB, Platform.GameCube), srcLayer);
+        source.AddNewAssetHost(AssetHost.FromEvilHop(modifiedSrcCounter, GameVersion.BFBB, Platform.GameCube), srcLayer);
+
+        destination.AddNewAssetHost(AssetHost.FromEvilHop(modifiedDstCounter, GameVersion.BFBB, Platform.GameCube), dstLayer);
+        destination.AddNewAssetHost(AssetHost.FromEvilHop(destOnlyCounter, GameVersion.BFBB, Platform.GameCube), dstLayer);
+        destination.AddNewAssetHost(AssetHost.FromLegacy(destOnlyLegacy, destination.Platform), dstLayer);
+
+        Archive delta = ArchiveComparer.CreateDeltaArchive(source, destination);
+
+        // 1. Source-only tombstones remain 0-byte AssetGeneric hosts for opted-in AssetType and DynamicKind.
+        foreach (uint removedId in new[] { 0x09000001u, 0x09000002u })
+        {
+            AssetHost tombstone = delta.GetHost(removedId);
+            Assert.False(tombstone.IsEvilHopBacked);
+            Assert.IsType<AssetGeneric>(tombstone.LegacyAsset);
+            Assert.Empty(tombstone.ToAssetRecord(delta.Game, delta.Platform).Data);
+        }
+
+        // 2. Modified and destination-only EvilHop hosts are cloned and isolated from destination mutations.
+        AssetHost dstModHost = destination.GetHost(0x09000003u);
+        AssetHost deltaModHost = delta.GetHost(0x09000003u);
+        Assert.NotSame(dstModHost, deltaModHost);
+        Assert.NotSame(dstModHost.EvilHopAsset, deltaModHost.EvilHopAsset);
+        Assert.IsType<CounterAsset>(deltaModHost.EvilHopAsset).InitialValue = 42;
+        Assert.Equal((short)5, Assert.IsType<CounterAsset>(dstModHost.EvilHopAsset).InitialValue);
+
+        AssetHost dstOnlyHost = destination.GetHost(0x09000004u);
+        AssetHost deltaOnlyHost = delta.GetHost(0x09000004u);
+        Assert.NotSame(dstOnlyHost, deltaOnlyHost);
+        Assert.NotSame(dstOnlyHost.EvilHopAsset, deltaOnlyHost.EvilHopAsset);
+        Assert.IsType<CounterAsset>(deltaOnlyHost.EvilHopAsset).InitialValue = 99;
+        Assert.Equal((short)3, Assert.IsType<CounterAsset>(dstOnlyHost.EvilHopAsset).InitialValue);
+
+        // 3. Legacy-backed destination hosts are cloned and isolated from destination mutations.
+        AssetHost dstLegacyHost = destination.GetHost(0x09000005u);
+        AssetHost deltaLegacyHost = delta.GetHost(0x09000005u);
+        Assert.NotSame(dstLegacyHost, deltaLegacyHost);
+        Assert.NotSame(dstLegacyHost.LegacyAsset, deltaLegacyHost.LegacyAsset);
+        Assert.IsType<AssetGeneric>(deltaLegacyHost.LegacyAsset).Data = [9, 8, 7];
+        Assert.Equal([1, 2, 3, 4], Assert.IsType<AssetGeneric>(dstLegacyHost.LegacyAsset).Data);
+    }
+
+    [Fact]
+    public void ArchiveTransformer_ImportHip_PreservesZeroByteOptInRecords()
+    {
+        var source = CreateArchive();
+        int srcLayer = source.AddLayer();
+        var emptyRecord = new AssetRecord("IMPORT_ZERO_CNTR", AssetType.Counter, AssetFlags.SourceVirtual, [], GameVersion.BFBB, Platform.GameCube);
+        source.AddNewAssetHost(emptyRecord, srcLayer);
+
+        string importPath = Path.Combine(tempRoot, "import_zero_optin.hip");
+        source.Save(importPath);
+
+        var target = CreateArchive();
+        target.AddLayer();
+
+        var importedIds = target.Transformer.ImportHip(importPath, forceOverwrite: true).ToList();
+        Assert.Contains(emptyRecord.AssetID, importedIds);
+
+        AssetHost importedHost = target.GetHost(emptyRecord.AssetID);
+        Assert.False(importedHost.IsEvilHopBacked);
+        Assert.IsType<AssetGeneric>(importedHost.LegacyAsset);
+        Assert.Empty(importedHost.ToAssetRecord(target.Game, target.Platform).Data);
+    }
+
+    [Fact]
+    public void Archive_SetAssetData_WithEmptyBytes_PreservesZeroByteAssetGenericHost()
+    {
+        var archive = CreateArchive();
+        int layer = archive.AddLayer();
+
+        var counter = new CounterAsset { Id = new AssetId(0x0A000001), Name = "SET_EMPTY_CNTR", InitialValue = 4 };
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(counter, GameVersion.BFBB, Platform.GameCube), layer);
+        Assert.True(archive.GetHost(0x0A000001u).IsEvilHopBacked);
+
+        archive.SetAssetData(0x0A000001u, [], GameVersion.BFBB, Platform.GameCube);
+
+        AssetHost updatedHost = archive.GetHost(0x0A000001u);
+        Assert.False(updatedHost.IsEvilHopBacked);
+        Assert.IsType<AssetGeneric>(updatedHost.LegacyAsset);
+        Assert.Empty(updatedHost.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data);
     }
 
     [Fact]
