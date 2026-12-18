@@ -107,12 +107,13 @@ internal static class WinFormsAsyncProgress
         Control owner,
         AsyncOperationRunner sharedRunner = null,
         Action<bool> setEnabled = null,
-        Func<bool> isExternalBusy = null)
+        Func<bool> isExternalBusy = null,
+        IProgressDialogFactory dialogFactory = null)
     {
         ArgumentNullException.ThrowIfNull(owner);
         return new AsyncProgressCoordinator(
             host: new WinFormsProgressHost(owner, setEnabled),
-            dialogFactory: new WinFormsProgressDialogFactory(owner),
+            dialogFactory: dialogFactory ?? new WinFormsProgressDialogFactory(owner),
             sharedRunner: sharedRunner,
             isExternalBusy: isExternalBusy);
     }

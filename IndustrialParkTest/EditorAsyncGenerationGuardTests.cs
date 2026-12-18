@@ -25,6 +25,12 @@ namespace IndustrialParkTest;
 [Collection("Asset reference display")]
 public sealed class EditorAsyncGenerationGuardTests
 {
+    private sealed class HeadlessNoOpProgressDialogFactory : IProgressDialogFactory
+    {
+        public static readonly HeadlessNoOpProgressDialogFactory Instance = new();
+        public IProgressDialog Create(string title, bool cancellable) => null;
+    }
+
     private sealed class GuardedTestEditor : InternalEditor
     {
         public readonly AsyncOperationRunner Runner = new();
@@ -462,34 +468,41 @@ public sealed class EditorAsyncGenerationGuardTests
             initialJspInfo.PropertyChanged += _ => jspChangedCount++;
             replacementJspInfo.PropertyChanged += _ => jspChangedCount++;
 
-            using (var jspEditor = new InternalAssetEditor(initialJspInfo, archiveEditor))
+            using (var jspEditor = new InternalAssetEditor(initialJspInfo, archiveEditor, HeadlessNoOpProgressDialogFactory.Instance))
             {
                 jspEditor.Show();
 
-                using var started = new ManualResetEventSlim(false);
-                using var release = new ManualResetEventSlim(false);
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 Exception reportedError = null;
 
-                var staleSuccessTask = jspEditor.RunGenerateJspInfoAsync(
-                    initialJspInfo,
-                    async (_, _) =>
-                    {
-                        started.Set();
-                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
-                        return new JspInfoBuildResult(0x0014FFFF, null, null, null, null);
-                    },
-                    ex => reportedError = ex);
+                try
+                {
+                    var staleSuccessTask = jspEditor.RunGenerateJspInfoAsync(
+                        initialJspInfo,
+                        async (_, _) =>
+                        {
+                            started.TrySetResult();
+                            await release.Task.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+                            return new JspInfoBuildResult(0x0014FFFF, null, null, null, null);
+                        },
+                        ex => reportedError = ex);
 
-                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
-                jspEditor.SetAsset(replacementJspInfo);
-                release.Set();
+                    WaitWithDoEvents(started.Task, TimeSpan.FromSeconds(10));
+                    jspEditor.SetAsset(replacementJspInfo);
+                    release.TrySetResult();
 
-                AsyncProgressResult<JspInfoBuildResult> result = WaitWithDoEvents(staleSuccessTask, TimeSpan.FromSeconds(5));
-                Assert.True(result.Succeeded);
-                Assert.Null(reportedError);
-                Assert.Equal(1, initialJspInfo.renderWareVersion);
-                Assert.Equal(2, replacementJspInfo.renderWareVersion);
-                Assert.Equal(0, jspChangedCount);
+                    AsyncProgressResult<JspInfoBuildResult> result = WaitWithDoEvents(staleSuccessTask, TimeSpan.FromSeconds(10));
+                    Assert.True(result.Succeeded);
+                    Assert.Null(reportedError);
+                    Assert.Equal(1, initialJspInfo.renderWareVersion);
+                    Assert.Equal(2, replacementJspInfo.renderWareVersion);
+                    Assert.Equal(0, jspChangedCount);
+                }
+                finally
+                {
+                    release.TrySetResult();
+                }
             }
 
             // 2. SetupForWire Import & Export: stale import rejected; post-dialog export captures replacement host.
@@ -511,39 +524,46 @@ public sealed class EditorAsyncGenerationGuardTests
             wire1.AssetPropertyChanged += _ => wireChangedCount++;
             wire2.AssetPropertyChanged += _ => wireChangedCount++;
 
-            using (var wireEditor = new InternalAssetEditor(wire1, archiveEditor))
+            using (var wireEditor = new InternalAssetEditor(wire1, archiveEditor, HeadlessNoOpProgressDialogFactory.Instance))
             {
                 wireEditor.Show();
 
                 // 2a. Stale wireframe import after SetAsset must not mutate wire1 or wire2.
-                using (var started = new ManualResetEventSlim(false))
-                using (var release = new ManualResetEventSlim(false))
                 {
-                    AssetHost capturedInitialHost = wireEditor.GetAssetHost();
-                    Exception reportedError = null;
-                    var importTask = wireEditor.RunWireframeImportAsync(
-                        capturedInitialHost,
-                        "mesh.obj",
-                        async (_, _) =>
-                        {
-                            started.Set();
-                            await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
-                            return new ParsedWireframeObj(
-                                [new Vector3(99f, 99f, 99f), new Vector3(100f, 100f, 100f), new Vector3(101f, 101f, 101f)],
-                                [new WireframeEdge(0, 1)]);
-                        },
-                        ex => reportedError = ex);
+                    var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    try
+                    {
+                        AssetHost capturedInitialHost = wireEditor.GetAssetHost();
+                        Exception reportedError = null;
+                        var importTask = wireEditor.RunWireframeImportAsync(
+                            capturedInitialHost,
+                            "mesh.obj",
+                            async (_, _) =>
+                            {
+                                started.TrySetResult();
+                                await release.Task.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+                                return new ParsedWireframeObj(
+                                    [new Vector3(99f, 99f, 99f), new Vector3(100f, 100f, 100f), new Vector3(101f, 101f, 101f)],
+                                    [new WireframeEdge(0, 1)]);
+                            },
+                            ex => reportedError = ex);
 
-                    Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
-                    wireEditor.SetAsset(wire2);
-                    release.Set();
+                        WaitWithDoEvents(started.Task, TimeSpan.FromSeconds(10));
+                        wireEditor.SetAsset(wire2);
+                        release.TrySetResult();
 
-                    AsyncProgressResult<ParsedWireframeObj> importResult = WaitWithDoEvents(importTask, TimeSpan.FromSeconds(5));
-                    Assert.True(importResult.Succeeded);
-                    Assert.Null(reportedError);
-                    Assert.Single(wire1Asset.Vertices);
-                    Assert.Equal(2, wire2Asset.Vertices.Count);
-                    Assert.Equal(0, wireChangedCount);
+                        AsyncProgressResult<ParsedWireframeObj> importResult = WaitWithDoEvents(importTask, TimeSpan.FromSeconds(10));
+                        Assert.True(importResult.Succeeded);
+                        Assert.Null(reportedError);
+                        Assert.Single(wire1Asset.Vertices);
+                        Assert.Equal(2, wire2Asset.Vertices.Count);
+                        Assert.Equal(0, wireChangedCount);
+                    }
+                    finally
+                    {
+                        release.TrySetResult();
+                    }
                 }
 
                 // 2b. SetupForWire Export: SetAssetHost during save dialog -> snapshot captures post-dialog replacement host (wire3).
@@ -563,7 +583,7 @@ public sealed class EditorAsyncGenerationGuardTests
                     },
                     ex => exportError = ex);
 
-                AsyncProgressResult<bool> exportResult = WaitWithDoEvents(exportTask, TimeSpan.FromSeconds(5));
+                AsyncProgressResult<bool> exportResult = WaitWithDoEvents(exportTask, TimeSpan.FromSeconds(10));
                 Assert.True(exportResult.Succeeded);
                 Assert.Null(exportError);
                 Assert.NotNull(capturedSnapshot);
@@ -571,27 +591,34 @@ public sealed class EditorAsyncGenerationGuardTests
                 Assert.Equal(new Vector3(7f, 8f, 9f), exportedVertex);
 
                 // 2c. Stale export error after SetAssetHost is suppressed.
-                using (var started = new ManualResetEventSlim(false))
-                using (var release = new ManualResetEventSlim(false))
                 {
-                    Exception staleExportError = null;
-                    var failingExportTask = wireEditor.RunWireframeExportAsync(
-                        _ => "failing_export.obj",
-                        async (_, _, _) =>
-                        {
-                            started.Set();
-                            await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
-                            throw new IOException("stale export error");
-                        },
-                        ex => staleExportError = ex);
+                    var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    try
+                    {
+                        Exception staleExportError = null;
+                        var failingExportTask = wireEditor.RunWireframeExportAsync(
+                            _ => "failing_export.obj",
+                            async (_, _, _) =>
+                            {
+                                started.TrySetResult();
+                                await release.Task.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+                                throw new IOException("stale export error");
+                            },
+                            ex => staleExportError = ex);
 
-                    Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
-                    wireEditor.SetAsset(wire2);
-                    release.Set();
+                        WaitWithDoEvents(started.Task, TimeSpan.FromSeconds(10));
+                        wireEditor.SetAsset(wire2);
+                        release.TrySetResult();
 
-                    AsyncProgressResult<bool> failingResult = WaitWithDoEvents(failingExportTask, TimeSpan.FromSeconds(5));
-                    Assert.NotNull(failingResult.Error);
-                    Assert.Null(staleExportError);
+                        AsyncProgressResult<bool> failingResult = WaitWithDoEvents(failingExportTask, TimeSpan.FromSeconds(10));
+                        Assert.NotNull(failingResult.Error);
+                        Assert.Null(staleExportError);
+                    }
+                    finally
+                    {
+                        release.TrySetResult();
+                    }
                 }
             }
         });
@@ -1186,6 +1213,10 @@ public sealed class EditorAsyncGenerationGuardTests
         {
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException, threadScope: true);
 
+            var previousSyncContext = SynchronizationContext.Current;
+            using var winFormsSyncContext = new WindowsFormsSynchronizationContext();
+            SynchronizationContext.SetSynchronizationContext(winFormsSyncContext);
+
             var previousArchiveManager = Program.ArchiveManager;
             var previousNameRepository = Program.NameRepository;
             var previousUndoBuffer = Program.UndoBuffer;
@@ -1208,6 +1239,7 @@ public sealed class EditorAsyncGenerationGuardTests
                 Program.NameRepository = previousNameRepository;
                 Program.UndoBuffer = previousUndoBuffer;
                 Program.Renderer = previousRenderer;
+                SynchronizationContext.SetSynchronizationContext(previousSyncContext);
             }
         });
         thread.IsBackground = true;

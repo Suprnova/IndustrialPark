@@ -19,14 +19,24 @@ public partial class InternalAssetEditor : InternalEditor
     private readonly AsyncProgressCoordinator progressCoordinator;
 
     public InternalAssetEditor(Asset asset, ArchiveEditor archive)
-        : this(ResolveAssetHost(asset, archive), archive)
+        : this(ResolveAssetHost(asset, archive), archive, progressDialogFactory: null)
     {
     }
 
-    public InternalAssetEditor(AssetHost assetHost, ArchiveEditor archive) : base(assetHost, archive)
+    public InternalAssetEditor(AssetHost assetHost, ArchiveEditor archive)
+        : this(assetHost, archive, progressDialogFactory: null)
+    {
+    }
+
+    internal InternalAssetEditor(Asset asset, ArchiveEditor archive, IProgressDialogFactory progressDialogFactory)
+        : this(ResolveAssetHost(asset, archive), archive, progressDialogFactory)
+    {
+    }
+
+    internal InternalAssetEditor(AssetHost assetHost, ArchiveEditor archive, IProgressDialogFactory progressDialogFactory) : base(assetHost, archive)
     {
         InitializeComponent();
-        progressCoordinator = Lifecycle.Track(WinFormsAsyncProgress.CreateCoordinator(this, operationRunner));
+        progressCoordinator = Lifecycle.Track(WinFormsAsyncProgress.CreateCoordinator(this, operationRunner, dialogFactory: progressDialogFactory));
         Lifecycle.Track(operationRunner);
 
         SetAsset(assetHost);

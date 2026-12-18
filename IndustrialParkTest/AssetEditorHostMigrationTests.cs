@@ -28,6 +28,7 @@ using NumVector3 = System.Numerics.Vector3;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public sealed class AssetEditorHostMigrationTests
 {
     private static Archive CreateArchive(
