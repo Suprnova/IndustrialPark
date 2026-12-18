@@ -67,8 +67,8 @@ internal sealed class PositionGizmoPlacementStrategy(PositionGizmo[] positionGiz
 
     public bool IsCacheValid(GizmoSelectionState selection)
     {
-        var movableTargets = selection.SelectedMovableTargets;
-        int count = movableTargets.Count;
+        var targets = selection.SelectedTargets;
+        int count = targets.Count;
 
         if (count == 0)
             return hasEmptyCache;
@@ -78,7 +78,7 @@ internal sealed class PositionGizmoPlacementStrategy(PositionGizmo[] positionGiz
             if (!hasSingleCache)
                 return false;
 
-            var target = movableTargets[0];
+            var target = targets[0];
             if (!ReferenceEquals(target, singleCache.Target))
                 return false;
 
@@ -93,7 +93,7 @@ internal sealed class PositionGizmoPlacementStrategy(PositionGizmo[] positionGiz
 
         for (int i = 0; i < count; i++)
         {
-            var target = movableTargets[i];
+            var target = targets[i];
             var cached = multiSnapshots[i];
 
             if (!ReferenceEquals(target, cached.Target) ||
@@ -136,8 +136,8 @@ internal sealed class PositionGizmoPlacementStrategy(PositionGizmo[] positionGiz
     {
         ResetCache();
 
-        var movableTargets = selection.SelectedMovableTargets;
-        int count = movableTargets.Count;
+        var targets = selection.SelectedTargets;
+        int count = targets.Count;
 
         if (count == 0)
         {
@@ -147,7 +147,7 @@ internal sealed class PositionGizmoPlacementStrategy(PositionGizmo[] positionGiz
 
         if (count == 1)
         {
-            var target = movableTargets[0];
+            var target = targets[0];
             var movabilityKey = target.GetMovabilityCacheKey();
             bool canMove = target.CanMove;
             Vector3 gizmoPosition = canMove ? target.Position : Vector3.Zero;
@@ -168,7 +168,7 @@ internal sealed class PositionGizmoPlacementStrategy(PositionGizmo[] positionGiz
 
         for (int i = 0; i < count; i++)
         {
-            var target = movableTargets[i];
+            var target = targets[i];
             var movabilityKey = target.GetMovabilityCacheKey();
             bool canMove = target.CanMove;
 
@@ -481,8 +481,8 @@ internal sealed class PositionLocalGizmoPlacementStrategy(
         if (!hasCache)
             return false;
 
-        var movableTargets = selection.SelectedMovableTargets;
-        int count = movableTargets.Count;
+        var targets = selection.SelectedTargets;
+        int count = targets.Count;
 
         if (count == 0)
             return cache.Target == null && multiMovabilityKeys.Count == 0;
@@ -492,7 +492,7 @@ internal sealed class PositionLocalGizmoPlacementStrategy(
             if (multiMovabilityKeys.Count != 0)
                 return false;
 
-            var target = movableTargets[0];
+            var target = targets[0];
             if (target.GetMovabilityCacheKey() != cache.SingleMovabilityKey)
                 return false;
 
@@ -509,7 +509,7 @@ internal sealed class PositionLocalGizmoPlacementStrategy(
 
             for (int i = 0; i < count; i++)
             {
-                if (movableTargets[i].GetMovabilityCacheKey() != multiMovabilityKeys[i])
+                if (targets[i].GetMovabilityCacheKey() != multiMovabilityKeys[i])
                     return false;
             }
 
@@ -542,15 +542,15 @@ internal sealed class PositionLocalGizmoPlacementStrategy(
     {
         multiMovabilityKeys.Clear();
 
-        var movableTargets = selection.SelectedMovableTargets;
-        int count = movableTargets.Count;
+        var targets = selection.SelectedTargets;
+        int count = targets.Count;
 
         IAssetTransformAdapter target = null;
         TransformMovabilityCacheKey singleKey = default;
 
         if (count == 1)
         {
-            var candidate = movableTargets[0];
+            var candidate = targets[0];
             singleKey = candidate.GetMovabilityCacheKey();
             if (!candidate.CanMove)
             {
@@ -566,7 +566,7 @@ internal sealed class PositionLocalGizmoPlacementStrategy(
             int movableCount = 0;
             for (int i = 0; i < count; i++)
             {
-                var candidate = movableTargets[i];
+                var candidate = targets[i];
                 multiMovabilityKeys.Add(candidate.GetMovabilityCacheKey());
                 if (!candidate.CanMove)
                     continue;

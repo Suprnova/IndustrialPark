@@ -86,17 +86,23 @@ internal sealed class GizmoSelectionState
 
             adapter.RefreshAttachmentState();
             selectedTargets.Add(adapter);
+            AddTargetToCapabilityBuckets(adapter);
+        }
+    }
 
-            if (adapter.CanMove)
-                selectedMovableTargets.Add(adapter);
-            if (adapter.CanRotate)
-                selectedRotatableTargets.Add(adapter);
-            if (adapter.CanScale)
-                selectedScalableTargets.Add(adapter);
-            if (adapter.IsCamera)
-                selectedCameraTargets.Add(adapter);
-            if (adapter.HasBoxBounds)
-                selectedBoxBoundTargets.Add(adapter);
+    public void RefreshTargetCapabilities()
+    {
+        selectedMovableTargets.Clear();
+        selectedRotatableTargets.Clear();
+        selectedScalableTargets.Clear();
+        selectedCameraTargets.Clear();
+        selectedBoxBoundTargets.Clear();
+
+        for (int i = 0; i < selectedTargets.Count; i++)
+        {
+            var adapter = selectedTargets[i];
+            adapter.RefreshAttachmentState();
+            AddTargetToCapabilityBuckets(adapter);
         }
     }
 
@@ -104,6 +110,20 @@ internal sealed class GizmoSelectionState
     {
         for (int i = 0; i < selectedTargets.Count; i++)
             selectedTargets[i].RefreshAttachmentState();
+    }
+
+    private void AddTargetToCapabilityBuckets(IAssetTransformAdapter adapter)
+    {
+        if (adapter.CanMove)
+            selectedMovableTargets.Add(adapter);
+        if (adapter.CanRotate)
+            selectedRotatableTargets.Add(adapter);
+        if (adapter.CanScale)
+            selectedScalableTargets.Add(adapter);
+        if (adapter.IsCamera)
+            selectedCameraTargets.Add(adapter);
+        if (adapter.HasBoxBounds)
+            selectedBoxBoundTargets.Add(adapter);
     }
 
     private void ClearLegacyProjectionCaches()

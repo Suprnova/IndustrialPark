@@ -73,22 +73,22 @@ public sealed class GizmoDragSession
         switch (mode)
         {
             case GizmoMode.Position:
-                SaveOriginalPositions(placement.SelectedMovableTargets);
-                SaveOriginalBoxBounds(placement.SelectedBoxBoundTargets);
+                SaveOriginalPositions(placement.SelectedTargets);
+                SaveOriginalBoxBounds(placement.SelectedTargets);
                 break;
             case GizmoMode.Rotation:
-                SaveOriginalRotations(placement.SelectedRotatableTargets);
-                SaveOriginalCameraOrientations(placement.SelectedCameraTargets);
+                SaveOriginalRotations(placement.SelectedTargets);
+                SaveOriginalCameraOrientations(placement.SelectedTargets);
                 break;
             case GizmoMode.Scale:
-                SaveOriginalBoxBounds(placement.SelectedBoxBoundTargets);
-                SaveOriginalScales(placement.SelectedScalableTargets);
+                SaveOriginalBoxBounds(placement.SelectedTargets);
+                SaveOriginalScales(placement.SelectedTargets);
                 break;
             case GizmoMode.PositionLocal:
                 if (gizmo is BoxTrigPositionGizmo)
-                    SaveOriginalBoxBounds(placement.SelectedBoxBoundTargets);
+                    SaveOriginalBoxBounds(placement.SelectedTargets);
                 else
-                    SaveOriginalPositions(placement.SelectedMovableTargets);
+                    SaveOriginalPositions(placement.SelectedTargets);
                 break;
             default:
                 return;
@@ -260,13 +260,13 @@ public sealed class GizmoDragSession
         }
     }
 
-    private void SaveOriginalRotations(IReadOnlyList<IAssetTransformAdapter> rotatableTargets)
+    private void SaveOriginalRotations(IReadOnlyList<IAssetTransformAdapter> targets)
     {
         currentlyRotating.Clear();
-        for (int i = 0; i < rotatableTargets.Count; i++)
+        for (int i = 0; i < targets.Count; i++)
         {
-            var target = rotatableTargets[i];
-            if (target.Host == null)
+            var target = targets[i];
+            if (!target.CanRotate || target.Host == null)
                 continue;
             currentlyRotating.Add(target);
             Vector3 euler = target.RotationEulerDegrees;
@@ -303,13 +303,13 @@ public sealed class GizmoDragSession
         }
     }
 
-    private void SaveOriginalCameraOrientations(IReadOnlyList<IAssetTransformAdapter> cameraTargets)
+    private void SaveOriginalCameraOrientations(IReadOnlyList<IAssetTransformAdapter> targets)
     {
         currentlyRotatingCameras.Clear();
-        for (int i = 0; i < cameraTargets.Count; i++)
+        for (int i = 0; i < targets.Count; i++)
         {
-            var cam = cameraTargets[i];
-            if (cam.Host == null)
+            var cam = targets[i];
+            if (!cam.IsCamera || cam.Host == null)
                 continue;
             currentlyRotatingCameras.Add(cam);
             originalCameraOrientations[cam.Host] = cam.GetCameraOrientation();
