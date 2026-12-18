@@ -9,6 +9,15 @@ public class OwnerFocusForm : Form
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
+    protected virtual bool HideOnUserClose => false;
+
+    internal static bool ShouldHideOnClose(CloseReason closeReason, bool hideOnUserClose) =>
+        hideOnUserClose && closeReason == CloseReason.UserClosing;
+
+    protected virtual void OnHidingOnClose()
+    {
+    }
+
     protected override void SetVisibleCore(bool value)
     {
         if (!value && Visible)
@@ -19,6 +28,13 @@ public class OwnerFocusForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (ShouldHideOnClose(e.CloseReason, HideOnUserClose))
+        {
+            e.Cancel = true;
+            OnHidingOnClose();
+            Hide();
+        }
+
         base.OnFormClosing(e);
         if (!e.Cancel && e.CloseReason == CloseReason.UserClosing)
             ActivateOwnerIfForeground();

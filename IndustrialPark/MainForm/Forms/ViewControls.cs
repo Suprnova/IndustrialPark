@@ -71,18 +71,7 @@ namespace IndustrialPark
             }
         }
 
-        protected override void OnFormClosing(FormClosingEventArgs e)
-        {
-            if (e.CloseReason == CloseReason.WindowsShutDown || e.CloseReason == CloseReason.FormOwnerClosing)
-            {
-                base.OnFormClosing(e);
-                return;
-            }
-
-            e.Cancel = true;
-            Hide();
-            base.OnFormClosing(e);
-        }
+        protected override bool HideOnUserClose => true;
 
         private readonly BindingSource shortcutBindingSource = new();
         private readonly Dictionary<MainForm.KeyBinding, string> _formattedBindingCache = new();

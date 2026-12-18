@@ -11,6 +11,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Security;
 using System.Threading;
 using System.Windows.Forms;
@@ -919,6 +920,259 @@ public class MainFormHardeningTests
             tabControl.Dispose();
             mainForm.CloseTab(editor);
         });
+    }
+
+    [Theory]
+    [InlineData(CloseReason.UserClosing, true, true)]
+    [InlineData(CloseReason.UserClosing, false, false)]
+    [InlineData(CloseReason.ApplicationExitCall, true, false)]
+    [InlineData(CloseReason.TaskManagerClosing, true, false)]
+    [InlineData(CloseReason.WindowsShutDown, true, false)]
+    [InlineData(CloseReason.FormOwnerClosing, true, false)]
+    [InlineData(CloseReason.MdiFormClosing, true, false)]
+    [InlineData(CloseReason.None, true, false)]
+    public void OwnerFocusForm_ShouldHideOnClose_OnlyHidesOnUserClosingWhenEnabled(
+        CloseReason closeReason,
+        bool hideOnUserClose,
+        bool expected)
+    {
+        Assert.Equal(expected, OwnerFocusForm.ShouldHideOnClose(closeReason, hideOnUserClose));
+    }
+
+    [Fact]
+    public void ModelessDialogs_UseOwnerFocusFormCentralizedOnFormClosingPolicy()
+    {
+        Type[] migratedDialogs =
+        [
+            typeof(UserTemplateManager),
+            typeof(AssetIDGenerator),
+            typeof(ScrollableMessageBox),
+            typeof(ViewConfig),
+            typeof(AboutBox),
+            typeof(ConnectMarkers),
+            typeof(ViewControls),
+        ];
+
+        foreach (Type dialogType in migratedDialogs)
+        {
+            MethodInfo onFormClosing = dialogType.GetMethod("OnFormClosing", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(onFormClosing);
+            Assert.Equal(typeof(OwnerFocusForm), onFormClosing.DeclaringType);
+        }
+
+        var defaultForm = (OwnerFocusForm)RuntimeHelpers.GetUninitializedObject(typeof(OwnerFocusForm));
+        PropertyInfo hideProp = typeof(OwnerFocusForm).GetProperty("HideOnUserClose", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Assert.False((bool)hideProp.GetValue(defaultForm)!);
+    }
+
+    [Fact]
+    public void UserTemplateManager_TryCopyTemplateText_HandlesSuccessInvalidInputAndClipboardExceptions()
+    {
+        string copied = null;
+        Assert.True(UserTemplateManager.TryCopyTemplateText("{\"template\":1}", text => copied = text, out string error));
+        Assert.Equal("{\"template\":1}", copied);
+        Assert.Null(error);
+
+        Assert.False(UserTemplateManager.TryCopyTemplateText(null, _ => throw new InvalidOperationException("Should not run"), out error));
+        Assert.Null(error);
+        Assert.False(UserTemplateManager.TryCopyTemplateText(string.Empty, _ => throw new InvalidOperationException("Should not run"), out error));
+        Assert.Null(error);
+        Assert.False(UserTemplateManager.TryCopyTemplateText("text", null, out error));
+        Assert.Null(error);
+
+        Assert.False(UserTemplateManager.TryCopyTemplateText(
+            "text",
+            _ => throw new ExternalException("Clipboard locked"),
+            out error));
+        Assert.Equal("Clipboard locked", error);
+
+        Assert.False(UserTemplateManager.TryCopyTemplateText(
+            "text",
+            _ => throw new ThreadStateException("STA required"),
+            out error));
+        Assert.Equal("STA required", error);
+    }
+
+    [Fact]
+    public void MainForm_TryExtractDroppedFiles_HandlesNullInvalidPayloadExceptionsAndValidFiles()
+    {
+        Assert.False(MainForm.TryExtractDroppedFiles(null, out string[] files));
+        Assert.Null(files);
+
+        Assert.False(MainForm.TryExtractDroppedFiles(new StubDataObject(fileDropPresent: false, fileDropData: new[] { "a.hip" }), out files));
+        Assert.Null(files);
+
+        Assert.False(MainForm.TryExtractDroppedFiles(new StubDataObject(fileDropPresent: true, fileDropData: null), out files));
+        Assert.Null(files);
+
+        Assert.False(MainForm.TryExtractDroppedFiles(new StubDataObject(fileDropPresent: true, fileDropData: "not-an-array"), out files));
+        Assert.Null(files);
+
+        Assert.False(MainForm.TryExtractDroppedFiles(new StubDataObject(fileDropPresent: true, fileDropData: Array.Empty<string>()), out files));
+        Assert.Null(files);
+
+        Assert.False(MainForm.TryExtractDroppedFiles(new StubDataObject(throwOnPresent: new ExternalException("OLE error")), out files));
+        Assert.Null(files);
+
+        Assert.False(MainForm.TryExtractDroppedFiles(new StubDataObject(fileDropPresent: true, throwOnGetData: new ExternalException("Clipboard format error")), out files));
+        Assert.Null(files);
+
+        string[] expected = [@"C:\levels\hb01.hip", @"C:\levels\hb01.hop"];
+        Assert.True(MainForm.TryExtractDroppedFiles(new StubDataObject(fileDropPresent: true, fileDropData: expected), out files));
+        Assert.Same(expected, files);
+    }
+
+    [Fact]
+    public void MainForm_CleanupMainFormSubscriptionsAndWindows_DisposesToolbarAssetTypeChooserIdempotently()
+    {
+        RunOnSta(() =>
+        {
+            var mainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+            using var dropDownButton = new ToolStripDropDownButton("Types");
+            SetPrivateField(mainForm, "toolStripDropDownButtonShowTypes", dropDownButton);
+
+            MethodInfo setupChooser = typeof(MainForm).GetMethod("SetupToolbarAssetTypeChooser", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            setupChooser.Invoke(mainForm, null);
+
+            var dropDown = GetPrivateField<ToolStripDropDown>(mainForm, "toolbarAssetTypeDropDown");
+            var host = GetPrivateField<ToolStripControlHost>(mainForm, "toolbarAssetTypeListHost");
+            var list = GetPrivateField<CheckedListBox>(mainForm, "toolbarAssetTypeList");
+            var countLabel = GetPrivateField<ToolStripLabel>(mainForm, "toolbarAssetTypeCountLabel");
+
+            Assert.NotNull(dropDown);
+            Assert.NotNull(host);
+            Assert.NotNull(list);
+            Assert.NotNull(countLabel);
+            Assert.Same(dropDown, dropDownButton.DropDown);
+
+            mainForm.CleanupMainFormSubscriptionsAndWindows();
+
+            Assert.True(dropDown.IsDisposed);
+            Assert.True(host.IsDisposed);
+            Assert.True(list.IsDisposed);
+            Assert.True(countLabel.IsDisposed);
+            Assert.Null(dropDown.OwnerItem);
+            Assert.Null(GetPrivateField<ToolStripDropDown>(mainForm, "toolbarAssetTypeDropDown"));
+            Assert.Null(GetPrivateField<ToolStripControlHost>(mainForm, "toolbarAssetTypeListHost"));
+            Assert.Null(GetPrivateField<CheckedListBox>(mainForm, "toolbarAssetTypeList"));
+            Assert.Null(GetPrivateField<ToolStripLabel>(mainForm, "toolbarAssetTypeCountLabel"));
+
+            // Second cleanup call must be idempotent.
+            mainForm.CleanupMainFormSubscriptionsAndWindows();
+        });
+    }
+
+    [Fact]
+    public void MainForm_GetShowAboutOnStartup_ReturnsFalseWhenAboutBoxIsNullOrDisposed()
+    {
+        Assert.False(MainForm.GetShowAboutOnStartup(null));
+
+        var previousAboutBox = Program.AboutBox;
+        try
+        {
+            var mainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+            var target = mainForm.CreateSettingsWorkspaceTarget();
+
+            Program.AboutBox = null;
+            Assert.False(target.ShowAboutOnStartup);
+
+            RunOnSta(() =>
+            {
+                using var aboutBox = new AboutBox();
+                Program.AboutBox = aboutBox;
+                var checkBox = GetPrivateField<CheckBox>(aboutBox, "checkShowOnStartup");
+                checkBox.Checked = true;
+                Assert.True(MainForm.GetShowAboutOnStartup(aboutBox));
+                Assert.True(target.ShowAboutOnStartup);
+
+                checkBox.Checked = false;
+                Assert.False(MainForm.GetShowAboutOnStartup(aboutBox));
+                Assert.False(target.ShowAboutOnStartup);
+
+                checkBox.Checked = true;
+                aboutBox.Dispose();
+                Assert.False(MainForm.GetShowAboutOnStartup(aboutBox));
+                Assert.False(target.ShowAboutOnStartup);
+            });
+        }
+        finally
+        {
+            Program.AboutBox = previousAboutBox;
+        }
+    }
+
+    [Fact]
+    public void MainForm_UpdateUserTemplateComboBox_AndUpdateToolbarUndoButtons_NoOpWhenUnavailable()
+    {
+        var previousUndoBuffer = Program.UndoBuffer;
+        try
+        {
+            var mainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+            mainForm.UpdateUserTemplateComboBox();
+
+            Program.UndoBuffer = null;
+            MethodInfo updateUndoButtons = typeof(MainForm).GetMethod("UpdateToolbarUndoButtons", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            updateUndoButtons.Invoke(mainForm, null);
+        }
+        finally
+        {
+            Program.UndoBuffer = previousUndoBuffer;
+        }
+    }
+
+#pragma warning disable WFO1001
+    private sealed class StubDataObject : IDataObject
+#pragma warning restore WFO1001
+    {
+        private readonly bool fileDropPresent;
+        private readonly object fileDropData;
+        private readonly Exception throwOnPresent;
+        private readonly Exception throwOnGetData;
+
+        public StubDataObject(
+            bool fileDropPresent = false,
+            object fileDropData = null,
+            Exception throwOnPresent = null,
+            Exception throwOnGetData = null)
+        {
+            this.fileDropPresent = fileDropPresent;
+            this.fileDropData = fileDropData;
+            this.throwOnPresent = throwOnPresent;
+            this.throwOnGetData = throwOnGetData;
+        }
+
+        public object GetData(string format, bool autoConvert) => GetData(format);
+
+        public object GetData(string format)
+        {
+            if (throwOnGetData != null)
+                throw throwOnGetData;
+
+            return string.Equals(format, DataFormats.FileDrop, StringComparison.Ordinal) ? fileDropData : null;
+        }
+
+        public object GetData(Type format) => null;
+
+        public bool GetDataPresent(string format, bool autoConvert) => GetDataPresent(format);
+
+        public bool GetDataPresent(string format)
+        {
+            if (throwOnPresent != null)
+                throw throwOnPresent;
+
+            return fileDropPresent && string.Equals(format, DataFormats.FileDrop, StringComparison.Ordinal);
+        }
+
+        public bool GetDataPresent(Type format) => false;
+
+        public string[] GetFormats(bool autoConvert) => GetFormats();
+
+        public string[] GetFormats() => fileDropPresent ? [DataFormats.FileDrop] : [];
+
+        public void SetData(string format, bool autoConvert, object data) { }
+        public void SetData(string format, object data) { }
+        public void SetData(Type format, object data) { }
+        public void SetData(object data) { }
     }
 
     private sealed class TestDockedInternalEditor : InternalEditor

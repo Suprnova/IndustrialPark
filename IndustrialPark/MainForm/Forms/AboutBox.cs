@@ -43,16 +43,7 @@ namespace IndustrialPark
             checkForUpdatesOnStartup.Checked = settings.CheckForUpdatesOnStartup;
         }
 
-        protected override void OnFormClosing(FormClosingEventArgs e)
-        {
-            if (e.CloseReason != CloseReason.WindowsShutDown && e.CloseReason != CloseReason.FormOwnerClosing)
-            {
-                e.Cancel = true;
-                Hide();
-            }
-
-            base.OnFormClosing(e);
-        }
+        protected override bool HideOnUserClose => true;
 
         private LinkLabel CreateLinkLabel(string text, string url)
         {
