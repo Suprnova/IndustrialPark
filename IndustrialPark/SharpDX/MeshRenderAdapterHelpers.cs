@@ -1,0 +1,129 @@
+using RenderWareFile;
+using SharpDX;
+using SharpDX.Direct3D11;
+using System.Collections.Generic;
+
+namespace IndustrialPark;
+
+/// <summary>
+/// Shared static mesh geometry validation, DTRK UV seam splitting, and GPU upload/release helpers
+/// used by both legacy (<see cref="NgmsRenderAdapter"/>, <see cref="GrsmRenderAdapter"/>, <see cref="DtrkRenderAdapter"/>)
+/// and EvilHop (<see cref="EvilHopNgmsRenderAdapter"/>, <see cref="EvilHopGrsmRenderAdapter"/>, <see cref="EvilHopDtrkRenderAdapter"/>)
+/// mesh render adapters.
+/// </summary>
+internal static class MeshRenderAdapterHelpers
+{
+    public static bool IsTriangleInRange(int a, int b, int c, int vertexCount) =>
+        (uint)a < (uint)vertexCount &&
+        (uint)b < (uint)vertexCount &&
+        (uint)c < (uint)vertexCount;
+
+    public static bool TryAppendTriangleIndices(
+        List<int> indices,
+        int offset,
+        int a,
+        int b,
+        int c,
+        int vertexCount)
+    {
+        if (!IsTriangleInRange(a, b, c, vertexCount))
+            return false;
+
+        indices.Add(offset + a);
+        indices.Add(offset + b);
+        indices.Add(offset + c);
+        return true;
+    }
+
+    public static ushort ResolveDtrkCornerVertex(
+        List<VertexColoredTextured> verticesCT,
+        ushort vertexIndex,
+        float u,
+        float vCoord)
+    {
+        var v = verticesCT[vertexIndex];
+        if (v.Color.A == 0)
+        {
+            v.TextureCoordinate.X = u;
+            v.TextureCoordinate.Y = vCoord;
+            v.Color.A = 255;
+            verticesCT[vertexIndex] = v;
+            return vertexIndex;
+        }
+
+        if (v.TextureCoordinate.X != u || v.TextureCoordinate.Y != vCoord)
+        {
+            v.TextureCoordinate.X = u;
+            v.TextureCoordinate.Y = vCoord;
+            ushort splitIndex = (ushort)verticesCT.Count;
+            verticesCT.Add(v);
+            return splitIndex;
+        }
+
+        return vertexIndex;
+    }
+
+    public static void UploadOrReleaseTriangleListMesh(
+        SharpRenderer renderer,
+        ref GpuResourceRegistry gpuResources,
+        uint assetId,
+        List<VertexColoredTextured> vertices,
+        List<int> indices,
+        ShaderResourceView texture)
+    {
+        if (renderer?.device == null)
+            return;
+
+        gpuResources = renderer.GpuResources ?? gpuResources;
+        if (indices != null && indices.Count != 0 && vertices != null && vertices.Count != 0)
+        {
+            var mesh = SharpMesh.Create(
+                renderer.device,
+                vertices.ToArray(),
+                indices.ToArray(),
+                new List<SharpSubSet> { new SharpSubSet(0, indices.Count, texture) },
+                SharpDX.Direct3D.PrimitiveTopology.TriangleList);
+            renderer.GpuResources.SetMesh(assetId, mesh);
+        }
+        else
+        {
+            renderer.GpuResources.ReleaseMesh(assetId);
+        }
+    }
+
+    public static void UploadOrReleaseTriangleListMesh(
+        SharpRenderer renderer,
+        ref GpuResourceRegistry gpuResources,
+        uint assetId,
+        List<VertexColoredTextured> vertices,
+        List<Triangle> triangles,
+        ShaderResourceView texture)
+    {
+        if (renderer?.device == null)
+            return;
+
+        gpuResources = renderer.GpuResources ?? gpuResources;
+        if (triangles != null && triangles.Count > 0 && vertices != null && vertices.Count > 0)
+        {
+            var indices = new List<int>(triangles.Count * 3);
+            foreach (var t in triangles)
+            {
+                indices.Add(t.vertex1);
+                indices.Add(t.vertex2);
+                indices.Add(t.vertex3);
+            }
+
+            var mesh = SharpMesh.Create(
+                renderer.device,
+                vertices.ToArray(),
+                indices.ToArray(),
+                new List<SharpSubSet> { new SharpSubSet(0, indices.Count, texture) },
+                SharpDX.Direct3D.PrimitiveTopology.TriangleList);
+            renderer.GpuResources.SetMesh(assetId, mesh);
+        }
+        else
+        {
+            renderer.GpuResources.ReleaseMesh(assetId);
+        }
+    }
+}

@@ -151,15 +151,11 @@ public sealed class ModlModelResourceAdapter : IModelResourceAdapter, IGpuResour
 
 public sealed class MinfModelResourceAdapter : IModelResourceAdapter
 {
+    private static readonly Func<MinfReference[], int, uint> GetReferenceModelId =
+        static (references, index) => references[index].Model;
+
     private readonly AssetMINF minf;
-    private AssetRenderer cachedAssets;
-    private int cachedModelAdaptersVersion = -1;
-    private uint cachedPrimaryModelId;
-    private IModelResourceAdapter cachedPrimaryModelAdapter;
-    private AssetRenderer cachedAllAssets;
-    private int cachedAllModelAdaptersVersion = -1;
-    private uint[] cachedAllModelIds;
-    private IModelResourceAdapter[] cachedAllModelAdapters;
+    private readonly MinfModelAdapterCache cache = new();
 
     public MinfModelResourceAdapter(AssetMINF minf)
     {
@@ -174,69 +170,6 @@ public sealed class MinfModelResourceAdapter : IModelResourceAdapter
 
     private uint PrimaryModelId => minf.References != null && minf.References.Length > 0 ? minf.References[0].Model : 0;
 
-    private IModelResourceAdapter ResolvePrimaryModelAdapter(AssetRenderer assets)
-    {
-        uint primaryId = PrimaryModelId;
-        if (assets == null || primaryId == 0)
-            return null;
-
-        int version = assets.ModelAdaptersVersion;
-        if (ReferenceEquals(cachedAssets, assets) &&
-            cachedModelAdaptersVersion == version &&
-            cachedPrimaryModelId == primaryId)
-        {
-            return cachedPrimaryModelAdapter;
-        }
-
-        cachedPrimaryModelAdapter = assets.GetModelAdapter(primaryId);
-        cachedAssets = assets;
-        cachedModelAdaptersVersion = version;
-        cachedPrimaryModelId = primaryId;
-        return cachedPrimaryModelAdapter;
-    }
-
-    private IModelResourceAdapter[] ResolveAllModelAdapters(AssetRenderer assets)
-    {
-        var references = minf.References;
-        if (assets == null || references == null || references.Length == 0)
-            return Array.Empty<IModelResourceAdapter>();
-
-        int version = assets.ModelAdaptersVersion;
-        if (ReferenceEquals(cachedAllAssets, assets) &&
-            cachedAllModelAdaptersVersion == version &&
-            cachedAllModelIds != null &&
-            cachedAllModelIds.Length == references.Length)
-        {
-            bool match = true;
-            for (int i = 0; i < references.Length; i++)
-            {
-                if (cachedAllModelIds[i] != references[i].Model)
-                {
-                    match = false;
-                    break;
-                }
-            }
-
-            if (match)
-                return cachedAllModelAdapters;
-        }
-
-        var ids = new uint[references.Length];
-        var adapters = new IModelResourceAdapter[references.Length];
-        for (int i = 0; i < references.Length; i++)
-        {
-            uint modelId = references[i].Model;
-            ids[i] = modelId;
-            adapters[i] = modelId != 0 ? assets.GetModelAdapter(modelId) : null;
-        }
-
-        cachedAllAssets = assets;
-        cachedAllModelAdaptersVersion = version;
-        cachedAllModelIds = ids;
-        cachedAllModelAdapters = adapters;
-        return adapters;
-    }
-
     public void Draw(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected) =>
         Draw(renderer, world, color, uvAnimOffset, isSelected, visited: null);
 
@@ -245,53 +178,19 @@ public sealed class MinfModelResourceAdapter : IModelResourceAdapter
 
     internal void Draw(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected, HashSet<uint> visited)
     {
-        bool ownsVisited = visited == null;
-        visited ??= EntityRenderAdapterHelpers.RentMinfVisited();
-        bool added = false;
-
-        try
-        {
-            added = visited.Add(AssetID);
-            if (!added)
-                return;
-
-            bool noneDrawn = true;
-            var references = minf.References;
-            if (references != null && references.Length > 0)
-            {
-                if (AssetMINF.drawOnlyFirst || references.Length == 1)
-                {
-                    var modelAdapter = ResolvePrimaryModelAdapter(renderer?.Assets);
-                    if (modelAdapter != null && !visited.Contains(modelAdapter.AssetID))
-                    {
-                        modelAdapter.Draw(renderer, world, color, uvAnimOffset, isSelected || minf.isSelected, visited);
-                        noneDrawn = false;
-                    }
-                }
-                else
-                {
-                    var adapters = ResolveAllModelAdapters(renderer?.Assets);
-                    for (int i = 0; i < adapters.Length; i++)
-                    {
-                        var modelAdapter = adapters[i];
-                        if (modelAdapter != null && !visited.Contains(modelAdapter.AssetID))
-                        {
-                            modelAdapter.Draw(renderer, world, color, uvAnimOffset, isSelected || minf.isSelected, visited);
-                            noneDrawn = false;
-                        }
-                    }
-                }
-            }
-            if (noneDrawn && renderer?.device != null)
-                renderer.DrawCube(world, isSelected || minf.isSelected);
-        }
-        finally
-        {
-            if (ownsVisited)
-                EntityRenderAdapterHelpers.ReturnMinfVisited(visited);
-            else if (added)
-                visited.Remove(AssetID);
-        }
+        var references = minf.References;
+        cache.Draw(
+            AssetID,
+            minf.isSelected,
+            renderer,
+            world,
+            color,
+            uvAnimOffset,
+            isSelected,
+            visited,
+            references,
+            references?.Length ?? 0,
+            GetReferenceModelId);
     }
 
     public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) =>
@@ -300,34 +199,8 @@ public sealed class MinfModelResourceAdapter : IModelResourceAdapter
     RenderWareModelFile IModelResourceAdapter.GetRenderWareModelFile(AssetRenderer rendererA, HashSet<uint> visited) =>
         GetRenderWareModelFile(rendererA, visited);
 
-    internal RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA, HashSet<uint> visited)
-    {
-        if (rendererA == null)
-            return null;
-
-        bool ownsVisited = visited == null;
-        visited ??= EntityRenderAdapterHelpers.RentMinfVisited();
-        bool added = false;
-
-        try
-        {
-            added = visited.Add(AssetID);
-            if (!added)
-                return null;
-
-            var modelAdapter = ResolvePrimaryModelAdapter(rendererA);
-            return modelAdapter != null
-                ? modelAdapter.GetRenderWareModelFile(rendererA, visited)
-                : null;
-        }
-        finally
-        {
-            if (ownsVisited)
-                EntityRenderAdapterHelpers.ReturnMinfVisited(visited);
-            else if (added)
-                visited.Remove(AssetID);
-        }
-    }
+    internal RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA, HashSet<uint> visited) =>
+        cache.GetRenderWareModelFile(AssetID, PrimaryModelId, rendererA, visited);
 
     public bool SpecialBlendMode(SharpRenderer renderer) =>
         SpecialBlendMode(renderer, visited: null);
@@ -335,29 +208,8 @@ public sealed class MinfModelResourceAdapter : IModelResourceAdapter
     bool IModelResourceAdapter.SpecialBlendMode(SharpRenderer renderer, HashSet<uint> visited) =>
         SpecialBlendMode(renderer, visited);
 
-    internal bool SpecialBlendMode(SharpRenderer renderer, HashSet<uint> visited)
-    {
-        bool ownsVisited = visited == null;
-        visited ??= EntityRenderAdapterHelpers.RentMinfVisited();
-        bool added = false;
-
-        try
-        {
-            added = visited.Add(AssetID);
-            if (!added)
-                return true;
-
-            var modelAdapter = ResolvePrimaryModelAdapter(renderer?.Assets);
-            return modelAdapter != null && modelAdapter.SpecialBlendMode(renderer, visited);
-        }
-        finally
-        {
-            if (ownsVisited)
-                EntityRenderAdapterHelpers.ReturnMinfVisited(visited);
-            else if (added)
-                visited.Remove(AssetID);
-        }
-    }
+    internal bool SpecialBlendMode(SharpRenderer renderer, HashSet<uint> visited) =>
+        cache.SpecialBlendMode(AssetID, PrimaryModelId, renderer, visited);
 
     public void ApplyScale(Vector3 factor) => minf.ApplyScale(factor);
 
@@ -367,30 +219,6 @@ public sealed class MinfModelResourceAdapter : IModelResourceAdapter
     AssetMODL IModelResourceAdapter.ResolveExportableModl(AssetRenderer renderer, HashSet<uint> visited) =>
         ResolveExportableModl(renderer, visited);
 
-    internal AssetMODL ResolveExportableModl(AssetRenderer renderer, HashSet<uint> visited)
-    {
-        if (renderer == null)
-            return null;
-
-        bool ownsVisited = visited == null;
-        visited ??= EntityRenderAdapterHelpers.RentMinfVisited();
-        bool added = false;
-
-        try
-        {
-            added = visited.Add(AssetID);
-            if (!added)
-                return null;
-
-            var referencedAdapter = ResolvePrimaryModelAdapter(renderer);
-            return referencedAdapter?.ResolveExportableModl(renderer, visited);
-        }
-        finally
-        {
-            if (ownsVisited)
-                EntityRenderAdapterHelpers.ReturnMinfVisited(visited);
-            else if (added)
-                visited.Remove(AssetID);
-        }
-    }
+    internal AssetMODL ResolveExportableModl(AssetRenderer renderer, HashSet<uint> visited) =>
+        cache.ResolveExportableModl(AssetID, PrimaryModelId, renderer, visited);
 }

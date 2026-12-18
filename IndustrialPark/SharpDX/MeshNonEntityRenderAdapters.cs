@@ -3,7 +3,6 @@ using RenderWareFile;
 using SharpDX;
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using Color = SharpDX.Color;
 
@@ -39,23 +38,34 @@ public sealed class NgmsRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
         {
             foreach (var subMesh in ngms.SubMeshes)
             {
+                if (subMesh == null)
+                    continue;
+
                 int offset = newVertices.Count;
-                foreach (var vertex in subMesh.Vertices)
+                int subMeshVertexCount = subMesh.Vertices?.Length ?? 0;
+                if (subMesh.Vertices != null)
                 {
-                    Vector3 position = vertex;
-                    min = Vector3.Min(min, position);
-                    max = Vector3.Max(max, position);
-                    newVertices.Add(position);
-                    coloredVertices.Add(new VertexColoredTextured(position, Vector2.Zero, Color.White));
+                    foreach (var vertex in subMesh.Vertices)
+                    {
+                        Vector3 position = vertex;
+                        min = Vector3.Min(min, position);
+                        max = Vector3.Max(max, position);
+                        newVertices.Add(position);
+                        coloredVertices.Add(new VertexColoredTextured(position, Vector2.Zero, Color.White));
+                    }
                 }
-                foreach (var triangle in subMesh.Triangles)
+                if (subMesh.Triangles != null)
                 {
-                    if (triangle.A >= subMesh.Vertices.Length || triangle.B >= subMesh.Vertices.Length ||
-                        triangle.C >= subMesh.Vertices.Length)
-                        throw new InvalidDataException("Navigation mesh triangle references a missing vertex.");
-                    newIndices.Add(offset + triangle.A);
-                    newIndices.Add(offset + triangle.B);
-                    newIndices.Add(offset + triangle.C);
+                    foreach (var triangle in subMesh.Triangles)
+                    {
+                        MeshRenderAdapterHelpers.TryAppendTriangleIndices(
+                            newIndices,
+                            offset,
+                            triangle.A,
+                            triangle.B,
+                            triangle.C,
+                            subMeshVertexCount);
+                    }
                 }
             }
         }
@@ -64,21 +74,13 @@ public sealed class NgmsRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
         indices = newIndices;
         boundingBox = vertices.Count == 0 ? new BoundingBox() : new BoundingBox(min, max);
 
-        if (renderer?.device != null)
-        {
-            gpuResources = renderer.GpuResources ?? gpuResources;
-            if (indices.Count != 0)
-            {
-                var mesh = SharpMesh.Create(renderer.device, coloredVertices.ToArray(), indices.ToArray(),
-                    new List<SharpSubSet> { new SharpSubSet(0, indices.Count, renderer.whiteDefault) },
-                    SharpDX.Direct3D.PrimitiveTopology.TriangleList);
-                renderer.GpuResources.SetMesh(ngms.assetID, mesh);
-            }
-            else
-            {
-                renderer.GpuResources.ReleaseMesh(ngms.assetID);
-            }
-        }
+        MeshRenderAdapterHelpers.UploadOrReleaseTriangleListMesh(
+            renderer,
+            ref gpuResources,
+            ngms.assetID,
+            coloredVertices,
+            indices,
+            renderer?.whiteDefault);
     }
 
     public void ReleaseGpuResources() => gpuResources?.ReleaseMesh(ngms.assetID);
@@ -186,6 +188,9 @@ public sealed class GrsmRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
         {
             foreach (var t in grsm.Triangles)
             {
+                if (!MeshRenderAdapterHelpers.IsTriangleInRange(t.Vertex1, t.Vertex2, t.Vertex3, verticesCT.Count))
+                    continue;
+
                 triangles.Add(new Triangle
                 {
                     vertex1 = t.Vertex1,
@@ -199,29 +204,13 @@ public sealed class GrsmRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
         foreach (var v in verticesCT)
             vertices.Add((Vector3)v.Position);
 
-        if (renderer?.device != null)
-        {
-            gpuResources = renderer.GpuResources ?? gpuResources;
-            if (triangles.Count > 0 && verticesCT.Count > 0)
-            {
-                var indices = new List<int>(triangles.Count * 3);
-                foreach (var t in triangles)
-                {
-                    indices.Add(t.vertex1);
-                    indices.Add(t.vertex2);
-                    indices.Add(t.vertex3);
-                }
-
-                var mesh = SharpMesh.Create(renderer.device, verticesCT.ToArray(), indices.ToArray(),
-                    new List<SharpSubSet> { new SharpSubSet(0, indices.Count, renderer.whiteDefault) },
-                    SharpDX.Direct3D.PrimitiveTopology.TriangleList);
-                renderer.GpuResources.SetMesh(grsm.assetID, mesh);
-            }
-            else
-            {
-                renderer.GpuResources.ReleaseMesh(grsm.assetID);
-            }
-        }
+        MeshRenderAdapterHelpers.UploadOrReleaseTriangleListMesh(
+            renderer,
+            ref gpuResources,
+            grsm.assetID,
+            verticesCT,
+            triangles,
+            renderer?.whiteDefault);
     }
 
     public void ReleaseGpuResources() => gpuResources?.ReleaseMesh(grsm.assetID);
@@ -307,46 +296,26 @@ public sealed class DtrkRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
             }
         }
 
+        int initialVertexCount = verticesCT.Count;
         var triangles = new List<Triangle>(sourceTriangles?.Length ?? 0);
         if (sourceTriangles != null)
         {
             foreach (var T in sourceTriangles)
             {
+                if (!MeshRenderAdapterHelpers.IsTriangleInRange(T.Vertex1, T.Vertex2, T.Vertex3, initialVertexCount))
+                    continue;
+
                 var t = new Triangle
                 {
-                    vertex1 = ResolveCornerVertex(verticesCT, T.Vertex1, T.U1, T.V1),
-                    vertex2 = ResolveCornerVertex(verticesCT, T.Vertex2, T.U2, T.V2),
-                    vertex3 = ResolveCornerVertex(verticesCT, T.Vertex3, T.U3, T.V3)
+                    vertex1 = MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verticesCT, T.Vertex1, T.U1, T.V1),
+                    vertex2 = MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verticesCT, T.Vertex2, T.U2, T.V2),
+                    vertex3 = MeshRenderAdapterHelpers.ResolveDtrkCornerVertex(verticesCT, T.Vertex3, T.U3, T.V3)
                 };
                 triangles.Add(t);
             }
         }
 
         return (verticesCT, triangles, boundingBox);
-    }
-
-    private static ushort ResolveCornerVertex(List<VertexColoredTextured> verticesCT, ushort vertexIndex, float u, float vCoord)
-    {
-        var v = verticesCT[vertexIndex];
-        if (v.Color.A == 0)
-        {
-            v.TextureCoordinate.X = u;
-            v.TextureCoordinate.Y = vCoord;
-            v.Color.A = 255;
-            verticesCT[vertexIndex] = v;
-            return vertexIndex;
-        }
-
-        if (v.TextureCoordinate.X != u || v.TextureCoordinate.Y != vCoord)
-        {
-            v.TextureCoordinate.X = u;
-            v.TextureCoordinate.Y = vCoord;
-            ushort splitIndex = (ushort)verticesCT.Count;
-            verticesCT.Add(v);
-            return splitIndex;
-        }
-
-        return vertexIndex;
     }
 
     public override void CalculateTransformation(SharpRenderer renderer)
@@ -356,29 +325,13 @@ public sealed class DtrkRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
         boundingBox = builtBoundingBox;
         vertices = verticesCT.Select(v => (Vector3)v.Position).ToList();
 
-        if (renderer?.device != null)
-        {
-            gpuResources = renderer.GpuResources ?? gpuResources;
-            if (triangles.Count > 0 && verticesCT.Count > 0)
-            {
-                var indices = new List<int>(triangles.Count * 3);
-                foreach (var t in triangles)
-                {
-                    indices.Add(t.vertex1);
-                    indices.Add(t.vertex2);
-                    indices.Add(t.vertex3);
-                }
-
-                var mesh = SharpMesh.Create(renderer.device, verticesCT.ToArray(), indices.ToArray(),
-                    new List<SharpSubSet> { new SharpSubSet(0, indices.Count, renderer.arrowDefault) },
-                    SharpDX.Direct3D.PrimitiveTopology.TriangleList);
-                renderer.GpuResources.SetMesh(dtrk.assetID, mesh);
-            }
-            else
-            {
-                renderer.GpuResources.ReleaseMesh(dtrk.assetID);
-            }
-        }
+        MeshRenderAdapterHelpers.UploadOrReleaseTriangleListMesh(
+            renderer,
+            ref gpuResources,
+            dtrk.assetID,
+            verticesCT,
+            triangles,
+            renderer?.arrowDefault);
     }
 
     public void ReleaseGpuResources() => gpuResources?.ReleaseMesh(dtrk.assetID);

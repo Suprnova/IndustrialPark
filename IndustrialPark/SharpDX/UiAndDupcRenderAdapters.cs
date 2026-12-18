@@ -48,7 +48,7 @@ public sealed class UiEntityRenderAdapter : EntityRenderAdapter, IGpuResourceOwn
         if (IsModelUi)
             base.CreateBoundingBox(renderer);
         else
-            boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, ui.Model, world, renderer?.planeVertices, fallbackScale: 1f);
+            boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, 0, world, renderer?.planeVertices, fallbackScale: 1f);
     }
 
     public override void Draw(SharpRenderer renderer)

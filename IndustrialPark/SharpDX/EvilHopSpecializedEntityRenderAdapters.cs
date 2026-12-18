@@ -285,12 +285,15 @@ public sealed class EvilHopPickupEntityRenderAdapter : EvilHopEntityRenderAdapte
                 }
             }
 
-            var modelAdapter = renderer?.Assets?.GetModelAdapter(ResolveRenderModelId(renderer));
-            return (modelAdapter != null ? modelAdapter.TransformMatrix : Matrix.Identity)
-                * PlatLocalRotation()
-                * Matrix.Scaling(ScaleVector)
-                * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z)
-                * Matrix.Translation(PositionVector);
+            return EntityRenderAdapterHelpers.ComputePickupLocalWorld(
+                renderer,
+                ResolveRenderModelId(renderer),
+                PlatLocalRotation(),
+                ScaleVector,
+                entity.Angle.X,
+                entity.Angle.Y,
+                entity.Angle.Z,
+                PositionVector);
         }
 
         return world;
@@ -458,26 +461,16 @@ public sealed class EvilHopTriggerEntityRenderAdapter : EvilHopEntityRenderAdapt
         Vector3 max = new(trigger.TriggerPosition1.X, trigger.TriggerPosition1.Y, trigger.TriggerPosition1.Z);
         Vector3 pos = PositionVector;
 
-        if (trigger.Kind is TriggerAsset.Shape.Sphere or TriggerAsset.Shape.VSphere)
-        {
-            Vector3 rotatedCenter = Vector3.TransformCoordinate(
-                min - pos,
-                Matrix.RotationYawPitchRoll(trigger.Angle.X, trigger.Angle.Y, trigger.Angle.Z)) + pos;
-            world = Matrix.Scaling(max.X * 2f) * Matrix.Translation(rotatedCenter);
-        }
-        else
-        {
-            world = EntityRenderAdapterHelpers.ComputeTriggerWorld(
-                ResolveTriggerShape(),
-                min,
-                max,
-                max.X,
-                max.Y,
-                pos,
-                trigger.Angle.X,
-                trigger.Angle.Y,
-                trigger.Angle.Z);
-        }
+        world = EntityRenderAdapterHelpers.ComputeTriggerWorld(
+            ResolveTriggerShape(),
+            min,
+            max,
+            max.X,
+            max.Y,
+            pos,
+            trigger.Angle.X,
+            trigger.Angle.Y,
+            trigger.Angle.Z);
 
         pivotWorld = Matrix.Translation(pos);
         CreateBoundingBox(renderer);
@@ -487,8 +480,7 @@ public sealed class EvilHopTriggerEntityRenderAdapter : EvilHopEntityRenderAdapt
     {
         if (trigger.Kind is TriggerAsset.Shape.Sphere or TriggerAsset.Shape.VSphere)
         {
-            boundingSphere = new BoundingSphere(world.TranslationVector, trigger.TriggerPosition1.X);
-            boundingBox = BoundingBox.FromSphere(boundingSphere);
+            boundingSphere = EntityRenderAdapterHelpers.ComputeTriggerSphereBounds(in world, trigger.TriggerPosition1.X, out boundingBox);
         }
         else
         {
@@ -594,25 +586,17 @@ public sealed class EvilHopUiEntityRenderAdapter : EvilHopEntityRenderAdapter, I
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {
-        if (IsModelUi)
-        {
-            world = EntityRenderAdapterHelpers.ComputeUiWorld(
-                renderer,
-                ModelAssetId,
-                isModelUi: true,
-                ScaleVector,
-                Width,
-                Height,
-                entity.Angle.X,
-                entity.Angle.Y,
-                entity.Angle.Z,
-                PositionVector);
-        }
-        else
-        {
-            world = Matrix.Scaling(Width, Height, 1f)
-                * Matrix.Translation(PositionVector.X, -PositionVector.Y, -PositionVector.Z);
-        }
+        world = EntityRenderAdapterHelpers.ComputeUiWorld(
+            renderer,
+            ModelAssetId,
+            IsModelUi,
+            ScaleVector,
+            Width,
+            Height,
+            entity.Angle.X,
+            entity.Angle.Y,
+            entity.Angle.Z,
+            PositionVector);
 
         CreateBoundingBox(renderer);
     }
@@ -622,7 +606,7 @@ public sealed class EvilHopUiEntityRenderAdapter : EvilHopEntityRenderAdapter, I
         if (IsModelUi)
             base.CreateBoundingBox(renderer);
         else
-            boundingBox = RenderGeometryMath.CreateBoundingBox(renderer?.planeVertices, world);
+            boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, 0, world, renderer?.planeVertices, fallbackScale: 1f);
     }
 
     public override void Draw(SharpRenderer renderer)
@@ -693,5 +677,12 @@ public sealed class EvilHopUiEntityRenderAdapter : EvilHopEntityRenderAdapter, I
 #endif
     }
 
-    public void RebuildGpuResources(SharpRenderer renderer) { }
+    public void RebuildGpuResources(SharpRenderer renderer)
+    {
+#if DEBUG
+        // Clear cached text so the debug UIFT texture is recreated lazily on the new device.
+        Utilities.Dispose(ref image);
+        text = null;
+#endif
+    }
 }
