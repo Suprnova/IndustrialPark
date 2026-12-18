@@ -464,17 +464,67 @@ public partial class ArchiveEditor
         return appliedModels;
     }
 
+    internal static bool TryParseCollTreeVersion(object sender, out CollTreeVersion version)
+    {
+        if (sender is not ToolStripItem item)
+        {
+            version = default;
+            return false;
+        }
+
+        return TryParseCollTreeVersionTag(item.Tag, out version);
+    }
+
+    internal static bool TryParseCollTreeVersionTag(object tag, out CollTreeVersion version)
+    {
+        version = default;
+        if (tag == null)
+            return false;
+
+        string tagText = tag.ToString();
+        if (string.IsNullOrWhiteSpace(tagText))
+            return false;
+
+        if (!Enum.TryParse(tagText, ignoreCase: false, out CollTreeVersion parsed))
+            return false;
+
+        if (!Enum.IsDefined(parsed) || parsed == CollTreeVersion.NONE)
+            return false;
+
+        version = parsed;
+        return true;
+    }
+
     private async void BuildCollTree(object sender, EventArgs e)
     {
         if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
             return;
 
         Archive targetArchive = archive;
-        Enum.TryParse(((ToolStripMenuItem)sender).Tag.ToString(), out CollTreeVersion collVer);
-        var models = targetArchive.Assets
-            .OfType<AssetMODL>()
-            .Select(m => (Asset: m, Name: m.assetName, Data: m.Data, Game: m.game, IsNativeData: m.IsNativeData))
-            .ToList();
+        CollTreeVersion collVer;
+        List<(AssetMODL Asset, string Name, byte[] Data, GameVersion Game, bool IsNativeData)> models;
+        try
+        {
+            if (!TryParseCollTreeVersion(sender, out collVer))
+            {
+                Program.Logger?.Log(this, "Error building collision tree: invalid collision tree version menu tag.", true);
+                if (CanContinueAsyncOperation(targetArchive))
+                    MessageBox.Show("Error building collision tree: invalid collision tree version.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            models = targetArchive.Assets
+                .OfType<AssetMODL>()
+                .Select(m => (Asset: m, Name: m.assetName, Data: m.Data, Game: m.game, IsNativeData: m.IsNativeData))
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            Program.Logger?.Log(this, $"Error preparing collision tree build: {ex.Message}", true);
+            if (CanContinueAsyncOperation(targetArchive))
+                MessageBox.Show($"Error building collision tree: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
 
         AsyncOperationOutcome<(List<(AssetMODL Asset, byte[] Data)> BuiltResults, List<string> Skipped)> outcome =
             await asyncOperationHost.RunWithProgressAsync(

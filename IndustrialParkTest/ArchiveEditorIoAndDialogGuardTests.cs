@@ -1,7 +1,10 @@
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using IndustrialPark.Models;
 using Newtonsoft.Json;
+using SharpDX;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -409,6 +412,335 @@ public class ArchiveEditorIoAndDialogGuardTests
         cts.Cancel();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loadTask);
+    }
+
+    #endregion
+
+    #region BuildCollTree Tag Parsing
+
+    [Theory]
+    [InlineData("COLLTREE_31", CollTreeVersion.COLLTREE_31)]
+    [InlineData("COLLTREE_36", CollTreeVersion.COLLTREE_36)]
+    [InlineData("COLLTREE_36_SORTTRIANGLES", CollTreeVersion.COLLTREE_36_SORTTRIANGLES)]
+    public void BuildCollTree_TryParseCollTreeVersionTag_ParsesValidTags(string tag, CollTreeVersion expected)
+    {
+        bool parsed = ArchiveEditor.TryParseCollTreeVersionTag(tag, out CollTreeVersion actual);
+
+        Assert.True(parsed);
+        Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("NONE")]
+    [InlineData("INVALID_VERSION")]
+    [InlineData("999")]
+    public void BuildCollTree_TryParseCollTreeVersionTag_RejectsInvalidOrMissingTags(object tag)
+    {
+        bool parsed = ArchiveEditor.TryParseCollTreeVersionTag(tag, out CollTreeVersion actual);
+
+        Assert.False(parsed);
+        Assert.Equal(default, actual);
+    }
+
+    [Fact]
+    public void BuildCollTree_TryParseCollTreeVersion_RejectsNullAndNonMenuItemSenders()
+    {
+        Assert.False(ArchiveEditor.TryParseCollTreeVersion(null, out _));
+        Assert.False(ArchiveEditor.TryParseCollTreeVersion("COLLTREE_31", out _));
+        Assert.False(ArchiveEditor.TryParseCollTreeVersion(new object(), out _));
+    }
+
+    #endregion
+
+    #region Post-Modal Archive-Swap Guards
+
+    [Fact]
+    public void ResolveAssetHeaderWithArchiveGuard_ReturnsRecord_WhenArchiveRemainsStable()
+    {
+        var originalArchive = new object();
+        object currentArchive = originalArchive;
+        var expectedRecord = new AssetRecord("TEST_TRIG", AssetType.Trigger, AssetFlags.SourceVirtual, [1, 2, 3, 4], GameVersion.BFBB, Platform.GameCube);
+
+        AssetRecord actual = ArchiveEditor.ResolveAssetHeaderWithArchiveGuard(
+            canContinue: () => ArchiveEditorAsyncGuard.CanContinue(
+                isDisposed: false,
+                disposing: false,
+                isClosing: false,
+                requireArchive: true,
+                archive: currentArchive,
+                expectedArchive: originalArchive),
+            showInitialHeaderDialog: () => expectedRecord,
+            requiresOverwriteConfirmation: _ => false,
+            showOverwriteDialog: _ => DialogResult.Cancel,
+            showRetryHeaderDialog: r => r,
+            confirmAssetTypes: _ => true);
+
+        Assert.Same(expectedRecord, actual);
+    }
+
+    [Fact]
+    public void ResolveAssetHeaderWithArchiveGuard_Aborts_WhenArchiveSwapsDuringInitialHeaderDialog()
+    {
+        var originalArchive = new object();
+        object currentArchive = originalArchive;
+        bool overwritePromptCalled = false;
+        bool confirmTypesCalled = false;
+        var candidate = new AssetRecord("TEST_TRIG", AssetType.Trigger, AssetFlags.SourceVirtual, [1, 2, 3, 4], GameVersion.BFBB, Platform.GameCube);
+
+        AssetRecord actual = ArchiveEditor.ResolveAssetHeaderWithArchiveGuard(
+            canContinue: () => ArchiveEditorAsyncGuard.CanContinue(
+                isDisposed: false,
+                disposing: false,
+                isClosing: false,
+                requireArchive: true,
+                archive: currentArchive,
+                expectedArchive: originalArchive),
+            showInitialHeaderDialog: () =>
+            {
+                currentArchive = new object();
+                return candidate;
+            },
+            requiresOverwriteConfirmation: _ =>
+            {
+                overwritePromptCalled = true;
+                return true;
+            },
+            showOverwriteDialog: _ => DialogResult.Yes,
+            showRetryHeaderDialog: r => r,
+            confirmAssetTypes: _ =>
+            {
+                confirmTypesCalled = true;
+                return true;
+            });
+
+        Assert.Null(actual);
+        Assert.False(overwritePromptCalled);
+        Assert.False(confirmTypesCalled);
+    }
+
+    [Fact]
+    public void ResolveAssetHeaderWithArchiveGuard_Aborts_WhenArchiveSwapsDuringOverwriteMessageBox()
+    {
+        var originalArchive = new object();
+        object currentArchive = originalArchive;
+        bool retryDialogCalled = false;
+        bool confirmTypesCalled = false;
+        var candidate = new AssetRecord("TEST_TRIG", AssetType.Trigger, AssetFlags.SourceVirtual, [1, 2, 3, 4], GameVersion.BFBB, Platform.GameCube);
+
+        AssetRecord actual = ArchiveEditor.ResolveAssetHeaderWithArchiveGuard(
+            canContinue: () => ArchiveEditorAsyncGuard.CanContinue(
+                isDisposed: false,
+                disposing: false,
+                isClosing: false,
+                requireArchive: true,
+                archive: currentArchive,
+                expectedArchive: originalArchive),
+            showInitialHeaderDialog: () => candidate,
+            requiresOverwriteConfirmation: _ => true,
+            showOverwriteDialog: _ =>
+            {
+                currentArchive = null;
+                return DialogResult.Yes;
+            },
+            showRetryHeaderDialog: r =>
+            {
+                retryDialogCalled = true;
+                return r;
+            },
+            confirmAssetTypes: _ =>
+            {
+                confirmTypesCalled = true;
+                return true;
+            });
+
+        Assert.Null(actual);
+        Assert.False(retryDialogCalled);
+        Assert.False(confirmTypesCalled);
+    }
+
+    [Fact]
+    public void ResolveAssetHeaderWithArchiveGuard_Aborts_WhenArchiveSwapsDuringRetryHeaderDialogOrConfirmTypes()
+    {
+        var originalArchive = new object();
+        object currentArchive = originalArchive;
+        var candidate = new AssetRecord("TEST_TRIG", AssetType.Trigger, AssetFlags.SourceVirtual, [1, 2, 3, 4], GameVersion.BFBB, Platform.GameCube);
+        bool confirmCalledOnRetrySwap = false;
+
+        AssetRecord retrySwapResult = ArchiveEditor.ResolveAssetHeaderWithArchiveGuard(
+            canContinue: () => ArchiveEditorAsyncGuard.CanContinue(
+                isDisposed: false,
+                disposing: false,
+                isClosing: false,
+                requireArchive: true,
+                archive: currentArchive,
+                expectedArchive: originalArchive),
+            showInitialHeaderDialog: () => candidate,
+            requiresOverwriteConfirmation: _ => true,
+            showOverwriteDialog: _ => DialogResult.No,
+            showRetryHeaderDialog: r =>
+            {
+                currentArchive = new object();
+                return r;
+            },
+            confirmAssetTypes: _ =>
+            {
+                confirmCalledOnRetrySwap = true;
+                return true;
+            });
+
+        Assert.Null(retrySwapResult);
+        Assert.False(confirmCalledOnRetrySwap);
+
+        currentArchive = originalArchive;
+        AssetRecord confirmSwapResult = ArchiveEditor.ResolveAssetHeaderWithArchiveGuard(
+            canContinue: () => ArchiveEditorAsyncGuard.CanContinue(
+                isDisposed: false,
+                disposing: false,
+                isClosing: false,
+                requireArchive: true,
+                archive: currentArchive,
+                expectedArchive: originalArchive),
+            showInitialHeaderDialog: () => candidate,
+            requiresOverwriteConfirmation: _ => false,
+            showOverwriteDialog: _ => DialogResult.Cancel,
+            showRetryHeaderDialog: r => r,
+            confirmAssetTypes: _ =>
+            {
+                currentArchive = new object();
+                return true;
+            });
+
+        Assert.Null(confirmSwapResult);
+    }
+
+    #endregion
+
+    #region Null-Archive Selection Removal Guard
+
+    [Fact]
+    public void TryBuildSelectionWithoutAsset_ReturnsFalseWithoutThrowing_WhenArchiveOrAssetIdIsNull()
+    {
+        var host = AssetHost.FromLegacy(new AssetTRIG("trig_1", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
+
+        bool nullArchiveResult = ArchiveEditor.TryBuildSelectionWithoutAsset(
+            archive: null,
+            assetID: host.AssetID,
+            selectedHosts: [host],
+            out List<AssetHost> updatedWhenNullArchive);
+
+        Assert.False(nullArchiveResult);
+        Assert.Null(updatedWhenNullArchive);
+
+        var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, string.Empty, true, false, host: HeadlessArchiveHost.Instance);
+        try
+        {
+            bool nullIdResult = ArchiveEditor.TryBuildSelectionWithoutAsset(
+                archive: archive,
+                assetID: null,
+                selectedHosts: [host],
+                out List<AssetHost> updatedWhenNullId);
+
+            Assert.False(nullIdResult);
+            Assert.Null(updatedWhenNullId);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void TryBuildSelectionWithoutAsset_RemovesMatchingAsset_WhenArchiveContainsAsset()
+    {
+        var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, string.Empty, true, false, host: HeadlessArchiveHost.Instance);
+        try
+        {
+            AssetHost host1 = archive.AddNewAssetHost(
+                AssetHost.FromLegacy(new AssetTRIG("trig_keep", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube),
+                0);
+            AssetHost host2 = archive.AddNewAssetHost(
+                AssetHost.FromLegacy(new AssetTRIG("trig_remove", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube),
+                0);
+
+            bool removed = ArchiveEditor.TryBuildSelectionWithoutAsset(
+                archive,
+                host2.AssetID,
+                [host1, host2],
+                out List<AssetHost> updated);
+
+            Assert.True(removed);
+            AssetHost remaining = Assert.Single(updated);
+            Assert.Same(host1, remaining);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    #endregion
+
+    #region ArchiveEditorManager Clipboard Guard
+
+    [Fact]
+    public void ArchiveEditorManager_TryWriteClipboardPayload_SkipsEmptyClipboardWithoutInvokingSetter()
+    {
+        bool invoked = false;
+
+        bool succeeded = ArchiveEditorManager.TryWriteClipboardPayload(
+            [],
+            out string errorMessage,
+            _ => invoked = true);
+
+        Assert.True(succeeded);
+        Assert.Null(errorMessage);
+        Assert.False(invoked);
+    }
+
+    [Fact]
+    public void ArchiveEditorManager_TryWriteClipboardPayload_SerializesAndWritesNonEmptyPayload()
+    {
+        var host = AssetHost.FromLegacy(new AssetTRIG("trig_copy", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
+        var fakeArchive = new object();
+        List<AssetClipboard> clipboard = ArchiveEditorManager.BuildClipboardForHosts(
+            [host],
+            _ => fakeArchive,
+            _ => Platform.GameCube,
+            _ => (_, data) => data);
+
+        string written = null;
+        bool succeeded = ArchiveEditorManager.TryWriteClipboardPayload(
+            clipboard,
+            out string errorMessage,
+            text => written = text);
+
+        Assert.True(succeeded);
+        Assert.Null(errorMessage);
+        Assert.False(string.IsNullOrWhiteSpace(written));
+        Assert.Contains("trig_copy", written, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ArchiveEditorManager_TryWriteClipboardPayload_HandlesLockedClipboardExternalException()
+    {
+        var host = AssetHost.FromLegacy(new AssetTRIG("trig_locked", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
+        var fakeArchive = new object();
+        List<AssetClipboard> clipboard = ArchiveEditorManager.BuildClipboardForHosts(
+            [host],
+            _ => fakeArchive,
+            _ => Platform.GameCube,
+            _ => (_, data) => data);
+
+        bool succeeded = ArchiveEditorManager.TryWriteClipboardPayload(
+            clipboard,
+            out string errorMessage,
+            _ => throw new ExternalException("Requested Clipboard operation did not succeed."));
+
+        Assert.False(succeeded);
+        Assert.Contains("Clipboard operation did not succeed", errorMessage, StringComparison.Ordinal);
     }
 
     #endregion
