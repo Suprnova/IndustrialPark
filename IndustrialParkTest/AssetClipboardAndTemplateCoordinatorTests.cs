@@ -4,6 +4,7 @@ using IndustrialPark.Assets;
 using Newtonsoft.Json;
 using SharpDX;
 using System.Collections.Generic;
+using System.Linq;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -211,5 +212,170 @@ public class AssetClipboardAndTemplateCoordinatorTests
         Assert.True(validation.IsValid);
         Assert.Single(validation.Items);
         Assert.Equal("COPY_TRIG", validation.Items[0].AHDR.assetName);
+    }
+
+    [Fact]
+    public void PrepareTemplatePlacementHostsBatch_UserTemplate_ReadsFileOnceAndGeneratesUniqueAssetIdsAcross100Positions()
+    {
+        const int positionCount = 100;
+        string userTemplateJson = BuildValidClipboardJson("USER_BATCH_TRIG");
+        int readFileCalls = 0;
+
+        var coordinator = new AssetClipboardAndTemplateCoordinator(
+            getClipboardText: () => string.Empty,
+            setClipboardText: _ => { },
+            readFileText: _ =>
+            {
+                readFileCalls++;
+                return userTemplateJson;
+            },
+            getUserTemplatesFolder: () => "templates",
+            getCurrentUserTemplate: () => "batch_template.json");
+
+        var positions = new List<Vector3>(positionCount);
+        for (int i = 0; i < positionCount; i++)
+            positions.Add(new Vector3(i * 5f, 1f, i * -2f));
+
+        TemplateHostPlacementResult result = coordinator.PrepareTemplatePlacementHostsBatch(
+            AssetTemplate.User_Template,
+            positions,
+            autoLayers: true,
+            selectedLayerIndex: -1,
+            GameVersion.BFBB,
+            Platform.GameCube,
+            _ => false);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(1, readFileCalls);
+        Assert.NotNull(result.Hosts);
+        Assert.Equal(positionCount, result.Hosts.Count);
+
+        var uniqueIds = new HashSet<uint>();
+        for (int i = 0; i < positionCount; i++)
+        {
+            Assert.True(uniqueIds.Add(result.Hosts[i].AssetID), $"Duplicate AssetID 0x{result.Hosts[i].AssetID:X8} at index {i}.");
+            var trig = Assert.IsType<EvilHop.Assets.TriggerAsset>(result.Hosts[i].EvilHopAsset);
+            Assert.Equal(positions[i].X, trig.Position.X, 3);
+            Assert.Equal(positions[i].Y, trig.Position.Y, 3);
+            Assert.Equal(positions[i].Z, trig.Position.Z, 3);
+        }
+    }
+
+    [Fact]
+    public void PrepareTemplatePlacementHostsBatch_MultiAssetClipboardTemplate_PreservesUniqueIdsAndInternalLinks()
+    {
+        var marker = new AssetMRKR("LINKED_MRKR", new Vector3(1f, 2f, 3f));
+        var trig = new AssetTRIG("LINKED_TRIG", new Vector3(0f, 0f, 0f), AssetTemplate.Box_Trigger);
+        trig.Links =
+        [
+            new Link(GameVersion.BFBB)
+            {
+                EventReceiveID = 1,
+                EventSendID = 2,
+                TargetAsset = marker.assetID,
+            }
+        ];
+
+        string json = JsonConvert.SerializeObject(
+            AssetService.AssetsToClipboard([marker, trig], Platform.GameCube, (_, d) => d),
+            Formatting.None);
+
+        int clipboardReads = 0;
+        var coordinator = new AssetClipboardAndTemplateCoordinator(
+            getClipboardText: () =>
+            {
+                clipboardReads++;
+                return json;
+            },
+            setClipboardText: _ => { });
+
+        var existingArchiveIds = new HashSet<uint> { marker.assetID };
+        var positions = new List<Vector3>();
+        for (int i = 0; i < 20; i++)
+            positions.Add(new Vector3(i * 10f, 0f, 0f));
+
+        TemplateHostPlacementResult result = coordinator.PrepareTemplatePlacementHostsBatch(
+            AssetTemplate.Paste_Clipboard,
+            positions,
+            autoLayers: true,
+            selectedLayerIndex: -1,
+            GameVersion.BFBB,
+            Platform.GameCube,
+            existingArchiveIds.Contains);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(1, clipboardReads);
+        Assert.Equal(40, result.Hosts.Count);
+
+        var allIds = new HashSet<uint>(existingArchiveIds);
+        for (int i = 0; i < positions.Count; i++)
+        {
+            AssetHost copyMarker = result.Hosts[i * 2];
+            AssetHost copyTrig = result.Hosts[i * 2 + 1];
+
+            Assert.True(allIds.Add(copyMarker.AssetID));
+            Assert.True(allIds.Add(copyTrig.AssetID));
+
+            var evilTrig = Assert.IsType<EvilHop.Assets.TriggerAsset>(copyTrig.EvilHopAsset);
+            Assert.Single(evilTrig.Links);
+            Assert.Equal(copyMarker.AssetID, evilTrig.Links[0].DestinationAssetId.Value);
+        }
+    }
+
+    [Fact]
+    public void PrepareTemplatePlacementHostsBatch_BuiltInTemplate_GeneratesUniqueIdsAcrossBatch()
+    {
+        var coordinator = new AssetClipboardAndTemplateCoordinator(
+            getClipboardText: () => string.Empty,
+            setClipboardText: _ => { });
+
+        var positions = new List<Vector3>();
+        for (int i = 0; i < 25; i++)
+            positions.Add(new Vector3(i * 3f, 0f, 0f));
+
+        TemplateHostPlacementResult result = coordinator.PrepareTemplatePlacementHostsBatch(
+            AssetTemplate.Box_Trigger,
+            positions,
+            autoLayers: true,
+            selectedLayerIndex: -1,
+            GameVersion.BFBB,
+            Platform.GameCube,
+            _ => false);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(25, result.Hosts.Count);
+        Assert.Equal(25, result.Hosts.Select(h => h.AssetID).Distinct().Count());
+    }
+
+    [Fact]
+    public void PrepareTemplatePlacementHostsBatch_MalformedUserTemplate_ReadsOnceAndFailsWithoutHosts()
+    {
+        int readFileCalls = 0;
+        var coordinator = new AssetClipboardAndTemplateCoordinator(
+            getClipboardText: () => string.Empty,
+            setClipboardText: _ => { },
+            readFileText: _ =>
+            {
+                readFileCalls++;
+                return "{ invalid json";
+            },
+            getUserTemplatesFolder: () => "templates",
+            getCurrentUserTemplate: () => "broken.json");
+
+        var positions = Enumerable.Range(0, 10).Select(i => new Vector3(i, 0f, 0f)).ToList();
+
+        TemplateHostPlacementResult result = coordinator.PrepareTemplatePlacementHostsBatch(
+            AssetTemplate.User_Template,
+            positions,
+            autoLayers: true,
+            selectedLayerIndex: -1,
+            GameVersion.BFBB,
+            Platform.GameCube,
+            _ => false);
+
+        Assert.False(result.Succeeded);
+        Assert.Null(result.Hosts);
+        Assert.Equal(1, readFileCalls);
+        Assert.Contains("Error placing user template", result.ErrorMessage);
     }
 }

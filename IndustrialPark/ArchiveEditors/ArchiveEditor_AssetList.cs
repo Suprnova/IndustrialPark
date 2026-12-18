@@ -411,6 +411,16 @@ public partial class ArchiveEditor
         AddHostRows(hostList, hostList.Select(host => host.AssetID).ToHashSet());
     }
 
+    internal int AddHostRowsCallCount { get; private set; }
+    internal int AssetListSortCallCount { get; private set; }
+
+    internal void ResetUiBatchCounters()
+    {
+        AddHostRowsCallCount = 0;
+        AssetListSortCallCount = 0;
+        SetSelectedHostsCallCount = 0;
+    }
+
     private void AddHostRows(IEnumerable<AssetHost> hosts, HashSet<uint> selectedIDs)
     {
         var itemsToAdd = new List<ListViewItem>();
@@ -426,6 +436,8 @@ public partial class ArchiveEditor
 
         if (itemsToAdd.Count == 0)
             return;
+
+        AddHostRowsCallCount++;
 
         using var _ = BeginUiMutation();
         listViewAssets.BeginUpdate();
@@ -446,6 +458,7 @@ public partial class ArchiveEditor
         if (assetListController.HasActiveSort)
         {
             listViewAssets.ListViewItemSorter = new AssetListViewSorter(assetListController.SortColumn, assetListController.ReverseSorting);
+            AssetListSortCallCount++;
             listViewAssets.Sort();
         }
         else

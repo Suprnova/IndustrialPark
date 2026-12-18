@@ -211,8 +211,18 @@ public partial class ArchiveEditor
         AddMultipleAssetHosts(result.Hosts, result.OverwriteExisting);
     }
 
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Func<IEnumerable<AssetKind>, bool> ConfirmAssetTypesOverride { get; set; }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Action<string, string> ShowPlacementErrorOverride { get; set; }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal AssetClipboardAndTemplateCoordinator ClipboardAndTemplateCoordinatorOverride { get; set; }
+
     private bool ConfirmAssetTypes(IEnumerable<AssetKind> types)
     {
+        if (ConfirmAssetTypesOverride != null)
+            return ConfirmAssetTypesOverride(types);
+
         var warning = GetAssetTypeWarning(archive.Game, types);
         return warning == null || System.Windows.Forms.MessageBox.Show(this, warning + "\n\nDo you want to proceed anyway?", "Asset type compatibility",
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
@@ -376,14 +386,18 @@ public partial class ArchiveEditor
             useBeginUpdate: false);
     }
 
-    public List<AssetHost> PlaceTemplateHosts(AssetTemplate template, Vector3 position)
+    public List<AssetHost> PlaceTemplateHosts(AssetTemplate template, Vector3 position) =>
+        PlaceTemplateHostsAt(template, [position]);
+
+    public List<AssetHost> PlaceTemplateHostsAt(AssetTemplate template, IReadOnlyList<Vector3> positions)
     {
-        if (archive == null)
+        if (archive == null || positions == null || positions.Count == 0)
             return null;
 
-        TemplateHostPlacementResult placement = clipboardAndTemplateCoordinator.PrepareTemplatePlacementHosts(
+        var coordinator = ClipboardAndTemplateCoordinatorOverride ?? clipboardAndTemplateCoordinator;
+        TemplateHostPlacementResult placement = coordinator.PrepareTemplatePlacementHostsBatch(
             template,
-            position,
+            positions,
             archive.AutoLayers,
             comboBoxLayers.SelectedIndex,
             archive.Game,
@@ -393,14 +407,22 @@ public partial class ArchiveEditor
 
         if (!placement.Succeeded)
         {
-            if (!string.IsNullOrEmpty(placement.ErrorTitle))
+            if (ShowPlacementErrorOverride != null)
+            {
+                ShowPlacementErrorOverride(placement.ErrorMessage, placement.ErrorTitle);
+            }
+            else if (!string.IsNullOrEmpty(placement.ErrorTitle))
+            {
                 MessageBox.Show(placement.ErrorMessage, placement.ErrorTitle, MessageBoxButtons.OK);
+            }
             else if (!string.IsNullOrEmpty(placement.ErrorMessage))
+            {
                 MessageBox.Show(placement.ErrorMessage);
+            }
             return null;
         }
 
-        if (placement.Hosts == null || !AddMultipleAssetHosts(placement.Hosts, replaceExisting: false, out List<AssetHost> addedHosts))
+        if (placement.Hosts == null || placement.Hosts.Count == 0 || !AddMultipleAssetHosts(placement.Hosts, replaceExisting: false, out List<AssetHost> addedHosts))
             return null;
 
         return addedHosts;

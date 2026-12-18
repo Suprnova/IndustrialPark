@@ -462,23 +462,56 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
 
     public bool PlaceTemplatesAt(AssetTemplate template, List<Vector3> positions)
     {
+        return PlaceTemplatesAt(
+            ArchiveEditors,
+            template,
+            positions,
+            GetTargetArchiveEditor,
+            () => MessageBox.Show($"The template could not be placed because no Archive Editor is selected as the target.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning),
+            (ae, tmpl, pos) => ae.PlaceTemplateHostsAt(tmpl, pos),
+            ae => ae.archive != null,
+            ae => ae.SetSelectedHosts([], clearIfEmpty: true));
+    }
+
+    internal static bool PlaceTemplatesAt<TEditor>(
+        IEnumerable<TEditor> editors,
+        AssetTemplate template,
+        IReadOnlyList<Vector3> positions,
+        Func<TEditor> getTargetEditor,
+        Action showNoTargetWarning,
+        Func<TEditor, AssetTemplate, IReadOnlyList<Vector3>, List<AssetHost>> placeTemplateHostsAt,
+        Func<TEditor, bool> hasArchive,
+        Action<TEditor> clearSelection)
+        where TEditor : class
+    {
+        ArgumentNullException.ThrowIfNull(getTargetEditor);
+        ArgumentNullException.ThrowIfNull(placeTemplateHostsAt);
+        ArgumentNullException.ThrowIfNull(hasArchive);
+        ArgumentNullException.ThrowIfNull(clearSelection);
+
         if (template == AssetTemplate.Null || positions == null || positions.Count == 0)
             return false;
-        if (GetTargetArchiveEditor() is not ArchiveEditor ae)
+
+        TEditor targetEditor = getTargetEditor();
+        if (targetEditor == null)
         {
-            MessageBox.Show($"The template could not be placed because no Archive Editor is selected as the target.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            showNoTargetWarning?.Invoke();
             return false;
         }
-        var selected = new List<AssetHost>();
-        foreach (Vector3 position in positions)
+
+        List<AssetHost> placed = placeTemplateHostsAt(targetEditor, template, positions);
+        if (placed == null || placed.Count == 0)
+            return false;
+
+        if (editors != null)
         {
-            var placed = ae.PlaceTemplateHosts(template, position);
-            if (placed == null || placed.Count == 0)
-                return false;
-            selected.AddRange(placed);
+            foreach (TEditor editor in editors)
+            {
+                if (editor != null && !ReferenceEquals(editor, targetEditor) && hasArchive(editor))
+                    clearSelection(editor);
+            }
         }
-        if (selected.Count != 0)
-            SetSelectedHosts(selected);
+
         return true;
     }
 }
