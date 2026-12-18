@@ -197,7 +197,7 @@ public sealed class EvilHopCutsceneExclusionTests : IDisposable
 
         Assert.True(EvilHopStoragePolicy.IsNonDefaultProfile(protoProfile, GameVersion.N100F, Platform.PlayStation2));
 
-        // Guardrail: AssetHost.GetEvilHopSupport still reports raw EvilHop v0.8.0 capability.
+        // Guardrail: AssetHost.GetEvilHopSupport still reports raw EvilHop v0.9.0 capability.
         Assert.Equal(SupportState.Typed, AssetHost.GetEvilHopSupport(bfbbRecord, GameVersion.BFBB, Platform.Xbox));
         Assert.Equal(SupportState.Typed, AssetHost.GetEvilHopSupport(n100fRecord, GameVersion.N100F, Platform.PlayStation2));
 
@@ -210,7 +210,7 @@ public sealed class EvilHopCutsceneExclusionTests : IDisposable
     [Fact]
     public void ShouldPromoteToEvilHop_EnforcesOptInAndPayloadPolicy()
     {
-        // Cutscene is SupportState.Typed in EvilHop v0.8.0, but NOT opted in -> rejected.
+        // Cutscene is SupportState.Typed in EvilHop v0.9.0, but NOT opted in -> rejected.
         Assert.False(EvilHopStoragePolicy.ShouldPromoteToEvilHop(new AssetKind(AssetType.Cutscene), GameVersion.BFBB));
         Assert.False(EvilHopStoragePolicy.ShouldPromoteToEvilHop(new AssetKind(AssetType.Cutscene), GameVersion.N100F));
 

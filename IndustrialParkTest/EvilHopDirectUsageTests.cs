@@ -72,7 +72,7 @@ public class EvilHopDirectUsageTests
     [Fact]
     public void DynamicKindSupportsNamedUnnamedAndCustomHashes()
     {
-        // 3 DYNA types unnamed in EvilHop 0.8.0
+        // 3 DYNA types unnamed in EvilHop 0.9.0
         Assert.True(EvilHopExtensions.DynamicKindWaterHose.IsKnownDynamicKind());
         Assert.True(EvilHopExtensions.DynamicKindEnemySB.IsKnownDynamicKind());
         Assert.True(EvilHopExtensions.DynamicKindCameraTransitionPath.IsKnownDynamicKind());

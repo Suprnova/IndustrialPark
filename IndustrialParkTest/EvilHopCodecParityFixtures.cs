@@ -14,7 +14,7 @@ using EvilLink = EvilHop.Assets.Link;
 namespace IndustrialParkTest;
 
 /// <summary>
-/// Deterministic synthetic fixture builders for every EvilHop v0.8.0 Typed AssetType and DynamicKind.
+/// Deterministic synthetic fixture builders for every EvilHop v0.9.0 Typed AssetType and DynamicKind.
 /// Zero proprietary game archives or ROM data are required.
 /// </summary>
 public static class EvilHopCodecParityFixtures
@@ -271,7 +271,7 @@ public static class EvilHopCodecParityFixtures
                 });
                 break;
             case OneLinerAsset oneLiner:
-                // EvilHop v0.8.0 leaves the trailing 0x43-byte OneLiner trailer unmodeled (README.md).
+                // EvilHop v0.9.0 leaves the trailing 0x43-byte OneLiner trailer unmodeled (README.md).
                 oneLiner.SetUnparsedTail(new byte[0x43]);
                 break;
             case PendulumAsset pendulum:
@@ -526,7 +526,7 @@ public static class EvilHopCodecParityFixtures
                 });
                 break;
             case AnimationTableAsset animTable:
-                // EvilHop v0.8.0 preserves the trailing RawData index matrix via unparsed tail;
+                // EvilHop v0.9.0 preserves the trailing RawData index matrix via unparsed tail;
                 // place a 1x1 raw index (0) immediately after the structured header/raw/files/states.
                 uint rawDataOffset = game == GameVersion.N100F ? 80u : 88u;
                 animTable.ConstructFunc = 1u;
@@ -788,6 +788,227 @@ public static class EvilHopCodecParityFixtures
                 teleport.Physical.Opened = 1u;
                 if (teleport.Physical.Version >= 2)
                     teleport.Physical.CameraAngle = 180u;
+                break;
+
+            // EvilHop 0.9.0 newly typed DynamicKind codecs (32 additional DynamicAsset subclasses)
+            case CameraPresetDynamicAsset cameraPreset:
+                cameraPreset.CheckpointId = new AssetId(0x3E000001u);
+                cameraPreset.Physical.PresetFlags = 0x3u;
+                cameraPreset.Physical.Location = new Vector3(4.0f, 5.5f, -6.25f);
+                cameraPreset.Physical.Yaw = 30.0f;
+                cameraPreset.Physical.Pitch = 10.0f;
+                cameraPreset.Physical.Roll = -5.0f;
+                break;
+            case ContextObjectSpringboardDynamicAsset springboard:
+                springboard.Physical.Position = new Vector3(2.5f, 1.0f, -3.5f);
+                springboard.Physical.Yaw = 15.0f;
+                springboard.Physical.Pitch = 5.0f;
+                springboard.Physical.Roll = -2.5f;
+                springboard.Physical.ModelId = new AssetId(0x3F000001u);
+                springboard.Physical.Adjustment = 1.25f;
+                springboard.Physical.Top = 1;
+                springboard.Physical.SpringboardType = 2;
+                springboard.Physical.Size = 1;
+                break;
+            case EffectFlamethrowerDynamicAsset flamethrower:
+                flamethrower.Physical.Position = new Vector3(6.0f, 2.0f, 8.0f);
+                flamethrower.Physical.Rotation = new Vector3(0.0f, 1.0f, 0.0f);
+                flamethrower.Physical.Visible = 1;
+                flamethrower.Physical.OnLength = 2.5f;
+                flamethrower.Physical.OffLength = 1.5f;
+                flamethrower.Physical.Color = new Rgba(1.0f, 0.5f, 0.1f, 1.0f);
+                flamethrower.Physical.Damage = 15;
+                flamethrower.Physical.Knockback = 4.0f;
+                flamethrower.Physical.DamageRadius = 3.25f;
+                break;
+            case EffectLightDynamicAsset effectLight:
+                effectLight.LightEffectId = new AssetId(0x40000001u);
+                effectLight.AttachId = new AssetId(0x40000002u);
+                effectLight.LightCardId = new AssetId(0x40000003u);
+                effectLight.Physical.LightEffectSpeed = 1.75f;
+                effectLight.Physical.LightFlags = 0x5u;
+                effectLight.Physical.LightColor = new Rgba(0.8f, 0.9f, 1.0f, 1.0f);
+                effectLight.Physical.Center = new Vector3(1.5f, 3.0f, -2.0f);
+                effectLight.Physical.Radius = 12.0f;
+                effectLight.Physical.LightCardScale = 2.5f;
+                break;
+            case EffectLightningDynamicAsset lightning:
+                lightning.MainTextureId = new AssetId(0x41000001u);
+                lightning.BranchTextureId = new AssetId(0x41000002u);
+                lightning.SoundId = new AssetId(0x41000003u);
+                lightning.SoundHit1Id = new AssetId(0x41000004u);
+                lightning.SoundHit2Id = new AssetId(0x41000005u);
+                lightning.FollowStartId = new AssetId(0x41000006u);
+                lightning.FollowEndId = new AssetId(0x41000007u);
+                lightning.Physical.StartPosition = new Vector3(0.0f, 1.0f, 2.0f);
+                lightning.Physical.EndPosition = new Vector3(10.0f, 11.0f, 12.0f);
+                lightning.Physical.Color = new Rgba(0.7f, 0.85f, 1.0f, 1.0f);
+                lightning.Physical.Thickness = 0.5f;
+                lightning.Physical.BranchSpeed = 3.5f;
+                lightning.Physical.Damage = 20;
+                lightning.Physical.KnockBackSpeed = 6.5f;
+                lightning.Physical.CollisionEnabled = 1u;
+                break;
+            case EffectParticleGeneratorDynamicAsset particleGen:
+                particleGen.TextureId = new AssetId(0x42000001u);
+                particleGen.Physical.GeneratorFlags = 0x1;
+                particleGen.Physical.Rate = 25.0f;
+                particleGen.Physical.EmitDistance = 50.0f;
+                particleGen.Physical.Location = new Vector3(3.0f, 4.0f, 5.0f);
+                particleGen.Physical.Yaw = 20.0f;
+                particleGen.Physical.Pitch = 10.0f;
+                particleGen.Physical.Roll = 5.0f;
+                particleGen.Attach = new EffectParticleGeneratorDynamicAsset.AttachData.Fixed();
+                particleGen.Motion = new EffectParticleGeneratorDynamicAsset.MotionData.None();
+                particleGen.Volume = new EffectParticleGeneratorDynamicAsset.VolumeData.Point();
+                particleGen.Settings = new EffectParticleGeneratorDynamicAsset.SystemSettings.Waterfall();
+                break;
+            case EffectRumbleSphericalEmitterDynamicAsset rumble:
+                rumble.EffectId = new AssetId(0x43000001u);
+                rumble.Physical.Radius = 15.0f;
+                rumble.Physical.Position = new Vector3(5.0f, -1.5f, 7.5f);
+                rumble.Physical.OnlyRumbleOnY = 1;
+                rumble.Physical.FallOff = 1;
+                rumble.Physical.OnlyOnFloor = 1;
+                break;
+            case EffectScreenWarpDynamicAsset screenWarp:
+                screenWarp.Physical.EffectType = 2u;
+                screenWarp.Physical.WarpFlags = 0x3u;
+                screenWarp.Physical.Position = new Vector3(-4.0f, 2.5f, 9.0f);
+                screenWarp.Physical.Radius = 8.0f;
+                screenWarp.Physical.Duration = 1.5f;
+                screenWarp.Physical.RepeatDelay = 0.75f;
+                screenWarp.Physical.Intensity = 0.6f;
+                screenWarp.Physical.Frequency = 2.0f;
+                screenWarp.Physical.TriggerDistance = 20.0f;
+                break;
+            case EffectSmokeEmitterDynamicAsset smoke:
+                smoke.AttachToId = new AssetId(0x44000001u);
+                smoke.TextureId = new AssetId(0x44000002u);
+                smoke.Physical.EmitterFlags = 0x3u;
+                smoke.Physical.Location = new Vector3(1.0f, 2.0f, 3.0f);
+                smoke.Physical.Direction = new Vector3(0.0f, 1.0f, 0.0f);
+                smoke.Physical.Scale = new Vector3(1.5f, 1.5f, 1.5f);
+                smoke.Physical.TextureRows = 2;
+                smoke.Physical.TextureColumns = 2;
+                smoke.Physical.Rate = 12.0f;
+                smoke.Physical.LifeMin = 0.5f;
+                smoke.Physical.LifeMax = 2.0f;
+                smoke.Physical.SizeMin = 0.25f;
+                smoke.Physical.SizeMax = 1.25f;
+                smoke.Physical.VelocityMin = 1.0f;
+                smoke.Physical.VelocityMax = 3.0f;
+                smoke.Physical.Growth = 0.5f;
+                smoke.Physical.VelocityDirection = new Vector3(0.0f, 1.0f, 0.0f);
+                smoke.Physical.VelocityDirectionVary = 0.25f;
+                smoke.Physical.Wind = 0.1f;
+                smoke.Physical.ColorBirth = new Rgba(0.9f, 0.9f, 0.9f, 1.0f);
+                smoke.Physical.ColorDeath = new Rgba(0.2f, 0.2f, 0.2f, 0.0f);
+                break;
+            case EnemyIN2DynamicAsset enemyIn2:
+                enemyIn2.EntityFlags = EntityFlags.Visible | EntityFlags.Stackable;
+                enemyIn2.Position = new Vector3(11.0f, 2.0f, -13.5f);
+                enemyIn2.Angle = new Vector3(0.1f, 0.75f, -0.2f);
+                enemyIn2.Scale = new Vector3(1.0f, 1.1f, 0.95f);
+                enemyIn2.ColorMultiplier = new Rgba(0.95f, 0.85f, 0.75f, 1.0f);
+                enemyIn2.NavigationMeshId = new AssetId(0x45000001u);
+                enemyIn2.RespawnCounterId = new AssetId(0x45000002u);
+                enemyIn2.SettingsId = new AssetId(0x45000003u);
+                enemyIn2.InterestPointerGroupId = new AssetId(0x45000004u);
+                enemyIn2.LightKitId = new AssetId(0x45000005u);
+                enemyIn2.Physical.NPCFlags = 0x7u;
+                break;
+            case EnemyNPCGateDynamicAsset npcGate:
+                npcGate.TriggerId = new AssetId(0x46000001u);
+                npcGate.NPCGroupId = new AssetId(0x46000002u);
+                npcGate.Physical.GateFacing = 1u;
+                npcGate.Physical.GateFlags = 0x3u;
+                break;
+            case EnemyNPCWallsDynamicAsset npcWalls:
+                npcWalls.WallsGroupId = new AssetId(0x47000001u);
+                npcWalls.Physical.WallsFlags = 0x5u;
+                break;
+            case EnemyRATSSwarmDynamicAsset ratsSwarm:
+                ratsSwarm.EntityFlags = EntityFlags.Visible | EntityFlags.Stackable;
+                ratsSwarm.Position = new Vector3(-8.5f, 1.25f, 16.0f);
+                ratsSwarm.Angle = new Vector3(0.05f, 1.1f, -0.15f);
+                ratsSwarm.Scale = new Vector3(1.05f, 1.0f, 0.9f);
+                ratsSwarm.ColorMultiplier = new Rgba(0.9f, 0.95f, 0.85f, 1.0f);
+                ratsSwarm.LightKitId = new AssetId(0x48000001u);
+                ratsSwarm.NPCWallsId = new AssetId(0x48000002u);
+                ratsSwarm.Physical.NPCPerception = 2u;
+                ratsSwarm.Physical.UpdateDistance = 45.0f;
+                ratsSwarm.Physical.NPCFlags = 0x3u;
+                ratsSwarm.AttractorId = new AssetId(0x49000001u);
+                ratsSwarm.RepellerId = new AssetId(0x49000002u);
+                ratsSwarm.LoopSoundId = new AssetId(0x49000003u);
+                ratsSwarm.OneShotSoundId = new AssetId(0x49000004u);
+                ratsSwarm.Physical.MemberCount = 12;
+                ratsSwarm.Physical.SpawnRadius = 6.5f;
+                ratsSwarm.Physical.SwarmFlags = 0x1u;
+                ratsSwarm.Physical.OneShotSoundMinTime = 1.0f;
+                ratsSwarm.Physical.OneShotSoundMaxTime = 4.0f;
+                break;
+            case EnemyRATSDynamicAsset enemyRats:
+                enemyRats.EntityFlags = EntityFlags.Visible | EntityFlags.Stackable;
+                enemyRats.Position = new Vector3(-8.5f, 1.25f, 16.0f);
+                enemyRats.Angle = new Vector3(0.05f, 1.1f, -0.15f);
+                enemyRats.Scale = new Vector3(1.05f, 1.0f, 0.9f);
+                enemyRats.ColorMultiplier = new Rgba(0.9f, 0.95f, 0.85f, 1.0f);
+                enemyRats.LightKitId = new AssetId(0x48000001u);
+                enemyRats.NPCWallsId = new AssetId(0x48000002u);
+                enemyRats.Physical.NPCPerception = 2u;
+                enemyRats.Physical.UpdateDistance = 45.0f;
+                enemyRats.Physical.NPCFlags = 0x3u;
+                break;
+            case FreezableObjectDynamicAsset freezable:
+                freezable.ShrapnelId = new AssetId(0x4A000001u);
+                freezable.KilledTargetId = new AssetId(0x4A000002u);
+                freezable.DriverId = new AssetId(0x4A000003u);
+                freezable.Physical.Position = new Vector3(3.5f, 0.5f, -7.0f);
+                freezable.Physical.ModelId = new AssetId(0x4A000004u);
+                freezable.Physical.FreezeFlags = 0x3u;
+                freezable.Physical.TimeToFreeze = 2.5f;
+                freezable.Physical.IceScaleMin = 0.4f;
+                break;
+            case INPickupDynamicAsset inPickup:
+                inPickup.Physical.TypeHash = 0x4B000001u;
+                inPickup.Physical.Position = new Vector3(9.0f, 1.5f, -4.0f);
+                break;
+            case InteractionSwitchLeverDynamicAsset switchLever:
+                switchLever.TriggerId = new AssetId(0x4C000001u);
+                switchLever.LightId = new AssetId(0x4C000002u);
+                switchLever.SparkOffId = new AssetId(0x4C000003u);
+                switchLever.SparkOnId = new AssetId(0x4C000004u);
+                switchLever.Physical.InitiallyActive = 1;
+                switchLever.Physical.Position = new Vector3(-2.0f, 3.0f, 5.5f);
+                switchLever.Physical.Yaw = 45.0f;
+                switchLever.Physical.ModelId = new AssetId(0x4C000005u);
+                switchLever.Physical.OffIdleAnimation = 0x4C000010u;
+                switchLever.Physical.OnIdleAnimation = 0x4C000011u;
+                switchLever.Physical.SwitchOffAnimation = 0x4C000012u;
+                switchLever.Physical.SwitchOnAnimation = 0x4C000013u;
+                switchLever.Physical.InitiallyOn = 1;
+                break;
+            case InterestPointerDynamicAsset interestPointer:
+                interestPointer.Physical.Position = new Vector3(4.5f, 6.0f, -1.5f);
+                interestPointer.Physical.Yaw = 60.0f;
+                interestPointer.Physical.Pitch = 15.0f;
+                interestPointer.Physical.Roll = -5.0f;
+                interestPointer.Physical.InterestType = 2u;
+                break;
+            case VentDynamicAsset vent:
+                vent.VentTypeId = new AssetId(0x4D000001u);
+                vent.Physical.Location = new Vector3(2.0f, 0.0f, 4.0f);
+                vent.Physical.Direction = new Vector3(0.0f, 1.0f, 0.0f);
+                vent.Physical.LowerLeft = new Vector3(-1.0f, 0.0f, -1.0f);
+                vent.Physical.UpperRight = new Vector3(1.0f, 2.0f, 1.0f);
+                vent.Physical.BoulderInfluence = 0.75f;
+                vent.Physical.VentFlags = 0x3u;
+                vent.Physical.IdleTime = 2.0f;
+                vent.Physical.WarnTime = 1.0f;
+                vent.Physical.DamageTime = 3.0f;
+                vent.Physical.DamagePoints = 10;
                 break;
         }
 

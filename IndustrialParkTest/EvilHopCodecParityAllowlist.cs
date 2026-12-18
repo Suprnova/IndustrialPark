@@ -42,7 +42,7 @@ public sealed record DynamicKindDivergence(
 }
 
 /// <summary>
-/// Explicit, audited allowlist of known divergences between EvilHop v0.8.0 and legacy IndustrialPark codecs.
+/// Explicit, audited allowlist of known divergences between EvilHop v0.9.0 and legacy IndustrialPark codecs.
 /// Every entry must carry a concrete category and reason so coverage gaps are never silent, and the harness
 /// verifies each entry still reproduces so fixed codecs are promoted to full byte-parity enforcement.
 /// </summary>
@@ -76,12 +76,27 @@ public static class EvilHopCodecParityAllowlist
             Game: null,
             Platform: null,
             ParityDivergenceCategory.KnownEvilHopSerializationLimitation,
-            "EvilHop v0.8.0 CutsceneAsset leaves chunked media data unmodeled; synthetic default CutsceneAsset lacks header/chunk tables required by AssetCSN.")
+            "EvilHop v0.9.0 CutsceneAsset leaves chunked media data unmodeled; synthetic default CutsceneAsset lacks header/chunk tables required by AssetCSN.")
     ];
 
     public static IReadOnlyList<DynamicKindDivergence> DynamicKindDivergences { get; } =
     [
-        // All 19 EvilHop v0.8.0 Typed DynamicKinds currently achieve full bidirectional byte parity.
+        // 49 of 51 EvilHop v0.9.0 Typed DynamicKinds currently achieve full bidirectional byte parity.
+        new(
+            DynamicKind.EnemyRATSSwarmBug,
+            Game: GameVersion.Ratatouille,
+            Version: 1,
+            Platform: null,
+            ParityDivergenceCategory.KnownLayoutDivergence,
+            "Legacy DynaEnemyRATSSwarm.SerializeDyna writes base Flags instead of Flags_Swarm."),
+
+        new(
+            DynamicKind.EnemyRATSSwarmOwl,
+            Game: GameVersion.Ratatouille,
+            Version: 1,
+            Platform: null,
+            ParityDivergenceCategory.KnownLayoutDivergence,
+            "Legacy DynaEnemyRATSSwarm.SerializeDyna writes base Flags instead of Flags_Swarm.")
     ];
 
     public static AssetTypeDivergence? FindMatch(AssetType assetType, GameVersion game, Platform platform) =>

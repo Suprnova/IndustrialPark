@@ -335,7 +335,7 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
     [Fact]
     public void EnsurePreferredHost_SkipsUntypedDynamicKind_And_SetDeltaToDriven_AvoidsUnrelatedDecode()
     {
-        // 1. Incredibles Enemy:SB:Standard is Untyped in EvilHop 0.8.0 -> EnsurePreferredHost returns legacy host directly.
+        // 1. Incredibles Enemy:SB:Standard is Untyped in EvilHop 0.9.0 -> EnsurePreferredHost returns legacy host directly.
         var incPath = Path.Combine(tempRoot, "inc_untyped.hip");
         var incEnemy = new DynaEnemyStandard("INC_ENEMY", AssetTemplate.Fogger_Desert, new SharpVector3(1f, 2f, 3f), 0);
         WriteSyntheticHip(incPath, GameVersion.Incredibles, Platform.GameCube, [incEnemy]);

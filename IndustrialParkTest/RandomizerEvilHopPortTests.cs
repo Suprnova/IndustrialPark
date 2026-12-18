@@ -153,7 +153,7 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
 
         archive.Save(outputPath);
 
-        // Read back directly using EvilHop 0.8.0's Archive.Load + ReadAssets() to confirm on-disk validity.
+        // Read back directly using EvilHop 0.9.0's Archive.Load + ReadAssets() to confirm on-disk validity.
         using var fs = File.OpenRead(outputPath);
         var evilArchive = EvilArchive.Load(fs, Serializer.Create(GameVersion.BFBB, Platform.GameCube));
         var view = evilArchive.ReadAssets();
@@ -235,7 +235,7 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
             new Random(2026),
             tempRoot);
 
-        // Confirm TSSM Enemy:SB dynamics are hosted directly by EvilHop 0.8.0's typed models.
+        // Confirm TSSM Enemy:SB dynamics are hosted directly by EvilHop 0.9.0's typed models.
         var crateHost = archive.GetAssetHost(crate.assetID);
         Assert.True(crateHost.IsEvilHopBacked);
         Assert.True(crateHost.TryGetEvilHopAsset<EnemySBSupplyCrateDynamicAsset>(out _));
@@ -396,7 +396,7 @@ public sealed class RandomizerEvilHopPortTests : IDisposable
             new Random(42),
             tempRoot);
 
-        // EvilHop 0.8.0 marks Pickup as Untyped on Incredibles, so hosts must fall back to legacy AssetPKUP.
+        // EvilHop 0.9.0 marks Pickup as Untyped on Incredibles, so hosts must fall back to legacy AssetPKUP.
         var host1 = archive.GetAssetHost(pickup1.assetID);
         Assert.False(host1.IsEvilHopBacked);
         Assert.True(host1.IsTransitionalLegacyBacked);

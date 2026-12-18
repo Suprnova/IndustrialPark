@@ -386,7 +386,7 @@ public class EvilHopCodecParityTests
     {
         if (divergenceCategory == ParityDivergenceCategory.KnownEvilHopSerializationLimitation)
         {
-            // EvilHop v0.8.0 partial serialization (e.g., CutsceneAsset) cannot be committed cleanly from a synthetic fixture.
+            // EvilHop v0.9.0 partial serialization (e.g., CutsceneAsset) cannot be committed cleanly from a synthetic fixture.
             Assert.False(string.IsNullOrWhiteSpace(divergenceReason));
             return;
         }
@@ -489,7 +489,7 @@ public class EvilHopCodecParityTests
     {
         if (category == ParityDivergenceCategory.KnownEvilHopSerializationLimitation)
         {
-            // EvilHop v0.8.0 partial serialization (e.g., CutsceneAsset) cannot round-trip through AssetCSN.
+            // EvilHop v0.9.0 partial serialization (e.g., CutsceneAsset) cannot round-trip through AssetCSN.
             return;
         }
 
