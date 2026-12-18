@@ -6,9 +6,12 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Async;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
+using System.Windows.Forms;
 using Xunit;
 using LegacyAsset = IndustrialPark.Assets.Asset;
 
@@ -180,17 +183,23 @@ public class UiMarshalingAndEditorLifecycleTests
     {
         var notifier = new FakeAssetReferenceNotifier();
         var queued = new Queue<Action>();
+        var callOrder = new List<string>();
         bool canSchedule = true;
         bool canRefresh = true;
         bool allowPost = true;
         bool throwOnPost = false;
+        bool raiseDuringRefresh = false;
         int invalidateCount = 0;
         int refreshCount = 0;
 
         using var coordinator = new AssetReferenceRefreshCoordinator(
             canSchedule: () => canSchedule,
             canRefresh: () => canRefresh,
-            invalidateReferences: () => invalidateCount++,
+            invalidateReferences: () =>
+            {
+                invalidateCount++;
+                callOrder.Add("invalidate");
+            },
             postToUiThread: action =>
             {
                 if (throwOnPost)
@@ -200,63 +209,251 @@ public class UiMarshalingAndEditorLifecycleTests
                 queued.Enqueue(action);
                 return true;
             },
-            refresh: () => refreshCount++);
+            refresh: () =>
+            {
+                refreshCount++;
+                callOrder.Add("refresh");
+                if (raiseDuringRefresh)
+                {
+                    raiseDuringRefresh = false;
+                    notifier.RaiseChanged();
+                }
+            });
 
         coordinator.Subscribe(notifier);
 
-        // Multiple notifications while a deferred post is pending coalesce into one refresh.
+        // Multiple notifications while a deferred post is pending coalesce into one refresh,
+        // and invalidateReferences is deferred until the queued UI callback executes.
         notifier.RaiseChanged();
         notifier.RaiseChanged();
         notifier.RaiseChanged();
 
         Assert.True(coordinator.IsRefreshPending);
-        Assert.Equal(1, invalidateCount);
+        Assert.Equal(0, invalidateCount);
         Assert.Single(queued);
         Assert.Equal(0, refreshCount);
 
-        // Flushing resets refreshPending and runs Refresh once.
+        // Flushing resets refreshPending and runs invalidateReferences immediately before Refresh.
         queued.Dequeue()();
         Assert.False(coordinator.IsRefreshPending);
+        Assert.Equal(1, invalidateCount);
         Assert.Equal(1, refreshCount);
+        Assert.Equal(["invalidate", "refresh"], callOrder);
 
-        // When postToUiThread returns false, refreshPending must reset so future refreshes are not blocked.
+        // When postToUiThread returns false, refreshPending resets and invalidateReferences does not run.
         allowPost = false;
         notifier.RaiseChanged();
         Assert.False(coordinator.IsRefreshPending);
-        Assert.Equal(2, invalidateCount);
+        Assert.Equal(1, invalidateCount);
         Assert.Empty(queued);
 
         // Re-enabling post allows subsequent notifications to schedule and refresh normally.
         allowPost = true;
         notifier.RaiseChanged();
         Assert.True(coordinator.IsRefreshPending);
+        Assert.Equal(1, invalidateCount);
         Assert.Single(queued);
         queued.Dequeue()();
         Assert.False(coordinator.IsRefreshPending);
+        Assert.Equal(2, invalidateCount);
         Assert.Equal(2, refreshCount);
 
-        // When postToUiThread throws, refreshPending still resets.
+        // When postToUiThread throws, refreshPending still resets without invalidating references.
         throwOnPost = true;
         Assert.Throws<InvalidOperationException>((Action)(() => notifier.RaiseChanged()));
         Assert.False(coordinator.IsRefreshPending);
+        Assert.Equal(2, invalidateCount);
 
         // When canSchedule is false, nothing is invalidated or posted.
         throwOnPost = false;
         canSchedule = false;
-        int invalidateBefore = invalidateCount;
         notifier.RaiseChanged();
-        Assert.Equal(invalidateBefore, invalidateCount);
+        Assert.Equal(2, invalidateCount);
         Assert.False(coordinator.IsRefreshPending);
         Assert.Empty(queued);
 
-        // When canRefresh turns false before callback runs, refreshPending still clears without calling Refresh.
+        // When canRefresh turns false before callback runs, refreshPending clears without invalidating or refreshing.
         canSchedule = true;
         notifier.RaiseChanged();
         Assert.True(coordinator.IsRefreshPending);
+        Assert.Equal(2, invalidateCount);
         canRefresh = false;
         queued.Dequeue()();
         Assert.False(coordinator.IsRefreshPending);
+        Assert.Equal(2, invalidateCount);
         Assert.Equal(2, refreshCount);
+
+        // A notification raised during Refresh schedules one follow-up refresh because refreshPending was cleared first.
+        canRefresh = true;
+        raiseDuringRefresh = true;
+        notifier.RaiseChanged();
+        Assert.Single(queued);
+        queued.Dequeue()();
+        Assert.True(coordinator.IsRefreshPending);
+        Assert.Single(queued);
+        Assert.Equal(3, invalidateCount);
+        Assert.Equal(3, refreshCount);
+
+        queued.Dequeue()();
+        Assert.False(coordinator.IsRefreshPending);
+        Assert.Empty(queued);
+        Assert.Equal(4, invalidateCount);
+        Assert.Equal(4, refreshCount);
+    }
+
+    [Fact]
+    public void AssetReferenceRefreshCoordinator_ConcurrentMultiThreadBurst_PostsOncePerCycleAndInvalidatesOnlyInUiCallback()
+    {
+        var notifier = new FakeAssetReferenceNotifier();
+        var queued = new ConcurrentQueue<Action>();
+        int uiThreadId = Environment.CurrentManagedThreadId;
+        int postCount = 0;
+        int invalidateCount = 0;
+        int refreshCount = 0;
+        int workerInvalidateCount = 0;
+
+        using var coordinator = new AssetReferenceRefreshCoordinator(
+            canSchedule: () => true,
+            canRefresh: () => true,
+            invalidateReferences: () =>
+            {
+                if (Environment.CurrentManagedThreadId != uiThreadId)
+                    Interlocked.Increment(ref workerInvalidateCount);
+                Interlocked.Increment(ref invalidateCount);
+            },
+            postToUiThread: action =>
+            {
+                Interlocked.Increment(ref postCount);
+                queued.Enqueue(action);
+                return true;
+            },
+            refresh: () => Interlocked.Increment(ref refreshCount));
+
+        coordinator.Subscribe(notifier);
+
+        const int threadCount = 8;
+        const int cycles = 10;
+        const int notificationsPerThreadPerCycle = 25;
+
+        for (int cycle = 0; cycle < cycles; cycle++)
+        {
+            using var startBarrier = new Barrier(threadCount);
+            var threads = new Thread[threadCount];
+            Exception workerFailure = null;
+
+            for (int t = 0; t < threadCount; t++)
+            {
+                threads[t] = new Thread(() =>
+                {
+                    try
+                    {
+                        startBarrier.SignalAndWait();
+                        for (int i = 0; i < notificationsPerThreadPerCycle; i++)
+                            notifier.RaiseChanged();
+                    }
+                    catch (Exception ex)
+                    {
+                        Interlocked.CompareExchange(ref workerFailure, ex, null);
+                    }
+                })
+                {
+                    IsBackground = true,
+                };
+                threads[t].Start();
+            }
+
+            foreach (var thread in threads)
+                Assert.True(thread.Join(TimeSpan.FromSeconds(10)), "Worker thread did not finish burst in time.");
+
+            if (workerFailure != null)
+                ExceptionDispatchInfo.Capture(workerFailure).Throw();
+
+            Assert.True(coordinator.IsRefreshPending);
+            Assert.Equal(cycle + 1, Volatile.Read(ref postCount));
+            Assert.Equal(cycle, Volatile.Read(ref invalidateCount));
+            Assert.Equal(cycle, Volatile.Read(ref refreshCount));
+            Assert.Equal(0, Volatile.Read(ref workerInvalidateCount));
+            Assert.Single(queued);
+
+            Assert.True(queued.TryDequeue(out Action uiCallback));
+            uiCallback();
+
+            Assert.False(coordinator.IsRefreshPending);
+            Assert.Equal(cycle + 1, Volatile.Read(ref invalidateCount));
+            Assert.Equal(cycle + 1, Volatile.Read(ref refreshCount));
+            Assert.Equal(0, Volatile.Read(ref workerInvalidateCount));
+            Assert.Empty(queued);
+        }
+    }
+
+    private sealed class CountingAssetReferencePropertyGrid : AssetReferencePropertyGrid
+    {
+        public int RefreshCallCount { get; private set; }
+
+        public override void Refresh()
+        {
+            RefreshCallCount++;
+            base.Refresh();
+        }
+    }
+
+    [Fact]
+    public void AssetReferencePropertyGrid_CoalescesRepeatedUiThreadNotificationsViaDeferredPost()
+    {
+        RunOnSta(() =>
+        {
+            var notifier = new FakeAssetReferenceNotifier();
+            using var form = new Form { ShowInTaskbar = false };
+            using var grid = new CountingAssetReferencePropertyGrid
+            {
+                AssetReferenceNotifier = notifier,
+            };
+            form.Controls.Add(grid);
+            _ = grid.Handle;
+
+            Assert.True(grid.IsHandleCreated);
+            Assert.Equal(1, notifier.SubscriberCount);
+
+            int refreshesBefore = grid.RefreshCallCount;
+
+            // Repeated UI-thread notifications must defer via PostDeferred and coalesce into a single Refresh.
+            notifier.RaiseChanged();
+            notifier.RaiseChanged();
+            notifier.RaiseChanged();
+
+            Assert.Equal(refreshesBefore, grid.RefreshCallCount);
+
+            Application.DoEvents();
+
+            Assert.Equal(refreshesBefore + 1, grid.RefreshCallCount);
+
+            // A second burst after flushing coalesces into one additional Refresh.
+            notifier.RaiseChanged();
+            notifier.RaiseChanged();
+
+            Assert.Equal(refreshesBefore + 1, grid.RefreshCallCount);
+
+            Application.DoEvents();
+
+            Assert.Equal(refreshesBefore + 2, grid.RefreshCallCount);
+        });
+    }
+
+    private static void RunOnSta(Action action, TimeSpan? timeout = null)
+    {
+        Exception failure = null;
+        var thread = new Thread(() =>
+        {
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException, threadScope: true);
+            try { action(); }
+            catch (Exception exception) { failure = exception; }
+        });
+        thread.IsBackground = true;
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(timeout ?? TimeSpan.FromSeconds(30)), "WinForms STA test did not complete within timeout.");
+        if (failure != null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
     [Fact]
