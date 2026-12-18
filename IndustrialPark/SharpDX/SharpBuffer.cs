@@ -8,7 +8,7 @@ namespace IndustrialPark;
 using Buffer = SharpDX.Direct3D11.Buffer;
 public class ConstantBuffer<T> : IDisposable where T : unmanaged
 {
-    private readonly Device _device;
+    private readonly DeviceContext _immediateContext;
     private Buffer _buffer;
     private readonly int _dataSize;
 
@@ -33,7 +33,8 @@ public class ConstantBuffer<T> : IDisposable where T : unmanaged
 
     public ConstantBuffer(Device device)
     {
-        _device = device;
+        ArgumentNullException.ThrowIfNull(device);
+        _immediateContext = device.ImmediateContext;
         _dataSize = Unsafe.SizeOf<T>();
         _buffer = new Buffer(device, CreateBufferDescription(_dataSize));
     }
@@ -42,15 +43,14 @@ public class ConstantBuffer<T> : IDisposable where T : unmanaged
     {
         ObjectDisposedException.ThrowIf(_buffer == null, this);
 
-        var context = _device.ImmediateContext;
-        DataBox dataBox = context.MapSubresource(_buffer, 0, MapMode.WriteDiscard, MapFlags.None);
+        DataBox dataBox = _immediateContext.MapSubresource(_buffer, 0, MapMode.WriteDiscard, MapFlags.None);
         try
         {
             Utilities.Write(dataBox.DataPointer, ref Unsafe.AsRef(in value));
         }
         finally
         {
-            context.UnmapSubresource(_buffer, 0);
+            _immediateContext.UnmapSubresource(_buffer, 0);
         }
     }
 

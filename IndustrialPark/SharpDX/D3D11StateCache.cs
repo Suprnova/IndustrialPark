@@ -12,10 +12,16 @@ namespace IndustrialPark;
 /// </summary>
 public sealed class D3D11StateCache : IDisposable
 {
+    private const int SamplerAddressModeCount = 5;
+
     private readonly Dictionary<(bool SelectionMask, bool Enabled, BlendOperation Operation, BlendOption Source, BlendOption Destination, BlendOperation AlphaOperation, BlendOption SourceAlpha, BlendOption DestinationAlpha, ColorWriteMaskFlags WriteMask), BlendState> _blendStates = new();
     private readonly Dictionary<(CullMode Cull, FillMode Fill, bool GraphicsMode), RasterizerState> _rasterStates = new();
     private readonly Dictionary<(RasterizerState BaseState, bool GraphicsMode, bool Wireframe), RasterizerState> _overlayRasterStates = new();
     private readonly Dictionary<(SharpDevice.SamplerSettings Settings, bool Anisotropic, int MaximumAnisotropy), SamplerState> _samplerStates = new();
+    private readonly SamplerState[] _activeSamplerTable = new SamplerState[SamplerAddressModeCount * SamplerAddressModeCount];
+    private bool _hasActiveSamplerConfig;
+    private bool _activeSamplerAnisotropic;
+    private int _activeSamplerMaxAnisotropy;
 
     private readonly Func<BlendStateDescription, bool, BlendState> _blendStateFactory;
 
@@ -28,6 +34,21 @@ public sealed class D3D11StateCache : IDisposable
     internal int CachedRasterStateCount => _rasterStates.Count;
     internal int CachedOverlayRasterStateCount => _overlayRasterStates.Count;
     internal int CachedSamplerStateCount => _samplerStates.Count;
+    internal int SamplerDictionaryLookupCount { get; private set; }
+
+    private static bool TryGetSamplerTableIndex(SharpDevice.SamplerSettings settings, out int index)
+    {
+        int u = (int)settings.AddressU - 1;
+        int v = (int)settings.AddressV - 1;
+        if ((uint)u < SamplerAddressModeCount && (uint)v < SamplerAddressModeCount)
+        {
+            index = u * SamplerAddressModeCount + v;
+            return true;
+        }
+
+        index = -1;
+        return false;
+    }
 
     internal void RegisterCachedRasterState(CullMode cull, FillMode fill, bool graphicsMode, RasterizerState state)
     {
@@ -42,6 +63,13 @@ public sealed class D3D11StateCache : IDisposable
     internal void RegisterCachedSamplerState(SharpDevice.SamplerSettings settings, bool anisotropic, int maximumAnisotropy, SamplerState state)
     {
         _samplerStates[(settings, anisotropic, maximumAnisotropy)] = state;
+        if (_hasActiveSamplerConfig &&
+            _activeSamplerAnisotropic == anisotropic &&
+            _activeSamplerMaxAnisotropy == maximumAnisotropy &&
+            TryGetSamplerTableIndex(settings, out int tableIndex))
+        {
+            _activeSamplerTable[tableIndex] = state;
+        }
     }
 
     public BlendState CreateBlendState(Device11 device, BlendStateDescription description, bool selectionMaskMode)
@@ -163,6 +191,27 @@ public sealed class D3D11StateCache : IDisposable
 
     public SamplerState GetOrCreateSamplerState(Device11 device, SharpDevice.SamplerSettings settings, bool anisotropic, int maximumAnisotropy)
     {
+        bool hasTableIndex = TryGetSamplerTableIndex(settings, out int tableIndex);
+        if (hasTableIndex)
+        {
+            if (_hasActiveSamplerConfig &&
+                _activeSamplerAnisotropic == anisotropic &&
+                _activeSamplerMaxAnisotropy == maximumAnisotropy)
+            {
+                SamplerState cached = _activeSamplerTable[tableIndex];
+                if (cached != null)
+                    return cached;
+            }
+            else
+            {
+                Array.Clear(_activeSamplerTable);
+                _activeSamplerAnisotropic = anisotropic;
+                _activeSamplerMaxAnisotropy = maximumAnisotropy;
+                _hasActiveSamplerConfig = true;
+            }
+        }
+
+        SamplerDictionaryLookupCount++;
         var key = (settings, anisotropic, maximumAnisotropy);
         if (!_samplerStates.TryGetValue(key, out SamplerState sampler))
         {
@@ -183,6 +232,9 @@ public sealed class D3D11StateCache : IDisposable
             sampler = new SamplerState(device, description);
             _samplerStates.Add(key, sampler);
         }
+
+        if (hasTableIndex)
+            _activeSamplerTable[tableIndex] = sampler;
 
         return sampler;
     }
@@ -206,6 +258,10 @@ public sealed class D3D11StateCache : IDisposable
         foreach (var state in _samplerStates.Values)
             state?.Dispose();
         _samplerStates.Clear();
+        Array.Clear(_activeSamplerTable);
+        _hasActiveSamplerConfig = false;
+        _activeSamplerAnisotropic = false;
+        _activeSamplerMaxAnisotropy = 0;
 
         foreach (var state in _rasterStates.Values)
             state?.Dispose();

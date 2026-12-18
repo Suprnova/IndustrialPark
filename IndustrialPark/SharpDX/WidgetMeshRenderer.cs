@@ -50,6 +50,12 @@ public sealed class WidgetMeshRenderer : IDisposable
     public List<RenderWareFile.Triangle> ConeTriangles;
 
     private DefaultRenderData _renderData;
+    private bool _inWidgetPass;
+    private bool _widgetPassStateApplied;
+    private bool _widgetPassWriteDepth;
+
+    internal bool IsWidgetPassActive => _inWidgetPass;
+    internal bool IsWidgetPassStateApplied => _widgetPassStateApplied;
 
     public void LoadModels(SharpDevice device, GpuResourceRegistry gpuResources = null)
     {
@@ -169,11 +175,26 @@ public sealed class WidgetMeshRenderer : IDisposable
     }
 #endif
 
-    private void DrawWidgetMesh(SharpRenderer renderer, SharpMesh mesh, Matrix worldViewProjection, Vector4 color, bool writeDepth = false)
+    public void BeginWidgetPass(SharpRenderer renderer, bool writeDepth = false)
     {
-        _renderData.worldViewProjection = worldViewProjection;
-        _renderData.Color = color;
+        _inWidgetPass = true;
+        ApplyWidgetPipelineState(renderer, writeDepth);
+    }
 
+    public void EndWidgetPass()
+    {
+        _inWidgetPass = false;
+        _widgetPassStateApplied = false;
+        _widgetPassWriteDepth = false;
+    }
+
+    internal void InvalidateWidgetPassState()
+    {
+        _widgetPassStateApplied = false;
+    }
+
+    private void ApplyWidgetPipelineState(SharpRenderer renderer, bool writeDepth)
+    {
         var device = renderer.device;
         device.SetCullModeNone();
         device.ApplyRasterState();
@@ -184,11 +205,42 @@ public sealed class WidgetMeshRenderer : IDisposable
             device.DisableDepthBufferWrite();
         device.UpdateAllStates();
 
-        renderer.basicBuffer.UpdateValue(_renderData);
-        device.SetVertexShaderConstantBuffer(renderer.basicBuffer.Buffer);
-        renderer.basicShader.Apply();
+        if (renderer.basicBuffer != null)
+            device.SetVertexShaderConstantBuffer(renderer.basicBuffer.Buffer);
+        renderer.basicShader?.Apply();
 
-        mesh.Draw(device);
+        _widgetPassStateApplied = true;
+        _widgetPassWriteDepth = writeDepth;
+    }
+
+    internal void PrepareWidgetDraw(SharpRenderer renderer, bool writeDepth = false)
+    {
+        var device = renderer.device;
+        if (!_inWidgetPass || !_widgetPassStateApplied)
+        {
+            ApplyWidgetPipelineState(renderer, writeDepth);
+        }
+        else if (_widgetPassWriteDepth != writeDepth)
+        {
+            if (writeDepth)
+                device.SetDefaultDepthState();
+            else
+                device.DisableDepthBufferWrite();
+            device.UpdateAllStates();
+            _widgetPassWriteDepth = writeDepth;
+        }
+    }
+
+    private void DrawWidgetMesh(SharpRenderer renderer, SharpMesh mesh, Matrix worldViewProjection, Vector4 color, bool writeDepth = false)
+    {
+        _renderData.worldViewProjection = worldViewProjection;
+        _renderData.Color = color;
+
+        PrepareWidgetDraw(renderer, writeDepth);
+
+        renderer.basicBuffer.UpdateValue(_renderData);
+
+        mesh.Draw(renderer.device);
     }
 
 #if DEBUG
@@ -295,6 +347,8 @@ public sealed class WidgetMeshRenderer : IDisposable
 
     public void DrawPlane(SharpRenderer renderer, Matrix world, bool isSelected, uint textureAssetID, Vector3 uvAnimOffset)
     {
+        InvalidateWidgetPassState();
+
         UvAnimRenderData renderData;
         renderData.worldViewProjection = world * renderer.viewProjection;
         renderData.Color = isSelected ? renderer.selectedColor : Vector4.One;
@@ -311,6 +365,8 @@ public sealed class WidgetMeshRenderer : IDisposable
 
     public void DrawPlaneText(SharpRenderer renderer, Matrix world, bool isSelected, Vector3 uvAnimOffset, ShaderResourceView texture = null)
     {
+        InvalidateWidgetPassState();
+
         UvAnimRenderData renderData;
         renderData.worldViewProjection = world * renderer.viewProjection;
         renderData.Color = isSelected ? renderer.selectedColor : Vector4.One;
@@ -329,6 +385,8 @@ public sealed class WidgetMeshRenderer : IDisposable
 
     public void DrawSpline(SharpRenderer renderer, SharpDX.Direct3D11.Buffer vertexBuffer, int vertexCount, Matrix world, Vector4 color, bool lineList)
     {
+        InvalidateWidgetPassState();
+
         _renderData.worldViewProjection = world * renderer.viewProjection;
         _renderData.Color = color;
 
@@ -343,6 +401,7 @@ public sealed class WidgetMeshRenderer : IDisposable
 
     public void DisposeModels(GpuResourceRegistry gpuResources = null)
     {
+        EndWidgetPass();
         GizmoVertexBuffer?.Dispose();
         GizmoVertexBuffer = null;
         if (gpuResources != null)

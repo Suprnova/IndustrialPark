@@ -159,8 +159,9 @@ public class RenderWareModelFile : IDisposable
         if (!renderer.device.RenderTextures || renderer.device.SelectionMaskMode || dual == null || texture == null || texture.IsDisposed)
             return;
 
+        var samplerSettings = isJsp ? subset.JspDualTextureSamplerSettings : subset.DualTextureSamplerSettings;
         renderer.device.SetPixelShaderResource(1, texture);
-        renderer.device.SetSamplerState(1, ResolveSamplerSettings(texture));
+        renderer.device.SetSamplerState(1, samplerSettings);
         dualShader.Apply();
         try
         {
@@ -227,7 +228,7 @@ public class RenderWareModelFile : IDisposable
 
                 renderer.UpdateFogLightSubsetBuffer(in subsetData);
 
-                renderer.device.SetSamplerState(ResolveSamplerSettings(subset.DiffuseMap));
+                renderer.device.SetSamplerState(subset.DiffuseSamplerSettings);
                 renderer.device.UpdateAllStates();
 
                 meshList[i].Draw(renderer.device, j);
@@ -300,12 +301,15 @@ public class RenderWareModelFile : IDisposable
                 };
 
                 renderer.UpdateJspSubsetBuffer(in subsetData);
-                renderer.device.SetSamplerState(ResolveSamplerSettings(subset.DiffuseMap));
+                renderer.device.SetSamplerState(subset.DiffuseSamplerSettings);
                 if (lightmapEnable)
                 {
                     var lightmap = subset.Lightmap ?? renderer.whiteDefault;
+                    var lightmapSamplerSettings = subset.Lightmap != null
+                        ? subset.LightmapSamplerSettings
+                        : ResolveSamplerSettings(renderer.whiteDefault);
                     renderer.device.SetPixelShaderResource(1, lightmap);
-                    renderer.device.SetSamplerState(1, ResolveSamplerSettings(lightmap));
+                    renderer.device.SetSamplerState(1, lightmapSamplerSettings);
                 }
                 renderer.device.UpdateAllStates();
 
@@ -408,7 +412,7 @@ public class RenderWareModelFile : IDisposable
 
                 renderer.UpdateFogLightSubsetBuffer(in subsetData);
 
-                renderer.device.SetSamplerState(ResolveSamplerSettings(subset.DiffuseMap));
+                renderer.device.SetSamplerState(subset.DiffuseSamplerSettings);
 
                 renderer.device.UpdateAllStates();
 

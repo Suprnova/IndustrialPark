@@ -35,6 +35,7 @@ public partial class SharpRenderer
         _recoveryState = RenderLoopPolicy.BeginDeviceRecovery(_recoveryState, reason);
         _lastRecoveryAttemptTimestamp = Stopwatch.GetTimestamp();
         IsOccluded = false;
+        _shaderPipeline.ResetSubsetBufferCaches();
         if (stopwatch != null && stopwatch.IsRunning)
             stopwatch.Reset();
 
