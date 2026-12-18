@@ -90,6 +90,223 @@ namespace IndustrialPark
         public static string FormatIsoSizeSummary(long checkedBytes, long totalBytes) =>
             $"{ArchiveSizeFormatter.FormatSize(checkedBytes)}/{ArchiveSizeFormatter.FormatSize(totalBytes)}";
 
+        public static BuildIsoScanResult ScanDirectoryTree(string rootDirectory, CancellationToken cancellationToken = default)
+        {
+            if (string.IsNullOrEmpty(rootDirectory))
+                throw new ArgumentException("Root directory must be provided.", nameof(rootDirectory));
+
+            string normalizedRoot = Path.GetFullPath(rootDirectory);
+            var rootInfo = new DirectoryInfo(normalizedRoot);
+            var fileLengths = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            BuildIsoDirectorySnapshot rootSnapshot = ScanDirectorySnapshot(rootInfo, normalizedRoot, fileLengths, cancellationToken);
+            return new BuildIsoScanResult(normalizedRoot, rootSnapshot, fileLengths);
+        }
+
+        private static BuildIsoDirectorySnapshot ScanDirectorySnapshot(
+            DirectoryInfo directoryInfo,
+            string rootDirectory,
+            Dictionary<string, long> fileLengths,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            string dirRelativeKey = GetRelativePathKey(rootDirectory, directoryInfo.FullName);
+            var directories = new List<BuildIsoDirectorySnapshot>();
+            var files = new List<BuildIsoFileSnapshot>();
+
+            DirectoryInfo[] childDirs;
+            try
+            {
+                childDirs = directoryInfo.GetDirectories();
+            }
+            catch (IOException)
+            {
+                childDirs = [];
+            }
+            catch (UnauthorizedAccessException)
+            {
+                childDirs = [];
+            }
+
+            foreach (var directory in childDirs)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                directories.Add(ScanDirectorySnapshot(directory, rootDirectory, fileLengths, cancellationToken));
+            }
+
+            FileInfo[] childFiles;
+            try
+            {
+                childFiles = directoryInfo.GetFiles();
+            }
+            catch (IOException)
+            {
+                childFiles = [];
+            }
+            catch (UnauthorizedAccessException)
+            {
+                childFiles = [];
+            }
+
+            foreach (var file in childFiles)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                long length;
+                try
+                {
+                    length = file.Length;
+                }
+                catch (IOException)
+                {
+                    continue;
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    continue;
+                }
+
+                string fileRelativeKey = GetRelativePathKey(rootDirectory, file.FullName);
+                fileLengths[fileRelativeKey] = length;
+                files.Add(new BuildIsoFileSnapshot(file.Name, fileRelativeKey, file.FullName, file.Extension, length));
+            }
+
+            return new BuildIsoDirectorySnapshot(directoryInfo.Name, dirRelativeKey, directories, files);
+        }
+
+        public static (long CheckedBytes, long TotalBytes) CalculateCachedIsoSizes(
+            TreeNodeCollection nodes,
+            IReadOnlyDictionary<string, long> cachedFileLengths)
+        {
+            if (nodes == null || cachedFileLengths == null || cachedFileLengths.Count == 0)
+                return (0, 0);
+
+            long checkedBytes = 0;
+            long totalBytes = 0;
+            AccumulateCachedIsoSizes(nodes, cachedFileLengths, ref checkedBytes, ref totalBytes);
+            return (checkedBytes, totalBytes);
+        }
+
+        private static void AccumulateCachedIsoSizes(
+            TreeNodeCollection nodes,
+            IReadOnlyDictionary<string, long> cachedFileLengths,
+            ref long checkedBytes,
+            ref long totalBytes)
+        {
+            foreach (TreeNode node in nodes)
+            {
+                if (node.ImageIndex != 0 &&
+                    node.Tag is string relativeKey &&
+                    cachedFileLengths.TryGetValue(relativeKey, out long fileSize))
+                {
+                    totalBytes += fileSize;
+                    if (node.Checked)
+                        checkedBytes += fileSize;
+                }
+
+                if (node.Nodes.Count > 0)
+                    AccumulateCachedIsoSizes(node.Nodes, cachedFileLengths, ref checkedBytes, ref totalBytes);
+            }
+        }
+
+        public static Dictionary<string, long> RefreshCachedFileSizes(
+            string rootDirectory,
+            IEnumerable<string> relativeKeys,
+            CancellationToken cancellationToken = default)
+        {
+            var refreshed = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(rootDirectory) || relativeKeys == null)
+                return refreshed;
+
+            foreach (string rawKey in relativeKeys)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                string normalizedKey = NormalizeRelativePath(rawKey);
+                if (string.IsNullOrEmpty(normalizedKey))
+                    continue;
+
+                string filePath = Path.Combine(rootDirectory, normalizedKey);
+                if (!File.Exists(filePath))
+                    continue;
+
+                try
+                {
+                    refreshed[normalizedKey] = new FileInfo(filePath).Length;
+                }
+                catch (IOException)
+                {
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+            }
+
+            return refreshed;
+        }
+
+        public static void UpdateCachedFileLengthsOnRename(
+            Dictionary<string, long> cachedFileLengths,
+            string oldRelativePath,
+            string newRelativePath)
+        {
+            if (cachedFileLengths == null || cachedFileLengths.Count == 0)
+                return;
+
+            string normalizedOld = NormalizeRelativePath(oldRelativePath);
+            string normalizedNew = NormalizeRelativePath(newRelativePath);
+            if (string.IsNullOrEmpty(normalizedOld) || string.IsNullOrEmpty(normalizedNew))
+                return;
+
+            string oldDirPrefix = normalizedOld + Path.DirectorySeparatorChar;
+            var updates = new List<(string OldKey, string NewKey, long Length)>();
+
+            foreach (var kvp in cachedFileLengths)
+            {
+                if (string.Equals(kvp.Key, normalizedOld, StringComparison.OrdinalIgnoreCase))
+                {
+                    updates.Add((kvp.Key, normalizedNew, kvp.Value));
+                }
+                else if (kvp.Key.StartsWith(oldDirPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    updates.Add((kvp.Key, normalizedNew + kvp.Key.Substring(normalizedOld.Length), kvp.Value));
+                }
+            }
+
+            foreach (var (oldKey, _, _) in updates)
+                cachedFileLengths.Remove(oldKey);
+
+            foreach (var (_, newKey, length) in updates)
+                cachedFileLengths[newKey] = length;
+        }
+
+        public static void RemoveCachedFileLengths(
+            Dictionary<string, long> cachedFileLengths,
+            string relativePath)
+        {
+            if (cachedFileLengths == null || cachedFileLengths.Count == 0)
+                return;
+
+            string normalized = NormalizeRelativePath(relativePath);
+            if (string.IsNullOrEmpty(normalized))
+                return;
+
+            string dirPrefix = normalized + Path.DirectorySeparatorChar;
+            var toRemove = new List<string>();
+
+            foreach (string key in cachedFileLengths.Keys)
+            {
+                if (string.Equals(key, normalized, StringComparison.OrdinalIgnoreCase) ||
+                    key.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    toRemove.Add(key);
+                }
+            }
+
+            foreach (string key in toRemove)
+                cachedFileLengths.Remove(key);
+        }
+
         public static bool TryRenameNodeByRelativePath(TreeNodeCollection nodes, string oldRelativePath, string newRelativePath)
         {
             string normalizedOld = NormalizeRelativePath(oldRelativePath);
@@ -161,6 +378,37 @@ namespace IndustrialPark
             foreach (TreeNode child in node.Nodes)
                 UpdateNodeRelativePathPrefix(child, oldPrefix, newPrefix);
         }
+    }
+
+    internal sealed class BuildIsoFileSnapshot(string name, string relativeKey, string fullPath, string extension, long length)
+    {
+        public string Name { get; } = name;
+        public string RelativeKey { get; } = relativeKey;
+        public string FullPath { get; } = fullPath;
+        public string Extension { get; } = extension;
+        public long Length { get; } = length;
+    }
+
+    internal sealed class BuildIsoDirectorySnapshot(
+        string name,
+        string relativeKey,
+        IReadOnlyList<BuildIsoDirectorySnapshot> directories,
+        IReadOnlyList<BuildIsoFileSnapshot> files)
+    {
+        public string Name { get; } = name;
+        public string RelativeKey { get; } = relativeKey;
+        public IReadOnlyList<BuildIsoDirectorySnapshot> Directories { get; } = directories;
+        public IReadOnlyList<BuildIsoFileSnapshot> Files { get; } = files;
+    }
+
+    internal sealed class BuildIsoScanResult(
+        string rootDirectory,
+        BuildIsoDirectorySnapshot root,
+        Dictionary<string, long> fileLengths)
+    {
+        public string RootDirectory { get; } = rootDirectory;
+        public BuildIsoDirectorySnapshot Root { get; } = root;
+        public Dictionary<string, long> FileLengths { get; } = fileLengths;
     }
 
     internal enum FileSystemRefreshKind
