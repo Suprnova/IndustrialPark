@@ -28,6 +28,51 @@ public static partial class EntityRenderAdapterHelpers
             * Matrix.Translation(position);
     }
 
+    private static bool IsFinite(Vector3 v) =>
+        float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+
+    private static bool IsFiniteMatrix(in Matrix m) =>
+        float.IsFinite(m.M11) && float.IsFinite(m.M12) && float.IsFinite(m.M13) && float.IsFinite(m.M14) &&
+        float.IsFinite(m.M21) && float.IsFinite(m.M22) && float.IsFinite(m.M23) && float.IsFinite(m.M24) &&
+        float.IsFinite(m.M31) && float.IsFinite(m.M32) && float.IsFinite(m.M33) && float.IsFinite(m.M34) &&
+        float.IsFinite(m.M41) && float.IsFinite(m.M42) && float.IsFinite(m.M43) && float.IsFinite(m.M44);
+
+    internal static bool TryTransformLocalBoundingBox(in BoundingBox localBox, in Matrix world, out BoundingBox worldBox)
+    {
+        if (!IsFinite(localBox.Minimum) || !IsFinite(localBox.Maximum) || !IsFiniteMatrix(in world))
+        {
+            worldBox = default;
+            return false;
+        }
+
+        if (localBox.Minimum == localBox.Maximum)
+        {
+            Vector3 transformed = Vector3.TransformCoordinate(localBox.Minimum, world);
+            if (!IsFinite(transformed))
+            {
+                worldBox = default;
+                return false;
+            }
+
+            worldBox = new BoundingBox(transformed, transformed);
+            return true;
+        }
+
+        worldBox = BoundingBoxMath.TransformBoundingBox(in localBox, in world);
+        return PickingMath.IsValidBoundingBox(in worldBox);
+    }
+
+    internal static bool TryTransformModelBoundingBox(RenderWareModelFile model, in Matrix world, out BoundingBox worldBox)
+    {
+        if (model == null || !model.TryComputeBoundingBox(out BoundingBox localBox))
+        {
+            worldBox = default;
+            return false;
+        }
+
+        return TryTransformLocalBoundingBox(in localBox, in world, out worldBox);
+    }
+
     public static BoundingBox CreateEntityBoundingBox(
         SharpRenderer renderer,
         uint modelId,
@@ -37,7 +82,10 @@ public static partial class EntityRenderAdapterHelpers
     {
         var model = modelId != 0 ? renderer?.Assets?.GetModelFromRenderingDictionary(modelId) : null;
         if (model != null)
-            return RenderGeometryMath.CreateBoundingBox(model.vertexListG, world, 1f);
+            return TryTransformModelBoundingBox(model, in world, out BoundingBox worldBox) ? worldBox : default;
+
+        if (!IsFiniteMatrix(in world))
+            return default;
 
         return RenderGeometryMath.CreateBoundingBox(
             fallbackVertices ?? renderer?.cubeVertices,
@@ -55,7 +103,38 @@ public static partial class EntityRenderAdapterHelpers
         if (model != null)
             return model.ComputeBoundingBox();
 
+        return CreateFallbackLocalBoundingBox(fallbackVertices ?? renderer?.cubeVertices, fallbackScale ?? 1f);
+    }
+
+    public static void CreateEntityBoundingBoxes(
+        SharpRenderer renderer,
+        uint modelId,
+        Matrix world,
+        out BoundingBox worldBox,
+        out BoundingBox localBox,
+        List<Vector3> fallbackVertices = null,
+        float? fallbackScale = 0.5f)
+    {
+        var model = modelId != 0 ? renderer?.Assets?.GetModelFromRenderingDictionary(modelId) : null;
+        if (model != null)
+        {
+            if (model.TryComputeBoundingBox(out localBox))
+                TryTransformLocalBoundingBox(in localBox, in world, out worldBox);
+            else
+                worldBox = default;
+            return;
+        }
+
         var vertices = fallbackVertices ?? renderer?.cubeVertices;
+        float scale = fallbackScale ?? 1f;
+        localBox = CreateFallbackLocalBoundingBox(vertices, scale);
+        worldBox = IsFiniteMatrix(in world)
+            ? RenderGeometryMath.CreateBoundingBox(vertices, world, scale)
+            : default;
+    }
+
+    private static BoundingBox CreateFallbackLocalBoundingBox(List<Vector3> vertices, float scale)
+    {
         if (vertices == null || vertices.Count == 0)
             return default;
 
@@ -63,7 +142,6 @@ public static partial class EntityRenderAdapterHelpers
         if (!hasGeometry)
             return default;
 
-        float scale = fallbackScale ?? 1f;
         if (scale == 1f)
             return localBox;
 

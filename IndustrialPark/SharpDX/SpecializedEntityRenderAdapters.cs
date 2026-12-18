@@ -218,15 +218,12 @@ public sealed class PlyrEntityRenderAdapter : EntityRenderAdapter
     protected override void CreateBoundingBox(SharpRenderer renderer)
     {
         uint modelId = ResolveRenderModelId(renderer);
-        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(
+        EntityRenderAdapterHelpers.CreateEntityBoundingBoxes(
             renderer,
             modelId,
             world,
-            renderer?.pyramidVertices,
-            fallbackScale: 1f);
-        localBoundingBox = EntityRenderAdapterHelpers.CreateEntityLocalBoundingBox(
-            renderer,
-            modelId,
+            out boundingBox,
+            out localBoundingBox,
             renderer?.pyramidVertices,
             fallbackScale: 1f);
     }
