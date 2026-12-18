@@ -6,6 +6,7 @@ using IndustrialPark.Undo;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
@@ -478,6 +479,261 @@ public class MainFormHardeningTests
                 if (!liveEditor.IsDisposed)
                     liveEditor.Dispose();
             }
+        });
+    }
+
+    [Fact]
+    public void MainForm_TrySaveProject_UpdatesCurrentPathAndWritesJsonOnSuccess()
+    {
+        string currentPath = @"C:\projects\initial.json";
+        string createdDirectory = null;
+        string writtenPath = null;
+        string writtenContent = null;
+        int onSavedCalls = 0;
+        int onErrorCalls = 0;
+
+        bool savedExplicit = MainForm.TrySaveProject(
+            requestedPath: @"C:\projects\sub\saved.json",
+            defaultProjectPath: @"C:\projects\default.json",
+            ref currentPath,
+            captureProject: () => new ProjectJson(),
+            writeAllText: (path, content) =>
+            {
+                writtenPath = path;
+                writtenContent = content;
+            },
+            createDirectory: dir => createdDirectory = dir,
+            onSaved: () => onSavedCalls++,
+            onError: (_, _) => onErrorCalls++);
+
+        Assert.True(savedExplicit);
+        Assert.Equal(@"C:\projects\sub\saved.json", currentPath);
+        Assert.Equal(@"C:\projects\sub\saved.json", writtenPath);
+        Assert.Equal(Path.GetDirectoryName(@"C:\projects\sub\saved.json"), createdDirectory);
+        Assert.False(string.IsNullOrWhiteSpace(writtenContent));
+        Assert.Equal(1, onSavedCalls);
+        Assert.Equal(0, onErrorCalls);
+
+        bool savedDefault = MainForm.TrySaveProject(
+            requestedPath: "   ",
+            defaultProjectPath: @"C:\projects\default.json",
+            ref currentPath,
+            captureProject: () => new ProjectJson(),
+            writeAllText: (path, _) => writtenPath = path,
+            createDirectory: _ => { },
+            onSaved: () => onSavedCalls++,
+            onError: (_, _) => onErrorCalls++);
+
+        Assert.True(savedDefault);
+        Assert.Equal(@"C:\projects\default.json", currentPath);
+        Assert.Equal(@"C:\projects\default.json", writtenPath);
+        Assert.Equal(2, onSavedCalls);
+        Assert.Equal(0, onErrorCalls);
+    }
+
+    [Fact]
+    public void MainForm_TrySaveProject_PreservesCurrentPathAndReportsPersistenceErrorsOnFailure()
+    {
+        string currentPath = @"C:\projects\existing.json";
+        int onSavedCalls = 0;
+        string errorPath = null;
+        Exception capturedException = null;
+
+        bool savedIoFailure = MainForm.TrySaveProject(
+            requestedPath: @"C:\projects\readonly.json",
+            defaultProjectPath: @"C:\projects\default.json",
+            ref currentPath,
+            captureProject: () => new ProjectJson(),
+            writeAllText: (_, _) => throw new IOException("Disk full"),
+            createDirectory: _ => { },
+            onSaved: () => onSavedCalls++,
+            onError: (path, ex) =>
+            {
+                errorPath = path;
+                capturedException = ex;
+            });
+
+        Assert.False(savedIoFailure);
+        Assert.Equal(@"C:\projects\existing.json", currentPath);
+        Assert.Equal(0, onSavedCalls);
+        Assert.Equal(@"C:\projects\readonly.json", errorPath);
+        Assert.IsType<IOException>(capturedException);
+
+        bool savedAccessFailure = MainForm.TrySaveProject(
+            requestedPath: "",
+            defaultProjectPath: @"C:\projects\default.json",
+            ref currentPath,
+            captureProject: () => new ProjectJson(),
+            writeAllText: (_, _) => throw new UnauthorizedAccessException("Access denied"),
+            createDirectory: _ => { },
+            onSaved: () => onSavedCalls++,
+            onError: (path, ex) =>
+            {
+                errorPath = path;
+                capturedException = ex;
+            });
+
+        Assert.False(savedAccessFailure);
+        Assert.Equal(@"C:\projects\existing.json", currentPath);
+        Assert.Equal(0, onSavedCalls);
+        Assert.Equal(@"C:\projects\default.json", errorPath);
+        Assert.IsType<UnauthorizedAccessException>(capturedException);
+
+        var logged = new List<string>();
+        bool settingsSaved = false;
+        MainForm.PersistShutdownState(
+            autoSaveProject: true,
+            saveProject: () =>
+            {
+                currentPath = MainForm.SaveProjectToPath(
+                    @"C:\projects\shutdown_fail.json",
+                    @"C:\projects\default.json",
+                    () => new ProjectJson(),
+                    writeAllText: (_, _) => throw new IOException("Read-only"),
+                    createDirectory: _ => { });
+            },
+            saveSettings: () => settingsSaved = true,
+            saveNameRepository: () => { },
+            logError: logged.Add);
+
+        Assert.Equal(@"C:\projects\existing.json", currentPath);
+        Assert.True(settingsSaved);
+        Assert.Single(logged);
+        Assert.Contains("save project", logged[0]);
+        Assert.Contains("Read-only", logged[0]);
+    }
+
+    [Fact]
+    public void MainForm_DisplayMenuToggles_GuardAgainstUnavailableRendererAndDevice()
+    {
+        RunOnSta(() =>
+        {
+            var mainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+            using var backfaceItem = new ToolStripMenuItem("Backface Culling") { Checked = false };
+            using var wireframeItem = new ToolStripMenuItem("Wireframe") { Checked = false };
+            using var wireframeButton = new ToolStripButton("Wireframe") { Checked = false };
+            using var texturesItem = new ToolStripMenuItem("Textures") { Checked = true, CheckOnClick = true };
+
+            SetPrivateField(mainForm, "backfaceCullingToolStripMenuItem", backfaceItem);
+            SetPrivateField(mainForm, "wireframeToolStripMenuItem", wireframeItem);
+            SetPrivateField(mainForm, "toolStripButtonWireframe", wireframeButton);
+            SetPrivateField(mainForm, "texturesToolStripMenuItem", texturesItem);
+
+            MethodInfo backfaceClick = typeof(MainForm).GetMethod("backfaceCullingToolStripMenuItem_Click", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            MethodInfo wireframeClick = typeof(MainForm).GetMethod("wireframeToolStripMenuItem_Click", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            MethodInfo texturesClick = typeof(MainForm).GetMethod("texturesToolStripMenuItem_Click", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            texturesItem.Click += (sender, args) => texturesClick.Invoke(mainForm, [sender, args]);
+
+            FieldInfo rendererField = typeof(MainForm).GetField("<renderer>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            FieldInfo disposedField = typeof(SharpRenderer).GetField("disposed", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            FieldInfo recoveryField = typeof(SharpRenderer).GetField("_recoveryState", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+            var nullDeviceRenderer = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
+            recoveryField.SetValue(nullDeviceRenderer, DeviceRecoverySnapshot.Active);
+
+            var lostDeviceRenderer = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
+            lostDeviceRenderer.device = (SharpDevice)RuntimeHelpers.GetUninitializedObject(typeof(SharpDevice));
+            recoveryField.SetValue(lostDeviceRenderer, new DeviceRecoverySnapshot(DeviceRecoveryState.Recovering, DxgiDeviceLossKind.DeviceRemoved, 1, 5, 1000));
+
+            var disposedRenderer = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
+            disposedRenderer.device = (SharpDevice)RuntimeHelpers.GetUninitializedObject(typeof(SharpDevice));
+            recoveryField.SetValue(disposedRenderer, DeviceRecoverySnapshot.Active);
+            disposedField.SetValue(disposedRenderer, true);
+
+            SharpRenderer[] unavailableRenderers = [null, nullDeviceRenderer, lostDeviceRenderer, disposedRenderer];
+            foreach (SharpRenderer unavailable in unavailableRenderers)
+            {
+                rendererField.SetValue(mainForm, unavailable);
+                Assert.False(mainForm.IsRendererDeviceReady);
+
+                backfaceClick.Invoke(mainForm, [backfaceItem, EventArgs.Empty]);
+                Assert.False(backfaceItem.Checked);
+
+                wireframeClick.Invoke(mainForm, [wireframeItem, EventArgs.Empty]);
+                Assert.False(wireframeItem.Checked);
+                Assert.False(wireframeButton.Checked);
+
+                texturesItem.Checked = true;
+                texturesItem.PerformClick();
+                Assert.True(texturesItem.Checked);
+
+                texturesItem.Checked = false;
+                texturesItem.PerformClick();
+                Assert.False(texturesItem.Checked);
+            }
+
+            var readyRenderer = (SharpRenderer)RuntimeHelpers.GetUninitializedObject(typeof(SharpRenderer));
+            readyRenderer.device = (SharpDevice)RuntimeHelpers.GetUninitializedObject(typeof(SharpDevice));
+            recoveryField.SetValue(readyRenderer, DeviceRecoverySnapshot.Active);
+            rendererField.SetValue(mainForm, readyRenderer);
+            Assert.True(mainForm.IsRendererDeviceReady);
+        });
+    }
+
+    [Fact]
+    public void AssetIDGenerator_FormatAssetIds_HandlesNullEmptyAndMultipleLines()
+    {
+        Assert.Equal(string.Empty, AssetIDGenerator.FormatAssetIds(null));
+        Assert.Equal(string.Empty, AssetIDGenerator.FormatAssetIds(Array.Empty<string>()));
+
+        string[] lines = ["hb01", null, "", "PLAYER"];
+        string expected =
+            BKDRHash.Calculate("hb01").ToString("X8") + "\r\n" +
+            BKDRHash.Calculate("").ToString("X8") + "\r\n" +
+            BKDRHash.Calculate("").ToString("X8") + "\r\n" +
+            BKDRHash.Calculate("PLAYER").ToString("X8") + "\r\n";
+
+        Assert.Equal(expected, AssetIDGenerator.FormatAssetIds(lines));
+    }
+
+    [Fact]
+    public void MainForm_ArchiveEditorMenuTracking_RegistersRenamesRemovesAndIgnoresUnknownEditors()
+    {
+        RunOnSta(() =>
+        {
+            var mainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+            using var archiveMenu = new ToolStripMenuItem("Archive Editor");
+            using var prefix1 = new ToolStripMenuItem("New");
+            using var prefix2 = new ToolStripSeparator();
+            archiveMenu.DropDownItems.Add(prefix1);
+            archiveMenu.DropDownItems.Add(prefix2);
+            SetPrivateField(mainForm, "archiveEditorToolStripMenuItem", archiveMenu);
+
+            var editor1 = (ArchiveEditor)RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
+            var editor2 = (ArchiveEditor)RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
+            var unknownEditor = (ArchiveEditor)RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
+
+            ToolStripMenuItem item1 = mainForm.RegisterArchiveEditorMenuItem(editor1, "hb01.hip");
+            ToolStripMenuItem item2 = mainForm.RegisterArchiveEditorMenuItem(editor2, "hb02.hip");
+
+            Assert.Equal(4, archiveMenu.DropDownItems.Count);
+            Assert.Same(item1, archiveMenu.DropDownItems[2]);
+            Assert.Same(item2, archiveMenu.DropDownItems[3]);
+
+            Assert.True(mainForm.RenameArchiveEditorMenuItem(editor1, "hb01_renamed.hip"));
+            Assert.Equal("hb01_renamed.hip", item1.Text);
+            Assert.Equal("hb02.hip", item2.Text);
+            Assert.Equal("New", prefix1.Text);
+
+            Assert.False(mainForm.RenameArchiveEditorMenuItem(unknownEditor, "ignored.hip"));
+            Assert.False(mainForm.RenameArchiveEditorMenuItem(null, "ignored.hip"));
+
+            Assert.True(mainForm.RemoveArchiveEditorMenuItem(editor1));
+            Assert.True(item1.IsDisposed);
+            Assert.False(archiveMenu.DropDownItems.Contains(item1));
+            Assert.Equal(3, archiveMenu.DropDownItems.Count);
+            Assert.Same(item2, archiveMenu.DropDownItems[2]);
+            Assert.False(item2.IsDisposed);
+
+            Assert.False(mainForm.RemoveArchiveEditorMenuItem(editor1));
+            Assert.False(mainForm.RemoveArchiveEditorMenuItem(unknownEditor));
+            Assert.False(mainForm.RemoveArchiveEditorMenuItem(null));
+
+            Assert.True(mainForm.RemoveArchiveEditorMenuItem(editor2));
+            Assert.True(item2.IsDisposed);
+            Assert.Equal(2, archiveMenu.DropDownItems.Count);
+            Assert.Same(prefix1, archiveMenu.DropDownItems[0]);
+            Assert.Same(prefix2, archiveMenu.DropDownItems[1]);
         });
     }
 

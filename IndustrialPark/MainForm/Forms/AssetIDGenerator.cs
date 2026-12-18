@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using System.Windows.Forms;
 
 namespace IndustrialPark
@@ -21,13 +22,24 @@ namespace IndustrialPark
             Hide();
         }
 
+        internal static string FormatAssetIds(string[] lines)
+        {
+            if (lines == null || lines.Length == 0)
+                return string.Empty;
+
+            var builder = new StringBuilder(lines.Length * 10);
+            foreach (string s in lines)
+            {
+                builder.Append(BKDRHash.Calculate(s ?? "").ToString("X8"));
+                builder.Append("\r\n");
+            }
+
+            return builder.ToString();
+        }
+
         private void richTextBox1_TextChanged(object sender, EventArgs e)
         {
-            richTextBox2.Clear();
-            foreach (string s in richTextBox1.Lines)
-            {
-                richTextBox2.Text += BKDRHash.Calculate(s ?? "").ToString("X8") + '\r' + '\n';
-            }
+            richTextBox2.Text = FormatAssetIds(richTextBox1.Lines);
         }
     }
 }

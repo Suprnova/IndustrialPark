@@ -153,14 +153,23 @@ public partial class MainForm
             renderer.SetSfxColor(colorDialog.Color);
     }
 
+    internal bool IsRendererDeviceReady =>
+        renderer != null && !renderer.IsDisposed && !renderer.IsDeviceLost && renderer.device != null;
+
     private void backfaceCullingToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (!IsRendererDeviceReady)
+            return;
+
         backfaceCullingToolStripMenuItem.Checked = !backfaceCullingToolStripMenuItem.Checked;
         renderer.device.SetNormalCullMode(backfaceCullingToolStripMenuItem.Checked ? SharpDX.Direct3D11.CullMode.None : SharpDX.Direct3D11.CullMode.Back);
     }
 
     private void wireframeToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (!IsRendererDeviceReady)
+            return;
+
         wireframeToolStripMenuItem.Checked = !wireframeToolStripMenuItem.Checked;
         renderer.device.SetNormalFillMode(wireframeToolStripMenuItem.Checked ? SharpDX.Direct3D11.FillMode.Wireframe : SharpDX.Direct3D11.FillMode.Solid);
         toolStripButtonWireframe.Checked = wireframeToolStripMenuItem.Checked;
@@ -168,7 +177,7 @@ public partial class MainForm
 
     private void lowerQualityGraphicsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (renderer == null || renderer.IsDisposed || renderer.IsDeviceLost || renderer.device == null)
+        if (!IsRendererDeviceReady)
             return;
 
         DxgiDeviceLossKind loss = renderer.device.SetGraphicsMode(!renderer.device.currentMode);
@@ -182,7 +191,7 @@ public partial class MainForm
 
     private void vSyncToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (renderer == null || renderer.IsDisposed || renderer.IsDeviceLost || renderer.device == null)
+        if (!IsRendererDeviceReady)
             return;
 
         renderer.device.VSync = !renderer.device.VSync;
@@ -191,6 +200,12 @@ public partial class MainForm
 
     private void texturesToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (!IsRendererDeviceReady)
+        {
+            texturesToolStripMenuItem.Checked = !texturesToolStripMenuItem.Checked;
+            return;
+        }
+
         renderer.device.RenderTextures = texturesToolStripMenuItem.Checked;
     }
 
