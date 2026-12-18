@@ -9,11 +9,12 @@ using Color = SharpDX.Color;
 
 namespace IndustrialPark;
 
-public sealed class EvilHopNgmsRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, IGpuResourceOwner
+public sealed class EvilHopNgmsRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, IGpuResourceOwner, ITrackedGpuResourceOwner
 {
     private readonly AssetHost host;
     private readonly NavigationMeshAsset ngms;
     private GpuResourceRegistry gpuResources;
+    private SharpMesh registeredMesh;
     private List<Vector3> vertices = new();
     private List<int> indices = new();
 
@@ -80,13 +81,22 @@ public sealed class EvilHopNgmsRenderAdapter : AssetRenderAdapterBase, IAssetPic
         MeshRenderAdapterHelpers.UploadOrReleaseTriangleListMesh(
             renderer,
             ref gpuResources,
+            ref registeredMesh,
             host.AssetID,
             coloredVertices,
             indices,
             renderer?.whiteDefault);
     }
 
-    public void ReleaseGpuResources() => gpuResources?.ReleaseMesh(host.AssetID);
+    internal void TrackCurrentMeshIfUnset(GpuResourceRegistry fallbackRegistry = null) =>
+        MeshRenderAdapterHelpers.TrackCurrentMeshIfUnset(ref gpuResources, ref registeredMesh, host.AssetID, fallbackRegistry);
+
+    void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
+        TrackCurrentMeshIfUnset(fallbackRegistry);
+
+    void ITrackedGpuResourceOwner.ReleaseOwnedGpuResources() => ReleaseGpuResources();
+
+    public void ReleaseGpuResources() => MeshRenderAdapterHelpers.ReleaseOwnedMesh(gpuResources, ref registeredMesh, host.AssetID);
     public void RebuildGpuResources(SharpRenderer renderer) => CalculateTransformation(renderer);
 
     public override bool ShouldDraw(SharpRenderer renderer)
@@ -136,11 +146,12 @@ public sealed class EvilHopNgmsRenderAdapter : AssetRenderAdapterBase, IAssetPic
     }
 }
 
-public sealed class EvilHopGrsmRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, IGpuResourceOwner
+public sealed class EvilHopGrsmRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, IGpuResourceOwner, ITrackedGpuResourceOwner
 {
     private readonly AssetHost host;
     private readonly GrassMeshAsset grsm;
     private GpuResourceRegistry gpuResources;
+    private SharpMesh registeredMesh;
     private List<Vector3> vertices;
     private List<Triangle> triangles;
 
@@ -209,13 +220,22 @@ public sealed class EvilHopGrsmRenderAdapter : AssetRenderAdapterBase, IAssetPic
         MeshRenderAdapterHelpers.UploadOrReleaseTriangleListMesh(
             renderer,
             ref gpuResources,
+            ref registeredMesh,
             host.AssetID,
             verticesCT,
             triangles,
             renderer?.whiteDefault);
     }
 
-    public void ReleaseGpuResources() => gpuResources?.ReleaseMesh(host.AssetID);
+    internal void TrackCurrentMeshIfUnset(GpuResourceRegistry fallbackRegistry = null) =>
+        MeshRenderAdapterHelpers.TrackCurrentMeshIfUnset(ref gpuResources, ref registeredMesh, host.AssetID, fallbackRegistry);
+
+    void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
+        TrackCurrentMeshIfUnset(fallbackRegistry);
+
+    void ITrackedGpuResourceOwner.ReleaseOwnedGpuResources() => ReleaseGpuResources();
+
+    public void ReleaseGpuResources() => MeshRenderAdapterHelpers.ReleaseOwnedMesh(gpuResources, ref registeredMesh, host.AssetID);
     public void RebuildGpuResources(SharpRenderer renderer) => CalculateTransformation(renderer);
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
@@ -244,11 +264,12 @@ public sealed class EvilHopGrsmRenderAdapter : AssetRenderAdapterBase, IAssetPic
     }
 }
 
-public sealed class EvilHopDtrkRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, IGpuResourceOwner
+public sealed class EvilHopDtrkRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, IGpuResourceOwner, ITrackedGpuResourceOwner
 {
     private readonly AssetHost host;
     private readonly DashTrackAsset dtrk;
     private GpuResourceRegistry gpuResources;
+    private SharpMesh registeredMesh;
     private List<Vector3> vertices;
     private List<Triangle> triangles;
 
@@ -325,13 +346,22 @@ public sealed class EvilHopDtrkRenderAdapter : AssetRenderAdapterBase, IAssetPic
         MeshRenderAdapterHelpers.UploadOrReleaseTriangleListMesh(
             renderer,
             ref gpuResources,
+            ref registeredMesh,
             host.AssetID,
             verticesCT,
             triangles,
             renderer?.arrowDefault);
     }
 
-    public void ReleaseGpuResources() => gpuResources?.ReleaseMesh(host.AssetID);
+    internal void TrackCurrentMeshIfUnset(GpuResourceRegistry fallbackRegistry = null) =>
+        MeshRenderAdapterHelpers.TrackCurrentMeshIfUnset(ref gpuResources, ref registeredMesh, host.AssetID, fallbackRegistry);
+
+    void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
+        TrackCurrentMeshIfUnset(fallbackRegistry);
+
+    void ITrackedGpuResourceOwner.ReleaseOwnedGpuResources() => ReleaseGpuResources();
+
+    public void ReleaseGpuResources() => MeshRenderAdapterHelpers.ReleaseOwnedMesh(gpuResources, ref registeredMesh, host.AssetID);
     public void RebuildGpuResources(SharpRenderer renderer) => CalculateTransformation(renderer);
 
     public override bool ShouldDraw(SharpRenderer renderer) =>

@@ -3,6 +3,7 @@ using SharpDX;
 using SharpDX.Direct3D11;
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace IndustrialPark;
 
@@ -64,9 +65,31 @@ internal static class MeshRenderAdapterHelpers
         return vertexIndex;
     }
 
+    public static void TrackCurrentMeshIfUnset(
+        ref GpuResourceRegistry gpuResources,
+        ref SharpMesh registeredMesh,
+        uint assetId,
+        GpuResourceRegistry fallbackRegistry = null)
+    {
+        gpuResources ??= fallbackRegistry;
+        if (Volatile.Read(ref registeredMesh) == null)
+            Volatile.Write(ref registeredMesh, gpuResources?.PeekMesh(assetId));
+    }
+
+    public static void ReleaseOwnedMesh(
+        GpuResourceRegistry gpuResources,
+        ref SharpMesh registeredMesh,
+        uint assetId)
+    {
+        var ownedMesh = Interlocked.Exchange(ref registeredMesh, null);
+        if (ownedMesh != null)
+            gpuResources?.ReleaseMeshIfMatches(assetId, ownedMesh);
+    }
+
     public static void UploadOrReleaseTriangleListMesh(
         SharpRenderer renderer,
         ref GpuResourceRegistry gpuResources,
+        ref SharpMesh registeredMesh,
         uint assetId,
         List<VertexColoredTextured> vertices,
         List<int> indices,
@@ -85,16 +108,18 @@ internal static class MeshRenderAdapterHelpers
                 new List<SharpSubSet> { new SharpSubSet(0, indices.Count, texture) },
                 SharpDX.Direct3D.PrimitiveTopology.TriangleList);
             renderer.GpuResources.SetMesh(assetId, mesh);
+            Volatile.Write(ref registeredMesh, mesh);
         }
         else
         {
-            renderer.GpuResources.ReleaseMesh(assetId);
+            ReleaseOwnedMesh(gpuResources, ref registeredMesh, assetId);
         }
     }
 
     public static void UploadOrReleaseTriangleListMesh(
         SharpRenderer renderer,
         ref GpuResourceRegistry gpuResources,
+        ref SharpMesh registeredMesh,
         uint assetId,
         List<VertexColoredTextured> vertices,
         List<Triangle> triangles,
@@ -121,10 +146,11 @@ internal static class MeshRenderAdapterHelpers
                 new List<SharpSubSet> { new SharpSubSet(0, indices.Count, texture) },
                 SharpDX.Direct3D.PrimitiveTopology.TriangleList);
             renderer.GpuResources.SetMesh(assetId, mesh);
+            Volatile.Write(ref registeredMesh, mesh);
         }
         else
         {
-            renderer.GpuResources.ReleaseMesh(assetId);
+            ReleaseOwnedMesh(gpuResources, ref registeredMesh, assetId);
         }
     }
 

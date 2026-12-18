@@ -185,8 +185,13 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             }
         }
 
-        if (replaced is IGpuResourceOwner replacedGpuOwner)
+        if (replaced is ITrackedGpuResourceOwner replacedTrackedOwner)
+            replacedTrackedOwner.ReleaseOwnedGpuResources();
+        else if (replaced is IGpuResourceOwner replacedGpuOwner)
             replacedGpuOwner.ReleaseGpuResources();
+
+        if (adapter is ITrackedGpuResourceOwner trackedGpuOwner)
+            trackedGpuOwner.TrackCurrentGpuResourceIfUnset(GpuResources);
     }
 
     public void RemoveRenderAdapter(uint assetID)
@@ -216,7 +221,56 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             }
         }
 
-        if (removed is IGpuResourceOwner gpuOwner)
+        if (removed is ITrackedGpuResourceOwner removedTrackedOwner)
+            removedTrackedOwner.ReleaseOwnedGpuResources();
+        else if (removed is IGpuResourceOwner gpuOwner)
+            gpuOwner.ReleaseGpuResources();
+    }
+
+    public void RemoveRenderAdapter(IAssetRenderAdapter adapter)
+    {
+        if (adapter == null)
+            return;
+
+        if (adapter.IsJsp && adapter.TargetAsset is AssetJSP jsp)
+        {
+            RemoveJsp(jsp);
+            return;
+        }
+
+        IAssetRenderAdapter removed = null;
+        lock (renderAdapters)
+        {
+            if (renderAdapters.TryGetValue(adapter.AssetID, out var current) && ReferenceEquals(current, adapter))
+            {
+                renderAdapters.Remove(adapter.AssetID);
+                removed = current;
+                renderAdaptersDirty = true;
+                Interlocked.Increment(ref renderAdaptersVersion);
+            }
+        }
+
+        if (removed == null)
+            return;
+
+        lock (pickAdapters)
+        {
+            if (pickAdapters.Remove(adapter.AssetID))
+                pickAdaptersDirty = true;
+        }
+
+        if (removed.TargetAsset is IRenderableAsset legacyRenderable)
+        {
+            lock (renderableAssets)
+            {
+                if (renderableAssets.Remove(legacyRenderable))
+                    renderableAssetsDirty = true;
+            }
+        }
+
+        if (removed is ITrackedGpuResourceOwner removedTrackedOwner)
+            removedTrackedOwner.ReleaseOwnedGpuResources();
+        else if (removed is IGpuResourceOwner gpuOwner)
             gpuOwner.ReleaseGpuResources();
     }
 
@@ -402,7 +456,9 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             renderableAssetsDirty = true;
         }
 
-        if (replaced is IGpuResourceOwner replacedGpuOwner)
+        if (replaced is ITrackedGpuResourceOwner replacedTrackedOwner)
+            replacedTrackedOwner.ReleaseOwnedGpuResources();
+        else if (replaced is IGpuResourceOwner replacedGpuOwner)
             replacedGpuOwner.ReleaseGpuResources();
     }
 
@@ -437,7 +493,9 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             if (renderableAssets.Remove(ra))
                 renderableAssetsDirty = true;
 
-        if (removed is IGpuResourceOwner gpuOwner)
+        if (removed is ITrackedGpuResourceOwner removedTrackedOwner)
+            removedTrackedOwner.ReleaseOwnedGpuResources();
+        else if (removed is IGpuResourceOwner gpuOwner)
             gpuOwner.ReleaseGpuResources();
     }
 
