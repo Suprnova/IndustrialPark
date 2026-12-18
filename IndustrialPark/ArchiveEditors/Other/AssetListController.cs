@@ -59,12 +59,92 @@ public sealed class AssetListController
 {
     public int SortColumn { get; private set; } = -1;
     public bool ReverseSorting { get; private set; }
+    public bool HasActiveSort => SortColumn >= 0;
+
+    public string ActiveSearchQuery { get; private set; } = string.Empty;
+    public bool IsSearchActive { get; private set; }
+    public int PreSearchLayerIndex { get; private set; } = -1;
 
     public AssetSortState ToggleSortColumn(int column)
     {
         ReverseSorting = (column == SortColumn) && !ReverseSorting;
         SortColumn = column;
         return new AssetSortState(SortColumn, ReverseSorting);
+    }
+
+    public void ResetSort()
+    {
+        SortColumn = -1;
+        ReverseSorting = false;
+    }
+
+    public string FormatColumnHeader(string columnHeader, int columnIndex) =>
+        FormatColumnHeader(columnHeader, HasActiveSort && columnIndex == SortColumn, ReverseSorting);
+
+    public void BeginSearch(string query, int currentLayerIndex, bool autoLayers)
+    {
+        if (string.IsNullOrEmpty(query))
+        {
+            ActiveSearchQuery = string.Empty;
+            IsSearchActive = false;
+            PreSearchLayerIndex = -1;
+            return;
+        }
+
+        if (!IsSearchActive)
+            PreSearchLayerIndex = (!autoLayers && currentLayerIndex >= 0) ? currentLayerIndex : -1;
+        else if (PreSearchLayerIndex == -1 && !autoLayers && currentLayerIndex >= 0)
+            PreSearchLayerIndex = currentLayerIndex;
+
+        ActiveSearchQuery = query;
+        IsSearchActive = true;
+    }
+
+    public void UpdateSearch(string query, int currentLayerIndex = -1, bool autoLayers = false)
+    {
+        if (string.IsNullOrEmpty(query))
+        {
+            ActiveSearchQuery = string.Empty;
+            IsSearchActive = false;
+            return;
+        }
+
+        if (!IsSearchActive)
+        {
+            BeginSearch(query, currentLayerIndex, autoLayers);
+            return;
+        }
+
+        ActiveSearchQuery = query;
+    }
+
+    public int ClearSearch(int layerCount, int firstActiveLayerIndex, bool autoLayers)
+    {
+        int priorLayer = PreSearchLayerIndex;
+        ActiveSearchQuery = string.Empty;
+        IsSearchActive = false;
+        PreSearchLayerIndex = -1;
+
+        if (autoLayers || layerCount <= 0)
+            return -1;
+
+        if (priorLayer >= 0 && priorLayer < layerCount)
+            return priorLayer;
+
+        if (firstActiveLayerIndex >= 0 && firstActiveLayerIndex < layerCount)
+            return firstActiveLayerIndex;
+
+        if (priorLayer >= layerCount)
+            return layerCount - 1;
+
+        return -1;
+    }
+
+    public void SwitchLayerManually(int layerIndex)
+    {
+        ActiveSearchQuery = string.Empty;
+        IsSearchActive = false;
+        PreSearchLayerIndex = -1;
     }
 
     public static string StripSortIndicator(string columnHeader)
@@ -174,6 +254,40 @@ public sealed class AssetListController
             Assets: matched);
     }
 
+    private static bool TryParseSearchAssetId(string query, Func<string, uint> parseAssetId, out uint assetId)
+    {
+        assetId = 0;
+        try
+        {
+            assetId = parseAssetId != null
+                ? parseAssetId(query)
+                : HexUIntTypeConverter.AssetIDFromString(query);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool MatchesSearchQuery(
+        AssetHost host,
+        string query,
+        uint parsedAssetId,
+        Func<AssetType, string> getTypeDisplayName)
+    {
+        if (host == null || string.IsNullOrEmpty(query))
+            return false;
+
+        if (host.AssetName?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+            return true;
+
+        if (getTypeDisplayName != null && (getTypeDisplayName(host.AssetType)?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
+            return true;
+
+        return parsedAssetId != 0 && host.AssetID == parsedAssetId;
+    }
+
     public static AssetHostSearchResult FilterHosts(
         string query,
         IEnumerable<AssetHost> hosts,
@@ -185,18 +299,7 @@ public sealed class AssetListController
         if (string.IsNullOrEmpty(query))
             return new AssetHostSearchResult(IsEmptyQuery: true, HasInvalidAssetId: false, ParsedAssetId: 0, Hosts: []);
 
-        uint assetID = 0;
-        bool hasInvalidAssetId = false;
-        try
-        {
-            assetID = parseAssetId != null
-                ? parseAssetId(query)
-                : HexUIntTypeConverter.AssetIDFromString(query);
-        }
-        catch
-        {
-            hasInvalidAssetId = true;
-        }
+        bool hasInvalidAssetId = !TryParseSearchAssetId(query, parseAssetId, out uint assetID);
 
         var matched = new List<AssetHost>();
         bool foundAssetID = false;
@@ -329,7 +432,11 @@ public sealed class AssetListController
         AssetKind? selectedType,
         bool autoLayers,
         int selectedLayerIndex,
-        Func<uint, int> getLayerFromAssetId)
+        Func<uint, int> getLayerFromAssetId,
+        bool isSearchActive = false,
+        string searchQuery = null,
+        Func<AssetType, string> getTypeDisplayName = null,
+        Func<string, uint> parseAssetId = null)
     {
         var removedSet = new HashSet<uint>();
         if (removedAssetIds != null)
@@ -344,6 +451,11 @@ public sealed class AssetListController
 
         if (addedAssetIds != null && containsAsset != null && getHost != null)
         {
+            bool useSearchFilter = isSearchActive && !string.IsNullOrEmpty(searchQuery);
+            uint parsedSearchAssetId = 0;
+            if (useSearchFilter)
+                TryParseSearchAssetId(searchQuery, parseAssetId, out parsedSearchAssetId);
+
             var seenAdded = new HashSet<uint>();
             foreach (uint id in addedAssetIds)
             {
@@ -357,7 +469,10 @@ public sealed class AssetListController
                     continue;
 
                 AssetHost host = getHost(id);
-                if (IsAssetVisible(host, selectedType, autoLayers, selectedLayerIndex, getLayerFromAssetId))
+                bool shouldInclude = useSearchFilter
+                    ? MatchesSearchQuery(host, searchQuery, parsedSearchAssetId, getTypeDisplayName)
+                    : IsAssetVisible(host, selectedType, autoLayers, selectedLayerIndex, getLayerFromAssetId);
+                if (shouldInclude)
                     hostsToAdd.Add(host);
             }
         }

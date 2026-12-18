@@ -29,10 +29,18 @@ public partial class ArchiveEditor
         }
     }
 
-    private void PopulateAssetList(AssetKind? type = null, IEnumerable<AssetHost> hosts = null, bool select = false, IEnumerable<AssetHost> selectionHosts = null)
+    private void PopulateAssetList(AssetKind? type = null, IEnumerable<AssetHost> hosts = null, bool select = false, IEnumerable<AssetHost> selectionHosts = null, bool preserveSearchState = false)
     {
         curSelectedType = type;
-        isSearchFilterActive = false;
+        if (!preserveSearchState)
+        {
+            assetListController.SwitchLayerManually(SelectedLayerIndex);
+            isSearchFilterActive = false;
+        }
+        else
+        {
+            isSearchFilterActive = assetListController.IsSearchActive;
+        }
         CancelPendingSelectionUpdate();
 
         bool prevChanging = programIsChangingStuff;
@@ -64,6 +72,8 @@ public partial class ArchiveEditor
             }
 
             listViewAssets.Items.AddRange(items);
+
+            ApplyActiveSortAndSyncColumnHeaders();
 
             if (select)
             {
@@ -182,9 +192,11 @@ public partial class ArchiveEditor
                             remaining.Add(item);
                     }
 
+                    listViewAssets.ListViewItemSorter = null;
                     listViewAssets.Items.Clear();
                     if (remaining.Count > 0)
                         listViewAssets.Items.AddRange(remaining.ToArray());
+                    ApplyActiveSortAndSyncColumnHeaders();
                 }
             }
             finally
@@ -299,12 +311,16 @@ public partial class ArchiveEditor
         public bool SetEquals(IEnumerable<uint> other) => itemsByAssetId.Keys.ToHashSet().SetEquals(other);
     }
 
+    private bool IsActiveSearchFilter() =>
+        assetListController.IsSearchActive && isSearchFilterActive;
+
     private void RefreshAssetMutations(IEnumerable<uint> addedAssetIDs, IEnumerable<uint> removedAssetIDs)
     {
         if (RefreshAssetTypeComboBoxIfNeeded())
             return;
 
         var currentlyListedIds = new ListedAssetIdSet(listViewItemsByAssetId);
+        bool searchActive = IsActiveSearchFilter();
 
         AssetHostMutationDiff diff = AssetListController.ComputeHostMutationDiff(
             addedAssetIDs,
@@ -315,7 +331,10 @@ public partial class ArchiveEditor
             curSelectedType,
             archive.AutoLayers,
             SelectedLayerIndex,
-            archive.GetLayerFromAssetID);
+            archive.GetLayerFromAssetID,
+            isSearchActive: searchActive,
+            searchQuery: searchActive ? assetListController.ActiveSearchQuery : null,
+            getTypeDisplayName: GetAssetTypeDisplayName);
 
         if (diff.RemovedIds.Count != 0)
             ClearListItems(diff.RemovedIds);
@@ -338,6 +357,10 @@ public partial class ArchiveEditor
 
     private bool RefreshAssetTypeComboBoxIfNeeded()
     {
+        bool searchActive = IsActiveSearchFilter();
+        if (searchActive && !archive.AutoLayers)
+            return false;
+
         var expectedTypes = archive.AssetTypesOnLayer(SelectedLayerIndex).ToHashSet();
         var currentTypes = comboBoxAssetTypes.Items
             .Cast<AssetTypeContainer>()
@@ -371,7 +394,7 @@ public partial class ArchiveEditor
             }
         }
 
-        if (refreshResult.RequiresFullListRebuild)
+        if (refreshResult.RequiresFullListRebuild && !searchActive)
         {
             PopulateAssetList();
             return true;
@@ -413,12 +436,38 @@ public partial class ArchiveEditor
         listViewAssets.BeginUpdate();
         try
         {
+            listViewAssets.ListViewItemSorter = null;
             listViewAssets.Items.AddRange(itemsToAdd.ToArray());
+            ApplyActiveSortAndSyncColumnHeaders();
         }
         finally
         {
             listViewAssets.EndUpdate();
         }
+    }
+
+    private void ApplyActiveSortAndSyncColumnHeaders()
+    {
+        if (assetListController.HasActiveSort)
+        {
+            listViewAssets.ListViewItemSorter = new AssetListViewSorter(assetListController.SortColumn, assetListController.ReverseSorting);
+            listViewAssets.Sort();
+        }
+        else
+        {
+            listViewAssets.ListViewItemSorter = null;
+        }
+
+        SyncAssetListColumnHeaders();
+    }
+
+    private void SyncAssetListColumnHeaders()
+    {
+        for (int i = 0; i < listViewAssets.Columns.Count; i++)
+            listViewAssets.Columns[i].Text = AssetListController.FormatColumnHeader(
+                listViewAssets.Columns[i].Text,
+                assetListController.HasActiveSort && i == assetListController.SortColumn,
+                assetListController.ReverseSorting);
     }
 
     private void listViewAssets_ItemCheck(object sender, ItemCheckEventArgs e)
@@ -432,13 +481,8 @@ public partial class ArchiveEditor
 
     private void listViewAssets_ColumnClick(object sender, ColumnClickEventArgs e)
     {
-        AssetSortState sortState = assetListController.ToggleSortColumn(e.Column);
-
-        listViewAssets.ListViewItemSorter = new AssetListViewSorter(sortState.Column, sortState.ReverseSorting);
-        listViewAssets.Sort();
-
-        for (int i = 0; i < listViewAssets.Columns.Count; i++)
-            listViewAssets.Columns[i].Text = AssetListController.FormatColumnHeader(listViewAssets.Columns[i].Text, i == sortState.Column, sortState.ReverseSorting);
+        assetListController.ToggleSortColumn(e.Column);
+        ApplyActiveSortAndSyncColumnHeaders();
     }
 
     private void listViewAssets_MouseDown(object sender, MouseEventArgs e)

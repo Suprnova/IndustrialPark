@@ -469,4 +469,242 @@ public class AssetListControllerTests
         Assert.False(AssetListController.MatchesListedAssetIds([trig, trig], listed));
         Assert.True(AssetListController.MatchesListedAssetIds([], new Dictionary<uint, int>()));
     }
+
+    [Fact]
+    public void SortState_TracksHasActiveSort_ResetsCleanly_AndSynchronizesColumnHeaders()
+    {
+        var controller = new AssetListController();
+        string[] headers = ["Name ▲", "ID", "Type", "Info", "Links"];
+
+        // Initially no active sort; formatting strips any stale sort indicators
+        Assert.False(controller.HasActiveSort);
+        Assert.Equal(-1, controller.SortColumn);
+        Assert.False(controller.ReverseSorting);
+        Assert.Equal("Name", controller.FormatColumnHeader(headers[0], 0));
+        Assert.Equal("ID", controller.FormatColumnHeader(headers[1], 1));
+
+        // Activate sort on column 0 (ascending)
+        controller.ToggleSortColumn(0);
+        Assert.True(controller.HasActiveSort);
+        Assert.Equal(0, controller.SortColumn);
+        Assert.False(controller.ReverseSorting);
+        Assert.Equal("Name ▲", controller.FormatColumnHeader("Name", 0));
+        Assert.Equal("Links", controller.FormatColumnHeader("Links ▼", 4));
+
+        // Toggle same column -> descending
+        controller.ToggleSortColumn(0);
+        Assert.True(controller.HasActiveSort);
+        Assert.Equal(0, controller.SortColumn);
+        Assert.True(controller.ReverseSorting);
+        Assert.Equal("Name ▼", controller.FormatColumnHeader("Name ▲", 0));
+
+        // Switch to column 4 -> ascending, previous column arrow stripped
+        controller.ToggleSortColumn(4);
+        Assert.True(controller.HasActiveSort);
+        Assert.Equal(4, controller.SortColumn);
+        Assert.False(controller.ReverseSorting);
+        Assert.Equal("Name", controller.FormatColumnHeader("Name ▼", 0));
+        Assert.Equal("Links ▲", controller.FormatColumnHeader("Links", 4));
+
+        // ResetSort clears active sort and strips arrows from all columns
+        controller.ResetSort();
+        Assert.False(controller.HasActiveSort);
+        Assert.Equal(-1, controller.SortColumn);
+        Assert.False(controller.ReverseSorting);
+        Assert.Equal("Links", controller.FormatColumnHeader("Links ▲", 4));
+    }
+
+    [Fact]
+    public void SearchAndLayerTransitions_PreserveRestoreFallbackAndClearCleanly()
+    {
+        var controller = new AssetListController();
+
+        // Manual-layer search captures pre-search layer and preserves it across query updates
+        controller.BeginSearch("tri", currentLayerIndex: 2, autoLayers: false);
+        Assert.True(controller.IsSearchActive);
+        Assert.Equal("tri", controller.ActiveSearchQuery);
+        Assert.Equal(2, controller.PreSearchLayerIndex);
+
+        // Subsequent search updates after comboBoxLayers.SelectedIndex becomes -1 preserve prior layer 2
+        controller.UpdateSearch("trigger", currentLayerIndex: -1, autoLayers: false);
+        Assert.True(controller.IsSearchActive);
+        Assert.Equal("trigger", controller.ActiveSearchQuery);
+        Assert.Equal(2, controller.PreSearchLayerIndex);
+
+        // Clearing search restores prior valid layer 2
+        int restored = controller.ClearSearch(layerCount: 4, firstActiveLayerIndex: 0, autoLayers: false);
+        Assert.Equal(2, restored);
+        Assert.False(controller.IsSearchActive);
+        Assert.Equal(string.Empty, controller.ActiveSearchQuery);
+        Assert.Equal(-1, controller.PreSearchLayerIndex);
+
+        // Prior layer removed during search -> falls back to first active layer
+        controller.BeginSearch("spawn", currentLayerIndex: 3, autoLayers: false);
+        int fallbackActive = controller.ClearSearch(layerCount: 2, firstActiveLayerIndex: 1, autoLayers: false);
+        Assert.Equal(1, fallbackActive);
+        Assert.False(controller.IsSearchActive);
+        Assert.Equal(-1, controller.PreSearchLayerIndex);
+
+        // Prior layer removed and no active layer exists -> clamps to last valid layer
+        controller.BeginSearch("spawn", currentLayerIndex: 3, autoLayers: false);
+        int clamped = controller.ClearSearch(layerCount: 2, firstActiveLayerIndex: -1, autoLayers: false);
+        Assert.Equal(1, clamped);
+
+        // All layers removed -> returns -1
+        controller.BeginSearch("spawn", currentLayerIndex: 1, autoLayers: false);
+        int noLayers = controller.ClearSearch(layerCount: 0, firstActiveLayerIndex: -1, autoLayers: false);
+        Assert.Equal(-1, noLayers);
+
+        // AutoLayers mode never stores a manual pre-search layer and clears to -1
+        controller.BeginSearch("spawn", currentLayerIndex: 0, autoLayers: true);
+        Assert.True(controller.IsSearchActive);
+        Assert.Equal(-1, controller.PreSearchLayerIndex);
+        Assert.Equal(-1, controller.ClearSearch(layerCount: 3, firstActiveLayerIndex: 0, autoLayers: true));
+
+        // Manual layer switch during active search clears search mode and stale pre-search layer
+        controller.BeginSearch("trig", currentLayerIndex: 2, autoLayers: false);
+        controller.SwitchLayerManually(0);
+        Assert.False(controller.IsSearchActive);
+        Assert.Equal(string.Empty, controller.ActiveSearchQuery);
+        Assert.Equal(-1, controller.PreSearchLayerIndex);
+    }
+
+    [Fact]
+    public void ComputeHostMutationDiff_AutoLayers_RespectsActiveSearchFilter()
+    {
+        AssetHost listedMatch = AssetHost.FromLegacy(CreateMarker("SPAWN_MARKER_01"), Platform.GameCube, 0);
+        AssetHost addedNameMatch = AssetHost.FromLegacy(CreateMarker("SPAWN_MARKER_02"), Platform.GameCube, 0);
+        AssetHost addedNonMatch = AssetHost.FromLegacy(CreateTrigger("BOX_TRIGGER_01"), Platform.GameCube, 0);
+        AssetHost removedListed = AssetHost.FromLegacy(CreateMarker("SPAWN_OLD"), Platform.GameCube, 0);
+        AssetHost removedUnlisted = AssetHost.FromLegacy(CreateTrigger("UNLISTED_OLD"), Platform.GameCube, 0);
+
+        var hostsById = new Dictionary<uint, AssetHost>
+        {
+            [listedMatch.AssetID] = listedMatch,
+            [addedNameMatch.AssetID] = addedNameMatch,
+            [addedNonMatch.AssetID] = addedNonMatch,
+        };
+
+        var currentlyListed = new HashSet<uint> { listedMatch.AssetID, removedListed.AssetID };
+
+        // Name search in AutoLayers mode: includes matching addition, blocks unrelated addition, removes listed deletion
+        AssetHostMutationDiff nameDiff = AssetListController.ComputeHostMutationDiff(
+            addedAssetIds: [listedMatch.AssetID, addedNameMatch.AssetID, addedNonMatch.AssetID],
+            removedAssetIds: [removedListed.AssetID, removedUnlisted.AssetID],
+            currentlyListedIds: currentlyListed,
+            containsAsset: hostsById.ContainsKey,
+            getHost: id => hostsById[id],
+            selectedType: null,
+            autoLayers: true,
+            selectedLayerIndex: -1,
+            getLayerFromAssetId: _ => -1,
+            isSearchActive: true,
+            searchQuery: "spawn",
+            getTypeDisplayName: t => t.ToString());
+
+        Assert.Equal([removedListed.AssetID], nameDiff.RemovedIds.ToArray());
+        Assert.Single(nameDiff.HostsToAdd);
+        Assert.Same(addedNameMatch, nameDiff.HostsToAdd[0]);
+
+        // Type display name search matches Trigger host only
+        AssetHostMutationDiff typeDiff = AssetListController.ComputeHostMutationDiff(
+            addedAssetIds: [addedNameMatch.AssetID, addedNonMatch.AssetID],
+            removedAssetIds: [],
+            currentlyListedIds: new HashSet<uint>(),
+            containsAsset: hostsById.ContainsKey,
+            getHost: id => hostsById[id],
+            selectedType: null,
+            autoLayers: true,
+            selectedLayerIndex: -1,
+            getLayerFromAssetId: _ => -1,
+            isSearchActive: true,
+            searchQuery: "Trigger",
+            getTypeDisplayName: t => t.ToString());
+
+        Assert.Single(typeDiff.HostsToAdd);
+        Assert.Same(addedNonMatch, typeDiff.HostsToAdd[0]);
+
+        // Hex asset ID search matches exact host by ID
+        string hexId = $"0x{addedNonMatch.AssetID:X8}";
+        AssetHostMutationDiff idDiff = AssetListController.ComputeHostMutationDiff(
+            addedAssetIds: [addedNameMatch.AssetID, addedNonMatch.AssetID],
+            removedAssetIds: [],
+            currentlyListedIds: new HashSet<uint>(),
+            containsAsset: hostsById.ContainsKey,
+            getHost: id => hostsById[id],
+            selectedType: null,
+            autoLayers: true,
+            selectedLayerIndex: -1,
+            getLayerFromAssetId: _ => -1,
+            isSearchActive: true,
+            searchQuery: hexId,
+            getTypeDisplayName: t => t.ToString(),
+            parseAssetId: s => Convert.ToUInt32(s, 16));
+
+        Assert.Single(idDiff.HostsToAdd);
+        Assert.Same(addedNonMatch, idDiff.HostsToAdd[0]);
+    }
+
+    [Fact]
+    public void ComputeHostMutationDiff_ManualLayers_IncludesMatchingAdditionsAcrossLayersDuringSearch()
+    {
+        AssetHost layer0Match = AssetHost.FromLegacy(CreateTrigger("TRIG_LAYER_0"), Platform.GameCube, 0);
+        AssetHost layer2Match = AssetHost.FromLegacy(CreateTrigger("TRIG_LAYER_2"), Platform.GameCube, 0);
+        AssetHost layer0NonMatch = AssetHost.FromLegacy(CreateMarker("SPAWN_LAYER_0"), Platform.GameCube, 0);
+        AssetHost removedListed = AssetHost.FromLegacy(CreateTrigger("TRIG_REMOVED"), Platform.GameCube, 0);
+
+        var hostsById = new Dictionary<uint, AssetHost>
+        {
+            [layer0Match.AssetID] = layer0Match,
+            [layer2Match.AssetID] = layer2Match,
+            [layer0NonMatch.AssetID] = layer0NonMatch,
+        };
+        var layerById = new Dictionary<uint, int>
+        {
+            [layer0Match.AssetID] = 0,
+            [layer2Match.AssetID] = 2,
+            [layer0NonMatch.AssetID] = 0,
+            [removedListed.AssetID] = 1,
+        };
+
+        var currentlyListed = new HashSet<uint> { removedListed.AssetID };
+
+        // During manual-layer search, selectedLayerIndex is -1; matching additions on any layer must be included
+        AssetHostMutationDiff diff = AssetListController.ComputeHostMutationDiff(
+            addedAssetIds: [layer0Match.AssetID, layer2Match.AssetID, layer0NonMatch.AssetID],
+            removedAssetIds: [removedListed.AssetID],
+            currentlyListedIds: currentlyListed,
+            containsAsset: hostsById.ContainsKey,
+            getHost: id => hostsById[id],
+            selectedType: null,
+            autoLayers: false,
+            selectedLayerIndex: -1,
+            getLayerFromAssetId: id => layerById[id],
+            isSearchActive: true,
+            searchQuery: "trig",
+            getTypeDisplayName: t => t.ToString());
+
+        Assert.Equal([removedListed.AssetID], diff.RemovedIds.ToArray());
+        Assert.Equal(2, diff.HostsToAdd.Count);
+        Assert.Contains(layer0Match, diff.HostsToAdd);
+        Assert.Contains(layer2Match, diff.HostsToAdd);
+        Assert.DoesNotContain(layer0NonMatch, diff.HostsToAdd);
+
+        // When search is inactive and selectedLayerIndex is -1, manual-layer mode hides all additions as before
+        AssetHostMutationDiff inactiveSearchDiff = AssetListController.ComputeHostMutationDiff(
+            addedAssetIds: [layer0Match.AssetID, layer2Match.AssetID],
+            removedAssetIds: [],
+            currentlyListedIds: new HashSet<uint>(),
+            containsAsset: hostsById.ContainsKey,
+            getHost: id => hostsById[id],
+            selectedType: null,
+            autoLayers: false,
+            selectedLayerIndex: -1,
+            getLayerFromAssetId: id => layerById[id],
+            isSearchActive: false,
+            searchQuery: "trig",
+            getTypeDisplayName: t => t.ToString());
+
+        Assert.Empty(inactiveSearchDiff.HostsToAdd);
+    }
 }
