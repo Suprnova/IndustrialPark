@@ -167,6 +167,10 @@ public class ArchiveSubscriber
                             : null);
                     EvilHopHostLookups.SetMarkerPositionWriter(addedHost, (markerId, pos) =>
                         archive.TryGetHost(markerId, out AssetHost target) && EvilHopHostLookups.TryWriteMarkerPosition(target, pos));
+                    EvilHopHostLookups.SetMarkerHostLookup(addedHost, markerId =>
+                        archive.TryGetHost(markerId, out AssetHost target) && EvilHopHostLookups.TryExtractMarkerPosition(target, out _)
+                            ? target
+                            : null);
                     break;
                 case PickupTableAsset pick:
                     RegisterEvilHopPickGlobalEntries(addedHost, pick);

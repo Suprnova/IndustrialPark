@@ -14,6 +14,7 @@ public static class EvilHopHostLookups
         public Func<uint, (float InnerRadius, float OuterRadius)?> SoundGroupRadiiLookup;
         public Func<uint, Vector3?> MarkerPositionLookup;
         public Func<uint, Vector3, bool> MarkerPositionWriter;
+        public Func<uint, AssetHost> MarkerHostLookup;
     }
 
     private static readonly ConditionalWeakTable<AssetHost, HostLookupState> States = new();
@@ -114,6 +115,31 @@ public static class EvilHopHostLookups
         return state.MarkerPositionWriter(markerId, position);
     }
 
+    public static void SetMarkerHostLookup(AssetHost host, Func<uint, AssetHost> lookup)
+    {
+        if (host == null)
+            return;
+
+        States.GetOrCreateValue(host).MarkerHostLookup = lookup;
+    }
+
+    public static bool TryGetMarkerHost(AssetHost host, uint markerId, out AssetHost markerHost)
+    {
+        markerHost = null;
+        if (host == null || markerId == 0)
+            return false;
+
+        if (!States.TryGetValue(host, out HostLookupState state) || state.MarkerHostLookup == null)
+            return false;
+
+        AssetHost resolved = state.MarkerHostLookup(markerId);
+        if (resolved == null)
+            return false;
+
+        markerHost = resolved;
+        return true;
+    }
+
     public static void Clear(AssetHost host)
     {
         if (host != null)
@@ -152,7 +178,21 @@ public static class EvilHopHostLookups
                     position = sdfx.Position;
                     return true;
                 case DuplicatorAsset duplicator:
+                    if (duplicator.Template == null)
+                        return false;
                     position = duplicator.Template.Position;
+                    return true;
+                case VolumeAsset { Shape: VolumeAsset.Bound.Box box }:
+                    position = (box.Lower + box.Upper) * 0.5f;
+                    return true;
+                case VolumeAsset { Shape: VolumeAsset.Bound.Sphere sphere }:
+                    position = sphere.Center;
+                    return true;
+                case VolumeAsset { Shape: VolumeAsset.Bound.Cylinder cylinder }:
+                    position = cylinder.Center;
+                    return true;
+                case ZipLineAsset zipLine:
+                    position = zipLine.Position;
                     return true;
                 case EnemySBDynamicAsset enemy:
                     position = enemy.Position;
@@ -163,6 +203,8 @@ public static class EvilHopHostLookups
                 case RingDynamicAsset ring:
                     position = ring.Physical.Location;
                     return true;
+                case TeleportDynamicAsset teleport:
+                    return TryGetMarkerPosition(host, teleport.MarkerId.Value, out position);
                 default:
                     return false;
             }
@@ -231,7 +273,6 @@ public static class EvilHopHostLookups
         {
             marker.Position = position;
             host.IsInvisible = true;
-            host.NotifyAssetChanged(hard: false);
             return true;
         }
 
@@ -242,7 +283,6 @@ public static class EvilHopHostLookups
             legacyMarker.PositionZ = position.Z;
             host.IsInvisible = true;
             AssetServices.RenderInvalidator?.RecalculateTransformation(legacyMarker);
-            host.NotifyAssetChanged(hard: false);
             return true;
         }
 

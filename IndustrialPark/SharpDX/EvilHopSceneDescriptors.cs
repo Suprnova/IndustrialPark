@@ -145,6 +145,7 @@ internal sealed class EvilHopFogSceneDescriptor : ISceneDescriptor
     private readonly AssetHost host;
     private readonly FogAsset fog;
     private Action<bool> propertyChangedHandler;
+    private bool isRegisteredRenderable;
 
     public EvilHopFogSceneDescriptor(AssetHost host, FogAsset fog)
     {
@@ -158,10 +159,21 @@ internal sealed class EvilHopFogSceneDescriptor : ISceneDescriptor
     {
         void Apply()
         {
+            SceneFogState state = CreateState(host.AssetID, fog);
             if (HasOnLink(fog))
-                renderer.AddToRenderableFOGs(CreateState(host.AssetID, fog));
-            else
+            {
+                isRegisteredRenderable = true;
+                renderer.AddToRenderableFOGs(state);
+            }
+            else if (isRegisteredRenderable)
+            {
+                isRegisteredRenderable = false;
                 renderer.RemoveFromRenderableFOGs(host.AssetID);
+            }
+            else
+            {
+                renderer.RefreshPreviewedFog(state);
+            }
         }
 
         propertyChangedHandler = _ => Apply();
@@ -177,7 +189,15 @@ internal sealed class EvilHopFogSceneDescriptor : ISceneDescriptor
             propertyChangedHandler = null;
         }
 
-        renderer.RemoveFromRenderableFOGs(host.AssetID);
+        if (isRegisteredRenderable)
+        {
+            isRegisteredRenderable = false;
+            renderer.RemoveFromRenderableFOGs(host.AssetID);
+        }
+        else
+        {
+            renderer.ClearPreviewedFog(host.AssetID);
+        }
     }
 
     private static bool HasOnLink(FogAsset fog) =>

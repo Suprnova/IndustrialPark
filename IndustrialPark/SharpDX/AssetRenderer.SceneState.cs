@@ -121,6 +121,24 @@ public partial class AssetRenderer
         SyncRenderContextFog();
     }
 
+    internal void RefreshPreviewedFog(SceneFogState fog)
+    {
+        if (renderContext == null)
+            return;
+
+        if (renderContext.ActiveFogState.HasValue && renderContext.ActiveFogState.Value.AssetID == fog.AssetID)
+            renderContext.ActiveFogState = fog;
+    }
+
+    internal void ClearPreviewedFog(uint assetId)
+    {
+        if (renderContext == null)
+            return;
+
+        if (renderContext.ActiveFogState.HasValue && renderContext.ActiveFogState.Value.AssetID == assetId)
+            SyncRenderContextFog();
+    }
+
     private void SyncRenderContextFog()
     {
         if (renderContext == null)
