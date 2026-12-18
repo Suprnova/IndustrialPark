@@ -75,17 +75,31 @@ public sealed class EvilHopLinkParameterSubtypeTests
         Assert.Equal(LinkParameterKind.AssetId, pasted[0].ParameterKind3);
         Assert.Equal(LinkParameterKind.Raw, pasted[0].ParameterKind4);
 
+        // Unknown kinds are omitted from serialized JSON by DefaultValueHandling.Ignore
+        var unknownLink = new IpLink(GameVersion.BFBB)
+        {
+            TargetAsset = 100u,
+            EventReceiveID = 1,
+            EventSendID = 2,
+            Parameter1 = 7u,
+            Parameter2 = 8u,
+            Parameter3 = 9u,
+            Parameter4 = 10u
+        };
+        string unknownJson = LinkEditorCoordinator.SerializeLinks([unknownLink]);
+        Assert.DoesNotContain("ParameterKind", unknownJson, StringComparison.Ordinal);
+
         // Legacy JSON without ParameterKind1..4 deserializes as Unknown and converts to IntParameter
         string legacyJson = """
         [
           {
-            "TargetAsset": 100,
+            "TargetAsset": { "value": 100 },
             "EventReceiveID": 1,
             "EventSendID": 2,
-            "Parameter1": 7,
-            "Parameter2": 8,
-            "Parameter3": 9,
-            "Parameter4": 10
+            "Parameter1": { "value": 7 },
+            "Parameter2": { "value": 8 },
+            "Parameter3": { "value": 9 },
+            "Parameter4": { "value": 10 }
           }
         ]
         """;
