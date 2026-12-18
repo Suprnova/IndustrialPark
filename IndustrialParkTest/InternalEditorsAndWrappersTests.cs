@@ -582,7 +582,7 @@ public class InternalEditorsAndWrappersTests
                 buttonPlay.PerformClick();
                 Assert.True(buttonAdd.Enabled);
                 Assert.False(GetPrivateField<bool>(editor, "playing"));
-                Assert.Equal("Preview", buttonPlay.Text);
+                Assert.Equal("Play", buttonPlay.Text);
 
                 // Closing editor with null Program.Renderer must not throw.
                 Assert.Null(Record.Exception(() => editor.Close()));
