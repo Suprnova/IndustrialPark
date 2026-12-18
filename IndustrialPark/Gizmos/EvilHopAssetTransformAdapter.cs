@@ -14,6 +14,10 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
 
     private readonly AssetHost host;
     private readonly EvilAsset asset;
+    private bool hasCachedAttachmentResolution;
+    private uint cachedAttachId;
+    private bool cachedHasResolvedAttachment;
+    private NumVector3 cachedAttachPosition;
 
     private EvilHopAssetTransformAdapter(AssetHost host, EvilAsset asset)
     {
@@ -57,10 +61,47 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
     public bool CanMove => asset switch
     {
         DashTrackAsset or GrassMeshAsset or NavigationMeshAsset => false,
-        SoundFXAsset sfx => sfx.Positional && (!sfx.PlayFromEntity || !EvilHopHostLookups.TryGetAttachPosition(host, sfx.AttachId.Value, out _)),
+        SoundFXAsset sfx => sfx.Positional && (!sfx.PlayFromEntity || !TryGetCachedAttachPosition(sfx, out _)),
         VolumeAsset volu => volu.Shape is VolumeAsset.Bound.Box or VolumeAsset.Bound.Sphere or VolumeAsset.Bound.Cylinder,
         _ => true
     };
+
+    public TransformMovabilityCacheKey GetMovabilityCacheKey()
+    {
+        if (asset is SoundFXAsset sfx)
+        {
+            return new TransformMovabilityCacheKey(
+                CanMove: false,
+                UsesAttachmentKey: true,
+                Positional: sfx.Positional,
+                PlayFromEntity: sfx.PlayFromEntity,
+                AttachId: sfx.AttachId.Value);
+        }
+
+        return new TransformMovabilityCacheKey(CanMove, false, false, false, 0);
+    }
+
+    public void RefreshAttachmentState()
+    {
+        hasCachedAttachmentResolution = false;
+        cachedAttachId = 0;
+        cachedHasResolvedAttachment = false;
+        cachedAttachPosition = default;
+    }
+
+    private bool TryGetCachedAttachPosition(SoundFXAsset sfx, out NumVector3 attachedPosition)
+    {
+        uint attachId = sfx.AttachId.Value;
+        if (!hasCachedAttachmentResolution || cachedAttachId != attachId)
+        {
+            cachedAttachId = attachId;
+            cachedHasResolvedAttachment = EvilHopHostLookups.TryGetAttachPosition(host, attachId, out cachedAttachPosition);
+            hasCachedAttachmentResolution = true;
+        }
+
+        attachedPosition = cachedAttachPosition;
+        return cachedHasResolvedAttachment;
+    }
 
     public bool CanRotate => asset is
         EvilHop.Assets.EntityAsset or
@@ -194,7 +235,7 @@ public sealed class EvilHopAssetTransformAdapter : IAssetTransformAdapter
 
         if (asset is SoundFXAsset sfx &&
             sfx.PlayFromEntity &&
-            EvilHopHostLookups.TryGetAttachPosition(host, sfx.AttachId.Value, out var attachedPos))
+            TryGetCachedAttachPosition(sfx, out var attachedPos))
         {
             return ToSharp(attachedPos);
         }
