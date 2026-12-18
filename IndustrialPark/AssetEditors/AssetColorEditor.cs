@@ -77,23 +77,36 @@ public class AssetColorEditor : UITypeEditor
         return GetColorFromDialog(RgbaToDrawingColor(color));
     }
 
-    internal static Color RgbaToDrawingColor(Rgba color)
+    public static (DialogResult Result, Color Color) GetColorFromDialog(Rgb color)
     {
-        static byte ToByte(float channel)
-        {
-            float clamped = float.IsNaN(channel) ? 0f : Math.Clamp(channel, 0f, 1f);
-            return (byte)Math.Round(clamped * 255f, MidpointRounding.AwayFromZero);
-        }
-
-        return Color.FromArgb(
-            ToByte(color.A),
-            ToByte(color.R),
-            ToByte(color.G),
-            ToByte(color.B));
+        return GetColorFromDialog(RgbToDrawingColor(color));
     }
+
+    private static byte ChannelToByte(float channel)
+    {
+        float clamped = float.IsNaN(channel) ? 0f : Math.Clamp(channel, 0f, 1f);
+        return (byte)Math.Round(clamped * 255f, MidpointRounding.AwayFromZero);
+    }
+
+    internal static Color RgbaToDrawingColor(Rgba color) =>
+        Color.FromArgb(
+            ChannelToByte(color.A),
+            ChannelToByte(color.R),
+            ChannelToByte(color.G),
+            ChannelToByte(color.B));
+
+    internal static Color RgbToDrawingColor(Rgb color) =>
+        Color.FromArgb(
+            255,
+            ChannelToByte(color.R),
+            ChannelToByte(color.G),
+            ChannelToByte(color.B));
 
     internal static Rgba ApplyDialogColorToRgba(Rgba existing, Color picked) =>
         new(picked.R / 255f, picked.G / 255f, picked.B / 255f, existing.A);
+
+    internal static Rgb ApplyDialogColorToRgb(Color picked) =>
+        new(picked.R / 255f, picked.G / 255f, picked.B / 255f);
 
     internal static bool TryResolveSwatchColor(object value, out Color swatchColor)
     {
@@ -106,6 +119,12 @@ public class AssetColorEditor : UITypeEditor
         if (value is Rgba rgba)
         {
             swatchColor = RgbaToDrawingColor(rgba);
+            return true;
+        }
+
+        if (value is Rgb rgb)
+        {
+            swatchColor = RgbToDrawingColor(rgb);
             return true;
         }
 
@@ -140,6 +159,12 @@ public class AssetColorEditor : UITypeEditor
                 var result = picker(RgbaToDrawingColor(rgba));
                 if (result.Result == DialogResult.OK)
                     value = ApplyDialogColorToRgba(rgba, result.Color);
+            }
+            else if (value is Rgb rgb)
+            {
+                var result = picker(RgbToDrawingColor(rgb));
+                if (result.Result == DialogResult.OK)
+                    value = ApplyDialogColorToRgb(result.Color);
             }
         }
 
