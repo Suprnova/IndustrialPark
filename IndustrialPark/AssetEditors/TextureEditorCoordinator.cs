@@ -300,6 +300,52 @@ namespace IndustrialPark.ArchiveEditors
             };
         }
 
+        public static async Task ExportTextureAsync(
+            string fileName,
+            byte[] serializedPayload,
+            Bitmap bitmapCopy,
+            ImageFormat imageFormat,
+            TextureNative_0015 nativeSnapshot = null,
+            Func<TextureNative_0015, CancellationToken, Task<Bitmap>> decodeAsync = null,
+            CancellationToken cancellationToken = default,
+            byte[] nativeSnapshotBytes = null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (serializedPayload != null)
+            {
+                await File.WriteAllBytesAsync(fileName, serializedPayload, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            if (imageFormat == null)
+                throw new ArgumentNullException(nameof(imageFormat));
+
+            if (bitmapCopy != null)
+            {
+                bitmapCopy.Save(fileName, imageFormat);
+                return;
+            }
+
+            TextureNative_0015 resolvedSnapshot = nativeSnapshot;
+            if (resolvedSnapshot == null && nativeSnapshotBytes != null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                resolvedSnapshot = new TextureNative_0015(nativeSnapshotBytes);
+            }
+
+            if (resolvedSnapshot == null)
+                throw new InvalidDataException("Unable to export image: texture preview bitmap is not available.");
+
+            var decoder = decodeAsync ?? TextureConverter.GetTextureAsBitmapAsync;
+            using Bitmap decodedBitmap = await decoder(resolvedSnapshot, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (decodedBitmap == null)
+                throw new InvalidDataException("Unable to export image: texture preview bitmap is not available.");
+
+            decodedBitmap.Save(fileName, imageFormat);
+        }
+
         public static async Task<AsyncProgressResult<bool>> RunTextureExportAsync(
             AsyncProgressCoordinator coordinator,
             string assetName,
@@ -319,43 +365,15 @@ namespace IndustrialPark.ArchiveEditors
             {
                 return await coordinator.RunAsync(
                     "Exporting Texture",
-                    async (_, ct) =>
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        if (serializedPayload != null)
-                        {
-                            await File.WriteAllBytesAsync(fileName, serializedPayload, ct).ConfigureAwait(false);
-                            return;
-                        }
-
-                        if (imageFormat == null)
-                            throw new ArgumentNullException(nameof(imageFormat));
-
-                        if (bitmapCopy != null)
-                        {
-                            bitmapCopy.Save(fileName, imageFormat);
-                            return;
-                        }
-
-                        TextureNative_0015 resolvedSnapshot = nativeSnapshot;
-                        if (resolvedSnapshot == null && nativeSnapshotBytes != null)
-                        {
-                            ct.ThrowIfCancellationRequested();
-                            resolvedSnapshot = new TextureNative_0015(nativeSnapshotBytes);
-                        }
-
-                        if (resolvedSnapshot == null)
-                            throw new InvalidDataException("Unable to export image: texture preview bitmap is not available.");
-
-                        var decoder = decodeAsync ?? TextureConverter.GetTextureAsBitmapAsync;
-                        using Bitmap decodedBitmap = await decoder(resolvedSnapshot, ct).ConfigureAwait(false);
-                        ct.ThrowIfCancellationRequested();
-
-                        if (decodedBitmap == null)
-                            throw new InvalidDataException("Unable to export image: texture preview bitmap is not available.");
-
-                        decodedBitmap.Save(fileName, imageFormat);
-                    },
+                    (_, ct) => ExportTextureAsync(
+                        fileName,
+                        serializedPayload,
+                        bitmapCopy,
+                        imageFormat,
+                        nativeSnapshot,
+                        decodeAsync,
+                        ct,
+                        nativeSnapshotBytes),
                     cancellable: true,
                     initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
                     cancellationToken: cancellationToken,

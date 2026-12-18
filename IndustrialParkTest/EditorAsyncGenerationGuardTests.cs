@@ -4,8 +4,14 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Async;
 using IndustrialPark.Undo;
+using RenderWareFile;
+using RenderWareFile.Sections;
 using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
@@ -589,6 +595,542 @@ public sealed class EditorAsyncGenerationGuardTests
                 }
             }
         });
+    }
+
+    [Fact]
+    public void InternalModelEditor_GuardedAsyncSeams_SuppressStaleCallbacksOnReplaceArchiveSwitchAndClose()
+    {
+        RunOnSta(() =>
+        {
+            var ct = TestContext.Current.CancellationToken;
+            byte[] modelBytes1 = CreateMinimalModelBytes(AtomicFlags.Render);
+            byte[] modelBytes2 = CreateMinimalModelBytes(AtomicFlags.CollisionTest, AtomicFlags.Render);
+            byte[] builtBytes = CreateMinimalModelBytes(AtomicFlags.CollisionTestAndRender);
+
+            var model1 = new AssetMODL("guarded_model", (byte[])modelBytes1.Clone());
+            var model2 = new AssetMODL("guarded_model", (byte[])modelBytes2.Clone());
+            var model3 = new AssetMODL("guarded_model", (byte[])modelBytes1.Clone());
+
+            using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
+            Archive originalArchive = archiveEditor.archive;
+            originalArchive.AddNewAsset(model1, originalArchive.GetOrCreateLayerOfType(LayerType.Model));
+            var collHost = originalArchive.TableManager.GetCOLLHost(true);
+            var evilColl = Assert.IsType<EvilHop.Assets.CollisionTableAsset>(collHost.EvilHopAsset);
+            evilColl.Entries.Add(new EvilHop.Assets.CollisionTableAsset.Entry { ModelId = new EvilHop.Common.AssetId(model1.assetID) });
+
+            var replacementArchive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "replacement_model_archive", false, false, false);
+            uint expectedCollId = new AssetMODL(model1.assetName + "_COLL", modelBytes1).assetID;
+
+            using (var editor = new InternalModelEditor(model1, archiveEditor))
+            {
+                editor.Show();
+
+                // 1. RunExportModelAsync: SetAsset suppresses warnings callback on completion.
+                using (var started = new ManualResetEventSlim(false))
+                using (var release = new ManualResetEventSlim(false))
+                {
+                    IReadOnlyList<string> reportedWarnings = null;
+                    Exception reportedError = null;
+
+                    var task = editor.RunExportModelAsync(
+                        model1.assetName,
+                        async (_, _) =>
+                        {
+                            started.Set();
+                            await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                            return (IReadOnlyList<string>)["stale warning"];
+                        },
+                        warnings => reportedWarnings = warnings,
+                        ex => reportedError = ex);
+
+                    Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                    editor.SetAsset(model2);
+                    release.Set();
+
+                    AsyncProgressResult<IReadOnlyList<string>> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                    Assert.True(result.Succeeded);
+                    Assert.Null(reportedWarnings);
+                    Assert.Null(reportedError);
+                }
+
+                // 2. RunExportModelAsync: SetAsset suppresses error callback on fault.
+                using (var started = new ManualResetEventSlim(false))
+                using (var release = new ManualResetEventSlim(false))
+                {
+                    Exception reportedError = null;
+                    var task = editor.RunExportModelAsync(
+                        model2.assetName,
+                        async (_, _) =>
+                        {
+                            started.Set();
+                            await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                            throw new IOException("stale model export error");
+                        },
+                        _ => { },
+                        ex => reportedError = ex);
+
+                    Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                    editor.SetAsset(model3);
+                    release.Set();
+
+                    AsyncProgressResult<IReadOnlyList<string>> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                    Assert.NotNull(result.Error);
+                    Assert.Null(reportedError);
+                }
+
+                // 3. RunBuildCollisionTreeAsync: SetAsset suppresses stale onSuccess mutation.
+                using (var started = new ManualResetEventSlim(false))
+                using (var release = new ManualResetEventSlim(false))
+                {
+                    Exception reportedError = null;
+                    var task = editor.RunBuildCollisionTreeAsync(
+                        model3.assetName,
+                        async (_, _) =>
+                        {
+                            started.Set();
+                            await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                            return (builtBytes, new RWVersion(3, 5, 0, 0));
+                        },
+                        ex => reportedError = ex);
+
+                    Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                    editor.SetAsset(model1);
+                    release.Set();
+
+                    AsyncProgressResult<(byte[] Data, RWVersion RenderWareVersion)> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                    Assert.True(result.Succeeded);
+                    Assert.Null(reportedError);
+                    Assert.Equal(modelBytes1, model1.Data);
+                    Assert.Equal(modelBytes1, model3.Data);
+                }
+
+                // 4. RunImportCollisionModelAsync: archive switch suppresses ApplyImportedCollisionBytes and onError.
+                using (var started = new ManualResetEventSlim(false))
+                using (var release = new ManualResetEventSlim(false))
+                {
+                    Exception reportedError = null;
+                    var task = editor.RunImportCollisionModelAsync(
+                        originalArchive,
+                        "coll.obj",
+                        async (_, _) =>
+                        {
+                            started.Set();
+                            await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                            return modelBytes1;
+                        },
+                        ex => reportedError = ex);
+
+                    Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                    archiveEditor.archive = replacementArchive;
+                    release.Set();
+
+                    AsyncProgressResult<byte[]> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                    Assert.True(result.Succeeded);
+                    Assert.Null(reportedError);
+                    Assert.False(originalArchive.ContainsAsset(expectedCollId));
+                    Assert.False(replacementArchive.ContainsAsset(expectedCollId));
+                }
+
+                // 5. RunExportModelAsync: closing editor during export suppresses error callback.
+                using (var started = new ManualResetEventSlim(false))
+                using (var release = new ManualResetEventSlim(false))
+                {
+                    Exception reportedError = null;
+                    var task = editor.RunExportModelAsync(
+                        model1.assetName,
+                        async (_, _) =>
+                        {
+                            started.Set();
+                            await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                            throw new IOException("closed model export error");
+                        },
+                        _ => { },
+                        ex => reportedError = ex);
+
+                    Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                    editor.Close();
+                    Application.DoEvents();
+                    release.Set();
+
+                    AsyncProgressResult<IReadOnlyList<string>> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                    Assert.NotNull(result.Error);
+                    Assert.Null(reportedError);
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void InternalCollModelEditor_GuardedAsyncSeams_SuppressStaleCallbacksOnReplaceAndClose()
+    {
+        RunOnSta(() =>
+        {
+            var ct = TestContext.Current.CancellationToken;
+            byte[] collBytes1 = CreateMinimalModelBytes(AtomicFlags.Render);
+            byte[] collBytes2 = CreateMinimalModelBytes(AtomicFlags.CollisionTest, AtomicFlags.Render);
+            byte[] importedBytes = CreateMinimalModelBytes(AtomicFlags.CollisionTestAndRender);
+
+            var coll1 = new AssetMODL("guarded_coll", (byte[])collBytes1.Clone());
+            var coll2 = new AssetMODL("guarded_coll", (byte[])collBytes2.Clone());
+            var coll3 = new AssetMODL("guarded_coll", (byte[])collBytes1.Clone());
+
+            using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
+            using var editor = new InternalCollModelEditor(coll1, archiveEditor);
+            editor.Show();
+
+            // 1. RunExportCollisionModelAsync: SetAsset suppresses onError.
+            using (var started = new ManualResetEventSlim(false))
+            using (var release = new ManualResetEventSlim(false))
+            {
+                Exception reportedError = null;
+                var task = editor.RunExportCollisionModelAsync(
+                    coll1.assetName,
+                    async (_, _) =>
+                    {
+                        started.Set();
+                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        throw new IOException("stale coll export error");
+                    },
+                    ex => reportedError = ex);
+
+                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                editor.SetAsset(coll2);
+                release.Set();
+
+                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                Assert.NotNull(result.Error);
+                Assert.Null(reportedError);
+            }
+
+            // 2. RunImportCollisionModelAsync: SetAsset suppresses stale onSuccess mutation.
+            using (var started = new ManualResetEventSlim(false))
+            using (var release = new ManualResetEventSlim(false))
+            {
+                Exception reportedError = null;
+                var task = editor.RunImportCollisionModelAsync(
+                    "coll.obj",
+                    async (_, _) =>
+                    {
+                        started.Set();
+                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        return importedBytes;
+                    },
+                    ex => reportedError = ex);
+
+                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                editor.SetAsset(coll3);
+                release.Set();
+
+                AsyncProgressResult<byte[]> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                Assert.True(result.Succeeded);
+                Assert.Null(reportedError);
+                Assert.Equal(collBytes2, coll2.Data);
+                Assert.Equal(collBytes1, coll3.Data);
+            }
+
+            // 3. RunBuildCollisionTreeAsync: SetAsset suppresses stale onSuccess mutation.
+            using (var started = new ManualResetEventSlim(false))
+            using (var release = new ManualResetEventSlim(false))
+            {
+                Exception reportedError = null;
+                var task = editor.RunBuildCollisionTreeAsync(
+                    coll3.assetName,
+                    async (_, _) =>
+                    {
+                        started.Set();
+                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        return (importedBytes, new RWVersion(3, 5, 0, 0));
+                    },
+                    ex => reportedError = ex);
+
+                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                editor.SetAsset(coll1);
+                release.Set();
+
+                AsyncProgressResult<(byte[] Data, RWVersion RenderWareVersion)> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                Assert.True(result.Succeeded);
+                Assert.Null(reportedError);
+                Assert.Equal(collBytes1, coll1.Data);
+                Assert.Equal(collBytes1, coll3.Data);
+            }
+
+            // 4. RunExportCollisionModelAsync: Close() suppresses onError.
+            using (var started = new ManualResetEventSlim(false))
+            using (var release = new ManualResetEventSlim(false))
+            {
+                Exception reportedError = null;
+                var task = editor.RunExportCollisionModelAsync(
+                    coll1.assetName,
+                    async (_, _) =>
+                    {
+                        started.Set();
+                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        throw new IOException("closed coll export error");
+                    },
+                    ex => reportedError = ex);
+
+                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                editor.Close();
+                Application.DoEvents();
+                release.Set();
+
+                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                Assert.NotNull(result.Error);
+                Assert.Null(reportedError);
+            }
+        });
+    }
+
+    [Fact]
+    public void InternalTextureEditor_GuardedAsyncSeams_SuppressStaleCallbacks_AndDisposeBitmapCopyOnAllPaths()
+    {
+        RunOnSta(() =>
+        {
+            var ct = TestContext.Current.CancellationToken;
+            byte[] txdBytes1 = CreateMinimalTextureDictionaryBytes("guarded_tex", [0xFF, 0x00, 0x00, 0xFF]);
+            byte[] txdBytes2 = CreateMinimalTextureDictionaryBytes("guarded_tex", [0x00, 0xFF, 0x00, 0xFF]);
+            byte[] importedBytes = CreateMinimalTextureDictionaryBytes("guarded_tex", [0x00, 0x00, 0xFF, 0xFF]);
+
+            var tex1 = new AssetRWTX("guarded_tex", (byte[])txdBytes1.Clone());
+            var tex2 = new AssetRWTX("guarded_tex", (byte[])txdBytes2.Clone());
+
+            using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
+            Archive originalArchive = archiveEditor.archive;
+            var replacementArchive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "replacement_tex_archive", false, false, false);
+
+            using var editor = new InternalTextureEditor(tex1, archiveEditor);
+            editor.Show();
+
+            // 1. RunExportTextureAsync: failure while current reports error AND disposes bitmapCopy.
+            {
+                var bitmapCopy = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+                Exception reportedError = null;
+                var task = editor.RunExportTextureAsync(
+                    tex1.assetName,
+                    "ignored.png",
+                    serializedPayload: null,
+                    bitmapCopy: bitmapCopy,
+                    imageFormat: ImageFormat.Png,
+                    onError: ex => reportedError = ex,
+                    cancellationToken: ct,
+                    exportWorkAsync: (_, _) => Task.FromException(new IOException("current texture export failure")));
+
+                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                Assert.NotNull(result.Error);
+                Assert.NotNull(reportedError);
+                Assert.Equal("current texture export failure", reportedError.Message);
+                Assert.Throws<ArgumentException>(() => _ = bitmapCopy.Width);
+            }
+
+            // 2. RunExportTextureAsync: cancellation suppresses onError AND disposes bitmapCopy.
+            using (var cts = new CancellationTokenSource())
+            {
+                cts.Cancel();
+                var bitmapCopy = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+                Exception reportedError = null;
+                var task = editor.RunExportTextureAsync(
+                    tex1.assetName,
+                    "cancelled.png",
+                    serializedPayload: null,
+                    bitmapCopy: bitmapCopy,
+                    imageFormat: ImageFormat.Png,
+                    onError: ex => reportedError = ex,
+                    cancellationToken: cts.Token);
+
+                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                Assert.True(result.Canceled);
+                Assert.Null(reportedError);
+                Assert.Throws<ArgumentException>(() => _ = bitmapCopy.Width);
+            }
+
+            // 3. RunExportTextureAsync: SetAsset suppresses onError AND disposes bitmapCopy.
+            using (var started = new ManualResetEventSlim(false))
+            using (var release = new ManualResetEventSlim(false))
+            {
+                var bitmapCopy = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+                Exception reportedError = null;
+                var task = editor.RunExportTextureAsync(
+                    tex1.assetName,
+                    "rebound.png",
+                    serializedPayload: null,
+                    bitmapCopy: bitmapCopy,
+                    imageFormat: ImageFormat.Png,
+                    onError: ex => reportedError = ex,
+                    cancellationToken: ct,
+                    exportWorkAsync: async (_, _) =>
+                    {
+                        started.Set();
+                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        throw new IOException("stale texture export error");
+                    });
+
+                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                editor.SetAsset(tex2);
+                release.Set();
+
+                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                Assert.NotNull(result.Error);
+                Assert.Null(reportedError);
+                Assert.Throws<ArgumentException>(() => _ = bitmapCopy.Width);
+            }
+
+            // 4. RunImportTextureAsync: archive switch suppresses ReplaceDictionary and onError.
+            using (var started = new ManualResetEventSlim(false))
+            using (var release = new ManualResetEventSlim(false))
+            {
+                int changedCount = 0;
+                tex2.PropertyChanged += _ => changedCount++;
+                Exception reportedError = null;
+
+                var task = editor.RunImportTextureAsync(
+                    originalArchive,
+                    "import.png",
+                    async (_, _) =>
+                    {
+                        started.Set();
+                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        return importedBytes;
+                    },
+                    ex => reportedError = ex);
+
+                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                archiveEditor.archive = replacementArchive;
+                release.Set();
+
+                AsyncProgressResult<byte[]> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                Assert.True(result.Succeeded);
+                Assert.Null(reportedError);
+                Assert.Equal(0, changedCount);
+            }
+
+            // 5. RunImportTextureAsync: SetAsset suppresses onError.
+            using (var started = new ManualResetEventSlim(false))
+            using (var release = new ManualResetEventSlim(false))
+            {
+                Exception reportedError = null;
+                var task = editor.RunImportTextureAsync(
+                    replacementArchive,
+                    "import_fail.png",
+                    async (_, _) =>
+                    {
+                        started.Set();
+                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        throw new InvalidDataException("stale texture import error");
+                    },
+                    ex => reportedError = ex);
+
+                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                editor.SetAsset(tex1);
+                release.Set();
+
+                AsyncProgressResult<byte[]> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                Assert.NotNull(result.Error);
+                Assert.Null(reportedError);
+            }
+
+            // 6. RunExportTextureAsync: closing editor during export suppresses onError AND disposes bitmapCopy.
+            using (var started = new ManualResetEventSlim(false))
+            using (var release = new ManualResetEventSlim(false))
+            {
+                var bitmapCopy = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+                Exception reportedError = null;
+                var task = editor.RunExportTextureAsync(
+                    tex1.assetName,
+                    "closed.png",
+                    serializedPayload: null,
+                    bitmapCopy: bitmapCopy,
+                    imageFormat: ImageFormat.Png,
+                    onError: ex => reportedError = ex,
+                    cancellationToken: ct,
+                    exportWorkAsync: async (_, _) =>
+                    {
+                        started.Set();
+                        await Task.Run(() => release.Wait(TimeSpan.FromSeconds(5), ct), ct).ConfigureAwait(false);
+                        throw new IOException("closed texture export error");
+                    });
+
+                Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));
+                editor.Close();
+                Application.DoEvents();
+                release.Set();
+
+                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                Assert.NotNull(result.Error);
+                Assert.Null(reportedError);
+                Assert.Throws<ArgumentException>(() => _ = bitmapCopy.Width);
+            }
+
+            // 7. RunExportTextureAsync: early exit after close still disposes bitmapCopy.
+            {
+                var bitmapCopy = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+                Exception reportedError = null;
+                var task = editor.RunExportTextureAsync(
+                    tex1.assetName,
+                    "already_closed.png",
+                    serializedPayload: null,
+                    bitmapCopy: bitmapCopy,
+                    imageFormat: ImageFormat.Png,
+                    onError: ex => reportedError = ex,
+                    cancellationToken: ct);
+
+                AsyncProgressResult<bool> result = WaitWithDoEvents(task, TimeSpan.FromSeconds(5));
+                Assert.False(result.Executed);
+                Assert.Null(reportedError);
+                Assert.Throws<ArgumentException>(() => _ = bitmapCopy.Width);
+            }
+        });
+    }
+
+    private static byte[] CreateMinimalModelBytes(params AtomicFlags[] flags)
+    {
+        var atomics = flags.Select(f => new Atomic_0014
+        {
+            atomicStruct = new AtomicStruct_0001(0, 0, f),
+            atomicExtension = new Extension_0003()
+        }).ToArray();
+
+        var clump = new Clump_0010(
+            new FrameList_000E(Array.Empty<Frame>(), Array.Empty<Extension_0003>()),
+            new GeometryList_001A(Array.Empty<Geometry_000F>()),
+            atomics,
+            new Extension_0003(Array.Empty<RWSection>()));
+
+        bool previous = ReadFileMethods.treatStuffAsByteArray;
+        try
+        {
+            ReadFileMethods.treatStuffAsByteArray = false;
+            return ReadFileMethods.ExportRenderWareFile(new RWSection[] { clump }, new RWVersion(3, 5, 0, 0));
+        }
+        finally
+        {
+            ReadFileMethods.treatStuffAsByteArray = previous;
+        }
+    }
+
+    private static byte[] CreateMinimalTextureDictionaryBytes(string name, byte[] pixelBgra)
+    {
+        var texNative = new TextureNative_0015
+        {
+            textureNativeStruct = new TextureNativeStruct_0001
+            {
+                platformType = TexturePlatformID.PCD3D8,
+                textureName = name,
+                alphaName = "",
+                width = 1,
+                height = 1,
+                bitDepth = 32,
+                mipMapCount = 1,
+                type = 4,
+                rasterFormatFlags = TextureRasterFormat.RASTER_C8888,
+                hasAlpha = true,
+                mipMaps = [new MipMapEntry(pixelBgra.Length, pixelBgra)]
+            },
+            textureNativeExtension = new Extension_0003()
+        };
+
+        return ReadFileMethods.ExportRenderWareFile(
+            new TextureDictionary_0016([texNative]),
+            new RWVersion(3, 5, 0, 0));
     }
 
     private static EvilHop.Assets.WireframeAsset CreateEmptyWireframe(uint assetId, string name) =>
