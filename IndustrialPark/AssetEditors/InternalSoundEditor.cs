@@ -15,7 +15,7 @@ namespace IndustrialPark.ArchiveEditors
         private readonly AsyncOperationRunner operationRunner = new();
         private readonly AsyncProgressCoordinator progressCoordinator;
         private readonly SoundTableSyncCoordinator soundTableSyncCoordinator;
-        internal Action StopSoundAction { get; set; } = SoundUtility_vgmstream.StopSound;
+        internal Action StopSoundAction = SoundUtility_vgmstream.StopSound;
 
         public InternalSoundEditor(AssetSound asset, ArchiveEditor ae) : base(asset, ae)
         {
