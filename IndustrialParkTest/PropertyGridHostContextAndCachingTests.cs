@@ -18,6 +18,7 @@ using IpLink = IndustrialPark.Assets.Link;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public sealed class PropertyGridHostContextAndCachingTests
 {
     [Fact]

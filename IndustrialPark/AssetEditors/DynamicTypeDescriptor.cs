@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
+using System.Threading;
 
 [TypeConverter(typeof(ExpandableObjectConverter))]
 public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChanged
@@ -20,9 +21,32 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
         return dt.FromComponent(item);
     }
 
+    private sealed class TypeMetadataCache(long version)
+    {
+        public long Version { get; } = version;
+        public ConcurrentDictionary<Type, TypeMetadata> Entries { get; } = new();
+    }
+
+    private static TypeMetadataCache _typeMetadataCache = new(IndustrialPark.AssetMetadataRegistry.Default.Version);
+
+    private static TypeMetadataCache GetTypeMetadataCache()
+    {
+        long currentVersion = IndustrialPark.AssetMetadataRegistry.Default.Version;
+        TypeMetadataCache current = Volatile.Read(ref _typeMetadataCache);
+        if (current != null && current.Version == currentVersion)
+            return current;
+
+        var updated = new TypeMetadataCache(currentVersion);
+        TypeMetadataCache previous = Interlocked.CompareExchange(ref _typeMetadataCache, updated, current);
+        if (previous == current)
+            return updated;
+
+        return previous != null && previous.Version == currentVersion ? previous : updated;
+    }
+
     public static void ClearTypeMetadataCache()
     {
-        _typeMetadataCache.Clear();
+        Volatile.Write(ref _typeMetadataCache, new TypeMetadataCache(IndustrialPark.AssetMetadataRegistry.Default.Version));
     }
 
     private readonly Type _type;
@@ -34,8 +58,6 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
     private readonly EventDescriptorCollection _events;
 
     public event PropertyChangedEventHandler PropertyChanged;
-
-    private static readonly ConcurrentDictionary<Type, TypeMetadata> _typeMetadataCache = new();
 
     private sealed class TypeMetadata
     {
@@ -94,7 +116,7 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
 
         IndustrialPark.AssetMetadataRegistration.EnsureRegistered();
         IndustrialPark.AssetMetadataRegistration.EnsureProviderRegisteredForEvilHopType(type);
-        TypeMetadata metadata = _typeMetadataCache.GetOrAdd(type, static t => new TypeMetadata(t));
+        TypeMetadata metadata = GetTypeMetadataCache().Entries.GetOrAdd(type, static t => new TypeMetadata(t));
 
         _type = type;
         _typeConverter = metadata.TypeConverter;

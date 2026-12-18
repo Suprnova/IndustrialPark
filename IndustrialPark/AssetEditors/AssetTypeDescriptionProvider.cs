@@ -208,29 +208,14 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
     };
 
     private readonly AssetMetadataRegistry registry;
-    private ProviderCache cache;
 
     public AssetTypeDescriptionProvider(TypeDescriptionProvider parent, AssetMetadataRegistry registry = null)
         : base(parent)
     {
         this.registry = registry ?? AssetMetadataRegistry.Default;
-        cache = new ProviderCache(this.registry.Version);
     }
 
-    private ProviderCache GetCache()
-    {
-        long currentVersion = registry.Version;
-        ProviderCache current = Volatile.Read(ref cache);
-        if (current != null && current.Version == currentVersion)
-            return current;
-
-        var updated = new ProviderCache(currentVersion);
-        ProviderCache previous = Interlocked.CompareExchange(ref cache, updated, current);
-        if (previous == current)
-            return updated;
-
-        return previous != null && previous.Version == currentVersion ? previous : updated;
-    }
+    internal AssetMetadataRegistry.ProviderCache GetCache() => registry.GetProviderCache();
 
     private TypeConverter GetOrCreateConverter(Type converterType) =>
         GetCache().Converters.GetOrAdd(converterType, static type => (TypeConverter)Activator.CreateInstance(type));
@@ -239,13 +224,13 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
         GetCache().Editors.GetOrAdd(editorType, static type => Activator.CreateInstance(type));
 
     private PropertyDescriptor[] GetOrCreateUnfilteredProperties(
-        ProviderCache currentCache,
+        AssetMetadataRegistry.ProviderCache currentCache,
         Type targetType,
         ICustomTypeDescriptor baseDescriptor) =>
         currentCache.UnfilteredProperties.GetOrAdd(targetType, _ => BuildUnfilteredProperties(baseDescriptor, targetType));
 
     private PropertyDescriptorCollection GetOrCreateUnfilteredPropertyCollection(
-        ProviderCache currentCache,
+        AssetMetadataRegistry.ProviderCache currentCache,
         Type targetType,
         ICustomTypeDescriptor baseDescriptor) =>
         currentCache.UnfilteredPropertyCollections.GetOrAdd(
@@ -257,7 +242,7 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
         ICustomTypeDescriptor baseDescriptor,
         Attribute[] attributes)
     {
-        ProviderCache currentCache = GetCache();
+        AssetMetadataRegistry.ProviderCache currentCache = GetCache();
         AttributeFilterKey filterKey = AttributeFilterKey.Create(attributes);
 
         if (filterKey.IsUnfiltered)
@@ -276,7 +261,7 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
     }
 
     private PropertyDescriptorCollection BuildBrowsablePropertyCollection(
-        ProviderCache currentCache,
+        AssetMetadataRegistry.ProviderCache currentCache,
         Type targetType,
         ICustomTypeDescriptor baseDescriptor)
     {
@@ -293,7 +278,7 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
     }
 
     private PropertyDescriptorCollection BuildFilteredPropertyCollection(
-        ProviderCache currentCache,
+        AssetMetadataRegistry.ProviderCache currentCache,
         Type targetType,
         ICustomTypeDescriptor baseDescriptor,
         Attribute[] filter)
@@ -315,7 +300,7 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
         ICustomTypeDescriptor baseDescriptor,
         TypeMetadataOverride typeOverride)
     {
-        ProviderCache currentCache = GetCache();
+        AssetMetadataRegistry.ProviderCache currentCache = GetCache();
         return currentCache.Attributes.GetOrAdd(
             targetType,
             _ => BuildMergedTypeAttributes(baseDescriptor?.GetAttributes() ?? AttributeCollection.Empty, typeOverride));
@@ -509,18 +494,6 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
             return baseDescriptor;
 
         return new AssetRegistryCustomTypeDescriptor(baseDescriptor, effectiveType, registry, this);
-    }
-
-    private sealed class ProviderCache(long version)
-    {
-        public long Version { get; } = version;
-        public ConcurrentDictionary<Type, TypeConverter> Converters { get; } = new();
-        public ConcurrentDictionary<Type, object> Editors { get; } = new();
-        public ConcurrentDictionary<Type, PropertyDescriptor[]> UnfilteredProperties { get; } = new();
-        public ConcurrentDictionary<Type, PropertyDescriptorCollection> UnfilteredPropertyCollections { get; } = new();
-        public ConcurrentDictionary<Type, PropertyDescriptorCollection> BrowsablePropertyCollections { get; } = new();
-        public ConcurrentDictionary<(Type TargetType, AttributeFilterKey Filter), PropertyDescriptorCollection> FilteredPropertyCollections { get; } = new();
-        public ConcurrentDictionary<Type, AttributeCollection> Attributes { get; } = new();
     }
 
     private sealed class AssetRegistryCustomTypeDescriptor : CustomTypeDescriptor
