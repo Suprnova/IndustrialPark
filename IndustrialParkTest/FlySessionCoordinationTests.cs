@@ -1,3 +1,4 @@
+using EvilHop.Assets;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
@@ -10,6 +11,8 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows.Forms;
 using Xunit;
+using NumVector2 = System.Numerics.Vector2;
+using NumVector3 = System.Numerics.Vector3;
 
 namespace IndustrialParkTest;
 
@@ -333,6 +336,320 @@ public class FlySessionCoordinationTests
                 renderer.PlayFly(editorA);
                 Assert.Same(editorA, renderer.ActiveFlyEditor);
                 Assert.Equal(SharpRenderer.FlySessionMode.Playing, renderer.ActiveFlySessionMode);
+            }
+            finally
+            {
+                Program.Renderer = previousRenderer;
+            }
+        });
+    }
+
+    [Fact]
+    public void RefreshPropertyGrid_EvilHopFlyAssetHost_ReloadsExternalEditsPreservesAndClampsSelection()
+    {
+        RunOnSta(() =>
+        {
+            var fly = new FlyAsset { Id = new AssetId(0x74000001u), Name = "EVIL_FLY_REFRESH" };
+            fly.Keys.Add(new FlyAsset.Key { Frame = 0, Position = new NumVector3(1f, 2f, 3f), Aperture = new NumVector2(0.98f, 0.735f), FocalLength = 26f });
+            fly.Keys.Add(new FlyAsset.Key { Frame = 1, Position = new NumVector3(4f, 5f, 6f), Aperture = new NumVector2(0.98f, 0.735f), FocalLength = 26f });
+            fly.Keys.Add(new FlyAsset.Key { Frame = 2, Position = new NumVector3(7f, 8f, 9f), Aperture = new NumVector2(0.98f, 0.735f), FocalLength = 26f });
+            var host = AssetHost.FromEvilHop(fly, GameVersion.BFBB, Platform.GameCube);
+
+            using var editor = new InternalFlyEditor(host, null);
+            editor.Show();
+
+            var listBox = GetPrivateField<ListBox>(editor, "listBoxFlyEntries");
+            var propertyGrid = GetPrivateField<PropertyGrid>(editor, "propertyGridSpecific");
+            var playbackController = GetPrivateField<FlyPlaybackController>(editor, "playbackController");
+
+            listBox.SelectedIndex = 1;
+            var originalSelected = Assert.IsType<FlyFrame>(propertyGrid.SelectedObject);
+            Assert.Equal(4f, (float)originalSelected.CameraPosition.X);
+
+            // Simulate external mutation (e.g. ArchiveModelTransformer.ApplyScale) + NotifyAssetChanged(false).
+            fly.Keys[1] = new FlyAsset.Key
+            {
+                Frame = 1,
+                Position = new NumVector3(40f, 50f, 60f),
+                Aperture = new NumVector2(0.98f, 0.735f),
+                FocalLength = 26f,
+            };
+            host.NotifyAssetChanged(false);
+
+            Assert.Equal(3, editor.EditorFrameCount);
+            Assert.Equal(1, listBox.SelectedIndex);
+            var reloadedSelected = Assert.IsType<FlyFrame>(propertyGrid.SelectedObject);
+            Assert.Same(listBox.SelectedItem, reloadedSelected);
+            Assert.NotSame(originalSelected, reloadedSelected);
+            Assert.Equal(40f, (float)reloadedSelected.CameraPosition.X);
+            Assert.Equal(50f, (float)reloadedSelected.CameraPosition.Y);
+            Assert.Equal(60f, (float)reloadedSelected.CameraPosition.Z);
+            Assert.True(playbackController.TryGetFrame(1, out FlyFrame playbackFrame));
+            Assert.Equal(40f, (float)playbackFrame.CameraPosition.X);
+
+            // Self-initiated write must preserve the selected FlyFrame instance and retain external edits.
+            reloadedSelected.Focal = 33f;
+            var syncMethod = typeof(InternalFlyEditor).GetMethod("SyncListBoxFramesToHost", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(syncMethod);
+            syncMethod.Invoke(editor, null);
+            Assert.Same(reloadedSelected, propertyGrid.SelectedObject);
+            Assert.Equal(new NumVector3(40f, 50f, 60f), fly.Keys[1].Position);
+            Assert.Equal(33f, fly.Keys[1].FocalLength);
+
+            // External shrink clamps selected index to the last available frame.
+            fly.Keys.RemoveAt(2);
+            fly.Keys.RemoveAt(1);
+            host.NotifyAssetChanged(false);
+
+            Assert.Equal(1, editor.EditorFrameCount);
+            Assert.Equal(0, listBox.SelectedIndex);
+            var clampedSelected = Assert.IsType<FlyFrame>(propertyGrid.SelectedObject);
+            Assert.Same(listBox.Items[0], clampedSelected);
+            Assert.Equal(1f, (float)clampedSelected.CameraPosition.X);
+
+            // Clearing all keys clears selection and SelectedObject.
+            fly.Keys.Clear();
+            host.NotifyAssetChanged(false);
+
+            Assert.Equal(0, editor.EditorFrameCount);
+            Assert.Equal(-1, listBox.SelectedIndex);
+            Assert.Null(propertyGrid.SelectedObject);
+
+            // Calling RefreshPropertyGrid on a disposed editor safely no-ops.
+            editor.Dispose();
+            Assert.Null(Record.Exception((Action)(() => editor.RefreshPropertyGrid())));
+        });
+    }
+
+    [Fact]
+    public void RefreshPropertyGrid_LegacyAssetFlyHost_ReloadsExternalEditsAndPreservesSelection()
+    {
+        RunOnSta(() =>
+        {
+            var fly = new AssetFLY("legacy_fly_refresh")
+            {
+                Frames =
+                [
+                    new FlyFrame { FrameNumber = 0, CameraPosition = new WireVector(1f, 2f, 3f) },
+                    new FlyFrame { FrameNumber = 1, CameraPosition = new WireVector(4f, 5f, 6f) },
+                ]
+            };
+
+            using var editor = new InternalFlyEditor(fly, null);
+            editor.Show();
+
+            var listBox = GetPrivateField<ListBox>(editor, "listBoxFlyEntries");
+            var propertyGrid = GetPrivateField<PropertyGrid>(editor, "propertyGridSpecific");
+            var playbackController = GetPrivateField<FlyPlaybackController>(editor, "playbackController");
+
+            listBox.SelectedIndex = 1;
+            Assert.Equal(4f, (float)Assert.IsType<FlyFrame>(propertyGrid.SelectedObject).CameraPosition.X);
+
+            // Replace Frames externally and notify via InvokePropertyChanged(false).
+            var updatedFrame0 = new FlyFrame { FrameNumber = 0, CameraPosition = new WireVector(10f, 20f, 30f) };
+            var updatedFrame1 = new FlyFrame { FrameNumber = 1, CameraPosition = new WireVector(40f, 50f, 60f) };
+            fly.Frames = [updatedFrame0, updatedFrame1];
+            fly.InvokePropertyChanged(false);
+
+            Assert.Equal(2, editor.EditorFrameCount);
+            Assert.Equal(1, listBox.SelectedIndex);
+            Assert.Same(updatedFrame1, listBox.SelectedItem);
+            Assert.Same(updatedFrame1, propertyGrid.SelectedObject);
+            Assert.True(playbackController.TryGetFrame(1, out FlyFrame playbackFrame));
+            Assert.Same(updatedFrame1, playbackFrame);
+        });
+    }
+
+    [Fact]
+    public void RefreshPropertyGrid_WhileRecording_PreservesUncommittedRecordedFrames()
+    {
+        RunOnSta(() =>
+        {
+            var previousRenderer = Program.Renderer;
+            try
+            {
+                using var renderer = new SharpRenderer();
+                Program.Renderer = renderer;
+
+                var fly = new AssetFLY("legacy_fly_recording_refresh");
+                using var editor = new InternalFlyEditor(fly, null);
+                editor.Show();
+
+                var buttonRecord = GetPrivateField<Button>(editor, "buttonRecord");
+                renderer.Camera.SetPosition(new Vector3(11f, 22f, 33f));
+                buttonRecord.PerformClick();
+                renderer.StepFlySession();
+
+                Assert.True(GetPrivateField<bool>(editor, "recording"));
+                Assert.Equal(1, editor.EditorFrameCount);
+                Assert.Empty(fly.Frames);
+
+                // External refresh while recording must not discard uncommitted recorded frames.
+                fly.InvokePropertyChanged(false);
+                editor.RefreshPropertyGrid();
+
+                Assert.True(GetPrivateField<bool>(editor, "recording"));
+                Assert.Equal(1, editor.EditorFrameCount);
+            }
+            finally
+            {
+                Program.Renderer = previousRenderer;
+            }
+        });
+    }
+
+    [Fact]
+    public void SetAsset_DuringActivePlayback_StopsSessionClearsRendererResetsControlsAndKeepsReboundHostIntact()
+    {
+        RunOnSta(() =>
+        {
+            var previousRenderer = Program.Renderer;
+            try
+            {
+                using var renderer = new SharpRenderer();
+                Program.Renderer = renderer;
+
+                var fly1 = new FlyAsset { Id = new AssetId(0x74000002u), Name = "FLY_PLAY_REBIND" };
+                fly1.Keys.Add(new FlyAsset.Key { Frame = 0, Position = new NumVector3(1f, 2f, 3f), Right = new NumVector3(1f, 0f, 0f), Up = new NumVector3(0f, 1f, 0f), At = new NumVector3(0f, 0f, 1f) });
+                fly1.Keys.Add(new FlyAsset.Key { Frame = 1, Position = new NumVector3(4f, 5f, 6f), Right = new NumVector3(1f, 0f, 0f), Up = new NumVector3(0f, 1f, 0f), At = new NumVector3(0f, 0f, 1f) });
+                var host1 = AssetHost.FromEvilHop(fly1, GameVersion.BFBB, Platform.GameCube);
+
+                var fly2 = new FlyAsset { Id = new AssetId(0x74000002u), Name = "FLY_PLAY_REBIND" };
+                fly2.Keys.Add(new FlyAsset.Key { Frame = 0, Position = new NumVector3(100f, 200f, 300f), Right = new NumVector3(1f, 0f, 0f), Up = new NumVector3(0f, 1f, 0f), At = new NumVector3(0f, 0f, 1f) });
+                fly2.Keys.Add(new FlyAsset.Key { Frame = 1, Position = new NumVector3(110f, 210f, 310f), Right = new NumVector3(1f, 0f, 0f), Up = new NumVector3(0f, 1f, 0f), At = new NumVector3(0f, 0f, 1f) });
+                fly2.Keys.Add(new FlyAsset.Key { Frame = 2, Position = new NumVector3(120f, 220f, 320f), Right = new NumVector3(1f, 0f, 0f), Up = new NumVector3(0f, 1f, 0f), At = new NumVector3(0f, 0f, 1f) });
+                var host2 = AssetHost.FromEvilHop(fly2, GameVersion.BFBB, Platform.GameCube);
+
+                using var editor = new InternalFlyEditor(host1, null);
+                editor.Show();
+
+                var listBox = GetPrivateField<ListBox>(editor, "listBoxFlyEntries");
+                var propertyGrid = GetPrivateField<PropertyGrid>(editor, "propertyGridSpecific");
+                var playbackController = GetPrivateField<FlyPlaybackController>(editor, "playbackController");
+                var buttonPlay = GetPrivateField<Button>(editor, "buttonPlay");
+                var buttonRecord = GetPrivateField<Button>(editor, "buttonRecord");
+                var buttonAdd = GetPrivateField<Button>(editor, "buttonAdd");
+                var buttonRemove = GetPrivateField<Button>(editor, "buttonRemove");
+                var buttonGetPos = GetPrivateField<Button>(editor, "buttonGetPos");
+                var buttonView = GetPrivateField<Button>(editor, "buttonView");
+                var labelFrame = GetPrivateField<Label>(editor, "labelFrame");
+
+                listBox.SelectedIndex = 0;
+                Assert.NotNull(propertyGrid.SelectedObject);
+
+                buttonPlay.PerformClick();
+                Assert.Equal(SharpRenderer.FlySessionMode.Playing, renderer.ActiveFlySessionMode);
+                Assert.Same(editor, renderer.ActiveFlyEditor);
+
+                renderer.StepFlySession();
+                Assert.Equal(1, playbackController.CurrentFrame);
+                Assert.Equal("Frame: 1", labelFrame.Text);
+
+                // Rebinding the editor must stop playback, clear renderer ownership, reset UI and controller, and reload host2.
+                editor.SetAsset(host2);
+
+                Assert.False(GetPrivateField<bool>(editor, "playing"));
+                Assert.False(GetPrivateField<bool>(editor, "recording"));
+                Assert.Equal(SharpRenderer.FlySessionMode.None, renderer.ActiveFlySessionMode);
+                Assert.Null(renderer.ActiveFlyEditor);
+                Assert.Equal("Preview", buttonPlay.Text);
+                Assert.Equal("", labelFrame.Text);
+                Assert.True(buttonAdd.Enabled);
+                Assert.True(buttonRemove.Enabled);
+                Assert.True(buttonGetPos.Enabled);
+                Assert.True(buttonPlay.Enabled);
+                Assert.True(buttonRecord.Enabled);
+                Assert.True(buttonView.Enabled);
+                Assert.Equal(0, playbackController.CurrentFrame);
+                Assert.Equal(3, editor.EditorFrameCount);
+                Assert.Null(propertyGrid.SelectedObject);
+                Assert.Equal(3, fly2.Keys.Count);
+                Assert.Equal(new NumVector3(100f, 200f, 300f), fly2.Keys[0].Position);
+
+                // Stepping the renderer afterwards must not resume playback on the rebound host.
+                renderer.StepFlySession();
+                Assert.Equal(0, playbackController.CurrentFrame);
+                Assert.Equal("", labelFrame.Text);
+                Assert.Equal(3, fly2.Keys.Count);
+            }
+            finally
+            {
+                Program.Renderer = previousRenderer;
+            }
+        });
+    }
+
+    [Fact]
+    public void SetAsset_DuringActiveRecording_StopsSessionDiscardsUncommittedFramesAndKeepsReboundHostIntact()
+    {
+        RunOnSta(() =>
+        {
+            var previousRenderer = Program.Renderer;
+            try
+            {
+                using var renderer = new SharpRenderer();
+                Program.Renderer = renderer;
+
+                var fly1 = new FlyAsset { Id = new AssetId(0x74000003u), Name = "FLY_REC_REBIND" };
+                var host1 = AssetHost.FromEvilHop(fly1, GameVersion.BFBB, Platform.GameCube);
+
+                var fly2 = new FlyAsset { Id = new AssetId(0x74000003u), Name = "FLY_REC_REBIND" };
+                fly2.Keys.Add(new FlyAsset.Key { Frame = 0, Position = new NumVector3(70f, 80f, 90f) });
+                fly2.Keys.Add(new FlyAsset.Key { Frame = 1, Position = new NumVector3(71f, 81f, 91f) });
+                var host2 = AssetHost.FromEvilHop(fly2, GameVersion.BFBB, Platform.GameCube);
+
+                using var editor = new InternalFlyEditor(host1, null);
+                editor.Show();
+
+                var propertyGrid = GetPrivateField<PropertyGrid>(editor, "propertyGridSpecific");
+                var playbackController = GetPrivateField<FlyPlaybackController>(editor, "playbackController");
+                var buttonPlay = GetPrivateField<Button>(editor, "buttonPlay");
+                var buttonRecord = GetPrivateField<Button>(editor, "buttonRecord");
+                var buttonAdd = GetPrivateField<Button>(editor, "buttonAdd");
+                var buttonRemove = GetPrivateField<Button>(editor, "buttonRemove");
+                var buttonGetPos = GetPrivateField<Button>(editor, "buttonGetPos");
+                var buttonView = GetPrivateField<Button>(editor, "buttonView");
+                var labelFrame = GetPrivateField<Label>(editor, "labelFrame");
+
+                renderer.Camera.SetPosition(new Vector3(9f, 8f, 7f));
+                buttonRecord.PerformClick();
+                Assert.Equal(SharpRenderer.FlySessionMode.Recording, renderer.ActiveFlySessionMode);
+                Assert.Same(editor, renderer.ActiveFlyEditor);
+
+                renderer.StepFlySession();
+                Assert.Equal(1, editor.EditorFrameCount);
+                Assert.Equal("Frame: 0", labelFrame.Text);
+
+                // Rebinding during recording must stop recording, discard uncommitted frames, and leave host2 intact.
+                editor.SetAsset(host2);
+
+                Assert.False(GetPrivateField<bool>(editor, "recording"));
+                Assert.False(GetPrivateField<bool>(editor, "playing"));
+                Assert.Equal(SharpRenderer.FlySessionMode.None, renderer.ActiveFlySessionMode);
+                Assert.Null(renderer.ActiveFlyEditor);
+                Assert.Equal("Start Recording", buttonRecord.Text);
+                Assert.Equal("", labelFrame.Text);
+                Assert.True(buttonAdd.Enabled);
+                Assert.True(buttonRemove.Enabled);
+                Assert.True(buttonGetPos.Enabled);
+                Assert.True(buttonPlay.Enabled);
+                Assert.True(buttonRecord.Enabled);
+                Assert.True(buttonView.Enabled);
+                Assert.Equal(0, playbackController.CurrentFrame);
+                Assert.Equal(2, editor.EditorFrameCount);
+                Assert.Null(propertyGrid.SelectedObject);
+
+                // Neither host1 nor host2 should contain the discarded recorded frame.
+                Assert.Empty(fly1.Keys);
+                Assert.Equal(2, fly2.Keys.Count);
+                Assert.Equal(new NumVector3(70f, 80f, 90f), fly2.Keys[0].Position);
+                Assert.Equal(new NumVector3(71f, 81f, 91f), fly2.Keys[1].Position);
+
+                // Stepping the renderer afterwards must not record into the rebound editor or host2.
+                renderer.Camera.SetPosition(new Vector3(99f, 98f, 97f));
+                renderer.StepFlySession();
+                Assert.Equal(2, editor.EditorFrameCount);
+                Assert.Equal(2, fly2.Keys.Count);
             }
             finally
             {

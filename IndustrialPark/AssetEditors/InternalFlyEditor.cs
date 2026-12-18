@@ -11,6 +11,7 @@ namespace IndustrialPark.ArchiveEditors
     public partial class InternalFlyEditor : InternalEditor
     {
         private readonly FlyPlaybackController playbackController = new();
+        private bool suppressHostRefresh;
 
         public InternalFlyEditor(AssetFLY asset, ArchiveEditor archive)
             : this(ResolveAssetHost(asset, archive), archive)
@@ -31,6 +32,26 @@ namespace IndustrialPark.ArchiveEditors
         {
             MarshalToUiThread(() =>
             {
+                if (IsDisposed || Disposing || !IsControlAlive(listBoxFlyEntries) || !IsControlAlive(propertyGridSpecific))
+                    return;
+
+                if (!suppressHostRefresh && !recording)
+                {
+                    int previousSelectedIndex = listBoxFlyEntries.SelectedIndex;
+                    UpdateListbox();
+
+                    if (previousSelectedIndex >= 0 && listBoxFlyEntries.Items.Count > 0)
+                    {
+                        int clampedIndex = Math.Min(previousSelectedIndex, listBoxFlyEntries.Items.Count - 1);
+                        listBoxFlyEntries.SelectedIndex = clampedIndex;
+                        propertyGridSpecific.SelectedObject = (FlyFrame)listBoxFlyEntries.SelectedItem;
+                    }
+                    else
+                    {
+                        propertyGridSpecific.SelectedObject = null;
+                    }
+                }
+
                 listBoxFlyEntries.Refresh();
                 propertyGridSpecific.Refresh();
             });
@@ -112,8 +133,17 @@ namespace IndustrialPark.ArchiveEditors
                 }
             }
 
-            WriteFramesToHost(entries);
-            NotifyHostChanged();
+            bool previousSuppress = suppressHostRefresh;
+            suppressHostRefresh = true;
+            try
+            {
+                WriteFramesToHost(entries);
+                NotifyHostChanged();
+            }
+            finally
+            {
+                suppressHostRefresh = previousSuppress;
+            }
         }
 
         internal int EditorFrameCount => listBoxFlyEntries.Items.Count;
@@ -142,7 +172,16 @@ namespace IndustrialPark.ArchiveEditors
             foreach (FlyFrame entry in listBoxFlyEntries.Items)
                 entries.Add(entry);
 
-            SyncFramesToHost(entries, assetHost, base.asset, playbackController);
+            bool previousSuppress = suppressHostRefresh;
+            suppressHostRefresh = true;
+            try
+            {
+                SyncFramesToHost(entries, assetHost, base.asset, playbackController);
+            }
+            finally
+            {
+                suppressHostRefresh = previousSuppress;
+            }
         }
 
         internal static void SyncFramesToHost(
@@ -169,8 +208,21 @@ namespace IndustrialPark.ArchiveEditors
 
         protected override void OnAssetReplaced()
         {
+            bool wasPlaying = playing;
+            bool wasRecording = recording;
+            if (wasPlaying || wasRecording)
+            {
+                Stop();
+                RestoreIdleButtonStates(wasPlaying, wasRecording);
+            }
+            else
+            {
+                playbackController.Reset();
+            }
+
             UpdateListbox();
-            propertyGridSpecific.SelectedObject = null;
+            if (IsControlAlive(propertyGridSpecific))
+                propertyGridSpecific.SelectedObject = null;
         }
 
         private bool forceClose;
@@ -211,6 +263,9 @@ namespace IndustrialPark.ArchiveEditors
         {
             var frames = GetFrames();
             playbackController.Rebuild(frames);
+
+            if (!IsControlAlive(listBoxFlyEntries))
+                return;
 
             listBoxFlyEntries.BeginUpdate();
             try
