@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
+using System.Reflection;
 using System.Threading;
 
 namespace IndustrialPark;
@@ -52,6 +53,16 @@ public sealed class TypeMetadataOverride
 
 public sealed class AssetMetadataRegistry
 {
+    internal readonly record struct ResolvedPropertyReferenceFlags(
+        bool? IsValidReferenceRequired,
+        bool? IgnoreVerification,
+        bool? IgnoreReferenceDisplay);
+
+    internal readonly record struct ResolvedEffectiveReferenceFlags(
+        bool IsValidReferenceRequired,
+        bool IgnoreVerification,
+        bool IgnoreReferenceDisplay);
+
     internal sealed class ProviderCache(long version)
     {
         public long Version { get; } = version;
@@ -62,6 +73,9 @@ public sealed class AssetMetadataRegistry
         public ConcurrentDictionary<Type, PropertyDescriptorCollection> BrowsablePropertyCollections { get; } = new();
         public ConcurrentDictionary<(Type TargetType, AttributeFilterKey Filter), PropertyDescriptorCollection> FilteredPropertyCollections { get; } = new();
         public ConcurrentDictionary<Type, AttributeCollection> Attributes { get; } = new();
+        public ConcurrentDictionary<(Type Type, string PropertyName), ResolvedPropertyReferenceFlags> ResolvedPropertyFlags { get; } = new();
+        public ConcurrentDictionary<(Type TargetType, Type ViewType, PropertyInfo Property), ResolvedEffectiveReferenceFlags> ResolvedEffectivePropertyInfoFlags { get; } = new();
+        public ConcurrentDictionary<(Type TargetType, Type ViewType, string PropertyName), ResolvedEffectiveReferenceFlags> ResolvedEffectiveNamedPropertyFlags { get; } = new();
     }
 
     private sealed class RegistrationBatchScope(AssetMetadataRegistry owner) : IDisposable
@@ -76,6 +90,11 @@ public sealed class AssetMetadataRegistry
     }
 
     public static AssetMetadataRegistry Default { get; } = new();
+
+    private static readonly ConcurrentDictionary<Type, Type[]> TypeInterfacesCache = new();
+
+    private static Type[] GetCachedInterfaces(Type type) =>
+        TypeInterfacesCache.GetOrAdd(type, static t => t.GetInterfaces());
 
     private readonly ConcurrentDictionary<Type, TypeMetadataOverride> typeOverrides = new();
     private readonly Action<Type> refreshType;
@@ -339,7 +358,7 @@ public sealed class AssetMetadataRegistry
 
         Type bestInterface = null;
         PropertyMetadataOverride bestOverride = null;
-        foreach (Type iface in type.GetInterfaces())
+        foreach (Type iface in GetCachedInterfaces(type))
         {
             if (typeOverrides.TryGetValue(iface, out var candidate) &&
                 candidate.Properties.TryGetValue(propertyName, out var candidateOverride))
@@ -364,6 +383,85 @@ public sealed class AssetMetadataRegistry
         return false;
     }
 
+    internal ResolvedPropertyReferenceFlags ResolvePropertyReferenceFlags(Type type, string propertyName)
+    {
+        if (type == null || string.IsNullOrEmpty(propertyName))
+            return default;
+
+        ProviderCache cache = GetProviderCache();
+        return cache.ResolvedPropertyFlags.GetOrAdd(
+            (type, propertyName),
+            static (key, self) => self.ComputePropertyReferenceFlags(key.Type, key.PropertyName),
+            this);
+    }
+
+    private ResolvedPropertyReferenceFlags ComputePropertyReferenceFlags(Type type, string propertyName)
+    {
+        bool? isValidReferenceRequired = null;
+        bool? ignoreVerification = null;
+        bool? ignoreReferenceDisplay = null;
+
+        for (Type current = type; current != null; current = current.BaseType)
+        {
+            if (typeOverrides.TryGetValue(current, out var candidate) &&
+                candidate.Properties.TryGetValue(propertyName, out var propOverride))
+            {
+                if (!isValidReferenceRequired.HasValue && propOverride.IsValidReferenceRequired.HasValue)
+                    isValidReferenceRequired = propOverride.IsValidReferenceRequired.Value;
+                if (!ignoreVerification.HasValue && propOverride.IgnoreVerification.HasValue)
+                    ignoreVerification = propOverride.IgnoreVerification.Value;
+                if (!ignoreReferenceDisplay.HasValue && propOverride.IgnoreReferenceDisplay.HasValue)
+                    ignoreReferenceDisplay = propOverride.IgnoreReferenceDisplay.Value;
+
+                if (isValidReferenceRequired.HasValue && ignoreVerification.HasValue && ignoreReferenceDisplay.HasValue)
+                    return new ResolvedPropertyReferenceFlags(isValidReferenceRequired, ignoreVerification, ignoreReferenceDisplay);
+            }
+        }
+
+        Type bestRequiredInterface = null;
+        Type bestIgnoreVerificationInterface = null;
+        Type bestIgnoreReferenceDisplayInterface = null;
+        bool? ifaceRequired = null;
+        bool? ifaceIgnoreVerification = null;
+        bool? ifaceIgnoreReferenceDisplay = null;
+
+        foreach (Type iface in GetCachedInterfaces(type))
+        {
+            if (typeOverrides.TryGetValue(iface, out var candidate) &&
+                candidate.Properties.TryGetValue(propertyName, out var propOverride))
+            {
+                if (!isValidReferenceRequired.HasValue &&
+                    propOverride.IsValidReferenceRequired.HasValue &&
+                    (bestRequiredInterface == null || bestRequiredInterface.IsAssignableFrom(iface)))
+                {
+                    bestRequiredInterface = iface;
+                    ifaceRequired = propOverride.IsValidReferenceRequired.Value;
+                }
+
+                if (!ignoreVerification.HasValue &&
+                    propOverride.IgnoreVerification.HasValue &&
+                    (bestIgnoreVerificationInterface == null || bestIgnoreVerificationInterface.IsAssignableFrom(iface)))
+                {
+                    bestIgnoreVerificationInterface = iface;
+                    ifaceIgnoreVerification = propOverride.IgnoreVerification.Value;
+                }
+
+                if (!ignoreReferenceDisplay.HasValue &&
+                    propOverride.IgnoreReferenceDisplay.HasValue &&
+                    (bestIgnoreReferenceDisplayInterface == null || bestIgnoreReferenceDisplayInterface.IsAssignableFrom(iface)))
+                {
+                    bestIgnoreReferenceDisplayInterface = iface;
+                    ifaceIgnoreReferenceDisplay = propOverride.IgnoreReferenceDisplay.Value;
+                }
+            }
+        }
+
+        return new ResolvedPropertyReferenceFlags(
+            isValidReferenceRequired ?? ifaceRequired,
+            ignoreVerification ?? ifaceIgnoreVerification,
+            ignoreReferenceDisplay ?? ifaceIgnoreReferenceDisplay);
+    }
+
     internal bool? ResolvePropertyFlag(
         Type type,
         string propertyName,
@@ -385,7 +483,7 @@ public sealed class AssetMetadataRegistry
 
         Type bestInterface = null;
         bool? bestValue = null;
-        foreach (Type iface in type.GetInterfaces())
+        foreach (Type iface in GetCachedInterfaces(type))
         {
             if (typeOverrides.TryGetValue(iface, out var candidate) &&
                 candidate.Properties.TryGetValue(propertyName, out var propOverride))
@@ -413,7 +511,7 @@ public sealed class AssetMetadataRegistry
                 return true;
         }
 
-        foreach (Type iface in type.GetInterfaces())
+        foreach (Type iface in GetCachedInterfaces(type))
         {
             if (typeOverrides.ContainsKey(iface))
                 return true;

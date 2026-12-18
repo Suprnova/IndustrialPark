@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -195,67 +196,73 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
 
         if (viewType == null)
         {
-            if (instance is EvilHop.Assets.IHasModel hasModel &&
-                !AssetReferenceMetadataResolver.IgnoreVerification(type, typeof(EvilHop.Assets.IHasModel), nameof(EvilHop.Assets.IHasModel.ModelId)))
+            if (instance is EvilHop.Assets.IHasModel hasModel)
             {
-                bool modelRequired = AssetReferenceMetadataResolver.IsValidReferenceRequired(type, typeof(EvilHop.Assets.IHasModel), nameof(EvilHop.Assets.IHasModel.ModelId));
-                VerifyAssetReference(hasModel.ModelId.Value, nameof(EvilHop.Assets.IHasModel.ModelId), modelRequired, result);
+                AssetMetadataRegistry.ResolvedEffectiveReferenceFlags modelFlags =
+                    AssetReferenceMetadataResolver.ResolveEffectiveFlags(type, typeof(EvilHop.Assets.IHasModel), nameof(EvilHop.Assets.IHasModel.ModelId));
+                if (!modelFlags.IgnoreVerification)
+                    VerifyAssetReference(hasModel.ModelId.Value, nameof(EvilHop.Assets.IHasModel.ModelId), modelFlags.IsValidReferenceRequired, result);
             }
-            if (instance is EvilHop.Assets.IHasSurface hasSurface &&
-                !AssetReferenceMetadataResolver.IgnoreVerification(type, typeof(EvilHop.Assets.IHasSurface), nameof(EvilHop.Assets.IHasSurface.SurfaceId)))
+            if (instance is EvilHop.Assets.IHasSurface hasSurface)
             {
-                bool surfaceRequired = AssetReferenceMetadataResolver.IsValidReferenceRequired(type, typeof(EvilHop.Assets.IHasSurface), nameof(EvilHop.Assets.IHasSurface.SurfaceId));
-                VerifyAssetReference(hasSurface.SurfaceId.Value, nameof(EvilHop.Assets.IHasSurface.SurfaceId), surfaceRequired, result);
+                AssetMetadataRegistry.ResolvedEffectiveReferenceFlags surfaceFlags =
+                    AssetReferenceMetadataResolver.ResolveEffectiveFlags(type, typeof(EvilHop.Assets.IHasSurface), nameof(EvilHop.Assets.IHasSurface.SurfaceId));
+                if (!surfaceFlags.IgnoreVerification)
+                    VerifyAssetReference(hasSurface.SurfaceId.Value, nameof(EvilHop.Assets.IHasSurface.SurfaceId), surfaceFlags.IsValidReferenceRequired, result);
             }
-            if (instance is EvilHop.Assets.IHasAnimList hasAnimList &&
-                !AssetReferenceMetadataResolver.IgnoreVerification(type, typeof(EvilHop.Assets.IHasAnimList), nameof(EvilHop.Assets.IHasAnimList.AnimListId)))
+            if (instance is EvilHop.Assets.IHasAnimList hasAnimList)
             {
-                bool animListRequired = AssetReferenceMetadataResolver.IsValidReferenceRequired(type, typeof(EvilHop.Assets.IHasAnimList), nameof(EvilHop.Assets.IHasAnimList.AnimListId));
-                VerifyAssetReference(hasAnimList.AnimListId.Value, nameof(EvilHop.Assets.IHasAnimList.AnimListId), animListRequired, result);
+                AssetMetadataRegistry.ResolvedEffectiveReferenceFlags animListFlags =
+                    AssetReferenceMetadataResolver.ResolveEffectiveFlags(type, typeof(EvilHop.Assets.IHasAnimList), nameof(EvilHop.Assets.IHasAnimList.AnimListId));
+                if (!animListFlags.IgnoreVerification)
+                    VerifyAssetReference(hasAnimList.AnimListId.Value, nameof(EvilHop.Assets.IHasAnimList.AnimListId), animListFlags.IsValidReferenceRequired, result);
             }
         }
 
         bool hasRootVisit = viewType == null || visited.Contains(new Archives.EvilHopReferenceTraversal.VisitKey(instance, null));
 
-        foreach (PropertyInfo prop in Archives.EvilHopReferenceTraversal.GetPropertiesForView(viewType ?? type))
+        foreach (Archives.EvilHopReferenceTraversal.PropertyPlan plan in Archives.EvilHopReferenceTraversal.GetPropertyPlansForView(viewType ?? type))
         {
-            if (Archives.EvilHopReferenceTraversal.ShouldSkipProperty(instance, prop))
+            if (plan.ShouldSkip(instance))
                 continue;
 
-            if (AssetReferenceMetadataResolver.IgnoreVerification(type, viewType, prop))
+            PropertyInfo prop = plan.Property;
+            AssetMetadataRegistry.ResolvedEffectiveReferenceFlags flags =
+                AssetReferenceMetadataResolver.ResolveEffectiveFlags(type, viewType, prop);
+            if (flags.IgnoreVerification)
                 continue;
 
             if (hasRootVisit)
             {
-                if (prop.Name == nameof(EvilHop.Assets.IHasModel.ModelId) && instance is EvilHop.Assets.IHasModel)
+                if (plan.IsModelIdProperty && instance is EvilHop.Assets.IHasModel)
                     continue;
-                if (prop.Name == nameof(EvilHop.Assets.IHasSurface.SurfaceId) && instance is EvilHop.Assets.IHasSurface)
+                if (plan.IsSurfaceIdProperty && instance is EvilHop.Assets.IHasSurface)
                     continue;
-                if (prop.Name == nameof(EvilHop.Assets.IHasAnimList.AnimListId) && instance is EvilHop.Assets.IHasAnimList)
+                if (plan.IsAnimListIdProperty && instance is EvilHop.Assets.IHasAnimList)
                     continue;
             }
 
-            Type propType = prop.PropertyType;
-            Type unwrappedType = Nullable.GetUnderlyingType(propType) ?? propType;
-            bool required = AssetReferenceMetadataResolver.IsValidReferenceRequired(type, viewType, prop);
+            Type propType = plan.PropertyType;
+            Type unwrappedType = plan.UnwrappedPropertyType;
+            bool required = flags.IsValidReferenceRequired;
 
-            if (unwrappedType == typeof(AssetID))
+            if (plan.IsLegacyAssetID)
             {
                 object raw = prop.GetValue(instance);
                 if (raw is AssetID assetID)
-                    VerifyAssetReference(assetID, prop.Name, required, result);
+                    VerifyAssetReference(assetID, plan.Name, required, result);
                 continue;
             }
 
-            if (unwrappedType == typeof(AssetId))
+            if (plan.IsAssetId)
             {
                 object raw = prop.GetValue(instance);
                 if (raw is AssetId evilHopAssetId)
-                    VerifyAssetReference(evilHopAssetId.Value, prop.Name, required, result);
+                    VerifyAssetReference(evilHopAssetId.Value, plan.Name, required, result);
                 continue;
             }
 
-            if (typeof(GenericAssetDataContainer).IsAssignableFrom(propType))
+            if (plan.IsGenericAssetDataContainer)
             {
                 if (prop.GetValue(instance) is GenericAssetDataContainer gadc
                     && !visited.Contains(new Archives.EvilHopReferenceTraversal.VisitKey(gadc, null)))
@@ -263,7 +270,7 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
                 continue;
             }
 
-            if (propType == typeof(string))
+            if (plan.IsString)
                 continue;
 
             if (TryGetEnumerableElementType(propType, out Type elementType))
@@ -274,7 +281,7 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
                     object raw = prop.GetValue(instance);
                     if (raw != null && !Archives.EvilHopReferenceTraversal.IsDefaultImmutableArray(raw) && raw is IEnumerable<AssetID> assetIds)
                         foreach (AssetID assetID in assetIds)
-                            VerifyAssetReference(assetID, prop.Name, required, result);
+                            VerifyAssetReference(assetID, plan.Name, required, result);
                     continue;
                 }
 
@@ -283,12 +290,12 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
                     object raw = prop.GetValue(instance);
                     if (raw != null && !Archives.EvilHopReferenceTraversal.IsDefaultImmutableArray(raw) && raw is IEnumerable<AssetId> evilHopAssetIds)
                     {
-                        bool requireFirstOnly = IsRingControlSoundsProperty(instance, viewType, prop);
+                        bool requireFirstOnly = IsRingControlSoundsProperty(instance, viewType, plan);
                         int index = 0;
                         foreach (AssetId evilHopAssetId in evilHopAssetIds)
                         {
                             bool itemRequired = requireFirstOnly ? index == 0 : required;
-                            VerifyAssetReference(evilHopAssetId.Value, prop.Name, itemRequired, result);
+                            VerifyAssetReference(evilHopAssetId.Value, plan.Name, itemRequired, result);
                             index++;
                         }
                     }
@@ -306,9 +313,9 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
                         if (item == null)
                             continue;
                         if (item is AssetID id)
-                            VerifyAssetReference(id, prop.Name, required, result);
+                            VerifyAssetReference(id, plan.Name, required, result);
                         else if (item is AssetId evilHopId)
-                            VerifyAssetReference(evilHopId.Value, prop.Name, required, result);
+                            VerifyAssetReference(evilHopId.Value, plan.Name, required, result);
                         else if (item is GenericAssetDataContainer gadc)
                         {
                             if (!visited.Contains(new Archives.EvilHopReferenceTraversal.VisitKey(gadc, null)))
@@ -321,7 +328,7 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
                 continue;
             }
 
-            if (typeof(IEnumerable).IsAssignableFrom(propType))
+            if (plan.IsEnumerable)
             {
                 object rawEnumerable = prop.GetValue(instance);
                 if (rawEnumerable != null && !Archives.EvilHopReferenceTraversal.IsDefaultImmutableArray(rawEnumerable) && rawEnumerable is IEnumerable enumerable)
@@ -331,9 +338,9 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
                         if (item == null)
                             continue;
                         if (item is AssetID id)
-                            VerifyAssetReference(id, prop.Name, required, result);
+                            VerifyAssetReference(id, plan.Name, required, result);
                         else if (item is AssetId evilHopId)
-                            VerifyAssetReference(evilHopId.Value, prop.Name, required, result);
+                            VerifyAssetReference(evilHopId.Value, plan.Name, required, result);
                         else if (item is GenericAssetDataContainer gadc)
                         {
                             if (!visited.Contains(new Archives.EvilHopReferenceTraversal.VisitKey(gadc, null)))
@@ -360,41 +367,45 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
             }
             else if (!IsPrimitiveOrIgnoredType(nestedValue.GetType()))
             {
-                VerifyObjectProperties(nestedValue, result, visited, Archives.EvilHopReferenceTraversal.ResolveNestedViewType(prop));
+                VerifyObjectProperties(nestedValue, result, visited, plan.NestedViewType);
             }
         }
     }
 
-    private static bool IsRingControlSoundsProperty(object instance, Type viewType, PropertyInfo prop) =>
-        prop.Name == nameof(EvilHop.Assets.Physical.IRingControlDynamicAsset.Sounds)
+    private static readonly ConcurrentDictionary<Type, Type> EnumerableElementTypeCache = new();
+
+    private static bool IsRingControlSoundsProperty(object instance, Type viewType, in Archives.EvilHopReferenceTraversal.PropertyPlan plan) =>
+        plan.IsRingControlSoundsName
         && (instance is EvilHop.Assets.Physical.IRingControlDynamicAsset
             || viewType == typeof(EvilHop.Assets.Physical.IRingControlDynamicAsset));
 
     private static bool TryGetEnumerableElementType(Type type, out Type elementType)
     {
-        if (type.IsArray)
+        if (type == null)
         {
-            elementType = type.GetElementType();
-            return elementType != null;
+            elementType = null;
+            return false;
         }
 
+        elementType = EnumerableElementTypeCache.GetOrAdd(type, ComputeEnumerableElementType);
+        return elementType != null;
+    }
+
+    private static Type ComputeEnumerableElementType(Type type)
+    {
+        if (type.IsArray)
+            return type.GetElementType();
+
         if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IEnumerable<>))
-        {
-            elementType = type.GenericTypeArguments[0];
-            return true;
-        }
+            return type.GenericTypeArguments[0];
 
         foreach (Type iface in type.GetInterfaces())
         {
             if (iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IEnumerable<>))
-            {
-                elementType = iface.GenericTypeArguments[0];
-                return true;
-            }
+                return iface.GenericTypeArguments[0];
         }
 
-        elementType = null;
-        return false;
+        return null;
     }
 
     private static bool IsPrimitiveOrIgnoredType(Type type)
