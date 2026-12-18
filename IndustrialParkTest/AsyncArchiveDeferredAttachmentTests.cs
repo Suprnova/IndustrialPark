@@ -388,7 +388,8 @@ public class AsyncArchiveDeferredAttachmentTests
             var jspHost = openedArchive.Hosts.Single(h => h.AssetName == "TEST_JSP");
             var jspInfoAsset = Assert.Single(openedArchive.Assets.OfType<AssetJSP_INFO>());
             Assert.False(rwtxHost.IsEvilHopBacked);
-            Assert.False(sfxHost.IsEvilHopBacked);
+            Assert.True(sfxHost.IsEvilHopBacked);
+            Assert.True(markerHost.IsEvilHopBacked);
             Assert.True(lodtHost.IsEvilHopBacked);
             Assert.Null(jspInfoAsset.JSP_AssetIDs);
 
@@ -419,10 +420,8 @@ public class AsyncArchiveDeferredAttachmentTests
             Assert.Single(displaySink.AddedJspNodeInfos);
             Assert.Equal([(AssetID)jspHost.AssetID], jspInfoAsset.JSP_AssetIDs);
 
-            // Legacy and EvilHop-backed hosts were attached to ArchiveSubscriber lookups, SceneStateService, AssetRenderer, and NameRepository.
-            var legacySfx = Assert.IsType<AssetSFX>(sfxHost.LegacyAsset);
-            Assert.NotNull(legacySfx.GetAttach);
-            Assert.Same(markerHost.LegacyAsset, legacySfx.GetAttach(markerHost.AssetID));
+            // Legacy and EvilHop-backed hosts were attached to SceneStateService, AssetRenderer, and NameRepository.
+            Assert.True(sfxHost.IsEvilHopBacked);
             Assert.Equal(250f, SceneStateService.Default.GetMaxDistance(0x99AABBCCu));
             Assert.Equal("TEST_SFX", nameRepository.Get(sfxHost.AssetID));
             Assert.Equal("TEST_LODT", nameRepository.Get(lodtHost.AssetID));

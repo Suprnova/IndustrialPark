@@ -235,6 +235,36 @@ internal sealed class LodtSceneDescriptor : ISceneDescriptor
     }
 }
 
+internal sealed class RingControlSceneDescriptor : ISceneDescriptor
+{
+    private readonly DynaGObjectRingControl ringControl;
+    private Action<bool> propertyChangedHandler;
+
+    public RingControlSceneDescriptor(DynaGObjectRingControl ringControl)
+    {
+        this.ringControl = ringControl ?? throw new ArgumentNullException(nameof(ringControl));
+    }
+
+    public uint AssetID => ringControl.assetID;
+
+    public void OnAdded(AssetRenderer renderer, Archive archive)
+    {
+        renderer.SceneState.RegisterRingModel(this, ringControl.RingModel);
+        propertyChangedHandler = _ => renderer.SceneState.RegisterRingModel(this, ringControl.RingModel);
+        ringControl.PropertyChanged += propertyChangedHandler;
+    }
+
+    public void OnRemoved(AssetRenderer renderer, bool isDisposing)
+    {
+        if (propertyChangedHandler != null)
+        {
+            ringControl.PropertyChanged -= propertyChangedHandler;
+            propertyChangedHandler = null;
+        }
+        renderer.SceneState.UnregisterRingModel(this);
+    }
+}
+
 public static class SceneDescriptorFactory
 {
     public static ISceneDescriptor Create(Asset asset) =>
@@ -247,6 +277,7 @@ public static class SceneDescriptorFactory
             AssetJSP_INFO jspInfo => new JspInfoSceneDescriptor(jspInfo),
             AssetPICK pick => new PickSceneDescriptor(pick),
             AssetLODT lodt => new LodtSceneDescriptor(lodt),
+            DynaGObjectRingControl ringControl => new RingControlSceneDescriptor(ringControl),
             _ => null
         };
 
@@ -266,6 +297,7 @@ public static class SceneDescriptorFactory
             LightKitAsset lkit => new EvilHopLkitSceneDescriptor(host, lkit),
             PickupTableAsset pick => new EvilHopPickSceneDescriptor(host, pick),
             LODTableAsset lodt => new EvilHopLodtSceneDescriptor(host, lodt),
+            RingControlDynamicAsset ringControl => new EvilHopRingControlSceneDescriptor(host, ringControl),
             _ => null
         };
     }

@@ -139,13 +139,14 @@ public class UiBatchingOptimizationTests
                 _ = archiveEditor.Handle;
                 var asset = new AssetTRIG("trig_old_name", Vector3.Zero, AssetTemplate.Box_Trigger);
                 archiveEditor.archive.AddNewAsset(asset, archiveEditor.archive.AddLayer());
+                var host = archiveEditor.archive.GetHost(asset.assetID);
                 manager.ArchiveEditors.Add(archiveEditor);
 
                 var beforeRename = LinkEditor.GetAutocompleteSources();
                 Assert.Contains("trig_old_name", beforeRename.Objects.Cast<string>());
                 Assert.Contains("trig_old_name", beforeRename.All.Cast<string>());
 
-                asset.assetName = "trig_new_name";
+                host.AssetName = "trig_new_name";
                 archiveEditor.NotifyArchiveStateChanged(ArchiveRefreshKind.Menus);
 
                 // Invalidation is coalesced into the deferred RefreshArchiveView flush

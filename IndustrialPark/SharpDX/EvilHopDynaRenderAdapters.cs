@@ -160,12 +160,24 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
     public override object TargetAsset => host;
     public override bool IsSelected => host.IsSelected;
 
+    private static uint ResolveRingModelAssetId(SharpRenderer renderer) =>
+        ResolveRingModelAssetId(renderer?.SceneState ?? renderer?.Assets?.SceneState);
+
+    private static uint ResolveRingModelAssetId(SceneStateService sceneState)
+    {
+        if (sceneState != null && sceneState.HasRingModelState)
+            return sceneState.RingModelAssetId;
+
+        return SceneStateService.Default.RingModelAssetId;
+    }
+
     public override void CalculateTransformation(SharpRenderer renderer)
     {
         var phys = ring.Physical;
+        uint ringModelAssetId = ResolveRingModelAssetId(renderer);
         world = EntityRenderAdapterHelpers.ComputeEntityWorld(
             renderer,
-            DynaGObjectRingControl.RingModelAssetID,
+            ringModelAssetId,
             new Vector3(phys.Scale.X, phys.Scale.Y, phys.Scale.Z),
             MathUtil.DegreesToRadians(phys.Direction.X),
             MathUtil.DegreesToRadians(phys.Direction.Y),
@@ -174,7 +186,7 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
 
         boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(
             renderer,
-            DynaGObjectRingControl.RingModelAssetID,
+            ringModelAssetId,
             world,
             fallbackScale: 1f);
         ResetMovementPreview();
@@ -187,20 +199,20 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
             host.IsInvisible,
             IsAssetHidden(renderer, host),
             movementPreview: false,
-            DynaGObjectRingControl.RingModelAssetID,
+            ResolveRingModelAssetId(renderer),
             ref boundingBox);
 
     public override void Draw(SharpRenderer renderer) =>
         EntityRenderAdapterHelpers.DrawModelOrCube(
             renderer,
-            DynaGObjectRingControl.RingModelAssetID,
+            ResolveRingModelAssetId(renderer),
             LocalWorld(renderer),
             Vector4.One,
             Vector3.Zero,
             host.IsSelected);
 
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
-        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, DynaGObjectRingControl.RingModelAssetID);
+        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveRingModelAssetId(renderer));
 
     public override float GetDistanceFrom(Vector3 position) =>
         Vector3.Distance(position, new Vector3(ring.Physical.Location.X, ring.Physical.Location.Y, ring.Physical.Location.Z));
@@ -270,7 +282,7 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
         EntityRenderAdapterHelpers.RaycastModelOrCube(
             renderer,
             ray,
-            DynaGObjectRingControl.RingModelAssetID,
+            ResolveRingModelAssetId(renderer),
             world,
             ref boundingBox,
             ShouldDraw(renderer));
@@ -286,7 +298,7 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
             return false;
         }
 
-        modelAssetId = DynaGObjectRingControl.RingModelAssetID;
+        modelAssetId = ResolveRingModelAssetId(renderer?.SceneState);
         assetName = host.AssetName;
         exportWorld = world;
         return true;

@@ -647,8 +647,8 @@ public class SceneStateOwnershipTests
             Entries = [new EntryLODT(GameVersion.BFBB) { BaseModel = modelB, MaxDistance = 250f }]
         };
 
-        archiveA.AddNewAsset(camA, 0);
-        archiveB.AddNewAsset(camB, 0);
+        archiveA.AddNewAssetHost(AssetHost.FromLegacy(camA, archiveA.Platform), 0);
+        archiveB.AddNewAssetHost(AssetHost.FromLegacy(camB, archiveB.Platform), 0);
         archiveA.AddNewAssetHost(AssetHost.FromLegacy(lodtA, archiveA.Platform), 0);
         archiveB.AddNewAssetHost(AssetHost.FromLegacy(lodtB, archiveB.Platform), 0);
 

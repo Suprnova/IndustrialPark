@@ -1182,23 +1182,22 @@ public class EvilHopContainerAdapterTests : IDisposable
         // 3. AddNewAsset + SetAssetData preserve TSSM
         archive.AddNewAsset(fromRecord, layerIndex);
         archive.SetAssetData(fromRecord.assetID, emptyTextBytes, GameVersion.TSSM, Platform.PlayStation2);
-        Assert.Equal(GameVersion.TSSM, archive.GetAsset(fromRecord.assetID).game);
+        Assert.Equal(GameVersion.TSSM, archive.GetHost(fromRecord.assetID).Game);
 
-        // 4. DuplicateAssets preserves TSSM
-        var duplicated = AssetService.DuplicateAssets(
-            [archive.GetAsset(fromRecord.assetID)],
-            Platform.PlayStation2,
+        // 4. DuplicateAssetHosts preserves TSSM
+        var duplicated = AssetService.DuplicateAssetHosts(
+            [archive.GetHost(fromRecord.assetID)],
             _ => layerIndex,
             archive.ContainsAsset,
             updateReferences: false).ToList();
-        Assert.Equal(GameVersion.TSSM, Assert.Single(duplicated).asset.game);
+        Assert.Equal(GameVersion.TSSM, Assert.Single(duplicated).host.Game);
 
-        // 5. AssetsToClipboard + ClipboardToAssets preserve TSSM
-        var clipboard = AssetService.AssetsToClipboard(
-            [archive.GetAsset(fromRecord.assetID)],
+        // 5. AssetHostsToClipboard + ClipboardToAssetHosts preserve TSSM
+        var clipboard = AssetService.AssetHostsToClipboard(
+            [archive.GetHost(fromRecord.assetID)],
             Platform.PlayStation2,
             (_, data) => data);
-        var pasted = AssetService.ClipboardToAssets(
+        var pasted = AssetService.ClipboardToAssetHosts(
             Platform.PlayStation2,
             GameVersion.TSSM,
             updateRefs: false,
@@ -1206,7 +1205,7 @@ public class EvilHopContainerAdapterTests : IDisposable
             archive.ContainsAsset,
             isTemplate: false,
             clipboard);
-        Assert.Equal(GameVersion.TSSM, Assert.Single(pasted).game);
+        Assert.Equal(GameVersion.TSSM, Assert.Single(pasted).Game);
 
         // 6. ArchiveTransformer.ImportHip preserves TSSM
         var importPackage = ArchiveService.GeneratePackage(Platform.PlayStation2, GameVersion.TSSM, new DateTime(2004, 10, 1, 0, 0, 0, DateTimeKind.Utc), "import");
@@ -1218,7 +1217,7 @@ public class EvilHopContainerAdapterTests : IDisposable
         var importContainer = new ArchiveContainer(GameVersion.TSSM, Platform.PlayStation2, importPackage, [importRecord], importLayers, hipb: new ArchiveHipbMetadata());
         var importedIds = archive.Transformer.ImportHip(importContainer, forceOverwrite: true).ToList();
         uint importedId = Assert.Single(importedIds);
-        Assert.Equal(GameVersion.TSSM, archive.GetAsset(importedId).game);
+        Assert.Equal(GameVersion.TSSM, archive.GetHost(importedId).Game);
 
         // 7. Archive.Save builds an ArchiveContainer with Game == GameVersion.TSSM
         string savedPath = Path.Combine(directory, "tssm_workflow.hip");

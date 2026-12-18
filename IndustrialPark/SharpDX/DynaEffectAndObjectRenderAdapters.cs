@@ -20,15 +20,26 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
         this.ring = ring;
     }
 
+    private static uint ResolveRingModelAssetId(SharpRenderer renderer) =>
+        ResolveRingModelAssetId(renderer?.SceneState ?? renderer?.Assets?.SceneState);
+
+    private static uint ResolveRingModelAssetId(SceneStateService sceneState)
+    {
+        if (sceneState != null && sceneState.HasRingModelState)
+            return sceneState.RingModelAssetId;
+
+        return SceneStateService.Default.RingModelAssetId;
+    }
+
     protected internal override List<Vector3> GetVertexSource(SharpRenderer renderer)
     {
-        var model = renderer?.Assets?.GetModelFromRenderingDictionary(DynaGObjectRingControl.RingModelAssetID);
+        var model = renderer?.Assets?.GetModelFromRenderingDictionary(ResolveRingModelAssetId(renderer));
         return model?.vertexListG ?? renderer?.cubeVertices;
     }
 
     protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer)
     {
-        var model = renderer?.Assets?.GetModelFromRenderingDictionary(DynaGObjectRingControl.RingModelAssetID);
+        var model = renderer?.Assets?.GetModelFromRenderingDictionary(ResolveRingModelAssetId(renderer));
         return model?.triangleList ?? renderer?.cubeTriangles;
     }
 
@@ -36,7 +47,7 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
     {
         world = EntityRenderAdapterHelpers.ComputeEntityWorld(
             renderer,
-            DynaGObjectRingControl.RingModelAssetID,
+            ResolveRingModelAssetId(renderer),
             new Vector3(ring.ScaleX, ring.ScaleY, ring.ScaleZ),
             MathUtil.DegreesToRadians(ring.Yaw),
             MathUtil.DegreesToRadians(ring.Pitch),
@@ -54,13 +65,13 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
             ring.isInvisible,
             renderer?.Visibility?.IsHidden(ring.Type) ?? false,
             movementPreview: false,
-            DynaGObjectRingControl.RingModelAssetID,
+            ResolveRingModelAssetId(renderer),
             ref boundingBox);
 
     public override void Draw(SharpRenderer renderer)
     {
         var drawWorld = LocalWorld(renderer);
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(DynaGObjectRingControl.RingModelAssetID);
+        var modelAdapter = renderer?.Assets?.GetModelAdapter(ResolveRingModelAssetId(renderer));
         if (modelAdapter != null)
             modelAdapter.Draw(renderer, drawWorld, Vector4.One, Vector3.Zero, ring.isSelected);
         else
@@ -68,7 +79,7 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
     }
 
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
-        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, DynaGObjectRingControl.RingModelAssetID);
+        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveRingModelAssetId(renderer));
 
     public override void ResetMovementPreview()
     {
@@ -139,7 +150,7 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
             return false;
         }
 
-        modelAssetId = DynaGObjectRingControl.RingModelAssetID;
+        modelAssetId = ResolveRingModelAssetId(renderer?.SceneState);
         assetName = ring.assetName;
         exportWorld = world;
         return true;

@@ -135,16 +135,28 @@ public partial class ArchiveEditor
         PlaceTemplateHosts(template, Position);
     }
 
+    internal static AssetHost CreateGroupHost(Archive archive, int layerIndex, IEnumerable<uint> selectedAssetIds)
+    {
+        ArgumentNullException.ThrowIfNull(archive);
+
+        Asset groupTemplate = AssetFactory.GenerateTemplate(
+            archive.Game,
+            archive.Platform,
+            archive.ContainsAsset,
+            AssetTemplate.Group,
+            position: new Vector3())[0];
+        AssetHost groupHost = Archive.CreateAssetHostForStorage(groupTemplate, archive.Game, archive.Platform);
+        EvilHopAddSelectedAdapter.AddItems(groupHost, selectedAssetIds);
+        return archive.AddNewAssetHost(groupHost, layerIndex);
+    }
+
     private void ToolStripMenuItem_CreateGroup_Click(object sender, EventArgs e)
     {
         AssetHost groupHost;
         using (BeginTransactionScope())
         {
             var ids = selectionManager.SelectedAssetIDs.ToList();
-            var group = (AssetGRUP)AssetFactory.GenerateTemplate(archive.Game, archive.Platform, archive.ContainsAsset, AssetTemplate.Group, position: new Vector3())[0];
-            group.AddItems([.. ids]);
-            groupHost = Archive.CreateAssetHostForStorage(group, archive.Game, archive.Platform);
-            archive.AddNewAssetHost(groupHost, SelectedLayerIndex);
+            groupHost = CreateGroupHost(archive, SelectedLayerIndex, ids);
         }
         SetSelectedHost(groupHost);
     }

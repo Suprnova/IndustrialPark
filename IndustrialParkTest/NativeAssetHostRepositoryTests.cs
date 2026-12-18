@@ -112,8 +112,8 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
     [Fact]
     public void EvilHopStoragePolicy_OptsInUnimplementedAndNonRenderedTypes_AndExcludesDivergencesAndRenderedTypes()
     {
-        Assert.Equal(42, EvilHopStoragePolicy.OptInAssetTypes.Count);
-        Assert.Equal(5, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+        Assert.Equal(82, EvilHopStoragePolicy.OptInAssetTypes.Count);
+        Assert.Equal(19, EvilHopStoragePolicy.OptInDynamicKinds.Count);
 
         AssetType[] requiredOptInTypes =
         [
@@ -150,7 +150,18 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
             AssetType.PickupTypes,
             AssetType.Environment,
             AssetType.LightKit,
-            AssetType.PickupTable
+            AssetType.PickupTable,
+            AssetType.SimpleObject,
+            AssetType.Platform,
+            AssetType.Player,
+            AssetType.Pickup,
+            AssetType.Camera,
+            AssetType.SoundFX,
+            AssetType.SoundEffect,
+            AssetType.Group,
+            AssetType.Fog,
+            AssetType.Text,
+            AssetType.Fly
         ];
 
         foreach (var optIn in requiredOptInTypes)
@@ -162,7 +173,11 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
             DynamicKind.Flythrough,
             DynamicKind.RaceTimer,
             DynamicKind.TalkBox,
-            DynamicKind.TaskBox
+            DynamicKind.TaskBox,
+            DynamicKind.RingControl,
+            DynamicKind.Pointer,
+            DynamicKind.Teleport,
+            DynamicKind.Ring
         ];
 
         foreach (var optInDynamic in requiredOptInDynamics)
@@ -178,7 +193,7 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
                 Assert.DoesNotContain(entry.AssetType, EvilHopStoragePolicy.OptInAssetTypes);
         }
 
-        // Never opt in rendered, Cutscene, or renderer-bound legacy types.
+        // Never opt in Cutscene or non-Typed / RenderWare / raw-bytes legacy types.
         AssetType[] excludedLegacyTypes =
         [
             AssetType.Cutscene,
@@ -186,26 +201,18 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
             AssetType.Texture,
             AssetType.BSP,
             AssetType.JSP,
-            AssetType.SimpleObject,
-            AssetType.Platform,
-            AssetType.Player,
-            AssetType.Pickup,
-            AssetType.Camera,
-            AssetType.SoundFX,
-            AssetType.SoundEffect
+            AssetType.RawImage,
+            AssetType.Sound
         ];
 
         foreach (var excluded in excludedLegacyTypes)
             Assert.DoesNotContain(excluded, EvilHopStoragePolicy.OptInAssetTypes);
 
-        // Non-logic / renderer-bound dynamic kinds remain excluded.
+        // Non-Typed dynamic kinds remain excluded.
         DynamicKind[] excludedDynamicKinds =
         [
-            DynamicKind.Pointer,
-            DynamicKind.Teleport,
-            DynamicKind.Ring,
-            DynamicKind.RingControl,
-            DynamicKind.TextBox
+            DynamicKind.TextBox,
+            DynamicKind.EffectWaterBody
         ];
 
         foreach (var excludedDynamic in excludedDynamicKinds)

@@ -230,23 +230,25 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
             AssetService.AssetFlagsFromAssetType(simpHost.AssetKind, archive.Game, archive.Platform),
             simpHost.Flags);
 
-        var simp = Assert.IsType<AssetSIMP>(simpHost.LegacyAsset);
-        Assert.Equal(modelHost.AssetID, (uint)simp.Model);
-        Assert.Equal((byte)0, simp.VisibilityFlags.FlagValueByte);
-        Assert.Equal((byte)0, simp.CollType.FlagValueByte);
-        Assert.Equal((byte)0x82, simp.SolidityFlags.FlagValueByte);
+        var simp = Assert.IsType<EvilHop.Assets.SimpleObjectAsset>(simpHost.EvilHopAsset);
+        Assert.Equal(modelHost.AssetID, simp.Physical.ModelId.Value);
+        Assert.Equal((byte)0, (byte)simp.EntityFlags);
+        Assert.Equal((byte)0x82, (byte)simp.Physical.CollisionFlags);
+        Assert.Equal((byte)0, simp.Physical.PFlags);
 
-        // Legacy MakeSimps delegates through the same path and skips already-created SIMPs while creating new ones.
+        // MakeSimpHosts skips already-created SIMPs while creating new ones.
         var model2 = new AssetMODL("second_prop.dff", []);
-        archive.AddNewAsset(model2, modelLayer);
+        var model2Host = Archive.CreateAssetHostForStorage(model2, archive.Game, archive.Platform);
+        archive.AddNewAssetHost(model2Host, modelLayer);
 
-        var legacySimps = archive.Transformer.MakeSimps([model, model2], visible: true, solid: true, ledgeGrabSimps: false);
-        var secondSimp = Assert.Single(legacySimps);
-        Assert.Equal("SIMP_SECOND_PROP", secondSimp.assetName);
-        Assert.True(archive.ContainsAsset(secondSimp.assetID));
+        var secondSimpHosts = archive.Transformer.MakeSimpHosts([modelHost, model2Host], visible: true, solid: true, ledgeGrabSimps: false);
+        var secondSimp = Assert.Single(secondSimpHosts);
+        Assert.Equal("SIMP_SECOND_PROP", secondSimp.AssetName);
+        Assert.True(archive.ContainsAsset(secondSimp.AssetID));
+        Assert.True(secondSimp.IsEvilHopBacked);
         Assert.Equal(
             AssetService.AssetFlagsFromAssetType(secondSimp.AssetKind, archive.Game, archive.Platform),
-            secondSimp.flags);
+            secondSimp.Flags);
     }
 
     [Fact]

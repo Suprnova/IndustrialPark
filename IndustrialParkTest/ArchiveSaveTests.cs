@@ -90,7 +90,7 @@ public class ArchiveSaveTests : IDisposable
         Assert.Null(JsonConvert.DeserializeObject<IPSettings>("{}").CreateBackupWhenSaving);
     }
 
-    private sealed class FailingSerializeAsset(string assetName) : Asset(assetName, AssetType.Text)
+    private sealed class FailingSerializeAsset(string assetName) : Asset(assetName, AssetType.RawImage)
     {
         public override void Serialize(EndianBinaryWriter writer) =>
             throw new InvalidOperationException("Simulated serialization failure");
