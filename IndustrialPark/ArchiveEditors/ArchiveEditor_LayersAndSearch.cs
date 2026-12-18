@@ -127,7 +127,7 @@ public partial class ArchiveEditor
                 index = archive.AddLayer();
             }
 
-            Invoke(() => SelectedLayerIndex = index);
+            refreshCoordinator.RequestedLayerIndex = index;
         }
         catch (Exception ex)
         {
@@ -173,7 +173,7 @@ public partial class ArchiveEditor
         {
             var selected = SelectedLayerIndex;
             if (archive.MoveLayerUp(selected))
-                Invoke(() => SelectedLayerIndex = selected - 1);
+                refreshCoordinator.RequestedLayerIndex = selected - 1;
         }
     }
 
@@ -183,7 +183,7 @@ public partial class ArchiveEditor
         {
             var selected = SelectedLayerIndex;
             if (archive.MoveLayerDown(selected))
-                Invoke(() => SelectedLayerIndex = selected + 1);
+                refreshCoordinator.RequestedLayerIndex = selected + 1;
         }
     }
 
