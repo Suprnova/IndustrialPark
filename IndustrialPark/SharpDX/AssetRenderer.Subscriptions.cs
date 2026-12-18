@@ -211,10 +211,13 @@ public partial class AssetRenderer
             }
             unsubscribe?.Invoke();
 
-            if (!host.IsEvilHopBacked && host.LegacyAsset is AssetJSP jsp)
-                RemoveJsp(jsp);
-            else if (TryGetRenderAdapter(host.AssetID, out var currentAdapter) && IsAdapterOwnedByHost(currentAdapter.TargetAsset, host))
-                RemoveRenderAdapter(host.AssetID);
+            if (TryGetRenderAdapter(host.AssetID, out var currentAdapter) && IsAdapterOwnedByHost(currentAdapter.TargetAsset, host))
+            {
+                if (!host.IsEvilHopBacked && host.LegacyAsset is AssetJSP jsp)
+                    RemoveJsp(jsp);
+                else
+                    RemoveRenderAdapter(host.AssetID);
+            }
 
             if (modelAdapters.TryGetValue(host.AssetID, out var modelAdapter) && IsAdapterOwnedByHost(modelAdapter.TargetAsset, host))
                 RemoveModelAdapter(modelAdapter);
