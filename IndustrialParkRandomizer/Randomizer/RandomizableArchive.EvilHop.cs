@@ -116,7 +116,8 @@ namespace IndustrialPark.Randomizer
                 return host;
             }
 
-            return CreateAssetHost(host.LegacyAsset);
+            var preferred = CreateAssetHost(host.LegacyAsset);
+            return preferred.IsEvilHopBacked ? preferred : host;
         }
 
         private AssetHost CreateAssetHost(IndustrialPark.Assets.Asset legacy)
@@ -480,12 +481,14 @@ namespace IndustrialPark.Randomizer
                 case AssetTemplate.Spatula:
                 case AssetTemplate.Warp_Gate:
                 {
+                    uint pickupHash = template == AssetTemplate.Spatula ? 0x8BDFE8DDu : 0xE16EE363u;
                     var pkup = new PickupAsset
                     {
+                        Kind = (PickupAsset.PickupKind)(byte)(pickupHash >> 24),
                         Flags = Game != GameVersion.N100F
                             ? PickupAsset.Behavior.EnabledOnStart
                             : PickupAsset.Behavior.None,
-                        PickupHash = template == AssetTemplate.Spatula ? 0x8BDFE8DDu : 0xE16EE363u,
+                        PickupHash = pickupHash,
                         PickupValue = template == AssetTemplate.Spatula ? (short)4 : (short)0
                     };
                     InitializeEntity(

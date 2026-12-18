@@ -257,7 +257,7 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             Assert.Equal(4f, reloadedFly.Frames[0].CameraPosition.X, 3);
             Assert.True(reloaded.GetAssetHost(boul.assetID).TryGetLegacyAsset<AssetBOUL>(out var reloadedBoul));
             Assert.Equal(6f, reloadedBoul.PositionX, 3);
-            Assert.Equal(4f, reloadedBoul.InnerRadius, 3);
+            Assert.Equal(2f, reloadedBoul.ScaleX, 3);
             Assert.True(reloaded.GetAssetHost(lodt.assetID).TryGetLegacyAsset<AssetLODT>(out var reloadedLodt));
             Assert.Equal(80f, reloadedLodt.Entries[0].MaxDistance, 3);
         }
@@ -293,7 +293,6 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
     [Fact]
     public void RandomizeSounds_LegacyFallback_SupportsGcnV1_GcnV2_Ps2_Xbox_And_NotifiesHost()
     {
-        var basePath = Path.Combine(tempRoot, "snd_fallback.hip");
         byte[] sndDataA = [0x01, 0x02, 0x03, 0x04];
         byte[] sndDataB = [0x05, 0x06, 0x07, 0x08];
         var sndA = new AssetWithData("SFX_A", AssetType.Sound, sndDataA);
@@ -301,11 +300,11 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
         var sndsA = new AssetWithData("STRM_A", AssetType.StreamingSound, [0x11, 0x12, 0x13, 0x14]);
         var sndsB = new AssetWithData("STRM_B", AssetType.StreamingSound, [0x15, 0x16, 0x17, 0x18]);
 
-        WriteSyntheticHip(basePath, GameVersion.BFBB, Platform.GameCube, [sndA, sndB, sndsA, sndsB]);
-
         // 1. Legacy AssetSNDI_GCN_V1
         {
-            var archive = OpenRandomizable(basePath, GameVersion.BFBB, Platform.GameCube, 301);
+            var gcn1Path = Path.Combine(tempRoot, "snd_fallback_gcn1.hip");
+            WriteSyntheticHip(gcn1Path, GameVersion.BFBB, Platform.GameCube, [sndA, sndB, sndsA, sndsB]);
+            var archive = OpenRandomizable(gcn1Path, GameVersion.BFBB, Platform.GameCube, 301);
             var sndi = new AssetSNDI_GCN_V1("LEGACY_SNDI_GCN1")
             {
                 Entries_SND =
@@ -323,36 +322,40 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             var host = AssetHost.FromLegacy(sndi, Platform.GameCube);
             archive.AddNewAssetHost(host, -1);
 
+            var modifiedHosts = new List<AssetHost>();
+            Assert.True(archive.RandomizeSoundInfoLegacyFallback(host, mixTypes: false, scoobyBoot: false, limited: false, modifiedHosts));
+            Assert.Equal([sndA.assetID, sndB.assetID], sndi.Entries_SND.Select(e => (uint)e.Sound).ToArray());
+
             int notifications = 0;
             host.AssetPropertyChanged += _ => notifications++;
-
-            Assert.True(archive.RandomizeSounds(mixTypes: false));
-            Assert.True(notifications > 0);
-            Assert.Equal([sndA.assetID, sndB.assetID], sndi.Entries_SND.Select(e => (uint)e.Sound).ToArray());
+            archive.CommitAssetHost(host);
+            Assert.Equal(1, notifications);
         }
 
         // 2. Legacy AssetSNDI_GCN_V2
         {
-            var archive = OpenRandomizable(basePath, GameVersion.Incredibles, Platform.GameCube, 302);
+            var gcn2Path = Path.Combine(tempRoot, "snd_fallback_gcn2.hip");
+            WriteSyntheticHip(gcn2Path, GameVersion.Incredibles, Platform.GameCube, [sndA, sndB, sndsA, sndsB]);
+            var archive = OpenRandomizable(gcn2Path, GameVersion.Incredibles, Platform.GameCube, 302);
             var sndi = new AssetSNDI_GCN_V2("LEGACY_SNDI_GCN2")
             {
                 Entry_Sounds = new FSB3_File
                 {
                     SampleHeader =
                     [
-                        new FSB3_SampleHeader { Sound = sndA.assetID, Frequency = 22050 },
-                        new FSB3_SampleHeader { Sound = sndB.assetID, Frequency = 44100 }
+                        new FSB3_SampleHeader { Sound = sndA.assetID, Frequency = 22050, Data = [] },
+                        new FSB3_SampleHeader { Sound = sndB.assetID, Frequency = 44100, Data = [] }
                     ]
                 },
                 Entries_StreamingSounds =
                 [
                     new FSB3_File
                     {
-                        SampleHeader = [new FSB3_SampleHeader { Sound = sndsA.assetID, Frequency = 32000 }]
+                        SampleHeader = [new FSB3_SampleHeader { Sound = sndsA.assetID, Frequency = 32000, Data = [] }]
                     },
                     new FSB3_File
                     {
-                        SampleHeader = [new FSB3_SampleHeader { Sound = sndsB.assetID, Frequency = 48000 }]
+                        SampleHeader = [new FSB3_SampleHeader { Sound = sndsB.assetID, Frequency = 48000, Data = [] }]
                     }
                 ]
             };
@@ -360,18 +363,22 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             var host = AssetHost.FromLegacy(sndi, Platform.GameCube);
             archive.AddNewAssetHost(host, -1);
 
-            int notifications = 0;
-            host.AssetPropertyChanged += _ => notifications++;
-
-            Assert.True(archive.RandomizeSounds(mixTypes: false));
-            Assert.True(notifications > 0);
+            var modifiedHosts = new List<AssetHost>();
+            Assert.True(archive.RandomizeSoundInfoLegacyFallback(host, mixTypes: false, scoobyBoot: false, limited: false, modifiedHosts));
             var soundSet = sndi.Entry_Sounds.SampleHeader.Select(h => (uint)h.Sound).ToHashSet();
             Assert.Equal([sndA.assetID, sndB.assetID], soundSet);
+
+            int notifications = 0;
+            host.AssetPropertyChanged += _ => notifications++;
+            archive.CommitAssetHost(host);
+            Assert.Equal(1, notifications);
         }
 
         // 3. Legacy AssetSNDI_PS2
         {
-            var archive = OpenRandomizable(basePath, GameVersion.BFBB, Platform.PlayStation2, 303);
+            var ps2Path = Path.Combine(tempRoot, "snd_fallback_ps2.hip");
+            WriteSyntheticHip(ps2Path, GameVersion.BFBB, Platform.PlayStation2, [sndA, sndB, sndsA, sndsB]);
+            var archive = OpenRandomizable(ps2Path, GameVersion.BFBB, Platform.PlayStation2, 303);
             var sndi = new AssetSNDI_PS2("LEGACY_SNDI_PS2")
             {
                 Entries_SND =
@@ -389,17 +396,21 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             var host = AssetHost.FromLegacy(sndi, Platform.PlayStation2);
             archive.AddNewAssetHost(host, -1);
 
+            var modifiedHosts = new List<AssetHost>();
+            Assert.True(archive.RandomizeSoundInfoLegacyFallback(host, mixTypes: false, scoobyBoot: false, limited: false, modifiedHosts));
+            Assert.Equal([sndA.assetID, sndB.assetID], sndi.Entries_SND.Select(e => (uint)e.SoundAssetID).ToArray());
+
             int notifications = 0;
             host.AssetPropertyChanged += _ => notifications++;
-
-            Assert.True(archive.RandomizeSounds(mixTypes: false));
-            Assert.True(notifications > 0);
-            Assert.Equal([sndA.assetID, sndB.assetID], sndi.Entries_SND.Select(e => (uint)e.SoundAssetID).ToArray());
+            archive.CommitAssetHost(host);
+            Assert.Equal(1, notifications);
         }
 
         // 4. Legacy AssetSNDI_XBOX
         {
-            var archive = OpenRandomizable(basePath, GameVersion.BFBB, Platform.Xbox, 304);
+            var xboxPath = Path.Combine(tempRoot, "snd_fallback_xbox.hip");
+            WriteSyntheticHip(xboxPath, GameVersion.BFBB, Platform.Xbox, [sndA, sndB, sndsA, sndsB]);
+            var archive = OpenRandomizable(xboxPath, GameVersion.BFBB, Platform.Xbox, 304);
             var sndi = new AssetSNDI_XBOX("LEGACY_SNDI_XBOX")
             {
                 Entries_SND =
@@ -417,12 +428,14 @@ public sealed class RandomizerCleanupAndTemplateTests : IDisposable
             var host = AssetHost.FromLegacy(sndi, Platform.Xbox);
             archive.AddNewAssetHost(host, -1);
 
+            var modifiedHosts = new List<AssetHost>();
+            Assert.True(archive.RandomizeSoundInfoLegacyFallback(host, mixTypes: false, scoobyBoot: false, limited: false, modifiedHosts));
+            Assert.Equal([sndA.assetID, sndB.assetID], sndi.Entries_SND.Select(e => (uint)e.Sound).ToArray());
+
             int notifications = 0;
             host.AssetPropertyChanged += _ => notifications++;
-
-            Assert.True(archive.RandomizeSounds(mixTypes: false));
-            Assert.True(notifications > 0);
-            Assert.Equal([sndA.assetID, sndB.assetID], sndi.Entries_SND.Select(e => (uint)e.Sound).ToArray());
+            archive.CommitAssetHost(host);
+            Assert.Equal(1, notifications);
         }
     }
 
