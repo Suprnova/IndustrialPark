@@ -268,22 +268,82 @@ public partial class MainForm
             OpenStartupArchiveAsync,
             isUiDisposed: () => IsDisposed || Disposing);
 
-    private void SaveProject(string fileName)
+    internal static string SaveProjectToPath(
+        string requestedPath,
+        string defaultProjectPath,
+        Func<ProjectJson> captureProject,
+        Action<string, string> writeAllText = null,
+        Action<string> createDirectory = null)
     {
-        if (string.IsNullOrWhiteSpace(fileName))
-            fileName = PathToDefaultProject;
-        currentProjectPath = fileName;
-        SaveProject();
+        ArgumentNullException.ThrowIfNull(captureProject);
+
+        string targetPath = string.IsNullOrWhiteSpace(requestedPath)
+            ? defaultProjectPath
+            : requestedPath;
+
+        string projectDirectory = Path.GetDirectoryName(targetPath);
+        if (!string.IsNullOrEmpty(projectDirectory))
+            (createDirectory ?? (dir => Directory.CreateDirectory(dir)))(projectDirectory);
+
+        string json = JsonConvert.SerializeObject(captureProject(), Formatting.Indented);
+        (writeAllText ?? File.WriteAllText)(targetPath, json);
+        return targetPath;
     }
 
-    private void SaveProject()
+    internal static bool TrySaveProject(
+        string requestedPath,
+        string defaultProjectPath,
+        ref string currentProjectPath,
+        Func<ProjectJson> captureProject,
+        Action<string, string> writeAllText = null,
+        Action<string> createDirectory = null,
+        Action onSaved = null,
+        Action<string, Exception> onError = null)
     {
-        string projectDirectory = Path.GetDirectoryName(currentProjectPath);
-        if (!string.IsNullOrEmpty(projectDirectory))
-            Directory.CreateDirectory(projectDirectory);
-        File.WriteAllText(currentProjectPath, JsonConvert.SerializeObject(FromCurrentInstance(), Formatting.Indented));
+        ArgumentNullException.ThrowIfNull(captureProject);
+
+        string targetPath = string.IsNullOrWhiteSpace(requestedPath)
+            ? defaultProjectPath
+            : requestedPath;
+
+        try
+        {
+            string savedPath = SaveProjectToPath(
+                targetPath,
+                defaultProjectPath,
+                captureProject,
+                writeAllText,
+                createDirectory);
+
+            currentProjectPath = savedPath;
+            onSaved?.Invoke();
+            return true;
+        }
+        catch (Exception ex) when (IsPersistenceException(ex))
+        {
+            onError?.Invoke(targetPath, ex);
+            return false;
+        }
+    }
+
+    private void SaveProject(string fileName)
+    {
+        currentProjectPath = SaveProjectToPath(fileName, PathToDefaultProject, FromCurrentInstance);
         SetProjectToolStripStatusLabel();
     }
+
+    private bool TrySaveProjectInteractive(string fileName) =>
+        TrySaveProject(
+            fileName,
+            PathToDefaultProject,
+            ref currentProjectPath,
+            FromCurrentInstance,
+            onSaved: SetProjectToolStripStatusLabel,
+            onError: (targetPath, ex) =>
+            {
+                if (!IsDisposed && !Disposing && !IsShutdownRequested)
+                    MessageBox.Show($"Failed to save project \"{targetPath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            });
 
     public ProjectJson FromCurrentInstance() =>
         settingsAndProjectCoordinator.CaptureProject(new MainFormProjectWorkspaceTarget(this));

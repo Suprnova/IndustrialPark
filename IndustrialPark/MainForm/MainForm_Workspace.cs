@@ -17,6 +17,10 @@ namespace IndustrialPark;
 public partial class MainForm
 {
     private WorkspaceBatchCoordinator workspaceBatchCoordinator;
+    private Dictionary<ArchiveEditor, ToolStripMenuItem> archiveEditorMenuItems;
+
+    private Dictionary<ArchiveEditor, ToolStripMenuItem> ArchiveEditorMenuItems =>
+        archiveEditorMenuItems ??= new Dictionary<ArchiveEditor, ToolStripMenuItem>();
 
     private WorkspaceBatchCoordinator GetWorkspaceBatchCoordinator() =>
         workspaceBatchCoordinator ??= new WorkspaceBatchCoordinator(
@@ -95,12 +99,10 @@ public partial class MainForm
         Program.ArchiveManager.NotifyAssetReferencesChanged();
         gizmoManager.RefreshSelectedAssets();
 
-        ToolStripMenuItem tempMenuItem = new ToolStripMenuItem(Path.GetFileName(ae.GetCurrentFilePath()));
-        tempMenuItem.Click += new EventHandler((object sender, EventArgs e) =>
-        {
-            Program.ArchiveManager.ShowArchiveEditor(ae, this);
-        });
-        archiveEditorToolStripMenuItem.DropDownItems.Add(tempMenuItem);
+        RegisterArchiveEditorMenuItem(
+            ae,
+            Path.GetFileName(ae.GetCurrentFilePath()),
+            (object sender, EventArgs e) => Program.ArchiveManager.ShowArchiveEditor(ae, this));
 
         ae.ChangesMade += UpdateTitleBar;
         ae.ChangesMade += gizmoManager.InvalidatePlacementCache;
@@ -131,12 +133,45 @@ public partial class MainForm
     public void EditorUpdate(EditorUpdateKind updateKind) =>
         GetWorkspaceBatchCoordinator().MarkEditorUpdate(updateKind);
 
+    internal ToolStripMenuItem RegisterArchiveEditorMenuItem(ArchiveEditor editor, string label, EventHandler onClick = null)
+    {
+        ArgumentNullException.ThrowIfNull(editor);
+
+        RemoveArchiveEditorMenuItem(editor);
+
+        ToolStripMenuItem tempMenuItem = new ToolStripMenuItem(label);
+        if (onClick != null)
+            tempMenuItem.Click += onClick;
+
+        archiveEditorToolStripMenuItem?.DropDownItems.Add(tempMenuItem);
+        ArchiveEditorMenuItems[editor] = tempMenuItem;
+        return tempMenuItem;
+    }
+
+    internal bool RenameArchiveEditorMenuItem(ArchiveEditor editor, string newName)
+    {
+        if (editor == null || !ArchiveEditorMenuItems.TryGetValue(editor, out ToolStripMenuItem menuItem))
+            return false;
+
+        if (!menuItem.IsDisposed)
+            menuItem.Text = newName;
+
+        return true;
+    }
+
+    internal bool RemoveArchiveEditorMenuItem(ArchiveEditor editor)
+    {
+        if (editor == null || !ArchiveEditorMenuItems.Remove(editor, out ToolStripMenuItem menuItem))
+            return false;
+
+        archiveEditorToolStripMenuItem?.DropDownItems.Remove(menuItem);
+        menuItem.Dispose();
+        return true;
+    }
+
     public void SetToolStripItemName(ArchiveEditor sender, string newName)
     {
-        int index = ArchiveEditors.IndexOf(sender);
-        int menuItemIndex = index + 5;
-        if (index >= 0 && menuItemIndex < archiveEditorToolStripMenuItem.DropDownItems.Count)
-            archiveEditorToolStripMenuItem.DropDownItems[menuItemIndex].Text = newName;
+        RenameArchiveEditorMenuItem(sender, newName);
         UpdateToolbarArchives();
     }
 
@@ -185,18 +220,8 @@ public partial class MainForm
         sender.UnsubscribeFromSelectionChanged(UpdateSelectedAssetStatusBarItem);
         sender.UnsubscribeFromSelectionChanged(gizmoManager.RefreshSelectedAssets);
 
-        int index = ArchiveEditors.IndexOf(sender);
-        if (index >= 0)
-        {
-            int menuItemIndex = index + 5;
-            if (menuItemIndex < archiveEditorToolStripMenuItem.DropDownItems.Count)
-            {
-                var menuItem = archiveEditorToolStripMenuItem.DropDownItems[menuItemIndex];
-                archiveEditorToolStripMenuItem.DropDownItems.RemoveAt(menuItemIndex);
-                menuItem.Dispose();
-            }
-            ArchiveEditors.RemoveAt(index);
-        }
+        RemoveArchiveEditorMenuItem(sender);
+        ArchiveEditors.Remove(sender);
 
         Program.ArchiveManager?.OnArchiveEditorClosed(sender);
 

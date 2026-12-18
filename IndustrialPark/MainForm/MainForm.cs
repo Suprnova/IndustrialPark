@@ -512,7 +512,7 @@ public partial class MainForm : Form, IViewportHost
     private void projectSaveToolStripMenuItem_Click(object sender, EventArgs e)
     {
         if (!string.IsNullOrWhiteSpace(currentProjectPath))
-            SaveProject();
+            TrySaveProjectInteractive(currentProjectPath);
         else
             projectSaveAsToolStripMenuItem_Click(null, null);
     }
@@ -523,7 +523,7 @@ public partial class MainForm : Form, IViewportHost
         { Filter = "JSON files|*.json" };
 
         if (saveFile.ShowDialog() == DialogResult.OK)
-            SaveProject(saveFile.FileName);
+            TrySaveProjectInteractive(saveFile.FileName);
     }
 
     internal static void MarshalToUiThread(Control control, Action action) =>
