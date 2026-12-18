@@ -20,6 +20,7 @@ using Vector3 = SharpDX.Vector3;
 
 namespace IndustrialParkTest;
 
+[Collection("Asset reference display")]
 public class EvilHopRenderAndSceneAdapterTests
 {
     private sealed class HeadlessRenderContext : IRenderContext
@@ -1409,5 +1410,188 @@ public class EvilHopRenderAndSceneAdapterTests
         // 3. Removing the currently previewed FogAsset clears ActiveFogState
         archive.RemoveAsset(previewedFogHost.AssetID);
         Assert.Null(renderContext.ActiveFogState);
+    }
+
+    private sealed class StubArchiveContext : IArchiveContext
+    {
+        private readonly Dictionary<uint, AssetHost> hosts = [];
+
+        public StubArchiveContext(params AssetHost[] initialHosts)
+        {
+            foreach (var host in initialHosts)
+                hosts[host.AssetID] = host;
+        }
+
+        public bool AssetExists(uint assetID) => hosts.ContainsKey(assetID);
+        public bool ContainsAssetInOpenArchives(uint assetID) => hosts.ContainsKey(assetID);
+        public string GetAssetName(uint assetID) => hosts.TryGetValue(assetID, out var host) ? host.AssetName : $"0x{assetID:X8}";
+        public bool TryGetHost(uint assetID, out AssetHost host) => hosts.TryGetValue(assetID, out host);
+        public bool TryGetAsset(uint assetID, out Asset asset) { asset = null; return false; }
+        public bool TryGetAsset<T>(uint assetID, out T asset) where T : Asset { asset = null; return false; }
+    }
+
+    [Fact]
+    public void EvilHopDupcRenderAdapter_RefreshesTemplateProxyOnCalculateTransformationAndResetMovementPreview()
+    {
+        var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var sharpRenderer = new SharpRenderer(assetRenderer);
+
+        const uint opaqueModelId = 0x93000001u;
+        const uint blendModelId = 0x93000002u;
+        const uint mvpt1Id = 0x93000003u;
+        const uint mvpt2Id = 0x93000004u;
+        const uint surf1Id = 0x93000005u;
+        const uint surf2Id = 0x93000006u;
+
+        assetRenderer.AddModelAdapter(new CountingDrawModelAdapter(opaqueModelId, specialBlendMode: false));
+        assetRenderer.AddModelAdapter(new CountingDrawModelAdapter(blendModelId, specialBlendMode: true));
+
+        var mvpt1 = new MovePointAsset
+        {
+            Id = new AssetId(mvpt1Id),
+            Name = "DUPC_MVPT_1",
+            Position = new System.Numerics.Vector3(10f, 0f, 0f),
+            ZoneRadius = 2f
+        };
+        var mvpt2 = new MovePointAsset
+        {
+            Id = new AssetId(mvpt2Id),
+            Name = "DUPC_MVPT_2",
+            Position = new System.Numerics.Vector3(100f, 5f, -20f),
+            ZoneRadius = 4f
+        };
+        var surf1 = new SurfaceAsset
+        {
+            Id = new AssetId(surf1Id),
+            Name = "DUPC_SURF_1"
+        };
+        surf1.Uvfxs[0].TranslationSpeed = new System.Numerics.Vector3(1f, 0f, 0f);
+        var surf2 = new SurfaceAsset
+        {
+            Id = new AssetId(surf2Id),
+            Name = "DUPC_SURF_2"
+        };
+        surf2.Uvfxs[0].TranslationSpeed = new System.Numerics.Vector3(0f, 3f, -2f);
+
+        var archiveContext = new StubArchiveContext(
+            AssetHost.FromEvilHop(mvpt1, GameVersion.BFBB, Platform.GameCube),
+            AssetHost.FromEvilHop(mvpt2, GameVersion.BFBB, Platform.GameCube),
+            AssetHost.FromEvilHop(surf1, GameVersion.BFBB, Platform.GameCube),
+            AssetHost.FromEvilHop(surf2, GameVersion.BFBB, Platform.GameCube));
+
+        var dupc = new DuplicatorAsset
+        {
+            Id = new AssetId(0x93000010u),
+            Name = "TEST_DUPC"
+        };
+        dupc.Template.Position = new System.Numerics.Vector3(1f, 2f, 3f);
+        dupc.Template.Scale = System.Numerics.Vector3.One;
+        dupc.Template.Physical.ModelId = new AssetId(opaqueModelId);
+        dupc.Template.Physical.SurfaceId = new AssetId(surf1Id);
+        dupc.Template.MovePointId = new AssetId(mvpt1Id);
+
+        var dupcHost = AssetHost.FromEvilHop(dupc, GameVersion.BFBB, Platform.GameCube);
+        var adapter = new EvilHopDupcRenderAdapter(dupcHost, dupc, assetRenderer, archiveContext);
+
+        adapter.CalculateTransformation(sharpRenderer);
+        Assert.Equal(new Vector3(1f, 2f, 3f), adapter.World.TranslationVector);
+        Assert.Equal(new Vector3(1f, 2f, 3f), adapter.LocalWorld(sharpRenderer).TranslationVector);
+        Assert.False(adapter.SpecialBlendMode(sharpRenderer));
+
+        // Mutate template without calling CalculateTransformation or ResetMovementPreview:
+        // hot-path methods must not resync templateProxy.
+        dupc.Template.Position = new System.Numerics.Vector3(11f, 22f, 33f);
+        dupc.Template.Physical.ModelId = new AssetId(blendModelId);
+        Assert.Equal(new Vector3(1f, 2f, 3f), adapter.LocalWorld(sharpRenderer).TranslationVector);
+        Assert.False(adapter.SpecialBlendMode(sharpRenderer));
+        _ = adapter.ShouldDraw(sharpRenderer);
+        _ = adapter.GetIntersectionPosition(sharpRenderer, new Ray(Vector3.Zero, Vector3.UnitZ));
+        Assert.False(adapter.SpecialBlendMode(sharpRenderer));
+
+        // CalculateTransformation refreshes templateProxy.
+        adapter.CalculateTransformation(sharpRenderer);
+        Assert.Equal(new Vector3(11f, 22f, 33f), adapter.World.TranslationVector);
+        Assert.Equal(new Vector3(11f, 22f, 33f), adapter.LocalWorld(sharpRenderer).TranslationVector);
+        Assert.True(adapter.SpecialBlendMode(sharpRenderer));
+
+        // ResetMovementPreview refreshes templateProxy for Villain MovePointId and SurfaceId UV preview.
+        bool previousMovementPreview = EntityRenderAdapter.MovementPreview;
+        try
+        {
+            EntityRenderAdapter.MovementPreview = true;
+            adapter.UpdateMovementPreview(61.0); // localFrameCounter: -1 + 61 = 60
+            Assert.Equal(new Vector3(1f, 0f, 0f), adapter.UvAnimOffset);
+
+            dupc.Template.MovePointId = new AssetId(mvpt2Id);
+            dupc.Template.Physical.SurfaceId = new AssetId(surf2Id);
+            adapter.ResetMovementPreview();
+            adapter.UpdateMovementPreview(61.0); // localFrameCounter: -1 + 61 = 60
+
+            Assert.Equal(new Vector3(0f, 3f, -2f), adapter.UvAnimOffset);
+            Vector3 previewPos = adapter.LocalWorld(sharpRenderer).TranslationVector;
+            float expectedX = 100f + (float)(4f * Math.Cos(60.0 * Math.PI / 180.0));
+            float expectedZ = -20f + (float)(4f * Math.Sin(60.0 * Math.PI / 180.0));
+            Assert.Equal(expectedX, previewPos.X, precision: 3);
+            Assert.Equal(5f, previewPos.Y, precision: 3);
+            Assert.Equal(expectedZ, previewPos.Z, precision: 3);
+        }
+        finally
+        {
+            EntityRenderAdapter.MovementPreview = previousMovementPreview;
+        }
+    }
+
+    [Fact]
+    public void EvilHopTeleportDynaRenderAdapter_GetDistanceFrom_ResolvesBeforeFirstTransformAndReusesCachedPositionAfter()
+    {
+        Archive archive = CreateHeadlessArchive(GameVersion.BFBB, Platform.GameCube);
+
+        var marker = new MarkerAsset
+        {
+            Id = new AssetId(0x94000001u),
+            Name = "CACHED_TP_MRKR",
+            Position = new System.Numerics.Vector3(10f, 0f, 0f)
+        };
+        var markerHost = AssetHost.FromEvilHop(marker, GameVersion.BFBB, Platform.GameCube);
+
+        var teleport = new TeleportDynamicAsset
+        {
+            Id = new AssetId(0x94000002u),
+            Name = "CACHED_TP_DYNA",
+            MarkerId = new AssetId(markerHost.AssetID)
+        };
+        var teleportHost = AssetHost.FromEvilHop(teleport, GameVersion.BFBB, Platform.GameCube);
+
+        archive.AddNewAssetHost(markerHost, 0);
+        archive.AddNewAssetHost(teleportHost, 0);
+
+        var adapter = new EvilHopTeleportDynaRenderAdapter(teleportHost, teleport);
+
+        // Before the first CalculateTransformation, GetDistanceFrom resolves live via ResolvePosition().
+        Assert.Equal(10f, adapter.GetDistanceFrom(Vector3.Zero), precision: 4);
+        marker.Position = new System.Numerics.Vector3(20f, 0f, 0f);
+        Assert.Equal(20f, adapter.GetDistanceFrom(Vector3.Zero), precision: 4);
+
+        // CalculateTransformation caches the resolved marker position.
+        adapter.CalculateTransformation(null);
+        Assert.Equal(20f, adapter.GetDistanceFrom(Vector3.Zero), precision: 4);
+
+        // Mutating or removing the marker without re-running CalculateTransformation must reuse the cached position.
+        marker.Position = new System.Numerics.Vector3(50f, 0f, 0f);
+        Assert.Equal(20f, adapter.GetDistanceFrom(Vector3.Zero), precision: 4);
+
+        archive.RemoveAsset(markerHost.AssetID);
+        Assert.Equal(20f, adapter.GetDistanceFrom(Vector3.Zero), precision: 4);
+
+        // Re-running CalculateTransformation refreshes the cache (now missing marker -> origin).
+        adapter.CalculateTransformation(null);
+        Assert.Equal(0f, adapter.GetDistanceFrom(Vector3.Zero), precision: 4);
+
+        // Re-adding marker at a new position updates the cached position on next CalculateTransformation.
+        marker.Position = new System.Numerics.Vector3(30f, 40f, 0f);
+        archive.AddNewAssetHost(markerHost, 0);
+        Assert.Equal(0f, adapter.GetDistanceFrom(Vector3.Zero), precision: 4);
+        adapter.CalculateTransformation(null);
+        Assert.Equal(50f, adapter.GetDistanceFrom(Vector3.Zero), precision: 4);
     }
 }

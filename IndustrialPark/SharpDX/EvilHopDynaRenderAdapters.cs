@@ -282,6 +282,8 @@ public sealed class EvilHopTeleportDynaRenderAdapter : AssetRenderAdapterBase, I
     private static readonly uint ModelAssetId = new AssetID("teleportation_box_bind");
     private readonly AssetHost host;
     private readonly TeleportDynamicAsset teleport;
+    private Vector3 cachedPosition;
+    private bool hasCachedPosition;
 
     public EvilHopTeleportDynaRenderAdapter(AssetHost host, TeleportDynamicAsset teleport)
     {
@@ -301,6 +303,8 @@ public sealed class EvilHopTeleportDynaRenderAdapter : AssetRenderAdapterBase, I
     public override void CalculateTransformation(SharpRenderer renderer)
     {
         Vector3 position = ResolvePosition();
+        cachedPosition = position;
+        hasCachedPosition = true;
         world = Matrix.RotationY(MathUtil.DegreesToRadians(teleport.LaunchAngle))
             * Matrix.Translation(position);
 
@@ -332,7 +336,8 @@ public sealed class EvilHopTeleportDynaRenderAdapter : AssetRenderAdapterBase, I
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
         EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, ModelAssetId));
 
-    public override float GetDistanceFrom(Vector3 position) => Vector3.Distance(position, ResolvePosition());
+    public override float GetDistanceFrom(Vector3 position) =>
+        Vector3.Distance(position, hasCachedPosition ? cachedPosition : ResolvePosition());
 
     public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
         EntityRenderAdapterHelpers.RaycastModelOrPyramid(

@@ -83,10 +83,18 @@ public class SharpCamera
     private bool _projectionMatrixDirty = true;
     private Matrix _cachedBiggerFovProjectionMatrix;
     private bool _biggerFovProjectionMatrixDirty = true;
+    private Matrix _cachedOverrideProjectionMatrix;
+    private int _cachedOverrideProjectionFarPlaneBits;
+    private bool _overrideProjectionMatrixDirty = true;
+    private Matrix _cachedOverrideBiggerFovProjectionMatrix;
+    private int _cachedOverrideBiggerFovProjectionFarPlaneBits;
+    private bool _overrideBiggerFovProjectionMatrixDirty = true;
 
     internal int ViewMatrixComputeCount { get; private set; }
     internal int ProjectionMatrixComputeCount { get; private set; }
     internal int BiggerFovProjectionMatrixComputeCount { get; private set; }
+    internal int OverrideProjectionMatrixComputeCount { get; private set; }
+    internal int OverrideBiggerFovProjectionMatrixComputeCount { get; private set; }
     private static readonly float MinFovRadians = MathUtil.DegreesToRadians(1f);
     private static readonly float MaxFovRadians = MathUtil.DegreesToRadians(179f);
 
@@ -182,6 +190,8 @@ public class SharpCamera
             _fieldOfView = value;
             _projectionMatrixDirty = true;
             _biggerFovProjectionMatrixDirty = true;
+            _overrideProjectionMatrixDirty = true;
+            _overrideBiggerFovProjectionMatrixDirty = true;
         }
     }
 
@@ -196,6 +206,8 @@ public class SharpCamera
             _aspectRatio = value;
             _projectionMatrixDirty = true;
             _biggerFovProjectionMatrixDirty = true;
+            _overrideProjectionMatrixDirty = true;
+            _overrideBiggerFovProjectionMatrixDirty = true;
         }
     }
 
@@ -210,6 +222,8 @@ public class SharpCamera
             _nearPlane = value;
             _projectionMatrixDirty = true;
             _biggerFovProjectionMatrixDirty = true;
+            _overrideProjectionMatrixDirty = true;
+            _overrideBiggerFovProjectionMatrixDirty = true;
         }
     }
 
@@ -393,15 +407,39 @@ public class SharpCamera
         return Matrix.PerspectiveFovRH(safeFov, safeAspect, safeNear, safeFar);
     }
 
-    public Matrix GetProjectionMatrix(float farPlane) =>
-        BitConverter.SingleToInt32Bits(farPlane) == BitConverter.SingleToInt32Bits(_farPlane)
-            ? ProjectionMatrix
-            : CreatePerspectiveProjection(_fieldOfView, farPlane);
+    public Matrix GetProjectionMatrix(float farPlane)
+    {
+        int farPlaneBits = BitConverter.SingleToInt32Bits(farPlane);
+        if (farPlaneBits == BitConverter.SingleToInt32Bits(_farPlane))
+            return ProjectionMatrix;
 
-    public Matrix GetBiggerFovProjectionMatrix(float farPlane) =>
-        BitConverter.SingleToInt32Bits(farPlane) == BitConverter.SingleToInt32Bits(_farPlane)
-            ? BiggerFovProjectionMatrix
-            : CreatePerspectiveProjection(GetBiggerFovRadians(), farPlane);
+        if (_overrideProjectionMatrixDirty || _cachedOverrideProjectionFarPlaneBits != farPlaneBits)
+        {
+            _cachedOverrideProjectionMatrix = CreatePerspectiveProjection(_fieldOfView, farPlane);
+            _cachedOverrideProjectionFarPlaneBits = farPlaneBits;
+            _overrideProjectionMatrixDirty = false;
+            OverrideProjectionMatrixComputeCount++;
+        }
+
+        return _cachedOverrideProjectionMatrix;
+    }
+
+    public Matrix GetBiggerFovProjectionMatrix(float farPlane)
+    {
+        int farPlaneBits = BitConverter.SingleToInt32Bits(farPlane);
+        if (farPlaneBits == BitConverter.SingleToInt32Bits(_farPlane))
+            return BiggerFovProjectionMatrix;
+
+        if (_overrideBiggerFovProjectionMatrixDirty || _cachedOverrideBiggerFovProjectionFarPlaneBits != farPlaneBits)
+        {
+            _cachedOverrideBiggerFovProjectionMatrix = CreatePerspectiveProjection(GetBiggerFovRadians(), farPlane);
+            _cachedOverrideBiggerFovProjectionFarPlaneBits = farPlaneBits;
+            _overrideBiggerFovProjectionMatrixDirty = false;
+            OverrideBiggerFovProjectionMatrixComputeCount++;
+        }
+
+        return _cachedOverrideBiggerFovProjectionMatrix;
+    }
 
     public Matrix ProjectionMatrix
     {

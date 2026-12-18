@@ -293,11 +293,7 @@ public sealed class EvilHopDupcRenderAdapter : AssetRenderAdapterBase, IAssetPic
     public override Matrix World => inner.World;
     public Vector3 UvAnimOffset => inner.UvAnimOffset;
 
-    public Matrix LocalWorld(SharpRenderer renderer = null)
-    {
-        SyncTemplateProxy(syncLinks: false);
-        return inner.LocalWorld(renderer);
-    }
+    public Matrix LocalWorld(SharpRenderer renderer = null) => inner.LocalWorld(renderer);
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {
@@ -305,23 +301,11 @@ public sealed class EvilHopDupcRenderAdapter : AssetRenderAdapterBase, IAssetPic
         inner.CalculateTransformation(renderer);
     }
 
-    public override bool ShouldDraw(SharpRenderer renderer)
-    {
-        SyncTemplateProxy(syncLinks: false);
-        return inner.ShouldDraw(renderer);
-    }
+    public override bool ShouldDraw(SharpRenderer renderer) => inner.ShouldDraw(renderer);
 
-    public override void Draw(SharpRenderer renderer)
-    {
-        SyncTemplateProxy(syncLinks: false);
-        inner.Draw(renderer);
-    }
+    public override void Draw(SharpRenderer renderer) => inner.Draw(renderer);
 
-    public override bool SpecialBlendMode(SharpRenderer renderer)
-    {
-        SyncTemplateProxy(syncLinks: false);
-        return inner.SpecialBlendMode(renderer);
-    }
+    public override bool SpecialBlendMode(SharpRenderer renderer) => inner.SpecialBlendMode(renderer);
 
     public override float GetDistanceFrom(Vector3 position) => inner.GetDistanceFrom(position);
 
@@ -336,11 +320,8 @@ public sealed class EvilHopDupcRenderAdapter : AssetRenderAdapterBase, IAssetPic
         inner.ResetMovementPreview();
     }
 
-    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
-    {
-        SyncTemplateProxy(syncLinks: false);
-        return inner.GetIntersectionPosition(renderer, ray);
-    }
+    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
+        inner.GetIntersectionPosition(renderer, ray);
 
     public override BoundingBox GetBoundingBox() => inner.GetBoundingBox();
 }
