@@ -11,6 +11,8 @@ namespace IndustrialPark;
 
 public partial class SharpRenderer
 {
+    private static readonly FrameStepCoordinator DefaultFrameStepCoordinator = new();
+
     public readonly record struct JspRenderNode(
         AssetJSP Asset,
         int AtomicIndex,
@@ -20,67 +22,19 @@ public partial class SharpRenderer
         RenderWareModelFile Model = null);
     public readonly record struct TransparentRenderEntry(IRenderableAsset Asset, float Depth);
     public readonly record struct TransparentAdapterEntry(IAssetRenderAdapter Adapter, float Depth);
-    private readonly record struct UiRenderEntry(IAssetRenderAdapter Adapter, float PositionZ, int Sequence);
 
-    private static readonly IComparer<JspRenderNode> JspNodeComparer = Comparer<JspRenderNode>.Create(static (a, b) =>
-    {
-        ref readonly var nodeA = ref a.NodeInfos[a.AtomicIndex];
-        ref readonly var nodeB = ref b.NodeInfos[b.AtomicIndex];
-        int sortOrderComparison = nodeA.sortOrder.CompareTo(nodeB.sortOrder);
-        if (sortOrderComparison != 0)
-            return sortOrderComparison;
-        int depthWriteComparison = nodeA.DisableZBufferWrite.CompareTo(nodeB.DisableZBufferWrite);
-        if (depthWriteComparison != 0)
-            return depthWriteComparison;
-        return a.Sequence.CompareTo(b.Sequence);
-    });
-
-    private static readonly IComparer<TransparentRenderEntry> TransparentDepthComparer = Comparer<TransparentRenderEntry>.Create(static (a, b) =>
-    {
-        int depthComparison = b.Depth.CompareTo(a.Depth);
-        if (depthComparison != 0)
-            return depthComparison;
-        return a.Asset.assetID.CompareTo(b.Asset.assetID);
-    });
-
-    private static readonly IComparer<TransparentAdapterEntry> TransparentAdapterDepthComparer = Comparer<TransparentAdapterEntry>.Create(static (a, b) =>
-    {
-        int depthComparison = b.Depth.CompareTo(a.Depth);
-        if (depthComparison != 0)
-            return depthComparison;
-        return a.Adapter.AssetID.CompareTo(b.Adapter.AssetID);
-    });
-
-    private static readonly IComparer<UiRenderEntry> UiAssetComparer = Comparer<UiRenderEntry>.Create(static (a, b) =>
-    {
-        int zComparison = b.PositionZ.CompareTo(a.PositionZ);
-        if (zComparison != 0)
-            return zComparison;
-        return a.Sequence.CompareTo(b.Sequence);
-    });
-
-    public static void SortJspNodes(List<JspRenderNode> nodes) => nodes.Sort(JspNodeComparer);
+    public static void SortJspNodes(List<JspRenderNode> nodes) =>
+        RenderPassSorting.SortJspNodes(nodes);
 
     public static bool ShouldDrawAtomic(
         ref BoundingFrustum frustum,
         IReadOnlyList<RenderWareModelFile.AtomicBounds> atomicBounds,
         int atomicIndex,
-        bool isSelected)
-    {
-        if (isSelected)
-            return true;
-        if (atomicBounds == null || atomicIndex < 0 || atomicIndex >= atomicBounds.Count)
-            return true;
+        bool isSelected) =>
+        RenderPassSorting.ShouldDrawAtomic(ref frustum, atomicBounds, atomicIndex, isSelected);
 
-        var bounds = atomicBounds[atomicIndex];
-        if (!bounds.HasGeometry)
-            return false;
-
-        BoundingBox box = bounds.BoundingBox;
-        return frustum.Intersects(ref box);
-    }
-
-    public static void SortTransparentEntries(List<TransparentRenderEntry> entries) => entries.Sort(TransparentDepthComparer);
+    public static void SortTransparentEntries(List<TransparentRenderEntry> entries) =>
+        RenderPassSorting.SortTransparentEntries(entries);
 
     public static bool ShouldPauseRendering(FormWindowState? windowState, bool controlVisible, System.Drawing.Size clientSize) =>
         RenderLoopPolicy.ShouldPauseRendering(windowState, controlVisible, clientSize);
@@ -116,8 +70,7 @@ public partial class SharpRenderer
 
     public static IOrderedEnumerable<(AssetJSP Asset, int AtomicIndex, xJSPNodeInfo[] NodeInfos)> OrderJspNodes(
         IEnumerable<(AssetJSP Asset, int AtomicIndex, xJSPNodeInfo[] NodeInfos)> nodes) =>
-        nodes.OrderBy(n => n.NodeInfos[n.AtomicIndex].sortOrder)
-            .ThenBy(n => n.NodeInfos[n.AtomicIndex].DisableZBufferWrite);
+        RenderPassSorting.OrderJspNodes(nodes);
 
     /// <summary>
     /// Draws the selected assets into an offscreen mask, then draws an outline around the mask onto the back buffer.
@@ -201,7 +154,7 @@ public partial class SharpRenderer
                     if (a.IsUI && a.ShouldDraw(this))
                         _uiAssets.Add(new UiRenderEntry(a, a.UiSortZ, _uiAssets.Count));
 
-                _uiAssets.Sort(UiAssetComparer);
+                RenderPassSorting.SortUiEntries(_uiAssets);
                 for (int i = 0; i < _uiAssets.Count; i++)
                     _uiAssets[i].Adapter.Draw(this);
             }
@@ -271,11 +224,11 @@ public partial class SharpRenderer
 
                 DrawJspSortPass(_jspNodes, secondPass: true);
 
-                _transparentAssets.Sort(TransparentAdapterDepthComparer);
+                RenderPassSorting.SortTransparentAdapterEntries(_transparentAssets);
                 for (int i = 0; i < _transparentAssets.Count; i++)
                     _transparentAssets[i].Adapter.Draw(this);
 
-                _widgetAssets.Sort(TransparentAdapterDepthComparer);
+                RenderPassSorting.SortTransparentAdapterEntries(_widgetAssets);
                 DrawWidgetAssets(_widgetAssets);
 
                 if (showSelectionOutline)
@@ -459,126 +412,29 @@ public partial class SharpRenderer
     /// </summary>
     public int? StepFrame(Control control)
     {
-        if (disposed || (device == null && RecoveryAttemptOverride == null))
-        {
-            if (stopwatch != null && stopwatch.IsRunning)
-                stopwatch.Reset();
-            return null;
-        }
+        bool occluded = IsOccluded;
+        int? result = DefaultFrameStepCoordinator.Step(
+            isDisposed: disposed,
+            hasDeviceOrRecoveryOverride: device != null || RecoveryAttemptOverride != null,
+            isWindowPaused: IsWindowPaused(control),
+            recoveryState: ref _recoveryState,
+            isOccluded: ref occluded,
+            lastRecoveryAttemptTimestamp: ref _lastRecoveryAttemptTimestamp,
+            lastOcclusionProbeTimestamp: ref _lastOcclusionProbeTimestamp,
+            resetStopwatch: ResetStopwatchIfRunning,
+            tryRecoverDevice: TryRecoverDevice,
+            onRecoveryStateChanged: state => RecoveryStateChanged?.Invoke(state),
+            testPresent: () => device.TestPresent(),
+            renderFrame: () => MainLoop(control.ClientSize),
+            handleDeviceLoss: HandleDeviceLoss);
+        IsOccluded = occluded;
+        return result;
+    }
 
-        if (_recoveryState.State == DeviceRecoveryState.RecoveryFailed)
-        {
-            if (stopwatch != null && stopwatch.IsRunning)
-                stopwatch.Reset();
-            return null;
-        }
-
-        if (IsWindowPaused(control))
-        {
-            if (stopwatch != null && stopwatch.IsRunning)
-                stopwatch.Reset();
-            return RenderLoopPolicy.PausedPollIntervalMs;
-        }
-
-        long now = Stopwatch.GetTimestamp();
-
-        if (_recoveryState.State == DeviceRecoveryState.Recovering)
-        {
-            double elapsedSinceAttemptMs = _lastRecoveryAttemptTimestamp == 0
-                ? (_recoveryState.NextRetryDelayMs ?? 0)
-                : Stopwatch.GetElapsedTime(_lastRecoveryAttemptTimestamp, now).TotalMilliseconds;
-
-            if (!RenderLoopPolicy.ShouldAttemptRecovery(_recoveryState, isWindowPaused: false, elapsedSinceAttemptMs))
-            {
-                return RenderLoopPolicy.ComputeNextWakeupDelayMs(
-                    _recoveryState,
-                    isWindowPaused: false,
-                    isOccluded: false,
-                    elapsedSinceLastEventMs: elapsedSinceAttemptMs);
-            }
-
-            _lastRecoveryAttemptTimestamp = now;
-            bool recovered = TryRecoverDevice();
-            _recoveryState = RenderLoopPolicy.ApplyRecoveryAttemptResult(_recoveryState, recovered);
-            RecoveryStateChanged?.Invoke(_recoveryState);
-
-            if (recovered)
-                return 0;
-
-            if (stopwatch != null && stopwatch.IsRunning)
-                stopwatch.Reset();
-            return _recoveryState.NextRetryDelayMs;
-        }
-
-        if (IsOccluded)
-        {
-            double elapsedSinceProbeMs = _lastOcclusionProbeTimestamp == 0
-                ? RenderLoopPolicy.OcclusionProbeIntervalMs
-                : Stopwatch.GetElapsedTime(_lastOcclusionProbeTimestamp, now).TotalMilliseconds;
-
-            if (!RenderLoopPolicy.ShouldProbeOcclusion(IsOccluded, IsDeviceLost, isWindowPaused: false, elapsedSinceProbeMs))
-            {
-                return RenderLoopPolicy.ComputeNextWakeupDelayMs(
-                    isDeviceLost: false,
-                    isWindowPaused: false,
-                    isOccluded: true,
-                    elapsedSinceLastProbeMs: elapsedSinceProbeMs);
-            }
-
-            _lastOcclusionProbeTimestamp = now;
-            PresentOutcome probeOutcome = device.TestPresent();
-            var probeTransition = RenderLoopPolicy.ApplyPresentOutcome(IsOccluded, probeOutcome);
-            if (probeTransition.IsDeviceLost)
-            {
-                HandleDeviceLoss(probeTransition.DeviceLossKind);
-                return _recoveryState.NextRetryDelayMs;
-            }
-
-            IsOccluded = probeTransition.IsOccluded;
-            if (IsOccluded)
-            {
-                if (stopwatch.IsRunning)
-                    stopwatch.Reset();
-                return RenderLoopPolicy.OcclusionProbeIntervalMs;
-            }
-        }
-
-        PresentOutcome presentOutcome;
-        try
-        {
-            presentOutcome = MainLoop(control.ClientSize);
-        }
-        catch (SharpDXException ex)
-        {
-            DxgiDeviceLossKind loss = RenderLoopPolicy.ClassifyDeviceLoss(ex);
-            if (loss != DxgiDeviceLossKind.None)
-            {
-                HandleDeviceLoss(loss);
-                return _recoveryState.NextRetryDelayMs;
-            }
-            throw;
-        }
-
-        long afterPresent = Stopwatch.GetTimestamp();
-
-        var transition = RenderLoopPolicy.ApplyPresentOutcome(IsOccluded, presentOutcome);
-        if (transition.IsDeviceLost)
-        {
-            HandleDeviceLoss(transition.DeviceLossKind);
-            return _recoveryState.NextRetryDelayMs;
-        }
-
-        if (transition.IsOccluded)
-        {
-            IsOccluded = true;
-            _lastOcclusionProbeTimestamp = afterPresent;
-            if (stopwatch.IsRunning)
-                stopwatch.Reset();
-            return RenderLoopPolicy.OcclusionProbeIntervalMs;
-        }
-
-        IsOccluded = false;
-        return 0;
+    private void ResetStopwatchIfRunning()
+    {
+        if (stopwatch != null && stopwatch.IsRunning)
+            stopwatch.Reset();
     }
 
     internal void StepFlySession()

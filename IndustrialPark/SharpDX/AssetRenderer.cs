@@ -4,36 +4,13 @@ using SharpDX;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace IndustrialPark;
 
 public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAssetBoundingBoxProvider
 {
-    private readonly struct HostSubscriptionKey : IEquatable<HostSubscriptionKey>
-    {
-        public Archive Archive { get; }
-        public AssetHost Host { get; }
-
-        public HostSubscriptionKey(Archive archive, AssetHost host)
-        {
-            Archive = archive;
-            Host = host;
-        }
-
-        public bool Equals(HostSubscriptionKey other) =>
-            ReferenceEquals(Archive, other.Archive) && ReferenceEquals(Host, other.Host);
-
-        public override bool Equals(object obj) => obj is HostSubscriptionKey other && Equals(other);
-
-        public override int GetHashCode() =>
-            HashCode.Combine(RuntimeHelpers.GetHashCode(Archive), RuntimeHelpers.GetHashCode(Host));
-    }
-
     private readonly IRenderContext renderContext;
     private readonly Func<uint, IEnumerable<AssetHost>> findWhoTargets;
     private readonly IAssetAdapterFactory adapterFactory;
@@ -42,24 +19,20 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
     private readonly ConcurrentDictionary<uint, IAssetWithModel> renderingDictionary;
     private readonly Dictionary<uint, IAssetRenderAdapter> renderAdapters;
     private readonly Dictionary<uint, IAssetPickAdapter> pickAdapters;
-    private readonly ConcurrentDictionary<uint, JspRenderAdapter> jspRenderAdapters;
+    private readonly JspAdapterRegistry jspRegistry;
+    private readonly MatrixRecalculationController matrixRecalculation = new();
     private readonly object subscriptionLock = new();
     private readonly Dictionary<HostSubscriptionKey, ISceneDescriptor> sceneDescriptors;
     private readonly Dictionary<HostSubscriptionKey, Action> propertyUnsubscribers;
     private readonly Dictionary<HostSubscriptionKey, uint> activeSubscriptionAssetIds;
     private readonly Dictionary<uint, int> activeSubscriptionCountsByAssetId;
-    private readonly LinkedList<AssetJSP> renderableJSPs;
-    private readonly Dictionary<AssetJSP, LinkedListNode<AssetJSP>> renderableJspNodes;
     private volatile IAssetRenderAdapter[] renderAdaptersSnapshot;
     private volatile IAssetPickAdapter[] pickAdaptersSnapshot;
-    private volatile JspRenderAdapter[] jspRenderAdaptersSnapshot;
     private volatile DerivedSnapshotCache<IAssetRenderAdapter, IRenderableAsset> renderableAssetsCache;
-    private volatile DerivedSnapshotCache<JspRenderAdapter, AssetJSP> renderableJspsCache;
     private int renderAdaptersVersion;
     private int modelAdaptersVersion;
     private int jspNodeInfosVersion;
     private int renderAdapterLookupCount;
-    private int jspRenderAdapterLookupCount;
     private int modelAdapterLookupCount;
     private int jspNodeInfoLookupCount;
     private readonly ConcurrentDictionary<uint, xJSPNodeInfo[]> jspInfoNodeInfo;
@@ -72,13 +45,13 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
     public int JspNodeInfosVersion => Volatile.Read(ref jspNodeInfosVersion);
 
     internal int RenderAdapterLookupCount => Volatile.Read(ref renderAdapterLookupCount);
-    internal int JspRenderAdapterLookupCount => Volatile.Read(ref jspRenderAdapterLookupCount);
+    internal int JspRenderAdapterLookupCount => jspRegistry.LookupCount;
     internal int ModelAdapterLookupCount => Volatile.Read(ref modelAdapterLookupCount);
     internal int JspNodeInfoLookupCount => Volatile.Read(ref jspNodeInfoLookupCount);
 
     internal int RenderableAssetsSnapshotRebuilds { get; private set; }
-    internal int RenderableJSPsSnapshotRebuilds { get; private set; }
-    internal int JspRenderAdaptersSnapshotRebuilds { get; private set; }
+    internal int RenderableJSPsSnapshotRebuilds => jspRegistry.RenderableJspsSnapshotRebuilds;
+    internal int JspRenderAdaptersSnapshotRebuilds => jspRegistry.AdaptersSnapshotRebuilds;
 
     public AssetRenderer(
         IRenderContext renderContext = null,
@@ -123,22 +96,16 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
         renderingDictionary = new ConcurrentDictionary<uint, IAssetWithModel>();
         renderAdapters = new Dictionary<uint, IAssetRenderAdapter>();
         pickAdapters = new Dictionary<uint, IAssetPickAdapter>();
-        jspRenderAdapters = new ConcurrentDictionary<uint, JspRenderAdapter>();
+        jspRegistry = new JspAdapterRegistry(GpuResources, () => Interlocked.Increment(ref renderAdaptersVersion));
         sceneDescriptors = new Dictionary<HostSubscriptionKey, ISceneDescriptor>();
         propertyUnsubscribers = new Dictionary<HostSubscriptionKey, Action>();
         activeSubscriptionAssetIds = new Dictionary<HostSubscriptionKey, uint>();
         activeSubscriptionCountsByAssetId = new Dictionary<uint, int>();
-        renderableJSPs = new LinkedList<AssetJSP>();
-        renderableJspNodes = new Dictionary<AssetJSP, LinkedListNode<AssetJSP>>();
         renderAdaptersSnapshot = Array.Empty<IAssetRenderAdapter>();
         pickAdaptersSnapshot = Array.Empty<IAssetPickAdapter>();
-        jspRenderAdaptersSnapshot = Array.Empty<JspRenderAdapter>();
         renderableAssetsCache = new DerivedSnapshotCache<IAssetRenderAdapter, IRenderableAsset>(
             renderAdaptersSnapshot,
             Array.Empty<IRenderableAsset>());
-        renderableJspsCache = new DerivedSnapshotCache<JspRenderAdapter, AssetJSP>(
-            jspRenderAdaptersSnapshot,
-            Array.Empty<AssetJSP>());
         jspInfoNodeInfo = new ConcurrentDictionary<uint, xJSPNodeInfo[]>();
     }
 
@@ -181,10 +148,7 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             }
         }
 
-        if (replaced is ITrackedGpuResourceOwner replacedTrackedOwner)
-            replacedTrackedOwner.ReleaseOwnedGpuResources();
-        else if (replaced is IGpuResourceOwner replacedGpuOwner)
-            replacedGpuOwner.ReleaseGpuResources();
+        ReleaseAdapterGpuResources(replaced);
 
         if (adapter is ITrackedGpuResourceOwner trackedGpuOwner)
             trackedGpuOwner.TrackCurrentGpuResourceIfUnset(GpuResources);
@@ -209,10 +173,7 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
                 pickAdaptersSnapshot = null;
         }
 
-        if (removed is ITrackedGpuResourceOwner removedTrackedOwner)
-            removedTrackedOwner.ReleaseOwnedGpuResources();
-        else if (removed is IGpuResourceOwner gpuOwner)
-            gpuOwner.ReleaseGpuResources();
+        ReleaseAdapterGpuResources(removed);
     }
 
     public void RemoveRenderAdapter(IAssetRenderAdapter adapter)
@@ -248,10 +209,7 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
                 pickAdaptersSnapshot = null;
         }
 
-        if (removed is ITrackedGpuResourceOwner removedTrackedOwner)
-            removedTrackedOwner.ReleaseOwnedGpuResources();
-        else if (removed is IGpuResourceOwner gpuOwner)
-            gpuOwner.ReleaseGpuResources();
+        ReleaseAdapterGpuResources(removed);
     }
 
     public bool TryGetRenderAdapter(uint assetID, out IAssetRenderAdapter adapter)
@@ -263,7 +221,7 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
                 return true;
         }
 
-        if (jspRenderAdapters.TryGetValue(assetID, out var jspAdapter))
+        if (jspRegistry.TryGetAdapter(assetID, out var jspAdapter))
         {
             adapter = jspAdapter;
             return true;
@@ -273,46 +231,8 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
         return false;
     }
 
-    public JspRenderAdapter GetJspRenderAdapter(AssetJSP jsp)
-    {
-        if (jsp == null)
-            return null;
-
-        Interlocked.Increment(ref jspRenderAdapterLookupCount);
-        if (jspRenderAdapters.TryGetValue(jsp.assetID, out var adapter))
-            return adapter;
-
-        var created = new JspRenderAdapter(jsp, GpuResources);
-        if (jspRenderAdapters.TryAdd(jsp.assetID, created))
-        {
-            created.TrackCurrentModelIfUnset(GpuResources);
-            lock (renderableJSPs)
-            {
-                jspRenderAdaptersSnapshot = null;
-                renderableJspsCache = null;
-            }
-            Interlocked.Increment(ref renderAdaptersVersion);
-            return created;
-        }
-
-        return jspRenderAdapters.TryGetValue(jsp.assetID, out adapter) ? adapter : created;
-    }
-
-    private JspRenderAdapter GetOrCreateJspRenderAdapterForSnapshotLocked(AssetJSP jsp)
-    {
-        if (jspRenderAdapters.TryGetValue(jsp.assetID, out var adapter))
-            return adapter;
-
-        var created = new JspRenderAdapter(jsp, GpuResources);
-        if (jspRenderAdapters.TryAdd(jsp.assetID, created))
-        {
-            created.TrackCurrentModelIfUnset(GpuResources);
-            Interlocked.Increment(ref renderAdaptersVersion);
-            return created;
-        }
-
-        return jspRenderAdapters.TryGetValue(jsp.assetID, out adapter) ? adapter : created;
-    }
+    public JspRenderAdapter GetJspRenderAdapter(AssetJSP jsp) =>
+        jspRegistry.GetOrCreateAdapter(jsp);
 
     public bool TryGetPickAdapter(uint assetID, out IAssetPickAdapter adapter)
     {
@@ -328,7 +248,7 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             return true;
         }
 
-        if (jspRenderAdapters.TryGetValue(assetID, out var jspAdapter))
+        if (jspRegistry.TryGetAdapter(assetID, out var jspAdapter))
         {
             box = jspAdapter.GetBoundingBox();
             return true;
@@ -451,10 +371,7 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             }
         }
 
-        if (replaced is ITrackedGpuResourceOwner replacedTrackedOwner)
-            replacedTrackedOwner.ReleaseOwnedGpuResources();
-        else if (replaced is IGpuResourceOwner replacedGpuOwner)
-            replacedGpuOwner.ReleaseGpuResources();
+        ReleaseAdapterGpuResources(replaced);
     }
 
     public void RemoveFromRenderableAssets(IRenderableAsset ra)
@@ -485,110 +402,31 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
                 pickAdaptersSnapshot = null;
         }
 
-        if (removed is ITrackedGpuResourceOwner removedTrackedOwner)
-            removedTrackedOwner.ReleaseOwnedGpuResources();
-        else if (removed is IGpuResourceOwner gpuOwner)
+        ReleaseAdapterGpuResources(removed);
+    }
+
+    private static void ReleaseAdapterGpuResources(IAssetRenderAdapter adapter)
+    {
+        if (adapter is ITrackedGpuResourceOwner trackedOwner)
+            trackedOwner.ReleaseOwnedGpuResources();
+        else if (adapter is IGpuResourceOwner gpuOwner)
             gpuOwner.ReleaseGpuResources();
     }
 
-    private void AddJsp(AssetJSP jsp, JspRenderAdapter adapter)
-    {
-        JspRenderAdapter replaced = null;
-        jspRenderAdapters.AddOrUpdate(
-            jsp.assetID,
-            _ =>
-            {
-                replaced = null;
-                return adapter;
-            },
-            (_, existing) =>
-            {
-                replaced = ReferenceEquals(existing, adapter) ? null : existing;
-                return adapter;
-            });
-        Interlocked.Increment(ref renderAdaptersVersion);
+    private void AddJsp(AssetJSP jsp, JspRenderAdapter adapter) =>
+        jspRegistry.Add(jsp, adapter);
 
-        var replacedJsp = replaced?.JspAsset;
-        lock (renderableJSPs)
-        {
-            if (replacedJsp != null &&
-                !ReferenceEquals(replacedJsp, jsp) &&
-                renderableJspNodes.Remove(replacedJsp, out LinkedListNode<AssetJSP> replacedNode))
-            {
-                renderableJSPs.Remove(replacedNode);
-            }
-
-            if (renderableJspNodes.TryGetValue(jsp, out LinkedListNode<AssetJSP> existingNode))
-                renderableJSPs.Remove(existingNode);
-            renderableJspNodes[jsp] = renderableJSPs.AddFirst(jsp);
-            jspRenderAdaptersSnapshot = null;
-            renderableJspsCache = null;
-        }
-
-        replaced?.ReleaseOwnedGpuResources();
-        adapter.TrackCurrentModelIfUnset(GpuResources);
-    }
-
-    private void RemoveJsp(AssetJSP jsp)
-    {
-        JspRenderAdapter removedJspAdapter = null;
-        if (jspRenderAdapters.TryGetValue(jsp.assetID, out var currentAdapter) &&
-            ReferenceEquals(currentAdapter.JspAsset, jsp) &&
-            jspRenderAdapters.TryRemove(new KeyValuePair<uint, JspRenderAdapter>(jsp.assetID, currentAdapter)))
-        {
-            removedJspAdapter = currentAdapter;
-            Interlocked.Increment(ref renderAdaptersVersion);
-        }
-
-        lock (renderableJSPs)
-        {
-            if (renderableJspNodes.Remove(jsp, out LinkedListNode<AssetJSP> existingNode))
-            {
-                renderableJSPs.Remove(existingNode);
-                jspRenderAdaptersSnapshot = null;
-                renderableJspsCache = null;
-            }
-            else if (removedJspAdapter != null)
-            {
-                jspRenderAdaptersSnapshot = null;
-                renderableJspsCache = null;
-            }
-        }
-
-        removedJspAdapter?.ReleaseOwnedGpuResources();
-    }
-
-    private int matrixRecalculationPauseCount;
-    private bool manualPauseMatrixRecalculation;
+    private void RemoveJsp(AssetJSP jsp) =>
+        jspRegistry.Remove(jsp);
 
     public bool PauseMatrixRecalculation
     {
-        get => manualPauseMatrixRecalculation || Volatile.Read(ref matrixRecalculationPauseCount) > 0;
-        set => manualPauseMatrixRecalculation = value;
+        get => matrixRecalculation.IsPaused;
+        set => matrixRecalculation.IsPaused = value;
     }
 
-    public IDisposable BeginPauseMatrixRecalculation()
-    {
-        Interlocked.Increment(ref matrixRecalculationPauseCount);
-        return new MatrixRecalculationPauseScope(this);
-    }
-
-    private void EndPauseMatrixRecalculation()
-    {
-        int remaining = Interlocked.Decrement(ref matrixRecalculationPauseCount);
-        if (remaining < 0)
-            Interlocked.CompareExchange(ref matrixRecalculationPauseCount, 0, remaining);
-    }
-
-    private sealed class MatrixRecalculationPauseScope(AssetRenderer owner) : IDisposable
-    {
-        private AssetRenderer owner = owner;
-
-        public void Dispose()
-        {
-            Interlocked.Exchange(ref owner, null)?.EndPauseMatrixRecalculation();
-        }
-    }
+    public IDisposable BeginPauseMatrixRecalculation() =>
+        matrixRecalculation.BeginPause();
 
     public void RecalculateAllMatrices(SharpRenderer renderer)
     {
