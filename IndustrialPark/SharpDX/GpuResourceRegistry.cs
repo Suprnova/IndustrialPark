@@ -99,6 +99,9 @@ public sealed class GpuResourceRegistry : IDisposable
         return models.TryGetValue(assetId, out model);
     }
 
+    internal RenderWareModelFile PeekModel(uint assetId) =>
+        models.TryGetValue(assetId, out var model) ? model : null;
+
     public void ReleaseModel(uint assetId)
     {
         RenderWareModelFile removed = null;
@@ -108,6 +111,28 @@ public sealed class GpuResourceRegistry : IDisposable
                 Interlocked.Increment(ref modelVersion);
         }
         removed?.Dispose();
+    }
+
+    public bool ReleaseModelIfMatches(uint assetId, RenderWareModelFile expectedModel)
+    {
+        if (expectedModel == null)
+            return false;
+
+        RenderWareModelFile removed = null;
+        lock (syncLock)
+        {
+            if (models.TryGetValue(assetId, out var current) && ReferenceEquals(current, expectedModel))
+            {
+                if (models.TryRemove(assetId, out removed))
+                    Interlocked.Increment(ref modelVersion);
+            }
+        }
+
+        if (removed == null)
+            return false;
+
+        removed.Dispose();
+        return true;
     }
 
     public void SetVertexBuffer(uint assetId, Buffer buffer, int vertexCount)

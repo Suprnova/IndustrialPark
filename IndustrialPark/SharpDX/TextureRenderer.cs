@@ -35,7 +35,7 @@ public static class TextureRenderer
                 pixels[offset + 3] = 255;
             }
         }
-        return CreateGeneratedTexture(device, size, size, (int)Math.Log2(size), pixels);
+        return CreateGeneratedTexture(device, size, size, CalculateMipLevels(size, size), pixels);
     }
 
     private static ShaderResourceView CreateGeneratedTexture(Device device, int width, int height, int mipLevels, byte[] pixels)
@@ -77,7 +77,7 @@ public static class TextureRenderer
     }
 
     public static int CalculateMipLevels(int width, int height) =>
-        Math.Max(1, (int)Math.Log2(Math.Max(1, Math.Max(width, height))));
+        1 + (int)Math.Log2(Math.Max(1, Math.Max(width, height)));
 
     public static ShaderResourceView CreateTextureFromBitmap(Device device, System.Drawing.Bitmap bitmap)
     {

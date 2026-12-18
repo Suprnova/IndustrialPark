@@ -4,6 +4,7 @@ using SharpDX;
 using SharpDX.Direct3D11;
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using Buffer = SharpDX.Direct3D11.Buffer;
 using Color = SharpDX.Color;
 
@@ -13,6 +14,7 @@ public sealed class JspRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
 {
     private readonly AssetJSP jsp;
     private GpuResourceRegistry gpuResources;
+    private RenderWareModelFile registeredModel;
 
     public JspRenderAdapter(AssetJSP jsp, GpuResourceRegistry gpuResources = null)
     {
@@ -47,16 +49,36 @@ public sealed class JspRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
             jsp.SetNativeDataFlag(modelFile.isNativeData);
             jsp.SetupAtomicFlagsForRender(sections, currentData, modelFile.meshList?.Count ?? 0);
             renderer.GpuResources.SetModel(jsp.assetID, modelFile);
+            Volatile.Write(ref registeredModel, modelFile);
         }
         catch
         {
             modelFile?.Dispose();
+            Volatile.Write(ref registeredModel, null);
             renderer.GpuResources.ReleaseModel(jsp.assetID);
             throw;
         }
     }
 
-    public void ReleaseGpuResources() => gpuResources?.ReleaseModel(jsp.assetID);
+    internal void TrackCurrentModelIfUnset(GpuResourceRegistry fallbackRegistry = null)
+    {
+        gpuResources ??= fallbackRegistry;
+        if (Volatile.Read(ref registeredModel) == null)
+            Volatile.Write(ref registeredModel, gpuResources?.PeekModel(jsp.assetID));
+    }
+
+    internal void ReleaseOwnedGpuResources()
+    {
+        var ownedModel = Interlocked.Exchange(ref registeredModel, null);
+        if (ownedModel != null)
+            gpuResources?.ReleaseModelIfMatches(jsp.assetID, ownedModel);
+    }
+
+    public void ReleaseGpuResources()
+    {
+        Volatile.Write(ref registeredModel, null);
+        gpuResources?.ReleaseModel(jsp.assetID);
+    }
 
     public void RebuildGpuResources(SharpRenderer renderer)
     {
