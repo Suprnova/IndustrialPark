@@ -40,6 +40,37 @@ public sealed class EvilHopReferenceMetadataTests
         public AssetId RefId { get; set; }
     }
 
+    private sealed class UnregisteredPlainSample
+    {
+        public AssetId RefId { get; set; }
+    }
+
+    private abstract class SiblingModelBaseOrderA : IHasModel
+    {
+        public AssetId ModelId { get; set; }
+    }
+
+    private sealed class RequiredModelSiblingOrderA : SiblingModelBaseOrderA
+    {
+    }
+
+    private sealed class OptionalIgnoredModelSiblingOrderA : SiblingModelBaseOrderA
+    {
+    }
+
+    private abstract class SiblingModelBaseOrderB : IHasModel
+    {
+        public AssetId ModelId { get; set; }
+    }
+
+    private sealed class RequiredModelSiblingOrderB : SiblingModelBaseOrderB
+    {
+    }
+
+    private sealed class OptionalIgnoredModelSiblingOrderB : SiblingModelBaseOrderB
+    {
+    }
+
     [Fact]
     public void MergeProperty_PreservesExistingCategoriesEditorsAndCollectionOptions()
     {
@@ -398,6 +429,162 @@ public sealed class EvilHopReferenceMetadataTests
         Assert.Equal(
             AssetReferencePropertyGrid.ReferenceState.Normal,
             cache.GetOrResolveSingleValue(tpikTypeHashProp, [nameof(PickupTypesAsset.Entry.TypeHash)], new AssetId(0x5900DEADu)));
+    }
+
+    [Fact]
+    public void GetOverlayTargetType_UnwrapsSingleAndNestedDynamicProperty_AndHandlesNullAndNonOverlay()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        Assert.Null(AssetTypeDescriptionProvider.GetOverlayTargetType(null));
+
+        // Non-overlay descriptor wrapped in single and nested DynamicProperty -> null
+        var plain = new UnregisteredPlainSample { RefId = new AssetId(0u) };
+        DynamicTypeDescriptor wrappedPlain = DynamicTypeDescriptor.Create(plain);
+        PropertyDescriptor singlePlainProp = TypeDescriptor.GetProperties(wrappedPlain)[nameof(UnregisteredPlainSample.RefId)];
+        Assert.IsType<DynamicTypeDescriptor.DynamicProperty>(singlePlainProp);
+        Assert.Null(AssetTypeDescriptionProvider.GetOverlayTargetType(singlePlainProp));
+
+        var nestedPlainProp = new DynamicTypeDescriptor.DynamicProperty(wrappedPlain, singlePlainProp);
+        Assert.Null(AssetTypeDescriptionProvider.GetOverlayTargetType(nestedPlainProp));
+
+        // Single and multi-layer DynamicProperty wrapping MetadataOverlayPropertyDescriptor -> overlay.TargetType
+        var taskBox = new TaskBoxDynamicAsset { Id = new AssetId(0x59000101u), Name = "WRAP_TASKBOX" };
+        DynamicTypeDescriptor wrappedTaskBox = DynamicTypeDescriptor.Create(taskBox);
+        PropertyDescriptor singleWrappedTalkBox = TypeDescriptor.GetProperties(wrappedTaskBox)[nameof(TaskBoxDynamicAsset.TalkBoxId)];
+        Assert.IsType<DynamicTypeDescriptor.DynamicProperty>(singleWrappedTalkBox);
+        Assert.Equal(typeof(TaskBoxDynamicAsset), AssetTypeDescriptionProvider.GetOverlayTargetType(singleWrappedTalkBox));
+
+        var doubleWrappedTalkBox = new DynamicTypeDescriptor.DynamicProperty(wrappedTaskBox, singleWrappedTalkBox);
+        var tripleWrappedTalkBox = new DynamicTypeDescriptor.DynamicProperty(wrappedTaskBox, doubleWrappedTalkBox);
+        Assert.Equal(typeof(TaskBoxDynamicAsset), AssetTypeDescriptionProvider.GetOverlayTargetType(doubleWrappedTalkBox));
+        Assert.Equal(typeof(TaskBoxDynamicAsset), AssetTypeDescriptionProvider.GetOverlayTargetType(tripleWrappedTalkBox));
+
+        // Real EvilHop TriggerAsset vs SimpleObjectAsset wrapped with DynamicTypeDescriptor.Create
+        var trigger = new TriggerAsset { Id = new AssetId(0x59000102u), Name = "WRAP_TRIG" };
+        DynamicTypeDescriptor wrappedTrigger = DynamicTypeDescriptor.Create(trigger);
+        PropertyDescriptor wrappedTrigPhysical = TypeDescriptor.GetProperties(wrappedTrigger)[nameof(TriggerAsset.Physical)];
+        Assert.IsType<DynamicTypeDescriptor.DynamicProperty>(wrappedTrigPhysical);
+        Assert.Equal(typeof(TriggerAsset), AssetTypeDescriptionProvider.GetOverlayTargetType(wrappedTrigPhysical));
+
+        var simp = new SimpleObjectAsset { Id = new AssetId(0x59000103u), Name = "WRAP_SIMP" };
+        DynamicTypeDescriptor wrappedSimp = DynamicTypeDescriptor.Create(simp);
+        PropertyDescriptor wrappedSimpPhysical = TypeDescriptor.GetProperties(wrappedSimp)[nameof(SimpleObjectAsset.Physical)];
+        Assert.IsType<DynamicTypeDescriptor.DynamicProperty>(wrappedSimpPhysical);
+        Assert.Equal(typeof(SimpleObjectAsset), AssetTypeDescriptionProvider.GetOverlayTargetType(wrappedSimpPhysical));
+    }
+
+    [Fact]
+    public void DynamicTypeDescriptorWrappedAssets_IsolateRequiredReferenceCacheAcrossSiblingsInBothOrders_AndPreserveLegacyAssetTRIG()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        AssetMetadataRegistration.RegisterProviderForType(typeof(RequiredModelSiblingOrderA));
+        AssetMetadataRegistration.RegisterProviderForType(typeof(OptionalIgnoredModelSiblingOrderA));
+        AssetMetadataRegistry.Default.RegisterPropertyReferenceRules(
+            typeof(OptionalIgnoredModelSiblingOrderA),
+            nameof(IHasModel.ModelId),
+            isValidReferenceRequired: false,
+            ignoreReferenceDisplay: true);
+
+        AssetMetadataRegistration.RegisterProviderForType(typeof(RequiredModelSiblingOrderB));
+        AssetMetadataRegistration.RegisterProviderForType(typeof(OptionalIgnoredModelSiblingOrderB));
+        AssetMetadataRegistry.Default.RegisterPropertyReferenceRules(
+            typeof(OptionalIgnoredModelSiblingOrderB),
+            nameof(IHasModel.ModelId),
+            isValidReferenceRequired: false,
+            ignoreReferenceDisplay: true);
+
+        // Order A: evaluate required sibling first, then optional/ignored sibling (shared ComponentType = SiblingModelBaseOrderA)
+        var reqA = new RequiredModelSiblingOrderA { ModelId = new AssetId(0u) };
+        var optA = new OptionalIgnoredModelSiblingOrderA { ModelId = new AssetId(0u) };
+        PropertyDescriptor reqAProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(reqA))[nameof(IHasModel.ModelId)];
+        PropertyDescriptor optAProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(optA))[nameof(IHasModel.ModelId)];
+
+        Assert.IsType<DynamicTypeDescriptor.DynamicProperty>(reqAProp);
+        Assert.IsType<DynamicTypeDescriptor.DynamicProperty>(optAProp);
+        Assert.Equal(typeof(SiblingModelBaseOrderA), reqAProp.ComponentType);
+        Assert.Equal(typeof(SiblingModelBaseOrderA), optAProp.ComponentType);
+        Assert.Equal(typeof(RequiredModelSiblingOrderA), AssetTypeDescriptionProvider.GetOverlayTargetType(reqAProp));
+        Assert.Equal(typeof(OptionalIgnoredModelSiblingOrderA), AssetTypeDescriptionProvider.GetOverlayTargetType(optAProp));
+
+        Assert.True(AssetReferencePropertyGrid.IsValidReferenceRequired(reqAProp, reqAProp.Attributes));
+        Assert.False(AssetReferencePropertyGrid.IsValidReferenceRequired(optAProp, optAProp.Attributes));
+        Assert.True(AssetReferenceMetadataResolver.IsValidReferenceRequired(reqAProp));
+        Assert.False(AssetReferenceMetadataResolver.IsValidReferenceRequired(optAProp));
+        Assert.False(AssetReferenceMetadataResolver.IgnoreReferenceDisplay(reqAProp));
+        Assert.True(AssetReferenceMetadataResolver.IgnoreReferenceDisplay(optAProp));
+        Assert.Equal(
+            AssetReferencePropertyGrid.ReferenceState.RequiredZero,
+            AssetReferencePropertyGrid.ResolveReferenceState(reqAProp, new AssetId(0u), [nameof(IHasModel.ModelId)], [reqA]));
+        Assert.Equal(
+            AssetReferencePropertyGrid.ReferenceState.Normal,
+            AssetReferencePropertyGrid.ResolveReferenceState(optAProp, new AssetId(0u), [nameof(IHasModel.ModelId)], [optA]));
+
+        // Order B: evaluate optional/ignored sibling first, then required sibling (shared ComponentType = SiblingModelBaseOrderB)
+        var optB = new OptionalIgnoredModelSiblingOrderB { ModelId = new AssetId(0u) };
+        var reqB = new RequiredModelSiblingOrderB { ModelId = new AssetId(0u) };
+        PropertyDescriptor optBProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(optB))[nameof(IHasModel.ModelId)];
+        PropertyDescriptor reqBProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(reqB))[nameof(IHasModel.ModelId)];
+
+        Assert.IsType<DynamicTypeDescriptor.DynamicProperty>(optBProp);
+        Assert.IsType<DynamicTypeDescriptor.DynamicProperty>(reqBProp);
+        Assert.Equal(typeof(SiblingModelBaseOrderB), optBProp.ComponentType);
+        Assert.Equal(typeof(SiblingModelBaseOrderB), reqBProp.ComponentType);
+        Assert.Equal(typeof(OptionalIgnoredModelSiblingOrderB), AssetTypeDescriptionProvider.GetOverlayTargetType(optBProp));
+        Assert.Equal(typeof(RequiredModelSiblingOrderB), AssetTypeDescriptionProvider.GetOverlayTargetType(reqBProp));
+
+        Assert.False(AssetReferencePropertyGrid.IsValidReferenceRequired(optBProp, optBProp.Attributes));
+        Assert.True(AssetReferencePropertyGrid.IsValidReferenceRequired(reqBProp, reqBProp.Attributes));
+        Assert.False(AssetReferenceMetadataResolver.IsValidReferenceRequired(optBProp));
+        Assert.True(AssetReferenceMetadataResolver.IsValidReferenceRequired(reqBProp));
+        Assert.True(AssetReferenceMetadataResolver.IgnoreReferenceDisplay(optBProp));
+        Assert.False(AssetReferenceMetadataResolver.IgnoreReferenceDisplay(reqBProp));
+        Assert.Equal(
+            AssetReferencePropertyGrid.ReferenceState.Normal,
+            AssetReferencePropertyGrid.ResolveReferenceState(optBProp, new AssetId(0u), [nameof(IHasModel.ModelId)], [optB]));
+        Assert.Equal(
+            AssetReferencePropertyGrid.ReferenceState.RequiredZero,
+            AssetReferencePropertyGrid.ResolveReferenceState(reqBProp, new AssetId(0u), [nameof(IHasModel.ModelId)], [reqB]));
+
+        // Wrapped top-level EvilHop assets: required and ignored rules via AssetReferenceMetadataResolver and PropertyGrid
+        var taskBox = new TaskBoxDynamicAsset { Id = new AssetId(0x59000201u), Name = "WRAP_PG_TASKBOX" };
+        PropertyDescriptor wrappedTalkBoxProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(taskBox))[nameof(TaskBoxDynamicAsset.TalkBoxId)];
+        Assert.IsType<DynamicTypeDescriptor.DynamicProperty>(wrappedTalkBoxProp);
+        Assert.True(AssetReferenceMetadataResolver.IsValidReferenceRequired(wrappedTalkBoxProp));
+        Assert.False(AssetReferenceMetadataResolver.IgnoreReferenceDisplay(wrappedTalkBoxProp));
+        Assert.Equal(
+            AssetReferencePropertyGrid.ReferenceState.RequiredZero,
+            AssetReferencePropertyGrid.ResolveReferenceState(wrappedTalkBoxProp, new AssetId(0u), [nameof(TaskBoxDynamicAsset.TalkBoxId)], [taskBox]));
+
+        var tpikEntry = new PickupTypesAsset.Entry { TypeHash = new AssetId(0x5900DEADu), ModelId = new AssetId(0u) };
+        DynamicTypeDescriptor wrappedTpikEntry = DynamicTypeDescriptor.Create(tpikEntry);
+        PropertyDescriptor wrappedTypeHashProp = TypeDescriptor.GetProperties(wrappedTpikEntry)[nameof(PickupTypesAsset.Entry.TypeHash)];
+        PropertyDescriptor wrappedModelProp = TypeDescriptor.GetProperties(wrappedTpikEntry)[nameof(PickupTypesAsset.Entry.ModelId)];
+        Assert.IsType<DynamicTypeDescriptor.DynamicProperty>(wrappedTypeHashProp);
+        Assert.IsType<DynamicTypeDescriptor.DynamicProperty>(wrappedModelProp);
+        Assert.True(AssetReferenceMetadataResolver.IgnoreReferenceDisplay(wrappedTypeHashProp));
+        Assert.False(AssetReferenceMetadataResolver.IsValidReferenceRequired(wrappedTypeHashProp));
+        Assert.True(AssetReferenceMetadataResolver.IsValidReferenceRequired(wrappedModelProp));
+        Assert.False(AssetReferenceMetadataResolver.IgnoreReferenceDisplay(wrappedModelProp));
+        Assert.Equal(
+            AssetReferencePropertyGrid.ReferenceState.Normal,
+            AssetReferencePropertyGrid.ResolveReferenceState(wrappedTypeHashProp, tpikEntry.TypeHash, [nameof(PickupTypesAsset.Entry.TypeHash)], [tpikEntry]));
+        Assert.Equal(
+            AssetReferencePropertyGrid.ReferenceState.RequiredZero,
+            AssetReferencePropertyGrid.ResolveReferenceState(wrappedModelProp, tpikEntry.ModelId, [nameof(PickupTypesAsset.Entry.ModelId)], [tpikEntry]));
+
+        // Preserved legacy AssetTRIG.Model behavior when wrapped with DynamicTypeDescriptor.Create
+        var legacyTrig = new AssetTRIG("WRAP_LEGACY_TRIG", new SharpDX.Vector3(), AssetTemplate.Box_Trigger);
+        PropertyDescriptor wrappedLegacyTrigModelProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(legacyTrig))[nameof(AssetTRIG.Model)];
+        Assert.IsType<DynamicTypeDescriptor.DynamicProperty>(wrappedLegacyTrigModelProp);
+        Assert.Null(AssetTypeDescriptionProvider.GetOverlayTargetType(wrappedLegacyTrigModelProp));
+        Assert.False(AssetReferencePropertyGrid.IsValidReferenceRequired(wrappedLegacyTrigModelProp, wrappedLegacyTrigModelProp.Attributes));
+        Assert.False(AssetReferenceMetadataResolver.IsValidReferenceRequired(wrappedLegacyTrigModelProp));
+        Assert.True(AssetReferenceMetadataResolver.IgnoreReferenceDisplay(wrappedLegacyTrigModelProp));
+        Assert.Equal(
+            AssetReferencePropertyGrid.ReferenceState.Normal,
+            AssetReferencePropertyGrid.ResolveReferenceState(wrappedLegacyTrigModelProp, new AssetID(0u), [nameof(AssetTRIG.Model)], [legacyTrig]));
     }
 
     [Fact]
