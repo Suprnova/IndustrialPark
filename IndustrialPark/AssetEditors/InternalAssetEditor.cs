@@ -234,19 +234,100 @@ public partial class InternalAssetEditor : InternalEditor
             },
             onError: onError);
 
+    internal static bool TryApplyCameraViewPosition(AssetHost host, SharpCamera camera)
+    {
+        if (host == null || camera == null)
+            return false;
+
+        return AssetEditorActionCoordinator.ApplyCameraViewPosition(host, camera.Position);
+    }
+
+    internal static bool TryApplyCameraViewDirection(AssetHost host, SharpCamera camera)
+    {
+        if (host == null || camera == null)
+            return false;
+
+        return AssetEditorActionCoordinator.ApplyCameraViewDirection(host, camera.Forward, camera.Up, camera.Right);
+    }
+
+    internal static bool TrySelectHostItems(AssetHost host, Action<List<uint>, bool> setSelectedAssets)
+    {
+        if (host == null || setSelectedAssets == null)
+            return false;
+
+        setSelectedAssets(AssetEditorActionCoordinator.GetAddSelectedItems(host), false);
+        return true;
+    }
+
+    internal static bool TryAddSelectedItemsToHost(AssetHost host, IEnumerable<uint> selectedAssetIds)
+    {
+        if (host == null || selectedAssetIds == null)
+            return false;
+
+        return AssetEditorActionCoordinator.AddSelectedItemsToHost(host, selectedAssetIds);
+    }
+
+    internal static bool TryPreviewFog(AssetHost host, Asset legacyAsset, SharpRenderer renderer)
+    {
+        if (renderer == null)
+            return false;
+
+        if (legacyAsset is AssetFOG legacyFog)
+        {
+            renderer.Fog = legacyFog;
+            return true;
+        }
+
+        if (AssetEditorActionCoordinator.TryCreateFogPreviewState(host, out var fogState))
+        {
+            renderer.ActiveFogState = fogState;
+            return true;
+        }
+
+        return false;
+    }
+
+    internal static bool TryConvertScriptToTimerGroup(
+        AssetHost host,
+        Archive archive,
+        Func<IDisposable> beginTransactionScope,
+        Action<List<Asset>> selectAssets)
+    {
+        if (host == null || archive == null || beginTransactionScope == null)
+            return false;
+
+        var newAssets = ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimers(host, archive.Platform, archive.ContainsAsset);
+        if (newAssets.Count == 0)
+            return false;
+
+        using (beginTransactionScope())
+        {
+            var layer = archive.GetOrCreateLayerOfType(LayerType.Default);
+            archive.AddMultipleAssets(newAssets, layer, false);
+        }
+
+        selectAssets?.Invoke(newAssets);
+        return true;
+    }
+
     private void SetupForCam()
     {
         AddRow();
 
         AddTool("Get View Position", (_, _) =>
         {
-            AssetEditorActionCoordinator.ApplyCameraViewPosition(assetHost, Program.Renderer.Camera.Position);
+            if (Lifecycle.IsClosed || IsDisposed)
+                return;
+
+            TryApplyCameraViewPosition(assetHost, Program.Renderer?.Camera);
         });
 
         AddTool("Get View Direction", (_, _) =>
         {
-            var cam = Program.Renderer.Camera;
-            AssetEditorActionCoordinator.ApplyCameraViewDirection(assetHost, cam.Forward, cam.Up, cam.Right);
+            if (Lifecycle.IsClosed || IsDisposed)
+                return;
+
+            TryApplyCameraViewDirection(assetHost, Program.Renderer?.Camera);
         });
     }
 
@@ -256,11 +337,17 @@ public partial class InternalAssetEditor : InternalEditor
         string itemsText = AssetEditorActionCoordinator.GetAddSelectedItemsText(assetHost);
         AddTool($"Select {itemsText} assets", (_, _) =>
         {
-            Program.ArchiveManager.SetSelectedAssets(AssetEditorActionCoordinator.GetAddSelectedItems(assetHost), false);
+            if (Lifecycle.IsClosed || IsDisposed || Program.ArchiveManager == null)
+                return;
+
+            TrySelectHostItems(assetHost, Program.ArchiveManager.SetSelectedAssets);
         });
         AddTool($"Add selected to {itemsText}", (_, _) =>
         {
-            AssetEditorActionCoordinator.AddSelectedItemsToHost(assetHost, archiveEditor.SelectedAssetIDs);
+            if (Lifecycle.IsClosed || IsDisposed || archiveEditor == null)
+                return;
+
+            TryAddSelectedItemsToHost(assetHost, archiveEditor.SelectedAssetIDs);
         });
     }
 
@@ -269,10 +356,10 @@ public partial class InternalAssetEditor : InternalEditor
         AddRow();
         AddTool("Preview Fog", (_, _) =>
         {
-            if (asset is AssetFOG legacyFog)
-                Program.Renderer.Fog = legacyFog;
-            else if (AssetEditorActionCoordinator.TryCreateFogPreviewState(assetHost, out var fogState))
-                Program.Renderer.ActiveFogState = fogState;
+            if (Lifecycle.IsClosed || IsDisposed)
+                return;
+
+            TryPreviewFog(assetHost, asset, Program.Renderer);
         }, true);
     }
 
@@ -281,15 +368,14 @@ public partial class InternalAssetEditor : InternalEditor
         AddRow();
         AddTool("Convert to group of timers", (_, _) =>
         {
-            var newAssets = ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimers(assetHost, archiveEditor.archive.Platform, archiveEditor.archive.ContainsAsset);
+            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive == null)
+                return;
 
-            using (archiveEditor.BeginTransactionScope())
-            {
-                var layer = archiveEditor.archive.GetOrCreateLayerOfType(LayerType.Default);
-                archiveEditor.archive.AddMultipleAssets(newAssets, layer, false);
-            }
-
-            Program.ArchiveManager.SetSelectedAssets(newAssets);
+            TryConvertScriptToTimerGroup(
+                assetHost,
+                archiveEditor.archive,
+                archiveEditor.BeginTransactionScope,
+                Program.ArchiveManager != null ? assets => Program.ArchiveManager.SetSelectedAssets(assets) : null);
         }, true);
     }
 
@@ -511,9 +597,16 @@ public partial class InternalAssetEditor : InternalEditor
         var toolTip = new ToolTip(components);
         (var button, var menuItem) = AddTool("Bake Rotation", (_, _) =>
         {
-            var result = MessageBox.Show(Resources.BakeRotationDescription, "Bake Rotation", MessageBoxButtons.OKCancel);
-            if (result == DialogResult.OK)
-                AssetEditorActionCoordinator.ApplyHostBakeRotation(assetHost);
+            TryRunConfirmedAction(
+                canStart: () => !Lifecycle.IsClosed && !IsDisposed && !progressCoordinator.IsRunning && assetHost != null,
+                confirm: () => MessageBox.Show(Resources.BakeRotationDescription, "Bake Rotation", MessageBoxButtons.OKCancel) == DialogResult.OK,
+                canApplyAfterConfirm: () => !Lifecycle.IsClosed && !IsDisposed && assetHost != null,
+                apply: () => AssetEditorActionCoordinator.ApplyHostBakeRotation(assetHost),
+                onError: ex =>
+                {
+                    if (!Lifecycle.IsClosed && !IsDisposed)
+                        MessageBox.Show($"Unable to bake rotation: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                });
         });
         var bakeRotationButton = button;
         var bakeRotationMenuItem = menuItem;
@@ -529,9 +622,16 @@ public partial class InternalAssetEditor : InternalEditor
 
         (button, menuItem) = AddTool("Bake Scale", (_, _) =>
         {
-            var result = MessageBox.Show(Resources.BakeScaleDescription, "Bake Scale", MessageBoxButtons.OKCancel);
-            if (result == DialogResult.OK)
-                AssetEditorActionCoordinator.ApplyHostBakeScale(assetHost);
+            TryRunConfirmedAction(
+                canStart: () => !Lifecycle.IsClosed && !IsDisposed && !progressCoordinator.IsRunning && assetHost != null,
+                confirm: () => MessageBox.Show(Resources.BakeScaleDescription, "Bake Scale", MessageBoxButtons.OKCancel) == DialogResult.OK,
+                canApplyAfterConfirm: () => !Lifecycle.IsClosed && !IsDisposed && assetHost != null,
+                apply: () => AssetEditorActionCoordinator.ApplyHostBakeScale(assetHost),
+                onError: ex =>
+                {
+                    if (!Lifecycle.IsClosed && !IsDisposed)
+                        MessageBox.Show($"Unable to bake scale: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                });
         });
         var bakeScaleButton = button;
         var bakeScaleMenuItem = menuItem;

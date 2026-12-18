@@ -71,17 +71,23 @@ public static class WireframeObjCodec
             }
             else if (keyword == "f" && tokens.Length >= 3)
             {
-                int vertexCount = tokens.Length - 1;
+                int faceVertexCount = tokens.Length - 1;
                 for (int i = 1; i < tokens.Length - 1; i++)
-                    edges.Add(new WireframeEdge(ParseVertexIndex(tokens[i]), ParseVertexIndex(tokens[i + 1])));
+                    edges.Add(new WireframeEdge(
+                        ParseVertexIndex(tokens[i], vertices.Count),
+                        ParseVertexIndex(tokens[i + 1], vertices.Count)));
 
-                if (vertexCount >= 3)
-                    edges.Add(new WireframeEdge(ParseVertexIndex(tokens[^1]), ParseVertexIndex(tokens[1])));
+                if (faceVertexCount >= 3)
+                    edges.Add(new WireframeEdge(
+                        ParseVertexIndex(tokens[^1], vertices.Count),
+                        ParseVertexIndex(tokens[1], vertices.Count)));
             }
             else if (keyword == "l" && tokens.Length >= 3)
             {
                 for (int i = 1; i < tokens.Length - 1; i++)
-                    edges.Add(new WireframeEdge(ParseVertexIndex(tokens[i]), ParseVertexIndex(tokens[i + 1])));
+                    edges.Add(new WireframeEdge(
+                        ParseVertexIndex(tokens[i], vertices.Count),
+                        ParseVertexIndex(tokens[i + 1], vertices.Count)));
             }
         }
 
@@ -160,10 +166,32 @@ public static class WireframeObjCodec
         ApplyParsed(host, ParseFromFile(filePath));
     }
 
-    private static ushort ParseVertexIndex(string token)
+    private static ushort ParseVertexIndex(string token, int vertexCount)
     {
         int slashIndex = token.IndexOf('/');
         ReadOnlySpan<char> indexSpan = slashIndex >= 0 ? token.AsSpan(0, slashIndex) : token.AsSpan();
-        return (ushort)(ushort.Parse(indexSpan, CultureInfo.InvariantCulture) - 1);
+        if (!int.TryParse(indexSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out int rawIndex))
+        {
+            throw new InvalidDataException(
+                $"Invalid OBJ vertex index '{token}' (vertex count: {vertexCount}).");
+        }
+
+        if (rawIndex == 0)
+        {
+            throw new InvalidDataException(
+                $"OBJ vertex index '{token}' cannot be 0 (vertex count: {vertexCount}).");
+        }
+
+        long resolvedIndex = rawIndex > 0
+            ? (long)rawIndex - 1
+            : (long)vertexCount + rawIndex;
+
+        if (resolvedIndex < 0 || resolvedIndex >= vertexCount || resolvedIndex > ushort.MaxValue)
+        {
+            throw new InvalidDataException(
+                $"OBJ vertex index '{token}' resolves to {resolvedIndex}, which is out of range for vertex count {vertexCount} (max supported index: {ushort.MaxValue}).");
+        }
+
+        return (ushort)resolvedIndex;
     }
 }
