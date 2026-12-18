@@ -81,25 +81,33 @@ public partial class ArchiveEditor
         renameLayerToolStripMenuItem.Enabled = !isLegacy;
     }
 
+    private void ResetSearchFilterState(int targetLayerIndex = -1)
+    {
+        if (!IsDisposed && !Disposing)
+            findAssetDebounceTimer?.Stop();
+
+        assetListController.SwitchLayerManually(targetLayerIndex);
+
+        if (IsDisposed || Disposing || textBoxFindAsset == null || textBoxFindAsset.IsDisposed)
+            return;
+
+        using (BeginUiMutation())
+        {
+            if (!string.IsNullOrEmpty(textBoxFindAsset.Text))
+                textBoxFindAsset.Text = string.Empty;
+            textBoxFindAsset.BackColor = defaultColor;
+        }
+    }
+
     private void comboBoxLayers_SelectedIndexChanged(object sender, EventArgs e)
     {
         if (programIsChangingStuff || archive == null || archive.AutoLayers)
             return;
 
-        findAssetDebounceTimer.Stop();
-        assetListController.SwitchLayerManually(SelectedLayerIndex);
-        isSearchFilterActive = false;
+        ResetSearchFilterState(SelectedLayerIndex);
 
-        bool prevChanging = programIsChangingStuff;
-        programIsChangingStuff = true;
-        try
+        using (BeginUiMutation())
         {
-            if (!string.IsNullOrEmpty(textBoxFindAsset.Text))
-            {
-                textBoxFindAsset.Text = string.Empty;
-                textBoxFindAsset.BackColor = defaultColor;
-            }
-
             if (SelectedLayerIndex == -1 && !archive.AutoLayers)
             {
                 comboBoxLayerTypes.SelectedItem = null;
@@ -113,10 +121,6 @@ public partial class ArchiveEditor
                 ShowSelectedLayerType();
                 PopulateAssetListAndComboBox();
             }
-        }
-        finally
-        {
-            programIsChangingStuff = prevChanging;
         }
     }
 
@@ -213,8 +217,52 @@ public partial class ArchiveEditor
 
     private void comboBoxAssetTypes_SelectedIndexChanged(object sender, EventArgs e)
     {
-        if (!programIsChangingStuff && archive != null && comboBoxAssetTypes.SelectedIndex != -1)
-            PopulateAssetList(((AssetTypeContainer)comboBoxAssetTypes.SelectedItem).assetType);
+        if (programIsChangingStuff || archive == null || comboBoxAssetTypes.SelectedIndex == -1)
+            return;
+
+        AssetKind? selectedType = ((AssetTypeContainer)comboBoxAssetTypes.SelectedItem).assetType;
+        AssetTypeSelectionPlan plan = assetListController.ResolveTypeSelection(
+            selectedType,
+            archive.AutoLayers,
+            SelectedLayerIndex,
+            archive.LayerCount,
+            archive.GetFirstActiveLayerIndex(),
+            archive.AssetTypesOnLayer);
+
+        if (plan.ExitSearch)
+            ResetSearchFilterState(plan.TargetLayerIndex);
+
+        if (plan.RefreshAssetTypes)
+        {
+            using (BeginUiMutation())
+            {
+                if (plan.RestoreLayer && plan.TargetLayerIndex >= 0 && plan.TargetLayerIndex < comboBoxLayers.Items.Count)
+                {
+                    comboBoxLayers.SelectedIndex = plan.TargetLayerIndex;
+                    ShowSelectedLayerType();
+                }
+                else if (plan.TargetLayerIndex < 0)
+                {
+                    comboBoxLayers.SelectedIndex = -1;
+                    comboBoxLayerTypes.SelectedItem = null;
+                }
+
+                PopulateAssetTypeComboBox(false);
+
+                if (plan.TargetType.HasValue)
+                {
+                    comboBoxAssetTypes.SelectedItem = comboBoxAssetTypes.Items
+                        .Cast<AssetTypeContainer>()
+                        .FirstOrDefault(container => container.assetType == plan.TargetType);
+                }
+                else if (comboBoxAssetTypes.Items.Count > 0)
+                {
+                    comboBoxAssetTypes.SelectedIndex = 0;
+                }
+            }
+        }
+
+        PopulateAssetList(plan.TargetType);
     }
 
     private void textBoxFindAsset_TextChanged(object sender, EventArgs e)
@@ -247,13 +295,12 @@ public partial class ArchiveEditor
         if (searchResult.IsEmptyQuery)
         {
             textBoxFindAsset.BackColor = defaultColor;
-            if (assetListController.IsSearchActive || isSearchFilterActive)
+            if (assetListController.IsSearchActive)
             {
                 int restoredLayerIndex = assetListController.ClearSearch(
                     archive.LayerCount,
                     archive.GetFirstActiveLayerIndex(),
                     archive.AutoLayers);
-                isSearchFilterActive = false;
 
                 if (!archive.AutoLayers)
                 {
@@ -289,8 +336,6 @@ public partial class ArchiveEditor
             assetListController.BeginSearch(textBoxFindAsset.Text, SelectedLayerIndex, archive.AutoLayers);
         else
             assetListController.UpdateSearch(textBoxFindAsset.Text, SelectedLayerIndex, archive.AutoLayers);
-
-        isSearchFilterActive = assetListController.IsSearchActive;
 
         using (BeginUiMutation())
         {

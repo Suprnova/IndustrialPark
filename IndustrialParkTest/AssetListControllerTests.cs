@@ -707,4 +707,278 @@ public class AssetListControllerTests
 
         Assert.Empty(inactiveSearchDiff.HostsToAdd);
     }
+
+    [Fact]
+    public void ResolveHostSelectionTarget_DuringActiveSearch_PreservesSearchForListedHostsAndExitsForOffListHosts()
+    {
+        AssetHost trigLayer0 = AssetHost.FromLegacy(CreateTrigger("TRIG_0"), Platform.GameCube, 0);
+        AssetHost mrkrLayer2 = AssetHost.FromLegacy(CreateMarker("MRKR_2"), Platform.GameCube, 0);
+        AssetHost offListTrigLayer1 = AssetHost.FromLegacy(CreateTrigger("OFFLIST_TRIG_1"), Platform.GameCube, 0);
+
+        var archiveIds = new HashSet<uint> { trigLayer0.AssetID, mrkrLayer2.AssetID, offListTrigLayer1.AssetID };
+        var layers = new Dictionary<uint, int>
+        {
+            [trigLayer0.AssetID] = 0,
+            [mrkrLayer2.AssetID] = 2,
+            [offListTrigLayer1.AssetID] = 1,
+        };
+        var listedSearchIds = new HashSet<uint> { trigLayer0.AssetID, mrkrLayer2.AssetID };
+
+        // Manual-layer search (currentLayerIndex == -1): all requested hosts already listed -> SelectInCurrentList & preserve search
+        AssetSelectionTarget manualInList = AssetListController.ResolveHostSelectionTarget(
+            [trigLayer0, mrkrLayer2],
+            clearIfEmpty: true,
+            dontChangeType: false,
+            alwaysListAllAssets: false,
+            currentSelectedType: null,
+            autoLayers: false,
+            currentLayerIndex: -1,
+            archiveIds.Contains,
+            id => layers[id],
+            isSearchActive: true,
+            currentlyListedIds: listedSearchIds);
+        Assert.Equal(AssetSelectionAction.SelectInCurrentList, manualInList.Action);
+        Assert.True(manualInList.PreserveSearchState);
+        Assert.False(manualInList.ExitSearch);
+        Assert.False(manualInList.LayerChanged);
+
+        // Auto-layer search: listed host -> SelectInCurrentList & preserve search regardless of type/AlwaysListAllAssets
+        AssetSelectionTarget autoInList = AssetListController.ResolveHostSelectionTarget(
+            [trigLayer0],
+            clearIfEmpty: true,
+            dontChangeType: false,
+            alwaysListAllAssets: false,
+            currentSelectedType: null,
+            autoLayers: true,
+            currentLayerIndex: -1,
+            archiveIds.Contains,
+            id => layers[id],
+            isSearchActive: true,
+            currentlyListedIds: listedSearchIds);
+        Assert.Equal(AssetSelectionAction.SelectInCurrentList, autoInList.Action);
+        Assert.True(autoInList.PreserveSearchState);
+        Assert.False(autoInList.ExitSearch);
+        Assert.False(autoInList.LayerChanged);
+
+        // Manual-layer search: off-list host -> ReloadList, ExitSearch, LayerChanged to host's layer, TargetType set to host kind
+        AssetSelectionTarget manualOffList = AssetListController.ResolveHostSelectionTarget(
+            [offListTrigLayer1],
+            clearIfEmpty: true,
+            dontChangeType: false,
+            alwaysListAllAssets: false,
+            currentSelectedType: null,
+            autoLayers: false,
+            currentLayerIndex: -1,
+            archiveIds.Contains,
+            id => layers[id],
+            isSearchActive: true,
+            currentlyListedIds: listedSearchIds);
+        Assert.Equal(AssetSelectionAction.ReloadList, manualOffList.Action);
+        Assert.False(manualOffList.PreserveSearchState);
+        Assert.True(manualOffList.ExitSearch);
+        Assert.True(manualOffList.LayerChanged);
+        Assert.Equal(1, manualOffList.TargetLayerIndex);
+        Assert.Equal((AssetKind)AssetType.Trigger, manualOffList.TargetType);
+
+        // Partial overlap (one listed, one off-list) -> ReloadList & ExitSearch, mixed types -> TargetType null
+        AssetSelectionTarget partialOffList = AssetListController.ResolveHostSelectionTarget(
+            [mrkrLayer2, offListTrigLayer1],
+            clearIfEmpty: true,
+            dontChangeType: false,
+            alwaysListAllAssets: false,
+            currentSelectedType: null,
+            autoLayers: false,
+            currentLayerIndex: -1,
+            archiveIds.Contains,
+            id => layers[id],
+            isSearchActive: true,
+            currentlyListedIds: listedSearchIds);
+        Assert.Equal(AssetSelectionAction.ReloadList, partialOffList.Action);
+        Assert.False(partialOffList.PreserveSearchState);
+        Assert.True(partialOffList.ExitSearch);
+        Assert.True(partialOffList.LayerChanged);
+        Assert.Equal(2, partialOffList.TargetLayerIndex);
+        Assert.Null(partialOffList.TargetType);
+
+        // Auto-layer search with AlwaysListAllAssets: off-list host still forces ReloadList & ExitSearch (not SelectInCurrentList)
+        AssetSelectionTarget autoOffListAllAssets = AssetListController.ResolveHostSelectionTarget(
+            [offListTrigLayer1],
+            clearIfEmpty: true,
+            dontChangeType: false,
+            alwaysListAllAssets: true,
+            currentSelectedType: null,
+            autoLayers: true,
+            currentLayerIndex: -1,
+            archiveIds.Contains,
+            id => layers[id],
+            isSearchActive: true,
+            currentlyListedIds: listedSearchIds);
+        Assert.Equal(AssetSelectionAction.ReloadList, autoOffListAllAssets.Action);
+        Assert.False(autoOffListAllAssets.PreserveSearchState);
+        Assert.True(autoOffListAllAssets.ExitSearch);
+        Assert.False(autoOffListAllAssets.LayerChanged);
+        Assert.Equal(-1, autoOffListAllAssets.TargetLayerIndex);
+        Assert.Null(autoOffListAllAssets.TargetType);
+
+        // Auto-layer search with dontChangeType: off-list host forces ReloadList & ExitSearch while preserving currentSelectedType
+        AssetSelectionTarget autoOffListDontChangeType = AssetListController.ResolveHostSelectionTarget(
+            [offListTrigLayer1],
+            clearIfEmpty: true,
+            dontChangeType: true,
+            alwaysListAllAssets: false,
+            currentSelectedType: AssetType.Marker,
+            autoLayers: true,
+            currentLayerIndex: -1,
+            archiveIds.Contains,
+            id => layers[id],
+            isSearchActive: true,
+            currentlyListedIds: listedSearchIds);
+        Assert.Equal(AssetSelectionAction.ReloadList, autoOffListDontChangeType.Action);
+        Assert.False(autoOffListDontChangeType.PreserveSearchState);
+        Assert.True(autoOffListDontChangeType.ExitSearch);
+        Assert.Equal((AssetKind)AssetType.Marker, autoOffListDontChangeType.TargetType);
+
+        // Empty selection during active search preserves search state
+        AssetSelectionTarget clearDuringSearch = AssetListController.ResolveHostSelectionTarget(
+            [],
+            clearIfEmpty: true,
+            dontChangeType: false,
+            alwaysListAllAssets: false,
+            currentSelectedType: null,
+            autoLayers: false,
+            currentLayerIndex: -1,
+            archiveIds.Contains,
+            id => layers[id],
+            isSearchActive: true,
+            currentlyListedIds: listedSearchIds);
+        Assert.Equal(AssetSelectionAction.ClearSelection, clearDuringSearch.Action);
+        Assert.True(clearDuringSearch.PreserveSearchState);
+        Assert.False(clearDuringSearch.ExitSearch);
+
+        AssetSelectionTarget noOpDuringSearch = AssetListController.ResolveHostSelectionTarget(
+            [],
+            clearIfEmpty: false,
+            dontChangeType: false,
+            alwaysListAllAssets: false,
+            currentSelectedType: null,
+            autoLayers: false,
+            currentLayerIndex: -1,
+            archiveIds.Contains,
+            id => layers[id],
+            isSearchActive: true,
+            currentlyListedIds: listedSearchIds);
+        Assert.Equal(AssetSelectionAction.NoOp, noOpDuringSearch.Action);
+        Assert.True(noOpDuringSearch.PreserveSearchState);
+        Assert.False(noOpDuringSearch.ExitSearch);
+    }
+
+    [Fact]
+    public void ResolveTypeSelection_RestoresLayerAndPreservesOrFallsBackAssetTypeOnSearchExit()
+    {
+        var controller = new AssetListController();
+        AssetKind trigger = AssetType.Trigger;
+        AssetKind marker = AssetType.Marker;
+        AssetKind timer = AssetType.Timer;
+
+        var typesByLayer = new Dictionary<int, AssetKind[]>
+        {
+            [0] = [marker],
+            [1] = [timer],
+            [2] = [trigger, marker],
+        };
+
+        // Inactive search: pass through selected type with no search exit or layer restoration
+        AssetTypeSelectionPlan inactive = controller.ResolveTypeSelection(
+            selectedType: trigger,
+            autoLayers: false,
+            currentLayerIndex: 2,
+            layerCount: 3,
+            firstActiveLayerIndex: 0,
+            layer => typesByLayer[layer]);
+        Assert.False(inactive.ExitSearch);
+        Assert.False(inactive.RestoreLayer);
+        Assert.False(inactive.RefreshAssetTypes);
+        Assert.Equal(2, inactive.TargetLayerIndex);
+        Assert.Equal(trigger, inactive.TargetType);
+
+        // Manual-layer active search (currentLayerIndex == -1): restores pre-search layer 2 and preserves Trigger
+        controller.BeginSearch("spawn", currentLayerIndex: 2, autoLayers: false);
+        AssetTypeSelectionPlan manualRestorePreserved = controller.ResolveTypeSelection(
+            selectedType: trigger,
+            autoLayers: false,
+            currentLayerIndex: -1,
+            layerCount: 3,
+            firstActiveLayerIndex: 0,
+            layer => typesByLayer[layer]);
+        Assert.False(controller.IsSearchActive);
+        Assert.Equal(-1, controller.PreSearchLayerIndex);
+        Assert.True(manualRestorePreserved.ExitSearch);
+        Assert.True(manualRestorePreserved.RestoreLayer);
+        Assert.True(manualRestorePreserved.RefreshAssetTypes);
+        Assert.Equal(2, manualRestorePreserved.TargetLayerIndex);
+        Assert.Equal(trigger, manualRestorePreserved.TargetType);
+
+        // Pre-search layer removed during search -> falls back to layer 0 where Trigger is absent -> TargetType falls back to null (All)
+        controller.BeginSearch("spawn", currentLayerIndex: 2, autoLayers: false);
+        AssetTypeSelectionPlan manualFallbackTypeMissing = controller.ResolveTypeSelection(
+            selectedType: trigger,
+            autoLayers: false,
+            currentLayerIndex: -1,
+            layerCount: 2,
+            firstActiveLayerIndex: 0,
+            layer => typesByLayer[layer]);
+        Assert.False(controller.IsSearchActive);
+        Assert.True(manualFallbackTypeMissing.ExitSearch);
+        Assert.True(manualFallbackTypeMissing.RestoreLayer);
+        Assert.True(manualFallbackTypeMissing.RefreshAssetTypes);
+        Assert.Equal(0, manualFallbackTypeMissing.TargetLayerIndex);
+        Assert.Null(manualFallbackTypeMissing.TargetType);
+
+        // All layers removed during search -> no layer restored, TargetType becomes null
+        controller.BeginSearch("spawn", currentLayerIndex: 1, autoLayers: false);
+        AssetTypeSelectionPlan manualNoLayers = controller.ResolveTypeSelection(
+            selectedType: timer,
+            autoLayers: false,
+            currentLayerIndex: -1,
+            layerCount: 0,
+            firstActiveLayerIndex: -1,
+            layer => typesByLayer[layer]);
+        Assert.False(controller.IsSearchActive);
+        Assert.True(manualNoLayers.ExitSearch);
+        Assert.False(manualNoLayers.RestoreLayer);
+        Assert.True(manualNoLayers.RefreshAssetTypes);
+        Assert.Equal(-1, manualNoLayers.TargetLayerIndex);
+        Assert.Null(manualNoLayers.TargetType);
+
+        // Manual-layer active search where layer remained selected (e.g. 0-result search) -> exits search without layer restore
+        controller.BeginSearch("no_match", currentLayerIndex: 1, autoLayers: false);
+        AssetTypeSelectionPlan manualLayerAlreadySelected = controller.ResolveTypeSelection(
+            selectedType: timer,
+            autoLayers: false,
+            currentLayerIndex: 1,
+            layerCount: 3,
+            firstActiveLayerIndex: 0,
+            layer => typesByLayer[layer]);
+        Assert.False(controller.IsSearchActive);
+        Assert.True(manualLayerAlreadySelected.ExitSearch);
+        Assert.False(manualLayerAlreadySelected.RestoreLayer);
+        Assert.False(manualLayerAlreadySelected.RefreshAssetTypes);
+        Assert.Equal(1, manualLayerAlreadySelected.TargetLayerIndex);
+        Assert.Equal(timer, manualLayerAlreadySelected.TargetType);
+
+        // Auto-layer active search -> exits search, no layer restoration, preserves selected type
+        controller.BeginSearch("spawn", currentLayerIndex: -1, autoLayers: true);
+        AssetTypeSelectionPlan autoExit = controller.ResolveTypeSelection(
+            selectedType: marker,
+            autoLayers: true,
+            currentLayerIndex: -1,
+            layerCount: 0,
+            firstActiveLayerIndex: -1);
+        Assert.False(controller.IsSearchActive);
+        Assert.True(autoExit.ExitSearch);
+        Assert.False(autoExit.RestoreLayer);
+        Assert.False(autoExit.RefreshAssetTypes);
+        Assert.Equal(-1, autoExit.TargetLayerIndex);
+        Assert.Equal(marker, autoExit.TargetType);
+    }
 }

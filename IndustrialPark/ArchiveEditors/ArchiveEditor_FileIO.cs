@@ -470,7 +470,7 @@ public partial class ArchiveEditor
             {
                 refreshCoordinator.ClearPending();
                 autocompleteTracker.Clear();
-                isSearchFilterActive = false;
+                ResetSearchFilterState();
                 if (!IsDisposed && !Disposing && textBoxFindAsset != null && !textBoxFindAsset.IsDisposed)
                     textBoxFindAsset.AutoCompleteCustomSource.Clear();
                 ClearHostPropertySubscriptions(hostPropertySubscriptions);
@@ -551,16 +551,7 @@ public partial class ArchiveEditor
                 curSelectedType = null;
             },
             ClearSelection = () => selectionManager.UnselectAll(),
-            ClearSearchState = () =>
-            {
-                assetListController.SwitchLayerManually(-1);
-                isSearchFilterActive = false;
-                if (textBoxFindAsset != null && !textBoxFindAsset.IsDisposed)
-                {
-                    textBoxFindAsset.Text = string.Empty;
-                    textBoxFindAsset.BackColor = defaultColor;
-                }
-            },
+            ClearSearchState = () => ResetSearchFilterState(),
             SetSelectionCountStatus = label => toolStripStatusLabelSelectionCount.Text = label,
             DisableMenuItems = SetMenuItemsEnabled,
             MetadataReset = CreateMetadataResetContext()

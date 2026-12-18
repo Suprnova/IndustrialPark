@@ -164,7 +164,9 @@ public partial class ArchiveEditor
             archive.AutoLayers,
             SelectedLayerIndex,
             archive.ContainsAsset,
-            archive.GetLayerFromAssetID);
+            archive.GetLayerFromAssetID,
+            isSearchActive: assetListController.IsSearchActive,
+            currentlyListedIds: new ListedAssetIdSet(listViewItemsByAssetId));
 
         if (target.Action == AssetSelectionAction.ClearSelection)
         {
@@ -178,32 +180,27 @@ public partial class ArchiveEditor
         if (target.Action == AssetSelectionAction.NoOp)
             return;
 
-        bool prevChanging = programIsChangingStuff;
-        programIsChangingStuff = true;
-        try
+        using var _ = BeginUiMutation();
+        if (target.Action == AssetSelectionAction.SelectInCurrentList)
         {
-            if (target.Action == AssetSelectionAction.SelectInCurrentList)
-            {
-                SelectListedHosts(hostList, addMissingAssets: true);
-                return;
-            }
-
-            if (target.LayerChanged)
-            {
-                comboBoxLayers.SelectedIndex = target.TargetLayerIndex;
-                ShowSelectedLayerType();
-                PopulateAssetTypeComboBox(false);
-            }
-
-            comboBoxAssetTypes.SelectedItem = comboBoxAssetTypes.Items.Cast<AssetTypeContainer>().FirstOrDefault(atc => atc.assetType == target.TargetType);
-
-            PopulateAssetList(target.TargetType, null, true, hostList);
-            SetMenuItemsEnabled();
+            SelectListedHosts(hostList, addMissingAssets: !target.PreserveSearchState);
+            return;
         }
-        finally
+
+        if (target.ExitSearch)
+            ResetSearchFilterState(target.TargetLayerIndex);
+
+        if (target.LayerChanged)
         {
-            programIsChangingStuff = prevChanging;
+            comboBoxLayers.SelectedIndex = target.TargetLayerIndex;
+            ShowSelectedLayerType();
+            PopulateAssetTypeComboBox(false);
         }
+
+        comboBoxAssetTypes.SelectedItem = comboBoxAssetTypes.Items.Cast<AssetTypeContainer>().FirstOrDefault(atc => atc.assetType == target.TargetType);
+
+        PopulateAssetList(target.TargetType, null, true, hostList);
+        SetMenuItemsEnabled();
     }
 
     /// <summary>
