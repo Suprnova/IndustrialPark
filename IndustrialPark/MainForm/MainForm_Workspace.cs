@@ -233,59 +233,90 @@ public partial class MainForm
         toolStripStatusLabelNumSelected.Text = $"{Program.ArchiveManager.GetNumberOfSelectedAssets()} selected";
     }
 
-    private bool autoShowDropDowns = true;
-
     private void ShowDropDowns()
     {
-        UpdateToolbarVisibilityButtons();
-
-        if (autoShowDropDowns)
-            UiThreadMarshaler.PostDeferred(this, () =>
-            {
-                displayToolStripMenuItem.ShowDropDown();
-                assetTypesToolStripMenuItem.ShowDropDown();
-            });
+        UiThreadMarshaler.PostDeferred(this, () =>
+        {
+            displayToolStripMenuItem.ShowDropDown();
+            assetTypesToolStripMenuItem.ShowDropDown();
+        });
     }
 
     public void SetupAssetVisibilityButtons()
     {
-        var itemsToDispose = new List<ToolStripItem>();
-        foreach (ToolStripItem item in assetTypesToolStripMenuItem.DropDownItems)
-        {
-            if (item != enableAllToolStripMenuItem &&
-                item != disableAllToolStripMenuItem &&
-                item != toolStripSeparatorAssetTypes)
-                itemsToDispose.Add(item);
-        }
-
-        assetTypesToolStripMenuItem.DropDownItems.Clear();
-        foreach (var item in itemsToDispose)
-            item.Dispose();
-
-        assetTypesToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] {
-            enableAllToolStripMenuItem,
-            disableAllToolStripMenuItem,
-            toolStripSeparatorAssetTypes
-        });
-
         var assetTypes = new HashSet<AssetKind>();
         foreach (var session in archiveSessionsProvider().Where(s => s.HasArchive))
             foreach (var assetType in session.AssetTypes)
                 assetTypes.Add(assetType);
 
-        assetViewToolStripMenuItems = GetAssetViewToolStripMenuItems(assetTypes);
-        assetTypesToolStripMenuItem.DropDownItems.AddRange(assetViewToolStripMenuItems);
+        var entries = MainFormWorkspaceCoordinator.BuildVisibilityMenuEntries(assetTypes, visibilityRegistry);
+        var currentEntries = assetViewToolStripMenuItems == null
+            ? null
+            : Array.ConvertAll(assetViewToolStripMenuItems, item => new AssetVisibilityMenuEntry(
+                (AssetKind)item.Tag,
+                item.Text,
+                item.Checked));
+
+        var diff = MainFormWorkspaceCoordinator.DiffVisibilityMenuEntries(currentEntries, entries);
+        if (diff == AssetVisibilityMenuDiffKind.Unchanged)
+            return;
+
+        if (diff == AssetVisibilityMenuDiffKind.UpdateVisibilityOnly)
+        {
+            for (int i = 0; i < entries.Count; i++)
+            {
+                bool isVisible = entries[i].IsVisible;
+                var item = assetViewToolStripMenuItems[i];
+                if (item.Checked != isVisible)
+                    item.Checked = isVisible;
+                CheckState expectedState = isVisible ? CheckState.Checked : CheckState.Unchecked;
+                if (item.CheckState != expectedState)
+                    item.CheckState = expectedState;
+            }
+            return;
+        }
+
+        assetTypesToolStripMenuItem.DropDown.SuspendLayout();
+        try
+        {
+            var itemsToDispose = new List<ToolStripItem>();
+            foreach (ToolStripItem item in assetTypesToolStripMenuItem.DropDownItems)
+            {
+                if (item != enableAllToolStripMenuItem &&
+                    item != disableAllToolStripMenuItem &&
+                    item != toolStripSeparatorAssetTypes)
+                    itemsToDispose.Add(item);
+            }
+
+            assetTypesToolStripMenuItem.DropDownItems.Clear();
+            foreach (var item in itemsToDispose)
+                item.Dispose();
+
+            assetTypesToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] {
+                enableAllToolStripMenuItem,
+                disableAllToolStripMenuItem,
+                toolStripSeparatorAssetTypes
+            });
+
+            assetViewToolStripMenuItems = CreateAssetViewToolStripMenuItems(entries);
+            if (assetViewToolStripMenuItems.Length > 0)
+                assetTypesToolStripMenuItem.DropDownItems.AddRange(assetViewToolStripMenuItems);
+        }
+        finally
+        {
+            assetTypesToolStripMenuItem.DropDown.ResumeLayout();
+        }
     }
 
     private ToolStripMenuItem[] assetViewToolStripMenuItems;
 
-    private ToolStripMenuItem[] GetAssetViewToolStripMenuItems(IEnumerable<AssetKind> assetTypes)
+    private ToolStripMenuItem[] CreateAssetViewToolStripMenuItems(IReadOnlyList<AssetVisibilityMenuEntry> entries)
     {
-        var entries = MainFormWorkspaceCoordinator.BuildVisibilityMenuEntries(assetTypes, visibilityRegistry);
-        var items = new List<ToolStripMenuItem>(entries.Count);
+        var items = new ToolStripMenuItem[entries.Count];
 
-        foreach (var entry in entries)
+        for (int i = 0; i < entries.Count; i++)
         {
+            var entry = entries[i];
             ToolStripMenuItem item = new ToolStripMenuItem(entry.Label)
             {
                 Checked = entry.IsVisible,
@@ -296,12 +327,46 @@ public partial class MainForm
             {
                 item.Checked = !item.Checked;
                 visibilityRegistry.SetVisible(entry.Kind, item.Checked);
+                SyncAssetVisibilityMenuCheckStates();
+                UpdateToolbarVisibilityButtons();
                 ShowDropDowns();
             };
-            items.Add(item);
+            items[i] = item;
         }
 
-        return items.ToArray();
+        return items;
+    }
+
+    private void SyncAssetVisibilityMenuCheckStates()
+    {
+        if (assetViewToolStripMenuItems == null)
+            return;
+
+        for (int i = 0; i < assetViewToolStripMenuItems.Length; i++)
+        {
+            var item = assetViewToolStripMenuItems[i];
+            bool isVisible = visibilityRegistry.IsVisible((AssetKind)item.Tag);
+            if (item.Checked != isVisible)
+                item.Checked = isVisible;
+            CheckState expectedState = isVisible ? CheckState.Checked : CheckState.Unchecked;
+            if (item.CheckState != expectedState)
+                item.CheckState = expectedState;
+        }
+    }
+
+    private void ApplyBatchedAssetVisibilityUpdate(BulkAssetVisibilityAction action)
+    {
+        var displayedKinds = assetViewToolStripMenuItems == null
+            ? Array.Empty<AssetKind>()
+            : Array.ConvertAll(assetViewToolStripMenuItems, item => (AssetKind)item.Tag);
+
+        MainFormWorkspaceCoordinator.ApplyBulkVisibilityUpdate(
+            action,
+            displayedKinds,
+            visibilityRegistry,
+            SyncAssetVisibilityMenuCheckStates,
+            UpdateToolbarVisibilityButtons,
+            ShowDropDowns);
     }
 
     private void SetAllAssetTypesVisible()
@@ -312,19 +377,9 @@ public partial class MainForm
 
     private void SetUiAssetsVisibility(bool value)
     {
-        autoShowDropDowns = false;
-
-        visibilityRegistry.SetVisible(AssetType.UI, value);
-        visibilityRegistry.SetVisible(AssetType.UIFont, value);
-
-        var clickThis = new AssetKind[] { AssetType.UI, AssetType.UIFont };
-        if (assetViewToolStripMenuItems != null)
-            foreach (var item in assetViewToolStripMenuItems)
-                if (clickThis.Contains((AssetKind)item.Tag))
-                    item.Checked = visibilityRegistry.IsVisible((AssetKind)item.Tag);
-                else if (item.Checked == value)
-                    item.PerformClick();
-        autoShowDropDowns = true;
+        ApplyBatchedAssetVisibilityUpdate(value
+            ? BulkAssetVisibilityAction.EnableUiMode
+            : BulkAssetVisibilityAction.DisableUiMode);
     }
 
     private void SetViewAspect(float aspect)
@@ -471,13 +526,6 @@ public partial class MainForm
     {
         bool unhid = Program.ArchiveManager.UnhideAllAssets();
         if (!unhid)
-        {
-            autoShowDropDowns = false;
-            if (assetViewToolStripMenuItems != null)
-                foreach (var item in assetViewToolStripMenuItems)
-                    if (!item.Checked)
-                        item.PerformClick();
-            autoShowDropDowns = true;
-        }
+            ApplyBatchedAssetVisibilityUpdate(BulkAssetVisibilityAction.UnhideAll);
     }
 }

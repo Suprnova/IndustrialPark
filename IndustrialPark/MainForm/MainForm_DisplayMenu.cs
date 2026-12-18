@@ -39,24 +39,12 @@ public partial class MainForm
 
     private void enableAllToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        autoShowDropDowns = false;
-        if (assetViewToolStripMenuItems != null)
-            foreach (var item in assetViewToolStripMenuItems)
-                if (!item.Checked)
-                    item.PerformClick();
-        autoShowDropDowns = true;
-        ShowDropDowns();
+        ApplyBatchedAssetVisibilityUpdate(BulkAssetVisibilityAction.EnableAll);
     }
 
     private void disableAllToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        autoShowDropDowns = false;
-        if (assetViewToolStripMenuItems != null)
-            foreach (var item in assetViewToolStripMenuItems)
-                if (item.Checked)
-                    item.PerformClick();
-        autoShowDropDowns = true;
-        ShowDropDowns();
+        ApplyBatchedAssetVisibilityUpdate(BulkAssetVisibilityAction.DisableAll);
     }
 
     private void viewConfigToolStripMenuItem_Click(object sender, EventArgs e)
