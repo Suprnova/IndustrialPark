@@ -324,8 +324,16 @@ namespace IndustrialPark.ArchiveEditors
             throw new ArgumentException("Unable to create new item of type.");
         }
 
-        public static object WrapItemIfNeeded(object item, bool isGenericAssetData) =>
-            isGenericAssetData && item != null ? DynamicTypeDescriptor.Create(item) : item;
+        public static object WrapItemIfNeeded(object item, bool isGenericAssetData)
+        {
+            if (item != null)
+            {
+                AssetMetadataRegistration.EnsureRegistered();
+                AssetMetadataRegistration.EnsureProviderRegisteredForEvilHopType(item.GetType());
+            }
+
+            return isGenericAssetData && item != null ? DynamicTypeDescriptor.Create(item) : item;
+        }
 
         public static object UnwrapItemIfNeeded(object item) =>
             item is DynamicTypeDescriptor descriptor ? descriptor.Component : item;

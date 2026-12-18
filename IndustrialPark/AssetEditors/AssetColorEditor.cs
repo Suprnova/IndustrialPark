@@ -1,4 +1,5 @@
-﻿using System;
+using EvilHop.Primitives;
+using System;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Design;
@@ -7,9 +8,24 @@ using System.Windows.Forms.Design;
 
 namespace IndustrialPark.Assets.Colors;
 
+internal interface IColorDialogService
+{
+    (DialogResult Result, Color Color) PickColor(Color initialColor);
+}
+
 public class AssetColorEditor : UITypeEditor
 {
     private static ColorDialog ColorDialog;
+    private readonly Func<Color, (DialogResult Result, Color Color)> colorPicker;
+
+    public AssetColorEditor()
+    {
+    }
+
+    internal AssetColorEditor(Func<Color, (DialogResult Result, Color Color)> colorPicker)
+    {
+        this.colorPicker = colorPicker;
+    }
 
     public static (DialogResult Result, Color Color) GetColorFromDialog()
     {
@@ -50,6 +66,47 @@ public class AssetColorEditor : UITypeEditor
         return GetColorFromDialog(Color.FromArgb(color.GetARGB()));
     }
 
+    public static (DialogResult Result, Color Color) GetColorFromDialog(Rgba color)
+    {
+        return GetColorFromDialog(RgbaToDrawingColor(color));
+    }
+
+    internal static Color RgbaToDrawingColor(Rgba color)
+    {
+        static byte ToByte(float channel)
+        {
+            float clamped = float.IsNaN(channel) ? 0f : Math.Clamp(channel, 0f, 1f);
+            return (byte)Math.Round(clamped * 255f, MidpointRounding.AwayFromZero);
+        }
+
+        return Color.FromArgb(
+            ToByte(color.A),
+            ToByte(color.R),
+            ToByte(color.G),
+            ToByte(color.B));
+    }
+
+    internal static Rgba ApplyDialogColorToRgba(Rgba existing, Color picked) =>
+        new(picked.R / 255f, picked.G / 255f, picked.B / 255f, existing.A);
+
+    internal static bool TryResolveSwatchColor(object value, out Color swatchColor)
+    {
+        if (value is AssetColor assetColor)
+        {
+            swatchColor = Color.FromArgb(assetColor.GetARGB());
+            return true;
+        }
+
+        if (value is Rgba rgba)
+        {
+            swatchColor = RgbaToDrawingColor(rgba);
+            return true;
+        }
+
+        swatchColor = default;
+        return false;
+    }
+
     private IWindowsFormsEditorService service;
 
     public override UITypeEditorEditStyle GetEditStyle(ITypeDescriptorContext context)
@@ -62,13 +119,25 @@ public class AssetColorEditor : UITypeEditor
         if (provider != null)
             service = (IWindowsFormsEditorService)provider.GetService(typeof(IWindowsFormsEditorService));
 
-        if (service != null)
+        var dialogService = provider?.GetService(typeof(IColorDialogService)) as IColorDialogService;
+        Func<Color, (DialogResult Result, Color Color)> picker =
+            colorPicker ?? (dialogService != null ? dialogService.PickColor : null);
+
+        if (service != null || picker != null)
         {
+            picker ??= GetColorFromDialog;
+
             if (value is AssetColor color)
             {
-                var result = GetColorFromDialog(color);
+                var result = picker(Color.FromArgb(color.GetARGB()));
                 if (result.Result == DialogResult.OK)
                     value = new AssetColor(result.Color.ToArgb());
+            }
+            else if (value is Rgba rgba)
+            {
+                var result = picker(RgbaToDrawingColor(rgba));
+                if (result.Result == DialogResult.OK)
+                    value = ApplyDialogColorToRgba(rgba, result.Color);
             }
         }
 
@@ -82,11 +151,13 @@ public class AssetColorEditor : UITypeEditor
 
     public override void PaintValue(PaintValueEventArgs e)
     {
-        if (e.Value is AssetColor)
+        if (e?.Graphics == null)
+            return;
+
+        if (TryResolveSwatchColor(e.Value, out Color swatchColor))
         {
-            var b = new SolidBrush(Color.FromArgb(((AssetColor)e.Value).GetARGB()));
+            using var b = new SolidBrush(swatchColor);
             e.Graphics.FillRectangle(b, e.Bounds);
-            b.Dispose();
         }
     }
 }

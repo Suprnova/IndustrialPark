@@ -35,6 +35,8 @@ namespace IndustrialPark.ArchiveEditors
 
             this.game = game;
             this.type = type;
+            AssetMetadataRegistration.EnsureRegistered();
+            AssetMetadataRegistration.EnsureProviderRegisteredForEvilHopType(type);
             isGenericAssetData = typeof(GenericAssetDataContainer).IsAssignableFrom(type);
 
             if (options != null)

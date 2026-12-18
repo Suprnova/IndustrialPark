@@ -1,10 +1,13 @@
 using IndustrialPark.Assets;
 using IndustrialPark.Assets.Colors;
 using System;
+using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Drawing.Design;
+using System.Globalization;
 using System.Threading;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilBaseAsset = EvilHop.Assets.BaseAsset;
@@ -127,8 +130,71 @@ internal readonly struct AttributeFilterKey : IEquatable<AttributeFilterKey>
     public override int GetHashCode() => hashCode;
 }
 
+public sealed class EvilHopExpandableObjectConverter : ExpandableObjectConverter
+{
+    public override bool GetPropertiesSupported(ITypeDescriptorContext context) => true;
+
+    public override PropertyDescriptorCollection GetProperties(ITypeDescriptorContext context, object value, Attribute[] attributes)
+    {
+        if (value == null)
+            return PropertyDescriptorCollection.Empty;
+
+        AssetMetadataRegistration.EnsureProviderRegisteredForEvilHopType(value.GetType());
+        return TypeDescriptor.GetProperties(value, attributes);
+    }
+
+    public override bool GetCreateInstanceSupported(ITypeDescriptorContext context)
+    {
+        Type targetType = GetTargetType(context);
+        return targetType != null && targetType.IsValueType;
+    }
+
+    public override object CreateInstance(ITypeDescriptorContext context, IDictionary propertyValues)
+    {
+        ArgumentNullException.ThrowIfNull(propertyValues);
+
+        Type targetType = GetTargetType(context);
+        if (targetType == null || !targetType.IsValueType)
+            return base.CreateInstance(context, propertyValues);
+
+        AssetMetadataRegistration.EnsureProviderRegisteredForEvilHopType(targetType);
+        object instance = Activator.CreateInstance(targetType);
+        PropertyDescriptorCollection props = TypeDescriptor.GetProperties(targetType);
+        foreach (DictionaryEntry entry in propertyValues)
+        {
+            if (entry.Key is string propName)
+            {
+                PropertyDescriptor prop = props[propName];
+                if (prop != null && !prop.IsReadOnly)
+                    prop.SetValue(instance, entry.Value);
+            }
+        }
+
+        return instance;
+    }
+
+    public override object ConvertTo(ITypeDescriptorContext context, CultureInfo culture, object value, Type destinationType)
+    {
+        if (destinationType == typeof(string) && value == null)
+            return "(null)";
+
+        return base.ConvertTo(context, culture, value, destinationType);
+    }
+
+    private static Type GetTargetType(ITypeDescriptorContext context)
+    {
+        Type propType = context?.PropertyDescriptor?.PropertyType;
+        return propType != null ? (Nullable.GetUnderlyingType(propType) ?? propType) : null;
+    }
+}
+
 public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
 {
+    private static readonly TypeMetadataOverride ConventionEvilHopTypeOverride = new()
+    {
+        TypeConverterType = typeof(EvilHopExpandableObjectConverter)
+    };
+
     private readonly AssetMetadataRegistry registry;
     private ProviderCache cache;
 
@@ -304,6 +370,41 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
         return true;
     }
 
+    internal static bool IsConventionExpandableEvilHopType(Type type)
+    {
+        if (type == null)
+            return false;
+
+        Type unwrapped = Nullable.GetUnderlyingType(type) ?? type;
+
+        if (unwrapped.IsPrimitive || unwrapped.IsEnum || unwrapped == typeof(string))
+            return false;
+
+        if (unwrapped == typeof(EvilHop.Assets.Layer))
+            return false;
+
+        if (unwrapped.IsInterface || unwrapped.IsArray)
+            return false;
+
+        if (typeof(IEnumerable).IsAssignableFrom(unwrapped) || typeof(IList).IsAssignableFrom(unwrapped))
+            return false;
+
+        if (unwrapped.IsGenericType)
+        {
+            Type genericDef = unwrapped.GetGenericTypeDefinition();
+            if (genericDef == typeof(ImmutableArray<>) ||
+                genericDef == typeof(ReadOnlyMemory<>) ||
+                genericDef == typeof(Memory<>))
+            {
+                return false;
+            }
+        }
+
+        string ns = unwrapped.Namespace;
+        return ns != null &&
+            (ns.Equals("EvilHop", StringComparison.Ordinal) || ns.StartsWith("EvilHop.", StringComparison.Ordinal));
+    }
+
     private PropertyDescriptor[] BuildUnfilteredProperties(ICustomTypeDescriptor baseDescriptor, Type targetType)
     {
         PropertyDescriptorCollection baseProps = baseDescriptor.GetProperties();
@@ -314,6 +415,15 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
             PropertyDescriptor prop = baseProps[i];
             bool hasPropOverride = registry.TryGetPropertyOverride(targetType, prop.Name, out var propOverride);
             bool hasPropTypeOverride = registry.TryGetTypeOverride(prop.PropertyType, out var propTypeOverride);
+
+            if (!hasPropTypeOverride &&
+                propOverride?.TypeConverterType == null &&
+                propOverride?.EditorType == null &&
+                IsConventionExpandableEvilHopType(prop.PropertyType))
+            {
+                propTypeOverride = ConventionEvilHopTypeOverride;
+                hasPropTypeOverride = true;
+            }
 
             result[i] = (hasPropOverride || hasPropTypeOverride)
                 ? new MetadataOverlayPropertyDescriptor(prop, propOverride, propTypeOverride, this)
