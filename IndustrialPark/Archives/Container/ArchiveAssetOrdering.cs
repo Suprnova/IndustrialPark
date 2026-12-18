@@ -20,7 +20,7 @@ internal static class ArchiveAssetOrdering
         FullyManipulable = 0x0D
     }
 
-    public static int GetCompareValue(AssetRecord record, GameVersion game)
+    public static int GetCompareValue(AssetRecord record, GameVersion game, AssetHost host = null)
     {
         var kind = record.AssetKind;
 
@@ -63,7 +63,7 @@ internal static class ArchiveAssetOrdering
             AssetType.Pendulum => 206,
             AssetType.SoundFX => 210,
             AssetType.SoundEffect => 215,
-            AssetType.Platform => GetPlatformCompareValue(record.Data, game),
+            AssetType.Platform => GetPlatformCompareValue(record.Data, game, host),
             EvilHopExtensions.AssetTypeTrack => 298,
             AssetType.SimpleObject => 299,
             AssetType.Button => 300,
@@ -131,8 +131,11 @@ internal static class ArchiveAssetOrdering
         };
     }
 
-    private static int GetPlatformCompareValue(byte[] data, GameVersion game)
+    private static int GetPlatformCompareValue(byte[] data, GameVersion game, AssetHost host = null)
     {
+        if (host?.EvilHopAsset is EvilHop.Assets.PlatformAsset evilPlat)
+            return GetPlatformCompareValue((PlatType)(byte)evilPlat.Physical.PlatformType);
+
         if (data == null)
             return 0;
 
@@ -140,18 +143,20 @@ internal static class ArchiveAssetOrdering
         if (data.Length <= offset)
             return 0;
 
-        return (PlatType)data[offset] switch
-        {
-            PlatType.ExtendRetract or PlatType.Orbit or PlatType.Spline or PlatType.MovePoint or PlatType.FullyManipulable => 150,
-            PlatType.ConveyorBelt => 220,
-            PlatType.BreakawayPlatform => 230,
-            PlatType.Springboard => 240,
-            PlatType.TeeterTotter => 250,
-            PlatType.Mechanism => 260,
-            PlatType.Paddle => 270,
-            _ => 0
-        };
+        return GetPlatformCompareValue((PlatType)data[offset]);
     }
+
+    private static int GetPlatformCompareValue(PlatType platType) => platType switch
+    {
+        PlatType.ExtendRetract or PlatType.Orbit or PlatType.Spline or PlatType.MovePoint or PlatType.FullyManipulable => 150,
+        PlatType.ConveyorBelt => 220,
+        PlatType.BreakawayPlatform => 230,
+        PlatType.Springboard => 240,
+        PlatType.TeeterTotter => 250,
+        PlatType.Mechanism => 260,
+        PlatType.Paddle => 270,
+        _ => 0
+    };
 
     private static int GetDynamicCompareValue(DynamicKind? dynamicKind) => dynamicKind switch
     {

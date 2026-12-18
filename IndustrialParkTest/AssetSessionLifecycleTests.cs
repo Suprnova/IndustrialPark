@@ -553,4 +553,359 @@ public class AssetSessionLifecycleTests : IDisposable
             Assert.Null(randomizable.LiveAssetSession);
         }
     }
+
+    [Fact]
+    public void ArchiveSaveDisposesAndReopensLiveAssetSessionAcrossNormalLegacyAndRepeatedSaves()
+    {
+        var archive = new Archive(
+            Platform.PlayStation2,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false);
+
+        try
+        {
+            int layer = archive.AddLayer(LayerType.Default);
+            var evilPick = new PickupTableAsset
+            {
+                Id = new AssetId(AssetRecord.BKDRHash("session_lifecycle_pick")),
+                Name = "session_lifecycle_pick",
+                FileName = "pick.dat"
+            };
+            var host = AssetHost.FromEvilHop(evilPick, GameVersion.BFBB, Platform.PlayStation2, flags: AssetFlags.SourceFile);
+            archive.AddNewAssetHost(host, layer);
+
+            var sessionBeforeFirstSave = archive.LiveAssetSession;
+            Assert.NotNull(sessionBeforeFirstSave);
+
+            // 1. Normal save replaces live session and detaches reused host asset
+            string firstPath = Path.Combine(directory, "save1.hip");
+            archive.Save(firstPath);
+            var sessionAfterFirstSave = archive.LiveAssetSession;
+            Assert.NotNull(sessionAfterFirstSave);
+            Assert.NotSame(sessionBeforeFirstSave, sessionAfterFirstSave);
+            Assert.Null(evilPick.Layer);
+
+            // 2. LegacySave = true replaces live session and omits HIPB
+            archive.LegacySave = true;
+            string legacyPath = Path.Combine(directory, "save2_legacy.hip");
+            archive.Save(legacyPath);
+            var sessionAfterLegacySave = archive.LiveAssetSession;
+            Assert.NotNull(sessionAfterLegacySave);
+            Assert.NotSame(sessionAfterFirstSave, sessionAfterLegacySave);
+            Assert.DoesNotContain("HIPB", System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(legacyPath)));
+            Assert.Null(evilPick.Layer);
+
+            // 3. Repeated normal save replaces live session again
+            archive.LegacySave = false;
+            string thirdPath = Path.Combine(directory, "save3_repeat.hip");
+            archive.Save(thirdPath);
+            var sessionAfterThirdSave = archive.LiveAssetSession;
+            Assert.NotNull(sessionAfterThirdSave);
+            Assert.NotSame(sessionAfterLegacySave, sessionAfterThirdSave);
+            Assert.Null(evilPick.Layer);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void EvilHopContainerAdapterSaveCleansUpLiveSessionAndHostAssetsWhenSaveFails()
+    {
+        var adapter = new EvilHopContainerAdapter();
+        var serializer = Serializer.Create(GameVersion.BFBB, Platform.PlayStation2);
+        var evilArchive = EvilHop.Archive.Create(serializer);
+        var liveSession = evilArchive.OpenAssets(Platform.PlayStation2);
+        liveSession.CreateLayer(LayerType.Default);
+
+        var evilPick = new PickupTableAsset
+        {
+            Id = new AssetId(AssetRecord.BKDRHash("commit_fail_pick")),
+            Name = "commit_fail_pick",
+            FileName = "pick.dat"
+        };
+        const int originalChecksum = 0x12345678;
+        evilPick.Physical.Checksum = unchecked((uint)originalChecksum);
+        var host = AssetHost.FromEvilHop(evilPick, GameVersion.BFBB, Platform.PlayStation2, flags: AssetFlags.SourceFile);
+
+        // Second record with invalid CustomAssetTypeCode throws InvalidDataException inside Save's try block after evilPick is attached
+        var badRecord = new AssetRecord
+        {
+            AssetID = AssetRecord.BKDRHash("commit_fail_bad_fourcc"),
+            AssetKind = new AssetKind(AssetType.Text),
+            AssetName = "commit_fail_bad_fourcc",
+            CustomAssetTypeCode = "INVALID_TOO_LONG",
+            Game = GameVersion.BFBB,
+            Platform = Platform.PlayStation2,
+            Data = [1, 2, 3, 4]
+        };
+
+        var session = new ArchiveSession(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+        var layerRepo = new LayerRepository(autoLayers: false);
+        int layer = layerRepo.Add(LayerType.Default);
+        layerRepo.AddAsset(layer, host.AssetID);
+        layerRepo.AddAsset(layer, badRecord.AssetID);
+
+        var container = ArchiveService.BuildContainer(
+            session,
+            [host],
+            layerRepo,
+            evilArchive,
+            liveSession,
+            deferEvilHopSerialization: true);
+        container.Assets.Add(badRecord);
+
+        Assert.Same(liveSession, container.AssetSession);
+        Assert.Throws<InvalidDataException>(() => adapter.SaveToBytes(container));
+
+        // Even on failure, finally must detach reused host assets, restore checksum, and clear container.AssetSession
+        Assert.Null(container.AssetSession);
+        Assert.Null(evilPick.Layer);
+        Assert.Equal(unchecked((uint)originalChecksum), evilPick.Physical.Checksum);
+    }
+
+    [Fact]
+    public void DeferredEvilHopSerializationSkipsBuildContainerWriteAndPreservesPlatformOrderingLegacyAndDuplicateLhdr()
+    {
+        static AssetHost CreateEvilPlatform(string name, PlatformType platformType)
+        {
+            var plat = new PlatformAsset
+            {
+                Id = new AssetId(AssetRecord.BKDRHash(name)),
+                Name = name,
+                FileName = name + ".plat"
+            };
+            plat.Physical.PlatformType = platformType;
+            return AssetHost.FromEvilHop(plat, GameVersion.BFBB, Platform.PlayStation2, flags: AssetFlags.SourceFile);
+        }
+
+        var paddleHost = CreateEvilPlatform("plat_paddle", PlatformType.Paddle);
+        var conveyorHost = CreateEvilPlatform("plat_conveyor", PlatformType.ConveyorBelt);
+        var extendHost = CreateEvilPlatform("plat_extend", PlatformType.ExtendRetract);
+        var legacyText = new AssetTEXT("legacy_order_text") { Text = "deferred_test" };
+        byte[] expectedLegacyBytes = legacyText.Serialize(Endianness.Little);
+        var legacyHost = AssetHost.FromLegacy(legacyText, Platform.PlayStation2);
+
+        byte[] expectedPaddleBytes = paddleHost.ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2).Data;
+        byte[] expectedConveyorBytes = conveyorHost.ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2).Data;
+        byte[] expectedExtendBytes = extendHost.ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2).Data;
+
+        var session = new ArchiveSession(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+        var layerRepo = new LayerRepository(autoLayers: false);
+        int l0 = layerRepo.Add(LayerType.Default);
+        layerRepo.AddAsset(l0, paddleHost.AssetID);
+        layerRepo.AddAsset(l0, conveyorHost.AssetID);
+        layerRepo.AddAsset(l0, extendHost.AssetID);
+        layerRepo.AddAsset(l0, legacyHost.AssetID);
+
+        // 1. Default BuildContainer eagerly serializes EvilHop-backed assets
+        var eagerContainer = ArchiveService.BuildContainer(session, [paddleHost, conveyorHost, extendHost, legacyHost], layerRepo);
+        Assert.Equal(expectedPaddleBytes, eagerContainer.Assets.Single(a => a.AssetID == paddleHost.AssetID).Data);
+        Assert.Equal(expectedLegacyBytes, eagerContainer.Assets.Single(a => a.AssetID == legacyHost.AssetID).Data);
+
+        // 2. Deferred BuildContainer skips AssetCodec.Write for EvilHop-backed hosts while still serializing LegacyAsset
+        var deferredContainer = ArchiveService.BuildContainer(
+            session,
+            [paddleHost, conveyorHost, extendHost, legacyHost],
+            layerRepo,
+            deferEvilHopSerialization: true);
+
+        var deferredPaddle = deferredContainer.Assets.Single(a => a.AssetID == paddleHost.AssetID);
+        var deferredConveyor = deferredContainer.Assets.Single(a => a.AssetID == conveyorHost.AssetID);
+        var deferredExtend = deferredContainer.Assets.Single(a => a.AssetID == extendHost.AssetID);
+        var deferredLegacy = deferredContainer.Assets.Single(a => a.AssetID == legacyHost.AssetID);
+
+        Assert.Null(deferredPaddle.Data);
+        Assert.Equal(0, deferredPaddle.FileSize);
+        Assert.Null(deferredConveyor.Data);
+        Assert.Null(deferredExtend.Data);
+        Assert.Equal(expectedLegacyBytes, deferredLegacy.Data);
+
+        // ArchiveAssetOrdering.GetCompareValue reads EvilHop PlatformType from host without record.Data
+        Assert.Equal(270, ArchiveAssetOrdering.GetCompareValue(deferredPaddle, GameVersion.BFBB, paddleHost));
+        Assert.Equal(220, ArchiveAssetOrdering.GetCompareValue(deferredConveyor, GameVersion.BFBB, conveyorHost));
+        Assert.Equal(150, ArchiveAssetOrdering.GetCompareValue(deferredExtend, GameVersion.BFBB, extendHost));
+
+        // 3. End-to-end Archive.Save sorts platforms correctly and round-trips exact bytes
+        var archive = new Archive(
+            Platform.PlayStation2,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false);
+
+        try
+        {
+            int archiveLayer = archive.AddLayer(LayerType.Default);
+            archive.AddNewAssetHost(paddleHost, archiveLayer);
+            archive.AddNewAssetHost(conveyorHost, archiveLayer);
+            archive.AddNewAssetHost(extendHost, archiveLayer);
+            archive.AddNewAsset(legacyText, archiveLayer);
+
+            string path = Path.Combine(directory, "deferred_platform_order.hip");
+            archive.Save(path);
+
+            var reloaded = ArchiveContainerAdapter.Default.Load(path);
+            Assert.Equal(
+                [legacyText.assetID, extendHost.AssetID, conveyorHost.AssetID, paddleHost.AssetID],
+                reloaded.Layers[0].AssetIds.ToArray());
+
+            Assert.Equal(expectedPaddleBytes, reloaded.Assets.Single(a => a.AssetID == paddleHost.AssetID).Data);
+            Assert.Equal(expectedConveyorBytes, reloaded.Assets.Single(a => a.AssetID == conveyorHost.AssetID).Data);
+            Assert.Equal(expectedExtendBytes, reloaded.Assets.Single(a => a.AssetID == extendHost.AssetID).Data);
+            Assert.Equal(expectedLegacyBytes, reloaded.Assets.Single(a => a.AssetID == legacyText.assetID).Data);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+
+        // 4. Duplicate LHDR listings with deferred EvilHop serialization restore both layer references and exact bytes
+        var dupLayers = new LayerRepository(autoLayers: false);
+        int dl0 = dupLayers.Add(LayerType.Default);
+        int dl1 = dupLayers.Add(LayerType.Default);
+        dupLayers.AddAsset(dl0, extendHost.AssetID);
+        dupLayers.AddAsset(dl1, extendHost.AssetID);
+
+        var dupContainer = ArchiveService.BuildContainer(session, [extendHost], dupLayers, deferEvilHopSerialization: true);
+        Assert.Null(Assert.Single(dupContainer.Assets).Data);
+
+        var adapter = new EvilHopContainerAdapter();
+        byte[] dupBytes = adapter.SaveToBytes(dupContainer);
+        using var dupStream = new MemoryStream(dupBytes);
+        var reloadedDup = adapter.Load(dupStream);
+
+        Assert.Equal(2, reloadedDup.Layers.Count);
+        Assert.Equal([extendHost.AssetID], reloadedDup.Layers[0].AssetIds.ToArray());
+        Assert.Equal([extendHost.AssetID], reloadedDup.Layers[1].AssetIds.ToArray());
+        Assert.Equal(expectedExtendBytes, Assert.Single(reloadedDup.Assets).Data);
+    }
+
+    [Fact]
+    public void DeferredEvilHopFallbackSerializesAliasedHostWithoutCorruptingPrimaryAsset()
+    {
+        var sharedPick = new PickupTableAsset
+        {
+            Id = new AssetId(AssetRecord.BKDRHash("aliased_primary")),
+            Name = "aliased_primary",
+            FileName = "shared.dat"
+        };
+        sharedPick.Entries.Add(new PickupTableAsset.Entry
+        {
+            PickupHash = 0xAABBCCDDu,
+            Flags = 1,
+            ModelId = new AssetId(0x11223344u)
+        });
+
+        var primaryHost = AssetHost.FromEvilHop(sharedPick, GameVersion.BFBB, Platform.PlayStation2, flags: AssetFlags.SourceFile);
+        byte[] expectedBytes = primaryHost.ToAssetRecord(GameVersion.BFBB, Platform.PlayStation2).Data;
+
+        // Second distinct AssetHost referencing the same EvilHop.Assets.Asset instance with a distinct AssetID/Name
+        // (via a separate legacy backing identity) so SyncSessionLayersAndAssets hits the deferred else-branch fallback.
+        var secondaryLegacy = new AssetTEXT("aliased_secondary");
+        var ctor = typeof(AssetHost).GetConstructors(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Single();
+        var aliasedHost = (AssetHost)ctor.Invoke([
+            secondaryLegacy.assetID,
+            "aliased_secondary",
+            "shared.dat",
+            new AssetKind(AssetType.PickupTable),
+            AssetFlags.SourceFile,
+            0,
+            GameVersion.BFBB,
+            Platform.PlayStation2,
+            0,
+            null,
+            sharedPick,
+            secondaryLegacy,
+            null,
+            null
+        ]);
+
+        var session = new ArchiveSession(Platform.PlayStation2, GameVersion.BFBB, new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc), "test");
+        var layerRepo = new LayerRepository(autoLayers: false);
+        int l0 = layerRepo.Add(LayerType.Default);
+        layerRepo.AddAsset(l0, primaryHost.AssetID);
+        layerRepo.AddAsset(l0, aliasedHost.AssetID);
+
+        var container = ArchiveService.BuildContainer(session, [primaryHost, aliasedHost], layerRepo, deferEvilHopSerialization: true);
+        Assert.All(container.Assets, a => Assert.Null(a.Data));
+
+        var adapter = new EvilHopContainerAdapter();
+        byte[] bytes = adapter.SaveToBytes(container);
+        using var ms = new MemoryStream(bytes);
+        var reloaded = adapter.Load(ms);
+
+        var loadedPrimary = Assert.Single(reloaded.Assets, a => a.AssetID == primaryHost.AssetID);
+        var loadedSecondary = Assert.Single(reloaded.Assets, a => a.AssetID == aliasedHost.AssetID);
+
+        Assert.NotEqual(loadedPrimary.AssetID, loadedSecondary.AssetID);
+        Assert.Equal("aliased_primary", loadedPrimary.AssetName);
+        Assert.Equal("aliased_secondary", loadedSecondary.AssetName);
+        Assert.Equal(expectedBytes, loadedPrimary.Data);
+        Assert.Equal(expectedBytes, loadedSecondary.Data);
+    }
+
+    [Fact]
+    public void AutoLayersSetterUpdatesPropertyBeforeRaisingAutoLayersChanged()
+    {
+        var serializer = Serializer.Create(GameVersion.BFBB, Platform.PlayStation2);
+        var evilArchive = EvilHop.Archive.Create(serializer);
+        (evilArchive, var hipb) = EvilHopContainerAdapter.EnsureHipbRoot(evilArchive, new ArchiveHipbMetadata());
+        var liveSession = evilArchive.OpenAssets(Platform.PlayStation2);
+
+        var repo = new LayerRepository(autoLayers: false);
+        repo.AttachSession(liveSession, hipb);
+
+        var observed = new List<(bool EventArg, bool PropertyValue, bool SessionIsNull)>();
+        repo.AutoLayersChanged += newValue => observed.Add((newValue, repo.AutoLayers, repo.AssetSession == null));
+
+        // Transition false -> true: property must already be true and session disposed inside handler
+        repo.AutoLayers = true;
+        Assert.True(repo.AutoLayers);
+        Assert.Null(repo.AssetSession);
+        Assert.Single(observed);
+        Assert.Equal((true, true, true), observed[0]);
+
+        // Setting true -> true again does not re-raise AutoLayersChanged
+        repo.AutoLayers = true;
+        Assert.Single(observed);
+
+        // Transition true -> false: property must already be false inside handler
+        repo.AutoLayers = false;
+        Assert.False(repo.AutoLayers);
+        Assert.Equal(2, observed.Count);
+        Assert.Equal((false, false, true), observed[1]);
+
+        // Also verify Archive's synchronous AutoLayersChanged handler reopens LiveAssetSession while AutoLayers is already false
+        var archive = new Archive(
+            Platform.PlayStation2,
+            GameVersion.BFBB,
+            new DateTime(2003, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+            "test",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false);
+
+        try
+        {
+            archive.Transformer.SetAutoLayers(true);
+            Assert.True(archive.AutoLayers);
+            Assert.Null(archive.LiveAssetSession);
+
+            archive.Transformer.SetAutoLayers(false);
+            Assert.False(archive.AutoLayers);
+            Assert.NotNull(archive.LiveAssetSession);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
 }

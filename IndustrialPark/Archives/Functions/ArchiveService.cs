@@ -52,7 +52,8 @@ public static class ArchiveService
         IEnumerable<AssetHost> hosts,
         LayerRepository layerManager,
         EvilHop.Archive evilHopArchive = null,
-        EvilHop.Assets.AssetSession assetSession = null)
+        EvilHop.Assets.AssetSession assetSession = null,
+        bool deferEvilHopSerialization = false)
     {
         var hostList = hosts as IList<AssetHost> ?? hosts.ToList();
         var assetRecords = new List<AssetRecord>(hostList.Count);
@@ -70,7 +71,8 @@ public static class ArchiveService
                 EvilHopSoundInfoAdapter.NormalizeEntryOrder(evilSndi, session.Game, session.Platform);
             }
 
-            assetRecords.Add(host.ToAssetRecord(session.Game, session.Platform));
+            bool includePayload = !(deferEvilHopSerialization && host.IsEvilHopBacked);
+            assetRecords.Add(host.ToAssetRecord(session.Game, session.Platform, includePayload: includePayload));
         }
 
         var layers = layerManager.AutoLayers

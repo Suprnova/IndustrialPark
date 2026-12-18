@@ -26,8 +26,10 @@ public class LayerRepository
                 DisposeSession();
 
             if (field != value)
+            {
+                field = value;
                 AutoLayersChanged?.Invoke(value);
-            field = value;
+            }
         }
     }
 
@@ -58,12 +60,6 @@ public class LayerRepository
         DisposeSession();
         assetSession = session;
         hipbBlock = hipb;
-    }
-
-    internal void DetachSession()
-    {
-        assetSession = null;
-        hipbBlock = null;
     }
 
     internal void DisposeSession()

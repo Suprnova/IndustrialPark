@@ -191,7 +191,10 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             bool isSRAM = layer.Type == LayerType.SRAM;
 
             var sorted = layer.AssetIds
-                .OrderBy(u => ArchiveAssetOrdering.GetCompareValue(assetDictionary[u], gameVersion))
+                .OrderBy(u => ArchiveAssetOrdering.GetCompareValue(
+                    assetDictionary[u],
+                    gameVersion,
+                    hostById != null && hostById.TryGetValue(u, out var host) ? host : null))
                 .ToList();
 
             if (platform == Platform.PlayStation2 && isSRAM)
@@ -243,12 +246,13 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             ?? throw new InvalidDataException("Archive is missing a PACK block.");
         ApplyPackageMetadata(evilArchive.Serializer, packageBlock, container.Package ?? new ArchivePackageMetadata(), gameVersion);
 
+        var resolvedPlatform = platform ?? saveProfile.Platform ?? Platform.PlayStation2;
         var reusedHostAssets = new List<(EvilHop.Assets.Asset Asset, uint OriginalChecksum)>();
         bool layersRecreated;
         bool hasDuplicateListings;
         try
         {
-            (layersRecreated, hasDuplicateListings) = SyncSessionLayersAndAssets(assetSession, container.Layers, assetDictionary, hostById, reusedHostAssets);
+            (layersRecreated, hasDuplicateListings) = SyncSessionLayersAndAssets(assetSession, container.Layers, assetDictionary, hostById, reusedHostAssets, gameVersion, resolvedPlatform);
             assetSession.Commit();
         }
         finally
@@ -261,8 +265,8 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
             if (usingLiveSession)
                 container.AssetSession = null;
-            else
-                assetSession.Dispose();
+
+            assetSession.Dispose();
         }
 
         var hipbBlock = evilArchive.Roots.OfType<HIPB>().FirstOrDefault();
@@ -888,7 +892,9 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         List<ArchiveLayerEntry> layers,
         Dictionary<uint, AssetRecord> assetDictionary,
         Dictionary<uint, AssetHost> hostById,
-        List<(EvilHop.Assets.Asset Asset, uint OriginalChecksum)> reusedHostAssets)
+        List<(EvilHop.Assets.Asset Asset, uint OriginalChecksum)> reusedHostAssets,
+        GameVersion gameVersion,
+        Platform resolvedPlatform)
     {
         // Reconcile layer count and types if needed.
         bool layersMatch = assetSession.Layers.Count == layers.Count;
@@ -944,9 +950,10 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                 }
 
                 EvilHop.Assets.Asset evilAsset = null;
+                AssetHost host = null;
+                bool hasHost = hostById != null && hostById.TryGetValue(assetId, out host);
 
-                if (hostById != null &&
-                    hostById.TryGetValue(assetId, out var host) &&
+                if (hasHost &&
                     host.IsEvilHopBacked &&
                     host.EvilHopAsset != null &&
                     usedEvilAssets.Add(host.EvilHopAsset))
@@ -965,6 +972,31 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                 else
                 {
                     var record = assetDictionary[assetId];
+                    byte[] payload = record.Data;
+                    if (payload == null && hasHost && host.IsEvilHopBacked && host.EvilHopAsset != null)
+                    {
+                        var backingAsset = host.EvilHopAsset;
+                        var prevId = backingAsset.Id;
+                        var prevName = backingAsset.Name;
+                        var prevFileName = backingAsset.FileName;
+                        var prevFlags = backingAsset.Physical.Flags;
+                        var prevChecksum = backingAsset.Physical.Checksum;
+                        var prevAlignment = backingAsset.Physical.Alignment;
+                        try
+                        {
+                            payload = host.ToAssetRecord(gameVersion, resolvedPlatform).Data;
+                        }
+                        finally
+                        {
+                            backingAsset.Id = prevId;
+                            backingAsset.Name = prevName;
+                            backingAsset.FileName = prevFileName;
+                            backingAsset.Physical.Flags = prevFlags;
+                            backingAsset.Physical.Checksum = prevChecksum;
+                            backingAsset.Physical.Alignment = prevAlignment;
+                        }
+                    }
+
                     var evilType = (AssetType)EncodeFourCC(record.GetAssetTypeCode());
                     var emptyAsset = new EmptyAsset(evilType)
                     {
@@ -975,7 +1007,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                     emptyAsset.Physical.Flags = record.Flags;
                     emptyAsset.Physical.Checksum = unchecked((uint)record.Checksum);
                     emptyAsset.Physical.Alignment = record.Alignment;
-                    emptyAsset.SetUnparsedTail(record.Data ?? []);
+                    emptyAsset.SetUnparsedTail(payload ?? []);
                     evilAsset = emptyAsset;
                 }
 
