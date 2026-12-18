@@ -32,7 +32,7 @@ namespace IndustrialPark.Randomizer
         /// <summary>
         /// Resolves an <see cref="AssetHost"/> for an asset in this archive, returning repository-owned
         /// EvilHop-backed hosts directly and otherwise preferring <see cref="EvilHop.Assets.Asset"/> via
-        /// <see cref="AssetCodec"/> whenever EvilHop 0.8.0 provides non-Untyped support.
+        /// <see cref="AssetCodec"/> whenever <see cref="EvilHopStoragePolicy.ShouldPromoteToEvilHop(AssetHost, GameVersion)"/> allows it.
         /// </summary>
         public AssetHost GetAssetHost(uint assetId)
         {
@@ -96,25 +96,8 @@ namespace IndustrialPark.Randomizer
             if (host.IsEvilHopBacked || host.LegacyAsset == null)
                 return host;
 
-            if (host.AssetKind.IsJspInfo)
+            if (!EvilHopStoragePolicy.ShouldPromoteToEvilHop(host, Game))
                 return host;
-
-            if (host.AssetKind.IsDynamic)
-            {
-                if (host.AssetKind.DynamicKind is not { } dynamicKind)
-                    return host;
-
-                if (host.LegacyAsset is AssetDYNA dyna &&
-                    AssetSupport.Of(dynamicKind, Game, dyna.Version) == SupportState.Untyped)
-                {
-                    return host;
-                }
-            }
-            else if (host.AssetType.IsKnownAssetType() &&
-                     AssetSupport.Of(host.AssetType, Game) == SupportState.Untyped)
-            {
-                return host;
-            }
 
             var preferred = CreateAssetHost(host.LegacyAsset);
             return preferred.IsEvilHopBacked ? preferred : host;
@@ -143,7 +126,7 @@ namespace IndustrialPark.Randomizer
             return result;
         }
 
-        private List<AssetHost> GetHostsByType(AssetType assetType)
+        internal List<AssetHost> GetHostsByType(AssetType assetType)
         {
             var result = new List<AssetHost>();
             foreach (var existing in assetRepository.Hosts)
@@ -203,7 +186,7 @@ namespace IndustrialPark.Randomizer
             return result;
         }
 
-        private List<AssetHost> GetHostsWhere(Func<AssetHost, bool> predicate)
+        internal List<AssetHost> GetHostsWhere(Func<AssetHost, bool> predicate)
         {
             var result = new List<AssetHost>();
             foreach (var existing in assetRepository.Hosts)
