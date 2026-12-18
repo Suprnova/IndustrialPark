@@ -1,7 +1,9 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
+using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 
@@ -13,6 +15,7 @@ namespace IndustrialPark.ArchiveEditors;
 public class NameRepository
 {
     private readonly Dictionary<uint, string> nameDictionary;
+    private readonly object saveLock = new();
 
     public bool Persistent { get; set; } = true;
 
@@ -74,22 +77,68 @@ public class NameRepository
 
     public static string PathToNameRepository => Path.Combine(MainForm.PathToUserFolder, "name_repository.json");
 
-    public void Save()
+    public void Save() => Save(PathToNameRepository);
+
+    internal void Save(string path)
     {
-        var serialized = JsonConvert.SerializeObject(nameDictionary, Formatting.Indented);
-        File.WriteAllText(PathToNameRepository, serialized);
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+        Dictionary<uint, string> snapshot;
+        lock (nameDictionary)
+            snapshot = new Dictionary<uint, string>(nameDictionary);
+
+        var serialized = JsonConvert.SerializeObject(snapshot, Formatting.Indented);
+
+        lock (saveLock)
+        {
+            string directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory))
+                Directory.CreateDirectory(directory);
+
+            string tempPath = Path.Combine(
+                string.IsNullOrEmpty(directory) ? "." : directory,
+                $"{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
+
+            try
+            {
+                File.WriteAllText(tempPath, serialized);
+                File.Move(tempPath, path, overwrite: true);
+            }
+            catch
+            {
+                try
+                {
+                    if (File.Exists(tempPath))
+                        File.Delete(tempPath);
+                }
+                catch
+                {
+                }
+                throw;
+            }
+        }
     }
 
-    public void Load()
+    public void Load() => Load(PathToNameRepository);
+
+    internal void Load(string path, Action<string> logError = null)
     {
-        if (Persistent && File.Exists(PathToNameRepository))
+        if (!Persistent || string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return;
+
+        try
         {
-            var serialized = File.ReadAllText(PathToNameRepository);
+            var serialized = File.ReadAllText(path);
             var deserialized = JsonConvert.DeserializeObject<Dictionary<uint, string>>(serialized);
             if (deserialized != null)
                 lock (nameDictionary)
                     foreach (var kvp in deserialized.TakeLast(10000))
                         nameDictionary[kvp.Key] = kvp.Value;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Action<string> logger = logError ?? (static message => Trace.WriteLine(message));
+            logger($"Failed to load name repository from \"{path}\": {ex.Message}");
         }
     }
 

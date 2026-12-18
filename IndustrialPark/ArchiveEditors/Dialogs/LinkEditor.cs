@@ -225,10 +225,16 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonCopy_Click(object sender, EventArgs e)
         {
+            if (listBoxLinks.SelectedItems.Count == 0)
+                return;
+
             var selectedLinks = new List<Link>();
             foreach (var l in listBoxLinks.SelectedItems)
                 selectedLinks.Add((Link)l);
-            Clipboard.SetText(LinkEditorCoordinator.SerializeLinks(selectedLinks));
+
+            string serialized = LinkEditorCoordinator.SerializeLinks(selectedLinks);
+            if (!ArchiveEditorAsyncGuard.TrySetClipboardText(serialized, out string errorMessage))
+                MessageBox.Show("Unable to copy links: " + errorMessage);
         }
 
         private void buttonPaste_Click(object sender, EventArgs e)
@@ -381,7 +387,8 @@ namespace IndustrialPark.ArchiveEditors
 
         private void button1_Click(object sender, EventArgs e)
         {
-            using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo() { FileName = AboutBox.WikiLink + "Events", UseShellExecute = true });
+            if (!ArchiveEditorAsyncGuard.TryOpenFileWithShell(AboutBox.WikiLink + "Events", out string launchError))
+                MessageBox.Show($"Unable to open Events wiki link: {launchError}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         private void buttonTargetSelf_Click(object sender, EventArgs e)

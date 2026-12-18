@@ -2,6 +2,7 @@ using IndustrialPark.Archives;
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors
@@ -14,21 +15,27 @@ namespace IndustrialPark.ArchiveEditors
 
         private readonly GameVersion game;
         private readonly Platform platform;
+        private readonly IRawAssetFileLoader rawAssetFileLoader;
+        private readonly CancellationTokenSource loadCts = new();
         private AssetFlags preservedNonCheckboxFlags = AssetFlags.None;
         private bool programIsChangingStuff = false;
+        private bool isLoadingRawData;
+        private bool loadCtsDisposed;
+        private bool canConfirm;
         System.Drawing.Color defaultColor;
         private int normalClientHeight;
         private string originalCustomCode;
         private bool isCustomType;
 
-        public AssetHeader() : this(GameVersion.BFBB, Platform.GameCube)
+        public AssetHeader() : this(GameVersion.BFBB, Platform.GameCube, null)
         {
         }
 
-        public AssetHeader(GameVersion game, Platform platform)
+        public AssetHeader(GameVersion game, Platform platform, IRawAssetFileLoader rawAssetFileLoader = null)
         {
             this.game = game;
             this.platform = platform;
+            this.rawAssetFileLoader = rawAssetFileLoader ?? FileSystemRawAssetFileLoader.Instance;
 
             InitializeComponent();
 
@@ -44,22 +51,25 @@ namespace IndustrialPark.ArchiveEditors
                 comboBoxAssetTypes.EndUpdate();
             }
 
+            canConfirm = false;
             buttonOK.Enabled = false;
             defaultColor = textBoxAssetID.BackColor;
             InitializeCustomTypeEditor(null);
         }
 
         public AssetHeader(AssetRecord record)
-            : this(record, record?.Game ?? GameVersion.BFBB, record?.Platform ?? Platform.GameCube)
+            : this(record, record?.Game ?? GameVersion.BFBB, record?.Platform ?? Platform.GameCube, null)
         {
         }
 
-        public AssetHeader(AssetRecord record, GameVersion game, Platform platform)
+        public AssetHeader(AssetRecord record, GameVersion game, Platform platform, IRawAssetFileLoader rawAssetFileLoader = null)
         {
             this.game = game;
             this.platform = platform;
+            this.rawAssetFileLoader = rawAssetFileLoader ?? FileSystemRawAssetFileLoader.Instance;
 
             InitializeComponent();
+            canConfirm = true;
 
             programIsChangingStuff = true;
 
@@ -233,15 +243,83 @@ namespace IndustrialPark.ArchiveEditors
             }
         }
 
-        private void buttonImportRawData_Click(object sender, EventArgs e)
+        protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            using OpenFileDialog openFileDialog = new OpenFileDialog();
-            if (openFileDialog.ShowDialog() == DialogResult.OK)
+            if (!loadCtsDisposed)
+                loadCts.Cancel();
+            base.OnFormClosing(e);
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            if (!loadCtsDisposed)
             {
-                data = File.ReadAllBytes(openFileDialog.FileName);
-                textBoxAssetName.Text = Path.GetFileName(openFileDialog.FileName);
-                labelRawDataSize.Text = "Raw Data Size: " + data.Length.ToString();
-                buttonOK.Enabled = true;
+                loadCtsDisposed = true;
+                loadCts.Dispose();
+            }
+            base.OnFormClosed(e);
+        }
+
+        private void SetLoadingState(bool loading)
+        {
+            isLoadingRawData = loading;
+            buttonImportRawData.Enabled = !loading;
+            buttonOK.Enabled = !loading && canConfirm;
+            UseWaitCursor = loading;
+        }
+
+        private async void buttonImportRawData_Click(object sender, EventArgs e)
+        {
+            if (isLoadingRawData || loadCtsDisposed)
+                return;
+
+            using OpenFileDialog openFileDialog = new OpenFileDialog();
+            if (openFileDialog.ShowDialog(this) != DialogResult.OK || string.IsNullOrEmpty(openFileDialog.FileName))
+                return;
+
+            string selectedFile = openFileDialog.FileName;
+            SetLoadingState(true);
+            try
+            {
+                RawAssetFileLoadResult loadResult = await RawAssetFileLoaderHelper.LoadFilesAsync(
+                    [selectedFile],
+                    rawAssetFileLoader,
+                    loadCts.Token);
+
+                if (IsDisposed || Disposing || loadCts.IsCancellationRequested)
+                    return;
+
+                if (loadResult.LoadedFiles.Count > 0)
+                {
+                    RawAssetFileLoadEntry entry = loadResult.LoadedFiles[0];
+                    data = entry.Data;
+                    textBoxAssetName.Text = Path.GetFileName(entry.FilePath);
+                    labelRawDataSize.Text = "Raw Data Size: " + data.Length.ToString();
+                    canConfirm = true;
+                    buttonOK.Enabled = true;
+                }
+                else if (loadResult.Errors.Count > 0)
+                {
+                    RawAssetFileLoadError error = loadResult.Errors[0];
+                    MessageBox.Show(
+                        $"Unable to read \"{Path.GetFileName(error.FilePath)}\": {error.Error.Message}",
+                        "Error reading raw asset file",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed && !Disposing)
+                    MessageBox.Show($"Error reading raw asset file: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (!IsDisposed && !Disposing)
+                    SetLoadingState(false);
             }
         }
 

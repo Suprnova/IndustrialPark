@@ -163,7 +163,13 @@ public partial class ArchiveEditor
 
     private void copyAssetNamesToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        Clipboard.SetText(ArchiveEditorMenuStateCoordinator.FormatCopyAssetNames(SelectedHosts.Select(h => h.AssetName)));
+        var assetNames = SelectedHosts.Select(h => h.AssetName).ToList();
+        if (assetNames.Count == 0)
+            return;
+
+        string formatted = ArchiveEditorMenuStateCoordinator.FormatCopyAssetNames(assetNames);
+        if (!ArchiveEditorAsyncGuard.TrySetClipboardText(formatted, out string errorMessage))
+            MessageBox.Show("Unable to copy asset names: " + errorMessage);
     }
 
     public void PasteAssets()
