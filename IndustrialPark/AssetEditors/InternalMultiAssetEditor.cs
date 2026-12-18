@@ -13,28 +13,47 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
     public InternalMultiAssetEditor(Asset[] assets)
         : this((assets ?? throw new ArgumentNullException(nameof(assets)))
             .Select(a => AssetHost.FromLegacy(a, Platform.GameCube, a.alignment))
-            .ToArray())
+            .ToArray(),
+            ownerArchives: null)
     {
     }
 
     public InternalMultiAssetEditor(AssetHost[] assetHosts)
+        : this(assetHosts, ownerArchives: null)
+    {
+    }
+
+    public InternalMultiAssetEditor(AssetHost[] assetHosts, Archive ownerArchive)
+        : this(
+            assetHosts,
+            MultiAssetEditorSession.ResolveOwnerArchives(assetHosts, ownerArchive, resolveArchive: null))
+    {
+    }
+
+    public InternalMultiAssetEditor(AssetHost[] assetHosts, Archive[] ownerArchives)
     {
         InitializeComponent();
 
-        this.assetHosts = assetHosts ?? throw new ArgumentNullException(nameof(assetHosts));
+        var hosts = assetHosts ?? throw new ArgumentNullException(nameof(assetHosts));
+        var resolvedArchives = ownerArchives ?? MultiAssetEditorSession.ResolveOwnerArchives(
+            hosts,
+            explicitArchive: null,
+            host => Program.ArchiveManager?.ArchiveEditorContainingAsset(host)?.archive);
+
+        session = new MultiAssetEditorSession(hosts, resolvedArchives, RefreshPropertyGrid);
 
         if (propertyGridAsset is AssetReferencePropertyGrid refGrid)
         {
-            refGrid.LinkContextProvider = CreateLinkContextProvider(this.assetHosts);
+            refGrid.LinkContextProvider = CreateLinkContextProvider(session.AssetHosts);
             refGrid.PropertyChangeNotifier = CreatePropertyChangeNotifierForGrid();
         }
 
-        propertyGridAsset.SelectedObjects = CreateDescriptors(this.assetHosts);
+        propertyGridAsset.SelectedObjects = CreateDescriptors(session.AssetHosts);
 
         // Using PropertyGrid with multiple objects is broken with "Categorized" sorting after switching to .NET 10
         propertyGridAsset.PropertySort = PropertySort.CategorizedAlphabetical;
 
-        labelAssetName.Text = FormatTitleLabel(this.assetHosts);
+        labelAssetName.Text = FormatTitleLabel(session.AssetHosts);
 
         InternalEditor.SelectFirstProperty(propertyGridAsset.SelectedGridItem);
     }
@@ -60,6 +79,13 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
         return replaced;
     }
 
+    internal static bool ReplaceMatchingHosts(
+        AssetHost[] hosts,
+        Archive[] ownerArchives,
+        Archive targetArchive,
+        AssetHost newHost) =>
+        MultiAssetEditorSession.ReplaceMatchingHosts(hosts, ownerArchives, targetArchive, newHost);
+
     internal static object[] CreateDescriptors(AssetHost[] hosts) =>
         (hosts ?? Array.Empty<AssetHost>())
             .Select(h => DynamicTypeDescriptor.Create((object)h.EvilHopAsset ?? h.LegacyAsset))
@@ -68,13 +94,21 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
     internal static string FormatTitleLabel(AssetHost[] hosts) =>
         string.Join(" | ", (hosts ?? Array.Empty<AssetHost>()).Select(h => h.AssetName));
 
-    private readonly AssetHost[] assetHosts;
-    public AssetHost[] AssetHosts => assetHosts;
-    public uint[] AssetIDs => assetHosts.Select(a => a.AssetID).ToArray();
+    private readonly MultiAssetEditorSession session;
+    public AssetHost[] AssetHosts => session.AssetHosts;
+    public uint[] AssetIDs => session.AssetHosts.Where(a => a != null).Select(a => a.AssetID).ToArray();
 
-    public bool TryRebindAsset(AssetHost newHost)
+    public bool ContainsAsset(Asset asset) => session.ContainsAsset(asset);
+    public bool ContainsHost(AssetHost host) => session.ContainsHost(host);
+
+    public bool TryRebindAsset(AssetHost newHost) =>
+        TryRebindAsset(
+            newHost != null ? Program.ArchiveManager?.ArchiveEditorContainingAsset(newHost)?.archive : null,
+            newHost);
+
+    public bool TryRebindAsset(Archive archive, AssetHost newHost)
     {
-        if (!ReplaceMatchingHosts(assetHosts, newHost))
+        if (!session.TryRebind(archive, newHost))
             return false;
 
         if (IsDisposed || Disposing)
@@ -82,12 +116,12 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
 
         if (propertyGridAsset is AssetReferencePropertyGrid refGrid)
         {
-            refGrid.LinkContextProvider = CreateLinkContextProvider(assetHosts);
+            refGrid.LinkContextProvider = CreateLinkContextProvider(session.AssetHosts);
             refGrid.PropertyChangeNotifier = CreatePropertyChangeNotifierForGrid();
         }
 
-        propertyGridAsset.SelectedObjects = CreateDescriptors(assetHosts);
-        labelAssetName.Text = FormatTitleLabel(assetHosts);
+        propertyGridAsset.SelectedObjects = CreateDescriptors(session.AssetHosts);
+        labelAssetName.Text = FormatTitleLabel(session.AssetHosts);
         RefreshPropertyGrid();
         return true;
     }
@@ -150,43 +184,67 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
         }
     }
 
+    private ArchiveEditor ResolveArchiveEditorForSlotHost(AssetHost host)
+    {
+        var archiveManager = Program.ArchiveManager;
+        if (archiveManager == null || host == null)
+            return null;
+
+        if (session.TryGetOwnerArchive(host, out var ownerArchive))
+        {
+            var matched = archiveManager.ArchiveEditors.FirstOrDefault(ae => ReferenceEquals(ae.archive, ownerArchive));
+            if (matched != null)
+                return matched;
+        }
+
+        return archiveManager.ArchiveEditorContainingAsset(host);
+    }
+
     private IAssetPropertyChangeNotifier CreatePropertyChangeNotifierForGrid() =>
         CreatePropertyChangeNotifier(
-            assetHosts,
-            host => Program.ArchiveManager?.ArchiveEditorContainingAsset(host),
+            session.AssetHosts,
+            ResolveArchiveEditorForSlotHost,
             ae => ae.BeginTransactionScope(),
             () => Program.MainForm?.gizmoManager?.InvalidatePlacementCache(),
             () =>
             {
                 if (!IsDisposed && !Disposing && propertyGridAsset != null && !propertyGridAsset.IsDisposed && !propertyGridAsset.Disposing)
                     propertyGridAsset.Refresh();
-            });
+            },
+            session.SuppressNotifications);
 
     internal static IAssetPropertyChangeNotifier CreatePropertyChangeNotifier<TArchive>(
         IEnumerable<AssetHost> hosts,
         Func<AssetHost, TArchive> resolveArchive,
         Func<TArchive, IDisposable> beginTransactionScope,
         Action invalidatePlacementCache = null,
-        Action refreshGrid = null)
+        Action refreshGrid = null,
+        Func<IDisposable> suppressSelfRefresh = null)
         where TArchive : class =>
         new MultiAssetPropertyChangeNotifier<TArchive>(
             hosts,
             resolveArchive,
             beginTransactionScope,
             invalidatePlacementCache,
-            refreshGrid);
+            refreshGrid,
+            suppressSelfRefresh);
 
     private sealed class MultiAssetPropertyChangeNotifier<TArchive>(
         IEnumerable<AssetHost> hosts,
         Func<AssetHost, TArchive> resolveArchive,
         Func<TArchive, IDisposable> beginTransactionScope,
         Action invalidatePlacementCache,
-        Action refreshGrid) : IAssetPropertyChangeNotifier
+        Action refreshGrid,
+        Func<IDisposable> suppressSelfRefresh) : IAssetPropertyChangeNotifier
         where TArchive : class
     {
         public void NotifyPropertyChanged()
         {
-            NotifyAssetsChanged(hosts, resolveArchive, beginTransactionScope);
+            using (suppressSelfRefresh?.Invoke())
+            {
+                NotifyAssetsChanged(hosts, resolveArchive, beginTransactionScope);
+            }
+
             invalidatePlacementCache?.Invoke();
             refreshGrid?.Invoke();
         }
@@ -194,13 +252,33 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
 
     private void propertyGridAsset_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
     {
-        NotifyAssetsChanged(
-            assetHosts,
-            host => Program.ArchiveManager?.ArchiveEditorContainingAsset(host),
-            ae => ae.BeginTransactionScope());
+        using (session.SuppressNotifications())
+        {
+            NotifyAssetsChanged(
+                session.AssetHosts,
+                ResolveArchiveEditorForSlotHost,
+                ae => ae.BeginTransactionScope());
+        }
 
         Program.MainForm?.gizmoManager?.InvalidatePlacementCache();
         propertyGridAsset.Refresh();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        base.OnFormClosing(e);
+        if (!e.Cancel)
+            session?.DetachAll();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            session?.DetachAll();
+            components?.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     public void RefreshPropertyGrid()
