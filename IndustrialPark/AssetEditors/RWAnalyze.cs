@@ -1,4 +1,4 @@
-﻿using RenderWareFile;
+using RenderWareFile;
 using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors
@@ -7,11 +7,25 @@ namespace IndustrialPark.ArchiveEditors
     {
         private RWSection[] data;
 
+        internal RWSection[] Data => data;
+
         public RWAnalyze(RWSection[] data)
         {
             InitializeComponent();
+            SetData(data);
+        }
+
+        public void SetData(RWSection[] data)
+        {
+            if (IsDisposed || Disposing)
+                return;
+
             this.data = data;
-            propertyGridData.SelectedObject = this.data;
+            if (propertyGridData != null && !propertyGridData.IsDisposed && !propertyGridData.Disposing)
+            {
+                propertyGridData.SelectedObject = this.data;
+                propertyGridData.Refresh();
+            }
         }
     }
 }

@@ -1,3 +1,4 @@
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 using System.Windows.Forms;
@@ -39,6 +40,9 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonCreatePipeInfo_Click(object sender, EventArgs e)
         {
+            if (archiveEditor?.archive == null)
+                return;
+
             using (archiveEditor.BeginTransactionScope())
             using (SuppressTableSync(AssetType.PipeInfoTable))
             {
@@ -48,6 +52,9 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonDeletePipeInfo_Click(object sender, EventArgs e)
         {
+            if (archiveEditor?.archive == null)
+                return;
+
             using (archiveEditor.BeginTransactionScope())
             using (SuppressTableSync(AssetType.PipeInfoTable))
             {
@@ -88,12 +95,15 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonCreateLevelOfDetail_Click(object sender, EventArgs e)
         {
+            if (archiveEditor?.archive is not Archive archive)
+                return;
+
             using (archiveEditor.BeginTransactionScope())
             using (SuppressTableSync(AssetType.LODTable))
             {
                 ApplyLodtViewState(lodtController.ToggleCreateOrRemove(GetAssetID(), () =>
                 {
-                    var entry = new EntryLODT(archiveEditor.archive.Game)
+                    var entry = new EntryLODT(archive.Game)
                     {
                         BaseModel = GetAssetID()
                     };
@@ -128,6 +138,9 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonCreateCollision_Click(object sender, EventArgs e)
         {
+            if (archiveEditor?.archive == null)
+                return;
+
             using (archiveEditor.BeginTransactionScope())
             using (SuppressTableSync(AssetType.CollisionTable))
             {
@@ -167,6 +180,9 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonCreateShadow_Click(object sender, EventArgs e)
         {
+            if (archiveEditor?.archive == null)
+                return;
+
             using (archiveEditor.BeginTransactionScope())
             using (SuppressTableSync(AssetType.SimpleShadowTable))
             {

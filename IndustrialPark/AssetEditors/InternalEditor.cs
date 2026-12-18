@@ -5,6 +5,7 @@ using IndustrialPark.Gizmos;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors;
@@ -17,6 +18,9 @@ public abstract class InternalEditor : OwnerFocusForm
     protected readonly ArchiveEditor archiveEditor;
     protected AssetHost assetHost;
     protected Asset asset;
+    private long assetGeneration;
+
+    public long AssetGeneration => Volatile.Read(ref assetGeneration);
 
     public bool IsDocked = false;
     public bool CanBeDocked => CanDockAssetEditor(assetHost);
@@ -83,12 +87,21 @@ public abstract class InternalEditor : OwnerFocusForm
     public uint GetAssetID() => assetHost.AssetID;
     public bool IsForArchive(Archive archive) => ReferenceEquals(archiveEditor?.archive, archive);
 
+    protected internal bool IsAssetCurrent(long capturedGeneration, AssetHost expectedHost) =>
+        !Lifecycle.IsClosed &&
+        !IsDisposed &&
+        !Disposing &&
+        AssetGeneration == capturedGeneration &&
+        ReferenceEquals(assetHost, expectedHost);
+
     public virtual void SetAsset(AssetHost newHost)
     {
         ArgumentNullException.ThrowIfNull(newHost);
         if (assetHost.AssetID != newHost.AssetID || assetHost.AssetType != newHost.AssetType)
             throw new ArgumentException("Cannot change the asset identity or type of an InternalEditor.");
 
+        Interlocked.Increment(ref assetGeneration);
+        Lifecycle.CancelActiveOperations();
         UnsubscribeAssetChanged();
         assetHost = newHost;
         asset = newHost.LegacyAsset;

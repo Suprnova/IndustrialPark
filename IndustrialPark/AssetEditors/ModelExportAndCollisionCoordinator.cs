@@ -145,7 +145,8 @@ namespace IndustrialPark.ArchiveEditors
             Func<Task<byte[]>> acquireModelAsync,
             Action<byte[]> applyModel,
             Action<Exception> onError = null,
-            Func<bool> isDisposed = null)
+            Func<bool> isDisposed = null,
+            Func<bool> canApply = null)
         {
             ArgumentNullException.ThrowIfNull(isBusy);
             ArgumentNullException.ThrowIfNull(setBusy);
@@ -158,7 +159,9 @@ namespace IndustrialPark.ArchiveEditors
             setBusy(true);
             try
             {
-                if (await acquireModelAsync() is byte[] newModel && !(isDisposed?.Invoke() ?? false))
+                if (await acquireModelAsync() is byte[] newModel &&
+                    !(isDisposed?.Invoke() ?? false) &&
+                    (canApply?.Invoke() ?? true))
                 {
                     applyModel(newModel);
                     return true;
@@ -172,7 +175,7 @@ namespace IndustrialPark.ArchiveEditors
             }
             catch (Exception ex)
             {
-                if (!(isDisposed?.Invoke() ?? false))
+                if (!(isDisposed?.Invoke() ?? false) && (canApply?.Invoke() ?? true))
                     onError?.Invoke(ex);
                 return false;
             }

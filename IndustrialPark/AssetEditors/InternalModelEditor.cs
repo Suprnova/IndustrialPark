@@ -44,7 +44,8 @@ namespace IndustrialPark.ArchiveEditors
                 operationRunner,
                 isExternalBusy: () => modelImportInProgress));
             Lifecycle.Track(operationRunner);
-            Func<TableAssetManager> getTableManager = () => archiveEditor.archive.TableManager;
+            Lifecycle.OnConfirmedClose(CloseRwAnalyze);
+            Func<TableAssetManager> getTableManager = () => archiveEditor?.archive?.TableManager;
             piptController = new ModelPiptTableController(new TableManagerPiptAccess(getTableManager));
             lodtController = new SingleEntryTableController<EntryLODT>(new TableManagerLodtAccess(getTableManager));
             collController = new ModelCollTableController(new TableManagerCollAccess(getTableManager));
@@ -72,7 +73,7 @@ namespace IndustrialPark.ArchiveEditors
                 checkBoxUseTemplates.Enabled = false;
             }
 
-            buttonExport.Enabled = ModelExportAndCollisionCoordinator.CanExportModel(asset.IsNativeData, archive.archive.Platform);
+            buttonExport.Enabled = ModelExportAndCollisionCoordinator.CanExportModel(asset.IsNativeData, archiveEditor?.archive?.Platform ?? assetHost.Platform);
         }
 
         internal static PropertyGridRefreshAction EvaluateRefreshAction(
@@ -187,7 +188,8 @@ namespace IndustrialPark.ArchiveEditors
                 SetupShdwBox();
                 SetupCollButton();
             }
-            buttonExport.Enabled = ModelExportAndCollisionCoordinator.CanExportModel(asset.IsNativeData, archiveEditor.archive.Platform);
+            buttonExport.Enabled = ModelExportAndCollisionCoordinator.CanExportModel(asset.IsNativeData, archiveEditor?.archive?.Platform ?? assetHost.Platform);
+            RefreshRwAnalyzeIfOpen();
         }
 
         internal static readonly object[] CachedAtomicFlags = Enum.GetValues(typeof(AtomicFlags)).Cast<object>().ToArray();
@@ -273,6 +275,8 @@ namespace IndustrialPark.ArchiveEditors
             cb.SelectedItem = a;
             cb.SelectedIndexChanged += (object sender, EventArgs e) =>
             {
+                if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+                    return;
                 if (cb.SelectedItem is not AtomicFlags selectedFlag)
                     return;
                 var flags = asset.AtomicFlags;
@@ -280,6 +284,7 @@ namespace IndustrialPark.ArchiveEditors
                     return;
                 flags[index] = selectedFlag;
                 asset.AtomicFlags = flags;
+                RefreshRwAnalyzeIfOpen();
                 asset.InvokePropertyChanged(true);
             };
             return cb;
@@ -294,6 +299,7 @@ namespace IndustrialPark.ArchiveEditors
             if (color.HasValue)
             {
                 asset.ApplyVertexColors(ModelExportAndCollisionCoordinator.CreateVertexColorTransform(color.Value, operation));
+                RefreshRwAnalyzeIfOpen();
                 asset.InvokePropertyChanged(true);
             }
         }
@@ -308,6 +314,7 @@ namespace IndustrialPark.ArchiveEditors
             {
                 var radians = ModelExportAndCollisionCoordinator.DegreesToRadians(factor.Value);
                 asset.ApplyRotation(radians.X, radians.Y, radians.Z);
+                RefreshRwAnalyzeIfOpen();
                 asset.InvokePropertyChanged(true);
             }
         }
@@ -321,14 +328,21 @@ namespace IndustrialPark.ArchiveEditors
             if (factor.HasValue)
             {
                 asset.ApplyScale(factor.Value);
+                RefreshRwAnalyzeIfOpen();
                 asset.InvokePropertyChanged(true);
             }
         }
 
         private async void buttonImport_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed)
+            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive is not Archive importArchive)
                 return;
+
+            long generation = AssetGeneration;
+            AssetHost expectedHost = assetHost;
+            GameVersion game = importArchive.Game;
+            Platform platform = importArchive.Platform;
+            AssetType assetType = asset.assetType;
 
             await ModelExportAndCollisionCoordinator.RunGuardedModelImportAsync(
                 isBusy: () => progressCoordinator.IsRunning,
@@ -338,7 +352,7 @@ namespace IndustrialPark.ArchiveEditors
                     if (!Lifecycle.IsClosed && !IsDisposed)
                         Enabled = !busy;
                 },
-                acquireModelAsync: () => ImportModel.GetSingleModelAsync(archiveEditor.archive.Game, archiveEditor.archive.Platform, asset.assetType, this),
+                acquireModelAsync: () => ImportModel.GetSingleModelAsync(game, platform, assetType, this),
                 applyModel: newModel =>
                 {
                     asset.Data = newModel;
@@ -346,9 +360,11 @@ namespace IndustrialPark.ArchiveEditors
                     SetupTexturesBox();
                     RefreshAtomicsBoxIfOpen();
                     SetupCollButton();
+                    RefreshRwAnalyzeIfOpen();
                 },
                 onError: ex => MessageBox.Show($"Unable to import model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
-                isDisposed: () => Lifecycle.IsClosed || IsDisposed);
+                isDisposed: () => Lifecycle.IsClosed || IsDisposed,
+                canApply: () => IsAssetCurrent(generation, expectedHost));
         }
 
         private async void buttonExport_Click(object sender, EventArgs e)
@@ -418,10 +434,14 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonMaterialEditor_Click(object sender, EventArgs e)
         {
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+                return;
+
             var materials = MaterialEffectEditor.GetMaterials(asset.Materials);
             if (materials != null)
             {
                 asset.Materials = materials;
+                RefreshRwAnalyzeIfOpen();
                 asset.InvokePropertyChanged(true);
                 SetupTexturesBox();
             }
@@ -431,7 +451,7 @@ namespace IndustrialPark.ArchiveEditors
         {
             if (checkBoxUseTemplates.Checked)
             {
-                Program.EditorManager.ClearModelTemplateFocus(this);
+                Program.EditorManager?.ClearModelTemplateFocus(this);
                 AssetFactoryService.TemplateModelAssetID = GetAssetID();
             }
             else if (AssetFactoryService.TemplateModelAssetID == GetAssetID())
@@ -461,6 +481,8 @@ namespace IndustrialPark.ArchiveEditors
             string assetName = asset.assetName;
             GameVersion game = asset.game;
             bool isNative = asset.IsNativeData;
+            long generation = AssetGeneration;
+            AssetHost expectedHost = assetHost;
 
             await progressCoordinator.RunAsync(
                 "Building Collision Tree",
@@ -469,25 +491,39 @@ namespace IndustrialPark.ArchiveEditors
                 initialProgress: OperationProgress.Indeterminate($"Building collision tree for {assetName}..."),
                 onSuccess: result =>
                 {
+                    if (!IsAssetCurrent(generation, expectedHost))
+                        return;
+
                     asset.Data = result.Data;
                     SetupCollButton();
+                    RefreshRwAnalyzeIfOpen();
                     asset.InvokePropertyChanged(true);
                 },
-                onError: ex => MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation));
+                onError: ex =>
+                {
+                    if (IsAssetCurrent(generation, expectedHost))
+                        MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                });
         }
 
         private void removeCollPlgButton_Click(object sender, EventArgs e)
         {
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+                return;
+
             asset.RemoveCollisionTree();
             removeCollPlgButton.Enabled = false;
+            RefreshRwAnalyzeIfOpen();
             asset.InvokePropertyChanged(true);
         }
 
         internal bool ApplyImportedCollisionBytes(byte[] collBytes)
         {
+            if (archiveEditor?.archive is not Archive ac)
+                return false;
+
             using (archiveEditor.BeginTransactionScope())
             {
-                var ac = archiveEditor.archive;
                 string collName = asset.assetName + "_COLL";
                 var collModel = new AssetMODL(collName, collBytes);
 
@@ -511,6 +547,7 @@ namespace IndustrialPark.ArchiveEditors
                 ac.AddNewAsset(collModel, ac.GetOrCreateLayerOfType(LayerType.Model));
                 asset.RemoveCollisionTree();
                 SetupCollButton();
+                RefreshRwAnalyzeIfOpen();
 
                 archiveEditor.PopulateAssetListAndComboBox();
                 asset.InvokePropertyChanged(false);
@@ -520,7 +557,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buttonImportColl_Click(object sender, EventArgs e)
         {
-            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning || archiveEditor?.archive == null)
                 return;
 
             using OpenFileDialog openFile = new OpenFileDialog()
@@ -531,19 +568,31 @@ namespace IndustrialPark.ArchiveEditors
             if (openFile.ShowDialog(this) != DialogResult.OK)
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed)
+            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive == null)
                 return;
 
             string fileName = openFile.FileName;
             RWVersion rwVersion = asset.RenderWareVersion;
+            long generation = AssetGeneration;
+            AssetHost expectedHost = assetHost;
 
             await progressCoordinator.RunAsync(
                 "Importing Collision Model",
                 (_, ct) => ModelExportAndCollisionCoordinator.ConvertCollisionModelAsync(fileName, rwVersion, ct),
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate($"Converting {Path.GetFileName(fileName)}..."),
-                onSuccess: collBytes => ApplyImportedCollisionBytes(collBytes),
-                onError: ex => MessageBox.Show($"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                onSuccess: collBytes =>
+                {
+                    if (!IsAssetCurrent(generation, expectedHost))
+                        return;
+
+                    ApplyImportedCollisionBytes(collBytes);
+                },
+                onError: ex =>
+                {
+                    if (IsAssetCurrent(generation, expectedHost))
+                        MessageBox.Show($"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                });
         }
 
         private void numericHighlightAtomic_ValueChanged(object sender, EventArgs e)
@@ -560,21 +609,69 @@ namespace IndustrialPark.ArchiveEditors
 
         private RWAnalyze rwAnalyze;
 
+        private void CloseRwAnalyze()
+        {
+            var window = rwAnalyze;
+            rwAnalyze = null;
+            if (window == null)
+                return;
+
+            window.FormClosed -= RwAnalyze_FormClosed;
+            if (!window.IsDisposed && !window.Disposing)
+            {
+                window.Close();
+                if (!window.IsDisposed)
+                    window.Dispose();
+            }
+        }
+
+        private void RwAnalyze_FormClosed(object sender, FormClosedEventArgs e)
+        {
+            if (ReferenceEquals(rwAnalyze, sender))
+                rwAnalyze = null;
+            if (sender is RWAnalyze window)
+                window.FormClosed -= RwAnalyze_FormClosed;
+        }
+
+        private void RefreshRwAnalyzeIfOpen()
+        {
+            if (rwAnalyze == null)
+                return;
+
+            if (rwAnalyze.IsDisposed || rwAnalyze.Disposing)
+            {
+                rwAnalyze = null;
+                return;
+            }
+
+            try
+            {
+                rwAnalyze.SetData(asset.ModelAsRWSections);
+            }
+            catch
+            {
+                CloseRwAnalyze();
+            }
+        }
+
         private void buttonRWanalyze_Click(object sender, EventArgs e)
         {
-            if (this.rwAnalyze != null)
-            {
-                this.rwAnalyze.Close();
-                this.rwAnalyze.Dispose();
-            }
-            this.rwAnalyze = new RWAnalyze(asset.ModelAsRWSections);
-            this.rwAnalyze.Show(this);
+            if (Lifecycle.IsClosed || IsDisposed)
+                return;
+
+            CloseRwAnalyze();
+            var window = new RWAnalyze(asset.ModelAsRWSections);
+            window.FormClosed += RwAnalyze_FormClosed;
+            rwAnalyze = window;
+            window.Show(this);
         }
 
         private void buttonEditHeader_Click(object sender, EventArgs e)
         {
-            if (archiveEditor.EditHeader(asset) is Asset newAsset)
-                Program.EditorManager.OpenAssetEditor(newAsset, MousePosition);
+            TryEditHeader(
+                assetHost,
+                host => archiveEditor?.archive != null ? archiveEditor.EditHeader(host) : null,
+                newHost => Program.EditorManager?.OpenAssetEditor(newHost, MousePosition));
         }
     }
 }
