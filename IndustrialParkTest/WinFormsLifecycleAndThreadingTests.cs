@@ -3,6 +3,7 @@ using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
+using IndustrialPark.Async;
 using IndustrialPark.Undo;
 using SharpDX;
 using System;
@@ -15,6 +16,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
+using NumVector3 = System.Numerics.Vector3;
 
 namespace IndustrialParkTest;
 
@@ -464,6 +466,174 @@ public class WinFormsLifecycleAndThreadingTests
                     editor.Dispose();
             }
         });
+    }
+
+    [Theory]
+    [InlineData(false, false, false, false, false, false, UiMarshalAction.RunDirect)]
+    [InlineData(false, false, false, false, false, true, UiMarshalAction.Skip)]
+    [InlineData(false, false, false, true, false, false, UiMarshalAction.Skip)]
+    [InlineData(false, false, true, false, false, false, UiMarshalAction.RunDirect)]
+    [InlineData(false, false, true, false, false, true, UiMarshalAction.RunDirect)]
+    [InlineData(false, false, true, true, false, false, UiMarshalAction.InvokeOnUiThread)]
+    [InlineData(false, false, true, true, false, true, UiMarshalAction.InvokeOnUiThread)]
+    [InlineData(false, false, true, false, true, false, UiMarshalAction.Skip)]
+    [InlineData(false, false, true, true, true, false, UiMarshalAction.Skip)]
+    [InlineData(false, true, true, false, false, false, UiMarshalAction.Skip)]
+    [InlineData(false, true, true, true, false, false, UiMarshalAction.Skip)]
+    [InlineData(true, false, true, false, false, false, UiMarshalAction.Skip)]
+    [InlineData(true, false, true, true, false, false, UiMarshalAction.Skip)]
+    public void UiThreadMarshaler_Evaluate_CoversLifecycleHandleThreadingAndCancellationStates(
+        bool isDisposed,
+        bool disposing,
+        bool isHandleCreated,
+        bool invokeRequired,
+        bool isCanceled,
+        bool requireHandleForDirect,
+        UiMarshalAction expected)
+    {
+        var actual = UiThreadMarshaler.Evaluate(
+            isDisposed,
+            disposing,
+            isHandleCreated,
+            invokeRequired,
+            isCanceled,
+            requireHandleForDirect);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void UiThreadMarshaler_PostAndInvokeOrDefault_HandleNullInputsAndCancellation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        bool invoked = false;
+        Assert.False(UiThreadMarshaler.Post(null, () => invoked = true, ct));
+        Assert.False(invoked);
+
+        Assert.Equal(42, UiThreadMarshaler.InvokeOrDefault(null, () => 99, ct, defaultValue: 42));
+        Assert.Null(UiThreadMarshaler.InvokeOrDefault<GameVersion?>(null, () => GameVersion.BFBB, ct));
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.False(UiThreadMarshaler.Post(null, () => invoked = true, cts.Token));
+        Assert.Null(UiThreadMarshaler.InvokeOrDefault<GameVersion?>(null, () => GameVersion.BFBB, cts.Token));
+    }
+
+    [Fact]
+    public async Task EditorLifecycleHelper_CancelledClosePreservesResources_ConfirmedCloseIsIdempotent()
+    {
+        var lifecycle = new EditorLifecycleHelper();
+        var runner = lifecycle.Track(new AsyncOperationRunner());
+        var coordinator = lifecycle.Track(new AsyncProgressCoordinator(sharedRunner: runner));
+        var trackedDisposable = lifecycle.Track(new CountingDisposable());
+        int callbackCount = 0;
+        lifecycle.OnConfirmedClose(() => callbackCount++);
+
+        // Cancelled close must keep everything alive and usable.
+        Assert.False(lifecycle.CompleteClose(cancelled: true));
+        Assert.False(lifecycle.IsClosed);
+        Assert.Equal(0, trackedDisposable.DisposeCount);
+        Assert.Equal(0, callbackCount);
+
+        var preCloseResult = await coordinator.RunAsync(
+            "Still usable after cancelled close",
+            (_, _) => Task.FromResult(123),
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(preCloseResult.Succeeded);
+        Assert.Equal(123, preCloseResult.Value);
+
+        // Confirmed close runs callbacks, cancels/disposes tracked runners and disposables once.
+        Assert.True(lifecycle.CompleteClose(cancelled: false));
+        Assert.True(lifecycle.IsClosed);
+        Assert.Equal(1, trackedDisposable.DisposeCount);
+        Assert.Equal(1, callbackCount);
+
+        // Second confirmed close and Dispose() are idempotent no-ops.
+        Assert.False(lifecycle.CompleteClose(cancelled: false));
+        lifecycle.Dispose();
+        Assert.Equal(1, trackedDisposable.DisposeCount);
+        Assert.Equal(1, callbackCount);
+
+        // Disposed coordinator/runner reject new work.
+        await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            coordinator.RunAsync("After close", (_, _) => Task.CompletedTask, cancellationToken: TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            runner.RunAsync((_, _) => Task.CompletedTask, cancellationToken: TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void InternalAssetEditor_ParseWireframeObj_DoesNotMutateLiveAssetsUntilApplyParsedWireframe()
+    {
+        var evilWire = new EvilHop.Assets.WireframeAsset
+        {
+            Id = new AssetId(0x88000001u),
+            Name = "LIVE_EVIL_WIRE"
+        };
+        evilWire.Vertices.Add(new NumVector3(10f, 20f, 30f));
+        evilWire.Lines.Add(new EvilHop.Assets.WireframeAsset.Line(0, 0));
+        var evilHost = AssetHost.FromEvilHop(evilWire, GameVersion.BFBB, Platform.GameCube);
+
+        var legacyWire = (AssetWIRE)RuntimeHelpers.GetUninitializedObject(typeof(AssetWIRE));
+        legacyWire.assetID = 0x88000002u;
+        legacyWire.assetName = "LIVE_LEGACY_WIRE";
+        legacyWire.assetType = AssetType.Wireframe;
+        legacyWire.Points = [new WireVector(9f, 8f, 7f)];
+        legacyWire.Lines = [new Line(0, 0)];
+        var legacyHost = AssetHost.FromLegacy(legacyWire, Platform.GameCube);
+
+        string tempPath = Path.Combine(Path.GetTempPath(), $"wire_parse_apply_{Guid.NewGuid():N}.obj");
+        try
+        {
+            File.WriteAllText(tempPath, "v 1 2 3\nv 4 5 6\nv 7 8 9\nl 1 2 3\n");
+
+            ParsedWireframeObj parsed = InternalAssetEditor.ParseWireframeObj(tempPath);
+
+            Assert.Equal(3, parsed.Vertices.Count);
+            Assert.Equal(2, parsed.Edges.Count);
+            Assert.Equal(new NumVector3(4f, 5f, 6f), parsed.Vertices[1]);
+
+            // Parsing must NOT have mutated either live asset.
+            Assert.Single(evilWire.Vertices);
+            Assert.Equal(new NumVector3(10f, 20f, 30f), evilWire.Vertices[0]);
+            Assert.Single(evilWire.Lines);
+
+            Assert.Single(legacyWire.Points);
+            Assert.Equal(9f, (float)legacyWire.Points[0].X);
+            Assert.Single(legacyWire.Lines);
+
+            // Applying on the UI thread updates both EvilHop and legacy hosts.
+            InternalAssetEditor.ApplyParsedWireframe(evilHost, parsed);
+            Assert.Equal(3, evilWire.Vertices.Count);
+            Assert.Equal(new NumVector3(7f, 8f, 9f), evilWire.Vertices[2]);
+            Assert.Equal(2, evilWire.Lines.Count);
+            Assert.Equal((ushort)1, evilWire.Lines[1].Start);
+            Assert.Equal((ushort)2, evilWire.Lines[1].End);
+
+            InternalAssetEditor.ApplyParsedWireframe(legacyHost, parsed);
+            Assert.Equal(3, legacyWire.Points.Length);
+            Assert.Equal(7f, (float)legacyWire.Points[2].X);
+            Assert.Equal(2, legacyWire.Lines.Length);
+            Assert.Equal((ushort)0, legacyWire.Lines[0].Vertex0);
+            Assert.Equal((ushort)1, legacyWire.Lines[0].Vertex1);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+                File.Delete(tempPath);
+        }
+    }
+
+    [Fact]
+    public void JSPService_BuildJSPInfoData_ReturnsNullForEmptyInputs()
+    {
+        Assert.Null(JSPService.BuildJSPInfoData(GameVersion.BFBB, Platform.GameCube, null));
+        Assert.Null(JSPService.BuildJSPInfoData(GameVersion.BFBB, Platform.GameCube, Array.Empty<AssetJSP>()));
+    }
+
+    private sealed class CountingDisposable : IDisposable
+    {
+        public int DisposeCount { get; private set; }
+        public void Dispose() => DisposeCount++;
     }
 
     private static void RunOnSta(Action action, TimeSpan? timeout = null)

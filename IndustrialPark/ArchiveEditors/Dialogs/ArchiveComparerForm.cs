@@ -14,6 +14,7 @@ namespace IndustrialPark.ArchiveEditors;
 public partial class ArchiveComparerForm : Form
 {
     private readonly ArchiveEditorManager archiveEditorManager;
+    private readonly EditorLifecycleHelper lifecycle = new();
     private readonly AsyncOperationRunner operationRunner = new();
     private readonly AsyncProgressCoordinator progressCoordinator;
 
@@ -21,15 +22,15 @@ public partial class ArchiveComparerForm : Form
     {
         this.archiveEditorManager = archiveEditorManager ?? throw new ArgumentNullException(nameof(archiveEditorManager));
         InitializeComponent();
-        progressCoordinator = WinFormsAsyncProgress.CreateCoordinator(this, operationRunner);
-        FormClosing += (_, _) =>
-        {
-            progressCoordinator.Cancel();
-            progressCoordinator.Dispose();
-            operationRunner.Cancel();
-            operationRunner.Dispose();
-        };
+        progressCoordinator = lifecycle.Track(WinFormsAsyncProgress.CreateCoordinator(this, operationRunner));
+        lifecycle.Track(operationRunner);
         PopulateArchiveSelectors();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        base.OnFormClosing(e);
+        lifecycle.CompleteClose(e.Cancel);
     }
 
     private void PopulateArchiveSelectors()

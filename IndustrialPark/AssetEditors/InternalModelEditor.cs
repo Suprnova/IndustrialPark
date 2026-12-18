@@ -37,20 +37,13 @@ namespace IndustrialPark.ArchiveEditors
         public InternalModelEditor(AssetRenderWareModel asset, ArchiveEditor archive) : base (asset, archive)
         {
             InitializeComponent();
-            progressCoordinator = WinFormsAsyncProgress.CreateCoordinator(this, operationRunner);
+            progressCoordinator = Lifecycle.Track(WinFormsAsyncProgress.CreateCoordinator(this, operationRunner));
+            Lifecycle.Track(operationRunner);
             Func<TableAssetManager> getTableManager = () => archiveEditor.archive.TableManager;
             piptController = new ModelPiptTableController(new TableManagerPiptAccess(getTableManager));
             lodtController = new SingleEntryTableController<EntryLODT>(new TableManagerLodtAccess(getTableManager));
             collController = new ModelCollTableController(new TableManagerCollAccess(getTableManager));
             shdwController = new SingleEntryTableController<EntrySHDW>(new TableManagerShdwAccess(getTableManager));
-
-            FormClosing += (_, _) =>
-            {
-                progressCoordinator.Cancel();
-                progressCoordinator.Dispose();
-                operationRunner.Cancel();
-                operationRunner.Dispose();
-            };
 
             SetupTexturesBox();
             if (asset.assetType == AssetType.Model)
@@ -79,41 +72,31 @@ namespace IndustrialPark.ArchiveEditors
             bool isDisposed,
             bool disposing,
             bool isHandleCreated,
-            bool invokeRequired)
-        {
-            if (isDisposed || disposing || !isHandleCreated)
-                return PropertyGridRefreshAction.Skip;
-
-            return invokeRequired
-                ? PropertyGridRefreshAction.InvokeOnUiThread
-                : PropertyGridRefreshAction.RefreshDirect;
-        }
+            bool invokeRequired) =>
+            UiThreadMarshaler.Evaluate(
+                isDisposed,
+                disposing,
+                isHandleCreated,
+                invokeRequired,
+                requireHandleForDirect: true) switch
+            {
+                UiMarshalAction.InvokeOnUiThread => PropertyGridRefreshAction.InvokeOnUiThread,
+                UiMarshalAction.RunDirect => PropertyGridRefreshAction.RefreshDirect,
+                _ => PropertyGridRefreshAction.Skip,
+            };
 
         public override void RefreshPropertyGrid()
         {
-            switch (EvaluateRefreshAction(IsDisposed, Disposing, IsHandleCreated, InvokeRequired))
+            MarshalToUiThread(() =>
             {
-                case PropertyGridRefreshAction.Skip:
+                if (!IsHandleCreated)
                     return;
-                case PropertyGridRefreshAction.InvokeOnUiThread:
-                    try
-                    {
-                        Invoke(RefreshPropertyGrid);
-                    }
-                    catch (ObjectDisposedException)
-                    {
-                    }
-                    catch (InvalidOperationException)
-                    {
-                    }
-                    return;
-                case PropertyGridRefreshAction.RefreshDirect:
-                    RefreshGridIfAlive(propertyGridCollision);
-                    RefreshGridIfAlive(propertyGridPipeInfo);
-                    RefreshGridIfAlive(propertyGridShadow);
-                    RefreshGridIfAlive(propertyGridLevelOfDetail);
-                    return;
-            }
+
+                RefreshGridIfAlive(propertyGridCollision);
+                RefreshGridIfAlive(propertyGridPipeInfo);
+                RefreshGridIfAlive(propertyGridShadow);
+                RefreshGridIfAlive(propertyGridLevelOfDetail);
+            });
         }
 
         private static void RefreshGridIfAlive(PropertyGrid grid)
@@ -124,6 +107,9 @@ namespace IndustrialPark.ArchiveEditors
 
         private void InternalAssetEditor_FormClosing(object sender, FormClosingEventArgs e)
         {
+            if (e.Cancel)
+                return;
+
             var model = Program.Renderer?.Assets?.GetModelFromRenderingDictionary(asset.assetID);
             if (model != null)
                 model.highlightAtomic = -1;

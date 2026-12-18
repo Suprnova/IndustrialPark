@@ -1,5 +1,6 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Async;
 using IndustrialPark.Gizmos;
 using Newtonsoft.Json;
 using System;
@@ -12,6 +13,7 @@ public abstract class InternalEditor : OwnerFocusForm
 {
     public static bool EnableAssetToolButtons = false;
 
+    protected readonly EditorLifecycleHelper Lifecycle = new();
     protected readonly ArchiveEditor archiveEditor;
     protected AssetHost assetHost;
     protected Asset asset;
@@ -126,13 +128,30 @@ public abstract class InternalEditor : OwnerFocusForm
     {
     }
 
+    protected void MarshalToUiThread(Action action) => UiThreadMarshaler.Post(this, action);
+
     protected void RefreshPropertyGridDelegate(bool propertyChanged) => RefreshPropertyGrid();
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         base.OnFormClosing(e);
         if (!e.Cancel)
+        {
             UnsubscribeAssetChanged();
+            FormDropped = null;
+        }
+        Lifecycle.CompleteClose(e.Cancel);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            UnsubscribeAssetChanged();
+            FormDropped = null;
+            Lifecycle.CompleteClose(cancelled: false);
+        }
+        base.Dispose(disposing);
     }
 
     public event EventHandler FormDropped;

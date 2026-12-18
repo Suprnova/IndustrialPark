@@ -17,7 +17,9 @@ namespace IndustrialPark.ArchiveEditors
         public InternalSoundEditor(AssetSound asset, ArchiveEditor ae) : base(asset, ae)
         {
             InitializeComponent();
-            progressCoordinator = WinFormsAsyncProgress.CreateCoordinator(this, operationRunner);
+            progressCoordinator = Lifecycle.Track(WinFormsAsyncProgress.CreateCoordinator(this, operationRunner));
+            Lifecycle.Track(operationRunner);
+            Lifecycle.OnConfirmedClose(SoundUtility_vgmstream.StopSound);
             RefreshPropertyGrid();
 
             var archive = ae.archive;
@@ -32,34 +34,26 @@ namespace IndustrialPark.ArchiveEditors
 
         public override void RefreshPropertyGrid()
         {
-            if (IsDisposed || Disposing)
-                return;
-
-            if (InvokeRequired)
+            MarshalToUiThread(() =>
             {
-                if (!IsHandleCreated)
-                    return;
-                Invoke(RefreshPropertyGrid);
-                return;
-            }
-
-            try
-            {
-                var sndiHost = archiveEditor.archive.TableManager.GetSNDIHost();
-                var snapshot = SoundEditorCoordinator.BuildDisplaySnapshot(sndiHost, asset);
-                soundSizeLabel.Text = snapshot.SizeText;
-                propertyGridSoundData.SelectedObject = snapshot.SelectedObject;
-                SetSoundLengthLabel(snapshot.Duration);
-                if (!progressCoordinator.IsRunning)
-                    importSoundStatusLabel.Text = "";
-            }
-            catch (Exception e)
-            {
-                propertyGridSoundData.SelectedObject = null;
-                SetSoundLengthLabel(null);
-                importSoundStatusLabel.Text = e.Message;
-            }
-            propertyGridSoundData.Refresh();
+                try
+                {
+                    var sndiHost = archiveEditor.archive.TableManager.GetSNDIHost();
+                    var snapshot = SoundEditorCoordinator.BuildDisplaySnapshot(sndiHost, asset);
+                    soundSizeLabel.Text = snapshot.SizeText;
+                    propertyGridSoundData.SelectedObject = snapshot.SelectedObject;
+                    SetSoundLengthLabel(snapshot.Duration);
+                    if (!progressCoordinator.IsRunning)
+                        importSoundStatusLabel.Text = "";
+                }
+                catch (Exception e)
+                {
+                    propertyGridSoundData.SelectedObject = null;
+                    SetSoundLengthLabel(null);
+                    importSoundStatusLabel.Text = e.Message;
+                }
+                propertyGridSoundData.Refresh();
+            });
         }
 
         private void propertyGridSoundData_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
@@ -72,15 +66,6 @@ namespace IndustrialPark.ArchiveEditors
                 SoundEditorCoordinator.ApplySoundInfoEdit(sndiHost, asset, propertyGridSoundData.SelectedObject);
             }
             SoundUtility_vgmstream.ClearSound();
-        }
-
-        private void InternalAssetEditor_FormClosing(object sender, FormClosingEventArgs e)
-        {
-            progressCoordinator.Cancel();
-            progressCoordinator.Dispose();
-            operationRunner.Cancel();
-            operationRunner.Dispose();
-            SoundUtility_vgmstream.StopSound();
         }
 
         private new AssetSound asset => (AssetSound)base.asset;

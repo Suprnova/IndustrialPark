@@ -20,14 +20,8 @@ namespace IndustrialPark.ArchiveEditors
         public InternalCollModelEditor(AssetRenderWareModel asset, ArchiveEditor archive) : base(asset, archive)
         {
             InitializeComponent();
-            progressCoordinator = WinFormsAsyncProgress.CreateCoordinator(this, operationRunner);
-            FormClosing += (_, _) =>
-            {
-                progressCoordinator.Cancel();
-                progressCoordinator.Dispose();
-                operationRunner.Cancel();
-                operationRunner.Dispose();
-            };
+            progressCoordinator = Lifecycle.Track(WinFormsAsyncProgress.CreateCoordinator(this, operationRunner));
+            Lifecycle.Track(operationRunner);
             UpdateStats();
         }
 

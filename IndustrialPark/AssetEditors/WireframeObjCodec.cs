@@ -16,6 +16,10 @@ public readonly record struct WireframeObjData(
     IReadOnlyList<Vector3> Vertices,
     IReadOnlyList<WireframeEdge> Edges);
 
+public sealed record ParsedWireframeObj(
+    IReadOnlyList<Vector3> Vertices,
+    IReadOnlyList<WireframeEdge> Edges);
+
 public static class WireframeObjCodec
 {
     public static string Serialize(IReadOnlyList<Vector3> vertices, IReadOnlyList<WireframeEdge> edges)
@@ -99,20 +103,41 @@ public static class WireframeObjCodec
         File.WriteAllText(filePath, Serialize(evilWire.Vertices, edges));
     }
 
-    public static void ImportFromFile(AssetHost host, string filePath)
+    public static ParsedWireframeObj ParseFromFile(string filePath)
     {
-        if (host?.LegacyAsset is AssetWIRE legacyWire)
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        WireframeObjData parsed = Parse(File.ReadLines(filePath));
+        return new ParsedWireframeObj(parsed.Vertices, parsed.Edges);
+    }
+
+    public static void ApplyParsed(AssetHost host, ParsedWireframeObj parsed)
+    {
+        if (host == null || parsed == null)
+            return;
+
+        if (host.LegacyAsset is AssetWIRE legacyWire)
         {
-            legacyWire.FromObj(filePath);
+            var points = new WireVector[parsed.Vertices.Count];
+            for (int i = 0; i < parsed.Vertices.Count; i++)
+            {
+                var v = parsed.Vertices[i];
+                points[i] = new WireVector(v.X, v.Y, v.Z);
+            }
+
+            var lines = new Line[parsed.Edges.Count];
+            for (int i = 0; i < parsed.Edges.Count; i++)
+            {
+                var e = parsed.Edges[i];
+                lines[i] = new Line(e.Start, e.End);
+            }
+
+            legacyWire.Points = points;
+            legacyWire.Lines = lines;
             return;
         }
 
-        if (host?.EvilHopAsset is not EvilWireframeAsset evilWire)
+        if (host.EvilHopAsset is not EvilWireframeAsset evilWire)
             return;
-
-        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
-
-        WireframeObjData parsed = Parse(File.ReadLines(filePath));
 
         evilWire.Vertices.Clear();
         foreach (var vertex in parsed.Vertices)
@@ -121,6 +146,14 @@ public static class WireframeObjCodec
         evilWire.Lines.Clear();
         foreach (var edge in parsed.Edges)
             evilWire.Lines.Add(new EvilWireframeAsset.Line(edge.Start, edge.End));
+    }
+
+    public static void ImportFromFile(AssetHost host, string filePath)
+    {
+        if (host?.LegacyAsset is not AssetWIRE && host?.EvilHopAsset is not EvilWireframeAsset)
+            return;
+
+        ApplyParsed(host, ParseFromFile(filePath));
     }
 
     private static ushort ParseVertexIndex(string token)

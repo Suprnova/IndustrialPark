@@ -8,30 +8,55 @@ using System.Linq;
 
 namespace IndustrialPark.Archives;
 
+public sealed record JspInfoBuildResult(
+    int RenderWareVersion,
+    HI_Tags_BEEF01 Section1,
+    HI_Tags_BEEF02 Section2,
+    HI_Tags_BEEF03 Section3,
+    HI_Tags_BEEF04 Section4)
+{
+    public void ApplyTo(AssetJSP_INFO jspInfo)
+    {
+        ArgumentNullException.ThrowIfNull(jspInfo);
+        jspInfo.renderWareVersion = RenderWareVersion;
+        jspInfo.Section1 = Section1;
+        jspInfo.Section2 = Section2;
+        jspInfo.Section3 = Section3;
+        jspInfo.Section4 = Section4;
+    }
+}
+
 public static class JSPService
 {
-    public static void GenerateJSPInfo(GameVersion game, Platform platform, AssetJSP_INFO jspInfo, IEnumerable<AssetJSP> jsps)
+    public static JspInfoBuildResult BuildJSPInfoData(GameVersion game, Platform platform, IEnumerable<AssetJSP> jsps)
     {
         if (!jsps?.Any() ?? true)
-            return;
+            return null;
 
         Clump_0010[] clumps = [.. jsps.Select(i => i.GetClump())];
         HI_Tags_BEEF03 beef03 = new HI_Tags_BEEF03(clumps);
 
-        jspInfo.renderWareVersion = 0x0014FFFF;
-        jspInfo.Section1 = new Collis_JSPINFO().HIJSPCollisionBuild(clumps);
-        jspInfo.Section1.SetGame(game);
+        var section1 = new Collis_JSPINFO().HIJSPCollisionBuild(clumps);
+        section1.SetGame(game);
 
-        jspInfo.Section2 = new HI_Tags_BEEF02(game, platform);
-        jspInfo.Section2.jspNodeList = Enumerable.Range(0, clumps.Sum(c => c.atomicList.Length)).Select(_ => new xJSPNodeInfo() { nodeFlags = 1, originalMatIndex = -1 }).ToArray();
-        if (jspInfo.Section2.Version == 5)
+        var section2 = new HI_Tags_BEEF02(game, platform);
+        section2.jspNodeList = Enumerable.Range(0, clumps.Sum(c => c.atomicList.Length)).Select(_ => new xJSPNodeInfo() { nodeFlags = 1, originalMatIndex = -1 }).ToArray();
+        if (section2.Version == 5)
         {
-            jspInfo.Section2.xJSPNodeTreeBuild(clumps);
-            jspInfo.Section2.stripVecList = beef03.vertexList;
+            section2.xJSPNodeTreeBuild(clumps);
+            section2.stripVecList = beef03.vertexList;
         }
 
-        jspInfo.Section3 = (game == GameVersion.BFBB && platform == Platform.GameCube ? beef03 : null);
-        jspInfo.Section4 = (game >= GameVersion.Incredibles ? new HI_Tags_BEEF04(platform) : null);
+        var section3 = game == GameVersion.BFBB && platform == Platform.GameCube ? beef03 : null;
+        var section4 = game >= GameVersion.Incredibles ? new HI_Tags_BEEF04(platform) : null;
+
+        return new JspInfoBuildResult(0x0014FFFF, section1, section2, section3, section4);
+    }
+
+    public static void GenerateJSPInfo(GameVersion game, Platform platform, AssetJSP_INFO jspInfo, IEnumerable<AssetJSP> jsps)
+    {
+        var result = BuildJSPInfoData(game, platform, jsps);
+        result?.ApplyTo(jspInfo);
     }
 
     public static AssetID[] GetDefaultJspAssetIds(ArchiveContainer container, int jspInfoLayerIndex)

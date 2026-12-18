@@ -1,3 +1,4 @@
+using IndustrialPark.Async;
 using System;
 using System.Drawing;
 using System.IO;
@@ -11,29 +12,18 @@ public partial class MainForm
 {
     public void UpdateTitleBar()
     {
-        if (IsDisposed)
-            return;
-
-        bool isDebug = false;
+        UiThreadMarshaler.Post(this, () =>
+        {
+            bool isDebug = false;
 #if DEBUG
-        isDebug = true;
+            isDebug = true;
 #endif
 
-        string title = MainFormWorkspaceCoordinator.BuildTitleBarText(
-            ArchiveEditors.Select(ae => new ArchiveTitleEntry(Path.GetFileName(ae.GetCurrentFilePath()), ae.UnsavedChanges)),
-            new IPversion().version,
-            isDebug);
-
-        // Prevents a crash if form is updated from a different thread.
-        if (InvokeRequired)
-        {
-            Action<string> updateTitleSafe = (string s) => Text = s;
-            Invoke(updateTitleSafe, title);
-        }
-        else
-        {
-            Text = title;
-        }
+            Text = MainFormWorkspaceCoordinator.BuildTitleBarText(
+                ArchiveEditors.Select(ae => new ArchiveTitleEntry(Path.GetFileName(ae.GetCurrentFilePath()), ae.UnsavedChanges)),
+                new IPversion().version,
+                isDebug);
+        });
     }
 
     private void StatusBarTimer_Tick(object sender, EventArgs e)

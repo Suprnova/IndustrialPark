@@ -28,19 +28,11 @@ namespace IndustrialPark.ArchiveEditors
 
         public override void RefreshPropertyGrid()
         {
-            if (IsDisposed || Disposing)
-                return;
-
-            if (InvokeRequired)
+            MarshalToUiThread(() =>
             {
-                if (!IsHandleCreated)
-                    return;
-                Invoke(RefreshPropertyGrid);
-                return;
-            }
-
-            listBoxFlyEntries.Refresh();
-            propertyGridSpecific.Refresh();
+                listBoxFlyEntries.Refresh();
+                propertyGridSpecific.Refresh();
+            });
         }
 
         internal static FlyFrame[] ToFlyFrames(IList<FlyAsset.Key> keys)
