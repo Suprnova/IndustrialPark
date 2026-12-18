@@ -392,6 +392,81 @@ public class D3D11HotPathCachingTests
     }
 
     [Fact]
+    public void SharpDevice_SetDefaultSamplerState_HonorsAnisotropicFilteringWithoutCacheThrashing_AndFallsBackToLinear()
+    {
+        var harness = CreateWidgetTestHarness();
+        using var renderer = harness.Renderer;
+        var device = harness.Device;
+        var wrap = new SharpDevice.SamplerSettings(TextureAddressMode.Wrap, TextureAddressMode.Wrap);
+        var clamp = new SharpDevice.SamplerSettings(TextureAddressMode.Clamp, TextureAddressMode.Clamp);
+
+        var anisoWrap = new TrackingDisposableSamplerState();
+        var anisoClamp = new TrackingDisposableSamplerState();
+        var linearWrap = new TrackingDisposableSamplerState();
+        var linearClamp = new TrackingDisposableSamplerState();
+
+        device.RegisterCachedSamplerState(wrap, anisotropic: true, maximumAnisotropy: 8, anisoWrap);
+        device.RegisterCachedSamplerState(clamp, anisotropic: true, maximumAnisotropy: 8, anisoClamp);
+        device.RegisterCachedSamplerState(wrap, anisotropic: false, maximumAnisotropy: 1, linearWrap);
+        device.RegisterCachedSamplerState(clamp, anisotropic: false, maximumAnisotropy: 1, linearClamp);
+
+        device.AnisotropicFiltering = 8;
+
+        // Warm the active (true, 8) flat sampler table for Wrap and Clamp.
+        device.SetSamplerState(wrap);
+        Assert.Same(anisoWrap, device.CurrentSamplerState);
+        device.SetSamplerState(clamp);
+        Assert.Same(anisoClamp, device.CurrentSamplerState);
+        int lookupsAfterWarmup = device.SamplerDictionaryLookupCount;
+        Assert.Equal(2, lookupsAfterWarmup);
+
+        // Interleaving SetDefaultSamplerState and SetSamplerState stays on the active anisotropic flat table
+        // with zero extra dictionary probes.
+        for (int i = 0; i < 5; i++)
+        {
+            device.SetDefaultSamplerState();
+            Assert.Same(anisoWrap, device.CurrentSamplerState);
+            device.UpdateAllStates();
+            Assert.Same(anisoWrap, harness.Binder.PixelSamplers[^1].Sampler);
+
+            device.SetSamplerState(clamp);
+            Assert.Same(anisoClamp, device.CurrentSamplerState);
+            device.UpdateAllStates();
+            Assert.Same(anisoClamp, harness.Binder.PixelSamplers[^1].Sampler);
+
+            device.SetSamplerState(0, wrap);
+            Assert.Same(anisoWrap, device.CurrentSamplerState);
+            Assert.Same(anisoWrap, harness.Binder.PixelSamplers[^1].Sampler);
+        }
+
+        Assert.Equal(lookupsAfterWarmup, device.SamplerDictionaryLookupCount);
+
+        // Falling back to AnisotropicFiltering <= 1 selects the linear (false, 1) Wrap sampler.
+        device.AnisotropicFiltering = 1;
+        device.SetDefaultSamplerState();
+        Assert.Same(linearWrap, device.CurrentSamplerState);
+        int lookupsAfterLinearSwitch = device.SamplerDictionaryLookupCount;
+        Assert.Equal(lookupsAfterWarmup + 1, lookupsAfterLinearSwitch);
+
+        // Zero and negative values also clamp to linear (false, 1) without extra dictionary probes.
+        device.AnisotropicFiltering = 0;
+        device.SetDefaultSamplerState();
+        Assert.Same(linearWrap, device.CurrentSamplerState);
+
+        device.AnisotropicFiltering = -4;
+        device.SetDefaultSamplerState();
+        Assert.Same(linearWrap, device.CurrentSamplerState);
+
+        device.SetSamplerState(wrap);
+        Assert.Same(linearWrap, device.CurrentSamplerState);
+        Assert.Equal(lookupsAfterLinearSwitch, device.SamplerDictionaryLookupCount);
+
+        device.SetSamplerState(clamp);
+        Assert.Same(linearClamp, device.CurrentSamplerState);
+        Assert.Equal(lookupsAfterLinearSwitch + 1, device.SamplerDictionaryLookupCount);
+    }
+
+    [Fact]
     public void DrawWidgetAssets_WireframeWidgets_BatchesIntoSolidAndWireframePassesWithAtMostOneFillModeSwitchEach()
     {
         var harness = CreateWidgetTestHarness();

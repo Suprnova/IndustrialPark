@@ -18,8 +18,10 @@ public partial class SharpDevice
     internal BlendState CurrentBlendState => _blendState;
     internal DepthStencilState CurrentDepthState => _depthState;
     internal RasterizerState CurrentRasterState => _rasterState;
+    internal SamplerState CurrentSamplerState => _samplerState;
     internal FillMode CurrentFillMode => currentFillMode;
     internal int CachedBlendStateCount => _d3d11StateCache.CachedBlendStateCount;
+    internal int SamplerDictionaryLookupCount => _d3d11StateCache.SamplerDictionaryLookupCount;
 
     internal void RegisterCachedRasterState(CullMode cull, FillMode fill, bool graphicsMode, RasterizerState state) =>
         _d3d11StateCache.RegisterCachedRasterState(cull, fill, graphicsMode, state);
@@ -137,7 +139,7 @@ public partial class SharpDevice
     /// </summary>
     public void SetDefaultSamplerState()
     {
-        _samplerState = GetOrCreateSamplerState(new SamplerSettings(TextureAddressMode.Wrap, TextureAddressMode.Wrap), false, 1);
+        SetSamplerState(new SamplerSettings(TextureAddressMode.Wrap, TextureAddressMode.Wrap));
     }
 
     public int AnisotropicFiltering { get; set; } = 1;
