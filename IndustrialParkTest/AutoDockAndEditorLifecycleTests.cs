@@ -246,6 +246,104 @@ public class AutoDockAndEditorLifecycleTests
         Assert.True(disposed);
     }
 
+    [Fact]
+    public void EvaluateExistingEditorAction_CoversAllBooleanCombinations()
+    {
+        foreach (bool isDocked in new[] { false, true })
+        foreach (bool canBeDocked in new[] { false, true })
+        foreach (bool forceDock in new[] { false, true })
+        foreach (bool activateExisting in new[] { false, true })
+        foreach (bool hasLiveMainForm in new[] { false, true })
+        {
+            ExistingEditorAction expected;
+            if (!isDocked && canBeDocked && forceDock && hasLiveMainForm)
+                expected = activateExisting ? ExistingEditorAction.DockAndActivate : ExistingEditorAction.Dock;
+            else if (!activateExisting)
+                expected = ExistingEditorAction.None;
+            else if (isDocked && hasLiveMainForm)
+                expected = ExistingEditorAction.SelectDockedTabAndActivate;
+            else
+                expected = ExistingEditorAction.Activate;
+
+            var actual = AssetEditorLifecycleHelper.EvaluateExistingEditorAction(
+                isDocked,
+                canBeDocked,
+                forceDock,
+                activateExisting,
+                hasLiveMainForm);
+
+            Assert.Equal(expected, actual);
+        }
+    }
+
+    [Theory]
+    [InlineData(16, 15, true, DockedEvictionStepAction.EvictOldest)]
+    [InlineData(15, 15, true, DockedEvictionStepAction.Stop)]
+    [InlineData(14, 15, true, DockedEvictionStepAction.Stop)]
+    [InlineData(16, 15, false, DockedEvictionStepAction.Stop)]
+    [InlineData(1, 0, true, DockedEvictionStepAction.EvictOldest)]
+    [InlineData(0, 0, true, DockedEvictionStepAction.Stop)]
+    [InlineData(5, -1, true, DockedEvictionStepAction.Stop)]
+    public void EvaluateEvictionStep_EnforcesCapAndClosableFormPreconditions(
+        int currentCount,
+        int maxDockedEditors,
+        bool oldestTabHasClosableForm,
+        DockedEvictionStepAction expected)
+    {
+        var actual = AssetEditorLifecycleHelper.EvaluateEvictionStep(
+            currentCount,
+            maxDockedEditors,
+            oldestTabHasClosableForm);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [InlineData(17, 16, 15, false)] // Shrunk, still over cap -> continue
+    [InlineData(16, 15, 15, true)]  // Reached cap -> stop
+    [InlineData(16, 14, 15, true)]  // Below cap -> stop
+    [InlineData(16, 16, 15, true)]  // Cancelled close (no shrink) -> stop to prevent infinite loop
+    [InlineData(16, 17, 15, true)]  // Count grew -> stop to prevent infinite loop
+    [InlineData(5, 4, -1, true)]    // Negative cap -> stop
+    public void ShouldStopEvictionAfterClose_GuardsInfiniteLoopAndStopsAtCap(
+        int countBefore,
+        int countAfter,
+        int maxDockedEditors,
+        bool expectedStop)
+    {
+        bool actualStop = AssetEditorLifecycleHelper.ShouldStopEvictionAfterClose(
+            countBefore,
+            countAfter,
+            maxDockedEditors);
+
+        Assert.Equal(expectedStop, actualStop);
+    }
+
+    [Theory]
+    [InlineData(false, false, false, EditorCloseMode.None)]
+    [InlineData(false, false, true, EditorCloseMode.None)]
+    [InlineData(false, true, false, EditorCloseMode.None)]
+    [InlineData(false, true, true, EditorCloseMode.None)]
+    [InlineData(true, false, false, EditorCloseMode.Close)]
+    [InlineData(true, false, true, EditorCloseMode.Close)]
+    [InlineData(true, true, false, EditorCloseMode.Close)]
+    [InlineData(true, true, true, EditorCloseMode.ForceClose)]
+    public void EvaluateCloseMode_RoutesProgrammaticInternalEditorsToForceCloseAndUserCloseToClose(
+        bool isAlive,
+        bool isInternalEditor,
+        bool isProgrammaticClose,
+        EditorCloseMode expected)
+    {
+        var actual = AssetEditorLifecycleHelper.EvaluateCloseMode(isAlive, isInternalEditor, isProgrammaticClose);
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void CloseFormProgrammatically_NullForm_DoesNotThrow()
+    {
+        Assert.Null(Record.Exception(() => AssetEditorLifecycleHelper.CloseFormProgrammatically(null)));
+    }
+
     #endregion
 
     #region STA WinForms lifecycle & docking hardening tests
@@ -761,6 +859,357 @@ public class AutoDockAndEditorLifecycleTests
         });
     }
 
+    [Fact]
+    public void OpenAutoDockedEditors_DocksExistingFloatingEditor_KeepsDockPanelOpenAndAvoidsDuplicateFormDropped()
+    {
+        RunOnSta(() =>
+        {
+            var previousMainForm = Program.MainForm;
+            var previousEditorManager = Program.EditorManager;
+            using var hostForm = new Form();
+            using var splitContainer2 = new SplitContainer();
+            using var tabControlRight = new TabControl();
+            splitContainer2.Panel2.Controls.Add(tabControlRight);
+            splitContainer2.Panel2Collapsed = true;
+            hostForm.Controls.Add(splitContainer2);
+
+            var mainForm = CreateLightweightMainForm(tabControlRight, splitContainer2);
+            var manager = new AssetEditorManager { AutoDockSelectedAssetEditors = true };
+            var host = CreateDockableTextHost(0x8A000001u, "FLOATING_AUTO_DOCK");
+            var floatingEditor = new ThrowingCloseInternalEditor(host) { Text = host.AssetName };
+
+            try
+            {
+                Program.MainForm = mainForm;
+                Program.EditorManager = manager;
+                hostForm.Show();
+
+                floatingEditor.FormDropped += mainForm.editor_FormDropped;
+                floatingEditor.FormClosing += (_, e) =>
+                {
+                    if (!e.Cancel)
+                        manager.CloseEditor(floatingEditor);
+                };
+                floatingEditor.Show();
+                floatingEditor.Opacity = 0.5f;
+
+                var internalEditors = GetInternalEditorsList(manager);
+                internalEditors.Add(floatingEditor);
+
+                Assert.False(floatingEditor.IsDocked);
+                Assert.True(splitContainer2.Panel2Collapsed);
+                Assert.Equal(1, CountFormDroppedSubscribers(floatingEditor, mainForm));
+
+                manager.OpenAutoDockedEditors([host], null);
+
+                Assert.Single(internalEditors);
+                Assert.Same(floatingEditor, internalEditors[0]);
+                Assert.True(floatingEditor.IsDocked);
+                Assert.True(floatingEditor.Visible);
+                Assert.Equal(1.0, floatingEditor.Opacity);
+                Assert.False(splitContainer2.Panel2Collapsed);
+                Assert.Single(tabControlRight.TabPages);
+                Assert.Same(tabControlRight.TabPages[0], tabControlRight.SelectedTab);
+                Assert.True(tabControlRight.TabPages[0].Controls.Contains(floatingEditor));
+                Assert.Equal(1, CountFormDroppedSubscribers(floatingEditor, mainForm));
+            }
+            finally
+            {
+                Program.MainForm = previousMainForm;
+                Program.EditorManager = previousEditorManager;
+                if (!floatingEditor.IsDisposed)
+                    floatingEditor.Dispose();
+            }
+        });
+    }
+
+    [Fact]
+    public void OpenAssetEditor_ForceDockOnExistingFloatingEditor_DocksWithoutDuplicateEditorOrSubscription()
+    {
+        RunOnSta(() =>
+        {
+            var previousMainForm = Program.MainForm;
+            var previousEditorManager = Program.EditorManager;
+            using var hostForm = new Form();
+            using var splitContainer2 = new SplitContainer();
+            using var tabControlRight = new TabControl();
+            splitContainer2.Panel2.Controls.Add(tabControlRight);
+            splitContainer2.Panel2Collapsed = true;
+            hostForm.Controls.Add(splitContainer2);
+
+            var mainForm = CreateLightweightMainForm(tabControlRight, splitContainer2);
+            var manager = new AssetEditorManager();
+            var host = CreateDockableTextHost(0x8A000002u, "FLOATING_FORCE_DOCK");
+            var floatingEditor = new ThrowingCloseInternalEditor(host) { Text = host.AssetName };
+
+            try
+            {
+                Program.MainForm = mainForm;
+                Program.EditorManager = manager;
+                hostForm.Show();
+
+                floatingEditor.FormDropped += mainForm.editor_FormDropped;
+                floatingEditor.Show();
+                floatingEditor.Opacity = 0.5f;
+
+                var internalEditors = GetInternalEditorsList(manager);
+                internalEditors.Add(floatingEditor);
+
+                manager.OpenAssetEditor(host, forceDock: true);
+
+                Assert.Single(internalEditors);
+                Assert.Same(floatingEditor, internalEditors[0]);
+                Assert.True(floatingEditor.IsDocked);
+                Assert.True(floatingEditor.Visible);
+                Assert.Equal(1.0, floatingEditor.Opacity);
+                Assert.False(splitContainer2.Panel2Collapsed);
+                Assert.Single(tabControlRight.TabPages);
+                Assert.Same(tabControlRight.TabPages[0], tabControlRight.SelectedTab);
+                Assert.Equal(1, CountFormDroppedSubscribers(floatingEditor, mainForm));
+            }
+            finally
+            {
+                Program.MainForm = previousMainForm;
+                Program.EditorManager = previousEditorManager;
+                if (!floatingEditor.IsDisposed)
+                    floatingEditor.Dispose();
+            }
+        });
+    }
+
+    [Fact]
+    public void DockAssetEditor_WhenAlreadyDocked_SelectsExistingTabWithoutAddingDuplicate()
+    {
+        RunOnSta(() =>
+        {
+            using var hostForm = new Form();
+            using var splitContainer2 = new SplitContainer();
+            using var tabControlRight = new TabControl();
+            splitContainer2.Panel2.Controls.Add(tabControlRight);
+            hostForm.Controls.Add(splitContainer2);
+
+            var mainForm = CreateLightweightMainForm(tabControlRight, splitContainer2);
+            var editor1 = new ThrowingCloseInternalEditor(CreateDockableTextHost(0x8A000003u, "IDEMPOTENT_1")) { Text = "IDEMPOTENT_1" };
+            var editor2 = new ThrowingCloseInternalEditor(CreateDockableTextHost(0x8A000004u, "IDEMPOTENT_2")) { Text = "IDEMPOTENT_2" };
+
+            try
+            {
+                hostForm.Show();
+                mainForm.DockAssetEditor(editor1);
+                mainForm.DockAssetEditor(editor2);
+                Assert.Equal(2, tabControlRight.TabPages.Count);
+                Assert.Same(tabControlRight.TabPages[1], tabControlRight.SelectedTab);
+
+                // Re-docking an already-docked editor must select its existing tab without adding a duplicate.
+                mainForm.DockAssetEditor(editor1);
+
+                Assert.Equal(2, tabControlRight.TabPages.Count);
+                Assert.Same(tabControlRight.TabPages[0], tabControlRight.SelectedTab);
+                Assert.True(editor1.IsDocked);
+                Assert.True(editor1.Visible);
+            }
+            finally
+            {
+                if (!editor1.IsDisposed)
+                    editor1.Dispose();
+                if (!editor2.IsDisposed)
+                    editor2.Dispose();
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void EvictOverflowDockedEditors_ForceClosesPlayingOrRecordingFlyEditorAtOldestTab(bool isPlaying, bool isRecording)
+    {
+        RunOnSta(() =>
+        {
+            using var hostForm = new Form();
+            using var splitContainer2 = new SplitContainer();
+            using var tabControlRight = new TabControl();
+            splitContainer2.Panel2.Controls.Add(tabControlRight);
+            hostForm.Controls.Add(splitContainer2);
+
+            var mainForm = CreateLightweightMainForm(tabControlRight, splitContainer2);
+            var flyHost = CreateDockableFlyHost(0x8B000001u, "EVICT_FLY");
+            var flyEditor = new InternalFlyEditor(flyHost, null) { Text = flyHost.AssetName };
+            var otherEditors = new List<Form>();
+
+            try
+            {
+                hostForm.Show();
+                DockTestEditor(mainForm, tabControlRight, flyEditor);
+                SetFlyEditorState(flyEditor, isPlaying, isRecording);
+
+                for (int i = 0; i < MainForm.MaxDockedEditors; i++)
+                {
+                    var editor = new Form { TopLevel = false, Text = $"Other_{i}" };
+                    var page = new TabPage(editor.Text);
+                    page.Controls.Add(editor);
+                    tabControlRight.TabPages.Add(page);
+                    editor.Show();
+                    otherEditors.Add(editor);
+                }
+
+                Assert.Equal(MainForm.MaxDockedEditors + 1, tabControlRight.TabPages.Count);
+
+                MainForm.EvictOverflowDockedEditors(tabControlRight, MainForm.MaxDockedEditors);
+                Application.DoEvents();
+
+                Assert.Equal(MainForm.MaxDockedEditors, tabControlRight.TabPages.Count);
+                Assert.True(flyEditor.IsDisposed);
+                Assert.False(GetFlyEditorFlag(flyEditor, "playing"));
+                Assert.False(GetFlyEditorFlag(flyEditor, "recording"));
+            }
+            finally
+            {
+                if (!flyEditor.IsDisposed)
+                    flyEditor.Dispose();
+                foreach (var editor in otherEditors)
+                {
+                    if (!editor.IsDisposed)
+                        editor.Dispose();
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void ClearDockedAssetEditors_AssetHostOverload_ForceClosesPlayingOrRecordingFlyEditorNotInExcept()
+    {
+        RunOnSta(() =>
+        {
+            using var hostForm = new Form();
+            using var splitContainer2 = new SplitContainer();
+            using var tabControlRight = new TabControl();
+            splitContainer2.Panel2.Controls.Add(tabControlRight);
+            hostForm.Controls.Add(splitContainer2);
+
+            var mainForm = CreateLightweightMainForm(tabControlRight, splitContainer2);
+            var closeHost = CreateDockableFlyHost(0x8B000002u, "CLEAR_FLY_CLOSE");
+            var keepHost = CreateDockableFlyHost(0x8B000003u, "CLEAR_FLY_KEEP");
+            var flyToClose = new InternalFlyEditor(closeHost, null) { Text = closeHost.AssetName };
+            var flyToKeep = new InternalFlyEditor(keepHost, null) { Text = keepHost.AssetName };
+
+            try
+            {
+                hostForm.Show();
+                DockTestEditor(mainForm, tabControlRight, flyToClose);
+                DockTestEditor(mainForm, tabControlRight, flyToKeep);
+                SetFlyEditorState(flyToClose, playing: true, recording: false);
+                SetFlyEditorState(flyToKeep, playing: false, recording: true);
+
+                mainForm.ClearDockedAssetEditors(new[] { keepHost });
+                Application.DoEvents();
+
+                Assert.True(flyToClose.IsDisposed);
+                Assert.False(GetFlyEditorFlag(flyToClose, "playing"));
+                Assert.False(flyToKeep.IsDisposed);
+                Assert.True(GetFlyEditorFlag(flyToKeep, "recording"));
+                Assert.Single(tabControlRight.TabPages);
+                Assert.True(tabControlRight.TabPages[0].Controls.Contains(flyToKeep));
+            }
+            finally
+            {
+                if (!flyToClose.IsDisposed)
+                    flyToClose.Dispose();
+                if (!flyToKeep.IsDisposed)
+                    flyToKeep.Dispose();
+            }
+        });
+    }
+
+    [Fact]
+    public void ClearDockedAssetEditors_LegacyAssetOverload_ForceClosesPlayingOrRecordingFlyEditorNotInExcept()
+    {
+        RunOnSta(() =>
+        {
+            using var hostForm = new Form();
+            using var splitContainer2 = new SplitContainer();
+            using var tabControlRight = new TabControl();
+            splitContainer2.Panel2.Controls.Add(tabControlRight);
+            hostForm.Controls.Add(splitContainer2);
+
+            var mainForm = CreateLightweightMainForm(tabControlRight, splitContainer2);
+            var closeFlyAsset = new AssetFLY("LEGACY_FLY_CLOSE");
+            var keepFlyAsset = new AssetFLY("LEGACY_FLY_KEEP");
+            var flyToClose = new InternalFlyEditor(closeFlyAsset, null) { Text = "LEGACY_FLY_CLOSE" };
+            var flyToKeep = new InternalFlyEditor(keepFlyAsset, null) { Text = "LEGACY_FLY_KEEP" };
+
+            try
+            {
+                hostForm.Show();
+                DockTestEditor(mainForm, tabControlRight, flyToClose);
+                DockTestEditor(mainForm, tabControlRight, flyToKeep);
+                SetFlyEditorState(flyToClose, playing: false, recording: true);
+                SetFlyEditorState(flyToKeep, playing: true, recording: false);
+
+                mainForm.ClearDockedAssetEditors(new IndustrialPark.Assets.Asset[] { keepFlyAsset });
+                Application.DoEvents();
+
+                Assert.True(flyToClose.IsDisposed);
+                Assert.False(GetFlyEditorFlag(flyToClose, "recording"));
+                Assert.False(flyToKeep.IsDisposed);
+                Assert.True(GetFlyEditorFlag(flyToKeep, "playing"));
+                Assert.Single(tabControlRight.TabPages);
+                Assert.True(tabControlRight.TabPages[0].Controls.Contains(flyToKeep));
+            }
+            finally
+            {
+                if (!flyToClose.IsDisposed)
+                    flyToClose.Dispose();
+                if (!flyToKeep.IsDisposed)
+                    flyToKeep.Dispose();
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void MiddleClickTabClose_PreservesUserCloseCancellationForPlayingOrRecordingFlyEditor(bool isPlaying, bool isRecording)
+    {
+        RunOnSta(() =>
+        {
+            using var hostForm = new Form();
+            using var splitContainer2 = new SplitContainer();
+            using var tabControlRight = new TabControl();
+            splitContainer2.Panel2.Controls.Add(tabControlRight);
+            hostForm.Controls.Add(splitContainer2);
+
+            var mainForm = CreateLightweightMainForm(tabControlRight, splitContainer2);
+            var flyHost = CreateDockableFlyHost(0x8B000004u, "MIDDLE_CLICK_FLY");
+            var flyEditor = new InternalFlyEditor(flyHost, null) { Text = flyHost.AssetName };
+
+            try
+            {
+                hostForm.Show();
+                DockTestEditor(mainForm, tabControlRight, flyEditor);
+                SetFlyEditorState(flyEditor, isPlaying, isRecording);
+
+                var tabRect = tabControlRight.GetTabRect(0);
+                int clickX = tabRect.Left + (tabRect.Width / 2);
+                int clickY = tabRect.Top + (tabRect.Height / 2);
+                var mouseClick = typeof(MainForm).GetMethod("tabControl1_MouseClick", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.NotNull(mouseClick);
+
+                mouseClick.Invoke(mainForm, [tabControlRight, new MouseEventArgs(MouseButtons.Middle, 1, clickX, clickY, 0)]);
+                Application.DoEvents();
+
+                Assert.False(flyEditor.IsDisposed);
+                Assert.Equal(isPlaying, GetFlyEditorFlag(flyEditor, "playing"));
+                Assert.Equal(isRecording, GetFlyEditorFlag(flyEditor, "recording"));
+                Assert.Single(tabControlRight.TabPages);
+            }
+            finally
+            {
+                if (!flyEditor.IsDisposed)
+                    flyEditor.Dispose();
+            }
+        });
+    }
+
     #endregion
 
     #region Helpers
@@ -770,6 +1219,38 @@ public class AutoDockAndEditorLifecycleTests
             new TextAsset { Id = new AssetId(id), Name = name },
             GameVersion.BFBB,
             Platform.GameCube);
+
+    private static AssetHost CreateDockableFlyHost(uint id, string name) =>
+        AssetHost.FromEvilHop(
+            new FlyAsset { Id = new AssetId(id), Name = name },
+            GameVersion.BFBB,
+            Platform.GameCube);
+
+    private static List<InternalEditor> GetInternalEditorsList(AssetEditorManager manager)
+    {
+        var field = typeof(AssetEditorManager).GetField("internalEditors", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(field);
+        var list = (List<InternalEditor>)field.GetValue(manager);
+        Assert.NotNull(list);
+        return list;
+    }
+
+    private static void SetFlyEditorState(InternalFlyEditor editor, bool playing, bool recording)
+    {
+        var playingField = typeof(InternalFlyEditor).GetField("playing", BindingFlags.Instance | BindingFlags.NonPublic);
+        var recordingField = typeof(InternalFlyEditor).GetField("recording", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(playingField);
+        Assert.NotNull(recordingField);
+        playingField.SetValue(editor, playing);
+        recordingField.SetValue(editor, recording);
+    }
+
+    private static bool GetFlyEditorFlag(InternalFlyEditor editor, string fieldName)
+    {
+        var field = typeof(InternalFlyEditor).GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(field);
+        return (bool)field.GetValue(editor)!;
+    }
 
     private static AssetHost CreateNonDockableHost(uint id, EvilHop.Common.AssetType evilType, AssetType ipType, string name) =>
         AssetHost.FromEvilHop(
@@ -803,17 +1284,20 @@ public class AutoDockAndEditorLifecycleTests
     private static bool GetCollapseFlag(MainForm mainForm) =>
         (bool)typeof(MainForm).GetField("collapse", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(mainForm)!;
 
-    private static bool HasFormDroppedSubscriber(InternalEditor editor, MainForm mainForm)
+    private static int CountFormDroppedSubscribers(InternalEditor editor, MainForm mainForm)
     {
         var field = typeof(InternalEditor).GetField("FormDropped", BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(field);
         var multicast = (Delegate)field.GetValue(editor);
         if (multicast == null)
-            return false;
+            return 0;
 
-        return multicast.GetInvocationList().Any(d =>
+        return multicast.GetInvocationList().Count(d =>
             ReferenceEquals(d.Target, mainForm) && d.Method.Name == nameof(MainForm.editor_FormDropped));
     }
+
+    private static bool HasFormDroppedSubscriber(InternalEditor editor, MainForm mainForm) =>
+        CountFormDroppedSubscribers(editor, mainForm) > 0;
 
     private static MethodInfo FindControlSetStateMethod() =>
         typeof(Control).GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)

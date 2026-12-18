@@ -175,7 +175,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private bool forceClose;
 
-        internal void ForceClose()
+        internal override void ForceClose()
         {
             if (IsDisposed || Disposing)
                 return;
