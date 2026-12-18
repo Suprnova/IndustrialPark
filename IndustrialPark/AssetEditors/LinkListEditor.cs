@@ -64,10 +64,7 @@ namespace IndustrialPark.Assets
                     return evilLinks;
                 }
 
-                if (value is EvilLink[] || propertyType == typeof(EvilLink[]))
-                    return converted.ToArray();
-
-                return converted;
+                return ConvertToTargetCollection(converted, value, propertyType);
             }
 
             if (value is IList<ScriptAsset.ScriptEvent> || (value == null && propertyType != null && typeof(IList<ScriptAsset.ScriptEvent>).IsAssignableFrom(propertyType)))
@@ -94,10 +91,7 @@ namespace IndustrialPark.Assets
                     return scriptEvents;
                 }
 
-                if (value is ScriptAsset.ScriptEvent[] || propertyType == typeof(ScriptAsset.ScriptEvent[]))
-                    return converted.ToArray();
-
-                return converted;
+                return ConvertToTargetCollection(converted, value, propertyType);
             }
 
             if (value is IList<ProgressScriptAsset.ProgressEvent> || (value == null && propertyType != null && typeof(IList<ProgressScriptAsset.ProgressEvent>).IsAssignableFrom(propertyType)))
@@ -121,13 +115,32 @@ namespace IndustrialPark.Assets
                     return progressEvents;
                 }
 
-                if (value is ProgressScriptAsset.ProgressEvent[] || propertyType == typeof(ProgressScriptAsset.ProgressEvent[]))
-                    return converted.ToArray();
-
-                return converted;
+                return ConvertToTargetCollection(converted, value, propertyType);
             }
 
             return value;
+        }
+
+        private static object ConvertToTargetCollection<T>(List<T> converted, object originalValue, Type propertyType)
+        {
+            if (originalValue is T[] || propertyType == typeof(T[]))
+                return converted.ToArray();
+
+            if (propertyType != null &&
+                !propertyType.IsInstanceOfType(converted) &&
+                !propertyType.IsAbstract &&
+                !propertyType.IsInterface &&
+                typeof(IList<T>).IsAssignableFrom(propertyType) &&
+                propertyType.GetConstructor(Type.EmptyTypes) != null &&
+                Activator.CreateInstance(propertyType) is IList<T> created &&
+                !created.IsReadOnly)
+            {
+                foreach (T item in converted)
+                    created.Add(item);
+                return created;
+            }
+
+            return converted;
         }
 
         private static void NotifyInPlaceChange(IServiceProvider provider)

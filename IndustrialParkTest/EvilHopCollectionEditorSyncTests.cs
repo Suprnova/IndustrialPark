@@ -623,11 +623,22 @@ public sealed class EvilHopCollectionEditorSyncTests
                 Assert.Equal(LinkType.Normal, result[0].LinkType);
             });
 
-        // 2. null List<EvilLink> (via PortalAsset.Links)
+        // 2. null List<EvilLink> and EvilHop PortalAsset.Links (Collection<EvilLink>)
+        VerifyNullLinkEdit<List<EvilLink>>(
+            editor,
+            holderProps[nameof(NullEditorTestHolder.EvilLinkList)],
+            new NullEditorTestHolder(),
+            LinkType.Normal,
+            result =>
+            {
+                Assert.Single(result);
+                Assert.Equal(new AssetId(0x40000001u), result[0].DestinationAssetId);
+            });
+
         var portal = new PortalAsset { Id = new AssetId(0x10000010u) };
         PropertyDescriptor portalLinksProp = TypeDescriptor.GetProperties(typeof(PortalAsset))[nameof(EvilBaseAsset.Links)];
         Assert.NotNull(portalLinksProp);
-        VerifyNullLinkEdit<List<EvilLink>>(
+        VerifyNullLinkEdit<Collection<EvilLink>>(
             editor,
             portalLinksProp,
             DynamicTypeDescriptor.Create(portal),
@@ -651,11 +662,22 @@ public sealed class EvilHopCollectionEditorSyncTests
                 Assert.Equal(new AssetId(0x40000001u), result[0].DestinationAssetId);
             });
 
-        // 4. null List<ScriptAsset.ScriptEvent>
+        // 4. null List<ScriptAsset.ScriptEvent> and EvilHop ScriptAsset.Events (Collection<ScriptEvent>)
+        VerifyNullLinkEdit<List<ScriptAsset.ScriptEvent>>(
+            editor,
+            holderProps[nameof(NullEditorTestHolder.ScriptEventList)],
+            new NullEditorTestHolder(),
+            LinkType.Timed,
+            result =>
+            {
+                Assert.Single(result);
+                Assert.Equal(new AssetId(0x40000001u), result[0].WidgetId);
+            });
+
         var script = new ScriptAsset { Id = new AssetId(0x10000011u) };
         PropertyDescriptor scriptEventsProp = TypeDescriptor.GetProperties(typeof(ScriptAsset))[nameof(ScriptAsset.Events)];
         Assert.NotNull(scriptEventsProp);
-        VerifyNullLinkEdit<List<ScriptAsset.ScriptEvent>>(
+        VerifyNullLinkEdit<Collection<ScriptAsset.ScriptEvent>>(
             editor,
             scriptEventsProp,
             DynamicTypeDescriptor.Create(script),
@@ -667,11 +689,22 @@ public sealed class EvilHopCollectionEditorSyncTests
                 Assert.Equal(new AssetId(0x40000001u), result[0].WidgetId);
             });
 
-        // 5. null List<ProgressScriptAsset.ProgressEvent>
+        // 5. null List<ProgressScriptAsset.ProgressEvent> and EvilHop ProgressScriptAsset.Events (Collection<ProgressEvent>)
+        VerifyNullLinkEdit<List<ProgressScriptAsset.ProgressEvent>>(
+            editor,
+            holderProps[nameof(NullEditorTestHolder.ProgressEventList)],
+            new NullEditorTestHolder(),
+            LinkType.Progress,
+            result =>
+            {
+                Assert.Single(result);
+                Assert.Equal(new AssetId(0x40000001u), result[0].WidgetId);
+            });
+
         var progress = new ProgressScriptAsset { Id = new AssetId(0x10000012u) };
         PropertyDescriptor progressEventsProp = TypeDescriptor.GetProperties(typeof(ProgressScriptAsset))[nameof(ProgressScriptAsset.Events)];
         Assert.NotNull(progressEventsProp);
-        VerifyNullLinkEdit<List<ProgressScriptAsset.ProgressEvent>>(
+        VerifyNullLinkEdit<Collection<ProgressScriptAsset.ProgressEvent>>(
             editor,
             progressEventsProp,
             DynamicTypeDescriptor.Create(progress),
@@ -940,14 +973,14 @@ public sealed class EvilHopCollectionEditorSyncTests
                 .Register<IAssetPropertyChangeNotifier>(notifier);
 
             object edited = editor.EditValue(context, confirmProvider, null);
-            var updated = Assert.IsType<List<EvilLink>>(edited);
+            var updated = Assert.IsType<Collection<EvilLink>>(edited);
             Assert.True(linksProp.PropertyType.IsInstanceOfType(edited));
             Assert.Single(updated);
             Assert.Equal(new AssetId(0x70000001u), updated[0].DestinationAssetId);
             Assert.Equal(0, notifier.NotificationCount);
         }
 
-        // 2. Multi-selected LightKitAssets with null merged Lights (List<Light>) in AssetPropertyCollectionEditor
+        // 2. Multi-selected LightKitAssets with null merged Lights (Collection<Light>) in AssetPropertyCollectionEditor
         {
             var kit1 = new LightKitAsset { Id = new AssetId(0x60000010u) };
             var kit2 = new LightKitAsset { Id = new AssetId(0x60000011u) };
@@ -981,7 +1014,7 @@ public sealed class EvilHopCollectionEditorSyncTests
                 .Register<IAssetPropertyChangeNotifier>(notifier);
 
             object edited = editor.EditValue(context, confirmProvider, null);
-            var updated = Assert.IsType<List<LightKitAsset.Light>>(edited);
+            var updated = Assert.IsType<Collection<LightKitAsset.Light>>(edited);
             Assert.True(lightsProp.PropertyType.IsInstanceOfType(edited));
             Assert.Single(updated);
             Assert.Same(editedLight, updated[0]);
@@ -1035,7 +1068,10 @@ public sealed class EvilHopCollectionEditorSyncTests
     private sealed class NullEditorTestHolder
     {
         public IpLink[] LegacyLinks { get; set; }
+        public List<EvilLink> EvilLinkList { get; set; }
         public EvilLink[] EvilLinkArray { get; set; }
+        public List<ScriptAsset.ScriptEvent> ScriptEventList { get; set; }
+        public List<ProgressScriptAsset.ProgressEvent> ProgressEventList { get; set; }
         public ImmutableArray<AssetId> AssetIds { get; set; }
         public List<int> IntList { get; set; }
         public int[] IntArray { get; set; }
