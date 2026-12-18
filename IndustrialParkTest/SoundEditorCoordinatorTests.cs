@@ -351,4 +351,183 @@ public class SoundEditorCoordinatorTests
         Assert.False(SoundEditorCoordinator.TryApplyJawData(archive, sound, null));
         Assert.True(SoundEditorCoordinator.TryApplyJawData(archive, sound, [0x01, 0x02, 0x03]));
     }
+
+    [Fact]
+    public void GetSoundActionState_TransitionsAllRunnerGatedActionsConsistently_WhileKeepingStopEnabled()
+    {
+        SoundEditorActionState disabled = SoundEditorCoordinator.GetSoundActionState(actionsEnabled: false);
+        Assert.False(disabled.PlayEnabled);
+        Assert.True(disabled.StopEnabled);
+        Assert.False(disabled.ImportSoundEnabled);
+        Assert.False(disabled.ImportRawEnabled);
+        Assert.False(disabled.ExportRawEnabled);
+        Assert.False(disabled.ExportEnabled);
+        Assert.False(disabled.GenerateJawDataEnabled);
+        Assert.False(disabled.ImportJawDataEnabled);
+
+        SoundEditorActionState enabled = SoundEditorCoordinator.GetSoundActionState(actionsEnabled: true);
+        Assert.True(enabled.PlayEnabled);
+        Assert.True(enabled.StopEnabled);
+        Assert.True(enabled.ImportSoundEnabled);
+        Assert.True(enabled.ImportRawEnabled);
+        Assert.True(enabled.ExportRawEnabled);
+        Assert.True(enabled.ExportEnabled);
+        Assert.True(enabled.GenerateJawDataEnabled);
+        Assert.True(enabled.ImportJawDataEnabled);
+    }
+
+    [Theory]
+    [InlineData(false, false, false, true)]
+    [InlineData(true, false, false, false)]
+    [InlineData(false, true, false, false)]
+    [InlineData(false, false, true, false)]
+    [InlineData(true, true, true, false)]
+    public void CanBeginSoundImport_RejectsClosedDisposedOrRunningState(
+        bool isClosed,
+        bool isDisposed,
+        bool isOperationRunning,
+        bool expected)
+    {
+        Assert.Equal(expected, SoundEditorCoordinator.CanBeginSoundImport(isClosed, isDisposed, isOperationRunning));
+    }
+
+    [Fact]
+    public void ImportLabelState_RestoresLabelsOnRejectedRun_AndSkipsWhenClosedOrDisposed()
+    {
+        SoundEditorImportLabelState inProgress = SoundEditorCoordinator.ResolveImportLabelState(
+            SoundEditorImportLabelState.Idle,
+            importCompleted: false,
+            executed: false);
+        Assert.Equal("Import in progress...", inProgress.StatusText);
+        Assert.False(inProgress.SoundLengthVisible);
+        Assert.False(inProgress.SoundSizeVisible);
+
+        // Rejected run (Executed == false, onFinally skipped) must restore labels.
+        Assert.True(SoundEditorCoordinator.ShouldRestoreImportLabels(
+            isClosed: false,
+            isDisposed: false,
+            executed: false,
+            onFinallyInvoked: false));
+        SoundEditorImportLabelState restoredAfterReject = SoundEditorCoordinator.ResolveImportLabelState(
+            inProgress,
+            importCompleted: true,
+            executed: false);
+        Assert.Equal(SoundEditorImportLabelState.Idle, restoredAfterReject);
+        Assert.Equal(string.Empty, restoredAfterReject.StatusText);
+        Assert.True(restoredAfterReject.SoundLengthVisible);
+        Assert.True(restoredAfterReject.SoundSizeVisible);
+
+        // Normal run that already restored labels in onFinally does not need duplicate restoration.
+        Assert.False(SoundEditorCoordinator.ShouldRestoreImportLabels(
+            isClosed: false,
+            isDisposed: false,
+            executed: true,
+            onFinallyInvoked: true));
+
+        // Closed or disposed editor must skip touching controls.
+        Assert.False(SoundEditorCoordinator.ShouldRestoreImportLabels(
+            isClosed: true,
+            isDisposed: false,
+            executed: false,
+            onFinallyInvoked: false));
+        Assert.False(SoundEditorCoordinator.ShouldRestoreImportLabels(
+            isClosed: false,
+            isDisposed: true,
+            executed: false,
+            onFinallyInvoked: false));
+        Assert.Equal(inProgress, SoundEditorCoordinator.ResolveImportLabelState(
+            inProgress,
+            importCompleted: true,
+            executed: false,
+            isClosed: true));
+        Assert.Equal(inProgress, SoundEditorCoordinator.ResolveImportLabelState(
+            inProgress,
+            importCompleted: true,
+            executed: false,
+            isDisposed: true));
+    }
+
+    [Fact]
+    public async Task SharedRunnerPlaybackAndRejectedImport_KeepActionFlagsAndImportLabelsSynchronized()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var runner = new AsyncOperationRunner();
+        using var coordinator = new AsyncProgressCoordinator(sharedRunner: runner);
+
+        var playbackStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releasePlayback = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        SoundEditorActionState actionState = SoundEditorCoordinator.GetSoundActionState(actionsEnabled: true);
+        SoundEditorImportLabelState labelState = SoundEditorImportLabelState.Idle;
+
+        // Simulate PlaySoundSnapshotAsync occupying the shared runner.
+        actionState = SoundEditorCoordinator.GetSoundActionState(actionsEnabled: false);
+        Task playbackTask = runner.RunAsync(async (_, token) =>
+        {
+            playbackStarted.TrySetResult();
+            await releasePlayback.Task.WaitAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+        }, cancellationToken: ct);
+
+        await playbackStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        Assert.True(coordinator.IsRunning);
+        Assert.False(actionState.PlayEnabled);
+        Assert.True(actionState.StopEnabled);
+        Assert.False(actionState.ImportSoundEnabled);
+        Assert.False(actionState.ImportRawEnabled);
+        Assert.False(actionState.ExportRawEnabled);
+        Assert.False(actionState.ExportEnabled);
+        Assert.False(actionState.GenerateJawDataEnabled);
+        Assert.False(actionState.ImportJawDataEnabled);
+
+        // Pre-check rejects import before mutating labels while playback is active.
+        Assert.False(SoundEditorCoordinator.CanBeginSoundImport(
+            isClosed: false,
+            isDisposed: false,
+            isOperationRunning: coordinator.IsRunning));
+        Assert.Equal(SoundEditorImportLabelState.Idle, labelState);
+
+        // Even if a RunAsync call slips past the pre-check and is rejected by TryEnterGate (Executed == false),
+        // onFinally is skipped by AsyncProgressCoordinator, and the fallback restores idle labels.
+        labelState = SoundEditorImportLabelState.InProgress;
+        bool onFinallyInvoked = false;
+        AsyncProgressResult<byte[]> rejectedResult = await coordinator.RunAsync(
+            "Importing Sound",
+            (_, _) => Task.FromResult(new byte[] { 1, 2, 3 }),
+            cancellationToken: ct,
+            onFinally: () => onFinallyInvoked = true);
+
+        Assert.False(rejectedResult.Executed);
+        Assert.False(onFinallyInvoked);
+        Assert.True(SoundEditorCoordinator.ShouldRestoreImportLabels(
+            isClosed: false,
+            isDisposed: false,
+            executed: rejectedResult.Executed,
+            onFinallyInvoked: onFinallyInvoked));
+
+        labelState = SoundEditorCoordinator.ResolveImportLabelState(
+            labelState,
+            importCompleted: true,
+            executed: rejectedResult.Executed);
+        Assert.Equal(SoundEditorImportLabelState.Idle, labelState);
+
+        // Complete playback and verify all runner-gated actions re-enable.
+        releasePlayback.TrySetResult();
+        await playbackTask;
+        actionState = SoundEditorCoordinator.GetSoundActionState(actionsEnabled: true);
+
+        Assert.False(coordinator.IsRunning);
+        Assert.True(actionState.PlayEnabled);
+        Assert.True(actionState.StopEnabled);
+        Assert.True(actionState.ImportSoundEnabled);
+        Assert.True(actionState.ImportRawEnabled);
+        Assert.True(actionState.ExportRawEnabled);
+        Assert.True(actionState.ExportEnabled);
+        Assert.True(actionState.GenerateJawDataEnabled);
+        Assert.True(actionState.ImportJawDataEnabled);
+        Assert.True(SoundEditorCoordinator.CanBeginSoundImport(
+            isClosed: false,
+            isDisposed: false,
+            isOperationRunning: coordinator.IsRunning));
+    }
 }
