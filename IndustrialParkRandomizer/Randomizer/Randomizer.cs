@@ -6,6 +6,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
+using System.Threading;
 
 namespace IndustrialPark.Randomizer
 {
@@ -52,25 +54,59 @@ namespace IndustrialPark.Randomizer
 
         public string Perform(string backupDir, string destinationDir, IProgressBar progressBar, IRandomizerHost host = null)
         {
+            var result = PerformWithResult(backupDir, destinationDir, progressBar, host);
+            if (result.Error != null)
+                ExceptionDispatchInfo.Capture(result.Error).Throw();
+
+            return result.Message;
+        }
+
+        public RandomizerRunResult PerformWithResult(
+            string backupDir,
+            string destinationDir,
+            IProgressBar progressBar,
+            IRandomizerHost host = null,
+            CancellationToken cancellationToken = default)
+        {
             progressBar ??= NullProgressBar.Instance;
             host ??= new HeadlessRandomizerHost();
+
+            INI = null;
+            RemoveFiles = null;
 
             bool previousLegacy = HexUIntTypeConverter.Legacy;
             HexUIntTypeConverter.Legacy = true;
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 var editorFilesUpdateStatus = host.CheckForUpdatesOnEditorFiles();
                 // always returns AlreadyUpToDate, UserDeclined, Downloaded or Error
                 switch (editorFilesUpdateStatus)
                 {
                     case UpdateStatus.UserDeclined:
-                        return "Canceled";
+                        return RandomizerRunResult.Canceled("Canceled");
                     case UpdateStatus.Error:
-                        return "Error";
+                        return RandomizerRunResult.Failed("Error");
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
+
                 var random = new Random((int)this.seed);
-                return PerformDirRandomizer(backupDir, destinationDir, progressBar, host, random);
+                string message = PerformDirRandomizer(backupDir, destinationDir, progressBar, host, random, cancellationToken);
+                return RandomizerRunResult.Success(message, INI, RemoveFiles);
+            }
+            catch (OperationCanceledException)
+            {
+                INI = null;
+                RemoveFiles = null;
+                return RandomizerRunResult.Canceled("Canceled");
+            }
+            catch (Exception ex)
+            {
+                INI = null;
+                RemoveFiles = null;
+                return RandomizerRunResult.Failed($"Randomization failed: {ex.Message}", ex);
             }
             finally
             {
@@ -78,7 +114,7 @@ namespace IndustrialPark.Randomizer
             }
         }
 
-        private string PerformDirRandomizer(string backupDir, string destinationDir, IProgressBar progressBar, IRandomizerHost host, Random random)
+        private string PerformDirRandomizer(string backupDir, string destinationDir, IProgressBar progressBar, IRandomizerHost host, Random random, CancellationToken cancellationToken)
         {
             if (settings.PlayerCharacters)
                 settings.UnlockCharacters = true;
@@ -123,13 +159,22 @@ namespace IndustrialPark.Randomizer
                     Host = host.ArchiveHost,
                     KnownGame = game,
                     KnownPlatform = scoobyPlatform,
-                    ResolveUnknownPlatform = () => scoobyPlatform = host.ResolveUnknownPlatform()
+                    ResolveUnknownPlatform = () =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var resolved = host.ResolveUnknownPlatform();
+                        if (!resolved.HasValue)
+                            throw new OperationCanceledException("Platform selection was canceled.");
+                        scoobyPlatform = resolved;
+                        return resolved;
+                    }
                 }, random, host.EditorFilesFolder);
 
             // This goes through each file in the game and gets the warp names
             var hips = new Dictionary<string, RandomizableArchive>();
             foreach (string hipPath in hipPaths)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var hip = OpenHipFile(hipPath);
                 hips[hipPath] = hip;
 
@@ -341,6 +386,7 @@ namespace IndustrialPark.Randomizer
 
             foreach (string hipPath in hipPaths)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var hip = hips[hipPath];
 
                 progressBar.PerformStep($" | Randomizing {Path.GetFileNameWithoutExtension(hip.CurrentFilePath)}...");
