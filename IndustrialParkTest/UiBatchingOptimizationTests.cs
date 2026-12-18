@@ -2,6 +2,7 @@ using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Undo;
 using Newtonsoft.Json;
 using SharpDX;
 using System;
@@ -286,12 +287,15 @@ public class UiBatchingOptimizationTests
             const int placementCount = 100;
 
             var previousManager = Program.ArchiveManager;
+            var previousUndoBuffer = Program.UndoBuffer;
             bool previousAlwaysListAllAssets = ArchiveEditor.AlwaysListAllAssets;
             var manager = new ArchiveEditorManager();
             Program.ArchiveManager = manager;
+            Program.UndoBuffer = new UndoBuffer();
             ArchiveEditor.AlwaysListAllAssets = true;
 
             var trigTemplate = new AssetTRIG("USER_TEMPLATE_TRIG", Vector3.Zero, AssetTemplate.Box_Trigger);
+            trigTemplate.SetGame(GameVersion.BFBB);
             string userTemplateJson = JsonConvert.SerializeObject(
                 AssetService.AssetsToClipboard([trigTemplate], Platform.GameCube, (_, d) => d),
                 Formatting.None);
@@ -390,6 +394,7 @@ public class UiBatchingOptimizationTests
                 targetEditor.DisposeArchive();
                 otherEditor.DisposeArchive();
                 ArchiveEditor.AlwaysListAllAssets = previousAlwaysListAllAssets;
+                Program.UndoBuffer = previousUndoBuffer;
                 Program.ArchiveManager = previousManager;
             }
         });
@@ -401,10 +406,13 @@ public class UiBatchingOptimizationTests
         RunOnSta(() =>
         {
             var previousManager = Program.ArchiveManager;
+            var previousUndoBuffer = Program.UndoBuffer;
             var manager = new ArchiveEditorManager();
             Program.ArchiveManager = manager;
+            Program.UndoBuffer = new UndoBuffer();
 
             var trigTemplate = new AssetTRIG("DECLINE_TRIG", Vector3.Zero, AssetTemplate.Box_Trigger);
+            trigTemplate.SetGame(GameVersion.BFBB);
             string validTemplateJson = JsonConvert.SerializeObject(
                 AssetService.AssetsToClipboard([trigTemplate], Platform.GameCube, (_, d) => d),
                 Formatting.None);
@@ -475,6 +483,7 @@ public class UiBatchingOptimizationTests
             {
                 Program.UndoBuffer.RemoveActionsOfArchive(editor);
                 editor.DisposeArchive();
+                Program.UndoBuffer = previousUndoBuffer;
                 Program.ArchiveManager = previousManager;
             }
         });
@@ -501,6 +510,7 @@ public class UiBatchingOptimizationTests
         int placementCount = 100)
     {
         var templateAsset = new AssetTRIG("BENCH_TEMPLATE_TRIG", Vector3.Zero, AssetTemplate.Box_Trigger);
+        templateAsset.SetGame(GameVersion.BFBB);
         string templateJson = JsonConvert.SerializeObject(
             AssetService.AssetsToClipboard([templateAsset], Platform.GameCube, (_, d) => d),
             Formatting.None);

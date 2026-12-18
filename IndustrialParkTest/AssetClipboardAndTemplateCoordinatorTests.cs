@@ -266,6 +266,8 @@ public class AssetClipboardAndTemplateCoordinatorTests
     {
         var marker = new AssetMRKR("LINKED_MRKR", new Vector3(1f, 2f, 3f));
         var trig = new AssetTRIG("LINKED_TRIG", new Vector3(0f, 0f, 0f), AssetTemplate.Box_Trigger);
+        marker.SetGame(GameVersion.BFBB);
+        trig.SetGame(GameVersion.BFBB);
         trig.Links =
         [
             new Link(GameVersion.BFBB)
