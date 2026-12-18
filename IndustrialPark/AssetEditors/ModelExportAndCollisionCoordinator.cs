@@ -97,8 +97,7 @@ namespace IndustrialPark.ArchiveEditors
             ExportFormatDescription format,
             string textureExtension,
             bool allowBspToObj,
-            IReadOnlyList<string> textureNames,
-            Func<IReadOnlyList<string>, CancellationToken, TexturePngExportSnapshot> captureTextureSnapshot,
+            TexturePngExportSnapshot textureSnapshot,
             Action<TexturePngExportSnapshot, string, IProgress<OperationProgress>, CancellationToken> exportTextureSnapshot = null,
             IProgress<OperationProgress> progress = null,
             CancellationToken cancellationToken = default,
@@ -109,21 +108,16 @@ namespace IndustrialPark.ArchiveEditors
             IReadOnlyList<string> warnings = Array.Empty<string>();
 
             Func<string, IProgress<OperationProgress>, CancellationToken, Task> exportTexturesAsync = null;
-            if (captureTextureSnapshot != null && textureNames is { Count: > 0 })
+            if (textureSnapshot != null)
             {
+                warnings = textureSnapshot.Warnings ?? Array.Empty<string>();
                 exportTexturesAsync = (folderName, p, ct) =>
                 {
                     ct.ThrowIfCancellationRequested();
-                    TexturePngExportSnapshot snapshot = captureTextureSnapshot(textureNames, ct);
-                    if (snapshot != null)
-                    {
-                        warnings = snapshot.Warnings ?? Array.Empty<string>();
-                        ct.ThrowIfCancellationRequested();
-                        if (exportTextureSnapshot != null)
-                            exportTextureSnapshot(snapshot, folderName, p, ct);
-                        else
-                            TextureConverter.ExportTexturesAsPng(snapshot, folderName, p, ct);
-                    }
+                    if (exportTextureSnapshot != null)
+                        exportTextureSnapshot(textureSnapshot, folderName, p, ct);
+                    else
+                        TextureConverter.ExportTexturesAsPng(textureSnapshot, folderName, p, ct);
                     return Task.CompletedTask;
                 };
             }

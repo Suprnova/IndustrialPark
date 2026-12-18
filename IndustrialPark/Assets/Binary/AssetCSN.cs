@@ -1,12 +1,26 @@
 using HipHopFile;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
 using System.IO;
 using System.Linq;
+using System.Threading;
 
 namespace IndustrialPark.Assets
 {
+    public sealed record CutsceneExtractionEntry(string FileBaseName, byte[] Bytes);
+
+    public sealed class CutsceneExtractionSnapshot
+    {
+        public CutsceneExtractionSnapshot(IReadOnlyList<CutsceneExtractionEntry> entries)
+        {
+            Entries = entries ?? Array.Empty<CutsceneExtractionEntry>();
+        }
+
+        public IReadOnlyList<CutsceneExtractionEntry> Entries { get; }
+    }
+
     public class AssetCSN : Asset
     {
         public AssetCSN(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
@@ -216,15 +230,28 @@ namespace IndustrialPark.Assets
         [Editor(typeof(AssetPropertyCollectionEditor), typeof(UITypeEditor))]
         public CutsceneBreak[] CutsceneBreaks { get; set; }
 
-        public void ExtractToFolder(string folderName, Endianness endianness)
+        public CutsceneExtractionSnapshot CaptureExtractionSnapshot(Endianness endianness)
         {
             var list = new List<CutsceneData>();
-            list.AddRange(CutsceneData);
-            foreach (var tc in TimeChunks)
-                list.AddRange(tc.CutsceneData);
+            if (CutsceneData != null)
+                list.AddRange(CutsceneData);
+            if (TimeChunks != null)
+            {
+                foreach (var tc in TimeChunks)
+                {
+                    if (tc?.CutsceneData != null)
+                        list.AddRange(tc.CutsceneData);
+                }
+            }
+
+            var context = AssetServices.ArchiveContext;
+            var entries = new List<CutsceneExtractionEntry>(list.Count);
 
             foreach (var cd in list)
             {
+                if (cd?.Data == null)
+                    continue;
+
                 byte[] bytes;
                 using (var writer = new EndianBinaryWriter(endianness))
                 {
@@ -240,9 +267,26 @@ namespace IndustrialPark.Assets
                 if (bytes.Length == 0)
                     continue;
 
-                var context = AssetServices.ArchiveContext;
                 var assetName = context != null ? context.GetAssetName(cd.AssetID) : $"0x{cd.AssetID:X8}";
-                var path = Path.Combine(folderName, $"[{cd.DataType.ToString()}] {assetName}");
+                entries.Add(new CutsceneExtractionEntry($"[{cd.DataType}] {assetName}", bytes));
+            }
+
+            return new CutsceneExtractionSnapshot(entries);
+        }
+
+        public static void WriteExtractionSnapshot(
+            CutsceneExtractionSnapshot snapshot,
+            string folderName,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(snapshot);
+            ArgumentException.ThrowIfNullOrWhiteSpace(folderName);
+
+            foreach (var entry in snapshot.Entries)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var path = Path.Combine(folderName, entry.FileBaseName);
                 string newpath;
                 int k = 0;
                 do
@@ -252,8 +296,13 @@ namespace IndustrialPark.Assets
                 }
                 while (File.Exists(newpath));
 
-                File.WriteAllBytes(newpath, bytes);
+                File.WriteAllBytes(newpath, entry.Bytes);
             }
+        }
+
+        public void ExtractToFolder(string folderName, Endianness endianness)
+        {
+            WriteExtractionSnapshot(CaptureExtractionSnapshot(endianness), folderName);
         }
     }
 }

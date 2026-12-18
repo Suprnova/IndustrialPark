@@ -239,11 +239,9 @@ public class ModelExportAndCollisionCoordinatorTests
     }
 
     [Fact]
-    public async Task ExportModelWithTextureSnapshotAsync_CapturesSnapshotInWorkflowAndReturnsWarnings()
+    public async Task ExportModelWithTextureSnapshotAsync_ExportsPreCapturedSnapshotAndReturnsWarnings()
     {
         var ct = TestContext.Current.CancellationToken;
-        bool captureCalled = false;
-        IReadOnlyList<string> capturedNames = null;
         string exportedFolder = null;
         TexturePngExportSnapshot exportedSnapshot = null;
 
@@ -256,13 +254,7 @@ public class ModelExportAndCollisionCoordinatorTests
             format: null,
             textureExtension: ".png",
             allowBspToObj: true,
-            textureNames: ["tex_a", "tex_b"],
-            captureTextureSnapshot: (names, _) =>
-            {
-                captureCalled = true;
-                capturedNames = names;
-                return expectedSnapshot;
-            },
+            textureSnapshot: expectedSnapshot,
             exportTextureSnapshot: (snapshot, folder, _, _) =>
             {
                 exportedSnapshot = snapshot;
@@ -271,14 +263,12 @@ public class ModelExportAndCollisionCoordinatorTests
             cancellationToken: ct,
             writeRawBytesAsync: (_, _, _) => Task.CompletedTask);
 
-        Assert.True(captureCalled);
-        Assert.Equal(new[] { "tex_a", "tex_b" }, capturedNames);
         Assert.Same(expectedSnapshot, exportedSnapshot);
         Assert.Equal("out", exportedFolder);
         Assert.Equal(new[] { "Missing texture tex_a" }, warnings);
 
-        // Empty texture list skips snapshot capture and returns empty warnings
-        bool emptyCaptureCalled = false;
+        // Null texture snapshot skips texture export and returns empty warnings
+        bool exportCalledForNull = false;
         IReadOnlyList<string> emptyWarnings = await ModelExportAndCollisionCoordinator.ExportModelWithTextureSnapshotAsync(
             Path.Combine("out", "hero.dff"),
             [0x01],
@@ -286,16 +276,12 @@ public class ModelExportAndCollisionCoordinatorTests
             format: null,
             textureExtension: ".png",
             allowBspToObj: true,
-            textureNames: Array.Empty<string>(),
-            captureTextureSnapshot: (_, _) =>
-            {
-                emptyCaptureCalled = true;
-                return expectedSnapshot;
-            },
+            textureSnapshot: null,
+            exportTextureSnapshot: (_, _, _, _) => exportCalledForNull = true,
             cancellationToken: ct,
             writeRawBytesAsync: (_, _, _) => Task.CompletedTask);
 
-        Assert.False(emptyCaptureCalled);
+        Assert.False(exportCalledForNull);
         Assert.Empty(emptyWarnings);
     }
 }

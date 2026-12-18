@@ -6,6 +6,7 @@ using RenderWareFile;
 using SharpDX;
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using static IndustrialPark.Models.Assimp_IO;
@@ -52,7 +53,8 @@ namespace IndustrialPark.ArchiveEditors
                 return;
 
             string fileName = a.FileName;
-            byte[] assetData = asset.Data;
+            string assetName = asset.assetName;
+            byte[] assetData = asset.Data?.ToArray();
             AssetType assetType = asset.assetType;
 
             await progressCoordinator.RunAsync(
@@ -67,7 +69,7 @@ namespace IndustrialPark.ArchiveEditors
                     progress: p,
                     cancellationToken: ct),
                 cancellable: true,
-                initialProgress: OperationProgress.Indeterminate($"Exporting {asset.assetName}..."),
+                initialProgress: OperationProgress.Indeterminate($"Exporting {assetName}..."),
                 onError: ex => MessageBox.Show($"Unable to export collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
@@ -106,7 +108,8 @@ namespace IndustrialPark.ArchiveEditors
             if (progressCoordinator.IsRunning)
                 return;
 
-            byte[] originalData = asset.Data;
+            byte[] originalData = asset.Data?.ToArray();
+            string assetName = asset.assetName;
             GameVersion game = asset.game;
             bool isNative = asset.IsNativeData;
 
@@ -114,7 +117,7 @@ namespace IndustrialPark.ArchiveEditors
                 "Building Collision Tree",
                 (_, ct) => ModelExportAndCollisionCoordinator.BuildCollisionTreeAsync(originalData, game, isNative, ct),
                 cancellable: true,
-                initialProgress: OperationProgress.Indeterminate($"Building collision tree for {asset.assetName}..."),
+                initialProgress: OperationProgress.Indeterminate($"Building collision tree for {assetName}..."),
                 onSuccess: result =>
                 {
                     asset.Data = result.Data;
