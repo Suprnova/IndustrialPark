@@ -311,7 +311,7 @@ public sealed class AssetHostAndRendererUnificationTests
             new LegacyLink(GameVersion.BFBB)
             {
                 TargetAsset = platHost.AssetID,
-                EventSendID = (ushort)EventBFBB.Drivenby
+                EventSendID = (ushort)BFBBEvent.Drivenby
             }
         ];
 

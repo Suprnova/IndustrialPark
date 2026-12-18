@@ -95,7 +95,7 @@ internal sealed class FogSceneDescriptor : ISceneDescriptor
 
     public void OnAdded(AssetRenderer renderer, Archive archive)
     {
-        if (fog.Links.Any(l => l.EventSendBFBB == EventBFBB.On))
+        if (fog.Links.Any(l => l.EventSendBFBB == BFBBEvent.On))
             renderer.AddToRenderableFOGs(fog);
     }
 

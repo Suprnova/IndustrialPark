@@ -110,8 +110,8 @@ namespace IndustrialPark.Assets
                     new Link(game)
                     {
                         TargetAsset = assetID,
-                        EventReceiveBFBB = EventBFBB.ScenePrepare,
-                        EventSendBFBB = EventBFBB.Play
+                        EventReceiveBFBB = BFBBEvent.SceneBegin,
+                        EventSendBFBB = BFBBEvent.Play
                     }
                 };
             }
@@ -138,8 +138,8 @@ namespace IndustrialPark.Assets
                     new Link(game)
                     {
                         TargetAsset = assetID,
-                        EventReceiveScooby = EventScooby.ScenePrepare,
-                        EventSendScooby = EventScooby.Play
+                        EventReceiveScooby = N100FEvent.SceneBegin,
+                        EventSendScooby = N100FEvent.Play
                     }
                 };
             }

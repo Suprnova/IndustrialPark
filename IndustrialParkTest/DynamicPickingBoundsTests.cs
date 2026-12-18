@@ -395,7 +395,7 @@ public class DynamicPickingBoundsTests
             [
                 new IndustrialPark.Assets.Link(GameVersion.BFBB)
                 {
-                    EventSendBFBB = EventBFBB.Drivenby,
+                    EventSendBFBB = BFBBEvent.Drivenby,
                     TargetAsset = plat.assetID,
                     FloatParameter1 = 1f
                 }
@@ -490,7 +490,7 @@ public class DynamicPickingBoundsTests
         };
         driven.Links.Add(new EvilHop.Assets.Link
         {
-            DestinationEvent = unchecked((short)(ushort)EventBFBB.Drivenby),
+            DestinationEvent = unchecked((short)(ushort)BFBBEvent.Drivenby),
             DestinationAssetId = plat.Id,
         });
         var drivenHost = AssetHost.FromEvilHop(driven, GameVersion.BFBB, Platform.GameCube);
@@ -573,7 +573,7 @@ public class DynamicPickingBoundsTests
             [
                 new IndustrialPark.Assets.Link(GameVersion.BFBB)
                 {
-                    EventSendBFBB = EventBFBB.Drivenby,
+                    EventSendBFBB = BFBBEvent.Drivenby,
                     TargetAsset = driver.assetID
                 }
             ]
@@ -591,7 +591,7 @@ public class DynamicPickingBoundsTests
         };
         evilPlyr.Links.Add(new EvilHop.Assets.Link
         {
-            DestinationEvent = unchecked((short)(ushort)EventBFBB.Drivenby),
+            DestinationEvent = unchecked((short)(ushort)BFBBEvent.Drivenby),
             DestinationAssetId = new AssetId(driver.assetID)
         });
         var evilPlyrHost = AssetHost.FromEvilHop(evilPlyr, GameVersion.BFBB, Platform.GameCube);

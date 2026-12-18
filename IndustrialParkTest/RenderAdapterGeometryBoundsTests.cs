@@ -174,7 +174,7 @@ public class RenderAdapterGeometryBoundsTests
     private static Link CreateDrivenByLink(uint targetAssetId) =>
         new(GameVersion.BFBB)
         {
-            EventSendBFBB = EventBFBB.Drivenby,
+            EventSendBFBB = BFBBEvent.Drivenby,
             TargetAsset = targetAssetId
         };
 

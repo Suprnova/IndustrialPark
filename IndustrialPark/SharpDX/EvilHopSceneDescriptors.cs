@@ -173,7 +173,7 @@ internal sealed class EvilHopFogSceneDescriptor : ISceneDescriptor
     }
 
     private static bool HasOnLink(FogAsset fog) =>
-        fog.Links != null && fog.Links.Any(l => l.DestinationEvent == (ushort)EventBFBB.On);
+        fog.Links != null && fog.Links.Any(l => (BFBBEvent)l.DestinationEvent == BFBBEvent.On);
 
     internal static SceneFogState CreateState(uint assetId, FogAsset fog) =>
         new(

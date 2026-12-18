@@ -120,8 +120,8 @@ public sealed class EvilHopLinkParameterSubtypeTests
         };
 
         var linkA = CreateTypedEvilLink(
-            sourceEvent: (short)EventBFBB.ScenePrepare,
-            destEvent: (short)EventBFBB.Enable,
+            sourceEvent: (short)BFBBEvent.SceneBegin,
+            destEvent: (short)BFBBEvent.Enable,
             destId: 0x61000010u,
             p0: new IntParameter(11),
             p1: new IntParameter(22),
@@ -129,8 +129,8 @@ public sealed class EvilHopLinkParameterSubtypeTests
             p3: new IntParameter(44));
 
         var linkB = CreateTypedEvilLink(
-            sourceEvent: (short)EventBFBB.EnterPlayer,
-            destEvent: (short)EventBFBB.Reset,
+            sourceEvent: (short)BFBBEvent.EnterPlayer,
+            destEvent: (short)BFBBEvent.Reset,
             destId: 0x61000020u,
             p0: new AssetIdParameter(new AssetId(0xCAFE0001u)),
             p1: new FloatParameter(-3.75f),
@@ -162,8 +162,8 @@ public sealed class EvilHopLinkParameterSubtypeTests
             var inserted = new IpLink(game)
             {
                 LinkType = linkType,
-                EventReceiveID = (ushort)EventBFBB.ExitPlayer,
-                EventSendID = (ushort)EventBFBB.Disable,
+                EventReceiveID = (ushort)BFBBEvent.ExitPlayer,
+                EventSendID = (ushort)BFBBEvent.Disable,
                 TargetAsset = 0x61000030u
             };
             state.Links.Insert(0, inserted);
@@ -219,7 +219,7 @@ public sealed class EvilHopLinkParameterSubtypeTests
         {
             Time = 5.0f,
             WidgetId = new AssetId(0x62000010u),
-            ParamEvent = (uint)EventBFBB.Enable,
+            ParamEvent = (uint)BFBBEvent.Enable,
             Param = ImmutableArray.Create<Parameter>(
                 new AssetIdParameter(new AssetId(0xBEEF0001u)),
                 new FloatParameter(1.25f),
@@ -233,7 +233,7 @@ public sealed class EvilHopLinkParameterSubtypeTests
         {
             Time = 1.0f,
             WidgetId = new AssetId(0x62000020u),
-            ParamEvent = (uint)EventBFBB.Disable,
+            ParamEvent = (uint)BFBBEvent.Disable,
             Param = ImmutableArray.Create<Parameter>(
                 new IntParameter(1),
                 new FloatParameter(2.5f),
@@ -313,7 +313,7 @@ public sealed class EvilHopLinkParameterSubtypeTests
             Percent = 0.25f,
             Flags = ProgressScriptAsset.Behavior.Once,
             WidgetId = new AssetId(0x63000010u),
-            ParamEvent = (uint)EventTSSM.Enable,
+            ParamEvent = (uint)TSSMEvent.Enable,
             Param = ImmutableArray.Create<Parameter>(
                 new IntParameter(5),
                 new IntParameter(6),
@@ -327,7 +327,7 @@ public sealed class EvilHopLinkParameterSubtypeTests
             Percent = 0.75f,
             Flags = ProgressScriptAsset.Behavior.None,
             WidgetId = new AssetId(0x63000020u),
-            ParamEvent = (uint)EventTSSM.Reset,
+            ParamEvent = (uint)TSSMEvent.Reset,
             Param = ImmutableArray.Create<Parameter>(
                 new RawParameter([0xDE, 0xAD, 0xBE, 0xEF]),
                 new AssetIdParameter(new AssetId(0xFEED0001u)),
@@ -514,8 +514,8 @@ public sealed class EvilHopLinkParameterSubtypeTests
 
         // Link 0 will be deleted; Link 1 carries an existing AssetIdParameter and a missing AssetIdParameter
         portal.Links.Add(CreateTypedEvilLink(
-            (short)EventBFBB.ScenePrepare,
-            (short)EventBFBB.Enable,
+            (short)BFBBEvent.SceneBegin,
+            (short)BFBBEvent.Enable,
             0x91000002u,
             new IntParameter(1),
             new IntParameter(2),
@@ -523,8 +523,8 @@ public sealed class EvilHopLinkParameterSubtypeTests
             new IntParameter(4)));
 
         portal.Links.Add(CreateTypedEvilLink(
-            (short)EventBFBB.EnterPlayer,
-            (short)EventBFBB.GiveShinyObjects,
+            (short)BFBBEvent.EnterPlayer,
+            (short)BFBBEvent.GiveShinyObjects,
             0x91000003u,
             new AssetIdParameter(new AssetId(existingParamId)),
             new AssetIdParameter(new AssetId(missingParamId)),

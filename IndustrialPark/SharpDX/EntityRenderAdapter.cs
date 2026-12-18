@@ -230,10 +230,10 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, ID
             uint platID;
             switch (link.EventSendBFBB)
             {
-                case EventBFBB.Drivenby:
+                case BFBBEvent.Drivenby:
                     platID = link.TargetAsset;
                     break;
-                case EventBFBB.Mount when entity is AssetPKUP:
+                case BFBBEvent.Mount when entity is AssetPKUP:
                     platID = link.ArgumentAsset;
                     break;
                 default:
@@ -241,7 +241,7 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, ID
             }
             if (platID != 0 && EntityRenderAdapterHelpers.TryResolveDriverEntity(context, platID, out var driverRef))
             {
-                var useRotation = link.FloatParameter1 != 0 || link.EventSendBFBB == EventBFBB.Mount;
+                var useRotation = link.FloatParameter1 != 0 || link.EventSendBFBB == BFBBEvent.Mount;
                 return (driverRef, useRotation);
             }
         }
@@ -342,7 +342,7 @@ public sealed class PlatEntityRenderAdapter : MotionEntityRenderAdapter
         {
             foreach (Link link in plat.RawLinks)
             {
-                if (link.EventSendBFBB == EventBFBB.SetasSkydome && link.TargetAsset.Equals(plat.assetID))
+                if (link.EventSendBFBB == BFBBEvent.SetSkyDome && link.TargetAsset.Equals(plat.assetID))
                 {
                     isSkyBox = true;
                     if (link.FloatParameter2 == 1f)

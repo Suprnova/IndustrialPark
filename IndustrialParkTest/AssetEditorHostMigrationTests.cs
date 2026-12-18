@@ -374,7 +374,7 @@ public sealed class AssetEditorHostMigrationTests
         {
             Time = 1.5f,
             WidgetId = new AssetId(0x33333333u),
-            ParamEvent = (uint)EventBFBB.Enable,
+            ParamEvent = (uint)BFBBEvent.Enable,
             Param = ImmutableArray.Create<Parameter>(
                 new IntParameter(10),
                 new IntParameter(20),
@@ -467,7 +467,7 @@ public sealed class AssetEditorHostMigrationTests
         {
             Time = 2.25f,
             WidgetId = new AssetId(0x76000010u),
-            ParamEvent = (uint)EventROTU.Enable,
+            ParamEvent = (uint)ROTUEvent.Enable,
             Param = ImmutableArray.Create<Parameter>(
                 new RawParameter([0x12, 0x34, 0x56, 0x78]),
                 new FloatParameter(3.5f),
@@ -542,7 +542,7 @@ public sealed class AssetEditorHostMigrationTests
             Percent = 0.5f,
             Flags = ProgressScriptAsset.Behavior.Once,
             WidgetId = new AssetId(0x77000010u),
-            ParamEvent = (uint)EventTSSM.Enable,
+            ParamEvent = (uint)TSSMEvent.Enable,
             Param = ImmutableArray.Create<Parameter>(
                 new RawParameter([0xDE, 0xAD, 0xBE, 0xEF]),
                 new IntParameter(7),

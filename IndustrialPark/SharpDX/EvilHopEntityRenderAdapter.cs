@@ -289,14 +289,14 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
             if (link == null)
                 continue;
 
-            var eventSend = (EventBFBB)unchecked((ushort)link.DestinationEvent);
+            var eventSend = (BFBBEvent)link.DestinationEvent;
             uint platID;
             switch (eventSend)
             {
-                case EventBFBB.Drivenby:
+                case BFBBEvent.Drivenby:
                     platID = link.DestinationAssetId.Value;
                     break;
-                case EventBFBB.Mount when entity is PickupAsset:
+                case BFBBEvent.Mount when entity is PickupAsset:
                     platID = link.ParamWidgetAssetId.Value;
                     break;
                 default:
@@ -305,7 +305,7 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
 
             if (platID != 0 && EntityRenderAdapterHelpers.TryResolveDriverEntity(context, platID, out var driverRef))
             {
-                var useRotation = EntityRenderAdapterHelpers.IsEvilHopLinkParamNonZero(link.Params, 0) || eventSend == EventBFBB.Mount;
+                var useRotation = EntityRenderAdapterHelpers.IsEvilHopLinkParamNonZero(link.Params, 0) || eventSend == BFBBEvent.Mount;
                 return (driverRef, useRotation);
             }
         }

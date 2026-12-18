@@ -208,14 +208,14 @@ public class RenderHotPathOptimizationTests
     private static Link CreateLegacyDrivenByLink(uint targetAssetId) =>
         new(GameVersion.BFBB)
         {
-            EventSendBFBB = EventBFBB.Drivenby,
+            EventSendBFBB = BFBBEvent.Drivenby,
             TargetAsset = targetAssetId
         };
 
     private static EvilLink CreateEvilDrivenByLink(uint targetAssetId) =>
         new()
         {
-            DestinationEvent = (short)EventBFBB.Drivenby,
+            DestinationEvent = (short)BFBBEvent.Drivenby,
             DestinationAssetId = new AssetId(targetAssetId),
             Params = ImmutableArray.Create<Parameter>(
                 new FloatParameter(0f),

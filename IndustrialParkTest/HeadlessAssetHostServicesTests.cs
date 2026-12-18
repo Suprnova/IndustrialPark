@@ -132,8 +132,8 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         curve.Physical.BaseId = new AssetId(selfId);
         curve.Links.Add(new EvilLink
         {
-            SourceEvent = (short)EventBFBB.ScenePrepare,
-            DestinationEvent = (short)EventBFBB.Enable,
+            SourceEvent = (short)BFBBEvent.SceneBegin,
+            DestinationEvent = (short)BFBBEvent.Enable,
             DestinationAssetId = new AssetId(linkDest),
             ParamWidgetAssetId = new AssetId(linkWidget),
             CheckAssetId = new AssetId(linkCheck),
@@ -613,8 +613,8 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         };
         evilBase.Links.Add(new EvilLink
         {
-            SourceEvent = (short)EventBFBB.ScenePrepare,
-            DestinationEvent = (short)EventBFBB.Enable,
+            SourceEvent = (short)BFBBEvent.SceneBegin,
+            DestinationEvent = (short)BFBBEvent.Enable,
             DestinationAssetId = new AssetId(targetHost.AssetID)
         });
         var evilBaseHost = AssetHost.FromEvilHop(evilBase, GameVersion.BFBB, Platform.GameCube);
@@ -625,8 +625,8 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
             [
                 new LegacyLink(GameVersion.BFBB)
                 {
-                    EventReceiveBFBB = EventBFBB.ScenePrepare,
-                    EventSendBFBB = EventBFBB.Run,
+                    EventReceiveBFBB = BFBBEvent.SceneBegin,
+                    EventSendBFBB = BFBBEvent.Run,
                     TargetAsset = targetHost.AssetID
                 }
             ]
@@ -649,9 +649,9 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         Assert.Contains("CameraCurve", report);
         Assert.Contains("MorphTarget", report);
         Assert.Contains("EVIL_LINKER_CCRV: 1 links", report);
-        Assert.Contains("Enable => ScenePrepare => EVIL_TARGET_MORP", report);
+        Assert.Contains("Enable => SceneBegin => EVIL_TARGET_MORP", report);
         Assert.Contains("LEGACY_LINKER_TIMR: 1 links", report);
-        Assert.Contains("Run => ScenePrepare => EVIL_TARGET_MORP", report);
+        Assert.Contains("Run => SceneBegin => EVIL_TARGET_MORP", report);
     }
 
     [Fact]

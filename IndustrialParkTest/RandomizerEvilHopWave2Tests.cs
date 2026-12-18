@@ -89,7 +89,7 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         // OpenTeleportBoxes created IP_TELEBOX_01 dispatcher with OpenTeleportBox links.
         var teleDisp = assets.OfType<DispatcherAsset>().Single(d => d.Id.Value == BKDRHash.Calculate("IP_TELEBOX_01"));
         Assert.Equal(2, teleDisp.Links.Count);
-        Assert.All(teleDisp.Links, l => Assert.Equal((short)EventBFBB.OpenTeleportBox, l.DestinationEvent));
+        Assert.All(teleDisp.Links, l => Assert.Equal((short)BFBBEvent.OpenTBox, l.DestinationEvent));
 
         // RandomizePlayerOnSpawn created IP_RANDO_PLAYER_GRUP_01 with 3 timers.
         var playerGroup = assets.OfType<GroupAsset>().Single(g => g.Id.Value == BKDRHash.Calculate("IP_RANDO_PLAYER_GRUP_01"));
@@ -133,8 +133,8 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         [
             new IndustrialPark.Assets.Link(GameVersion.BFBB)
             {
-                EventReceiveBFBB = EventBFBB.ScenePrepare,
-                EventSendBFBB = EventBFBB.Connect_IOwnYou,
+                EventReceiveBFBB = BFBBEvent.SceneBegin,
+                EventSendBFBB = BFBBEvent.ConnectToChild,
                 TargetAsset = dog1.assetID
             }
         ];
@@ -194,7 +194,7 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         Assert.Equal(3, vils.Count(v => v.Name.StartsWith("FODDER_NPC_01_DOG", StringComparison.Ordinal)));
         var savedFodder = vils.Single(v => v.Id.Value == fodder.assetID);
         Assert.Equal((uint)NpcType_BFBB.robot_arf_bind, savedFodder.NpcModelId.Value);
-        Assert.Contains(savedFodder.Links, l => l.DestinationEvent == (short)EventBFBB.Connect_IOwnYou);
+        Assert.Contains(savedFodder.Links, l => l.DestinationEvent == (short)BFBBEvent.ConnectToChild);
     }
 
     [Fact]
@@ -209,8 +209,8 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             [
                 new IndustrialPark.Assets.Link(GameVersion.BFBB)
                 {
-                    EventReceiveBFBB = EventBFBB.ScenePrepare,
-                    EventSendBFBB = EventBFBB.Run,
+                    EventReceiveBFBB = BFBBEvent.SceneBegin,
+                    EventSendBFBB = BFBBEvent.Run,
                     TargetAsset = 0x12345678
                 }
             ]
@@ -223,8 +223,8 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             [
                 new IndustrialPark.Assets.Link(GameVersion.BFBB)
                 {
-                    EventReceiveBFBB = EventBFBB.EnterPlayer,
-                    EventSendBFBB = EventBFBB.PlayMusic,
+                    EventReceiveBFBB = BFBBEvent.EnterPlayer,
+                    EventSendBFBB = BFBBEvent.PlayMusic,
                     TargetAsset = musicDisp.assetID
                 }
             ]
@@ -247,7 +247,7 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             var savedTalk = assets.OfType<TalkBoxDynamicAsset>().Single(t => t.Id.Value == talkbox.assetID);
             Assert.Empty(savedTalk.Links);
             var savedCaller = assets.OfType<TriggerAsset>().Single(t => t.Id.Value == musicCaller.assetID);
-            Assert.Equal((short)EventBFBB.Run, savedCaller.Links[0].DestinationEvent);
+            Assert.Equal((short)BFBBEvent.Run, savedCaller.Links[0].DestinationEvent);
             Assert.Equal(BKDRHash.Calculate("IP_RANDO_GROUP_01"), savedCaller.Links[0].DestinationAssetId.Value);
             var musicGroup = assets.OfType<GroupAsset>().Single(g => g.Id.Value == BKDRHash.Calculate("IP_RANDO_GROUP_01"));
             Assert.Equal(15, musicGroup.Items.Count);
@@ -262,8 +262,8 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             [
                 new IndustrialPark.Assets.Link(GameVersion.BFBB)
                 {
-                    EventReceiveBFBB = EventBFBB.Death,
-                    EventSendBFBB = EventBFBB.Preload,
+                    EventReceiveBFBB = BFBBEvent.Death,
+                    EventSendBFBB = BFBBEvent.Preload,
                     TargetAsset = BKDRHash.Calculate("BOSS3_TRANSITION_CSNMANAGER")
                 }
             ]
@@ -275,8 +275,8 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         };
         transCutEvil.Links.Add(new EvilHop.Assets.Link
         {
-            SourceEvent = (short)EventBFBB.Done,
-            DestinationEvent = (short)EventBFBB.Visible,
+            SourceEvent = (short)BFBBEvent.Done,
+            DestinationEvent = (short)BFBBEvent.Visible,
             DestinationAssetId = new EvilHop.Common.AssetId(bossOpen.assetID)
         });
         var transCut = CreateRawAssetFromEvilHop(
@@ -300,8 +300,8 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             [
                 new IndustrialPark.Assets.Link(GameVersion.TSSM)
                 {
-                    EventReceiveTSSM = EventTSSM.ScenePrepare,
-                    EventSendTSSM = EventTSSM.Visible,
+                    EventReceiveTSSM = TSSMEvent.SceneBegin,
+                    EventSendTSSM = TSSMEvent.Visible,
                     TargetAsset = 0x11111111
                 }
             ]
@@ -314,7 +314,7 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
                 {
                     LinkType = LinkType.Timed,
                     Time = 1.0f,
-                    EventSendTSSM = EventTSSM.Visible,
+                    EventSendTSSM = TSSMEvent.Visible,
                     TargetAsset = 0x22222222
                 }
             ]
@@ -332,7 +332,7 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             var evil = EvilArchive.Load(fs, Serializer.Create(GameVersion.TSSM, Platform.GameCube));
             var assets = evil.ReadAssets().Layers.SelectMany(l => l.Assets).ToList();
             var savedScript = assets.OfType<ScriptAsset>().Single(s => s.Id.Value == deathScript.assetID);
-            Assert.Equal((uint)EventTSSM.Run, savedScript.Events[0].ParamEvent);
+            Assert.Equal((uint)TSSMEvent.Run, savedScript.Events[0].ParamEvent);
             Assert.Equal(BKDRHash.Calculate("FRENCH_NARR2PORTAL_SCRIPT"), savedScript.Events[0].WidgetId.Value);
         }
     }
@@ -381,8 +381,8 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             [
                 new IndustrialPark.Assets.Link(GameVersion.BFBB)
                 {
-                    EventReceiveBFBB = EventBFBB.True,
-                    EventSendBFBB = EventBFBB.GiveShinyObjects,
+                    EventReceiveBFBB = BFBBEvent.True,
+                    EventSendBFBB = BFBBEvent.GiveShinyObjects,
                     FloatParameter1 = -50f,
                     TargetAsset = BKDRHash.Calculate("SPONGEBOB")
                 }

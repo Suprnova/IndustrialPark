@@ -76,55 +76,77 @@ public class Link : GenericAssetDataContainer
     [JsonIgnore]
     public LinkType LinkType { get; set; } = LinkType.Normal;
 
-    public EventScooby EventReceiveScooby
+    [JsonIgnore]
+    public N100FEvent EventReceiveScooby
     {
-        get => (EventScooby)EventReceiveID;
-        set => EventReceiveID = (ushort)value;
+        get => (N100FEvent)unchecked((short)EventReceiveID);
+        set => EventReceiveID = unchecked((ushort)(short)value);
     }
-    public EventScooby EventSendScooby
+    [JsonIgnore]
+    public N100FEvent EventSendScooby
     {
-        get => (EventScooby)EventSendID;
-        set => EventSendID = (ushort)value;
+        get => (N100FEvent)unchecked((short)EventSendID);
+        set => EventSendID = unchecked((ushort)(short)value);
     }
-    public EventBFBB EventReceiveBFBB
+    [JsonIgnore]
+    public BFBBEvent EventReceiveBFBB
     {
-        get => (EventBFBB)EventReceiveID;
-        set => EventReceiveID = (ushort)value;
+        get => (BFBBEvent)unchecked((short)EventReceiveID);
+        set => EventReceiveID = unchecked((ushort)(short)value);
     }
-    public EventBFBB EventSendBFBB
+    [JsonIgnore]
+    public BFBBEvent EventSendBFBB
     {
-        get => (EventBFBB)EventSendID;
-        set => EventSendID = (ushort)value;
+        get => (BFBBEvent)unchecked((short)EventSendID);
+        set => EventSendID = unchecked((ushort)(short)value);
     }
-    public EventTSSM EventReceiveTSSM
+    [JsonIgnore]
+    public TSSMEvent EventReceiveTSSM
     {
-        get => (EventTSSM)EventReceiveID;
-        set => EventReceiveID = (ushort)value;
+        get => (TSSMEvent)unchecked((short)EventReceiveID);
+        set => EventReceiveID = unchecked((ushort)(short)value);
     }
-    public EventTSSM EventSendTSSM
+    [JsonIgnore]
+    public TSSMEvent EventSendTSSM
     {
-        get => (EventTSSM)EventSendID;
-        set => EventSendID = (ushort)value;
+        get => (TSSMEvent)unchecked((short)EventSendID);
+        set => EventSendID = unchecked((ushort)(short)value);
     }
-    public EventROTU EventReceiveROTU
+    [JsonIgnore]
+    public IncrediblesEvent EventReceiveIncredibles
     {
-        get => (EventROTU)EventReceiveID;
-        set => EventReceiveID = (ushort)value;
+        get => (IncrediblesEvent)unchecked((short)EventReceiveID);
+        set => EventReceiveID = unchecked((ushort)(short)value);
     }
-    public EventROTU EventSendROTU
+    [JsonIgnore]
+    public IncrediblesEvent EventSendIncredibles
     {
-        get => (EventROTU)EventSendID;
-        set => EventSendID = (ushort)value;
+        get => (IncrediblesEvent)unchecked((short)EventSendID);
+        set => EventSendID = unchecked((ushort)(short)value);
     }
-    public EventRatProto EventReceiveRatProto
+    [JsonIgnore]
+    public ROTUEvent EventReceiveROTU
     {
-        get => (EventRatProto)EventReceiveID;
-        set => EventReceiveID = (ushort)value;
+        get => (ROTUEvent)unchecked((short)EventReceiveID);
+        set => EventReceiveID = unchecked((ushort)(short)value);
     }
-    public EventRatProto EventSendRatProto
+    [JsonIgnore]
+    public ROTUEvent EventSendROTU
     {
-        get => (EventRatProto)EventSendID;
-        set => EventSendID = (ushort)value;
+        get => (ROTUEvent)unchecked((short)EventSendID);
+        set => EventSendID = unchecked((ushort)(short)value);
+    }
+    [JsonIgnore]
+    public RatatouilleEvent EventReceiveRatProto
+    {
+        get => (RatatouilleEvent)unchecked((short)EventReceiveID);
+        set => EventReceiveID = unchecked((ushort)(short)value);
+    }
+    [JsonIgnore]
+    public RatatouilleEvent EventSendRatProto
+    {
+        get => (RatatouilleEvent)unchecked((short)EventSendID);
+        set => EventSendID = unchecked((ushort)(short)value);
     }
 
     [JsonConstructor]
@@ -236,36 +258,8 @@ public class Link : GenericAssetDataContainer
 
     public override string ToString()
     {
-        string recEvent;
-        string sndEvent;
-        switch (game)
-        {
-            case GameVersion.N100F:
-                recEvent = EventReceiveScooby.ToString();
-                sndEvent = EventSendScooby.ToString();
-                break;
-            case GameVersion.BFBB:
-                recEvent = EventReceiveBFBB.ToString();
-                sndEvent = EventSendBFBB.ToString();
-                break;
-            case GameVersion.Incredibles:
-            case GameVersion.TSSM:
-                recEvent = EventReceiveTSSM.ToString();
-                sndEvent = EventSendTSSM.ToString();
-                break;
-            case GameVersion.ROTU:
-                recEvent = EventReceiveROTU.ToString();
-                sndEvent = EventSendROTU.ToString();
-                break;
-            case GameVersion.Ratatouille:
-                recEvent = EventReceiveRatProto.ToString();
-                sndEvent = EventSendRatProto.ToString();
-                break;
-            default:
-                recEvent = "?";
-                sndEvent = "?";
-                break;
-        }
+        string recEvent = GameEvents.NameOf(game, unchecked((short)EventReceiveID)) ?? EventReceiveID.ToString();
+        string sndEvent = GameEvents.NameOf(game, unchecked((short)EventSendID)) ?? EventSendID.ToString();
 
         string assetName = HexUIntTypeConverter.StringFromAssetID(TargetAsset);
         if (LinkType == LinkType.Normal)
@@ -278,11 +272,11 @@ public class Link : GenericAssetDataContainer
     {
         base.Verify(verificationService, result);
 
-        var eventCount = Enum.GetValues(game == GameVersion.N100F ? typeof(EventScooby) : game == GameVersion.BFBB ? typeof(EventBFBB) : game.IsIncrediblesOrTssm() ? typeof(EventTSSM) : game == GameVersion.ROTU ? typeof(EventROTU) : typeof(EventRatProto)).Length;
+        var eventCount = GameEvents.CountOf(game);
 
-        if (EventReceiveID == 0 || EventReceiveID > eventCount)
+        if (EventReceiveID == 0 || EventReceiveID >= eventCount)
             result.Add("Link receives event of unknown type: " + EventReceiveID.ToString());
-        if (EventSendID == 0 || EventSendID > eventCount)
+        if (EventSendID == 0 || EventSendID >= eventCount)
             result.Add("Link sends event of unknown type: " + EventSendID.ToString());
     }
 }

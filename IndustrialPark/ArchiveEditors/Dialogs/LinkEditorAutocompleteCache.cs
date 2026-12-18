@@ -18,12 +18,15 @@ namespace IndustrialPark.ArchiveEditors
         private static ArchiveEditorManager subscribedArchiveManager;
         private static bool applicationExitSubscribed;
 
-        internal static Type GetEventEnumType(GameVersion game) =>
-            game == GameVersion.N100F ? typeof(EventScooby) :
-            game == GameVersion.BFBB ? typeof(EventBFBB) :
-            game.IsIncrediblesOrTssm() ? typeof(EventTSSM) :
-            game == GameVersion.ROTU ? typeof(EventROTU) :
-            typeof(EventRatProto);
+        internal static Type GetEventEnumType(GameVersion game) => game switch
+        {
+            GameVersion.N100F => typeof(N100FEvent),
+            GameVersion.BFBB => typeof(BFBBEvent),
+            GameVersion.TSSM => typeof(TSSMEvent),
+            GameVersion.Incredibles => typeof(IncrediblesEvent),
+            GameVersion.ROTU => typeof(ROTUEvent),
+            _ => typeof(RatatouilleEvent)
+        };
 
         internal static (object[] Values, AutoCompleteStringCollection AutoComplete) GetEventEnumCache(GameVersion game)
         {

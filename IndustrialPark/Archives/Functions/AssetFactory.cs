@@ -208,28 +208,28 @@ public class AssetFactory
                         {
                             FloatParameter1 = 2,
                             TargetAsset = checkpointSimp.assetID,
-                            EventReceiveBFBB = EventBFBB.Run,
-                            EventSendBFBB = EventBFBB.AnimPlay
+                            EventReceiveBFBB = BFBBEvent.Run,
+                            EventSendBFBB = BFBBEvent.AnimPlay
                         },
                         new Link(game)
                         {
                             Parameter1 = "checkpoint_text",
                             TargetAsset = checkpointTalkbox,
-                            EventReceiveBFBB = EventBFBB.Run,
-                            EventSendBFBB = EventBFBB.StartConversation
+                            EventReceiveBFBB = BFBBEvent.Run,
+                            EventSendBFBB = BFBBEvent.StartConversation
                         },
                         new Link(game)
                         {
                             FloatParameter1 = 3,
                             TargetAsset = checkpointSimp.assetID,
-                            EventReceiveBFBB = EventBFBB.Expired,
-                            EventSendBFBB = EventBFBB.AnimPlayLoop
+                            EventReceiveBFBB = BFBBEvent.Expired,
+                            EventSendBFBB = BFBBEvent.AnimPlayLoop
                         },
                         new Link(game)
                         {
                             TargetAsset = timer.assetID,
-                            EventReceiveBFBB = EventBFBB.Expired,
-                            EventSendBFBB = EventBFBB.Disable
+                            EventReceiveBFBB = BFBBEvent.Expired,
+                            EventSendBFBB = BFBBEvent.Disable
                         },
                     };
                 return timer;
@@ -264,8 +264,8 @@ public class AssetFactory
                             GenerateTemplate(position, $"{assetName}_POINTER", AssetTemplate.Pointer).assetID :
                             GenerateTemplate(position, $"{assetName}_MARKER", AssetTemplate.Marker).assetID,
                             TargetAsset = checkpointDisp,
-                            EventReceiveBFBB = EventBFBB.EnterPlayer,
-                            EventSendBFBB = EventBFBB.SetCheckPoint
+                            EventReceiveBFBB = BFBBEvent.EnterPlayer,
+                            EventSendBFBB = BFBBEvent.Dispatcher_StoreCheckPoint
                         }
                     };
 
@@ -275,22 +275,22 @@ public class AssetFactory
                         links.Add(new Link(game)
                         {
                             TargetAsset = GenerateTemplate(position, $"{assetName}_TIMER", AssetTemplate.Checkpoint_Timer).assetID,
-                            EventReceiveBFBB = EventBFBB.EnterPlayer,
-                            EventSendBFBB = EventBFBB.Run
+                            EventReceiveBFBB = BFBBEvent.EnterPlayer,
+                            EventSendBFBB = BFBBEvent.Run
                         });
                     else if (game.IsIncrediblesOrTssm())
                     {
                         links.Add(new Link(game)
                         {
                             TargetAsset = GenerateTemplate(position, $"{assetName}_SCRIPT", AssetTemplate.Checkpoint_Script).assetID,
-                            EventReceiveBFBB = EventBFBB.EnterPlayer,
-                            EventSendBFBB = EventBFBB.Run
+                            EventReceiveBFBB = BFBBEvent.EnterPlayer,
+                            EventSendBFBB = BFBBEvent.Run
                         });
                         links.Add(new Link(game)
                         {
                             TargetAsset = trigger.assetID,
-                            EventReceiveBFBB = EventBFBB.EnterPlayer,
-                            EventSendBFBB = EventBFBB.Disable
+                            EventReceiveBFBB = BFBBEvent.EnterPlayer,
+                            EventSendBFBB = BFBBEvent.Disable
                         });
                     }
                 }
@@ -307,14 +307,14 @@ public class AssetFactory
                     new Link(game)
                     {
                         TargetAsset = lightsSimp.assetID,
-                        EventReceiveBFBB = EventBFBB.EnterPlayer,
-                        EventSendBFBB = EventBFBB.Visible
+                        EventReceiveBFBB = BFBBEvent.EnterPlayer,
+                        EventSendBFBB = BFBBEvent.Visible
                     },
                     new Link(game)
                     {
                         TargetAsset = lightsSimp.assetID,
-                        EventReceiveBFBB = EventBFBB.ExitPlayer,
-                        EventSendBFBB = EventBFBB.Invisible
+                        EventReceiveBFBB = BFBBEvent.ExitPlayer,
+                        EventSendBFBB = BFBBEvent.Invisible
                     }
                 };
                 return trigger;
@@ -450,8 +450,8 @@ public class AssetFactory
                         {
                             new Link(game)
                             {
-                                EventReceiveScooby = EventScooby.Digup,
-                                EventSendScooby = EventScooby.CollisionVisibleOn,
+                                EventReceiveScooby = N100FEvent.Digup,
+                                EventSendScooby = N100FEvent.Collision_Visible_On,
                                 TargetAsset = dig.assetID,
                             }
                         };
@@ -596,8 +596,8 @@ public class AssetFactory
                             new Link(game)
                             {
                                 TargetAsset = GenerateTemplate(position, assetName + "_GROUP", AssetTemplate.Group).assetID,
-                                EventReceiveBFBB = EventBFBB.ScenePrepare,
-                                EventSendBFBB = EventBFBB.Connect_IOwnYou
+                                EventReceiveBFBB = BFBBEvent.SceneBegin,
+                                EventSendBFBB = BFBBEvent.ConnectToChild
                             }
                         };
                 }
@@ -631,8 +631,8 @@ public class AssetFactory
                         new Link(game)
                         {
                             TargetAsset = vil.assetID,
-                            EventReceiveBFBB = EventBFBB.ScenePrepare,
-                            EventSendBFBB = EventBFBB.DetectPlayerOff
+                            EventReceiveBFBB = BFBBEvent.SceneBegin,
+                            EventSendBFBB = BFBBEvent.NPCDetectOff
                         }
                     };
 
@@ -642,14 +642,14 @@ public class AssetFactory
                         new Link(game)
                         {
                             TargetAsset = vil.assetID,
-                            EventReceiveBFBB = EventBFBB.EnterPlayer,
-                            EventSendBFBB = EventBFBB.DetectPlayerOn
+                            EventReceiveBFBB = BFBBEvent.EnterPlayer,
+                            EventSendBFBB = BFBBEvent.NPCDetectOn
                         },
                         new Link(game)
                         {
                             TargetAsset = vil.assetID,
-                            EventReceiveBFBB = EventBFBB.ExitPlayer,
-                            EventSendBFBB = EventBFBB.DetectPlayerOff
+                            EventReceiveBFBB = BFBBEvent.ExitPlayer,
+                            EventSendBFBB = BFBBEvent.NPCDetectOff
                         }
                     };
                 }
@@ -666,8 +666,8 @@ public class AssetFactory
                         links.Add(new Link(game)
                         {
                             TargetAsset = dog.assetID,
-                            EventReceiveBFBB = EventBFBB.ScenePrepare,
-                            EventSendBFBB = EventBFBB.Connect_IOwnYou
+                            EventReceiveBFBB = BFBBEvent.SceneBegin,
+                            EventSendBFBB = BFBBEvent.ConnectToChild
                         });
                     }
                     vil.Links = links.ToArray();
@@ -681,8 +681,8 @@ public class AssetFactory
                         links.Add(new Link(game)
                         {
                             TargetAsset = slave.assetID,
-                            EventReceiveBFBB = EventBFBB.ScenePrepare,
-                            EventSendBFBB = EventBFBB.Connect_IOwnYou
+                            EventReceiveBFBB = BFBBEvent.SceneBegin,
+                            EventSendBFBB = BFBBEvent.ConnectToChild
                         });
                     }
                     vil.Links = links.ToArray();
@@ -780,26 +780,26 @@ public class AssetFactory
                         new Link(game)
                         {
                             TargetAsset = checkpointSdfx.assetID,
-                            EventSendTSSM = EventTSSM.Play
+                            EventSendTSSM = TSSMEvent.Play
                         },
                         new Link(game)
                         {
                             FloatParameter4 = 10f,
                             TargetAsset = checkpointSimp.assetID,
-                            EventSendTSSM = EventTSSM.LaunchFireWorks
+                            EventSendTSSM = TSSMEvent.LaunchFireWorks
                         },
                         new Link(game)
                         {
                             FloatParameter1 = 2f,
                             TargetAsset = checkpointSimp.assetID,
-                            EventSendTSSM = EventTSSM.AnimPlay
+                            EventSendTSSM = TSSMEvent.AnimPlay
                         },
                         new Link(game)
                         {
                             Time = 0.5f,
                             FloatParameter1 = 3f,
                             TargetAsset = checkpointSimp.assetID,
-                            EventSendTSSM = EventTSSM.AnimPlayLoop
+                            EventSendTSSM = TSSMEvent.AnimPlayLoop
                         },
                     };
 
@@ -872,8 +872,8 @@ public class AssetFactory
                     {
                         new Link(game)
                         {
-                            EventReceiveTSSM = EventTSSM.ScenePrepare,
-                            EventSendTSSM = EventTSSM.Drivenby,
+                            EventReceiveTSSM = TSSMEvent.SceneBegin,
+                            EventSendTSSM = TSSMEvent.Drivenby,
                             TargetAsset = block.assetID,
                             FloatParameter1 = 1f
                         }
@@ -892,8 +892,8 @@ public class AssetFactory
                     {
                         new Link(game)
                         {
-                            EventReceiveTSSM = EventTSSM.ScenePrepare,
-                            EventSendTSSM = EventTSSM.Drivenby,
+                            EventReceiveTSSM = TSSMEvent.SceneBegin,
+                            EventSendTSSM = TSSMEvent.Drivenby,
                             TargetAsset = driver.assetID,
                             FloatParameter1 = 1f
                         }
@@ -917,19 +917,19 @@ public class AssetFactory
                         new Link(game)
                         {
                             Time = 0,
-                            EventSendTSSM = EventTSSM.Run,
+                            EventSendTSSM = TSSMEvent.Run,
                             TargetAsset = block.assetID
                         },
                         new Link(game)
                         {
                             Time = 1,
-                            EventSendTSSM = EventTSSM.CollisionVisibleOff,
+                            EventSendTSSM = TSSMEvent.Collision_Visible_Off,
                             TargetAsset = block.assetID
                         },
                         new Link(game)
                         {
                             Time = 1,
-                            EventSendTSSM = EventTSSM.Play,
+                            EventSendTSSM = TSSMEvent.Play,
                             TargetAsset = sdfx.assetID
                         },
                     };
@@ -937,8 +937,8 @@ public class AssetFactory
                     var links = block.Links.ToList();
                     links.Add(new Link(game)
                     {
-                        EventReceiveTSSM = EventTSSM.Mount,
-                        EventSendTSSM = EventTSSM.Run,
+                        EventReceiveTSSM = TSSMEvent.Mount,
+                        EventSendTSSM = TSSMEvent.Run,
                         TargetAsset = script.assetID,
                     });
                     block.Links = links.ToArray();
@@ -1170,7 +1170,7 @@ public class AssetFactory
             timer.Links = [
                 new Link(timer.game)
                 {
-                    EventReceiveID = (ushort)EventBFBB.Expired,
+                    EventReceiveID = (ushort)BFBBEvent.Expired,
                     EventSendID = link.EventSendID,
                     TargetAsset = link.TargetAsset,
                     ArgumentAsset = link.ArgumentAsset,

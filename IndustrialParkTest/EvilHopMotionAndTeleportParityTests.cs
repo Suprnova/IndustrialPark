@@ -579,7 +579,7 @@ public sealed class EvilHopMotionAndTeleportParityTests
         [
             new LegacyLink(GameVersion.BFBB)
             {
-                EventSendBFBB = EventBFBB.SetasSkydome,
+                EventSendBFBB = BFBBEvent.SetSkyDome,
                 TargetAsset = legacyId,
                 FloatParameter2 = useY ? 1f : 0f
             }
@@ -590,7 +590,7 @@ public sealed class EvilHopMotionAndTeleportParityTests
         var evilPlat = (PlatformAsset)evilHost.EvilHopAsset;
         evilPlat.Links.Add(new EvilLink
         {
-            DestinationEvent = (short)EventBFBB.SetasSkydome,
+            DestinationEvent = (short)BFBBEvent.SetSkyDome,
             DestinationAssetId = new AssetId(evilId),
             Params = ImmutableArray.Create<Parameter>(
                 new FloatParameter(0f),
@@ -649,7 +649,7 @@ public sealed class EvilHopMotionAndTeleportParityTests
             [
                 new LegacyLink(GameVersion.BFBB)
                 {
-                    EventSendBFBB = EventBFBB.Drivenby,
+                    EventSendBFBB = BFBBEvent.Drivenby,
                     TargetAsset = legacyDriverId,
                     FloatParameter1 = useRotation ? 1f : 0f
                 }
@@ -679,7 +679,7 @@ public sealed class EvilHopMotionAndTeleportParityTests
         };
         evilChild.Links.Add(new EvilLink
         {
-            DestinationEvent = (short)EventBFBB.Drivenby,
+            DestinationEvent = (short)BFBBEvent.Drivenby,
             DestinationAssetId = new AssetId(evilDriverId),
             Params = ImmutableArray.Create<Parameter>(
                 new FloatParameter(useRotation ? 1f : 0f),

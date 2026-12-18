@@ -33,8 +33,8 @@ public sealed class PropertyGridHostContextAndCachingTests
         };
         portal.Links.Add(new EvilLink
         {
-            SourceEvent = (short)EventBFBB.ScenePrepare,
-            DestinationEvent = (short)EventBFBB.Enable,
+            SourceEvent = (short)BFBBEvent.SceneBegin,
+            DestinationEvent = (short)BFBBEvent.Enable,
             DestinationAssetId = new AssetId(0x61000002u),
             ParamWidgetAssetId = new AssetId(0x61000003u),
             CheckAssetId = new AssetId(0x61000004u),
@@ -117,8 +117,8 @@ public sealed class PropertyGridHostContextAndCachingTests
         };
         portal1.Links.Add(new EvilLink
         {
-            SourceEvent = (short)EventTSSM.ScenePrepare,
-            DestinationEvent = (short)EventTSSM.Enable,
+            SourceEvent = (short)TSSMEvent.SceneBegin,
+            DestinationEvent = (short)TSSMEvent.Enable,
             DestinationAssetId = new AssetId(0x62000099u),
             Params = ImmutableArray.Create<Parameter>(
                 new RawParameter([0xAA, 0xBB, 0xCC, 0xDD]),

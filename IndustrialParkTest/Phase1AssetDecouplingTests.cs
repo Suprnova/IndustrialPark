@@ -641,7 +641,7 @@ public class Phase1AssetDecouplingTests
             [
                 new Link(GameVersion.BFBB)
                 {
-                    EventSendBFBB = EventBFBB.Drivenby,
+                    EventSendBFBB = BFBBEvent.Drivenby,
                     TargetAsset = driverPlat.assetID,
                 }
             ],

@@ -269,7 +269,7 @@ public class Phase2NonEntityDecouplingTests
         var fog = new AssetFOG("TEST_FOG")
         {
             assetID = 0x3002u,
-            Links = [new Link(GameVersion.BFBB) { EventSendBFBB = EventBFBB.On }]
+            Links = [new Link(GameVersion.BFBB) { EventSendBFBB = BFBBEvent.On }]
         };
         var pick = new EvilHop.Assets.PickupTableAsset { Id = new EvilHop.Common.AssetId(0x3003u), Name = "TEST_PICK" };
         pick.Entries.Add(new EvilHop.Assets.PickupTableAsset.Entry { PickupHash = 0x5555u, ModelId = new EvilHop.Common.AssetId(0x6666u) });

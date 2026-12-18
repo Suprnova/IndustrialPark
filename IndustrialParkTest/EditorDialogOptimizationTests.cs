@@ -94,13 +94,13 @@ public class EditorDialogOptimizationTests
     }
 
     [Theory]
-    [InlineData(GameVersion.N100F, typeof(EventScooby))]
-    [InlineData(GameVersion.BFBB, typeof(EventBFBB))]
-    [InlineData(GameVersion.Incredibles, typeof(EventTSSM))]
-    [InlineData(GameVersion.TSSM, typeof(EventTSSM))]
-    [InlineData(GameVersion.ROTU, typeof(EventROTU))]
-    [InlineData(GameVersion.Ratatouille, typeof(EventRatProto))]
-    public void LinkEditor_GetEventEnumCache_CachesPerGameVersionFamily(GameVersion game, Type expectedEnumType)
+    [InlineData(GameVersion.N100F, typeof(N100FEvent))]
+    [InlineData(GameVersion.BFBB, typeof(BFBBEvent))]
+    [InlineData(GameVersion.Incredibles, typeof(IncrediblesEvent))]
+    [InlineData(GameVersion.TSSM, typeof(TSSMEvent))]
+    [InlineData(GameVersion.ROTU, typeof(ROTUEvent))]
+    [InlineData(GameVersion.Ratatouille, typeof(RatatouilleEvent))]
+    public void LinkEditor_GetEventEnumCache_CachesPerGameVersion(GameVersion game, Type expectedEnumType)
     {
         Assert.Equal(expectedEnumType, LinkEditor.GetEventEnumType(game));
 
@@ -118,13 +118,17 @@ public class EditorDialogOptimizationTests
     }
 
     [Fact]
-    public void LinkEditor_GetEventEnumCache_SharesCacheBetweenIncrediblesAndTssm()
+    public void LinkEditor_GetEventEnumCache_SeparatesIncrediblesAndTssm()
     {
         var incredibles = LinkEditor.GetEventEnumCache(GameVersion.Incredibles);
         var tssm = LinkEditor.GetEventEnumCache(GameVersion.TSSM);
 
-        Assert.Same(incredibles.Values, tssm.Values);
-        Assert.Same(incredibles.AutoComplete, tssm.AutoComplete);
+        Assert.NotSame(incredibles.Values, tssm.Values);
+        Assert.NotSame(incredibles.AutoComplete, tssm.AutoComplete);
+        Assert.Equal(818, incredibles.Values.Length);
+        Assert.Equal(818, incredibles.AutoComplete.Count);
+        Assert.Equal(803, tssm.Values.Length);
+        Assert.Equal(803, tssm.AutoComplete.Count);
     }
 
     [Fact]
