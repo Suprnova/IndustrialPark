@@ -208,7 +208,7 @@ public class AssetRWTXTrailingBytesAndDuplicateListingTests : IDisposable
         string soakReport = ArchiveSoak.Run(
             progress: null,
             paths: [inputPath],
-            selectGame: () => GameVersion.N100F,
+            selectGame: _ => GameVersion.N100F,
             selectPlatform: () => Platform.PlayStation2,
             cancellationToken: TestContext.Current.CancellationToken);
         int occurrences = soakReport.Split($"[{assetId:X8}]", StringSplitOptions.None).Length - 1;

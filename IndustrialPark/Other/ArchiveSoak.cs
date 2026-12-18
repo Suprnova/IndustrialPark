@@ -86,7 +86,7 @@ public static class ArchiveSoak
     public static string Run(
         IProgress<ArchiveSoakProgress> progress,
         IEnumerable<string> paths,
-        Func<GameVersion?> selectGame = null,
+        Func<IReadOnlyList<GameVersion>, GameVersion?> selectGame = null,
         Func<Platform?> selectPlatform = null,
         CancellationToken cancellationToken = default)
     {
@@ -123,10 +123,10 @@ public static class ArchiveSoak
                 var openResult = Archive.Open(fileName, new ArchiveOpenOptions
                 {
                     KnownPlatform = knownPlatform,
-                    ResolveUnknownGame = () =>
+                    ResolveUnknownGame = candidates =>
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        return selectGame();
+                        return selectGame(candidates);
                     },
                     ResolveUnknownPlatform = () =>
                     {

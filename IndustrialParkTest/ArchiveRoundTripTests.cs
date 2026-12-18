@@ -327,7 +327,7 @@ public class ArchiveRoundTripTests : IDisposable
         Assert.Equal(17, GetCounterCount(rotuReloaded, counter.assetID));
     }
 
-    [Fact(Skip = "EvilHop sniffer currently reports archives with no game evidence as resolved (Ratatouille) instead of ambiguous.")]
+    [Fact]
     public void LegacyArchiveWithNoEvidenceCallsResolveUnknownGame()
     {
         var nonHeuristicDate = new DateTime(2020, 1, 15, 0, 0, 0, DateTimeKind.Utc);
@@ -343,17 +343,24 @@ public class ArchiveRoundTripTests : IDisposable
         rotuArchive.Save(path);
 
         bool resolverCalled = false;
+        IReadOnlyList<GameVersion> receivedCandidates = null;
         var result = Archive.Open(path, new ArchiveOpenOptions
         {
             Subscriptions = false,
-            ResolveUnknownGame = () =>
+            ResolveUnknownGame = candidates =>
             {
                 resolverCalled = true;
+                receivedCandidates = candidates;
                 return GameVersion.ROTU;
             }
         });
 
         Assert.True(resolverCalled);
+        Assert.NotNull(receivedCandidates);
+        Assert.Equal(4, receivedCandidates.Count);
+        Assert.Equal(
+            new HashSet<GameVersion> { GameVersion.Incredibles, GameVersion.TSSM, GameVersion.ROTU, GameVersion.Ratatouille },
+            receivedCandidates.ToHashSet());
         Assert.Empty(result.Errors);
         Assert.Equal(GameVersion.ROTU, result.Archive.Game);
         Assert.Equal(19, GetCounterCount(result.Archive, counter.assetID));

@@ -11,7 +11,7 @@ public sealed class ArchiveOpenOptions
     public IArchiveHost Host { get; init; }
     public GameVersion? KnownGame { get; init; } = null;
     public Platform? KnownPlatform { get; init; } = null;
-    public Func<GameVersion?> ResolveUnknownGame { get; init; }
+    public Func<IReadOnlyList<GameVersion>, GameVersion?> ResolveUnknownGame { get; init; }
     public Func<Platform?> ResolveUnknownPlatform { get; init; }
     public Func<AssetKind, bool> AssetTypeFilter { get; init; }
     public Action<GameVersion?, Platform?> ValidateMetadata { get; init; }

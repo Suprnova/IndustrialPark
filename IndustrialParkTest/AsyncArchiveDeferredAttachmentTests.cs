@@ -349,7 +349,7 @@ public class AsyncArchiveDeferredAttachmentTests
                         Subscriptions = false,
                         PreDecodeTextures = true,
                         KnownPlatform = Platform.GameCube,
-                        ResolveUnknownGame = () => GameVersion.BFBB,
+                        ResolveUnknownGame = _ => GameVersion.BFBB,
                         Host = host
                     });
                 }
@@ -459,7 +459,7 @@ public class AsyncArchiveDeferredAttachmentTests
                     Subscriptions = false,
                     PreDecodeTextures = true,
                     KnownPlatform = Platform.GameCube,
-                    ResolveUnknownGame = () => GameVersion.BFBB,
+                    ResolveUnknownGame = _ => GameVersion.BFBB,
                     Host = host
                 }), TestContext.Current.CancellationToken);
 
@@ -520,7 +520,7 @@ public class AsyncArchiveDeferredAttachmentTests
                     Subscriptions = false,
                     PreDecodeTextures = true,
                     KnownPlatform = Platform.GameCube,
-                    ResolveUnknownGame = () => GameVersion.BFBB,
+                    ResolveUnknownGame = _ => GameVersion.BFBB,
                     Host = host
                 }), TestContext.Current.CancellationToken);
 
@@ -562,7 +562,7 @@ public class AsyncArchiveDeferredAttachmentTests
             {
                 Subscriptions = true,
                 KnownPlatform = Platform.GameCube,
-                ResolveUnknownGame = () => GameVersion.BFBB,
+                ResolveUnknownGame = _ => GameVersion.BFBB,
                 Host = host
             });
             openedArchive = openResult.Archive;
