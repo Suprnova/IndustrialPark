@@ -456,10 +456,12 @@ public static class Assimp_IO
                 tristrip = false;
             }
 
-            if (tristrip)
-                triangles.AddRange(RenderWareModelFile.FilterTriangleStrip(binMeshes[^1].vertexIndices, materialIndex));
-            else
-                triangles.AddRange(RenderWareModelFile.FilterTriangleList(binMeshes[^1].vertexIndices, materialIndex));
+            var filteredTriangles = tristrip
+                ? RenderWareModelFile.FilterTriangleStrip(binMeshes[^1].vertexIndices, materialIndex)
+                : RenderWareModelFile.FilterTriangleList(binMeshes[^1].vertexIndices, materialIndex);
+            foreach (PickingTriangle tri in filteredTriangles)
+                if (tri.TryToRenderWareTriangle(out RenderWareFile.Triangle rwTri))
+                    triangles.Add(rwTri);
 
             indices.Clear();
             if (!multiAtomic && meshIndex < (scene.MeshCount - 1))
@@ -1151,12 +1153,12 @@ public static class Assimp_IO
                                     mesh.Faces.AddRange(RenderWareModelFile.FilterTriangleStrip(binmesh.binMeshList
                                         .Where(bin => bin.materialIndex == j)
                                         .SelectMany(list => list.vertexIndices).ToArray())
-                                        .Select(tri => new Face([tri.vertex1, tri.vertex2, tri.vertex3])));
+                                        .Select(tri => new Face([tri.Vertex1, tri.Vertex2, tri.Vertex3])));
                                 else if ((binmesh.binMeshHeaderFlags & BinMeshHeaderFlags.TriangleList) != 0)
                                     mesh.Faces.AddRange(RenderWareModelFile.FilterTriangleList(binmesh.binMeshList
                                         .Where(bin => bin.materialIndex == j)
                                         .SelectMany(list => list.vertexIndices).ToArray())
-                                        .Select(tri => new Face([tri.vertex1, tri.vertex2, tri.vertex3])));
+                                        .Select(tri => new Face([tri.Vertex1, tri.Vertex2, tri.Vertex3])));
                                 else
                                     throw new Exception($"Unsupported BinMeshHeaderFlags");
 

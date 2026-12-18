@@ -57,4 +57,41 @@ public static class RenderGeometryMath
         float worldDistance = Vector3.Distance(r.Position, worldHit);
         return float.IsFinite(worldDistance) ? worldDistance : null;
     }
+
+    public static float? TriangleIntersection(Ray r, IReadOnlyList<PickingTriangle> triangles, IReadOnlyList<Vector3> vertices, Matrix world)
+    {
+        if (triangles == null || vertices == null || triangles.Count == 0 || vertices.Count == 0)
+            return null;
+
+        if (!PickingMath.TryTransformRayToLocal(r, world, out Ray localRay))
+            return null;
+
+        float? smallestLocalDist = null;
+
+        int vertexCount = vertices.Count;
+        for (int i = 0; i < triangles.Count; i++)
+        {
+            var t = triangles[i];
+            if ((uint)t.Vertex1 >= (uint)vertexCount ||
+                (uint)t.Vertex2 >= (uint)vertexCount ||
+                (uint)t.Vertex3 >= (uint)vertexCount)
+                continue;
+
+            Vector3 v1 = vertices[t.Vertex1];
+            Vector3 v2 = vertices[t.Vertex2];
+            Vector3 v3 = vertices[t.Vertex3];
+
+            if (localRay.Intersects(ref v1, ref v2, ref v3, out float distance) && (smallestLocalDist == null || distance < smallestLocalDist))
+                smallestLocalDist = distance;
+        }
+
+        if (smallestLocalDist == null)
+            return null;
+
+        // Convert local hit distance back to accurate world-space distance
+        Vector3 localHit = localRay.Position + localRay.Direction * smallestLocalDist.Value;
+        Vector3 worldHit = Vector3.TransformCoordinate(localHit, world);
+        float worldDistance = Vector3.Distance(r.Position, worldHit);
+        return float.IsFinite(worldDistance) ? worldDistance : null;
+    }
 }

@@ -15,25 +15,31 @@ public class AssetJSP : AssetRenderWareModel
         Ray ray,
         ref BoundingBox wholeBounds,
         IReadOnlyList<Vector3> vertices,
-        IReadOnlyList<Triangle> triangles,
+        IReadOnlyList<PickingTriangle> triangles,
         IReadOnlyList<RenderWareModelFile.AtomicBounds> atomicBounds)
     {
-        if (vertices == null || triangles == null || triangles.Count == 0)
+        if (vertices == null || triangles == null || vertices.Count == 0 || triangles.Count == 0)
             return null;
 
         if (!ray.Intersects(ref wholeBounds))
             return null;
 
         float? smallestDistance = null;
+        int vertexCount = vertices.Count;
 
         if (atomicBounds == null || atomicBounds.Count == 0)
         {
             for (int i = 0; i < triangles.Count; i++)
             {
-                Triangle t = triangles[i];
-                Vector3 v1 = vertices[t.vertex1];
-                Vector3 v2 = vertices[t.vertex2];
-                Vector3 v3 = vertices[t.vertex3];
+                PickingTriangle t = triangles[i];
+                if ((uint)t.Vertex1 >= (uint)vertexCount ||
+                    (uint)t.Vertex2 >= (uint)vertexCount ||
+                    (uint)t.Vertex3 >= (uint)vertexCount)
+                    continue;
+
+                Vector3 v1 = vertices[t.Vertex1];
+                Vector3 v2 = vertices[t.Vertex2];
+                Vector3 v3 = vertices[t.Vertex3];
 
                 if (ray.Intersects(ref v1, ref v2, ref v3, out float distance))
                     if (!smallestDistance.HasValue || distance < smallestDistance.Value)
@@ -56,16 +62,25 @@ public class AssetJSP : AssetRenderWareModel
             if (smallestDistance.HasValue && boxDistance > smallestDistance.Value)
                 continue;
 
-            int end = bounds.TriangleStart + bounds.TriangleCount;
-            if (end > triangles.Count)
-                end = triangles.Count;
+            long rawStart = bounds.TriangleStart;
+            long rawEnd = rawStart + bounds.TriangleCount;
+            if (rawEnd <= 0 || rawStart >= triangles.Count)
+                continue;
 
-            for (int i = bounds.TriangleStart; i < end; i++)
+            int start = rawStart < 0 ? 0 : (int)rawStart;
+            int end = rawEnd > triangles.Count ? triangles.Count : (int)rawEnd;
+
+            for (int i = start; i < end; i++)
             {
-                Triangle t = triangles[i];
-                Vector3 v1 = vertices[t.vertex1];
-                Vector3 v2 = vertices[t.vertex2];
-                Vector3 v3 = vertices[t.vertex3];
+                PickingTriangle t = triangles[i];
+                if ((uint)t.Vertex1 >= (uint)vertexCount ||
+                    (uint)t.Vertex2 >= (uint)vertexCount ||
+                    (uint)t.Vertex3 >= (uint)vertexCount)
+                    continue;
+
+                Vector3 v1 = vertices[t.Vertex1];
+                Vector3 v2 = vertices[t.Vertex2];
+                Vector3 v3 = vertices[t.Vertex3];
 
                 if (ray.Intersects(ref v1, ref v2, ref v3, out float distance))
                     if (!smallestDistance.HasValue || distance < smallestDistance.Value)

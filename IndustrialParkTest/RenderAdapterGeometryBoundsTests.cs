@@ -776,7 +776,7 @@ public class RenderAdapterGeometryBoundsTests
         emptyPs2.Batches = [];
 
         var vertexListG = new List<Vector3>();
-        var triangleList = new List<Triangle>();
+        var triangleList = new List<PickingTriangle>();
         int triangleListOffset = 7;
 
         var decoded = RenderWareNativeDataDecoder.DecodePS2NativeGeometry(
@@ -815,7 +815,7 @@ public class RenderAdapterGeometryBoundsTests
 
         NativeDataPS2 nativePs2 = CreatePs2FlaggedNativeData(vec4Vertices, texCoords);
         var vertexListG = new List<Vector3>();
-        var triangleList = new List<Triangle>();
+        var triangleList = new List<PickingTriangle>();
         int triangleListOffset = 0;
 
         var decoded = RenderWareNativeDataDecoder.DecodePS2NativeGeometry(
@@ -833,18 +833,18 @@ public class RenderAdapterGeometryBoundsTests
         // All degenerate bridge triangles from the two 0x8000 restarts are filtered out,
         // leaving 2 triangles from strip 1 + 1 triangle from strip 2.
         Assert.Equal(3, triangleList.Count);
-        Assert.Equal(new Triangle(0, 0, 1, 2), triangleList[0]); // localIndex 2 (even): (0, 1, 2)
-        Assert.Equal(new Triangle(0, 2, 1, 3), triangleList[1]); // localIndex 3 (odd):  (2, 1, 3)
-        Assert.Equal(new Triangle(0, 8, 9, 10), triangleList[2]); // localIndex 10 (even): (8, 9, 10)
+        Assert.Equal(new PickingTriangle(0, 0, 1, 2), triangleList[0]); // localIndex 2 (even): (0, 1, 2)
+        Assert.Equal(new PickingTriangle(0, 2, 1, 3), triangleList[1]); // localIndex 3 (odd):  (2, 1, 3)
+        Assert.Equal(new PickingTriangle(0, 8, 9, 10), triangleList[2]); // localIndex 10 (even): (8, 9, 10)
 
-        foreach (Triangle t in triangleList)
+        foreach (PickingTriangle t in triangleList)
         {
-            Assert.InRange(t.vertex1, 0, vertexListG.Count - 1);
-            Assert.InRange(t.vertex2, 0, vertexListG.Count - 1);
-            Assert.InRange(t.vertex3, 0, vertexListG.Count - 1);
-            Assert.NotEqual(vertexListG[t.vertex1], vertexListG[t.vertex2]);
-            Assert.NotEqual(vertexListG[t.vertex2], vertexListG[t.vertex3]);
-            Assert.NotEqual(vertexListG[t.vertex1], vertexListG[t.vertex3]);
+            Assert.InRange(t.Vertex1, 0, vertexListG.Count - 1);
+            Assert.InRange(t.Vertex2, 0, vertexListG.Count - 1);
+            Assert.InRange(t.Vertex3, 0, vertexListG.Count - 1);
+            Assert.NotEqual(vertexListG[t.Vertex1], vertexListG[t.Vertex2]);
+            Assert.NotEqual(vertexListG[t.Vertex2], vertexListG[t.Vertex3]);
+            Assert.NotEqual(vertexListG[t.Vertex1], vertexListG[t.Vertex3]);
         }
     }
 
@@ -863,7 +863,7 @@ public class RenderAdapterGeometryBoundsTests
 
         NativeDataPS2 nativePs2 = CreatePs2FlaggedNativeData(vec4Vertices, texCoords);
         var vertexListG = new List<Vector3>();
-        var triangleList = new List<Triangle>();
+        var triangleList = new List<PickingTriangle>();
         int triangleListOffset = 0;
 
         var decoded = RenderWareNativeDataDecoder.DecodePS2NativeGeometry(
@@ -878,11 +878,11 @@ public class RenderAdapterGeometryBoundsTests
         Assert.Equal(5, vertexListG.Count);
         Assert.Equal(5, triangleListOffset);
 
-        Triangle tri = Assert.Single(triangleList);
-        Assert.Equal(new Triangle(0, 2, 3, 4), tri);
-        Assert.Equal(new Vector3(0f, 0f, 0f), vertexListG[tri.vertex1]);
-        Assert.Equal(new Vector3(2f, 0f, 0f), vertexListG[tri.vertex2]);
-        Assert.Equal(new Vector3(1f, 2f, 0f), vertexListG[tri.vertex3]);
+        PickingTriangle tri = Assert.Single(triangleList);
+        Assert.Equal(new PickingTriangle(0, 2, 3, 4), tri);
+        Assert.Equal(new Vector3(0f, 0f, 0f), vertexListG[tri.Vertex1]);
+        Assert.Equal(new Vector3(2f, 0f, 0f), vertexListG[tri.Vertex2]);
+        Assert.Equal(new Vector3(1f, 2f, 0f), vertexListG[tri.Vertex3]);
     }
 
     [Fact]
@@ -914,7 +914,7 @@ public class RenderAdapterGeometryBoundsTests
             [new RenderWareFile.Color(255, 255, 255, 255), new RenderWareFile.Color(255, 255, 255, 255), new RenderWareFile.Color(255, 255, 255, 255)]);
 
         var vertexListG = new List<Vector3>();
-        var triangleList = new List<Triangle>();
+        var triangleList = new List<PickingTriangle>();
         var atomicBounds = new List<RenderWareModelFile.AtomicBounds>();
         int triangleListOffset = 0;
 
@@ -935,11 +935,11 @@ public class RenderAdapterGeometryBoundsTests
         Assert.Equal(3, triangleList.Count);
 
         // Atomic 1's single triangle must index directly into [10, 11, 12]
-        Triangle atomic1Tri = triangleList[2];
-        Assert.Equal(new Triangle(0, 10, 11, 12), atomic1Tri);
-        Assert.Equal(new Vector3(-2f, -2f, -4f), vertexListG[atomic1Tri.vertex1]);
-        Assert.Equal(new Vector3( 2f, -2f, -4f), vertexListG[atomic1Tri.vertex2]);
-        Assert.Equal(new Vector3( 0f,  2f, -4f), vertexListG[atomic1Tri.vertex3]);
+        PickingTriangle atomic1Tri = triangleList[2];
+        Assert.Equal(new PickingTriangle(0, 10, 11, 12), atomic1Tri);
+        Assert.Equal(new Vector3(-2f, -2f, -4f), vertexListG[atomic1Tri.Vertex1]);
+        Assert.Equal(new Vector3( 2f, -2f, -4f), vertexListG[atomic1Tri.Vertex2]);
+        Assert.Equal(new Vector3( 0f,  2f, -4f), vertexListG[atomic1Tri.Vertex3]);
 
         // Ray aimed at atomic 0's second strip (x = 5, z = 2)
         float? hitAtomic0 = PickingMath.RaycastTransformedAtomics(

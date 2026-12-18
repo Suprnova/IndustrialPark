@@ -116,7 +116,7 @@ public static class PickingMath
         Ray worldRay,
         Matrix worldTransform,
         IReadOnlyList<Vector3> vertices,
-        IReadOnlyList<Triangle> triangles,
+        IReadOnlyList<PickingTriangle> triangles,
         IReadOnlyList<RenderWareModelFile.AtomicBounds> atomicBounds)
     {
         if (vertices == null || triangles == null || vertices.Count == 0 || triangles.Count == 0)
@@ -132,13 +132,15 @@ public static class PickingMath
         {
             for (int i = 0; i < triangles.Count; i++)
             {
-                Triangle t = triangles[i];
-                if (t.vertex1 >= vertexCount || t.vertex2 >= vertexCount || t.vertex3 >= vertexCount)
+                PickingTriangle t = triangles[i];
+                if ((uint)t.Vertex1 >= (uint)vertexCount ||
+                    (uint)t.Vertex2 >= (uint)vertexCount ||
+                    (uint)t.Vertex3 >= (uint)vertexCount)
                     continue;
 
-                Vector3 v1 = vertices[t.vertex1];
-                Vector3 v2 = vertices[t.vertex2];
-                Vector3 v3 = vertices[t.vertex3];
+                Vector3 v1 = vertices[t.Vertex1];
+                Vector3 v2 = vertices[t.Vertex2];
+                Vector3 v3 = vertices[t.Vertex3];
 
                 if (localRay.Intersects(ref v1, ref v2, ref v3, out float distance) &&
                     (!smallestLocalDistance.HasValue || distance < smallestLocalDistance.Value))
@@ -165,20 +167,25 @@ public static class PickingMath
                         continue;
                 }
 
-                int start = bounds.TriangleStart < 0 ? 0 : bounds.TriangleStart;
-                int end = bounds.TriangleStart + bounds.TriangleCount;
-                if (end > triangles.Count)
-                    end = triangles.Count;
+                long rawStart = bounds.TriangleStart;
+                long rawEnd = rawStart + bounds.TriangleCount;
+                if (rawEnd <= 0 || rawStart >= triangles.Count)
+                    continue;
+
+                int start = rawStart < 0 ? 0 : (int)rawStart;
+                int end = rawEnd > triangles.Count ? triangles.Count : (int)rawEnd;
 
                 for (int i = start; i < end; i++)
                 {
-                    Triangle t = triangles[i];
-                    if (t.vertex1 >= vertexCount || t.vertex2 >= vertexCount || t.vertex3 >= vertexCount)
+                    PickingTriangle t = triangles[i];
+                    if ((uint)t.Vertex1 >= (uint)vertexCount ||
+                        (uint)t.Vertex2 >= (uint)vertexCount ||
+                        (uint)t.Vertex3 >= (uint)vertexCount)
                         continue;
 
-                    Vector3 v1 = vertices[t.vertex1];
-                    Vector3 v2 = vertices[t.vertex2];
-                    Vector3 v3 = vertices[t.vertex3];
+                    Vector3 v1 = vertices[t.Vertex1];
+                    Vector3 v2 = vertices[t.Vertex2];
+                    Vector3 v3 = vertices[t.Vertex3];
 
                     if (localRay.Intersects(ref v1, ref v2, ref v3, out float distance) &&
                         (!smallestLocalDistance.HasValue || distance < smallestLocalDistance.Value))

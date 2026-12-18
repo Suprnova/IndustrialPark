@@ -150,11 +150,12 @@ public sealed class RenderWareGeometryBuilder
                     indexList.Add(t.vertex2);
                     indexList.Add(t.vertex3);
 
-                    _model.triangleList.Add(new Triangle(
-                        t.materialIndex,
-                        (ushort)(t.vertex1 + _triangleListOffset),
-                        (ushort)(t.vertex2 + _triangleListOffset),
-                        (ushort)(t.vertex3 + _triangleListOffset)));
+                    if (RenderWareTriangleHelpers.TryToInt32Index(t.vertex1, _triangleListOffset, out int v1) &&
+                        RenderWareTriangleHelpers.TryToInt32Index(t.vertex2, _triangleListOffset, out int v2) &&
+                        RenderWareTriangleHelpers.TryToInt32Index(t.vertex3, _triangleListOffset, out int v3))
+                    {
+                        _model.triangleList.Add(new PickingTriangle(t.materialIndex, v1, v2, v3));
+                    }
                 }
             }
 
@@ -189,7 +190,7 @@ public sealed class RenderWareGeometryBuilder
             triangleStart,
             _model.triangleList.Count - triangleStart);
 
-        if (subsetList.Count > 0)
+        if (device != null && subsetList.Count > 0)
             _model.AddToMeshList(SharpMesh.Create(device, vertexList.ToArray(), indexList.ToArray(), subsetList), bounds);
         else
             _model.AddToMeshList(null, bounds);
@@ -384,7 +385,7 @@ public sealed class RenderWareGeometryBuilder
             triangleStart,
             _model.triangleList.Count - triangleStart);
 
-        if (subsetList.Count > 0)
+        if (device != null && subsetList.Count > 0)
         {
             VertexColoredTexturedNormalized[] vertices = new VertexColoredTexturedNormalized[vertexList1.Count];
             for (int i = 0; i < vertices.Length; i++)
@@ -427,12 +428,12 @@ public sealed class RenderWareGeometryBuilder
         RenderWareTriangleHelpers.AppendGameCubeTriangleStrip(target, subsetStartIndex, strip);
 
     internal static void AppendNonDegenerateStripTriangles(
-        List<Triangle> target,
+        List<PickingTriangle> target,
         IReadOnlyList<Vector3> positions,
         int startIndex,
         int vertexCount,
         int indexOffset = 0,
-        ushort materialIndex = 0) =>
+        int materialIndex = 0) =>
         RenderWareTriangleHelpers.AppendNonDegenerateStripTriangles(target, positions, startIndex, vertexCount, indexOffset, materialIndex);
 
     internal static string GetJspLightmapName(Material_0007 material, bool hasLightmapCoordinates) =>
@@ -447,10 +448,10 @@ public sealed class RenderWareGeometryBuilder
     public static bool IsDegenerate(int i1, int i2, int i3) =>
         RenderWareTriangleHelpers.IsDegenerate(i1, i2, i3);
 
-    public static List<Triangle> FilterTriangleList(int[] indices, int materialIndex = 0, int offset = 0) =>
+    public static List<PickingTriangle> FilterTriangleList(int[] indices, int materialIndex = 0, int offset = 0) =>
         RenderWareTriangleHelpers.FilterTriangleList(indices, materialIndex, offset);
 
-    public static List<Triangle> FilterTriangleStrip(int[] indices, int materialIndex = 0, int offset = 0) =>
+    public static List<PickingTriangle> FilterTriangleStrip(int[] indices, int materialIndex = 0, int offset = 0) =>
         RenderWareTriangleHelpers.FilterTriangleStrip(indices, materialIndex, offset);
 
     internal static List<Triangle>[] GroupTrianglesByMaterial(Triangle[] triangles, int materialCount) =>

@@ -40,13 +40,13 @@ public class RenderWareTriangleHelpersTests
         var triangles = RenderWareTriangleHelpers.FilterTriangleList(new[] { 0, 1, 2, 3, 4, 5 }, materialIndex: 2, offset: 10);
 
         Assert.Equal(2, triangles.Count);
-        Assert.Equal((ushort)2, triangles[0].materialIndex);
-        Assert.Equal((ushort)10, triangles[0].vertex1);
-        Assert.Equal((ushort)11, triangles[0].vertex2);
-        Assert.Equal((ushort)12, triangles[0].vertex3);
-        Assert.Equal((ushort)13, triangles[1].vertex1);
-        Assert.Equal((ushort)14, triangles[1].vertex2);
-        Assert.Equal((ushort)15, triangles[1].vertex3);
+        Assert.Equal(2, triangles[0].MaterialIndex);
+        Assert.Equal(10, triangles[0].Vertex1);
+        Assert.Equal(11, triangles[0].Vertex2);
+        Assert.Equal(12, triangles[0].Vertex3);
+        Assert.Equal(13, triangles[1].Vertex1);
+        Assert.Equal(14, triangles[1].Vertex2);
+        Assert.Equal(15, triangles[1].Vertex3);
     }
 
     [Fact]
@@ -56,13 +56,13 @@ public class RenderWareTriangleHelpersTests
 
         Assert.Equal(2, triangles.Count);
         // i = 2 (even): (0, 1, 2) + 5
-        Assert.Equal((ushort)5, triangles[0].vertex1);
-        Assert.Equal((ushort)6, triangles[0].vertex2);
-        Assert.Equal((ushort)7, triangles[0].vertex3);
+        Assert.Equal(5, triangles[0].Vertex1);
+        Assert.Equal(6, triangles[0].Vertex2);
+        Assert.Equal(7, triangles[0].Vertex3);
         // i = 5 (odd): (3, 2, 4) + 5
-        Assert.Equal((ushort)8, triangles[1].vertex1);
-        Assert.Equal((ushort)7, triangles[1].vertex2);
-        Assert.Equal((ushort)9, triangles[1].vertex3);
+        Assert.Equal(8, triangles[1].Vertex1);
+        Assert.Equal(7, triangles[1].Vertex2);
+        Assert.Equal(9, triangles[1].Vertex3);
     }
 
     [Fact]
@@ -92,15 +92,15 @@ public class RenderWareTriangleHelpersTests
             new Vector3(0, 1, 0), // duplicate of index 2
             new Vector3(1, 1, 0),
         };
-        var triangles = new List<Triangle>();
+        var triangles = new List<PickingTriangle>();
 
         RenderWareTriangleHelpers.AppendNonDegenerateStripTriangles(triangles, positions, startIndex: 0, vertexCount: 5, indexOffset: 10, materialIndex: 3);
 
         Assert.Single(triangles);
-        Assert.Equal((ushort)3, triangles[0].materialIndex);
-        Assert.Equal((ushort)10, triangles[0].vertex1);
-        Assert.Equal((ushort)11, triangles[0].vertex2);
-        Assert.Equal((ushort)12, triangles[0].vertex3);
+        Assert.Equal(3, triangles[0].MaterialIndex);
+        Assert.Equal(10, triangles[0].Vertex1);
+        Assert.Equal(11, triangles[0].Vertex2);
+        Assert.Equal(12, triangles[0].Vertex3);
     }
 
     [Fact]
@@ -229,7 +229,7 @@ public class RenderWareTriangleHelpersTests
         ];
 
         var vertexListG = new List<Vector3>();
-        var triangleList = new List<Triangle>();
+        var triangleList = new List<PickingTriangle>();
         int offset = 0;
         var linearVerts = RenderWareNativeDataDecoder.DecodePS2NativeGeometry(linearNative, rotZ90, vertexListG, triangleList, ref offset);
 
@@ -289,7 +289,7 @@ public class RenderWareTriangleHelpersTests
         };
 
         var indexList = new List<int>();
-        var triangleList = new List<Triangle>();
+        var triangleList = new List<PickingTriangle>();
 
         int mat0Start = indexList.Count;
         RenderWareTriangleHelpers.AppendBinMeshIndices(
@@ -308,15 +308,15 @@ public class RenderWareTriangleHelpersTests
 
         // Picking triangles: exactly 5 real triangles (1 + 1 from mat 0, 2 + 1 from mat 1), zero cross-boundary phantoms
         Assert.Equal(5, triangleList.Count);
-        Assert.Equal(new Triangle(0, 100, 101, 102), triangleList[0]);
-        Assert.Equal(new Triangle(0, 103, 104, 105), triangleList[1]);
-        Assert.Equal(new Triangle(1, 106, 107, 108), triangleList[2]);
-        Assert.Equal(new Triangle(1, 108, 107, 109), triangleList[3]);
-        Assert.Equal(new Triangle(1, 110, 111, 112), triangleList[4]);
+        Assert.Equal(new PickingTriangle(0, 100, 101, 102), triangleList[0]);
+        Assert.Equal(new PickingTriangle(0, 103, 104, 105), triangleList[1]);
+        Assert.Equal(new PickingTriangle(1, 106, 107, 108), triangleList[2]);
+        Assert.Equal(new PickingTriangle(1, 108, 107, 109), triangleList[3]);
+        Assert.Equal(new PickingTriangle(1, 110, 111, 112), triangleList[4]);
     }
 
     [Fact]
-    public void AppendNonDegenerateStripTriangles_SkipsOutOfRangeUInt16Indices()
+    public void AppendNonDegenerateStripTriangles_Retains32BitIndicesAndSkipsOutOfRangeInt32Indices()
     {
         var positions = new List<Vector3>
         {
@@ -327,18 +327,26 @@ public class RenderWareTriangleHelpersTests
         };
 
         // Negative offset makes index 0 -> -1 (skip first triangle), while second triangle uses (1, 2, 3) -> (0, 1, 2)
-        var negativeTriangles = new List<Triangle>();
+        var negativeTriangles = new List<PickingTriangle>();
         RenderWareTriangleHelpers.AppendNonDegenerateStripTriangles(
             negativeTriangles, positions, startIndex: 0, vertexCount: 4, indexOffset: -1, materialIndex: 2);
         Assert.Single(negativeTriangles);
-        Assert.Equal(new Triangle(2, 1, 0, 2), negativeTriangles[0]);
+        Assert.Equal(new PickingTriangle(2, 1, 0, 2), negativeTriangles[0]);
 
-        // Overflow offset makes index 3 -> 65536 (skip second triangle), while first triangle uses (0, 1, 2) -> (65533, 65534, 65535)
-        var overflowTriangles = new List<Triangle>();
+        // Offset past 65,535 retains both triangles without dropping
+        var highOffsetTriangles = new List<PickingTriangle>();
         RenderWareTriangleHelpers.AppendNonDegenerateStripTriangles(
-            overflowTriangles, positions, startIndex: 0, vertexCount: 4, indexOffset: ushort.MaxValue - 2, materialIndex: 4);
+            highOffsetTriangles, positions, startIndex: 0, vertexCount: 4, indexOffset: ushort.MaxValue - 2, materialIndex: 4);
+        Assert.Equal(2, highOffsetTriangles.Count);
+        Assert.Equal(new PickingTriangle(4, 65533, 65534, 65535), highOffsetTriangles[0]);
+        Assert.Equal(new PickingTriangle(4, 65535, 65534, 65536), highOffsetTriangles[1]);
+
+        // Overflow offset past int.MaxValue skips second triangle while keeping first
+        var overflowTriangles = new List<PickingTriangle>();
+        RenderWareTriangleHelpers.AppendNonDegenerateStripTriangles(
+            overflowTriangles, positions, startIndex: 0, vertexCount: 4, indexOffset: int.MaxValue - 2, materialIndex: 4);
         Assert.Single(overflowTriangles);
-        Assert.Equal(new Triangle(4, 65533, 65534, 65535), overflowTriangles[0]);
+        Assert.Equal(new PickingTriangle(4, int.MaxValue - 2, int.MaxValue - 1, int.MaxValue), overflowTriangles[0]);
     }
 
     [Fact]

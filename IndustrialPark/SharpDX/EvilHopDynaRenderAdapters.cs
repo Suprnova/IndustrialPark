@@ -335,17 +335,12 @@ public sealed class EvilHopTeleportDynaRenderAdapter : AssetRenderAdapterBase, I
 
     public override float GetDistanceFrom(Vector3 position) => Vector3.Distance(position, ResolvePosition());
 
-    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
-    {
-        if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
-        {
-            var model = renderer?.Assets?.GetModelFromRenderingDictionary(ModelAssetId);
-            return RenderGeometryMath.TriangleIntersection(
-                ray,
-                model?.triangleList ?? renderer?.pyramidTriangles,
-                model?.vertexListG ?? renderer?.pyramidVertices,
-                world);
-        }
-        return null;
-    }
+    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
+        EntityRenderAdapterHelpers.RaycastModelOrPyramid(
+            renderer,
+            ray,
+            ModelAssetId,
+            world,
+            ref boundingBox,
+            ShouldDraw(renderer));
 }

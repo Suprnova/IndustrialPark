@@ -27,18 +27,18 @@ public class RenderWareTriangleFilterTests
     {
         int[] indices = [0, 1, 2, 2, 3, 0];
 
-        List<Triangle> tris = RenderWareGeometryBuilder.FilterTriangleList(indices, materialIndex: 3, offset: 10);
+        List<PickingTriangle> tris = RenderWareGeometryBuilder.FilterTriangleList(indices, materialIndex: 3, offset: 10);
 
         Assert.Equal(2, tris.Count);
-        Assert.Equal((ushort)3, tris[0].materialIndex);
-        Assert.Equal((ushort)10, tris[0].vertex1);
-        Assert.Equal((ushort)11, tris[0].vertex2);
-        Assert.Equal((ushort)12, tris[0].vertex3);
+        Assert.Equal(3, tris[0].MaterialIndex);
+        Assert.Equal(10, tris[0].Vertex1);
+        Assert.Equal(11, tris[0].Vertex2);
+        Assert.Equal(12, tris[0].Vertex3);
 
-        Assert.Equal((ushort)3, tris[1].materialIndex);
-        Assert.Equal((ushort)12, tris[1].vertex1);
-        Assert.Equal((ushort)13, tris[1].vertex2);
-        Assert.Equal((ushort)10, tris[1].vertex3);
+        Assert.Equal(3, tris[1].MaterialIndex);
+        Assert.Equal(12, tris[1].Vertex1);
+        Assert.Equal(13, tris[1].Vertex2);
+        Assert.Equal(10, tris[1].Vertex3);
     }
 
     [Fact]
@@ -52,24 +52,24 @@ public class RenderWareTriangleFilterTests
         // i=6 (even): (3, 4, 5) -> valid
         int[] strip = [0, 1, 2, 3, 3, 4, 5];
 
-        List<Triangle> tris = RenderWareGeometryBuilder.FilterTriangleStrip(strip, materialIndex: 2, offset: 5);
+        List<PickingTriangle> tris = RenderWareGeometryBuilder.FilterTriangleStrip(strip, materialIndex: 2, offset: 5);
 
         Assert.Equal(3, tris.Count);
 
-        Assert.Equal((ushort)2, tris[0].materialIndex);
-        Assert.Equal((ushort)5, tris[0].vertex1);
-        Assert.Equal((ushort)6, tris[0].vertex2);
-        Assert.Equal((ushort)7, tris[0].vertex3);
+        Assert.Equal(2, tris[0].MaterialIndex);
+        Assert.Equal(5, tris[0].Vertex1);
+        Assert.Equal(6, tris[0].Vertex2);
+        Assert.Equal(7, tris[0].Vertex3);
 
-        Assert.Equal((ushort)2, tris[1].materialIndex);
-        Assert.Equal((ushort)7, tris[1].vertex1);
-        Assert.Equal((ushort)6, tris[1].vertex2);
-        Assert.Equal((ushort)8, tris[1].vertex3);
+        Assert.Equal(2, tris[1].MaterialIndex);
+        Assert.Equal(7, tris[1].Vertex1);
+        Assert.Equal(6, tris[1].Vertex2);
+        Assert.Equal(8, tris[1].Vertex3);
 
-        Assert.Equal((ushort)2, tris[2].materialIndex);
-        Assert.Equal((ushort)8, tris[2].vertex1);
-        Assert.Equal((ushort)9, tris[2].vertex2);
-        Assert.Equal((ushort)10, tris[2].vertex3);
+        Assert.Equal(2, tris[2].MaterialIndex);
+        Assert.Equal(8, tris[2].Vertex1);
+        Assert.Equal(9, tris[2].Vertex2);
+        Assert.Equal(10, tris[2].Vertex3);
     }
 
     [Fact]
@@ -149,54 +149,67 @@ public class RenderWareTriangleFilterTests
     [InlineData(new[] { 0, 1, 2, 3, 4 }, 1)]
     public void FilterTriangleList_IgnoresTrailingIncompleteTriples(int[] indices, int expectedCount)
     {
-        List<Triangle> tris = RenderWareGeometryBuilder.FilterTriangleList(indices, materialIndex: 1, offset: 0);
+        List<PickingTriangle> tris = RenderWareGeometryBuilder.FilterTriangleList(indices, materialIndex: 1, offset: 0);
 
         Assert.Equal(expectedCount, tris.Count);
         if (expectedCount == 1)
-            Assert.Equal(new Triangle(1, 0, 1, 2), tris[0]);
+            Assert.Equal(new PickingTriangle(1, 0, 1, 2), tris[0]);
     }
 
     [Fact]
-    public void FilterTriangleList_SkipsOutOfRangeUInt16Indices()
+    public void FilterTriangleList_Retains32BitIndicesAndSkipsOutOfRangeInt32Indices()
     {
         int[] indices =
         [
-            -1, 0, 1,              // negative index
-            0, 1, 2,               // valid
-            0, 1, ushort.MaxValue + 1, // exceeds ushort.MaxValue
-            10, 11, 12,            // valid
+            -1, 0, 1,                  // negative index (skipped)
+            0, 1, 2,                   // valid
+            0, 1, ushort.MaxValue + 1, // > 65,535 (retained in 32-bit)
+            10, 11, 12,                // valid
         ];
 
-        List<Triangle> tris = RenderWareGeometryBuilder.FilterTriangleList(indices, materialIndex: 2, offset: 0);
+        List<PickingTriangle> tris = RenderWareGeometryBuilder.FilterTriangleList(indices, materialIndex: 2, offset: 0);
 
-        Assert.Equal(2, tris.Count);
-        Assert.Equal(new Triangle(2, 0, 1, 2), tris[0]);
-        Assert.Equal(new Triangle(2, 10, 11, 12), tris[1]);
+        Assert.Equal(3, tris.Count);
+        Assert.Equal(new PickingTriangle(2, 0, 1, 2), tris[0]);
+        Assert.Equal(new PickingTriangle(2, 0, 1, 65536), tris[1]);
+        Assert.Equal(new PickingTriangle(2, 10, 11, 12), tris[2]);
 
-        // Offset pushing indices below 0 or above ushort.MaxValue skips overflowing triangles
+        // Offset past 65,535 is retained without wrapping
+        List<PickingTriangle> highOffset = RenderWareGeometryBuilder.FilterTriangleList([10, 11, 12], materialIndex: 1, offset: ushort.MaxValue - 5);
+        Assert.Single(highOffset);
+        Assert.Equal(new PickingTriangle(1, 65540, 65541, 65542), highOffset[0]);
+
+        // Offset pushing indices below 0 or above int.MaxValue skips overflowing triangles
         Assert.Empty(RenderWareGeometryBuilder.FilterTriangleList([0, 1, 2], offset: -1));
-        Assert.Empty(RenderWareGeometryBuilder.FilterTriangleList([10, 11, 12], offset: ushort.MaxValue - 5));
-        List<Triangle> maxValid = RenderWareGeometryBuilder.FilterTriangleList([0, 1, 2], offset: ushort.MaxValue - 2);
+        Assert.Empty(RenderWareGeometryBuilder.FilterTriangleList([10, 11, 12], offset: int.MaxValue - 5));
+        List<PickingTriangle> maxValid = RenderWareGeometryBuilder.FilterTriangleList([0, 1, 2], offset: int.MaxValue - 2);
         Assert.Single(maxValid);
-        Assert.Equal(new Triangle(0, 65533, 65534, 65535), maxValid[0]);
+        Assert.Equal(new PickingTriangle(0, int.MaxValue - 2, int.MaxValue - 1, int.MaxValue), maxValid[0]);
     }
 
     [Fact]
-    public void FilterTriangleStrip_SkipsOutOfRangeUInt16Indices()
+    public void FilterTriangleStrip_Retains32BitIndicesAndSkipsOutOfRangeInt32Indices()
     {
         // Strip: [-1, 0, 1, 2, 65536]
         // i=2: (-1, 0, 1) -> negative, skipped
         // i=3 (odd): (1, 0, 2) -> valid
-        // i=4: (1, 2, 65536) -> > ushort.MaxValue, skipped
-        List<Triangle> tris = RenderWareGeometryBuilder.FilterTriangleStrip([-1, 0, 1, 2, ushort.MaxValue + 1], materialIndex: 3, offset: 0);
+        // i=4 (even): (1, 2, 65536) -> > ushort.MaxValue, retained in 32-bit
+        List<PickingTriangle> tris = RenderWareGeometryBuilder.FilterTriangleStrip([-1, 0, 1, 2, ushort.MaxValue + 1], materialIndex: 3, offset: 0);
 
-        Assert.Single(tris);
-        Assert.Equal(new Triangle(3, 1, 0, 2), tris[0]);
+        Assert.Equal(2, tris.Count);
+        Assert.Equal(new PickingTriangle(3, 1, 0, 2), tris[0]);
+        Assert.Equal(new PickingTriangle(3, 1, 2, 65536), tris[1]);
 
-        // Offset overflow: strip [0, 1, 2, 3] with offset = 65533 -> index 3 becomes 65536 (skipped), triangle (0,1,2) -> (65533,65534,65535) valid
-        List<Triangle> offsetTris = RenderWareGeometryBuilder.FilterTriangleStrip([0, 1, 2, 3], materialIndex: 1, offset: ushort.MaxValue - 2);
-        Assert.Single(offsetTris);
-        Assert.Equal(new Triangle(1, 65533, 65534, 65535), offsetTris[0]);
+        // Offset past 65,535 retains both triangles without wrapping
+        List<PickingTriangle> highOffsetTris = RenderWareGeometryBuilder.FilterTriangleStrip([0, 1, 2, 3], materialIndex: 1, offset: ushort.MaxValue - 2);
+        Assert.Equal(2, highOffsetTris.Count);
+        Assert.Equal(new PickingTriangle(1, 65533, 65534, 65535), highOffsetTris[0]);
+        Assert.Equal(new PickingTriangle(1, 65535, 65534, 65536), highOffsetTris[1]);
+
+        // Offset overflow past int.MaxValue: strip [0, 1, 2, 3] with offset = int.MaxValue - 2 -> index 3 overflows (skipped), first triangle valid
+        List<PickingTriangle> overflowTris = RenderWareGeometryBuilder.FilterTriangleStrip([0, 1, 2, 3], materialIndex: 1, offset: int.MaxValue - 2);
+        Assert.Single(overflowTris);
+        Assert.Equal(new PickingTriangle(1, int.MaxValue - 2, int.MaxValue - 1, int.MaxValue), overflowTris[0]);
     }
 
     [Fact]
@@ -205,12 +218,12 @@ public class RenderWareTriangleFilterTests
         int[] stripA = [0, 1, 2];
         int[] stripB = [3, 4, 5];
 
-        var perStripTriangles = new List<Triangle>();
+        var perStripTriangles = new List<PickingTriangle>();
         perStripTriangles.AddRange(RenderWareGeometryBuilder.FilterTriangleStrip(stripA, materialIndex: 0, offset: 10));
         perStripTriangles.AddRange(RenderWareGeometryBuilder.FilterTriangleStrip(stripB, materialIndex: 0, offset: 10));
 
         Assert.Equal(2, perStripTriangles.Count);
-        Assert.Equal(new Triangle(0, 10, 11, 12), perStripTriangles[0]);
-        Assert.Equal(new Triangle(0, 13, 14, 15), perStripTriangles[1]);
+        Assert.Equal(new PickingTriangle(0, 10, 11, 12), perStripTriangles[0]);
+        Assert.Equal(new PickingTriangle(0, 13, 14, 15), perStripTriangles[1]);
     }
 }

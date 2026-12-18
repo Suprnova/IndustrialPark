@@ -62,7 +62,7 @@ public static class RenderWareTriangleHelpers
 
     internal static void AppendBinMeshIndices(
         List<int> indexList,
-        List<Triangle> triangleList,
+        List<PickingTriangle> triangleList,
         int subsetStartIndex,
         IReadOnlyList<BinMesh> materialBinMeshes,
         bool isTriStrip,
@@ -91,28 +91,34 @@ public static class RenderWareTriangleHelpers
         }
     }
 
-    private static bool TryToUInt16Index(int index, int offset, out ushort result)
+    internal static bool TryToInt32Index(int index, int offset, out int result)
     {
         long adjusted = (long)index + offset;
-        if (adjusted < 0 || adjusted > ushort.MaxValue)
+        if (adjusted < 0 || adjusted > int.MaxValue)
         {
             result = 0;
             return false;
         }
 
-        result = (ushort)adjusted;
+        result = (int)adjusted;
         return true;
     }
 
     internal static void AppendNonDegenerateStripTriangles(
-        List<Triangle> target,
+        List<PickingTriangle> target,
         IReadOnlyList<Vector3> positions,
         int startIndex,
         int vertexCount,
         int indexOffset = 0,
-        ushort materialIndex = 0)
+        int materialIndex = 0)
     {
-        for (int localIndex = 2; localIndex < vertexCount; localIndex++)
+        if (target == null || positions == null || startIndex < 0 || vertexCount < 3)
+            return;
+
+        int maxLocalCount = positions.Count - startIndex;
+        int limit = vertexCount < maxLocalCount ? vertexCount : maxLocalCount;
+
+        for (int localIndex = 2; localIndex < limit; localIndex++)
         {
             int i0 = startIndex + localIndex - 2;
             int i1 = startIndex + localIndex - 1;
@@ -125,15 +131,15 @@ public static class RenderWareTriangleHelpers
             if (p0 == p1 || p1 == p2 || p0 == p2)
                 continue;
 
-            if (!TryToUInt16Index(i0, indexOffset, out ushort v0) ||
-                !TryToUInt16Index(i1, indexOffset, out ushort v1) ||
-                !TryToUInt16Index(i2, indexOffset, out ushort v2))
+            if (!TryToInt32Index(i0, indexOffset, out int v0) ||
+                !TryToInt32Index(i1, indexOffset, out int v1) ||
+                !TryToInt32Index(i2, indexOffset, out int v2))
                 continue;
 
             if ((localIndex & 1) == 0)
-                target.Add(new Triangle(materialIndex, v0, v1, v2));
+                target.Add(new PickingTriangle(materialIndex, v0, v1, v2));
             else
-                target.Add(new Triangle(materialIndex, v1, v0, v2));
+                target.Add(new PickingTriangle(materialIndex, v1, v0, v2));
         }
     }
 
@@ -195,28 +201,28 @@ public static class RenderWareTriangleHelpers
     public static bool IsDegenerate(int i1, int i2, int i3) =>
         i1 == i2 || i2 == i3 || i1 == i3;
 
-    public static List<Triangle> FilterTriangleList(int[] indices, int materialIndex = 0, int offset = 0)
+    public static List<PickingTriangle> FilterTriangleList(int[] indices, int materialIndex = 0, int offset = 0)
     {
-        List<Triangle> triangles = new();
+        List<PickingTriangle> triangles = new();
         if (indices == null)
             return triangles;
 
         for (int i = 0; i + 2 < indices.Length; i += 3)
         {
-            if (!TryToUInt16Index(indices[i], offset, out ushort v1) ||
-                !TryToUInt16Index(indices[i + 1], offset, out ushort v2) ||
-                !TryToUInt16Index(indices[i + 2], offset, out ushort v3))
+            if (!TryToInt32Index(indices[i], offset, out int v1) ||
+                !TryToInt32Index(indices[i + 1], offset, out int v2) ||
+                !TryToInt32Index(indices[i + 2], offset, out int v3))
                 continue;
 
-            triangles.Add(new Triangle((ushort)materialIndex, v1, v2, v3));
+            triangles.Add(new PickingTriangle(materialIndex, v1, v2, v3));
         }
 
         return triangles;
     }
 
-    public static List<Triangle> FilterTriangleStrip(int[] indices, int materialIndex = 0, int offset = 0)
+    public static List<PickingTriangle> FilterTriangleStrip(int[] indices, int materialIndex = 0, int offset = 0)
     {
-        List<Triangle> triangles = new();
+        List<PickingTriangle> triangles = new();
         if (indices == null)
             return triangles;
 
@@ -228,15 +234,15 @@ public static class RenderWareTriangleHelpers
             if (IsDegenerate(raw0, raw1, raw2))
                 continue;
 
-            if (!TryToUInt16Index(raw0, offset, out ushort v0) ||
-                !TryToUInt16Index(raw1, offset, out ushort v1) ||
-                !TryToUInt16Index(raw2, offset, out ushort v2))
+            if (!TryToInt32Index(raw0, offset, out int v0) ||
+                !TryToInt32Index(raw1, offset, out int v1) ||
+                !TryToInt32Index(raw2, offset, out int v2))
                 continue;
 
             if (i % 2 == 0)
-                triangles.Add(new Triangle((ushort)materialIndex, v0, v1, v2));
+                triangles.Add(new PickingTriangle(materialIndex, v0, v1, v2));
             else
-                triangles.Add(new Triangle((ushort)materialIndex, v1, v0, v2));
+                triangles.Add(new PickingTriangle(materialIndex, v1, v0, v2));
         }
 
         return triangles;

@@ -34,11 +34,16 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
         return model?.vertexListG ?? renderer?.cubeVertices;
     }
 
-    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer)
-    {
-        var model = renderer?.Assets?.GetModelFromRenderingDictionary(ResolveRingModelAssetId(renderer));
-        return model?.triangleList ?? renderer?.cubeTriangles;
-    }
+    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.cubeTriangles;
+
+    public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
+        EntityRenderAdapterHelpers.RaycastModelOrCube(
+            renderer,
+            ray,
+            ResolveRingModelAssetId(renderer),
+            world,
+            ref boundingBox,
+            ShouldDraw(renderer));
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {
@@ -232,11 +237,16 @@ public sealed class DynaTeleportRenderAdapter : RenderableDynaRenderAdapter
         return model?.vertexListG ?? renderer?.pyramidVertices;
     }
 
-    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer)
-    {
-        var model = renderer?.Assets?.GetModelFromRenderingDictionary(ModelAssetId);
-        return model?.triangleList ?? renderer?.pyramidTriangles;
-    }
+    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.pyramidTriangles;
+
+    public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
+        EntityRenderAdapterHelpers.RaycastModelOrPyramid(
+            renderer,
+            ray,
+            ModelAssetId,
+            world,
+            ref boundingBox,
+            ShouldDraw(renderer));
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {
@@ -275,11 +285,16 @@ public sealed class DynaFreezableObjectRenderAdapter : RenderableDynaRenderAdapt
         return model?.vertexListG ?? renderer?.cubeVertices;
     }
 
-    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer)
-    {
-        var model = renderer?.Assets?.GetModelFromRenderingDictionary(freezable.Model);
-        return model?.triangleList ?? renderer?.cubeTriangles;
-    }
+    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.cubeTriangles;
+
+    public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
+        EntityRenderAdapterHelpers.RaycastModelOrCube(
+            renderer,
+            ray,
+            freezable.Model,
+            world,
+            ref boundingBox,
+            ShouldDraw(renderer));
 
     public override void Draw(SharpRenderer renderer)
     {
@@ -312,11 +327,16 @@ public sealed class DynaSwitchLeverRenderAdapter : DynaRotatableCubeRenderAdapte
         return model?.vertexListG ?? renderer?.pyramidVertices;
     }
 
-    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer)
-    {
-        var model = renderer?.Assets?.GetModelFromRenderingDictionary(lever.Model);
-        return model?.triangleList ?? renderer?.pyramidTriangles;
-    }
+    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.pyramidTriangles;
+
+    public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
+        EntityRenderAdapterHelpers.RaycastModelOrPyramid(
+            renderer,
+            ray,
+            lever.Model,
+            world,
+            ref boundingBox,
+            ShouldDraw(renderer));
 
     public override void Draw(SharpRenderer renderer)
     {
@@ -347,11 +367,16 @@ public sealed class DynaSpringBoardRenderAdapter : DynaRotatableCubeRenderAdapte
         return model?.vertexListG ?? renderer?.pyramidVertices;
     }
 
-    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer)
-    {
-        var model = renderer?.Assets?.GetModelFromRenderingDictionary(springBoard.ModelID);
-        return model?.triangleList ?? renderer?.pyramidTriangles;
-    }
+    protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.pyramidTriangles;
+
+    public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
+        EntityRenderAdapterHelpers.RaycastModelOrPyramid(
+            renderer,
+            ray,
+            springBoard.ModelID,
+            world,
+            ref boundingBox,
+            ShouldDraw(renderer));
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {

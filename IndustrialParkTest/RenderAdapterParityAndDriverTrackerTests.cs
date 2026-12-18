@@ -150,8 +150,8 @@ public class RenderAdapterParityAndDriverTrackerTests
         ];
         model.triangleList =
         [
-            new Triangle(0, 0, 1, 2),
-            new Triangle(0, 0, 2, 3)
+            new PickingTriangle(0, 0, 1, 2),
+            new PickingTriangle(0, 0, 2, 3)
         ];
         model.atomicBounds = null;
         return model;

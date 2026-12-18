@@ -18,15 +18,15 @@ public class JspBoundsAndDistanceTests
         return new BoundingFrustum(view * proj);
     }
 
-    private static float? BruteForceRaycast(Ray ray, IReadOnlyList<Vector3> vertices, IReadOnlyList<Triangle> triangles)
+    private static float? BruteForceRaycast(Ray ray, IReadOnlyList<Vector3> vertices, IReadOnlyList<PickingTriangle> triangles)
     {
         float? smallest = null;
         for (int i = 0; i < triangles.Count; i++)
         {
-            Triangle t = triangles[i];
-            Vector3 v1 = vertices[t.vertex1];
-            Vector3 v2 = vertices[t.vertex2];
-            Vector3 v3 = vertices[t.vertex3];
+            PickingTriangle t = triangles[i];
+            Vector3 v1 = vertices[t.Vertex1];
+            Vector3 v2 = vertices[t.Vertex2];
+            Vector3 v3 = vertices[t.Vertex3];
             if (ray.Intersects(ref v1, ref v2, ref v3, out float distance))
                 if (!smallest.HasValue || distance < smallest.Value)
                     smallest = distance;
@@ -223,7 +223,7 @@ public class JspBoundsAndDistanceTests
             new(1f, -1f, -10f),
             new(0f, 1f, -10f),
         };
-        var triangles = new List<Triangle> { new(0, 0, 1, 2) };
+        var triangles = new List<PickingTriangle> { new(0, 0, 1, 2) };
         var atomics = new List<RenderWareModelFile.AtomicBounds>
         {
             RenderWareModelFile.ComputeAtomicBounds(vertices, 0, 3, 0, 1)
@@ -262,7 +262,7 @@ public class JspBoundsAndDistanceTests
             new(2f, 2f, -7f),
         };
 
-        var triangles = new List<Triangle>
+        var triangles = new List<PickingTriangle>
         {
             // Atomic 0 (start 0, count 1)
             new(0, 0, 1, 2),
