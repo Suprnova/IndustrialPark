@@ -611,6 +611,150 @@ public class SharpCameraTests
         Assert.Equal(cameraFarPlane, camera.FarPlane);
     }
 
+    [Fact]
+    public void GetProjectionMatrices_CachesConstantFogEffectiveFarPlane_AndInvalidatesOnLensOrFarPlaneChanges()
+    {
+        float fov = MathUtil.DegreesToRadians(60f);
+        float aspect = 16f / 9f;
+        float nearPlane = 0.5f;
+        float cameraFarPlane = 10000f;
+        float fogFarPlane = 750f;
+
+        var camera = new SharpCamera
+        {
+            FieldOfView = fov,
+            AspectRatio = aspect,
+            NearPlane = nearPlane,
+            FarPlane = cameraFarPlane,
+        };
+
+        // Repeated calls with the same fog-clamped effectiveFarPlane compute once and do not touch default caches or FarPlane.
+        Matrix fogProj1 = camera.GetProjectionMatrix(fogFarPlane);
+        Matrix fogBigger1 = camera.GetBiggerFovProjectionMatrix(fogFarPlane);
+        Assert.Equal(1, camera.OverrideProjectionMatrixComputeCount);
+        Assert.Equal(1, camera.OverrideBiggerFovProjectionMatrixComputeCount);
+        Assert.Equal(0, camera.ProjectionMatrixComputeCount);
+        Assert.Equal(0, camera.BiggerFovProjectionMatrixComputeCount);
+        Assert.Equal(cameraFarPlane, camera.FarPlane);
+
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.Equal(fogProj1, camera.GetProjectionMatrix(fogFarPlane));
+            Assert.Equal(fogBigger1, camera.GetBiggerFovProjectionMatrix(fogFarPlane));
+        }
+        Assert.Equal(1, camera.OverrideProjectionMatrixComputeCount);
+        Assert.Equal(1, camera.OverrideBiggerFovProjectionMatrixComputeCount);
+
+        // Matching Camera.FarPlane delegates to default cached matrices without recomputing overrides.
+        Matrix defaultProj = camera.GetProjectionMatrix(cameraFarPlane);
+        Matrix defaultBigger = camera.GetBiggerFovProjectionMatrix(cameraFarPlane);
+        Assert.Equal(1, camera.ProjectionMatrixComputeCount);
+        Assert.Equal(1, camera.BiggerFovProjectionMatrixComputeCount);
+        Assert.Equal(1, camera.OverrideProjectionMatrixComputeCount);
+        Assert.Equal(1, camera.OverrideBiggerFovProjectionMatrixComputeCount);
+        Assert.Equal(defaultProj, camera.ProjectionMatrix);
+        Assert.Equal(defaultBigger, camera.BiggerFovProjectionMatrix);
+
+        // Unrelated Camera.FarPlane change does not invalidate override caches when fogFarPlane still differs.
+        camera.FarPlane = 12000f;
+        Assert.Equal(fogProj1, camera.GetProjectionMatrix(fogFarPlane));
+        Assert.Equal(fogBigger1, camera.GetBiggerFovProjectionMatrix(fogFarPlane));
+        Assert.Equal(1, camera.OverrideProjectionMatrixComputeCount);
+        Assert.Equal(1, camera.OverrideBiggerFovProjectionMatrixComputeCount);
+
+        // Equal lens assignments do not invalidate override caches.
+        camera.FieldOfView = fov;
+        camera.AspectRatio = aspect;
+        camera.NearPlane = nearPlane;
+        Assert.Equal(fogProj1, camera.GetProjectionMatrix(fogFarPlane));
+        Assert.Equal(fogBigger1, camera.GetBiggerFovProjectionMatrix(fogFarPlane));
+        Assert.Equal(1, camera.OverrideProjectionMatrixComputeCount);
+        Assert.Equal(1, camera.OverrideBiggerFovProjectionMatrixComputeCount);
+
+        // Changing effectiveFarPlane recomputes once and caches the new far plane.
+        float fogFarPlane2 = 400f;
+        Matrix fogProj2 = camera.GetProjectionMatrix(fogFarPlane2);
+        Matrix fogBigger2 = camera.GetBiggerFovProjectionMatrix(fogFarPlane2);
+        Assert.NotEqual(fogProj1, fogProj2);
+        Assert.NotEqual(fogBigger1, fogBigger2);
+        Assert.Equal(2, camera.OverrideProjectionMatrixComputeCount);
+        Assert.Equal(2, camera.OverrideBiggerFovProjectionMatrixComputeCount);
+        Assert.Equal(fogProj2, camera.GetProjectionMatrix(fogFarPlane2));
+        Assert.Equal(fogBigger2, camera.GetBiggerFovProjectionMatrix(fogFarPlane2));
+        Assert.Equal(2, camera.OverrideProjectionMatrixComputeCount);
+        Assert.Equal(2, camera.OverrideBiggerFovProjectionMatrixComputeCount);
+
+        // FieldOfView change invalidates both override caches.
+        camera.FieldOfView = MathUtil.DegreesToRadians(75f);
+        Matrix fogProjFov = camera.GetProjectionMatrix(fogFarPlane2);
+        Matrix fogBiggerFov = camera.GetBiggerFovProjectionMatrix(fogFarPlane2);
+        Assert.NotEqual(fogProj2, fogProjFov);
+        Assert.NotEqual(fogBigger2, fogBiggerFov);
+        Assert.Equal(3, camera.OverrideProjectionMatrixComputeCount);
+        Assert.Equal(3, camera.OverrideBiggerFovProjectionMatrixComputeCount);
+
+        // AspectRatio change invalidates both override caches.
+        camera.AspectRatio = 4f / 3f;
+        Matrix fogProjAspect = camera.GetProjectionMatrix(fogFarPlane2);
+        Matrix fogBiggerAspect = camera.GetBiggerFovProjectionMatrix(fogFarPlane2);
+        Assert.NotEqual(fogProjFov, fogProjAspect);
+        Assert.NotEqual(fogBiggerFov, fogBiggerAspect);
+        Assert.Equal(4, camera.OverrideProjectionMatrixComputeCount);
+        Assert.Equal(4, camera.OverrideBiggerFovProjectionMatrixComputeCount);
+
+        // NearPlane change invalidates both override caches.
+        camera.NearPlane = 1.0f;
+        Matrix fogProjNear = camera.GetProjectionMatrix(fogFarPlane2);
+        Matrix fogBiggerNear = camera.GetBiggerFovProjectionMatrix(fogFarPlane2);
+        Assert.NotEqual(fogProjAspect, fogProjNear);
+        Assert.NotEqual(fogBiggerAspect, fogBiggerNear);
+        Assert.Equal(5, camera.OverrideProjectionMatrixComputeCount);
+        Assert.Equal(5, camera.OverrideBiggerFovProjectionMatrixComputeCount);
+        Assert.Equal(12000f, camera.FarPlane);
+    }
+
+    [Theory]
+    [InlineData(10f, 10f)]
+    [InlineData(10f, 0f)]
+    [InlineData(10f, -50f)]
+    [InlineData(10f, float.NaN)]
+    [InlineData(10f, float.PositiveInfinity)]
+    [InlineData(10f, float.NegativeInfinity)]
+    public void GetProjectionMatrices_InvalidOverrideFarPlane_CachesFiniteFallbackWithoutMutatingFarPlane(
+        float nearPlane, float invalidFarPlane)
+    {
+        float fov = MathUtil.DegreesToRadians(60f);
+        float aspect = 16f / 9f;
+        float cameraFarPlane = 50000f;
+
+        var camera = new SharpCamera
+        {
+            FieldOfView = fov,
+            AspectRatio = aspect,
+            NearPlane = nearPlane,
+            FarPlane = cameraFarPlane,
+        };
+
+        float expectedSafeFar = MathF.Max(SharpCamera.DEFAULT_FAR_PLANE, nearPlane + 1f);
+        Matrix expectedProj = Matrix.PerspectiveFovRH(fov, aspect, nearPlane, expectedSafeFar);
+        Matrix expectedBiggerProj = Matrix.PerspectiveFovRH(1.3f * fov, aspect, nearPlane, expectedSafeFar);
+
+        Matrix proj1 = camera.GetProjectionMatrix(invalidFarPlane);
+        Matrix bigger1 = camera.GetBiggerFovProjectionMatrix(invalidFarPlane);
+        Matrix proj2 = camera.GetProjectionMatrix(invalidFarPlane);
+        Matrix bigger2 = camera.GetBiggerFovProjectionMatrix(invalidFarPlane);
+
+        AssertFiniteMatrix(proj1);
+        AssertFiniteMatrix(bigger1);
+        Assert.Equal(expectedProj, proj1);
+        Assert.Equal(expectedBiggerProj, bigger1);
+        Assert.Equal(proj1, proj2);
+        Assert.Equal(bigger1, bigger2);
+        Assert.Equal(1, camera.OverrideProjectionMatrixComputeCount);
+        Assert.Equal(1, camera.OverrideBiggerFovProjectionMatrixComputeCount);
+        Assert.Equal(cameraFarPlane, camera.FarPlane);
+    }
+
     private static void AssertFiniteMatrix(Matrix m)
     {
         for (int r = 0; r < 4; r++)
