@@ -1,4 +1,5 @@
 using IndustrialPark.Assets;
+using IndustrialPark.Async;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -273,11 +274,100 @@ internal static class PropertyGridViewportRangeFinder
     }
 }
 
+public interface IAssetReferenceNotifier
+{
+    event Action AssetReferencesChanged;
+}
+
+internal sealed class AssetReferenceRefreshCoordinator : IDisposable
+{
+    private readonly Func<bool> canSchedule;
+    private readonly Func<bool> canRefresh;
+    private readonly Action invalidateReferences;
+    private readonly Func<Action, bool> postToUiThread;
+    private readonly Action refresh;
+    private IAssetReferenceNotifier subscribedNotifier;
+    private bool refreshPending;
+
+    public AssetReferenceRefreshCoordinator(
+        Func<bool> canSchedule,
+        Func<bool> canRefresh,
+        Action invalidateReferences,
+        Func<Action, bool> postToUiThread,
+        Action refresh)
+    {
+        this.canSchedule = canSchedule ?? throw new ArgumentNullException(nameof(canSchedule));
+        this.canRefresh = canRefresh ?? throw new ArgumentNullException(nameof(canRefresh));
+        this.invalidateReferences = invalidateReferences ?? throw new ArgumentNullException(nameof(invalidateReferences));
+        this.postToUiThread = postToUiThread ?? throw new ArgumentNullException(nameof(postToUiThread));
+        this.refresh = refresh ?? throw new ArgumentNullException(nameof(refresh));
+    }
+
+    public bool IsRefreshPending => refreshPending;
+
+    public IAssetReferenceNotifier SubscribedNotifier => subscribedNotifier;
+
+    public void Subscribe(IAssetReferenceNotifier notifier)
+    {
+        if (ReferenceEquals(subscribedNotifier, notifier))
+            return;
+
+        Unsubscribe();
+        if (notifier == null)
+            return;
+
+        notifier.AssetReferencesChanged += OnAssetReferencesChanged;
+        subscribedNotifier = notifier;
+    }
+
+    public void Unsubscribe()
+    {
+        if (subscribedNotifier != null)
+        {
+            subscribedNotifier.AssetReferencesChanged -= OnAssetReferencesChanged;
+            subscribedNotifier = null;
+        }
+
+        refreshPending = false;
+    }
+
+    public bool OnAssetReferencesChangedCore()
+    {
+        if (refreshPending || !canSchedule())
+            return false;
+
+        invalidateReferences();
+        refreshPending = true;
+
+        bool posted = false;
+        try
+        {
+            posted = postToUiThread(() =>
+            {
+                refreshPending = false;
+                if (canRefresh())
+                    refresh();
+            });
+            return posted;
+        }
+        finally
+        {
+            if (!posted)
+                refreshPending = false;
+        }
+    }
+
+    private void OnAssetReferencesChanged() => OnAssetReferencesChangedCore();
+
+    public void Dispose() => Unsubscribe();
+}
+
 public class AssetReferencePropertyGrid : PropertyGrid
 {
     private readonly AssetReferenceStateCache referenceStateCache = new();
+    private readonly AssetReferenceRefreshCoordinator referenceRefreshCoordinator;
+    private IAssetReferenceNotifier assetReferenceNotifier;
     private ReferenceGridWindow gridWindow;
-    private bool refreshPending;
 
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public IAssetEditorService AssetEditorService { get; set; }
@@ -291,11 +381,35 @@ public class AssetReferencePropertyGrid : PropertyGrid
     [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public ILinkContextProvider LinkContextProvider { get; set; }
 
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public IAssetReferenceNotifier AssetReferenceNotifier
+    {
+        get => assetReferenceNotifier;
+        set
+        {
+            if (ReferenceEquals(assetReferenceNotifier, value))
+                return;
+
+            assetReferenceNotifier = value;
+            if (gridWindow != null)
+                referenceRefreshCoordinator.Subscribe(ResolveReferenceNotifier());
+        }
+    }
+
     public AssetReferencePropertyGrid()
     {
         AssetMetadataRegistration.EnsureRegistered();
+        referenceRefreshCoordinator = new AssetReferenceRefreshCoordinator(
+            canSchedule: () => IsHandleCreated && !IsDisposed && !Disposing,
+            canRefresh: () => !IsDisposed && !Disposing,
+            invalidateReferences: () => referenceStateCache.InvalidateReferences(),
+            postToUiThread: action => UiThreadMarshaler.Post(this, action),
+            refresh: Refresh);
         Site = new PropertyGridServiceSite(this);
     }
+
+    private IAssetReferenceNotifier ResolveReferenceNotifier() =>
+        assetReferenceNotifier ?? Program.ArchiveManager;
 
     private object ResolveInjectedService(Type service)
     {
@@ -339,13 +453,12 @@ public class AssetReferencePropertyGrid : PropertyGrid
             return;
         Control gridView = Controls.Cast<Control>().Single(control => control.AccessibilityObject.Role == AccessibleRole.Table);
         gridWindow = new ReferenceGridWindow(this, gridView);
-        Program.ArchiveManager.AssetReferencesChanged += ReferencesChanged;
+        referenceRefreshCoordinator.Subscribe(ResolveReferenceNotifier());
     }
 
     protected override void OnHandleDestroyed(EventArgs e)
     {
-        if (gridWindow != null)
-            Program.ArchiveManager.AssetReferencesChanged -= ReferencesChanged;
+        referenceRefreshCoordinator.Unsubscribe();
         gridWindow?.Dispose();
         gridWindow = null;
         base.OnHandleDestroyed(e);
@@ -380,16 +493,7 @@ public class AssetReferencePropertyGrid : PropertyGrid
 
     private void ReferencesChanged()
     {
-        if (refreshPending || !IsHandleCreated || IsDisposed)
-            return;
-        referenceStateCache.InvalidateReferences();
-        refreshPending = true;
-        BeginInvoke(() =>
-        {
-            refreshPending = false;
-            if (!IsDisposed)
-                Refresh();
-        });
+        referenceRefreshCoordinator.OnAssetReferencesChangedCore();
     }
 
     private static readonly ConcurrentDictionary<(Type ComponentType, string PropertyName), bool> validReferenceRequiredCache = new();

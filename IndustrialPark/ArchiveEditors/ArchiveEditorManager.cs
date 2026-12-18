@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors;
 
-public class ArchiveEditorManager
+public class ArchiveEditorManager : IAssetReferenceNotifier
 {
     public readonly List<ArchiveEditor> ArchiveEditors;
     public event Action AssetReferencesChanged;

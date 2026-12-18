@@ -296,26 +296,11 @@ public partial class MainForm
             return;
 
         string text = Program.UndoBuffer.ToString();
-        if (InvokeRequired)
+        UiThreadMarshaler.Post(this, () =>
         {
-            try
-            {
-                BeginInvoke(() =>
-                {
-                    if (!IsDisposed && !Disposing && undoBox != null && !undoBox.IsDisposed)
-                        undoBox.richTextBox1.Text = text;
-                });
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-            catch (InvalidOperationException)
-            {
-            }
-            return;
-        }
-
-        undoBox.richTextBox1.Text = text;
+            if (undoBox != null && !undoBox.IsDisposed && !undoBox.Disposing)
+                undoBox.richTextBox1.Text = text;
+        });
     }
 
     private void assetIDGeneratorToolStripMenuItem_Click(object sender, EventArgs e)

@@ -7,12 +7,98 @@ using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors;
 
+internal static class AssetEditorLifecycleHelper
+{
+    public static int PruneDead<TEditor>(List<TEditor> editors, Func<TEditor, bool> isAlive)
+    {
+        ArgumentNullException.ThrowIfNull(editors);
+        ArgumentNullException.ThrowIfNull(isAlive);
+
+        int removed = 0;
+        for (int i = editors.Count - 1; i >= 0; i--)
+        {
+            if (!isAlive(editors[i]))
+            {
+                editors.RemoveAt(i);
+                removed++;
+            }
+        }
+        return removed;
+    }
+
+    public static TEditor FindLive<TEditor>(
+        List<TEditor> editors,
+        Func<TEditor, bool> isAlive,
+        Func<TEditor, bool> predicate)
+        where TEditor : class
+    {
+        ArgumentNullException.ThrowIfNull(predicate);
+        PruneDead(editors, isAlive);
+
+        for (int i = 0; i < editors.Count; i++)
+        {
+            var editor = editors[i];
+            if (isAlive(editor) && predicate(editor))
+                return editor;
+        }
+        return null;
+    }
+
+    public static List<TEditor> GetLive<TEditor>(List<TEditor> editors, Func<TEditor, bool> isAlive)
+    {
+        PruneDead(editors, isAlive);
+
+        var live = new List<TEditor>(editors.Count);
+        for (int i = 0; i < editors.Count; i++)
+        {
+            var editor = editors[i];
+            if (isAlive(editor))
+                live.Add(editor);
+        }
+        return live;
+    }
+
+    public static void OpenWithRollback<TEditor>(
+        TEditor editor,
+        Action<TEditor> dockAndShow,
+        Action<TEditor> register,
+        Action<TEditor> cleanupOnFailure,
+        Func<TEditor, bool> isDisposed,
+        Action<TEditor> disposeEditor)
+    {
+        ArgumentNullException.ThrowIfNull(dockAndShow);
+        ArgumentNullException.ThrowIfNull(register);
+        ArgumentNullException.ThrowIfNull(isDisposed);
+        ArgumentNullException.ThrowIfNull(disposeEditor);
+
+        bool opened = false;
+        try
+        {
+            dockAndShow(editor);
+            register(editor);
+            opened = true;
+        }
+        finally
+        {
+            if (!opened)
+            {
+                cleanupOnFailure?.Invoke(editor);
+                if (!isDisposed(editor))
+                    disposeEditor(editor);
+            }
+        }
+    }
+}
+
 public class AssetEditorManager
 {
     private readonly List<InternalEditor> internalEditors;
     private readonly List<InternalMultiAssetEditor> multiInternalEditors;
     private Archive dataSwapArchive;
     private uint? dataSwapAssetID;
+
+    private static bool IsEditorAlive(Control editor) =>
+        editor != null && !editor.IsDisposed && !editor.Disposing;
 
     public bool AutoDockAssetEditors;
     public bool AutoDockSelectedAssetEditors;
@@ -63,16 +149,19 @@ public class AssetEditorManager
             return false;
 
         bool rebound = false;
-        var editor = internalEditors.FirstOrDefault(e => !e.IsDisposed && !e.Disposing && e.IsForArchive(archive) && e.GetAssetID() == host.AssetID);
+        var editor = AssetEditorLifecycleHelper.FindLive(
+            internalEditors,
+            IsEditorAlive,
+            e => e.IsForArchive(archive) && e.GetAssetID() == host.AssetID);
         if (editor != null)
         {
             editor.SetAsset(host);
             rebound = true;
         }
 
-        foreach (var multiEditor in multiInternalEditors)
+        foreach (var multiEditor in AssetEditorLifecycleHelper.GetLive(multiInternalEditors, IsEditorAlive))
         {
-            if (!multiEditor.IsDisposed && !multiEditor.Disposing && multiEditor.TryRebindAsset(host))
+            if (multiEditor.TryRebindAsset(host))
                 rebound = true;
         }
 
@@ -129,7 +218,7 @@ public class AssetEditorManager
     {
         ArgumentNullException.ThrowIfNull(host);
 
-        if (internalEditors.FirstOrDefault(e => MatchesHost(e, host)) is InternalEditor existing)
+        if (AssetEditorLifecycleHelper.FindLive(internalEditors, IsEditorAlive, e => MatchesHost(e, host)) is InternalEditor existing)
         {
             if (activateExisting)
             {
@@ -163,15 +252,18 @@ public class AssetEditorManager
             else if (e.KeyCode == Keys.Z && e.Modifiers == Keys.Control)
                 Program.UndoBuffer.Undo();
         };
+        void UnregisterEditor()
+        {
+            if (mainForm != null)
+                editor.FormDropped -= mainForm.editor_FormDropped;
+            CloseEditor(editor);
+        }
         editor.FormClosing += (sender, e) =>
         {
             if (!e.Cancel)
-            {
-                if (mainForm != null)
-                    editor.FormDropped -= mainForm.editor_FormDropped;
-                CloseEditor(editor);
-            }
+                UnregisterEditor();
         };
+        editor.Disposed += (sender, e) => UnregisterEditor();
         if (location.HasValue)
         {
             editor.StartPosition = FormStartPosition.Manual;
@@ -179,14 +271,23 @@ public class AssetEditorManager
         }
         if (mainForm != null && !mainForm.IsDisposed && !mainForm.Disposing)
             editor.Owner = mainForm;
-        if (editor.CanBeDocked && mainForm != null && !mainForm.IsDisposed && !mainForm.Disposing)
-        {
-            editor.FormDropped += mainForm.editor_FormDropped;
-            if (forceDock || (AutoDockAssetEditors && mainForm.dockedEditorsCount < MainForm.MaxDockedEditors))
-                mainForm.DockAssetEditor(editor);
-        }
-        editor.Show();
-        internalEditors.Add(editor);
+
+        AssetEditorLifecycleHelper.OpenWithRollback(
+            editor,
+            dockAndShow: ed =>
+            {
+                if (ed.CanBeDocked && mainForm != null && !mainForm.IsDisposed && !mainForm.Disposing)
+                {
+                    ed.FormDropped += mainForm.editor_FormDropped;
+                    if (forceDock || (AutoDockAssetEditors && mainForm.dockedEditorsCount < MainForm.MaxDockedEditors))
+                        mainForm.DockAssetEditor(ed);
+                }
+                ed.Show();
+            },
+            register: ed => internalEditors.Add(ed),
+            cleanupOnFailure: _ => UnregisterEditor(),
+            isDisposed: ed => ed.IsDisposed,
+            disposeEditor: ed => ed.Dispose());
     }
 
     internal static void HandleEditorDeactivate(InternalEditor editor, MainForm mainForm)
@@ -279,13 +380,16 @@ public class AssetEditorManager
         if (asset == null)
             return;
 
+        AssetEditorLifecycleHelper.PruneDead(internalEditors, IsEditorAlive);
         for (int i = internalEditors.Count - 1; i >= 0; i--)
-            if (ReferenceEquals(internalEditors[i].GetAsset(), asset))
+            if (IsEditorAlive(internalEditors[i]) && ReferenceEquals(internalEditors[i].GetAsset(), asset))
                 CloseInternalEditor(internalEditors[i]);
+
+        AssetEditorLifecycleHelper.PruneDead(multiInternalEditors, IsEditorAlive);
         for (int i = multiInternalEditors.Count - 1; i >= 0; i--)
         {
             var multiEditor = multiInternalEditors[i];
-            if (multiEditor.AssetIDs.Contains(asset.assetID))
+            if (IsEditorAlive(multiEditor) && multiEditor.AssetIDs.Contains(asset.assetID))
             {
                 multiEditor.Close();
                 multiInternalEditors.Remove(multiEditor);
@@ -298,13 +402,16 @@ public class AssetEditorManager
         if (host == null)
             return;
 
+        AssetEditorLifecycleHelper.PruneDead(internalEditors, IsEditorAlive);
         for (int i = internalEditors.Count - 1; i >= 0; i--)
-            if (MatchesHost(internalEditors[i], host))
+            if (IsEditorAlive(internalEditors[i]) && MatchesHost(internalEditors[i], host))
                 CloseInternalEditor(internalEditors[i]);
+
+        AssetEditorLifecycleHelper.PruneDead(multiInternalEditors, IsEditorAlive);
         for (int i = multiInternalEditors.Count - 1; i >= 0; i--)
         {
             var multiEditor = multiInternalEditors[i];
-            if (multiEditor.AssetIDs.Contains(host.AssetID))
+            if (IsEditorAlive(multiEditor) && multiEditor.AssetIDs.Contains(host.AssetID))
             {
                 multiEditor.Close();
                 multiInternalEditors.Remove(multiEditor);
@@ -336,7 +443,7 @@ public class AssetEditorManager
 
     public void SetAllOpacity(bool translucentEnabled)
     {
-        foreach (var ie in internalEditors)
+        foreach (var ie in AssetEditorLifecycleHelper.GetLive(internalEditors, IsEditorAlive))
             ie.Opacity = (translucentEnabled && !ie.OwnedForms.Any() && !ie.Focused) ? 0.5f : 1.0f;
     }
 
@@ -425,7 +532,7 @@ public class AssetEditorManager
 
     public void ClearModelTemplateFocus(InternalModelEditor except)
     {
-        foreach (var ime in internalEditors.OfType<InternalModelEditor>().Where(ime => ime != except))
+        foreach (var ime in AssetEditorLifecycleHelper.GetLive(internalEditors, IsEditorAlive).OfType<InternalModelEditor>().Where(ime => ime != except))
             ime.ClearModelTemplateFocus();
     }
 

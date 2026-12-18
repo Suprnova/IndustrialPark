@@ -117,7 +117,10 @@ namespace IndustrialPark.ArchiveEditors
 
         internal int EditorFrameCount => listBoxFlyEntries.Items.Count;
 
-        private void WriteFramesToHost(IList<FlyFrame> entries)
+        private void WriteFramesToHost(IList<FlyFrame> entries) =>
+            WriteFramesToHost(entries, assetHost, base.asset);
+
+        internal static void WriteFramesToHost(IList<FlyFrame> entries, AssetHost assetHost, IndustrialPark.Assets.Asset legacyAsset)
         {
             if (assetHost?.EvilHopAsset is FlyAsset evilFly)
             {
@@ -126,7 +129,7 @@ namespace IndustrialPark.ArchiveEditors
                 foreach (var key in keys)
                     evilFly.Keys.Add(key);
             }
-            else if (base.asset is AssetFLY legacyFly)
+            else if (legacyAsset is AssetFLY legacyFly)
             {
                 legacyFly.Frames = entries is FlyFrame[] arr ? arr : [.. entries];
             }
@@ -134,23 +137,32 @@ namespace IndustrialPark.ArchiveEditors
 
         private void SyncListBoxFramesToHost()
         {
-            if (assetHost?.EvilHopAsset is FlyAsset)
-            {
-                var entries = new List<FlyFrame>(listBoxFlyEntries.Items.Count);
-                foreach (FlyFrame entry in listBoxFlyEntries.Items)
-                    entries.Add(entry);
-                WriteFramesToHost(entries);
-                playbackController.Rebuild(entries);
-            }
+            var entries = new List<FlyFrame>(listBoxFlyEntries.Items.Count);
+            foreach (FlyFrame entry in listBoxFlyEntries.Items)
+                entries.Add(entry);
 
-            NotifyHostChanged();
+            SyncFramesToHost(entries, assetHost, base.asset, playbackController);
         }
 
-        private void NotifyHostChanged()
+        internal static void SyncFramesToHost(
+            IList<FlyFrame> entries,
+            AssetHost assetHost,
+            IndustrialPark.Assets.Asset legacyAsset,
+            FlyPlaybackController playbackController)
+        {
+            WriteFramesToHost(entries, assetHost, legacyAsset);
+            playbackController?.Rebuild(entries);
+            NotifyHostChanged(assetHost, legacyAsset);
+        }
+
+        private void NotifyHostChanged() =>
+            NotifyHostChanged(assetHost, base.asset);
+
+        private static void NotifyHostChanged(AssetHost assetHost, IndustrialPark.Assets.Asset legacyAsset)
         {
             if (assetHost?.EvilHopAsset is FlyAsset)
                 assetHost.NotifyAssetChanged(true);
-            else if (base.asset is AssetFLY legacyFly)
+            else if (legacyAsset is AssetFLY legacyFly)
                 legacyFly.InvokePropertyChanged(true);
         }
 

@@ -176,8 +176,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             getUserTemplatesFolder: () => UserTemplateManager.UserTemplatesFolder,
             getCurrentUserTemplate: () => Program.MainForm.CurrentUserTemplate);
         refreshCoordinator = new ArchiveRefreshCoordinator(
-            action => BeginInvoke(action),
-            () => !IsDisposed && IsHandleCreated,
+            action => UiThreadMarshaler.PostDeferred(this, action),
+            () => !IsDisposed && !Disposing && IsHandleCreated,
             RefreshArchiveView);
         statusStrip1.LayoutCompleted += (sender, e) => UpdateFilePathStatus();
         UpdateFilePathStatus();

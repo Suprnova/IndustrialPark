@@ -60,74 +60,59 @@ namespace IndustrialPark
 
         public void SetProgressBar(int min, int max, int step)
         {
-            if (IsDisposed || Disposing)
-                return;
-
-            if (IsHandleCreated && InvokeRequired)
+            UiThreadMarshaler.Post(this, () =>
             {
-                SafeBeginInvoke(() => SetProgressBar(min, max, step));
-                return;
-            }
-
-            int safeMin = Math.Max(0, min);
-            int safeMax = Math.Max(safeMin + 1, max);
-            pBar.Style = ProgressBarStyle.Blocks;
-            pBar.Minimum = safeMin;
-            pBar.Maximum = safeMax;
-            pBar.Step = Math.Max(1, step);
-            pBar.Value = safeMin;
+                int safeMin = Math.Max(0, min);
+                int safeMax = Math.Max(safeMin + 1, max);
+                pBar.Style = ProgressBarStyle.Blocks;
+                pBar.Minimum = safeMin;
+                pBar.Maximum = safeMax;
+                pBar.Step = Math.Max(1, step);
+                pBar.Value = safeMin;
+            });
         }
 
         public void PerformStep(string label = "")
         {
-            if (IsDisposed || Disposing)
-                return;
-
-            if (IsHandleCreated && InvokeRequired)
+            UiThreadMarshaler.Post(this, () =>
             {
-                SafeBeginInvoke(() => PerformStep(label));
-                return;
-            }
-
-            pBar.Style = ProgressBarStyle.Blocks;
-            pBar.PerformStep();
-            int percent = pBar.Maximum > 0
-                ? (int)Math.Clamp((long)100 * pBar.Value / pBar.Maximum, 0, 100)
-                : 0;
-            labelLoading.Text = string.IsNullOrEmpty(label)
-                ? $"Progress: {percent}%"
-                : $"Progress: {percent}% {label}";
+                pBar.Style = ProgressBarStyle.Blocks;
+                pBar.PerformStep();
+                int percent = pBar.Maximum > 0
+                    ? (int)Math.Clamp((long)100 * pBar.Value / pBar.Maximum, 0, 100)
+                    : 0;
+                labelLoading.Text = string.IsNullOrEmpty(label)
+                    ? $"Progress: {percent}%"
+                    : $"Progress: {percent}% {label}";
+            });
         }
 
         public void ReportProgress(OperationProgress progress)
         {
-            if (progress == null || IsDisposed || Disposing)
+            if (progress == null)
                 return;
 
-            if (IsHandleCreated && InvokeRequired)
+            UiThreadMarshaler.Post(this, () =>
             {
-                SafeBeginInvoke(() => ReportProgress(progress));
-                return;
-            }
-
-            if (progress.IsIndeterminate)
-            {
-                if (pBar.Style != ProgressBarStyle.Marquee)
-                    pBar.Style = ProgressBarStyle.Marquee;
-                labelLoading.Text = string.IsNullOrEmpty(progress.Status) ? "Working..." : progress.Status;
-            }
-            else
-            {
-                if (pBar.Style != ProgressBarStyle.Blocks)
-                    pBar.Style = ProgressBarStyle.Blocks;
-                int safeMax = Math.Max(1, progress.Total);
-                pBar.Minimum = 0;
-                pBar.Maximum = safeMax;
-                pBar.Value = Math.Clamp(progress.Completed, 0, safeMax);
-                labelLoading.Text = string.IsNullOrEmpty(progress.Status)
-                    ? $"Progress: {progress.Percent}%"
-                    : $"Progress: {progress.Percent}% {progress.Status}";
-            }
+                if (progress.IsIndeterminate)
+                {
+                    if (pBar.Style != ProgressBarStyle.Marquee)
+                        pBar.Style = ProgressBarStyle.Marquee;
+                    labelLoading.Text = string.IsNullOrEmpty(progress.Status) ? "Working..." : progress.Status;
+                }
+                else
+                {
+                    if (pBar.Style != ProgressBarStyle.Blocks)
+                        pBar.Style = ProgressBarStyle.Blocks;
+                    int safeMax = Math.Max(1, progress.Total);
+                    pBar.Minimum = 0;
+                    pBar.Maximum = safeMax;
+                    pBar.Value = Math.Clamp(progress.Completed, 0, safeMax);
+                    labelLoading.Text = string.IsNullOrEmpty(progress.Status)
+                        ? $"Progress: {progress.Percent}%"
+                        : $"Progress: {progress.Percent}% {progress.Status}";
+                }
+            });
         }
 
         private void ConfigureCancelButton(bool visible)
@@ -159,23 +144,6 @@ namespace IndustrialPark
             }
 
             CancelRequested?.Invoke(this, EventArgs.Empty);
-        }
-
-        private void SafeBeginInvoke(Action action)
-        {
-            if (IsDisposed || Disposing || !IsHandleCreated)
-                return;
-
-            try
-            {
-                BeginInvoke(action);
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-            catch (InvalidOperationException)
-            {
-            }
         }
 
         protected override void Dispose(bool disposing)
