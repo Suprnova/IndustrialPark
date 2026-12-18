@@ -70,25 +70,52 @@ public static class DeviceRecoveryCoordinator
         }
 
         // 3. Rebuild renderer resources and IGpuResourceOwner instances in strict dependency order.
+        var rollbackActions = new List<Action>();
         try
         {
-            rebuildDefaultTextures?.Invoke();
-            rebuildShaders?.Invoke();
-            rebuildWidgetMeshes?.Invoke();
+            if (rebuildDefaultTextures != null)
+            {
+                rebuildDefaultTextures();
+                if (releaseDefaultTextures != null)
+                    rollbackActions.Add(releaseDefaultTextures);
+            }
+
+            if (rebuildShaders != null)
+            {
+                rebuildShaders();
+                if (releaseShaders != null)
+                    rollbackActions.Add(releaseShaders);
+            }
+
+            if (rebuildWidgetMeshes != null)
+            {
+                rebuildWidgetMeshes();
+                if (releaseWidgetMeshes != null)
+                    rollbackActions.Add(releaseWidgetMeshes);
+            }
 
             var rebuilt = new HashSet<IGpuResourceOwner>(ReferenceEqualityComparer.Instance);
             if (textureOwner != null && rebuilt.Add(textureOwner))
+            {
                 textureOwner.RebuildGpuResources(renderer);
+                rollbackActions.Add(textureOwner.ReleaseGpuResources);
+            }
 
             if (assetOwner != null && rebuilt.Add(assetOwner))
+            {
                 assetOwner.RebuildGpuResources(renderer);
+                rollbackActions.Add(assetOwner.ReleaseGpuResources);
+            }
 
             if (additionalRebuildOwners != null)
             {
                 foreach (var owner in additionalRebuildOwners)
                 {
                     if (owner != null && rebuilt.Add(owner))
+                    {
                         owner.RebuildGpuResources(renderer);
+                        rollbackActions.Add(owner.ReleaseGpuResources);
+                    }
                 }
             }
 
@@ -97,6 +124,8 @@ public static class DeviceRecoveryCoordinator
         catch (Exception ex)
         {
             Trace.TraceWarning($"D3D11 resource rebuild failed after device recreation: {ex.Message}");
+            for (int i = rollbackActions.Count - 1; i >= 0; i--)
+                SafeInvoke(rollbackActions[i]);
             return false;
         }
     }

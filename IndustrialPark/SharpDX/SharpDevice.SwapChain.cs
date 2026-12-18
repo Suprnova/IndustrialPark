@@ -9,10 +9,12 @@ namespace IndustrialPark;
 
 public partial class SharpDevice
 {
+    internal static (int Width, int Height) ResolveClientDimensions(System.Drawing.Size clientSize) =>
+        (Math.Max(1, clientSize.Width), Math.Max(1, clientSize.Height));
+
     private void InitializeDeviceResources()
     {
-        int width = Math.Max(1, Control.ClientSize.Width);
-        int height = Math.Max(1, Control.ClientSize.Height);
+        (int width, int height) = ResolveClientDimensions(Control.ClientSize);
 
         // SwapChain description
         SwapChainDescription desc = new SwapChainDescription()
@@ -220,85 +222,163 @@ public partial class SharpDevice
         return createBackBufferView(backBuffer);
     }
 
+    internal readonly record struct ResizeViews<TBackBufferView, TDepthView, TSelectionMaskView, TSelectionMaskResourceView>(
+        TBackBufferView BackBufferView,
+        TDepthView DepthView,
+        TSelectionMaskView SelectionMaskView,
+        TSelectionMaskResourceView SelectionMaskResourceView);
+
+    internal static ResizeViews<TBackBufferView, TDepthView, TSelectionMaskView, TSelectionMaskResourceView>
+        CreateResizeViews<TBackBufferView, TDepthTexture, TDepthView, TSelectionMaskTexture, TSelectionMaskView, TSelectionMaskResourceView>(
+            Func<TBackBufferView> createBackBufferView,
+            Func<TDepthTexture> createDepthTexture,
+            Func<TDepthTexture, TDepthView> createDepthView,
+            Func<TSelectionMaskTexture> createSelectionMaskTexture,
+            Func<TSelectionMaskTexture, TSelectionMaskView> createSelectionMaskView,
+            Func<TSelectionMaskTexture, TSelectionMaskResourceView> createSelectionMaskResourceView)
+        where TBackBufferView : class, IDisposable
+        where TDepthTexture : IDisposable
+        where TDepthView : class, IDisposable
+        where TSelectionMaskTexture : IDisposable
+        where TSelectionMaskView : class, IDisposable
+        where TSelectionMaskResourceView : class, IDisposable
+    {
+        ArgumentNullException.ThrowIfNull(createBackBufferView);
+        ArgumentNullException.ThrowIfNull(createDepthTexture);
+        ArgumentNullException.ThrowIfNull(createDepthView);
+        ArgumentNullException.ThrowIfNull(createSelectionMaskTexture);
+        ArgumentNullException.ThrowIfNull(createSelectionMaskView);
+        ArgumentNullException.ThrowIfNull(createSelectionMaskResourceView);
+
+        TBackBufferView backBufferView = null;
+        TDepthView depthView = null;
+        TSelectionMaskView selectionMaskView = null;
+        TSelectionMaskResourceView selectionMaskResourceView = null;
+
+        try
+        {
+            backBufferView = createBackBufferView();
+
+            using (TDepthTexture depthTexture = createDepthTexture())
+            {
+                depthView = createDepthView(depthTexture);
+            }
+
+            using (TSelectionMaskTexture selectionMaskTexture = createSelectionMaskTexture())
+            {
+                selectionMaskView = createSelectionMaskView(selectionMaskTexture);
+                selectionMaskResourceView = createSelectionMaskResourceView(selectionMaskTexture);
+            }
+
+            return new ResizeViews<TBackBufferView, TDepthView, TSelectionMaskView, TSelectionMaskResourceView>(
+                backBufferView,
+                depthView,
+                selectionMaskView,
+                selectionMaskResourceView);
+        }
+        catch
+        {
+            DisposeQuietly(selectionMaskResourceView);
+            DisposeQuietly(selectionMaskView);
+            DisposeQuietly(depthView);
+            DisposeQuietly(backBufferView);
+            throw;
+        }
+    }
+
+    private static void DisposeQuietly(IDisposable resource)
+    {
+        if (resource == null)
+            return;
+
+        try
+        {
+            resource.Dispose();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning($"Ignoring exception while disposing partial resize view: {ex.Message}");
+        }
+    }
+
+    private void DisposeResizeViews()
+    {
+        Utilities.Dispose(ref _backbufferView);
+        Utilities.Dispose(ref _zbufferView);
+        Utilities.Dispose(ref _selectionMaskView);
+        Utilities.Dispose(ref _selectionMaskResourceView);
+    }
+
     /// <summary>
     /// Create and Resize all items
     /// </summary>
     public DxgiDeviceLossKind Resize()
     {
-        if (Control.Width <= 0 || Control.Height <= 0)
+        System.Drawing.Size clientSize = Control.ClientSize;
+        if (clientSize.Width <= 0 || clientSize.Height <= 0)
             return DxgiDeviceLossKind.None;
+
+        (int width, int height) = ResolveClientDimensions(clientSize);
 
         try
         {
-            _backbufferView = PrepareAndResizeSwapChain(
-                releaseFont:
+            var views = CreateResizeViews(
+                createBackBufferView: () => PrepareAndResizeSwapChain(
+                    releaseFont:
 #if DEBUG
-                    () => Font?.Release(),
+                        () => Font?.Release(),
 #else
-                    null,
+                        null,
 #endif
-                resetRenderTargets: () => DeviceContext?.OutputMerger.ResetTargets(),
-                clearPipelineState: () => DeviceContext?.ClearState(),
-                flushContext: () => DeviceContext?.Flush(),
-                invalidateStateCache: InvalidatePipelineStateCache,
-                disposeViews: () =>
+                    resetRenderTargets: () => DeviceContext?.OutputMerger.ResetTargets(),
+                    clearPipelineState: () => DeviceContext?.ClearState(),
+                    flushContext: () => DeviceContext?.Flush(),
+                    invalidateStateCache: InvalidatePipelineStateCache,
+                    disposeViews: DisposeResizeViews,
+                    resizeBuffers: () => SwapChain.ResizeBuffers(1, width, height, Format.R8G8B8A8_UNorm, SwapChainFlags.None),
+                    acquireBackBuffer: () => SwapChain.GetBackBuffer<Texture2D>(0),
+                    updateBackBufferDependents:
+#if DEBUG
+                        backBuffer => Font?.UpdateResources(backBuffer),
+#else
+                        null,
+#endif
+                    createBackBufferView: backBuffer => new RenderTargetView(Device, backBuffer)),
+                // Depth buffer: allocate a 2-D surface as the depth/stencil buffer and create its view.
+                createDepthTexture: () => new Texture2D(Device, new Texture2DDescription
                 {
-                    // Dispose all previous allocated resources
-                    Utilities.Dispose(ref _backbufferView);
-                    Utilities.Dispose(ref _zbufferView);
-                    Utilities.Dispose(ref _selectionMaskView);
-                    Utilities.Dispose(ref _selectionMaskResourceView);
-                },
-                resizeBuffers: () => SwapChain.ResizeBuffers(1, Control.Width, Control.Height, Format.R8G8B8A8_UNorm, SwapChainFlags.None),
-                acquireBackBuffer: () => SwapChain.GetBackBuffer<Texture2D>(0),
-                updateBackBufferDependents:
-#if DEBUG
-                    backBuffer => Font?.UpdateResources(backBuffer),
-#else
-                    null,
-#endif
-                createBackBufferView: backBuffer => new RenderTargetView(Device, backBuffer));
-
-            // Depth buffer
-
-            // Create a descriptor for the depth/stencil buffer.
-            // Allocate a 2-D surface as the depth/stencil buffer.
-            // Create a DepthStencil view on this surface to use on bind.
-            using (var depthBuffer = new Texture2D(Device, new Texture2DDescription
-            {
-                Format = currentMode ? Format.D32_Float : Format.D16_UNorm,
-                ArraySize = 1,
-                MipLevels = 1,
-                Width = Control.Width,
-                Height = Control.Height,
-                SampleDescription = new SampleDescription(1, 0),
-                BindFlags = BindFlags.DepthStencil
-            }))
-            {
-                // Create the view for binding to the device.
-                _zbufferView = new DepthStencilView(Device, depthBuffer,
+                    Format = currentMode ? Format.D32_Float : Format.D16_UNorm,
+                    ArraySize = 1,
+                    MipLevels = 1,
+                    Width = width,
+                    Height = height,
+                    SampleDescription = new SampleDescription(1, 0),
+                    BindFlags = BindFlags.DepthStencil
+                }),
+                createDepthView: depthBuffer => new DepthStencilView(Device, depthBuffer,
                     new DepthStencilViewDescription()
                     {
                         Format = currentMode ? Format.D32_Float : Format.D16_UNorm,
                         Dimension = DepthStencilViewDimension.Texture2D
-                    });
-            }
+                    }),
+                // Selection mask
+                createSelectionMaskTexture: () => new Texture2D(Device, new Texture2DDescription
+                {
+                    Format = Format.R8G8B8A8_UNorm,
+                    ArraySize = 1,
+                    MipLevels = 1,
+                    Width = width,
+                    Height = height,
+                    SampleDescription = new SampleDescription(1, 0),
+                    BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource
+                }),
+                createSelectionMaskView: selectionMaskTexture => new RenderTargetView(Device, selectionMaskTexture),
+                createSelectionMaskResourceView: selectionMaskTexture => new ShaderResourceView(Device, selectionMaskTexture));
 
-            // Selection mask
-            using (var selectionMaskTexture = new Texture2D(Device, new Texture2DDescription
-            {
-                Format = Format.R8G8B8A8_UNorm,
-                ArraySize = 1,
-                MipLevels = 1,
-                Width = Control.Width,
-                Height = Control.Height,
-                SampleDescription = new SampleDescription(1, 0),
-                BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource
-            }))
-            {
-                _selectionMaskView = new RenderTargetView(Device, selectionMaskTexture);
-                _selectionMaskResourceView = new ShaderResourceView(Device, selectionMaskTexture);
-            }
+            _backbufferView = views.BackBufferView;
+            _zbufferView = views.DepthView;
+            _selectionMaskView = views.SelectionMaskView;
+            _selectionMaskResourceView = views.SelectionMaskResourceView;
 
             SetDefaultTargers();
             if (_rasterState != null)
@@ -311,10 +391,16 @@ public partial class SharpDevice
         }
         catch (SharpDXException ex)
         {
+            DisposeResizeViews();
             DxgiDeviceLossKind loss = RenderLoopPolicy.ClassifyDeviceLoss(ex);
             if (loss != DxgiDeviceLossKind.None)
                 return loss;
 
+            throw;
+        }
+        catch
+        {
+            DisposeResizeViews();
             throw;
         }
     }
@@ -324,8 +410,9 @@ public partial class SharpDevice
     /// </summary>
     public void SetDefaultTargers()
     {
+        (int width, int height) = ResolveClientDimensions(Control.ClientSize);
         // Setup targets and viewport for rendering
-        DeviceContext.Rasterizer.SetViewport(0, 0, Control.Width, Control.Height);
+        DeviceContext.Rasterizer.SetViewport(0, 0, width, height);
         DeviceContext.OutputMerger.SetTargets(_zbufferView, _backbufferView);
     }
 

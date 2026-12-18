@@ -664,4 +664,317 @@ public class DeviceLossRecoveryTests
         Assert.Equal(1, throwingOwner.ReleaseCount);
         Assert.Equal(1, healthyOwner.ReleaseCount);
     }
+
+    [Fact]
+    public void DeviceRecoveryCoordinator_TryRecover_RollsBackCompletedRebuildStagesAndOwnersInReverseOrder()
+    {
+        var log = new List<string>();
+        var textureOwner = new RecordingGpuOwner("textures", log);
+        var assetOwner = new RecordingGpuOwner("assets", log) { ThrowOnRebuild = true };
+        var extraOwner = new RecordingGpuOwner("extra", log);
+
+        bool result = DeviceRecoveryCoordinator.TryRecover(
+            renderer: null,
+            releaseOwners: null,
+            releaseShaders: () => log.Add("release:shaders"),
+            releaseDefaultTextures: () => log.Add("release:defaultTextures"),
+            releaseWidgetMeshes: () => log.Add("release:widgetMeshes"),
+            releaseTrackedBuffers: () => log.Add("release:trackedBuffers"),
+            recreateDevice: () => log.Add("recreate:device"),
+            rebuildDefaultTextures: () => log.Add("rebuild:defaultTextures"),
+            rebuildShaders: () => log.Add("rebuild:shaders"),
+            rebuildWidgetMeshes: () => log.Add("rebuild:widgetMeshes"),
+            textureOwner: textureOwner,
+            assetOwner: assetOwner,
+            additionalRebuildOwners: [extraOwner]);
+
+        Assert.False(result);
+        Assert.Equal(2, textureOwner.ReleaseCount);
+        Assert.Equal(1, textureOwner.RebuildCount);
+        Assert.Equal(1, assetOwner.ReleaseCount);
+        Assert.Equal(1, assetOwner.RebuildCount);
+        Assert.Equal(1, extraOwner.ReleaseCount);
+        Assert.Equal(0, extraOwner.RebuildCount);
+
+        Assert.Equal(
+            [
+                // Phase 1: initial release
+                "release:textures",
+                "release:assets",
+                "release:extra",
+                "release:shaders",
+                "release:defaultTextures",
+                "release:widgetMeshes",
+                "release:trackedBuffers",
+                // Phase 2: recreate
+                "recreate:device",
+                // Phase 3: partial rebuild before assetOwner throws
+                "rebuild:defaultTextures",
+                "rebuild:shaders",
+                "rebuild:widgetMeshes",
+                "rebuild:textures",
+                "rebuild:assets",
+                // Rollback: only completed stages/owners in reverse order
+                "release:textures",
+                "release:widgetMeshes",
+                "release:shaders",
+                "release:defaultTextures",
+            ],
+            log);
+    }
+
+    [Fact]
+    public void DeviceRecoveryCoordinator_TryRecover_EarlyRebuildFailureRollsBackOnlyCompletedStages()
+    {
+        var log = new List<string>();
+        var textureOwner = new RecordingGpuOwner("textures", log);
+
+        bool result = DeviceRecoveryCoordinator.TryRecover(
+            renderer: null,
+            releaseOwners: null,
+            releaseShaders: () => log.Add("release:shaders"),
+            releaseDefaultTextures: () => log.Add("release:defaultTextures"),
+            releaseWidgetMeshes: () => log.Add("release:widgetMeshes"),
+            releaseTrackedBuffers: null,
+            recreateDevice: () => log.Add("recreate:device"),
+            rebuildDefaultTextures: () => log.Add("rebuild:defaultTextures"),
+            rebuildShaders: () =>
+            {
+                log.Add("rebuild:shaders");
+                throw new InvalidOperationException("shader compile failed");
+            },
+            rebuildWidgetMeshes: () => log.Add("rebuild:widgetMeshes"),
+            textureOwner: textureOwner,
+            assetOwner: null);
+
+        Assert.False(result);
+        Assert.Equal(1, textureOwner.ReleaseCount);
+        Assert.Equal(0, textureOwner.RebuildCount);
+        Assert.Equal(
+            [
+                "release:textures",
+                "release:shaders",
+                "release:defaultTextures",
+                "release:widgetMeshes",
+                "recreate:device",
+                "rebuild:defaultTextures",
+                "rebuild:shaders",
+                "release:defaultTextures",
+            ],
+            log);
+    }
+
+    [Fact]
+    public void DeviceRecoveryCoordinator_TryRecover_RollbackSurvivesReleaseExceptionsAndContinuesInReverseOrder()
+    {
+        var log = new List<string>();
+        var textureOwner = new RecordingGpuOwner("textures", log);
+        var assetOwner = new RecordingGpuOwner("assets", log);
+        var extra1 = new RecordingGpuOwner("extra1", log);
+        var extra2 = new RecordingGpuOwner("extra2", log) { ThrowOnRebuild = true };
+
+        bool result = DeviceRecoveryCoordinator.TryRecover(
+            renderer: null,
+            releaseOwners: null,
+            releaseShaders: () => log.Add("release:shaders"),
+            releaseDefaultTextures: () => log.Add("release:defaultTextures"),
+            releaseWidgetMeshes: () => log.Add("release:widgetMeshes"),
+            releaseTrackedBuffers: null,
+            recreateDevice: () =>
+            {
+                log.Add("recreate:device");
+                extra1.ThrowOnRelease = true;
+            },
+            rebuildDefaultTextures: () => log.Add("rebuild:defaultTextures"),
+            rebuildShaders: () => log.Add("rebuild:shaders"),
+            rebuildWidgetMeshes: () => log.Add("rebuild:widgetMeshes"),
+            textureOwner: textureOwner,
+            assetOwner: assetOwner,
+            additionalRebuildOwners: [extra1, extra2]);
+
+        Assert.False(result);
+        int rollbackStart = log.IndexOf("rebuild:extra2") + 1;
+        Assert.Equal(
+            [
+                "release:extra1",
+                "release:assets",
+                "release:textures",
+                "release:widgetMeshes",
+                "release:shaders",
+                "release:defaultTextures",
+            ],
+            log.GetRange(rollbackStart, log.Count - rollbackStart));
+    }
+
+    [Theory]
+    [InlineData(1280, 720, 1280, 720)]
+    [InlineData(1, 1, 1, 1)]
+    [InlineData(0, 0, 1, 1)]
+    [InlineData(-10, 480, 1, 480)]
+    [InlineData(800, -5, 800, 1)]
+    [InlineData(0, 600, 1, 600)]
+    public void SharpDevice_ResolveClientDimensions_ClampsNonPositiveDimensionsToOne(
+        int inputWidth,
+        int inputHeight,
+        int expectedWidth,
+        int expectedHeight)
+    {
+        var (width, height) = SharpDevice.ResolveClientDimensions(new System.Drawing.Size(inputWidth, inputHeight));
+
+        Assert.Equal(expectedWidth, width);
+        Assert.Equal(expectedHeight, height);
+    }
+
+    private sealed class TrackingDisposableResource : IDisposable
+    {
+        private readonly string _name;
+        private readonly List<string> _disposeLog;
+
+        public TrackingDisposableResource(string name = null, List<string> disposeLog = null)
+        {
+            _name = name;
+            _disposeLog = disposeLog;
+        }
+
+        public int DisposeCount { get; private set; }
+
+        public void Dispose()
+        {
+            DisposeCount++;
+            if (_name != null)
+                _disposeLog?.Add(_name);
+        }
+    }
+
+    [Fact]
+    public void SharpDevice_CreateResizeViews_ReturnsAllViewsAndDisposesIntermediateTextures()
+    {
+        var backBufferView = new TrackingDisposableResource("backBufferView");
+        var depthTexture = new TrackingDisposableResource("depthTexture");
+        var depthView = new TrackingDisposableResource("depthView");
+        var selectionMaskTexture = new TrackingDisposableResource("selectionMaskTexture");
+        var selectionMaskView = new TrackingDisposableResource("selectionMaskView");
+        var selectionMaskResourceView = new TrackingDisposableResource("selectionMaskResourceView");
+
+        var views = SharpDevice.CreateResizeViews(
+            createBackBufferView: () => backBufferView,
+            createDepthTexture: () => depthTexture,
+            createDepthView: tex =>
+            {
+                Assert.Same(depthTexture, tex);
+                Assert.Equal(0, tex.DisposeCount);
+                return depthView;
+            },
+            createSelectionMaskTexture: () => selectionMaskTexture,
+            createSelectionMaskView: tex =>
+            {
+                Assert.Same(selectionMaskTexture, tex);
+                Assert.Equal(0, tex.DisposeCount);
+                return selectionMaskView;
+            },
+            createSelectionMaskResourceView: tex =>
+            {
+                Assert.Same(selectionMaskTexture, tex);
+                Assert.Equal(0, tex.DisposeCount);
+                return selectionMaskResourceView;
+            });
+
+        Assert.Same(backBufferView, views.BackBufferView);
+        Assert.Same(depthView, views.DepthView);
+        Assert.Same(selectionMaskView, views.SelectionMaskView);
+        Assert.Same(selectionMaskResourceView, views.SelectionMaskResourceView);
+
+        Assert.Equal(0, backBufferView.DisposeCount);
+        Assert.Equal(1, depthTexture.DisposeCount);
+        Assert.Equal(0, depthView.DisposeCount);
+        Assert.Equal(1, selectionMaskTexture.DisposeCount);
+        Assert.Equal(0, selectionMaskView.DisposeCount);
+        Assert.Equal(0, selectionMaskResourceView.DisposeCount);
+    }
+
+    [Theory]
+    [InlineData("depthTexture")]
+    [InlineData("depthView")]
+    [InlineData("selectionMaskTexture")]
+    [InlineData("selectionMaskView")]
+    [InlineData("selectionMaskResourceView")]
+    public void SharpDevice_CreateResizeViews_DisposesAllPreviouslyCreatedViewsOnPartialFailure(string failingStage)
+    {
+        var disposeLog = new List<string>();
+        var backBufferView = new TrackingDisposableResource("backBufferView", disposeLog);
+        var depthTexture = new TrackingDisposableResource("depthTexture", disposeLog);
+        var depthView = new TrackingDisposableResource("depthView", disposeLog);
+        var selectionMaskTexture = new TrackingDisposableResource("selectionMaskTexture", disposeLog);
+        var selectionMaskView = new TrackingDisposableResource("selectionMaskView", disposeLog);
+
+        Assert.Throws<InvalidOperationException>((Action)(() =>
+            SharpDevice.CreateResizeViews(
+                createBackBufferView: () => backBufferView,
+                createDepthTexture: () =>
+                {
+                    if (failingStage == "depthTexture")
+                        throw new InvalidOperationException("depth texture allocation failed");
+                    return depthTexture;
+                },
+                createDepthView: _ =>
+                {
+                    if (failingStage == "depthView")
+                        throw new InvalidOperationException("depth view creation failed");
+                    return depthView;
+                },
+                createSelectionMaskTexture: () =>
+                {
+                    if (failingStage == "selectionMaskTexture")
+                        throw new InvalidOperationException("selection mask texture allocation failed");
+                    return selectionMaskTexture;
+                },
+                createSelectionMaskView: _ =>
+                {
+                    if (failingStage == "selectionMaskView")
+                        throw new InvalidOperationException("selection mask RTV creation failed");
+                    return selectionMaskView;
+                },
+                createSelectionMaskResourceView: _ =>
+                {
+                    if (failingStage == "selectionMaskResourceView")
+                        throw new InvalidOperationException("selection mask SRV creation failed");
+                    return new TrackingDisposableResource("selectionMaskResourceView", disposeLog);
+                })));
+
+        Assert.Equal(1, backBufferView.DisposeCount);
+
+        switch (failingStage)
+        {
+            case "depthTexture":
+                Assert.Equal(0, depthTexture.DisposeCount);
+                Assert.Equal(0, depthView.DisposeCount);
+                Assert.Equal(["backBufferView"], disposeLog);
+                break;
+            case "depthView":
+                Assert.Equal(1, depthTexture.DisposeCount);
+                Assert.Equal(0, depthView.DisposeCount);
+                Assert.Equal(["depthTexture", "backBufferView"], disposeLog);
+                break;
+            case "selectionMaskTexture":
+                Assert.Equal(1, depthTexture.DisposeCount);
+                Assert.Equal(1, depthView.DisposeCount);
+                Assert.Equal(0, selectionMaskTexture.DisposeCount);
+                Assert.Equal(["depthTexture", "depthView", "backBufferView"], disposeLog);
+                break;
+            case "selectionMaskView":
+                Assert.Equal(1, depthTexture.DisposeCount);
+                Assert.Equal(1, depthView.DisposeCount);
+                Assert.Equal(1, selectionMaskTexture.DisposeCount);
+                Assert.Equal(0, selectionMaskView.DisposeCount);
+                Assert.Equal(["depthTexture", "selectionMaskTexture", "depthView", "backBufferView"], disposeLog);
+                break;
+            case "selectionMaskResourceView":
+                Assert.Equal(1, depthTexture.DisposeCount);
+                Assert.Equal(1, depthView.DisposeCount);
+                Assert.Equal(1, selectionMaskTexture.DisposeCount);
+                Assert.Equal(1, selectionMaskView.DisposeCount);
+                Assert.Equal(["depthTexture", "selectionMaskTexture", "selectionMaskView", "depthView", "backBufferView"], disposeLog);
+                break;
+        }
+    }
 }
