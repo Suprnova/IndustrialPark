@@ -1,0 +1,253 @@
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using System;
+using System.ComponentModel;
+using System.Drawing.Design;
+using EvilAsset = EvilHop.Assets.Asset;
+using EvilBaseAsset = EvilHop.Assets.BaseAsset;
+using EvilEntityAsset = EvilHop.Assets.EntityAsset;
+
+namespace IndustrialPark;
+
+internal static class EvilHopAssetMetadataRules
+{
+    internal static void Register(AssetMetadataRegistry registry)
+    {
+        // EvilHop.Assets.Asset
+        const string evilAssetCategory = "\t\t\t\t\t\tAsset";
+        registry.RegisterProperty(typeof(EvilAsset), nameof(EvilAsset.Id), new PropertyMetadataOverride { Category = evilAssetCategory, IsReadOnly = true });
+        registry.RegisterProperty(typeof(EvilAsset), nameof(EvilAsset.Type), new PropertyMetadataOverride { Category = evilAssetCategory, IsReadOnly = true });
+        registry.RegisterProperty(typeof(EvilAsset), nameof(EvilAsset.Name), new PropertyMetadataOverride { Category = evilAssetCategory, IsReadOnly = true });
+        registry.RegisterProperty(typeof(EvilAsset), nameof(EvilAsset.FileName), new PropertyMetadataOverride { Category = evilAssetCategory, IsReadOnly = true });
+        registry.RegisterProperty(typeof(EvilAsset), nameof(EvilAsset.Support), new PropertyMetadataOverride { Category = evilAssetCategory, IsReadOnly = true });
+        registry.RegisterProperty(typeof(EvilAsset), nameof(EvilAsset.Layer), new PropertyMetadataOverride { IsBrowsable = false });
+        registry.RegisterProperty(typeof(EvilAsset), nameof(EvilAsset.Physical), new PropertyMetadataOverride { IsBrowsable = false });
+
+        // EvilHop.Assets.BaseAsset
+        registry.RegisterProperty(typeof(EvilBaseAsset), nameof(EvilBaseAsset.IsEnabled), new PropertyMetadataOverride
+        {
+            Category = LegacyAssetMetadataRules.BaseCategory,
+            DisplayName = "Enabled On Start",
+            Description = "If true, asset is enabled on start. If false, it starts disabled. Enabled assets can send and receive events. Disabled assets cannot. Use the Enable and Disable events to control this at runtime."
+        });
+        registry.RegisterProperty(typeof(EvilBaseAsset), nameof(EvilBaseAsset.IsPersistent), new PropertyMetadataOverride
+        {
+            Category = LegacyAssetMetadataRules.BaseCategory,
+            DisplayName = "Persistent",
+            Description = "Asset state, such as Enabled/Disabled and certain other fields for specific types, is saved to the save file and persists after deaths and reloads. All non persistent assets are reset on loads and player respawns."
+        });
+        registry.RegisterProperty(typeof(EvilBaseAsset), nameof(EvilBaseAsset.VisibleDuringCutscenes), new PropertyMetadataOverride
+        {
+            Category = LegacyAssetMetadataRules.BaseCategory,
+            DisplayName = "Visible During Cutscenes",
+            Description = "Applies to visible assets."
+        });
+        registry.RegisterProperty(typeof(EvilBaseAsset), nameof(EvilBaseAsset.ReceivesShadows), new PropertyMetadataOverride
+        {
+            Category = LegacyAssetMetadataRules.BaseCategory,
+            DisplayName = "Receive Shadows",
+            Description = "Applies to visible assets."
+        });
+        registry.RegisterProperty(typeof(EvilBaseAsset), nameof(EvilBaseAsset.Links), new PropertyMetadataOverride
+        {
+            Category = LegacyAssetMetadataRules.BaseCategory,
+            EditorType = typeof(LinkListEditor),
+            EditorBaseType = typeof(UITypeEditor)
+        });
+        registry.RegisterProperty(typeof(EvilBaseAsset), nameof(EvilBaseAsset.Physical), new PropertyMetadataOverride { IsBrowsable = false });
+
+        // EvilHop.Assets.EntityAsset
+        registry.RegisterProperty(typeof(EvilEntityAsset), nameof(EvilEntityAsset.EntityFlags), new PropertyMetadataOverride { Category = LegacyAssetMetadataRules.EntityFlagsCategory });
+        registry.RegisterProperty(typeof(EvilEntityAsset), nameof(EvilEntityAsset.Position), new PropertyMetadataOverride { Category = LegacyAssetMetadataRules.EntityPlacementCategory });
+        registry.RegisterProperty(typeof(EvilEntityAsset), nameof(EvilEntityAsset.Angle), new PropertyMetadataOverride { Category = LegacyAssetMetadataRules.EntityPlacementCategory });
+        registry.RegisterProperty(typeof(EvilEntityAsset), nameof(EvilEntityAsset.Scale), new PropertyMetadataOverride { Category = LegacyAssetMetadataRules.EntityPlacementCategory, Description = LegacyAssetMetadataRules.ScaleDescription });
+        registry.RegisterProperty(typeof(EvilEntityAsset), nameof(EvilEntityAsset.ColorMultiplier), new PropertyMetadataOverride { Category = LegacyAssetMetadataRules.EntityColorCategory });
+        registry.RegisterProperty(typeof(EvilEntityAsset), nameof(EvilEntityAsset.Physical), new PropertyMetadataOverride
+        {
+            Category = LegacyAssetMetadataRules.EntityReferencesCategory,
+            IsBrowsable = true,
+            TypeConverterType = typeof(EvilHopPhysicalTypeConverter)
+        });
+
+        // EvilHop ScriptAsset & ProgressScriptAsset
+        registry.RegisterProperty(typeof(EvilHop.Assets.ScriptAsset), nameof(EvilHop.Assets.ScriptAsset.Events), new PropertyMetadataOverride
+        {
+            Category = "Timed Script",
+            EditorType = typeof(LinkListEditor),
+            EditorBaseType = typeof(UITypeEditor)
+        });
+        registry.RegisterProperty(typeof(EvilHop.Assets.ProgressScriptAsset), nameof(EvilHop.Assets.ProgressScriptAsset.Events), new PropertyMetadataOverride
+        {
+            Category = "Progress Script",
+            EditorType = typeof(LinkListEditor),
+            EditorBaseType = typeof(UITypeEditor)
+        });
+
+        // Concrete EvilHop DynamicAsset subclasses with typed Physical fields
+        var dynamicPhysicalOverride = new PropertyMetadataOverride
+        {
+            Category = "Dynamic",
+            IsBrowsable = true,
+            TypeConverterType = typeof(EvilHopPhysicalTypeConverter)
+        };
+        registry.RegisterProperty(typeof(EvilHop.Assets.BusStopDynamicAsset), nameof(EvilHop.Assets.BusStopDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.RaceTimerDynamicAsset), nameof(EvilHop.Assets.RaceTimerDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.RingControlDynamicAsset), nameof(EvilHop.Assets.RingControlDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.RingDynamicAsset), nameof(EvilHop.Assets.RingDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.TalkBoxDynamicAsset), nameof(EvilHop.Assets.TalkBoxDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.TeleportDynamicAsset), nameof(EvilHop.Assets.TeleportDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EnemySBDynamicAsset), nameof(EvilHop.Assets.EnemySBDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EnemyIN2DynamicAsset), nameof(EvilHop.Assets.EnemyIN2DynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EnemyRATSDynamicAsset), nameof(EvilHop.Assets.EnemyRATSDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EnemyNPCGateDynamicAsset), nameof(EvilHop.Assets.EnemyNPCGateDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EnemyNPCWallsDynamicAsset), nameof(EvilHop.Assets.EnemyNPCWallsDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.CameraPresetDynamicAsset), nameof(EvilHop.Assets.CameraPresetDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.ContextObjectSpringboardDynamicAsset), nameof(EvilHop.Assets.ContextObjectSpringboardDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.FreezableObjectDynamicAsset), nameof(EvilHop.Assets.FreezableObjectDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.INPickupDynamicAsset), nameof(EvilHop.Assets.INPickupDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.InteractionSwitchLeverDynamicAsset), nameof(EvilHop.Assets.InteractionSwitchLeverDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.InterestPointerDynamicAsset), nameof(EvilHop.Assets.InterestPointerDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.VentDynamicAsset), nameof(EvilHop.Assets.VentDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectFlamethrowerDynamicAsset), nameof(EvilHop.Assets.EffectFlamethrowerDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectLightDynamicAsset), nameof(EvilHop.Assets.EffectLightDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectLightningDynamicAsset), nameof(EvilHop.Assets.EffectLightningDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset), nameof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectRumbleSphericalEmitterDynamicAsset), nameof(EvilHop.Assets.EffectRumbleSphericalEmitterDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectScreenWarpDynamicAsset), nameof(EvilHop.Assets.EffectScreenWarpDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectSmokeEmitterDynamicAsset), nameof(EvilHop.Assets.EffectSmokeEmitterDynamicAsset.Physical), dynamicPhysicalOverride);
+
+        // Polymorphic subtype converters for EffectParticleGeneratorDynamicAsset with RefreshProperties.All
+        // and automatic Physical.*Type discriminator byte synchronization
+        static void SyncParticleGeneratorDiscriminators(object component, object _)
+        {
+            if (component is EvilAsset evilAsset)
+                EvilHopEffectDynamicSync.SyncParticleGeneratorDiscriminators(evilAsset);
+        }
+
+        var refreshAllAttributes = new Attribute[] { new RefreshPropertiesAttribute(RefreshProperties.All) };
+        registry.RegisterType(typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.AttachData), typeof(EvilHopParticleAttachDataConverter));
+        registry.RegisterType(typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.MotionData), typeof(EvilHopParticleMotionDataConverter));
+        registry.RegisterType(typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.VolumeData), typeof(EvilHopParticleVolumeDataConverter));
+        registry.RegisterType(typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.SystemSettings), typeof(EvilHopParticleSystemSettingsConverter));
+
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.Attach),
+            new PropertyMetadataOverride
+            {
+                TypeConverterType = typeof(EvilHopParticleAttachDataConverter),
+                AdditionalAttributes = refreshAllAttributes,
+                AfterSetValue = SyncParticleGeneratorDiscriminators
+            });
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.Motion),
+            new PropertyMetadataOverride
+            {
+                TypeConverterType = typeof(EvilHopParticleMotionDataConverter),
+                AdditionalAttributes = refreshAllAttributes,
+                AfterSetValue = SyncParticleGeneratorDiscriminators
+            });
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.Volume),
+            new PropertyMetadataOverride
+            {
+                TypeConverterType = typeof(EvilHopParticleVolumeDataConverter),
+                AdditionalAttributes = refreshAllAttributes,
+                AfterSetValue = SyncParticleGeneratorDiscriminators
+            });
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.Settings),
+            new PropertyMetadataOverride
+            {
+                TypeConverterType = typeof(EvilHopParticleSystemSettingsConverter),
+                AdditionalAttributes = refreshAllAttributes,
+                AfterSetValue = SyncParticleGeneratorDiscriminators
+            });
+
+        RegisterPhysicalVisibilityOverrides(registry);
+    }
+
+    private static void RegisterPhysicalVisibilityOverrides(AssetMetadataRegistry registry)
+    {
+        // Explicit per-interface Physical overrides for structural field classification edge cases
+        var explicitPhysicalVisible = new PropertyMetadataOverride { IsBrowsable = true };
+        var explicitPhysicalHidden = new PropertyMetadataOverride { IsBrowsable = false };
+
+        // Gameplay/configuration properties whose names match structural count/num heuristics
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ISoundFXAsset),
+            nameof(EvilHop.Assets.Physical.ISoundFXAsset.LoopCount),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IRingControlDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IRingControlDynamicAsset.NumNextRingsToShow),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IContextObjectSpringboardDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IContextObjectSpringboardDynamicAsset.Size),
+            explicitPhysicalVisible);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEnemyRATSSwarmDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEnemyRATSSwarmDynamicAsset.MemberCount),
+            explicitPhysicalVisible);
+
+        // Embedded self-ID header fields managed automatically by EvilHopSelfIdSync
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IShrapnelAsset),
+            nameof(EvilHop.Assets.Physical.IShrapnelAsset.ShrapnelId),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ISoundInfoAsset),
+            nameof(EvilHop.Assets.Physical.ISoundInfoAsset.SoundInfoId),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ISurfaceMapperAsset),
+            nameof(EvilHop.Assets.Physical.ISurfaceMapperAsset.SelfId),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ICreditsAsset),
+            nameof(EvilHop.Assets.Physical.ICreditsAsset.CreditsId),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IDuplicatorAsset),
+            nameof(EvilHop.Assets.Physical.IDuplicatorAsset.TemplateBaseId),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEnemySBDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEnemySBDynamicAsset.EntityBaseId),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEnemyIN2DynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEnemyIN2DynamicAsset.EntityBaseId),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEnemyRATSDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEnemyRATSDynamicAsset.EntityBaseId),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.ICutsceneHeader),
+            nameof(EvilHop.Assets.Physical.ICutsceneHeader.AssetId),
+            explicitPhysicalHidden);
+
+        // Polymorphic subtype discriminator bytes managed automatically by EvilHopEffectDynamicSync
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEffectParticleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEffectParticleGeneratorDynamicAsset.AttachType),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEffectParticleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEffectParticleGeneratorDynamicAsset.MotionType),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEffectParticleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEffectParticleGeneratorDynamicAsset.VolumeType),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEffectParticleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEffectParticleGeneratorDynamicAsset.SystemType),
+            explicitPhysicalHidden);
+    }
+}
