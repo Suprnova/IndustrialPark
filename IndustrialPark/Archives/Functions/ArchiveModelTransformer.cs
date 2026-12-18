@@ -545,7 +545,7 @@ public static class ArchiveModelTransformer
             }
 
             var layerIndex = archive.GetLayerFromAssetID(modelHost.AssetID);
-            var newHost = AssetHost.FromRecord(record, preferEvilHop: true);
+            var newHost = AssetHost.FromRecord(record, preferEvilHop: true, formatProfile: modelHost.FormatProfile);
             if (newAssetId != modelHost.AssetID)
                 newHost.SyncEmbeddedSelfIds(force: true);
 

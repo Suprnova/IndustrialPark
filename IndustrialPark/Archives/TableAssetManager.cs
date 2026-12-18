@@ -106,10 +106,11 @@ public class TableAssetManager
                 session.Platform,
                 flags: resolvedFlags,
                 checksum: templateAsset.checksum,
-                alignment: templateAsset.alignment);
+                alignment: templateAsset.alignment,
+                formatProfile: session.FormatProfile);
         }
 
-        return AssetHost.FromLegacy(templateAsset, session.Platform, templateAsset.alignment);
+        return AssetHost.FromLegacy(templateAsset, session.Platform, templateAsset.alignment, session.FormatProfile);
     }
 
     private static bool TryCreateEvilHopTableAsset(AssetType assetType, Asset templateAsset, out EvilAsset evilAsset)
@@ -217,7 +218,10 @@ public class TableAssetManager
         if (targetHost.EvilHopAsset != null)
         {
             var incomingEvilHop = incomingHost.EvilHopAsset
-                ?? AssetHost.FromRecord(incomingHost.ToAssetRecord(session.Game, session.Platform), preferEvilHop: true).EvilHopAsset;
+                ?? AssetHost.FromRecord(
+                    incomingHost.ToAssetRecord(session.Game, session.Platform),
+                    preferEvilHop: true,
+                    formatProfile: incomingHost.FormatProfile ?? session.FormatProfile).EvilHopAsset;
 
             if (incomingEvilHop != null && MergeEvilHopTable(targetHost.EvilHopAsset, incomingEvilHop, session.Game, session.Platform))
             {

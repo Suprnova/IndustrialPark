@@ -3,9 +3,12 @@ using EvilHop.Blocks;
 using EvilHop.Serialization;
 using HipHopFile;
 using IndustrialPark;
+using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
+using IndustrialPark.Undo;
+using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -871,5 +874,431 @@ public class N100FPrototypeFormatProfileTests : IDisposable
             }
         }
         return copy;
+    }
+
+    private Archive CreatePrototypeArchive(
+        FormatProfile prototypeProfile,
+        params (uint Id, string TypeCode, uint Flags, string Name, byte[] Data)[] assets)
+    {
+        var createdDate = new DateTimeOffset(2001, 6, 11, 12, 0, 0, TimeSpan.Zero);
+        byte[] archiveBytes = BuildRawPrototype2001Archive(
+            createdDate,
+            "Mon Jun 11 12:00:00 2001",
+            assets);
+
+        string archivePath = Path.Combine(directory, $"PROTO_{Guid.NewGuid():N}.HIP");
+        File.WriteAllBytes(archivePath, archiveBytes);
+
+        var openResult = Archive.Open(archivePath, new ArchiveOpenOptions
+        {
+            Subscriptions = false,
+            KnownPlatform = prototypeProfile.Platform ?? Platform.PlayStation2
+        });
+
+        Assert.Empty(openResult.Errors);
+        Assert.Equal(prototypeProfile, openResult.Archive.FormatProfile);
+        return openResult.Archive;
+    }
+
+    [Fact]
+    public void ArchiveSession_OwnsFormatProfile_AndUpdatesOnSetArchiveHeader()
+    {
+        var ps2Proto = CreatePrototype2001Profile(Platform.PlayStation2);
+        var session = new ArchiveSession(Platform.PlayStation2, GameVersion.N100F, new DateTime(2001, 6, 11), "Mon Jun 11 12:00:00 2001", ps2Proto);
+        Assert.Equal(ps2Proto, session.FormatProfile);
+
+        // Changing platform within the same game preserves all prototype switches.
+        session.SetArchiveHeader(Platform.GameCube, GameVersion.N100F, new DateTime(2001, 6, 11), "Mon Jun 11 12:00:00 2001");
+        Assert.Equal(ps2Proto with { Platform = Platform.GameCube }, session.FormatProfile);
+        Assert.False(session.FormatProfile.EntityHasExtendedFields);
+        Assert.False(session.FormatProfile.StreamDataHasPaddingField);
+
+        // Changing game falls back to the target game's default release profile.
+        session.SetArchiveHeader(Platform.GameCube, GameVersion.BFBB, new DateTime(2003, 1, 1), "Wed Jan 01 00:00:00 2003");
+        Assert.Equal(Serializer.Create(GameVersion.BFBB, Platform.GameCube).Profile, session.FormatProfile);
+
+        // Passing a mismatched-game profile to the constructor also falls back to default.
+        var mismatchedSession = new ArchiveSession(
+            Platform.PlayStation2,
+            GameVersion.BFBB,
+            new ArchivePackageMetadata(),
+            "test.hip",
+            ps2Proto);
+        Assert.Equal(Serializer.Create(GameVersion.BFBB, Platform.PlayStation2).Profile, mismatchedSession.FormatProfile);
+    }
+
+    [Fact]
+    public void DuplicateAssetHosts_PreservesPrototypeFormatProfileAndBinaryLayout()
+    {
+        var profile = CreatePrototype2001Profile(Platform.PlayStation2);
+        byte[] startBytes = Convert.FromHexString(Foo2StartHex);
+        byte[] triggerBytes = Convert.FromHexString(Foo2FallTriggerHex);
+
+        var startHost = AssetHost.FromRecord(
+            MakeRecord("START", 0xBC44C2B2u, AssetType.Player, 0x2u, startBytes),
+            preferEvilHop: true,
+            formatProfile: profile);
+        var triggerHost = AssetHost.FromRecord(
+            MakeRecord("FALLTRIGGER", 0xB0F021A9u, AssetType.Trigger, 0x2u, triggerBytes),
+            preferEvilHop: true,
+            formatProfile: profile);
+
+        var existingIds = new HashSet<uint> { startHost.AssetID, triggerHost.AssetID };
+        var duplicated = AssetService.DuplicateAssetHosts(
+            [startHost, triggerHost],
+            _ => 0,
+            existingIds.Contains,
+            updateReferences: false).ToList();
+
+        Assert.Equal(2, duplicated.Count);
+
+        var dupStart = duplicated[0].host;
+        Assert.True(dupStart.IsEvilHopBacked);
+        Assert.Null(dupStart.LoadDiagnostic);
+        Assert.Equal(profile, dupStart.FormatProfile);
+        Assert.True(dupStart.TryGetEvilHopAsset<PlayerAsset>(out var dupPlayer));
+        Assert.Equal(0x96E7F1D5u, dupPlayer.Physical.ModelId.Value);
+        Assert.Equal(startBytes.Length, dupStart.ToAssetRecord().Data.Length);
+
+        var dupTrigger = duplicated[1].host;
+        Assert.True(dupTrigger.IsEvilHopBacked);
+        Assert.Null(dupTrigger.LoadDiagnostic);
+        Assert.Equal(profile, dupTrigger.FormatProfile);
+        Assert.True(dupTrigger.TryGetEvilHopAsset<TriggerAsset>(out var dupTrig));
+        Assert.Single(dupTrig.Links);
+        Assert.Equal(0x85C09C84u, dupTrig.Links[0].DestinationAssetId.Value);
+        Assert.Equal(triggerBytes.Length, dupTrigger.ToAssetRecord().Data.Length);
+    }
+
+    [Fact]
+    public void ClipboardPasteAndTemplatePlacement_PreservePrototypeFormatProfileAndLayout()
+    {
+        var profile = CreatePrototype2001Profile(Platform.PlayStation2);
+        byte[] startBytes = Convert.FromHexString(Foo2StartHex);
+        byte[] triggerBytes = Convert.FromHexString(Foo2FallTriggerHex);
+
+        var startHost = AssetHost.FromRecord(
+            MakeRecord("START", 0xBC44C2B2u, AssetType.Player, 0x2u, startBytes),
+            preferEvilHop: true,
+            formatProfile: profile);
+        var triggerHost = AssetHost.FromRecord(
+            MakeRecord("FALLTRIGGER", 0xB0F021A9u, AssetType.Trigger, 0x2u, triggerBytes),
+            preferEvilHop: true,
+            formatProfile: profile);
+
+        List<AssetClipboard> clipboardItems = AssetService.AssetHostsToClipboard(
+            [startHost, triggerHost],
+            Platform.PlayStation2,
+            (_, data) => data,
+            HeadlessArchiveHost.Instance.Prompts);
+
+        // Direct AssetService.ClipboardToAssetHosts
+        var directPasted = AssetService.ClipboardToAssetHosts(
+            Platform.PlayStation2,
+            GameVersion.N100F,
+            updateRefs: false,
+            replaceExisting: true,
+            _ => false,
+            isTemplate: false,
+            clipboardItems,
+            HeadlessArchiveHost.Instance.Prompts,
+            formatProfile: profile);
+
+        Assert.Equal(2, directPasted.Count);
+        Assert.All(directPasted, h =>
+        {
+            Assert.True(h.IsEvilHopBacked);
+            Assert.Null(h.LoadDiagnostic);
+            Assert.Equal(profile, h.FormatProfile);
+        });
+        Assert.Equal(startBytes, directPasted[0].ToAssetRecord().Data);
+        Assert.Equal(triggerBytes, directPasted[1].ToAssetRecord().Data);
+
+        // Via AssetClipboardAndTemplateCoordinator (PreparePasteHosts & PrepareTemplatePlacementHosts)
+        string clipboardJson = JsonConvert.SerializeObject(clipboardItems);
+        var coordinator = new AssetClipboardAndTemplateCoordinator(
+            getClipboardText: () => clipboardJson,
+            setClipboardText: _ => { },
+            getUserTemplatesFolder: () => directory,
+            getCurrentUserTemplate: () => string.Empty,
+            readFileText: _ => string.Empty);
+
+        var pasteResult = coordinator.PreparePasteHosts(
+            autoLayers: false,
+            selectedLayerIndex: 0,
+            platform: Platform.PlayStation2,
+            game: GameVersion.N100F,
+            updateReferencesOnCopy: false,
+            replaceAssetsOnPasteSetting: true,
+            containsAsset: _ => false,
+            promptOverwrite: () => OverwritePromptChoice.Yes,
+            formatProfile: profile);
+
+        Assert.True(pasteResult.Succeeded);
+        Assert.Equal(2, pasteResult.Hosts.Count);
+        Assert.Equal(profile, pasteResult.Hosts[0].FormatProfile);
+        Assert.Equal(startBytes, pasteResult.Hosts[0].ToAssetRecord().Data);
+        Assert.Equal(profile, pasteResult.Hosts[1].FormatProfile);
+        Assert.Equal(triggerBytes, pasteResult.Hosts[1].ToAssetRecord().Data);
+
+        var templateResult = coordinator.PrepareTemplatePlacementHosts(
+            AssetTemplate.Paste_Clipboard,
+            new SharpDX.Vector3(10f, 20f, 30f),
+            autoLayers: false,
+            selectedLayerIndex: 0,
+            game: GameVersion.N100F,
+            platform: Platform.PlayStation2,
+            containsAsset: _ => false,
+            formatProfile: profile);
+
+        Assert.True(templateResult.Succeeded);
+        Assert.Equal(2, templateResult.Hosts.Count);
+        Assert.All(templateResult.Hosts, h =>
+        {
+            Assert.True(h.IsEvilHopBacked);
+            Assert.Null(h.LoadDiagnostic);
+            Assert.Equal(profile, h.FormatProfile);
+        });
+        Assert.Equal(startBytes.Length, templateResult.Hosts[0].ToAssetRecord().Data.Length);
+        Assert.Equal(triggerBytes.Length, templateResult.Hosts[1].ToAssetRecord().Data.Length);
+    }
+
+    [Fact]
+    public void ImportHipAndMakeSimpHosts_PreservePrototypeFormatProfile()
+    {
+        var profile = CreatePrototype2001Profile(Platform.PlayStation2);
+        byte[] startBytes = Convert.FromHexString(Foo2StartHex);
+        byte[] triggerBytes = Convert.FromHexString(Foo2FallTriggerHex);
+
+        // Build a prototype source HIP file and load it into an ArchiveContainer.
+        byte[] sourceHipBytes = BuildRawPrototype2001Archive(
+            new DateTimeOffset(2001, 6, 11, 12, 0, 0, TimeSpan.Zero),
+            "Mon Jun 11 12:00:00 2001",
+            [
+                (0xBC44C2B2u, "PLYR", 0x2u, "START", startBytes),
+                (0xB0F021A9u, "TRIG", 0x2u, "FALLTRIGGER", triggerBytes),
+            ]);
+        string sourceHipPath = Path.Combine(directory, "IMPORT_SOURCE_PROTO.HIP");
+        File.WriteAllBytes(sourceHipPath, sourceHipBytes);
+        var sourceContainer = ArchiveContainerAdapter.Default.Load(sourceHipPath);
+        Assert.NotNull(sourceContainer.FormatProfile);
+        Assert.False(sourceContainer.FormatProfile.EntityHasExtendedFields);
+
+        // Import into a target archive; hip.FormatProfile must be used to decode the prototype records.
+        var targetArchive = CreatePrototypeArchive(profile, (0x001239ADu, "ENV ", 0x2u, "ENV", Convert.FromHexString(Foo2EnvHex)));
+        try
+        {
+            var importedIds = targetArchive.Transformer.ImportHip(sourceContainer, forceOverwrite: true).ToList();
+
+            Assert.Contains(0xBC44C2B2u, importedIds);
+            Assert.Contains(0xB0F021A9u, importedIds);
+
+            var importedStart = targetArchive.GetHost(0xBC44C2B2u);
+            var importedTrigger = targetArchive.GetHost(0xB0F021A9u);
+            Assert.True(importedStart.IsEvilHopBacked);
+            Assert.Equal(profile, importedStart.FormatProfile);
+            Assert.Equal(startBytes, importedStart.ToAssetRecord().Data);
+            Assert.True(importedTrigger.IsEvilHopBacked);
+            Assert.Equal(profile, importedTrigger.FormatProfile);
+            Assert.Equal(triggerBytes, importedTrigger.ToAssetRecord().Data);
+
+            // When source container has FormatProfile == null, ImportHip falls back to session.FormatProfile.
+            var noProfileContainer = new ArchiveContainer(
+                game: GameVersion.N100F,
+                platform: Platform.PlayStation2,
+                package: new ArchivePackageMetadata(),
+                assets: [MakeRecord("FALLCAM", 0x85C09C84u, AssetType.Camera, 0x2u, Convert.FromHexString(Foo2FallCamHex))],
+                layers: [new ArchiveLayerEntry { Type = LayerType.Default, AssetIds = [0x85C09C84u] }],
+                formatProfile: null);
+            targetArchive.Transformer.ImportHip(noProfileContainer, forceOverwrite: true);
+            var importedCam = targetArchive.GetHost(0x85C09C84u);
+            Assert.True(importedCam.IsEvilHopBacked);
+            Assert.Equal(profile, importedCam.FormatProfile);
+            Assert.Equal(Convert.FromHexString(Foo2FallCamHex), importedCam.ToAssetRecord().Data);
+
+            // MakeSimpHosts preserves session.FormatProfile on newly created SIMP hosts.
+            var dummyModelHost = AssetHost.FromRecord(
+                MakeRecord("TEST_MODEL.dff", AssetRecord.BKDRHash("TEST_MODEL.dff"), AssetType.Model, 0x2u, [1, 2, 3, 4]),
+                preferEvilHop: true,
+                formatProfile: profile);
+            var simpHosts = targetArchive.Transformer.MakeSimpHosts([dummyModelHost], visible: true, solid: true, ledgeGrabSimps: false);
+            Assert.Single(simpHosts);
+            Assert.Equal(profile, simpHosts[0].FormatProfile);
+        }
+        finally
+        {
+            targetArchive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ApplyBakeScaleLocal_PreservesModelHostPrototypeFormatProfile()
+    {
+        var profile = CreatePrototype2001Profile(Platform.PlayStation2);
+        var archive = CreatePrototypeArchive(profile, (0xBC44C2B2u, "PLYR", 0x2u, "START", Convert.FromHexString(Foo2StartHex)));
+        try
+        {
+            var minf = new ModelInfoAsset
+            {
+                Id = new AssetId(AssetRecord.BKDRHash("PROTO_MINF")),
+                Name = "PROTO_MINF",
+                FileName = "",
+            };
+            var modelHost = AssetHost.FromEvilHop(
+                minf,
+                GameVersion.N100F,
+                Platform.PlayStation2,
+                formatProfile: profile);
+            archive.AddNewAssetHost(modelHost, 0);
+
+            uint scaledId = ArchiveModelTransformer.ApplyBakeScaleLocal(archive, modelHost, new SharpDX.Vector3(2f, 3f, 4f));
+
+            Assert.NotEqual(modelHost.AssetID, scaledId);
+            Assert.True(archive.TryGetHost(scaledId, out var scaledHost));
+            Assert.True(scaledHost.IsEvilHopBacked);
+            Assert.Null(scaledHost.LoadDiagnostic);
+            Assert.Equal(profile, scaledHost.FormatProfile);
+            Assert.True(scaledHost.TryGetEvilHopAsset<ModelInfoAsset>(out var scaledMinf));
+            Assert.Contains(scaledMinf.Parameters, p => (uint)p.HashId == (uint)EMinfParamType.ScaleModel);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void LegacyAssetAdditionAndGroupCreation_PreservePrototypeFormatProfile()
+    {
+        var profile = CreatePrototype2001Profile(Platform.PlayStation2);
+        var archive = CreatePrototypeArchive(profile, (0xBC44C2B2u, "PLYR", 0x2u, "START", Convert.FromHexString(Foo2StartHex)));
+        try
+        {
+            // Legacy asset added via Archive.AddNewAsset
+            var legacyGroup = (AssetGRUP)AssetFactory.GenerateTemplate(
+                GameVersion.N100F,
+                Platform.PlayStation2,
+                archive.ContainsAsset,
+                AssetTemplate.Group,
+                "PROTO_GROUP")[0];
+            archive.AddNewAsset(legacyGroup, 0);
+
+            Assert.True(archive.TryGetHost(legacyGroup.assetID, out var groupHost));
+            Assert.Equal(profile, groupHost.FormatProfile);
+
+            // Direct CreateAssetHostForStorage(Asset, GameVersion, Platform, FormatProfile)
+            var createdHost = Archive.CreateAssetHostForStorage(legacyGroup, GameVersion.N100F, Platform.PlayStation2, profile);
+            Assert.Equal(profile, createdHost.FormatProfile);
+
+            // ArchiveEditor.CreateGroupHost forwards archive.FormatProfile
+            var editorGroupHost = ArchiveEditor.CreateGroupHost(archive, 0, [0xBC44C2B2u]);
+            Assert.Equal(profile, editorGroupHost.FormatProfile);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void TableAssetManager_PreservesPrototypeFormatProfileOnCreateAndMerge()
+    {
+        var profile = CreatePrototype2001Profile(Platform.PlayStation2);
+        var archive = CreatePrototypeArchive(profile, (0xBC44C2B2u, "PLYR", 0x2u, "START", Convert.FromHexString(Foo2StartHex)));
+        try
+        {
+            // Creating a typed table host (SNDI) via TableManager retains session.FormatProfile
+            var targetSndiHost = archive.TableManager.GetSNDIHost(create: true);
+            Assert.NotNull(targetSndiHost);
+            Assert.True(targetSndiHost.IsEvilHopBacked);
+            Assert.Equal(profile, targetSndiHost.FormatProfile);
+
+            // Merging a legacy-backed incoming SNDI host exercises MergeHostIntoTarget's AssetHost.FromRecord path
+            // and forwards incomingHost.FormatProfile ?? session.FormatProfile.
+            var incomingLegacySndi = (AssetSNDI_PS2)AssetFactory.GenerateTemplate(
+                GameVersion.N100F,
+                Platform.PlayStation2,
+                _ => false,
+                AssetTemplate.Sound_Info,
+                "INCOMING_SNDI")[0];
+            incomingLegacySndi.SetGame(GameVersion.N100F);
+            incomingLegacySndi.Entries_SND =
+            [
+                new EntrySoundInfo_PS2
+                {
+                    SoundAssetID = 0x11111111u,
+                    DataSize = 16,
+                    SampleRate = 22050,
+                    TrackName = "PROTO_SFX_1"
+                }
+            ];
+
+            var incomingHost = AssetHost.FromLegacy(incomingLegacySndi, Platform.PlayStation2, incomingLegacySndi.alignment, profile);
+            Assert.True(archive.TableManager.TryMergeHost(incomingHost));
+            Assert.Equal(profile, targetSndiHost.FormatProfile);
+            Assert.True(targetSndiHost.TryGetEvilHopAsset<SoundInfoAsset>(out var mergedSndi));
+            Assert.Contains(mergedSndi.Effects, e => e.SoundAssetId.Value == 0x11111111u);
+
+            // Merging an incoming legacy host without an explicit FormatProfile falls back to session.FormatProfile.
+            var incomingLegacySndi2 = (AssetSNDI_PS2)AssetFactory.GenerateTemplate(
+                GameVersion.N100F,
+                Platform.PlayStation2,
+                _ => false,
+                AssetTemplate.Sound_Info,
+                "INCOMING_SNDI_2")[0];
+            incomingLegacySndi2.SetGame(GameVersion.N100F);
+            incomingLegacySndi2.Entries_SND =
+            [
+                new EntrySoundInfo_PS2
+                {
+                    SoundAssetID = 0x22222222u,
+                    DataSize = 16,
+                    SampleRate = 22050,
+                    TrackName = "PROTO_SFX_2"
+                }
+            ];
+            var incomingHostNoProfile = AssetHost.FromLegacy(incomingLegacySndi2, Platform.PlayStation2, incomingLegacySndi2.alignment);
+            Assert.True(archive.TableManager.TryMergeHost(incomingHostNoProfile));
+            Assert.Contains(mergedSndi.Effects, e => e.SoundAssetId.Value == 0x22222222u);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
+
+    [Fact]
+    public void AssetAddedAction_UndoAndRedo_PreservePrototypeFormatProfileAndLayout()
+    {
+        var profile = CreatePrototype2001Profile(Platform.PlayStation2);
+        byte[] startBytes = Convert.FromHexString(Foo2StartHex);
+
+        var session = new ArchiveSession(
+            Platform.PlayStation2,
+            GameVersion.N100F,
+            new DateTime(2001, 6, 11),
+            "Mon Jun 11 12:00:00 2001",
+            profile);
+        var repository = new AssetRepository(Platform.PlayStation2);
+
+        var startHost = AssetHost.FromRecord(
+            MakeRecord("START", 0xBC44C2B2u, AssetType.Player, 0x2u, startBytes),
+            preferEvilHop: true,
+            formatProfile: profile);
+        repository.AddHost(startHost);
+
+        var action = new AssetAddedAction(session, repository, startHost, assetRemoved: false);
+
+        action.Undo();
+        Assert.False(repository.Contains(startHost.AssetID));
+
+        action.Redo();
+        Assert.True(repository.TryGetHost(startHost.AssetID, out var restoredHost));
+        Assert.True(restoredHost.IsEvilHopBacked);
+        Assert.Null(restoredHost.LoadDiagnostic);
+        Assert.Equal(profile, restoredHost.FormatProfile);
+        Assert.True(restoredHost.TryGetEvilHopAsset<PlayerAsset>(out var restoredPlayer));
+        Assert.Equal(0x96E7F1D5u, restoredPlayer.Physical.ModelId.Value);
+        Assert.Equal(startBytes, restoredHost.ToAssetRecord().Data);
     }
 }

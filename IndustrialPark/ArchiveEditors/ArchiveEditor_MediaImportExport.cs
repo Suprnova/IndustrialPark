@@ -241,7 +241,7 @@ public partial class ArchiveEditor
         using (BeginTransactionScope())
         {
             archive.AddMultipleAssetHosts(
-                outcome.Result.Select(asset => Archive.CreateAssetHostForStorage(asset, archive.Game, archive.Platform)),
+                outcome.Result.Select(asset => Archive.CreateAssetHostForStorage(asset, archive.Game, archive.Platform, archive.FormatProfile)),
                 SelectedLayerIndex,
                 true);
         }

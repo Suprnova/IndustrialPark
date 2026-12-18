@@ -1,3 +1,4 @@
+using EvilHop.Serialization;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using Newtonsoft.Json;
@@ -198,7 +199,8 @@ public sealed class AssetClipboardAndTemplateCoordinator
         bool? replaceAssetsOnPasteSetting,
         Func<uint, bool> containsAsset,
         Func<OverwritePromptChoice> promptOverwrite,
-        Func<Platform, GameVersion, bool, bool, Func<uint, bool>, bool, List<AssetClipboard>, List<Asset>> clipboardToAssets = null)
+        Func<Platform, GameVersion, bool, bool, Func<uint, bool>, bool, List<AssetClipboard>, List<Asset>> clipboardToAssets = null,
+        FormatProfile formatProfile = null)
     {
         PasteHostPreparationResult hostResult = PreparePasteHosts(
             autoLayers,
@@ -211,9 +213,10 @@ public sealed class AssetClipboardAndTemplateCoordinator
             promptOverwrite,
             clipboardToAssets != null
                 ? (p, g, u, r, c, t, items) => clipboardToAssets(p, g, u, r, c, t, items)
-                    .Select(a => AssetHost.FromLegacy(a, p, a.alignment))
+                    .Select(a => AssetHost.FromLegacy(a, p, a.alignment, formatProfile))
                     .ToList()
-                : null);
+                : null,
+            formatProfile);
 
         return new PastePreparationResult(
             Succeeded: hostResult.Succeeded,
@@ -232,7 +235,8 @@ public sealed class AssetClipboardAndTemplateCoordinator
         bool? replaceAssetsOnPasteSetting,
         Func<uint, bool> containsAsset,
         Func<OverwritePromptChoice> promptOverwrite,
-        Func<Platform, GameVersion, bool, bool, Func<uint, bool>, bool, List<AssetClipboard>, List<AssetHost>> clipboardToAssetHosts = null)
+        Func<Platform, GameVersion, bool, bool, Func<uint, bool>, bool, List<AssetClipboard>, List<AssetHost>> clipboardToAssetHosts = null,
+        FormatProfile formatProfile = null)
     {
         if (!autoLayers && selectedLayerIndex == -1)
         {
@@ -287,7 +291,8 @@ public sealed class AssetClipboardAndTemplateCoordinator
                 decision.OverwriteExisting,
                 containsAsset,
                 false,
-                validation.Items);
+                validation.Items,
+                formatProfile: formatProfile);
 
         return new PasteHostPreparationResult(
             Succeeded: true,
@@ -306,7 +311,8 @@ public sealed class AssetClipboardAndTemplateCoordinator
         Platform platform,
         Func<uint, bool> containsAsset,
         Func<Platform, GameVersion, bool, bool, Func<uint, bool>, bool, List<AssetClipboard>, List<Asset>> clipboardToAssets = null,
-        Func<GameVersion, Platform, Func<uint, bool>, AssetTemplate, Vector3, List<Asset>> generateBuiltInTemplate = null)
+        Func<GameVersion, Platform, Func<uint, bool>, AssetTemplate, Vector3, List<Asset>> generateBuiltInTemplate = null,
+        FormatProfile formatProfile = null)
     {
         TemplateHostPlacementResult hostResult = PrepareTemplatePlacementHosts(
             template,
@@ -318,14 +324,15 @@ public sealed class AssetClipboardAndTemplateCoordinator
             containsAsset,
             clipboardToAssets != null
                 ? (p, g, u, r, c, t, items) => clipboardToAssets(p, g, u, r, c, t, items)
-                    .Select(a => AssetHost.FromLegacy(a, p, a.alignment))
+                    .Select(a => AssetHost.FromLegacy(a, p, a.alignment, formatProfile))
                     .ToList()
                 : null,
             generateBuiltInTemplate != null
                 ? (g, p, c, tmpl, pos) => generateBuiltInTemplate(g, p, c, tmpl, pos)
-                    .Select(a => AssetHost.FromLegacy(a, p, a.alignment))
+                    .Select(a => AssetHost.FromLegacy(a, p, a.alignment, formatProfile))
                     .ToList()
-                : null);
+                : null,
+            formatProfile);
 
         return new TemplatePlacementResult(
             Succeeded: hostResult.Succeeded,
@@ -343,7 +350,8 @@ public sealed class AssetClipboardAndTemplateCoordinator
         Platform platform,
         Func<uint, bool> containsAsset,
         Func<Platform, GameVersion, bool, bool, Func<uint, bool>, bool, List<AssetClipboard>, List<AssetHost>> clipboardToAssetHosts = null,
-        Func<GameVersion, Platform, Func<uint, bool>, AssetTemplate, Vector3, List<AssetHost>> generateBuiltInTemplate = null)
+        Func<GameVersion, Platform, Func<uint, bool>, AssetTemplate, Vector3, List<AssetHost>> generateBuiltInTemplate = null,
+        FormatProfile formatProfile = null)
     {
         if (!autoLayers && selectedLayerIndex == -1)
         {
@@ -387,7 +395,7 @@ public sealed class AssetClipboardAndTemplateCoordinator
 
             List<AssetHost> hosts = clipboardToAssetHosts != null
                 ? clipboardToAssetHosts(platform, game, true, false, containsAsset, true, clipboard)
-                : AssetService.ClipboardToAssetHosts(platform, game, true, false, containsAsset, true, clipboard);
+                : AssetService.ClipboardToAssetHosts(platform, game, true, false, containsAsset, true, clipboard, formatProfile: formatProfile);
             AssetTransformer.SetAssetPositionsPreserveRelative(hosts, position);
             return new TemplateHostPlacementResult(Succeeded: true, Hosts: hosts, ErrorMessage: null);
         }
@@ -395,7 +403,7 @@ public sealed class AssetClipboardAndTemplateCoordinator
         List<AssetHost> builtInHosts = generateBuiltInTemplate != null
             ? generateBuiltInTemplate(game, platform, containsAsset, template, position)
             : AssetFactory.GenerateTemplate(game, platform, containsAsset, template, position: position)
-                .Select(a => Archive.CreateDefaultAssetHost(a, game, platform))
+                .Select(a => Archive.CreateDefaultAssetHost(a, game, platform, formatProfile))
                 .ToList();
 
         return new TemplateHostPlacementResult(Succeeded: true, Hosts: builtInHosts, ErrorMessage: null);
