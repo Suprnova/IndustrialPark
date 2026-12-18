@@ -1,4 +1,4 @@
-﻿using SharpDX;
+using SharpDX;
 using System;
 using System.Linq;
 
@@ -67,7 +67,6 @@ public abstract class Collis_Shared
         public int numVertices;
         public BuildVertex[] vertices;
         public BuildPoly[] polygons;
-        public RenderWareFile.Triangle[] origPolys;
 
         public int bspDepth;
         public BoundingBox bbox;
@@ -83,8 +82,11 @@ public abstract class Collis_Shared
         {
             numVertices = vertices.Length;
             this.vertices = vertices.Select(v => new BuildVertex() { pos = v }).ToArray();
-            this.polygons = polygons.Select(p => new BuildPoly() { poly = p }).ToArray();
-            origPolys = polygons;
+            this.polygons = new BuildPoly[polygons.Length];
+            for (int i = 0; i < polygons.Length; i++)
+            {
+                this.polygons[i] = new BuildPoly() { poly = polygons[i], origIndex = i };
+            }
             bspDepth = 0;
             bbox = BoundingBox.FromPoints(vertices);
             numPolygons = polygons.Length;
@@ -119,10 +121,7 @@ public abstract class Collis_Shared
     {
         public RenderWareFile.Triangle poly;
         public int flags;
-        public ushort[] VertIndex
-        {
-            get => new ushort[] { poly.vertex2, poly.vertex1, poly.vertex3 };
-        }
+        public int origIndex;
     }
 
     protected struct ClipStats
@@ -306,19 +305,10 @@ public abstract class Collis_Shared
             float distLeft = 0;
             float distRight = 0;
 
-            foreach (ushort vert in data.polygons[pidx].VertIndex)
-            {
-                Vector3 pos = data.vertices[vert].pos;
-                float dist = GETCOORD(pos, plane) - value;
-                float mdist = -dist;
-
-                clip &= data.vertices[vert].flags;
-
-                if (mdist > distLeft)
-                    distLeft = mdist;
-                else if (dist > distRight)
-                    distRight = dist;
-            }
+            RenderWareFile.Triangle poly = data.polygons[pidx].poly;
+            UpdateVertexClip(data.vertices[poly.vertex2], plane, value, ref clip, ref distLeft, ref distRight);
+            UpdateVertexClip(data.vertices[poly.vertex1], plane, value, ref clip, ref distLeft, ref distRight);
+            UpdateVertexClip(data.vertices[poly.vertex3], plane, value, ref clip, ref distLeft, ref distRight);
 
             switch (clip & (CLIPVERTEXLEFT | CLIPVERTEXRIGHT))
             {
@@ -363,6 +353,19 @@ public abstract class Collis_Shared
         };
     }
 
+    private static void UpdateVertexClip(BuildVertex vertex, int plane, float value, ref int clip, ref float distLeft, ref float distRight)
+    {
+        float dist = GETCOORD(vertex.pos, plane) - value;
+        float mdist = -dist;
+
+        clip &= vertex.flags;
+
+        if (mdist > distLeft)
+            distLeft = mdist;
+        else if (dist > distRight)
+            distRight = dist;
+    }
+
     private float DivisionScore(BuildData data, ClipStats stats, int plane)
     {
         float sectorExtent = GETCOORD(data.bbox.Maximum, plane) - GETCOORD(data.bbox.Minimum, plane);
@@ -404,8 +407,12 @@ public abstract class Collis_Shared
             data.vertices[iVert].flags = 0;
 
         for (int iPoly = 0; iPoly < data.numPolygons; iPoly++)
-            foreach (var ind in data.polygons[data.polygonOffset + iPoly].VertIndex)
-                data.vertices[ind].flags++;
+        {
+            RenderWareFile.Triangle poly = data.polygons[data.polygonOffset + iPoly].poly;
+            data.vertices[poly.vertex2].flags++;
+            data.vertices[poly.vertex1].flags++;
+            data.vertices[poly.vertex3].flags++;
+        }
 
         int iSort = 0;
         for (iVert = 0; iVert < data.numVertices; iVert++)
@@ -436,9 +443,9 @@ public abstract class Collis_Shared
             {
                 if (iPoly > leftCount)
                 {
-                    RenderWareFile.Triangle swap = data.polygons[pidx + leftCount].poly;
-                    data.polygons[pidx + leftCount].poly = data.polygons[pidx + iPoly].poly;
-                    data.polygons[pidx + iPoly].poly = swap;
+                    BuildPoly swap = data.polygons[pidx + leftCount];
+                    data.polygons[pidx + leftCount] = data.polygons[pidx + iPoly];
+                    data.polygons[pidx + iPoly] = swap;
                 }
 
                 leftCount++;
@@ -451,7 +458,7 @@ public abstract class Collis_Shared
             throw new Exception();
     }
 
-    private float GETCOORD(Vector3 v, int size)
+    private static float GETCOORD(Vector3 v, int size)
     {
         return v[size / 4];
     }

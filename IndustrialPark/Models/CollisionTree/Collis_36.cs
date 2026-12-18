@@ -1,4 +1,4 @@
-﻿using RenderWareFile;
+using RenderWareFile;
 using RenderWareFile.Sections;
 using SharpDX;
 using System;
@@ -174,7 +174,7 @@ public sealed class Collis_36 : Collis_Shared
 
         for (int iTri = 0; iTri < buildData.numPolygons; iTri++)
         {
-            map[iTri] = (ushort)Array.IndexOf(buildData.origPolys, buildData.polygons[iTri].poly);
+            map[iTri] = (ushort)buildData.polygons[iTri].origIndex;
         }
 
         if (rootSector.type < 0)

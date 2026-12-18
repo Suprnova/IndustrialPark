@@ -1,4 +1,4 @@
-﻿using IndustrialPark.Assets;
+using IndustrialPark.Assets;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using System;
@@ -44,7 +44,7 @@ public sealed class Collis_JSPINFO : Collis_Shared
 
         ushort[] triangleMap = new ushort[triangles.Item2.Length];
         for (int iTri = 0; iTri < triangles.Item2.Length; iTri++)
-            triangleMap[iTri] = (ushort)Array.IndexOf(triangles.Item2, data.polygons[iTri].poly);
+            triangleMap[iTri] = (ushort)data.polygons[iTri].origIndex;
 
         int iBranch = 0;
         int numTotalPolygons = 0;
