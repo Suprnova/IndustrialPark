@@ -7,7 +7,7 @@ namespace IndustrialPark;
 
 internal sealed class LightKitSceneStore
 {
-    private readonly record struct EnvLightKitClaim(SceneLightKitState State, AssetLKIT Legacy);
+    private readonly record struct EnvLightKitClaim(uint TargetAssetId, SceneLightKitState FallbackState, AssetLKIT FallbackLegacy);
 
     private readonly object syncLock = new();
     private readonly List<SceneLightKitState> lightKitStates = new();
@@ -49,12 +49,16 @@ internal sealed class LightKitSceneStore
         SceneLightKitState state = SceneLightKitState.FromLegacy(lkit);
         lock (syncLock)
         {
+            legacyLightKits.TryGetValue(lkit.assetID, out AssetLKIT previousLegacy);
             RemoveLightKitStateLocked(lkit.assetID);
             lightKitStates.Add(state);
             legacyLightKits[lkit.assetID] = lkit;
             normalizedLightKits[lkit] = normalizedLights;
-            _activeLightKitState = state;
-            _sceneLightKit = lkit;
+
+            if (previousLegacy != null && !ReferenceEquals(previousLegacy, lkit))
+                RemoveUnusedNormalizedLightKitLocked(previousLegacy);
+
+            ReevaluateActiveLightKitLocked();
         }
     }
 
@@ -68,8 +72,7 @@ internal sealed class LightKitSceneStore
         {
             RemoveLightKitStateLocked(normalizedState.AssetID);
             lightKitStates.Add(normalizedState);
-            _activeLightKitState = normalizedState;
-            _sceneLightKit = legacyLightKits.TryGetValue(normalizedState.AssetID, out AssetLKIT legacy) ? legacy : null;
+            ReevaluateActiveLightKitLocked();
         }
     }
 
@@ -90,13 +93,32 @@ internal sealed class LightKitSceneStore
             RemoveLightKitLocked(assetId, null);
     }
 
+    public void SetEnvironmentLightKit(object source, uint lightKitAssetId)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        lock (syncLock)
+        {
+            envLightKits.TryGetValue(source, out EnvLightKitClaim previousClaim);
+            if (!envLightKits.ContainsKey(source))
+                envLightKitOrder.Add(source);
+
+            envLightKits[source] = new EnvLightKitClaim(lightKitAssetId, null, null);
+
+            if (previousClaim.FallbackLegacy != null)
+                RemoveUnusedNormalizedLightKitLocked(previousClaim.FallbackLegacy);
+
+            ReevaluateActiveLightKitLocked();
+        }
+    }
+
     public void SetEnvironmentLightKit(object source, AssetLKIT lkit)
     {
         ArgumentNullException.ThrowIfNull(source);
 
         if (lkit == null)
         {
-            SetEnvironmentLightKit(source, (SceneLightKitState)null);
+            SetEnvironmentLightKit(source, 0u);
             return;
         }
 
@@ -109,10 +131,10 @@ internal sealed class LightKitSceneStore
                 envLightKitOrder.Add(source);
 
             normalizedLightKits[lkit] = normalizedLights;
-            envLightKits[source] = new EnvLightKitClaim(state, lkit);
+            envLightKits[source] = new EnvLightKitClaim(lkit.assetID, state, lkit);
 
-            if (previousClaim.Legacy != null && !ReferenceEquals(previousClaim.Legacy, lkit))
-                RemoveUnusedNormalizedLightKitLocked(previousClaim.Legacy);
+            if (previousClaim.FallbackLegacy != null && !ReferenceEquals(previousClaim.FallbackLegacy, lkit))
+                RemoveUnusedNormalizedLightKitLocked(previousClaim.FallbackLegacy);
 
             ReevaluateActiveLightKitLocked();
         }
@@ -122,20 +144,23 @@ internal sealed class LightKitSceneStore
     {
         ArgumentNullException.ThrowIfNull(source);
 
-        SceneLightKitState normalizedState = state != null ? NormalizeLightKitState(state) : null;
+        if (state == null)
+        {
+            SetEnvironmentLightKit(source, 0u);
+            return;
+        }
+
+        SceneLightKitState normalizedState = NormalizeLightKitState(state);
         lock (syncLock)
         {
             envLightKits.TryGetValue(source, out EnvLightKitClaim previousClaim);
             if (!envLightKits.ContainsKey(source))
                 envLightKitOrder.Add(source);
 
-            AssetLKIT legacy = normalizedState != null && legacyLightKits.TryGetValue(normalizedState.AssetID, out AssetLKIT foundLegacy)
-                ? foundLegacy
-                : null;
-            envLightKits[source] = new EnvLightKitClaim(normalizedState, legacy);
+            envLightKits[source] = new EnvLightKitClaim(normalizedState.AssetID, normalizedState, null);
 
-            if (previousClaim.Legacy != null && !ReferenceEquals(previousClaim.Legacy, legacy))
-                RemoveUnusedNormalizedLightKitLocked(previousClaim.Legacy);
+            if (previousClaim.FallbackLegacy != null)
+                RemoveUnusedNormalizedLightKitLocked(previousClaim.FallbackLegacy);
 
             ReevaluateActiveLightKitLocked();
         }
@@ -152,8 +177,8 @@ internal sealed class LightKitSceneStore
                 return;
 
             envLightKitOrder.Remove(source);
-            if (removedClaim.Legacy != null)
-                RemoveUnusedNormalizedLightKitLocked(removedClaim.Legacy);
+            if (removedClaim.FallbackLegacy != null)
+                RemoveUnusedNormalizedLightKitLocked(removedClaim.FallbackLegacy);
 
             ReevaluateActiveLightKitLocked();
         }
@@ -198,14 +223,16 @@ internal sealed class LightKitSceneStore
         {
             object source = envLightKitOrder[i];
             EnvLightKitClaim claim = envLightKits[source];
-            if (claim.State?.AssetID == assetId || (explicitLegacy != null && ReferenceEquals(claim.Legacy, explicitLegacy)))
+            bool matchesAssetId = claim.TargetAssetId == assetId;
+            bool matchesExplicitLegacy = explicitLegacy != null && ReferenceEquals(claim.FallbackLegacy, explicitLegacy);
+            if ((matchesAssetId || matchesExplicitLegacy) && (claim.FallbackState != null || claim.FallbackLegacy != null))
             {
-                if (claim.Legacy != null)
+                if (claim.FallbackLegacy != null)
                 {
                     clearedEnvLegacies ??= new List<AssetLKIT>();
-                    clearedEnvLegacies.Add(claim.Legacy);
+                    clearedEnvLegacies.Add(claim.FallbackLegacy);
                 }
-                envLightKits[source] = new EnvLightKitClaim(null, null);
+                envLightKits[source] = new EnvLightKitClaim(claim.TargetAssetId, null, null);
             }
         }
 
@@ -232,11 +259,26 @@ internal sealed class LightKitSceneStore
 
         foreach (EnvLightKitClaim claim in envLightKits.Values)
         {
-            if (ReferenceEquals(claim.Legacy, lkit))
+            if (ReferenceEquals(claim.FallbackLegacy, lkit))
                 return;
         }
 
         normalizedLightKits.Remove(lkit);
+    }
+
+    private bool TryFindLightKitStateLocked(uint assetId, out SceneLightKitState state)
+    {
+        for (int i = lightKitStates.Count - 1; i >= 0; i--)
+        {
+            if (lightKitStates[i].AssetID == assetId)
+            {
+                state = lightKitStates[i];
+                return true;
+            }
+        }
+
+        state = null;
+        return false;
     }
 
     private void ReevaluateActiveLightKitLocked()
@@ -244,8 +286,22 @@ internal sealed class LightKitSceneStore
         if (envLightKitOrder.Count > 0)
         {
             EnvLightKitClaim activeClaim = envLightKits[envLightKitOrder[^1]];
-            _activeLightKitState = activeClaim.State;
-            _sceneLightKit = activeClaim.Legacy ?? (activeClaim.State != null && legacyLightKits.TryGetValue(activeClaim.State.AssetID, out AssetLKIT envLegacy) ? envLegacy : null);
+            if (activeClaim.TargetAssetId == 0)
+            {
+                _activeLightKitState = null;
+                _sceneLightKit = null;
+                return;
+            }
+
+            if (TryFindLightKitStateLocked(activeClaim.TargetAssetId, out SceneLightKitState registeredState))
+            {
+                _activeLightKitState = registeredState;
+                _sceneLightKit = legacyLightKits.TryGetValue(activeClaim.TargetAssetId, out AssetLKIT registeredLegacy) ? registeredLegacy : null;
+                return;
+            }
+
+            _activeLightKitState = activeClaim.FallbackState;
+            _sceneLightKit = activeClaim.FallbackLegacy ?? (activeClaim.FallbackState != null && legacyLightKits.TryGetValue(activeClaim.TargetAssetId, out AssetLKIT envLegacy) ? envLegacy : null);
             return;
         }
 

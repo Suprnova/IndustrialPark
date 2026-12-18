@@ -94,6 +94,130 @@ public class SceneDomainStoreTests
     }
 
     [Fact]
+    public void LightKitSceneStore_AddLightKitAfterEnvironmentClaim_PreservesEnvironmentPrecedenceAndResolvesLive()
+    {
+        var store = new LightKitSceneStore();
+        var envSource = new object();
+
+        var envLegacyKit = Uninitialized<AssetLKIT>(0x2101u);
+        envLegacyKit.Lights =
+        [
+            new LightKitLight { Type = 1, ColorRed = 0.25f, ColorGreen = 0.5f, ColorBlue = 0.75f, ColorAlpha = 1f }
+        ];
+        var unrelatedLegacyKit = Uninitialized<AssetLKIT>(0x2102u);
+        var unrelatedStateKit = new SceneLightKitState(
+            0x2103u,
+            [new SceneLightEntry(1, 0.9f, 0.8f, 0.7f, 1f, Vector3.Zero)]);
+
+        // Register ID-based ENV claim before target LKIT is loaded (late-loaded target LKIT).
+        store.SetEnvironmentLightKit(envSource, envLegacyKit.assetID);
+        Assert.Null(store.ActiveLightKitState);
+        Assert.Null(store.SceneLightKit);
+
+        // Adding unrelated legacy and state-only light kits after ENV claim does not override ENV precedence.
+        store.AddLightKit(unrelatedLegacyKit);
+        Assert.Null(store.ActiveLightKitState);
+        Assert.Null(store.SceneLightKit);
+
+        store.AddLightKit(unrelatedStateKit);
+        Assert.Null(store.ActiveLightKitState);
+        Assert.Null(store.SceneLightKit);
+
+        // Late-loading the target LKIT activates ENV lighting automatically.
+        store.AddLightKit(envLegacyKit);
+        Assert.Same(envLegacyKit, store.SceneLightKit);
+        Assert.NotNull(store.ActiveLightKitState);
+        Assert.Equal(envLegacyKit.assetID, store.ActiveLightKitState.AssetID);
+        Assert.Single(store.GetNormalizedLights(envLegacyKit));
+
+        // Adding additional unrelated light kits (both overloads) after target LKIT is active keeps ENV in control.
+        var anotherLegacyKit = Uninitialized<AssetLKIT>(0x2104u);
+        var anotherStateKit = new SceneLightKitState(0x2105u, Array.Empty<SceneLightEntry>());
+        store.AddLightKit(anotherLegacyKit);
+        store.AddLightKit(anotherStateKit);
+        Assert.Same(envLegacyKit, store.SceneLightKit);
+        Assert.Equal(envLegacyKit.assetID, store.ActiveLightKitState.AssetID);
+
+        // Updating the target ID with a new SceneLightKitState updates active lighting live while keeping ENV precedence.
+        var updatedTargetState = new SceneLightKitState(
+            envLegacyKit.assetID,
+            [new SceneLightEntry(2, 0.4f, 0.6f, 0.8f, 1f, new Vector3(0f, 3f, 4f))]);
+        store.AddLightKit(updatedTargetState);
+        Assert.Equal(envLegacyKit.assetID, store.ActiveLightKitState.AssetID);
+        Assert.Equal(new Vector3(0f, 0.6f, 0.8f), store.ActiveLightKitState.Lights[0].Direction);
+
+        // Removing the target LKIT clears active lighting and cleans up normalizedLightKits, but preserves the ID claim.
+        store.RemoveLightKit(envLegacyKit);
+        Assert.Null(store.ActiveLightKitState);
+        Assert.Null(store.SceneLightKit);
+        Assert.Empty(store.GetNormalizedLights(envLegacyKit));
+
+        // Re-adding the target LKIT automatically restores ENV lighting.
+        store.AddLightKit(envLegacyKit);
+        Assert.Same(envLegacyKit, store.SceneLightKit);
+        Assert.Equal(envLegacyKit.assetID, store.ActiveLightKitState.AssetID);
+
+        // Removing ENV falls back to the standalone stack (envLegacyKit was most recently added).
+        store.RemoveEnvironmentLightKit(envSource);
+        Assert.Same(envLegacyKit, store.SceneLightKit);
+        Assert.Equal(envLegacyKit.assetID, store.ActiveLightKitState.AssetID);
+
+        // Removing envLegacyKit falls back to the previous standalone light kit (anotherStateKit).
+        store.RemoveLightKit(envLegacyKit);
+        Assert.Equal(anotherStateKit.AssetID, store.ActiveLightKitState.AssetID);
+        Assert.Null(store.SceneLightKit);
+    }
+
+    [Fact]
+    public void LightKitSceneStore_ZeroEnvironmentIdSuppressesLightingAcrossSubsequentAdds_AndDirectStateFallbackWorks()
+    {
+        var store = new LightKitSceneStore();
+        var envDirectSource = new object();
+        var envZeroSource = new object();
+
+        // Direct-state SetEnvironmentLightKit(AssetLKIT) retains fallback snapshot when not registered in lightKitStates.
+        var directLegacyKit = Uninitialized<AssetLKIT>(0x2201u);
+        directLegacyKit.Lights =
+        [
+            new LightKitLight { Type = 1, ColorRed = 0.1f, ColorGreen = 0.2f, ColorBlue = 0.3f, ColorAlpha = 1f }
+        ];
+        store.SetEnvironmentLightKit(envDirectSource, directLegacyKit);
+        Assert.Same(directLegacyKit, store.SceneLightKit);
+        Assert.Equal(directLegacyKit.assetID, store.ActiveLightKitState.AssetID);
+        Assert.Single(store.GetNormalizedLights(directLegacyKit));
+
+        // Unrelated AddLightKit calls do not override direct-state ENV claim.
+        var standaloneLegacy = Uninitialized<AssetLKIT>(0x2202u);
+        var standaloneState = new SceneLightKitState(0x2203u, Array.Empty<SceneLightEntry>());
+        store.AddLightKit(standaloneLegacy);
+        store.AddLightKit(standaloneState);
+        Assert.Same(directLegacyKit, store.SceneLightKit);
+        Assert.Equal(directLegacyKit.assetID, store.ActiveLightKitState.AssetID);
+
+        // An ENV claim with target ID 0 suppresses lighting even when new light kits are added afterward.
+        store.SetEnvironmentLightKit(envZeroSource, 0u);
+        Assert.Null(store.ActiveLightKitState);
+        Assert.Null(store.SceneLightKit);
+
+        var laterLegacy = Uninitialized<AssetLKIT>(0x2204u);
+        var laterState = new SceneLightKitState(0x2205u, Array.Empty<SceneLightEntry>());
+        store.AddLightKit(laterLegacy);
+        store.AddLightKit(laterState);
+        Assert.Null(store.ActiveLightKitState);
+        Assert.Null(store.SceneLightKit);
+
+        // Removing the zero-ID ENV restores the previous direct-state ENV claim.
+        store.RemoveEnvironmentLightKit(envZeroSource);
+        Assert.Same(directLegacyKit, store.SceneLightKit);
+        Assert.Equal(directLegacyKit.assetID, store.ActiveLightKitState.AssetID);
+
+        // Removing the direct-state ENV cleans up its normalized light entry and falls back to standalone stack.
+        store.RemoveEnvironmentLightKit(envDirectSource);
+        Assert.Empty(store.GetNormalizedLights(directLegacyKit));
+        Assert.Equal(laterState.AssetID, store.ActiveLightKitState.AssetID);
+    }
+
+    [Fact]
     public void FogSceneStore_ManagesLegacyAndStateFogStack()
     {
         var store = new FogSceneStore();

@@ -65,34 +65,7 @@ internal sealed class EnvSceneDescriptor : ISceneDescriptor
 
     public void OnAdded(AssetRenderer renderer, Archive archive)
     {
-        handler = lkitId =>
-        {
-            if (archive != null && lkitId != 0)
-            {
-                if (archive.TryGetHost(lkitId, out AssetHost lkitHost))
-                {
-                    if (lkitHost.IsEvilHopBacked && lkitHost.EvilHopAsset is LightKitAsset evilHopLkit)
-                    {
-                        renderer.SceneState.SetEnvironmentLightKit(this, EvilHopLkitSceneDescriptor.CreateState(lkitHost.AssetID, evilHopLkit));
-                        return;
-                    }
-
-                    if (lkitHost.LegacyAsset is AssetLKIT legacyLkit)
-                    {
-                        renderer.SceneState.SetEnvironmentLightKit(this, legacyLkit);
-                        return;
-                    }
-                }
-
-                if (archive.TryGetAsset(lkitId, out AssetLKIT lkit))
-                {
-                    renderer.SceneState.SetEnvironmentLightKit(this, lkit);
-                    return;
-                }
-            }
-
-            renderer.SceneState.SetEnvironmentLightKit(this, (SceneLightKitState)null);
-        };
+        handler = lkitId => renderer.SceneState.SetEnvironmentLightKit(this, lkitId);
         env.UpdateLightKit += handler;
         handler(env.Object_LightKit);
     }
