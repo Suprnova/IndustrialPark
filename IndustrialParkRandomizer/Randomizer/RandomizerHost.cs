@@ -101,7 +101,7 @@ namespace IndustrialPark.Randomizer
             ? AutomaticUpdater.editorFilesFolder
             : editorFilesFolder;
 
-        public UpdateStatus CheckForUpdatesOnEditorFiles() => AutomaticUpdater.CheckForUpdatesOnEditorFiles(true);
+        public UpdateStatus CheckForUpdatesOnEditorFiles() => AutomaticUpdater.CheckForUpdatesOnEditorFilesAsync(true).GetAwaiter().GetResult();
 
         public Platform? ResolveUnknownPlatform() => ChoosePlatformDialog.GetPlatform();
 

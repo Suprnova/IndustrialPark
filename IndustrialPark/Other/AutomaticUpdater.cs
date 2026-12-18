@@ -1,6 +1,8 @@
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
@@ -24,6 +26,9 @@ namespace IndustrialPark
 
     public static class AutomaticUpdater
     {
+        private const string EditorFilesVersionUrl = "https://raw.githubusercontent.com/igorseabra4/IndustrialPark-EditorFiles/master/version.json";
+        private const string EditorFilesArchiveUrl = "https://github.com/igorseabra4/IndustrialPark-EditorFiles/archive/master.zip";
+
         public static DateTime LastCheckedForUpdate;
 
         private static readonly HttpClient httpClient = new(new HttpClientHandler
@@ -34,54 +39,6 @@ namespace IndustrialPark
         private static string AutomaticUpdaterPath => Path.Combine(Application.StartupPath, "Updater.exe");
         private static string pendingReleasePath;
 
-        public static UpdateStatus CheckForUpdates(bool throttle)
-        {
-            if (throttle && LastCheckedForUpdate != DateTime.MinValue && DateTime.Now.Subtract(LastCheckedForUpdate).TotalHours < 21)
-                return UpdateStatus.Throttled;
-
-            if (!File.Exists(AutomaticUpdaterPath))
-                return UpdateStatus.DoesNotExist;
-
-            string releasePath = Path.Combine(Path.GetTempPath(), $"IndustrialPark_release_{Guid.NewGuid():N}.json");
-            var start = new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = AutomaticUpdaterPath,
-                UseShellExecute = false,
-                WorkingDirectory = Application.StartupPath,
-            };
-            start.ArgumentList.Add("--check");
-            start.ArgumentList.Add(releasePath);
-            try
-            {
-                using var updater = System.Diagnostics.Process.Start(start);
-                if (updater == null)
-                    return UpdateStatus.Error;
-
-                updater.WaitForExit();
-                LastCheckedForUpdate = DateTime.Now;
-
-                if (updater.ExitCode == 0)
-                {
-                    if (!File.Exists(releasePath))
-                        return UpdateStatus.Error;
-                    pendingReleasePath = releasePath;
-                    return UpdateStatus.Downloaded;
-                }
-
-                CheckForUpdatesOnEditorFiles(false);
-                if (updater.ExitCode == 1)
-                    return UpdateStatus.AlreadyUpToDate;
-                if (updater.ExitCode == 2)
-                    return UpdateStatus.UserDeclined;
-                return UpdateStatus.Error;
-            }
-            catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or UnauthorizedAccessException or IOException)
-            {
-                MessageBox.Show("Failed to check for application updates: " + ex.Message, "Update Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return UpdateStatus.Error;
-            }
-        }
-
         public static async Task<UpdateStatus> CheckForUpdatesAsync(bool throttle, CancellationToken cancellationToken = default)
         {
             if (throttle && LastCheckedForUpdate != DateTime.MinValue && DateTime.Now.Subtract(LastCheckedForUpdate).TotalHours < 21)
@@ -91,7 +48,7 @@ namespace IndustrialPark
                 return UpdateStatus.DoesNotExist;
 
             string releasePath = Path.Combine(Path.GetTempPath(), $"IndustrialPark_release_{Guid.NewGuid():N}.json");
-            var start = new System.Diagnostics.ProcessStartInfo
+            var start = new ProcessStartInfo
             {
                 FileName = AutomaticUpdaterPath,
                 UseShellExecute = false,
@@ -101,7 +58,7 @@ namespace IndustrialPark
             start.ArgumentList.Add(releasePath);
             try
             {
-                using var updater = System.Diagnostics.Process.Start(start);
+                using var updater = Process.Start(start);
                 if (updater == null)
                     return UpdateStatus.Error;
 
@@ -112,7 +69,11 @@ namespace IndustrialPark
                 {
                     if (!File.Exists(releasePath))
                         return UpdateStatus.Error;
-                    pendingReleasePath = releasePath;
+
+                    string previousPending = Interlocked.Exchange(ref pendingReleasePath, releasePath);
+                    if (!string.IsNullOrEmpty(previousPending) && !string.Equals(previousPending, releasePath, StringComparison.OrdinalIgnoreCase))
+                        TryDeleteFile(previousPending);
+
                     return UpdateStatus.Downloaded;
                 }
 
@@ -126,6 +87,7 @@ namespace IndustrialPark
             }
             catch (OperationCanceledException)
             {
+                TryDeleteFile(releasePath);
                 return UpdateStatus.UserDeclined;
             }
             catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or UnauthorizedAccessException or IOException)
@@ -136,31 +98,81 @@ namespace IndustrialPark
             }
         }
 
-        public static void CloseForUpdate(Form form)
+        internal static ProcessStartInfo CreateApplyUpdateProcessStartInfo(
+            string releasePath,
+            string updaterPath = null,
+            string executablePath = null,
+            int? processId = null)
+        {
+            string resolvedUpdaterPath = updaterPath ?? AutomaticUpdaterPath;
+            var start = new ProcessStartInfo(resolvedUpdaterPath)
+            {
+                UseShellExecute = false,
+                WorkingDirectory = updaterPath == null
+                    ? Application.StartupPath
+                    : (Path.GetDirectoryName(resolvedUpdaterPath) ?? string.Empty),
+            };
+            start.ArgumentList.Add("--apply");
+            start.ArgumentList.Add(executablePath ?? Application.ExecutablePath);
+            start.ArgumentList.Add(releasePath);
+            start.ArgumentList.Add((processId ?? Environment.ProcessId).ToString());
+            return start;
+        }
+
+        internal static void StartApplyUpdateProcess(string releasePath)
+        {
+            var start = CreateApplyUpdateProcessStartInfo(releasePath);
+            using var process = Process.Start(start)
+                ?? throw new InvalidOperationException("The update installer could not be started.");
+        }
+
+        internal static bool TryDeleteFile(string path, Action<string> deleteAction = null)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return true;
+
+            try
+            {
+                if (deleteAction != null)
+                {
+                    deleteAction(path);
+                }
+                else if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        public static void CloseForUpdate(Form form, MainFormAsyncLifecycleCoordinator lifecycleCoordinator = null)
         {
             if (form == null || form.IsDisposed)
                 return;
 
-            if (pendingReleasePath == null)
+            string releasePath = Interlocked.Exchange(ref pendingReleasePath, null);
+            if (releasePath == null)
                 throw new InvalidOperationException("No update has been selected.");
 
-            string releasePath = pendingReleasePath;
-            pendingReleasePath = null;
+            if (lifecycleCoordinator != null)
+            {
+                lifecycleCoordinator.StagePendingUpdate(releasePath);
+                form.Close();
+                if (lifecycleCoordinator.State == ShutdownState.Idle)
+                    lifecycleCoordinator.CancelPendingUpdate();
+                return;
+            }
+
             FormClosedEventHandler onClosed = (_, _) =>
             {
                 try
                 {
-                    var start = new System.Diagnostics.ProcessStartInfo(AutomaticUpdaterPath)
-                    {
-                        UseShellExecute = false,
-                        WorkingDirectory = Application.StartupPath,
-                    };
-                    start.ArgumentList.Add("--apply");
-                    start.ArgumentList.Add(Application.ExecutablePath);
-                    start.ArgumentList.Add(releasePath);
-                    start.ArgumentList.Add(Environment.ProcessId.ToString());
-                    using var process = System.Diagnostics.Process.Start(start)
-                        ?? throw new InvalidOperationException("The update installer could not be started.");
+                    StartApplyUpdateProcess(releasePath);
                 }
                 catch (Exception ex)
                 {
@@ -172,27 +184,14 @@ namespace IndustrialPark
             if (!form.IsDisposed)
             {
                 form.FormClosed -= onClosed;
-                File.Delete(releasePath);
+                TryDeleteFile(releasePath);
             }
         }
 
-        public static void CheckForUpdatesNow(Form form)
-        {
-            switch (CheckForUpdates(false))
-            {
-                case UpdateStatus.AlreadyUpToDate:
-                    MessageBox.Show("No update found.", "No update found.", MessageBoxButtons.OK, MessageBoxIcon.None);
-                    break;
-                case UpdateStatus.Error:
-                    MessageBox.Show("There was an error checking for updates.", "Error", MessageBoxButtons.OK, MessageBoxIcon.None);
-                    break;
-                case UpdateStatus.Downloaded:
-                    CloseForUpdate(form);
-                    break;
-            }
-        }
-
-        public static async Task CheckForUpdatesNowAsync(Form form, CancellationToken cancellationToken = default)
+        public static async Task CheckForUpdatesNowAsync(
+            Form form,
+            CancellationToken cancellationToken = default,
+            MainFormAsyncLifecycleCoordinator lifecycleCoordinator = null)
         {
             var status = await CheckForUpdatesAsync(false, cancellationToken);
             if (cancellationToken.IsCancellationRequested || form == null || form.IsDisposed)
@@ -207,24 +206,12 @@ namespace IndustrialPark
                     MessageBox.Show("There was an error checking for updates.", "Error", MessageBoxButtons.OK, MessageBoxIcon.None);
                     break;
                 case UpdateStatus.Downloaded:
-                    CloseForUpdate(form);
+                    CloseForUpdate(form, lifecycleCoordinator);
                     break;
             }
         }
 
         public static string editorFilesFolder => Path.Combine(Program.ResourcesFolder, "IndustrialPark-EditorFiles", "IndustrialPark-EditorFiles-master");
-        
-        private static string editorFilesVersionJson => Path.Combine(editorFilesFolder, "version.json");
-
-        public static UpdateStatus CheckForUpdatesOnEditorFiles(bool downloadWhenNotFound)
-        {
-            var result = VerifyEditorFiles();
-            if (downloadWhenNotFound && result == UpdateStatus.DoesNotExist)
-                return DownloadIfAccepted("The IndustrialPark-EditorFiles folder has not been found under Resources. Do you wish to download it?", "Editor Files Not Found");
-            if (result == UpdateStatus.Available)
-                return DownloadIfAccepted("An update for IndustrialPark-EditorFiles has been found. Do you wish to download it now? Any previously existing files in the folder will be overwritten.", "Update Found");
-            return result;
-        }
 
         public static async Task<UpdateStatus> CheckForUpdatesOnEditorFilesAsync(bool downloadWhenNotFound, CancellationToken cancellationToken = default)
         {
@@ -239,10 +226,6 @@ namespace IndustrialPark
             return result;
         }
 
-        private static UpdateStatus DownloadIfAccepted(string message, string title) =>
-            MessageBox.Show(message, title, MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes ?
-            (DownloadEditorFiles() ? UpdateStatus.Downloaded : UpdateStatus.Error) : UpdateStatus.UserDeclined;
-
         private static async Task<UpdateStatus> DownloadIfAcceptedAsync(string message, string title, CancellationToken cancellationToken)
         {
             if (MessageBox.Show(message, title, MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
@@ -251,47 +234,75 @@ namespace IndustrialPark
             return await DownloadEditorFilesAsync(cancellationToken) ? UpdateStatus.Downloaded : UpdateStatus.Error;
         }
 
-        private static UpdateStatus VerifyEditorFiles()
+        internal static bool TryParseEditorFilesVersion(string versionJson, out string version)
         {
-            if (!Directory.Exists(editorFilesFolder) || !File.Exists(editorFilesVersionJson))
-                return UpdateStatus.DoesNotExist;
+            version = null;
+            if (string.IsNullOrWhiteSpace(versionJson))
+                return false;
 
             try
             {
-                string localVersion = JsonConvert.DeserializeObject<IPversion>(File.ReadAllText(editorFilesVersionJson)).version;
-                string versionInfoURL = "https://raw.githubusercontent.com/igorseabra4/IndustrialPark-EditorFiles/master/version.json";
-                string updatedJson;
+                JToken token = JToken.Parse(versionJson);
+                if (token is not JObject obj || obj["version"] == null || obj["version"].Type != JTokenType.String)
+                    return false;
 
-                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(versionInfoURL);
-                request.AutomaticDecompression = DecompressionMethods.GZip;
-                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
-                using (StreamReader reader = new StreamReader(response.GetResponseStream()))
-                    updatedJson = reader.ReadToEnd();
+                IPversion parsed = token.ToObject<IPversion>();
+                if (parsed == null || string.IsNullOrWhiteSpace(parsed.version))
+                    return false;
 
-                IPversion updatedVersion = JsonConvert.DeserializeObject<IPversion>(updatedJson);
-                return (localVersion != updatedVersion.version) ? UpdateStatus.Available : UpdateStatus.AlreadyUpToDate;
+                version = parsed.version;
+                return true;
             }
-            catch (Exception ex)
+            catch (JsonException)
             {
-                MessageBox.Show("Failed to check for update:\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return UpdateStatus.Error;
+                return false;
             }
         }
 
-        private static async Task<UpdateStatus> VerifyEditorFilesAsync(CancellationToken cancellationToken = default)
+        internal static UpdateStatus CompareEditorFileVersions(string localVersionJson, string remoteVersionJson)
         {
-            if (!Directory.Exists(editorFilesFolder) || !File.Exists(editorFilesVersionJson))
+            if (!TryParseEditorFilesVersion(localVersionJson, out string localVersion) ||
+                !TryParseEditorFilesVersion(remoteVersionJson, out string remoteVersion))
+            {
+                return UpdateStatus.Error;
+            }
+
+            return !string.Equals(localVersion, remoteVersion, StringComparison.Ordinal)
+                ? UpdateStatus.Available
+                : UpdateStatus.AlreadyUpToDate;
+        }
+
+        private static Task<UpdateStatus> VerifyEditorFilesAsync(CancellationToken cancellationToken = default)
+        {
+            return VerifyEditorFilesAsync(
+                editorFilesFolder,
+                ct => httpClient.GetStringAsync(EditorFilesVersionUrl, ct),
+                onError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                cancellationToken: cancellationToken);
+        }
+
+        internal static async Task<UpdateStatus> VerifyEditorFilesAsync(
+            string editorFilesDir,
+            Func<CancellationToken, Task<string>> fetchRemoteVersionJsonAsync,
+            Action<string> onError = null,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(fetchRemoteVersionJsonAsync);
+
+            string versionJsonPath = string.IsNullOrEmpty(editorFilesDir)
+                ? null
+                : Path.Combine(editorFilesDir, "version.json");
+            if (string.IsNullOrEmpty(editorFilesDir) || !Directory.Exists(editorFilesDir) || !File.Exists(versionJsonPath))
                 return UpdateStatus.DoesNotExist;
 
             try
             {
-                string localVersionJson = await File.ReadAllTextAsync(editorFilesVersionJson, cancellationToken);
-                string localVersion = JsonConvert.DeserializeObject<IPversion>(localVersionJson).version;
-                string versionInfoURL = "https://raw.githubusercontent.com/igorseabra4/IndustrialPark-EditorFiles/master/version.json";
-                string updatedJson = await httpClient.GetStringAsync(versionInfoURL, cancellationToken);
+                string localVersionJson = await File.ReadAllTextAsync(versionJsonPath, cancellationToken);
+                if (!TryParseEditorFilesVersion(localVersionJson, out _))
+                    return UpdateStatus.Error;
 
-                IPversion updatedVersion = JsonConvert.DeserializeObject<IPversion>(updatedJson);
-                return (localVersion != updatedVersion.version) ? UpdateStatus.Available : UpdateStatus.AlreadyUpToDate;
+                string updatedJson = await fetchRemoteVersionJsonAsync(cancellationToken);
+                return CompareEditorFileVersions(localVersionJson, updatedJson);
             }
             catch (OperationCanceledException)
             {
@@ -300,74 +311,65 @@ namespace IndustrialPark
             catch (Exception ex)
             {
                 if (!cancellationToken.IsCancellationRequested)
-                    MessageBox.Show("Failed to check for update:\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    onError?.Invoke("Failed to check for update:\n" + ex.Message);
                 return UpdateStatus.Error;
             }
-        }
-
-        public static bool DownloadEditorFiles()
-        {
-            return DownloadAndUnzip(
-                "https://github.com/igorseabra4/IndustrialPark-EditorFiles/archive/master.zip",
-                Path.Combine(Program.ResourcesFolder, "IndustrialPark-EditorFiles.zip"),
-                Path.Combine(Program.ResourcesFolder, "IndustrialPark-EditorFiles"),
-                "IndustrialPark-EditorFiles");
         }
 
         public static Task<bool> DownloadEditorFilesAsync(CancellationToken cancellationToken = default)
         {
             return DownloadAndUnzipAsync(
-                "https://github.com/igorseabra4/IndustrialPark-EditorFiles/archive/master.zip",
+                EditorFilesArchiveUrl,
                 Path.Combine(Program.ResourcesFolder, "IndustrialPark-EditorFiles.zip"),
                 Path.Combine(Program.ResourcesFolder, "IndustrialPark-EditorFiles"),
                 "IndustrialPark-EditorFiles",
                 cancellationToken);
         }
 
-        public static bool DownloadAndUnzip(string zipUrl, string destZipPath, string destFolder, string downloadName)
+        public static Task<bool> DownloadAndUnzipAsync(string zipUrl, string destZipPath, string destFolder, string downloadName, CancellationToken cancellationToken = default)
         {
-            try
-            {
-                MessageBox.Show("Will begin download of " + downloadName + " from GitHub to " + destFolder + ". Please wait as this might take a while. Any previously existing files in the folder will be overwritten.");
-
-                using (var webClient = new WebClient())
-                    webClient.DownloadFile(new Uri(zipUrl), destZipPath);
-
-                ZipFile.ExtractToDirectory(destZipPath, destFolder, overwriteFiles: true);
-
-                MessageBox.Show("Downloaded " + downloadName + " from " + zipUrl + " to " + destFolder);
-                return true;
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("Failed to download:\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
-            }
-            finally
-            {
-                if (File.Exists(destZipPath))
-                    File.Delete(destZipPath);
-            }
+            return DownloadAndUnzipCoreAsync(
+                zipUrl,
+                destZipPath,
+                destFolder,
+                downloadName,
+                downloadToFileAsync: async (url, path, ct) =>
+                {
+                    using var response = await httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+                    response.EnsureSuccessStatusCode();
+                    await using var responseStream = await response.Content.ReadAsStreamAsync(ct);
+                    await using var fileStream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+                    await responseStream.CopyToAsync(fileStream, ct);
+                },
+                showMessage: message => MessageBox.Show(message),
+                showError: message => MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                deleteTempFile: null,
+                cancellationToken: cancellationToken);
         }
 
-        public static async Task<bool> DownloadAndUnzipAsync(string zipUrl, string destZipPath, string destFolder, string downloadName, CancellationToken cancellationToken = default)
+        internal static async Task<bool> DownloadAndUnzipCoreAsync(
+            string zipUrl,
+            string destZipPath,
+            string destFolder,
+            string downloadName,
+            Func<string, string, CancellationToken, Task> downloadToFileAsync,
+            Action<string> showMessage = null,
+            Action<string> showError = null,
+            Action<string> deleteTempFile = null,
+            CancellationToken cancellationToken = default)
         {
+            ArgumentNullException.ThrowIfNull(downloadToFileAsync);
+
             try
             {
-                MessageBox.Show("Will begin download of " + downloadName + " from GitHub to " + destFolder + ". Please wait as this might take a while. Any previously existing files in the folder will be overwritten.");
+                showMessage?.Invoke("Will begin download of " + downloadName + " from GitHub to " + destFolder + ". Please wait as this might take a while. Any previously existing files in the folder will be overwritten.");
 
-                using (var response = await httpClient.GetAsync(zipUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
-                {
-                    response.EnsureSuccessStatusCode();
-                    await using var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken);
-                    await using var fileStream = new FileStream(destZipPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
-                    await responseStream.CopyToAsync(fileStream, cancellationToken);
-                }
+                await downloadToFileAsync(zipUrl, destZipPath, cancellationToken);
 
                 await Task.Run(() => ZipFile.ExtractToDirectory(destZipPath, destFolder, overwriteFiles: true), cancellationToken);
 
                 if (!cancellationToken.IsCancellationRequested)
-                    MessageBox.Show("Downloaded " + downloadName + " from " + zipUrl + " to " + destFolder);
+                    showMessage?.Invoke("Downloaded " + downloadName + " from " + zipUrl + " to " + destFolder);
                 return true;
             }
             catch (OperationCanceledException)
@@ -377,13 +379,12 @@ namespace IndustrialPark
             catch (Exception ex)
             {
                 if (!cancellationToken.IsCancellationRequested)
-                    MessageBox.Show("Failed to download:\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    showError?.Invoke("Failed to download:\n" + ex.Message);
                 return false;
             }
             finally
             {
-                if (File.Exists(destZipPath))
-                    File.Delete(destZipPath);
+                TryDeleteFile(destZipPath, deleteTempFile);
             }
         }
     }

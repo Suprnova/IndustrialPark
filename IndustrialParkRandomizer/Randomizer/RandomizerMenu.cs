@@ -12,6 +12,7 @@ namespace IndustrialPark.Randomizer
 {
     public partial class RandomizerMenu : Form
     {
+        private readonly MainFormAsyncLifecycleCoordinator lifecycleCoordinator = new();
         private Randomizer randomizer;
         private string pathToSettings => Path.Combine(MainForm.PathToUserFolder, "randomizer_settings.json");
         private string heavyModManagerPath;
@@ -48,25 +49,43 @@ namespace IndustrialPark.Randomizer
 
         private void RandomizerMenu_Load(object sender, EventArgs e)
         {
-            if (checkForUpdatesOnStartupToolStripMenuItem.Checked && AutomaticUpdater.CheckForUpdates(true) == UpdateStatus.Downloaded)
-            {
-                AutomaticUpdater.CloseForUpdate(this);
-                if (IsDisposed)
-                    return;
-            }
-
             Text = $"Industrial Park Randomizer v{Randomizer.currVersion}";
 
             InternalEditor.SelectFirstProperty(propertyGridSettings.SelectedGridItem);
+
+            if (checkForUpdatesOnStartupToolStripMenuItem.Checked)
+                _ = CheckForUpdatesOnStartupAsync();
+        }
+
+        private System.Threading.Tasks.Task CheckForUpdatesOnStartupAsync()
+        {
+            return lifecycleCoordinator.RunUpdateCheckAsync(
+                async ct =>
+                {
+                    if (await AutomaticUpdater.CheckForUpdatesAsync(true, ct) == UpdateStatus.Downloaded &&
+                        !IsDisposed && !Disposing && !lifecycleCoordinator.IsShutdownRequested)
+                    {
+                        AutomaticUpdater.CloseForUpdate(this);
+                    }
+                },
+                isUiDisposed: () => IsDisposed || Disposing,
+                onError: ex => System.Diagnostics.Debug.WriteLine($"Failed to check for updates on startup: {ex.Message}"));
         }
 
         private void RandomizerMenu_FormClosing(object sender, FormClosingEventArgs e)
         {
+            lifecycleCoordinator.CancelShutdown();
             File.WriteAllText(pathToSettings, JsonConvert.SerializeObject(new Randomizer_JSON_Settings
             {
                 checkForUpdatesOnStartup = checkForUpdatesOnStartupToolStripMenuItem.Checked,
                 heavyModManagerPath = heavyModManagerPath
             }, Formatting.Indented));
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            lifecycleCoordinator.Dispose();
+            base.OnFormClosed(e);
         }
 
         private void setHeavyModManagerPathToolStripMenuItem_Click(object sender, EventArgs e)
@@ -368,9 +387,12 @@ namespace IndustrialPark.Randomizer
             checkForUpdatesOnStartupToolStripMenuItem.Checked = !checkForUpdatesOnStartupToolStripMenuItem.Checked;
         }
 
-        private void CheckForUpdatesNowToolStripMenuItem_Click(object sender, EventArgs e)
+        private async void CheckForUpdatesNowToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            AutomaticUpdater.CheckForUpdatesNow(this);
+            await lifecycleCoordinator.RunUpdateCheckAsync(
+                ct => AutomaticUpdater.CheckForUpdatesNowAsync(this, ct),
+                isUiDisposed: () => IsDisposed || Disposing,
+                onError: ex => MessageBox.Show($"Failed to check for updates: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         private void propertyGridAsset_SelectedGridItemChanged(object sender, SelectedGridItemChangedEventArgs e)
@@ -388,18 +410,27 @@ namespace IndustrialPark.Randomizer
             }
         }
 
-        private void checkForUpdatesOnEditorFilesToolStripMenuItem_Click(object sender, EventArgs e)
+        private async void checkForUpdatesOnEditorFilesToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            var result = AutomaticUpdater.CheckForUpdatesOnEditorFiles(true);
-            switch (result)
-            {
-                case UpdateStatus.AlreadyUpToDate:
-                    MessageBox.Show("Editor files are already up to date.", "Info", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    break;
-                case UpdateStatus.Error:
-                    MessageBox.Show("Failed to download or update editor files.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    break;
-            }
+            await lifecycleCoordinator.RunUpdateCheckAsync(
+                async ct =>
+                {
+                    var result = await AutomaticUpdater.CheckForUpdatesOnEditorFilesAsync(true, ct);
+                    if (IsDisposed || Disposing || lifecycleCoordinator.IsShutdownRequested)
+                        return;
+
+                    switch (result)
+                    {
+                        case UpdateStatus.AlreadyUpToDate:
+                            MessageBox.Show("Editor files are already up to date.", "Info", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            break;
+                        case UpdateStatus.Error:
+                            MessageBox.Show("Failed to download or update editor files.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                            break;
+                    }
+                },
+                isUiDisposed: () => IsDisposed || Disposing,
+                onError: ex => MessageBox.Show($"Failed to download or update editor files: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
         private void toolStripMenuItemHelp_Click(object sender, EventArgs e)

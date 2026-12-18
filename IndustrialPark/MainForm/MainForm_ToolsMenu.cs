@@ -208,46 +208,31 @@ public partial class MainForm
 
     private async void CheckForUpdatesNowToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (isCheckingForUpdates)
-            return;
-
-        isCheckingForUpdates = true;
-        try
-        {
-            await AutomaticUpdater.CheckForUpdatesNowAsync(this, GetShutdownToken());
-        }
-        finally
-        {
-            isCheckingForUpdates = false;
-        }
+        await RunUpdateCheckAsync(
+            ct => AutomaticUpdater.CheckForUpdatesNowAsync(this, ct, lifecycleCoordinator),
+            onError: ex => MessageBox.Show($"Failed to check for updates: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     private async void downloadOrUpdateEditorFilesToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (isCheckingForUpdates)
-            return;
-
-        isCheckingForUpdates = true;
-        try
-        {
-            var result = await AutomaticUpdater.CheckForUpdatesOnEditorFilesAsync(true, GetShutdownToken());
-            if (IsDisposed || Disposing || IsShutdownRequested)
-                return;
-
-            switch (result)
+        await RunUpdateCheckAsync(
+            async ct =>
             {
-                case UpdateStatus.AlreadyUpToDate:
-                    MessageBox.Show("Editor files are already up to date.", "Info", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    break;
-                case UpdateStatus.Error:
-                    MessageBox.Show("Failed to download or update editor files.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    break;
-            }
-        }
-        finally
-        {
-            isCheckingForUpdates = false;
-        }
+                var result = await AutomaticUpdater.CheckForUpdatesOnEditorFilesAsync(true, ct);
+                if (IsDisposed || Disposing || IsShutdownRequested)
+                    return;
+
+                switch (result)
+                {
+                    case UpdateStatus.AlreadyUpToDate:
+                        MessageBox.Show("Editor files are already up to date.", "Info", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        break;
+                    case UpdateStatus.Error:
+                        MessageBox.Show("Failed to download or update editor files.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        break;
+                }
+            },
+            onError: ex => MessageBox.Show($"Failed to download or update editor files: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     private async void downloadVgmstreamToolStripMenuItem_Click(object sender, EventArgs e)
