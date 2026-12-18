@@ -769,34 +769,36 @@ public class AssetRendererAndTextureBatchTests
         Assert.Equal(2, renderContext.CalculatedTransformAdapters.Count);
         Assert.False(assetRenderer.TryGetRenderAdapter(cam.assetID, out _));
 
-        // 2. Setupable render asset (AssetWIRE): PropertyChanged must not run duplicate CalculateTransformation calls,
+        // 2. Setupable render asset (EvilHop WireframeAsset): PropertyChanged must not run duplicate CalculateTransformation calls,
         //    and after removal must neither run Setup nor zombie re-register the adapter.
-        var wire = (AssetWIRE)RuntimeHelpers.GetUninitializedObject(typeof(AssetWIRE));
-        wire.assetID = 0x8102u;
-        wire.assetName = "SUB_WIRE";
-        wire.assetType = AssetType.Wireframe;
+        var wire = new EvilHop.Assets.WireframeAsset
+        {
+            Id = new EvilHop.Common.AssetId(0x8102u),
+            Name = "SUB_WIRE"
+        };
+        var wireHost = AssetHost.FromEvilHop(wire, archive.Game, archive.Platform);
 
         renderContext.CalculatedTransformAdapters.Clear();
         int setupBefore = renderContext.SetupActionCallCount;
 
-        archive.AddNewAssetHost(AssetHost.FromLegacy(wire, archive.Platform), layer);
+        archive.AddNewAssetHost(wireHost, layer);
         Assert.Equal(setupBefore + 1, renderContext.SetupActionCallCount);
         Assert.Single(renderContext.CalculatedTransformAdapters);
-        Assert.True(assetRenderer.TryGetRenderAdapter(wire.assetID, out _));
+        Assert.True(assetRenderer.TryGetRenderAdapter(wireHost.AssetID, out _));
 
         // Single PropertyChanged should run Setup once and CalculateTransformation once (not twice).
-        wire.InvokePropertyChanged(true);
+        wireHost.NotifyAssetChanged(true);
         Assert.Equal(setupBefore + 2, renderContext.SetupActionCallCount);
         Assert.Equal(2, renderContext.CalculatedTransformAdapters.Count);
 
-        archive.RemoveAsset(wire.assetID);
-        Assert.False(assetRenderer.TryGetRenderAdapter(wire.assetID, out _));
+        archive.RemoveAsset(wireHost.AssetID);
+        Assert.False(assetRenderer.TryGetRenderAdapter(wireHost.AssetID, out _));
 
         // Firing PropertyChanged after removal must NOT re-add the removed asset or invoke Setup/CalculateTransformation.
-        wire.InvokePropertyChanged(true);
+        wireHost.NotifyAssetChanged(true);
         Assert.Equal(setupBefore + 2, renderContext.SetupActionCallCount);
         Assert.Equal(2, renderContext.CalculatedTransformAdapters.Count);
-        Assert.False(assetRenderer.TryGetRenderAdapter(wire.assetID, out _));
+        Assert.False(assetRenderer.TryGetRenderAdapter(wireHost.AssetID, out _));
     }
 
     [Fact]

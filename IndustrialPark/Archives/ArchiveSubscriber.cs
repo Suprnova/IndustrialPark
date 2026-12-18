@@ -123,9 +123,6 @@ public class ArchiveSubscriber
                         ? EvilHopHostLookups.ResolveLegacyMarker(target)
                         : null;
                     break;
-                case AssetPICK pick:
-                    pick.RegisterGlobalEntries();
-                    break;
                 case AssetTPIK tpik:
                     tpik.RegisterGlobalEntries();
                     break;

@@ -39,7 +39,6 @@ public static class AssetHostDisplayMetadata
             ReactiveAnimationAsset ranm => FormatItems(ranm.Rows.Count, "animation"),
             SubtitlesAsset subt => FormatItems(subt.Lines.Count, "line"),
             ThrowableTableAsset trwt => $"{trwt.Rows.Count} entries",
-            // Legacy AssetVILP inherits Asset.AssetInfo => "".
             VillainPropertiesAsset => string.Empty,
 
             // Wave 1 opted-in EvilHop types with legacy AssetInfo overrides:

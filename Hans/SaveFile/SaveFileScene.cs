@@ -213,8 +213,7 @@ public static partial class SaveFileScene
             baseFlags = legacyBase.BaseFlags;
             stateIsPersistent = legacyBase.StateIsPersistent;
             isPersistent = stateIsPersistent ||
-                legacyBase is AssetDYNA { Type: DynamicKind.Teleport or DynamicKind.Taxi or DynamicKind.Flythrough } ||
-                legacyBase is DynaGObjectTaskBox { Persistent: true };
+                legacyBase is AssetDYNA { Type: DynamicKind.Teleport or DynamicKind.Taxi or DynamicKind.Flythrough };
             return true;
         }
 

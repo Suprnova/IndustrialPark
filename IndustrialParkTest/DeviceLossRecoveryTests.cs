@@ -323,27 +323,28 @@ public class DeviceLossRecoveryTests
     }
 
     [Fact]
-    public void SplnRenderAdapter_ReleaseGpuResources_HandlesNullAndNonNullVertexBuffersIdempotently()
+    public void EvilHopSplnRenderAdapter_ReleaseGpuResources_HandlesNullAndNonNullVertexBuffersIdempotently()
     {
-        var spln = (AssetSPLN)RuntimeHelpers.GetUninitializedObject(typeof(AssetSPLN));
-        spln.assetID = 0x3001u;
+        const uint assetId = 0x3001u;
+        var spln = new EvilHop.Assets.SplineAsset { Id = new EvilHop.Common.AssetId(assetId), Name = "TEST_SPLN" };
+        var host = AssetHost.FromEvilHop(spln, GameVersion.BFBB, Platform.GameCube);
         using var registry = new GpuResourceRegistry();
-        var adapter = new SplnRenderAdapter(spln, registry);
+        var adapter = new EvilHopSplnRenderAdapter(host, spln, registry);
 
         // Releasing before any buffer is allocated must not throw.
         adapter.ReleaseGpuResources();
 
         var fakeBuffer = new FakeBuffer(101);
-        registry.SetVertexBuffer(spln.assetID, fakeBuffer, vertexCount: 4);
+        registry.SetVertexBuffer(assetId, fakeBuffer, vertexCount: 4);
 
-        Assert.True(registry.TryGetVertexBuffer(spln.assetID, out var stored, out int count));
+        Assert.True(registry.TryGetVertexBuffer(assetId, out var stored, out int count));
         Assert.Same(fakeBuffer, stored);
         Assert.Equal(4, count);
         Assert.False(fakeBuffer.IsDisposed);
 
         adapter.ReleaseGpuResources();
         Assert.True(fakeBuffer.IsDisposed);
-        Assert.False(registry.TryGetVertexBuffer(spln.assetID, out _, out _));
+        Assert.False(registry.TryGetVertexBuffer(assetId, out _, out _));
 
         // Second release is idempotent and registry remains usable.
         adapter.ReleaseGpuResources();
@@ -351,27 +352,28 @@ public class DeviceLossRecoveryTests
     }
 
     [Fact]
-    public void WireRenderAdapter_ReleaseGpuResources_HandlesNullAndNonNullVertexBuffersIdempotently()
+    public void EvilHopWireRenderAdapter_ReleaseGpuResources_HandlesNullAndNonNullVertexBuffersIdempotently()
     {
-        var wire = (AssetWIRE)RuntimeHelpers.GetUninitializedObject(typeof(AssetWIRE));
-        wire.assetID = 0x3002u;
+        const uint assetId = 0x3002u;
+        var wire = new EvilHop.Assets.WireframeAsset { Id = new EvilHop.Common.AssetId(assetId), Name = "TEST_WIRE" };
+        var host = AssetHost.FromEvilHop(wire, GameVersion.BFBB, Platform.GameCube);
         using var registry = new GpuResourceRegistry();
-        var adapter = new WireRenderAdapter(wire, registry);
+        var adapter = new EvilHopWireRenderAdapter(host, wire, registry);
 
         // Releasing before any buffer is allocated must not throw.
         adapter.ReleaseGpuResources();
 
         var fakeBuffer = new FakeBuffer(102);
-        registry.SetVertexBuffer(wire.assetID, fakeBuffer, vertexCount: 6);
+        registry.SetVertexBuffer(assetId, fakeBuffer, vertexCount: 6);
 
-        Assert.True(registry.TryGetVertexBuffer(wire.assetID, out var stored, out int count));
+        Assert.True(registry.TryGetVertexBuffer(assetId, out var stored, out int count));
         Assert.Same(fakeBuffer, stored);
         Assert.Equal(6, count);
         Assert.False(fakeBuffer.IsDisposed);
 
         adapter.ReleaseGpuResources();
         Assert.True(fakeBuffer.IsDisposed);
-        Assert.False(registry.TryGetVertexBuffer(wire.assetID, out _, out _));
+        Assert.False(registry.TryGetVertexBuffer(assetId, out _, out _));
 
         // Second release is idempotent and registry remains usable.
         adapter.ReleaseGpuResources();
@@ -420,27 +422,22 @@ public class DeviceLossRecoveryTests
     {
         using var registry = new GpuResourceRegistry();
 
-        var ngms = (AssetNGMS)RuntimeHelpers.GetUninitializedObject(typeof(AssetNGMS));
-        ngms.assetID = 0x4001u;
-        var dtrk = (AssetDTRK)RuntimeHelpers.GetUninitializedObject(typeof(AssetDTRK));
-        dtrk.assetID = 0x4002u;
-        var grsm = (AssetGRSM)RuntimeHelpers.GetUninitializedObject(typeof(AssetGRSM));
-        grsm.assetID = 0x4003u;
-        var wire = (AssetWIRE)RuntimeHelpers.GetUninitializedObject(typeof(AssetWIRE));
-        wire.assetID = 0x4004u;
-        var spln = (AssetSPLN)RuntimeHelpers.GetUninitializedObject(typeof(AssetSPLN));
-        spln.assetID = 0x4005u;
+        var ngms = new EvilHop.Assets.NavigationMeshAsset { Id = new EvilHop.Common.AssetId(0x4001u), Name = "TEST_NGMS" };
+        var dtrk = new EvilHop.Assets.DashTrackAsset { Id = new EvilHop.Common.AssetId(0x4002u), Name = "TEST_DTRK" };
+        var grsm = new EvilHop.Assets.GrassMeshAsset { Id = new EvilHop.Common.AssetId(0x4003u), Name = "TEST_GRSM" };
+        var wire = new EvilHop.Assets.WireframeAsset { Id = new EvilHop.Common.AssetId(0x4004u), Name = "TEST_WIRE" };
+        var spln = new EvilHop.Assets.SplineAsset { Id = new EvilHop.Common.AssetId(0x4005u), Name = "TEST_SPLN" };
         var jsp = (AssetJSP)RuntimeHelpers.GetUninitializedObject(typeof(AssetJSP));
         jsp.assetID = 0x4006u;
         var modl = (AssetMODL)RuntimeHelpers.GetUninitializedObject(typeof(AssetMODL));
         modl.assetID = 0x4007u;
         var uift = (AssetUIFT)RuntimeHelpers.GetUninitializedObject(typeof(AssetUIFT));
 
-        var ngmsAdapter = new NgmsRenderAdapter(ngms, registry);
-        var dtrkAdapter = new DtrkRenderAdapter(dtrk, registry);
-        var grsmAdapter = new GrsmRenderAdapter(grsm, registry);
-        var wireAdapter = new WireRenderAdapter(wire, registry);
-        var splnAdapter = new SplnRenderAdapter(spln, registry);
+        var ngmsAdapter = new EvilHopNgmsRenderAdapter(AssetHost.FromEvilHop(ngms, GameVersion.Incredibles, Platform.GameCube), ngms, registry);
+        var dtrkAdapter = new EvilHopDtrkRenderAdapter(AssetHost.FromEvilHop(dtrk, GameVersion.Incredibles, Platform.GameCube), dtrk, registry);
+        var grsmAdapter = new EvilHopGrsmRenderAdapter(AssetHost.FromEvilHop(grsm, GameVersion.BFBB, Platform.GameCube), grsm, registry);
+        var wireAdapter = new EvilHopWireRenderAdapter(AssetHost.FromEvilHop(wire, GameVersion.BFBB, Platform.GameCube), wire, registry);
+        var splnAdapter = new EvilHopSplnRenderAdapter(AssetHost.FromEvilHop(spln, GameVersion.BFBB, Platform.GameCube), spln, registry);
         var jspAdapter = new JspRenderAdapter(jsp, registry);
         var modlAdapter = new ModlModelResourceAdapter(modl, registry);
 

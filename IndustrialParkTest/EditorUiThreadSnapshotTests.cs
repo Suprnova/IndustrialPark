@@ -76,24 +76,6 @@ public sealed class EditorUiThreadSnapshotTests
         return new AssetRWTX(name, rwBytes);
     }
 
-    private static AssetWIRE CreateEmptyLegacyWire(uint assetId = 0x89000001u, string name = "SNAP_LEGACY_WIRE")
-    {
-        var record = new AssetRecord
-        {
-            AssetID = assetId,
-            AssetKind = new AssetKind(AssetType.Wireframe),
-            Flags = AssetFlags.SourceFile,
-            AssetName = name,
-            Data = new byte[20],
-            Game = GameVersion.BFBB,
-            Platform = Platform.GameCube,
-            FileSize = 20
-        };
-        var asset = AssetService.ConvertRecordToAsset(record, testBuild: false, out var error);
-        Assert.Equal(ErrorReason.NoError, error.reason);
-        return Assert.IsType<AssetWIRE>(asset);
-    }
-
     private static AssetCSN CreateSyntheticCutsceneWithDataAndTimeChunk(
         uint topEntryId,
         byte[] topEntryBytes,
@@ -470,42 +452,6 @@ public sealed class EditorUiThreadSnapshotTests
     #endregion
 
     #region 3. Wireframe OBJ Export Snapshot
-
-    [Fact]
-    public void WireframeObjCodec_CaptureExportSnapshot_IsolatesLegacyAssetWireFromMutation()
-    {
-        var legacyWire = CreateEmptyLegacyWire();
-        legacyWire.Points =
-        [
-            new WireVector(1f, 2f, 3f),
-            new WireVector(4f, 5f, 6f)
-        ];
-        legacyWire.Lines = [new Line(0, 1)];
-        var legacyHost = AssetHost.FromLegacy(legacyWire, Platform.GameCube);
-
-        WireframeExportSnapshot snapshot = WireframeObjCodec.CaptureExportSnapshot(legacyHost);
-        Assert.NotNull(snapshot);
-
-        // Mutate live legacy AssetWIRE in-place and replace arrays after capture
-        legacyWire.Points[0] = new WireVector(99f, 99f, 99f);
-        legacyWire.Points = Array.Empty<WireVector>();
-        legacyWire.Lines = Array.Empty<Line>();
-
-        string tempPath = Path.Combine(Path.GetTempPath(), $"ip_wire_legacy_snap_{Guid.NewGuid():N}.obj");
-        try
-        {
-            WireframeObjCodec.ExportToFile(snapshot, tempPath, TestContext.Current.CancellationToken);
-            ParsedWireframeObj parsed = WireframeObjCodec.ParseFromFile(tempPath);
-
-            Assert.Equal([new NumVector3(1f, 2f, 3f), new NumVector3(4f, 5f, 6f)], parsed.Vertices);
-            Assert.Equal([new WireframeEdge(0, 1)], parsed.Edges);
-        }
-        finally
-        {
-            if (File.Exists(tempPath))
-                File.Delete(tempPath);
-        }
-    }
 
     [Fact]
     public void WireframeObjCodec_CaptureExportSnapshot_IsolatesEvilHopWireframeAssetFromMutation()

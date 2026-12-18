@@ -379,8 +379,6 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
     [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(false, false)]
     public void CutscenePasses_Kf01_B302_B303_CopyAndRemapLinksAcrossAllBackendCombinations(bool sourceEvil, bool targetEvil)
     {
         uint destTargetId = BKDRHash.Calculate("PROGRESSION_TARGET");
@@ -820,19 +818,38 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         return [];
     }
 
-    private static AssetCSNM CreateCsnm(string name, GameVersion game, params LegacyLink[] links)
+    private static AssetGeneric CreateCsnm(string name, GameVersion game, params LegacyLink[] links)
     {
+        var evilCsnm = new CutsceneManagerAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+            Name = name
+        };
+        foreach (var l in links)
+        {
+            evilCsnm.Links.Add(new EvilLink
+            {
+                SourceEvent = (short)l.EventReceiveID,
+                DestinationEvent = (short)l.EventSendID,
+                DestinationAssetId = new EvilHop.Common.AssetId((uint)l.TargetAsset),
+                Params = ImmutableArray.Create<EvilHop.Assets.Parameter>(
+                    new EvilHop.Assets.IntParameter((int)(uint)l.Parameter1),
+                    new EvilHop.Assets.IntParameter((int)(uint)l.Parameter2),
+                    new EvilHop.Assets.IntParameter((int)(uint)l.Parameter3),
+                    new EvilHop.Assets.IntParameter((int)(uint)l.Parameter4)),
+                ParamWidgetAssetId = new EvilHop.Common.AssetId((uint)l.ArgumentAsset),
+                CheckAssetId = new EvilHop.Common.AssetId((uint)l.SourceCheckAsset)
+            });
+        }
+        var data = AssetCodec.Write(evilCsnm, Serializer.Create(game, Platform.GameCube).Profile);
         var record = new AssetRecord(
             name,
             new AssetKind(AssetType.CutsceneManager),
             AssetFlags.None,
-            new byte[256],
-            GameVersion.BFBB,
+            data,
+            game,
             Platform.GameCube);
-        var csnm = Assert.IsType<AssetCSNM>(AssetService.ConvertRecordToAsset(record, testBuild: false, out var error));
-        Assert.Equal(ErrorReason.NoError, error.reason);
-        csnm.SetGame(game);
-        csnm.Links = links;
+        var csnm = Assert.IsType<AssetGeneric>(AssetService.ConvertRecordToAsset(record, testBuild: false, out _));
         return csnm;
     }
 

@@ -18,24 +18,6 @@ namespace IndustrialParkTest;
 
 public sealed class AssetEditorCodecsAndCoordinatorTests
 {
-    private static AssetWIRE CreateEmptyLegacyWire(uint assetId = 0x81000001u, string name = "LEGACY_WIRE")
-    {
-        var record = new AssetRecord
-        {
-            AssetID = assetId,
-            AssetKind = new AssetKind(AssetType.Wireframe),
-            Flags = AssetFlags.SourceFile,
-            AssetName = name,
-            Data = new byte[20],
-            Game = GameVersion.BFBB,
-            Platform = Platform.GameCube,
-            FileSize = 20
-        };
-        var asset = AssetService.ConvertRecordToAsset(record, testBuild: false, out var error);
-        Assert.Equal(ErrorReason.NoError, error.reason);
-        return Assert.IsType<AssetWIRE>(asset);
-    }
-
     #region WireframeObjCodec
 
     [Fact]
@@ -136,7 +118,7 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
     }
 
     [Fact]
-    public void WireframeObjCodec_ExportAndImportFiles_SupportEvilHopAndLegacyWireHosts()
+    public void WireframeObjCodec_ExportAndImportFiles_SupportEvilHopWireHosts()
     {
         var evilWire = new WireframeAsset { Id = new AssetId(0x81000010u), Name = "EVIL_WIRE" };
         evilWire.Vertices.Add(new NumVector3(1f, 2f, 3f));
@@ -146,42 +128,22 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         evilWire.Lines.Add(new WireframeAsset.Line(1, 2));
         var evilHost = AssetHost.FromEvilHop(evilWire, GameVersion.BFBB, Platform.GameCube);
 
-        var legacyWire = CreateEmptyLegacyWire();
-        var legacyHost = AssetHost.FromLegacy(legacyWire, Platform.GameCube);
-
         string tempPath = Path.Combine(Path.GetTempPath(), $"wire_codec_{Guid.NewGuid():N}.obj");
         try
         {
             WireframeObjCodec.ExportToFile(evilHost, tempPath);
 
-            // Import into legacy AssetWIRE
-            WireframeObjCodec.ImportFromFile(legacyHost, tempPath);
-            Assert.Equal(3, legacyWire.Points.Length);
-            Assert.Equal(2, legacyWire.Lines.Length);
-            Assert.Equal(7f, (float)legacyWire.Points[2].X);
-            Assert.Equal((ushort)1, legacyWire.Lines[1].Vertex0);
-            Assert.Equal((ushort)2, legacyWire.Lines[1].Vertex1);
+            var roundTripEvil = new WireframeAsset { Id = new AssetId(0x81000011u), Name = "EVIL_WIRE_RT" };
+            var roundTripHost = AssetHost.FromEvilHop(roundTripEvil, GameVersion.BFBB, Platform.GameCube);
+            WireframeObjCodec.ImportFromFile(roundTripHost, tempPath);
 
-            // Export from legacy AssetWIRE and import into fresh EvilHop WireframeAsset
-            string tempLegacyPath = Path.Combine(Path.GetTempPath(), $"wire_codec_legacy_{Guid.NewGuid():N}.obj");
-            try
-            {
-                WireframeObjCodec.ExportToFile(legacyHost, tempLegacyPath);
-                var roundTripEvil = new WireframeAsset { Id = new AssetId(0x81000011u), Name = "EVIL_WIRE_RT" };
-                var roundTripHost = AssetHost.FromEvilHop(roundTripEvil, GameVersion.BFBB, Platform.GameCube);
-                WireframeObjCodec.ImportFromFile(roundTripHost, tempLegacyPath);
-
-                Assert.Equal(3, roundTripEvil.Vertices.Count);
-                Assert.Equal(new NumVector3(7f, 8f, 9f), roundTripEvil.Vertices[2]);
-                Assert.Equal(2, roundTripEvil.Lines.Count);
-                Assert.Equal((ushort)0, roundTripEvil.Lines[0].Start);
-                Assert.Equal((ushort)1, roundTripEvil.Lines[0].End);
-            }
-            finally
-            {
-                if (File.Exists(tempLegacyPath))
-                    File.Delete(tempLegacyPath);
-            }
+            Assert.Equal(3, roundTripEvil.Vertices.Count);
+            Assert.Equal(new NumVector3(7f, 8f, 9f), roundTripEvil.Vertices[2]);
+            Assert.Equal(2, roundTripEvil.Lines.Count);
+            Assert.Equal((ushort)0, roundTripEvil.Lines[0].Start);
+            Assert.Equal((ushort)1, roundTripEvil.Lines[0].End);
+            Assert.Equal((ushort)1, roundTripEvil.Lines[1].Start);
+            Assert.Equal((ushort)2, roundTripEvil.Lines[1].End);
         }
         finally
         {
@@ -379,7 +341,6 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         // Legacy hosts
         var legacyCamHost = AssetHost.FromLegacy(new AssetCAM("L_CAM", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
         var legacyScrpHost = AssetHost.FromLegacy(new AssetSCRP("L_SCRP"), Platform.GameCube);
-        var legacyWireHost = AssetHost.FromLegacy(CreateEmptyLegacyWire(), Platform.GameCube);
         var legacyFogHost = AssetHost.FromLegacy(new AssetFOG("L_FOG"), Platform.GameCube);
         var legacyGrupHost = AssetHost.FromLegacy(new AssetGRUP("L_GRUP"), Platform.GameCube);
         var legacySimpHost = AssetHost.FromLegacy(new AssetSIMP("L_SIMP", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
@@ -387,7 +348,6 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
 
         Assert.True(AssetEditorActionCoordinator.CanSetupCam(legacyCamHost));
         Assert.True(AssetEditorActionCoordinator.CanSetupScrp(legacyScrpHost));
-        Assert.True(AssetEditorActionCoordinator.CanSetupWire(legacyWireHost));
         Assert.True(AssetEditorActionCoordinator.CanSetupFog(legacyFogHost));
         Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(legacyGrupHost));
         Assert.True(AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(legacySimpHost));
@@ -397,12 +357,14 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
 
         // EvilHop hosts & exclusions
         var evilCamHost = AssetHost.FromEvilHop(new StaticCameraAsset { Id = new AssetId(1u), Name = "E_CAM" }, GameVersion.BFBB, Platform.GameCube);
+        var evilWireHost = AssetHost.FromEvilHop(new WireframeAsset { Id = new AssetId(6u), Name = "E_WIRE" }, GameVersion.BFBB, Platform.GameCube);
         var evilVolHost = AssetHost.FromEvilHop(new VolumeAsset { Id = new AssetId(2u), Name = "E_VOL" }, GameVersion.BFBB, Platform.GameCube);
         var evilPlayerHost = AssetHost.FromEvilHop(new PlayerAsset { Id = new AssetId(3u), Name = "E_PLYR" }, GameVersion.BFBB, Platform.GameCube);
         var evilPickupHost = AssetHost.FromEvilHop(new PickupAsset { Id = new AssetId(4u), Name = "E_PKUP" }, GameVersion.BFBB, Platform.GameCube);
         var evilSimpHost = AssetHost.FromEvilHop(new SimpleObjectAsset { Id = new AssetId(5u), Name = "E_SIMP" }, GameVersion.BFBB, Platform.GameCube);
 
         Assert.True(AssetEditorActionCoordinator.CanSetupCam(evilCamHost));
+        Assert.True(AssetEditorActionCoordinator.CanSetupWire(evilWireHost));
         Assert.False(AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(evilCamHost));
         Assert.False(AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(evilVolHost));
         Assert.False(AssetEditorActionCoordinator.CanSetupBakeScaleRot(evilPlayerHost));

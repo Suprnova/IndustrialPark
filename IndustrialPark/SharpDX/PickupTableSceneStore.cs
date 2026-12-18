@@ -20,17 +20,12 @@ internal sealed class PickupTableSceneStore : IPickupTableLookup
     public int PickupTableVersion => Volatile.Read(ref pickupTableVersion);
 
     /// <summary>
-    /// Legacy mutable backing dictionary exposed for <see cref="AssetPICK.pickEntries"/> compatibility.
+    /// Mutable backing dictionary for pickup table entries.
     /// Direct writes to this dictionary bypass <see cref="PickupTableVersion"/> and the lock-free read snapshot;
     /// callers should prefer <see cref="SetPickEntry"/>, <see cref="RegisterPickEntries(IEnumerable{PickupTableEntry}, bool)"/>,
     /// or <see cref="ClearPickEntries"/>.
     /// </summary>
     public Dictionary<uint, uint> PickEntriesBacking => pickEntries;
-
-    public void RegisterPickEntries(IEnumerable<EntryPICK> entries, bool clearExisting = true) =>
-        RegisterPickEntries(
-            entries?.Select(e => new PickupTableEntry(e.PickupHash, e.Model)),
-            clearExisting);
 
     public void RegisterPickEntries(IEnumerable<PickupTableEntry> entries, bool clearExisting = true)
     {
@@ -49,11 +44,6 @@ internal sealed class PickupTableSceneStore : IPickupTableLookup
         }
     }
 
-    public void RegisterPickEntries(object source, IEnumerable<EntryPICK> entries) =>
-        RegisterPickEntries(
-            source,
-            entries?.Select(e => new PickupTableEntry(e.PickupHash, e.Model)));
-
     public void RegisterPickEntries(object source, IEnumerable<PickupTableEntry> entries)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -67,9 +57,6 @@ internal sealed class PickupTableSceneStore : IPickupTableLookup
             RebuildPickEntriesLocked();
         }
     }
-
-    public void UnregisterPickEntries(IEnumerable<EntryPICK> entries) =>
-        UnregisterPickEntries(entries?.Select(e => new PickupTableEntry(e.PickupHash, e.Model)));
 
     public void UnregisterPickEntries(IEnumerable<PickupTableEntry> entries)
     {

@@ -526,12 +526,10 @@ public sealed class RendererSubscriptionAndGpuSetupTests
     }
 
     [Fact]
-    public void SetupableAdapters_AllSixTargetAdaptersImplementISetupableAdapter()
+    public void SetupableAdapters_AllFourTargetAdaptersImplementISetupableAdapter()
     {
         Assert.True(typeof(ISetupableAdapter).IsAssignableFrom(typeof(ModlModelResourceAdapter)));
         Assert.True(typeof(ISetupableAdapter).IsAssignableFrom(typeof(JspRenderAdapter)));
-        Assert.True(typeof(ISetupableAdapter).IsAssignableFrom(typeof(WireRenderAdapter)));
-        Assert.True(typeof(ISetupableAdapter).IsAssignableFrom(typeof(SplnRenderAdapter)));
         Assert.True(typeof(ISetupableAdapter).IsAssignableFrom(typeof(EvilHopWireRenderAdapter)));
         Assert.True(typeof(ISetupableAdapter).IsAssignableFrom(typeof(EvilHopSplnRenderAdapter)));
     }
@@ -595,42 +593,30 @@ public sealed class RendererSubscriptionAndGpuSetupTests
 
             var modl = Uninitialized<AssetMODL>(0xDD000001u);
             var jsp = Uninitialized<AssetJSP>(0xDD000002u);
-            var wire = Uninitialized<AssetWIRE>(0xDD000003u);
-            var spln = Uninitialized<AssetSPLN>(0xDD000004u);
 
             archive.AddNewAssetHost(AssetHost.FromLegacy(modl, Platform.GameCube), 0);
             archive.AddNewAssetHost(AssetHost.FromLegacy(jsp, Platform.GameCube), 0);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(wire, Platform.GameCube), 0);
-            archive.AddNewAssetHost(AssetHost.FromLegacy(spln, Platform.GameCube), 0);
 
             Assert.Equal(0, factory.CreateSetupActionHostCalls);
             Assert.Equal(0, factory.CreateSetupActionAssetCalls);
-            Assert.Equal(4, renderContext.SetupActions.Count);
+            Assert.Equal(2, renderContext.SetupActions.Count);
 
             Assert.True(renderer.TryGetModelAdapter(modl.assetID, out var registeredModl));
             Assert.True(renderer.TryGetRenderAdapter(jsp.assetID, out var registeredJsp));
-            Assert.True(renderer.TryGetRenderAdapter(wire.assetID, out var registeredWire));
-            Assert.True(renderer.TryGetRenderAdapter(spln.assetID, out var registeredSpln));
 
             Assert.Same(registeredModl, renderContext.SetupActions[0].Target);
             Assert.Same(registeredJsp, renderContext.SetupActions[1].Target);
-            Assert.Same(registeredWire, renderContext.SetupActions[2].Target);
-            Assert.Same(registeredSpln, renderContext.SetupActions[3].Target);
 
             // SetupAssetById must reuse the already-registered adapters with zero CreateSetupAction calls.
             renderContext.SetupActions.Clear();
             renderer.SetupAssetById(modl);
             renderer.SetupAssetById(jsp);
-            renderer.SetupAssetById(wire);
-            renderer.SetupAssetById(spln);
 
             Assert.Equal(0, factory.CreateSetupActionHostCalls);
             Assert.Equal(0, factory.CreateSetupActionAssetCalls);
-            Assert.Equal(4, renderContext.SetupActions.Count);
+            Assert.Equal(2, renderContext.SetupActions.Count);
             Assert.Same(registeredModl, renderContext.SetupActions[0].Target);
             Assert.Same(registeredJsp, renderContext.SetupActions[1].Target);
-            Assert.Same(registeredWire, renderContext.SetupActions[2].Target);
-            Assert.Same(registeredSpln, renderContext.SetupActions[3].Target);
         }
         finally
         {
@@ -921,16 +907,8 @@ public sealed class RendererSubscriptionAndGpuSetupTests
 
         static (IAssetRenderAdapter First, IAssetRenderAdapter Second)[] CreateAdapterPairs(AssetRenderer assetRenderer)
         {
-            uint wireId = baseId + 1;
-            uint splnId = baseId + 2;
             uint evilWireId = baseId + 3;
             uint evilSplnId = baseId + 4;
-
-            var wire1 = Uninitialized<AssetWIRE>(wireId, GameVersion.BFBB, "wire_1");
-            var wire2 = Uninitialized<AssetWIRE>(wireId, GameVersion.BFBB, "wire_2");
-
-            var spln1 = Uninitialized<AssetSPLN>(splnId, GameVersion.BFBB, "spln_1");
-            var spln2 = Uninitialized<AssetSPLN>(splnId, GameVersion.BFBB, "spln_2");
 
             var evilWireAsset1 = new WireframeAsset { Id = new AssetId(evilWireId), Name = "evil_wire_1" };
             var evilWireAsset2 = new WireframeAsset { Id = new AssetId(evilWireId), Name = "evil_wire_2" };
@@ -940,8 +918,6 @@ public sealed class RendererSubscriptionAndGpuSetupTests
 
             return
             [
-                (new WireRenderAdapter(wire1, assetRenderer.GpuResources), new WireRenderAdapter(wire2, assetRenderer.GpuResources)),
-                (new SplnRenderAdapter(spln1, assetRenderer.GpuResources), new SplnRenderAdapter(spln2, assetRenderer.GpuResources)),
                 (new EvilHopWireRenderAdapter(AssetHost.FromEvilHop(evilWireAsset1, GameVersion.Incredibles, Platform.GameCube), evilWireAsset1, assetRenderer.GpuResources),
                  new EvilHopWireRenderAdapter(AssetHost.FromEvilHop(evilWireAsset2, GameVersion.Incredibles, Platform.GameCube), evilWireAsset2, assetRenderer.GpuResources)),
                 (new EvilHopSplnRenderAdapter(AssetHost.FromEvilHop(evilSplnAsset1, GameVersion.Incredibles, Platform.GameCube), evilSplnAsset1, assetRenderer.GpuResources),
@@ -991,9 +967,6 @@ public sealed class RendererSubscriptionAndGpuSetupTests
 
         static (IAssetRenderAdapter First, IAssetRenderAdapter Second)[] CreateAdapterPairs(AssetRenderer assetRenderer)
         {
-            uint ngmsId = baseId + 1;
-            uint grsmId = baseId + 2;
-            uint dtrkId = baseId + 3;
             uint evilNgmsId = baseId + 4;
             uint evilGrsmId = baseId + 5;
             uint evilDtrkId = baseId + 6;
@@ -1009,12 +982,6 @@ public sealed class RendererSubscriptionAndGpuSetupTests
 
             return
             [
-                (new NgmsRenderAdapter(Uninitialized<AssetNGMS>(ngmsId), assetRenderer.GpuResources),
-                 new NgmsRenderAdapter(Uninitialized<AssetNGMS>(ngmsId), assetRenderer.GpuResources)),
-                (new GrsmRenderAdapter(Uninitialized<AssetGRSM>(grsmId), assetRenderer.GpuResources),
-                 new GrsmRenderAdapter(Uninitialized<AssetGRSM>(grsmId), assetRenderer.GpuResources)),
-                (new DtrkRenderAdapter(Uninitialized<AssetDTRK>(dtrkId), assetRenderer.GpuResources),
-                 new DtrkRenderAdapter(Uninitialized<AssetDTRK>(dtrkId), assetRenderer.GpuResources)),
                 (new EvilHopNgmsRenderAdapter(AssetHost.FromEvilHop(evilNgms1, GameVersion.Incredibles, Platform.GameCube), evilNgms1, assetRenderer.GpuResources),
                  new EvilHopNgmsRenderAdapter(AssetHost.FromEvilHop(evilNgms2, GameVersion.Incredibles, Platform.GameCube), evilNgms2, assetRenderer.GpuResources)),
                 (new EvilHopGrsmRenderAdapter(AssetHost.FromEvilHop(evilGrsm1, GameVersion.Incredibles, Platform.GameCube), evilGrsm1, assetRenderer.GpuResources),
@@ -1135,8 +1102,8 @@ public sealed class RendererSubscriptionAndGpuSetupTests
         const uint wireId = 0xDD500001u;
         const uint modlId = 0xDD500002u;
 
-        var wire1 = Uninitialized<AssetWIRE>(wireId, GameVersion.BFBB, "active_wire");
-        var wire2 = Uninitialized<AssetWIRE>(wireId, GameVersion.BFBB, "failing_wire");
+        var wire1 = new WireframeAsset { Id = new AssetId(wireId), Name = "active_wire" };
+        var wire2 = new WireframeAsset { Id = new AssetId(wireId), Name = "failing_wire" };
         var modl1 = Uninitialized<AssetMODL>(modlId, GameVersion.Incredibles, "active_modl.dff");
         var modl2 = Uninitialized<AssetMODL>(modlId, GameVersion.Incredibles, "active_modl.dff");
 
@@ -1157,7 +1124,7 @@ public sealed class RendererSubscriptionAndGpuSetupTests
             var activeModel = CreateUninitializedModelFile();
 
             renderer.GpuResources.SetVertexBuffer(wireId, activeBuffer, 4);
-            archive1.AddNewAssetHost(AssetHost.FromLegacy(wire1, Platform.GameCube), 0);
+            archive1.AddNewAssetHost(AssetHost.FromEvilHop(wire1, GameVersion.Incredibles, Platform.GameCube), 0);
 
             renderer.GpuResources.SetModel(modlId, activeModel);
             archive1.AddNewAssetHost(AssetHost.FromLegacy(modl1, Platform.GameCube), 0);
@@ -1167,7 +1134,7 @@ public sealed class RendererSubscriptionAndGpuSetupTests
 
             // Simulate failing GPU setup when loading replacement hosts with the same AssetIDs.
             failNextSetup = true;
-            archive2.AddNewAssetHost(AssetHost.FromLegacy(wire2, Platform.GameCube), 0);
+            archive2.AddNewAssetHost(AssetHost.FromEvilHop(wire2, GameVersion.Incredibles, Platform.GameCube), 0);
             archive2.AddNewAssetHost(AssetHost.FromLegacy(modl2, Platform.GameCube), 0);
 
             // Active render adapter, model adapter, alias, and GPU resources must all remain intact.

@@ -174,79 +174,79 @@ public class ViewportPickingDispatcherTests
     }
 
     [Fact]
-    public void TryGetClickedHost_DoesNotSkipLegacyNonPositionableAssets_AssetWIRE_And_AssetSPLN()
+    public void TryGetClickedHost_DoesNotSkipLegacyNonPositionableAssets_AssetFOG_And_AssetGRUP()
     {
-        var wire = (AssetWIRE)RuntimeHelpers.GetUninitializedObject(typeof(AssetWIRE));
-        wire.assetID = 0x20000001u;
-        wire.assetType = AssetType.Wireframe;
-        wire.assetName = "TEST_WIRE";
-        var spln = (AssetSPLN)RuntimeHelpers.GetUninitializedObject(typeof(AssetSPLN));
-        spln.assetID = 0x20000002u;
-        spln.assetType = AssetType.Spline;
-        spln.assetName = "TEST_SPLN";
+        var fog = (AssetFOG)RuntimeHelpers.GetUninitializedObject(typeof(AssetFOG));
+        fog.assetID = 0x20000001u;
+        fog.assetType = AssetType.Fog;
+        fog.assetName = "TEST_FOG";
+        var grup = (AssetGRUP)RuntimeHelpers.GetUninitializedObject(typeof(AssetGRUP));
+        grup.assetID = 0x20000002u;
+        grup.assetType = AssetType.Group;
+        grup.assetName = "TEST_GRUP";
 
-        Assert.False(wire is IPositionableAsset);
-        Assert.False(spln is IPositionableAsset);
+        Assert.False(fog is IPositionableAsset);
+        Assert.False(grup is IPositionableAsset);
 
-        AssetHost wireHost = AssetHost.FromLegacy(wire, Platform.GameCube);
-        AssetHost splnHost = AssetHost.FromLegacy(spln, Platform.GameCube);
+        AssetHost fogHost = AssetHost.FromLegacy(fog, Platform.GameCube);
+        AssetHost grupHost = AssetHost.FromLegacy(grup, Platform.GameCube);
 
         var distances = new Dictionary<uint, float?>
         {
-            [wire.assetID] = 8.0f,
-            [spln.assetID] = 3.5f
+            [fog.assetID] = 8.0f,
+            [grup.assetID] = 3.5f
         };
         var factory = new StubPickAdapterFactory(host =>
             new StubTargetPickAdapter(host.AssetID, host.LegacyAsset, distances[host.AssetID]));
         var assetRenderer = new AssetRenderer(new HeadlessRenderContext(), findWhoTargets: null, adapterFactory: factory);
-        assetRenderer.AddHostToRenderable(wireHost);
-        assetRenderer.AddHostToRenderable(splnHost);
+        assetRenderer.AddHostToRenderable(fogHost);
+        assetRenderer.AddHostToRenderable(grupHost);
 
-        // Nearest is AssetSPLN
-        bool splnHit = assetRenderer.TryGetClickedHost(
+        // Nearest is AssetGRUP
+        bool grupHit = assetRenderer.TryGetClickedHost(
             null,
             new Ray(Vector3.Zero, Vector3.UnitZ),
             selectionFilter: null,
-            out uint splnId,
-            out AssetHost splnClickedHost,
-            out Asset splnLegacy);
+            out uint grupId,
+            out AssetHost grupClickedHost,
+            out Asset grupLegacy);
 
-        Assert.True(splnHit);
-        Assert.Equal(spln.assetID, splnId);
-        Assert.Null(splnClickedHost);
-        Assert.Same(spln, splnLegacy);
+        Assert.True(grupHit);
+        Assert.Equal(grup.assetID, grupId);
+        Assert.Null(grupClickedHost);
+        Assert.Same(grup, grupLegacy);
 
-        // Removing SPLN leaves AssetWIRE pickable
-        assetRenderer.RemoveHostFromRenderable(splnHost);
-        bool wireHit = assetRenderer.TryGetClickedHost(
+        // Removing GRUP leaves AssetFOG pickable
+        assetRenderer.RemoveHostFromRenderable(grupHost);
+        bool fogHit = assetRenderer.TryGetClickedHost(
             null,
             new Ray(Vector3.Zero, Vector3.UnitZ),
             selectionFilter: null,
-            out uint wireId,
-            out AssetHost wireClickedHost,
-            out Asset wireLegacy);
+            out uint fogId,
+            out AssetHost fogClickedHost,
+            out Asset fogLegacy);
 
-        Assert.True(wireHit);
-        Assert.Equal(wire.assetID, wireId);
-        Assert.Null(wireClickedHost);
-        Assert.Same(wire, wireLegacy);
+        Assert.True(fogHit);
+        Assert.Equal(fog.assetID, fogId);
+        Assert.Null(fogClickedHost);
+        Assert.Same(fog, fogLegacy);
     }
 
     [Fact]
     public void DispatchClickSelection_LegacyNonHostFallback_PrefersAssetOverId_AndFallsBackToIdWhenLegacyAssetNull()
     {
         const uint sharedId = 0x30000001u;
-        var wire1 = (AssetWIRE)RuntimeHelpers.GetUninitializedObject(typeof(AssetWIRE));
-        wire1.assetID = sharedId;
-        wire1.assetType = AssetType.Wireframe;
-        wire1.assetName = "DUP_WIRE_1";
-        var wire2 = (AssetWIRE)RuntimeHelpers.GetUninitializedObject(typeof(AssetWIRE));
-        wire2.assetID = sharedId;
-        wire2.assetType = AssetType.Wireframe;
-        wire2.assetName = "DUP_WIRE_2";
+        var fog1 = (AssetFOG)RuntimeHelpers.GetUninitializedObject(typeof(AssetFOG));
+        fog1.assetID = sharedId;
+        fog1.assetType = AssetType.Fog;
+        fog1.assetName = "DUP_FOG_1";
+        var fog2 = (AssetFOG)RuntimeHelpers.GetUninitializedObject(typeof(AssetFOG));
+        fog2.assetID = sharedId;
+        fog2.assetType = AssetType.Fog;
+        fog2.assetName = "DUP_FOG_2";
 
-        AssetHost host1 = AssetHost.FromLegacy(wire1, Platform.GameCube);
-        AssetHost host2 = AssetHost.FromLegacy(wire2, Platform.GameCube);
+        AssetHost host1 = AssetHost.FromLegacy(fog1, Platform.GameCube);
+        AssetHost host2 = AssetHost.FromLegacy(fog2, Platform.GameCube);
 
         var editor1 = new FakeArchiveEditor("Archive1", host1);
         var editor2 = new FakeArchiveEditor("Archive2", host2);
@@ -255,7 +255,7 @@ public class ViewportPickingDispatcherTests
         // 1. LegacyAsset present, Host null -> resolves editor2 by Asset reference without using uint fallback
         bool idFallbackCalled = false;
         bool dispatchedLegacy = ViewportPickingDispatcher.DispatchClickSelection(
-            new ViewportPickResult(HasHit: true, AssetId: sharedId, Host: null, LegacyAsset: wire2),
+            new ViewportPickResult(HasHit: true, AssetId: sharedId, Host: null, LegacyAsset: fog2),
             addToSelection: false,
             toggleSelection: false,
             editors,

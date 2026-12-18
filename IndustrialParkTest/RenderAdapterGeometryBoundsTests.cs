@@ -183,32 +183,32 @@ public class RenderAdapterGeometryBoundsTests
     [Fact]
     public void DtrkBuildGeometry_DuplicatesSharedVerticesWhenUVsDifferAcrossAllCorners()
     {
-        WireVector[] sourceVertices =
+        System.Numerics.Vector3[] sourceVertices =
         [
-            new WireVector { X = 0f, Y = 0f, Z = 0f },
-            new WireVector { X = 1f, Y = 0f, Z = 0f },
-            new WireVector { X = 0f, Y = 1f, Z = 0f },
-            new WireVector { X = 1f, Y = 1f, Z = 0f },
+            new(0f, 0f, 0f),
+            new(1f, 0f, 0f),
+            new(0f, 1f, 0f),
+            new(1f, 1f, 0f),
         ];
 
-        DashTrackTriangle[] sourceTriangles =
+        EvilHop.Assets.DashTrackAsset.Triangle[] sourceTriangles =
         [
-            new DashTrackTriangle
+            new EvilHop.Assets.DashTrackAsset.Triangle
             {
-                Vertex1 = 0, U1 = 0.0f, V1 = 0.0f,
-                Vertex2 = 1, U2 = 0.5f, V2 = 0.0f,
-                Vertex3 = 2, U3 = 0.0f, V3 = 0.5f,
+                VertexA = 0, VertexB = 1, VertexC = 2,
+                U = new System.Numerics.Vector3(0.0f, 0.5f, 0.0f),
+                V = new System.Numerics.Vector3(0.0f, 0.0f, 0.5f),
             },
             // Shares vertex 1 (different U), vertex 2 (different V), and vertex 0 (different U & V)
-            new DashTrackTriangle
+            new EvilHop.Assets.DashTrackAsset.Triangle
             {
-                Vertex1 = 1, U1 = 1.0f, V1 = 0.0f,
-                Vertex2 = 2, U2 = 0.0f, V2 = 1.0f,
-                Vertex3 = 0, U3 = 0.25f, V3 = 0.75f,
+                VertexA = 1, VertexB = 2, VertexC = 0,
+                U = new System.Numerics.Vector3(1.0f, 0.0f, 0.25f),
+                V = new System.Numerics.Vector3(0.0f, 1.0f, 0.75f),
             },
         ];
 
-        var (vertices, triangles, bbox) = DtrkRenderAdapter.BuildGeometry(sourceVertices, sourceTriangles);
+        var (vertices, triangles, bbox) = EvilHopDtrkRenderAdapter.BuildGeometry(sourceVertices, sourceTriangles);
 
         Assert.Equal(7, vertices.Count); // 4 original + 3 seam splits
         Assert.Equal(2, triangles.Count);
@@ -242,31 +242,31 @@ public class RenderAdapterGeometryBoundsTests
     [Fact]
     public void DtrkBuildGeometry_ReusesSharedVerticesWhenUVsMatch()
     {
-        WireVector[] sourceVertices =
+        System.Numerics.Vector3[] sourceVertices =
         [
-            new WireVector { X = 0f, Y = 0f, Z = 0f },
-            new WireVector { X = 1f, Y = 0f, Z = 0f },
-            new WireVector { X = 0f, Y = 1f, Z = 0f },
-            new WireVector { X = 1f, Y = 1f, Z = 0f },
+            new(0f, 0f, 0f),
+            new(1f, 0f, 0f),
+            new(0f, 1f, 0f),
+            new(1f, 1f, 0f),
         ];
 
-        DashTrackTriangle[] sourceTriangles =
+        EvilHop.Assets.DashTrackAsset.Triangle[] sourceTriangles =
         [
-            new DashTrackTriangle
+            new EvilHop.Assets.DashTrackAsset.Triangle
             {
-                Vertex1 = 0, U1 = 0f, V1 = 0f,
-                Vertex2 = 1, U2 = 1f, V2 = 0f,
-                Vertex3 = 2, U3 = 0f, V3 = 1f,
+                VertexA = 0, VertexB = 1, VertexC = 2,
+                U = new System.Numerics.Vector3(0f, 1f, 0f),
+                V = new System.Numerics.Vector3(0f, 0f, 1f),
             },
-            new DashTrackTriangle
+            new EvilHop.Assets.DashTrackAsset.Triangle
             {
-                Vertex1 = 1, U1 = 1f, V1 = 0f,
-                Vertex2 = 3, U2 = 1f, V2 = 1f,
-                Vertex3 = 2, U3 = 0f, V3 = 1f,
+                VertexA = 1, VertexB = 3, VertexC = 2,
+                U = new System.Numerics.Vector3(1f, 1f, 0f),
+                V = new System.Numerics.Vector3(0f, 1f, 1f),
             },
         ];
 
-        var (vertices, triangles, _) = DtrkRenderAdapter.BuildGeometry(sourceVertices, sourceTriangles);
+        var (vertices, triangles, _) = EvilHopDtrkRenderAdapter.BuildGeometry(sourceVertices, sourceTriangles);
 
         Assert.Equal(4, vertices.Count);
         Assert.Equal((ushort)1, triangles[1].vertex1);

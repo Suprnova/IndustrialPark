@@ -269,21 +269,17 @@ public class SceneStateOwnershipTests
         renderer.RegisterSubscriptions(archiveA);
         renderer.RegisterSubscriptions(archiveB);
 
-        var pickA = Uninitialized<AssetPICK>(0x2101u, AssetType.PickupTable);
-        pickA.Entries =
-        [
-            new EntryPICK { PickupHash = sharedHash, Model = 0xA001u },
-            new EntryPICK { PickupHash = onlyAHash, Model = 0xA002u },
-        ];
-        var pickB = Uninitialized<AssetPICK>(0x2102u, AssetType.PickupTable);
-        pickB.Entries =
-        [
-            new EntryPICK { PickupHash = sharedHash, Model = 0xB001u },
-            new EntryPICK { PickupHash = onlyBHash, Model = 0xB002u },
-        ];
+        var pickA = new EvilHop.Assets.PickupTableAsset { Id = new EvilHop.Common.AssetId(0x2101u), Name = "PICK_A" };
+        pickA.Entries.Add(new EvilHop.Assets.PickupTableAsset.Entry { PickupHash = sharedHash, ModelId = new EvilHop.Common.AssetId(0xA001u) });
+        pickA.Entries.Add(new EvilHop.Assets.PickupTableAsset.Entry { PickupHash = onlyAHash, ModelId = new EvilHop.Common.AssetId(0xA002u) });
+        var pickB = new EvilHop.Assets.PickupTableAsset { Id = new EvilHop.Common.AssetId(0x2102u), Name = "PICK_B" };
+        pickB.Entries.Add(new EvilHop.Assets.PickupTableAsset.Entry { PickupHash = sharedHash, ModelId = new EvilHop.Common.AssetId(0xB001u) });
+        pickB.Entries.Add(new EvilHop.Assets.PickupTableAsset.Entry { PickupHash = onlyBHash, ModelId = new EvilHop.Common.AssetId(0xB002u) });
 
-        archiveA.AddNewAssetHost(AssetHost.FromLegacy(pickA, archiveA.Platform), 0);
-        archiveB.AddNewAssetHost(AssetHost.FromLegacy(pickB, archiveB.Platform), 0);
+        var hostA = AssetHost.FromEvilHop(pickA, archiveA.Game, archiveA.Platform);
+        var hostB = AssetHost.FromEvilHop(pickB, archiveB.Game, archiveB.Platform);
+        archiveA.AddNewAssetHost(hostA, 0);
+        archiveB.AddNewAssetHost(hostB, 0);
 
         // Loading Archive B must NOT wipe Archive A's unique entries.
         Assert.True(renderer.SceneState.TryGetPickupModel(onlyAHash, out uint modelA));
@@ -294,11 +290,9 @@ public class SceneStateOwnershipTests
         Assert.Equal(0xB002u, modelB);
 
         // Editing Archive B to drop sharedHash & onlyBHash and add addedBHash restores sharedHash from A.
-        pickB.Entries =
-        [
-            new EntryPICK { PickupHash = addedBHash, Model = 0xB003u },
-        ];
-        pickB.InvokePropertyChanged(false);
+        pickB.Entries.Clear();
+        pickB.Entries.Add(new EvilHop.Assets.PickupTableAsset.Entry { PickupHash = addedBHash, ModelId = new EvilHop.Common.AssetId(0xB003u) });
+        hostB.NotifyAssetChanged(hard: false);
 
         Assert.False(renderer.SceneState.TryGetPickupModel(onlyBHash, out _));
         Assert.True(renderer.SceneState.TryGetPickupModel(addedBHash, out uint newModelB));
@@ -309,12 +303,12 @@ public class SceneStateOwnershipTests
         Assert.Equal(0xA002u, preservedA);
 
         // Removing Archive B removes only B's entries.
-        archiveB.RemoveAsset(pickB.assetID);
+        archiveB.RemoveAsset(hostB.AssetID);
         Assert.False(renderer.SceneState.TryGetPickupModel(addedBHash, out _));
         Assert.True(renderer.SceneState.TryGetPickupModel(sharedHash, out uint stillA));
         Assert.Equal(0xA001u, stillA);
 
-        archiveA.RemoveAsset(pickA.assetID);
+        archiveA.RemoveAsset(hostA.AssetID);
         Assert.False(renderer.SceneState.TryGetPickupModel(sharedHash, out _));
         Assert.False(renderer.SceneState.TryGetPickupModel(onlyAHash, out _));
     }

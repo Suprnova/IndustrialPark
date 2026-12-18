@@ -279,7 +279,7 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             DestinationEvent = (short)EventBFBB.Visible,
             DestinationAssetId = new EvilHop.Common.AssetId(bossOpen.assetID)
         });
-        var transCut = CreateLegacyFromEvilHop<AssetCSNM>(
+        var transCut = CreateRawAssetFromEvilHop(
             transCutEvil,
             GameVersion.BFBB,
             Platform.GameCube,
@@ -438,7 +438,7 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             PickupHash = (uint)PickupReference.TokenGhost,
             ModelId = new EvilHop.Common.AssetId(BKDRHash.Calculate("token_ghost_modl"))
         });
-        var pickTable = CreateLegacyFromEvilHop<AssetPICK>(
+        var pickTable = CreateRawAssetFromEvilHop(
             pickTableEvil,
             GameVersion.N100F,
             Platform.GameCube,
@@ -531,12 +531,11 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
         }
     }
 
-    private static TLegacy CreateLegacyFromEvilHop<TLegacy>(
+    private static AssetGeneric CreateRawAssetFromEvilHop(
         EvilHop.Assets.Asset evilAsset,
         GameVersion game,
         Platform platform,
         AssetType assetType)
-        where TLegacy : IndustrialPark.Assets.Asset
     {
         var serializer = Serializer.Create(game, platform);
         byte[] data = AssetCodec.Write(evilAsset, serializer.Profile);
@@ -551,9 +550,8 @@ public sealed class RandomizerEvilHopWave2Tests : IDisposable
             Platform = platform,
             FileSize = data.Length
         };
-        var asset = AssetService.ConvertRecordToAsset(record, testBuild: false, out var error);
-        Assert.Equal(ErrorReason.NoError, error.reason);
-        return Assert.IsType<TLegacy>(asset);
+        var asset = AssetService.ConvertRecordToAsset(record, testBuild: false, out _);
+        return Assert.IsType<AssetGeneric>(asset);
     }
 
     private void CreateEmptyEditorHip(GameVersion game, Platform platform, string folderName, string fileName)

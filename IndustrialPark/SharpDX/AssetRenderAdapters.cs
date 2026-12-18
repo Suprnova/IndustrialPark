@@ -124,11 +124,6 @@ public sealed class DefaultAssetAdapterFactory : IAssetAdapterFactory
             AssetDUPC dupc => new DupcRenderAdapter(dupc, assetRenderer, archiveContext),
             AssetJSP jsp => new JspRenderAdapter(jsp, assetRenderer?.GpuResources),
             AssetCAM cam => new CamRenderAdapter(cam),
-            AssetWIRE wire => new WireRenderAdapter(wire, assetRenderer?.GpuResources),
-            AssetSPLN spln => new SplnRenderAdapter(spln, assetRenderer?.GpuResources),
-            AssetNGMS ngms => new NgmsRenderAdapter(ngms, assetRenderer?.GpuResources),
-            AssetGRSM grsm => new GrsmRenderAdapter(grsm, assetRenderer?.GpuResources),
-            AssetDTRK dtrk => new DtrkRenderAdapter(dtrk, assetRenderer?.GpuResources),
             AssetMVPT mvpt => new MvptRenderAdapter(mvpt),
             AssetMRKR mrkr => new MrkrRenderAdapter(mrkr),
             AssetZLIN zlin => new ZlinRenderAdapter(zlin),
@@ -227,8 +222,6 @@ public sealed class DefaultAssetAdapterFactory : IAssetAdapterFactory
         {
             AssetMODL modl => new ModlModelResourceAdapter(modl).Setup,
             AssetJSP jsp => new JspRenderAdapter(jsp).Setup,
-            AssetWIRE wire => new WireRenderAdapter(wire).Setup,
-            AssetSPLN spln => new SplnRenderAdapter(spln).Setup,
             _ => null
         };
 

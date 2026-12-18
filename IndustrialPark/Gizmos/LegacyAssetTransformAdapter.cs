@@ -42,7 +42,6 @@ public sealed class LegacyAssetTransformAdapter : IAssetTransformAdapter
 
     public bool CanMove => asset switch
     {
-        AssetDTRK or AssetGRSM or AssetNGMS => false,
         AssetSFX sfx => sfx.PlayIn3D && (!sfx.UseAttach || sfx.GetAttach?.Invoke(sfx.Attach) is not IPositionableAsset),
         IPositionableAsset => true,
         _ => false

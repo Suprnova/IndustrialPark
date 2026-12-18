@@ -37,6 +37,39 @@ public class EvilHopCodecParityTests
 
     private const short MaxDynamicVersionScan = 32;
 
+    private static readonly HashSet<AssetType> RemovedLegacyAssetTypes =
+    [
+        AssetType.AnimationTable,
+        AssetType.AttackTable,
+        AssetType.CutsceneManager,
+        AssetType.CutsceneTable,
+        AssetType.DashTrack,
+        AssetType.GrassMesh,
+        AssetType.LobMaster,
+        AssetType.NavigationMesh,
+        AssetType.NPCSettings,
+        AssetType.PickupTable,
+        AssetType.Projectile,
+        AssetType.ReactiveAnimation,
+        AssetType.Spline,
+        AssetType.SplinePath,
+        AssetType.Subtitles,
+        AssetType.UIMotion,
+        AssetType.VillainProperties,
+        AssetType.Wireframe
+    ];
+
+    private static readonly HashSet<DynamicKind> RemovedLegacyDynamicKinds =
+    [
+        DynamicKind.EnemySBCastNCrew,
+        DynamicKind.EnemySBDennis,
+        DynamicKind.EnemySBFrogFish,
+        DynamicKind.EnemySBMindy,
+        DynamicKind.EnemySBNeptune,
+        DynamicKind.RaceTimer,
+        DynamicKind.TaskBox
+    ];
+
     public static IEnumerable<object[]> TypedAssetTypeMatrix()
     {
         foreach (var assetType in Enum.GetValues<AssetType>())
@@ -369,32 +402,62 @@ public class EvilHopCodecParityTests
             return;
         }
 
-        // 2. Load bytes through IndustrialPark AssetService.ConvertRecordToAsset(..., testBuild: true, out var error).
-        IndustrialPark.Assets.Asset ipAsset = AssetService.ConvertRecordToAsset(record, testBuild: true, out var error);
+        // 2. For types whose unreachable legacy decoders were removed (EvilHop-only),
+        //    verify legacy AssetService falls back to generic and EvilHop AssetHost round-trips losslessly.
+        bool isRemovedLegacy = dynamicKind.HasValue
+            ? RemovedLegacyDynamicKinds.Contains(dynamicKind.Value)
+            : RemovedLegacyAssetTypes.Contains(assetType);
 
-        if (error.reason == ErrorReason.CannotBuild)
+        byte[] ipBytes;
+        if (isRemovedLegacy)
         {
-            var diagnosticAsset = AssetService.ConvertRecordToAsset(record, testBuild: false, out _);
-            byte[] diagnosticBytes = diagnosticAsset.Serialize(platform.Endianness());
-            string? diagnosticDiff = CompareBytes(codecLabel, game, platform, evilHopBytes, diagnosticBytes);
-            Assert.Fail(
-                $"{codecLabel} [{game}/{platform}] failed AssetService.ConvertRecordToAsset(testBuild: true): reason=CannotBuild. " +
-                (diagnosticDiff ?? "Serialized bytes matched when testBuild=false."));
+            IndustrialPark.Assets.Asset fallbackAsset = AssetService.ConvertRecordToAsset(record, testBuild: false, out _);
+            Assert.True(
+                fallbackAsset is AssetGeneric or DynaGeneric,
+                $"{codecLabel} [{game}/{platform}] expected removed legacy codec to fall back to AssetGeneric/DynaGeneric, got {fallbackAsset.GetType().Name}.");
+
+            var host = AssetHost.FromRecord(record, preferEvilHop: true);
+            Assert.True(host.IsEvilHopBacked, $"{codecLabel} [{game}/{platform}] should be EvilHop-backed.");
+            Assert.Null(host.LoadDiagnostic);
+            var hostRecord = host.ToAssetRecord(game, platform);
+            ipBytes = hostRecord.Data;
+
+            var secondHost = AssetHost.FromRecord(hostRecord, preferEvilHop: true);
+            Assert.True(secondHost.IsEvilHopBacked, $"{codecLabel} [{game}/{platform}] second round-trip should be EvilHop-backed.");
+            Assert.Null(secondHost.LoadDiagnostic);
+            byte[] secondBytes = secondHost.ToAssetRecord(game, platform).Data;
+            string? hostDiff = CompareBytes(codecLabel, game, platform, ipBytes, secondBytes);
+            Assert.True(hostDiff == null, hostDiff);
         }
+        else
+        {
+            // Load bytes through IndustrialPark AssetService.ConvertRecordToAsset(..., testBuild: true, out var error).
+            IndustrialPark.Assets.Asset ipAsset = AssetService.ConvertRecordToAsset(record, testBuild: true, out var error);
 
-        Assert.True(
-            error.reason == ErrorReason.NoError,
-            $"{codecLabel} [{game}/{platform}] failed AssetService.ConvertRecordToAsset(testBuild: true): " +
-            $"reason={error.reason}, exception={error.exception ?? "<none>"}");
+            if (error.reason == ErrorReason.CannotBuild)
+            {
+                var diagnosticAsset = AssetService.ConvertRecordToAsset(record, testBuild: false, out _);
+                byte[] diagnosticBytes = diagnosticAsset.Serialize(platform.Endianness());
+                string? diagnosticDiff = CompareBytes(codecLabel, game, platform, evilHopBytes, diagnosticBytes);
+                Assert.Fail(
+                    $"{codecLabel} [{game}/{platform}] failed AssetService.ConvertRecordToAsset(testBuild: true): reason=CannotBuild. " +
+                    (diagnosticDiff ?? "Serialized bytes matched when testBuild=false."));
+            }
 
-        Assert.False(
-            ipAsset is AssetGeneric or AssetGenericBase or DynaGeneric,
-            $"{codecLabel} [{game}/{platform}] fell back to {ipAsset.GetType().Name} instead of a typed IndustrialPark codec.");
+            Assert.True(
+                error.reason == ErrorReason.NoError,
+                $"{codecLabel} [{game}/{platform}] failed AssetService.ConvertRecordToAsset(testBuild: true): " +
+                $"reason={error.reason}, exception={error.exception ?? "<none>"}");
 
-        // 3. Re-serialize with IndustrialPark Asset.Serialize(endianness) and verify exact byte parity.
-        byte[] ipBytes = ipAsset.Serialize(platform.Endianness());
-        string? byteDiff = CompareBytes(codecLabel, game, platform, evilHopBytes, ipBytes);
-        Assert.True(byteDiff == null, byteDiff);
+            Assert.False(
+                ipAsset is AssetGeneric or AssetGenericBase or DynaGeneric,
+                $"{codecLabel} [{game}/{platform}] fell back to {ipAsset.GetType().Name} instead of a typed IndustrialPark codec.");
+
+            // 3. Re-serialize with IndustrialPark Asset.Serialize(endianness) and verify exact byte parity.
+            ipBytes = ipAsset.Serialize(platform.Endianness());
+            string? byteDiff = CompareBytes(codecLabel, game, platform, evilHopBytes, ipBytes);
+            Assert.True(byteDiff == null, byteDiff);
+        }
 
         // 4. Re-read IndustrialPark's serialized bytes through EvilHop.Archive.ReadAssets() with zero diagnostics.
         byte[] containerBytes = BuildSingleAssetArchiveBytes(fixture.Name, fixture.Id.Value, assetType, dynamicKind, ipBytes, game, platform);

@@ -90,21 +90,6 @@ public static class WireframeObjCodec
 
     public static WireframeExportSnapshot CaptureExportSnapshot(AssetHost host)
     {
-        if (host?.LegacyAsset is AssetWIRE legacyWire)
-        {
-            var sourcePoints = legacyWire.Points ?? Array.Empty<WireVector>();
-            var vertices = new Vector3[sourcePoints.Length];
-            for (int i = 0; i < sourcePoints.Length; i++)
-                vertices[i] = new Vector3(sourcePoints[i].X, sourcePoints[i].Y, sourcePoints[i].Z);
-
-            var sourceLines = legacyWire.Lines ?? Array.Empty<Line>();
-            var edges = new WireframeEdge[sourceLines.Length];
-            for (int i = 0; i < sourceLines.Length; i++)
-                edges[i] = new WireframeEdge(sourceLines[i].Vertex0, sourceLines[i].Vertex1);
-
-            return new WireframeExportSnapshot(vertices, edges);
-        }
-
         if (host?.EvilHopAsset is EvilWireframeAsset evilWire)
         {
             var vertices = new Vector3[evilWire.Vertices.Count];
@@ -155,27 +140,6 @@ public static class WireframeObjCodec
         if (host == null || parsed == null)
             return;
 
-        if (host.LegacyAsset is AssetWIRE legacyWire)
-        {
-            var points = new WireVector[parsed.Vertices.Count];
-            for (int i = 0; i < parsed.Vertices.Count; i++)
-            {
-                var v = parsed.Vertices[i];
-                points[i] = new WireVector(v.X, v.Y, v.Z);
-            }
-
-            var lines = new Line[parsed.Edges.Count];
-            for (int i = 0; i < parsed.Edges.Count; i++)
-            {
-                var e = parsed.Edges[i];
-                lines[i] = new Line(e.Start, e.End);
-            }
-
-            legacyWire.Points = points;
-            legacyWire.Lines = lines;
-            return;
-        }
-
         if (host.EvilHopAsset is not EvilWireframeAsset evilWire)
             return;
 
@@ -190,7 +154,7 @@ public static class WireframeObjCodec
 
     public static void ImportFromFile(AssetHost host, string filePath)
     {
-        if (host?.LegacyAsset is not AssetWIRE && host?.EvilHopAsset is not EvilWireframeAsset)
+        if (host?.EvilHopAsset is not EvilWireframeAsset)
             return;
 
         ApplyParsed(host, ParseFromFile(filePath));

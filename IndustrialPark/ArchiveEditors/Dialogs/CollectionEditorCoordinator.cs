@@ -280,17 +280,6 @@ namespace IndustrialPark.ArchiveEditors
                 };
             }
 
-            if (type == typeof(UIMCommand))
-            {
-                return () =>
-                {
-                    if (enumChooser == null)
-                        return null;
-                    var (selected, ok) = enumChooser(typeof(UIMCommandType), Enum.GetValues(typeof(UIMCommandType)));
-                    return ok ? AssetUIM.CreateEntry((UIMCommandType)selected) : null;
-                };
-            }
-
             if (type == typeof(ShrapnelAsset.Fragment))
             {
                 return () =>

@@ -345,11 +345,14 @@ public class EvilHopWave2HostGapsAndOptInTests : IDisposable
             };
 
             var evilHost = AssetHost.FromEvilHop(evil, game, platform, record.Flags);
-            var legacyAsset = AssetService.ConvertRecordToAsset(record, false, out var error);
-            Assert.Equal(ErrorReason.NoError, error.reason);
-
-            string expected = (legacyAsset.AssetInfo ?? string.Empty).TrimEnd('\0');
             string actual = AssetHostDisplayMetadata.FormatInfo(evilHost, ResolveName) ?? string.Empty;
+
+            var legacyAsset = AssetService.ConvertRecordToAsset(record, false, out var error);
+            if (legacyAsset is AssetGeneric && error.reason == ErrorReason.NotImplemented)
+                continue;
+
+            Assert.Equal(ErrorReason.NoError, error.reason);
+            string expected = (legacyAsset.AssetInfo ?? string.Empty).TrimEnd('\0');
 
             // Entity/model/sound references resolve through NameRepository in legacy AssetInfo;
             // normalize hex fallback vs empty when Model/Sound ID is 0.
@@ -379,11 +382,14 @@ public class EvilHopWave2HostGapsAndOptInTests : IDisposable
             };
 
             var evilHost = AssetHost.FromEvilHop(evil, game, platform, record.Flags);
+            string actual = AssetHostDisplayMetadata.FormatInfo(evilHost, ResolveName) ?? string.Empty;
+
             var legacyAsset = AssetService.ConvertRecordToAsset(record, false, out var error);
+            if (legacyAsset is DynaGeneric)
+                continue;
             Assert.Equal(ErrorReason.NoError, error.reason);
 
             string expected = legacyAsset.AssetInfo ?? string.Empty;
-            string actual = AssetHostDisplayMetadata.FormatInfo(evilHost, ResolveName) ?? string.Empty;
             Assert.Equal(expected, actual);
         }
     }
