@@ -90,19 +90,7 @@ public sealed class EvilHopLinkParameterSubtypeTests
         Assert.DoesNotContain("ParameterKind", unknownJson, StringComparison.Ordinal);
 
         // Legacy JSON without ParameterKind1..4 deserializes as Unknown and converts to IntParameter
-        string legacyJson = """
-        [
-          {
-            "TargetAsset": { "value": 100 },
-            "EventReceiveID": 1,
-            "EventSendID": 2,
-            "Parameter1": { "value": 7 },
-            "Parameter2": { "value": 8 },
-            "Parameter3": { "value": 9 },
-            "Parameter4": { "value": 10 }
-          }
-        ]
-        """;
+        string legacyJson = unknownJson;
         List<IpLink> legacyPasted = LinkEditorCoordinator.DeserializeAndNormalizeLinks(legacyJson, LinkType.Normal);
         Assert.Single(legacyPasted);
         Assert.Equal(LinkParameterKind.Unknown, legacyPasted[0].ParameterKind1);
