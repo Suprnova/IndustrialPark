@@ -268,18 +268,20 @@ public class ArchiveEditorHelpersTests
 
                 ImageList firstImageList = loader.ImageList;
                 Assert.NotNull(firstImageList);
-                Assert.Single(firstImageList.Images);
+                Assert.NotEqual(IntPtr.Zero, firstImageList.Handle);
+                Assert.True(firstImageList.HandleCreated);
+                Assert.True(firstImageList.Images.ContainsKey("Default"));
 
                 using var listView = new ListView { SmallImageList = firstImageList };
                 int notificationCount = 0;
-                int previousCountDuringCallback = -1;
+                bool handleAliveDuringCallback = false;
                 ImageList notifiedImageList = null;
 
                 loader.ImageListChanged += updated =>
                 {
                     notificationCount++;
                     notifiedImageList = updated;
-                    previousCountDuringCallback = firstImageList.Images.Count;
+                    handleAliveDuringCallback = firstImageList.HandleCreated;
                     Assert.Same(loader.ImageList, updated);
                     Assert.NotSame(firstImageList, updated);
                     listView.SmallImageList = updated;
@@ -288,11 +290,12 @@ public class ArchiveEditorHelpersTests
                 Assert.True(loader.LoadFromDirectory(secondDir, invertForDarkMode: false));
 
                 Assert.Equal(1, notificationCount);
-                Assert.Equal(1, previousCountDuringCallback);
+                Assert.True(handleAliveDuringCallback);
                 Assert.NotNull(notifiedImageList);
-                Assert.Equal(2, notifiedImageList.Images.Count);
+                Assert.True(notifiedImageList.Images.ContainsKey("Default"));
+                Assert.True(notifiedImageList.Images.ContainsKey("Button"));
                 Assert.Same(notifiedImageList, listView.SmallImageList);
-                Assert.Empty(firstImageList.Images);
+                Assert.False(firstImageList.HandleCreated);
             }
             finally
             {
@@ -327,7 +330,8 @@ public class ArchiveEditorHelpersTests
                 Assert.True(loader.LoadFromDirectory(validDir, invertForDarkMode: false));
                 ImageList activeImageList = loader.ImageList;
                 Assert.NotNull(activeImageList);
-                Assert.Single(activeImageList.Images);
+                Assert.NotEqual(IntPtr.Zero, activeImageList.Handle);
+                Assert.True(activeImageList.HandleCreated);
 
                 int notificationCount = 0;
                 loader.ImageListChanged += _ => notificationCount++;
@@ -336,7 +340,7 @@ public class ArchiveEditorHelpersTests
 
                 Assert.Equal(0, notificationCount);
                 Assert.Same(activeImageList, loader.ImageList);
-                Assert.Single(activeImageList.Images);
+                Assert.True(activeImageList.HandleCreated);
                 Assert.True(activeImageList.Images.ContainsKey("Default"));
             }
             finally
@@ -367,17 +371,18 @@ public class ArchiveEditorHelpersTests
                 Assert.True(loader.LoadFromDirectory(tempDir, invertForDarkMode: false));
                 ImageList activeImageList = loader.ImageList;
                 Assert.NotNull(activeImageList);
-                Assert.Single(activeImageList.Images);
+                Assert.NotEqual(IntPtr.Zero, activeImageList.Handle);
+                Assert.True(activeImageList.HandleCreated);
 
                 int notificationCount = 0;
-                int countDuringCallback = -1;
+                bool handleAliveDuringCallback = false;
                 ImageList notified = activeImageList;
 
                 loader.ImageListChanged += updated =>
                 {
                     notificationCount++;
                     notified = updated;
-                    countDuringCallback = activeImageList.Images.Count;
+                    handleAliveDuringCallback = activeImageList.HandleCreated;
                     Assert.Null(loader.ImageList);
                 };
 
@@ -385,8 +390,8 @@ public class ArchiveEditorHelpersTests
 
                 Assert.Equal(1, notificationCount);
                 Assert.Null(notified);
-                Assert.Equal(1, countDuringCallback);
-                Assert.Empty(activeImageList.Images);
+                Assert.True(handleAliveDuringCallback);
+                Assert.False(activeImageList.HandleCreated);
 
                 // Second Dispose should not emit a redundant notification.
                 loader.Dispose();
