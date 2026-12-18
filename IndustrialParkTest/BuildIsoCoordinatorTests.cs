@@ -493,6 +493,228 @@ public class BuildIsoCoordinatorTests
         }
     }
 
+    [Theory]
+    [InlineData(false, CloseReason.None, BuildIsoCloseAction.AllowClose)]
+    [InlineData(false, CloseReason.WindowsShutDown, BuildIsoCloseAction.AllowClose)]
+    [InlineData(false, CloseReason.MdiFormClosing, BuildIsoCloseAction.AllowClose)]
+    [InlineData(false, CloseReason.UserClosing, BuildIsoCloseAction.AllowClose)]
+    [InlineData(false, CloseReason.TaskManagerClosing, BuildIsoCloseAction.AllowClose)]
+    [InlineData(false, CloseReason.FormOwnerClosing, BuildIsoCloseAction.AllowClose)]
+    [InlineData(false, CloseReason.ApplicationExitCall, BuildIsoCloseAction.AllowClose)]
+    [InlineData(true, CloseReason.UserClosing, BuildIsoCloseAction.CancelBuildAndDeferClose)]
+    [InlineData(true, CloseReason.WindowsShutDown, BuildIsoCloseAction.CancelBuildAndAllowClose)]
+    [InlineData(true, CloseReason.TaskManagerClosing, BuildIsoCloseAction.CancelBuildAndAllowClose)]
+    [InlineData(true, CloseReason.ApplicationExitCall, BuildIsoCloseAction.CancelBuildAndAllowClose)]
+    [InlineData(true, CloseReason.FormOwnerClosing, BuildIsoCloseAction.CancelBuildAndAllowClose)]
+    [InlineData(true, CloseReason.MdiFormClosing, BuildIsoCloseAction.CancelBuildAndAllowClose)]
+    [InlineData(true, CloseReason.None, BuildIsoCloseAction.CancelBuildAndAllowClose)]
+    public void EvaluateCloseAction_CoversAllCloseReasons(
+        bool isBuilding,
+        CloseReason closeReason,
+        BuildIsoCloseAction expected)
+    {
+        Assert.Equal(expected, BuildISOHelper.EvaluateCloseAction(isBuilding, closeReason));
+    }
+
+    [Fact]
+    public void TryNormalizePath_ReturnsFailureWithoutThrowing_OnInvalidOrOverlongInputs()
+    {
+        Assert.False(BuildIsoCoordinator.TryNormalizePath(null, out string p1, out string e1));
+        Assert.Null(p1);
+        Assert.False(string.IsNullOrWhiteSpace(e1));
+
+        Assert.False(BuildIsoCoordinator.TryNormalizePath("   ", out string p2, out string e2));
+        Assert.Null(p2);
+        Assert.False(string.IsNullOrWhiteSpace(e2));
+
+        Assert.False(BuildIsoCoordinator.TryNormalizePath("game\0dir", out string p3, out string e3));
+        Assert.Null(p3);
+        Assert.False(string.IsNullOrWhiteSpace(e3));
+
+        Assert.False(BuildIsoCoordinator.TryNormalizePath("bad|dir<name>", out string p4, out string e4));
+        Assert.Null(p4);
+        Assert.False(string.IsNullOrWhiteSpace(e4));
+
+        string overlongPath = new string('a', 33000);
+        Assert.False(BuildIsoCoordinator.TryNormalizePath(overlongPath, out string p5, out string e5));
+        Assert.Null(p5);
+        Assert.False(string.IsNullOrWhiteSpace(e5));
+
+        Assert.False(BuildIsoCoordinator.TryNormalizePath(
+            "valid",
+            _ => throw new ArgumentException("bad arg"),
+            out _,
+            out string argErr));
+        Assert.Contains("bad arg", argErr, StringComparison.Ordinal);
+
+        Assert.False(BuildIsoCoordinator.TryNormalizePath(
+            "valid",
+            _ => throw new NotSupportedException("not supported"),
+            out _,
+            out string nsErr));
+        Assert.Contains("not supported", nsErr, StringComparison.Ordinal);
+
+        Assert.False(BuildIsoCoordinator.TryNormalizePath(
+            "valid",
+            _ => throw new PathTooLongException("too long"),
+            out _,
+            out string ptlErr));
+        Assert.Contains("too long", ptlErr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TryPrepareRequest_ReturnsStructuredErrorsWithoutThrowing_AndSucceedsOnValidInputs()
+    {
+        string tempRoot = CreateTempDirectory();
+        try
+        {
+            string gameDir = Path.Combine(tempRoot, "GameRoot");
+            string outputIso = Path.Combine(tempRoot, "out.iso");
+            string overlong = new string('x', 33000);
+
+            // Invalid root directory cases
+            Assert.False(BuildIsoCoordinator.TryPrepareRequest("", outputIso, ["a.bin"], out BuildIsoRequest r1, out string err1));
+            Assert.Null(r1);
+            Assert.False(string.IsNullOrWhiteSpace(err1));
+
+            Assert.False(BuildIsoCoordinator.TryPrepareRequest("bad\0root", outputIso, ["a.bin"], out BuildIsoRequest r2, out string err2));
+            Assert.Null(r2);
+            Assert.False(string.IsNullOrWhiteSpace(err2));
+
+            Assert.False(BuildIsoCoordinator.TryPrepareRequest(overlong, outputIso, ["a.bin"], out BuildIsoRequest r3, out string err3));
+            Assert.Null(r3);
+            Assert.False(string.IsNullOrWhiteSpace(err3));
+
+            // Invalid output path cases
+            Assert.False(BuildIsoCoordinator.TryPrepareRequest(gameDir, "out|bad.iso", ["a.bin"], out BuildIsoRequest r4, out string err4));
+            Assert.Null(r4);
+            Assert.False(string.IsNullOrWhiteSpace(err4));
+
+            Assert.False(BuildIsoCoordinator.TryPrepareRequest(gameDir, "out\0.iso", ["a.bin"], out BuildIsoRequest r5, out string err5));
+            Assert.Null(r5);
+            Assert.False(string.IsNullOrWhiteSpace(err5));
+
+            // Invalid entry key
+            Assert.False(BuildIsoCoordinator.TryPrepareRequest(gameDir, outputIso, ["sub\0file.bin"], out BuildIsoRequest r6, out string err6));
+            Assert.Null(r6);
+            Assert.False(string.IsNullOrWhiteSpace(err6));
+
+            // Invalid TreeNode overload
+            var rootNode = new TreeNode("GameRoot") { Tag = string.Empty, Checked = true };
+            var badNode = new TreeNode("bad.bin") { Tag = "bad|entry.bin", Checked = true };
+            rootNode.Nodes.Add(badNode);
+            Assert.False(BuildIsoCoordinator.TryPrepareRequest(gameDir, outputIso, [rootNode, badNode], out BuildIsoRequest r7, out string err7));
+            Assert.Null(r7);
+            Assert.False(string.IsNullOrWhiteSpace(err7));
+
+            // Valid relative-keys overload
+            Assert.True(BuildIsoCoordinator.TryPrepareRequest(gameDir, outputIso, ["SYSTEM.CNF"], out BuildIsoRequest validRel, out string relErr));
+            Assert.Null(relErr);
+            Assert.NotNull(validRel);
+            Assert.Single(validRel.Entries);
+            Assert.Equal("SYSTEM.CNF", validRel.Entries[0].RelativePath);
+
+            // Valid TreeNode overload
+            var goodNode = new TreeNode("SYSTEM.CNF") { Tag = "SYSTEM.CNF", Checked = true };
+            var validRoot = new TreeNode("GameRoot") { Tag = string.Empty, Checked = true };
+            validRoot.Nodes.Add(goodNode);
+            Assert.True(BuildIsoCoordinator.TryPrepareRequest(gameDir, outputIso, [validRoot, goodNode], out BuildIsoRequest validTree, out string treeErr));
+            Assert.Null(treeErr);
+            Assert.NotNull(validTree);
+            Assert.Single(validTree.Entries);
+            Assert.Equal("SYSTEM.CNF", validTree.Entries[0].RelativePath);
+        }
+        finally
+        {
+            TryDeleteDirectory(tempRoot);
+        }
+    }
+
+    [Fact]
+    public void UpdateRecentDirectories_DeduplicatesCaseInsensitively_AndEvictsOldestBeyondMax()
+    {
+        string[] initial = BuildISOHelper.UpdateRecentDirectories(null, @"C:\Games\Dir1");
+        Assert.Equal([@"C:\Games\Dir1"], initial);
+
+        // Case-insensitive deduplication preserves existing order without duplicating.
+        string[] deduped = BuildISOHelper.UpdateRecentDirectories(
+            [@"C:\Games\Dir1", "", "   ", @"C:\Games\Dir2", @"c:\games\dir1"],
+            @"C:\GAMES\DIR2");
+        Assert.Equal([@"C:\Games\Dir1", @"C:\Games\Dir2"], deduped);
+
+        // Adding beyond cap (5) evicts oldest items from index 0.
+        string[] capped = BuildISOHelper.UpdateRecentDirectories(
+            [@"C:\Games\D1", @"C:\Games\D2", @"C:\Games\D3", @"C:\Games\D4", @"C:\Games\D5"],
+            @"C:\Games\D6");
+        Assert.Equal(5, capped.Length);
+        Assert.Equal(
+            [@"C:\Games\D2", @"C:\Games\D3", @"C:\Games\D4", @"C:\Games\D5", @"C:\Games\D6"],
+            capped);
+
+        // Existing list exceeding cap is also trimmed to the 5 most recent entries.
+        string[] trimmed = BuildISOHelper.UpdateRecentDirectories(
+            [@"C:\D1", @"C:\D2", @"C:\D3", @"C:\D4", @"C:\D5", @"C:\D6", @"C:\D7"],
+            null);
+        Assert.Equal([@"C:\D3", @"C:\D4", @"C:\D5", @"C:\D6", @"C:\D7"], trimmed);
+    }
+
+    [Fact]
+    public async Task Dispose_DuringActiveBuild_CancelsBuild_CleansUpTempFile_AndReleasesRegistry()
+    {
+        string tempRoot = CreateTempDirectory();
+        try
+        {
+            string gameDir = Path.Combine(tempRoot, "Game");
+            Directory.CreateDirectory(gameDir);
+            await File.WriteAllBytesAsync(Path.Combine(gameDir, "a.bin"), [1, 2, 3], TestContext.Current.CancellationToken);
+
+            string outputIso = Path.Combine(tempRoot, "existing.iso");
+            await File.WriteAllTextAsync(outputIso, "PRESERVED_ISO", TestContext.Current.CancellationToken);
+
+            var registry = new ActiveIsoOutputRegistry();
+            using var buildStarted = new ManualResetEventSlim(false);
+            using var releaseBuild = new ManualResetEventSlim(false);
+            string stagedTempPath = null;
+
+            var coordinator = new BuildIsoCoordinator(
+                builderFactory: () => new FakeUdfIsoBuilder(
+                    onBuild: path =>
+                    {
+                        stagedTempPath = path;
+                        File.WriteAllText(path, "PARTIAL_ON_DISPOSE");
+                        buildStarted.Set();
+                        releaseBuild.Wait(TestContext.Current.CancellationToken);
+                    }),
+                activeOutputRegistry: registry);
+
+            BuildIsoRequest request = BuildIsoCoordinator.PrepareRequest(gameDir, outputIso, ["a.bin"]);
+            Task<BuildIsoResult> buildTask = coordinator.BuildAsync(request, cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.True(buildStarted.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+            Assert.True(coordinator.IsBuilding);
+            Assert.True(registry.IsActive(outputIso));
+
+            // Dispose while the build is actively running; must request cancellation without throwing.
+            coordinator.Dispose();
+            releaseBuild.Set();
+
+            BuildIsoResult result = await buildTask;
+            Assert.Equal(BuildIsoOutcome.Canceled, result.Outcome);
+            Assert.NotNull(stagedTempPath);
+            Assert.False(File.Exists(stagedTempPath));
+            Assert.Equal("PRESERVED_ISO", await File.ReadAllTextAsync(outputIso, TestContext.Current.CancellationToken));
+            Assert.False(registry.IsActive(outputIso));
+            Assert.False(coordinator.IsBuilding);
+
+            await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+                coordinator.BuildAsync(request, cancellationToken: TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            TryDeleteDirectory(tempRoot);
+        }
+    }
+
     private static string CreateTempDirectory()
     {
         string path = Path.Combine(Path.GetTempPath(), "IndustrialPark_BuildIsoTest_" + Guid.NewGuid().ToString("N"));

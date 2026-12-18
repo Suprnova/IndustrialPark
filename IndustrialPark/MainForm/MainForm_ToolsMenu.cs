@@ -80,9 +80,16 @@ public partial class MainForm
 
     private void buildAndRunPS2ISOToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        Program.BuildISO ??= new BuildISO();
+        if (Program.BuildISO == null || Program.BuildISO.IsDisposed || Program.BuildISO.Disposing)
+            Program.BuildISO = new BuildISO();
+
+        if (Program.BuildISO.WindowState == FormWindowState.Minimized)
+            Program.BuildISO.WindowState = FormWindowState.Normal;
+
         if (!Program.BuildISO.Visible)
             Program.BuildISO.Show(this);
+
+        Program.BuildISO.Activate();
     }
 
     private void createGameCubeBannerToolStripMenuItem_Click(object sender, EventArgs e)
