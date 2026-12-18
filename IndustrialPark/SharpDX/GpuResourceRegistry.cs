@@ -1,6 +1,7 @@
 using SharpDX;
 using SharpDX.Direct3D11;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using Buffer = SharpDX.Direct3D11.Buffer;
@@ -14,12 +15,12 @@ public sealed class GpuResourceRegistry : IDisposable
     public readonly record struct VertexBufferEntry(Buffer Buffer, int VertexCount);
 
     private readonly object syncLock = new();
-    private readonly Dictionary<uint, RenderWareModelFile> models = new();
-    private readonly Dictionary<uint, VertexBufferEntry> vertexBuffers = new();
-    private readonly Dictionary<uint, SharpMesh> meshes = new();
-    private readonly Dictionary<uint, IDisposable> customResources = new();
-    private readonly Dictionary<string, Buffer> sharedBuffers = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, IDisposable> sharedResources = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<uint, RenderWareModelFile> models = new();
+    private readonly ConcurrentDictionary<uint, VertexBufferEntry> vertexBuffers = new();
+    private readonly ConcurrentDictionary<uint, SharpMesh> meshes = new();
+    private readonly ConcurrentDictionary<uint, IDisposable> customResources = new();
+    private readonly ConcurrentDictionary<string, Buffer> sharedBuffers = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, IDisposable> sharedResources = new(StringComparer.Ordinal);
     private int modelVersion;
     private int modelLookupCount;
     private bool disposed;
@@ -57,22 +58,30 @@ public sealed class GpuResourceRegistry : IDisposable
     public void SetModel(uint assetId, RenderWareModelFile model)
     {
         RenderWareModelFile previous = null;
+        bool isDisposed = false;
         lock (syncLock)
         {
             if (disposed)
             {
-                model?.Dispose();
-                throw new ObjectDisposedException(nameof(GpuResourceRegistry));
+                isDisposed = true;
             }
-
-            if (models.TryGetValue(assetId, out previous) && ReferenceEquals(previous, model))
-                return;
-
-            if (model != null)
-                models[assetId] = model;
             else
-                models.Remove(assetId);
-            Interlocked.Increment(ref modelVersion);
+            {
+                if (models.TryGetValue(assetId, out previous) && ReferenceEquals(previous, model))
+                    return;
+
+                if (model != null)
+                    models[assetId] = model;
+                else
+                    models.TryRemove(assetId, out _);
+                Interlocked.Increment(ref modelVersion);
+            }
+        }
+
+        if (isDisposed)
+        {
+            model?.Dispose();
+            throw new ObjectDisposedException(nameof(GpuResourceRegistry));
         }
 
         previous?.Dispose();
@@ -80,20 +89,14 @@ public sealed class GpuResourceRegistry : IDisposable
 
     public RenderWareModelFile GetModel(uint assetId)
     {
-        lock (syncLock)
-        {
-            modelLookupCount++;
-            return models.TryGetValue(assetId, out var model) ? model : null;
-        }
+        Interlocked.Increment(ref modelLookupCount);
+        return models.TryGetValue(assetId, out var model) ? model : null;
     }
 
     public bool TryGetModel(uint assetId, out RenderWareModelFile model)
     {
-        lock (syncLock)
-        {
-            modelLookupCount++;
-            return models.TryGetValue(assetId, out model);
-        }
+        Interlocked.Increment(ref modelLookupCount);
+        return models.TryGetValue(assetId, out model);
     }
 
     public void ReleaseModel(uint assetId)
@@ -101,7 +104,7 @@ public sealed class GpuResourceRegistry : IDisposable
         RenderWareModelFile removed = null;
         lock (syncLock)
         {
-            if (models.Remove(assetId, out removed))
+            if (models.TryRemove(assetId, out removed))
                 Interlocked.Increment(ref modelVersion);
         }
         removed?.Dispose();
@@ -110,28 +113,36 @@ public sealed class GpuResourceRegistry : IDisposable
     public void SetVertexBuffer(uint assetId, Buffer buffer, int vertexCount)
     {
         Buffer previous = null;
+        bool isDisposed = false;
         lock (syncLock)
         {
             if (disposed)
             {
-                buffer?.Dispose();
-                throw new ObjectDisposedException(nameof(GpuResourceRegistry));
+                isDisposed = true;
             }
-
-            if (vertexBuffers.TryGetValue(assetId, out var existing))
-            {
-                if (ReferenceEquals(existing.Buffer, buffer))
-                {
-                    vertexBuffers[assetId] = new VertexBufferEntry(buffer, vertexCount);
-                    return;
-                }
-                previous = existing.Buffer;
-            }
-
-            if (buffer != null)
-                vertexBuffers[assetId] = new VertexBufferEntry(buffer, vertexCount);
             else
-                vertexBuffers.Remove(assetId);
+            {
+                if (vertexBuffers.TryGetValue(assetId, out var existing))
+                {
+                    if (ReferenceEquals(existing.Buffer, buffer))
+                    {
+                        vertexBuffers[assetId] = new VertexBufferEntry(buffer, vertexCount);
+                        return;
+                    }
+                    previous = existing.Buffer;
+                }
+
+                if (buffer != null)
+                    vertexBuffers[assetId] = new VertexBufferEntry(buffer, vertexCount);
+                else
+                    vertexBuffers.TryRemove(assetId, out _);
+            }
+        }
+
+        if (isDisposed)
+        {
+            buffer?.Dispose();
+            throw new ObjectDisposedException(nameof(GpuResourceRegistry));
         }
 
         previous?.Dispose();
@@ -139,14 +150,11 @@ public sealed class GpuResourceRegistry : IDisposable
 
     public bool TryGetVertexBuffer(uint assetId, out Buffer buffer, out int vertexCount)
     {
-        lock (syncLock)
+        if (vertexBuffers.TryGetValue(assetId, out var entry))
         {
-            if (vertexBuffers.TryGetValue(assetId, out var entry))
-            {
-                buffer = entry.Buffer;
-                vertexCount = entry.VertexCount;
-                return buffer != null;
-            }
+            buffer = entry.Buffer;
+            vertexCount = entry.VertexCount;
+            return buffer != null;
         }
 
         buffer = null;
@@ -159,7 +167,7 @@ public sealed class GpuResourceRegistry : IDisposable
         VertexBufferEntry removed = default;
         bool found;
         lock (syncLock)
-            found = vertexBuffers.Remove(assetId, out removed);
+            found = vertexBuffers.TryRemove(assetId, out removed);
         if (found)
             removed.Buffer?.Dispose();
     }
@@ -167,95 +175,110 @@ public sealed class GpuResourceRegistry : IDisposable
     public void SetMesh(uint assetId, SharpMesh mesh)
     {
         SharpMesh previous = null;
+        bool isDisposed = false;
         lock (syncLock)
         {
             if (disposed)
             {
-                mesh?.Dispose();
-                throw new ObjectDisposedException(nameof(GpuResourceRegistry));
+                isDisposed = true;
             }
-
-            if (meshes.TryGetValue(assetId, out previous) && ReferenceEquals(previous, mesh))
-                return;
-
-            if (mesh != null)
-                meshes[assetId] = mesh;
             else
-                meshes.Remove(assetId);
+            {
+                if (meshes.TryGetValue(assetId, out previous) && ReferenceEquals(previous, mesh))
+                    return;
+
+                if (mesh != null)
+                    meshes[assetId] = mesh;
+                else
+                    meshes.TryRemove(assetId, out _);
+            }
+        }
+
+        if (isDisposed)
+        {
+            mesh?.Dispose();
+            throw new ObjectDisposedException(nameof(GpuResourceRegistry));
         }
 
         previous?.Dispose();
     }
 
-    public SharpMesh GetMesh(uint assetId)
-    {
-        lock (syncLock)
-            return meshes.TryGetValue(assetId, out var mesh) ? mesh : null;
-    }
+    public SharpMesh GetMesh(uint assetId) =>
+        meshes.TryGetValue(assetId, out var mesh) ? mesh : null;
 
-    public bool TryGetMesh(uint assetId, out SharpMesh mesh)
-    {
-        lock (syncLock)
-            return meshes.TryGetValue(assetId, out mesh);
-    }
+    public bool TryGetMesh(uint assetId, out SharpMesh mesh) =>
+        meshes.TryGetValue(assetId, out mesh);
 
     public void ReleaseMesh(uint assetId)
     {
         SharpMesh removed = null;
         lock (syncLock)
-            meshes.Remove(assetId, out removed);
+            meshes.TryRemove(assetId, out removed);
         removed?.Dispose();
     }
 
     public void SetResource(uint assetId, IDisposable resource)
     {
         IDisposable previous = null;
+        bool isDisposed = false;
         lock (syncLock)
         {
             if (disposed)
             {
-                resource?.Dispose();
-                throw new ObjectDisposedException(nameof(GpuResourceRegistry));
+                isDisposed = true;
             }
-
-            if (customResources.TryGetValue(assetId, out previous) && ReferenceEquals(previous, resource))
-                return;
-
-            if (resource != null)
-                customResources[assetId] = resource;
             else
-                customResources.Remove(assetId);
+            {
+                if (customResources.TryGetValue(assetId, out previous) && ReferenceEquals(previous, resource))
+                    return;
+
+                if (resource != null)
+                    customResources[assetId] = resource;
+                else
+                    customResources.TryRemove(assetId, out _);
+            }
+        }
+
+        if (isDisposed)
+        {
+            resource?.Dispose();
+            throw new ObjectDisposedException(nameof(GpuResourceRegistry));
         }
 
         previous?.Dispose();
     }
 
-    public T GetResource<T>(uint assetId) where T : class, IDisposable
-    {
-        lock (syncLock)
-            return customResources.TryGetValue(assetId, out var resource) ? resource as T : null;
-    }
+    public T GetResource<T>(uint assetId) where T : class, IDisposable =>
+        customResources.TryGetValue(assetId, out var resource) ? resource as T : null;
 
     public void SetSharedBuffer(string key, Buffer buffer)
     {
         ArgumentException.ThrowIfNullOrEmpty(key);
 
         Buffer previous = null;
+        bool isDisposed = false;
         lock (syncLock)
         {
             if (disposed)
             {
-                buffer?.Dispose();
-                throw new ObjectDisposedException(nameof(GpuResourceRegistry));
+                isDisposed = true;
             }
-
-            if (sharedBuffers.TryGetValue(key, out previous) && ReferenceEquals(previous, buffer))
-                return;
-
-            if (buffer != null)
-                sharedBuffers[key] = buffer;
             else
-                sharedBuffers.Remove(key);
+            {
+                if (sharedBuffers.TryGetValue(key, out previous) && ReferenceEquals(previous, buffer))
+                    return;
+
+                if (buffer != null)
+                    sharedBuffers[key] = buffer;
+                else
+                    sharedBuffers.TryRemove(key, out _);
+            }
+        }
+
+        if (isDisposed)
+        {
+            buffer?.Dispose();
+            throw new ObjectDisposedException(nameof(GpuResourceRegistry));
         }
 
         previous?.Dispose();
@@ -266,8 +289,7 @@ public sealed class GpuResourceRegistry : IDisposable
         if (string.IsNullOrEmpty(key))
             return null;
 
-        lock (syncLock)
-            return sharedBuffers.TryGetValue(key, out var buffer) ? buffer : null;
+        return sharedBuffers.TryGetValue(key, out var buffer) ? buffer : null;
     }
 
     public void ReleaseSharedBuffer(string key)
@@ -277,7 +299,7 @@ public sealed class GpuResourceRegistry : IDisposable
 
         Buffer removed = null;
         lock (syncLock)
-            sharedBuffers.Remove(key, out removed);
+            sharedBuffers.TryRemove(key, out removed);
         removed?.Dispose();
     }
 
@@ -286,21 +308,29 @@ public sealed class GpuResourceRegistry : IDisposable
         ArgumentException.ThrowIfNullOrEmpty(key);
 
         IDisposable previous = null;
+        bool isDisposed = false;
         lock (syncLock)
         {
             if (disposed)
             {
-                resource?.Dispose();
-                throw new ObjectDisposedException(nameof(GpuResourceRegistry));
+                isDisposed = true;
             }
-
-            if (sharedResources.TryGetValue(key, out previous) && ReferenceEquals(previous, resource))
-                return;
-
-            if (resource != null)
-                sharedResources[key] = resource;
             else
-                sharedResources.Remove(key);
+            {
+                if (sharedResources.TryGetValue(key, out previous) && ReferenceEquals(previous, resource))
+                    return;
+
+                if (resource != null)
+                    sharedResources[key] = resource;
+                else
+                    sharedResources.TryRemove(key, out _);
+            }
+        }
+
+        if (isDisposed)
+        {
+            resource?.Dispose();
+            throw new ObjectDisposedException(nameof(GpuResourceRegistry));
         }
 
         previous?.Dispose();
@@ -311,8 +341,7 @@ public sealed class GpuResourceRegistry : IDisposable
         if (string.IsNullOrEmpty(key))
             return null;
 
-        lock (syncLock)
-            return sharedResources.TryGetValue(key, out var resource) ? resource as T : null;
+        return sharedResources.TryGetValue(key, out var resource) ? resource as T : null;
     }
 
     public void ReleaseSharedResource(string key)
@@ -322,7 +351,7 @@ public sealed class GpuResourceRegistry : IDisposable
 
         IDisposable removed = null;
         lock (syncLock)
-            sharedResources.Remove(key, out removed);
+            sharedResources.TryRemove(key, out removed);
         removed?.Dispose();
     }
 
@@ -336,11 +365,11 @@ public sealed class GpuResourceRegistry : IDisposable
 
         lock (syncLock)
         {
-            if (models.Remove(assetId, out removedModel))
+            if (models.TryRemove(assetId, out removedModel))
                 Interlocked.Increment(ref modelVersion);
-            hadVb = vertexBuffers.Remove(assetId, out removedVb);
-            meshes.Remove(assetId, out removedMesh);
-            customResources.Remove(assetId, out removedCustom);
+            hadVb = vertexBuffers.TryRemove(assetId, out removedVb);
+            meshes.TryRemove(assetId, out removedMesh);
+            customResources.TryRemove(assetId, out removedCustom);
         }
 
         removedModel?.Dispose();

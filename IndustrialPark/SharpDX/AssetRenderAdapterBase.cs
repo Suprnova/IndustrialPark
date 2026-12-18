@@ -114,6 +114,26 @@ public abstract class AssetRenderAdapterBase : IAssetRenderAdapter
         return renderer.frustum.Intersects(ref box);
     }
 
+    protected bool ShouldDrawWidget(
+        SharpRenderer renderer,
+        bool isSelected,
+        bool isInvisible,
+        bool isHidden,
+        ref BoundingBox box,
+        float maxDistance = SharpRenderer.DefaultLODTDistance)
+    {
+        if (isSelected)
+            return true;
+        if (isHidden)
+            return false;
+        if (isInvisible)
+            return false;
+        if ((renderer?.SceneState?.RenderBasedOnLodt ?? false) && GetDistanceFrom(renderer.Camera.Position) > maxDistance)
+            return false;
+
+        return renderer.frustum.Intersects(ref box);
+    }
+
     public static bool ShouldDrawSphereWidget(
         SharpRenderer renderer,
         bool isSelected,
@@ -130,6 +150,26 @@ public abstract class AssetRenderAdapterBase : IAssetRenderAdapter
         if (isInvisible)
             return false;
         if ((renderer?.SceneState?.RenderBasedOnLodt ?? false) && getDistanceFrom(renderer.Camera.Position) > maxDistance)
+            return false;
+
+        return renderer.frustum.Intersects(ref sphere);
+    }
+
+    protected bool ShouldDrawSphereWidget(
+        SharpRenderer renderer,
+        bool isSelected,
+        bool isInvisible,
+        bool isHidden,
+        ref BoundingSphere sphere,
+        float maxDistance = SharpRenderer.DefaultLODTDistance)
+    {
+        if (isSelected)
+            return true;
+        if (isHidden)
+            return false;
+        if (isInvisible)
+            return false;
+        if ((renderer?.SceneState?.RenderBasedOnLodt ?? false) && GetDistanceFrom(renderer.Camera.Position) > maxDistance)
             return false;
 
         return renderer.frustum.Intersects(ref sphere);
@@ -159,6 +199,29 @@ public abstract class AssetRenderAdapterBase : IAssetRenderAdapter
         return false;
     }
 
+    protected bool ShouldDrawCameraWidget(
+        SharpRenderer renderer,
+        bool isSelected,
+        bool isInvisible,
+        bool isHidden,
+        ref BoundingBox box,
+        float minDistance,
+        float maxDistance = SharpRenderer.DefaultLODTDistance)
+    {
+        if (isSelected)
+            return GetDistanceFrom(renderer.Camera.Position) > minDistance;
+        if (isHidden)
+            return false;
+        if (isInvisible)
+            return false;
+        if ((renderer?.SceneState?.RenderBasedOnLodt ?? false) && GetDistanceFrom(renderer.Camera.Position) > maxDistance)
+            return false;
+        if (renderer.frustum.Intersects(ref box))
+            return GetDistanceFrom(renderer.Camera.Position) > minDistance;
+
+        return false;
+    }
+
     public static bool ShouldDrawEntity(
         SharpRenderer renderer,
         bool isSelected,
@@ -180,6 +243,31 @@ public abstract class AssetRenderAdapterBase : IAssetRenderAdapter
 
         var sceneState = renderer?.SceneState;
         if (sceneState != null && sceneState.RenderBasedOnLodt && getDistanceFrom(renderer.Camera.Position) > sceneState.GetMaxDistance(modelId))
+            return false;
+
+        return renderer.frustum.Intersects(ref box);
+    }
+
+    protected bool ShouldDrawEntity(
+        SharpRenderer renderer,
+        bool isSelected,
+        bool isInvisible,
+        bool isHidden,
+        bool movementPreview,
+        uint modelId,
+        ref BoundingBox box)
+    {
+        if (isSelected)
+            return true;
+        if (isHidden)
+            return false;
+        if (isInvisible)
+            return false;
+        if (movementPreview)
+            return true;
+
+        var sceneState = renderer?.SceneState;
+        if (sceneState != null && sceneState.RenderBasedOnLodt && GetDistanceFrom(renderer.Camera.Position) > sceneState.GetMaxDistance(modelId))
             return false;
 
         return renderer.frustum.Intersects(ref box);

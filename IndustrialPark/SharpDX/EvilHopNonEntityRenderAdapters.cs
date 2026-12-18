@@ -42,7 +42,6 @@ public sealed class EvilHopCamRenderAdapter : AssetRenderAdapterBase, IAssetPick
             host.IsSelected,
             host.IsInvisible,
             IsAssetHidden(renderer, host),
-            GetDistanceFrom,
             ref boundingBox,
             AssetCAM.CameraWidgetDrawMinDistance);
 

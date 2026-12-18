@@ -73,16 +73,23 @@ public sealed class PickupEntityRenderAdapter : EntityRenderAdapter
     {
         if (MovementPreview)
         {
-            if (TryBeginDriverTraversal(ref visited))
+            if (TryBeginDriverTraversal(ref visited, out bool ownsVisited, out bool addedSelf))
             {
-                var driverAdapter = ResolveDriverEntityAdapter(renderer);
-                if (driverAdapter != null)
+                try
                 {
-                    return PlatLocalRotation() * Matrix.Scaling(pkup.ScaleVector)
-                        * Matrix.RotationYawPitchRoll(pkup.YawRadians, pkup.PitchRadians, pkup.RollRadians)
-                        * Matrix.Translation(pkup.PositionVector - driver.Value.Position)
-                        * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
-                        * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
+                    var driverAdapter = ResolveDriverEntityAdapter(renderer);
+                    if (driverAdapter != null)
+                    {
+                        return PlatLocalRotation() * Matrix.Scaling(pkup.ScaleVector)
+                            * Matrix.RotationYawPitchRoll(pkup.YawRadians, pkup.PitchRadians, pkup.RollRadians)
+                            * Matrix.Translation(pkup.PositionVector - driver.Value.Position)
+                            * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
+                            * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
+                    }
+                }
+                finally
+                {
+                    EndDriverTraversal(visited, ownsVisited, addedSelf);
                 }
             }
 

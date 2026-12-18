@@ -37,7 +37,7 @@ public sealed class MvptRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
     }
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
-        ShouldDrawWidget(renderer, mvpt.isSelected, mvpt.isInvisible, IsAssetHidden(renderer, AssetType.MovePoint), GetDistanceFrom, ref boundingBox);
+        ShouldDrawWidget(renderer, mvpt.isSelected, mvpt.isInvisible, IsAssetHidden(renderer, AssetType.MovePoint), ref boundingBox);
 
     public override void Draw(SharpRenderer renderer)
     {
@@ -84,7 +84,7 @@ public sealed class MrkrRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
     }
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
-        ShouldDrawWidget(renderer, mrkr.isSelected, mrkr.isInvisible, IsAssetHidden(renderer, AssetType.Marker), GetDistanceFrom, ref boundingBox);
+        ShouldDrawWidget(renderer, mrkr.isSelected, mrkr.isInvisible, IsAssetHidden(renderer, AssetType.Marker), ref boundingBox);
 
     public override void Draw(SharpRenderer renderer) => renderer.DrawPyramid(world, mrkr.isSelected, 1f);
     public override bool SpecialBlendMode(SharpRenderer renderer) => true;
@@ -119,7 +119,7 @@ public sealed class ZlinRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
     }
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
-        ShouldDrawWidget(renderer, zlin.isSelected, zlin.isInvisible, IsAssetHidden(renderer, zlin.assetType), GetDistanceFrom, ref boundingBox);
+        ShouldDrawWidget(renderer, zlin.isSelected, zlin.isInvisible, IsAssetHidden(renderer, zlin.assetType), ref boundingBox);
 
     public override void Draw(SharpRenderer renderer) => renderer.DrawCube(world, zlin.isSelected);
     public override bool SpecialBlendMode(SharpRenderer renderer) => true;
@@ -216,7 +216,7 @@ public sealed class SfxRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
         if (sfx.isInvisible || !sfx.PlayIn3D)
             return false;
 
-        return ShouldDrawSphereWidget(renderer, false, false, false, GetDistanceFrom, ref boundingSphere);
+        return ShouldDrawSphereWidget(renderer, false, false, false, ref boundingSphere);
     }
 
     public override void Draw(SharpRenderer renderer)
@@ -258,7 +258,7 @@ public sealed class LiteRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
     }
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
-        ShouldDrawWidget(renderer, lite.isSelected, lite.isInvisible, IsAssetHidden(renderer, AssetType.Light), GetDistanceFrom, ref boundingBox);
+        ShouldDrawWidget(renderer, lite.isSelected, lite.isInvisible, IsAssetHidden(renderer, AssetType.Light), ref boundingBox);
 
     public override void Draw(SharpRenderer renderer) => renderer.DrawCube(world, lite.isSelected);
     public override bool SpecialBlendMode(SharpRenderer renderer) => true;
@@ -304,7 +304,7 @@ public sealed class SdfxRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
     }
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
-        ShouldDrawSphereWidget(renderer, sdfx.isSelected, sdfx.isInvisible, IsAssetHidden(renderer, AssetType.SoundEffect), GetDistanceFrom, ref boundingSphere);
+        ShouldDrawSphereWidget(renderer, sdfx.isSelected, sdfx.isInvisible, IsAssetHidden(renderer, AssetType.SoundEffect), ref boundingSphere);
 
     public override void Draw(SharpRenderer renderer)
     {

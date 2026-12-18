@@ -43,7 +43,7 @@ public sealed class EvilHopMvptRenderAdapter : AssetRenderAdapterBase, IAssetPic
     }
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
-        ShouldDrawWidget(renderer, host.IsSelected, host.IsInvisible, IsAssetHidden(renderer, host), GetDistanceFrom, ref boundingBox);
+        ShouldDrawWidget(renderer, host.IsSelected, host.IsInvisible, IsAssetHidden(renderer, host), ref boundingBox);
 
     public override void Draw(SharpRenderer renderer)
     {
@@ -92,7 +92,7 @@ public sealed class EvilHopMrkrRenderAdapter : AssetRenderAdapterBase, IAssetPic
     }
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
-        ShouldDrawWidget(renderer, host.IsSelected, host.IsInvisible, IsAssetHidden(renderer, host), GetDistanceFrom, ref boundingBox);
+        ShouldDrawWidget(renderer, host.IsSelected, host.IsInvisible, IsAssetHidden(renderer, host), ref boundingBox);
 
     public override void Draw(SharpRenderer renderer) => renderer.DrawPyramid(world, host.IsSelected, 1f);
     public override bool SpecialBlendMode(SharpRenderer renderer) => true;
@@ -129,7 +129,7 @@ public sealed class EvilHopZlinRenderAdapter : AssetRenderAdapterBase, IAssetPic
     }
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
-        ShouldDrawWidget(renderer, host.IsSelected, host.IsInvisible, IsAssetHidden(renderer, host), GetDistanceFrom, ref boundingBox);
+        ShouldDrawWidget(renderer, host.IsSelected, host.IsInvisible, IsAssetHidden(renderer, host), ref boundingBox);
 
     public override void Draw(SharpRenderer renderer) => renderer.DrawCube(world, host.IsSelected);
     public override bool SpecialBlendMode(SharpRenderer renderer) => true;
@@ -166,7 +166,7 @@ public sealed class EvilHopLiteRenderAdapter : AssetRenderAdapterBase, IAssetPic
     }
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
-        ShouldDrawWidget(renderer, host.IsSelected, host.IsInvisible, IsAssetHidden(renderer, host), GetDistanceFrom, ref boundingBox);
+        ShouldDrawWidget(renderer, host.IsSelected, host.IsInvisible, IsAssetHidden(renderer, host), ref boundingBox);
 
     public override void Draw(SharpRenderer renderer) => renderer.DrawCube(world, host.IsSelected);
     public override bool SpecialBlendMode(SharpRenderer renderer) => true;

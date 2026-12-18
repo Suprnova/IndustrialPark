@@ -66,8 +66,8 @@ public sealed class EvilHopVoluRenderAdapter : AssetRenderAdapterBase, IAssetPic
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
         volu.Shape is VolumeAsset.Bound.Sphere
-            ? ShouldDrawSphereWidget(renderer, host.IsSelected, host.IsInvisible, IsAssetHidden(renderer, host), GetDistanceFrom, ref boundingSphere)
-            : ShouldDrawWidget(renderer, host.IsSelected, host.IsInvisible, IsAssetHidden(renderer, host), GetDistanceFrom, ref boundingBox);
+            ? ShouldDrawSphereWidget(renderer, host.IsSelected, host.IsInvisible, IsAssetHidden(renderer, host), ref boundingSphere)
+            : ShouldDrawWidget(renderer, host.IsSelected, host.IsInvisible, IsAssetHidden(renderer, host), ref boundingBox);
 
     public override void Draw(SharpRenderer renderer)
     {
@@ -163,7 +163,7 @@ public sealed class EvilHopSfxRenderAdapter : AssetRenderAdapterBase, IAssetPick
         if (host.IsInvisible || !sfx.Positional)
             return false;
 
-        return ShouldDrawSphereWidget(renderer, false, false, false, GetDistanceFrom, ref boundingSphere);
+        return ShouldDrawSphereWidget(renderer, false, false, false, ref boundingSphere);
     }
 
     public override void Draw(SharpRenderer renderer)
@@ -221,7 +221,7 @@ public sealed class EvilHopSdfxRenderAdapter : AssetRenderAdapterBase, IAssetPic
     }
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
-        ShouldDrawSphereWidget(renderer, host.IsSelected, host.IsInvisible, IsAssetHidden(renderer, host), GetDistanceFrom, ref boundingSphere);
+        ShouldDrawSphereWidget(renderer, host.IsSelected, host.IsInvisible, IsAssetHidden(renderer, host), ref boundingSphere);
 
     public override void Draw(SharpRenderer renderer)
     {

@@ -137,7 +137,6 @@ public sealed class CamRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
             cam.isSelected,
             cam.isInvisible,
             IsAssetHidden(renderer, AssetType.Camera),
-            GetDistanceFrom,
             ref boundingBox,
             AssetCAM.CameraWidgetDrawMinDistance);
 
