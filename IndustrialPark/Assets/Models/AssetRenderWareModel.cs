@@ -7,7 +7,9 @@ using SharpDX.Text;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Linq;
+using System.Threading;
 
 namespace IndustrialPark.Assets
 {
@@ -89,36 +91,61 @@ namespace IndustrialPark.Assets
         }
 
         [Browsable(false)]
-        public string[] Textures
-        {
-            get
-            {
-                List<string> names = new List<string>();
+        public string[] Textures => ExtractTextureNames(ModelAsRWSections);
 
-                foreach (RWSection rws in ModelAsRWSections)
-                    if (rws is Clump_0010 clump)
-                    {
-                        foreach (Geometry_000F geo in clump.geometryList.geometryList)
-                            if (geo.materialList != null)
-                                if (geo.materialList.materialList != null)
-                                    foreach (Material_0007 mat in geo.materialList.materialList)
-                                        if (mat.texture != null)
-                                            if (mat.texture.diffuseTextureName != null)
-                                                if (!names.Contains(mat.texture.diffuseTextureName.stringString))
-                                                    names.Add(mat.texture.diffuseTextureName.stringString);
-                    }
-                    else if (rws is World_000B world)
-                    {
-                        if (world.materialList != null)
-                            if (world.materialList.materialList != null)
-                                foreach (Material_0007 mat in world.materialList.materialList)
+        public static string[] ExtractTextureNames(RWSection[] sections)
+        {
+            if (sections == null || sections.Length == 0)
+                return Array.Empty<string>();
+
+            List<string> names = new List<string>();
+
+            foreach (RWSection rws in sections)
+                if (rws is Clump_0010 clump && clump.geometryList?.geometryList != null)
+                {
+                    foreach (Geometry_000F geo in clump.geometryList.geometryList)
+                        if (geo.materialList != null)
+                            if (geo.materialList.materialList != null)
+                                foreach (Material_0007 mat in geo.materialList.materialList)
                                     if (mat.texture != null)
                                         if (mat.texture.diffuseTextureName != null)
                                             if (!names.Contains(mat.texture.diffuseTextureName.stringString))
                                                 names.Add(mat.texture.diffuseTextureName.stringString);
-                    }
+                }
+                else if (rws is World_000B world)
+                {
+                    if (world.materialList != null)
+                        if (world.materialList.materialList != null)
+                            foreach (Material_0007 mat in world.materialList.materialList)
+                                if (mat.texture != null)
+                                    if (mat.texture.diffuseTextureName != null)
+                                        if (!names.Contains(mat.texture.diffuseTextureName.stringString))
+                                            names.Add(mat.texture.diffuseTextureName.stringString);
+                }
 
-                return names.ToArray();
+            return names.ToArray();
+        }
+
+        public static string[] ExtractTextureNames(byte[] data, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (data == null || data.Length == 0)
+                return Array.Empty<string>();
+
+            try
+            {
+                ReadFileMethods.treatStuffAsByteArray = false;
+                RWSection[] sections = ReadFileMethods.ReadRenderWareFile(data);
+                cancellationToken.ThrowIfCancellationRequested();
+                return ExtractTextureNames(sections);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                return Array.Empty<string>();
             }
         }
 
@@ -153,14 +180,47 @@ namespace IndustrialPark.Assets
         private RWVersion renderWareVersion;
         public RWVersion RenderWareVersion => renderWareVersion;
 
+        public static (RWSection[] Sections, RWVersion RenderWareVersion) ReadValidatedRenderWareSections(
+            byte[] data,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (data == null || data.Length == 0)
+                throw new InvalidDataException("Model data is empty or contains no RenderWare sections.");
+
+            RWSection[] sections;
+            try
+            {
+                ReadFileMethods.treatStuffAsByteArray = false;
+                sections = ReadFileMethods.ReadRenderWareFile(data);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidDataException($"Failed to parse RenderWare model data: {ex.Message}", ex);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (sections == null || sections.Length == 0)
+                throw new InvalidDataException("Model data does not contain any valid RenderWare sections.");
+
+            return (sections, sections[0].renderWareVersion);
+        }
+
         protected virtual RWSection[] ReadModelSections()
         {
             try
             {
                 ReadFileMethods.treatStuffAsByteArray = false;
                 RWSection[] sections = ReadFileMethods.ReadRenderWareFile(Data);
-                renderWareVersion = sections[0].renderWareVersion;
-                return sections;
+                if (sections != null && sections.Length > 0)
+                    renderWareVersion = sections[0].renderWareVersion;
+                return sections ?? Array.Empty<RWSection>();
             }
             catch
             {
@@ -203,28 +263,51 @@ namespace IndustrialPark.Assets
             }
             set
             {
-                RWSection[] sections = ModelAsRWSections;
-
-                int k = 0;
-                foreach (RWSection rws in sections)
-                    if (rws is Clump_0010 clump)
-                    {
-                        for (int i = 0; i < clump.geometryList.geometryList.Length; i++)
-                        {
-                            ApplyMaterials(clump.geometryList.geometryList[i].materialList, clump.atomicList[i].atomicExtension, value, ref k);
-                        }
-                    }
-                    else if (rws is World_000B world)
-                    {
-                        ApplyMaterials(world.materialList, world.worldExtension, value, ref k);
-                    }
-
-                ModelAsRWSections = sections;
+                var (newData, newVersion) = ApplyMaterialsData(Data, value);
+                renderWareVersion = newVersion;
+                Data = newData;
             }
         }
 
-        private void ApplyMaterials(MaterialList_0008 materialList, Extension_0003 extension, Material_0007[] value, ref int k)
+        public static (byte[] Data, RWVersion RenderWareVersion) ApplyMaterialsData(
+            byte[] data,
+            Material_0007[] materials,
+            CancellationToken cancellationToken = default)
         {
+            ArgumentNullException.ThrowIfNull(materials);
+            var (sections, renderWareVersion) = ReadValidatedRenderWareSections(data, cancellationToken);
+
+            int k = 0;
+            foreach (RWSection rws in sections)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (rws is Clump_0010 clump && clump.geometryList?.geometryList != null)
+                {
+                    for (int i = 0; i < clump.geometryList.geometryList.Length; i++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        Extension_0003 atomicExtension = clump.atomicList != null && i < clump.atomicList.Length
+                            ? clump.atomicList[i]?.atomicExtension
+                            : null;
+                        ApplyMaterials(clump.geometryList.geometryList[i].materialList, atomicExtension, materials, ref k);
+                    }
+                }
+                else if (rws is World_000B world)
+                {
+                    ApplyMaterials(world.materialList, world.worldExtension, materials, ref k);
+                }
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            return (ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion), renderWareVersion);
+        }
+
+        private static void ApplyMaterials(MaterialList_0008 materialList, Extension_0003 extension, Material_0007[] value, ref int k)
+        {
+            if (materialList?.materialList == null)
+                return;
+
             bool hasMaterialEffects = false;
             for (int j = 0; j < materialList.materialList.Length; j++)
             {
@@ -233,11 +316,17 @@ namespace IndustrialPark.Assets
                 else
                     materialList.materialList[j] = value[k];
 
-                foreach (var rwss in value[k].materialExtension.extensionSectionList)
-                    if (rwss is MaterialEffectsPLG_0120)
-                        hasMaterialEffects = true;
+                if (value[k]?.materialExtension?.extensionSectionList != null)
+                {
+                    foreach (var rwss in value[k].materialExtension.extensionSectionList)
+                        if (rwss is MaterialEffectsPLG_0120)
+                            hasMaterialEffects = true;
+                }
                 k++;
             }
+
+            if (extension == null)
+                return;
 
             // giving the atomic the material effects
             if (hasMaterialEffects)
@@ -321,23 +410,50 @@ namespace IndustrialPark.Assets
 
             set
             {
-                int i = 0;
-                RWSection[] sections = ModelAsRWSections;
-
-                foreach (RWSection rws in sections)
-                    if (rws is Clump_0010 clump)
-                        foreach (var atomic in clump.atomicList)
-                        {
-                            if (i >= value.Length)
-                                continue;
-
-                            atomic.atomicStruct.flags = value[i];
-                            i++;
-                        }
-
-                ModelAsRWSections = sections;
+                var (newData, newVersion, sections) = ApplyAtomicFlagsCore(Data, value, CancellationToken.None);
+                renderWareVersion = newVersion;
+                Data = newData;
                 SetupAtomicFlagsForRender(sections, Data);
             }
+        }
+
+        public static (byte[] Data, RWVersion RenderWareVersion) ApplyAtomicFlagsData(
+            byte[] data,
+            AtomicFlags[] flags,
+            CancellationToken cancellationToken = default)
+        {
+            var (newData, newVersion, _) = ApplyAtomicFlagsCore(data, flags, cancellationToken);
+            return (newData, newVersion);
+        }
+
+        private static (byte[] Data, RWVersion RenderWareVersion, RWSection[] Sections) ApplyAtomicFlagsCore(
+            byte[] data,
+            AtomicFlags[] flags,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(flags);
+            var (sections, renderWareVersion) = ReadValidatedRenderWareSections(data, cancellationToken);
+
+            int i = 0;
+            foreach (RWSection rws in sections)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (rws is Clump_0010 clump && clump.atomicList != null)
+                {
+                    foreach (var atomic in clump.atomicList)
+                    {
+                        if (i >= flags.Length)
+                            continue;
+
+                        atomic.atomicStruct.flags = flags[i];
+                        i++;
+                    }
+                }
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            return (ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion), renderWareVersion, sections);
         }
 
         internal void SetupAtomicFlagsForRender(RWSection[] sections, byte[] dataSnapshot, int meshCount = 0)
@@ -350,35 +466,75 @@ namespace IndustrialPark.Assets
 
         public void ApplyVertexColors(Func<Vector4, Vector4> getColor)
         {
-            RWSection[] sections = ReadFileMethods.ReadRenderWareFile(Data);
-            renderWareVersion = sections[0].renderWareVersion;
+            var (newData, newVersion) = ApplyVertexColorsData(Data, getColor);
+            renderWareVersion = newVersion;
+            Data = newData;
+        }
+
+        public static (byte[] Data, RWVersion RenderWareVersion) ApplyVertexColorsData(
+            byte[] data,
+            Func<Vector4, Vector4> getColor,
+            CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(getColor);
+            var (sections, renderWareVersion) = ReadValidatedRenderWareSections(data, cancellationToken);
 
             foreach (RWSection rws in sections)
-                if (rws is Clump_0010 clump)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (rws is Clump_0010 clump && clump.geometryList?.geometryList != null)
+                {
                     for (int i = 0; i < clump.geometryList.geometryList.Length; i++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+
                         if (clump.geometryList.geometryList[i].geometryStruct.vertexColors != null)
                             ApplyVertexColors(clump.geometryList.geometryList[i], getColor);
-                        else
+                        else if (clump.geometryList.geometryList[i].geometryExtension?.extensionSectionList != null)
                             foreach (var ex in clump.geometryList.geometryList[i].geometryExtension.extensionSectionList)
                                 if (ex is NativeDataPLG_0510 nativeData)
                                     if (nativeData.nativeDataStruct.nativeDataType == NativeDataType.GameCube)
                                         ApplyVertexColors(nativeData.nativeDataStruct.nativeData, getColor);
                                     else if (nativeData.nativeDataStruct.nativeDataType == NativeDataType.PS2)
                                         ApplyVertexColors(nativeData.nativeDataStruct.nativeDataPs2, getColor);
+                    }
+                }
+            }
 
-            Data = ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion);
+            cancellationToken.ThrowIfCancellationRequested();
+            return (ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion), renderWareVersion);
         }
 
         public void RemoveCollisionTree()
         {
-            RWSection[] sections = ReadFileMethods.ReadRenderWareFile(Data);
-            renderWareVersion = sections[0].renderWareVersion;
+            var (newData, newVersion) = RemoveCollisionTreeData(Data);
+            renderWareVersion = newVersion;
+            Data = newData;
+        }
+
+        public static (byte[] Data, RWVersion RenderWareVersion) RemoveCollisionTreeData(
+            byte[] data,
+            CancellationToken cancellationToken = default)
+        {
+            var (sections, renderWareVersion) = ReadValidatedRenderWareSections(data, cancellationToken);
 
             foreach (RWSection rws in sections)
-                if (rws is Clump_0010 clump)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (rws is Clump_0010 clump && clump.geometryList?.geometryList != null)
+                {
                     foreach (Geometry_000F geom in clump.geometryList.geometryList)
-                        geom.geometryExtension.RemoveAll(ex => ex.sectionIdentifier == RenderWareFile.Section.CollisionPLG);
-            Data = ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion);
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        geom.geometryExtension?.RemoveAll(ex => ex.sectionIdentifier == RenderWareFile.Section.CollisionPLG);
+                    }
+                }
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            return (ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion), renderWareVersion);
         }
 
         public void BuildCollisionTree(CollTreeVersion ver = CollTreeVersion.NONE)
@@ -393,12 +549,9 @@ namespace IndustrialPark.Assets
             GameVersion game,
             bool isNativeData,
             CollTreeVersion ver = CollTreeVersion.NONE,
-            System.Threading.CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            RWSection[] sections = ReadFileMethods.ReadRenderWareFile(data);
-            RWVersion renderWareVersion = sections[0].renderWareVersion;
+            var (sections, renderWareVersion) = ReadValidatedRenderWareSections(data, cancellationToken);
 
             if (ver == CollTreeVersion.NONE)
                 ver = (renderWareVersion >= (3, 6, 0, 1)) ? CollTreeVersion.COLLTREE_36 : CollTreeVersion.COLLTREE_31;
@@ -464,7 +617,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        private void ApplyVertexColors(NativeDataGC nativeData, Func<Vector4, Vector4> getColor)
+        private static void ApplyVertexColors(NativeDataGC nativeData, Func<Vector4, Vector4> getColor)
         {
             for (int j = 0; j < nativeData.attr.Length; j++)
                 if (nativeData.attr[j].attr == rwGCNVertexAttribute.rwGCNVA_CLR0)
@@ -482,7 +635,7 @@ namespace IndustrialPark.Assets
                 }
         }
 
-        private void ApplyVertexColors(NativeDataPS2 nativeData, Func<Vector4, Vector4> getColor)
+        private static void ApplyVertexColors(NativeDataPS2 nativeData, Func<Vector4, Vector4> getColor)
         {
             foreach (var batch in nativeData.Batches)
                 foreach (var cluster in batch.Clusters)
@@ -497,7 +650,7 @@ namespace IndustrialPark.Assets
                     }
         }
 
-        private void ApplyVertexColors(Geometry_000F geometry, Func<Vector4, Vector4> getColor)
+        private static void ApplyVertexColors(Geometry_000F geometry, Func<Vector4, Vector4> getColor)
         {
             for (int i = 0; i < geometry.geometryStruct.vertexColors.Length; i++)
             {
@@ -509,16 +662,38 @@ namespace IndustrialPark.Assets
 
         public virtual void ApplyScale(Vector3 factor)
         {
+            var (newData, newVersion) = ApplyScaleData(Data, factor);
+            renderWareVersion = newVersion;
+            Data = newData;
+        }
+
+        public static (byte[] Data, RWVersion RenderWareVersion) ApplyScaleData(
+            byte[] data,
+            Vector3 factor,
+            CancellationToken cancellationToken = default)
+        {
             var matrix = Matrix.Scaling(factor);
             var transform = new Func<float, float, float, Vertex3>((float x, float y, float z) =>
             {
                 var vector = Vector3.Transform(new Vector3(x, y, z), matrix);
                 return new Vertex3(vector.X, vector.Y, vector.Z);
             });
-            ApplyTransformation(transform);
+            return ApplyTransformationData(data, transform, cancellationToken);
         }
 
         public virtual void ApplyRotation(float yaw, float pitch, float roll)
+        {
+            var (newData, newVersion) = ApplyRotationData(Data, yaw, pitch, roll);
+            renderWareVersion = newVersion;
+            Data = newData;
+        }
+
+        public static (byte[] Data, RWVersion RenderWareVersion) ApplyRotationData(
+            byte[] data,
+            float yaw,
+            float pitch,
+            float roll,
+            CancellationToken cancellationToken = default)
         {
             var matrix = Matrix.RotationYawPitchRoll(yaw, pitch, roll);
             var transform = new Func<float, float, float, Vertex3>((float x, float y, float z) =>
@@ -526,19 +701,29 @@ namespace IndustrialPark.Assets
                 var vector = Vector3.Transform(new Vector3(x, y, z), matrix);
                 return new Vertex3(vector.X, vector.Y, vector.Z);
             });
-            ApplyTransformation(transform);
+            return ApplyTransformationData(data, transform, cancellationToken);
         }
 
-        private void ApplyTransformation(Func<float, float, float, Vertex3> transform)
+        private static (byte[] Data, RWVersion RenderWareVersion) ApplyTransformationData(
+            byte[] data,
+            Func<float, float, float, Vertex3> transform,
+            CancellationToken cancellationToken = default)
         {
-            RWSection[] sections = ReadFileMethods.ReadRenderWareFile(Data);
-            var renderWareVersion = sections[0].renderWareVersion;
+            var (sections, renderWareVersion) = ReadValidatedRenderWareSections(data, cancellationToken);
+
             foreach (RWSection rws in sections)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 if (rws is Clump_0010 clump)
                 {
                     StripClump(clump);
-                    foreach (Geometry_000F geo in clump.geometryList.geometryList)
-                        ApplyTransformation(transform, geo);
+                    if (clump.geometryList?.geometryList != null)
+                        foreach (Geometry_000F geo in clump.geometryList.geometryList)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            ApplyTransformation(transform, geo);
+                        }
                 }
                 else if (rws is World_000B world)
                 {
@@ -547,16 +732,20 @@ namespace IndustrialPark.Assets
                     else if (world.firstWorldChunk is PlaneSector_000A plane)
                         ApplyTransformation(transform, plane);
                 }
+            }
 
-            Data = ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion);
+            cancellationToken.ThrowIfCancellationRequested();
+            return (ReadFileMethods.ExportRenderWareFile(sections, renderWareVersion), renderWareVersion);
         }
 
-        private void StripClump(Clump_0010 clump)
+        private static void StripClump(Clump_0010 clump)
         {
-            foreach (var extension in clump.frameList.extensions)
-                extension.RemoveAll(ex => ex.sectionIdentifier == RenderWareFile.Section.HAnimPLG);
-            foreach (var geo in clump.geometryList.geometryList)
-                geo.geometryExtension.RemoveAll(ex => ex.sectionIdentifier == RenderWareFile.Section.MorphPLG || ex.sectionIdentifier == RenderWareFile.Section.CollisionPLG);
+            if (clump.frameList?.extensions != null)
+                foreach (var extension in clump.frameList.extensions)
+                    extension.RemoveAll(ex => ex.sectionIdentifier == RenderWareFile.Section.HAnimPLG);
+            if (clump.geometryList?.geometryList != null)
+                foreach (var geo in clump.geometryList.geometryList)
+                    geo.geometryExtension?.RemoveAll(ex => ex.sectionIdentifier == RenderWareFile.Section.MorphPLG || ex.sectionIdentifier == RenderWareFile.Section.CollisionPLG);
         }
 
         private static void ApplyTransformation(Func<float, float, float, Vertex3> transform, Geometry_000F geo)
@@ -575,7 +764,7 @@ namespace IndustrialPark.Assets
                             ApplyTransformation(transform, nativeData, ref allVertices);
             }
 
-            var boundingSphere = BoundingSphere.FromPoints(allVertices.ToArray());
+            var boundingSphere = allVertices.Count > 0 ? BoundingSphere.FromPoints(allVertices.ToArray()) : new BoundingSphere();
 
             geo.geometryStruct.sphereCenterX = boundingSphere.Center.X;
             geo.geometryStruct.sphereCenterY = boundingSphere.Center.Y;

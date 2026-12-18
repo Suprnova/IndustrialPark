@@ -290,12 +290,20 @@ public class ModelEditorLifecycleGuardTests
             var initialClump = Assert.IsType<Clump_0010>(Assert.Single(firstWindow.Data));
             Assert.Equal(2, initialClump.atomicList.Length);
 
-            // Mutating model atomics refreshes the tracked RWAnalyze window.
+            // Mutating model atomics refreshes the tracked RWAnalyze window once the async transform completes.
+            var progressCoordinator = GetPrivateField<AsyncProgressCoordinator>(editor, "progressCoordinator");
             var editAtomicsButton = GetPrivateField<Button>(editor, "buttonEditAtomics");
             editAtomicsButton.PerformClick();
             var atomicsPanel = GetPrivateField<TableLayoutPanel>(editor, "tableLayoutPanelAtomics");
             var firstCombo = atomicsPanel.Controls.OfType<ComboBox>().First();
             firstCombo.SelectedItem = AtomicFlags.Render;
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (progressCoordinator.IsRunning && DateTime.UtcNow < deadline)
+            {
+                Application.DoEvents();
+                Thread.Sleep(5);
+            }
+            Application.DoEvents();
 
             var mutatedClump = Assert.IsType<Clump_0010>(Assert.Single(firstWindow.Data));
             Assert.Equal(AtomicFlags.Render, mutatedClump.atomicList[0].atomicStruct.flags);
