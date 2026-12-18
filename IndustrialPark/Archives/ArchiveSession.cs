@@ -37,7 +37,7 @@ public class ArchiveSession
         this.Platform = platform;
         this.Game = game;
         this.FormatProfile = ResolveFormatProfile(formatProfile, game, platform);
-        this.Package = ArchiveService.GeneratePackage(platform, game, fileDate, dateString);
+        this.Package = ArchiveService.GeneratePackage(platform, game, fileDate, dateString, this.FormatProfile);
         CurrentFilePath = null;
     }
 
@@ -46,7 +46,7 @@ public class ArchiveSession
         this.Platform = platform;
         this.Game = game;
         this.FormatProfile = ResolveFormatProfile(this.FormatProfile, game, platform);
-        this.Package = ArchiveService.GeneratePackage(platform, game, fileDate, dateString);
+        this.Package = ArchiveService.GeneratePackage(platform, game, fileDate, dateString, this.FormatProfile);
 
         ArchiveHeaderSet?.Invoke(platform, game, fileDate, dateString);
     }

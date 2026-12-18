@@ -44,11 +44,12 @@ public class Archive
         bool autoLayers,
         bool addDefaultAssets,
         bool subscriptions = true,
-        IArchiveHost host = null)
+        IArchiveHost host = null,
+        FormatProfile formatProfile = null)
     {
         Host = host ?? (subscriptions ? ArchiveHostDefaults.Current : HeadlessArchiveHost.Instance);
 
-        session = new ArchiveSession(platform, game, fileDate, dateString);
+        session = new ArchiveSession(platform, game, fileDate, dateString, formatProfile);
         assetRepository = new AssetRepository(platform);
         layerRepository = new LayerRepository(autoLayers);
 
@@ -385,7 +386,6 @@ public class Archive
             assetSession: null,
             deferEvilHopSerialization: false);
 
-        container.FormatProfile = session.FormatProfile;
         container.AssetHosts = null;
         container.AssetSession = null;
         container.Package = ClonePackageMetadata(container.Package);
@@ -445,7 +445,6 @@ public class Archive
             evilArchive,
             liveSession,
             deferEvilHopSerialization: ArchiveContainerAdapter.Default is EvilHopContainerAdapter);
-        container.FormatProfile = session.FormatProfile;
 
         var target = Path.GetFullPath(path ?? session.CurrentFilePath);
         var temp = Path.Combine(Path.GetDirectoryName(target), $".{Path.GetFileName(target)}.{Guid.NewGuid():N}.tmp");
@@ -722,7 +721,7 @@ public class Archive
     public List<Asset> AddMultipleAssets(IEnumerable<Asset> assets, int layerIndex, bool overwrite)
     {
         var hosts = AddMultipleAssetHosts(
-            assets.Select(asset => AssetHost.FromLegacy(asset, session.Platform, asset.alignment)),
+            assets.Select(asset => AssetHost.FromLegacy(asset, session.Platform, asset.alignment, session.FormatProfile)),
             layerIndex,
             overwrite);
         return hosts.Where(h => h.LegacyAsset != null).Select(h => h.LegacyAsset).ToList();
@@ -790,7 +789,7 @@ public class Archive
                             Host.Prompts.ShowMessage("One or more of the JSP assets referenced by this JSPINFO asset is missing from the archive. " +
                                 "In order to convert the JSPINFO asset, please make sure all of the specified JSP AssetIDs exists in the target archive.", "JSPINFO: Cannot find JSP assets",
                                 ArchivePromptIcon.Warning);
-                            host.SetArchiveTarget(Game, Platform);
+                            host.SetArchiveTarget(Game, Platform, session.FormatProfile);
                             continue;
                         }
 
@@ -809,7 +808,7 @@ public class Archive
                 }
             }
 
-            host.SetArchiveTarget(Game, Platform);
+            host.SetArchiveTarget(Game, Platform, session.FormatProfile);
         }
 
         return result;

@@ -44,7 +44,7 @@ public class ArchiveTransformer
 
             foreach (var assetHost in assetRepository.Hosts)
             {
-                assetHost.SetArchiveTarget(pack.Value.Game, pack.Value.Platform);
+                assetHost.SetArchiveTarget(pack.Value.Game, pack.Value.Platform, session.FormatProfile);
                 host.Workspace.CloseAssetEditor(assetHost);
             }
 
@@ -152,6 +152,7 @@ public class ArchiveTransformer
                 layerRepository.RemoveAsset(assetHost.AssetID);
             }
 
+            assetHost.SetArchiveTarget(session.Game, session.Platform, session.FormatProfile);
             assetRepository.AddHost(assetHost);
             assetIDs.Add(assetHost.AssetID);
 

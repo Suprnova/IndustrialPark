@@ -132,10 +132,17 @@ public sealed class AssetHost : INotifyPropertyChanged
         OnPropertyChanged(nameof(FormatProfile));
     }
 
-    public void SetArchiveTarget(GameVersion game, Platform platform)
+    public void SetArchiveTarget(GameVersion game, Platform platform, FormatProfile formatProfile = null)
     {
         SetGame(game);
         SetPlatform(platform);
+
+        var resolvedProfile = ResolveProfile(formatProfile ?? FormatProfile, game, platform);
+        if (!Equals(FormatProfile, resolvedProfile))
+        {
+            FormatProfile = resolvedProfile;
+            OnPropertyChanged(nameof(FormatProfile));
+        }
     }
 
     public int Alignment { get; }

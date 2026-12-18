@@ -124,7 +124,7 @@ namespace IndustrialPark.Randomizer
         {
             legacy.SetGame(Game);
             var record = AssetService.BuildAssetRecord(legacy, Platform);
-            return AssetHost.FromRecord(record, preferEvilHop: true, legacyFallback: _ => legacy);
+            return AssetHost.FromRecord(record, preferEvilHop: true, legacyFallback: _ => legacy, formatProfile: FormatProfile);
         }
 
         private List<(AssetHost Host, T Asset)> GetEvilHopHostsByType<T>(AssetType assetType) where T : EvilAsset
@@ -409,7 +409,7 @@ namespace IndustrialPark.Randomizer
             AssetFlags flags = AssetService.AssetFlagsFromAssetType(assetType, Game, Platform);
             evilAsset.Physical.Flags = flags;
 
-            var host = AssetHost.FromEvilHop(evilAsset, Game, Platform, flags: flags);
+            var host = AssetHost.FromEvilHop(evilAsset, Game, Platform, flags: flags, formatProfile: FormatProfile);
             return AddNewAssetHost(host, -1);
         }
 

@@ -11,14 +11,19 @@ namespace IndustrialPark.Archives;
 
 public static class ArchiveService
 {
-    public static ArchivePackageMetadata GeneratePackage(Platform platform, GameVersion game, DateTime fileDate, string dateString)
+    public static ArchivePackageMetadata GeneratePackage(Platform platform, GameVersion game, DateTime fileDate, string dateString, FormatProfile formatProfile = null)
     {
-        var serializer = Serializer.Create(game, platform);
+        var resolvedProfile = ArchiveSession.ResolveFormatProfile(formatProfile, game, platform);
+        var serializer = Serializer.Create(resolvedProfile);
         var evilArchive = EvilHop.Archive.Create(serializer);
         var packageBlock = evilArchive.Roots.OfType<Package>().First();
 
         int createdDate = (int)((DateTimeOffset)fileDate).ToUnixTimeSeconds();
         int modifiedDate = (int)((DateTimeOffset)DateTime.Now).ToUnixTimeSeconds();
+
+        var clientVersion = game == GameVersion.N100F && !resolvedProfile.StreamDataHasPaddingField
+            ? ClientVersion.N100FPrototype
+            : packageBlock.Version.ClientVersion;
 
         ArchivePlatformMetadata plat = packageBlock.Platform != null
             ? new ArchivePlatformMetadata
@@ -34,7 +39,7 @@ public static class ArchiveService
         return new ArchivePackageMetadata
         {
             SubVersion = packageBlock.Version.SubVersion,
-            ClientVersion = packageBlock.Version.ClientVersion,
+            ClientVersion = clientVersion,
             CompatVersion = packageBlock.Version.CompatVersion,
             Flags = packageBlock.Flags.Flags,
             CreatedDate = createdDate,
@@ -45,7 +50,7 @@ public static class ArchiveService
     }
 
     public static ArchiveContainer BuildContainer(ArchiveSession session, IEnumerable<Asset> assets, LayerRepository layerManager) =>
-        BuildContainer(session, assets.Select(asset => AssetHost.FromLegacy(asset, session.Platform, asset.alignment)), layerManager);
+        BuildContainer(session, assets.Select(asset => AssetHost.FromLegacy(asset, session.Platform, asset.alignment, session.FormatProfile)), layerManager);
 
     public static ArchiveContainer BuildContainer(
         ArchiveSession session,
@@ -96,7 +101,8 @@ public static class ArchiveService
             assetRecords,
             layers,
             hipb,
-            evilHopArchive: evilHopArchive)
+            evilHopArchive: evilHopArchive,
+            formatProfile: session.FormatProfile)
         {
             AssetSession = layerManager.AutoLayers ? null : assetSession,
             AssetHosts = hostList as IReadOnlyList<AssetHost> ?? hostList.ToList()
