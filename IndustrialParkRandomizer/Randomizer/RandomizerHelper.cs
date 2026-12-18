@@ -497,9 +497,6 @@ namespace IndustrialPark.Randomizer
             }
         }
 
-        public static bool PortInToSkip(GameVersion game, string LevelName, AssetPORT port, List<string> toSkip) =>
-            PortInToSkip(game, LevelName, port.assetName, port.DestinationLevel, toSkip);
-
         public static bool PortInToSkip(GameVersion game, string LevelName, string portAssetName, string destinationLevel, List<string> toSkip)
         {
             string dest = (destinationLevel ?? "").ToLower();
