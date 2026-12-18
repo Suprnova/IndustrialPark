@@ -143,13 +143,31 @@ namespace IndustrialPark.ArchiveEditors
             }
         }
 
+        private List<object> CopyVisibleItems()
+        {
+            var items = listBoxItems.Items;
+            var result = new List<object>(items.Count);
+            for (int i = 0; i < items.Count; i++)
+                result.Add(items[i]);
+            return result;
+        }
+
+        private int[] CopySelectedIndices()
+        {
+            var selected = listBoxItems.SelectedIndices;
+            var result = new int[selected.Count];
+            for (int i = 0; i < selected.Count; i++)
+                result[i] = selected[i];
+            return result;
+        }
+
         private void buttonRemove_Click(object sender, EventArgs e)
         {
             if (listBoxItems.SelectedIndices.Count == 0)
                 return;
 
-            var visibleItems = listBoxItems.Items.Cast<object>().ToList();
-            var selectedIndices = listBoxItems.SelectedIndices.Cast<int>().ToList();
+            var visibleItems = CopyVisibleItems();
+            var selectedIndices = CopySelectedIndices();
             CollectionEditorCoordinator.RemoveResult result = RemoveItems(allItems, visibleItems, selectedIndices);
             if (!result.Changed)
                 return;
@@ -314,8 +332,8 @@ namespace IndustrialPark.ArchiveEditors
             if (listBoxItems.SelectedIndices.Count == 0)
                 return;
 
-            var visibleItems = listBoxItems.Items.Cast<object>().ToList();
-            var selectedIndices = listBoxItems.SelectedIndices.Cast<int>().ToList();
+            var visibleItems = CopyVisibleItems();
+            var selectedIndices = CopySelectedIndices();
             ReorderResult result = ReorderItems(allItems, visibleItems, selectedIndices, moveUp);
             if (!result.Changed)
                 return;
