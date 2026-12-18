@@ -3,6 +3,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -316,27 +317,38 @@ internal sealed class AssetReferenceStateCache
             return cachedState;
         }
 
-        AssetReferencePropertyGrid.ReferenceState resolved = ResolveAcrossSelectedObjects(propertyPath, selectedObjects, required);
+        AssetReferencePropertyGrid.ReferenceState resolved = ResolveAcrossSelectedObjects(propertyPath, selectedObjects, required, stateResolver);
         lookup[lookupKey] = resolved;
         return resolved;
     }
 
-    private AssetReferencePropertyGrid.ReferenceState ResolveAcrossSelectedObjects(
-        IReadOnlyList<string> propertyPath,
+    internal static AssetReferencePropertyGrid.ReferenceState ResolveAcrossSelectedObjects(
+        IEnumerable<string> propertyPath,
         IEnumerable<object> selectedObjects,
-        bool required)
+        bool required,
+        Func<uint, bool, AssetReferencePropertyGrid.ReferenceState> stateResolver)
     {
+        if (selectedObjects == null || propertyPath == null)
+            return AssetReferencePropertyGrid.ReferenceState.Normal;
+
+        IReadOnlyList<string> segments = propertyPath as IReadOnlyList<string> ?? propertyPath.ToArray();
+        if (segments.Count == 0)
+            return AssetReferencePropertyGrid.ReferenceState.Normal;
+
+        Func<uint, bool, AssetReferencePropertyGrid.ReferenceState> resolver =
+            stateResolver ?? AssetReferencePropertyGrid.GetReferenceState;
+
         AssetReferencePropertyGrid.ReferenceState state = AssetReferencePropertyGrid.ReferenceState.Normal;
         foreach (object selected in selectedObjects)
         {
             object value = selected;
             PropertyDescriptor previousProperty = null;
-            for (int i = 0; i < propertyPath.Count; i++)
+            for (int i = 0; i < segments.Count; i++)
             {
                 if (value == null)
                     break;
 
-                string name = propertyPath[i];
+                string name = segments[i];
                 PropertyDescriptor property = ResolveSegmentProperty(value, name, previousProperty);
                 if (property == null)
                 {
@@ -351,7 +363,7 @@ internal sealed class AssetReferenceStateCache
 
             if (AssetReferencePropertyGrid.TryGetAssetIdValue(value, out uint reference))
             {
-                AssetReferencePropertyGrid.ReferenceState currentState = stateResolver(reference, required);
+                AssetReferencePropertyGrid.ReferenceState currentState = resolver(reference, required);
                 if (currentState == AssetReferencePropertyGrid.ReferenceState.RequiredZero)
                     return currentState;
                 if (currentState == AssetReferencePropertyGrid.ReferenceState.NotLoaded)
