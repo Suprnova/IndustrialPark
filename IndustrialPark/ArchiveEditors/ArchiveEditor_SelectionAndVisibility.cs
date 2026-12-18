@@ -23,7 +23,7 @@ public partial class ArchiveEditor
         if (programIsChangingStuff)
             return;
 
-        bool shouldClearOthers = !PressedKeys.Contains(Keys.ControlKey) && !PressedKeys.Contains(Keys.ShiftKey);
+        bool shouldClearOthers = ArchiveEditorShortcutRouter.ShouldClearOtherEditorsOnSelection(Control.ModifierKeys);
         if (!selectionUpdatePending)
         {
             selectionUpdatePending = true;

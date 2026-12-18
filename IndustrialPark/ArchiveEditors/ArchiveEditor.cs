@@ -245,124 +245,105 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         Hide();
     }
 
-    private HashSet<Keys> PressedKeys = new HashSet<Keys>();
-
-    private async void ArchiveEditor_KeyDown(object sender, KeyEventArgs e)
+    private void ArchiveEditor_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Handled || textBoxFindAsset.Focused)
             return;
 
-        if (!PressedKeys.Contains(e.KeyCode))
-            PressedKeys.Add(e.KeyCode);
-
         SetCopyButtonText();
 
-        if ((PressedKeys.Contains(Keys.Y) && PressedKeys.Contains(Keys.ControlKey)) ||
-            (PressedKeys.Contains(Keys.Z) && PressedKeys.Contains(Keys.ControlKey) && PressedKeys.Contains(Keys.ShiftKey)))
-        {
-            e.Handled = true;
-            Program.UndoBuffer.Redo();
-        }
-        else if (PressedKeys.Contains(Keys.Z) && PressedKeys.Contains(Keys.ControlKey))
-        {
-            e.Handled = true;
-            Program.UndoBuffer.Undo();
-        }
+        ArchiveEditorShortcutAction action = ArchiveEditorShortcutRouter.Resolve(
+            e.KeyCode,
+            e.Modifiers,
+            hasArchive: archive != null,
+            isSearchBoxFocused: textBoxFindAsset.Focused,
+            isHandled: e.Handled);
 
-        if (PressedKeys.Contains(Keys.ControlKey))
-        {
-            if (PressedKeys.Contains(Keys.N))
-            {
-                e.Handled = true;
-                newToolStripMenuItem_Click(sender, e);
-            }
-            else if (PressedKeys.Contains(Keys.O))
-            {
-                e.Handled = true;
-                openToolStripMenuItem_Click(sender, e);
-            }
-            else if (PressedKeys.Contains(Keys.ControlKey) && PressedKeys.Contains(Keys.W))
-            {
-                e.Handled = true;
-                closeToolStripMenuItem_Click(sender, e);
-            }
-        }
-
-        if (archive == null)
+        if (action == ArchiveEditorShortcutAction.None)
             return;
 
-        if (PressedKeys.Contains(Keys.Delete))
-        {
-            e.Handled = true;
-            ButtonRemoveAsset_Click(sender, e);
-        }
+        e.Handled = true;
+        DispatchShortcutAction(action, sender, e);
+    }
 
-        if (PressedKeys.Contains(Keys.ControlKey))
+    private void DispatchShortcutAction(ArchiveEditorShortcutAction action, object sender, KeyEventArgs e)
+    {
+        switch (action)
         {
-            if (PressedKeys.Contains(Keys.S))
-            {
-                e.Handled = true;
-                if (!ioCoordinator.IsRunning)
-                    await SaveAsync();
-            }
-            else if (PressedKeys.Contains(Keys.I))
-            {
-                e.Handled = true;
+            case ArchiveEditorShortcutAction.Redo:
+                Program.UndoBuffer.Redo();
+                break;
+            case ArchiveEditorShortcutAction.Undo:
+                Program.UndoBuffer.Undo();
+                break;
+            case ArchiveEditorShortcutAction.NewArchive:
+                newToolStripMenuItem_Click(sender, e);
+                break;
+            case ArchiveEditorShortcutAction.OpenArchive:
+                openToolStripMenuItem_Click(sender, e);
+                break;
+            case ArchiveEditorShortcutAction.CloseArchive:
+                closeToolStripMenuItem_Click(sender, e);
+                break;
+            case ArchiveEditorShortcutAction.RemoveSelectedAssets:
+                ButtonRemoveAsset_Click(sender, e);
+                break;
+            case ArchiveEditorShortcutAction.SaveArchive:
+                _ = SaveArchiveFromShortcutAsync();
+                break;
+            case ArchiveEditorShortcutAction.ImportAsset:
                 buttonImportAsset_Click(sender, e);
-            }
-            else if (PressedKeys.Contains(Keys.D))
-            {
-                e.Handled = true;
+                break;
+            case ArchiveEditorShortcutAction.DuplicateSelectedAssets:
                 buttonDuplicate_Click(sender, e);
-            }
-            else if (PressedKeys.Contains(Keys.C))
-            {
-                e.Handled = true;
+                break;
+            case ArchiveEditorShortcutAction.CopySelectedAssets:
                 buttonCopy_Click(sender, e);
-            }
-            else if (PressedKeys.Contains(Keys.V))
-            {
-                e.Handled = true;
+                break;
+            case ArchiveEditorShortcutAction.PasteAssets:
                 PasteAssets();
-            }
-            else if (PressedKeys.Contains(Keys.G))
-            {
-                e.Handled = true;
+                break;
+            case ArchiveEditorShortcutAction.OpenInternalEditors:
                 OpenInternalEditors();
-            }
-            else if (PressedKeys.Contains(Keys.H))
-            {
-                e.Handled = true;
+                break;
+            case ArchiveEditorShortcutAction.EditHeader:
                 buttonEditHeader_Click(sender, e);
-            }
-            else if (PressedKeys.Contains(Keys.A))
-            {
-                e.Handled = true;
-                var hosts = listViewAssets.Items.Cast<ListViewItem>().Select(i => (uint)i.Tag).Select(archive.GetHost).ToList();
-                SetSelectedHosts(hosts, dontChangeType: true);
-            }
-            else if (PressedKeys.Contains(Keys.F))
-            {
-                e.Handled = true;
+                break;
+            case ArchiveEditorShortcutAction.SelectAllAssets:
+                if (archive != null)
+                {
+                    var hosts = listViewAssets.Items.Cast<ListViewItem>().Select(i => (uint)i.Tag).Select(archive.GetHost).ToList();
+                    SetSelectedHosts(hosts, dontChangeType: true);
+                }
+                break;
+            case ArchiveEditorShortcutAction.FocusFindAsset:
                 textBoxFindAsset.Focus();
-            }
+                break;
         }
     }
 
+    private Task<bool> SaveArchiveFromShortcutAsync() =>
+        ArchiveEditorShortcutRouter.ExecuteGuardedSaveAsync(
+            canContinue: () => ArchiveEditorAsyncGuard.CanContinue(
+                IsDisposed,
+                Disposing,
+                teardownCoordinator?.IsClosing ?? false,
+                requireArchive: true,
+                archive: archive),
+            isIoRunning: () => ioCoordinator.IsRunning,
+            saveAsync: () => SaveAsync(),
+            onError: ex => Program.Logger?.Log(this, $"Unexpected error saving archive: {ex.Message}", true));
+
     private void ArchiveEditor_KeyUp(object sender, KeyEventArgs e)
     {
-        PressedKeys.Remove(e.KeyCode);
-
         SetCopyButtonText();
     }
 
     public void SetCopyButtonText()
     {
-        buttonCopyAsset.Text = "Copy";
-        if (PressedKeys.Contains(Keys.ShiftKey))
-            buttonCopyAsset.Text += " + H.";
-
-        toolStripMenuItem_Copy.Text = buttonCopyAsset.Text;
+        string copyText = ArchiveEditorShortcutRouter.FormatCopyButtonText(Control.ModifierKeys);
+        buttonCopyAsset.Text = copyText;
+        toolStripMenuItem_Copy.Text = copyText;
     }
 
     private void ArchiveEditor_Activated(object sender, EventArgs e)
@@ -376,7 +357,6 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
     private void ArchiveEditor_Deactivate(object sender, EventArgs e)
     {
-        PressedKeys.Clear();
         SetCopyButtonText();
         if (Program.MainForm?.TranslucentWhenOutOfFocus == true && CanFocus && !OwnedForms.Any())
             Opacity = 0.5f;
