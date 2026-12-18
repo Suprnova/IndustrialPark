@@ -7,8 +7,9 @@ namespace IndustrialPark;
 
 internal sealed class LodTableSceneStore
 {
+    private static readonly Dictionary<uint, float> EmptyLodMaxDistances = new();
     private readonly object syncLock = new();
-    private readonly Dictionary<uint, float> lodMaxDistances = new();
+    private volatile Dictionary<uint, float> lodMaxDistances = EmptyLodMaxDistances;
     private readonly Dictionary<uint, float> unscopedLodMaxDistances = new();
     private readonly List<object> lodSourceOrder = new();
     private readonly Dictionary<object, LodTableEntry[]> lodSources = new();
@@ -100,21 +101,31 @@ internal sealed class LodTableSceneStore
             unscopedLodMaxDistances.Clear();
             lodSources.Clear();
             lodSourceOrder.Clear();
-            lodMaxDistances.Clear();
+            lodMaxDistances = EmptyLodMaxDistances;
         }
     }
 
     public float GetMaxDistance(uint modelId, float defaultDistance = SharpRenderer.DefaultLODTDistance)
     {
-        lock (syncLock)
-            return lodMaxDistances.TryGetValue(modelId, out float maxDistance) ? maxDistance : defaultDistance;
+        Dictionary<uint, float> snapshot = lodMaxDistances;
+        return snapshot.TryGetValue(modelId, out float maxDistance) ? maxDistance : defaultDistance;
     }
 
     private void RebuildLodEntriesLocked()
     {
-        lodMaxDistances.Clear();
+        int estimatedCount = unscopedLodMaxDistances.Count;
+        for (int i = 0; i < lodSourceOrder.Count; i++)
+            estimatedCount += lodSources[lodSourceOrder[i]].Length;
+
+        if (estimatedCount == 0)
+        {
+            lodMaxDistances = EmptyLodMaxDistances;
+            return;
+        }
+
+        var rebuilt = new Dictionary<uint, float>(estimatedCount);
         foreach (KeyValuePair<uint, float> pair in unscopedLodMaxDistances)
-            lodMaxDistances[pair.Key] = pair.Value;
+            rebuilt[pair.Key] = pair.Value;
 
         for (int i = 0; i < lodSourceOrder.Count; i++)
         {
@@ -122,8 +133,10 @@ internal sealed class LodTableSceneStore
             for (int j = 0; j < sourceEntries.Length; j++)
             {
                 LodTableEntry entry = sourceEntries[j];
-                lodMaxDistances[entry.BaseModelAssetId] = entry.MaxDistance;
+                rebuilt[entry.BaseModelAssetId] = entry.MaxDistance;
             }
         }
+
+        lodMaxDistances = rebuilt;
     }
 }

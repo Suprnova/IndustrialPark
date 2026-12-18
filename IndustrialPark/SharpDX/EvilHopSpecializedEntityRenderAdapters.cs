@@ -103,17 +103,24 @@ public class EvilHopMotionEntityRenderAdapter : EvilHopEntityRenderAdapter
     {
         if (EntityRenderAdapter.MovementPreview)
         {
-            if (TryBeginDriverTraversal(ref visited))
+            if (TryBeginDriverTraversal(ref visited, out bool ownsVisited, out bool addedSelf))
             {
-                var driverAdapter = ResolveDriverAdapter(renderer);
-                if (driverAdapter != null)
+                try
                 {
-                    return Matrix.Scaling(ScaleVector)
-                        * PlatLocalRotation() * PlatLocalTranslation()
-                        * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z)
-                        * Matrix.Translation(PositionVector - driver.Value.Position)
-                        * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
-                        * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
+                    var driverAdapter = ResolveDriverAdapter(renderer);
+                    if (driverAdapter != null)
+                    {
+                        return Matrix.Scaling(ScaleVector)
+                            * PlatLocalRotation() * PlatLocalTranslation()
+                            * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z)
+                            * Matrix.Translation(PositionVector - driver.Value.Position)
+                            * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
+                            * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
+                    }
+                }
+                finally
+                {
+                    EndDriverTraversal(visited, ownsVisited, addedSelf);
                 }
             }
 
@@ -258,16 +265,23 @@ public sealed class EvilHopPickupEntityRenderAdapter : EvilHopEntityRenderAdapte
     {
         if (EntityRenderAdapter.MovementPreview)
         {
-            if (TryBeginDriverTraversal(ref visited))
+            if (TryBeginDriverTraversal(ref visited, out bool ownsVisited, out bool addedSelf))
             {
-                var driverAdapter = ResolveDriverAdapter(renderer);
-                if (driverAdapter != null)
+                try
                 {
-                    return PlatLocalRotation() * Matrix.Scaling(ScaleVector)
-                        * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z)
-                        * Matrix.Translation(PositionVector - driver.Value.Position)
-                        * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
-                        * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
+                    var driverAdapter = ResolveDriverAdapter(renderer);
+                    if (driverAdapter != null)
+                    {
+                        return PlatLocalRotation() * Matrix.Scaling(ScaleVector)
+                            * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z)
+                            * Matrix.Translation(PositionVector - driver.Value.Position)
+                            * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
+                            * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
+                    }
+                }
+                finally
+                {
+                    EndDriverTraversal(visited, ownsVisited, addedSelf);
                 }
             }
 

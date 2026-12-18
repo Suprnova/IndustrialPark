@@ -245,12 +245,16 @@ public sealed class MinfModelResourceAdapter : IModelResourceAdapter
 
     internal void Draw(SharpRenderer renderer, Matrix world, Vector4 color, Vector3 uvAnimOffset, bool isSelected, HashSet<uint> visited)
     {
-        visited ??= new HashSet<uint>();
-        if (!visited.Add(AssetID))
-            return;
+        bool ownsVisited = visited == null;
+        visited ??= EntityRenderAdapterHelpers.RentMinfVisited();
+        bool added = false;
 
         try
         {
+            added = visited.Add(AssetID);
+            if (!added)
+                return;
+
             bool noneDrawn = true;
             var references = minf.References;
             if (references != null && references.Length > 0)
@@ -283,7 +287,10 @@ public sealed class MinfModelResourceAdapter : IModelResourceAdapter
         }
         finally
         {
-            visited.Remove(AssetID);
+            if (ownsVisited)
+                EntityRenderAdapterHelpers.ReturnMinfVisited(visited);
+            else if (added)
+                visited.Remove(AssetID);
         }
     }
 
@@ -298,12 +305,16 @@ public sealed class MinfModelResourceAdapter : IModelResourceAdapter
         if (rendererA == null)
             return null;
 
-        visited ??= new HashSet<uint>();
-        if (!visited.Add(AssetID))
-            return null;
+        bool ownsVisited = visited == null;
+        visited ??= EntityRenderAdapterHelpers.RentMinfVisited();
+        bool added = false;
 
         try
         {
+            added = visited.Add(AssetID);
+            if (!added)
+                return null;
+
             var modelAdapter = ResolvePrimaryModelAdapter(rendererA);
             return modelAdapter != null
                 ? modelAdapter.GetRenderWareModelFile(rendererA, visited)
@@ -311,7 +322,10 @@ public sealed class MinfModelResourceAdapter : IModelResourceAdapter
         }
         finally
         {
-            visited.Remove(AssetID);
+            if (ownsVisited)
+                EntityRenderAdapterHelpers.ReturnMinfVisited(visited);
+            else if (added)
+                visited.Remove(AssetID);
         }
     }
 
@@ -323,18 +337,25 @@ public sealed class MinfModelResourceAdapter : IModelResourceAdapter
 
     internal bool SpecialBlendMode(SharpRenderer renderer, HashSet<uint> visited)
     {
-        visited ??= new HashSet<uint>();
-        if (!visited.Add(AssetID))
-            return true;
+        bool ownsVisited = visited == null;
+        visited ??= EntityRenderAdapterHelpers.RentMinfVisited();
+        bool added = false;
 
         try
         {
+            added = visited.Add(AssetID);
+            if (!added)
+                return true;
+
             var modelAdapter = ResolvePrimaryModelAdapter(renderer?.Assets);
             return modelAdapter != null && modelAdapter.SpecialBlendMode(renderer, visited);
         }
         finally
         {
-            visited.Remove(AssetID);
+            if (ownsVisited)
+                EntityRenderAdapterHelpers.ReturnMinfVisited(visited);
+            else if (added)
+                visited.Remove(AssetID);
         }
     }
 
@@ -351,18 +372,25 @@ public sealed class MinfModelResourceAdapter : IModelResourceAdapter
         if (renderer == null)
             return null;
 
-        visited ??= new HashSet<uint>();
-        if (!visited.Add(AssetID))
-            return null;
+        bool ownsVisited = visited == null;
+        visited ??= EntityRenderAdapterHelpers.RentMinfVisited();
+        bool added = false;
 
         try
         {
+            added = visited.Add(AssetID);
+            if (!added)
+                return null;
+
             var referencedAdapter = ResolvePrimaryModelAdapter(renderer);
             return referencedAdapter?.ResolveExportableModl(renderer, visited);
         }
         finally
         {
-            visited.Remove(AssetID);
+            if (ownsVisited)
+                EntityRenderAdapterHelpers.ReturnMinfVisited(visited);
+            else if (added)
+                visited.Remove(AssetID);
         }
     }
 }

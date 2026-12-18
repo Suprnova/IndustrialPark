@@ -55,7 +55,6 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
             renderer?.Visibility?.IsHidden(ring.Type) ?? false,
             movementPreview: false,
             DynaGObjectRingControl.RingModelAssetID,
-            GetDistanceFrom,
             ref boundingBox);
 
     public override void Draw(SharpRenderer renderer)
@@ -386,7 +385,6 @@ public sealed class DynaSpringBoardRenderAdapter : DynaRotatableCubeRenderAdapte
             renderer?.Visibility?.IsHidden(springBoard.Type) ?? false,
             movementPreview: false,
             springBoard.ModelID,
-            GetDistanceFrom,
             ref boundingBox);
 
     public override void Draw(SharpRenderer renderer)

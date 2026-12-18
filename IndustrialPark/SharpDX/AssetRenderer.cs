@@ -42,7 +42,7 @@ public partial class AssetRenderer : IGpuResourceOwner
     private readonly ConcurrentDictionary<uint, IAssetWithModel> renderingDictionary;
     private readonly Dictionary<uint, IAssetRenderAdapter> renderAdapters;
     private readonly Dictionary<uint, IAssetPickAdapter> pickAdapters;
-    private readonly Dictionary<uint, JspRenderAdapter> jspRenderAdapters;
+    private readonly ConcurrentDictionary<uint, JspRenderAdapter> jspRenderAdapters;
     private readonly object subscriptionLock = new();
     private readonly Dictionary<HostSubscriptionKey, ISceneDescriptor> sceneDescriptors;
     private readonly Dictionary<HostSubscriptionKey, Action> propertyUnsubscribers;
@@ -122,7 +122,7 @@ public partial class AssetRenderer : IGpuResourceOwner
         renderingDictionary = new ConcurrentDictionary<uint, IAssetWithModel>();
         renderAdapters = new Dictionary<uint, IAssetRenderAdapter>();
         pickAdapters = new Dictionary<uint, IAssetPickAdapter>();
-        jspRenderAdapters = new Dictionary<uint, JspRenderAdapter>();
+        jspRenderAdapters = new ConcurrentDictionary<uint, JspRenderAdapter>();
         sceneDescriptors = new Dictionary<HostSubscriptionKey, ISceneDescriptor>();
         propertyUnsubscribers = new Dictionary<HostSubscriptionKey, Action>();
         activeSubscriptionAssetIds = new Dictionary<HostSubscriptionKey, uint>();
@@ -225,13 +225,10 @@ public partial class AssetRenderer : IGpuResourceOwner
                 return true;
         }
 
-        lock (jspRenderAdapters)
+        if (jspRenderAdapters.TryGetValue(assetID, out var jspAdapter))
         {
-            if (jspRenderAdapters.TryGetValue(assetID, out var jspAdapter))
-            {
-                adapter = jspAdapter;
-                return true;
-            }
+            adapter = jspAdapter;
+            return true;
         }
 
         adapter = null;
@@ -243,17 +240,18 @@ public partial class AssetRenderer : IGpuResourceOwner
         if (jsp == null)
             return null;
 
-        lock (jspRenderAdapters)
-        {
-            jspRenderAdapterLookupCount++;
-            if (!jspRenderAdapters.TryGetValue(jsp.assetID, out var adapter))
-            {
-                adapter = new JspRenderAdapter(jsp, GpuResources);
-                jspRenderAdapters[jsp.assetID] = adapter;
-                Interlocked.Increment(ref renderAdaptersVersion);
-            }
+        Interlocked.Increment(ref jspRenderAdapterLookupCount);
+        if (jspRenderAdapters.TryGetValue(jsp.assetID, out var adapter))
             return adapter;
+
+        var created = new JspRenderAdapter(jsp, GpuResources);
+        if (jspRenderAdapters.TryAdd(jsp.assetID, created))
+        {
+            Interlocked.Increment(ref renderAdaptersVersion);
+            return created;
         }
+
+        return jspRenderAdapters.TryGetValue(jsp.assetID, out adapter) ? adapter : created;
     }
 
     public bool TryGetPickAdapter(uint assetID, out IAssetPickAdapter adapter)
@@ -270,13 +268,10 @@ public partial class AssetRenderer : IGpuResourceOwner
             return true;
         }
 
-        lock (jspRenderAdapters)
+        if (jspRenderAdapters.TryGetValue(assetID, out var jspAdapter))
         {
-            if (jspRenderAdapters.TryGetValue(assetID, out var jspAdapter))
-            {
-                box = jspAdapter.GetBoundingBox();
-                return true;
-            }
+            box = jspAdapter.GetBoundingBox();
+            return true;
         }
 
         box = default;
@@ -429,11 +424,8 @@ public partial class AssetRenderer : IGpuResourceOwner
 
     private void AddJsp(AssetJSP jsp, JspRenderAdapter adapter)
     {
-        lock (jspRenderAdapters)
-        {
-            jspRenderAdapters[jsp.assetID] = adapter;
-            Interlocked.Increment(ref renderAdaptersVersion);
-        }
+        jspRenderAdapters[jsp.assetID] = adapter;
+        Interlocked.Increment(ref renderAdaptersVersion);
 
         lock (renderableJSPs)
         {
@@ -447,11 +439,8 @@ public partial class AssetRenderer : IGpuResourceOwner
     private void RemoveJsp(AssetJSP jsp)
     {
         JspRenderAdapter removedJspAdapter = null;
-        lock (jspRenderAdapters)
-        {
-            if (jspRenderAdapters.Remove(jsp.assetID, out removedJspAdapter))
-                Interlocked.Increment(ref renderAdaptersVersion);
-        }
+        if (jspRenderAdapters.TryRemove(jsp.assetID, out removedJspAdapter))
+            Interlocked.Increment(ref renderAdaptersVersion);
 
         lock (renderableJSPs)
         {

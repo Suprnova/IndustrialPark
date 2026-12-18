@@ -32,35 +32,36 @@ public sealed class SelectionOutlinePass
     private sealed class SharpRendererOutlineBackend : IOutlineBackend
     {
         private readonly SharpRenderer renderer;
-        private readonly SharpDevice device;
 
         public SharpRendererOutlineBackend(SharpRenderer renderer)
         {
             this.renderer = renderer;
-            device = renderer.device;
         }
+
+        private SharpDevice Device => renderer.device;
 
         public bool SelectionMaskMode
         {
-            set => device.SelectionMaskMode = value;
+            set => Device.SelectionMaskMode = value;
         }
 
-        public void SetSelectionMaskTarget() => device.SetSelectionMaskTarget();
-        public void SetDefaultTargets() => device.SetDefaultTargers();
-        public void SetFillModeSolid() => device.SetFillModeSolid();
-        public void SetFillModeDefault() => device.SetFillModeDefault();
-        public void SetCullModeDefault() => device.SetCullModeDefault();
-        public void SetCullModeNone() => device.SetCullModeNone();
-        public void ApplyRasterState() => device.ApplyRasterState();
-        public void SetDefaultDepthState() => device.SetDefaultDepthState();
-        public void SetDepthStateNone() => device.SetDepthStateNone();
-        public void SetBlendStateAlphaBlend() => device.SetBlendStateAlphaBlend();
-        public void UpdateAllStates() => device.UpdateAllStates();
-        public void InvalidatePipelineStateCache() => device.InvalidatePipelineStateCache();
-        public void ClearOutlineShaderResource() => device.SetPixelShaderResource(0, null);
+        public void SetSelectionMaskTarget() => Device.SetSelectionMaskTarget();
+        public void SetDefaultTargets() => Device.SetDefaultTargers();
+        public void SetFillModeSolid() => Device.SetFillModeSolid();
+        public void SetFillModeDefault() => Device.SetFillModeDefault();
+        public void SetCullModeDefault() => Device.SetCullModeDefault();
+        public void SetCullModeNone() => Device.SetCullModeNone();
+        public void ApplyRasterState() => Device.ApplyRasterState();
+        public void SetDefaultDepthState() => Device.SetDefaultDepthState();
+        public void SetDepthStateNone() => Device.SetDepthStateNone();
+        public void SetBlendStateAlphaBlend() => Device.SetBlendStateAlphaBlend();
+        public void UpdateAllStates() => Device.UpdateAllStates();
+        public void InvalidatePipelineStateCache() => Device.InvalidatePipelineStateCache();
+        public void ClearOutlineShaderResource() => Device.SetPixelShaderResource(0, null);
 
         public void DrawFullscreenOutline(int thickness)
         {
+            var device = Device;
             var context = device.DeviceContext;
             renderer.outlineBuffer.UpdateValue(new OutlineRenderData()
             {
@@ -83,6 +84,11 @@ public sealed class SelectionOutlinePass
         }
     }
 
+    private SharpRenderer cachedRenderer;
+    private IOutlineBackend cachedBackend;
+
+    internal Func<SharpRenderer, IOutlineBackend> BackendFactory { get; set; }
+
     public bool ShowSelectionOutline = true;
 
     /// <summary>
@@ -92,6 +98,19 @@ public sealed class SelectionOutlinePass
 
     public int SelectionOutlineThickness = 2;
 
+    internal IOutlineBackend GetOrCreateBackend(SharpRenderer renderer)
+    {
+        if (cachedBackend == null || !ReferenceEquals(cachedRenderer, renderer))
+        {
+            cachedRenderer = renderer;
+            cachedBackend = BackendFactory != null
+                ? BackendFactory(renderer)
+                : new SharpRendererOutlineBackend(renderer);
+        }
+
+        return cachedBackend;
+    }
+
     /// <summary>
     /// Draws the selected assets into an offscreen mask, then draws an outline around the mask onto the back buffer.
     /// </summary>
@@ -100,10 +119,13 @@ public sealed class SelectionOutlinePass
         if (assets == null || assets.Count == 0)
             return;
 
-        Draw(new SharpRendererOutlineBackend(renderer), assets, asset => asset.Draw(renderer));
+        DrawCore(GetOrCreateBackend(renderer), assets, renderer, drawAsset: null);
     }
 
-    internal void Draw(IOutlineBackend backend, IReadOnlyList<IAssetRenderAdapter> assets, Action<IAssetRenderAdapter> drawAsset)
+    internal void Draw(IOutlineBackend backend, IReadOnlyList<IAssetRenderAdapter> assets, Action<IAssetRenderAdapter> drawAsset) =>
+        DrawCore(backend, assets, renderer: null, drawAsset);
+
+    private void DrawCore(IOutlineBackend backend, IReadOnlyList<IAssetRenderAdapter> assets, SharpRenderer renderer, Action<IAssetRenderAdapter> drawAsset)
     {
         if (assets == null || assets.Count == 0)
             return;
@@ -121,8 +143,16 @@ public sealed class SelectionOutlinePass
             backend.UpdateAllStates();
 
             IsDrawingSelectionMask = true;
-            for (int i = 0; i < assets.Count; i++)
-                drawAsset(assets[i]);
+            if (drawAsset != null)
+            {
+                for (int i = 0; i < assets.Count; i++)
+                    drawAsset(assets[i]);
+            }
+            else
+            {
+                for (int i = 0; i < assets.Count; i++)
+                    assets[i].Draw(renderer);
+            }
             IsDrawingSelectionMask = false;
             backend.SelectionMaskMode = false;
 

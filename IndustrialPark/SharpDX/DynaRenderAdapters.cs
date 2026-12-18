@@ -42,7 +42,6 @@ public sealed class DynaEnemyRenderAdapter : AssetRenderAdapterBase, IAssetPickA
             renderer?.Visibility?.IsHidden(enemy.Type) ?? false,
             movementPreview: false,
             enemy.Model,
-            GetDistanceFrom,
             ref boundingBox);
 
     public override void Draw(SharpRenderer renderer)
@@ -139,7 +138,6 @@ public class RenderableDynaRenderAdapter : AssetRenderAdapterBase, IAssetPickAda
             dyna.isSelected,
             dyna.isInvisible,
             renderer?.Visibility?.IsHidden(dyna.Type) ?? false,
-            GetDistanceFrom,
             ref boundingBox);
 
     public override void Draw(SharpRenderer renderer) => renderer.DrawCube(world, dyna.isSelected);

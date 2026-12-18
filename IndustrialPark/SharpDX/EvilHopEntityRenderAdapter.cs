@@ -106,7 +106,6 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
             IsAssetHidden(renderer, host),
             EntityRenderAdapter.MovementPreview,
             ResolveRenderModelId(renderer),
-            GetDistanceFrom,
             ref boundingBox);
 
     public override bool TryGetExportableModel(AssetRenderer renderer, out uint modelAssetId, out string assetName, out Matrix exportWorld)
@@ -237,14 +236,40 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
         return resolved;
     }
 
-    protected bool TryBeginDriverTraversal(ref HashSet<uint> visited)
+    protected bool TryBeginDriverTraversal(ref HashSet<uint> visited, out bool ownsVisited, out bool addedSelf)
     {
+        ownsVisited = false;
+        addedSelf = false;
         if (!driver.HasValue)
             return false;
 
-        visited ??= new HashSet<uint>();
-        visited.Add(host.AssetID);
-        return !visited.Contains(driver.Value.AssetID);
+        if (visited == null)
+        {
+            visited = EntityRenderAdapterHelpers.RentDriverVisited();
+            ownsVisited = true;
+        }
+
+        addedSelf = visited.Add(host.AssetID);
+        if (visited.Contains(driver.Value.AssetID))
+        {
+            EndDriverTraversal(visited, ownsVisited, addedSelf);
+            ownsVisited = false;
+            addedSelf = false;
+            return false;
+        }
+
+        return true;
+    }
+
+    protected void EndDriverTraversal(HashSet<uint> visited, bool ownsVisited, bool addedSelf)
+    {
+        if (visited == null)
+            return;
+
+        if (ownsVisited)
+            EntityRenderAdapterHelpers.ReturnDriverVisited(visited);
+        else if (addedSelf)
+            visited.Remove(host.AssetID);
     }
 
     public virtual Matrix LocalWorld(SharpRenderer renderer = null) => LocalWorld(renderer, null);
@@ -271,16 +296,23 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
             }
         }
 
-        if (EntityRenderAdapter.MovementPreview && TryBeginDriverTraversal(ref visited))
+        if (EntityRenderAdapter.MovementPreview && TryBeginDriverTraversal(ref visited, out bool ownsVisited, out bool addedSelf))
         {
-            var driverAdapter = ResolveDriverAdapter(renderer);
-            if (driverAdapter != null)
+            try
             {
-                return Matrix.Scaling(ScaleVector)
-                    * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z)
-                    * Matrix.Translation(PositionVector - driver.Value.Position)
-                    * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
-                    * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
+                var driverAdapter = ResolveDriverAdapter(renderer);
+                if (driverAdapter != null)
+                {
+                    return Matrix.Scaling(ScaleVector)
+                        * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z)
+                        * Matrix.Translation(PositionVector - driver.Value.Position)
+                        * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
+                        * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
+                }
+            }
+            finally
+            {
+                EndDriverTraversal(visited, ownsVisited, addedSelf);
             }
         }
 
