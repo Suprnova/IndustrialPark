@@ -148,21 +148,37 @@ public class AssetColorEditor : UITypeEditor
         {
             picker ??= GetColorFromDialog;
 
-            if (value is AssetColor color)
+            Type rawPropertyType = MultiTargetEditorHelper.ResolvePropertyType(context, value);
+            Type targetType = rawPropertyType != null
+                ? (Nullable.GetUnderlyingType(rawPropertyType) ?? rawPropertyType)
+                : null;
+
+            object seedValue = value;
+            if (seedValue == null && MultiTargetEditorHelper.TryGetFirstTargetPropertyValue(context, out object firstTargetValue))
+                seedValue = firstTargetValue;
+
+            if (seedValue is AssetColor color || targetType == typeof(AssetColor))
             {
-                var result = picker(Color.FromArgb(color.GetARGB()));
+                Color initialColor = seedValue is AssetColor seedColor
+                    ? Color.FromArgb(seedColor.GetARGB())
+                    : Color.White;
+                var result = picker(initialColor);
                 if (result.Result == DialogResult.OK)
                     value = new AssetColor(result.Color.ToArgb());
             }
-            else if (value is Rgba rgba)
+            else if (seedValue is Rgba rgba || targetType == typeof(Rgba))
             {
-                var result = picker(RgbaToDrawingColor(rgba));
+                Rgba seedRgba = seedValue is Rgba existingRgba
+                    ? existingRgba
+                    : new Rgba(0f, 0f, 0f, 1f);
+                var result = picker(RgbaToDrawingColor(seedRgba));
                 if (result.Result == DialogResult.OK)
-                    value = ApplyDialogColorToRgba(rgba, result.Color);
+                    value = ApplyDialogColorToRgba(seedRgba, result.Color);
             }
-            else if (value is Rgb rgb)
+            else if (seedValue is Rgb rgb || targetType == typeof(Rgb))
             {
-                var result = picker(RgbToDrawingColor(rgb));
+                Rgb seedRgb = seedValue is Rgb existingRgb ? existingRgb : default;
+                var result = picker(RgbToDrawingColor(seedRgb));
                 if (result.Result == DialogResult.OK)
                     value = ApplyDialogColorToRgb(result.Color);
             }

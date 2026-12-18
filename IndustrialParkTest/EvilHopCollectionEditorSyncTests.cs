@@ -646,9 +646,11 @@ public sealed class EvilHopCollectionEditorSyncTests
             result =>
             {
                 Assert.True(portalLinksProp.PropertyType.IsInstanceOfType(result));
+                Assert.Same(portal.Links, result);
                 Assert.Single(result);
                 Assert.Equal(new AssetId(0x40000001u), result[0].DestinationAssetId);
-            });
+            },
+            expectedNotifications: 1);
 
         // 3. null EvilLink[]
         VerifyNullLinkEdit<EvilLink[]>(
@@ -685,9 +687,11 @@ public sealed class EvilHopCollectionEditorSyncTests
             result =>
             {
                 Assert.True(scriptEventsProp.PropertyType.IsInstanceOfType(result));
+                Assert.Same(script.Events, result);
                 Assert.Single(result);
                 Assert.Equal(new AssetId(0x40000001u), result[0].WidgetId);
-            });
+            },
+            expectedNotifications: 1);
 
         // 5. null List<ProgressScriptAsset.ProgressEvent> and EvilHop ProgressScriptAsset.Events (Collection<ProgressEvent>)
         VerifyNullLinkEdit<List<ProgressScriptAsset.ProgressEvent>>(
@@ -712,9 +716,11 @@ public sealed class EvilHopCollectionEditorSyncTests
             result =>
             {
                 Assert.True(progressEventsProp.PropertyType.IsInstanceOfType(result));
+                Assert.Same(progress.Events, result);
                 Assert.Single(result);
                 Assert.Equal(new AssetId(0x40000001u), result[0].WidgetId);
-            });
+            },
+            expectedNotifications: 1);
 
         // 6. Both value and PropertyDescriptor are null -> safe no-op without invoking editor or throwing
         int calls = 0;
@@ -732,7 +738,8 @@ public sealed class EvilHopCollectionEditorSyncTests
         PropertyDescriptor prop,
         object instance,
         LinkType expectedLinkType,
-        Action<TExpected> assertResult)
+        Action<TExpected> assertResult,
+        int expectedNotifications = 0)
     {
         Assert.NotNull(prop);
         var context = new SimpleContext(instance, prop);
@@ -755,7 +762,7 @@ public sealed class EvilHopCollectionEditorSyncTests
         Assert.Equal(1, cancelCalls);
         Assert.Equal(0, notifier.NotificationCount);
 
-        // Confirm -> receives empty Link[], returns expected type without NotifyInPlaceChange
+        // Confirm -> receives empty Link[], returns expected type with expected notification count
         int confirmCalls = 0;
         var confirmProvider = new DictionaryServiceProvider()
             .Register<ILinkEditorService>(new FakeLinkEditorService((game, currentLinks, linkType, _) =>
@@ -770,7 +777,7 @@ public sealed class EvilHopCollectionEditorSyncTests
 
         object edited = editor.EditValue(context, confirmProvider, null);
         Assert.Equal(1, confirmCalls);
-        Assert.Equal(0, notifier.NotificationCount);
+        Assert.Equal(expectedNotifications, notifier.NotificationCount);
         var typed = Assert.IsType<TExpected>(edited);
         assertResult(typed);
     }
@@ -977,7 +984,11 @@ public sealed class EvilHopCollectionEditorSyncTests
             Assert.True(linksProp.PropertyType.IsInstanceOfType(edited));
             Assert.Single(updated);
             Assert.Equal(new AssetId(0x70000001u), updated[0].DestinationAssetId);
-            Assert.Equal(0, notifier.NotificationCount);
+            Assert.Single(portal1.Links);
+            Assert.Single(portal2.Links);
+            Assert.NotSame(portal1.Links[0], portal2.Links[0]);
+            Assert.Equal(new AssetId(0x70000001u), portal2.Links[0].DestinationAssetId);
+            Assert.Equal(1, notifier.NotificationCount);
         }
 
         // 2. Multi-selected LightKitAssets with null merged Lights (Collection<Light>) in AssetPropertyCollectionEditor
@@ -1017,8 +1028,10 @@ public sealed class EvilHopCollectionEditorSyncTests
             var updated = Assert.IsType<Collection<LightKitAsset.Light>>(edited);
             Assert.True(lightsProp.PropertyType.IsInstanceOfType(edited));
             Assert.Single(updated);
-            Assert.Same(editedLight, updated[0]);
-            Assert.Equal(0, notifier.NotificationCount);
+            Assert.Single(kit1.Lights);
+            Assert.Single(kit2.Lights);
+            Assert.NotSame(kit1.Lights[0], kit2.Lights[0]);
+            Assert.Equal(1, notifier.NotificationCount);
         }
 
         // 3. Multi-selected TaskBoxDynamicAssets with null merged Stages (ImmutableArray<AssetId>) in AssetPropertyCollectionEditor
@@ -1037,26 +1050,35 @@ public sealed class EvilHopCollectionEditorSyncTests
                 .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, items, _) =>
                 {
                     Assert.Equal(typeof(AssetIdWrapper), elementType);
-                    Assert.Empty(items);
+                    Assert.Equal(6, items.Length);
                     return null;
                 }))
                 .Register<IAssetPropertyChangeNotifier>(notifier);
             Assert.Null(editor.EditValue(context, cancelProvider, null));
             Assert.Equal(0, notifier.NotificationCount);
 
+            AssetId[] expectedStages =
+            [
+                new AssetId(0x88880001u),
+                new AssetId(0x88880002u),
+                new AssetId(0x88880003u),
+                new AssetId(0x88880004u),
+                new AssetId(0x88880005u),
+                new AssetId(0x88880006u)
+            ];
             var confirmProvider = new DictionaryServiceProvider()
                 .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, items, _) =>
                 {
                     Assert.Equal(typeof(AssetIdWrapper), elementType);
-                    Assert.Empty(items);
-                    return new[] { new AssetIdWrapper(0x88880001u), new AssetIdWrapper(0x88880002u) };
+                    Assert.Equal(6, items.Length);
+                    return expectedStages.Select(id => new AssetIdWrapper(id.Value)).ToArray();
                 }))
                 .Register<IAssetPropertyChangeNotifier>(notifier);
 
             object edited = editor.EditValue(context, confirmProvider, null);
             var updated = Assert.IsType<ImmutableArray<AssetId>>(edited);
             Assert.True(stagesProp.PropertyType.IsInstanceOfType(edited));
-            Assert.Equal([new AssetId(0x88880001u), new AssetId(0x88880002u)], updated.ToArray());
+            Assert.Equal(expectedStages, updated.ToArray());
             Assert.Equal(0, notifier.NotificationCount);
         }
     }

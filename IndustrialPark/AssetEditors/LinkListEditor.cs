@@ -25,100 +25,221 @@ namespace IndustrialPark.Assets
             if (linkEditorService == null)
                 return value;
 
-            Type propertyType = context?.PropertyDescriptor?.PropertyType;
+            Type propertyType = MultiTargetEditorHelper.ResolvePropertyType(context, value);
 
             if (value is Link[] || (value == null && propertyType == typeof(Link[])))
             {
-                Link[] links = value as Link[] ?? Array.Empty<Link>();
-                LinkEditContext editContext = ResolveLinkContext(context, provider);
-                var newLinks = linkEditorService.EditLinks(editContext.Game, links, editContext.LinkType, editContext.OwnerAssetID);
-                if (newLinks != null)
+                Link[] seedLinks = value as Link[];
+                if (seedLinks == null &&
+                    MultiTargetEditorHelper.TryGetFirstTargetPropertyValue(context, out object firstTargetValue))
                 {
-                    foreach (var link in newLinks)
-                        if (link != null)
-                            link.LinkType = editContext.LinkType;
-                    return newLinks;
+                    seedLinks = firstTargetValue as Link[];
+                }
+                seedLinks ??= Array.Empty<Link>();
+
+                LinkEditContext editContext = ResolveLinkContext(context, provider);
+                var newLinks = linkEditorService.EditLinks(editContext.Game, seedLinks, editContext.LinkType, editContext.OwnerAssetID);
+                if (newLinks == null)
+                    return value;
+
+                foreach (var link in newLinks)
+                    if (link != null)
+                        link.LinkType = editContext.LinkType;
+
+                if (TryApplyLegacyLinksToMultiTargets(context, newLinks))
+                {
+                    NotifyInPlaceChange(provider);
+                    return value;
                 }
 
-                return value;
+                return newLinks;
             }
 
             if (value is IList<EvilLink> || (value == null && propertyType != null && typeof(IList<EvilLink>).IsAssignableFrom(propertyType)))
             {
-                var evilLinks = value as IList<EvilLink>;
                 LinkEditContext editContext = ResolveLinkContext(context, provider);
                 bool isBigEndian = editContext.IsBigEndian;
-                Link[] legacyLinks = ToIndustrialParkLinks(evilLinks, editContext.Game, editContext.LinkType, isBigEndian);
-
-                var newLinks = linkEditorService.EditLinks(editContext.Game, legacyLinks, editContext.LinkType, editContext.OwnerAssetID);
-                if (newLinks == null)
-                    return value;
-
-                List<EvilLink> converted = ToEvilHopLinks(newLinks, isBigEndian);
-                if (evilLinks != null && !evilLinks.IsReadOnly)
-                {
-                    evilLinks.Clear();
-                    foreach (var convertedLink in converted)
-                        evilLinks.Add(convertedLink);
-                    NotifyInPlaceChange(provider);
-                    return evilLinks;
-                }
-
-                return ConvertToTargetCollection(converted, value, propertyType);
+                return EditEvilHopList<EvilLink>(
+                    context,
+                    provider,
+                    value,
+                    propertyType,
+                    linkEditorService,
+                    editContext,
+                    editContext.LinkType,
+                    list => ToIndustrialParkLinks(list, editContext.Game, editContext.LinkType, isBigEndian),
+                    links => ToEvilHopLinks(links, isBigEndian));
             }
 
             if (value is IList<ScriptAsset.ScriptEvent> || (value == null && propertyType != null && typeof(IList<ScriptAsset.ScriptEvent>).IsAssignableFrom(propertyType)))
             {
-                var scriptEvents = value as IList<ScriptAsset.ScriptEvent>;
                 LinkEditContext editContext = ResolveLinkContext(context, provider);
                 bool isBigEndian = editContext.IsBigEndian;
                 LinkType linkType = editContext.LinkType == LinkType.Normal
                     ? (editContext.Game >= GameVersion.ROTU ? LinkType.TimedRotu : LinkType.Timed)
                     : editContext.LinkType;
-                Link[] legacyLinks = ToIndustrialParkScriptLinks(scriptEvents, editContext.Game, linkType, isBigEndian);
-
-                var newLinks = linkEditorService.EditLinks(editContext.Game, legacyLinks, linkType, editContext.OwnerAssetID);
-                if (newLinks == null)
-                    return value;
-
-                List<ScriptAsset.ScriptEvent> converted = ToEvilHopScriptEvents(newLinks, isBigEndian);
-                if (scriptEvents != null && !scriptEvents.IsReadOnly)
-                {
-                    scriptEvents.Clear();
-                    foreach (var convertedEvent in converted)
-                        scriptEvents.Add(convertedEvent);
-                    NotifyInPlaceChange(provider);
-                    return scriptEvents;
-                }
-
-                return ConvertToTargetCollection(converted, value, propertyType);
+                return EditEvilHopList<ScriptAsset.ScriptEvent>(
+                    context,
+                    provider,
+                    value,
+                    propertyType,
+                    linkEditorService,
+                    editContext,
+                    linkType,
+                    list => ToIndustrialParkScriptLinks(list, editContext.Game, linkType, isBigEndian),
+                    links => ToEvilHopScriptEvents(links, isBigEndian));
             }
 
             if (value is IList<ProgressScriptAsset.ProgressEvent> || (value == null && propertyType != null && typeof(IList<ProgressScriptAsset.ProgressEvent>).IsAssignableFrom(propertyType)))
             {
-                var progressEvents = value as IList<ProgressScriptAsset.ProgressEvent>;
                 LinkEditContext editContext = ResolveLinkContext(context, provider);
                 bool isBigEndian = editContext.IsBigEndian;
-                Link[] legacyLinks = ToIndustrialParkProgressLinks(progressEvents, editContext.Game, isBigEndian);
-
-                var newLinks = linkEditorService.EditLinks(editContext.Game, legacyLinks, LinkType.Progress, editContext.OwnerAssetID);
-                if (newLinks == null)
-                    return value;
-
-                List<ProgressScriptAsset.ProgressEvent> converted = ToEvilHopProgressEvents(newLinks, isBigEndian);
-                if (progressEvents != null && !progressEvents.IsReadOnly)
-                {
-                    progressEvents.Clear();
-                    foreach (var convertedEvent in converted)
-                        progressEvents.Add(convertedEvent);
-                    NotifyInPlaceChange(provider);
-                    return progressEvents;
-                }
-
-                return ConvertToTargetCollection(converted, value, propertyType);
+                return EditEvilHopList<ProgressScriptAsset.ProgressEvent>(
+                    context,
+                    provider,
+                    value,
+                    propertyType,
+                    linkEditorService,
+                    editContext,
+                    LinkType.Progress,
+                    list => ToIndustrialParkProgressLinks(list, editContext.Game, isBigEndian),
+                    links => ToEvilHopProgressEvents(links, isBigEndian));
             }
 
             return value;
+        }
+
+        private static object EditEvilHopList<T>(
+            ITypeDescriptorContext context,
+            IServiceProvider provider,
+            object value,
+            Type propertyType,
+            ILinkEditorService linkEditorService,
+            LinkEditContext editContext,
+            LinkType linkType,
+            Func<IList<T>, Link[]> toLegacyLinks,
+            Func<Link[], List<T>> toEvilHopItems)
+        {
+            List<IList<T>> targetLists = CollectMutableTargetLists<T>(context, value);
+            IList<T> seedList = value as IList<T> ?? (targetLists.Count > 0 ? targetLists[0] : null);
+            Link[] legacyLinks = toLegacyLinks(seedList);
+
+            Link[] newLinks = linkEditorService.EditLinks(editContext.Game, legacyLinks, linkType, editContext.OwnerAssetID);
+            if (newLinks == null)
+                return value;
+
+            if (targetLists.Count > 0)
+            {
+                for (int i = 0; i < targetLists.Count; i++)
+                {
+                    IList<T> targetList = targetLists[i];
+                    List<T> converted = toEvilHopItems(newLinks);
+                    targetList.Clear();
+                    foreach (T convertedItem in converted)
+                        targetList.Add(convertedItem);
+                }
+
+                NotifyInPlaceChange(provider);
+
+                if (targetLists.Count > 1 && context?.PropertyDescriptor is { IsReadOnly: false })
+                    return value;
+
+                return value ?? targetLists[0];
+            }
+
+            return ConvertToTargetCollection(toEvilHopItems(newLinks), value, propertyType);
+        }
+
+        private static List<IList<T>> CollectMutableTargetLists<T>(ITypeDescriptorContext context, object value)
+        {
+            var result = new List<IList<T>>();
+            var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+
+            IReadOnlyList<object> rawTargets = MultiTargetEditorHelper.GetRawTargets(context);
+            for (int i = 0; i < rawTargets.Count; i++)
+            {
+                if (MultiTargetEditorHelper.TryGetTargetPropertyValue(context, rawTargets[i], out object targetValue) &&
+                    targetValue is IList<T> targetList &&
+                    !targetList.IsReadOnly &&
+                    seen.Add(targetList))
+                {
+                    result.Add(targetList);
+                }
+            }
+
+            if (result.Count == 0 && value is IList<T> valueList && !valueList.IsReadOnly && seen.Add(valueList))
+                result.Add(valueList);
+
+            return result;
+        }
+
+        private static bool TryApplyLegacyLinksToMultiTargets(ITypeDescriptorContext context, Link[] newLinks)
+        {
+            IReadOnlyList<object> rawTargets = MultiTargetEditorHelper.GetRawTargets(context);
+            if (rawTargets.Count <= 1)
+                return false;
+
+            var writableTargets = new List<(PropertyDescriptor Descriptor, object Owner)>(rawTargets.Count);
+            for (int i = 0; i < rawTargets.Count; i++)
+            {
+                if (MultiTargetEditorHelper.TryResolvePropertyDescriptorForTarget(
+                        context?.PropertyDescriptor,
+                        rawTargets[i],
+                        out PropertyDescriptor targetProp,
+                        out object owner) &&
+                    !targetProp.IsReadOnly)
+                {
+                    writableTargets.Add((targetProp, owner));
+                }
+            }
+
+            if (writableTargets.Count <= 1)
+                return false;
+
+            for (int i = 0; i < writableTargets.Count; i++)
+            {
+                Link[] targetLinks = CloneLegacyLinks(newLinks);
+                writableTargets[i].Descriptor.SetValue(writableTargets[i].Owner, targetLinks);
+            }
+
+            return true;
+        }
+
+        private static Link[] CloneLegacyLinks(Link[] links)
+        {
+            if (links == null || links.Length == 0)
+                return Array.Empty<Link>();
+
+            var cloned = new Link[links.Length];
+            for (int i = 0; i < links.Length; i++)
+            {
+                Link source = links[i];
+                if (source == null)
+                    continue;
+
+                cloned[i] = new Link(source.game)
+                {
+                    LinkType = source.LinkType,
+                    TargetAsset = source.TargetAsset,
+                    EventReceiveID = source.EventReceiveID,
+                    EventSendID = source.EventSendID,
+                    Parameter1 = source.Parameter1,
+                    Parameter2 = source.Parameter2,
+                    Parameter3 = source.Parameter3,
+                    Parameter4 = source.Parameter4,
+                    ParameterKind1 = source.ParameterKind1,
+                    ParameterKind2 = source.ParameterKind2,
+                    ParameterKind3 = source.ParameterKind3,
+                    ParameterKind4 = source.ParameterKind4,
+                    ArgumentAsset = source.ArgumentAsset,
+                    SourceCheckAsset = source.SourceCheckAsset,
+                    Time = source.Time,
+                    Flags = source.Flags,
+                    Enabled = source.Enabled
+                };
+            }
+
+            return cloned;
         }
 
         private static object ConvertToTargetCollection<T>(List<T> converted, object originalValue, Type propertyType)
@@ -162,15 +283,8 @@ namespace IndustrialPark.Assets
             return AssetServices.LinkEditorService;
         }
 
-        private static object UnwrapInstance(ITypeDescriptorContext context)
-        {
-            object instance = context?.Instance;
-            if (instance is DynamicTypeDescriptor dtd)
-                instance = dtd.Component;
-            else if (instance is object[] array && array.Length > 0)
-                instance = array[0] is DynamicTypeDescriptor firstDtd ? firstDtd.Component : array[0];
-            return instance;
-        }
+        private static object UnwrapInstance(ITypeDescriptorContext context) =>
+            MultiTargetEditorHelper.UnwrapTarget(context?.Instance);
 
         internal static Link[] ToIndustrialParkLinks(IList<EvilLink> evilLinks, GameVersion game, LinkType linkType, bool isBigEndian = false)
         {
