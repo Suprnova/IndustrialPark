@@ -128,6 +128,19 @@ internal sealed class ViewportInputController
             ApplyFlyModeCursor();
     }
 
+    public void ResumeFlyModeAfterGizmoDrag(System.Drawing.Point mouseCenter, System.Drawing.Point? pointerPosition = null)
+    {
+        if (!IsFlyMode)
+            return;
+
+        ApplyFlyModeCursor();
+        _cursorHost.CursorPosition = mouseCenter;
+        LastPointerPosition = pointerPosition ?? mouseCenter;
+    }
+
+    public static bool ShouldFinishGizmoMovementOnMouseUp(MouseButtons button) =>
+        (button & MouseButtons.Left) != 0;
+
     public ViewportMouseMoveResult HandleMouseMove(
         int x,
         int y,
@@ -135,7 +148,8 @@ internal sealed class ViewportInputController
         Keys liveModifiers,
         bool isDrawingUi,
         System.Drawing.Point mouseCenter,
-        SharpCamera camera)
+        SharpCamera camera,
+        bool isMovingGizmo = false)
     {
         ReconcileModifiers(liveModifiers);
 
@@ -147,18 +161,26 @@ internal sealed class ViewportInputController
         {
             if (IsFlyMode)
             {
-                ApplyFlyModeCursor();
-
-                System.Drawing.Point currentCursor = _cursorHost.CursorPosition;
-                int cursorDeltaX = currentCursor.X - mouseCenter.X;
-                int cursorDeltaY = currentCursor.Y - mouseCenter.Y;
-
-                if (cursorDeltaX != 0 || cursorDeltaY != 0)
+                if (isMovingGizmo)
                 {
-                    if (camera != null)
-                        ApplyMouseLook(camera, cursorDeltaX, cursorDeltaY);
+                    EnsureCursorVisible();
+                    _cursorHost.SetCursorShape(ViewportCursorShape.Default);
+                }
+                else
+                {
+                    ApplyFlyModeCursor();
 
-                    _cursorHost.CursorPosition = mouseCenter;
+                    System.Drawing.Point currentCursor = _cursorHost.CursorPosition;
+                    int cursorDeltaX = currentCursor.X - mouseCenter.X;
+                    int cursorDeltaY = currentCursor.Y - mouseCenter.Y;
+
+                    if (cursorDeltaX != 0 || cursorDeltaY != 0)
+                    {
+                        if (camera != null)
+                            ApplyMouseLook(camera, cursorDeltaX, cursorDeltaY);
+
+                        _cursorHost.CursorPosition = mouseCenter;
+                    }
                 }
             }
             else

@@ -572,4 +572,7 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup
 
     public bool TryGetClickedHost(SharpRenderer renderer, Ray ray, bool? selectionFilter, out uint assetId, out AssetHost host) =>
         ScenePickingService.TryGetClickedHost(this, renderer, ray, selectionFilter, out assetId, out host);
+
+    public bool TryGetClickedHost(SharpRenderer renderer, Ray ray, bool? selectionFilter, out uint assetId, out AssetHost host, out Asset legacyAsset) =>
+        ScenePickingService.TryGetClickedHost(this, renderer, ray, selectionFilter, out assetId, out host, out legacyAsset);
 }

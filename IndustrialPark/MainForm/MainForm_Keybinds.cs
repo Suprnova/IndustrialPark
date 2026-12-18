@@ -91,7 +91,8 @@ public partial class MainForm
             ModifierKeys,
             renderer.isDrawingUI,
             MouseCenter,
-            renderer.Camera);
+            renderer.Camera,
+            gizmoManager.IsMovingGizmo);
 
         if (moveResult.ShouldFinishGizmoMovement)
             ScreenUnclicked();
@@ -126,7 +127,8 @@ public partial class MainForm
 
     private void renderPanel_MouseUp(object sender, MouseEventArgs e)
     {
-        ScreenUnclicked();
+        if (ViewportInputController.ShouldFinishGizmoMovementOnMouseUp(e.Button))
+            ScreenUnclicked();
     }
 
     private void renderPanel_MouseLeave(object sender, EventArgs e)
@@ -151,29 +153,30 @@ public partial class MainForm
         }
         else
         {
-            // both ctrl and shift
-            var removeFromSelection = addToSelection && toggleSelection;
-
             // asset previous selection state must be equal to this, ignored if null
-            bool? alreadySelectedFilter = removeFromSelection ? true : addToSelection ? false : null;
+            bool? alreadySelectedFilter = ViewportPickingDispatcher.GetSelectionFilter(addToSelection, toggleSelection);
 
-            uint? clickedAssetID = renderer.Assets.GetClickedAssetID(renderer, ray, alreadySelectedFilter);
-            ArchiveEditor archive = clickedAssetID.HasValue
-                ? Program.ArchiveManager.ArchiveEditorContainingAsset(clickedAssetID.Value)
-                : null;
-            AssetHost clickedHost = null;
-            if (clickedAssetID.HasValue && archive?.archive != null)
-                archive.archive.TryGetHost(clickedAssetID.Value, out clickedHost);
+            bool hasHit = renderer.Assets.TryGetClickedHost(
+                renderer,
+                ray,
+                alreadySelectedFilter,
+                out uint clickedAssetID,
+                out AssetHost clickedHost,
+                out Asset clickedLegacyAsset);
 
-            if (!clickedAssetID.HasValue && (addToSelection || toggleSelection))
-                return;
+            bool dispatched = ViewportPickingDispatcher.DispatchClickSelection(
+                new ViewportPickResult(hasHit, clickedAssetID, clickedHost, clickedLegacyAsset),
+                addToSelection,
+                toggleSelection,
+                ArchiveEditors,
+                host => Program.ArchiveManager.ArchiveEditorContainingAsset(host),
+                asset => Program.ArchiveManager.ArchiveEditorContainingAsset(asset),
+                id => Program.ArchiveManager.ArchiveEditorContainingAsset(id),
+                (ae, id) => ae.archive != null && ae.archive.TryGetHost(id, out AssetHost host) ? host : null,
+                (ae, id) => ae.RemoveFromSelection(id),
+                (ae, host, add, toggle) => ae.SetSelectedHost(host, add, toggle));
 
-            foreach (ArchiveEditor ae in ArchiveEditors)
-                if (removeFromSelection)
-                    ae.RemoveFromSelection(ae == archive ? clickedAssetID : null);
-                else
-                    ae.SetSelectedHost(ae == archive ? clickedHost : null, addToSelection, toggleSelection);
-            if (Program.EditorManager.AutoDockSelectedAssetEditors)
+            if (dispatched && Program.EditorManager.AutoDockSelectedAssetEditors)
                 renderPanel.Focus();
         }
     }
@@ -183,11 +186,20 @@ public partial class MainForm
 
     public void ScreenUnclicked()
     {
+        bool wasMovingGizmo = gizmoManager.IsMovingGizmo;
         gizmoManager.FinishGizmoMovement();
+
+        if (wasMovingGizmo && _viewportInput.IsFlyMode)
+            _viewportInput.ResumeFlyModeAfterGizmoDrag(
+                MouseCenter,
+                renderPanel.PointToClient(MouseCenter));
     }
 
     private void MouseModeToggle()
     {
+        if (gizmoManager.IsMovingGizmo)
+            gizmoManager.FinishGizmoMovement();
+
         _viewportInput.ToggleFlyMode(renderer.isDrawingUI, MouseCenter);
     }
 
@@ -266,8 +278,8 @@ public partial class MainForm
 
     private void MainForm_Deactivate(object sender, EventArgs e)
     {
-        ScreenUnclicked();
         _viewportInput.OnDeactivate();
+        ScreenUnclicked();
     }
 
     private readonly KeybindRegistry _keybindRegistry = new();
