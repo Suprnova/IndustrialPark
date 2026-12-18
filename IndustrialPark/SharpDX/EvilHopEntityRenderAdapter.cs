@@ -14,14 +14,9 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
     protected readonly AssetRenderer assetRenderer;
     protected readonly IArchiveContext archiveContext;
 
-    protected DriverEntityReference? driver;
-    protected bool driverUseRotation;
     protected Vector3 uvTransSpeed;
     protected double localFrameCounter = -1;
-    private AssetRenderer cachedDriverRenderer;
-    private int cachedDriverRendererVersion = -1;
-    private uint cachedDriverAssetId;
-    private IDriverEntityRenderAdapter cachedDriverAdapter;
+    private protected readonly DriverAttachmentTracker driverTracker;
     private uint cachedMovePointId;
     private bool cachedMvptInitialized;
     private bool hasCachedMvpt;
@@ -38,6 +33,7 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
         this.entity = entity ?? throw new ArgumentNullException(nameof(entity));
         this.assetRenderer = assetRenderer;
         this.archiveContext = archiveContext;
+        driverTracker = new DriverAttachmentTracker(assetRenderer, archiveContext, allowFallbackAdapter: true);
     }
 
     public static EvilHopEntityRenderAdapter Create(
@@ -169,11 +165,8 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
     {
         localFrameCounter = -1;
         FindSurf();
-        (driver, driverUseRotation) = FindDriverAsset();
-        cachedDriverAssetId = 0;
-        cachedDriverRenderer = null;
-        cachedDriverRendererVersion = -1;
-        cachedDriverAdapter = null;
+        var (resolvedDriver, useRotation) = FindDriverAsset();
+        driverTracker.SetDriver(resolvedDriver, useRotation);
         if (entity is VillainAsset villain)
             CacheMovePointParameters(villain);
     }
@@ -206,71 +199,14 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
     Matrix IDriverEntityRenderAdapter.LocalWorld(SharpRenderer renderer, HashSet<uint> visited) =>
         LocalWorld(renderer, visited);
 
-    private protected IDriverEntityRenderAdapter ResolveDriverAdapter(SharpRenderer renderer)
-    {
-        if (!driver.HasValue)
-            return null;
+    private protected IDriverEntityRenderAdapter ResolveDriverAdapter(SharpRenderer renderer) =>
+        driverTracker.ResolveAdapter(renderer);
 
-        var driverRef = driver.Value;
-        var activeAssetRenderer = renderer?.Assets ?? assetRenderer;
-        int version = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
+    protected bool TryBeginDriverTraversal(ref HashSet<uint> visited, out bool ownsVisited, out bool addedSelf) =>
+        driverTracker.TryBeginDriverTraversal(host.AssetID, ref visited, out ownsVisited, out addedSelf);
 
-        if (cachedDriverAssetId == driverRef.AssetID &&
-            ReferenceEquals(cachedDriverRenderer, activeAssetRenderer) &&
-            cachedDriverRendererVersion == version &&
-            cachedDriverAdapter != null)
-        {
-            return cachedDriverAdapter;
-        }
-
-        IDriverEntityRenderAdapter resolved = activeAssetRenderer != null &&
-            activeAssetRenderer.TryGetRenderAdapter(driverRef.AssetID, out var adapter) &&
-            adapter is IDriverEntityRenderAdapter driverAdapter
-            ? driverAdapter
-            : driverRef.CreateFallbackAdapter(activeAssetRenderer, archiveContext);
-
-        cachedDriverAssetId = driverRef.AssetID;
-        cachedDriverRenderer = activeAssetRenderer;
-        cachedDriverRendererVersion = version;
-        cachedDriverAdapter = resolved;
-        return resolved;
-    }
-
-    protected bool TryBeginDriverTraversal(ref HashSet<uint> visited, out bool ownsVisited, out bool addedSelf)
-    {
-        ownsVisited = false;
-        addedSelf = false;
-        if (!driver.HasValue)
-            return false;
-
-        if (visited == null)
-        {
-            visited = EntityRenderAdapterHelpers.RentDriverVisited();
-            ownsVisited = true;
-        }
-
-        addedSelf = visited.Add(host.AssetID);
-        if (visited.Contains(driver.Value.AssetID))
-        {
-            EndDriverTraversal(visited, ownsVisited, addedSelf);
-            ownsVisited = false;
-            addedSelf = false;
-            return false;
-        }
-
-        return true;
-    }
-
-    protected void EndDriverTraversal(HashSet<uint> visited, bool ownsVisited, bool addedSelf)
-    {
-        if (visited == null)
-            return;
-
-        if (ownsVisited)
-            EntityRenderAdapterHelpers.ReturnDriverVisited(visited);
-        else if (addedSelf)
-            visited.Remove(host.AssetID);
-    }
+    protected void EndDriverTraversal(HashSet<uint> visited, bool ownsVisited, bool addedSelf) =>
+        DriverAttachmentTracker.EndDriverTraversal(host.AssetID, visited, ownsVisited, addedSelf);
 
     public virtual Matrix LocalWorld(SharpRenderer renderer = null) => LocalWorld(renderer, null);
 
@@ -296,23 +232,19 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
             }
         }
 
-        if (EntityRenderAdapter.MovementPreview && TryBeginDriverTraversal(ref visited, out bool ownsVisited, out bool addedSelf))
+        if (EntityRenderAdapter.MovementPreview && driverTracker.HasDriver)
         {
-            try
+            Matrix localTransform = Matrix.Scaling(ScaleVector)
+                * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z);
+            if (driverTracker.TryComputeDrivenLocalWorld(
+                host.AssetID,
+                renderer,
+                visited,
+                in localTransform,
+                PositionVector,
+                out Matrix drivenWorld))
             {
-                var driverAdapter = ResolveDriverAdapter(renderer);
-                if (driverAdapter != null)
-                {
-                    return Matrix.Scaling(ScaleVector)
-                        * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z)
-                        * Matrix.Translation(PositionVector - driver.Value.Position)
-                        * (driverUseRotation ? driverAdapter.PlatLocalRotation() : Matrix.Identity)
-                        * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverAdapter.LocalWorld(renderer, visited)));
-                }
-            }
-            finally
-            {
-                EndDriverTraversal(visited, ownsVisited, addedSelf);
+                return drivenWorld;
             }
         }
 

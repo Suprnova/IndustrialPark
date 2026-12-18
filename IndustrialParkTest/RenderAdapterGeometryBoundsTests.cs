@@ -368,10 +368,10 @@ public class RenderAdapterGeometryBoundsTests
         }
     }
 
-    // 3. VilEntityRenderAdapter.FindMVPTWithRadius backtracking
+    // 3. EntityRenderAdapterHelpers.TryResolveMovePointWithRadius backtracking
 
     [Fact]
-    public void FindMVPTWithRadius_BacktracksToLaterSiblingWhenFirstBranchMisses()
+    public void TryResolveMovePointWithRadius_BacktracksToLaterSiblingWhenFirstBranchMisses()
     {
         var context = new DictionaryArchiveContext();
 
@@ -405,14 +405,19 @@ public class RenderAdapterGeometryBoundsTests
         context.Add(deadEndLeaf);
         context.Add(matchingSibling);
 
-        var result = VilEntityRenderAdapter.FindMVPTWithRadius(context, root, out bool found, [root.assetID]);
+        bool found = EntityRenderAdapterHelpers.TryResolveMovePointWithRadius(
+            context,
+            root.assetID,
+            out Vector3 position,
+            out float zoneRadius);
 
         Assert.True(found);
-        Assert.Same(matchingSibling, result);
+        Assert.Equal(new Vector3(5f, 0f, 0f), position);
+        Assert.Equal(4.5f, zoneRadius);
     }
 
     [Fact]
-    public void FindMVPTWithRadius_ReturnsNotFoundWhenNoBranchHasValidRadius()
+    public void TryResolveMovePointWithRadius_ReturnsNotFoundWhenNoBranchHasValidRadius()
     {
         var context = new DictionaryArchiveContext();
 
@@ -432,10 +437,15 @@ public class RenderAdapterGeometryBoundsTests
         context.Add(root);
         context.Add(child);
 
-        var result = VilEntityRenderAdapter.FindMVPTWithRadius(context, root, out bool found, [root.assetID]);
+        bool found = EntityRenderAdapterHelpers.TryResolveMovePointWithRadius(
+            context,
+            root.assetID,
+            out Vector3 position,
+            out float zoneRadius);
 
         Assert.False(found);
-        Assert.Null(result);
+        Assert.Equal(Vector3.Zero, position);
+        Assert.Equal(0f, zoneRadius);
     }
 
     // 4. DynaInPickupRenderAdapter.ShouldDraw visibility & selection combinations

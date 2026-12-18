@@ -1,0 +1,201 @@
+using EvilHop.Assets;
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using SharpDX;
+using System.Collections.Generic;
+
+namespace IndustrialPark;
+
+public sealed class EvilHopPickupEntityRenderAdapter : EvilHopEntityRenderAdapter
+{
+    private readonly PickupAsset pickup;
+
+    public EvilHopPickupEntityRenderAdapter(
+        AssetHost host,
+        PickupAsset pickup,
+        AssetRenderer assetRenderer = null,
+        IArchiveContext archiveContext = null)
+        : base(host, pickup, assetRenderer, archiveContext)
+    {
+        this.pickup = pickup;
+    }
+
+    protected override uint ResolveRenderModelId(SharpRenderer renderer)
+    {
+        var sceneState = renderer?.SceneState ?? SceneStateService.Default;
+        return sceneState.TryGetPickupModel((uint)pickup.PickupHash, out uint modelId) ? modelId : 0;
+    }
+
+    public override bool TryGetExportableModel(AssetRenderer renderer, out uint modelAssetId, out string assetName, out Matrix exportWorld)
+    {
+        modelAssetId = 0;
+        assetName = null;
+        exportWorld = Matrix.Identity;
+
+        var visibility = renderer?.Visibility ?? AssetVisibilityState.Default;
+        if (host.IsInvisible || visibility.IsHidden(host))
+            return false;
+
+        var sceneState = renderer?.SceneState ?? SceneStateService.Default;
+        if (!sceneState.TryGetPickupModel((uint)pickup.PickupHash, out uint resolvedModelId))
+            return false;
+
+        modelAssetId = resolvedModelId;
+        assetName = host.AssetName;
+        exportWorld = world;
+        return true;
+    }
+
+    public override Matrix PlatLocalRotation() =>
+        Matrix.RotationY((float)localFrameCounter * MathUtil.Pi / 60f);
+
+    protected internal override Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited)
+    {
+        if (EntityRenderAdapter.MovementPreview)
+        {
+            if (driverTracker.HasDriver)
+            {
+                Matrix localTransform = PlatLocalRotation()
+                    * Matrix.Scaling(ScaleVector)
+                    * Matrix.RotationYawPitchRoll(entity.Angle.X, entity.Angle.Y, entity.Angle.Z);
+                if (driverTracker.TryComputeDrivenLocalWorld(
+                    host.AssetID,
+                    renderer,
+                    visited,
+                    in localTransform,
+                    PositionVector,
+                    out Matrix drivenWorld))
+                {
+                    return drivenWorld;
+                }
+            }
+
+            return EntityRenderAdapterHelpers.ComputePickupLocalWorld(
+                renderer,
+                ResolveRenderModelId(renderer),
+                PlatLocalRotation(),
+                ScaleVector,
+                entity.Angle.X,
+                entity.Angle.Y,
+                entity.Angle.Z,
+                PositionVector);
+        }
+
+        return world;
+    }
+}
+
+public sealed class EvilHopNpcEntityRenderAdapter : EvilHopEntityRenderAdapter
+{
+    private readonly NPCAsset npc;
+    private Matrix detectionWorld;
+    private float detectionFov;
+    private bool hasDetectionVolume;
+
+    public EvilHopNpcEntityRenderAdapter(
+        AssetHost host,
+        NPCAsset npc,
+        AssetRenderer assetRenderer = null,
+        IArchiveContext archiveContext = null)
+        : base(host, npc, assetRenderer, archiveContext)
+    {
+        this.npc = npc;
+    }
+
+    public override void CalculateTransformation(SharpRenderer renderer)
+    {
+        base.CalculateTransformation(renderer);
+
+        hasDetectionVolume = EntityRenderAdapterHelpers.TryComputeNpcDetectionVolume(
+            PositionVector,
+            npc.Angle.X,
+            npc.ActivateFOV,
+            npc.ActivateRadius,
+            npc.DetectHeight,
+            npc.DetectHeightOffset,
+            out detectionWorld,
+            out detectionFov);
+    }
+
+    public override void Draw(SharpRenderer renderer)
+    {
+        EntityRenderAdapterHelpers.DrawModelOrCube(
+            renderer,
+            ResolveRenderModelId(renderer),
+            LocalWorld(renderer),
+            ColorVector,
+            UvAnimOffset,
+            host.IsSelected,
+            ensureOpaqueAlpha: true);
+
+        if (host.IsSelected && !renderer.isDrawingSelectionMask && hasDetectionVolume)
+            renderer.DrawDetectionSector(detectionWorld, detectionFov);
+    }
+}
+
+public sealed class EvilHopPlayerEntityRenderAdapter : EvilHopEntityRenderAdapter
+{
+    public EvilHopPlayerEntityRenderAdapter(
+        AssetHost host,
+        PlayerAsset player,
+        AssetRenderer assetRenderer = null,
+        IArchiveContext archiveContext = null)
+        : base(host, player, assetRenderer, archiveContext)
+    {
+    }
+
+    protected override void CreateBoundingBox(SharpRenderer renderer)
+    {
+        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(
+            renderer,
+            ResolveRenderModelId(renderer),
+            world,
+            renderer?.pyramidVertices,
+            fallbackScale: 1f);
+    }
+
+    public override void Draw(SharpRenderer renderer)
+    {
+        EntityRenderAdapterHelpers.DrawModelOrPyramid(
+            renderer,
+            ResolveRenderModelId(renderer),
+            LocalWorld(renderer),
+            ColorVector,
+            UvAnimOffset,
+            host.IsSelected,
+            ensureOpaqueAlpha: true);
+    }
+
+    public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
+        EntityRenderAdapterHelpers.RaycastModelOrPyramid(
+            renderer,
+            ray,
+            ResolveRenderModelId(renderer),
+            world,
+            ref boundingBox,
+            ShouldDraw(renderer));
+}
+
+public sealed class EvilHopBoulderEntityRenderAdapter : EvilHopEntityRenderAdapter
+{
+    public EvilHopBoulderEntityRenderAdapter(
+        AssetHost host,
+        BoulderAsset boulder,
+        AssetRenderer assetRenderer = null,
+        IArchiveContext archiveContext = null)
+        : base(host, boulder, assetRenderer, archiveContext)
+    {
+    }
+
+    public override void Draw(SharpRenderer renderer)
+    {
+        EntityRenderAdapterHelpers.DrawModelOrCube(
+            renderer,
+            ResolveRenderModelId(renderer),
+            LocalWorld(renderer),
+            ColorVector,
+            UvAnimOffset,
+            host.IsSelected,
+            ensureOpaqueAlpha: true);
+    }
+}
