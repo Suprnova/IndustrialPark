@@ -134,6 +134,7 @@ public class TableAssetManager
         evilAsset.Physical.Flags = templateAsset.flags;
         evilAsset.Physical.Checksum = unchecked((uint)templateAsset.checksum);
         evilAsset.Physical.Alignment = templateAsset.alignment;
+        EvilHopSelfIdSync.Sync(evilAsset, evilAsset.Id, preserveExistingSpecialIds: false);
         return true;
     }
 

@@ -247,6 +247,7 @@ public static class EvilHopStoragePolicy
         defaultAsset.Physical.Flags = record.Flags;
         defaultAsset.Physical.Checksum = unchecked((uint)record.Checksum);
         defaultAsset.Physical.Alignment = record.Alignment;
+        EvilHopSelfIdSync.Sync(defaultAsset, defaultAsset.Id, preserveExistingSpecialIds: false);
 
         var profile = formatProfile != null && formatProfile.Game == game
             ? formatProfile with { Platform = platform }

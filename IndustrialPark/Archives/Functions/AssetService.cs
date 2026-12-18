@@ -552,6 +552,9 @@ public static class AssetService
                 ? AssetHost.FromRecord(record, preferEvilHop: true, legacyFallback: r => ConvertRecordToAsset(r, false, out _))
                 : AssetHost.FromLegacy(ConvertRecordToAsset(record, false, out _), host.Platform, record.Alignment);
 
+            if (previousAssetID != record.AssetID)
+                duplicatedHost.SyncEmbeddedSelfIds(force: true);
+
             result.Add((duplicatedHost, getLayer(previousAssetID)));
         }
 
@@ -703,6 +706,9 @@ public static class AssetService
             }
 
             var host = Archive.CreateAssetHostForStorage(record, sessionGame, sessionPlatform, testBuild: false, out _);
+
+            if (previousAssetID != record.AssetID)
+                host.SyncEmbeddedSelfIds(force: true);
 
             if (host.LegacyAsset is AssetJSP_INFO jspInfo)
                 jspInfo.JSP_AssetIDs = clipboard[i].jspExtraInfo;
