@@ -650,10 +650,10 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
         {
             var optInRecord = new AssetRecord
             {
-                AssetID = new AssetID("EMPTY_CCRV"),
-                AssetKind = new AssetKind(AssetType.CameraCurve),
+                AssetID = new AssetID("EMPTY_CNTR"),
+                AssetKind = new AssetKind(AssetType.Counter),
                 Flags = AssetFlags.SourceVirtual,
-                AssetName = "EMPTY_CCRV",
+                AssetName = "EMPTY_CNTR",
                 AssetFileName = "",
                 Data = payload,
                 Game = GameVersion.BFBB,
@@ -717,14 +717,14 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
             host: HeadlessArchiveHost.Instance);
         int layer = archive.AddLayer(LayerType.Default);
 
-        var emptyCurveRecord = new AssetRecord("ZERO_CCRV", AssetType.CameraCurve, AssetFlags.SourceVirtual, [], GameVersion.BFBB, Platform.GameCube);
+        var emptyTimerRecord = new AssetRecord("ZERO_TIMR", AssetType.Timer, AssetFlags.SourceVirtual, [], GameVersion.BFBB, Platform.GameCube);
         var emptyCounterRecord = new AssetRecord("ZERO_CNTR", AssetType.Counter, AssetFlags.SourceVirtual, [], GameVersion.BFBB, Platform.GameCube);
 
-        AssetHost addedCurve = archive.AddNewAssetHost(emptyCurveRecord, layer);
+        AssetHost addedTimer = archive.AddNewAssetHost(emptyTimerRecord, layer);
         AssetHost addedCounter = archive.AddNewAssetHost(emptyCounterRecord, layer);
-        Assert.False(addedCurve.IsEvilHopBacked);
+        Assert.False(addedTimer.IsEvilHopBacked);
         Assert.False(addedCounter.IsEvilHopBacked);
-        Assert.IsType<AssetGeneric>(addedCurve.LegacyAsset);
+        Assert.IsType<AssetGeneric>(addedTimer.LegacyAsset);
         Assert.IsType<AssetGeneric>(addedCounter.LegacyAsset);
 
         string hipPath = Path.Combine(tempRoot, "zero_byte_optin.hip");
@@ -738,23 +738,23 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
             KnownPlatform = Platform.GameCube
         });
 
-        Assert.Contains(opened.Errors, e => e.assetID == emptyCurveRecord.AssetID && e.reason == ErrorReason.NoData);
+        Assert.Contains(opened.Errors, e => e.assetID == emptyTimerRecord.AssetID && e.reason == ErrorReason.NoData);
         Assert.Contains(opened.Errors, e => e.assetID == emptyCounterRecord.AssetID && e.reason == ErrorReason.NoData);
 
-        AssetHost reopenedCurve = opened.Archive.GetHost(emptyCurveRecord.AssetID);
+        AssetHost reopenedTimer = opened.Archive.GetHost(emptyTimerRecord.AssetID);
         AssetHost reopenedCounter = opened.Archive.GetHost(emptyCounterRecord.AssetID);
-        Assert.False(reopenedCurve.IsEvilHopBacked);
+        Assert.False(reopenedTimer.IsEvilHopBacked);
         Assert.False(reopenedCounter.IsEvilHopBacked);
-        Assert.IsType<AssetGeneric>(reopenedCurve.LegacyAsset);
+        Assert.IsType<AssetGeneric>(reopenedTimer.LegacyAsset);
         Assert.IsType<AssetGeneric>(reopenedCounter.LegacyAsset);
-        Assert.Empty(reopenedCurve.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data);
+        Assert.Empty(reopenedTimer.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data);
         Assert.Empty(reopenedCounter.ToAssetRecord(GameVersion.BFBB, Platform.GameCube).Data);
 
         string resavedPath = Path.Combine(tempRoot, "zero_byte_optin_resaved.hip");
         opened.Archive.Save(resavedPath);
 
         ArchiveContainer resavedContainer = ArchiveContainerAdapter.Default.Load(resavedPath, knownGame: GameVersion.BFBB);
-        Assert.Empty(Assert.Single(resavedContainer.Assets, a => a.AssetID == emptyCurveRecord.AssetID).Data);
+        Assert.Empty(Assert.Single(resavedContainer.Assets, a => a.AssetID == emptyTimerRecord.AssetID).Data);
         Assert.Empty(Assert.Single(resavedContainer.Assets, a => a.AssetID == emptyCounterRecord.AssetID).Data);
     }
 }
