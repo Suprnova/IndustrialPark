@@ -48,87 +48,60 @@ namespace IndustrialPark
                 }
             }
 
-            var toOpen = new List<(string FilePath, string Label, bool UpdateCloseAll)>();
+            var toOpen = new List<OpenLevelImportEntry>();
             if (chkHIP.Checked && txtHIP.TextLength > 0)
-                toOpen.Add((txtHIP.Text, "HIP", true));
+                toOpen.Add(new OpenLevelImportEntry(txtHIP.Text, "HIP", UpdateCloseAll: true));
             if (chkHOP.Checked && txtHOP.TextLength > 0)
-                toOpen.Add((txtHOP.Text, "HOP", false));
+                toOpen.Add(new OpenLevelImportEntry(txtHOP.Text, "HOP", UpdateCloseAll: false));
             if (chkBOOT.Checked && txtBOOT.TextLength > 0)
-                toOpen.Add((txtBOOT.Text, "BOOT.HIP", false));
+                toOpen.Add(new OpenLevelImportEntry(txtBOOT.Text, "BOOT.HIP", UpdateCloseAll: false));
             foreach (var item in lvwLocalization.CheckedItems)
-                toOpen.Add((((ListViewItem)item).Text, "Localization file", false));
+                toOpen.Add(new OpenLevelImportEntry(((ListViewItem)item).Text, "Localization file", UpdateCloseAll: false));
 
             var mainForm = Program.MainForm;
             if (mainForm == null || mainForm.IsDisposed || mainForm.Disposing)
                 return;
 
-            CancellationToken shutdownToken = mainForm.GetShutdownToken();
-            var renderer = Program.Renderer;
-            bool importSuccessful = true;
-            var pauseScope = renderer != null && !renderer.IsDisposed
-                ? renderer.Assets.BeginPauseMatrixRecalculation()
-                : null;
-            Enabled = false;
-            try
-            {
-                foreach (var entry in toOpen)
+            OpenLevelImportOutcome outcome = await WorkspaceWorkflowCoordinator.RunOpenLevelImportAsync(
+                mainForm.RunWorkspaceActionAsync,
+                entries: toOpen,
+                beginPauseMatrixRecalculation: () =>
                 {
-                    if (IsDisposed || Disposing || mainForm.IsDisposed || mainForm.Disposing || shutdownToken.IsCancellationRequested)
-                    {
-                        importSuccessful = false;
-                        return;
-                    }
-
-                    try
-                    {
-                        await mainForm.AddArchiveEditorAsync(entry.FilePath, recalculateMatrices: false, cancellationToken: shutdownToken);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        importSuccessful = false;
-                        return;
-                    }
-                    catch (ObjectDisposedException)
-                    {
-                        importSuccessful = false;
-                        return;
-                    }
-                    catch (Exception ex)
-                    {
-                        importSuccessful = false;
-                        if (!IsDisposed && !Disposing && !mainForm.IsDisposed && !mainForm.Disposing && !shutdownToken.IsCancellationRequested)
-                            MessageBox.Show($"{entry.Label} could not be opened: " + ex.Message, "Open failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    }
-
-                    if (entry.UpdateCloseAll && !mainForm.IsDisposed && !mainForm.Disposing)
+                    var renderer = Program.Renderer;
+                    return renderer != null && !renderer.IsDisposed
+                        ? renderer.Assets.BeginPauseMatrixRecalculation()
+                        : null;
+                },
+                addArchiveEditorAsync: (filePath, ct) =>
+                    mainForm.AddArchiveEditorAsync(filePath, recalculateMatrices: false, cancellationToken: ct),
+                updateCloseAllState: importSuccessful =>
+                {
+                    if (!mainForm.IsDisposed && !mainForm.Disposing)
                     {
                         bool hasOpenArchives = Program.ArchiveManager?.ArchiveEditors.Count > 0;
                         mainForm.SetCloseAllArchivesEnabled(
                             OpenLevelHelper.ComputeCloseAllArchivesEnabled(importSuccessful, hasOpenArchives));
                     }
-                }
-
-                if (toOpen.All(e => !e.UpdateCloseAll) && !mainForm.IsDisposed && !mainForm.Disposing)
+                },
+                recalculateMatricesAfterImport: () =>
                 {
-                    bool hasOpenArchives = Program.ArchiveManager?.ArchiveEditors.Count > 0;
-                    mainForm.SetCloseAllArchivesEnabled(
-                        OpenLevelHelper.ComputeCloseAllArchivesEnabled(importSuccessful, hasOpenArchives));
-                }
-            }
-            finally
-            {
-                pauseScope?.Dispose();
-                var currentMainForm = Program.MainForm;
-                var currentRenderer = Program.Renderer;
-                OpenLevelHelper.TryRecalculateMatricesAfterImport(
-                    mainFormIsNullOrDisposed: currentMainForm == null || currentMainForm.IsDisposed || currentMainForm.Disposing,
-                    rendererIsNullOrDisposed: currentRenderer == null || currentRenderer.IsDisposed,
-                    recalculateMatrices: () => currentRenderer.Assets.RecalculateAllMatrices(currentRenderer));
-                if (!IsDisposed && !Disposing)
-                    Enabled = true;
-            }
+                    var currentMainForm = Program.MainForm;
+                    var currentRenderer = Program.Renderer;
+                    OpenLevelHelper.TryRecalculateMatricesAfterImport(
+                        mainFormIsNullOrDisposed: currentMainForm == null || currentMainForm.IsDisposed || currentMainForm.Disposing,
+                        rendererIsNullOrDisposed: currentRenderer == null || currentRenderer.IsDisposed,
+                        recalculateMatrices: () => currentRenderer.Assets.RecalculateAllMatrices(currentRenderer));
+                },
+                onEntryError: (entry, ex) =>
+                    MessageBox.Show($"{entry.Label} could not be opened: " + ex.Message, "Open failed", MessageBoxButtons.OK, MessageBoxIcon.Error),
+                setDialogEnabled: enabled =>
+                {
+                    if (!IsDisposed && !Disposing)
+                        Enabled = enabled;
+                },
+                isDialogOrMainFormDisposed: () => IsDisposed || Disposing || mainForm.IsDisposed || mainForm.Disposing);
 
-            if (importSuccessful && !IsDisposed && !Disposing)
+            if (outcome.ShouldCloseDialog && !IsDisposed && !Disposing)
             {
                 Close();
             }

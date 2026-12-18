@@ -8,6 +8,7 @@ using IndustrialPark.SoundUtility;
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -25,26 +26,27 @@ public partial class MainForm
             onError: ex => MessageBox.Show($"Error saving archives: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
-    private async void launchGameToolStripMenuItem_Click(object sender, EventArgs e)
+    private StageLaunchTarget? TryCaptureLaunchableStageTarget()
     {
-        if (isLaunchingGame || IsDisposed || Disposing)
-            return;
-
         var ae = ArchiveEditors.FirstOrDefault(editor => MainFormWorkspaceCoordinator.IsLaunchableStageLevelName(editor.archive?.LevelName));
-        if (ae == null)
-        {
-            MessageBox.Show("Failed to run game:\nNo Archive Editor containing a stage found.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return;
-        }
+        if (ae?.archive == null)
+            return null;
 
-        var game = ae.archive.Game;
-        var platform = ae.archive.Platform;
-        var filePath = ae.GetCurrentFilePath();
+        return new StageLaunchTarget(
+            ae.archive.Game,
+            ae.archive.Platform,
+            ae.GetCurrentFilePath());
+    }
+
+    private async Task LaunchGameAsync(StageLaunchTarget target, CancellationToken cancellationToken)
+    {
+        if (isLaunchingGame || IsDisposed || Disposing || IsClosingOrSaving || IsShutdownRequested)
+            return;
 
         isLaunchingGame = true;
         try
         {
-            await Task.Run(() => RemoteControl.RunGameAsync(game, platform, filePath));
+            await Task.Run(() => RemoteControl.RunGameAsync(target.Game, target.Platform, target.FilePath, cancellationToken), cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -58,6 +60,21 @@ public partial class MainForm
         {
             isLaunchingGame = false;
         }
+    }
+
+    private async void launchGameToolStripMenuItem_Click(object sender, EventArgs e)
+    {
+        if (isLaunchingGame || IsDisposed || Disposing || IsClosingOrSaving || IsShutdownRequested)
+            return;
+
+        StageLaunchTarget? target = TryCaptureLaunchableStageTarget();
+        if (!target.HasValue)
+        {
+            MessageBox.Show("Failed to run game:\nNo Archive Editor containing a stage found.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        await LaunchGameAsync(target.Value, GetShutdownToken());
     }
 
     private void buildAndRunPS2ISOToolStripMenuItem_Click(object sender, EventArgs e)
@@ -85,78 +102,94 @@ public partial class MainForm
 
     private async void exportSceneToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (ioCoordinator.IsRunning)
-            return;
-
         Assimp.ExportFormatDescription format = null;
-
         string textureExtension = null;
-        while (format == null)
-        {
-            bool ok;
-            (ok, format, textureExtension) = Models.ChooseTarget.GetTarget();
+        string outputFolder = null;
+        string[] textureNames = null;
 
-            if (!ok)
+        await WorkspaceWorkflowCoordinator.RunSceneExportAsync(
+            RunWorkspaceActionAsync,
+            isIoCoordinatorRunning: () => ioCoordinator.IsRunning,
+            selectFormatAndFolder: () =>
             {
-                format = null;
-                break;
-            }
-
-            if (format == null || textureExtension == null)
-                MessageBox.Show("Unsupported format for exporting scene");
-        }
-
-        if (format == null)
-            return;
-
-        using FolderBrowserDialog a = new FolderBrowserDialog();
-        if (a.ShowDialog(this) != DialogResult.OK)
-            return;
-
-        string outputFolder = a.SelectedPath;
-        SceneExportSnapshot sceneSnapshot = Program.Renderer.Assets.CaptureSceneExportSnapshot();
-        ArchiveIoOutcome<SceneExportResult> sceneOutcome = await ioCoordinator.RunAsync(
-            "Export Scene",
-            (progress, ct) => Task.FromResult(
-                SceneExportService.ExportScene(sceneSnapshot, outputFolder, format, textureExtension, progress, ct)),
-            cancellable: true,
-            initialProgress: OperationProgress.Indeterminate("Exporting scene..."),
-            cancellationToken: GetShutdownToken());
-
-        if (!sceneOutcome.Executed || sceneOutcome.Canceled || IsDisposed)
-            return;
-
-        if (sceneOutcome.Error != null)
-        {
-            MessageBox.Show($"Error exporting scene: {sceneOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return;
-        }
-
-        if (sceneOutcome.Result.Warnings.Count > 0)
-            MessageBox.Show(string.Join("\n\n", sceneOutcome.Result.Warnings), "Export Scene Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-
-        if (MessageBox.Show("Do you also wish to export textures?", "Export Textures", MessageBoxButtons.YesNo) == DialogResult.Yes)
-        {
-            var archivesSnapshot = ArchiveEditors.Where(ae => ae.archive != null).Select(ae => ae.archive).ToList();
-            string[] textureNames = sceneOutcome.Result.TextureNames;
-            TexturePngExportSnapshot textureSnapshot = TextureConverter.CapturePngExportSnapshot(archivesSnapshot, textureNames);
-
-            ArchiveIoOutcome<bool> textureOutcome = await ioCoordinator.RunAsync(
-                "Export Scene Textures",
-                (progress, ct) =>
+                while (format == null)
                 {
-                    TextureConverter.ExportTexturesAsPng(textureSnapshot, outputFolder, progress, ct);
-                    return Task.CompletedTask;
-                },
-                cancellable: true,
-                initialProgress: OperationProgress.Indeterminate("Exporting scene textures..."),
-                cancellationToken: GetShutdownToken());
+                    bool ok;
+                    (ok, format, textureExtension) = Models.ChooseTarget.GetTarget();
 
-            if (textureOutcome.Error != null && !IsDisposed)
-                MessageBox.Show($"Error exporting textures: {textureOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            else if (textureOutcome.Succeeded && textureSnapshot.Warnings.Count > 0 && !IsDisposed)
-                MessageBox.Show(string.Join("\n", textureSnapshot.Warnings), "Export Texture Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
+                    if (!ok)
+                    {
+                        format = null;
+                        break;
+                    }
+
+                    if (format == null || textureExtension == null)
+                        MessageBox.Show("Unsupported format for exporting scene");
+                }
+
+                if (format == null)
+                    return false;
+
+                using FolderBrowserDialog a = new FolderBrowserDialog();
+                if (a.ShowDialog(this) != DialogResult.OK)
+                    return false;
+
+                outputFolder = a.SelectedPath;
+                return true;
+            },
+            exportSceneAsync: async ct =>
+            {
+                SceneExportSnapshot sceneSnapshot = Program.Renderer.Assets.CaptureSceneExportSnapshot();
+                ArchiveIoOutcome<SceneExportResult> sceneOutcome = await ioCoordinator.RunAsync(
+                    "Export Scene",
+                    (progress, token) => Task.FromResult(
+                        SceneExportService.ExportScene(sceneSnapshot, outputFolder, format, textureExtension, progress, token)),
+                    cancellable: true,
+                    initialProgress: OperationProgress.Indeterminate("Exporting scene..."),
+                    cancellationToken: ct);
+
+                if (!sceneOutcome.Executed || sceneOutcome.Canceled || IsDisposed || Disposing)
+                    return false;
+
+                if (sceneOutcome.Error != null)
+                {
+                    MessageBox.Show($"Error exporting scene: {sceneOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return false;
+                }
+
+                if (sceneOutcome.Result.Warnings.Count > 0)
+                    MessageBox.Show(string.Join("\n\n", sceneOutcome.Result.Warnings), "Export Scene Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+                textureNames = sceneOutcome.Result.TextureNames;
+                return true;
+            },
+            confirmExportTextures: () =>
+                MessageBox.Show("Do you also wish to export textures?", "Export Textures", MessageBoxButtons.YesNo) == DialogResult.Yes,
+            exportTexturesAsync: async ct =>
+            {
+                var archivesSnapshot = ArchiveEditors.Where(ae => ae.archive != null).Select(ae => ae.archive).ToList();
+                TexturePngExportSnapshot textureSnapshot = TextureConverter.CapturePngExportSnapshot(archivesSnapshot, textureNames);
+
+                ArchiveIoOutcome<bool> textureOutcome = await ioCoordinator.RunAsync(
+                    "Export Scene Textures",
+                    (progress, token) =>
+                    {
+                        TextureConverter.ExportTexturesAsPng(textureSnapshot, outputFolder, progress, token);
+                        return Task.CompletedTask;
+                    },
+                    cancellable: true,
+                    initialProgress: OperationProgress.Indeterminate("Exporting scene textures..."),
+                    cancellationToken: ct);
+
+                if (textureOutcome.Error != null && !IsDisposed && !Disposing)
+                    MessageBox.Show($"Error exporting textures: {textureOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                else if (textureOutcome.Succeeded && textureSnapshot.Warnings.Count > 0 && !IsDisposed && !Disposing)
+                    MessageBox.Show(string.Join("\n", textureSnapshot.Warnings), "Export Texture Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+
+                return textureOutcome.Succeeded;
+            },
+            isUiDisposed: () => IsDisposed || Disposing,
+            onError: ex => MessageBox.Show($"Error exporting scene: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     private void archiveComparerToolStripMenuItem_Click(object sender, EventArgs e)
@@ -435,32 +468,31 @@ public partial class MainForm
         toolStripButtonSaveAllAndRun.Enabled = false;
         try
         {
-            // Save asynchronously before launching the game so all files are written first without blocking the UI
-            foreach (var ae in ArchiveEditors.ToList())
-            {
-                if (IsDisposed || Disposing || IsShutdownRequested)
-                    return;
-
-                if (ae.UnsavedChanges && !await ae.SaveAsync(GetShutdownToken()))
+            // Save asynchronously inside the workspace gate before launching the game outside the gate
+            await WorkspaceWorkflowCoordinator.RunSaveAllAndLaunchAsync(
+                RunWorkspaceActionAsync,
+                isClosingOrShuttingDown: () => IsClosingOrSaving || IsShutdownRequested,
+                snapshotArchives: () => ArchiveEditors.ToList(),
+                hasUnsavedChanges: ae => ae.UnsavedChanges,
+                saveArchiveAsync: (ae, ct) => ae.SaveAsync(ct),
+                onArchiveSaveFailed: ae => MessageBox.Show(
+                    $"{Path.GetFileName(ae.GetCurrentFilePath())} was not saved, so the game was not started.",
+                    "Warning",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning),
+                captureLaunchTarget: TryCaptureLaunchableStageTarget,
+                launchGameAsync: target => LaunchGameAsync(target, GetShutdownToken()),
+                onNoStageFound: () =>
                 {
                     if (!IsDisposed && !Disposing)
-                        MessageBox.Show($"{Path.GetFileName(ae.GetCurrentFilePath())} was not saved, so the game was not started.",
-                            "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-            }
-
-            if (!IsDisposed && !Disposing)
-                launchGameToolStripMenuItem_Click(sender, e);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            if (!IsDisposed && !Disposing)
-                MessageBox.Show($"Failed to save archives before running game: {ex.Message}",
-                    "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show("Failed to run game:\nNo Archive Editor containing a stage found.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                },
+                isUiDisposed: () => IsDisposed || Disposing,
+                onSaveError: ex => MessageBox.Show(
+                    $"Failed to save archives before running game: {ex.Message}",
+                    "Error",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error));
         }
         finally
         {
