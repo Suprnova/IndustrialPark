@@ -4,6 +4,7 @@ using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Async;
+using IndustrialPark.Models;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using RenderWareFile.Textures;
@@ -469,5 +470,228 @@ public class AsyncMediaExportSnapshotTests
         {
             ReadFileMethods.treatStuffAsByteArray = originalFlag;
         }
+    }
+
+    private static Clump_0010 CreateTexturedClump(params string[] textureNames)
+    {
+        var materials = textureNames.Select(name => new Material_0007(
+            materialStruct: new MaterialStruct_0001
+            {
+                color = new RenderWareFile.Color(255, 255, 255, 255),
+                isTextured = 1,
+                ambient = 1f,
+                specular = 1f,
+                diffuse = 1f
+            },
+            texture: new Texture_0006
+            {
+                textureStruct = new TextureStruct_0001
+                {
+                    FilterMode = TextureFilterMode.FILTERLINEAR,
+                    AddressModeU = TextureAddressMode.TEXTUREADDRESSWRAP,
+                    AddressModeV = TextureAddressMode.TEXTUREADDRESSWRAP,
+                    UseMipLevels = 1
+                },
+                diffuseTextureName = new String_0002(name),
+                alphaTextureName = new String_0002(""),
+                textureExtension = new Extension_0003()
+            },
+            materialExtension: new Extension_0003())).ToArray();
+
+        var vertices = new[]
+        {
+            new Vertex3(1f, 2f, 3f),
+            new Vertex3(4f, 5f, 6f),
+            new Vertex3(7f, 8f, 9f)
+        };
+
+        var triangles = Enumerable.Range(0, materials.Length)
+            .Select(i => new RenderWareFile.Triangle((ushort)i, 0, 1, 2))
+            .ToArray();
+
+        var geometry = new Geometry_000F(
+            materialList: new MaterialList_0008(materials),
+            geometryStruct: new GeometryStruct_0001
+            {
+                geometryFlags = GeometryFlags.rpGEOMETRYPOSITIONS,
+                numTriangles = triangles.Length,
+                numVertices = vertices.Length,
+                numMorphTargets = 1,
+                ambient = 1f,
+                specular = 1f,
+                diffuse = 1f,
+                vertexColors = [],
+                textCoords = [],
+                textCoords2 = [],
+                triangles = triangles,
+                morphTargets =
+                [
+                    new MorphTarget
+                    {
+                        hasNormals = 0,
+                        hasVertices = 1,
+                        sphereCenter = new Vertex3(4f, 5f, 6f),
+                        radius = 6f,
+                        vertices = vertices,
+                        normals = []
+                    }
+                ]
+            },
+            geometryExtension: new Extension_0003());
+
+        return new Clump_0010(
+            frameList: new FrameList_000E([new Frame()], [new Extension_0003()]),
+            geometryList: new GeometryList_001A([geometry]),
+            atomicList:
+            [
+                new Atomic_0014
+                {
+                    atomicStruct = new AtomicStruct_0001(0, 0, AtomicFlags.CollisionTestAndRender),
+                    atomicExtension = new Extension_0003()
+                }
+            ],
+            clumpExtension: new Extension_0003());
+    }
+
+    private static byte[] ExportClumpBytes(Clump_0010 clump)
+    {
+        bool previous = ReadFileMethods.treatStuffAsByteArray;
+        try
+        {
+            ReadFileMethods.treatStuffAsByteArray = false;
+            return ReadFileMethods.ExportRenderWareFile(new RWSection[] { clump }, new RWVersion(3, 5, 0, 0));
+        }
+        finally
+        {
+            ReadFileMethods.treatStuffAsByteArray = previous;
+        }
+    }
+
+    [Fact]
+    public void SceneExport_RepeatedPlacements_SharePayload_IsolateLiveMutation_AndParseOnceWithDistinctTransforms()
+    {
+        var assetRenderer = new AssetRenderer();
+
+        byte[] modlBytes = ExportClumpBytes(CreateTexturedClump("shared_tex", "prop_detail"));
+        var modl = new AssetMODL("repeated_prop", modlBytes.ToArray());
+        assetRenderer.AddModelAdapter(new StaticModlAdapter(modl));
+
+        Matrix world1 = Matrix.Translation(1f, 2f, 3f);
+        Matrix world2 = Matrix.Translation(10f, 20f, 30f);
+        Matrix world3 = Matrix.Translation(-5f, 0f, 7f);
+
+        assetRenderer.AddRenderAdapter(new ExportableTestRenderAdapter(0x2001, modl.assetID, "prop_instance_1", world1));
+        assetRenderer.AddRenderAdapter(new ExportableTestRenderAdapter(0x2002, modl.assetID, "prop_instance_2", world2));
+        assetRenderer.AddRenderAdapter(new ExportableTestRenderAdapter(0x2003, modl.assetID, "prop_instance_3", world3));
+
+        SceneExportSnapshot snapshot = assetRenderer.CaptureSceneExportSnapshot();
+
+        Assert.Equal(3, snapshot.Items.Count);
+        Assert.Same(snapshot.Items[0].Payload, snapshot.Items[1].Payload);
+        Assert.Same(snapshot.Items[0].Payload, snapshot.Items[2].Payload);
+        Assert.Same(snapshot.Items[0].Data, snapshot.Items[1].Data);
+        Assert.Same(snapshot.Items[0].TextureNames, snapshot.Items[1].TextureNames);
+        Assert.NotSame(modl.Data, snapshot.Items[0].Data);
+
+        // Mutate live AssetMODL after capture; snapshot must remain isolated
+        Array.Fill(modl.Data, (byte)0x00);
+        modl.assetName = "mutated_after_capture";
+
+        int parseCount = 0;
+        var exported = new List<(string FileName, RWSection[] Sections, Matrix World)>();
+
+        SceneExportResult result = SceneExportService.ExportScene(
+            snapshot,
+            Path.GetTempPath(),
+            format: null,
+            textureExtension: ".png",
+            progress: null,
+            cancellationToken: TestContext.Current.CancellationToken,
+            exportModel: (path, sections, world) => exported.Add((Path.GetFileName(path), sections, world)),
+            readRenderWareFile: data =>
+            {
+                parseCount++;
+                return ReadFileMethods.ReadRenderWareFile(data);
+            });
+
+        Assert.Equal(1, parseCount);
+        Assert.Equal(3, exported.Count);
+        Assert.Same(exported[0].Sections, exported[1].Sections);
+        Assert.Same(exported[0].Sections, exported[2].Sections);
+        Assert.Single(exported[0].Sections);
+        Assert.IsType<Clump_0010>(exported[0].Sections[0]);
+
+        Assert.Contains(exported, e => e.FileName == "prop_instance_1" && e.World == world1);
+        Assert.Contains(exported, e => e.FileName == "prop_instance_2" && e.World == world2);
+        Assert.Contains(exported, e => e.FileName == "prop_instance_3" && e.World == world3);
+
+        Assert.Equal(["shared_tex", "prop_detail"], result.TextureNames);
+        Assert.Empty(result.FailedAssets);
+        Assert.Empty(result.Warnings);
+    }
+
+    [Fact]
+    public void SceneExport_DeduplicatesTextureNames_PreservingFirstSeenOrder()
+    {
+        var assetRenderer = new AssetRenderer();
+
+        var modlA = new AssetMODL("model_a", ExportClumpBytes(CreateTexturedClump("tex_alpha", "tex_shared")));
+        var modlB = new AssetMODL("model_b", ExportClumpBytes(CreateTexturedClump("tex_shared", "tex_beta", "tex_alpha", "tex_gamma")));
+        assetRenderer.AddModelAdapter(new StaticModlAdapter(modlA));
+        assetRenderer.AddModelAdapter(new StaticModlAdapter(modlB));
+
+        assetRenderer.AddRenderAdapter(new ExportableTestRenderAdapter(0x3001, modlA.assetID, "a_1", Matrix.Translation(1f, 0f, 0f)));
+        assetRenderer.AddRenderAdapter(new ExportableTestRenderAdapter(0x3002, modlA.assetID, "a_2", Matrix.Translation(2f, 0f, 0f)));
+        assetRenderer.AddRenderAdapter(new ExportableTestRenderAdapter(0x3003, modlB.assetID, "b_1", Matrix.Translation(3f, 0f, 0f)));
+        assetRenderer.AddRenderAdapter(new ExportableTestRenderAdapter(0x3004, modlB.assetID, "b_2", Matrix.Translation(4f, 0f, 0f)));
+
+        SceneExportSnapshot snapshot = assetRenderer.CaptureSceneExportSnapshot();
+
+        int parseCount = 0;
+        SceneExportResult result = SceneExportService.ExportScene(
+            snapshot,
+            Path.GetTempPath(),
+            format: null,
+            textureExtension: ".png",
+            progress: null,
+            cancellationToken: TestContext.Current.CancellationToken,
+            exportModel: (_, _, _) => { },
+            readRenderWareFile: data =>
+            {
+                parseCount++;
+                return ReadFileMethods.ReadRenderWareFile(data);
+            });
+
+        Assert.Equal(2, parseCount);
+        Assert.Equal(["tex_alpha", "tex_shared", "tex_beta", "tex_gamma"], result.TextureNames);
+    }
+
+    [Fact]
+    public void AssimpIO_BuildExportScene_ConstructsChildNodesDirectly_WithQuotesAndBackslashes_AndReusesSectionsReadOnly()
+    {
+        const string texWithQuotes = "brick_\"quoted\"\\wall";
+        const string texWithBackslash = "metal\\panel_\"02\"";
+
+        RWSection[] sections = [CreateTexturedClump(texWithQuotes, texWithBackslash)];
+
+        Assimp.Scene scene1 = Assimp_IO.BuildExportScene(sections, ".png", Matrix.Translation(10f, 0f, 0f));
+        Assimp.Scene scene2 = Assimp_IO.BuildExportScene(sections, ".png", Matrix.Translation(0f, 20f, 0f));
+
+        Assert.NotNull(scene1.RootNode);
+        Assert.Equal("root", scene1.RootNode.Name);
+        Assert.Equal(2, scene1.RootNode.ChildCount);
+
+        Assert.Equal("mesh_" + texWithQuotes, scene1.RootNode.Children[0].Name);
+        Assert.Equal([0], scene1.RootNode.Children[0].MeshIndices);
+
+        Assert.Equal("mesh_" + texWithBackslash, scene1.RootNode.Children[1].Name);
+        Assert.Equal([1], scene1.RootNode.Children[1].MeshIndices);
+
+        // Verify worldTransform was applied independently without mutating sections
+        Assert.Equal(new System.Numerics.Vector3(11f, 2f, 3f), scene1.Meshes[0].Vertices[0]);
+        Assert.Equal(new System.Numerics.Vector3(1f, 22f, 3f), scene2.Meshes[0].Vertices[0]);
+
+        Assert.Throws<ArgumentNullException>(() =>
+            Assimp_IO.ExportAssimp(null, "out.dae", sections, true, null, ".png", Matrix.Identity));
     }
 }

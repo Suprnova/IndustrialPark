@@ -1,4 +1,4 @@
-﻿using Assimp;
+using Assimp;
 using Assimp.Configs;
 using IndustrialPark.Archives;
 using RenderWareFile;
@@ -793,26 +793,17 @@ public static class Assimp_IO
 
     public static void ExportAssimp(string fileName, RWSection[] bspFile, bool flipUVs, ExportFormatDescription format, string textureExtension, SharpDX.Matrix worldTransform)
     {
-        Scene scene = new Scene();
+        using var context = new AssimpContext();
+        ExportAssimp(context, fileName, bspFile, flipUVs, format, textureExtension, worldTransform);
+    }
 
-        foreach (RWSection rw in bspFile)
-            if (rw is World_000B w)
-                WorldToScene(scene, w, textureExtension);
-            else if (rw is Clump_0010 c)
-                ClumpToScene(scene, c, textureExtension, worldTransform);
+    public static void ExportAssimp(AssimpContext context, string fileName, RWSection[] bspFile, bool flipUVs, ExportFormatDescription format, string textureExtension, SharpDX.Matrix worldTransform)
+    {
+        ArgumentNullException.ThrowIfNull(context);
 
-        scene.RootNode = new Node() { Name = "root" };
+        Scene scene = BuildExportScene(bspFile, textureExtension, worldTransform);
 
-        Node latest = scene.RootNode;
-
-        for (int i = 0; i < scene.MeshCount; i++)
-        {
-            latest.Children.Add(Newtonsoft.Json.JsonConvert.DeserializeObject<Node>(
-                "{\"Name\":\"" + scene.Meshes[i].Name + "\", \"MeshIndices\": [" + i.ToString() + "]}"));
-
-            //latest = latest.Children[0];
-        }
-        new AssimpContext().ExportFile(scene, fileName, format.FormatId,
+        context.ExportFile(scene, fileName, format.FormatId,
             PostProcessSteps.Debone |
             PostProcessSteps.FindInstances |
             //PostProcessSteps.GenerateNormals |
@@ -824,6 +815,30 @@ public static class Assimp_IO
             PostProcessSteps.Triangulate |
             PostProcessSteps.ValidateDataStructure |
             (flipUVs ? PostProcessSteps.FlipUVs : 0));
+    }
+
+    internal static Scene BuildExportScene(RWSection[] bspFile, string textureExtension, SharpDX.Matrix worldTransform)
+    {
+        ArgumentNullException.ThrowIfNull(bspFile);
+
+        Scene scene = new Scene();
+
+        foreach (RWSection rw in bspFile)
+            if (rw is World_000B w)
+                WorldToScene(scene, w, textureExtension);
+            else if (rw is Clump_0010 c)
+                ClumpToScene(scene, c, textureExtension, worldTransform);
+
+        scene.RootNode = new Node("root");
+
+        for (int i = 0; i < scene.MeshCount; i++)
+        {
+            Node child = new Node(scene.Meshes[i].Name);
+            child.MeshIndices.Add(i);
+            scene.RootNode.Children.Add(child);
+        }
+
+        return scene;
     }
 
     private static void WorldToScene(Scene scene, World_000B world, string textureExtension)

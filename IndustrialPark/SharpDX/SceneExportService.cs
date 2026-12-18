@@ -19,12 +19,19 @@ public sealed record SceneExportResult(
     IReadOnlyList<string> SkippedAssets,
     IReadOnlyList<string> Warnings);
 
+public sealed record SceneExportModelPayload(
+    byte[] Data,
+    string[] TextureNames);
+
 public sealed record SceneExportItem(
     string AssetName,
     string DisplayName,
-    byte[] Data,
-    string[] TextureNames,
-    Matrix World);
+    SceneExportModelPayload Payload,
+    Matrix World)
+{
+    public byte[] Data => Payload.Data;
+    public string[] TextureNames => Payload.TextureNames;
+}
 
 public sealed class SceneExportSnapshot
 {
@@ -104,6 +111,7 @@ internal static class SceneExportService
         List<string> failedAssets = new List<string>();
         List<string> skippedAssets = new List<string>();
         List<string> warnings = new List<string>();
+        Dictionary<uint, SceneExportModelPayload> modelPayloads = new Dictionary<uint, SceneExportModelPayload>();
 
         bool previousTreatStuffAsByteArray = ReadFileMethods.treatStuffAsByteArray;
         try
@@ -123,7 +131,7 @@ internal static class SceneExportService
                     byte[] dataCopy = v.Data != null
                         ? v.Data.ToArray()
                         : throw new InvalidDataException("JSP asset data is null.");
-                    items.Add(new SceneExportItem(v.assetName, displayName, dataCopy, textures, Matrix.Identity));
+                    items.Add(new SceneExportItem(v.assetName, displayName, new SceneExportModelPayload(dataCopy, textures), Matrix.Identity));
                 }
                 catch (Exception e)
                 {
@@ -144,11 +152,17 @@ internal static class SceneExportService
                         continue;
                     }
 
-                    string[] textures = modl.Textures != null ? modl.Textures.ToArray() : [];
-                    byte[] dataCopy = modl.Data != null
-                        ? modl.Data.ToArray()
-                        : throw new InvalidDataException("Model asset data is null.");
-                    items.Add(new SceneExportItem(assetName, displayName, dataCopy, textures, world));
+                    if (!modelPayloads.TryGetValue(modl.assetID, out SceneExportModelPayload payload))
+                    {
+                        string[] textures = modl.Textures != null ? modl.Textures.ToArray() : [];
+                        byte[] dataCopy = modl.Data != null
+                            ? modl.Data.ToArray()
+                            : throw new InvalidDataException("Model asset data is null.");
+                        payload = new SceneExportModelPayload(dataCopy, textures);
+                        modelPayloads[modl.assetID] = payload;
+                    }
+
+                    items.Add(new SceneExportItem(assetName, displayName, payload, world));
                 }
                 catch (Exception e)
                 {
@@ -185,14 +199,23 @@ internal static class SceneExportService
         string textureExtension,
         IProgress<IndustrialPark.Async.OperationProgress> progress,
         CancellationToken cancellationToken,
-        Action<string, RWSection[], Matrix> exportModel = null)
+        Action<string, RWSection[], Matrix> exportModel = null,
+        Func<byte[], RWSection[]> readRenderWareFile = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
         List<string> textureNamesList = new List<string>();
+        HashSet<string> seenTextureNames = new HashSet<string>();
+        Dictionary<SceneExportModelPayload, RWSection[]> parsedSectionsCache =
+            new Dictionary<SceneExportModelPayload, RWSection[]>(ReferenceEqualityComparer.Instance);
         List<string> failedAssets = new List<string>(snapshot.FailedAssets);
         List<string> skippedAssets = new List<string>(snapshot.SkippedAssets);
         List<string> warnings = new List<string>(snapshot.Warnings);
+
+        Func<byte[], RWSection[]> parseRenderWareFile = readRenderWareFile ?? ReadFileMethods.ReadRenderWareFile;
+        using AssimpContext assimpContext = exportModel == null && snapshot.Items.Count > 0
+            ? new AssimpContext()
+            : null;
 
         int total = snapshot.Items.Count;
         int completed = 0;
@@ -204,8 +227,18 @@ internal static class SceneExportService
             progress?.Report(IndustrialPark.Async.OperationProgress.Create(completed, total, progressLabel));
             try
             {
-                textureNamesList.AddRange(item.TextureNames);
-                RWSection[] sections = ReadFileMethods.ReadRenderWareFile(item.Data);
+                foreach (string textureName in item.TextureNames)
+                {
+                    if (seenTextureNames.Add(textureName))
+                        textureNamesList.Add(textureName);
+                }
+
+                if (!parsedSectionsCache.TryGetValue(item.Payload, out RWSection[] sections))
+                {
+                    sections = parseRenderWareFile(item.Payload.Data);
+                    parsedSectionsCache[item.Payload] = sections;
+                }
+
                 if (exportModel != null)
                 {
                     string filePath = format != null
@@ -216,6 +249,7 @@ internal static class SceneExportService
                 else
                 {
                     Assimp_IO.ExportAssimp(
+                        assimpContext,
                         Path.Combine(folderName, item.AssetName + "." + format.FileExtension),
                         sections, true, format, textureExtension, item.World);
                 }
