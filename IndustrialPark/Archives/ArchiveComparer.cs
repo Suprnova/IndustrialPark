@@ -191,7 +191,8 @@ public class ArchiveComparer
             dstDateString,
             autoLayers: true,
             addDefaultAssets: false,
-            subscriptions: false);
+            subscriptions: false,
+            formatProfile: dstFormatProfile);
 
         foreach (var assetComparison in comparison.AssetsOnlyInDestination.Concat(comparison.ModifiedAssets))
         {
