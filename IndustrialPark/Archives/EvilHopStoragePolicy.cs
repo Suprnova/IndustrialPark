@@ -102,13 +102,28 @@ public static class EvilHopStoragePolicy
         return optInAssetTypes.Contains(assetKind.AssetType);
     }
 
-    public static bool ShouldStoreAsEvilHop(AssetRecord record, GameVersion game, Platform platform)
+    public static bool IsNonDefaultProfile(FormatProfile profile, GameVersion game, Platform platform)
+    {
+        if (profile == null || profile.Game != game)
+            return false;
+
+        var defaultProfile = Serializer.Create(game, platform).Profile;
+        return (profile with { Platform = platform }) != defaultProfile;
+    }
+
+    public static bool ShouldStoreAsEvilHop(AssetRecord record, GameVersion game, Platform platform) =>
+        ShouldStoreAsEvilHop(record, game, platform, formatProfile: null);
+
+    public static bool ShouldStoreAsEvilHop(AssetRecord record, GameVersion game, Platform platform, FormatProfile formatProfile)
     {
         if (record == null)
             return false;
 
         if (record.AssetKind.IsJspInfo)
             return false;
+
+        if (IsNonDefaultProfile(formatProfile, game, platform))
+            return AssetHost.GetEvilHopSupport(record, game, platform) == SupportState.Typed;
 
         if (record.AssetKind.IsDynamic)
         {
@@ -128,7 +143,8 @@ public static class EvilHopStoragePolicy
         AssetRecord record,
         GameVersion game,
         Platform platform,
-        out AssetRecord populatedRecord)
+        out AssetRecord populatedRecord,
+        FormatProfile formatProfile = null)
     {
         populatedRecord = null;
         if (record == null || !IsOptInKind(record.AssetKind))
@@ -167,7 +183,9 @@ public static class EvilHopStoragePolicy
         defaultAsset.Physical.Checksum = unchecked((uint)record.Checksum);
         defaultAsset.Physical.Alignment = record.Alignment;
 
-        var profile = Serializer.Create(game, platform).Profile;
+        var profile = formatProfile != null && formatProfile.Game == game
+            ? formatProfile with { Platform = platform }
+            : Serializer.Create(game, platform).Profile;
         byte[] data = AssetCodec.Write(defaultAsset, profile);
         if (data == null || data.Length == 0)
             return false;

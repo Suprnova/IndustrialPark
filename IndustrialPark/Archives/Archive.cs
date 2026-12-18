@@ -15,9 +15,11 @@ public class Archive
     protected readonly AssetRepository assetRepository;
     protected readonly LayerRepository layerRepository;
     private EvilHop.Archive evilArchive;
+    private FormatProfile formatProfile;
     internal bool OwnsRepository(AssetRepository repository) => ReferenceEquals(assetRepository, repository);
     internal EvilHop.Archive EvilHopArchive => evilArchive;
     internal EvilHop.Assets.AssetSession LiveAssetSession => layerRepository.AssetSession;
+    public FormatProfile FormatProfile => formatProfile;
 
     private List<(AssetJSP_INFO JspInfo, AssetJSP[] JspAssets)> pendingJspInfos;
 
@@ -48,6 +50,7 @@ public class Archive
         Host = host ?? (subscriptions ? ArchiveHostDefaults.Current : HeadlessArchiveHost.Instance);
 
         session = new ArchiveSession(platform, game, fileDate, dateString);
+        formatProfile = Serializer.Create(game, platform).Profile;
         assetRepository = new AssetRepository(platform);
         layerRepository = new LayerRepository(autoLayers);
 
@@ -203,6 +206,7 @@ public class Archive
         var platform = container.Platform
             ?? throw new InvalidDataException($"Unable to determine platform for archive: {fileName}");
         session = new ArchiveSession(platform, game, container.Package, fileName);
+        formatProfile = ResolveFormatProfile(container.FormatProfile, game, platform);
         layerRepository = new LayerRepository(container.Layers, i => container.Hipb?.GetLayerName(i));
         assetRepository = new AssetRepository(platform);
 
@@ -311,6 +315,7 @@ public class Archive
     {
         var liveSession = layerRepository.AutoLayers ? null : layerRepository.AssetSession;
         var container = ArchiveService.BuildContainer(session, assetRepository.Hosts, layerRepository, evilArchive, liveSession);
+        container.FormatProfile = formatProfile;
 
         var target = Path.GetFullPath(path ?? session.CurrentFilePath);
         var temp = Path.Combine(Path.GetDirectoryName(target), $".{Path.GetFileName(target)}.{Guid.NewGuid():N}.tmp");
@@ -350,6 +355,7 @@ public class Archive
     {
         session.ArchiveHeaderSet += (platform, game, _, _) =>
         {
+            formatProfile = ResolveFormatProfile(formatProfile, game, platform);
             layerRepository.DisposeSession();
             InitializeLiveEvilHopArchive(
                 retainedArchive: null,
@@ -377,11 +383,17 @@ public class Archive
         bool openSession,
         bool populateLayersFromRepository)
     {
-        var serializer = Serializer.Create(session.Game, session.Platform);
+        var activeProfile = ResolveFormatProfile(formatProfile, session.Game, session.Platform);
+        formatProfile = activeProfile;
+        var serializer = Serializer.Create(activeProfile);
         bool reusedRetained = retainedArchive != null &&
-            EvilHopContainerAdapter.IsArchiveCompatible(retainedArchive, session.Game, session.Platform);
+            EvilHopContainerAdapter.IsArchiveCompatible(retainedArchive, session.Game, session.Platform, activeProfile);
 
-        evilArchive = reusedRetained ? retainedArchive : EvilHop.Archive.Create(serializer);
+        evilArchive = reusedRetained
+            ? (retainedArchive.Serializer.Profile == activeProfile
+                ? retainedArchive
+                : new EvilHop.Archive(serializer, retainedArchive.Roots))
+            : EvilHop.Archive.Create(serializer);
 
         if (!reusedRetained)
         {
@@ -405,7 +417,7 @@ public class Archive
 
     private void ReopenLiveAssetSession(bool syncLayersFromRepository = false)
     {
-        if (evilArchive == null || !EvilHopContainerAdapter.IsArchiveCompatible(evilArchive, session.Game, session.Platform))
+        if (evilArchive == null || !EvilHopContainerAdapter.IsArchiveCompatible(evilArchive, session.Game, session.Platform, formatProfile))
         {
             InitializeLiveEvilHopArchive(
                 retainedArchive: null,
@@ -607,10 +619,12 @@ public class Archive
                     }
                 }
 
-                if (!current.IsEvilHopBacked && current.LegacyAsset != null && EvilHopStoragePolicy.IsOptInKind(current.AssetKind))
+                if (!current.IsEvilHopBacked && current.LegacyAsset != null &&
+                    (EvilHopStoragePolicy.IsOptInKind(current.AssetKind) ||
+                     EvilHopStoragePolicy.IsNonDefaultProfile(formatProfile, Game, Platform)))
                 {
                     var record = current.ToAssetRecord(Game, Platform);
-                    if (EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, Game, Platform))
+                    if (EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, Game, Platform, formatProfile))
                     {
                         current = CreateAssetHostForStorage(record, testBuild: false, out _);
                     }
@@ -721,8 +735,13 @@ public class Archive
         }
     }
 
+    private static FormatProfile ResolveFormatProfile(FormatProfile profile, GameVersion game, Platform platform) =>
+        profile != null && profile.Game == game
+            ? profile with { Platform = platform }
+            : Serializer.Create(game, platform).Profile;
+
     private AssetHost CreateAssetHostForStorage(AssetRecord record, bool testBuild, out AssetError error) =>
-        CreateAssetHostForStorage(record, session.Game, session.Platform, testBuild, out error);
+        CreateAssetHostForStorage(record, session.Game, session.Platform, testBuild, out error, formatProfile);
 
     internal static AssetHost CreateAssetHostForStorage(Asset legacyAsset, GameVersion game, Platform platform)
     {
@@ -745,21 +764,23 @@ public class Archive
         GameVersion defaultGame,
         Platform defaultPlatform,
         bool testBuild,
-        out AssetError error)
+        out AssetError error,
+        FormatProfile formatProfile = null)
     {
         var resolvedGame = record.Game ?? defaultGame;
         var resolvedPlatform = record.Platform ?? defaultPlatform;
+        var resolvedProfile = ResolveFormatProfile(formatProfile, resolvedGame, resolvedPlatform);
         var normalized = record.Game == resolvedGame && record.Platform == resolvedPlatform
             ? record
             : record with { Game = resolvedGame, Platform = resolvedPlatform };
 
         if ((normalized.Data == null || normalized.Data.Length == 0)
-            && EvilHopStoragePolicy.TryCreateDefaultEvilHopRecord(normalized, resolvedGame, resolvedPlatform, out var defaultRecord))
+            && EvilHopStoragePolicy.TryCreateDefaultEvilHopRecord(normalized, resolvedGame, resolvedPlatform, out var defaultRecord, resolvedProfile))
         {
             normalized = defaultRecord;
         }
 
-        if (EvilHopStoragePolicy.ShouldStoreAsEvilHop(normalized, resolvedGame, resolvedPlatform)
+        if (EvilHopStoragePolicy.ShouldStoreAsEvilHop(normalized, resolvedGame, resolvedPlatform, resolvedProfile)
             && normalized.Data is { Length: > 0 })
         {
             AssetError fallbackError = new()
@@ -773,7 +794,8 @@ public class Archive
             var host = AssetHost.FromRecord(
                 normalized,
                 preferEvilHop: true,
-                legacyFallback: r => AssetService.ConvertRecordToAsset(r, testBuild, out fallbackError));
+                legacyFallback: r => AssetService.ConvertRecordToAsset(r, testBuild, out fallbackError),
+                formatProfile: resolvedProfile);
 
             error = host.IsEvilHopBacked
                 ? new AssetError
@@ -788,7 +810,7 @@ public class Archive
         }
 
         var legacy = AssetService.ConvertRecordToAsset(normalized, testBuild, out error);
-        return AssetHost.FromLegacy(legacy, resolvedPlatform, normalized.Alignment);
+        return AssetHost.FromLegacy(legacy, resolvedPlatform, normalized.Alignment, resolvedProfile);
     }
 
     public int LayerCount => layerRepository.LayerCount;
