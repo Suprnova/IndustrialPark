@@ -835,20 +835,21 @@ public class GizmoDecompositionTests
         Assert.Same(gizmos1, gizmosCached);
         Assert.Equal(2, factory.FallbackBoundingBoxCalls);
 
-        // Camera position changed -> invalidates cache and recomputes
+        // Camera position changed -> reuses cached placement without recomputing bounds
         var camPos2 = new Vector3(5f, 0f, -25f);
-        Assert.NotNull(calculator.UpdateActiveGizmos(GizmoMode.Position, camPos2, out _));
-        Assert.Equal(4, factory.FallbackBoundingBoxCalls);
+        var gizmosMovedCamera = calculator.UpdateActiveGizmos(GizmoMode.Position, camPos2, out _);
+        Assert.Same(gizmos1, gizmosMovedCamera);
+        Assert.Equal(2, factory.FallbackBoundingBoxCalls);
 
         // Selection changed -> invalidates cache and recomputes
         calculator.RefreshSelectedHosts([host1, host2]);
         Assert.NotNull(calculator.UpdateActiveGizmos(GizmoMode.Position, camPos2, out _));
-        Assert.Equal(6, factory.FallbackBoundingBoxCalls);
+        Assert.Equal(4, factory.FallbackBoundingBoxCalls);
 
         // Explicit invalidation (e.g. after drag movement) -> recomputes
         calculator.InvalidatePlacementCache();
         Assert.NotNull(calculator.UpdateActiveGizmos(GizmoMode.Position, camPos2, out _));
-        Assert.Equal(8, factory.FallbackBoundingBoxCalls);
+        Assert.Equal(6, factory.FallbackBoundingBoxCalls);
     }
 
     private sealed class MutableTransformAdapter : IAssetTransformAdapter
