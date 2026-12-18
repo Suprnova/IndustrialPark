@@ -142,8 +142,8 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     public IEnumerable<string> LayerNames => comboBoxLayers.Items.Cast<object>().Select(o => o.ToString());
 
     public event Action<ArchiveEditor> ToolbarStateChanged;
-    public event Action EditorUpdate;
-    protected void OnEditorUpdate() => EditorUpdate?.Invoke();
+    public event Action<EditorUpdateKind> EditorUpdate;
+    protected void OnEditorUpdate(EditorUpdateKind updateKind = EditorUpdateKind.All) => EditorUpdate?.Invoke(updateKind);
 
     public ArchiveEditor() : this(null, null)
     {
@@ -427,7 +427,6 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
                 isClosingEditor = false;
             }
         }
-        OnEditorUpdate();
     }
 
     private void DisposeManagedResources()

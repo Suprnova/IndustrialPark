@@ -143,7 +143,10 @@ public partial class ArchiveEditor
         bool refreshSelection = refreshKind.HasFlag(ArchiveRefreshKind.LayerList)
             || refreshKind.HasFlag(ArchiveRefreshKind.AssetMutations)
             || refreshKind.HasFlag(ArchiveRefreshKind.Layout);
-        var selectedHosts = refreshSelection ? SelectedHosts.ToList() : null;
+        IReadOnlyList<uint> requestedSelectionIds = refreshCoordinator.ConsumeRequestedSelectionAssetIDs();
+        var selectedHosts = requestedSelectionIds != null
+            ? requestedSelectionIds.Where(archive.ContainsAsset).Select(archive.GetHost).ToList()
+            : refreshSelection ? SelectedHosts.ToList() : null;
         int selectedLayer = refreshCoordinator.ConsumeRequestedLayerIndex(SelectedLayerIndex);
         bool layoutChanged = refreshKind.HasFlag(ArchiveRefreshKind.Layout)
             || autoLayersToolStripMenuItem.Checked != archive.AutoLayers;
@@ -172,15 +175,20 @@ public partial class ArchiveEditor
         if (!archive.AutoLayers && refreshKind.HasFlag(ArchiveRefreshKind.AssetMutations) && !refreshKind.HasFlag(ArchiveRefreshKind.LayerList))
             RefreshLayerLabels();
 
+        bool listRebuilt = layoutChanged;
         if (!layoutChanged && refreshKind.HasFlag(ArchiveRefreshKind.LayerList))
+        {
             PopulateAssetListAndComboBox();
+            listRebuilt = true;
+        }
         else if (!layoutChanged && refreshKind.HasFlag(ArchiveRefreshKind.AssetMutations))
-            RefreshAssetMutations(batch.AddedAssetIDs, batch.RemovedAssetIDs);
+        {
+            listRebuilt = RefreshAssetMutations(batch.AddedAssetIDs, batch.RemovedAssetIDs);
+        }
 
-        if (refreshSelection && !refreshCoordinator.ConsumeSkipNextSelectionRefresh())
+        bool skipSelection = refreshCoordinator.ConsumeSkipNextSelectionRefresh();
+        if (requestedSelectionIds != null || (refreshSelection && (listRebuilt || !skipSelection)))
             SetSelectedHosts(selectedHosts);
-        else
-            refreshCoordinator.SkipNextSelectionRefresh = false;
         if (refreshSelection || refreshKind.HasFlag(ArchiveRefreshKind.Layout))
             SetupAssetVisibilityButtons();
         if (refreshKind.HasFlag(ArchiveRefreshKind.Menus) || refreshSelection || refreshKind.HasFlag(ArchiveRefreshKind.Layout))

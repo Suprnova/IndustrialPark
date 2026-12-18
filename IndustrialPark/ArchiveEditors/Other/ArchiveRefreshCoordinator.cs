@@ -52,6 +52,8 @@ public sealed class ArchiveRefreshCoordinator
 
     public bool SkipNextSelectionRefresh { get; set; }
     public int? RequestedLayerIndex { get; set; }
+    private IReadOnlyList<uint> requestedSelectionAssetIDs;
+    public IReadOnlyList<uint> RequestedSelectionAssetIDs => requestedSelectionAssetIDs;
 
     public ArchiveRefreshCoordinator(
         Action<Action> scheduleCallback,
@@ -192,6 +194,7 @@ public sealed class ArchiveRefreshCoordinator
 
         RequestedLayerIndex = null;
         SkipNextSelectionRefresh = false;
+        requestedSelectionAssetIDs = null;
     }
 
     public int ConsumeRequestedLayerIndex(int fallbackLayerIndex)
@@ -206,6 +209,25 @@ public sealed class ArchiveRefreshCoordinator
         bool skip = SkipNextSelectionRefresh;
         SkipNextSelectionRefresh = false;
         return skip;
+    }
+
+    public void RequestSelection(IEnumerable<uint> assetIDs)
+    {
+        if (assetIDs == null)
+        {
+            requestedSelectionAssetIDs = null;
+            return;
+        }
+
+        var ids = assetIDs.Distinct().ToArray();
+        requestedSelectionAssetIDs = ids.Length > 0 ? ids : null;
+    }
+
+    public IReadOnlyList<uint> ConsumeRequestedSelectionAssetIDs()
+    {
+        IReadOnlyList<uint> ids = requestedSelectionAssetIDs;
+        requestedSelectionAssetIDs = null;
+        return ids;
     }
 
     private void FlushPending()

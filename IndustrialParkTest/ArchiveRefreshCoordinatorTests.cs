@@ -253,4 +253,83 @@ public class ArchiveRefreshCoordinatorTests
         Assert.False(flushed[0].InvalidateAssetReferences);
         Assert.False(flushed[0].InvalidateLinkAutocomplete);
     }
+
+    [Fact]
+    public void RequestSelection_CoalescesDeduplicatesAndConsumesOnce()
+    {
+        var coordinator = new ArchiveRefreshCoordinator(
+            _ => { },
+            () => true,
+            (_, _, _) => { });
+
+        Assert.Null(coordinator.RequestedSelectionAssetIDs);
+        Assert.Null(coordinator.ConsumeRequestedSelectionAssetIDs());
+
+        // Deduplicates IDs while preserving first-seen order
+        coordinator.RequestSelection([0x10u, 0x20u, 0x10u, 0x30u]);
+        Assert.Equal([0x10u, 0x20u, 0x30u], coordinator.RequestedSelectionAssetIDs);
+
+        // Latest assignment wins before flush
+        coordinator.RequestSelection([0x40u, 0x50u]);
+        IReadOnlyList<uint> consumed = coordinator.ConsumeRequestedSelectionAssetIDs();
+        Assert.Equal([0x40u, 0x50u], consumed);
+        Assert.Null(coordinator.RequestedSelectionAssetIDs);
+        Assert.Null(coordinator.ConsumeRequestedSelectionAssetIDs());
+
+        // Empty or null clears pending requested selection
+        coordinator.RequestSelection([0x99u]);
+        coordinator.RequestSelection(Array.Empty<uint>());
+        Assert.Null(coordinator.RequestedSelectionAssetIDs);
+
+        coordinator.RequestSelection([0xAAu]);
+        coordinator.ClearPending();
+        Assert.Null(coordinator.RequestedSelectionAssetIDs);
+        Assert.Null(coordinator.ConsumeRequestedSelectionAssetIDs());
+    }
+
+    [Fact]
+    public void DeferredSelectionAndLayerIndex_CoalesceAcrossSingleScheduledFlush()
+    {
+        var scheduledFlushes = new Queue<Action>();
+        var flushedSnapshots = new List<(ArchiveRefreshKind Kind, int LayerIndex, IReadOnlyList<uint> SelectionIds, bool SkippedSelection)>();
+
+        ArchiveRefreshCoordinator coordinator = null;
+        coordinator = new ArchiveRefreshCoordinator(
+            action => scheduledFlushes.Enqueue(action),
+            () => true,
+            batch =>
+            {
+                int layer = coordinator.ConsumeRequestedLayerIndex(fallbackLayerIndex: 0);
+                IReadOnlyList<uint> selection = coordinator.ConsumeRequestedSelectionAssetIDs();
+                bool skip = coordinator.ConsumeSkipNextSelectionRefresh();
+                flushedSnapshots.Add((batch.Kind, layer, selection, skip));
+            });
+
+        // Simulate bulk import queueing layer + asset mutations, then requesting layer + deferred selection
+        coordinator.RecordAssetMutation(0x1001u, added: true, assetName: "TEX_A");
+        coordinator.RecordAssetMutation(0x1002u, added: true, assetName: "TEX_B");
+        Assert.True(coordinator.RequestRefresh(ArchiveRefreshKind.LayerList | ArchiveRefreshKind.AssetMutations));
+        Assert.False(coordinator.RequestRefresh(ArchiveRefreshKind.Menus));
+
+        coordinator.RequestedLayerIndex = 2;
+        coordinator.RequestSelection([0x1001u, 0x1002u]);
+        coordinator.SkipNextSelectionRefresh = true;
+
+        Assert.Single(scheduledFlushes);
+        scheduledFlushes.Dequeue()();
+
+        Assert.Single(flushedSnapshots);
+        Assert.Equal(2, flushedSnapshots[0].LayerIndex);
+        Assert.Equal([0x1001u, 0x1002u], flushedSnapshots[0].SelectionIds);
+        Assert.True(flushedSnapshots[0].SkippedSelection);
+
+        // Next flush sees cleared layer/selection/skip state
+        Assert.True(coordinator.RequestRefresh(ArchiveRefreshKind.Menus));
+        scheduledFlushes.Dequeue()();
+
+        Assert.Equal(2, flushedSnapshots.Count);
+        Assert.Equal(0, flushedSnapshots[1].LayerIndex);
+        Assert.Null(flushedSnapshots[1].SelectionIds);
+        Assert.False(flushedSnapshots[1].SkippedSelection);
+    }
 }

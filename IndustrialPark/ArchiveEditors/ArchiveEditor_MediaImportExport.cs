@@ -47,8 +47,9 @@ public partial class ArchiveEditor
                     SelectedLayerIndex = safeLayerIndex;
                 }
 
-                OnEditorUpdate();
+                OnEditorUpdate(EditorUpdateKind.WorkspaceUi);
                 SetSelectedHosts(hosts);
+                refreshCoordinator.SkipNextSelectionRefresh = hosts.Count != 0;
                 if (newLayerCreated)
                     MessageBox.Show("Since your previously selected layer was not a texture layer, a new texture layer was created for the imported textures.", "New Layer Created", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
@@ -261,18 +262,36 @@ public partial class ArchiveEditor
 
         try
         {
+            List<AssetHost> hosts;
             using (BeginTransactionScope())
             {
-                archive.AddMultipleAssetHosts(
+                hosts = archive.AddMultipleAssetHosts(
                     outcome.Result.Select(asset => Archive.CreateAssetHostForStorage(asset, archive.Game, archive.Platform, archive.FormatProfile)),
                     SelectedLayerIndex,
                     true);
             }
 
-            PopulateLayerComboBox();
-            SelectFirstLayer();
-            PopulateAssetListAndComboBox();
-            OnEditorUpdate();
+            if (hosts.Count > 0)
+            {
+                if (!archive.AutoLayers)
+                {
+                    int targetLayerIndex = archive.GetLayerFromAssetID(hosts[0].AssetID);
+                    if (targetLayerIndex < 0)
+                        targetLayerIndex = SelectedLayerIndex >= 0 ? SelectedLayerIndex : 0;
+
+                    if (ArchiveEditorLayerAndImportHelper.TryResolveSafeLayerSelectionIndex(
+                        archive.AutoLayers,
+                        targetLayerIndex,
+                        archive.LayerCount,
+                        out int safeLayerIndex))
+                    {
+                        refreshCoordinator.RequestedLayerIndex = safeLayerIndex;
+                    }
+                }
+
+                refreshCoordinator.RequestSelection(hosts.Select(host => host.AssetID));
+                OnEditorUpdate(EditorUpdateKind.WorkspaceUi);
+            }
         }
         catch (Exception ex)
         {
@@ -366,7 +385,7 @@ public partial class ArchiveEditor
 
                 if (hosts.Count > 0 && CanContinueAsyncOperation(requireArchive: true))
                 {
-                    OnEditorUpdate();
+                    OnEditorUpdate(EditorUpdateKind.WorkspaceUi);
                     if (!archive.AutoLayers)
                     {
                         int sramLayerIndex = archive.GetOrCreateLayerOfType(LayerType.SRAM);
@@ -378,10 +397,12 @@ public partial class ArchiveEditor
                             comboBoxLayers.Items.Count,
                             out int safeLayerIndex))
                         {
-                            comboBoxLayers.SelectedIndex = safeLayerIndex;
+                            refreshCoordinator.RequestedLayerIndex = safeLayerIndex;
+                            SelectedLayerIndex = safeLayerIndex;
                         }
                     }
                     SetSelectedHosts(hosts);
+                    refreshCoordinator.SkipNextSelectionRefresh = true;
                 }
             }
             catch (Exception ex)

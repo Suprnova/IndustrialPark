@@ -222,7 +222,11 @@ public partial class ArchiveEditor
             }
 
             SetSelectedHosts(hosts);
-            OnEditorUpdate();
+            refreshCoordinator.SkipNextSelectionRefresh = hosts.Count != 0;
+            EditorUpdateKind updateKind = EditorUpdateClassifier.ClassifyHosts(hosts);
+            if (result.AssetType == AssetType.JSP)
+                updateKind |= EditorUpdateKind.WorkspaceUi | EditorUpdateKind.SceneMatrices;
+            OnEditorUpdate(updateKind);
         });
     }
 
@@ -272,8 +276,9 @@ public partial class ArchiveEditor
 
         if (!IsDisposed)
         {
-            OnEditorUpdate();
+            OnEditorUpdate(EditorUpdateClassifier.ClassifyHosts(hosts));
             SetSelectedHosts(hosts);
+            refreshCoordinator.SkipNextSelectionRefresh = hosts.Count != 0;
         }
     }
 
@@ -465,13 +470,11 @@ public partial class ArchiveEditor
                 using (BeginTransactionScope())
                 {
                     foreach (var (asset, newData) in builtResults)
-                    {
                         asset.Data = newData;
-                        asset.InvokePropertyChanged(false);
-                    }
+
+                    CommitAssetPropertyChanges(builtResults.Select(result => result.Asset), hard: false);
                 }
 
-                PopulateAssetListAndComboBox();
                 if (skipped.Any() && CanContinueAsyncOperation())
                     MessageBox.Show($"Following models were skipped:\n{string.Join("\n", skipped)}", $"{skipped.Count} models skipped", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
             }
