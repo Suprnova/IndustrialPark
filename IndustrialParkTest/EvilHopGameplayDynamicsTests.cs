@@ -445,6 +445,101 @@ public sealed class EvilHopGameplayDynamicsTests
     }
 
     [Fact]
+    public void InPickupRenderAdapter_EmptyModelsFallBackToPositionCube_AndPulseOnlyUsesPulseBounds()
+    {
+        const uint typeHash = 0xCAFEBABFu;
+        const uint emptyPrimaryModelId = 0x88880011u;
+        const uint emptyPulseModelId = 0x88880012u;
+        const uint validPulseModelId = 0x88880013u;
+
+        static RenderWareModelFile CreateEmptyModelFile()
+        {
+            var model = CreateStub<RenderWareModelFile>();
+            model.vertexListG = [];
+            model.triangleList = [];
+            model.atomicBounds = [];
+            return model;
+        }
+
+        var emptyPrimary = CreateEmptyModelFile();
+        var emptyPulse = CreateEmptyModelFile();
+        var validPulse = CreateBoxModelFile(new Vector3(0f, 0f, 5f), 1f);
+
+        var sceneState = new SceneStateService();
+        var assetRenderer = new AssetRenderer(sceneState: sceneState) { PauseMatrixRecalculation = true };
+        assetRenderer.AddModelAdapter(new StubModelAdapter(emptyPrimaryModelId, emptyPrimary));
+        assetRenderer.AddModelAdapter(new StubModelAdapter(emptyPulseModelId, emptyPulse));
+        assetRenderer.AddModelAdapter(new StubModelAdapter(validPulseModelId, validPulse));
+        var renderer = CreateHeadlessRenderer(assetRenderer, sceneState);
+
+        var inPickup = new INPickupDynamicAsset { Id = new AssetId(0x55550003u), Name = "IN_PKUP_EMPTY" };
+        inPickup.Physical.TypeHash = typeHash;
+        inPickup.Physical.Position = new NumVector3(10f, 20f, 30f);
+        var host = AssetHost.FromEvilHop(inPickup, GameVersion.Incredibles, Platform.GameCube);
+        var adapter = Assert.IsType<EvilHopInPickupDynaRenderAdapter>(
+            DefaultAssetAdapterFactory.Instance.CreateRenderAdapter(host, assetRenderer, null));
+
+        bool hadPrevious = AssetTPIK.tpikEntries.TryGetValue(typeHash, out var previousEntry);
+        try
+        {
+            // Non-null models with empty geometry fall back to a 0.5-scaled cube anchored at Position (not origin).
+            AssetTPIK.tpikEntries[typeHash] = new EntryTPIK
+            {
+                PickupHash = typeHash,
+                Model = emptyPrimaryModelId,
+                PulseModel = emptyPulseModelId
+            };
+            adapter.CalculateTransformation(renderer);
+            BoundingBox emptyFallbackBox = adapter.GetBoundingBox();
+            Assert.Equal(9.75f, emptyFallbackBox.Minimum.X, 4);
+            Assert.Equal(19.75f, emptyFallbackBox.Minimum.Y, 4);
+            Assert.Equal(29.75f, emptyFallbackBox.Minimum.Z, 4);
+            Assert.Equal(10.25f, emptyFallbackBox.Maximum.X, 4);
+            Assert.Equal(20.25f, emptyFallbackBox.Maximum.Y, 4);
+            Assert.Equal(30.25f, emptyFallbackBox.Maximum.Z, 4);
+
+            // Null primary model paired with a valid pulse model uses the transformed pulse model bounds.
+            AssetTPIK.tpikEntries[typeHash] = new EntryTPIK
+            {
+                PickupHash = typeHash,
+                Model = 0u,
+                PulseModel = validPulseModelId
+            };
+            adapter.CalculateTransformation(renderer);
+            BoundingBox nullPrimaryPulseBox = adapter.GetBoundingBox();
+            Assert.Equal(9f, nullPrimaryPulseBox.Minimum.X, 4);
+            Assert.Equal(19f, nullPrimaryPulseBox.Minimum.Y, 4);
+            Assert.Equal(34f, nullPrimaryPulseBox.Minimum.Z, 4);
+            Assert.Equal(11f, nullPrimaryPulseBox.Maximum.X, 4);
+            Assert.Equal(21f, nullPrimaryPulseBox.Maximum.Y, 4);
+            Assert.Equal(36f, nullPrimaryPulseBox.Maximum.Z, 4);
+
+            // Non-null empty primary model paired with a valid pulse model also uses the transformed pulse model bounds.
+            AssetTPIK.tpikEntries[typeHash] = new EntryTPIK
+            {
+                PickupHash = typeHash,
+                Model = emptyPrimaryModelId,
+                PulseModel = validPulseModelId
+            };
+            adapter.CalculateTransformation(renderer);
+            BoundingBox emptyPrimaryPulseBox = adapter.GetBoundingBox();
+            Assert.Equal(9f, emptyPrimaryPulseBox.Minimum.X, 4);
+            Assert.Equal(19f, emptyPrimaryPulseBox.Minimum.Y, 4);
+            Assert.Equal(34f, emptyPrimaryPulseBox.Minimum.Z, 4);
+            Assert.Equal(11f, emptyPrimaryPulseBox.Maximum.X, 4);
+            Assert.Equal(21f, emptyPrimaryPulseBox.Maximum.Y, 4);
+            Assert.Equal(36f, emptyPrimaryPulseBox.Maximum.Z, 4);
+        }
+        finally
+        {
+            if (hadPrevious)
+                AssetTPIK.tpikEntries[typeHash] = previousEntry;
+            else
+                AssetTPIK.tpikEntries.Remove(typeHash);
+        }
+    }
+
+    [Fact]
     public void TransformAdapters_EnforceMoveOnlyYawOnlyDegreesAndRadians()
     {
         // FreezableObject: move-only
