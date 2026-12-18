@@ -178,8 +178,7 @@ public partial class SharpRenderer
 #endif
 
         SceneFogState? activeFog = ActiveFogState ?? SceneState.ActiveFogState;
-        if (!Visibility.FogHidden && activeFog.HasValue)
-            Camera.FarPlane = SharpCamera.ClampFarPlane(activeFog.Value.EndDistance);
+        float effectiveFarPlane = SharpCamera.ResolveEffectiveFarPlane(Camera.FarPlane, activeFog, Visibility.FogHidden);
 
         frameLighting = _shaderPipeline.UpdateFrameLighting(activeFog, Visibility.FogHidden, SceneState.ActiveLightKitState, Visibility.LightKitHidden);
 
@@ -206,8 +205,8 @@ public partial class SharpRenderer
                     flyToPlay.Play();
 
                 Matrix view = Camera.ViewMatrix;
-                viewProjection = view * Camera.ProjectionMatrix;
-                frustum = new BoundingFrustum(view * Camera.BiggerFovProjectionMatrix);
+                viewProjection = view * Camera.GetProjectionMatrix(effectiveFarPlane);
+                frustum = new BoundingFrustum(view * Camera.GetBiggerFovProjectionMatrix(effectiveFarPlane));
 
                 device.SetFillModeDefault();
                 WidgetAlpha = 0.5f;

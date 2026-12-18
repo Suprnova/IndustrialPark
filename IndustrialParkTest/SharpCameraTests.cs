@@ -476,6 +476,140 @@ public class SharpCameraTests
         Assert.Equal(0, eventCount);
     }
 
+    private static SceneFogState CreateFog(float endDistance) =>
+        new(AssetID: 1u, FogColor: Vector4.One, BackgroundColor: Vector4.Zero, StartDistance: 0f, EndDistance: endDistance);
+
+    [Fact]
+    public void ResolveEffectiveFarPlane_ActiveVisibleFogShorterThanCamera_UsesFogEndDistance()
+    {
+        SceneFogState fog = CreateFog(750f);
+
+        float effective = SharpCamera.ResolveEffectiveFarPlane(10000f, fog, fogHidden: false);
+
+        Assert.Equal(750f, effective);
+    }
+
+    [Fact]
+    public void ResolveEffectiveFarPlane_HiddenOrNullFog_UsesClampedCameraFarPlane()
+    {
+        SceneFogState fog = CreateFog(500f);
+
+        Assert.Equal(25000f, SharpCamera.ResolveEffectiveFarPlane(25000f, fog, fogHidden: true));
+        Assert.Equal(25000f, SharpCamera.ResolveEffectiveFarPlane(25000f, activeFog: null, fogHidden: false));
+        Assert.Equal(SharpCamera.DEFAULT_FAR_PLANE, SharpCamera.ResolveEffectiveFarPlane(float.NaN, activeFog: null, fogHidden: false));
+        Assert.Equal(SharpCamera.MAX_FAR_PLANE, SharpCamera.ResolveEffectiveFarPlane(SharpCamera.MAX_FAR_PLANE * 2f, fog, fogHidden: true));
+    }
+
+    [Theory]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    [InlineData(float.NegativeInfinity)]
+    public void ResolveEffectiveFarPlane_NonFiniteFogEndDistance_FallsBackToClampedCameraFarPlane(float fogEndDistance)
+    {
+        SceneFogState fog = CreateFog(fogEndDistance);
+
+        // Must preserve custom user draw distance larger than DEFAULT_FAR_PLANE
+        Assert.Equal(50000f, SharpCamera.ResolveEffectiveFarPlane(50000f, fog, fogHidden: false));
+        Assert.Equal(1500f, SharpCamera.ResolveEffectiveFarPlane(1500f, fog, fogHidden: false));
+    }
+
+    [Theory]
+    [InlineData(0f, SharpCamera.MIN_FAR_PLANE)]
+    [InlineData(-250f, SharpCamera.MIN_FAR_PLANE)]
+    [InlineData(0.25f, SharpCamera.MIN_FAR_PLANE)]
+    [InlineData(2000000f, 15000f)]
+    public void ResolveEffectiveFarPlane_OutOfRangeOrNonPositiveFogEndDistance_ClampsSafely(float fogEndDistance, float expected)
+    {
+        SceneFogState fog = CreateFog(fogEndDistance);
+
+        Assert.Equal(expected, SharpCamera.ResolveEffectiveFarPlane(15000f, fog, fogHidden: false));
+    }
+
+    [Fact]
+    public void ResolveEffectiveFarPlane_FogLargerThanCameraFarPlane_DoesNotExceedCameraFarPlane()
+    {
+        SceneFogState fog = CreateFog(5000f);
+
+        Assert.Equal(1200f, SharpCamera.ResolveEffectiveFarPlane(1200f, fog, fogHidden: false));
+        Assert.Equal(SharpCamera.MAX_FAR_PLANE, SharpCamera.ResolveEffectiveFarPlane(2000000f, CreateFog(3000000f), fogHidden: false));
+    }
+
+    [Fact]
+    public void GetProjectionMatrices_UseProvidedFarPlane_WithoutMutatingCameraFarPlane()
+    {
+        float fov = MathUtil.DegreesToRadians(60f);
+        float aspect = 16f / 9f;
+        float nearPlane = 0.5f;
+        float cameraFarPlane = 12000f;
+        float effectiveFarPlane = 800f;
+
+        var camera = new SharpCamera
+        {
+            FieldOfView = fov,
+            AspectRatio = aspect,
+            NearPlane = nearPlane,
+            FarPlane = cameraFarPlane,
+        };
+
+        Matrix cachedProj = camera.ProjectionMatrix;
+        Matrix cachedBiggerProj = camera.BiggerFovProjectionMatrix;
+
+        Matrix expectedEffectiveProj = Matrix.PerspectiveFovRH(fov, aspect, nearPlane, effectiveFarPlane);
+        Matrix expectedEffectiveBiggerProj = Matrix.PerspectiveFovRH(1.3f * fov, aspect, nearPlane, effectiveFarPlane);
+
+        Matrix actualEffectiveProj = camera.GetProjectionMatrix(effectiveFarPlane);
+        Matrix actualEffectiveBiggerProj = camera.GetBiggerFovProjectionMatrix(effectiveFarPlane);
+
+        Assert.Equal(expectedEffectiveProj, actualEffectiveProj);
+        Assert.Equal(expectedEffectiveBiggerProj, actualEffectiveBiggerProj);
+        Assert.NotEqual(cachedProj, actualEffectiveProj);
+        Assert.NotEqual(cachedBiggerProj, actualEffectiveBiggerProj);
+
+        // Camera.FarPlane and cached camera-far-plane matrices remain unchanged
+        Assert.Equal(cameraFarPlane, camera.FarPlane);
+        Assert.Equal(cachedProj, camera.ProjectionMatrix);
+        Assert.Equal(cachedBiggerProj, camera.BiggerFovProjectionMatrix);
+        Assert.Equal(cachedProj, camera.GetProjectionMatrix(cameraFarPlane));
+        Assert.Equal(cachedBiggerProj, camera.GetBiggerFovProjectionMatrix(cameraFarPlane));
+    }
+
+    [Theory]
+    [InlineData(10f, 10f)]
+    [InlineData(10f, 5f)]
+    [InlineData(10f, 0f)]
+    [InlineData(10f, -100f)]
+    [InlineData(10f, float.NaN)]
+    [InlineData(10f, float.PositiveInfinity)]
+    [InlineData(20000f, 1000f)]
+    public void GetProjectionMatrices_FarPlaneAtOrBelowNearPlaneOrNonFinite_UsesSafeFallbackWithoutMutatingFarPlane(
+        float nearPlane, float requestedFarPlane)
+    {
+        float fov = MathUtil.DegreesToRadians(60f);
+        float aspect = 16f / 9f;
+        float cameraFarPlane = 50000f;
+
+        var camera = new SharpCamera
+        {
+            FieldOfView = fov,
+            AspectRatio = aspect,
+            NearPlane = nearPlane,
+            FarPlane = cameraFarPlane,
+        };
+
+        float expectedSafeFar = MathF.Max(SharpCamera.DEFAULT_FAR_PLANE, nearPlane + 1f);
+        Matrix expectedProj = Matrix.PerspectiveFovRH(fov, aspect, nearPlane, expectedSafeFar);
+        Matrix expectedBiggerProj = Matrix.PerspectiveFovRH(1.3f * fov, aspect, nearPlane, expectedSafeFar);
+
+        Matrix proj = camera.GetProjectionMatrix(requestedFarPlane);
+        Matrix biggerProj = camera.GetBiggerFovProjectionMatrix(requestedFarPlane);
+
+        AssertFiniteMatrix(proj);
+        AssertFiniteMatrix(biggerProj);
+        Assert.Equal(expectedProj, proj);
+        Assert.Equal(expectedBiggerProj, biggerProj);
+        Assert.Equal(cameraFarPlane, camera.FarPlane);
+    }
+
     private static void AssertFiniteMatrix(Matrix m)
     {
         for (int r = 0; r < 4; r++)
