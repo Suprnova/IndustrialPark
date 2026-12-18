@@ -201,6 +201,12 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
         EditorBaseType = typeof(UITypeEditor)
     };
 
+    private static readonly PropertyMetadataOverride ConventionEvilHopPhysicalOverride = new()
+    {
+        IsBrowsable = true,
+        TypeConverterType = typeof(EvilHopPhysicalTypeConverter)
+    };
+
     private readonly AssetMetadataRegistry registry;
     private ProviderCache cache;
 
@@ -446,12 +452,29 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
         PropertyDescriptorCollection baseProps = baseDescriptor.GetProperties();
         var result = new PropertyDescriptor[baseProps.Count];
         bool isEvilHopTarget = IsEvilHopType(targetType);
+        bool isEvilHopAsset = typeof(EvilAsset).IsAssignableFrom(targetType);
 
         for (int i = 0; i < baseProps.Count; i++)
         {
             PropertyDescriptor prop = baseProps[i];
-            bool hasPropOverride = registry.TryGetPropertyOverride(targetType, prop.Name, out var propOverride);
+            bool hasPropOverride = registry.TryGetPropertyOverrideWithOwner(
+                targetType,
+                prop.Name,
+                out var propOverride,
+                out var declaringOverrideType);
             bool hasPropTypeOverride = registry.TryGetTypeOverride(prop.PropertyType, out var propTypeOverride);
+
+            if (isEvilHopAsset &&
+                string.Equals(prop.Name, nameof(EvilAsset.Physical), StringComparison.Ordinal) &&
+                prop.PropertyType.IsInterface &&
+                hasPropOverride &&
+                propOverride.IsBrowsable == false &&
+                (declaringOverrideType == typeof(EvilAsset) || declaringOverrideType == typeof(EvilBaseAsset)) &&
+                EvilHopPhysicalPropertyPolicy.HasExposedPhysicalProperties(targetType, prop.PropertyType, registry))
+            {
+                propOverride = ConventionEvilHopPhysicalOverride;
+                hasPropOverride = true;
+            }
 
             if (!hasPropTypeOverride && propOverride?.EditorType == null)
             {

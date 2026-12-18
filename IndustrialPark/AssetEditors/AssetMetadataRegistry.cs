@@ -93,11 +93,19 @@ public sealed class AssetMetadataRegistry
         return false;
     }
 
-    public bool TryGetPropertyOverride(Type type, string propertyName, out PropertyMetadataOverride propertyOverride)
+    public bool TryGetPropertyOverride(Type type, string propertyName, out PropertyMetadataOverride propertyOverride) =>
+        TryGetPropertyOverrideWithOwner(type, propertyName, out propertyOverride, out _);
+
+    internal bool TryGetPropertyOverrideWithOwner(
+        Type type,
+        string propertyName,
+        out PropertyMetadataOverride propertyOverride,
+        out Type declaringOverrideType)
     {
         if (type == null || string.IsNullOrEmpty(propertyName))
         {
             propertyOverride = null;
+            declaringOverrideType = null;
             return false;
         }
 
@@ -106,11 +114,13 @@ public sealed class AssetMetadataRegistry
             if (typeOverrides.TryGetValue(current, out var candidate) &&
                 candidate.Properties.TryGetValue(propertyName, out propertyOverride))
             {
+                declaringOverrideType = current;
                 return true;
             }
         }
 
         propertyOverride = null;
+        declaringOverrideType = null;
         return false;
     }
 

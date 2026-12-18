@@ -1,0 +1,581 @@
+using EvilHop.Assets;
+using EvilHop.Common;
+using EvilHop.Primitives;
+using IndustrialPark;
+using IndustrialPark.Archives;
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Linq;
+using System.Reflection;
+using Xunit;
+using EvilAsset = EvilHop.Assets.Asset;
+using EvilBaseAsset = EvilHop.Assets.BaseAsset;
+using EvilEntityAsset = EvilHop.Assets.EntityAsset;
+
+namespace IndustrialParkTest;
+
+public sealed class EvilHopPhysicalExposureTests
+{
+    private static readonly Type[] ConcreteCameraTypes =
+    [
+        typeof(FollowCameraAsset),
+        typeof(FollowWithOffsetCameraAsset),
+        typeof(PathCameraAsset),
+        typeof(ShoulderCameraAsset),
+        typeof(StaticCameraAsset),
+        typeof(StaticFollowCameraAsset),
+    ];
+
+    private static readonly HashSet<Type> ExpectedExposedNonEntityTypes =
+    [
+        typeof(AnimationAsset),
+        typeof(AnimationListAsset),
+        typeof(CameraCurveAsset),
+        typeof(CreditsAsset),
+        typeof(CutsceneManagerAsset),
+        typeof(DashTrackAsset),
+        typeof(DestructibleAsset),
+        typeof(DuplicatorAsset),
+        typeof(EnvironmentAsset),
+        typeof(FogAsset),
+        typeof(FollowCameraAsset),
+        typeof(FollowWithOffsetCameraAsset),
+        typeof(MorphTargetAsset),
+        typeof(MovePointAsset),
+        typeof(NavigationMeshAsset),
+        typeof(PathCameraAsset),
+        typeof(SceneSettingsAsset),
+        typeof(ShoulderCameraAsset),
+        typeof(SlidePropertyAsset),
+        typeof(SoundEffectAsset),
+        typeof(SoundFXAsset),
+        typeof(SoundGroupAsset),
+        typeof(SplinePathAsset),
+        typeof(StaticCameraAsset),
+        typeof(StaticFollowCameraAsset),
+        typeof(SurfaceAsset),
+        typeof(UIMotionAsset),
+        typeof(VillainPropertiesAsset),
+        typeof(VolumeAsset),
+        typeof(ZipLineAsset),
+    ];
+
+    private static readonly HashSet<Type> ExpectedStructuralOnlyNonEntityTypes =
+    [
+        typeof(AnimationTableAsset),
+        typeof(AttackTableAsset),
+        typeof(CollisionTableAsset),
+        typeof(CutsceneTableAsset),
+        typeof(DiscoFloorAsset),
+        typeof(GrassMeshAsset),
+        typeof(GroupAsset),
+        typeof(JawDataTableAsset),
+        typeof(LightKitAsset),
+        typeof(LODTableAsset),
+        typeof(ModelInfoAsset),
+        typeof(NPCSettingsAsset),
+        typeof(OneLinerAsset),
+        typeof(PickupTableAsset),
+        typeof(PickupTypesAsset),
+        typeof(PipeInfoTableAsset),
+        typeof(ProgressScriptAsset),
+        typeof(ProjectileAsset),
+        typeof(ReactiveAnimationAsset),
+        typeof(ScriptAsset),
+        typeof(ShrapnelAsset),
+        typeof(SimpleShadowTableAsset),
+        typeof(SoundInfoAsset),
+        typeof(SplineAsset),
+        typeof(SubtitlesAsset),
+        typeof(SurfaceMapperAsset),
+        typeof(TextAsset),
+        typeof(ThrowableTableAsset),
+        typeof(WireframeAsset),
+    ];
+
+    private static readonly HashSet<Type> ExpectedHeaderOnlyNonEntityTypes =
+    [
+        typeof(ConditionalAsset),
+        typeof(CounterAsset),
+        typeof(DispatcherAsset),
+        typeof(FlyAsset),
+        typeof(GustAsset),
+        typeof(LightAsset),
+        typeof(LobMasterAsset),
+        typeof(MarkerAsset),
+        typeof(ParticleEmitterAsset),
+        typeof(ParticleEmitterPropertyAsset),
+        typeof(PortalAsset),
+        typeof(TimerAsset),
+    ];
+
+    [Fact]
+    public void ReflectionSweep_AllOptInNonEntityAssetTypes_Expose30ClassesWith97WritablePropertiesAndHideStructuralOrHeaderOnly()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        MethodInfo createAssetMethod = typeof(EvilHopStoragePolicy).GetMethod(
+            "CreateDefaultAsset",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(createAssetMethod);
+        Assert.Equal(82, EvilHopStoragePolicy.OptInAssetTypes.Count);
+
+        var nonEntityInstances = new List<EvilAsset>();
+        foreach (AssetType assetType in EvilHopStoragePolicy.OptInAssetTypes)
+        {
+            if (assetType == AssetType.Camera)
+            {
+                foreach (Type cameraType in ConcreteCameraTypes)
+                    nonEntityInstances.Add((EvilAsset)Activator.CreateInstance(cameraType));
+                continue;
+            }
+
+            var instance = (EvilAsset)createAssetMethod.Invoke(null, [assetType]);
+            Assert.NotNull(instance);
+            if (instance is EvilEntityAsset)
+                continue;
+
+            nonEntityInstances.Add(instance);
+        }
+
+        var exposedConventionTypes = new HashSet<Type>();
+        var hiddenTypes = new HashSet<Type>();
+        int totalExposedConventionProperties = 0;
+
+        foreach (EvilAsset instance in nonEntityInstances)
+        {
+            Type assetClass = instance.GetType();
+            if (assetClass == typeof(ParticleSystemAsset))
+            {
+                // Explicitly registered in AssetMetadataRegistration
+                PropertyDescriptor parsPhysical = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(instance))[nameof(EvilAsset.Physical)];
+                Assert.NotNull(parsPhysical);
+                Assert.True(parsPhysical.IsBrowsable);
+                Assert.Equal("Particle System", parsPhysical.Category);
+                Assert.IsType<EvilHopPhysicalTypeConverter>(parsPhysical.Converter);
+                continue;
+            }
+
+            PropertyDescriptor typeLevelPhysical = TypeDescriptor.GetProperties(assetClass)[nameof(EvilAsset.Physical)];
+            Assert.NotNull(typeLevelPhysical);
+            DynamicTypeDescriptor wrapped = DynamicTypeDescriptor.Create(instance);
+            PropertyDescriptor wrappedPhysical = TypeDescriptor.GetProperties(wrapped)[nameof(EvilAsset.Physical)];
+
+            if (ExpectedExposedNonEntityTypes.Contains(assetClass))
+            {
+                Assert.True(typeLevelPhysical.IsBrowsable, $"{assetClass.Name}.Physical should be browsable.");
+                Assert.IsType<EvilHopPhysicalTypeConverter>(typeLevelPhysical.Converter);
+                Assert.NotNull(wrappedPhysical);
+                Assert.IsType<EvilHopPhysicalTypeConverter>(wrappedPhysical.Converter);
+
+                var context = new SimpleContext(wrapped, wrappedPhysical);
+                PropertyDescriptorCollection subProps = wrappedPhysical.Converter.GetProperties(
+                    context,
+                    wrappedPhysical.GetValue(instance),
+                    [BrowsableAttribute.Yes]);
+
+                Assert.NotEmpty(subProps);
+                foreach (PropertyDescriptor subProp in subProps)
+                {
+                    Assert.True(subProp.IsBrowsable, $"{assetClass.Name}.Physical.{subProp.Name} should be browsable.");
+                    Assert.False(subProp.IsReadOnly, $"{assetClass.Name}.Physical.{subProp.Name} should be writable.");
+                }
+
+                exposedConventionTypes.Add(assetClass);
+                totalExposedConventionProperties += subProps.Count;
+            }
+            else
+            {
+                Assert.False(typeLevelPhysical.IsBrowsable, $"{assetClass.Name}.Physical should remain hidden.");
+                Assert.Null(wrappedPhysical);
+                hiddenTypes.Add(assetClass);
+            }
+        }
+
+        Assert.Equal(30, ExpectedExposedNonEntityTypes.Count);
+        Assert.Equal(ExpectedExposedNonEntityTypes, exposedConventionTypes);
+        Assert.Equal(97, totalExposedConventionProperties);
+
+        Assert.Equal(29, ExpectedStructuralOnlyNonEntityTypes.Count);
+        Assert.Equal(12, ExpectedHeaderOnlyNonEntityTypes.Count);
+        var expectedAllHidden = new HashSet<Type>(ExpectedStructuralOnlyNonEntityTypes);
+        expectedAllHidden.UnionWith(ExpectedHeaderOnlyNonEntityTypes);
+        Assert.Equal(expectedAllHidden, hiddenTypes);
+    }
+
+    [Fact]
+    public void RepresentativeNonEntityTypes_PhysicalPropertiesSupportGetValueAndSetValueRoundTrips()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        // 1. SurfaceAsset
+        var surface = new SurfaceAsset();
+        PropertyDescriptorCollection surfacePhysProps = GetPhysicalSubProperties(surface, out object surfacePhys);
+        Assert.Null(surfacePhysProps[nameof(SurfaceAsset.StartsOn)]); // duplicate excluded
+        SetAndVerify(surfacePhysProps, surfacePhys, nameof(Physical.ISurfaceAsset.SurfType), (byte)7);
+        Assert.Equal((byte)7, surface.Physical.SurfType);
+        SetAndVerify(surfacePhysProps, surfacePhys, nameof(Physical.ISurfaceAsset.GameSticky), (byte)1);
+        Assert.Equal((byte)1, surface.Physical.GameSticky);
+        SetAndVerify(surfacePhysProps, surfacePhys, nameof(Physical.ISurfaceAsset.ImpactSound), new AssetId(0x11223344u));
+        Assert.Equal(new AssetId(0x11223344u), surface.Physical.ImpactSound);
+
+        // 2. SceneSettingsAsset (previously blank UI)
+        var sceneSettings = new SceneSettingsAsset();
+        PropertyDescriptorCollection scenePhysProps = GetPhysicalSubProperties(sceneSettings, out object scenePhys);
+        Assert.Equal(4, scenePhysProps.Count);
+        SetAndVerify(scenePhysProps, scenePhys, nameof(Physical.ISceneSettingsAsset.Unknown1), (short)12);
+        SetAndVerify(scenePhysProps, scenePhys, nameof(Physical.ISceneSettingsAsset.Unknown4), (short)-34);
+        Assert.Equal((short)12, sceneSettings.Physical.Unknown1);
+        Assert.Equal((short)-34, sceneSettings.Physical.Unknown4);
+
+        // 3. SlidePropertyAsset (previously blank UI)
+        var slide = new SlidePropertyAsset();
+        PropertyDescriptorCollection slidePhysProps = GetPhysicalSubProperties(slide, out object slidePhys);
+        Assert.Equal(11, slidePhysProps.Count);
+        SetAndVerify(slidePhysProps, slidePhys, nameof(Physical.ISlidePropertyAsset.Unknown1), 2.5f);
+        SetAndVerify(slidePhysProps, slidePhys, nameof(Physical.ISlidePropertyAsset.Unknown11), 9.75f);
+        Assert.Equal(2.5f, slide.Physical.Unknown1);
+        Assert.Equal(9.75f, slide.Physical.Unknown11);
+
+        // 4. VillainPropertiesAsset (previously blank UI)
+        var villainProps = new VillainPropertiesAsset();
+        PropertyDescriptorCollection villainPhysProps = GetPhysicalSubProperties(villainProps, out object villainPhys);
+        Assert.Equal(9, villainPhysProps.Count);
+        SetAndVerify(villainPhysProps, villainPhys, nameof(Physical.IVillainPropertiesAsset.Unknown1), 0xABCDu);
+        SetAndVerify(villainPhysProps, villainPhys, nameof(Physical.IVillainPropertiesAsset.Unknown8), 3.25f);
+        Assert.Equal(0xABCDu, villainProps.Physical.Unknown1);
+        Assert.Equal(3.25f, villainProps.Physical.Unknown8);
+
+        // 5. FogAsset
+        var fog = new FogAsset();
+        PropertyDescriptorCollection fogPhysProps = GetPhysicalSubProperties(fog, out object fogPhys);
+        Assert.Single(fogPhysProps);
+        SetAndVerify(fogPhysProps, fogPhys, nameof(Physical.IFogAsset.FogType), (byte)3);
+        Assert.Equal((byte)3, fog.Physical.FogType);
+
+        // 6. EnvironmentAsset
+        var env = new EnvironmentAsset();
+        PropertyDescriptorCollection envPhysProps = GetPhysicalSubProperties(env, out object envPhys);
+        Assert.Equal(2, envPhysProps.Count);
+        SetAndVerify(envPhysProps, envPhys, nameof(Physical.IEnvironmentAsset.EnvironmentFlags), 0x10u);
+        SetAndVerify(envPhysProps, envPhys, nameof(Physical.IEnvironmentAsset.LoldHeight), 42.5f);
+        Assert.Equal(0x10u, env.Physical.EnvironmentFlags);
+        Assert.Equal(42.5f, env.Physical.LoldHeight);
+
+        // 7. SoundFXAsset (includes explicitly un-suppressed LoopCount)
+        var sfx = new SoundFXAsset();
+        PropertyDescriptorCollection sfxPhysProps = GetPhysicalSubProperties(sfx, out object sfxPhys);
+        Assert.Equal(2, sfxPhysProps.Count);
+        SetAndVerify(sfxPhysProps, sfxPhys, nameof(Physical.ISoundFXAsset.LoopCount), (byte)4);
+        Assert.Equal((byte)4, sfx.Physical.LoopCount);
+
+        // 8. DestructibleAsset (structural StateCount & Padding suppressed)
+        var destructible = new DestructibleAsset();
+        PropertyDescriptorCollection destPhysProps = GetPhysicalSubProperties(destructible, out object destPhys);
+        Assert.Null(destPhysProps[nameof(Physical.IDestructibleAsset.StateCount)]);
+        Assert.Null(destPhysProps[nameof(Physical.IDestructibleAsset.Padding)]);
+        Assert.Equal(5, destPhysProps.Count);
+        SetAndVerify(destPhysProps, destPhys, nameof(Physical.IDestructibleAsset.HitFilter), 0x55u);
+        Assert.Equal(0x55u, destructible.Physical.HitFilter);
+
+        // 9. SoundGroupAsset (structural EntryCount, InfoPad0, GroupNamePointer suppressed)
+        var soundGroup = new SoundGroupAsset();
+        PropertyDescriptorCollection sgPhysProps = GetPhysicalSubProperties(soundGroup, out object sgPhys);
+        Assert.Null(sgPhysProps[nameof(Physical.ISoundGroupAsset.EntryCount)]);
+        Assert.Null(sgPhysProps[nameof(Physical.ISoundGroupAsset.InfoPad0)]);
+        Assert.Null(sgPhysProps[nameof(Physical.ISoundGroupAsset.GroupNamePointer)]);
+        Assert.Equal(5, sgPhysProps.Count);
+        SetAndVerify(sgPhysProps, sgPhys, nameof(Physical.ISoundGroupAsset.SoundCategory), (byte)2);
+        Assert.Equal((byte)2, soundGroup.Physical.SoundCategory);
+
+        // 10. Camera subclasses (Reserved & Unused suppressed; CameraFlags & ValidFlags editable)
+        foreach (Type cameraType in ConcreteCameraTypes)
+        {
+            var cam = (CameraAsset)Activator.CreateInstance(cameraType);
+            PropertyDescriptorCollection camPhysProps = GetPhysicalSubProperties(cam, out object camPhys);
+            Assert.Null(camPhysProps["Reserved"]);
+            Assert.Null(camPhysProps["Unused"]);
+            Assert.Equal(2, camPhysProps.Count);
+            SetAndVerify(camPhysProps, camPhys, nameof(Physical.ICameraAsset.CameraFlags), 0x0Fu);
+            SetAndVerify(camPhysProps, camPhys, nameof(Physical.ICameraAsset.ValidFlags), 0xF0u);
+            Assert.Equal(0x0Fu, cam.Physical.CameraFlags);
+            Assert.Equal(0xF0u, cam.Physical.ValidFlags);
+        }
+    }
+
+    [Fact]
+    public void DuplicatePropertiesAndStructuralFields_AreExcludedAcrossInterfaces()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        var converter = new EvilHopPhysicalTypeConverter();
+
+        // ScriptAsset: Loop is duplicated on ScriptAsset; EventCount is structural -> 0 properties
+        var script = new ScriptAsset();
+        PropertyDescriptor scriptPhysProp = TypeDescriptor.GetProperties(typeof(ScriptAsset))[nameof(ScriptAsset.Physical)];
+        PropertyDescriptorCollection scriptSubProps = converter.GetProperties(new SimpleContext(script, scriptPhysProp), script.Physical, [BrowsableAttribute.Yes]);
+        Assert.Empty(scriptSubProps);
+
+        // ProjectileAsset: DestructEnabled & Oriented are duplicated; Reserved is structural -> 0 properties
+        var proj = new ProjectileAsset();
+        PropertyDescriptor projPhysProp = TypeDescriptor.GetProperties(typeof(ProjectileAsset))[nameof(ProjectileAsset.Physical)];
+        PropertyDescriptorCollection projSubProps = converter.GetProperties(new SimpleContext(proj, projPhysProp), proj.Physical, [BrowsableAttribute.Yes]);
+        Assert.Empty(projSubProps);
+
+        // SplinePathAsset: IsExclusive & HasHover duplicated; Pad0, ForwardCount, BackwardCount, pointers structural; Used exposed
+        var splinePath = new SplinePathAsset();
+        PropertyDescriptorCollection splinePathProps = GetPhysicalSubProperties(splinePath, out _);
+        Assert.Single(splinePathProps);
+        Assert.NotNull(splinePathProps[nameof(Physical.ISplinePathAsset.Used)]);
+        Assert.Null(splinePathProps[nameof(SplinePathAsset.IsExclusive)]);
+        Assert.Null(splinePathProps[nameof(SplinePathAsset.HasHover)]);
+        Assert.Null(splinePathProps[nameof(Physical.ISplinePathAsset.Pad0)]);
+        Assert.Null(splinePathProps[nameof(Physical.ISplinePathAsset.ForwardCount)]);
+        Assert.Null(splinePathProps[nameof(Physical.ISplinePathAsset.ForwardIdsPointer)]);
+
+        // DuplicatorAsset: TemplateBaseId & TemplateLinkCount suppressed; Avatar, TemplateBaseType, TemplateBaseFlags exposed
+        var dup = new DuplicatorAsset();
+        PropertyDescriptorCollection dupProps = GetPhysicalSubProperties(dup, out _);
+        Assert.Null(dupProps[nameof(Physical.IDuplicatorAsset.TemplateBaseId)]);
+        Assert.Null(dupProps[nameof(Physical.IDuplicatorAsset.TemplateLinkCount)]);
+        Assert.NotNull(dupProps[nameof(Physical.IDuplicatorAsset.Avatar)]);
+        Assert.NotNull(dupProps[nameof(Physical.IDuplicatorAsset.TemplateBaseType)]);
+        Assert.NotNull(dupProps[nameof(Physical.IDuplicatorAsset.TemplateBaseFlags)]);
+    }
+
+    [Fact]
+    public void ExplicitRegistrations_TakePrecedenceOverConventionAndKeepExactCategories()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        // EvilEntityAsset keeps Entity References category
+        PropertyDescriptor simpPhysical = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(new SimpleObjectAsset()))[nameof(EvilEntityAsset.Physical)];
+        Assert.NotNull(simpPhysical);
+        Assert.Equal("\t\t\t\tEntity References", simpPhysical.Category);
+        Assert.IsType<EvilHopPhysicalTypeConverter>(simpPhysical.Converter);
+
+        // ParticleSystemAsset keeps Particle System category and suppresses CommandCount
+        var pars = new ParticleSystemAsset();
+        PropertyDescriptor parsPhysical = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(pars))[nameof(ParticleSystemAsset.Physical)];
+        Assert.NotNull(parsPhysical);
+        Assert.Equal("Particle System", parsPhysical.Category);
+        Assert.IsType<EvilHopPhysicalTypeConverter>(parsPhysical.Converter);
+        PropertyDescriptorCollection parsSubProps = GetPhysicalSubProperties(pars, out _);
+        Assert.Null(parsSubProps[nameof(Physical.IParticleSystemAsset.CommandCount)]);
+        Assert.NotNull(parsSubProps[nameof(Physical.IParticleSystemAsset.SystemType)]);
+        Assert.NotNull(parsSubProps[nameof(Physical.IParticleSystemAsset.CommandData)]);
+
+        // Seven explicit DynamicAsset subclasses keep Dynamic category
+        EvilAsset[] explicitDynamics =
+        [
+            new BusStopDynamicAsset(),
+            new RaceTimerDynamicAsset(),
+            new RingControlDynamicAsset(),
+            new RingDynamicAsset(),
+            new TalkBoxDynamicAsset(),
+            new TeleportDynamicAsset(),
+            new EnemySBStandardDynamicAsset(),
+        ];
+
+        foreach (EvilAsset dynamicAsset in explicitDynamics)
+        {
+            PropertyDescriptor dynPhysical = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(dynamicAsset))[nameof(EvilBaseAsset.Physical)];
+            Assert.NotNull(dynPhysical);
+            Assert.True(dynPhysical.IsBrowsable);
+            Assert.Equal("Dynamic", dynPhysical.Category);
+            Assert.IsType<EvilHopPhysicalTypeConverter>(dynPhysical.Converter);
+        }
+
+        // RingControlDynamicAsset keeps NumNextRingsToShow (explicit override) and hides RingCount + duplicate Kind
+        PropertyDescriptorCollection ringControlProps = GetPhysicalSubProperties(new RingControlDynamicAsset(), out _);
+        Assert.NotNull(ringControlProps[nameof(Physical.IRingControlDynamicAsset.NumNextRingsToShow)]);
+        Assert.Null(ringControlProps[nameof(Physical.IRingControlDynamicAsset.RingCount)]);
+        Assert.Null(ringControlProps[nameof(DynamicAsset.Kind)]);
+    }
+
+    [Fact]
+    public void IsolatedRegistry_ConcreteOverrideAndInterfaceOverrides_RespectVersionedCacheInvalidation()
+    {
+        var isolatedRegistry = new AssetMetadataRegistry();
+        isolatedRegistry.RegisterProperty(typeof(EvilAsset), nameof(EvilAsset.Physical), new PropertyMetadataOverride { IsBrowsable = false });
+        isolatedRegistry.RegisterProperty(typeof(EvilBaseAsset), nameof(EvilBaseAsset.Physical), new PropertyMetadataOverride { IsBrowsable = false });
+
+        var provider = new AssetTypeDescriptionProvider(TypeDescriptor.GetProvider(typeof(FogAsset)), isolatedRegistry);
+
+        // Convention exposes FogAsset.Physical (IFogAsset.FogType is non-structural & writable)
+        PropertyDescriptor fogPhysical1 = provider.GetTypeDescriptor(typeof(FogAsset)).GetProperties()[nameof(FogAsset.Physical)];
+        Assert.NotNull(fogPhysical1);
+        Assert.True(fogPhysical1.IsBrowsable);
+        Assert.IsType<EvilHopPhysicalTypeConverter>(fogPhysical1.Converter);
+
+        // Explicit concrete IsBrowsable = false on FogAsset wins over convention
+        isolatedRegistry.RegisterProperty(typeof(FogAsset), nameof(FogAsset.Physical), new PropertyMetadataOverride { IsBrowsable = false });
+        PropertyDescriptor fogPhysical2 = provider.GetTypeDescriptor(typeof(FogAsset)).GetProperties()[nameof(FogAsset.Physical)];
+        Assert.NotNull(fogPhysical2);
+        Assert.False(fogPhysical2.IsBrowsable);
+
+        // Structural-only TextAsset stays hidden by default, then exposes if ITextAsset.Length is explicitly opted in
+        var textProvider = new AssetTypeDescriptionProvider(TypeDescriptor.GetProvider(typeof(TextAsset)), isolatedRegistry);
+        PropertyDescriptor textPhysical1 = textProvider.GetTypeDescriptor(typeof(TextAsset)).GetProperties()[nameof(TextAsset.Physical)];
+        Assert.NotNull(textPhysical1);
+        Assert.False(textPhysical1.IsBrowsable);
+
+        isolatedRegistry.RegisterProperty(
+            typeof(Physical.ITextAsset),
+            nameof(Physical.ITextAsset.Length),
+            new PropertyMetadataOverride { IsBrowsable = true });
+
+        PropertyDescriptor textPhysical2 = textProvider.GetTypeDescriptor(typeof(TextAsset)).GetProperties()[nameof(TextAsset.Physical)];
+        Assert.NotNull(textPhysical2);
+        Assert.True(textPhysical2.IsBrowsable);
+        Assert.IsType<EvilHopPhysicalTypeConverter>(textPhysical2.Converter);
+    }
+
+    [Fact]
+    public void EvilHopPhysicalTypeConverter_CacheKeyIncludesOwnerComponentType()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+        EvilHopPhysicalTypeConverter.ClearCache();
+
+        var converter = new EvilHopPhysicalTypeConverter();
+        var backing = new SharedInterfaceBacking();
+
+        PropertyDescriptor ownerWithoutDupProp = TypeDescriptor.GetProperties(typeof(OwnerWithoutDuplicate))[nameof(OwnerWithoutDuplicate.Physical)];
+        PropertyDescriptor ownerWithDupProp = TypeDescriptor.GetProperties(typeof(OwnerWithDuplicate))[nameof(OwnerWithDuplicate.Physical)];
+
+        var contextWithoutDup = new SimpleContext(new OwnerWithoutDuplicate(), ownerWithoutDupProp);
+        var contextWithDup = new SimpleContext(new OwnerWithDuplicate(), ownerWithDupProp);
+
+        PropertyDescriptorCollection propsWithoutDup1 = converter.GetProperties(contextWithoutDup, backing, [BrowsableAttribute.Yes]);
+        PropertyDescriptorCollection propsWithoutDup2 = converter.GetProperties(contextWithoutDup, backing, [BrowsableAttribute.Yes]);
+        PropertyDescriptorCollection propsWithDup1 = converter.GetProperties(contextWithDup, backing, [BrowsableAttribute.Yes]);
+        PropertyDescriptorCollection propsWithDup2 = converter.GetProperties(contextWithDup, backing, [BrowsableAttribute.Yes]);
+
+        Assert.Same(propsWithoutDup1, propsWithoutDup2);
+        Assert.Same(propsWithDup1, propsWithDup2);
+        Assert.NotSame(propsWithoutDup1, propsWithDup1);
+
+        Assert.NotNull(propsWithoutDup1[nameof(ISharedPhysicalSample.SharedFlag)]);
+        Assert.NotNull(propsWithoutDup1[nameof(ISharedPhysicalSample.ExtraValue)]);
+        Assert.Null(propsWithoutDup1[nameof(ISharedPhysicalSample.ItemCount)]); // structural suppressed
+
+        Assert.Null(propsWithDup1[nameof(ISharedPhysicalSample.SharedFlag)]); // duplicate excluded for OwnerWithDuplicate
+        Assert.NotNull(propsWithDup1[nameof(ISharedPhysicalSample.ExtraValue)]);
+        Assert.Null(propsWithDup1[nameof(ISharedPhysicalSample.ItemCount)]);
+    }
+
+    [Fact]
+    public void AssetReferenceStateCache_ResolvesAssetIdsInsideAutoExposedNonEntityPhysicalNodes()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        const uint loadedId = 0x10000001u;
+        const uint missingId = 0xDEAD0099u;
+        var missingIds = new HashSet<uint> { missingId };
+
+        var cache = new AssetReferenceStateCache((id, required) =>
+        {
+            if (required && id == 0)
+                return AssetReferencePropertyGrid.ReferenceState.RequiredZero;
+            return missingIds.Contains(id)
+                ? AssetReferencePropertyGrid.ReferenceState.NotLoaded
+                : AssetReferencePropertyGrid.ReferenceState.Normal;
+        });
+
+        var surfaceLoaded = new SurfaceAsset();
+        surfaceLoaded.Physical.ImpactSound = new AssetId(loadedId);
+        surfaceLoaded.Physical.DashRampTarget = new AssetId(loadedId);
+
+        var surfaceMissing = new SurfaceAsset();
+        surfaceMissing.Physical.ImpactSound = new AssetId(missingId);
+        surfaceMissing.Physical.DashRampTarget = new AssetId(missingId);
+
+        PropertyDescriptorCollection surfacePhysProps = GetPhysicalSubProperties(surfaceMissing, out _);
+        PropertyDescriptor impactSoundProp = surfacePhysProps[nameof(Physical.ISurfaceAsset.ImpactSound)];
+        PropertyDescriptor dashRampTargetProp = surfacePhysProps[nameof(Physical.ISurfaceAsset.DashRampTarget)];
+        Assert.NotNull(impactSoundProp);
+        Assert.NotNull(dashRampTargetProp);
+
+        // Single-value resolution
+        Assert.Equal(
+            AssetReferencePropertyGrid.ReferenceState.NotLoaded,
+            cache.GetOrResolveSingleValue(impactSoundProp, [nameof(SurfaceAsset.Physical), nameof(Physical.ISurfaceAsset.ImpactSound)], surfaceMissing.Physical.ImpactSound));
+        Assert.Equal(
+            AssetReferencePropertyGrid.ReferenceState.Normal,
+            cache.GetOrResolveSingleValue(impactSoundProp, [nameof(SurfaceAsset.Physical), nameof(Physical.ISurfaceAsset.ImpactSound)], surfaceLoaded.Physical.ImpactSound));
+
+        // Multi-value resolution through DynamicTypeDescriptor and Physical path segments
+        object[] selected =
+        [
+            DynamicTypeDescriptor.Create(surfaceLoaded),
+            DynamicTypeDescriptor.Create(surfaceMissing),
+        ];
+
+        Assert.Equal(
+            AssetReferencePropertyGrid.ReferenceState.NotLoaded,
+            cache.GetOrResolve(impactSoundProp, [nameof(SurfaceAsset.Physical), nameof(Physical.ISurfaceAsset.ImpactSound)], selected, out bool hit1));
+        Assert.False(hit1);
+
+        Assert.Equal(
+            AssetReferencePropertyGrid.ReferenceState.NotLoaded,
+            cache.GetOrResolve(dashRampTargetProp, [nameof(SurfaceAsset.Physical), nameof(Physical.ISurfaceAsset.DashRampTarget)], selected, out bool hit2));
+        Assert.False(hit2);
+    }
+
+    private static PropertyDescriptorCollection GetPhysicalSubProperties(EvilAsset asset, out object physicalValue)
+    {
+        DynamicTypeDescriptor wrapped = DynamicTypeDescriptor.Create(asset);
+        PropertyDescriptor physicalProp = TypeDescriptor.GetProperties(wrapped)[nameof(EvilAsset.Physical)];
+        Assert.NotNull(physicalProp);
+        Assert.True(physicalProp.IsBrowsable);
+        Assert.IsType<EvilHopPhysicalTypeConverter>(physicalProp.Converter);
+        physicalValue = physicalProp.GetValue(asset);
+        Assert.NotNull(physicalValue);
+        return physicalProp.Converter.GetProperties(new SimpleContext(wrapped, physicalProp), physicalValue, [BrowsableAttribute.Yes]);
+    }
+
+    private static void SetAndVerify<T>(PropertyDescriptorCollection props, object target, string propName, T newValue)
+    {
+        PropertyDescriptor prop = props[propName];
+        Assert.NotNull(prop);
+        Assert.False(prop.IsReadOnly);
+        prop.SetValue(target, newValue);
+        Assert.Equal(newValue, prop.GetValue(target));
+    }
+
+    private interface ISharedPhysicalSample
+    {
+        byte SharedFlag { get; set; }
+        int ExtraValue { get; set; }
+        uint ItemCount { get; set; }
+    }
+
+    private sealed class SharedInterfaceBacking : ISharedPhysicalSample
+    {
+        public byte SharedFlag { get; set; }
+        public int ExtraValue { get; set; }
+        public uint ItemCount { get; set; }
+    }
+
+    private sealed class OwnerWithoutDuplicate
+    {
+        public ISharedPhysicalSample Physical { get; } = new SharedInterfaceBacking();
+    }
+
+    private sealed class OwnerWithDuplicate
+    {
+        public byte SharedFlag { get; set; }
+        public ISharedPhysicalSample Physical { get; } = new SharedInterfaceBacking();
+    }
+
+    private sealed class SimpleContext(object instance, PropertyDescriptor propertyDescriptor) : ITypeDescriptorContext
+    {
+        public IContainer Container => null;
+        public object Instance => instance;
+        public PropertyDescriptor PropertyDescriptor => propertyDescriptor;
+        public object GetService(Type serviceType) => null;
+        public void OnComponentChanged() { }
+        public bool OnComponentChanging() => true;
+    }
+}
