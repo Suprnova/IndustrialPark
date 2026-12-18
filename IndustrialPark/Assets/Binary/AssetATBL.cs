@@ -2,6 +2,7 @@ using HipHopFile;
 using System;
 using System.ComponentModel;
 using System.Drawing.Design;
+using System.IO;
 using System.Linq;
 
 namespace IndustrialPark.Assets
@@ -245,17 +246,32 @@ namespace IndustrialPark.Assets
             StartPose = reader.ReadInt32();
             EndPose = reader.ReadInt32();
 
+            if (animCount1 < 0 || animCount2 < 0)
+                throw new InvalidDataException($"Invalid ATBL AnimationFile counts: animCount1={animCount1}, animCount2={animCount2}.");
+
+            long requiredRawBytes = (long)animCount1 * animCount2 * sizeof(int);
+            if (requiredRawBytes > 0)
+            {
+                long streamLength = reader.BaseStream.Length;
+                if (rawDataOffset > streamLength || requiredRawBytes > streamLength - rawDataOffset)
+                    throw new EndOfStreamException($"ATBL AnimationFile raw data ({animCount1}x{animCount2}, {requiredRawBytes} bytes at offset {rawDataOffset}) exceeds stream length ({streamLength}).");
+            }
+
             RawData = new int[animCount1][];
 
-            var currPos = reader.BaseStream.Position;
-            reader.BaseStream.Position = rawDataOffset;
-            for (int i = 0; i < animCount1; i++)
+            if (animCount1 > 0)
             {
-                RawData[i] = new int[animCount2];
-                for (int j = 0; j < animCount2; j++)
-                    RawData[i][j] = reader.ReadInt32();
+                var currPos = reader.BaseStream.Position;
+                if (requiredRawBytes > 0)
+                    reader.BaseStream.Position = rawDataOffset;
+                for (int i = 0; i < animCount1; i++)
+                {
+                    RawData[i] = new int[animCount2];
+                    for (int j = 0; j < animCount2; j++)
+                        RawData[i][j] = reader.ReadInt32();
+                }
+                reader.BaseStream.Position = currPos;
             }
-            reader.BaseStream.Position = currPos;
         }
 
         public int RawDataOffset;
@@ -319,6 +335,18 @@ namespace IndustrialPark.Assets
             {
                 SubStateID = reader.ReadUInt32();
                 SubStateCount = reader.ReadInt32();
+            }
+
+            if (effectCount < 0)
+                throw new InvalidDataException($"Invalid ATBL AnimationState effectCount: {effectCount}.");
+
+            if (effectCount > 0)
+            {
+                long effectEntrySize = game < GameVersion.Incredibles ? 48L : 28L;
+                long requiredEffectBytes = (long)effectCount * effectEntrySize;
+                long streamLength = reader.BaseStream.Length;
+                if (effectOffset > streamLength || requiredEffectBytes > streamLength - effectOffset)
+                    throw new EndOfStreamException($"ATBL AnimationState effects ({effectCount} entries, {requiredEffectBytes} bytes at offset {effectOffset}) exceed stream length ({streamLength}).");
             }
 
             AnimationEffects = new AnimationEffect[effectCount];
@@ -594,6 +622,15 @@ namespace IndustrialPark.Assets
             int numFiles = reader.ReadInt32();
             int numStates = reader.ReadInt32();
             ConstructFunc_Hash = reader.ReadUInt32();
+
+            if (numRaw < 0 || numFiles < 0 || numStates < 0)
+                throw new InvalidDataException($"Invalid ATBL header counts: numRaw={numRaw}, numFiles={numFiles}, numStates={numStates}.");
+
+            long stateEntrySize = game == GameVersion.N100F ? 20L : 28L;
+            long requiredBytes = (long)numRaw * sizeof(uint) + (long)numFiles * 32L + (long)numStates * stateEntrySize;
+            long remainingBytes = reader.BaseStream.Length - reader.BaseStream.Position;
+            if (requiredBytes > remainingBytes)
+                throw new EndOfStreamException($"ATBL header requires {requiredBytes} bytes for {numRaw} raw animations, {numFiles} files, and {numStates} states, but only {remainingBytes} bytes remain.");
 
             Animations = new AssetID[numRaw];
             for (int i = 0; i < Animations.Length; i++)

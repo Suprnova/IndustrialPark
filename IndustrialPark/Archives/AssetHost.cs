@@ -44,7 +44,8 @@ public sealed class AssetHost : INotifyPropertyChanged
         string customAssetTypeCode,
         EvilAsset evilHopAsset,
         LegacyAssetModel legacyAsset,
-        AssetDiagnostic? loadDiagnostic)
+        AssetDiagnostic? loadDiagnostic,
+        FormatProfile formatProfile = null)
     {
         this.assetId = assetId;
         this.assetName = assetName ?? "";
@@ -54,6 +55,7 @@ public sealed class AssetHost : INotifyPropertyChanged
         this.checksum = checksum;
         Game = game;
         Platform = platform;
+        FormatProfile = ResolveProfile(formatProfile, game, platform);
         Alignment = alignment;
         CustomAssetTypeCode = customAssetTypeCode;
         EvilHopAsset = evilHopAsset;
@@ -103,12 +105,17 @@ public sealed class AssetHost : INotifyPropertyChanged
 
     public Platform Platform { get; private set; }
 
+    public FormatProfile FormatProfile { get; private set; }
+
     public void SetGame(GameVersion game)
     {
         if (Game != game)
         {
             Game = game;
+            if (FormatProfile == null || FormatProfile.Game != game)
+                FormatProfile = Serializer.Create(game, Platform).Profile;
             OnPropertyChanged(nameof(Game));
+            OnPropertyChanged(nameof(FormatProfile));
         }
 
         LegacyAsset?.SetGame(game);
@@ -120,7 +127,9 @@ public sealed class AssetHost : INotifyPropertyChanged
             return;
 
         Platform = platform;
+        FormatProfile = ResolveProfile(FormatProfile, Game, platform);
         OnPropertyChanged(nameof(Platform));
+        OnPropertyChanged(nameof(FormatProfile));
     }
 
     public void SetArchiveTarget(GameVersion game, Platform platform)
@@ -320,7 +329,8 @@ public sealed class AssetHost : INotifyPropertyChanged
         int? checksum = null,
         int? alignment = null,
         AssetKind? assetKindOverride = null,
-        string customAssetTypeCode = null)
+        string customAssetTypeCode = null,
+        FormatProfile formatProfile = null)
     {
         ArgumentNullException.ThrowIfNull(evilHopAsset);
 
@@ -359,10 +369,11 @@ public sealed class AssetHost : INotifyPropertyChanged
             customAssetTypeCode,
             evilHopAsset,
             legacyAsset: null,
-            loadDiagnostic: null);
+            loadDiagnostic: null,
+            formatProfile: formatProfile);
     }
 
-    public static AssetHost FromLegacy(LegacyAssetModel legacyAsset, Platform platform, int alignment = 0)
+    public static AssetHost FromLegacy(LegacyAssetModel legacyAsset, Platform platform, int alignment = 0, FormatProfile formatProfile = null)
     {
         ArgumentNullException.ThrowIfNull(legacyAsset);
 
@@ -379,7 +390,8 @@ public sealed class AssetHost : INotifyPropertyChanged
             legacyAsset.assetType.IsKnownAssetType() ? null : legacyAsset.assetType.GetCode(),
             evilHopAsset: null,
             legacyAsset,
-            loadDiagnostic: null)
+            loadDiagnostic: null,
+            formatProfile: formatProfile)
         {
             isSelected = legacyAsset.isSelected,
             isInvisible = legacyAsset.isInvisible
@@ -397,7 +409,8 @@ public sealed class AssetHost : INotifyPropertyChanged
     public static AssetHost FromRecord(
         AssetRecord record,
         bool preferEvilHop = true,
-        Func<AssetRecord, LegacyAssetModel> legacyFallback = null)
+        Func<AssetRecord, LegacyAssetModel> legacyFallback = null,
+        FormatProfile formatProfile = null)
     {
         ArgumentNullException.ThrowIfNull(record);
 
@@ -405,15 +418,16 @@ public sealed class AssetHost : INotifyPropertyChanged
             ?? throw new InvalidOperationException($"Asset '{record.AssetName}' [{record.AssetID:X8}] does not specify a GameVersion.");
         var platform = record.Platform
             ?? throw new InvalidOperationException($"Asset '{record.AssetName}' [{record.AssetID:X8}] does not specify a Platform.");
+        var resolvedProfile = ResolveProfile(formatProfile, game, platform);
 
         AssetDiagnostic? diagnostic = null;
         EvilAsset decoded = null;
 
         if (preferEvilHop && IsEvilHopSupported(record, game, platform))
         {
-            var serializer = Serializer.Create(game, platform);
+            var serializer = Serializer.Create(resolvedProfile);
             var header = BuildEvilHopHeader(serializer, record);
-            decoded = AssetCodec.Read(record.Data ?? [], header, serializer.Profile, out diagnostic);
+            decoded = AssetCodec.Read(record.Data ?? [], header, resolvedProfile, out diagnostic);
 
             if (decoded != null && decoded.Support != SupportState.Untyped && diagnostic == null)
             {
@@ -430,7 +444,8 @@ public sealed class AssetHost : INotifyPropertyChanged
                     record.CustomAssetTypeCode,
                     decoded,
                     legacyAsset: null,
-                    loadDiagnostic: null);
+                    loadDiagnostic: null,
+                    formatProfile: resolvedProfile);
             }
         }
 
@@ -452,7 +467,8 @@ public sealed class AssetHost : INotifyPropertyChanged
                     record.CustomAssetTypeCode,
                     evilHopAsset: null,
                     legacy,
-                    loadDiagnostic: diagnostic)
+                    loadDiagnostic: diagnostic,
+                    formatProfile: resolvedProfile)
                 {
                     isSelected = legacy.isSelected,
                     isInvisible = legacy.isInvisible
@@ -476,12 +492,13 @@ public sealed class AssetHost : INotifyPropertyChanged
                 record.CustomAssetTypeCode,
                 decoded,
                 legacyAsset: null,
-                loadDiagnostic: diagnostic);
+                loadDiagnostic: diagnostic,
+                formatProfile: resolvedProfile);
         }
 
-        var fallbackSerializer = Serializer.Create(game, platform);
+        var fallbackSerializer = Serializer.Create(resolvedProfile);
         var fallbackHeader = BuildEvilHopHeader(fallbackSerializer, record);
-        var fallbackAsset = AssetCodec.Read(record.Data ?? [], fallbackHeader, fallbackSerializer.Profile, out var fallbackDiag);
+        var fallbackAsset = AssetCodec.Read(record.Data ?? [], fallbackHeader, resolvedProfile, out var fallbackDiag);
 
         return new AssetHost(
             record.AssetID,
@@ -496,7 +513,8 @@ public sealed class AssetHost : INotifyPropertyChanged
             record.CustomAssetTypeCode,
             fallbackAsset,
             legacyAsset: null,
-            loadDiagnostic: fallbackDiag ?? diagnostic);
+            loadDiagnostic: fallbackDiag ?? diagnostic,
+            formatProfile: resolvedProfile);
     }
 
     /// <summary>
@@ -557,7 +575,7 @@ public sealed class AssetHost : INotifyPropertyChanged
             EvilHopAsset.Physical.Checksum = unchecked((uint)currentChecksum);
             EvilHopAsset.Physical.Alignment = Alignment;
 
-            var profile = Serializer.Create(game, platform).Profile;
+            var profile = ResolveProfile(FormatProfile, game, platform);
             var data = AssetCodec.Write(EvilHopAsset, profile);
 
             return new AssetRecord
@@ -1106,6 +1124,11 @@ public sealed class AssetHost : INotifyPropertyChanged
         PropertyInfo isDefaultProp = type.GetProperty("IsDefault");
         return isDefaultProp != null && (bool)isDefaultProp.GetValue(value)!;
     }
+
+    private static FormatProfile ResolveProfile(FormatProfile formatProfile, GameVersion game, Platform platform) =>
+        formatProfile != null && formatProfile.Game == game
+            ? formatProfile with { Platform = platform }
+            : Serializer.Create(game, platform).Profile;
 
     private static AssetKind ResolveAssetKind(EvilAsset asset) =>
         asset is DynamicAsset dyna

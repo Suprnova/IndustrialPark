@@ -136,7 +136,8 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             hipb,
             assetTableInf,
             layerTableInf,
-            evilHopArchive: evilArchive);
+            evilHopArchive: evilArchive,
+            formatProfile: serializer.Profile);
     }
 
     public void Save(ArchiveContainer container, string path, bool includeHipb = true)
@@ -162,9 +163,8 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         var platform = container.Platform;
         var gameVersion = container.Game
             ?? throw new InvalidOperationException("Cannot save an archive with an unknown game.");
-        var serializer = platform.HasValue
-            ? Serializer.Create(gameVersion, platform.Value)
-            : CreateSerializer(gameVersion);
+        var saveProfile = ResolveSaveProfile(container.FormatProfile, container.EvilHopArchive?.Serializer?.Profile, gameVersion, platform);
+        var serializer = Serializer.Create(saveProfile);
 
         container.Assets.Sort((a, b) => a.AssetID.CompareTo(b.AssetID));
 
@@ -210,7 +210,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         EvilHop.Archive evilArchive = container.EvilHopArchive;
         AssetSession assetSession;
 
-        if (evilArchive != null && IsArchiveCompatible(evilArchive, gameVersion, platform))
+        if (evilArchive != null && IsArchiveCompatible(evilArchive, gameVersion, platform, saveProfile))
         {
             if (container.AssetSession != null)
             {
@@ -219,6 +219,9 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             }
             else
             {
+                if (evilArchive.Serializer.Profile != saveProfile)
+                    evilArchive = new EvilHop.Archive(serializer, evilArchive.Roots);
+
                 if (container.Hipb != null && !evilArchive.Roots.OfType<HIPB>().Any())
                     (evilArchive, _) = EnsureHipbRoot(evilArchive, container.Hipb, syncLayerNames: false);
 
@@ -275,6 +278,9 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
 
         if (hasDuplicateListings)
             RestoreDuplicateLayerListings(evilArchive, packageBlock, dictBlock, container.Layers, platform);
+
+        if (!saveProfile.StreamDataHasPaddingField)
+            StripStreamDataPaddingField(evilArchive, dictBlock);
 
         UpdateContainerFromCommittedBlocks(container, packageBlock, dictBlock, assetIndexById);
 
@@ -770,7 +776,11 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         return (assets, layers, assetTableInf, layerTableInf);
     }
 
-    internal static bool IsArchiveCompatible(EvilHop.Archive evilArchive, GameVersion gameVersion, Platform? platform)
+    internal static bool IsArchiveCompatible(
+        EvilHop.Archive evilArchive,
+        GameVersion gameVersion,
+        Platform? platform,
+        FormatProfile expectedProfile = null)
     {
         if (evilArchive?.Serializer?.Profile == null)
             return false;
@@ -782,7 +792,26 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
             evilArchive.Serializer.Profile.Platform.Value != platform.Value)
             return false;
 
+        if (expectedProfile != null &&
+            (evilArchive.Serializer.Profile with { Platform = expectedProfile.Platform }) != expectedProfile)
+            return false;
+
         return true;
+    }
+
+    private static FormatProfile ResolveSaveProfile(
+        FormatProfile containerProfile,
+        FormatProfile archiveProfile,
+        GameVersion gameVersion,
+        Platform? platform)
+    {
+        var baseProfile = containerProfile ?? archiveProfile;
+        if (baseProfile != null && baseProfile.Game == gameVersion)
+            return platform.HasValue ? baseProfile with { Platform = platform.Value } : baseProfile;
+
+        return platform.HasValue
+            ? Serializer.Create(gameVersion, platform.Value).Profile
+            : CreateSerializer(gameVersion).Profile;
     }
 
     internal static AssetSession OpenAssets(EvilHop.Archive evilArchive, Platform? platform)
@@ -1026,6 +1055,28 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
         }
 
         packageBlock.Counts.MaxLayerSize = maxLayerSize;
+    }
+
+    private static void StripStreamDataPaddingField(EvilHop.Archive evilArchive, Dictionary dictBlock)
+    {
+        var streamData = evilArchive.Roots.OfType<AssetStream>().FirstOrDefault()?.Data;
+        if (streamData == null || (!streamData.PaddingAmount.HasValue && (streamData.Padding == null || streamData.Padding.Length == 0)))
+            return;
+
+        long oldDataStart = evilArchive.MeasureAssetData().Start;
+        streamData.PaddingAmount = null;
+        streamData.Padding = [];
+        long newDataStart = evilArchive.MeasureAssetData().Start;
+
+        long offsetDelta = newDataStart - oldDataStart;
+        if (offsetDelta != 0)
+        {
+            foreach (var header in dictBlock.AssetTable.Headers)
+            {
+                if (header.Size > 0)
+                    header.Offset = checked((uint)(header.Offset + offsetDelta));
+            }
+        }
     }
 
     private static void UpdateContainerFromCommittedBlocks(

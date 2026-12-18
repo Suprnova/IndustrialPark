@@ -1,3 +1,4 @@
+using EvilHop.Serialization;
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
@@ -14,6 +15,7 @@ public class ArchiveContainer
     public ArchiveHipbMetadata Hipb { get; set; }
     public IReadOnlyList<ArchiveDiagnostic> Diagnostics { get; set; } = [];
     public EvilHop.Archive EvilHopArchive { get; set; }
+    public FormatProfile FormatProfile { get; set; }
     internal EvilHop.Assets.AssetSession AssetSession { get; set; }
     internal IReadOnlyList<AssetHost> AssetHosts { get; set; }
 
@@ -23,6 +25,9 @@ public class ArchiveContainer
         set
         {
             field = value;
+            if (FormatProfile != null && value.HasValue && FormatProfile.Game != value.Value)
+                FormatProfile = null;
+
             if (Assets == null)
                 return;
 
@@ -38,6 +43,9 @@ public class ArchiveContainer
         {
             var previous = field;
             field = value;
+            if (FormatProfile != null)
+                FormatProfile = FormatProfile with { Platform = value };
+
             if (Assets == null)
                 return;
 
@@ -70,7 +78,8 @@ public class ArchiveContainer
         int assetTableInf = 0,
         int layerTableInf = 0,
         IReadOnlyList<ArchiveDiagnostic> diagnostics = null,
-        EvilHop.Archive evilHopArchive = null)
+        EvilHop.Archive evilHopArchive = null,
+        FormatProfile formatProfile = null)
     {
         Package = package ?? new ArchivePackageMetadata();
         Assets = assets ?? [];
@@ -80,6 +89,7 @@ public class ArchiveContainer
         Hipb = hipb ?? new ArchiveHipbMetadata();
         Diagnostics = diagnostics ?? [];
         EvilHopArchive = evilHopArchive;
+        FormatProfile = formatProfile ?? evilHopArchive?.Serializer?.Profile;
         Game = game;
         Platform = platform;
     }
