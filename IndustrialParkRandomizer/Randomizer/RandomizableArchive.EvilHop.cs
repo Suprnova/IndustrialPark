@@ -1052,15 +1052,19 @@ namespace IndustrialPark.Randomizer
             if (cameras.Count == 0)
                 return false;
 
-            for (int i = 0; i < cameras.Count; i++)
+            HashSet<uint> excludedCameraIds = null;
+            foreach (var host in assetRepository.Hosts)
             {
-                var whoTargets = FindWhoTargetsHosts(cameras[i].Host.AssetID);
-                if (whoTargets.Any(t => t.AssetKind.DynamicKind is DynamicKind.BusStop or DynamicKind.Taxi))
+                if (host.AssetKind.DynamicKind is DynamicKind.BusStop or DynamicKind.Taxi)
                 {
-                    cameras.RemoveAt(i);
-                    i--;
+                    excludedCameraIds ??= new HashSet<uint>();
+                    foreach (uint referencedId in host.GetHierarchy())
+                        excludedCameraIds.Add(referencedId);
                 }
             }
+
+            if (excludedCameraIds != null)
+                cameras.RemoveAll(c => excludedCameraIds.Contains(c.Host.AssetID));
 
             var positions = cameras.Select(c => c.Asset.Position).ToList();
             var angles = cameras.Select(c => new Vector3[]
@@ -1683,6 +1687,8 @@ namespace IndustrialPark.Randomizer
                             positions.Add(pos);
                     }
 
+                    var drivenByPlatform = platforms.Count > 0 ? BuildDrivenByEntityIndex() : null;
+
                     foreach (var host in platforms)
                     {
                         int value = random.Next(0, positions.Count);
@@ -1690,7 +1696,7 @@ namespace IndustrialPark.Randomizer
                         var delta = positions[value] - currentPos;
 
                         SetEntityPosition(host, positions[value]);
-                        SetDeltaToDriven(host.AssetID, delta);
+                        SetDeltaToDriven(host.AssetID, delta, drivenByPlatform);
 
                         positions.RemoveAt(value);
                     }
@@ -1703,15 +1709,58 @@ namespace IndustrialPark.Randomizer
             }
         }
 
-        private void SetDeltaToDriven(uint assetID, Vector3 delta)
+        private Dictionary<uint, List<AssetHost>> BuildDrivenByEntityIndex()
         {
-            var committed = new List<AssetHost>();
+            var drivenByPlatform = new Dictionary<uint, List<AssetHost>>();
+
             foreach (var existing in assetRepository.Hosts)
             {
-                if (!IsDrivenByEntityHost(existing, assetID))
-                    continue;
+                if (existing.IsEvilHopBacked && existing.TryGetEvilHopAsset(out EvilEntityAsset evilEntity))
+                {
+                    foreach (var link in evilEntity.Links)
+                    {
+                        if (link.DestinationEvent == (short)TSSMEvent.Drivenby)
+                            AddDrivenHost(drivenByPlatform, link.DestinationAssetId.Value, existing);
+                    }
+                }
+                else if (existing.TryGetLegacyAsset(out LegacyEntityAsset legacyEntity) && legacyEntity.Links != null)
+                {
+                    foreach (var link in legacyEntity.Links)
+                    {
+                        if (link.EventSendTSSM == TSSMEvent.Drivenby)
+                            AddDrivenHost(drivenByPlatform, link.TargetAsset, existing);
+                    }
+                }
+            }
 
-                var host = EnsurePreferredHost(existing);
+            return drivenByPlatform;
+        }
+
+        private static void AddDrivenHost(
+            Dictionary<uint, List<AssetHost>> drivenByPlatform,
+            uint driverAssetId,
+            AssetHost drivenHost)
+        {
+            if (!drivenByPlatform.TryGetValue(driverAssetId, out var drivenHosts))
+            {
+                drivenHosts = new List<AssetHost>(1);
+                drivenByPlatform[driverAssetId] = drivenHosts;
+            }
+
+            if (drivenHosts.Count == 0 || !ReferenceEquals(drivenHosts[^1], drivenHost))
+                drivenHosts.Add(drivenHost);
+        }
+
+        private void SetDeltaToDriven(uint assetID, Vector3 delta, Dictionary<uint, List<AssetHost>> drivenByPlatform)
+        {
+            if (drivenByPlatform == null || !drivenByPlatform.TryGetValue(assetID, out var drivenHosts))
+                return;
+
+            var committed = new List<AssetHost>(drivenHosts.Count);
+            foreach (var existing in drivenHosts)
+            {
+                var current = assetRepository.TryGetHost(existing.AssetID, out var liveHost) ? liveHost : existing;
+                var host = EnsurePreferredHost(current);
                 if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilEntityAsset evilEntity))
                 {
                     evilEntity.Position += delta;
@@ -1727,27 +1776,6 @@ namespace IndustrialPark.Randomizer
             }
 
             CommitAssetHosts(committed);
-        }
-
-        private static bool IsDrivenByEntityHost(AssetHost host, uint assetID)
-        {
-            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilEntityAsset evilEntity))
-            {
-                return evilEntity.Links.Any(l =>
-                    l.DestinationEvent == (short)TSSMEvent.Drivenby &&
-                    l.DestinationAssetId.Value == assetID);
-            }
-
-            if (host.TryGetLegacyAsset(out LegacyEntityAsset legacyEntity))
-            {
-                foreach (var l in legacyEntity.Links)
-                {
-                    if (l.EventSendTSSM == TSSMEvent.Drivenby && l.TargetAsset.Equals(assetID))
-                        return true;
-                }
-            }
-
-            return false;
         }
 
         private static bool TryGetEntityPosition(AssetHost host, out Vector3 position)
@@ -3843,6 +3871,7 @@ namespace IndustrialPark.Randomizer
             List<AssetHost> modifiedHosts)
         {
             var soundHostsById = new Dictionary<uint, AssetHost>();
+            var modifiedHostSet = new HashSet<AssetHost>(modifiedHosts);
 
             AssetHost ResolveSoundHost(uint soundAssetId)
             {
@@ -3864,7 +3893,7 @@ namespace IndustrialPark.Randomizer
             {
                 var soundHost = ResolveSoundHost(soundAssetId);
                 SetPayloadData(soundHost, data);
-                if (!modifiedHosts.Contains(soundHost))
+                if (modifiedHostSet.Add(soundHost))
                     modifiedHosts.Add(soundHost);
             }
 
