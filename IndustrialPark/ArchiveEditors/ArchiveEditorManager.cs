@@ -133,36 +133,6 @@ public class ArchiveEditorManager
         return clipboard;
     }
 
-    internal static List<AssetClipboard> BuildClipboardForAssets<TArchive>(
-        IEnumerable<Asset> assets,
-        Func<Asset, TArchive> resolveArchive,
-        Func<TArchive, Platform> getPlatform,
-        Func<TArchive, Func<uint, byte[], byte[]>> getSoundDataProvider)
-        where TArchive : class
-    {
-        ArgumentNullException.ThrowIfNull(resolveArchive);
-        ArgumentNullException.ThrowIfNull(getPlatform);
-        ArgumentNullException.ThrowIfNull(getSoundDataProvider);
-
-        var clipboard = new List<AssetClipboard>();
-        if (assets == null)
-            return clipboard;
-
-        foreach (var asset in assets)
-        {
-            if (asset == null)
-                continue;
-
-            var archive = resolveArchive(asset);
-            if (archive == null)
-                continue;
-
-            clipboard.AddRange(AssetService.AssetsToClipboard([asset], getPlatform(archive), getSoundDataProvider(archive)));
-        }
-
-        return clipboard;
-    }
-
     public void PasteAssets()
     {
         if (GetTargetArchiveEditor() is ArchiveEditor archiveEditor)
@@ -214,15 +184,6 @@ public class ArchiveEditorManager
             ae.DeleteSelectedAssets();
     }
 
-    public void DeleteAssets(IEnumerable<Asset> assets)
-    {
-        DeleteAssets(
-            assets,
-            ArchiveEditorContainingAsset,
-            ae => ae.BeginTransactionScope(),
-            (ae, assetIDs) => ae.RemoveAssets(assetIDs));
-    }
-
     public void DeleteHosts(IEnumerable<AssetHost> hosts)
     {
         DeleteHosts(
@@ -267,52 +228,6 @@ public class ArchiveEditorManager
 
             if (batch.SeenIDs.Add(host.AssetID))
                 batch.AssetIDs.Add(host.AssetID);
-        }
-
-        foreach (var archive in archiveOrder)
-        {
-            using (beginTransactionScope(archive))
-            {
-                removeAssets(archive, batches[archive].AssetIDs);
-            }
-        }
-    }
-
-    internal static void DeleteAssets<TArchive>(
-        IEnumerable<Asset> assets,
-        Func<Asset, TArchive> resolveArchive,
-        Func<TArchive, IDisposable> beginTransactionScope,
-        Action<TArchive, IReadOnlyList<uint>> removeAssets)
-        where TArchive : class
-    {
-        ArgumentNullException.ThrowIfNull(resolveArchive);
-        ArgumentNullException.ThrowIfNull(beginTransactionScope);
-        ArgumentNullException.ThrowIfNull(removeAssets);
-
-        if (assets == null)
-            return;
-
-        var archiveOrder = new List<TArchive>();
-        var batches = new Dictionary<TArchive, (List<uint> AssetIDs, HashSet<uint> SeenIDs)>();
-
-        foreach (var asset in assets)
-        {
-            if (asset == null)
-                continue;
-
-            var archive = resolveArchive(asset);
-            if (archive == null)
-                continue;
-
-            if (!batches.TryGetValue(archive, out var batch))
-            {
-                batch = (new List<uint>(), new HashSet<uint>());
-                batches[archive] = batch;
-                archiveOrder.Add(archive);
-            }
-
-            if (batch.SeenIDs.Add(asset.assetID))
-                batch.AssetIDs.Add(asset.assetID);
         }
 
         foreach (var archive in archiveOrder)
@@ -439,86 +354,6 @@ public class ArchiveEditorManager
 
         if (latestHiddenHosts.Count == 0)
             latestHiddenHosts = null;
-    }
-
-    internal static void ToggleHideSelectedAssets<TArchive>(
-        IReadOnlyList<TArchive> editors,
-        ref HashSet<Asset> latestHiddenAssets,
-        Func<TArchive, IEnumerable<Asset>> getSelectedAssets,
-        Func<TArchive, Asset, bool> containsAsset,
-        Action<TArchive, HashSet<Asset>> hideAssets,
-        Action<TArchive, HashSet<Asset>> unhideAssets,
-        Action<TArchive, IReadOnlyList<Asset>> setSelectedAssets)
-        where TArchive : class
-    {
-        ArgumentNullException.ThrowIfNull(editors);
-        ArgumentNullException.ThrowIfNull(getSelectedAssets);
-        ArgumentNullException.ThrowIfNull(containsAsset);
-        ArgumentNullException.ThrowIfNull(hideAssets);
-        ArgumentNullException.ThrowIfNull(unhideAssets);
-        ArgumentNullException.ThrowIfNull(setSelectedAssets);
-
-        var assets = editors
-            .Where(ae => ae != null)
-            .SelectMany(ae => getSelectedAssets(ae) ?? Enumerable.Empty<Asset>())
-            .Where(a => a != null)
-            .ToHashSet();
-
-        if (assets.Count > 0)
-        {
-            // hide assets
-            foreach (var asset in assets)
-                asset.isInvisible = true;
-            foreach (var ae in editors)
-                if (ae != null)
-                    hideAssets(ae, assets);
-
-            latestHiddenAssets = assets;
-        }
-        else if (latestHiddenAssets != null && latestHiddenAssets.Count > 0)
-        {
-            // unhide latest hidden assets
-            foreach (var asset in latestHiddenAssets)
-                asset.isInvisible = false;
-            foreach (var ae in editors)
-            {
-                if (ae == null)
-                    continue;
-
-                unhideAssets(ae, latestHiddenAssets);
-                var matchingAssets = latestHiddenAssets.Where(asset => containsAsset(ae, asset)).ToList();
-                if (matchingAssets.Count > 0)
-                    setSelectedAssets(ae, matchingAssets);
-            }
-            latestHiddenAssets = null;
-        }
-    }
-
-    internal static void PruneClosedEditorHiddenAssets<TArchive>(
-        IReadOnlyList<TArchive> openEditors,
-        TArchive closedEditor,
-        ref HashSet<Asset> latestHiddenAssets,
-        Func<TArchive, Asset, bool> containsAsset)
-        where TArchive : class
-    {
-        ArgumentNullException.ThrowIfNull(containsAsset);
-
-        if (latestHiddenAssets == null || latestHiddenAssets.Count == 0)
-            return;
-
-        if (openEditors == null || openEditors.Count == 0)
-        {
-            latestHiddenAssets = null;
-            return;
-        }
-
-        latestHiddenAssets.RemoveWhere(asset =>
-            asset == null ||
-            (closedEditor != null && containsAsset(closedEditor, asset)) ||
-            !openEditors.Any(ae => ae != null && !ReferenceEquals(ae, closedEditor) && containsAsset(ae, asset)));
-
-        if (latestHiddenAssets.Count == 0)
-            latestHiddenAssets = null;
     }
 
     public bool UnhideAllAssets()

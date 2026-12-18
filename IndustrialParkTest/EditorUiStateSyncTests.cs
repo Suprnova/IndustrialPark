@@ -117,36 +117,38 @@ public class EditorUiStateSyncTests
 
     private sealed class FakeHideEditor
     {
-        public HashSet<Asset> Assets { get; } = [];
-        public List<Asset> Selected { get; } = [];
-        public List<HashSet<Asset>> HideCalls { get; } = [];
-        public List<HashSet<Asset>> UnhideCalls { get; } = [];
-        public List<IReadOnlyList<Asset>> SetSelectedCalls { get; } = [];
+        public HashSet<AssetHost> Hosts { get; } = [];
+        public List<AssetHost> Selected { get; } = [];
+        public List<HashSet<AssetHost>> HideCalls { get; } = [];
+        public List<HashSet<AssetHost>> UnhideCalls { get; } = [];
+        public List<IReadOnlyList<AssetHost>> SetSelectedCalls { get; } = [];
     }
 
     [Fact]
-    public void HideSelectedAssets_UnhidePassesHiddenSubsetToSetSelectedAssets_AndClosePrunesCache()
+    public void HideSelectedHosts_UnhidePassesHiddenSubsetToSetSelectedHosts_AndClosePrunesCache()
     {
         var assetA = new AssetTRIG("trig_a", Vector3.Zero, AssetTemplate.Box_Trigger);
         var assetB = new AssetTRIG("trig_b", new Vector3(1, 0, 0), AssetTemplate.Box_Trigger);
+        var hostA = AssetHost.FromLegacy(assetA, Platform.GameCube);
+        var hostB = AssetHost.FromLegacy(assetB, Platform.GameCube);
 
         var editorA = new FakeHideEditor();
-        editorA.Assets.Add(assetA);
-        editorA.Selected.Add(assetA);
+        editorA.Hosts.Add(hostA);
+        editorA.Selected.Add(hostA);
 
         var editorB = new FakeHideEditor();
-        editorB.Assets.Add(assetB);
-        editorB.Selected.Add(assetB);
+        editorB.Hosts.Add(hostB);
+        editorB.Selected.Add(hostB);
 
         var editors = new List<FakeHideEditor> { editorA, editorB };
-        HashSet<Asset> latestHidden = null;
+        HashSet<AssetHost> latestHidden = null;
 
-        // First toggle: hides selected assets across both archives.
-        ArchiveEditorManager.ToggleHideSelectedAssets(
+        // First toggle: hides selected hosts across both archives.
+        ArchiveEditorManager.ToggleHideSelectedHosts(
             editors,
             ref latestHidden,
             e => e.Selected,
-            (e, a) => e.Assets.Contains(a),
+            (e, h) => e.Hosts.Contains(h),
             (e, set) =>
             {
                 e.HideCalls.Add([.. set]);
@@ -155,6 +157,8 @@ public class EditorUiStateSyncTests
             (e, set) => e.UnhideCalls.Add([.. set]),
             (e, subset) => e.SetSelectedCalls.Add(subset));
 
+        Assert.True(hostA.IsInvisible);
+        Assert.True(hostB.IsInvisible);
         Assert.True(assetA.isInvisible);
         Assert.True(assetB.isInvisible);
         Assert.NotNull(latestHidden);
@@ -162,32 +166,34 @@ public class EditorUiStateSyncTests
         Assert.Single(editorA.HideCalls);
         Assert.Single(editorB.HideCalls);
 
-        // Second toggle with empty selection: unhides and passes each editor's matching subset to SetSelectedAssets.
-        ArchiveEditorManager.ToggleHideSelectedAssets(
+        // Second toggle with empty selection: unhides and passes each editor's matching subset to SetSelectedHosts.
+        ArchiveEditorManager.ToggleHideSelectedHosts(
             editors,
             ref latestHidden,
             e => e.Selected,
-            (e, a) => e.Assets.Contains(a),
+            (e, h) => e.Hosts.Contains(h),
             (e, set) => e.HideCalls.Add([.. set]),
             (e, set) => e.UnhideCalls.Add([.. set]),
             (e, subset) => e.SetSelectedCalls.Add(subset));
 
+        Assert.False(hostA.IsInvisible);
+        Assert.False(hostB.IsInvisible);
         Assert.False(assetA.isInvisible);
         Assert.False(assetB.isInvisible);
         Assert.Null(latestHidden);
         Assert.Single(editorA.SetSelectedCalls);
-        Assert.Same(assetA, Assert.Single(editorA.SetSelectedCalls[0]));
+        Assert.Same(hostA, Assert.Single(editorA.SetSelectedCalls[0]));
         Assert.Single(editorB.SetSelectedCalls);
-        Assert.Same(assetB, Assert.Single(editorB.SetSelectedCalls[0]));
+        Assert.Same(hostB, Assert.Single(editorB.SetSelectedCalls[0]));
 
-        // Hide again, then close editorA (simulating DisposeArchive clearing its assets and removal from openEditors).
-        editorA.Selected.Add(assetA);
-        editorB.Selected.Add(assetB);
-        ArchiveEditorManager.ToggleHideSelectedAssets(
+        // Hide again, then close editorA (simulating DisposeArchive clearing its hosts and removal from openEditors).
+        editorA.Selected.Add(hostA);
+        editorB.Selected.Add(hostB);
+        ArchiveEditorManager.ToggleHideSelectedHosts(
             editors,
             ref latestHidden,
             e => e.Selected,
-            (e, a) => e.Assets.Contains(a),
+            (e, h) => e.Hosts.Contains(h),
             (e, _) => e.Selected.Clear(),
             (_, _) => { },
             (_, _) => { });
@@ -195,26 +201,26 @@ public class EditorUiStateSyncTests
         Assert.NotNull(latestHidden);
         Assert.Equal(2, latestHidden.Count);
 
-        editorA.Assets.Clear();
+        editorA.Hosts.Clear();
         editors.Remove(editorA);
-        ArchiveEditorManager.PruneClosedEditorHiddenAssets(
+        ArchiveEditorManager.PruneClosedEditorHiddenHosts(
             editors,
             editorA,
             ref latestHidden,
-            (e, a) => e.Assets.Contains(a));
+            (e, h) => e.Hosts.Contains(h));
 
         Assert.NotNull(latestHidden);
         Assert.Single(latestHidden);
-        Assert.Contains(assetB, latestHidden);
-        Assert.DoesNotContain(assetA, latestHidden);
+        Assert.Contains(hostB, latestHidden);
+        Assert.DoesNotContain(hostA, latestHidden);
 
-        // Closing the last editor clears latestHiddenAssets completely.
+        // Closing the last editor clears latestHiddenHosts completely.
         editors.Remove(editorB);
-        ArchiveEditorManager.PruneClosedEditorHiddenAssets(
+        ArchiveEditorManager.PruneClosedEditorHiddenHosts(
             editors,
             editorB,
             ref latestHidden,
-            (e, a) => e.Assets.Contains(a));
+            (e, h) => e.Hosts.Contains(h));
 
         Assert.Null(latestHidden);
     }
