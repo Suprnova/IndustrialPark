@@ -10,17 +10,24 @@ namespace IndustrialPark;
 public sealed class PickupEntityRenderAdapter : EntityRenderAdapter
 {
     private readonly AssetPKUP pkup;
+    private readonly IPickupTableLookup pickupTableLookup;
+    private VersionedPickupModelCache pickupModelCache;
 
-    public PickupEntityRenderAdapter(AssetPKUP entity, AssetRenderer assetRenderer = null, IArchiveContext archiveContext = null)
+    public PickupEntityRenderAdapter(
+        AssetPKUP entity,
+        AssetRenderer assetRenderer = null,
+        IArchiveContext archiveContext = null,
+        IPickupTableLookup pickupTableLookup = null)
         : base(entity, assetRenderer, archiveContext)
     {
         pkup = entity;
+        this.pickupTableLookup = pickupTableLookup;
     }
 
     protected override uint ResolveRenderModelId(SharpRenderer renderer)
     {
-        var sceneState = renderer?.SceneState ?? SceneStateService.Default;
-        return sceneState.TryGetPickupModel(pkup.PickReferenceID, out uint modelId) ? modelId : 0;
+        IPickupTableLookup lookup = pickupTableLookup ?? renderer?.SceneState ?? SceneStateService.Default;
+        return pickupModelCache.ResolveModelId(lookup, pkup.PickReferenceID);
     }
 
     public override bool TryGetExportableModel(AssetRenderer renderer, out uint modelAssetId, out string assetName, out Matrix exportWorld)
@@ -33,8 +40,8 @@ public sealed class PickupEntityRenderAdapter : EntityRenderAdapter
         if (pkup.isInvisible || visibility.IsHidden(pkup))
             return false;
 
-        var sceneState = renderer?.SceneState ?? SceneStateService.Default;
-        if (!sceneState.TryGetPickupModel(pkup.PickReferenceID, out uint resolvedModelId))
+        IPickupTableLookup lookup = pickupTableLookup ?? renderer?.SceneState ?? SceneStateService.Default;
+        if (!pickupModelCache.TryResolve(lookup, pkup.PickReferenceID, out uint resolvedModelId))
             return false;
 
         modelAssetId = resolvedModelId;
@@ -68,8 +75,7 @@ public sealed class PickupEntityRenderAdapter : EntityRenderAdapter
             }
 
             return EntityRenderAdapterHelpers.ComputePickupLocalWorld(
-                renderer,
-                ResolveRenderModelId(renderer),
+                ResolveModelAdapter(renderer, ResolveRenderModelId(renderer)),
                 PlatLocalRotation(),
                 pkup.ScaleVector,
                 pkup.YawRadians,
@@ -114,7 +120,7 @@ public sealed class NpcEntityRenderAdapter : EntityRenderAdapter
     {
         EntityRenderAdapterHelpers.DrawModelOrCube(
             renderer,
-            npc.Model,
+            ResolveModelAdapter(renderer, npc.Model),
             LocalWorld(renderer),
             npc.ColorVector,
             UvAnimOffset,
@@ -173,7 +179,7 @@ public sealed class VilEntityRenderAdapter : EntityRenderAdapter
     {
         EntityRenderAdapterHelpers.DrawModelOrCube(
             renderer,
-            vil.Model,
+            ResolveModelAdapter(renderer, vil.Model),
             LocalWorld(renderer),
             vil.ColorVector,
             UvAnimOffset,
@@ -223,7 +229,7 @@ public sealed class PlyrEntityRenderAdapter : EntityRenderAdapter
     {
         EntityRenderAdapterHelpers.DrawModelOrPyramid(
             renderer,
-            ResolveRenderModelId(renderer),
+            ResolveModelAdapter(renderer, ResolveRenderModelId(renderer)),
             LocalWorld(renderer),
             entity.ColorVector,
             UvAnimOffset,
@@ -357,7 +363,7 @@ public sealed class BoulEntityRenderAdapter : EntityRenderAdapter
     {
         EntityRenderAdapterHelpers.DrawModelOrCube(
             renderer,
-            entity.Model,
+            ResolveModelAdapter(renderer, entity.Model),
             LocalWorld(renderer),
             entity.ColorVector,
             UvAnimOffset,

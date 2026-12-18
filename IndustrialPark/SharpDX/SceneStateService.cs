@@ -68,7 +68,7 @@ public readonly record struct PiptStateDiff(
         Array.Empty<uint>());
 }
 
-public sealed class SceneStateService
+public sealed class SceneStateService : IPickupTableLookup
 {
     public static SceneStateService Default { get; } = new();
 
@@ -188,7 +188,13 @@ public sealed class SceneStateService
         }
     }
 
+    /// <summary>
+    /// Legacy mutable backing dictionary exposed for <see cref="AssetPICK.pickEntries"/> compatibility.
+    /// Direct writes bypass <see cref="PickupTableVersion"/>; prefer <see cref="SetPickEntry"/> or <see cref="ClearPickEntries"/>.
+    /// </summary>
     internal Dictionary<uint, uint> PickEntriesBacking => pickupTables.PickEntriesBacking;
+
+    public int PickupTableVersion => pickupTables.PickupTableVersion;
 
     public void AddLightKit(AssetLKIT lkit) => lightKits.AddLightKit(lkit);
 

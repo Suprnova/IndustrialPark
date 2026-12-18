@@ -53,14 +53,14 @@ public sealed class EvilHopEnemySbRenderAdapter : AssetRenderAdapterBase, IAsset
     public override void Draw(SharpRenderer renderer) =>
         EntityRenderAdapterHelpers.DrawModelOrCube(
             renderer,
-            ModelAssetId,
+            ResolveModelAdapter(renderer, ModelAssetId),
             world,
             ColorVector,
             Vector3.Zero,
             host.IsSelected);
 
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
-        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ModelAssetId);
+        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, ModelAssetId));
 
     public override float GetDistanceFrom(Vector3 cameraPosition) => Vector3.Distance(cameraPosition, PositionVector);
 
@@ -202,14 +202,14 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
     public override void Draw(SharpRenderer renderer) =>
         EntityRenderAdapterHelpers.DrawModelOrCube(
             renderer,
-            ResolveRingModelAssetId(renderer),
+            ResolveModelAdapter(renderer, ResolveRingModelAssetId(renderer)),
             LocalWorld(renderer),
             Vector4.One,
             Vector3.Zero,
             host.IsSelected);
 
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
-        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveRingModelAssetId(renderer));
+        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, ResolveRingModelAssetId(renderer)));
 
     public override float GetDistanceFrom(Vector3 position) =>
         Vector3.Distance(position, new Vector3(ring.Physical.Location.X, ring.Physical.Location.Y, ring.Physical.Location.Z));
@@ -323,7 +323,7 @@ public sealed class EvilHopTeleportDynaRenderAdapter : AssetRenderAdapterBase, I
 
     public override void Draw(SharpRenderer renderer)
     {
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(ModelAssetId);
+        var modelAdapter = ResolveModelAdapter(renderer, ModelAssetId);
         if (modelAdapter != null)
             modelAdapter.Draw(renderer, world, Vector4.One, Vector3.Zero, host.IsSelected);
         else
@@ -331,7 +331,7 @@ public sealed class EvilHopTeleportDynaRenderAdapter : AssetRenderAdapterBase, I
     }
 
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
-        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ModelAssetId);
+        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, ModelAssetId));
 
     public override float GetDistanceFrom(Vector3 position) => Vector3.Distance(position, ResolvePosition());
 

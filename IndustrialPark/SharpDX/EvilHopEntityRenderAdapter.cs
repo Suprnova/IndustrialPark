@@ -131,7 +131,7 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
 #endif
         EntityRenderAdapterHelpers.DrawModelOrCube(
             renderer,
-            ResolveRenderModelId(renderer),
+            ResolveModelAdapter(renderer, ResolveRenderModelId(renderer)),
             LocalWorld(renderer),
             ColorVector,
             UvAnimOffset,
@@ -139,7 +139,7 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
     }
 
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
-        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveRenderModelId(renderer));
+        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, ResolveRenderModelId(renderer)));
 
     public virtual float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
         EntityRenderAdapterHelpers.RaycastModelOrCube(

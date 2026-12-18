@@ -12,7 +12,7 @@ using System.Threading;
 
 namespace IndustrialPark;
 
-public partial class AssetRenderer : IGpuResourceOwner
+public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup
 {
     private readonly struct HostSubscriptionKey : IEquatable<HostSubscriptionKey>
     {

@@ -9,21 +9,25 @@ namespace IndustrialPark;
 public sealed class EvilHopPickupEntityRenderAdapter : EvilHopEntityRenderAdapter
 {
     private readonly PickupAsset pickup;
+    private readonly IPickupTableLookup pickupTableLookup;
+    private VersionedPickupModelCache pickupModelCache;
 
     public EvilHopPickupEntityRenderAdapter(
         AssetHost host,
         PickupAsset pickup,
         AssetRenderer assetRenderer = null,
-        IArchiveContext archiveContext = null)
+        IArchiveContext archiveContext = null,
+        IPickupTableLookup pickupTableLookup = null)
         : base(host, pickup, assetRenderer, archiveContext)
     {
         this.pickup = pickup;
+        this.pickupTableLookup = pickupTableLookup;
     }
 
     protected override uint ResolveRenderModelId(SharpRenderer renderer)
     {
-        var sceneState = renderer?.SceneState ?? SceneStateService.Default;
-        return sceneState.TryGetPickupModel((uint)pickup.PickupHash, out uint modelId) ? modelId : 0;
+        IPickupTableLookup lookup = pickupTableLookup ?? renderer?.SceneState ?? SceneStateService.Default;
+        return pickupModelCache.ResolveModelId(lookup, (uint)pickup.PickupHash);
     }
 
     public override bool TryGetExportableModel(AssetRenderer renderer, out uint modelAssetId, out string assetName, out Matrix exportWorld)
@@ -36,8 +40,8 @@ public sealed class EvilHopPickupEntityRenderAdapter : EvilHopEntityRenderAdapte
         if (host.IsInvisible || visibility.IsHidden(host))
             return false;
 
-        var sceneState = renderer?.SceneState ?? SceneStateService.Default;
-        if (!sceneState.TryGetPickupModel((uint)pickup.PickupHash, out uint resolvedModelId))
+        IPickupTableLookup lookup = pickupTableLookup ?? renderer?.SceneState ?? SceneStateService.Default;
+        if (!pickupModelCache.TryResolve(lookup, (uint)pickup.PickupHash, out uint resolvedModelId))
             return false;
 
         modelAssetId = resolvedModelId;
@@ -71,8 +75,7 @@ public sealed class EvilHopPickupEntityRenderAdapter : EvilHopEntityRenderAdapte
             }
 
             return EntityRenderAdapterHelpers.ComputePickupLocalWorld(
-                renderer,
-                ResolveRenderModelId(renderer),
+                ResolveModelAdapter(renderer, ResolveRenderModelId(renderer)),
                 PlatLocalRotation(),
                 ScaleVector,
                 entity.Angle.X,
@@ -121,7 +124,7 @@ public sealed class EvilHopNpcEntityRenderAdapter : EvilHopEntityRenderAdapter
     {
         EntityRenderAdapterHelpers.DrawModelOrCube(
             renderer,
-            ResolveRenderModelId(renderer),
+            ResolveModelAdapter(renderer, ResolveRenderModelId(renderer)),
             LocalWorld(renderer),
             ColorVector,
             UvAnimOffset,
@@ -158,7 +161,7 @@ public sealed class EvilHopPlayerEntityRenderAdapter : EvilHopEntityRenderAdapte
     {
         EntityRenderAdapterHelpers.DrawModelOrPyramid(
             renderer,
-            ResolveRenderModelId(renderer),
+            ResolveModelAdapter(renderer, ResolveRenderModelId(renderer)),
             LocalWorld(renderer),
             ColorVector,
             UvAnimOffset,
@@ -191,7 +194,7 @@ public sealed class EvilHopBoulderEntityRenderAdapter : EvilHopEntityRenderAdapt
     {
         EntityRenderAdapterHelpers.DrawModelOrCube(
             renderer,
-            ResolveRenderModelId(renderer),
+            ResolveModelAdapter(renderer, ResolveRenderModelId(renderer)),
             LocalWorld(renderer),
             ColorVector,
             UvAnimOffset,
