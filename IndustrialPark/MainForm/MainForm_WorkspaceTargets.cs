@@ -370,7 +370,7 @@ public partial class MainForm
             set => Program.Renderer.Assets.PauseMatrixRecalculation = value;
         }
 
-        public IDisposable BeginPauseMatrixRecalculation() => Program.Renderer.Assets.BeginPauseMatrixRecalculation();
+        public IDisposable BeginPauseMatrixRecalculation() => form.BeginWorkspaceBatch(flushMatricesOnExit: false);
 
         public void RecalculateAllMatrices() => Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
 

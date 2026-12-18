@@ -220,7 +220,7 @@ public partial class ArchiveEditor
         {
             pauseScope?.Dispose();
             if (notifyEditorUpdate && !IsDisposed)
-                OnEditorUpdate();
+                OnEditorUpdate(EditorUpdateKind.All);
         }
     }
 

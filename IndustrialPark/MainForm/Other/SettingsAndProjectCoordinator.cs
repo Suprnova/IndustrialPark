@@ -358,13 +358,18 @@ public sealed class SettingsAndProjectCoordinator
         target.ClearTextures();
 
         List<IArchiveSession> existingSessions = [.. target.OpenSessions ?? []];
-        foreach (IArchiveSession session in existingSessions)
-            session?.CloseArchiveEditor();
-
         Func<string, bool> exists = fileExists ?? File.Exists;
         var pauseScope = target.BeginPauseMatrixRecalculation();
         try
         {
+            foreach (IArchiveSession session in existingSessions)
+            {
+                if (target.IsDisposed)
+                    return;
+
+                session?.CloseArchiveEditor();
+            }
+
             List<string> hipPaths = project.hipPaths ?? [];
             List<Platform?> scoobyPlatforms = project.scoobyPlatforms ?? [];
 

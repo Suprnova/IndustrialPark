@@ -16,6 +16,23 @@ namespace IndustrialPark;
 
 public partial class MainForm
 {
+    private WorkspaceBatchCoordinator workspaceBatchCoordinator;
+
+    private WorkspaceBatchCoordinator GetWorkspaceBatchCoordinator() =>
+        workspaceBatchCoordinator ??= new WorkspaceBatchCoordinator(
+            beginPauseMatrixRecalculation: () => Program.Renderer?.Assets.BeginPauseMatrixRecalculation(),
+            isDisposed: () => IsDisposed || Disposing,
+            isRendererDisposed: () => Program.Renderer == null || Program.Renderer.IsDisposed,
+            updateCloseAllState: () => closeAllEditorsToolStripMenuItem.Enabled = ArchiveEditors.Count > 0,
+            setupAssetVisibilityButtons: SetupAssetVisibilityButtons,
+            updateToolbarArchives: UpdateToolbarArchives,
+            updateSelectedAssetStatusBarItem: UpdateSelectedAssetStatusBarItem,
+            refreshGizmoSelectedAssets: () => gizmoManager?.RefreshSelectedAssets(),
+            recalculateAllMatrices: () => Program.Renderer?.Assets.RecalculateAllMatrices(Program.Renderer));
+
+    public IDisposable BeginWorkspaceBatch(bool flushMatricesOnExit = true) =>
+        GetWorkspaceBatchCoordinator().BeginBatch(flushMatricesOnExit);
+
     public ArchiveEditor AddArchiveEditor(bool show = true, bool recalculateMatrices = true)
     {
         var ae = new ArchiveEditor();
@@ -87,12 +104,10 @@ public partial class MainForm
             Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
     }
 
-    public void EditorUpdate()
-    {
-        closeAllEditorsToolStripMenuItem.Enabled = ArchiveEditors.Count > 0;
-        Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
-        SetupAssetVisibilityButtons();
-    }
+    public void EditorUpdate() => EditorUpdate(EditorUpdateKind.All);
+
+    public void EditorUpdate(EditorUpdateKind updateKind) =>
+        GetWorkspaceBatchCoordinator().MarkEditorUpdate(updateKind);
 
     public void SetToolStripItemName(ArchiveEditor sender, string newName)
     {
@@ -163,10 +178,13 @@ public partial class MainForm
 
         Program.ArchiveManager?.OnArchiveEditorClosed(sender);
 
-        UpdateSelectedAssetStatusBarItem();
-        gizmoManager.RefreshSelectedAssets();
-        UpdateToolbarArchives();
-        EditorUpdate();
+        GetWorkspaceBatchCoordinator().MarkDirty(
+            WorkspaceBatchDirtyFlags.SelectedStatus |
+            WorkspaceBatchDirtyFlags.GizmoSelection |
+            WorkspaceBatchDirtyFlags.Toolbar |
+            WorkspaceBatchDirtyFlags.CloseAllState |
+            WorkspaceBatchDirtyFlags.VisibilityButtons |
+            WorkspaceBatchDirtyFlags.SceneMatrices);
     }
 
     public void SetCloseAllArchivesEnabled(bool enabled)

@@ -423,13 +423,16 @@ public partial class MainForm : Form, IViewportHost
 
                 ArchiveEditor[] editorsToClose = ArchiveEditors.ToArray();
 
-                // close all editors
-                foreach (var editor in editorsToClose)
+                using (BeginWorkspaceBatch())
                 {
-                    if (IsDisposed || Disposing || ct.IsCancellationRequested)
-                        return;
+                    // close all editors
+                    foreach (var editor in editorsToClose)
+                    {
+                        if (IsDisposed || Disposing || ct.IsCancellationRequested)
+                            return;
 
-                    await editor.CloseArchiveEditorAsync(ct);
+                        await editor.CloseArchiveEditorAsync(ct);
+                    }
                 }
 
                 if (IsDisposed || Disposing)

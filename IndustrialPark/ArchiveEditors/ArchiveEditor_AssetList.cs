@@ -307,10 +307,10 @@ public partial class ArchiveEditor
     private bool IsActiveSearchFilter() =>
         assetListController.IsSearchActive;
 
-    private void RefreshAssetMutations(IEnumerable<uint> addedAssetIDs, IEnumerable<uint> removedAssetIDs)
+    private bool RefreshAssetMutations(IEnumerable<uint> addedAssetIDs, IEnumerable<uint> removedAssetIDs)
     {
         if (RefreshAssetTypeComboBoxIfNeeded())
-            return;
+            return true;
 
         var currentlyListedIds = new ListedAssetIdSet(listViewItemsByAssetId);
         bool searchActive = IsActiveSearchFilter();
@@ -343,6 +343,8 @@ public partial class ArchiveEditor
             toolStripStatusLabelSelectionCount.Text = ArchiveEditorMenuStateCoordinator.FormatSelectionCountLabel(listViewAssets.SelectedItems.Count, listViewAssets.Items.Count);
             SetMenuItemsEnabled();
         }
+
+        return false;
     }
 
     private bool IsAssetVisibleInCurrentList(AssetHost host) =>

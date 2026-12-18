@@ -117,6 +117,7 @@ public class SettingsAndProjectCoordinatorTests
         public IEnumerable<uint> SelectedAssetIDs => [];
 
         public bool Closed { get; private set; }
+        public Action OnClose { get; set; }
         public List<uint[]> HideAssetsCalls { get; } = [];
 
         public bool ContainsAsset(uint assetID) => false;
@@ -128,7 +129,11 @@ public class SettingsAndProjectCoordinatorTests
         public void CommitAssetPropertyChanges(IEnumerable<Asset> assets, bool hard) { }
         public void CollectReferencedTransformAssets(IReadOnlySet<uint> movedAssetIDs, IReadOnlySet<uint> movedMarkerIDs, ICollection<Asset> destination) { }
         public void HideAssets(IEnumerable<uint> assetIDs) => HideAssetsCalls.Add([.. assetIDs]);
-        public void CloseArchiveEditor() => Closed = true;
+        public void CloseArchiveEditor()
+        {
+            Closed = true;
+            OnClose?.Invoke();
+        }
     }
 
     private sealed class FakeVisibilityRegistry : IAssetVisibilityRegistry
@@ -161,6 +166,7 @@ public class SettingsAndProjectCoordinatorTests
         public int ClearTexturesCalls { get; private set; }
         public bool PauseMatrixRecalculation { get; set; }
         public List<bool> PauseTransitions { get; } = [];
+        public List<string> LifecycleEvents { get; } = [];
         public int RecalculateAllMatricesCalls { get; private set; }
         public int SyncVisibilityUiCalls { get; private set; }
         public List<(int ProjectVersion, int CurrentVersion)> VersionMismatches { get; } = [];
@@ -171,10 +177,28 @@ public class SettingsAndProjectCoordinatorTests
 
         public void ClearTextures() => ClearTexturesCalls++;
 
-        public void RecalculateAllMatrices() => RecalculateAllMatricesCalls++;
+        public IDisposable BeginPauseMatrixRecalculation()
+        {
+            PauseMatrixRecalculation = true;
+            PauseTransitions.Add(true);
+            LifecycleEvents.Add("pause:begin");
+            return new CallbackDisposable(() =>
+            {
+                PauseMatrixRecalculation = false;
+                PauseTransitions.Add(false);
+                LifecycleEvents.Add("pause:end");
+            });
+        }
+
+        public void RecalculateAllMatrices()
+        {
+            RecalculateAllMatricesCalls++;
+            LifecycleEvents.Add("recalculate");
+        }
 
         public Task OpenArchiveAsync(string path, Platform? scoobyPlatform, bool showEditors, CancellationToken cancellationToken)
         {
+            LifecycleEvents.Add($"open:{path}:paused={PauseMatrixRecalculation}");
             OpenedArchives.Add((path, scoobyPlatform, showEditors));
             if (OnOpenArchive != null)
             {
@@ -183,6 +207,13 @@ public class SettingsAndProjectCoordinatorTests
                     Sessions.Add(created);
             }
             return Task.CompletedTask;
+        }
+
+        private sealed class CallbackDisposable(Action onDispose) : IDisposable
+        {
+            private Action onDispose = onDispose;
+
+            public void Dispose() => Interlocked.Exchange(ref onDispose, null)?.Invoke();
         }
 
         public void OnProjectVersionMismatch(int projectVersion, int currentVersion) =>
@@ -459,5 +490,95 @@ public class SettingsAndProjectCoordinatorTests
         Assert.Equal(target.BackgroundColor, captured.BackgroundColor);
         Assert.True(captured.isDrawingUI);
         Assert.True(captured.dontRender["TRIG"]);
+    }
+
+    [Fact]
+    public async Task ApplyProjectAsync_PausesMatrixRecalculationBeforeClosingSessions_AndRecalculatesOnce()
+    {
+        var coordinator = new SettingsAndProjectCoordinator();
+        var target = new FakeProjectTarget();
+
+        var oldSessionA = new FakeArchiveSession
+        {
+            CurrentFilePath = "/levels/oldA.hip",
+            OnClose = () => target.LifecycleEvents.Add($"close:oldA:paused={target.PauseMatrixRecalculation}")
+        };
+        var oldSessionB = new FakeArchiveSession
+        {
+            CurrentFilePath = "/levels/oldB.hip",
+            OnClose = () => target.LifecycleEvents.Add($"close:oldB:paused={target.PauseMatrixRecalculation}")
+        };
+        target.Sessions.Add(oldSessionA);
+        target.Sessions.Add(oldSessionB);
+
+        var project = new ProjectJson
+        {
+            version = ProjectJson.getCurrentVersion,
+            hipPaths = ["/levels/newA.hip", "/levels/newB.hip"],
+            scoobyPlatforms = [null, null],
+        };
+
+        await coordinator.ApplyProjectAsync(
+            project,
+            target,
+            showEditors: false,
+            fileExists: _ => true,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            [
+                "pause:begin",
+                "close:oldA:paused=True",
+                "close:oldB:paused=True",
+                "open:/levels/newA.hip:paused=True",
+                "open:/levels/newB.hip:paused=True",
+                "pause:end",
+                "recalculate",
+            ],
+            target.LifecycleEvents);
+        Assert.False(target.PauseMatrixRecalculation);
+        Assert.Equal(1, target.RecalculateAllMatricesCalls);
+    }
+
+    [Fact]
+    public async Task ApplyProjectAsync_RestoresPauseAndRecalculatesOnceOnSessionCloseException()
+    {
+        var coordinator = new SettingsAndProjectCoordinator();
+        var target = new FakeProjectTarget();
+
+        var failingSession = new FakeArchiveSession
+        {
+            CurrentFilePath = "/levels/failing.hip",
+            OnClose = () =>
+            {
+                target.LifecycleEvents.Add($"close:failing:paused={target.PauseMatrixRecalculation}");
+                throw new InvalidOperationException("close failed");
+            }
+        };
+        target.Sessions.Add(failingSession);
+
+        var project = new ProjectJson
+        {
+            version = ProjectJson.getCurrentVersion,
+            hipPaths = ["/levels/new.hip"],
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => coordinator.ApplyProjectAsync(
+            project,
+            target,
+            showEditors: false,
+            fileExists: _ => true,
+            cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.False(target.PauseMatrixRecalculation);
+        Assert.Equal(1, target.RecalculateAllMatricesCalls);
+        Assert.Equal(
+            [
+                "pause:begin",
+                "close:failing:paused=True",
+                "pause:end",
+                "recalculate",
+            ],
+            target.LifecycleEvents);
     }
 }
