@@ -338,11 +338,14 @@ public class AssetEditorAndToolHardeningTests
         {
             var previousFactory = DiscordRPCController.ClientFactory;
             var previousAutoInit = DiscordRPCController.AutoInitializeClient;
-            var previousArchiveEditors = DiscordRPCController.archiveEditors;
+            var previousProvider = DiscordRPCController.ArchiveEditorsProvider;
+            List<ArchiveEditor> previousArchiveEditors = null;
 
             var createdClients = new List<DiscordRpcClient>();
             try
             {
+                DiscordRPCController.ArchiveEditorsProvider = () => null;
+                previousArchiveEditors = DiscordRPCController.archiveEditors;
                 DiscordRPCController.CleanupResources();
                 DiscordRPCController.AutoInitializeClient = false;
                 DiscordRPCController.ClientFactory = () =>
@@ -396,8 +399,41 @@ public class AssetEditorAndToolHardeningTests
                 DiscordRPCController.ClientFactory = previousFactory;
                 DiscordRPCController.AutoInitializeClient = previousAutoInit;
                 DiscordRPCController.archiveEditors = previousArchiveEditors;
+                DiscordRPCController.ArchiveEditorsProvider = previousProvider;
             }
         });
+    }
+
+    [Fact]
+    public void DiscordRPCController_ArchiveEditorsProvider_IsolatesFromProgramArchiveManager()
+    {
+        var previousArchiveManager = Program.ArchiveManager;
+        var previousProvider = DiscordRPCController.ArchiveEditorsProvider;
+        List<ArchiveEditor> previousArchiveEditors = null;
+        try
+        {
+            DiscordRPCController.ArchiveEditorsProvider = () => null;
+            previousArchiveEditors = DiscordRPCController.archiveEditors;
+
+            Program.ArchiveManager = new ArchiveEditorManager();
+            DiscordRPCController.archiveEditors = null;
+
+            Assert.Null(DiscordRPCController.archiveEditors);
+
+            var customList = new List<ArchiveEditor>();
+            DiscordRPCController.archiveEditors = customList;
+            Assert.Same(customList, DiscordRPCController.archiveEditors);
+
+            DiscordRPCController.archiveEditors = null;
+            DiscordRPCController.ArchiveEditorsProvider = null;
+            Assert.Same(Program.ArchiveManager.ArchiveEditors, DiscordRPCController.archiveEditors);
+        }
+        finally
+        {
+            DiscordRPCController.archiveEditors = previousArchiveEditors;
+            DiscordRPCController.ArchiveEditorsProvider = previousProvider;
+            Program.ArchiveManager = previousArchiveManager;
+        }
     }
 
     #endregion
@@ -582,11 +618,12 @@ public class AssetEditorAndToolHardeningTests
         return field.GetValue(timer) != null;
     }
 
-    private static void RunOnSta(Action action)
+    private static void RunOnSta(Action action, TimeSpan? timeout = null)
     {
         ExceptionDispatchInfo captured = null;
         var thread = new Thread(() =>
         {
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException, threadScope: true);
             try
             {
                 action();
@@ -596,9 +633,10 @@ public class AssetEditorAndToolHardeningTests
                 captured = ExceptionDispatchInfo.Capture(ex);
             }
         });
+        thread.IsBackground = true;
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        Assert.True(thread.Join(timeout ?? TimeSpan.FromSeconds(30)), "STA test did not complete within timeout.");
         captured?.Throw();
     }
 

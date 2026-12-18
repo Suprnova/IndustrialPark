@@ -15,9 +15,11 @@ namespace IndustrialPark
 
         private static List<ArchiveEditor> _archiveEditors;
 
+        internal static Func<List<ArchiveEditor>> ArchiveEditorsProvider { get; set; }
+
         public static List<ArchiveEditor> archiveEditors
         {
-            get => _archiveEditors ?? Program.ArchiveManager?.ArchiveEditors;
+            get => _archiveEditors ?? (ArchiveEditorsProvider != null ? ArchiveEditorsProvider() : Program.ArchiveManager?.ArchiveEditors);
             set => _archiveEditors = value;
         }
 
