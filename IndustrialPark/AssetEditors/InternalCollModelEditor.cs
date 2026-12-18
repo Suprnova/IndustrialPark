@@ -35,12 +35,12 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void exportButton_Click(object sender, EventArgs e)
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             (bool ok, ExportFormatDescription format, string textureExtension) = ChooseTarget.GetTarget();
 
-            if (!ok)
+            if (!ok || Lifecycle.IsClosed || IsDisposed)
                 return;
 
             using SaveFileDialog a = new SaveFileDialog()
@@ -49,7 +49,10 @@ namespace IndustrialPark.ArchiveEditors
                 Filter = ModelExportAndCollisionCoordinator.BuildExportDialogFilter(format),
             };
 
-            if (a.ShowDialog() != DialogResult.OK)
+            if (a.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            if (Lifecycle.IsClosed || IsDisposed)
                 return;
 
             string fileName = a.FileName;
@@ -75,7 +78,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void importButton_Click(object sender, EventArgs e)
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             using OpenFileDialog openFile = new OpenFileDialog()
@@ -83,7 +86,10 @@ namespace IndustrialPark.ArchiveEditors
                 Filter = GetImportFilter(),
             };
 
-            if (openFile.ShowDialog() != DialogResult.OK)
+            if (openFile.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            if (Lifecycle.IsClosed || IsDisposed)
                 return;
 
             string fileName = openFile.FileName;
@@ -105,7 +111,7 @@ namespace IndustrialPark.ArchiveEditors
 
         private async void buildCollTreeButton_Click(object sender, EventArgs e)
         {
-            if (progressCoordinator.IsRunning)
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
                 return;
 
             byte[] originalData = asset.Data?.ToArray();

@@ -53,7 +53,9 @@ public sealed class AsyncProgressOperationHost : IDisposable
         this.setUiEnabled = setUiEnabled;
         this.isExternalBusy = isExternalBusy;
         coordinator = new AsyncProgressCoordinator(
-            host: setUiEnabled != null ? new CallbackProgressHost(setUiEnabled) : null,
+            host: setUiEnabled != null
+                ? new CallbackProgressHost(setUiEnabled, () => Volatile.Read(ref disposed) || (coordinator?.IsDisposed ?? false))
+                : null,
             dialogFactory: createProgressBar != null ? new ProgressBarDialogFactoryAdapter(createProgressBar) : null,
             sharedRunner: runner,
             isExternalBusy: () => Volatile.Read(ref activeGate) != 0 || (this.isExternalBusy?.Invoke() ?? false));
@@ -85,7 +87,9 @@ public sealed class AsyncProgressOperationHost : IDisposable
     public async Task<AsyncOperationOutcome<T>> RunGuardedAsync<T>(Func<Task<T>> work)
     {
         ArgumentNullException.ThrowIfNull(work);
-        ObjectDisposedException.ThrowIf(disposed, this);
+
+        if (IsUnavailable)
+            return new AsyncOperationOutcome<T>(Executed: false, Canceled: false, Result: default, Error: null);
 
         if (!TryEnterGate())
             return new AsyncOperationOutcome<T>(Executed: false, Canceled: false, Result: default, Error: null);
@@ -93,11 +97,18 @@ public sealed class AsyncProgressOperationHost : IDisposable
         bool uiDisabled = false;
         try
         {
+            if (IsUnavailable)
+                return new AsyncOperationOutcome<T>(Executed: false, Canceled: false, Result: default, Error: null);
+
             setUiEnabled?.Invoke(false);
             uiDisabled = true;
 
             T result = await work();
             return new AsyncOperationOutcome<T>(Executed: true, Canceled: false, Result: result, Error: null);
+        }
+        catch (ObjectDisposedException) when (IsUnavailable)
+        {
+            return new AsyncOperationOutcome<T>(Executed: false, Canceled: false, Result: default, Error: null);
         }
         catch (OperationCanceledException)
         {
@@ -110,7 +121,7 @@ public sealed class AsyncProgressOperationHost : IDisposable
         finally
         {
             Volatile.Write(ref activeGate, 0);
-            if (uiDisabled)
+            if (uiDisabled && !Volatile.Read(ref disposed) && !coordinator.IsDisposed)
                 setUiEnabled?.Invoke(true);
         }
     }
@@ -144,7 +155,9 @@ public sealed class AsyncProgressOperationHost : IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(work);
-        ObjectDisposedException.ThrowIf(disposed, this);
+
+        if (IsUnavailable)
+            return new AsyncOperationOutcome<T>(Executed: false, Canceled: false, Result: default, Error: null);
 
         AsyncProgressResult<T> result = await coordinator.RunAsync(
             title,
@@ -160,6 +173,8 @@ public sealed class AsyncProgressOperationHost : IDisposable
             Error: result.Error);
     }
 
+    private bool IsUnavailable => Volatile.Read(ref disposed) || coordinator.IsDisposed || runner.IsDisposed;
+
     private bool TryEnterGate()
     {
         if (coordinator.IsRunning)
@@ -170,19 +185,24 @@ public sealed class AsyncProgressOperationHost : IDisposable
 
     public void Dispose()
     {
-        if (disposed)
+        if (Volatile.Read(ref disposed))
             return;
 
-        disposed = true;
+        Volatile.Write(ref disposed, true);
         coordinator.Dispose();
         if (ownsRunner)
             runner.Dispose();
     }
 
-    private sealed class CallbackProgressHost(Action<bool> setUiEnabled) : IAsyncProgressHost
+    private sealed class CallbackProgressHost(Action<bool> setUiEnabled, Func<bool> isDisposed) : IAsyncProgressHost
     {
-        public bool IsDisposed => false;
-        public void SetEnabled(bool enabled) => setUiEnabled(enabled);
+        public bool IsDisposed => isDisposed();
+
+        public void SetEnabled(bool enabled)
+        {
+            if (!IsDisposed)
+                setUiEnabled(enabled);
+        }
     }
 
     private sealed class ProgressBarDialogFactoryAdapter(Func<string, bool, IAsyncProgressBar> createProgressBar) : IProgressDialogFactory

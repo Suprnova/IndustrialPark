@@ -323,6 +323,135 @@ public class ArchiveIoCoordinatorTests
         Assert.False(coordinator.IsRunning);
     }
 
+    [Fact]
+    public async Task RunAsyncAndRunBatchAsync_WhenPreDisposed_ReturnUnexecutedWithoutInvokingCallbacks()
+    {
+        var uiStates = new List<bool>();
+        bool sessionCreated = false;
+        bool workCalled = false;
+        int batchCompletedCount = 0;
+
+        var coordinator = new ArchiveIoCoordinator(
+            setUiInteractive: enabled => uiStates.Add(enabled),
+            createProgressSession: (title, cancellable) =>
+            {
+                sessionCreated = true;
+                return new FakeProgressSession(title, cancellable);
+            });
+        coordinator.Dispose();
+
+        ArchiveIoOutcome<int> outcome = await coordinator.RunAsync(
+            "After Dispose",
+            (_, _) =>
+            {
+                workCalled = true;
+                return Task.FromResult(1);
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        var batchOutcome = await coordinator.RunBatchAsync(
+            "Batch After Dispose",
+            ["a.hip"],
+            (item, _, _, _, _) =>
+            {
+                workCalled = true;
+                return Task.FromResult(item);
+            },
+            onBatchCompleted: () => batchCompletedCount++,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(outcome.Executed);
+        Assert.False(outcome.Canceled);
+        Assert.Equal(0, outcome.Result);
+        Assert.Null(outcome.Error);
+
+        Assert.False(batchOutcome.Executed);
+        Assert.False(batchOutcome.Canceled);
+        Assert.Null(batchOutcome.Result);
+        Assert.Null(batchOutcome.Error);
+
+        Assert.False(workCalled);
+        Assert.Equal(0, batchCompletedCount);
+        Assert.False(sessionCreated);
+        Assert.Empty(uiStates);
+        Assert.False(coordinator.IsRunning);
+    }
+
+    [Fact]
+    public async Task RunAsync_DisposedDuringEntryRace_ReturnsUnexecutedAndCleansUpSession()
+    {
+        var uiStates = new List<bool>();
+        FakeProgressSession createdSession = null;
+        ArchiveIoCoordinator coordinator = null;
+        bool workCalled = false;
+
+        coordinator = new ArchiveIoCoordinator(
+            setUiInteractive: enabled => uiStates.Add(enabled),
+            createProgressSession: (title, cancellable) =>
+            {
+                createdSession = new FakeProgressSession(title, cancellable);
+                coordinator.Dispose();
+                return createdSession;
+            });
+
+        ArchiveIoOutcome<int> outcome = await coordinator.RunAsync(
+            "Racing Dispose",
+            (_, _) =>
+            {
+                workCalled = true;
+                return Task.FromResult(1);
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(outcome.Executed);
+        Assert.False(outcome.Canceled);
+        Assert.Null(outcome.Error);
+        Assert.False(workCalled);
+        Assert.Equal([false], uiStates);
+        Assert.NotNull(createdSession);
+        Assert.True(createdSession.Closed);
+        Assert.True(createdSession.Disposed);
+        Assert.False(coordinator.IsRunning);
+    }
+
+    [Fact]
+    public async Task RunAsync_SharedRunnerDisposedDuringEntryRace_ReturnsUnexecutedAndRestoresUi()
+    {
+        var uiStates = new List<bool>();
+        using var sharedRunner = new AsyncOperationRunner();
+        FakeProgressSession createdSession = null;
+        bool workCalled = false;
+
+        using var coordinator = new ArchiveIoCoordinator(
+            setUiInteractive: enabled => uiStates.Add(enabled),
+            createProgressSession: (title, cancellable) =>
+            {
+                createdSession = new FakeProgressSession(title, cancellable);
+                sharedRunner.Dispose();
+                return createdSession;
+            },
+            sharedRunner: sharedRunner);
+
+        ArchiveIoOutcome<int> outcome = await coordinator.RunAsync(
+            "Racing Shared Runner Dispose",
+            (_, _) =>
+            {
+                workCalled = true;
+                return Task.FromResult(1);
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(outcome.Executed);
+        Assert.False(outcome.Canceled);
+        Assert.Null(outcome.Error);
+        Assert.False(workCalled);
+        Assert.Equal([false, true], uiStates);
+        Assert.NotNull(createdSession);
+        Assert.True(createdSession.Closed);
+        Assert.True(createdSession.Disposed);
+        Assert.False(coordinator.IsRunning);
+    }
+
     private sealed class FakeProgressSession(string title, bool cancellable) : IArchiveIoProgressSession
     {
         public string Title { get; } = title;

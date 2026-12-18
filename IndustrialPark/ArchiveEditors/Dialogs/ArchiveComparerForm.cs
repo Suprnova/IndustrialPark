@@ -55,10 +55,13 @@ public partial class ArchiveComparerForm : Form
 
     private async void buttonGenerate_Click(object sender, EventArgs e)
     {
-        if (progressCoordinator.IsRunning)
+        if (lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
             return;
 
         if (!TryGetSelectedArchives(out var source, out var destination))
+            return;
+
+        if (lifecycle.IsClosed || IsDisposed)
             return;
 
         ArchiveComparisonSnapshot sourceSnapshot;
@@ -70,7 +73,7 @@ public partial class ArchiveComparerForm : Form
         }
         catch (Exception ex)
         {
-            if (!IsDisposed)
+            if (!lifecycle.IsClosed && !IsDisposed)
                 System.Windows.Forms.MessageBox.Show(this, $"The archives could not be compared: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
@@ -88,7 +91,7 @@ public partial class ArchiveComparerForm : Form
             initialProgress: OperationProgress.Indeterminate("Comparing archives..."),
             onSuccess: report =>
             {
-                if (!IsDisposed)
+                if (!lifecycle.IsClosed && !IsDisposed)
                 {
                     textBoxReport.Text = report;
                     buttonSaveDelta.Enabled = true;
@@ -96,17 +99,20 @@ public partial class ArchiveComparerForm : Form
             },
             onError: ex =>
             {
-                if (!IsDisposed)
+                if (!lifecycle.IsClosed && !IsDisposed)
                     System.Windows.Forms.MessageBox.Show(this, $"The archives could not be compared: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
             });
     }
 
     private async void buttonSaveDelta_Click(object sender, EventArgs e)
     {
-        if (progressCoordinator.IsRunning)
+        if (lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
             return;
 
         if (!TryGetSelectedArchives(out var source, out var destination))
+            return;
+
+        if (lifecycle.IsClosed || IsDisposed)
             return;
 
         var saveDefaults = ArchiveComparerCoordinator.BuildDeltaSaveDefaults(destination.CurrentFilePath, destination.LevelName);
@@ -121,7 +127,7 @@ public partial class ArchiveComparerForm : Form
         if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
             return;
 
-        if (IsDisposed)
+        if (lifecycle.IsClosed || IsDisposed)
             return;
 
         ArchiveComparisonSnapshot sourceSnapshot;
@@ -133,7 +139,7 @@ public partial class ArchiveComparerForm : Form
         }
         catch (Exception ex)
         {
-            if (!IsDisposed)
+            if (!lifecycle.IsClosed && !IsDisposed)
                 System.Windows.Forms.MessageBox.Show(this, $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
@@ -160,12 +166,12 @@ public partial class ArchiveComparerForm : Form
             initialProgress: OperationProgress.Indeterminate("Creating and saving delta archive..."),
             onSuccess: () =>
             {
-                if (!IsDisposed)
+                if (!lifecycle.IsClosed && !IsDisposed)
                     System.Windows.Forms.MessageBox.Show(this, "The delta archive was saved successfully.", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Information);
             },
             onError: ex =>
             {
-                if (!IsDisposed)
+                if (!lifecycle.IsClosed && !IsDisposed)
                     System.Windows.Forms.MessageBox.Show(this, $"The delta archive could not be saved: {ex.Message}", "Archive Comparer", MessageBoxButtons.OK, MessageBoxIcon.Error);
             });
     }
