@@ -6,7 +6,10 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using Xunit;
@@ -156,6 +159,145 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         WireframeObjCodec.ExportToFile(null, tempPath);
         WireframeObjCodec.ImportFromFile(nonWireHost, tempPath);
         Assert.False(File.Exists(tempPath));
+    }
+
+    [Theory]
+    [InlineData("l 0 1", "0")]
+    [InlineData("f 0/1/1 2/2/1 3/3/1", "0/1/1")]
+    public void WireframeObjCodec_Parse_RejectsZeroVertexIndex(string recordLine, string offendingToken)
+    {
+        string[] lines =
+        [
+            "v 0 0 0",
+            "v 1 0 0",
+            "v 0 1 0",
+            recordLine
+        ];
+
+        var ex = Assert.Throws<InvalidDataException>(() => WireframeObjCodec.Parse(lines));
+        Assert.Contains(offendingToken, ex.Message);
+        Assert.Contains("3", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("l 1 4", "4")]
+    [InlineData("f 1 2 99/1/1", "99/1/1")]
+    public void WireframeObjCodec_Parse_RejectsOutOfRangePositiveIndices(string recordLine, string offendingToken)
+    {
+        string[] lines =
+        [
+            "v 0 0 0",
+            "v 1 0 0",
+            "v 0 1 0",
+            recordLine
+        ];
+
+        var ex = Assert.Throws<InvalidDataException>(() => WireframeObjCodec.Parse(lines));
+        Assert.Contains(offendingToken, ex.Message);
+        Assert.Contains("3", ex.Message);
+    }
+
+    [Fact]
+    public void WireframeObjCodec_Parse_ResolvesValidNegativeRelativeIndices()
+    {
+        string[] lines =
+        [
+            "v 0 0 0",
+            "v 1 0 0",
+            "v 0 1 0",
+            "l -3 -2 -1",
+            "f -3/1/1 -2/2/1 -1/3/1"
+        ];
+
+        WireframeObjData parsed = WireframeObjCodec.Parse(lines);
+        Assert.Equal(3, parsed.Vertices.Count);
+        Assert.Equal(
+            [
+                new WireframeEdge(0, 1),
+                new WireframeEdge(1, 2),
+                new WireframeEdge(0, 1),
+                new WireframeEdge(1, 2),
+                new WireframeEdge(2, 0)
+            ],
+            parsed.Edges);
+    }
+
+    [Theory]
+    [InlineData("l -4 -1", "-4")]
+    [InlineData("f -1 -2 -5/1/1", "-5/1/1")]
+    public void WireframeObjCodec_Parse_RejectsOutOfRangeNegativeRelativeIndices(string recordLine, string offendingToken)
+    {
+        string[] lines =
+        [
+            "v 0 0 0",
+            "v 1 0 0",
+            "v 0 1 0",
+            recordLine
+        ];
+
+        var ex = Assert.Throws<InvalidDataException>(() => WireframeObjCodec.Parse(lines));
+        Assert.Contains(offendingToken, ex.Message);
+        Assert.Contains("3", ex.Message);
+    }
+
+    [Fact]
+    public void WireframeObjCodec_Parse_RejectsIndicesExceedingUShortMaxValue()
+    {
+        int vertexCount = ushort.MaxValue + 2; // 65537 vertices: valid 0-based ushort indices are 0..65535 (1-based 1..65536)
+        string[] vertexLines = Enumerable.Repeat("v 0 0 0", vertexCount).ToArray();
+
+        // Exact ushort.MaxValue boundary (1-based 65536 -> 0-based 65535) succeeds
+        WireframeObjData validBoundary = WireframeObjCodec.Parse(vertexLines.Append("l 65535 65536"));
+        Assert.Single(validBoundary.Edges);
+        Assert.Equal(new WireframeEdge(65534, 65535), validBoundary.Edges[0]);
+
+        // Positive index resolving to 65536 (> ushort.MaxValue) fails
+        var positiveEx = Assert.Throws<InvalidDataException>(
+            () => WireframeObjCodec.Parse(vertexLines.Append("l 1 65537")));
+        Assert.Contains("65537", positiveEx.Message);
+        Assert.Contains(vertexCount.ToString(), positiveEx.Message);
+
+        // Negative relative index -1 resolves to 65536 (> ushort.MaxValue) and fails
+        var negativeEx = Assert.Throws<InvalidDataException>(
+            () => WireframeObjCodec.Parse(vertexLines.Append("l 1 -1")));
+        Assert.Contains("-1", negativeEx.Message);
+        Assert.Contains(vertexCount.ToString(), negativeEx.Message);
+    }
+
+    [Theory]
+    [InlineData("f 1 2 3", "1")]
+    [InlineData("l 1 2", "1")]
+    [InlineData("l -1 -2", "-1")]
+    public void WireframeObjCodec_Parse_RejectsFaceOrLineBeforeAnyVertex(string recordLine, string offendingToken)
+    {
+        string[] lines =
+        [
+            recordLine,
+            "v 0 0 0",
+            "v 1 0 0",
+            "v 0 1 0"
+        ];
+
+        var ex = Assert.Throws<InvalidDataException>(() => WireframeObjCodec.Parse(lines));
+        Assert.Contains(offendingToken, ex.Message);
+        Assert.Contains("0", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("l /1/1 1", "/1/1")]
+    [InlineData("f abc 1 2", "abc")]
+    public void WireframeObjCodec_Parse_RejectsMalformedVertexIndexTokens(string recordLine, string offendingToken)
+    {
+        string[] lines =
+        [
+            "v 0 0 0",
+            "v 1 0 0",
+            recordLine
+        ];
+
+        var ex = Assert.Throws<InvalidDataException>(() => WireframeObjCodec.Parse(lines));
+        Assert.Contains(offendingToken, ex.Message);
+        Assert.Contains("2", ex.Message);
     }
 
     #endregion
@@ -548,6 +690,136 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         Assert.False(AssetEditorActionCoordinator.ApplyHostBakeScale(nonEntityHost, HeadlessArchiveHost.Instance));
         Assert.False(AssetEditorActionCoordinator.ApplyHostBakeRotation(null));
         Assert.False(AssetEditorActionCoordinator.ApplyHostBakeScale(null));
+    }
+
+    #endregion
+
+    #region Editor Handler Guards
+
+    [Fact]
+    public void InternalEditor_TryRunConfirmedAction_EnforcesLifecycleGuardsAndCatchesExceptions()
+    {
+        // 1. Blocked before confirmation when closed, disposed, or busy
+        bool confirmCalled = false;
+        bool applyCalled = false;
+        Assert.False(InternalEditor.TryRunConfirmedAction(
+            canStart: () => false,
+            confirm: () => { confirmCalled = true; return true; },
+            canApplyAfterConfirm: () => true,
+            apply: () => applyCalled = true));
+        Assert.False(confirmCalled);
+        Assert.False(applyCalled);
+
+        // 2. Cancelled confirmation aborts without checking post-dialog state or mutating
+        bool postCheckCalled = false;
+        Assert.False(InternalEditor.TryRunConfirmedAction(
+            canStart: () => true,
+            confirm: () => false,
+            canApplyAfterConfirm: () => { postCheckCalled = true; return true; },
+            apply: () => applyCalled = true));
+        Assert.False(postCheckCalled);
+        Assert.False(applyCalled);
+
+        // 3. Closing/disposing the editor while confirmation dialog is open aborts mutation cleanly
+        bool editorClosedDuringDialog = false;
+        Assert.False(InternalEditor.TryRunConfirmedAction(
+            canStart: () => !editorClosedDuringDialog,
+            confirm: () =>
+            {
+                editorClosedDuringDialog = true;
+                return true;
+            },
+            canApplyAfterConfirm: () => !editorClosedDuringDialog,
+            apply: () => applyCalled = true));
+        Assert.False(applyCalled);
+
+        // 4. Runtime exception in apply is caught and forwarded to onError
+        Exception capturedError = null;
+        Assert.False(InternalEditor.TryRunConfirmedAction(
+            canStart: () => true,
+            confirm: () => true,
+            canApplyAfterConfirm: () => true,
+            apply: () => throw new InvalidOperationException("Bake failed"),
+            onError: ex => capturedError = ex));
+        var invalidOp = Assert.IsType<InvalidOperationException>(capturedError);
+        Assert.Equal("Bake failed", invalidOp.Message);
+
+        // 5. Active before and after confirmation executes apply and returns true
+        int applyCount = 0;
+        Assert.True(InternalEditor.TryRunConfirmedAction(
+            canStart: () => true,
+            confirm: () => true,
+            canApplyAfterConfirm: () => true,
+            apply: () => applyCount++,
+            onError: _ => Assert.Fail("onError should not be called on success")));
+        Assert.Equal(1, applyCount);
+    }
+
+    [Fact]
+    public void InternalEditor_TryOpenWikiUrl_GuardsInvalidInputsAndCatchesLaunchExceptions()
+    {
+        Assert.False(InternalEditor.TryOpenWikiUrl(null, _ => { }));
+        Assert.False(InternalEditor.TryOpenWikiUrl("   ", _ => { }));
+        Assert.False(InternalEditor.TryOpenWikiUrl("https://example.invalid/wiki/SIMP", null));
+
+        Exception captured = null;
+        Assert.False(InternalEditor.TryOpenWikiUrl(
+            "https://example.invalid/wiki/SIMP",
+            _ => throw new Win32Exception("No URL handler registered"),
+            ex => captured = ex));
+        Assert.IsType<Win32Exception>(captured);
+
+        ProcessStartInfo capturedStartInfo = null;
+        Assert.True(InternalEditor.TryOpenWikiUrl(
+            "https://example.invalid/wiki/SIMP",
+            info => capturedStartInfo = info,
+            _ => Assert.Fail("onError should not be called on success")));
+        Assert.NotNull(capturedStartInfo);
+        Assert.Equal("https://example.invalid/wiki/SIMP", capturedStartInfo.FileName);
+        Assert.True(capturedStartInfo.UseShellExecute);
+    }
+
+    [Fact]
+    public void InternalAssetEditor_HandlerGuardHelpers_RejectNullDependenciesAndAllowValidOperations()
+    {
+        var camHost = AssetHost.FromEvilHop(new StaticCameraAsset { Id = new AssetId(0x84000001u), Name = "GUARD_CAM" }, GameVersion.BFBB, Platform.GameCube);
+        Assert.False(InternalAssetEditor.TryApplyCameraViewPosition(camHost, null));
+        Assert.False(InternalAssetEditor.TryApplyCameraViewPosition(null, null));
+        Assert.False(InternalAssetEditor.TryApplyCameraViewDirection(camHost, null));
+        Assert.False(InternalAssetEditor.TryApplyCameraViewDirection(null, null));
+
+        var legacyGrup = new AssetGRUP("GUARD_GRUP") { Items = [0x11110001u] };
+        var grupHost = AssetHost.FromLegacy(legacyGrup, Platform.GameCube);
+        Assert.False(InternalAssetEditor.TrySelectHostItems(grupHost, null));
+        Assert.False(InternalAssetEditor.TrySelectHostItems(null, (_, _) => { }));
+
+        List<uint> selectedIds = null;
+        bool? clearIfEmpty = null;
+        Assert.True(InternalAssetEditor.TrySelectHostItems(grupHost, (ids, clear) =>
+        {
+            selectedIds = ids;
+            clearIfEmpty = clear;
+        }));
+        Assert.Equal([0x11110001u], selectedIds);
+        Assert.False(clearIfEmpty);
+
+        Assert.False(InternalAssetEditor.TryAddSelectedItemsToHost(grupHost, null));
+        Assert.False(InternalAssetEditor.TryAddSelectedItemsToHost(null, [0x22220002u]));
+        Assert.True(InternalAssetEditor.TryAddSelectedItemsToHost(grupHost, [0x22220002u]));
+        Assert.Contains(0x22220002u, legacyGrup.Items.Select(i => (uint)i));
+
+        var legacyFog = new AssetFOG("GUARD_FOG");
+        var fogHost = AssetHost.FromLegacy(legacyFog, Platform.GameCube);
+        Assert.False(InternalAssetEditor.TryPreviewFog(fogHost, legacyFog, null));
+
+        var scriptHost = AssetHost.FromEvilHop(new ScriptAsset { Id = new AssetId(0x84000002u), Name = "GUARD_SCRP" }, GameVersion.BFBB, Platform.GameCube);
+        Assert.False(InternalAssetEditor.TryConvertScriptToTimerGroup(null, null, null, null));
+        Assert.False(InternalAssetEditor.TryConvertScriptToTimerGroup(scriptHost, null, () => new NoOpDisposable(), _ => { }));
+    }
+
+    private sealed class NoOpDisposable : IDisposable
+    {
+        public void Dispose() { }
     }
 
     #endregion

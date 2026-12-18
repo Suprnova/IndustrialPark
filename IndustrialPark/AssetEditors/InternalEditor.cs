@@ -360,8 +360,59 @@ public abstract class InternalEditor : OwnerFocusForm
         return null;
     }
 
+    internal static bool TryRunConfirmedAction(
+        Func<bool> canStart,
+        Func<bool> confirm,
+        Func<bool> canApplyAfterConfirm,
+        Action apply,
+        Action<Exception> onError = null)
+    {
+        if (canStart?.Invoke() != true)
+            return false;
+
+        if (confirm?.Invoke() != true)
+            return false;
+
+        if (canApplyAfterConfirm?.Invoke() != true)
+            return false;
+
+        try
+        {
+            apply?.Invoke();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            onError?.Invoke(ex);
+            return false;
+        }
+    }
+
+    internal static bool TryOpenWikiUrl(
+        string url,
+        Action<System.Diagnostics.ProcessStartInfo> startProcess,
+        Action<Exception> onError = null)
+    {
+        if (string.IsNullOrWhiteSpace(url) || startProcess == null)
+            return false;
+
+        try
+        {
+            startProcess(new System.Diagnostics.ProcessStartInfo() { FileName = url, UseShellExecute = true });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            onError?.Invoke(ex);
+            return false;
+        }
+    }
+
     public void OpenWikiPage()
     {
+        if (assetHost == null)
+            return;
+
         // todo: add more options of wiki pages
         var code = assetHost.AssetType.GetCode();
         if (assetHost.AssetType == AssetType.Dynamic)
@@ -370,7 +421,19 @@ public abstract class InternalEditor : OwnerFocusForm
             if (!string.IsNullOrEmpty(typeString))
                 code += $"/{typeString}";
         }
-        using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo() { FileName = AboutBox.WikiLink + code, UseShellExecute = true });
+
+        string url = AboutBox.WikiLink + code;
+        TryOpenWikiUrl(
+            url,
+            startInfo =>
+            {
+                using var _ = System.Diagnostics.Process.Start(startInfo);
+            },
+            ex =>
+            {
+                if (!Lifecycle.IsClosed && !IsDisposed)
+                    MessageBox.Show($"Unable to open wiki page '{url}': {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            });
     }
 
     protected void buttonFindCallers_Click(object sender, EventArgs e)
@@ -472,13 +535,25 @@ public abstract class InternalEditor : OwnerFocusForm
 
     protected void removeToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        var result = MessageBox.Show($"Are you sure you want to delete asset [{assetHost.AssetID:X8}] {assetHost.AssetName} ({AssetTypeContainer.AssetTypeToString(assetHost.AssetType)})?", "Confirm asset removal", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-        if (result == DialogResult.Yes)
-        {
-            using (archiveEditor.BeginTransactionScope())
+        TryRunConfirmedAction(
+            canStart: () => !Lifecycle.IsClosed && !IsDisposed && assetHost != null && archiveEditor != null,
+            confirm: () => MessageBox.Show(
+                $"Are you sure you want to delete asset [{assetHost.AssetID:X8}] {assetHost.AssetName} ({AssetTypeContainer.AssetTypeToString(assetHost.AssetType)})?",
+                "Confirm asset removal",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning) == DialogResult.Yes,
+            canApplyAfterConfirm: () => !Lifecycle.IsClosed && !IsDisposed && assetHost != null && archiveEditor != null,
+            apply: () =>
             {
-                archiveEditor.RemoveAssets([assetHost.AssetID]);
-            }
-        }
+                using (archiveEditor.BeginTransactionScope())
+                {
+                    archiveEditor.RemoveAssets([assetHost.AssetID]);
+                }
+            },
+            onError: ex =>
+            {
+                if (!Lifecycle.IsClosed && !IsDisposed)
+                    MessageBox.Show($"Unable to remove asset: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            });
     }
 }
