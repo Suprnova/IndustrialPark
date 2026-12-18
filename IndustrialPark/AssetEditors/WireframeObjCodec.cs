@@ -1,0 +1,132 @@
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Numerics;
+using System.Text;
+using EvilWireframeAsset = EvilHop.Assets.WireframeAsset;
+
+namespace IndustrialPark.ArchiveEditors;
+
+public readonly record struct WireframeEdge(ushort Start, ushort End);
+
+public readonly record struct WireframeObjData(
+    IReadOnlyList<Vector3> Vertices,
+    IReadOnlyList<WireframeEdge> Edges);
+
+public static class WireframeObjCodec
+{
+    public static string Serialize(IReadOnlyList<Vector3> vertices, IReadOnlyList<WireframeEdge> edges)
+    {
+        ArgumentNullException.ThrowIfNull(vertices);
+        ArgumentNullException.ThrowIfNull(edges);
+
+        var sb = new StringBuilder();
+        sb.AppendLine("# Created by Industrial Park");
+        sb.AppendLine();
+        foreach (var v in vertices)
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"v {v.X} {v.Y} {v.Z}"));
+        sb.AppendLine();
+        sb.AppendLine("o wireframe_01");
+        foreach (var e in edges)
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"l {e.Start + 1} {e.End + 1}"));
+
+        return sb.ToString();
+    }
+
+    public static WireframeObjData Parse(IEnumerable<string> lines)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+
+        var vertices = new List<Vector3>();
+        var edges = new List<WireframeEdge>();
+
+        foreach (string rawLine in lines)
+        {
+            if (string.IsNullOrWhiteSpace(rawLine))
+                continue;
+
+            string[] tokens = rawLine.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length == 0)
+                continue;
+
+            string keyword = tokens[0];
+            if (keyword == "v" && tokens.Length >= 4)
+            {
+                float x = float.Parse(tokens[1], CultureInfo.InvariantCulture);
+                float y = float.Parse(tokens[2], CultureInfo.InvariantCulture);
+                float z = float.Parse(tokens[3], CultureInfo.InvariantCulture);
+                vertices.Add(new Vector3(x, y, z));
+            }
+            else if (keyword == "f" && tokens.Length >= 3)
+            {
+                int vertexCount = tokens.Length - 1;
+                for (int i = 1; i < tokens.Length - 1; i++)
+                    edges.Add(new WireframeEdge(ParseVertexIndex(tokens[i]), ParseVertexIndex(tokens[i + 1])));
+
+                if (vertexCount >= 3)
+                    edges.Add(new WireframeEdge(ParseVertexIndex(tokens[^1]), ParseVertexIndex(tokens[1])));
+            }
+            else if (keyword == "l" && tokens.Length >= 3)
+            {
+                for (int i = 1; i < tokens.Length - 1; i++)
+                    edges.Add(new WireframeEdge(ParseVertexIndex(tokens[i]), ParseVertexIndex(tokens[i + 1])));
+            }
+        }
+
+        return new WireframeObjData(vertices, edges);
+    }
+
+    public static void ExportToFile(AssetHost host, string filePath)
+    {
+        if (host?.LegacyAsset is AssetWIRE legacyWire)
+        {
+            legacyWire.ToObj(filePath);
+            return;
+        }
+
+        if (host?.EvilHopAsset is not EvilWireframeAsset evilWire)
+            return;
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+
+        var edges = new WireframeEdge[evilWire.Lines.Count];
+        for (int i = 0; i < evilWire.Lines.Count; i++)
+            edges[i] = new WireframeEdge(evilWire.Lines[i].Start, evilWire.Lines[i].End);
+
+        File.WriteAllText(filePath, Serialize(evilWire.Vertices, edges));
+    }
+
+    public static void ImportFromFile(AssetHost host, string filePath)
+    {
+        if (host?.LegacyAsset is AssetWIRE legacyWire)
+        {
+            legacyWire.FromObj(filePath);
+            return;
+        }
+
+        if (host?.EvilHopAsset is not EvilWireframeAsset evilWire)
+            return;
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+
+        WireframeObjData parsed = Parse(File.ReadLines(filePath));
+
+        evilWire.Vertices.Clear();
+        foreach (var vertex in parsed.Vertices)
+            evilWire.Vertices.Add(vertex);
+
+        evilWire.Lines.Clear();
+        foreach (var edge in parsed.Edges)
+            evilWire.Lines.Add(new EvilWireframeAsset.Line(edge.Start, edge.End));
+    }
+
+    private static ushort ParseVertexIndex(string token)
+    {
+        int slashIndex = token.IndexOf('/');
+        ReadOnlySpan<char> indexSpan = slashIndex >= 0 ? token.AsSpan(0, slashIndex) : token.AsSpan();
+        return (ushort)(ushort.Parse(indexSpan, CultureInfo.InvariantCulture) - 1);
+    }
+}
