@@ -98,25 +98,17 @@ namespace IndustrialPark.ArchiveEditors
 
         public override void RefreshPropertyGrid()
         {
-            if (IsDisposed || Disposing)
-                return;
-
-            if (InvokeRequired)
+            MarshalToUiThread(() =>
             {
-                if (!IsHandleCreated)
-                    return;
-                Invoke(RefreshPropertyGrid);
-                return;
-            }
+                if (!suppressTextChanged)
+                {
+                    string targetText = GetText();
+                    if (richTextBoxAssetText.Text != targetText)
+                        SetTextBoxValue(targetText);
+                }
 
-            if (!suppressTextChanged)
-            {
-                string targetText = GetText();
-                if (richTextBoxAssetText.Text != targetText)
-                    SetTextBoxValue(targetText);
-            }
-
-            richTextBoxAssetText.Refresh();
+                richTextBoxAssetText.Refresh();
+            });
         }
 
         protected override void OnAssetReplaced()

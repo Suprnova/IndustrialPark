@@ -1,4 +1,4 @@
-﻿namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.ArchiveEditors
 {
     partial class InternalTextureEditor
     {
@@ -217,7 +217,6 @@
             ShowIcon = false;
             StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;
             Text = "Asset Data Editor";
-            FormClosing += InternalTextureEditor_FormClosing;
             tableLayoutPanel1.ResumeLayout(false);
             tableLayoutPanel1.PerformLayout();
             ((System.ComponentModel.ISupportInitialize)pictureBox1).EndInit();

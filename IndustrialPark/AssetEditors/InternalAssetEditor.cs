@@ -25,7 +25,8 @@ public partial class InternalAssetEditor : InternalEditor
     public InternalAssetEditor(AssetHost assetHost, ArchiveEditor archive) : base(assetHost, archive)
     {
         InitializeComponent();
-        progressCoordinator = WinFormsAsyncProgress.CreateCoordinator(this, operationRunner);
+        progressCoordinator = Lifecycle.Track(WinFormsAsyncProgress.CreateCoordinator(this, operationRunner));
+        Lifecycle.Track(operationRunner);
 
         SetAsset(assetHost);
 
@@ -67,18 +68,6 @@ public partial class InternalAssetEditor : InternalEditor
         SelectFirstProperty(propertyGridAsset.SelectedGridItem);
     }
 
-    protected override void OnFormClosing(FormClosingEventArgs e)
-    {
-        base.OnFormClosing(e);
-        if (!e.Cancel)
-        {
-            progressCoordinator.Cancel();
-            progressCoordinator.Dispose();
-            operationRunner.Cancel();
-            operationRunner.Dispose();
-        }
-    }
-
     protected override void OnAssetReplaced()
     {
         object editableTarget = (object)assetHost.EvilHopAsset ?? asset;
@@ -90,13 +79,11 @@ public partial class InternalAssetEditor : InternalEditor
 
     public override void RefreshPropertyGrid()
     {
-        if (IsDisposed || Disposing || !IsHandleCreated)
-            return;
-
-        if (InvokeRequired)
-            Invoke(propertyGridAsset.Refresh);
-        else
-            propertyGridAsset.Refresh();
+        MarshalToUiThread(() =>
+        {
+            if (IsHandleCreated && propertyGridAsset != null && !propertyGridAsset.IsDisposed && !propertyGridAsset.Disposing)
+                propertyGridAsset.Refresh();
+        });
     }
 
     private void propertyGridAsset_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
@@ -156,17 +143,20 @@ public partial class InternalAssetEditor : InternalEditor
             var platform = archiveEditor.archive.Platform;
             var jsps = archiveEditor.archive.Assets.OfType<AssetJSP>().Where(a => currentAsset.JSP_AssetIDs.Contains(a.assetID)).ToList();
 
-            await progressCoordinator.RunAsync(
+            await progressCoordinator.RunAsync<JspInfoBuildResult>(
                 "Generating JSPInfo",
                 (_, ct) =>
                 {
                     ct.ThrowIfCancellationRequested();
-                    JSPService.GenerateJSPInfo(game, platform, currentAsset, jsps);
-                    return Task.CompletedTask;
+                    return Task.FromResult(JSPService.BuildJSPInfoData(game, platform, jsps));
                 },
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate("Generating JSPInfo..."),
-                onSuccess: () => currentAsset.InvokePropertyChanged(true),
+                onSuccess: built =>
+                {
+                    built?.ApplyTo(currentAsset);
+                    currentAsset.InvokePropertyChanged(true);
+                },
                 onError: ex => MessageBox.Show($"Unable to generate JSPInfo: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         });
     }
@@ -260,6 +250,15 @@ public partial class InternalAssetEditor : InternalEditor
         }, true);
     }
 
+    internal static ParsedWireframeObj ParseWireframeObj(string filePath) =>
+        WireframeObjCodec.ParseFromFile(filePath);
+
+    internal static void ApplyParsedWireframe(AssetHost host, ParsedWireframeObj parsed) =>
+        WireframeObjCodec.ApplyParsed(host, parsed);
+
+    internal static void ImportWireframeFromObj(AssetHost host, string filePath) =>
+        WireframeObjCodec.ImportFromFile(host, filePath);
+
     private void SetupForWire()
     {
         AddRow();
@@ -280,18 +279,18 @@ public partial class InternalAssetEditor : InternalEditor
             var currentHost = assetHost;
             string filePath = openFile.FileName;
 
-            await progressCoordinator.RunAsync(
+            await progressCoordinator.RunAsync<ParsedWireframeObj>(
                 "Importing Wireframe OBJ",
                 (_, ct) =>
                 {
                     ct.ThrowIfCancellationRequested();
-                    WireframeObjCodec.ImportFromFile(currentHost, filePath);
-                    return Task.CompletedTask;
+                    return Task.FromResult(ParseWireframeObj(filePath));
                 },
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate($"Importing {Path.GetFileName(filePath)}..."),
-                onSuccess: () =>
+                onSuccess: parsed =>
                 {
+                    ApplyParsedWireframe(currentHost, parsed);
                     if (currentHost.LegacyAsset != null)
                         currentHost.LegacyAsset.InvokePropertyChanged(true);
                     else

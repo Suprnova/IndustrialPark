@@ -1,4 +1,4 @@
-﻿namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.ArchiveEditors
 {
     partial class InternalSoundEditor
     {
@@ -396,7 +396,6 @@
             this.ShowIcon = false;
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;
             this.Text = "Asset Data Editor";
-            this.FormClosing += new System.Windows.Forms.FormClosingEventHandler(this.InternalAssetEditor_FormClosing);
             this.groupBoxImport.ResumeLayout(false);
             this.groupBoxImport.PerformLayout();
             this.groupBox1.ResumeLayout(false);

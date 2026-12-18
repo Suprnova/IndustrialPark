@@ -27,6 +27,7 @@ public partial class MainForm : Form, IViewportHost
     private readonly System.Windows.Forms.Timer statusBarTimer;
     private readonly System.Windows.Forms.Timer renderWakeupTimer;
     private readonly CancellationTokenSource formClosingCts = new();
+    private bool formClosingCtsDisposed;
     private readonly ArchiveIoCoordinator ioCoordinator;
     private readonly SettingsAndProjectCoordinator settingsAndProjectCoordinator = new();
     private StatusBarSnapshot? lastStatusBarSnapshot;
@@ -42,6 +43,7 @@ public partial class MainForm : Form, IViewportHost
     private Action undoBoxChangedHandler;
     private ScrollableMessageBox loggerBox;
     private Logger.OutputHandler loggerOutputHandler;
+    private ScrollableMessageBox soakResultsBox;
     private string currentProjectPath;
     private int lastProjectStatusLabelWidth = -1;
     public SharpRenderer renderer { get; }
@@ -57,7 +59,7 @@ public partial class MainForm : Form, IViewportHost
     void IViewportHost.RenderOverlays(SharpRenderer activeRenderer)
     {
         gizmoManager.RenderGizmos(activeRenderer);
-        markerConnector.Draw(activeRenderer);
+        markerConnector?.Draw(activeRenderer);
     }
 
     private readonly record struct StatusBarSnapshot(
@@ -206,7 +208,8 @@ public partial class MainForm : Form, IViewportHost
         StopRenderer();
         ioCoordinator.Cancel();
         ioCoordinator.Dispose();
-        formClosingCts.Cancel();
+        if (!formClosingCtsDisposed)
+            formClosingCts.Cancel();
         statusBarTimer?.Stop();
 
         TextureIOHelper.closeConverter();
@@ -266,6 +269,26 @@ public partial class MainForm : Form, IViewportHost
             if (!loggerBox.IsDisposed)
                 loggerBox.Dispose();
             loggerBox = null;
+        }
+
+        if (soakResultsBox != null)
+        {
+            if (!soakResultsBox.IsDisposed)
+                soakResultsBox.Dispose();
+            soakResultsBox = null;
+        }
+
+        if (markerConnector != null)
+        {
+            if (!markerConnector.IsDisposed)
+                markerConnector.Dispose();
+            markerConnector = null;
+        }
+
+        if (formClosingCts != null && !formClosingCtsDisposed)
+        {
+            formClosingCtsDisposed = true;
+            formClosingCts.Dispose();
         }
     }
 
@@ -438,35 +461,8 @@ public partial class MainForm : Form, IViewportHost
             SaveProject(saveFile.FileName);
     }
 
-    internal static void MarshalToUiThread(Control control, Action action)
-    {
-        if (control == null || action == null || control.IsDisposed || control.Disposing)
-            return;
-
-        if (control.InvokeRequired)
-        {
-            if (!control.IsHandleCreated)
-                return;
-
-            try
-            {
-                control.BeginInvoke(() =>
-                {
-                    if (!control.IsDisposed && !control.Disposing)
-                        action();
-                });
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-            catch (InvalidOperationException)
-            {
-            }
-            return;
-        }
-
-        action();
-    }
+    internal static void MarshalToUiThread(Control control, Action action) =>
+        UiThreadMarshaler.Post(control, action);
 
     private void SetupLogger()
     {

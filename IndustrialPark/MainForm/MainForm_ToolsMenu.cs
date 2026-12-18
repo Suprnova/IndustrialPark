@@ -352,8 +352,8 @@ public partial class MainForm
             }
         });
 
-        Func<GameVersion?> selectGame = () => (GameVersion?)Invoke(ChooseGame.GetGame);
-        Func<Platform?> selectPlatform = () => (Platform?)Invoke(ChoosePlatformDialog.GetPlatform);
+        Func<GameVersion?> selectGame = () => UiThreadMarshaler.InvokeOrDefault(this, ChooseGame.GetGame, formClosingCts.Token);
+        Func<Platform?> selectPlatform = () => UiThreadMarshaler.InvokeOrDefault(this, ChoosePlatformDialog.GetPlatform, formClosingCts.Token);
 
         try
         {
@@ -361,7 +361,12 @@ public partial class MainForm
             if (!progressBar.IsDisposed)
                 progressBar.Close();
             if (!IsDisposed && !Disposing && !formClosingCts.IsCancellationRequested)
-                new ScrollableMessageBox("Soak Results", result).Show(this);
+            {
+                if (soakResultsBox != null && !soakResultsBox.IsDisposed)
+                    soakResultsBox.Dispose();
+                soakResultsBox = new ScrollableMessageBox("Soak Results", result);
+                soakResultsBox.Show(this);
+            }
         }
         catch (OperationCanceledException)
         {

@@ -1,5 +1,6 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Async;
 using IndustrialPark.Gizmos;
 using System;
 using System.Collections.Generic;
@@ -82,28 +83,11 @@ public partial class ArchiveEditor
         Program.ArchiveManager.NotifyAssetReferencesChanged();
     }
 
-    private void RunOnUiThreadIfNeeded(Action action)
-    {
-        if (IsDisposed)
-            return;
+    private void RunOnUiThreadIfNeeded(Action action) =>
+        UiThreadMarshaler.Post(this, action);
 
-        if (InvokeRequired)
-        {
-            if (IsHandleCreated)
-                BeginInvoke(action);
-            return;
-        }
-
-        action();
-    }
-
-    private T InvokeOnUiThread<T>(Func<T> func)
-    {
-        if (!InvokeRequired)
-            return func();
-
-        return (T)Invoke(func);
-    }
+    private T InvokeOnUiThread<T>(Func<T> func) =>
+        UiThreadMarshaler.InvokeOrDefault(this, func);
 
     internal void NotifyArchiveStateChanged(ArchiveRefreshKind refreshKind = ArchiveRefreshKind.Menus, uint? assetID = null, bool? added = null, string assetName = null)
     {
@@ -121,15 +105,11 @@ public partial class ArchiveEditor
 
     private void HandleArchiveStateChanged(ArchiveRefreshKind refreshKind)
     {
-        if (InvokeRequired)
+        UiThreadMarshaler.Post(this, () =>
         {
-            if (!IsDisposed)
-                BeginInvoke(() => HandleArchiveStateChanged(refreshKind));
-            return;
-        }
-
-        UnsavedChanges = true;
-        refreshCoordinator.RequestRefresh(refreshKind);
+            UnsavedChanges = true;
+            refreshCoordinator.RequestRefresh(refreshKind);
+        });
     }
 
     private void RefreshArchiveView(ArchiveRefreshBatch batch)

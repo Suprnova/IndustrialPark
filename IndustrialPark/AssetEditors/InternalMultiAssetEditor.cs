@@ -1,5 +1,6 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Async;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -156,12 +157,10 @@ public partial class InternalMultiAssetEditor : OwnerFocusForm
 
     public void RefreshPropertyGrid()
     {
-        if (IsDisposed || Disposing || !IsHandleCreated)
-            return;
-
-        if (InvokeRequired)
-            Invoke(propertyGridAsset.Refresh);
-        else
-            propertyGridAsset.Refresh();
+        UiThreadMarshaler.Post(this, () =>
+        {
+            if (IsHandleCreated && propertyGridAsset != null && !propertyGridAsset.IsDisposed && !propertyGridAsset.Disposing)
+                propertyGridAsset.Refresh();
+        });
     }
 }

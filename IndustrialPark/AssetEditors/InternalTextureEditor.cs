@@ -126,7 +126,18 @@ namespace IndustrialPark.ArchiveEditors
         public InternalTextureEditor(AssetRWTX asset, ArchiveEditor archive) : base(asset, archive)
         {
             InitializeComponent();
-            importCoordinator = WinFormsAsyncProgress.CreateCoordinator(this, importRunner);
+            importCoordinator = Lifecycle.Track(WinFormsAsyncProgress.CreateCoordinator(this, importRunner));
+            Lifecycle.Track(previewRunner);
+            Lifecycle.Track(importRunner);
+            Lifecycle.OnConfirmedClose(() =>
+            {
+                previewRefreshPending = false;
+                pictureBox1.Image = null;
+                b?.Dispose();
+                b = null;
+                lastDecodedFingerprint = null;
+                lastDecodedQuickKey = null;
+            });
 
             propertyGridAsset.SelectedObject = DynamicTypeDescriptor.Create(asset);
 
@@ -135,20 +146,20 @@ namespace IndustrialPark.ArchiveEditors
 
         public override void RefreshPropertyGrid()
         {
-            if (IsDisposed || Disposing)
-                return;
-
-            propertyGridAsset.Refresh();
-
-            var native = asset.Native;
-            TexturePreviewQuickKey currentQuickKey = CapturePreviewQuickKey(native);
-            if (!previewRunner.IsRunning &&
-                !ShouldSchedulePreviewRefresh(b != null, lastDecodedFingerprint, lastDecodedQuickKey, currentQuickKey, previewDirty))
+            MarshalToUiThread(() =>
             {
-                return;
-            }
+                propertyGridAsset.Refresh();
 
-            StartPreviewDecodeAsync(native, currentQuickKey);
+                var native = asset.Native;
+                TexturePreviewQuickKey currentQuickKey = CapturePreviewQuickKey(native);
+                if (!previewRunner.IsRunning &&
+                    !ShouldSchedulePreviewRefresh(b != null, lastDecodedFingerprint, lastDecodedQuickKey, currentQuickKey, previewDirty))
+                {
+                    return;
+                }
+
+                StartPreviewDecodeAsync(native, currentQuickKey);
+            });
         }
 
         private async void StartPreviewDecodeAsync(TextureNative_0015 native, TexturePreviewQuickKey quickKey)
@@ -212,108 +223,59 @@ namespace IndustrialPark.ArchiveEditors
 
         private void ApplyUnchangedPreviewMetadata(int requestVersion, byte[] fingerprint, TexturePreviewQuickKey quickKey)
         {
-            if (IsDisposed || Disposing)
-                return;
-
-            if (InvokeRequired)
+            MarshalToUiThread(() =>
             {
-                if (!IsHandleCreated)
+                if (requestVersion != previewRequestVersion)
                     return;
 
-                try
-                {
-                    BeginInvoke(new Action(() => ApplyUnchangedPreviewMetadata(requestVersion, fingerprint, quickKey)));
-                }
-                catch
-                {
-                }
-                return;
-            }
-
-            if (requestVersion != previewRequestVersion)
-                return;
-
-            lastDecodedFingerprint = fingerprint;
-            lastDecodedQuickKey = quickKey;
-            previewDirty = false;
+                lastDecodedFingerprint = fingerprint;
+                lastDecodedQuickKey = quickKey;
+                previewDirty = false;
+            });
         }
 
         private void ApplyDecodedPreview(Bitmap bitmap, int requestVersion, byte[] fingerprint, TexturePreviewQuickKey quickKey)
         {
-            if (IsDisposed || Disposing)
+            bool posted = UiThreadMarshaler.Post(this, () =>
             {
-                bitmap?.Dispose();
-                return;
-            }
-
-            if (InvokeRequired)
-            {
-                if (!IsHandleCreated)
+                if (requestVersion != previewRequestVersion)
                 {
                     bitmap?.Dispose();
                     return;
                 }
 
-                try
-                {
-                    BeginInvoke(new Action(() => ApplyDecodedPreview(bitmap, requestVersion, fingerprint, quickKey)));
-                }
-                catch
-                {
-                    bitmap?.Dispose();
-                }
-                return;
-            }
+                pictureBox1.Image = bitmap;
+                b?.Dispose();
+                b = bitmap;
+                lastDecodedFingerprint = fingerprint;
+                lastDecodedQuickKey = quickKey;
+                previewDirty = false;
 
-            if (requestVersion != previewRequestVersion)
-            {
+                if (b != null)
+                {
+                    tableLayoutPanel1.RowStyles[1].SizeType = SizeType.Absolute;
+                    tableLayoutPanel1.RowStyles[1].Height = b.Height + 16;
+                }
+            });
+
+            if (!posted)
                 bitmap?.Dispose();
-                return;
-            }
-
-            pictureBox1.Image = bitmap;
-            b?.Dispose();
-            b = bitmap;
-            lastDecodedFingerprint = fingerprint;
-            lastDecodedQuickKey = quickKey;
-            previewDirty = false;
-
-            if (b != null)
-            {
-                tableLayoutPanel1.RowStyles[1].SizeType = SizeType.Absolute;
-                tableLayoutPanel1.RowStyles[1].Height = b.Height + 16;
-            }
         }
 
         private void ClearDecodedPreview(int requestVersion)
         {
-            if (IsDisposed || Disposing)
-                return;
-
-            if (InvokeRequired)
+            MarshalToUiThread(() =>
             {
-                if (!IsHandleCreated)
+                if (requestVersion != previewRequestVersion)
                     return;
 
-                try
-                {
-                    BeginInvoke(new Action(() => ClearDecodedPreview(requestVersion)));
-                }
-                catch
-                {
-                }
-                return;
-            }
-
-            if (requestVersion != previewRequestVersion)
-                return;
-
-            pictureBox1.Image = null;
-            b?.Dispose();
-            b = null;
-            lastDecodedFingerprint = null;
-            lastDecodedQuickKey = null;
-            previewDirty = true;
+                pictureBox1.Image = null;
+                b?.Dispose();
+                b = null;
+                lastDecodedFingerprint = null;
+                lastDecodedQuickKey = null;
+                previewDirty = true;
+            });
         }
 
         internal static byte[] ComputeTexturePixelFingerprint(TextureNative_0015 native)
@@ -387,23 +349,6 @@ namespace IndustrialPark.ArchiveEditors
             lastDecodedQuickKey = null;
             previewDirty = true;
             propertyGridAsset.SelectedObject = DynamicTypeDescriptor.Create(asset);
-        }
-
-        private void InternalTextureEditor_FormClosing(object sender, FormClosingEventArgs e)
-        {
-            previewRefreshPending = false;
-            previewRunner.Cancel();
-            previewRunner.Dispose();
-            importCoordinator.Cancel();
-            importCoordinator.Dispose();
-            importRunner.Cancel();
-            importRunner.Dispose();
-
-            pictureBox1.Image = null;
-            b?.Dispose();
-            b = null;
-            lastDecodedFingerprint = null;
-            lastDecodedQuickKey = null;
         }
 
         private new AssetRWTX asset => (AssetRWTX)base.asset;

@@ -128,13 +128,18 @@ public partial class MainForm
                 }
                 else
                 {
+                    item.Dispose();
                     MessageBox.Show("File does not exist", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             };
             recentArchivesToolStripMenuItem.DropDownItems.Add(item);
         }
         while (recentArchivesToolStripMenuItem.DropDownItems.Count > MainFormWorkspaceCoordinator.MaxRecentArchives)
+        {
+            var evicted = recentArchivesToolStripMenuItem.DropDownItems[0];
             recentArchivesToolStripMenuItem.DropDownItems.RemoveAt(0);
+            evicted.Dispose();
+        }
     }
 
     public void CloseArchiveEditor(ArchiveEditor sender)
