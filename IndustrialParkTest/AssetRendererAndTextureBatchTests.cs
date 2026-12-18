@@ -984,18 +984,15 @@ public class AssetRendererAndTextureBatchTests
         object pickAdaptersLock = typeof(AssetRenderer)
             .GetField("pickAdapters", BindingFlags.Instance | BindingFlags.NonPublic)!
             .GetValue(renderer)!;
-        object renderableAssetsLock = typeof(AssetRenderer)
-            .GetField("renderableAssets", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(renderer)!;
+        Assert.Null(typeof(AssetRenderer).GetField("renderableAssets", BindingFlags.Instance | BindingFlags.NonPublic));
+        Assert.Null(typeof(AssetRenderer).GetField("renderableAssetsDirty", BindingFlags.Instance | BindingFlags.NonPublic));
 
         bool heldRenderAdaptersLock = true;
         bool heldPickAdaptersLock = true;
-        bool heldRenderableAssetsLock = true;
         adapter.OnReleaseGpuResources = () =>
         {
             heldRenderAdaptersLock = Monitor.IsEntered(renderAdaptersLock);
             heldPickAdaptersLock = Monitor.IsEntered(pickAdaptersLock);
-            heldRenderableAssetsLock = Monitor.IsEntered(renderableAssetsLock);
         };
 
         renderer.AddRenderAdapter(adapter);
@@ -1007,9 +1004,137 @@ public class AssetRendererAndTextureBatchTests
         Assert.Equal(1, adapter.ReleaseCount);
         Assert.False(heldRenderAdaptersLock);
         Assert.False(heldPickAdaptersLock);
-        Assert.False(heldRenderableAssetsLock);
         Assert.False(renderer.TryGetRenderAdapter(renderable.assetID, out _));
         Assert.Empty(renderer.GetRenderableAssetsSnapshot());
+    }
+
+    [Fact]
+    public void AssetRenderer_ReplacingAssetById_EvictsPreviousRenderableFromDerivedSnapshots()
+    {
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        const uint assetId = 0x9101u;
+
+        // 1. Replace via AddToRenderableAssets
+        var first = new FakeRenderableAsset { assetID = assetId };
+        var second = new FakeRenderableAsset { assetID = assetId };
+
+        renderer.AddToRenderableAssets(first);
+        Assert.Same(first, Assert.Single(renderer.GetRenderableAssetsSnapshot()));
+        Assert.Same(first, Assert.Single(renderer.GetRenderableAssets()));
+
+        renderer.AddToRenderableAssets(second);
+        Assert.Same(second, Assert.Single(renderer.GetRenderableAssetsSnapshot()));
+        Assert.Same(second, Assert.Single(renderer.GetRenderableAssets()));
+
+        // 2. Replace via AddRenderAdapter
+        var third = new FakeRenderableAsset { assetID = assetId };
+        var adapter3 = new FakeGpuOwningRenderAdapter(assetId, third);
+        renderer.AddRenderAdapter(adapter3);
+        Assert.Same(third, Assert.Single(renderer.GetRenderableAssetsSnapshot()));
+        Assert.Same(third, Assert.Single(renderer.GetRenderableAssets()));
+
+        var fourth = new FakeRenderableAsset { assetID = assetId };
+        var adapter4 = new FakeGpuOwningRenderAdapter(assetId, fourth);
+        renderer.AddRenderAdapter(adapter4);
+        Assert.Equal(1, adapter3.ReleaseCount);
+        Assert.Same(fourth, Assert.Single(renderer.GetRenderableAssetsSnapshot()));
+        Assert.Same(fourth, Assert.Single(renderer.GetRenderableAssets()));
+
+        // 3. Replace with an adapter whose TargetAsset does not implement IRenderableAsset
+        var nonRenderableAdapter = new FakeGpuOwningRenderAdapter(assetId, targetAsset: new object());
+        renderer.AddRenderAdapter(nonRenderableAdapter);
+        Assert.Equal(1, adapter4.ReleaseCount);
+        Assert.Empty(renderer.GetRenderableAssetsSnapshot());
+        Assert.Empty(renderer.GetRenderableAssets());
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference ReplaceViaAddToRenderableAssetsAndReturnWeakRef(AssetRenderer renderer, uint assetId)
+    {
+        var original = new FakeClickableRenderableAsset { assetID = assetId };
+        renderer.AddToRenderableAssets(original);
+        // Populate canonical, pick, and derived snapshots before replacement.
+        Assert.Same(original, Assert.Single(renderer.GetRenderableAssetsSnapshot()));
+        Assert.Single(renderer.GetPickAdaptersSnapshot());
+
+        var weakRef = new WeakReference(original);
+        var replacement = new FakeClickableRenderableAsset { assetID = assetId };
+        renderer.AddToRenderableAssets(replacement);
+        return weakRef;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference ReplaceViaAddRenderAdapterAndReturnWeakRef(AssetRenderer renderer, uint assetId)
+    {
+        var original = new FakeRenderableAsset { assetID = assetId };
+        var originalAdapter = new FakeGpuOwningRenderAdapter(assetId, original);
+        renderer.AddRenderAdapter(originalAdapter);
+        Assert.Contains(original, renderer.GetRenderableAssetsSnapshot());
+
+        var weakRef = new WeakReference(original);
+        var replacement = new FakeRenderableAsset { assetID = assetId };
+        var replacementAdapter = new FakeGpuOwningRenderAdapter(assetId, replacement);
+        renderer.AddRenderAdapter(replacementAdapter);
+        return weakRef;
+    }
+
+    [Fact]
+    public void AssetRenderer_ReplacingAssetById_MakesReplacedRenderableEligibleForGarbageCollection()
+    {
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+
+        WeakReference weakFromDirect = ReplaceViaAddToRenderableAssetsAndReturnWeakRef(renderer, 0x9201u);
+        WeakReference weakFromAdapter = ReplaceViaAddRenderAdapterAndReturnWeakRef(renderer, 0x9202u);
+
+        for (int i = 0; i < 5 && (weakFromDirect.IsAlive || weakFromAdapter.IsAlive); i++)
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        }
+
+        Assert.False(weakFromDirect.IsAlive);
+        Assert.False(weakFromAdapter.IsAlive);
+
+        var remaining = renderer.GetRenderableAssetsSnapshot();
+        Assert.Equal(2, remaining.Length);
+        Assert.Contains(remaining, a => a.assetID == 0x9201u);
+        Assert.Contains(remaining, a => a.assetID == 0x9202u);
+        GC.KeepAlive(renderer);
+    }
+
+    [Fact]
+    public void AssetRenderer_JspSnapshotsAndSceneExport_PreserveAddFirstOrderAndUseCanonicalJspAdapters()
+    {
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var jsp1 = new AssetJSP("jsp_first", AssetType.JSP, [1, 2, 3, 4]) { assetID = 0x9301u, isSelected = true };
+        var jsp2 = new AssetJSP("jsp_second", AssetType.JSP, [5, 6, 7, 8]) { assetID = 0x9302u, isSelected = false };
+        var jsp3 = new AssetJSP("jsp_third", AssetType.JSP, [9, 10, 11, 12]) { assetID = 0x9303u, isSelected = true };
+
+        renderer.AddToRenderableAssets(jsp1);
+        renderer.AddToRenderableAssets(jsp2);
+        renderer.AddToRenderableAssets(jsp3);
+
+        // Re-adding jsp1 moves it to the front: [jsp1, jsp3, jsp2].
+        renderer.AddToRenderableAssets(jsp1);
+
+        // SceneExportService reads canonical JSP adapters without rebuilding legacy RenderableJSPsSnapshot.
+        Assert.Equal(0, renderer.RenderableJSPsSnapshotRebuilds);
+        var selected = renderer.GetSelectedJSPs().ToArray();
+        Assert.Equal([jsp1, jsp3], selected);
+
+        SceneExportSnapshot exportSnapshot = renderer.CaptureSceneExportSnapshot();
+        Assert.Equal(["jsp_first", "jsp_third", "jsp_second"], exportSnapshot.Items.Select(static i => i.AssetName).ToArray());
+        Assert.Equal(0, renderer.RenderableJSPsSnapshotRebuilds);
+        Assert.Equal(1, renderer.JspRenderAdaptersSnapshotRebuilds);
+
+        // Derived legacy JSP snapshots match canonical adapter order and reuse the canonical snapshot.
+        var adapterJsps = renderer.GetJspRenderAdaptersSnapshot().Select(static a => a.JspAsset).ToArray();
+        Assert.Equal([jsp1, jsp3, jsp2], adapterJsps);
+        Assert.Equal(adapterJsps, renderer.GetRenderableJSPsSnapshot().ToArray());
+        Assert.Equal(adapterJsps, renderer.GetRenderableJSPs());
+        Assert.Equal(1, renderer.JspRenderAdaptersSnapshotRebuilds);
+        Assert.Equal(1, renderer.RenderableJSPsSnapshotRebuilds);
     }
 
     [Fact]

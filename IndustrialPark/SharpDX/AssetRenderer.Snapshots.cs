@@ -9,109 +9,152 @@ namespace IndustrialPark;
 
 public partial class AssetRenderer
 {
+    private sealed class DerivedSnapshotCache<TSource, TValue>(TSource[] source, TValue[] values)
+    {
+        public TSource[] Source { get; } = source;
+        public TValue[] Values { get; } = values;
+    }
+
     private IAssetRenderAdapter[] GetRenderAdaptersArray()
     {
-        if (renderAdaptersDirty)
+        var snapshot = renderAdaptersSnapshot;
+        if (snapshot != null)
+            return snapshot;
+
+        lock (renderAdapters)
         {
-            lock (renderAdapters)
-            {
-                if (renderAdaptersDirty)
-                {
-                    renderAdaptersSnapshot = renderAdapters.Count == 0
-                        ? Array.Empty<IAssetRenderAdapter>()
-                        : renderAdapters.Values.ToArray();
-                    renderAdaptersDirty = false;
-                }
-            }
+            snapshot = renderAdaptersSnapshot;
+            if (snapshot != null)
+                return snapshot;
+
+            snapshot = renderAdapters.Count == 0
+                ? Array.Empty<IAssetRenderAdapter>()
+                : renderAdapters.Values.ToArray();
+            renderAdaptersSnapshot = snapshot;
+            return snapshot;
         }
-        return renderAdaptersSnapshot;
     }
 
     private IAssetPickAdapter[] GetPickAdaptersArray()
     {
-        if (pickAdaptersDirty)
+        var snapshot = pickAdaptersSnapshot;
+        if (snapshot != null)
+            return snapshot;
+
+        lock (pickAdapters)
         {
-            lock (pickAdapters)
-            {
-                if (pickAdaptersDirty)
-                {
-                    pickAdaptersSnapshot = pickAdapters.Count == 0
-                        ? Array.Empty<IAssetPickAdapter>()
-                        : pickAdapters.Values.ToArray();
-                    pickAdaptersDirty = false;
-                }
-            }
+            snapshot = pickAdaptersSnapshot;
+            if (snapshot != null)
+                return snapshot;
+
+            snapshot = pickAdapters.Count == 0
+                ? Array.Empty<IAssetPickAdapter>()
+                : pickAdapters.Values.ToArray();
+            pickAdaptersSnapshot = snapshot;
+            return snapshot;
         }
-        return pickAdaptersSnapshot;
     }
 
     private IRenderableAsset[] GetRenderableAssetsArray()
     {
-        if (renderableAssetsDirty)
+        var adapters = GetRenderAdaptersArray();
+        var cached = renderableAssetsCache;
+        if (cached != null && ReferenceEquals(cached.Source, adapters))
+            return cached.Values;
+
+        lock (renderAdapters)
         {
-            lock (renderableAssets)
+            adapters = GetRenderAdaptersArray();
+            cached = renderableAssetsCache;
+            if (cached != null && ReferenceEquals(cached.Source, adapters))
+                return cached.Values;
+
+            IRenderableAsset[] projected;
+            int count = 0;
+            for (int i = 0; i < adapters.Length; i++)
             {
-                if (renderableAssetsDirty)
+                if (adapters[i]?.TargetAsset is IRenderableAsset)
+                    count++;
+            }
+
+            if (count == 0)
+            {
+                projected = Array.Empty<IRenderableAsset>();
+            }
+            else
+            {
+                projected = new IRenderableAsset[count];
+                int index = 0;
+                for (int i = 0; i < adapters.Length; i++)
                 {
-                    renderableAssetsSnapshot = renderableAssets.Count == 0
-                        ? Array.Empty<IRenderableAsset>()
-                        : renderableAssets.ToArray();
-                    renderableAssetsDirty = false;
-                    RenderableAssetsSnapshotRebuilds++;
+                    if (adapters[i]?.TargetAsset is IRenderableAsset renderable)
+                        projected[index++] = renderable;
                 }
             }
+
+            renderableAssetsCache = new DerivedSnapshotCache<IAssetRenderAdapter, IRenderableAsset>(adapters, projected);
+            RenderableAssetsSnapshotRebuilds++;
+            return projected;
         }
-        return renderableAssetsSnapshot;
     }
 
     private AssetJSP[] GetRenderableJSPsArray()
     {
-        if (renderableJSPsDirty)
+        var adapters = GetJspRenderAdaptersArray();
+        var cached = renderableJspsCache;
+        if (cached != null && ReferenceEquals(cached.Source, adapters))
+            return cached.Values;
+
+        lock (renderableJSPs)
         {
-            lock (renderableJSPs)
+            adapters = GetJspRenderAdaptersArray();
+            cached = renderableJspsCache;
+            if (cached != null && ReferenceEquals(cached.Source, adapters))
+                return cached.Values;
+
+            AssetJSP[] projected;
+            if (adapters.Length == 0)
             {
-                if (renderableJSPsDirty)
-                {
-                    if (renderableJSPs.Count == 0)
-                        renderableJSPsSnapshot = Array.Empty<AssetJSP>();
-                    else
-                    {
-                        var snapshot = new AssetJSP[renderableJSPs.Count];
-                        renderableJSPs.CopyTo(snapshot, 0);
-                        renderableJSPsSnapshot = snapshot;
-                    }
-                    renderableJSPsDirty = false;
-                    RenderableJSPsSnapshotRebuilds++;
-                }
+                projected = Array.Empty<AssetJSP>();
             }
+            else
+            {
+                projected = new AssetJSP[adapters.Length];
+                for (int i = 0; i < adapters.Length; i++)
+                    projected[i] = adapters[i].JspAsset;
+            }
+
+            renderableJspsCache = new DerivedSnapshotCache<JspRenderAdapter, AssetJSP>(adapters, projected);
+            RenderableJSPsSnapshotRebuilds++;
+            return projected;
         }
-        return renderableJSPsSnapshot;
     }
 
     private JspRenderAdapter[] GetJspRenderAdaptersArray()
     {
-        if (jspRenderAdaptersDirty)
+        var snapshot = jspRenderAdaptersSnapshot;
+        if (snapshot != null)
+            return snapshot;
+
+        lock (renderableJSPs)
         {
-            lock (renderableJSPs)
+            snapshot = jspRenderAdaptersSnapshot;
+            if (snapshot != null)
+                return snapshot;
+
+            if (renderableJSPs.Count == 0)
+                snapshot = Array.Empty<JspRenderAdapter>();
+            else
             {
-                if (jspRenderAdaptersDirty)
-                {
-                    if (renderableJSPs.Count == 0)
-                        jspRenderAdaptersSnapshot = Array.Empty<JspRenderAdapter>();
-                    else
-                    {
-                        var snapshot = new JspRenderAdapter[renderableJSPs.Count];
-                        int index = 0;
-                        for (var node = renderableJSPs.First; node != null; node = node.Next)
-                            snapshot[index++] = GetOrCreateJspRenderAdapterForSnapshotLocked(node.Value);
-                        jspRenderAdaptersSnapshot = snapshot;
-                    }
-                    jspRenderAdaptersDirty = false;
-                    JspRenderAdaptersSnapshotRebuilds++;
-                }
+                snapshot = new JspRenderAdapter[renderableJSPs.Count];
+                int index = 0;
+                for (var node = renderableJSPs.First; node != null; node = node.Next)
+                    snapshot[index++] = GetOrCreateJspRenderAdapterForSnapshotLocked(node.Value);
             }
+            jspRenderAdaptersSnapshot = snapshot;
+            JspRenderAdaptersSnapshotRebuilds++;
+            return snapshot;
         }
-        return jspRenderAdaptersSnapshot;
     }
 
     public ImmutableArray<IAssetRenderAdapter> GetRenderAdaptersSnapshot() =>
