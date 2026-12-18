@@ -39,17 +39,7 @@ namespace IndustrialPark.ArchiveEditors
                 {
                     int previousSelectedIndex = listBoxFlyEntries.SelectedIndex;
                     UpdateListbox();
-
-                    if (previousSelectedIndex >= 0 && listBoxFlyEntries.Items.Count > 0)
-                    {
-                        int clampedIndex = Math.Min(previousSelectedIndex, listBoxFlyEntries.Items.Count - 1);
-                        listBoxFlyEntries.SelectedIndex = clampedIndex;
-                        propertyGridSpecific.SelectedObject = (FlyFrame)listBoxFlyEntries.SelectedItem;
-                    }
-                    else
-                    {
-                        propertyGridSpecific.SelectedObject = null;
-                    }
+                    ApplyClampedSelection(previousSelectedIndex);
                 }
 
                 listBoxFlyEntries.Refresh();
@@ -146,7 +136,7 @@ namespace IndustrialPark.ArchiveEditors
             }
         }
 
-        internal int EditorFrameCount => listBoxFlyEntries.Items.Count;
+        internal int EditorFrameCount => listBoxFlyEntries.Items.Count + playbackController.BufferedRecordingCount;
 
         private void WriteFramesToHost(IList<FlyFrame> entries) =>
             WriteFramesToHost(entries, assetHost, base.asset);
@@ -280,6 +270,64 @@ namespace IndustrialPark.ArchiveEditors
             }
         }
 
+        private void ApplyClampedSelection(int requestedIndex)
+        {
+            int clampedIndex = FlyPlaybackController.ClampSelectionIndex(requestedIndex, listBoxFlyEntries.Items.Count);
+            listBoxFlyEntries.SelectedIndex = clampedIndex;
+            if (IsControlAlive(propertyGridSpecific))
+                propertyGridSpecific.SelectedObject = clampedIndex >= 0 ? (FlyFrame)listBoxFlyEntries.Items[clampedIndex] : null;
+        }
+
+        private void CommitListBoxItems(int requestedSelectionIndex)
+        {
+            int count = listBoxFlyEntries.Items.Count;
+            var entries = new List<FlyFrame>(count);
+            List<int> changedIndices = null;
+            for (int i = 0; i < count; i++)
+            {
+                var entry = (FlyFrame)listBoxFlyEntries.Items[i];
+                if (entry.FrameNumber != i)
+                    (changedIndices ??= new List<int>()).Add(i);
+                entries.Add(entry);
+            }
+
+            SaveFrames(entries, renumber: true);
+            playbackController.Rebuild(entries);
+
+            if (changedIndices != null)
+            {
+                foreach (int index in changedIndices)
+                    listBoxFlyEntries.Items[index] = entries[index];
+            }
+
+            ApplyClampedSelection(requestedSelectionIndex);
+        }
+
+        private void BeginRecordingSession()
+        {
+            int existingCount = IsControlAlive(listBoxFlyEntries) ? listBoxFlyEntries.Items.Count : 0;
+            FlyFrame lastExistingFrame = existingCount > 0 ? (FlyFrame)listBoxFlyEntries.Items[existingCount - 1] : null;
+            playbackController.BeginRecording(existingCount, lastExistingFrame);
+        }
+
+        private void CommitRecordedFrames(FlyFrame[] bufferedFrames)
+        {
+            if (bufferedFrames == null || bufferedFrames.Length == 0 || !IsControlAlive(listBoxFlyEntries))
+                return;
+
+            int selectedIndex = listBoxFlyEntries.SelectedIndex;
+            listBoxFlyEntries.BeginUpdate();
+            try
+            {
+                listBoxFlyEntries.Items.AddRange(bufferedFrames);
+                CommitListBoxItems(selectedIndex);
+            }
+            finally
+            {
+                listBoxFlyEntries.EndUpdate();
+            }
+        }
+
         private void UpdateAssetEntries()
         {
             int selectedIndex = listBoxFlyEntries.SelectedIndex;
@@ -291,19 +339,7 @@ namespace IndustrialPark.ArchiveEditors
             SaveFrames(entries, renumber: true);
 
             UpdateListbox();
-
-            try
-            {
-                listBoxFlyEntries.SelectedIndex = selectedIndex;
-            }
-            catch
-            {
-                try
-                {
-                    listBoxFlyEntries.SelectedIndex = selectedIndex - 1;
-                }
-                catch { }
-            }
+            ApplyClampedSelection(selectedIndex);
         }
 
         private void listBoxFlyEntries_SelectedIndexChanged(object sender, EventArgs e)
@@ -313,18 +349,37 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonAdd_Click(object sender, EventArgs e)
         {
+            int selectedIndex = listBoxFlyEntries.SelectedIndex;
             var entry = new FlyFrame() { FrameNumber = listBoxFlyEntries.Items.Count };
             SetFlyToView(entry);
-            listBoxFlyEntries.Items.Add(entry);
-            UpdateAssetEntries();
+
+            listBoxFlyEntries.BeginUpdate();
+            try
+            {
+                listBoxFlyEntries.Items.Add(entry);
+                CommitListBoxItems(selectedIndex);
+            }
+            finally
+            {
+                listBoxFlyEntries.EndUpdate();
+            }
         }
 
         private void buttonRemove_Click(object sender, EventArgs e)
         {
-            if (listBoxFlyEntries.SelectedIndex != -1)
+            int selectedIndex = listBoxFlyEntries.SelectedIndex;
+            if (selectedIndex == -1)
+                return;
+
+            listBoxFlyEntries.BeginUpdate();
+            try
             {
-                listBoxFlyEntries.Items.RemoveAt(listBoxFlyEntries.SelectedIndex);
-                UpdateAssetEntries();
+                listBoxFlyEntries.Items.RemoveAt(selectedIndex);
+                CommitListBoxItems(selectedIndex);
+            }
+            finally
+            {
+                listBoxFlyEntries.EndUpdate();
             }
         }
 
@@ -367,31 +422,26 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonPlay_Click(object sender, EventArgs e)
         {
-            if (playing)
+            var renderer = Program.Renderer;
+            switch (FlyPlaybackController.EvaluateToggleAction(playing, renderer != null))
             {
-                Stop();
+                case FlyToggleAction.Stop:
+                    Stop();
+                    RestoreIdleButtonStates(wasPlaying: true, wasRecording: false);
+                    break;
+                case FlyToggleAction.Start:
+                    playing = true;
 
-                buttonPlay.Text = "Preview";
+                    buttonPlay.Text = "Stop Preview";
 
-                buttonAdd.Enabled = true;
-                buttonRemove.Enabled = true;
-                buttonRecord.Enabled = true;
-                buttonGetPos.Enabled = true;
-                buttonView.Enabled = true;
-            }
-            else
-            {
-                playing = true;
+                    buttonAdd.Enabled = false;
+                    buttonRemove.Enabled = false;
+                    buttonRecord.Enabled = false;
+                    buttonGetPos.Enabled = false;
+                    buttonView.Enabled = false;
 
-                buttonPlay.Text = "Stop Preview";
-
-                buttonAdd.Enabled = false;
-                buttonRemove.Enabled = false;
-                buttonRecord.Enabled = false;
-                buttonGetPos.Enabled = false;
-                buttonView.Enabled = false;
-
-                Program.Renderer?.PlayFly(this);
+                    renderer.PlayFly(this);
+                    break;
             }
         }
 
@@ -399,30 +449,28 @@ namespace IndustrialPark.ArchiveEditors
 
         private void buttonRecord_Click(object sender, EventArgs e)
         {
-            if (recording)
+            var renderer = Program.Renderer;
+            switch (FlyPlaybackController.EvaluateToggleAction(recording, renderer != null))
             {
-                Stop();
+                case FlyToggleAction.Stop:
+                    var bufferedFrames = playbackController.DrainRecordedFrames();
+                    Stop();
+                    CommitRecordedFrames(bufferedFrames);
+                    RestoreIdleButtonStates(wasPlaying: false, wasRecording: true);
+                    break;
+                case FlyToggleAction.Start:
+                    BeginRecordingSession();
 
-                buttonRecord.Text = "Start Recording";
-                UpdateAssetEntries();
+                    buttonAdd.Enabled = false;
+                    buttonRemove.Enabled = false;
+                    buttonGetPos.Enabled = false;
+                    buttonPlay.Enabled = false;
+                    buttonView.Enabled = false;
 
-                buttonAdd.Enabled = true;
-                buttonRemove.Enabled = true;
-                buttonGetPos.Enabled = true;
-                buttonPlay.Enabled = true;
-                buttonView.Enabled = true;
-            }
-            else
-            {
-                buttonAdd.Enabled = false;
-                buttonRemove.Enabled = false;
-                buttonGetPos.Enabled = false;
-                buttonPlay.Enabled = false;
-                buttonView.Enabled = false;
-
-                recording = true;
-                Program.Renderer?.RecordFly(this);
-                buttonRecord.Text = "Stop Recording";
+                    recording = true;
+                    renderer.RecordFly(this);
+                    buttonRecord.Text = "Stop Recording";
+                    break;
             }
         }
 
@@ -455,6 +503,9 @@ namespace IndustrialPark.ArchiveEditors
         {
             bool wasPlaying = playing;
             bool wasRecording = recording;
+            var bufferedFrames = wasRecording
+                ? playbackController.DrainRecordedFrames()
+                : Array.Empty<FlyFrame>();
 
             playing = false;
             recording = false;
@@ -467,7 +518,7 @@ namespace IndustrialPark.ArchiveEditors
                 labelFrame.Text = "";
 
             if (wasRecording && IsControlAlive(listBoxFlyEntries))
-                UpdateAssetEntries();
+                CommitRecordedFrames(bufferedFrames);
 
             if (wasPlaying || wasRecording)
                 RestoreIdleButtonStates(wasPlaying, wasRecording);
@@ -507,26 +558,19 @@ namespace IndustrialPark.ArchiveEditors
                 return;
             }
 
+            if (!playbackController.IsRecordingSessionActive)
+                BeginRecordingSession();
+
             var newFly = new FlyFrame
             {
-                FrameNumber = listBoxFlyEntries.Items.Count,
                 ApertureX = 0.98f,
                 ApertureY = 0.735f,
                 Focal = 26.69057f
             };
             SetFlyToView(newFly);
 
-            var lastIndex = listBoxFlyEntries.Items.Count - 1;
-
-            if (lastIndex < 0 || !((FlyFrame)listBoxFlyEntries.Items[lastIndex]).NearlySimilar(newFly))
-            {
-                if (playbackController.ShouldRecordFrame())
-                {
-                    listBoxFlyEntries.Items.Add(newFly);
-                    playbackController.AddOrUpdateFrame(newFly);
-                }
-                labelFrame.Text = "Frame: " + newFly.FrameNumber;
-            }
+            if (playbackController.TryBufferRecordedFrame(newFly, out int recordedFrameNumber))
+                labelFrame.Text = "Frame: " + recordedFrameNumber;
         }
     }
 }

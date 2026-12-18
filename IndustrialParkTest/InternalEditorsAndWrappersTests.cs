@@ -562,6 +562,7 @@ public class InternalEditorsAndWrappersTests
                 editor.Show();
 
                 var buttonAdd = GetPrivateField<Button>(editor, "buttonAdd");
+                var buttonPlay = GetPrivateField<Button>(editor, "buttonPlay");
                 var buttonRecord = GetPrivateField<Button>(editor, "buttonRecord");
                 var buttonGetPos = GetPrivateField<Button>(editor, "buttonGetPos");
                 var listBox = GetPrivateField<ListBox>(editor, "listBoxFlyEntries");
@@ -571,14 +572,17 @@ public class InternalEditorsAndWrappersTests
                 buttonGetPos.PerformClick();
                 Assert.Equal(0, changedCount);
 
-                // Starting recording must disable buttonAdd (and tolerate null Program.Renderer).
+                // Clicking Record or Preview with null Program.Renderer must leave state and buttons unchanged.
                 Assert.True(buttonAdd.Enabled);
                 buttonRecord.PerformClick();
-                Assert.False(buttonAdd.Enabled);
+                Assert.True(buttonAdd.Enabled);
+                Assert.False(GetPrivateField<bool>(editor, "recording"));
+                Assert.Equal("Start Recording", buttonRecord.Text);
 
-                // Stopping recording must re-enable buttonAdd.
-                buttonRecord.PerformClick();
+                buttonPlay.PerformClick();
                 Assert.True(buttonAdd.Enabled);
+                Assert.False(GetPrivateField<bool>(editor, "playing"));
+                Assert.Equal("Preview", buttonPlay.Text);
 
                 // Closing editor with null Program.Renderer must not throw.
                 Assert.Null(Record.Exception(() => editor.Close()));
