@@ -55,15 +55,19 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
     private volatile IAssetPickAdapter[] pickAdaptersSnapshot;
     private volatile IRenderableAsset[] renderableAssetsSnapshot;
     private volatile AssetJSP[] renderableJSPsSnapshot;
+    private volatile JspRenderAdapter[] jspRenderAdaptersSnapshot;
     private volatile bool renderAdaptersDirty;
     private volatile bool pickAdaptersDirty;
     private volatile bool renderableAssetsDirty;
     private volatile bool renderableJSPsDirty;
+    private volatile bool jspRenderAdaptersDirty;
     private int renderAdaptersVersion;
     private int modelAdaptersVersion;
+    private int jspNodeInfosVersion;
     private int renderAdapterLookupCount;
     private int jspRenderAdapterLookupCount;
     private int modelAdapterLookupCount;
+    private int jspNodeInfoLookupCount;
     private readonly ConcurrentDictionary<uint, xJSPNodeInfo[]> jspInfoNodeInfo;
 
     public AssetVisibilityState Visibility { get; }
@@ -71,13 +75,16 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
     public GpuResourceRegistry GpuResources { get; }
     public int RenderAdaptersVersion => Volatile.Read(ref renderAdaptersVersion);
     public int ModelAdaptersVersion => Volatile.Read(ref modelAdaptersVersion);
+    public int JspNodeInfosVersion => Volatile.Read(ref jspNodeInfosVersion);
 
     internal int RenderAdapterLookupCount => Volatile.Read(ref renderAdapterLookupCount);
     internal int JspRenderAdapterLookupCount => Volatile.Read(ref jspRenderAdapterLookupCount);
     internal int ModelAdapterLookupCount => Volatile.Read(ref modelAdapterLookupCount);
+    internal int JspNodeInfoLookupCount => Volatile.Read(ref jspNodeInfoLookupCount);
 
     internal int RenderableAssetsSnapshotRebuilds { get; private set; }
     internal int RenderableJSPsSnapshotRebuilds { get; private set; }
+    internal int JspRenderAdaptersSnapshotRebuilds { get; private set; }
 
     public AssetRenderer(
         IRenderContext renderContext = null,
@@ -134,6 +141,7 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
         pickAdaptersSnapshot = Array.Empty<IAssetPickAdapter>();
         renderableAssetsSnapshot = Array.Empty<IRenderableAsset>();
         renderableJSPsSnapshot = Array.Empty<AssetJSP>();
+        jspRenderAdaptersSnapshot = Array.Empty<JspRenderAdapter>();
         jspInfoNodeInfo = new ConcurrentDictionary<uint, xJSPNodeInfo[]>();
     }
 
@@ -299,6 +307,24 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             return null;
 
         Interlocked.Increment(ref jspRenderAdapterLookupCount);
+        if (jspRenderAdapters.TryGetValue(jsp.assetID, out var adapter))
+            return adapter;
+
+        var created = new JspRenderAdapter(jsp, GpuResources);
+        if (jspRenderAdapters.TryAdd(jsp.assetID, created))
+        {
+            created.TrackCurrentModelIfUnset(GpuResources);
+            lock (renderableJSPs)
+                jspRenderAdaptersDirty = true;
+            Interlocked.Increment(ref renderAdaptersVersion);
+            return created;
+        }
+
+        return jspRenderAdapters.TryGetValue(jsp.assetID, out adapter) ? adapter : created;
+    }
+
+    private JspRenderAdapter GetOrCreateJspRenderAdapterForSnapshotLocked(AssetJSP jsp)
+    {
         if (jspRenderAdapters.TryGetValue(jsp.assetID, out var adapter))
             return adapter;
 
@@ -530,6 +556,7 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
                 renderableJSPs.Remove(existingNode);
             renderableJspNodes[jsp] = renderableJSPs.AddFirst(jsp);
             renderableJSPsDirty = true;
+            jspRenderAdaptersDirty = true;
         }
 
         replaced?.ReleaseOwnedGpuResources();
@@ -553,6 +580,11 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             {
                 renderableJSPs.Remove(existingNode);
                 renderableJSPsDirty = true;
+                jspRenderAdaptersDirty = true;
+            }
+            else if (removedJspAdapter != null)
+            {
+                jspRenderAdaptersDirty = true;
             }
         }
 
@@ -598,8 +630,8 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
 
         foreach (var adapter in GetRenderAdaptersSnapshot())
             adapter.CalculateTransformation(renderer);
-        foreach (var jsp in GetRenderableJSPsSnapshot())
-            GetJspRenderAdapter(jsp).CalculateTransformation(renderer);
+        foreach (var jspAdapter in GetJspRenderAdaptersSnapshot())
+            jspAdapter.CalculateTransformation(renderer);
     }
 
     public void RecalculateTransformation(uint assetID)

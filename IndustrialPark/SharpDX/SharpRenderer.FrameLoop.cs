@@ -202,23 +202,21 @@ public partial class SharpRenderer
             {
                 StepFlySession();
 
-                Matrix view = Camera.ViewMatrix;
-                viewProjection = view * Camera.GetProjectionMatrix(effectiveFarPlane);
-                frustum = new BoundingFrustum(view * Camera.GetBiggerFovProjectionMatrix(effectiveFarPlane));
+                Camera.GetViewProjectionAndFrustum(effectiveFarPlane, out viewProjection, out frustum);
 
                 device.SetFillModeDefault();
                 WidgetAlpha = 0.5f;
 
                 _jspNodes.Clear();
-                var jspSnapshot = Assets.GetRenderableJSPsSnapshot();
-                foreach (var a in jspSnapshot)
+                var jspAdaptersSnapshot = Assets.GetJspRenderAdaptersSnapshot();
+                foreach (var jspAdapter in jspAdaptersSnapshot)
                 {
-                    var jspAdapter = Assets.GetJspRenderAdapter(a);
+                    var a = jspAdapter.JspAsset;
                     if (!jspAdapter.ShouldDraw(this))
                         continue;
 
-                    var model = GpuResources.GetModel(a.assetID);
-                    var nodeInfos = Assets.GetFromJspNodeInfos(a.assetID);
+                    var model = jspAdapter.ResolveModel(GpuResources);
+                    var nodeInfos = jspAdapter.ResolveNodeInfos(Assets);
                     if (a.assetType == AssetType.JSP &&
                         model != null && nodeInfos != null && nodeInfos.Length == model.meshList.Count)
                     {
@@ -276,9 +274,9 @@ public partial class SharpRenderer
                 if (showSelectionOutline)
                 {
                     _selectedOutlineAssets.Clear();
-                    foreach (var jsp in jspSnapshot)
-                        if (jsp.isSelected)
-                            _selectedOutlineAssets.Add(Assets.GetJspRenderAdapter(jsp));
+                    foreach (var jspAdapter in jspAdaptersSnapshot)
+                        if (jspAdapter.IsSelected)
+                            _selectedOutlineAssets.Add(jspAdapter);
                     for (int i = 0; i < _visibleAssets.Count; i++)
                         if (_visibleAssets[i].IsSelected)
                             _selectedOutlineAssets.Add(_visibleAssets[i]);

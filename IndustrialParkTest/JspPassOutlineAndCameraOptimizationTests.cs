@@ -9,6 +9,7 @@ using SharpDX.Direct3D11;
 using SharpDX.DXGI;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
@@ -773,5 +774,345 @@ public class JspPassOutlineAndCameraOptimizationTests
         _ = camera.BiggerFovProjectionMatrix;
         Assert.Equal(5, camera.ProjectionMatrixComputeCount);
         Assert.Equal(5, camera.BiggerFovProjectionMatrixComputeCount);
+    }
+
+    [Fact]
+    public void AssetRenderer_GetJspRenderAdaptersSnapshot_PreservesLinkedListOrder_ReusesSnapshot_AndAvoidsSteadyStateLookups()
+    {
+        var assetRenderer = new AssetRenderer();
+
+        Assert.Empty(assetRenderer.GetJspRenderAdaptersSnapshot());
+        Assert.Equal(0, assetRenderer.JspRenderAdaptersSnapshotRebuilds);
+        Assert.Equal(0, assetRenderer.JspRenderAdapterLookupCount);
+
+        var jsp1 = CreateStub<AssetJSP>();
+        jsp1.assetID = 0x6001u;
+        var jsp2 = CreateStub<AssetJSP>();
+        jsp2.assetID = 0x6002u;
+        var jsp3 = CreateStub<AssetJSP>();
+        jsp3.assetID = 0x6003u;
+
+        assetRenderer.AddToRenderableAssets(jsp1);
+        assetRenderer.AddToRenderableAssets(jsp2);
+        assetRenderer.AddToRenderableAssets(jsp3);
+
+        var snapshot1 = assetRenderer.GetJspRenderAdaptersSnapshot();
+        Assert.Equal(1, assetRenderer.JspRenderAdaptersSnapshotRebuilds);
+        Assert.Equal(0, assetRenderer.JspRenderAdapterLookupCount);
+        Assert.Equal([jsp3, jsp2, jsp1], snapshot1.Select(static a => a.JspAsset).ToArray());
+        Assert.Equal(assetRenderer.GetRenderableJSPsSnapshot().ToArray(), snapshot1.Select(static a => a.JspAsset).ToArray());
+
+        // Steady-state calls reuse the cached snapshot with zero rebuilds and zero dictionary lookups.
+        for (int i = 0; i < 5; i++)
+        {
+            var repeated = assetRenderer.GetJspRenderAdaptersSnapshot();
+            Assert.Equal(snapshot1.Length, repeated.Length);
+            for (int j = 0; j < snapshot1.Length; j++)
+                Assert.Same(snapshot1[j], repeated[j]);
+        }
+        Assert.Equal(1, assetRenderer.JspRenderAdaptersSnapshotRebuilds);
+        Assert.Equal(0, assetRenderer.JspRenderAdapterLookupCount);
+
+        // Hot callers (RecalculateAllMatrices, picking) iterate the cached snapshot with zero adapter lookups.
+        assetRenderer.RecalculateAllMatrices(null);
+        Assert.Equal(0, assetRenderer.JspRenderAdapterLookupCount);
+
+        // Re-inserting jsp1 moves it to the head of the LinkedList and invalidates the snapshot.
+        assetRenderer.AddToRenderableAssets(jsp1);
+        var snapshot2 = assetRenderer.GetJspRenderAdaptersSnapshot();
+        Assert.Equal(2, assetRenderer.JspRenderAdaptersSnapshotRebuilds);
+        Assert.Equal([jsp1, jsp3, jsp2], snapshot2.Select(static a => a.JspAsset).ToArray());
+        Assert.Equal(assetRenderer.GetRenderableJSPsSnapshot().ToArray(), snapshot2.Select(static a => a.JspAsset).ToArray());
+
+        // Removing jsp3 invalidates and preserves remaining order.
+        assetRenderer.RemoveFromRenderableAssets(jsp3);
+        var snapshot3 = assetRenderer.GetJspRenderAdaptersSnapshot();
+        Assert.Equal(3, assetRenderer.JspRenderAdaptersSnapshotRebuilds);
+        Assert.Equal([jsp1, jsp2], snapshot3.Select(static a => a.JspAsset).ToArray());
+
+        // GetJspRenderAdapter still works for external callers and returns the same registered adapter instance.
+        var lookedUp = assetRenderer.GetJspRenderAdapter(jsp1);
+        Assert.Same(snapshot3[0], lookedUp);
+        Assert.Equal(1, assetRenderer.JspRenderAdapterLookupCount);
+        Assert.Equal(3, assetRenderer.JspRenderAdaptersSnapshotRebuilds);
+
+        // Creating a brand-new adapter via GetJspRenderAdapter marks the snapshot dirty.
+        var unregisteredJsp = CreateStub<AssetJSP>();
+        unregisteredJsp.assetID = 0x6099u;
+        var created = assetRenderer.GetJspRenderAdapter(unregisteredJsp);
+        Assert.NotNull(created);
+        Assert.Same(unregisteredJsp, created.JspAsset);
+        _ = assetRenderer.GetJspRenderAdaptersSnapshot();
+        Assert.Equal(4, assetRenderer.JspRenderAdaptersSnapshotRebuilds);
+    }
+
+    [Fact]
+    public void JspRenderAdapter_CachesModelAndNodeInfos_InvalidatesOnVersionChangesAndInstanceSwaps()
+    {
+        var jsp = CreateStub<AssetJSP>();
+        jsp.assetID = 0x7001u;
+        jsp.assetType = AssetType.JSP;
+
+        var registry1 = new GpuResourceRegistry();
+        var registry2 = new GpuResourceRegistry();
+        var assets1 = new AssetRenderer(gpuResources: registry1);
+        var assets2 = new AssetRenderer(gpuResources: registry2);
+        var adapter = new JspRenderAdapter(jsp, registry1);
+
+        var model1 = new RenderWareModelFile(null, Array.Empty<RenderWareFile.RWSection>());
+        var model2 = new RenderWareModelFile(null, Array.Empty<RenderWareFile.RWSection>());
+        var modelOther = new RenderWareModelFile(null, Array.Empty<RenderWareFile.RWSection>());
+        registry1.SetModel(jsp.assetID, model1);
+        registry2.SetModel(jsp.assetID, modelOther);
+
+        // Null inputs return null safely.
+        Assert.Null(adapter.ResolveModel(null));
+        Assert.Null(adapter.ResolveNodeInfos(null));
+
+        // First model resolve queries registry1 once; steady-state calls hit cache with zero lookups.
+        Assert.Same(model1, adapter.ResolveModel(registry1));
+        Assert.Equal(1, registry1.ModelLookupCount);
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.Same(model1, adapter.ResolveModel(registry1));
+            Assert.Same(model1, adapter.GetRenderWareModelFile(assets1));
+        }
+        Assert.Equal(1, registry1.ModelLookupCount);
+
+        // Updating the model increments ModelVersion and invalidates the cache.
+        registry1.SetModel(jsp.assetID, model2);
+        Assert.Same(model2, adapter.ResolveModel(registry1));
+        Assert.Equal(2, registry1.ModelLookupCount);
+        Assert.Same(model2, adapter.ResolveModel(registry1));
+        Assert.Equal(2, registry1.ModelLookupCount);
+
+        // Swapping to a different GpuResourceRegistry instance invalidates even if ModelVersion matches.
+        Assert.Same(modelOther, adapter.ResolveModel(registry2));
+        Assert.Equal(1, registry2.ModelLookupCount);
+        Assert.Same(modelOther, adapter.ResolveModel(registry2));
+        Assert.Equal(1, registry2.ModelLookupCount);
+
+        // Swapping back to registry1 re-queries registry1 and caches again.
+        Assert.Same(model2, adapter.ResolveModel(registry1));
+        Assert.Equal(3, registry1.ModelLookupCount);
+
+        // Releasing the model increments ModelVersion and caches null on subsequent hits.
+        registry1.ReleaseModel(jsp.assetID);
+        Assert.Null(adapter.ResolveModel(registry1));
+        Assert.Equal(4, registry1.ModelLookupCount);
+        Assert.Null(adapter.ResolveModel(registry1));
+        Assert.Equal(4, registry1.ModelLookupCount);
+
+        // Node-info caching: first resolve queries once; steady-state calls hit cache with zero lookups.
+        var nodeInfos1 = new[] { new xJSPNodeInfo { sortOrder = 0 } };
+        var nodeInfos2 = new[] { new xJSPNodeInfo { sortOrder = 2 } };
+        var nodeInfosOther = new[] { new xJSPNodeInfo { sortOrder = 1 } };
+
+        int initialVersion = assets1.JspNodeInfosVersion;
+        assets1.AddToJspNodeInfos(jsp.assetID, nodeInfos1);
+        Assert.Equal(initialVersion + 1, assets1.JspNodeInfosVersion);
+        assets2.AddToJspNodeInfos(jsp.assetID, nodeInfosOther);
+
+        Assert.Same(nodeInfos1, adapter.ResolveNodeInfos(assets1));
+        Assert.Equal(1, assets1.JspNodeInfoLookupCount);
+        for (int i = 0; i < 5; i++)
+            Assert.Same(nodeInfos1, adapter.ResolveNodeInfos(assets1));
+        Assert.Equal(1, assets1.JspNodeInfoLookupCount);
+
+        // Replacing node info increments JspNodeInfosVersion and invalidates the cache.
+        assets1.AddToJspNodeInfos(jsp.assetID, nodeInfos2);
+        Assert.Equal(initialVersion + 2, assets1.JspNodeInfosVersion);
+        Assert.Same(nodeInfos2, adapter.ResolveNodeInfos(assets1));
+        Assert.Equal(2, assets1.JspNodeInfoLookupCount);
+        Assert.Same(nodeInfos2, adapter.ResolveNodeInfos(assets1));
+        Assert.Equal(2, assets1.JspNodeInfoLookupCount);
+
+        // Swapping AssetRenderer instance invalidates node-info cache.
+        Assert.Same(nodeInfosOther, adapter.ResolveNodeInfos(assets2));
+        Assert.Equal(1, assets2.JspNodeInfoLookupCount);
+        Assert.Same(nodeInfosOther, adapter.ResolveNodeInfos(assets2));
+        Assert.Equal(1, assets2.JspNodeInfoLookupCount);
+
+        // Removing node info increments JspNodeInfosVersion and caches null on steady-state reads.
+        assets1.RemoveFromJspNodeInfos(jsp.assetID);
+        Assert.Equal(initialVersion + 3, assets1.JspNodeInfosVersion);
+        Assert.Null(adapter.ResolveNodeInfos(assets1));
+        Assert.Equal(3, assets1.JspNodeInfoLookupCount);
+        Assert.Null(adapter.ResolveNodeInfos(assets1));
+        Assert.Equal(3, assets1.JspNodeInfoLookupCount);
+
+        // ReleaseGpuResources clears the adapter's cached model slot.
+        registry2.SetModel(jsp.assetID, new RenderWareModelFile(null, Array.Empty<RenderWareFile.RWSection>()));
+        _ = adapter.ResolveModel(registry2);
+        int lookupsBeforeRelease = registry2.ModelLookupCount;
+        adapter.ReleaseGpuResources();
+        _ = adapter.ResolveModel(registry2);
+        Assert.Equal(lookupsBeforeRelease + 1, registry2.ModelLookupCount);
+    }
+
+    [Fact]
+    public void SharpCamera_CachesViewProjectionAndFrustum_AndInvalidatesOnTransformLensOrFarPlaneChanges()
+    {
+        float fov = MathUtil.DegreesToRadians(60f);
+        float aspect = 16f / 9f;
+        float nearPlane = 0.1f;
+        float farPlane = 5000f;
+
+        var camera = new SharpCamera
+        {
+            FieldOfView = fov,
+            AspectRatio = aspect,
+            NearPlane = nearPlane,
+            FarPlane = farPlane
+        };
+
+        // First call computes ViewProjection and Frustum once each and matches manual multiplication.
+        camera.GetViewProjectionAndFrustum(farPlane, out Matrix vp1, out BoundingFrustum frustum1);
+        Assert.Equal(1, camera.ViewProjectionComputeCount);
+        Assert.Equal(1, camera.FrustumComputeCount);
+        Assert.Equal(camera.ViewMatrix * camera.GetProjectionMatrix(farPlane), vp1);
+        Assert.Equal(new BoundingFrustum(camera.ViewMatrix * camera.GetBiggerFovProjectionMatrix(farPlane)), frustum1);
+
+        // Repeated stationary reads reuse cached values with zero recomputations.
+        for (int i = 0; i < 5; i++)
+        {
+            camera.GetViewProjectionAndFrustum(farPlane, out Matrix vpRepeat, out BoundingFrustum frustumRepeat);
+            Assert.Equal(vp1, vpRepeat);
+            Assert.Equal(frustum1, frustumRepeat);
+        }
+        Assert.Equal(1, camera.ViewProjectionComputeCount);
+        Assert.Equal(1, camera.FrustumComputeCount);
+
+        // Equal lens writes do not invalidate cached ViewProjection or Frustum.
+        camera.FieldOfView = fov;
+        camera.AspectRatio = aspect;
+        camera.NearPlane = nearPlane;
+        camera.FarPlane = farPlane;
+        camera.GetViewProjectionAndFrustum(farPlane, out Matrix vpAfterNoOp, out BoundingFrustum frustumAfterNoOp);
+        Assert.Equal(vp1, vpAfterNoOp);
+        Assert.Equal(frustum1, frustumAfterNoOp);
+        Assert.Equal(1, camera.ViewProjectionComputeCount);
+        Assert.Equal(1, camera.FrustumComputeCount);
+
+        // Simulating UI frame overwriting SharpRenderer.viewProjection with an orthographic matrix:
+        // next 3D frame reads cached 3D transforms from SharpCamera with zero recomputations.
+        var renderer = new SharpRenderer { Camera = camera };
+        renderer.viewProjection = Matrix.OrthoOffCenterRH(0, 640, -480, 0, -camera.FarPlane, camera.FarPlane);
+        Assert.NotEqual(vp1, renderer.viewProjection);
+        camera.GetViewProjectionAndFrustum(farPlane, out renderer.viewProjection, out renderer.frustum);
+        Assert.Equal(vp1, renderer.viewProjection);
+        Assert.Equal(frustum1, renderer.frustum);
+        Assert.Equal(1, camera.ViewProjectionComputeCount);
+        Assert.Equal(1, camera.FrustumComputeCount);
+
+        // Transform mutations invalidate both ViewProjection and Frustum.
+        camera.SetPosition(new Vector3(15f, -5f, 25f));
+        camera.GetViewProjectionAndFrustum(farPlane, out Matrix vpPos, out BoundingFrustum frustumPos);
+        Assert.NotEqual(vp1, vpPos);
+        Assert.NotEqual(frustum1, frustumPos);
+        Assert.Equal(2, camera.ViewProjectionComputeCount);
+        Assert.Equal(2, camera.FrustumComputeCount);
+
+        camera.Yaw = 35f;
+        camera.GetViewProjectionAndFrustum(farPlane, out Matrix vpYaw, out BoundingFrustum frustumYaw);
+        Assert.NotEqual(vpPos, vpYaw);
+        Assert.NotEqual(frustumPos, frustumYaw);
+        Assert.Equal(3, camera.ViewProjectionComputeCount);
+        Assert.Equal(3, camera.FrustumComputeCount);
+
+        camera.AddPitch(20f);
+        camera.Update();
+        camera.GetViewProjectionAndFrustum(farPlane, out Matrix vpPitch, out BoundingFrustum frustumPitch);
+        Assert.NotEqual(vpYaw, vpPitch);
+        Assert.NotEqual(frustumYaw, frustumPitch);
+        Assert.Equal(4, camera.ViewProjectionComputeCount);
+        Assert.Equal(4, camera.FrustumComputeCount);
+
+        // Fog-clamped effectiveFarPlane switch recomputes once and caches the override far plane.
+        float fogFarPlane = 750f;
+        camera.GetViewProjectionAndFrustum(fogFarPlane, out Matrix vpFog, out BoundingFrustum frustumFog);
+        Assert.NotEqual(vpPitch, vpFog);
+        Assert.Equal(camera.ViewMatrix * camera.GetProjectionMatrix(fogFarPlane), vpFog);
+        Assert.Equal(new BoundingFrustum(camera.ViewMatrix * camera.GetBiggerFovProjectionMatrix(fogFarPlane)), frustumFog);
+        Assert.Equal(5, camera.ViewProjectionComputeCount);
+        Assert.Equal(5, camera.FrustumComputeCount);
+
+        camera.GetViewProjectionAndFrustum(fogFarPlane, out Matrix vpFogRepeat, out BoundingFrustum frustumFogRepeat);
+        Assert.Equal(vpFog, vpFogRepeat);
+        Assert.Equal(frustumFog, frustumFogRepeat);
+        Assert.Equal(5, camera.ViewProjectionComputeCount);
+        Assert.Equal(5, camera.FrustumComputeCount);
+
+        // Lens mutations invalidate both ViewProjection and Frustum.
+        camera.FieldOfView = MathUtil.DegreesToRadians(75f);
+        camera.GetViewProjectionAndFrustum(fogFarPlane, out _, out _);
+        Assert.Equal(6, camera.ViewProjectionComputeCount);
+        Assert.Equal(6, camera.FrustumComputeCount);
+
+        camera.AspectRatio = 4f / 3f;
+        camera.GetViewProjectionAndFrustum(fogFarPlane, out _, out _);
+        Assert.Equal(7, camera.ViewProjectionComputeCount);
+        Assert.Equal(7, camera.FrustumComputeCount);
+
+        camera.NearPlane = 0.5f;
+        camera.GetViewProjectionAndFrustum(fogFarPlane, out _, out _);
+        Assert.Equal(8, camera.ViewProjectionComputeCount);
+        Assert.Equal(8, camera.FrustumComputeCount);
+
+        camera.FarPlane = 8000f;
+        camera.GetViewProjectionAndFrustum(fogFarPlane, out _, out _);
+        Assert.Equal(9, camera.ViewProjectionComputeCount);
+        Assert.Equal(9, camera.FrustumComputeCount);
+    }
+
+    [Theory]
+    [InlineData(10f, 10f)]
+    [InlineData(10f, 0f)]
+    [InlineData(10f, -50f)]
+    [InlineData(10f, float.NaN)]
+    [InlineData(10f, float.PositiveInfinity)]
+    [InlineData(10f, float.NegativeInfinity)]
+    public void SharpCamera_GetViewProjectionAndFrustum_InvalidOrNonFiniteFarPlane_CachesFiniteFallback(
+        float nearPlane, float invalidFarPlane)
+    {
+        float fov = MathUtil.DegreesToRadians(60f);
+        float aspect = 16f / 9f;
+        float cameraFarPlane = 50000f;
+
+        var camera = new SharpCamera
+        {
+            FieldOfView = fov,
+            AspectRatio = aspect,
+            NearPlane = nearPlane,
+            FarPlane = cameraFarPlane
+        };
+
+        float expectedSafeFar = MathF.Max(SharpCamera.DEFAULT_FAR_PLANE, nearPlane + 1f);
+        Matrix expectedVp = camera.ViewMatrix * Matrix.PerspectiveFovRH(fov, aspect, nearPlane, expectedSafeFar);
+        var expectedFrustum = new BoundingFrustum(camera.ViewMatrix * Matrix.PerspectiveFovRH(1.3f * fov, aspect, nearPlane, expectedSafeFar));
+
+        camera.GetViewProjectionAndFrustum(invalidFarPlane, out Matrix vp1, out BoundingFrustum frustum1);
+        camera.GetViewProjectionAndFrustum(invalidFarPlane, out Matrix vp2, out BoundingFrustum frustum2);
+
+        Assert.Equal(expectedVp, vp1);
+        Assert.Equal(expectedFrustum, frustum1);
+        Assert.Equal(vp1, vp2);
+        Assert.Equal(frustum1, frustum2);
+        Assert.Equal(1, camera.ViewProjectionComputeCount);
+        Assert.Equal(1, camera.FrustumComputeCount);
+        Assert.Equal(cameraFarPlane, camera.FarPlane);
+
+        for (int r = 0; r < 4; r++)
+            for (int c = 0; c < 4; c++)
+                Assert.True(float.IsFinite(vp1[r, c]));
+
+        Plane[] planes = [frustum1.Left, frustum1.Right, frustum1.Top, frustum1.Bottom, frustum1.Near, frustum1.Far];
+        foreach (Plane p in planes)
+        {
+            Assert.True(float.IsFinite(p.Normal.X));
+            Assert.True(float.IsFinite(p.Normal.Y));
+            Assert.True(float.IsFinite(p.Normal.Z));
+            Assert.True(float.IsFinite(p.D));
+        }
     }
 }

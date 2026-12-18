@@ -14,8 +14,8 @@ internal static class AssetRendererGpuLifecycle
         foreach (var adapter in owner.GetRenderAdaptersSnapshot())
             ReleaseTarget(adapter, released);
 
-        foreach (var jsp in owner.GetRenderableJSPsSnapshot())
-            ReleaseTarget(owner.GetJspRenderAdapter(jsp), released);
+        foreach (var jspAdapter in owner.GetJspRenderAdaptersSnapshot())
+            ReleaseTarget(jspAdapter, released);
 
         foreach (var modelAdapter in modelAdapters)
             ReleaseTarget(modelAdapter, released);
@@ -34,8 +34,8 @@ internal static class AssetRendererGpuLifecycle
         foreach (var modelAdapter in modelAdapters)
             RebuildTarget(modelAdapter, renderer, rebuilt);
 
-        foreach (var jsp in owner.GetRenderableJSPsSnapshot())
-            RebuildTarget(owner.GetJspRenderAdapter(jsp), renderer, rebuilt);
+        foreach (var jspAdapter in owner.GetJspRenderAdaptersSnapshot())
+            RebuildTarget(jspAdapter, renderer, rebuilt);
 
         foreach (var adapter in owner.GetRenderAdaptersSnapshot())
             RebuildTarget(adapter, renderer, rebuilt);

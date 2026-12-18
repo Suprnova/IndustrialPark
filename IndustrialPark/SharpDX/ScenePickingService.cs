@@ -16,8 +16,8 @@ internal static class ScenePickingService
         foreach (IAssetPickAdapter pickAdapter in owner.GetPickAdaptersSnapshot())
             CheckRayIntersection(pickAdapter, renderer, normalizedRay, assetIdSkip, ref smallestDistance);
 
-        foreach (AssetJSP jsp in owner.GetRenderableJSPsSnapshot())
-            CheckRayIntersection(owner.GetJspRenderAdapter(jsp), renderer, normalizedRay, assetIdSkip, ref smallestDistance);
+        foreach (JspRenderAdapter jspAdapter in owner.GetJspRenderAdaptersSnapshot())
+            CheckRayIntersection(jspAdapter, renderer, normalizedRay, assetIdSkip, ref smallestDistance);
 
         return normalizedRay.Position + normalizedRay.Direction * (smallestDistance ?? 3f);
     }
