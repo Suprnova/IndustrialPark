@@ -6,6 +6,7 @@ using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors;
@@ -93,6 +94,122 @@ public abstract class InternalEditor : OwnerFocusForm
         !Disposing &&
         AssetGeneration == capturedGeneration &&
         ReferenceEquals(assetHost, expectedHost);
+
+    protected internal Task<AsyncProgressResult<bool>> RunAssetGuardedAsync(
+        AsyncProgressCoordinator coordinator,
+        string title,
+        Func<IProgress<OperationProgress>, CancellationToken, Task> work,
+        bool cancellable = true,
+        OperationProgress initialProgress = null,
+        CancellationToken cancellationToken = default,
+        Action<OperationProgress> onProgress = null,
+        Action onSuccess = null,
+        Action<Exception> onError = null,
+        Action onFinally = null,
+        Archive expectedArchive = null)
+    {
+        ArgumentNullException.ThrowIfNull(coordinator);
+        ArgumentNullException.ThrowIfNull(work);
+
+        long capturedGeneration = AssetGeneration;
+        AssetHost expectedHost = assetHost;
+        bool IsStillCurrent() =>
+            IsAssetCurrent(capturedGeneration, expectedHost) &&
+            (expectedArchive == null || IsForArchive(expectedArchive));
+
+        return coordinator.RunAsync(
+            title,
+            work,
+            cancellable: cancellable,
+            initialProgress: initialProgress,
+            cancellationToken: cancellationToken,
+            onProgress: onProgress != null
+                ? report =>
+                {
+                    if (IsStillCurrent())
+                        onProgress(report);
+                }
+                : null,
+            onSuccess: onSuccess != null
+                ? () =>
+                {
+                    if (IsStillCurrent())
+                        onSuccess();
+                }
+                : null,
+            onError: onError != null
+                ? ex =>
+                {
+                    if (IsStillCurrent())
+                        onError(ex);
+                }
+                : null,
+            onFinally: onFinally != null
+                ? () =>
+                {
+                    if (!Lifecycle.IsClosed && !IsDisposed && !Disposing)
+                        onFinally();
+                }
+                : null);
+    }
+
+    protected internal Task<AsyncProgressResult<T>> RunAssetGuardedAsync<T>(
+        AsyncProgressCoordinator coordinator,
+        string title,
+        Func<IProgress<OperationProgress>, CancellationToken, Task<T>> work,
+        bool cancellable = true,
+        OperationProgress initialProgress = null,
+        CancellationToken cancellationToken = default,
+        Action<OperationProgress> onProgress = null,
+        Action<T> onSuccess = null,
+        Action<Exception> onError = null,
+        Action onFinally = null,
+        Archive expectedArchive = null)
+    {
+        ArgumentNullException.ThrowIfNull(coordinator);
+        ArgumentNullException.ThrowIfNull(work);
+
+        long capturedGeneration = AssetGeneration;
+        AssetHost expectedHost = assetHost;
+        bool IsStillCurrent() =>
+            IsAssetCurrent(capturedGeneration, expectedHost) &&
+            (expectedArchive == null || IsForArchive(expectedArchive));
+
+        return coordinator.RunAsync(
+            title,
+            work,
+            cancellable: cancellable,
+            initialProgress: initialProgress,
+            cancellationToken: cancellationToken,
+            onProgress: onProgress != null
+                ? report =>
+                {
+                    if (IsStillCurrent())
+                        onProgress(report);
+                }
+                : null,
+            onSuccess: onSuccess != null
+                ? result =>
+                {
+                    if (IsStillCurrent())
+                        onSuccess(result);
+                }
+                : null,
+            onError: onError != null
+                ? ex =>
+                {
+                    if (IsStillCurrent())
+                        onError(ex);
+                }
+                : null,
+            onFinally: onFinally != null
+                ? () =>
+                {
+                    if (!Lifecycle.IsClosed && !IsDisposed && !Disposing)
+                        onFinally();
+                }
+                : null);
+    }
 
     public virtual void SetAsset(AssetHost newHost)
     {
