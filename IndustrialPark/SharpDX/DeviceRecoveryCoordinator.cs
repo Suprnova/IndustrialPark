@@ -75,36 +75,36 @@ public static class DeviceRecoveryCoordinator
         {
             if (rebuildDefaultTextures != null)
             {
-                rebuildDefaultTextures();
                 if (releaseDefaultTextures != null)
                     rollbackActions.Add(releaseDefaultTextures);
+                rebuildDefaultTextures();
             }
 
             if (rebuildShaders != null)
             {
-                rebuildShaders();
                 if (releaseShaders != null)
                     rollbackActions.Add(releaseShaders);
+                rebuildShaders();
             }
 
             if (rebuildWidgetMeshes != null)
             {
-                rebuildWidgetMeshes();
                 if (releaseWidgetMeshes != null)
                     rollbackActions.Add(releaseWidgetMeshes);
+                rebuildWidgetMeshes();
             }
 
             var rebuilt = new HashSet<IGpuResourceOwner>(ReferenceEqualityComparer.Instance);
             if (textureOwner != null && rebuilt.Add(textureOwner))
             {
-                textureOwner.RebuildGpuResources(renderer);
                 rollbackActions.Add(textureOwner.ReleaseGpuResources);
+                textureOwner.RebuildGpuResources(renderer);
             }
 
             if (assetOwner != null && rebuilt.Add(assetOwner))
             {
-                assetOwner.RebuildGpuResources(renderer);
                 rollbackActions.Add(assetOwner.ReleaseGpuResources);
+                assetOwner.RebuildGpuResources(renderer);
             }
 
             if (additionalRebuildOwners != null)
@@ -113,8 +113,8 @@ public static class DeviceRecoveryCoordinator
                 {
                     if (owner != null && rebuilt.Add(owner))
                     {
-                        owner.RebuildGpuResources(renderer);
                         rollbackActions.Add(owner.ReleaseGpuResources);
+                        owner.RebuildGpuResources(renderer);
                     }
                 }
             }

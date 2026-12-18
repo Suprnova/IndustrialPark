@@ -125,7 +125,7 @@ public partial class SharpRenderer
     private void DrawSelectionOutline(List<IAssetRenderAdapter> assets) =>
         _selectionOutlinePass.Draw(this, assets);
 
-    private PresentOutcome MainLoop(System.Drawing.Size controlSize)
+    internal PresentOutcome MainLoop(System.Drawing.Size controlSize)
     {
         if (controlSize.Width <= 0 || controlSize.Height <= 0)
         {
@@ -140,7 +140,7 @@ public partial class SharpRenderer
         }
 
         // Resizing
-        if (device.MustResize)
+        if (device.MustResize || !device.HasValidRenderTargets)
         {
             DxgiDeviceLossKind resizeLoss = device.Resize();
             if (resizeLoss != DxgiDeviceLossKind.None)
@@ -151,6 +151,13 @@ public partial class SharpRenderer
                     : PresentOutcome.DeviceRemoved;
             }
             Camera.AspectRatio = ComputeSafeAspectRatio(controlSize.Width, controlSize.Height);
+        }
+
+        if (!device.HasValidRenderTargets)
+        {
+            if (stopwatch.IsRunning)
+                stopwatch.Reset();
+            return PresentOutcome.Presented;
         }
 
         // Calculate the time elapsed since the last frame

@@ -318,9 +318,17 @@ public partial class SharpDevice
     /// </summary>
     public DxgiDeviceLossKind Resize()
     {
-        System.Drawing.Size clientSize = Control.ClientSize;
+        if (TestResizeOverride != null)
+            return TestResizeOverride();
+
+        System.Drawing.Size clientSize = TestClientSizeProvider != null
+            ? TestClientSizeProvider()
+            : Control.ClientSize;
         if (clientSize.Width <= 0 || clientSize.Height <= 0)
+        {
+            MustResize = true;
             return DxgiDeviceLossKind.None;
+        }
 
         (int width, int height) = ResolveClientDimensions(clientSize);
 

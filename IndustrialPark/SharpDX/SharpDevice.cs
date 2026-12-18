@@ -43,11 +43,17 @@ public partial class SharpDevice : IDisposable
     private PipelineStateCache _stateCache = PipelineStateCache.CreateInitial();
     private readonly IPipelineStateBinder _testBinder;
     private readonly D3D11StateCache _d3d11StateCache;
+    private readonly Action<EventHandler> _subscribeResize;
+    private readonly Action<EventHandler> _unsubscribeResize;
     private int _viewportWidth;
     private int _viewportHeight;
 
     internal Action<SharpMesh, int> TestDrawCallback { get; set; }
     internal Action<int, int> TestDrawNonIndexedCallback { get; set; }
+    internal Func<System.Drawing.Size> TestClientSizeProvider { get; set; }
+    internal Func<DxgiDeviceLossKind> TestResizeOverride { get; set; }
+    internal Action<Color4> TestClearCallback { get; set; }
+    internal bool IsDisposed => _disposed;
 
     public readonly record struct SamplerSettings(TextureAddressMode AddressU, TextureAddressMode AddressV);
 
@@ -75,6 +81,11 @@ public partial class SharpDevice : IDisposable
     /// Indicate that device must be resized
     /// </summary>
     public bool MustResize { get; private set; }
+
+    /// <summary>
+    /// Indicates whether the device currently has valid backbuffer and depth-stencil views for rendering.
+    /// </summary>
+    public bool HasValidRenderTargets => _backbufferView != null && _zbufferView != null;
 
     /// <summary>
     /// View to BackBuffer
@@ -121,15 +132,42 @@ public partial class SharpDevice : IDisposable
     /// <param name="control">Rendering control</param>
     /// <param name="debug">Active the debug mode</param>
     public SharpDevice(System.Windows.Forms.Control control, bool debug = false)
+        : this(
+            control ?? throw new ArgumentNullException(nameof(control)),
+            debug,
+            static device => device.InitializeDeviceResources())
     {
-        Control = control ?? throw new ArgumentNullException(nameof(control));
+    }
+
+    internal SharpDevice(
+        System.Windows.Forms.Control control,
+        bool debug,
+        Action<SharpDevice> initializeDeviceResources,
+        Action<EventHandler> subscribeResize = null,
+        Action<EventHandler> unsubscribeResize = null)
+    {
+        if (control == null && subscribeResize == null)
+            throw new ArgumentNullException(nameof(control));
+        ArgumentNullException.ThrowIfNull(initializeDeviceResources);
+
+        Control = control;
         _debug = debug;
         _d3d11StateCache = new D3D11StateCache();
+        _subscribeResize = subscribeResize ?? (handler => Control.Resize += handler);
+        _unsubscribeResize = unsubscribeResize ?? (handler => Control.Resize -= handler);
 
-        // Setup handler on resize form once for the lifetime of this SharpDevice.
-        Control.Resize += OnControlResize;
+        try
+        {
+            initializeDeviceResources(this);
+        }
+        catch
+        {
+            ReleaseDeviceResources();
+            throw;
+        }
 
-        InitializeDeviceResources();
+        // Setup handler on resize form only after device initialization succeeds.
+        _subscribeResize(OnControlResize);
     }
 
     internal SharpDevice(
@@ -174,7 +212,9 @@ public partial class SharpDevice : IDisposable
             return;
         _disposed = true;
 
-        if (Control != null)
+        if (_unsubscribeResize != null)
+            _unsubscribeResize(OnControlResize);
+        else if (Control != null)
             Control.Resize -= OnControlResize;
 
         ReleaseDeviceResources();
@@ -182,12 +222,24 @@ public partial class SharpDevice : IDisposable
 
     private void OnControlResize(object sender, EventArgs e) => MustResize = true;
 
+    internal void SetTestRenderTargets(RenderTargetView backbufferView, DepthStencilView zbufferView)
+    {
+        _backbufferView = backbufferView;
+        _zbufferView = zbufferView;
+    }
+
     /// <summary>
     /// Clear backbuffer and zbuffer
     /// </summary>
     /// <param name="color">background color</param>
     public void Clear(Color4 color)
     {
+        if (TestClearCallback != null)
+        {
+            TestClearCallback(color);
+            return;
+        }
+
         DeviceContext.ClearRenderTargetView(_backbufferView, color);
         DeviceContext.ClearDepthStencilView(_zbufferView, DepthStencilClearFlags.Depth, 1.0F, 0);
     }
