@@ -128,7 +128,7 @@ namespace IndustrialPark.Gizmos
 
         protected RenderData.DefaultRenderData renderData;
 
-        public void DrawMesh(SharpRenderer renderer, bool isMoving)
+        public virtual void DrawMesh(SharpRenderer renderer, bool isMoving)
         {
             renderData.worldViewProjection = transformMatrix * renderer.viewProjection;
             renderData.Color.W = isMoving ? 0.18f : 0.4f;
@@ -138,7 +138,7 @@ namespace IndustrialPark.Gizmos
             mesh?.Draw(renderer.device);
         }
 
-        public void DrawAxisLine(SharpRenderer renderer, bool isMoving)
+        public virtual void DrawAxisLine(SharpRenderer renderer, bool isMoving)
         {
             renderData.worldViewProjection = lineTransformMatrix * renderer.viewProjection;
             renderData.Color.W = isMoving ? 0.18f : 0.4f;

@@ -68,9 +68,8 @@ public sealed class GizmoBatchRenderer
 
         if (anyLines && renderer.GizmoVertexBuffer != null)
         {
-            var inputAssembler = renderer.device.DeviceContext.InputAssembler;
-            inputAssembler.PrimitiveTopology = PrimitiveTopology.LineList;
-            inputAssembler.SetVertexBuffers(0, new VertexBufferBinding(renderer.GizmoVertexBuffer, 12, 0));
+            renderer.device.SetPrimitiveTopology(PrimitiveTopology.LineList);
+            renderer.device.SetVertexBuffer(renderer.GizmoVertexBuffer, 12, 0);
 
             for (int i = 0; i < count; i++)
             {

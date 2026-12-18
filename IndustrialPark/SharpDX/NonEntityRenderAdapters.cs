@@ -108,6 +108,16 @@ public sealed class JspRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
         model?.RenderJsp(renderer, Matrix.Identity, jsp.isSelected, jsp.DontDrawMeshNumber, nodeInfos, atomicIndex);
     }
 
+    internal void DrawNodeInPass(
+        SharpRenderer renderer,
+        RenderWareModelFile model,
+        int atomicIndex,
+        xJSPNodeInfo[] nodeInfos,
+        ref RenderWareModelFile.JspPassState passState)
+    {
+        model?.RenderJspAtomicInPass(renderer, jsp.isSelected, jsp.DontDrawMeshNumber, nodeInfos, atomicIndex, ref passState);
+    }
+
     public void DrawNode(SharpRenderer renderer, int atomicIndex, xJSPNodeInfo[] nodeInfos)
     {
         DrawNode(renderer, renderer?.GpuResources?.GetModel(jsp.assetID), atomicIndex, nodeInfos);

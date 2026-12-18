@@ -43,6 +43,10 @@ public partial class SharpDevice : IDisposable
     private PipelineStateCache _stateCache = PipelineStateCache.CreateInitial();
     private readonly IPipelineStateBinder _testBinder;
     private readonly D3D11StateCache _d3d11StateCache;
+    private int _viewportWidth;
+    private int _viewportHeight;
+
+    internal Action<SharpMesh, int> TestDrawCallback { get; set; }
 
     public readonly record struct SamplerSettings(TextureAddressMode AddressU, TextureAddressMode AddressV);
 
