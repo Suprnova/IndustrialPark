@@ -15,6 +15,9 @@ public sealed class PropertyMetadataOverride
     public string Description { get; init; }
     public bool? IsBrowsable { get; init; }
     public bool? IsReadOnly { get; init; }
+    public bool? IsValidReferenceRequired { get; init; }
+    public bool? IgnoreVerification { get; init; }
+    public bool? IgnoreReferenceDisplay { get; init; }
     public Type TypeConverterType { get; init; }
     public Type EditorType { get; init; }
     public Type EditorBaseType { get; init; } = typeof(UITypeEditor);
@@ -214,6 +217,82 @@ public sealed class AssetMetadataRegistry
         NotifyMetadataChanged(type);
     }
 
+    public void MergeProperty(Type type, string propertyName, PropertyMetadataOverride metadata)
+    {
+        if (type == null)
+            throw new ArgumentNullException(nameof(type));
+        if (string.IsNullOrEmpty(propertyName))
+            throw new ArgumentException("Property name is required.", nameof(propertyName));
+        if (metadata == null)
+            throw new ArgumentNullException(nameof(metadata));
+
+        var entry = typeOverrides.GetOrAdd(type, static _ => new TypeMetadataOverride());
+        entry.Properties.AddOrUpdate(
+            propertyName,
+            _ => metadata,
+            (_, existing) => MergePropertyOverrides(existing, metadata));
+        NotifyMetadataChanged(type);
+    }
+
+    public void RegisterPropertyReferenceRules(
+        Type type,
+        string propertyName,
+        bool? isValidReferenceRequired = null,
+        bool? ignoreVerification = null,
+        bool? ignoreReferenceDisplay = null)
+    {
+        MergeProperty(type, propertyName, new PropertyMetadataOverride
+        {
+            IsValidReferenceRequired = isValidReferenceRequired,
+            IgnoreVerification = ignoreVerification,
+            IgnoreReferenceDisplay = ignoreReferenceDisplay
+        });
+    }
+
+    private static PropertyMetadataOverride MergePropertyOverrides(
+        PropertyMetadataOverride existing,
+        PropertyMetadataOverride incoming)
+    {
+        if (existing == null)
+            return incoming;
+
+        Attribute[] mergedAdditionalAttributes;
+        if (existing.AdditionalAttributes == null || existing.AdditionalAttributes.Length == 0)
+        {
+            mergedAdditionalAttributes = incoming.AdditionalAttributes;
+        }
+        else if (incoming.AdditionalAttributes == null || incoming.AdditionalAttributes.Length == 0)
+        {
+            mergedAdditionalAttributes = existing.AdditionalAttributes;
+        }
+        else
+        {
+            mergedAdditionalAttributes = new Attribute[existing.AdditionalAttributes.Length + incoming.AdditionalAttributes.Length];
+            Array.Copy(existing.AdditionalAttributes, 0, mergedAdditionalAttributes, 0, existing.AdditionalAttributes.Length);
+            Array.Copy(incoming.AdditionalAttributes, 0, mergedAdditionalAttributes, existing.AdditionalAttributes.Length, incoming.AdditionalAttributes.Length);
+        }
+
+        return new PropertyMetadataOverride
+        {
+            Category = incoming.Category ?? existing.Category,
+            DisplayName = incoming.DisplayName ?? existing.DisplayName,
+            Description = incoming.Description ?? existing.Description,
+            IsBrowsable = incoming.IsBrowsable ?? existing.IsBrowsable,
+            IsReadOnly = incoming.IsReadOnly ?? existing.IsReadOnly,
+            IsValidReferenceRequired = incoming.IsValidReferenceRequired ?? existing.IsValidReferenceRequired,
+            IgnoreVerification = incoming.IgnoreVerification ?? existing.IgnoreVerification,
+            IgnoreReferenceDisplay = incoming.IgnoreReferenceDisplay ?? existing.IgnoreReferenceDisplay,
+            TypeConverterType = incoming.TypeConverterType ?? existing.TypeConverterType,
+            EditorType = incoming.EditorType ?? existing.EditorType,
+            EditorBaseType = incoming.EditorType != null
+                ? (incoming.EditorBaseType ?? typeof(UITypeEditor))
+                : (existing.EditorBaseType ?? typeof(UITypeEditor)),
+            AdditionalAttributes = mergedAdditionalAttributes
+        };
+    }
+
+    internal IEnumerable<Type> GetRegisteredTypes() => typeOverrides.Keys;
+
     public bool TryGetTypeOverride(Type type, out TypeMetadataOverride typeOverride)
     {
         for (Type current = type; current != null; current = current.BaseType)
@@ -256,18 +335,88 @@ public sealed class AssetMetadataRegistry
             }
         }
 
+        Type bestInterface = null;
+        PropertyMetadataOverride bestOverride = null;
+        foreach (Type iface in type.GetInterfaces())
+        {
+            if (typeOverrides.TryGetValue(iface, out var candidate) &&
+                candidate.Properties.TryGetValue(propertyName, out var candidateOverride))
+            {
+                if (bestInterface == null || bestInterface.IsAssignableFrom(iface))
+                {
+                    bestInterface = iface;
+                    bestOverride = candidateOverride;
+                }
+            }
+        }
+
+        if (bestOverride != null)
+        {
+            propertyOverride = bestOverride;
+            declaringOverrideType = bestInterface;
+            return true;
+        }
+
         propertyOverride = null;
         declaringOverrideType = null;
         return false;
     }
 
+    internal bool? ResolvePropertyFlag(
+        Type type,
+        string propertyName,
+        Func<PropertyMetadataOverride, bool?> selector)
+    {
+        if (type == null || string.IsNullOrEmpty(propertyName) || selector == null)
+            return null;
+
+        for (Type current = type; current != null; current = current.BaseType)
+        {
+            if (typeOverrides.TryGetValue(current, out var candidate) &&
+                candidate.Properties.TryGetValue(propertyName, out var propOverride))
+            {
+                bool? value = selector(propOverride);
+                if (value.HasValue)
+                    return value.Value;
+            }
+        }
+
+        Type bestInterface = null;
+        bool? bestValue = null;
+        foreach (Type iface in type.GetInterfaces())
+        {
+            if (typeOverrides.TryGetValue(iface, out var candidate) &&
+                candidate.Properties.TryGetValue(propertyName, out var propOverride))
+            {
+                bool? value = selector(propOverride);
+                if (value.HasValue && (bestInterface == null || bestInterface.IsAssignableFrom(iface)))
+                {
+                    bestInterface = iface;
+                    bestValue = value.Value;
+                }
+            }
+        }
+
+        return bestValue;
+    }
+
     public bool HasAnyOverrideForTypeHierarchy(Type type)
     {
+        if (type == null)
+            return false;
+
         for (Type current = type; current != null; current = current.BaseType)
         {
             if (typeOverrides.ContainsKey(current))
                 return true;
         }
+
+        foreach (Type iface in type.GetInterfaces())
+        {
+            if (typeOverrides.ContainsKey(iface))
+                return true;
+        }
+
         return false;
     }
 }

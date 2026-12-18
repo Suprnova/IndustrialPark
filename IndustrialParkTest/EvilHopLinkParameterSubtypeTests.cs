@@ -560,13 +560,13 @@ public sealed class EvilHopLinkParameterSubtypeTests
         Assert.Contains(existingParamId, hierarchy);
         Assert.Contains(missingParamId, hierarchy);
 
-        // DefaultAssetVerificationService reports the missing AssetIdParameter and ignores the existing one
+        // DefaultAssetVerificationService skips Link.Params (registered with IgnoreVerification, matching legacy Link)
         var knownIds = new HashSet<uint> { portal.Id.Value, 0x91000003u, existingParamId };
         var verificationService = new DefaultAssetVerificationService(new StubArchiveContext(knownIds));
         var messages = new List<string>();
         verificationService.VerifyAsset(portal, messages);
 
-        Assert.Contains(messages, m => m.Contains($"0x{missingParamId:X8}", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(messages, m => m.Contains($"0x{missingParamId:X8}", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(messages, m => m.Contains($"0x{existingParamId:X8}", StringComparison.OrdinalIgnoreCase));
 
         // AssetHost.ReplaceReferences replaces the preserved AssetIdParameter and keeps its subtype

@@ -145,6 +145,8 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
         if (asset == null || result == null)
             return;
 
+        AssetMetadataRegistration.EnsureRegistered();
+
         if (activeVisited != null)
         {
             if (asset is GenericAssetDataContainer nestedContainer)
@@ -193,12 +195,24 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
 
         if (viewType == null)
         {
-            if (instance is EvilHop.Assets.IHasModel hasModel)
-                VerifyAssetReference(hasModel.ModelId.Value, nameof(EvilHop.Assets.IHasModel.ModelId), validReferenceRequired: false, result);
-            if (instance is EvilHop.Assets.IHasSurface hasSurface)
-                VerifyAssetReference(hasSurface.SurfaceId.Value, nameof(EvilHop.Assets.IHasSurface.SurfaceId), validReferenceRequired: false, result);
-            if (instance is EvilHop.Assets.IHasAnimList hasAnimList)
-                VerifyAssetReference(hasAnimList.AnimListId.Value, nameof(EvilHop.Assets.IHasAnimList.AnimListId), validReferenceRequired: false, result);
+            if (instance is EvilHop.Assets.IHasModel hasModel &&
+                !AssetReferenceMetadataResolver.IgnoreVerification(type, typeof(EvilHop.Assets.IHasModel), nameof(EvilHop.Assets.IHasModel.ModelId)))
+            {
+                bool modelRequired = AssetReferenceMetadataResolver.IsValidReferenceRequired(type, typeof(EvilHop.Assets.IHasModel), nameof(EvilHop.Assets.IHasModel.ModelId));
+                VerifyAssetReference(hasModel.ModelId.Value, nameof(EvilHop.Assets.IHasModel.ModelId), modelRequired, result);
+            }
+            if (instance is EvilHop.Assets.IHasSurface hasSurface &&
+                !AssetReferenceMetadataResolver.IgnoreVerification(type, typeof(EvilHop.Assets.IHasSurface), nameof(EvilHop.Assets.IHasSurface.SurfaceId)))
+            {
+                bool surfaceRequired = AssetReferenceMetadataResolver.IsValidReferenceRequired(type, typeof(EvilHop.Assets.IHasSurface), nameof(EvilHop.Assets.IHasSurface.SurfaceId));
+                VerifyAssetReference(hasSurface.SurfaceId.Value, nameof(EvilHop.Assets.IHasSurface.SurfaceId), surfaceRequired, result);
+            }
+            if (instance is EvilHop.Assets.IHasAnimList hasAnimList &&
+                !AssetReferenceMetadataResolver.IgnoreVerification(type, typeof(EvilHop.Assets.IHasAnimList), nameof(EvilHop.Assets.IHasAnimList.AnimListId)))
+            {
+                bool animListRequired = AssetReferenceMetadataResolver.IsValidReferenceRequired(type, typeof(EvilHop.Assets.IHasAnimList), nameof(EvilHop.Assets.IHasAnimList.AnimListId));
+                VerifyAssetReference(hasAnimList.AnimListId.Value, nameof(EvilHop.Assets.IHasAnimList.AnimListId), animListRequired, result);
+            }
         }
 
         bool hasRootVisit = viewType == null || visited.Contains(new Archives.EvilHopReferenceTraversal.VisitKey(instance, null));
@@ -208,7 +222,7 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
             if (Archives.EvilHopReferenceTraversal.ShouldSkipProperty(instance, prop))
                 continue;
 
-            if (prop.GetCustomAttribute<IgnoreVerificationAttribute>() != null)
+            if (AssetReferenceMetadataResolver.IgnoreVerification(type, viewType, prop))
                 continue;
 
             if (hasRootVisit)
@@ -223,7 +237,7 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
 
             Type propType = prop.PropertyType;
             Type unwrappedType = Nullable.GetUnderlyingType(propType) ?? propType;
-            bool required = prop.GetCustomAttribute<ValidReferenceRequiredAttribute>() != null;
+            bool required = AssetReferenceMetadataResolver.IsValidReferenceRequired(type, viewType, prop);
 
             if (unwrappedType == typeof(AssetID))
             {
@@ -268,8 +282,16 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
                 {
                     object raw = prop.GetValue(instance);
                     if (raw != null && !Archives.EvilHopReferenceTraversal.IsDefaultImmutableArray(raw) && raw is IEnumerable<AssetId> evilHopAssetIds)
+                    {
+                        bool requireFirstOnly = IsRingControlSoundsProperty(instance, viewType, prop);
+                        int index = 0;
                         foreach (AssetId evilHopAssetId in evilHopAssetIds)
-                            VerifyAssetReference(evilHopAssetId.Value, prop.Name, required, result);
+                        {
+                            bool itemRequired = requireFirstOnly ? index == 0 : required;
+                            VerifyAssetReference(evilHopAssetId.Value, prop.Name, itemRequired, result);
+                            index++;
+                        }
+                    }
                     continue;
                 }
 
@@ -342,6 +364,11 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
             }
         }
     }
+
+    private static bool IsRingControlSoundsProperty(object instance, Type viewType, PropertyInfo prop) =>
+        prop.Name == nameof(EvilHop.Assets.Physical.IRingControlDynamicAsset.Sounds)
+        && (instance is EvilHop.Assets.Physical.IRingControlDynamicAsset
+            || viewType == typeof(EvilHop.Assets.Physical.IRingControlDynamicAsset));
 
     private static bool TryGetEnumerableElementType(Type type, out Type elementType)
     {

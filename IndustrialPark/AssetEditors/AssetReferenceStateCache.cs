@@ -197,11 +197,23 @@ internal sealed class AssetReferenceStateCache
     private readonly Dictionary<SingleValueCacheKey, AssetReferencePropertyGrid.ReferenceState> singleValueCache = new();
     private readonly Dictionary<MultiValueCacheKey, AssetReferencePropertyGrid.ReferenceState> multiValueCache = new(MultiValueCacheKeyComparer.Instance);
     private readonly List<string> pathBuffer = [];
+    private long metadataVersion = AssetMetadataRegistry.Default.Version;
 
     public AssetReferenceStateCache(
         Func<uint, bool, AssetReferencePropertyGrid.ReferenceState> stateResolver = null)
     {
         this.stateResolver = stateResolver ?? AssetReferencePropertyGrid.GetReferenceState;
+    }
+
+    private void EnsureMetadataVersionCurrent()
+    {
+        long currentVersion = AssetMetadataRegistry.Default.Version;
+        if (metadataVersion != currentVersion)
+        {
+            metadataVersion = currentVersion;
+            singleValueCache.Clear();
+            multiValueCache.Clear();
+        }
     }
 
     public long SelectionGeneration { get; private set; }
@@ -261,8 +273,10 @@ internal sealed class AssetReferenceStateCache
         if (itemProperty == null || !AssetReferencePropertyGrid.IsAssetReferenceType(itemProperty.PropertyType))
             return AssetReferencePropertyGrid.ReferenceState.Normal;
 
+        EnsureMetadataVersionCurrent();
+
         AttributeCollection attributes = itemProperty.Attributes;
-        if (attributes[typeof(IgnoreReferenceDisplayAttribute)] != null)
+        if (AssetReferencePropertyGrid.IsIgnoreReferenceDisplay(itemProperty, attributes))
             return AssetReferencePropertyGrid.ReferenceState.Normal;
 
         if (!AssetReferencePropertyGrid.TryGetAssetIdValue(itemValue, out uint rawId))
@@ -300,8 +314,10 @@ internal sealed class AssetReferenceStateCache
         if (itemProperty == null || !AssetReferencePropertyGrid.IsAssetReferenceType(itemProperty.PropertyType))
             return AssetReferencePropertyGrid.ReferenceState.Normal;
 
+        EnsureMetadataVersionCurrent();
+
         AttributeCollection attributes = itemProperty.Attributes;
-        if (attributes[typeof(IgnoreReferenceDisplayAttribute)] != null)
+        if (AssetReferencePropertyGrid.IsIgnoreReferenceDisplay(itemProperty, attributes))
             return AssetReferencePropertyGrid.ReferenceState.Normal;
 
         if (selectedObjects == null || propertyPath == null || propertyPath.Count == 0)

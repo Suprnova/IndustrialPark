@@ -530,6 +530,7 @@ public class EvilHopEditorVerificationWarningTests
         Assert.Equal(2, simpWithExistingModelResults.Count);
 
         // EvilHop asset with default ImmutableArray<T> fields and non-zero self-ID does not crash
+        // and reports required zero TalkBoxId when unset
         var taskBox = new TaskBoxDynamicAsset
         {
             Id = new AssetId(taskBoxSelfId),
@@ -538,7 +539,13 @@ public class EvilHopEditorVerificationWarningTests
 
         var taskBoxResults = new List<string>();
         service.VerifyAsset(taskBox, taskBoxResults);
-        Assert.Empty(taskBoxResults);
+        Assert.Single(taskBoxResults, r => r.Contains(nameof(TaskBoxDynamicAsset.TalkBoxId)) && r.Contains("0"));
+
+        // Populating required TalkBoxId yields zero warnings while keeping default ImmutableArray<AssetId> safe
+        taskBox.TalkBoxId = new AssetId(existingModelId);
+        var populatedTaskBoxResults = new List<string>();
+        service.VerifyAsset(taskBox, populatedTaskBoxResults);
+        Assert.Empty(populatedTaskBoxResults);
 
         // Explicit default ImmutableArray<AssetId> and default ImmutableArray<NestedVerificationPoco> do not throw
         var defaultArraysHolder = new DefaultImmutableArrayPoco();
@@ -603,7 +610,7 @@ public class EvilHopEditorVerificationWarningTests
         Assert.Single(lines, l => l.Contains("BROKEN_EVIL_SIMP") && l.Contains($"0x{missingAnimListId:X8}") && l.Contains(nameof(IHasAnimList.AnimListId)));
         Assert.DoesNotContain($"0x{simpSelfId:X8}", report);
         Assert.DoesNotContain($"0x{taskBoxSelfId:X8}", report);
-        Assert.DoesNotContain("DEFAULT_IMMUTABLE_TASKBOX", report);
+        Assert.Single(lines, l => l.Contains("DEFAULT_IMMUTABLE_TASKBOX") && l.Contains(nameof(TaskBoxDynamicAsset.TalkBoxId)) && l.Contains("0"));
     }
 
     [Fact]
@@ -841,7 +848,8 @@ public class EvilHopEditorVerificationWarningTests
             enemy.Physical.ModelId = new AssetId(missingModelId);
             enemy.Physical.SurfaceId = new AssetId(missingSurfaceId);
             enemy.Physical.AnimListId = new AssetId(missingAnimListId);
-            AssertSingleEntityReferenceWarnings(service, enemy, missingModelId, missingSurfaceId, missingAnimListId);
+            int expectedCount = enemy is EnemySBBucketOTronDynamicAsset ? 4 : 3;
+            AssertSingleEntityReferenceWarnings(service, enemy, missingModelId, missingSurfaceId, missingAnimListId, expectedCount);
         }
     }
 
