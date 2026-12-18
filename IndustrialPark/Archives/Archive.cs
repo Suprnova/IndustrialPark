@@ -558,6 +558,7 @@ public class Archive
         foreach (AssetRecord record in records)
         {
             var current = record;
+            bool reassignedId = false;
             try
             {
                 if (ContainsAsset(current.AssetID))
@@ -574,10 +575,13 @@ public class Archive
                             AssetName = assetName,
                             AssetID = new AssetID(assetName)
                         };
+                        reassignedId = true;
                     }
                 }
 
                 var host = AddNewAssetHost(current, layerIndex);
+                if (reassignedId)
+                    host.SyncEmbeddedSelfIds(force: true);
 
                 if (host.LegacyAsset is AssetSound sound)
                     SoundManager.AddToSoundInfo(sound);

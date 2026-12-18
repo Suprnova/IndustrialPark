@@ -152,12 +152,26 @@ public sealed class AssetHost : INotifyPropertyChanged
 
             assetId = value;
             if (EvilHopAsset != null)
-                EvilHopAsset.Id = new AssetId(value);
+            {
+                var newId = new AssetId(value);
+                EvilHopAsset.Id = newId;
+                EvilHopSelfIdSync.Sync(EvilHopAsset, newId, preserveExistingSpecialIds: false);
+            }
             if (LegacyAsset != null)
                 LegacyAsset.assetID = value;
 
             OnPropertyChanged();
         }
+    }
+
+    internal void SyncEmbeddedSelfIds(bool force = false)
+    {
+        if (EvilHopAsset == null)
+            return;
+
+        var id = new AssetId(AssetID);
+        EvilHopAsset.Id = id;
+        EvilHopSelfIdSync.Sync(EvilHopAsset, id, preserveExistingSpecialIds: !force);
     }
 
     public string AssetName
@@ -431,6 +445,7 @@ public sealed class AssetHost : INotifyPropertyChanged
 
             if (decoded != null && decoded.Support != SupportState.Untyped && diagnostic == null)
             {
+                EvilHopSelfIdSync.Sync(decoded, new AssetId(record.AssetID), preserveExistingSpecialIds: true);
                 return new AssetHost(
                     record.AssetID,
                     record.AssetName ?? "",
@@ -479,6 +494,7 @@ public sealed class AssetHost : INotifyPropertyChanged
         // No legacy fallback provided: host whatever EvilHop produced (including Untyped GenericAsset / GenericDynamicAsset).
         if (decoded != null)
         {
+            EvilHopSelfIdSync.Sync(decoded, new AssetId(record.AssetID), preserveExistingSpecialIds: true);
             return new AssetHost(
                 record.AssetID,
                 record.AssetName ?? "",
@@ -499,6 +515,7 @@ public sealed class AssetHost : INotifyPropertyChanged
         var fallbackSerializer = Serializer.Create(resolvedProfile);
         var fallbackHeader = BuildEvilHopHeader(fallbackSerializer, record);
         var fallbackAsset = AssetCodec.Read(record.Data ?? [], fallbackHeader, resolvedProfile, out var fallbackDiag);
+        EvilHopSelfIdSync.Sync(fallbackAsset, new AssetId(record.AssetID), preserveExistingSpecialIds: true);
 
         return new AssetHost(
             record.AssetID,
@@ -572,12 +589,14 @@ public sealed class AssetHost : INotifyPropertyChanged
             byte[] data = null;
             if (includePayload)
             {
-                EvilHopAsset.Id = new AssetId(id);
+                var assetIdValue = new AssetId(id);
+                EvilHopAsset.Id = assetIdValue;
                 EvilHopAsset.Name = name;
                 EvilHopAsset.FileName = fileName;
                 EvilHopAsset.Physical.Flags = currentFlags;
                 EvilHopAsset.Physical.Checksum = unchecked((uint)currentChecksum);
                 EvilHopAsset.Physical.Alignment = Alignment;
+                EvilHopSelfIdSync.Sync(EvilHopAsset, assetIdValue, preserveExistingSpecialIds: true);
 
                 var profile = ResolveProfile(FormatProfile, game, platform);
                 data = AssetCodec.Write(EvilHopAsset, profile);

@@ -546,6 +546,8 @@ public static class ArchiveModelTransformer
 
             var layerIndex = archive.GetLayerFromAssetID(modelHost.AssetID);
             var newHost = AssetHost.FromRecord(record, preferEvilHop: true);
+            if (newAssetId != modelHost.AssetID)
+                newHost.SyncEmbeddedSelfIds(force: true);
 
             if (newHost.IsEvilHopBacked && newHost.TryGetEvilHopAsset(out ModelInfoAsset minf))
                 ApplyScaleToModelInfoAsset(minf, scale);

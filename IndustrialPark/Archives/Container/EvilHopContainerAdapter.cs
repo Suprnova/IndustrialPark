@@ -961,12 +961,14 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                     evilAsset = host.EvilHopAsset;
                     uint originalChecksum = unchecked((uint)host.Checksum);
                     reusedHostAssets.Add((evilAsset, originalChecksum));
-                    evilAsset.Id = new AssetId(host.AssetID);
+                    var hostAssetId = new AssetId(host.AssetID);
+                    evilAsset.Id = hostAssetId;
                     evilAsset.Name = host.AssetName ?? "";
                     evilAsset.FileName = host.AssetFileName ?? "";
                     evilAsset.Physical.Flags = host.Flags;
                     evilAsset.Physical.Checksum = originalChecksum;
                     evilAsset.Physical.Alignment = host.Alignment;
+                    EvilHopSelfIdSync.Sync(evilAsset, hostAssetId, preserveExistingSpecialIds: true);
                     evilAsset.Layer?.Remove(evilAsset);
                 }
                 else
@@ -982,6 +984,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                         var prevFlags = backingAsset.Physical.Flags;
                         var prevChecksum = backingAsset.Physical.Checksum;
                         var prevAlignment = backingAsset.Physical.Alignment;
+                        var prevSelfIds = EvilHopSelfIdSync.Capture(backingAsset);
                         try
                         {
                             payload = host.ToAssetRecord(gameVersion, resolvedPlatform).Data;
@@ -994,6 +997,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                             backingAsset.Physical.Flags = prevFlags;
                             backingAsset.Physical.Checksum = prevChecksum;
                             backingAsset.Physical.Alignment = prevAlignment;
+                            EvilHopSelfIdSync.Restore(backingAsset, prevSelfIds);
                         }
                     }
 

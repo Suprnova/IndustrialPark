@@ -269,6 +269,9 @@ public partial class ArchiveEditor
 
         var result = archive.AddNewAssetHost(record, layerIndex);
 
+        if (oldAssetID != result.AssetID)
+            result.SyncEmbeddedSelfIds(force: true);
+
         if (updateReferences && oldAssetID != result.AssetID && referenceArchives != null)
             foreach (var targetArchive in referenceArchives)
                 targetArchive?.Transformer.ReplaceReferences(oldAssetID, result.AssetID);
