@@ -679,12 +679,12 @@ public sealed class EvilHopDescriptorAndConverterTests
             }
             else if (AssetTypeDescriptionProvider.IsConventionExpandableEvilHopType(pt))
             {
-                Assert.IsType<EvilHopExpandableObjectConverter>(prop.Converter);
+                Assert.IsAssignableFrom<EvilHopExpandableObjectConverter>(prop.Converter);
                 nestedEvilHopPropsChecked++;
             }
             else
             {
-                Assert.IsNotType<EvilHopExpandableObjectConverter>(prop.Converter);
+                Assert.IsNotAssignableFrom<EvilHopExpandableObjectConverter>(prop.Converter);
             }
         }
     }

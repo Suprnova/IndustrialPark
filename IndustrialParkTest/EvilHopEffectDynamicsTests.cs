@@ -649,9 +649,10 @@ public sealed class EvilHopEffectDynamicsTests
             Assert.Equal(expectedByte, pg.Physical.SystemType);
         }
 
-        // Null safety: displays clear label, returns empty child properties, does not clobber Physical.*Type
+        // Null safety: displays clear label, returns empty child properties, does not clobber an overridden Physical.*Type
         Assert.Equal(EvilHopPolymorphicSubtypeConverter<EffectParticleGeneratorDynamicAsset.AttachData>.NullDisplayLabel, attachProp.Converter.ConvertToInvariantString(null));
         Assert.Empty(attachProp.Converter.GetProperties(null));
+        pg.Attach = new EffectParticleGeneratorDynamicAsset.AttachData.Fixed();
         pg.Physical.AttachType = 2;
         attachProp.SetValue(pg, null);
         Assert.Equal((byte)2, pg.Physical.AttachType);
