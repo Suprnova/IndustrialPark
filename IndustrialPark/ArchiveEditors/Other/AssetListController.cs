@@ -633,11 +633,47 @@ public sealed class AssetListController
         bool isSearchActive = false,
         IReadOnlySet<uint> currentlyListedIds = null)
     {
-        if (clearIfEmpty && (hosts == null || hosts.Count == 0 || (containsAsset != null && hosts.Any(h => !containsAsset(h.AssetID)))))
-            return new AssetSelectionTarget(AssetSelectionAction.ClearSelection, currentSelectedType, currentLayerIndex, LayerChanged: false, PreserveSearchState: isSearchActive, ExitSearch: false);
+        return ResolveHostSelectionTarget(
+            hosts,
+            clearIfEmpty,
+            dontChangeType,
+            alwaysListAllAssets,
+            currentSelectedType,
+            autoLayers,
+            currentLayerIndex,
+            containsHost: containsAsset == null ? null : host => host != null && containsAsset(host.AssetID),
+            getLayerFromAssetId,
+            isSearchActive,
+            currentlyListedIds);
+    }
 
-        if (hosts == null || hosts.Count == 0)
-            return new AssetSelectionTarget(AssetSelectionAction.NoOp, currentSelectedType, currentLayerIndex, LayerChanged: false, PreserveSearchState: isSearchActive, ExitSearch: false);
+    public static AssetSelectionTarget ResolveHostSelectionTarget(
+        IReadOnlyList<AssetHost> hosts,
+        bool clearIfEmpty,
+        bool dontChangeType,
+        bool alwaysListAllAssets,
+        AssetKind? currentSelectedType,
+        bool autoLayers,
+        int currentLayerIndex,
+        Func<AssetHost, bool> containsHost,
+        Func<uint, int> getLayerFromAssetId,
+        bool isSearchActive = false,
+        IReadOnlySet<uint> currentlyListedIds = null)
+    {
+        bool invalidOrEmpty = hosts == null
+            || hosts.Count == 0
+            || hosts.Any(h => h == null || (containsHost != null && !containsHost(h)));
+
+        if (invalidOrEmpty)
+        {
+            return new AssetSelectionTarget(
+                clearIfEmpty ? AssetSelectionAction.ClearSelection : AssetSelectionAction.NoOp,
+                currentSelectedType,
+                currentLayerIndex,
+                LayerChanged: false,
+                PreserveSearchState: isSearchActive,
+                ExitSearch: false);
+        }
 
         if (isSearchActive && currentlyListedIds != null && hosts.All(h => h != null && currentlyListedIds.Contains(h.AssetID)))
             return new AssetSelectionTarget(AssetSelectionAction.SelectInCurrentList, currentSelectedType, currentLayerIndex, LayerChanged: false, PreserveSearchState: true, ExitSearch: false);

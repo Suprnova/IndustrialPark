@@ -361,6 +361,205 @@ public class EditorUiStateSyncTests
             ArchiveEditorManager.GetTargetArchiveEditor([targetedLoaded], e => e.Targeted, null));
     }
 
+    private sealed class FakeSelectionEditor(bool hasArchive = true)
+    {
+        public bool HasArchive { get; } = hasArchive;
+        public Dictionary<uint, AssetHost> HostsById { get; } = [];
+        public List<(IReadOnlyList<AssetHost> Hosts, bool ClearIfEmpty)> SetSelectedCalls { get; } = [];
+
+        public void AddHost(AssetHost host) => HostsById[host.AssetID] = host;
+
+        public bool OwnsHost(AssetHost host) =>
+            HostsById.TryGetValue(host.AssetID, out var found) && ReferenceEquals(found, host);
+
+        public AssetHost ResolveOwnedHost(Asset asset) =>
+            HostsById.TryGetValue(asset.assetID, out var found) && ReferenceEquals(found.LegacyAsset, asset)
+                ? found
+                : null;
+    }
+
+    [Fact]
+    public void SetSelectedHosts_FiltersPerEditorByHostOwnership_HandlesCollidingIdsAndClearIfEmpty()
+    {
+        var hostA1 = AssetHost.FromLegacy(new AssetTRIG("sel_host_a1", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
+        var hostB1 = AssetHost.FromLegacy(new AssetTRIG("sel_host_b1", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
+        var collidingHostA = AssetHost.FromLegacy(new AssetTRIG("sel_host_shared", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
+        var collidingHostB = AssetHost.FromLegacy(new AssetTRIG("sel_host_shared", Vector3.Zero, AssetTemplate.Box_Trigger), Platform.GameCube);
+
+        Assert.Equal(collidingHostA.AssetID, collidingHostB.AssetID);
+        Assert.NotSame(collidingHostA, collidingHostB);
+
+        var emptyEditor = new FakeSelectionEditor(hasArchive: false);
+        var editorA = new FakeSelectionEditor();
+        editorA.AddHost(hostA1);
+        editorA.AddHost(collidingHostA);
+
+        var editorB = new FakeSelectionEditor();
+        editorB.AddHost(hostB1);
+        editorB.AddHost(collidingHostB);
+
+        var editorC = new FakeSelectionEditor();
+
+        var editors = new List<FakeSelectionEditor> { null, emptyEditor, editorA, editorB, editorC };
+
+        // Multi-archive broadcast with clearIfEmpty: true filters per editor by host instance ownership.
+        ArchiveEditorManager.SetSelectedHosts(
+            editors,
+            [hostA1, null, collidingHostA, hostB1],
+            clearIfEmpty: true,
+            e => e.HasArchive,
+            (e, h) => e.OwnsHost(h),
+            (e, hosts, clear) => e.SetSelectedCalls.Add((hosts, clear)));
+
+        Assert.Empty(emptyEditor.SetSelectedCalls);
+
+        Assert.Single(editorA.SetSelectedCalls);
+        Assert.True(editorA.SetSelectedCalls[0].ClearIfEmpty);
+        Assert.Equal(2, editorA.SetSelectedCalls[0].Hosts.Count);
+        Assert.Same(hostA1, editorA.SetSelectedCalls[0].Hosts[0]);
+        Assert.Same(collidingHostA, editorA.SetSelectedCalls[0].Hosts[1]);
+
+        Assert.Single(editorB.SetSelectedCalls);
+        Assert.True(editorB.SetSelectedCalls[0].ClearIfEmpty);
+        Assert.Same(hostB1, Assert.Single(editorB.SetSelectedCalls[0].Hosts));
+
+        Assert.Single(editorC.SetSelectedCalls);
+        Assert.True(editorC.SetSelectedCalls[0].ClearIfEmpty);
+        Assert.Empty(editorC.SetSelectedCalls[0].Hosts);
+
+        // Colliding AssetID owned by editorB with clearIfEmpty: false does not match editorA and propagates clearIfEmpty.
+        ArchiveEditorManager.SetSelectedHosts(
+            editors,
+            [collidingHostB],
+            clearIfEmpty: false,
+            e => e.HasArchive,
+            (e, h) => e.OwnsHost(h),
+            (e, hosts, clear) => e.SetSelectedCalls.Add((hosts, clear)));
+
+        Assert.Equal(2, editorA.SetSelectedCalls.Count);
+        Assert.False(editorA.SetSelectedCalls[1].ClearIfEmpty);
+        Assert.Empty(editorA.SetSelectedCalls[1].Hosts);
+
+        Assert.Equal(2, editorB.SetSelectedCalls.Count);
+        Assert.False(editorB.SetSelectedCalls[1].ClearIfEmpty);
+        Assert.Same(collidingHostB, Assert.Single(editorB.SetSelectedCalls[1].Hosts));
+
+        Assert.Equal(2, editorC.SetSelectedCalls.Count);
+        Assert.False(editorC.SetSelectedCalls[1].ClearIfEmpty);
+        Assert.Empty(editorC.SetSelectedCalls[1].Hosts);
+
+        // Null editors collection is a no-op; null delegates throw ArgumentNullException.
+        Assert.Null(Record.Exception(() =>
+            ArchiveEditorManager.SetSelectedHosts<FakeSelectionEditor>(
+                null,
+                [hostA1],
+                clearIfEmpty: true,
+                e => e.HasArchive,
+                (e, h) => e.OwnsHost(h),
+                (e, hosts, clear) => e.SetSelectedCalls.Add((hosts, clear)))));
+
+        Assert.Throws<ArgumentNullException>(() =>
+            ArchiveEditorManager.SetSelectedHosts(editors, [hostA1], true, null, (e, h) => e.OwnsHost(h), (_, _, _) => { }));
+        Assert.Throws<ArgumentNullException>(() =>
+            ArchiveEditorManager.SetSelectedHosts(editors, [hostA1], true, e => e.HasArchive, null, (_, _, _) => { }));
+        Assert.Throws<ArgumentNullException>(() =>
+            ArchiveEditorManager.SetSelectedHosts(editors, [hostA1], true, e => e.HasArchive, (e, h) => e.OwnsHost(h), null));
+    }
+
+    [Fact]
+    public void SetSelectedAssets_ResolvesOwnedHostsPerEditor_HandlesCollidingIdsAndClearIfEmpty()
+    {
+        var assetA = new AssetTRIG("sel_legacy_a", Vector3.Zero, AssetTemplate.Box_Trigger);
+        var assetB = new AssetTRIG("sel_legacy_b", Vector3.Zero, AssetTemplate.Box_Trigger);
+        var collidingAssetA = new AssetTRIG("sel_legacy_shared", Vector3.Zero, AssetTemplate.Box_Trigger);
+        var collidingAssetB = new AssetTRIG("sel_legacy_shared", Vector3.Zero, AssetTemplate.Box_Trigger);
+        var foreignAsset = new AssetTRIG("sel_legacy_foreign", Vector3.Zero, AssetTemplate.Box_Trigger);
+
+        Assert.Equal(collidingAssetA.assetID, collidingAssetB.assetID);
+        Assert.NotSame(collidingAssetA, collidingAssetB);
+
+        var hostA = AssetHost.FromLegacy(assetA, Platform.GameCube);
+        var hostB = AssetHost.FromLegacy(assetB, Platform.GameCube);
+        var collidingHostA = AssetHost.FromLegacy(collidingAssetA, Platform.GameCube);
+        var collidingHostB = AssetHost.FromLegacy(collidingAssetB, Platform.GameCube);
+
+        var emptyEditor = new FakeSelectionEditor(hasArchive: false);
+        var editorA = new FakeSelectionEditor();
+        editorA.AddHost(hostA);
+        editorA.AddHost(collidingHostA);
+
+        var editorB = new FakeSelectionEditor();
+        editorB.AddHost(hostB);
+        editorB.AddHost(collidingHostB);
+
+        var editorC = new FakeSelectionEditor();
+
+        var editors = new List<FakeSelectionEditor> { null, emptyEditor, editorA, editorB, editorC };
+
+        // Multi-archive legacy asset broadcast resolves owned AssetHosts by ReferenceEquals on LegacyAsset.
+        ArchiveEditorManager.SetSelectedAssets(
+            editors,
+            [assetA, null, collidingAssetA, foreignAsset, assetB],
+            clearIfEmpty: true,
+            e => e.HasArchive,
+            (e, a) => e.ResolveOwnedHost(a),
+            (e, hosts, clear) => e.SetSelectedCalls.Add((hosts, clear)));
+
+        Assert.Empty(emptyEditor.SetSelectedCalls);
+
+        Assert.Single(editorA.SetSelectedCalls);
+        Assert.True(editorA.SetSelectedCalls[0].ClearIfEmpty);
+        Assert.Equal(2, editorA.SetSelectedCalls[0].Hosts.Count);
+        Assert.Same(hostA, editorA.SetSelectedCalls[0].Hosts[0]);
+        Assert.Same(collidingHostA, editorA.SetSelectedCalls[0].Hosts[1]);
+
+        Assert.Single(editorB.SetSelectedCalls);
+        Assert.True(editorB.SetSelectedCalls[0].ClearIfEmpty);
+        Assert.Same(hostB, Assert.Single(editorB.SetSelectedCalls[0].Hosts));
+
+        Assert.Single(editorC.SetSelectedCalls);
+        Assert.True(editorC.SetSelectedCalls[0].ClearIfEmpty);
+        Assert.Empty(editorC.SetSelectedCalls[0].Hosts);
+
+        // Colliding legacy asset owned by editorB with clearIfEmpty: false does not resolve in editorA.
+        ArchiveEditorManager.SetSelectedAssets(
+            editors,
+            [collidingAssetB],
+            clearIfEmpty: false,
+            e => e.HasArchive,
+            (e, a) => e.ResolveOwnedHost(a),
+            (e, hosts, clear) => e.SetSelectedCalls.Add((hosts, clear)));
+
+        Assert.Equal(2, editorA.SetSelectedCalls.Count);
+        Assert.False(editorA.SetSelectedCalls[1].ClearIfEmpty);
+        Assert.Empty(editorA.SetSelectedCalls[1].Hosts);
+
+        Assert.Equal(2, editorB.SetSelectedCalls.Count);
+        Assert.False(editorB.SetSelectedCalls[1].ClearIfEmpty);
+        Assert.Same(collidingHostB, Assert.Single(editorB.SetSelectedCalls[1].Hosts));
+
+        Assert.Equal(2, editorC.SetSelectedCalls.Count);
+        Assert.False(editorC.SetSelectedCalls[1].ClearIfEmpty);
+        Assert.Empty(editorC.SetSelectedCalls[1].Hosts);
+
+        // Null editors collection is a no-op; null delegates throw ArgumentNullException.
+        Assert.Null(Record.Exception(() =>
+            ArchiveEditorManager.SetSelectedAssets<FakeSelectionEditor>(
+                null,
+                [assetA],
+                clearIfEmpty: true,
+                e => e.HasArchive,
+                (e, a) => e.ResolveOwnedHost(a),
+                (e, hosts, clear) => e.SetSelectedCalls.Add((hosts, clear)))));
+
+        Assert.Throws<ArgumentNullException>(() =>
+            ArchiveEditorManager.SetSelectedAssets(editors, [assetA], true, null, (e, a) => e.ResolveOwnedHost(a), (_, _, _) => { }));
+        Assert.Throws<ArgumentNullException>(() =>
+            ArchiveEditorManager.SetSelectedAssets(editors, [assetA], true, e => e.HasArchive, null, (_, _, _) => { }));
+        Assert.Throws<ArgumentNullException>(() =>
+            ArchiveEditorManager.SetSelectedAssets(editors, [assetA], true, e => e.HasArchive, (e, a) => e.ResolveOwnedHost(a), null));
+    }
+
     [Fact]
     public void EmptyArchiveEditor_ViewportActionsAndTargeting_DoNotThrowAndSkipEmptyEditors()
     {
