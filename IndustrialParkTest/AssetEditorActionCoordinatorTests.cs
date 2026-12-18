@@ -7,7 +7,9 @@ using IndustrialPark.Assets;
 using SharpDX;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using Xunit;
+using IpAsset = IndustrialPark.Assets.Asset;
 using NumVector3 = System.Numerics.Vector3;
 using Vector3 = SharpDX.Vector3;
 
@@ -332,5 +334,240 @@ public sealed class AssetEditorActionCoordinatorTests
         Assert.True(AssetEditorActionCoordinator.SetHostTransformation(missingHost, paste));
         Assert.Equal([true], zeroNotifications);
         Assert.Equal([true], missingNotifications);
+    }
+
+    private static AssetCSN CreateSyntheticCutscene(string assetName = "TEST_CSN")
+    {
+        byte[] topEntryBytes = [0x01, 0x02, 0x03, 0x04];
+        byte[] data = new byte[0x1000];
+        using (var ms = new MemoryStream(data))
+        using (var bw = new BinaryWriter(ms))
+        {
+            bw.Write(new byte[] { (byte)'C', (byte)'T', (byte)'S', (byte)'N' });
+            bw.Write(0x11223344u); // embeddedAssetID
+            bw.Write(1u); // numData
+            bw.Write(0u); // numTime
+            bw.Write(0u); // maxModel
+            bw.Write(0u); // maxBufEven
+            bw.Write(0u); // maxBufOdd
+            bw.Write(0x64u); // headerSize = 0x50 + numData*16 + 4
+            bw.Write(0u); // visCount
+            bw.Write(0u); // visSize
+            bw.Write(0u); // breakCount
+            bw.Write(0u); // pad
+
+            // 1 AudioTrackV1 (0x20 bytes)
+            bw.Write(new byte[0x20]);
+
+            // 1 top-level CutsceneData header (16 bytes)
+            bw.Write((uint)CutsceneDataType.Model);
+            bw.Write(0x55667788u);
+            bw.Write(topEntryBytes.Length);
+            bw.Write(0x0800u);
+
+            // total file size
+            bw.Write((uint)data.Length);
+
+            ms.Position = 0x0800;
+            bw.Write(topEntryBytes);
+        }
+
+        var record = new AssetRecord
+        {
+            AssetID = 0x11223344u,
+            AssetKind = new AssetKind(AssetType.Cutscene),
+            Flags = AssetFlags.SourceFile,
+            AssetName = assetName,
+            Data = data,
+            Game = GameVersion.BFBB,
+            Platform = Platform.Xbox,
+            FileSize = data.Length
+        };
+
+        IpAsset asset = AssetService.ConvertRecordToAsset(record, testBuild: false, out var error);
+        Assert.Equal(ErrorReason.NoError, error.reason);
+        return Assert.IsType<AssetCSN>(asset);
+    }
+
+    [Fact]
+    public void TryPrepareCutsceneExport_CapturesSnapshotAndRejectsNullAssetArchiveOrPlatform()
+    {
+        AssetCSN csn = CreateSyntheticCutscene("GUARD_CSN");
+
+        bool gcOk = AssetEditorActionCoordinator.TryPrepareCutsceneExport(
+            () => csn,
+            () => Platform.GameCube,
+            out CutsceneExportInput gcInput,
+            out Exception gcError);
+
+        Assert.True(gcOk);
+        Assert.Null(gcError);
+        Assert.Same(csn, gcInput.TargetAsset);
+        Assert.Equal("GUARD_CSN", gcInput.AssetName);
+        Assert.Equal(Endianness.Big, gcInput.Endianness);
+        Assert.NotNull(gcInput.Snapshot);
+        Assert.Single(gcInput.Snapshot.Entries);
+
+        bool xboxOk = AssetEditorActionCoordinator.TryPrepareCutsceneExport(
+            () => csn,
+            () => Platform.Xbox,
+            out CutsceneExportInput xboxInput,
+            out Exception xboxError);
+
+        Assert.True(xboxOk);
+        Assert.Null(xboxError);
+        Assert.Equal(Endianness.Little, xboxInput.Endianness);
+
+        // Null asset is captured cleanly
+        bool nullAssetOk = AssetEditorActionCoordinator.TryPrepareCutsceneExport(
+            () => null,
+            () => Platform.GameCube,
+            out _,
+            out Exception nullAssetError);
+        Assert.False(nullAssetOk);
+        Assert.IsType<InvalidOperationException>(nullAssetError);
+
+        // Null archive is captured cleanly
+        Archive detachedArchive = null;
+        bool nullArchiveOk = AssetEditorActionCoordinator.TryPrepareCutsceneExport(
+            () => csn,
+            () => detachedArchive?.Platform,
+            out _,
+            out Exception nullArchiveError);
+        Assert.False(nullArchiveOk);
+        Assert.IsType<InvalidOperationException>(nullArchiveError);
+
+        // Null platform is captured cleanly
+        bool nullPlatformOk = AssetEditorActionCoordinator.TryPrepareCutsceneExport(
+            () => csn,
+            () => null,
+            out _,
+            out Exception nullPlatformError);
+        Assert.False(nullPlatformOk);
+        Assert.IsType<InvalidOperationException>(nullPlatformError);
+
+        // Exceptions during getter invocation are captured cleanly
+        bool throwingOk = AssetEditorActionCoordinator.TryPrepareCutsceneExport(
+            () => csn,
+            () => throw new ObjectDisposedException("Archive"),
+            out _,
+            out Exception throwingError);
+        Assert.False(throwingOk);
+        Assert.IsType<ObjectDisposedException>(throwingError);
+    }
+
+    [Fact]
+    public void TryCopyAndPasteHostTransformation_RoundTripsAndGuardsFailures()
+    {
+        // Null hosts are rejected without invoking clipboard delegates or setting errors
+        Assert.False(AssetEditorActionCoordinator.TryCopyHostTransformation(
+            null,
+            _ => Assert.Fail("Clipboard writer should not be called for null host"),
+            out Exception copyNullError));
+        Assert.Null(copyNullError);
+
+        Assert.False(AssetEditorActionCoordinator.TryPasteHostTransformation(
+            null,
+            () =>
+            {
+                Assert.Fail("Clipboard reader should not be called for null host");
+                return string.Empty;
+            },
+            out Exception pasteNullError));
+        Assert.Null(pasteNullError);
+
+        // Valid round-trip via injected clipboard delegates
+        var source = new LightAsset
+        {
+            Id = new AssetId(0x61000070u),
+            Name = "CLIP_SRC_LITE",
+            Position = new NumVector3(4f, 8f, 12f),
+            Radius = 15.25f
+        };
+        var sourceHost = AssetHost.FromEvilHop(source, GameVersion.BFBB, Platform.GameCube);
+
+        string clipboardBuffer = null;
+        Assert.True(AssetEditorActionCoordinator.TryCopyHostTransformation(
+            sourceHost,
+            text => clipboardBuffer = text,
+            out Exception copyError));
+        Assert.Null(copyError);
+        Assert.False(string.IsNullOrWhiteSpace(clipboardBuffer));
+
+        var target = new LightAsset
+        {
+            Id = new AssetId(0x61000071u),
+            Name = "CLIP_DST_LITE",
+            Position = NumVector3.Zero,
+            Radius = 1f
+        };
+        var targetHost = AssetHost.FromEvilHop(target, GameVersion.BFBB, Platform.GameCube);
+
+        Assert.True(AssetEditorActionCoordinator.TryPasteHostTransformation(
+            targetHost,
+            () => clipboardBuffer,
+            out Exception pasteError));
+        Assert.Null(pasteError);
+        Assert.Equal(new NumVector3(4f, 8f, 12f), target.Position);
+        Assert.Equal(15.25f, target.Radius);
+
+        // Clipboard writer failure is captured cleanly
+        Assert.False(AssetEditorActionCoordinator.TryCopyHostTransformation(
+            sourceHost,
+            _ => throw new InvalidOperationException("Clipboard locked"),
+            out Exception writeFailError));
+        var writeEx = Assert.IsType<InvalidOperationException>(writeFailError);
+        Assert.Equal("Clipboard locked", writeEx.Message);
+
+        // Empty, null, and malformed JSON are captured cleanly
+        foreach (string badPayload in new[] { null, "", "   ", "null", "{invalid-json" })
+        {
+            Assert.False(AssetEditorActionCoordinator.TryPasteHostTransformation(
+                targetHost,
+                () => badPayload,
+                out Exception badPayloadError));
+            Assert.NotNull(badPayloadError);
+        }
+
+        // Clipboard reader failure is captured cleanly
+        Assert.False(AssetEditorActionCoordinator.TryPasteHostTransformation(
+            targetHost,
+            () => throw new InvalidOperationException("Clipboard unavailable"),
+            out Exception readFailError));
+        var readEx = Assert.IsType<InvalidOperationException>(readFailError);
+        Assert.Equal("Clipboard unavailable", readEx.Message);
+
+        // Host mutation exception during SetHostTransformation is captured in the same try/catch
+        targetHost.AssetPropertyChanged += _ => throw new InvalidOperationException("Host update failed");
+        Assert.False(AssetEditorActionCoordinator.TryPasteHostTransformation(
+            targetHost,
+            () => clipboardBuffer,
+            out Exception hostMutationError));
+        var mutationEx = Assert.IsType<InvalidOperationException>(hostMutationError);
+        Assert.Equal("Host update failed", mutationEx.Message);
+    }
+
+    [Fact]
+    public void InternalAssetEditor_CreatePropertyChangeNotifier_NotifiesHostAndCallbacks()
+    {
+        var light = new LightAsset { Id = new AssetId(0x61000080u), Name = "NOTIFIER_LITE" };
+        var host = AssetHost.FromEvilHop(light, GameVersion.BFBB, Platform.GameCube);
+
+        int hostNotified = 0;
+        int cacheInvalidated = 0;
+        int gridRefreshed = 0;
+        host.AssetPropertyChanged += _ => hostNotified++;
+
+        var notifier = InternalAssetEditor.CreatePropertyChangeNotifier(
+            () => host,
+            () => cacheInvalidated++,
+            () => gridRefreshed++);
+
+        Assert.IsType<SingleAssetPropertyChangeNotifier>(notifier);
+        notifier.NotifyPropertyChanged();
+
+        Assert.Equal(1, hostNotified);
+        Assert.Equal(1, cacheInvalidated);
+        Assert.Equal(1, gridRefreshed);
     }
 }

@@ -1,6 +1,7 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Gizmos;
+using Newtonsoft.Json;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -29,6 +30,12 @@ public readonly record struct JspInfoGenerationInput(
     GameVersion Game,
     Platform Platform,
     IReadOnlyList<byte[]> JspData);
+
+public readonly record struct CutsceneExportInput(
+    AssetCSN TargetAsset,
+    string AssetName,
+    Endianness Endianness,
+    CutsceneExtractionSnapshot Snapshot);
 
 public static class AssetEditorActionCoordinator
 {
@@ -394,6 +401,89 @@ public static class AssetEditorActionCoordinator
         catch (Exception ex)
         {
             input = default;
+            error = ex;
+            return false;
+        }
+    }
+
+    public static bool TryPrepareCutsceneExport(
+        Func<AssetCSN> getCurrentAsset,
+        Func<Platform?> getPlatform,
+        out CutsceneExportInput input,
+        out Exception error)
+    {
+        ArgumentNullException.ThrowIfNull(getCurrentAsset);
+        ArgumentNullException.ThrowIfNull(getPlatform);
+
+        try
+        {
+            var currentAsset = getCurrentAsset() ?? throw new InvalidOperationException("Current asset is not a cutscene asset.");
+            var platform = getPlatform() ?? throw new InvalidOperationException("Archive platform is not available.");
+            var endianness = platform.Endianness();
+            var snapshot = currentAsset.CaptureExtractionSnapshot(endianness);
+
+            input = new CutsceneExportInput(currentAsset, currentAsset.assetName ?? string.Empty, endianness, snapshot);
+            error = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            input = default;
+            error = ex;
+            return false;
+        }
+    }
+
+    public static bool TryCopyHostTransformation(
+        AssetHost host,
+        Action<string> setClipboardText,
+        out Exception error)
+    {
+        ArgumentNullException.ThrowIfNull(setClipboardText);
+
+        error = null;
+        if (host == null)
+            return false;
+
+        try
+        {
+            if (GetHostTransformation(host) is not AssetTransformation transformation)
+                return false;
+
+            setClipboardText(JsonConvert.SerializeObject(transformation));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex;
+            return false;
+        }
+    }
+
+    public static bool TryPasteHostTransformation(
+        AssetHost host,
+        Func<string> getClipboardText,
+        out Exception error)
+    {
+        ArgumentNullException.ThrowIfNull(getClipboardText);
+
+        error = null;
+        if (host == null)
+            return false;
+
+        try
+        {
+            string text = getClipboardText();
+            if (string.IsNullOrWhiteSpace(text))
+                throw new InvalidOperationException("no transformation found");
+
+            AssetTransformation transformation = JsonConvert.DeserializeObject<AssetTransformation>(text)
+                ?? throw new InvalidOperationException("no transformation found");
+
+            return SetHostTransformation(host, transformation);
+        }
+        catch (Exception ex)
+        {
             error = ex;
             return false;
         }
