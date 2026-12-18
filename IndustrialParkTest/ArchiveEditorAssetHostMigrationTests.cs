@@ -408,7 +408,10 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
         Assert.False(archive.ContainsAsset(originalRecord.AssetID));
         Assert.True(archive.ContainsAsset(newId));
         Assert.Equal(layer, archive.GetLayerFromAssetID(newId));
-        Assert.Equal(originalRecord.Data, replacedHost.ToAssetRecord(GameVersion.Incredibles, Platform.GameCube).Data);
+        byte[] replacedData = replacedHost.ToAssetRecord(GameVersion.Incredibles, Platform.GameCube).Data;
+        Assert.Equal(originalRecord.Data.Length, replacedData.Length);
+        Assert.Equal(newId, System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(replacedData));
+        Assert.Equal(originalRecord.Data[4..], replacedData[4..]);
     }
 
     [Fact]
