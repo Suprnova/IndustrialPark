@@ -178,6 +178,71 @@ public class SceneDomainStoreTests
     }
 
     [Fact]
+    public void PickupTableSceneStore_IncrementsVersionOnMutationsAndRemainsStableOnReads()
+    {
+        var store = new PickupTableSceneStore();
+        var sourceA = new object();
+
+        int ver0 = store.PickupTableVersion;
+
+        // Reads do not increment version.
+        Assert.False(store.TryGetPickupModel(0x10u, out _));
+        Assert.False(store.ContainsPickupEntry(0x10u));
+        Assert.Equal(ver0, store.PickupTableVersion);
+
+        // RegisterPickEntries (unscoped) bumps version and updates lock-free read snapshot.
+        store.RegisterPickEntries([new PickupTableEntry(0x10u, 0x100u)], clearExisting: true);
+        int ver1 = store.PickupTableVersion;
+        Assert.True(ver1 > ver0);
+        Assert.True(store.TryGetPickupModel(0x10u, out uint model));
+        Assert.Equal(0x100u, model);
+        Assert.Equal(ver1, store.PickupTableVersion);
+
+        // RegisterPickEntries (scoped) bumps version.
+        store.RegisterPickEntries(sourceA, [new PickupTableEntry(0x10u, 0x200u)]);
+        int ver2 = store.PickupTableVersion;
+        Assert.True(ver2 > ver1);
+        Assert.True(store.TryGetPickupModel(0x10u, out model));
+        Assert.Equal(0x200u, model);
+
+        // UnregisterPickEntries (scoped) bumps version and restores unscoped entry.
+        store.UnregisterPickEntries(sourceA);
+        int ver3 = store.PickupTableVersion;
+        Assert.True(ver3 > ver2);
+        Assert.True(store.TryGetPickupModel(0x10u, out model));
+        Assert.Equal(0x100u, model);
+
+        // SetPickEntry bumps version.
+        store.SetPickEntry(0x20u, 0x300u);
+        int ver4 = store.PickupTableVersion;
+        Assert.True(ver4 > ver3);
+        Assert.True(store.TryGetPickupModel(0x20u, out model));
+        Assert.Equal(0x300u, model);
+
+        // UnregisterPickEntries (unscoped) bumps version.
+        store.UnregisterPickEntries([new PickupTableEntry(0x10u, 0x100u)]);
+        int ver5 = store.PickupTableVersion;
+        Assert.True(ver5 > ver4);
+        Assert.False(store.TryGetPickupModel(0x10u, out _));
+
+        // ClearPickEntries bumps version and empties read snapshot.
+        store.ClearPickEntries();
+        int ver6 = store.PickupTableVersion;
+        Assert.True(ver6 > ver5);
+        Assert.False(store.TryGetPickupModel(0x20u, out _));
+
+        // SceneStateService implements IPickupTableLookup and delegates version + reads.
+        IPickupTableLookup lookup = new SceneStateService();
+        int svcVer0 = lookup.PickupTableVersion;
+        Assert.False(lookup.TryGetPickupModel(0x30u, out _));
+        Assert.Equal(svcVer0, lookup.PickupTableVersion);
+        ((SceneStateService)lookup).SetPickEntry(0x30u, 0x400u);
+        Assert.True(lookup.PickupTableVersion > svcVer0);
+        Assert.True(lookup.TryGetPickupModel(0x30u, out model));
+        Assert.Equal(0x400u, model);
+    }
+
+    [Fact]
     public void LodTableSceneStore_HandlesUnscopedAndScopedPrecedenceAndExactUnregister()
     {
         var store = new LodTableSceneStore();

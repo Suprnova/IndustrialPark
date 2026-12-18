@@ -53,9 +53,25 @@ public static partial class EntityRenderAdapterHelpers
         float yawRadians,
         float pitchRadians,
         float rollRadians,
+        Vector3 position) =>
+        ComputePickupLocalWorld(
+            renderer?.Assets?.GetModelAdapter(modelId),
+            localRotation,
+            scale,
+            yawRadians,
+            pitchRadians,
+            rollRadians,
+            position);
+
+    public static Matrix ComputePickupLocalWorld(
+        IModelResourceAdapter modelAdapter,
+        Matrix localRotation,
+        Vector3 scale,
+        float yawRadians,
+        float pitchRadians,
+        float rollRadians,
         Vector3 position)
     {
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(modelId);
         return (modelAdapter != null ? modelAdapter.TransformMatrix : Matrix.Identity)
             * localRotation
             * Matrix.Scaling(scale)
@@ -77,12 +93,28 @@ public static partial class EntityRenderAdapterHelpers
         Vector4 color,
         Vector3 uvAnimOffset,
         bool isSelected,
+        bool ensureOpaqueAlpha = false) =>
+        DrawModelOrCube(
+            renderer,
+            renderer?.Assets?.GetModelAdapter(modelId),
+            world,
+            color,
+            uvAnimOffset,
+            isSelected,
+            ensureOpaqueAlpha);
+
+    public static void DrawModelOrCube(
+        SharpRenderer renderer,
+        IModelResourceAdapter modelAdapter,
+        Matrix world,
+        Vector4 color,
+        Vector3 uvAnimOffset,
+        bool isSelected,
         bool ensureOpaqueAlpha = false)
     {
         if (ensureOpaqueAlpha)
             color = EnsureOpaqueAlpha(color);
 
-        var modelAdapter = renderer.Assets.GetModelAdapter(modelId);
         if (modelAdapter != null)
             modelAdapter.Draw(renderer, world, color, uvAnimOffset, isSelected);
         else
@@ -96,23 +128,39 @@ public static partial class EntityRenderAdapterHelpers
         Vector4 color,
         Vector3 uvAnimOffset,
         bool isSelected,
+        bool ensureOpaqueAlpha = false) =>
+        DrawModelOrPyramid(
+            renderer,
+            renderer?.Assets?.GetModelAdapter(modelId),
+            world,
+            color,
+            uvAnimOffset,
+            isSelected,
+            ensureOpaqueAlpha);
+
+    public static void DrawModelOrPyramid(
+        SharpRenderer renderer,
+        IModelResourceAdapter modelAdapter,
+        Matrix world,
+        Vector4 color,
+        Vector3 uvAnimOffset,
+        bool isSelected,
         bool ensureOpaqueAlpha = false)
     {
         if (ensureOpaqueAlpha)
             color = EnsureOpaqueAlpha(color);
 
-        var modelAdapter = renderer.Assets.GetModelAdapter(modelId);
         if (modelAdapter != null)
             modelAdapter.Draw(renderer, world, color, uvAnimOffset, isSelected);
         else
             renderer.DrawPyramid(world, isSelected, 1f);
     }
 
-    public static bool HasSpecialBlendMode(SharpRenderer renderer, uint modelId)
-    {
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(modelId);
-        return modelAdapter == null || modelAdapter.SpecialBlendMode(renderer);
-    }
+    public static bool HasSpecialBlendMode(SharpRenderer renderer, uint modelId) =>
+        HasSpecialBlendMode(renderer, renderer?.Assets?.GetModelAdapter(modelId));
+
+    public static bool HasSpecialBlendMode(SharpRenderer renderer, IModelResourceAdapter modelAdapter) =>
+        modelAdapter == null || modelAdapter.SpecialBlendMode(renderer);
 
     public static bool TryComputeNpcDetectionVolume(
         Vector3 position,

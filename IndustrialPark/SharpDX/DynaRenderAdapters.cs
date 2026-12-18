@@ -47,15 +47,17 @@ public sealed class DynaEnemyRenderAdapter : AssetRenderAdapterBase, IAssetPickA
     public override void Draw(SharpRenderer renderer)
     {
         Vector4 color = new Vector4(enemy.ColorRed, enemy.ColorGreen, enemy.ColorBlue, enemy.ColorAlpha);
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(enemy.Model);
-        if (modelAdapter != null)
-            modelAdapter.Draw(renderer, world, color, Vector3.Zero, enemy.isSelected);
-        else
-            renderer.DrawCube(world, enemy.isSelected);
+        EntityRenderAdapterHelpers.DrawModelOrCube(
+            renderer,
+            ResolveModelAdapter(renderer, enemy.Model),
+            world,
+            color,
+            Vector3.Zero,
+            enemy.isSelected);
     }
 
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
-        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, enemy.Model);
+        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, enemy.Model));
 
     public override float GetDistanceFrom(Vector3 cameraPosition) =>
         Vector3.Distance(cameraPosition, new Vector3(enemy.PositionX, enemy.PositionY, enemy.PositionZ));

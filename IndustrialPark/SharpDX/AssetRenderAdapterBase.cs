@@ -14,6 +14,10 @@ public abstract class AssetRenderAdapterBase : IAssetRenderAdapter
 {
     protected Matrix world = Matrix.Identity;
     protected BoundingBox boundingBox;
+    private VersionedModelAdapterCache modelAdapterCache;
+
+    protected IModelResourceAdapter ResolveModelAdapter(SharpRenderer renderer, uint modelId) =>
+        modelAdapterCache.Resolve(renderer?.Assets, modelId);
 
     public abstract uint AssetID { get; }
     public abstract object TargetAsset { get; }

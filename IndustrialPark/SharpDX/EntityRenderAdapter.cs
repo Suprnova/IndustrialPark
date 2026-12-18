@@ -114,7 +114,7 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, ID
 #endif
         EntityRenderAdapterHelpers.DrawModelOrCube(
             renderer,
-            ResolveRenderModelId(renderer),
+            ResolveModelAdapter(renderer, ResolveRenderModelId(renderer)),
             LocalWorld(renderer),
             entity.ColorVector,
             UvAnimOffset,
@@ -122,7 +122,7 @@ public class EntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, ID
     }
 
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
-        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveRenderModelId(renderer));
+        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, ResolveRenderModelId(renderer)));
 
     public virtual float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
         EntityRenderAdapterHelpers.RaycastModelOrCube(

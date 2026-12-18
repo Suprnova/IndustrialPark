@@ -68,15 +68,17 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
     public override void Draw(SharpRenderer renderer)
     {
         var drawWorld = LocalWorld(renderer);
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(ResolveRingModelAssetId(renderer));
-        if (modelAdapter != null)
-            modelAdapter.Draw(renderer, drawWorld, Vector4.One, Vector3.Zero, ring.isSelected);
-        else
-            renderer.DrawCube(drawWorld, ring.isSelected);
+        EntityRenderAdapterHelpers.DrawModelOrCube(
+            renderer,
+            ResolveModelAdapter(renderer, ResolveRingModelAssetId(renderer)),
+            drawWorld,
+            Vector4.One,
+            Vector3.Zero,
+            ring.isSelected);
     }
 
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
-        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveRingModelAssetId(renderer));
+        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, ResolveRingModelAssetId(renderer)));
 
     public override void ResetMovementPreview()
     {
@@ -133,6 +135,7 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
 public sealed class DynaInPickupRenderAdapter : RenderableDynaRenderAdapter
 {
     private readonly DynaGObjectInPickup inPickup;
+    private VersionedModelAdapterCache pulseModelAdapterCache;
 
     public DynaInPickupRenderAdapter(DynaGObjectInPickup inPickup, IArchiveContext archiveContext = null)
         : base(inPickup, archiveContext)
@@ -178,13 +181,13 @@ public sealed class DynaInPickupRenderAdapter : RenderableDynaRenderAdapter
         bool drew = false;
         if (AssetTPIK.tpikEntries.TryGetValue(inPickup.PickupHash, out var tpikEntry))
         {
-            var modelAdapter = renderer?.Assets?.GetModelAdapter(tpikEntry.Model);
+            var modelAdapter = ResolveModelAdapter(renderer, tpikEntry.Model);
             if (modelAdapter != null)
             {
                 modelAdapter.Draw(renderer, world, Vector4.One, Vector3.Zero, inPickup.isSelected);
                 drew = true;
             }
-            var pulseAdapter = renderer?.Assets?.GetModelAdapter(tpikEntry.PulseModel);
+            var pulseAdapter = pulseModelAdapterCache.Resolve(renderer?.Assets, tpikEntry.PulseModel);
             if (pulseAdapter != null)
             {
                 var color = new Vector4(tpikEntry.ColorRed, tpikEntry.ColorGreen, tpikEntry.ColorBlue, 1f);
@@ -200,8 +203,8 @@ public sealed class DynaInPickupRenderAdapter : RenderableDynaRenderAdapter
     {
         if (AssetTPIK.tpikEntries.TryGetValue(inPickup.PickupHash, out var tpikEntry))
         {
-            var modelAdapter = tpikEntry.Model != 0 ? renderer?.Assets?.GetModelAdapter(tpikEntry.Model) : null;
-            var pulseAdapter = tpikEntry.PulseModel != 0 ? renderer?.Assets?.GetModelAdapter(tpikEntry.PulseModel) : null;
+            var modelAdapter = ResolveModelAdapter(renderer, tpikEntry.Model);
+            var pulseAdapter = pulseModelAdapterCache.Resolve(renderer?.Assets, tpikEntry.PulseModel);
             if (modelAdapter != null || pulseAdapter != null)
             {
                 return (modelAdapter?.SpecialBlendMode(renderer) ?? false) ||
@@ -245,7 +248,7 @@ public sealed class DynaTeleportRenderAdapter : RenderableDynaRenderAdapter
 
     public override void Draw(SharpRenderer renderer)
     {
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(ModelAssetId);
+        var modelAdapter = ResolveModelAdapter(renderer, ModelAssetId);
         if (modelAdapter != null)
             modelAdapter.Draw(renderer, world, Vector4.One, Vector3.Zero, teleport.isSelected);
         else
@@ -253,7 +256,7 @@ public sealed class DynaTeleportRenderAdapter : RenderableDynaRenderAdapter
     }
 
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
-        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ModelAssetId);
+        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, ModelAssetId));
 }
 
 public sealed class DynaFreezableObjectRenderAdapter : RenderableDynaRenderAdapter
@@ -280,15 +283,17 @@ public sealed class DynaFreezableObjectRenderAdapter : RenderableDynaRenderAdapt
 
     public override void Draw(SharpRenderer renderer)
     {
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(freezable.Model);
-        if (modelAdapter != null)
-            modelAdapter.Draw(renderer, world, Vector4.One, Vector3.Zero, freezable.isSelected);
-        else
-            renderer.DrawCube(world, freezable.isSelected);
+        EntityRenderAdapterHelpers.DrawModelOrCube(
+            renderer,
+            ResolveModelAdapter(renderer, freezable.Model),
+            world,
+            Vector4.One,
+            Vector3.Zero,
+            freezable.isSelected);
     }
 
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
-        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, freezable.Model);
+        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, freezable.Model));
 }
 
 public sealed class DynaSwitchLeverRenderAdapter : DynaRotatableCubeRenderAdapter
@@ -315,7 +320,7 @@ public sealed class DynaSwitchLeverRenderAdapter : DynaRotatableCubeRenderAdapte
 
     public override void Draw(SharpRenderer renderer)
     {
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(lever.Model);
+        var modelAdapter = ResolveModelAdapter(renderer, lever.Model);
         if (modelAdapter != null)
             modelAdapter.Draw(renderer, world, Vector4.One, Vector3.Zero, lever.isSelected);
         else
@@ -323,7 +328,7 @@ public sealed class DynaSwitchLeverRenderAdapter : DynaRotatableCubeRenderAdapte
     }
 
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
-        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, lever.Model);
+        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, lever.Model));
 }
 
 public sealed class DynaSpringBoardRenderAdapter : DynaRotatableCubeRenderAdapter
@@ -350,7 +355,7 @@ public sealed class DynaSpringBoardRenderAdapter : DynaRotatableCubeRenderAdapte
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(springBoard.ModelID);
+        var modelAdapter = ResolveModelAdapter(renderer, springBoard.ModelID);
         world = (modelAdapter != null ? modelAdapter.TransformMatrix : Matrix.Identity)
             * Matrix.RotationYawPitchRoll(
                 MathUtil.DegreesToRadians(springBoard.Yaw),
@@ -373,7 +378,7 @@ public sealed class DynaSpringBoardRenderAdapter : DynaRotatableCubeRenderAdapte
 
     public override void Draw(SharpRenderer renderer)
     {
-        var modelAdapter = renderer?.Assets?.GetModelAdapter(springBoard.ModelID);
+        var modelAdapter = ResolveModelAdapter(renderer, springBoard.ModelID);
         if (modelAdapter != null)
             modelAdapter.Draw(renderer, world, Vector4.One, Vector3.Zero, springBoard.isSelected);
         else
@@ -381,5 +386,5 @@ public sealed class DynaSpringBoardRenderAdapter : DynaRotatableCubeRenderAdapte
     }
 
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
-        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, springBoard.ModelID);
+        EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, springBoard.ModelID));
 }

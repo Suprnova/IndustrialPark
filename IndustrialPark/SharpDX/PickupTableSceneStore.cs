@@ -1,18 +1,30 @@
 using IndustrialPark.Assets;
 using System;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 namespace IndustrialPark;
 
-internal sealed class PickupTableSceneStore
+internal sealed class PickupTableSceneStore : IPickupTableLookup
 {
     private readonly object syncLock = new();
     private readonly Dictionary<uint, uint> pickEntries = new();
     private readonly Dictionary<uint, uint> unscopedPickEntries = new();
     private readonly List<object> pickSourceOrder = new();
     private readonly Dictionary<object, PickupTableEntry[]> pickSources = new();
+    private volatile FrozenDictionary<uint, uint> readSnapshot = FrozenDictionary<uint, uint>.Empty;
+    private int pickupTableVersion;
 
+    public int PickupTableVersion => Volatile.Read(ref pickupTableVersion);
+
+    /// <summary>
+    /// Legacy mutable backing dictionary exposed for <see cref="AssetPICK.pickEntries"/> compatibility.
+    /// Direct writes to this dictionary bypass <see cref="PickupTableVersion"/> and the lock-free read snapshot;
+    /// callers should prefer <see cref="SetPickEntry"/>, <see cref="RegisterPickEntries(IEnumerable{PickupTableEntry}, bool)"/>,
+    /// or <see cref="ClearPickEntries"/>.
+    /// </summary>
     public Dictionary<uint, uint> PickEntriesBacking => pickEntries;
 
     public void RegisterPickEntries(IEnumerable<EntryPICK> entries, bool clearExisting = true) =>
@@ -105,20 +117,16 @@ internal sealed class PickupTableSceneStore
             pickSources.Clear();
             pickSourceOrder.Clear();
             pickEntries.Clear();
+            readSnapshot = FrozenDictionary<uint, uint>.Empty;
+            Interlocked.Increment(ref pickupTableVersion);
         }
     }
 
-    public bool TryGetPickupModel(uint pickupHash, out uint modelId)
-    {
-        lock (syncLock)
-            return pickEntries.TryGetValue(pickupHash, out modelId);
-    }
+    public bool TryGetPickupModel(uint pickupHash, out uint modelId) =>
+        readSnapshot.TryGetValue(pickupHash, out modelId);
 
-    public bool ContainsPickupEntry(uint pickupHash)
-    {
-        lock (syncLock)
-            return pickEntries.ContainsKey(pickupHash);
-    }
+    public bool ContainsPickupEntry(uint pickupHash) =>
+        readSnapshot.ContainsKey(pickupHash);
 
     private void RebuildPickEntriesLocked()
     {
@@ -135,5 +143,10 @@ internal sealed class PickupTableSceneStore
                 pickEntries[entry.PickupHash] = entry.ModelAssetId;
             }
         }
+
+        readSnapshot = pickEntries.Count == 0
+            ? FrozenDictionary<uint, uint>.Empty
+            : pickEntries.ToFrozenDictionary();
+        Interlocked.Increment(ref pickupTableVersion);
     }
 }
