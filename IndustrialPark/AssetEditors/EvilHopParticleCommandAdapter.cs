@@ -1,6 +1,7 @@
 using EvilHop.Assets;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace IndustrialPark.Assets;
 
@@ -11,6 +12,49 @@ namespace IndustrialPark.Assets;
 /// </summary>
 internal static class EvilHopParticleCommandAdapter
 {
+    internal static object EditParticleSystemCommands(
+        IReadOnlyList<Physical.IParticleSystemAsset> particleTargets,
+        object instance,
+        IServiceProvider provider,
+        AssetPropertyCollectionOptionsAttribute options,
+        object originalValue,
+        Func<GameVersion, Type, Array, AssetPropertyCollectionOptionsAttribute, Array> openEditor)
+    {
+        Physical.IParticleSystemAsset primaryTarget = particleTargets[0];
+        GameVersion game = CollectionEditorContextResolver.ResolveGameVersion(instance, provider);
+        Endianness endianness = CollectionEditorContextResolver.ResolveEndianness(instance, provider);
+        byte[] rawBytes = originalValue as byte[] ?? primaryTarget.CommandData;
+
+        ParticleCommand[] decoded = DecodeCommands(
+            rawBytes,
+            primaryTarget.CommandCount,
+            game,
+            endianness);
+
+        Array result = openEditor(game, typeof(ParticleCommand), decoded, options);
+        if (result == null)
+            return originalValue;
+
+        ParticleCommand[] edited = result.Cast<ParticleCommand>().ToArray();
+        byte[] encoded = EncodeCommands(edited, endianness);
+        byte commandCount = (byte)Math.Min(edited.Length, byte.MaxValue);
+
+        for (int i = 0; i < particleTargets.Count; i++)
+        {
+            particleTargets[i].CommandCount = commandCount;
+            particleTargets[i].CommandData = i == 0 ? encoded : (byte[])encoded.Clone();
+        }
+
+        if (particleTargets.Count > 1)
+        {
+            if (provider?.GetService(typeof(IAssetPropertyChangeNotifier)) is IAssetPropertyChangeNotifier notifier)
+                notifier.NotifyPropertyChanged();
+            return originalValue;
+        }
+
+        return encoded;
+    }
+
     internal static ParticleCommand[] DecodeCommands(
         byte[] commandData,
         byte commandCount,

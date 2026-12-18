@@ -404,16 +404,16 @@ public sealed class EvilHopCollectionEditorEnhancementTests
     }
 
     [Fact]
-    public void AssetPropertyCollectionEditor_DefensiveGuard_PreventsUnhandledExceptionOnUnannotatedFixedLengthImmutableArray()
+    public void AssetPropertyCollectionEditor_FixedLengthMetadataAndMultiTargetRollback_PreventInvalidCommits()
     {
-        var host = new UnannotatedFixedLengthHost();
-        PropertyDescriptor prop = TypeDescriptor.GetProperties(host)[nameof(UnannotatedFixedLengthHost.FixedValues)];
-        Assert.NotNull(prop);
-
         var editor = new AssetPropertyCollectionEditor();
-        var context = new SimpleContext(host, prop);
 
-        // Attempt to commit wrong length (2 instead of 3) -> returns original value gracefully without throwing
+        // 1. Single-target annotated fixed-length ImmutableArray rejects resize read-only with zero setter writes
+        var annotatedHost = new AnnotatedFixedLengthHost();
+        PropertyDescriptor annotatedProp = TypeDescriptor.GetProperties(annotatedHost)[nameof(AnnotatedFixedLengthHost.FixedValues)];
+        Assert.NotNull(annotatedProp);
+        var annotatedContext = new SimpleContext(annotatedHost, annotatedProp);
+
         var resizeProvider = new DictionaryServiceProvider()
             .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, _, _) =>
             {
@@ -421,13 +421,14 @@ public sealed class EvilHopCollectionEditorEnhancementTests
                 return new[] { new PrimitiveValueWrapper<int>(10), new PrimitiveValueWrapper<int>(20) };
             }));
 
-        object original = host.FixedValues;
-        object result = editor.EditValue(context, resizeProvider, original);
+        object original = annotatedHost.FixedValues;
+        object result = editor.EditValue(annotatedContext, resizeProvider, original);
         var unchanged = Assert.IsType<ImmutableArray<int>>(result);
         Assert.Equal([1, 2, 3], unchanged.ToArray());
-        Assert.Equal([1, 2, 3], host.FixedValues.ToArray());
+        Assert.Equal([1, 2, 3], annotatedHost.FixedValues.ToArray());
+        Assert.Equal(0, annotatedHost.SetterCallCount);
 
-        // Same length (3 elements) -> commits updated values cleanly
+        // Same length (3 elements) -> returns updated values cleanly without premature setter writes
         var editInPlaceLengthProvider = new DictionaryServiceProvider()
             .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, _, _, _) =>
                 new[]
@@ -437,8 +438,40 @@ public sealed class EvilHopCollectionEditorEnhancementTests
                     new PrimitiveValueWrapper<int>(30)
                 }));
 
-        object edited = editor.EditValue(context, editInPlaceLengthProvider, original);
+        object edited = editor.EditValue(annotatedContext, editInPlaceLengthProvider, original);
         Assert.Equal([10, 20, 30], Assert.IsType<ImmutableArray<int>>(edited).ToArray());
+        Assert.Equal(0, annotatedHost.SetterCallCount);
+
+        // 2. Multi-target commit with an unannotated fixed-length setter rolls back gracefully on ArgumentException
+        var host1 = new UnannotatedFixedLengthHost();
+        var host2 = new UnannotatedFixedLengthHost();
+        PropertyDescriptor unannotatedProp = TypeDescriptor.GetProperties(host1)[nameof(UnannotatedFixedLengthHost.FixedValues)];
+        Assert.NotNull(unannotatedProp);
+        var multiContext = new SimpleContext(new object[] { host1, host2 }, unannotatedProp);
+
+        object multiResult = editor.EditValue(multiContext, resizeProvider, host1.FixedValues);
+        Assert.Equal([1, 2, 3], Assert.IsType<ImmutableArray<int>>(multiResult).ToArray());
+        Assert.Equal([1, 2, 3], host1.FixedValues.ToArray());
+        Assert.Equal([1, 2, 3], host2.FixedValues.ToArray());
+    }
+
+    private sealed class AnnotatedFixedLengthHost
+    {
+        private ImmutableArray<int> fixedValues = ImmutableArray.Create(1, 2, 3);
+        public int SetterCallCount { get; private set; }
+
+        [AssetPropertyCollectionOptions(allowAdd: false, allowRemove: false, allowCopy: false)]
+        public ImmutableArray<int> FixedValues
+        {
+            get => fixedValues;
+            set
+            {
+                SetterCallCount++;
+                if (value.Length != 3)
+                    throw new ArgumentException("FixedValues must contain exactly 3 elements.", nameof(value));
+                fixedValues = value;
+            }
+        }
     }
 
     private sealed class UnannotatedFixedLengthHost
