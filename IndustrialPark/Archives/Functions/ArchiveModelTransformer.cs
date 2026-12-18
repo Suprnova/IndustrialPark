@@ -50,27 +50,41 @@ public static class ArchiveModelTransformer
             asset is AssetFLY;
     }
 
-    public static void ApplyScale(
+    public static List<AssetHost> ApplyScale(
         Archive archive,
         Vector3 factor,
         IEnumerable<AssetType> assetTypes = null,
         bool bakeEntityUnproportionalScales = true,
         bool bakeNpcsVilScales = false,
-        IArchiveHost host = null)
+        IArchiveHost host = null,
+        bool notifyPerHost = true)
     {
         host ??= archive?.Host ?? ArchiveHostDefaults.Current;
+
+        if (archive == null)
+            return new List<AssetHost>();
 
         if (factor.X == 1f && factor.Y == 1f && factor.Z == 1f)
         {
             host.Prompts.ShowMessage("Scale not applied as the scale vector is (1, 1, 1).");
-            return;
+            return new List<AssetHost>();
         }
 
         float singleFactor = (factor.X + factor.Y + factor.Z) / 3;
         var numFactor = new NumVector3(factor.X, factor.Y, factor.Z);
 
-        var hosts = archive.Hosts.Where(h => assetTypes == null || assetTypes.Contains(h.AssetType)).ToArray();
+        HashSet<AssetType> assetTypeFilter = assetTypes != null
+            ? new HashSet<AssetType>(assetTypes)
+            : null;
 
+        if (assetTypeFilter != null && assetTypeFilter.Count == 0)
+            return new List<AssetHost>();
+
+        var hosts = assetTypeFilter == null
+            ? archive.Hosts.ToArray()
+            : archive.Hosts.Where(h => assetTypeFilter.Contains(h.AssetType)).ToArray();
+
+        var mutatedHosts = new List<AssetHost>(hosts.Length);
         foreach (AssetHost assetHost in hosts)
         {
             bool mutated = assetHost.IsEvilHopBacked
@@ -78,8 +92,14 @@ public static class ArchiveModelTransformer
                 : ApplyScaleLegacyAsset(assetHost.LegacyAsset, factor, singleFactor, bakeEntityUnproportionalScales, bakeNpcsVilScales, host);
 
             if (mutated)
-                assetHost.NotifyAssetChanged(false);
+            {
+                mutatedHosts.Add(assetHost);
+                if (notifyPerHost)
+                    assetHost.NotifyAssetChanged(false);
+            }
         }
+
+        return mutatedHosts;
     }
 
     private static bool ApplyScaleEvilHopHost(
