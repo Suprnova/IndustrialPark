@@ -1,0 +1,145 @@
+using EvilHop.Assets;
+using IndustrialPark.Archives;
+using SharpDX;
+using System;
+
+namespace IndustrialPark.Gizmos;
+
+internal sealed class EvilHopDuplicatorTransformAdapter : EvilHopTransformAdapterBase
+{
+    private readonly DuplicatorAsset duplicator;
+
+    public EvilHopDuplicatorTransformAdapter(AssetHost host, DuplicatorAsset duplicator)
+        : base(host)
+    {
+        this.duplicator = duplicator ?? throw new ArgumentNullException(nameof(duplicator));
+    }
+
+    public override bool CanMove => duplicator.Template != null;
+    public override bool CanRotate => duplicator.Template != null;
+    public override bool CanScale => duplicator.Template != null;
+
+    public override Vector3 Position
+    {
+        get => duplicator.Template != null ? ToSharp(duplicator.Template.Position) : Vector3.Zero;
+        set
+        {
+            if (duplicator.Template != null)
+                duplicator.Template.Position = ToNumerics(value);
+        }
+    }
+
+    public override Vector3 RotationEulerDegrees
+    {
+        get => duplicator.Template != null ? RadiansToDegrees(duplicator.Template.Angle) : Vector3.Zero;
+        set
+        {
+            if (duplicator.Template != null)
+                duplicator.Template.Angle = DegreesToRadians(value);
+        }
+    }
+
+    public override Vector3 Scale
+    {
+        get => duplicator.Template != null ? ToSharp(duplicator.Template.Scale) : Vector3.One;
+        set
+        {
+            if (duplicator.Template != null)
+                duplicator.Template.Scale = ToNumerics(value);
+        }
+    }
+}
+
+internal sealed class EvilHopEnemySBTransformAdapter : EvilHopTransformAdapterBase
+{
+    private readonly EnemySBDynamicAsset enemy;
+
+    public EvilHopEnemySBTransformAdapter(AssetHost host, EnemySBDynamicAsset enemy)
+        : base(host)
+    {
+        this.enemy = enemy ?? throw new ArgumentNullException(nameof(enemy));
+    }
+
+    public override bool CanRotate => true;
+    public override bool CanScale => true;
+
+    public override Vector3 Position
+    {
+        get => ToSharp(enemy.Position);
+        set => enemy.Position = ToNumerics(value);
+    }
+
+    public override Vector3 RotationEulerDegrees
+    {
+        get => RadiansToDegrees(enemy.Angle);
+        set => enemy.Angle = DegreesToRadians(value);
+    }
+
+    public override Vector3 Scale
+    {
+        get => ToSharp(enemy.Scale);
+        set => enemy.Scale = ToNumerics(value);
+    }
+}
+
+internal sealed class EvilHopPointerTransformAdapter : EvilHopTransformAdapterBase
+{
+    private readonly PointerDynamicAsset pointer;
+
+    public EvilHopPointerTransformAdapter(AssetHost host, PointerDynamicAsset pointer)
+        : base(host)
+    {
+        this.pointer = pointer ?? throw new ArgumentNullException(nameof(pointer));
+    }
+
+    public override bool CanRotate => true;
+
+    public override Vector3 Position
+    {
+        get => ToSharp(pointer.Position);
+        set => pointer.Position = ToNumerics(value);
+    }
+
+    public override Vector3 RotationEulerDegrees
+    {
+        get => new(pointer.Yaw, pointer.Pitch, pointer.Roll);
+        set
+        {
+            pointer.Yaw = value.X;
+            pointer.Pitch = value.Y;
+            pointer.Roll = value.Z;
+        }
+    }
+}
+
+internal sealed class EvilHopRingTransformAdapter : EvilHopTransformAdapterBase
+{
+    private readonly RingDynamicAsset ring;
+
+    public EvilHopRingTransformAdapter(AssetHost host, RingDynamicAsset ring)
+        : base(host)
+    {
+        this.ring = ring ?? throw new ArgumentNullException(nameof(ring));
+    }
+
+    public override bool CanRotate => true;
+    public override bool CanScale => true;
+
+    public override Vector3 Position
+    {
+        get => ToSharp(ring.Physical.Location);
+        set => ring.Physical.Location = ToNumerics(value);
+    }
+
+    public override Vector3 RotationEulerDegrees
+    {
+        get => ToSharp(ring.Physical.Direction);
+        set => ring.Physical.Direction = ToNumerics(value);
+    }
+
+    public override Vector3 Scale
+    {
+        get => ToSharp(ring.Physical.Scale);
+        set => ring.Physical.Scale = ToNumerics(value);
+    }
+}
