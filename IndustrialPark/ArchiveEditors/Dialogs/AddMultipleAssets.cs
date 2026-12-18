@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace IndustrialPark.ArchiveEditors
@@ -12,16 +13,21 @@ namespace IndustrialPark.ArchiveEditors
         private const string CustomOptionLabel = "Custom";
         private readonly GameVersion game;
         private readonly Platform platform;
+        private readonly IRawAssetFileLoader rawAssetFileLoader;
+        private readonly CancellationTokenSource loadCts = new();
         private readonly int normalClientHeight;
+        private bool isLoadingFiles;
+        private bool loadCtsDisposed;
 
-        public AddMultipleAssets() : this(GameVersion.BFBB, Platform.GameCube)
+        public AddMultipleAssets() : this(GameVersion.BFBB, Platform.GameCube, null)
         {
         }
 
-        public AddMultipleAssets(GameVersion game, Platform platform)
+        public AddMultipleAssets(GameVersion game, Platform platform, IRawAssetFileLoader rawAssetFileLoader = null)
         {
             this.game = game;
             this.platform = platform;
+            this.rawAssetFileLoader = rawAssetFileLoader ?? FileSystemRawAssetFileLoader.Instance;
 
             InitializeComponent();
 
@@ -85,16 +91,82 @@ namespace IndustrialPark.ArchiveEditors
         bool isCustomType = false;
         AssetFlags assetFlags = AssetFlags.None;
 
-        private void buttonImportRawData_Click(object sender, EventArgs e)
+        protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            if (!loadCtsDisposed)
+                loadCts.Cancel();
+            base.OnFormClosing(e);
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            if (!loadCtsDisposed)
+            {
+                loadCtsDisposed = true;
+                loadCts.Dispose();
+            }
+            base.OnFormClosed(e);
+        }
+
+        private void SetLoadingState(bool loading)
+        {
+            isLoadingFiles = loading;
+            buttonImportRawData.Enabled = !loading;
+            comboBoxAssetTypes.Enabled = !loading;
+            listBox1.Enabled = !loading;
+            checkBoxOverwrite.Enabled = !loading;
+            customTypeText.Enabled = !loading;
+            buttonOK.Enabled = !loading && state.CanConfirm;
+            UseWaitCursor = loading;
+        }
+
+        private async void buttonImportRawData_Click(object sender, EventArgs e)
+        {
+            if (isLoadingFiles)
+                return;
+
             using OpenFileDialog openFileDialog = new OpenFileDialog() { Multiselect = true };
 
-            if (openFileDialog.ShowDialog() == DialogResult.OK)
+            if (openFileDialog.ShowDialog(this) != DialogResult.OK || openFileDialog.FileNames.Length == 0)
+                return;
+
+            string[] selectedFiles = openFileDialog.FileNames;
+            SetLoadingState(true);
+            try
             {
-                foreach (string s in openFileDialog.FileNames)
-                    state.AddFile(s, File.ReadAllBytes(s));
+                RawAssetFileLoadResult loadResult = await RawAssetFileLoaderHelper.LoadFilesAsync(
+                    selectedFiles,
+                    rawAssetFileLoader,
+                    loadCts.Token);
+
+                if (IsDisposed || Disposing || loadCts.IsCancellationRequested)
+                    return;
+
+                foreach (RawAssetFileLoadEntry entry in loadResult.LoadedFiles)
+                    state.AddFile(entry.FilePath, entry.Data);
 
                 UpdateListBox();
+
+                if (loadResult.Errors.Count > 0)
+                {
+                    string message = loadResult.Errors.Count == 1
+                        ? $"Unable to read \"{Path.GetFileName(loadResult.Errors[0].FilePath)}\": {loadResult.Errors[0].Error.Message}"
+                        : $"Unable to read {loadResult.Errors.Count} file(s):\n{string.Join("\n", loadResult.Errors.Select(err => $"{Path.GetFileName(err.FilePath)}: {err.Error.Message}"))}";
+                    MessageBox.Show(message, "Error reading raw asset files", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed && !Disposing)
+                    MessageBox.Show($"Error reading raw asset files: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (!IsDisposed && !Disposing)
+                    SetLoadingState(false);
             }
         }
 
@@ -113,7 +185,7 @@ namespace IndustrialPark.ArchiveEditors
                 listBox1.EndUpdate();
             }
 
-            buttonOK.Enabled = state.CanConfirm;
+            buttonOK.Enabled = !isLoadingFiles && state.CanConfirm;
         }
 
         private void comboBoxAssetTypes_SelectedIndexChanged(object sender, EventArgs e)
@@ -139,6 +211,9 @@ namespace IndustrialPark.ArchiveEditors
 
         private void listBox1_KeyDown(object sender, KeyEventArgs e)
         {
+            if (isLoadingFiles)
+                return;
+
             if (e.KeyCode == Keys.Delete && state.RemoveAt(listBox1.SelectedIndex))
                 UpdateListBox();
         }

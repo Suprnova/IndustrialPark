@@ -16,17 +16,23 @@ public partial class ArchiveEditor
 {
     private static readonly HashSet<ErrorReason> errorsToIgnore = [ErrorReason.NoError, ErrorReason.NoData, ErrorReason.SkipBuildTesting];
 
-    private void newToolStripMenuItem_Click(object sender, EventArgs e)
+    private async void newToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (ioCoordinator.IsRunning)
+            return;
+
         if (UnsavedChanges)
         {
             DialogResult result = MessageBox.Show("You have unsaved changes. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
 
             if (result == DialogResult.Cancel)
                 return;
-            if (result == DialogResult.Yes && !Save())
+            if (result == DialogResult.Yes && !await SaveAsync())
                 return;
         }
+
+        if (IsDisposed)
+            return;
 
         var getNewArchive = NewArchive.GetNewArchive();
 
@@ -127,42 +133,6 @@ public partial class ArchiveEditor
 
         CloseArchiveEditor();
         Program.MainForm.Activate();
-    }
-
-    /// <summary>
-    /// Opens a HIP file from the specified path.
-    /// </summary>
-    private void OpenFile(string fileName, Platform? knownPlatform = null)
-    {
-        DisposeArchive(true);
-        var progressBar = new ProgressBar("Opening " + Path.GetFileName(fileName));
-        var pauseScope = Program.Renderer?.Assets.BeginPauseMatrixRecalculation();
-        try
-        {
-            progressBar.Show(this);
-
-            var openResult = Archive.Open(fileName, new ArchiveOpenOptions
-            {
-                Subscriptions = true,
-                KnownPlatform = knownPlatform,
-                ResolveUnknownGame = ChooseGame.GetGame,
-                ResolveUnknownPlatform = ChoosePlatformDialog.GetPlatform,
-                ProgressBar = progressBar,
-                Host = WinFormsArchiveHost.Instance
-            });
-
-            ApplyOpenResult(fileName, openResult);
-        }
-        catch (Exception e)
-        {
-            MessageBox.Show($"There was an error opening the archive: {e.Message}");
-        }
-        finally
-        {
-            pauseScope?.Dispose();
-            OnEditorUpdate();
-            progressBar.Close();
-        }
     }
 
     public async Task<bool> OpenFileAsync(
@@ -446,39 +416,62 @@ public partial class ArchiveEditor
     {
         findAssetDebounceTimer.Stop();
         CancelPendingSelectionUpdate();
+        Interlocked.Increment(ref filesizeUpdateGeneration);
 
-        if (archive == null)
+        var archiveToDispose = archive;
+        if (archiveToDispose == null)
             return;
-        ProgressBar progressBar = null;
-        if (showProgressBar)
-        {
-            progressBar = new ProgressBar("Closing Archive");
-            progressBar.SetProgressBar(0, archive.AssetCount, 1);
-            progressBar.Show(this);
-            archive.Subscriber.SubscribeToAssetRemoved((assetID, _) => progressBar.PerformStep());
-        }
-
-        refreshCoordinator.ClearPending();
-        textBoxFindAsset.AutoCompleteCustomSource.Clear();
-        ClearHostPropertySubscriptions(hostPropertySubscriptions);
-
-        Program.UndoBuffer.RemoveActionsOfArchive(this);
 
         var textureManager = Program.TextureManager;
-        textureManager?.BeginTextureUpdates();
-        try
+        disposalCoordinator.Dispose(new ArchiveDisposalContext
         {
-            archive.Dispose();
-        }
-        finally
+            ShowProgressBar = showProgressBar,
+            AssetCount = archiveToDispose.AssetCount,
+            CreateProgress = () => new WinFormsArchiveDisposalProgress(this, "Closing Archive"),
+            SubscribeToAssetRemoved = onAssetRemoved =>
+                archiveToDispose.Subscriber.SubscribeToAssetRemoved((_, _) => onAssetRemoved()),
+            BeforeDispose = () =>
+            {
+                refreshCoordinator.ClearPending();
+                textBoxFindAsset.AutoCompleteCustomSource.Clear();
+                ClearHostPropertySubscriptions(hostPropertySubscriptions);
+                Program.UndoBuffer?.RemoveActionsOfArchive(this);
+            },
+            BeginTextureUpdates = textureManager != null ? textureManager.BeginTextureUpdates : null,
+            DisposeArchive = () => archiveToDispose.Dispose(),
+            EndTextureUpdates = textureManager != null ? textureManager.EndTextureUpdates : null,
+            AfterDisposeCleanup = () =>
+            {
+                archive = null;
+                historyManager?.Dispose();
+                historyManager = null;
+                if (!IsDisposed && !Disposing)
+                {
+                    UpdateFilePathStatus();
+                    toolStripStatusLabelFileSize.Text = string.Empty;
+                }
+                Program.ArchiveManager?.NotifyAssetReferencesChanged();
+            }
+        });
+    }
+
+    private sealed class WinFormsArchiveDisposalProgress(IWin32Window owner, string title) : IArchiveDisposalProgress
+    {
+        private readonly ProgressBar progressBar = new(title);
+
+        public void Initialize(int totalSteps) => progressBar.SetProgressBar(0, totalSteps, 1);
+        public void Show() => progressBar.Show(owner);
+        public void PerformStep() => progressBar.PerformStep();
+        public void Close()
         {
-            textureManager?.EndTextureUpdates();
+            if (!progressBar.IsDisposed)
+                progressBar.Close();
         }
-        archive = null;
-        historyManager?.Dispose();
-        historyManager = null;
-        UpdateFilePathStatus();
-        Program.ArchiveManager.NotifyAssetReferencesChanged();
-        progressBar?.Close();
+
+        public void Dispose()
+        {
+            if (!progressBar.IsDisposed)
+                progressBar.Dispose();
+        }
     }
 }
