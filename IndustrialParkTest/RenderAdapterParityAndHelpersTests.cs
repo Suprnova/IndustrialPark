@@ -508,6 +508,84 @@ public class RenderAdapterParityAndHelpersTests
         Assert.Equal(255, verts[1].Color.A);
     }
 
+    [Fact]
+    public void MeshRenderAdapterHelpers_DrawSingleSubsetMesh_CallsBeginBeforeSubsetZeroDraw()
+    {
+        var mesh = CreateStub<SharpMesh>();
+        SetAutoPropertyBackingField(mesh, nameof(SharpMesh.SubSets), new List<SharpSubSet>
+        {
+            new(0, 6, null)
+        });
+        var device = CreateStub<SharpDevice>();
+
+        var calls = new List<string>();
+        SharpMesh beginMesh = null;
+        SharpDevice beginDevice = null;
+        SharpMesh drawMesh = null;
+        SharpDevice drawDevice = null;
+        int? drawnSubset = null;
+
+        MeshRenderAdapterHelpers.DrawSingleSubsetMesh(
+            mesh,
+            device,
+            (m, d) =>
+            {
+                calls.Add("Begin");
+                beginMesh = m;
+                beginDevice = d;
+            },
+            (m, d, subset) =>
+            {
+                calls.Add($"Draw:{subset}");
+                drawMesh = m;
+                drawDevice = d;
+                drawnSubset = subset;
+            });
+
+        Assert.Equal(["Begin", "Draw:0"], calls);
+        Assert.Same(mesh, beginMesh);
+        Assert.Same(device, beginDevice);
+        Assert.Same(mesh, drawMesh);
+        Assert.Same(device, drawDevice);
+        Assert.Equal(0, drawnSubset);
+    }
+
+    [Fact]
+    public void MeshRenderAdapterHelpers_DrawSingleSubsetMesh_NoOpsSafelyForInvalidInputs()
+    {
+        var validMesh = CreateStub<SharpMesh>();
+        SetAutoPropertyBackingField(validMesh, nameof(SharpMesh.SubSets), new List<SharpSubSet>
+        {
+            new(0, 3, null)
+        });
+        var meshWithNullSubSets = CreateStub<SharpMesh>();
+        var meshWithEmptySubSets = CreateStub<SharpMesh>();
+        SetAutoPropertyBackingField(meshWithEmptySubSets, nameof(SharpMesh.SubSets), new List<SharpSubSet>());
+        var device = CreateStub<SharpDevice>();
+
+        int callCount = 0;
+        Action<SharpMesh, SharpDevice> begin = (_, _) => callCount++;
+        Action<SharpMesh, SharpDevice, int> drawSubset = (_, _, _) => callCount++;
+
+        // Null mesh
+        MeshRenderAdapterHelpers.DrawSingleSubsetMesh(null, device, begin, drawSubset);
+        MeshRenderAdapterHelpers.DrawSingleSubsetMesh(null, device);
+
+        // Null device
+        MeshRenderAdapterHelpers.DrawSingleSubsetMesh(validMesh, null, begin, drawSubset);
+        MeshRenderAdapterHelpers.DrawSingleSubsetMesh(validMesh, null);
+
+        // Null SubSets
+        MeshRenderAdapterHelpers.DrawSingleSubsetMesh(meshWithNullSubSets, device, begin, drawSubset);
+        MeshRenderAdapterHelpers.DrawSingleSubsetMesh(meshWithNullSubSets, device);
+
+        // Empty SubSets
+        MeshRenderAdapterHelpers.DrawSingleSubsetMesh(meshWithEmptySubSets, device, begin, drawSubset);
+        MeshRenderAdapterHelpers.DrawSingleSubsetMesh(meshWithEmptySubSets, device);
+
+        Assert.Equal(0, callCount);
+    }
+
     // 5. Shared MINF caching/invalidation and cycle guards
 
     [Fact]
