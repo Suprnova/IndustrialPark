@@ -16,6 +16,9 @@ public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
     private readonly AssetHost host;
     private readonly ModelInfoAsset minf;
     private readonly MinfModelAdapterCache cache = new();
+    private bool hasCachedTransform;
+    private string cachedScaleValue;
+    private Matrix cachedTransformMatrix;
 
     public EvilHopMinfModelResourceAdapter(AssetHost host, ModelInfoAsset minf)
     {
@@ -28,7 +31,31 @@ public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
     public uint AssetID => host.AssetID;
     public object TargetAsset => host;
     public string FileNameWithoutExtension => (host.AssetName ?? string.Empty).Replace(".MINF", "");
-    public Matrix TransformMatrix => Matrix.Scaling(GetScaleParameter());
+    public Matrix TransformMatrix
+    {
+        get
+        {
+            string currentScaleValue = FindScaleParameterValue();
+            if (hasCachedTransform)
+            {
+                if (ReferenceEquals(currentScaleValue, cachedScaleValue))
+                    return cachedTransformMatrix;
+
+                if (string.Equals(currentScaleValue, cachedScaleValue, StringComparison.Ordinal))
+                {
+                    cachedScaleValue = currentScaleValue;
+                    return cachedTransformMatrix;
+                }
+            }
+
+            Vector3 scale = ParseScaleVector(currentScaleValue);
+            Matrix transform = Matrix.Scaling(scale);
+            cachedScaleValue = currentScaleValue;
+            cachedTransformMatrix = transform;
+            hasCachedTransform = true;
+            return transform;
+        }
+    }
 
     private uint PrimaryModelId => minf.ModelInstances != null && minf.ModelInstances.Count > 0
         ? minf.ModelInstances[0].ModelId.Value
@@ -91,16 +118,21 @@ public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
             if (param != null && (uint)param.HashId == scaleHash)
             {
                 Vector3 prev = ParseScaleVector(param.Value);
-                param.Value = VectorToParam(new Vector3(prev.X * factor.X, prev.Y * factor.Y, prev.Z * factor.Z));
+                Vector3 next = new Vector3(prev.X * factor.X, prev.Y * factor.Y, prev.Z * factor.Z);
+                string formatted = VectorToParam(next);
+                param.Value = formatted;
+                UpdateCachedTransform(formatted, next);
                 return;
             }
         }
 
+        string newFormatted = VectorToParam(factor);
         parameters.Add(new ModelInfoParameter
         {
             HashId = scaleHash,
-            Value = VectorToParam(factor)
+            Value = newFormatted
         });
+        UpdateCachedTransform(newFormatted, factor);
     }
 
     public AssetMODL ResolveExportableModl(AssetRenderer renderer) =>
@@ -112,20 +144,31 @@ public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
     internal AssetMODL ResolveExportableModl(AssetRenderer renderer, HashSet<uint> visited) =>
         cache.ResolveExportableModl(AssetID, PrimaryModelId, renderer, visited);
 
-    private Vector3 GetScaleParameter()
+    private void UpdateCachedTransform(string scaleValue, Vector3 scale)
+    {
+        if (!float.IsFinite(scale.X) || !float.IsFinite(scale.Y) || !float.IsFinite(scale.Z))
+            scale = Vector3.One;
+
+        cachedScaleValue = scaleValue;
+        cachedTransformMatrix = Matrix.Scaling(scale);
+        hasCachedTransform = true;
+    }
+
+    private string FindScaleParameterValue()
     {
         var parameters = minf.Parameters;
         if (parameters == null)
-            return Vector3.One;
+            return null;
 
         uint scaleHash = (uint)EMinfParamType.ScaleModel;
-        foreach (var param in parameters)
+        for (int i = 0; i < parameters.Count; i++)
         {
+            var param = parameters[i];
             if (param != null && (uint)param.HashId == scaleHash)
-                return ParseScaleVector(param.Value);
+                return param.Value;
         }
 
-        return Vector3.One;
+        return null;
     }
 
     internal static Vector3 ParseScaleVector(string paramValue)
@@ -133,13 +176,25 @@ public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
         if (string.IsNullOrWhiteSpace(paramValue))
             return Vector3.One;
 
-        string[] tokens = paramValue.Trim().Trim('{', '}').Split(',');
-        if (tokens.Length < 3)
+        ReadOnlySpan<char> span = paramValue.AsSpan().Trim().Trim("{}");
+        int firstComma = span.IndexOf(',');
+        if (firstComma < 0)
             return Vector3.One;
 
-        if (!TryParseFiniteFloat(tokens[0], out float x) ||
-            !TryParseFiniteFloat(tokens[1], out float y) ||
-            !TryParseFiniteFloat(tokens[2], out float z))
+        ReadOnlySpan<char> firstToken = span.Slice(0, firstComma);
+        ReadOnlySpan<char> rest = span.Slice(firstComma + 1);
+        int secondComma = rest.IndexOf(',');
+        if (secondComma < 0)
+            return Vector3.One;
+
+        ReadOnlySpan<char> secondToken = rest.Slice(0, secondComma);
+        ReadOnlySpan<char> afterSecond = rest.Slice(secondComma + 1);
+        int thirdComma = afterSecond.IndexOf(',');
+        ReadOnlySpan<char> thirdToken = thirdComma >= 0 ? afterSecond.Slice(0, thirdComma) : afterSecond;
+
+        if (!TryParseFiniteFloat(firstToken, out float x) ||
+            !TryParseFiniteFloat(secondToken, out float y) ||
+            !TryParseFiniteFloat(thirdToken, out float z))
         {
             return Vector3.One;
         }
@@ -147,7 +202,7 @@ public sealed class EvilHopMinfModelResourceAdapter : IModelResourceAdapter
         return new Vector3(x, y, z);
     }
 
-    private static bool TryParseFiniteFloat(string token, out float value) =>
+    private static bool TryParseFiniteFloat(ReadOnlySpan<char> token, out float value) =>
         float.TryParse(token.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value) &&
         float.IsFinite(value);
 }

@@ -386,6 +386,53 @@ public class RenderHotPathOptimizationTests
     }
 
     [Fact]
+    public void EvilHopMinfModelResourceAdapter_TransformMatrix_WarmReadDoesNotAllocate()
+    {
+        var minf = new ModelInfoAsset { Id = new AssetId(0x62000010u), Name = "EVIL_SCALE_HOT.MINF" };
+        minf.Parameters.Add(new ModelInfoParameter { HashId = 0x12345678u, Value = "ignored" });
+        var scaleParam = new ModelInfoParameter
+        {
+            HashId = (uint)EMinfParamType.ScaleModel,
+            Value = "{1.25, 1.5, 2.0}"
+        };
+        minf.Parameters.Add(scaleParam);
+
+        var adapter = new EvilHopMinfModelResourceAdapter(AssetHost.FromEvilHop(minf, GameVersion.BFBB, Platform.GameCube), minf);
+        Matrix expected = Matrix.Scaling(1.25f, 1.5f, 2.0f);
+
+        // Warm cache once.
+        Assert.Equal(expected, adapter.TransformMatrix);
+
+        long beforeWarm = GC.GetAllocatedBytesForCurrentThread();
+        Matrix last = default;
+        for (int i = 0; i < 1024; i++)
+            last = adapter.TransformMatrix;
+        long afterWarm = GC.GetAllocatedBytesForCurrentThread();
+
+        Assert.Equal(expected, last);
+        Assert.Equal(0L, afterWarm - beforeWarm);
+
+        // Also verify cache-miss reparsing via ReadOnlySpan<char> allocates 0 bytes.
+        string scaleA = "{1.25, 1.5, 2.0}";
+        string scaleB = "{2.5, 3.0, 4.0}";
+        Matrix expectedB = Matrix.Scaling(2.5f, 3.0f, 4.0f);
+
+        long beforeCold = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 64; i++)
+        {
+            scaleParam.Value = (i & 1) == 0 ? scaleB : scaleA;
+            last = adapter.TransformMatrix;
+        }
+        long afterCold = GC.GetAllocatedBytesForCurrentThread();
+
+        Assert.Equal(expected, last);
+        Assert.Equal(0L, afterCold - beforeCold);
+
+        scaleParam.Value = scaleB;
+        Assert.Equal(expectedB, adapter.TransformMatrix);
+    }
+
+    [Fact]
     public void DriverChains_CyclicLegacyAndEvilHop_TerminateSafelyWithoutLeakingStateOrAllocating()
     {
         bool previousPreview = EntityRenderAdapter.MovementPreview;
