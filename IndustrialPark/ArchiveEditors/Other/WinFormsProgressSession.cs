@@ -13,12 +13,22 @@ internal sealed class WinFormsProgressSession : IArchiveIoProgressSession
     public WinFormsProgressSession(IWin32Window owner, string title, bool cancellable)
     {
         progressBar = new ProgressBar(title, cancellable);
-        progress = progressBar.CreateProgress();
-        progressBar.CancelRequested += OnProgressBarCancelRequested;
-        if (owner is Control ownerControl && !ownerControl.IsDisposed && ownerControl.IsHandleCreated)
-            progressBar.Show(owner);
-        else
-            progressBar.Show();
+        try
+        {
+            progress = progressBar.CreateProgress();
+            progressBar.CancelRequested += OnProgressBarCancelRequested;
+            if (owner is Control ownerControl && !ownerControl.IsDisposed && ownerControl.IsHandleCreated)
+                progressBar.Show(owner);
+            else
+                progressBar.Show();
+        }
+        catch
+        {
+            progressBar.CancelRequested -= OnProgressBarCancelRequested;
+            if (!progressBar.IsDisposed)
+                progressBar.Dispose();
+            throw;
+        }
     }
 
     public IProgress<OperationProgress> Progress => progress;

@@ -33,6 +33,18 @@ public static class UiThreadMarshaler
         return UiMarshalAction.RunDirect;
     }
 
+    public static UiMarshalAction EvaluateDeferred(
+        bool isDisposed,
+        bool disposing,
+        bool isHandleCreated,
+        bool isCanceled = false)
+    {
+        if (isDisposed || disposing || isCanceled || !isHandleCreated)
+            return UiMarshalAction.Skip;
+
+        return UiMarshalAction.InvokeOnUiThread;
+    }
+
     public static bool Post(Control control, Action action, CancellationToken cancellationToken = default)
     {
         if (control == null || action == null)
@@ -63,6 +75,74 @@ public static class UiThreadMarshaler
                 }
 
             case UiMarshalAction.RunDirect:
+                action();
+                return true;
+
+            default:
+                return false;
+        }
+    }
+
+    public static bool PostDeferred(Control control, Action action, CancellationToken cancellationToken = default)
+    {
+        if (control == null || action == null)
+            return false;
+
+        if (EvaluateDeferred(control.IsDisposed, control.Disposing, control.IsHandleCreated, cancellationToken.IsCancellationRequested) != UiMarshalAction.InvokeOnUiThread)
+            return false;
+
+        try
+        {
+            control.BeginInvoke(() =>
+            {
+                if (!control.IsDisposed && !control.Disposing && !cancellationToken.IsCancellationRequested)
+                    action();
+            });
+            return true;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    public static bool Invoke(Control control, Action action, CancellationToken cancellationToken = default)
+    {
+        if (control == null || action == null)
+            return false;
+
+        switch (Evaluate(control.IsDisposed, control.Disposing, control.IsHandleCreated, control.InvokeRequired, cancellationToken.IsCancellationRequested))
+        {
+            case UiMarshalAction.Skip:
+                return false;
+
+            case UiMarshalAction.InvokeOnUiThread:
+                try
+                {
+                    control.Invoke(() =>
+                    {
+                        if (!control.IsDisposed && !control.Disposing && !cancellationToken.IsCancellationRequested)
+                            action();
+                    });
+                    return true;
+                }
+                catch (ObjectDisposedException)
+                {
+                    return false;
+                }
+                catch (InvalidOperationException)
+                {
+                    return false;
+                }
+
+            case UiMarshalAction.RunDirect:
+                if (control.IsDisposed || control.Disposing || cancellationToken.IsCancellationRequested)
+                    return false;
+
                 action();
                 return true;
 

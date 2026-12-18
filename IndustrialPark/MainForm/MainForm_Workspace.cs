@@ -1,6 +1,7 @@
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Async;
 using IndustrialPark.Gizmos;
 using System;
 using System.Collections.Generic;
@@ -235,7 +236,7 @@ public partial class MainForm
         UpdateToolbarVisibilityButtons();
 
         if (autoShowDropDowns)
-            BeginInvoke(() =>
+            UiThreadMarshaler.PostDeferred(this, () =>
             {
                 displayToolStripMenuItem.ShowDropDown();
                 assetTypesToolStripMenuItem.ShowDropDown();

@@ -1,5 +1,6 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using IndustrialPark.Async;
 using System;
 using System.Drawing;
 using System.Linq;
@@ -48,7 +49,7 @@ public partial class ArchiveEditor
             return;
 
         var index = SelectedLayerIndex;
-        var renameLayer = new RenameLayer(archive.GetLayerName(index));
+        using var renameLayer = new RenameLayer(archive.GetLayerName(index));
         if (renameLayer.ShowDialog() == DialogResult.OK)
         {
             var name = string.IsNullOrWhiteSpace(renameLayer.LayerName) ? null : renameLayer.LayerName;
@@ -154,7 +155,7 @@ public partial class ArchiveEditor
 
         int nextLayerIndex = ArchiveEditorLayerAndImportHelper.ClampLayerSelectionAfterRemoval(index, archive.LayerCount);
         refreshCoordinator.RequestedLayerIndex = nextLayerIndex;
-        Invoke(() =>
+        UiThreadMarshaler.Invoke(this, () =>
         {
             if (nextLayerIndex == -1)
                 SelectedLayerIndex = -1;
