@@ -113,7 +113,7 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
     }
 
     [ThreadStatic]
-    private static HashSet<object> activeVisited;
+    private static HashSet<Archives.EvilHopReferenceTraversal.VisitKey> activeVisited;
 
     public void VerifyAsset(GenericAssetDataContainer container, List<string> result)
     {
@@ -127,7 +127,7 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
         }
 
         var previousVisited = activeVisited;
-        var visited = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        var visited = new HashSet<Archives.EvilHopReferenceTraversal.VisitKey>(Archives.EvilHopReferenceTraversal.VisitKeyComparer.Instance);
         activeVisited = visited;
         try
         {
@@ -148,7 +148,7 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
         {
             if (asset is GenericAssetDataContainer nestedContainer)
             {
-                if (!activeVisited.Contains(nestedContainer))
+                if (!activeVisited.Contains(new Archives.EvilHopReferenceTraversal.VisitKey(nestedContainer, null)))
                     nestedContainer.Verify(this, result);
             }
             else
@@ -159,7 +159,7 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
         }
 
         var previousVisited = activeVisited;
-        var visited = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        var visited = new HashSet<Archives.EvilHopReferenceTraversal.VisitKey>(Archives.EvilHopReferenceTraversal.VisitKeyComparer.Instance);
         activeVisited = visited;
         try
         {
@@ -174,7 +174,11 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
         }
     }
 
-    private void VerifyObjectProperties(object instance, List<string> result, HashSet<object> visited)
+    private void VerifyObjectProperties(
+        object instance,
+        List<string> result,
+        HashSet<Archives.EvilHopReferenceTraversal.VisitKey> visited,
+        Type viewType = null)
     {
         if (instance == null)
             return;
@@ -183,17 +187,38 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
         if (IsPrimitiveOrIgnoredType(type))
             return;
 
-        if (!type.IsValueType && !visited.Add(instance))
+        if (!type.IsValueType && !visited.Add(new Archives.EvilHopReferenceTraversal.VisitKey(instance, viewType)))
             return;
 
-        PropertyInfo[] typeProperties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance);
-        foreach (PropertyInfo prop in typeProperties)
+        if (viewType == null)
         {
-            if (!prop.CanRead || prop.GetGetMethod(nonPublic: false) == null || prop.GetIndexParameters().Length != 0)
+            if (instance is EvilHop.Assets.IHasModel hasModel)
+                VerifyAssetReference(hasModel.ModelId.Value, nameof(EvilHop.Assets.IHasModel.ModelId), validReferenceRequired: false, result);
+            if (instance is EvilHop.Assets.IHasSurface hasSurface)
+                VerifyAssetReference(hasSurface.SurfaceId.Value, nameof(EvilHop.Assets.IHasSurface.SurfaceId), validReferenceRequired: false, result);
+            if (instance is EvilHop.Assets.IHasAnimList hasAnimList)
+                VerifyAssetReference(hasAnimList.AnimListId.Value, nameof(EvilHop.Assets.IHasAnimList.AnimListId), validReferenceRequired: false, result);
+        }
+
+        bool hasRootVisit = viewType == null || visited.Contains(new Archives.EvilHopReferenceTraversal.VisitKey(instance, null));
+
+        foreach (PropertyInfo prop in Archives.EvilHopReferenceTraversal.GetPropertiesForView(viewType ?? type))
+        {
+            if (Archives.EvilHopReferenceTraversal.ShouldSkipProperty(instance, prop))
                 continue;
 
             if (prop.GetCustomAttribute<IgnoreVerificationAttribute>() != null)
                 continue;
+
+            if (hasRootVisit)
+            {
+                if (prop.Name == nameof(EvilHop.Assets.IHasModel.ModelId) && instance is EvilHop.Assets.IHasModel)
+                    continue;
+                if (prop.Name == nameof(EvilHop.Assets.IHasSurface.SurfaceId) && instance is EvilHop.Assets.IHasSurface)
+                    continue;
+                if (prop.Name == nameof(EvilHop.Assets.IHasAnimList.AnimListId) && instance is EvilHop.Assets.IHasAnimList)
+                    continue;
+            }
 
             Type propType = prop.PropertyType;
             Type unwrappedType = Nullable.GetUnderlyingType(propType) ?? propType;
@@ -217,7 +242,8 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
 
             if (typeof(GenericAssetDataContainer).IsAssignableFrom(propType))
             {
-                if (prop.GetValue(instance) is GenericAssetDataContainer gadc && !visited.Contains(gadc))
+                if (prop.GetValue(instance) is GenericAssetDataContainer gadc
+                    && !visited.Contains(new Archives.EvilHopReferenceTraversal.VisitKey(gadc, null)))
                     gadc.Verify(this, result);
                 continue;
             }
@@ -230,7 +256,8 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
                 Type unwrappedElementType = Nullable.GetUnderlyingType(elementType) ?? elementType;
                 if (unwrappedElementType == typeof(AssetID))
                 {
-                    if (prop.GetValue(instance) is IEnumerable<AssetID> assetIds)
+                    object raw = prop.GetValue(instance);
+                    if (raw != null && !Archives.EvilHopReferenceTraversal.IsDefaultImmutableArray(raw) && raw is IEnumerable<AssetID> assetIds)
                         foreach (AssetID assetID in assetIds)
                             VerifyAssetReference(assetID, prop.Name, required, result);
                     continue;
@@ -238,7 +265,8 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
 
                 if (unwrappedElementType == typeof(AssetId))
                 {
-                    if (prop.GetValue(instance) is IEnumerable<AssetId> evilHopAssetIds)
+                    object raw = prop.GetValue(instance);
+                    if (raw != null && !Archives.EvilHopReferenceTraversal.IsDefaultImmutableArray(raw) && raw is IEnumerable<AssetId> evilHopAssetIds)
                         foreach (AssetId evilHopAssetId in evilHopAssetIds)
                             VerifyAssetReference(evilHopAssetId.Value, prop.Name, required, result);
                     continue;
@@ -247,7 +275,8 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
                 if (unwrappedElementType != typeof(object) && IsPrimitiveOrIgnoredType(unwrappedElementType))
                     continue;
 
-                if (prop.GetValue(instance) is IEnumerable enumerable)
+                object rawEnumerable = prop.GetValue(instance);
+                if (rawEnumerable != null && !Archives.EvilHopReferenceTraversal.IsDefaultImmutableArray(rawEnumerable) && rawEnumerable is IEnumerable enumerable)
                 {
                     foreach (object item in enumerable)
                     {
@@ -259,7 +288,7 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
                             VerifyAssetReference(evilHopId.Value, prop.Name, required, result);
                         else if (item is GenericAssetDataContainer gadc)
                         {
-                            if (!visited.Contains(gadc))
+                            if (!visited.Contains(new Archives.EvilHopReferenceTraversal.VisitKey(gadc, null)))
                                 gadc.Verify(this, result);
                         }
                         else if (!IsPrimitiveOrIgnoredType(item.GetType()))
@@ -271,7 +300,8 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
 
             if (typeof(IEnumerable).IsAssignableFrom(propType))
             {
-                if (prop.GetValue(instance) is IEnumerable enumerable)
+                object rawEnumerable = prop.GetValue(instance);
+                if (rawEnumerable != null && !Archives.EvilHopReferenceTraversal.IsDefaultImmutableArray(rawEnumerable) && rawEnumerable is IEnumerable enumerable)
                 {
                     foreach (object item in enumerable)
                     {
@@ -283,7 +313,7 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
                             VerifyAssetReference(evilHopId.Value, prop.Name, required, result);
                         else if (item is GenericAssetDataContainer gadc)
                         {
-                            if (!visited.Contains(gadc))
+                            if (!visited.Contains(new Archives.EvilHopReferenceTraversal.VisitKey(gadc, null)))
                                 gadc.Verify(this, result);
                         }
                         else if (!IsPrimitiveOrIgnoredType(item.GetType()))
@@ -302,12 +332,12 @@ public sealed class DefaultAssetVerificationService : IAssetVerificationService
 
             if (nestedValue is GenericAssetDataContainer nestedGadc)
             {
-                if (!visited.Contains(nestedGadc))
+                if (!visited.Contains(new Archives.EvilHopReferenceTraversal.VisitKey(nestedGadc, null)))
                     nestedGadc.Verify(this, result);
             }
             else if (!IsPrimitiveOrIgnoredType(nestedValue.GetType()))
             {
-                VerifyObjectProperties(nestedValue, result, visited);
+                VerifyObjectProperties(nestedValue, result, visited, Archives.EvilHopReferenceTraversal.ResolveNestedViewType(prop));
             }
         }
     }
