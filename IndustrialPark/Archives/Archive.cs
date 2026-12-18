@@ -751,8 +751,7 @@ public class Archive
                 }
 
                 if (!current.IsEvilHopBacked && current.LegacyAsset != null &&
-                    (EvilHopStoragePolicy.IsOptInKind(current.AssetKind) ||
-                     EvilHopStoragePolicy.IsNonDefaultProfile(session.FormatProfile, Game, Platform)))
+                    EvilHopStoragePolicy.IsOptInKind(current.AssetKind))
                 {
                     var record = current.ToAssetRecord(Game, Platform);
                     if (EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, Game, Platform, session.FormatProfile))
@@ -877,8 +876,7 @@ public class Archive
         ArgumentNullException.ThrowIfNull(legacyAsset);
 
         var resolvedProfile = ResolveFormatProfile(formatProfile, game, platform);
-        if (!EvilHopStoragePolicy.IsOptInKind(legacyAsset.AssetKind)
-            && !EvilHopStoragePolicy.IsNonDefaultProfile(resolvedProfile, game, platform))
+        if (!EvilHopStoragePolicy.IsOptInKind(legacyAsset.AssetKind))
             return AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment, resolvedProfile);
 
         legacyAsset.SetGame(game);
@@ -898,8 +896,7 @@ public class Archive
         ArgumentNullException.ThrowIfNull(legacyAsset);
 
         var resolvedProfile = ResolveFormatProfile(formatProfile, game, platform);
-        if (!EvilHopStoragePolicy.IsOptInKind(legacyAsset.AssetKind)
-            && !EvilHopStoragePolicy.IsNonDefaultProfile(resolvedProfile, game, platform))
+        if (!EvilHopStoragePolicy.IsOptInKind(legacyAsset.AssetKind))
             return AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment, resolvedProfile);
 
         legacyAsset.SetGame(game);

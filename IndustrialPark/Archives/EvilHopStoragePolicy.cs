@@ -181,27 +181,70 @@ public static class EvilHopStoragePolicy
 
     public static bool ShouldStoreAsEvilHop(AssetRecord record, GameVersion game, Platform platform, FormatProfile formatProfile)
     {
-        if (record == null)
-            return false;
-
-        if (record.AssetKind.IsJspInfo)
-            return false;
-
-        if (IsNonDefaultProfile(formatProfile, game, platform))
-            return AssetHost.GetEvilHopSupport(record, game, platform) == SupportState.Typed;
-
-        if (record.AssetKind.IsDynamic)
-        {
-            if (record.AssetKind.DynamicKind is not { } dynamicKind || !optInDynamicKinds.Contains(dynamicKind))
-                return false;
-
-            return AssetHost.GetEvilHopSupport(record, game, platform) == SupportState.Typed;
-        }
-
-        if (!optInAssetTypes.Contains(record.AssetType))
+        if (record == null || !IsOptInKind(record.AssetKind))
             return false;
 
         return AssetHost.GetEvilHopSupport(record, game, platform) == SupportState.Typed;
+    }
+
+    /// <summary>
+    /// Determines whether an <see cref="AssetHost"/> may be promoted to EvilHop storage for callers
+    /// that accept both opted-in <see cref="SupportState.Typed"/> and <see cref="SupportState.Payload"/>
+    /// hosts (such as <c>RandomizableArchive</c>).
+    /// Rejects <see cref="AssetKind.IsJspInfo"/>, unknown custom asset types,
+    /// <see cref="SupportState.Untyped"/>, and any <see cref="SupportState.Typed"/> kind that fails
+    /// <see cref="IsOptInKind"/>, while allowing <see cref="SupportState.Payload"/>.
+    /// </summary>
+    public static bool ShouldPromoteToEvilHop(AssetHost host, GameVersion game)
+    {
+        if (host == null)
+            return false;
+
+        short? dynamicVersion = host.LegacyAsset is IndustrialPark.Assets.AssetDYNA dyna
+            ? dyna.Version
+            : null;
+
+        return ShouldPromoteToEvilHop(host.AssetKind, game, dynamicVersion);
+    }
+
+    /// <summary>
+    /// Determines whether an <see cref="AssetKind"/> may be promoted to EvilHop storage for callers
+    /// that accept both opted-in <see cref="SupportState.Typed"/> and <see cref="SupportState.Payload"/>
+    /// hosts.
+    /// Rejects <see cref="AssetKind.IsJspInfo"/>, unknown custom asset types,
+    /// <see cref="SupportState.Untyped"/>, and any <see cref="SupportState.Typed"/> kind that fails
+    /// <see cref="IsOptInKind"/>, while allowing <see cref="SupportState.Payload"/>.
+    /// </summary>
+    public static bool ShouldPromoteToEvilHop(AssetKind assetKind, GameVersion game, short? dynamicVersion = null)
+    {
+        if (assetKind.IsJspInfo)
+            return false;
+
+        SupportState support;
+        if (assetKind.IsDynamic)
+        {
+            if (assetKind.DynamicKind is not { } dynamicKind)
+                return false;
+
+            if (!dynamicVersion.HasValue)
+                return IsOptInDynamicKind(dynamicKind);
+
+            support = AssetSupport.Of(dynamicKind, game, dynamicVersion.Value);
+        }
+        else
+        {
+            if (!assetKind.AssetType.IsKnownAssetType())
+                return false;
+
+            support = AssetSupport.Of(assetKind.AssetType, game);
+        }
+
+        return support switch
+        {
+            SupportState.Payload => true,
+            SupportState.Typed => IsOptInKind(assetKind),
+            _ => false
+        };
     }
 
     internal static bool TryCreateDefaultEvilHopRecord(
