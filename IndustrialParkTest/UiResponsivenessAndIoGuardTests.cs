@@ -317,6 +317,47 @@ public class UiResponsivenessAndIoGuardTests
     }
 
     [Fact]
+    public async Task MainForm_StartupArchiveWorkflow_HoldsWorkspaceGateAndSuppressesUpdatesOnShutdown()
+    {
+        using var lifecycleCoordinator = new MainFormAsyncLifecycleCoordinator();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        int statusUpdates = 0;
+        Exception reportedError = null;
+
+        Task<WorkspaceActionStatus> startupTask = WorkspaceWorkflowCoordinator.RunStartupArchiveLoadAsync(
+            lifecycleCoordinator,
+            "/levels/hb01.hip",
+            (archivePath, ct) => MainForm.OpenStartupArchiveCoreAsync(
+                archivePath,
+                async (_, token) =>
+                {
+                    entered.SetResult();
+                    await release.Task;
+                    token.ThrowIfCancellationRequested();
+                },
+                isDisposedOrClosing: () => lifecycleCoordinator.IsShutdownRequested,
+                updateProjectStatusLabel: () => statusUpdates++,
+                onError: ex => reportedError = ex,
+                cancellationToken: ct));
+
+        await entered.Task;
+        Assert.Equal(
+            WorkspaceActionStatus.RejectedBusy,
+            await lifecycleCoordinator.RunWorkspaceActionAsync(_ => Task.CompletedTask));
+
+        lifecycleCoordinator.CancelShutdown();
+        release.SetResult();
+
+        WorkspaceActionStatus status = await startupTask;
+        Assert.Equal(WorkspaceActionStatus.Completed, status);
+        Assert.Equal(0, statusUpdates);
+        Assert.Null(reportedError);
+        Assert.False(lifecycleCoordinator.IsWorkspaceActionRunning);
+    }
+
+    [Fact]
     public void MainForm_PersistShutdownState_CatchesIoErrorsLogsThemAndContinuesRemainingSteps()
     {
         var executed = new List<string>();

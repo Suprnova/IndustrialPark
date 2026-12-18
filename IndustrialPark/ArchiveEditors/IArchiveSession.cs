@@ -3,6 +3,8 @@ using IndustrialPark.Assets;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace IndustrialPark.ArchiveEditors;
 
@@ -77,4 +79,9 @@ public interface IArchiveSession
 
     void HideAssets(IEnumerable<uint> assetIDs);
     void CloseArchiveEditor();
+    Task CloseArchiveEditorAsync(CancellationToken cancellationToken = default)
+    {
+        CloseArchiveEditor();
+        return Task.CompletedTask;
+    }
 }

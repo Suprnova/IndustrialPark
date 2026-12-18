@@ -33,9 +33,14 @@ internal readonly record struct SceneExportWorkflowOutcome(
     bool SceneExported,
     bool TexturesExported);
 
+internal readonly record struct ArchiveSoakWorkflowOutcome(
+    WorkspaceActionStatus GateStatus,
+    bool SoakCompleted,
+    bool WasCanceled);
+
 /// <summary>
 /// Headless workflow helpers that coordinate archive-editor open rollback and route
-/// Save &amp; Run, OpenLevel import, and Scene Export through
+/// Save &amp; Run, OpenLevel import, Scene Export, startup autoloads, and Archive Soak through
 /// <see cref="MainFormAsyncLifecycleCoordinator.RunWorkspaceActionAsync"/>.
 /// </summary>
 internal static class WorkspaceWorkflowCoordinator
@@ -383,5 +388,147 @@ internal static class WorkspaceWorkflowCoordinator
             skippedBecauseIoRunning,
             sceneExported,
             texturesExported);
+    }
+
+    internal static Task<WorkspaceActionStatus> RunStartupProjectLoadAsync(
+        MainFormAsyncLifecycleCoordinator lifecycleCoordinator,
+        string projectPath,
+        bool showEditors,
+        Func<string, bool, CancellationToken, Task> applyProjectAsync,
+        Func<bool> isUiDisposed = null,
+        Action<Exception> onError = null)
+    {
+        ArgumentNullException.ThrowIfNull(lifecycleCoordinator);
+        ArgumentNullException.ThrowIfNull(applyProjectAsync);
+
+        return lifecycleCoordinator.RunWorkspaceActionAsync(
+            ct => applyProjectAsync(projectPath, showEditors, ct),
+            isUiDisposed: isUiDisposed,
+            onError: onError);
+    }
+
+    internal static Task<WorkspaceActionStatus> RunStartupArchiveLoadAsync(
+        MainFormAsyncLifecycleCoordinator lifecycleCoordinator,
+        string archivePath,
+        Func<string, CancellationToken, Task> openStartupArchiveAsync,
+        Func<bool> isUiDisposed = null,
+        Action<Exception> onError = null)
+    {
+        ArgumentNullException.ThrowIfNull(lifecycleCoordinator);
+        ArgumentNullException.ThrowIfNull(openStartupArchiveAsync);
+
+        return lifecycleCoordinator.RunWorkspaceActionAsync(
+            ct => openStartupArchiveAsync(archivePath, ct),
+            isUiDisposed: isUiDisposed,
+            onError: onError);
+    }
+
+    internal static Task<ArchiveSoakWorkflowOutcome> RunArchiveSoakAsync(
+        MainFormAsyncLifecycleCoordinator lifecycleCoordinator,
+        Func<string[]> selectPaths,
+        Action<bool> setMenuEnabled,
+        Func<CancellationTokenSource, IDisposable> beginProgress,
+        Func<string[], CancellationToken, Task<string>> runSoakAsync,
+        Action<string> onResults,
+        Func<bool> isUiDisposed = null,
+        Action<Exception> onError = null)
+    {
+        ArgumentNullException.ThrowIfNull(lifecycleCoordinator);
+
+        return RunArchiveSoakAsync(
+            runWorkspaceActionAsync: (action, err) => lifecycleCoordinator.RunWorkspaceActionAsync(
+                action,
+                isUiDisposed: isUiDisposed,
+                onError: err),
+            selectPaths: selectPaths,
+            setMenuEnabled: setMenuEnabled,
+            beginProgress: beginProgress,
+            runSoakAsync: runSoakAsync,
+            onResults: onResults,
+            isUiDisposed: isUiDisposed,
+            onError: onError);
+    }
+
+    internal static async Task<ArchiveSoakWorkflowOutcome> RunArchiveSoakAsync(
+        Func<Func<CancellationToken, Task>, Action<Exception>, Task<WorkspaceActionStatus>> runWorkspaceActionAsync,
+        Func<string[]> selectPaths,
+        Action<bool> setMenuEnabled,
+        Func<CancellationTokenSource, IDisposable> beginProgress,
+        Func<string[], CancellationToken, Task<string>> runSoakAsync,
+        Action<string> onResults,
+        Func<bool> isUiDisposed = null,
+        Action<Exception> onError = null)
+    {
+        ArgumentNullException.ThrowIfNull(runWorkspaceActionAsync);
+        ArgumentNullException.ThrowIfNull(selectPaths);
+        ArgumentNullException.ThrowIfNull(runSoakAsync);
+
+        bool soakCompleted = false;
+        bool wasCanceled = false;
+
+        WorkspaceActionStatus gateStatus = await runWorkspaceActionAsync(
+            async ct =>
+            {
+                if (isUiDisposed?.Invoke() == true || ct.IsCancellationRequested)
+                {
+                    wasCanceled = ct.IsCancellationRequested;
+                    ct.ThrowIfCancellationRequested();
+                    return;
+                }
+
+                string[] selectedPaths = selectPaths();
+                if (selectedPaths == null || selectedPaths.Length == 0)
+                    return;
+
+                if (isUiDisposed?.Invoke() == true || ct.IsCancellationRequested)
+                {
+                    wasCanceled = ct.IsCancellationRequested;
+                    ct.ThrowIfCancellationRequested();
+                    return;
+                }
+
+                using var userCts = new CancellationTokenSource();
+                using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, userCts.Token);
+
+                IDisposable progressScope = null;
+                setMenuEnabled?.Invoke(false);
+                try
+                {
+                    progressScope = beginProgress?.Invoke(linkedCts);
+                    string result = await runSoakAsync(selectedPaths, linkedCts.Token);
+
+                    if (linkedCts.IsCancellationRequested || ct.IsCancellationRequested)
+                    {
+                        wasCanceled = true;
+                        linkedCts.Token.ThrowIfCancellationRequested();
+                    }
+
+                    progressScope?.Dispose();
+                    progressScope = null;
+
+                    if (isUiDisposed?.Invoke() != true)
+                    {
+                        onResults?.Invoke(result);
+                        soakCompleted = true;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    wasCanceled = true;
+                    throw;
+                }
+                finally
+                {
+                    progressScope?.Dispose();
+                    if (isUiDisposed?.Invoke() != true)
+                        setMenuEnabled?.Invoke(true);
+                }
+            },
+            onError);
+
+        if (gateStatus == WorkspaceActionStatus.Canceled)
+            wasCanceled = true;
+
+        return new ArchiveSoakWorkflowOutcome(gateStatus, soakCompleted, wasCanceled);
     }
 }

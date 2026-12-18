@@ -348,7 +348,7 @@ public partial class MainForm
 
         public void OpenStartupArchive(string archivePath)
         {
-            _ = form.OpenStartupArchiveAsync(archivePath);
+            _ = form.OpenStartupArchiveWorkflowAsync(archivePath);
         }
 
         public void OpenStartupBanner(string bannerPath)

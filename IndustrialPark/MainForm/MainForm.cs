@@ -467,7 +467,7 @@ public partial class MainForm : Form, IViewportHost
                 DiscordRPCController.SetPresence(idling: true);
 
                 currentProjectPath = null;
-                await ApplyProjectAsync(new ProjectJson());
+                await ApplyProjectAsync(new ProjectJson(), cancellationToken: ct);
                 if (!IsDisposed && !Disposing)
                 {
                     SetProjectToolStripStatusLabel();
@@ -503,7 +503,7 @@ public partial class MainForm : Form, IViewportHost
                 { Filter = "JSON files|*.json" };
 
                 if (openFile.ShowDialog(this) == DialogResult.OK && !IsDisposed && !Disposing && !ct.IsCancellationRequested)
-                    await ApplyProjectAsync(openFile.FileName, projectShowEditorsWhenLoadingToolStripMenuItem.Checked);
+                    await ApplyProjectAsync(openFile.FileName, projectShowEditorsWhenLoadingToolStripMenuItem.Checked, ct);
             },
             isUiDisposed: () => IsDisposed || Disposing,
             onError: ex => MessageBox.Show($"Failed to open project: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));

@@ -956,4 +956,382 @@ public class WorkspaceWorkflowCoordinatorTests
     }
 
     #endregion
+
+    #region Startup Project & Archive Loads
+
+    [Fact]
+    public async Task StartupProjectLoad_HoldsWorkspaceGate_RejectsOverlappingActionsAndPropagatesShutdownToken()
+    {
+        using var coordinator = new MainFormAsyncLifecycleCoordinator();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        string observedPath = null;
+        bool observedShowEditors = false;
+        CancellationToken observedToken = default;
+
+        Task<WorkspaceActionStatus> loadTask = WorkspaceWorkflowCoordinator.RunStartupProjectLoadAsync(
+            coordinator,
+            projectPath: "/projects/startup.json",
+            showEditors: false,
+            applyProjectAsync: async (path, showEditors, ct) =>
+            {
+                observedPath = path;
+                observedShowEditors = showEditors;
+                observedToken = ct;
+                entered.SetResult();
+                await release.Task;
+            });
+
+        await entered.Task;
+        Assert.True(coordinator.IsWorkspaceActionRunning);
+        Assert.Equal(
+            WorkspaceActionStatus.RejectedBusy,
+            await coordinator.RunWorkspaceActionAsync(_ => Task.CompletedTask));
+
+        release.SetResult();
+        WorkspaceActionStatus status = await loadTask;
+
+        Assert.Equal(WorkspaceActionStatus.Completed, status);
+        Assert.Equal("/projects/startup.json", observedPath);
+        Assert.False(observedShowEditors);
+        Assert.Equal(coordinator.GetShutdownToken(), observedToken);
+        Assert.False(coordinator.IsWorkspaceActionRunning);
+    }
+
+    [Fact]
+    public async Task StartupProjectLoad_BusyOrShuttingDown_ReturnsRejectedStatusWithoutInvokingApply()
+    {
+        using var busyCoordinator = new MainFormAsyncLifecycleCoordinator();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Task<WorkspaceActionStatus> activeAction = busyCoordinator.RunWorkspaceActionAsync(async _ =>
+        {
+            entered.SetResult();
+            await release.Task;
+        });
+
+        await entered.Task;
+
+        int applyCalls = 0;
+        WorkspaceActionStatus busyStatus = await WorkspaceWorkflowCoordinator.RunStartupProjectLoadAsync(
+            busyCoordinator,
+            projectPath: "/projects/startup.json",
+            showEditors: true,
+            applyProjectAsync: (_, _, _) =>
+            {
+                applyCalls++;
+                return Task.CompletedTask;
+            });
+
+        Assert.Equal(WorkspaceActionStatus.RejectedBusy, busyStatus);
+        Assert.Equal(0, applyCalls);
+
+        release.SetResult();
+        Assert.Equal(WorkspaceActionStatus.Completed, await activeAction);
+
+        using var closingCoordinator = new MainFormAsyncLifecycleCoordinator();
+        closingCoordinator.EvaluateFormClosing(
+            isOsShutdown: false,
+            hasUnsavedChanges: true,
+            promptUser: () => UnsavedChangesPromptChoice.SaveAndClose);
+
+        WorkspaceActionStatus closingStatus = await WorkspaceWorkflowCoordinator.RunStartupProjectLoadAsync(
+            closingCoordinator,
+            projectPath: "/projects/startup.json",
+            showEditors: true,
+            applyProjectAsync: (_, _, _) =>
+            {
+                applyCalls++;
+                return Task.CompletedTask;
+            });
+
+        Assert.Equal(WorkspaceActionStatus.RejectedShuttingDown, closingStatus);
+        Assert.Equal(0, applyCalls);
+    }
+
+    [Fact]
+    public async Task StartupArchiveLoad_HoldsWorkspaceGate_RejectsOverlappingActionsAndPropagatesShutdownToken()
+    {
+        using var coordinator = new MainFormAsyncLifecycleCoordinator();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        string observedPath = null;
+        CancellationToken observedToken = default;
+
+        Task<WorkspaceActionStatus> loadTask = WorkspaceWorkflowCoordinator.RunStartupArchiveLoadAsync(
+            coordinator,
+            archivePath: "/levels/hb01.hip",
+            openStartupArchiveAsync: async (path, ct) =>
+            {
+                observedPath = path;
+                observedToken = ct;
+                entered.SetResult();
+                await release.Task;
+            });
+
+        await entered.Task;
+        Assert.True(coordinator.IsWorkspaceActionRunning);
+        Assert.Equal(
+            WorkspaceActionStatus.RejectedBusy,
+            await coordinator.RunWorkspaceActionAsync(_ => Task.CompletedTask));
+
+        release.SetResult();
+        WorkspaceActionStatus status = await loadTask;
+
+        Assert.Equal(WorkspaceActionStatus.Completed, status);
+        Assert.Equal("/levels/hb01.hip", observedPath);
+        Assert.Equal(coordinator.GetShutdownToken(), observedToken);
+        Assert.False(coordinator.IsWorkspaceActionRunning);
+    }
+
+    [Fact]
+    public async Task StartupArchiveLoad_BusyOrShuttingDown_ReturnsRejectedStatusWithoutInvokingOpen()
+    {
+        using var busyCoordinator = new MainFormAsyncLifecycleCoordinator();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Task<WorkspaceActionStatus> activeAction = busyCoordinator.RunWorkspaceActionAsync(async _ =>
+        {
+            entered.SetResult();
+            await release.Task;
+        });
+
+        await entered.Task;
+
+        int openCalls = 0;
+        WorkspaceActionStatus busyStatus = await WorkspaceWorkflowCoordinator.RunStartupArchiveLoadAsync(
+            busyCoordinator,
+            archivePath: "/levels/hb01.hop",
+            openStartupArchiveAsync: (_, _) =>
+            {
+                openCalls++;
+                return Task.CompletedTask;
+            });
+
+        Assert.Equal(WorkspaceActionStatus.RejectedBusy, busyStatus);
+        Assert.Equal(0, openCalls);
+
+        release.SetResult();
+        Assert.Equal(WorkspaceActionStatus.Completed, await activeAction);
+
+        using var closingCoordinator = new MainFormAsyncLifecycleCoordinator();
+        closingCoordinator.CancelShutdown();
+
+        WorkspaceActionStatus closingStatus = await WorkspaceWorkflowCoordinator.RunStartupArchiveLoadAsync(
+            closingCoordinator,
+            archivePath: "/levels/hb01.hop",
+            openStartupArchiveAsync: (_, _) =>
+            {
+                openCalls++;
+                return Task.CompletedTask;
+            });
+
+        Assert.Equal(WorkspaceActionStatus.RejectedShuttingDown, closingStatus);
+        Assert.Equal(0, openCalls);
+    }
+
+    #endregion
+
+    #region Archive Soak
+
+    [Fact]
+    public async Task ArchiveSoak_NormalCompletion_HoldsGateDisposesProgressReenablesMenuAndShowsResults()
+    {
+        using var coordinator = new MainFormAsyncLifecycleCoordinator();
+        var soakStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowSoakFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var progressScope = new DisposableTracker();
+        var enabledStates = new List<bool>();
+        string shownResults = null;
+        int progressDisposedAtResults = -1;
+
+        Task<ArchiveSoakWorkflowOutcome> soakTask = WorkspaceWorkflowCoordinator.RunArchiveSoakAsync(
+            coordinator,
+            selectPaths: () => ["/levels/dirA"],
+            setMenuEnabled: enabled => enabledStates.Add(enabled),
+            beginProgress: _ => progressScope,
+            runSoakAsync: async (paths, _) =>
+            {
+                soakStarted.SetResult();
+                await allowSoakFinish.Task;
+                return $"Soaked {paths.Length} path";
+            },
+            onResults: results =>
+            {
+                progressDisposedAtResults = progressScope.DisposeCount;
+                shownResults = results;
+            });
+
+        await soakStarted.Task;
+        Assert.True(coordinator.IsWorkspaceActionRunning);
+        Assert.Equal(
+            WorkspaceActionStatus.RejectedBusy,
+            await coordinator.RunWorkspaceActionAsync(_ => Task.CompletedTask));
+
+        allowSoakFinish.SetResult();
+        ArchiveSoakWorkflowOutcome outcome = await soakTask;
+
+        Assert.Equal(WorkspaceActionStatus.Completed, outcome.GateStatus);
+        Assert.True(outcome.SoakCompleted);
+        Assert.False(outcome.WasCanceled);
+        Assert.Equal("Soaked 1 path", shownResults);
+        Assert.Equal(1, progressDisposedAtResults);
+        Assert.Equal(1, progressScope.DisposeCount);
+        Assert.Equal([false, true], enabledStates);
+        Assert.False(coordinator.IsWorkspaceActionRunning);
+    }
+
+    [Fact]
+    public async Task ArchiveSoak_BusyOverlap_ReturnsRejectedBusyBeforePromptingOrDisablingMenu()
+    {
+        using var coordinator = new MainFormAsyncLifecycleCoordinator();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Task<WorkspaceActionStatus> activeAction = coordinator.RunWorkspaceActionAsync(async _ =>
+        {
+            entered.SetResult();
+            await release.Task;
+        });
+
+        await entered.Task;
+
+        int promptCalls = 0;
+        int menuCalls = 0;
+        int soakCalls = 0;
+
+        ArchiveSoakWorkflowOutcome outcome = await WorkspaceWorkflowCoordinator.RunArchiveSoakAsync(
+            coordinator,
+            selectPaths: () =>
+            {
+                promptCalls++;
+                return ["/levels/dirA"];
+            },
+            setMenuEnabled: _ => menuCalls++,
+            beginProgress: _ => new DisposableTracker(),
+            runSoakAsync: (_, _) =>
+            {
+                soakCalls++;
+                return Task.FromResult("ok");
+            },
+            onResults: _ => { });
+
+        Assert.Equal(WorkspaceActionStatus.RejectedBusy, outcome.GateStatus);
+        Assert.False(outcome.SoakCompleted);
+        Assert.False(outcome.WasCanceled);
+        Assert.Equal(0, promptCalls);
+        Assert.Equal(0, menuCalls);
+        Assert.Equal(0, soakCalls);
+
+        release.SetResult();
+        Assert.Equal(WorkspaceActionStatus.Completed, await activeAction);
+    }
+
+    [Fact]
+    public async Task ArchiveSoak_UserCancelsLinkedToken_ExitsCleanlyWithoutResultsOrErrorAndDisposesProgress()
+    {
+        using var coordinator = new MainFormAsyncLifecycleCoordinator();
+        var progressScope = new DisposableTracker();
+        var enabledStates = new List<bool>();
+        CancellationTokenSource progressCts = null;
+        int resultCalls = 0;
+        int errorCalls = 0;
+
+        ArchiveSoakWorkflowOutcome outcome = await WorkspaceWorkflowCoordinator.RunArchiveSoakAsync(
+            coordinator,
+            selectPaths: () => ["/levels/dirA"],
+            setMenuEnabled: enabled => enabledStates.Add(enabled),
+            beginProgress: linkedCts =>
+            {
+                progressCts = linkedCts;
+                return progressScope;
+            },
+            runSoakAsync: (_, ct) =>
+            {
+                Assert.NotNull(progressCts);
+                progressCts.Cancel();
+                Assert.True(ct.IsCancellationRequested);
+                // Simulate ArchiveSoak.Run breaking out of its loop and returning a partial report.
+                return Task.FromResult("partial soak output");
+            },
+            onResults: _ => resultCalls++,
+            onError: _ => errorCalls++);
+
+        Assert.Equal(WorkspaceActionStatus.Canceled, outcome.GateStatus);
+        Assert.False(outcome.SoakCompleted);
+        Assert.True(outcome.WasCanceled);
+        Assert.Equal(0, resultCalls);
+        Assert.Equal(0, errorCalls);
+        Assert.Equal(1, progressScope.DisposeCount);
+        Assert.Equal([false, true], enabledStates);
+        Assert.False(coordinator.IsWorkspaceActionRunning);
+    }
+
+    [Fact]
+    public async Task ArchiveSoak_ShutdownCancelsLinkedToken_ExitsCleanlyWithoutResultsOrError()
+    {
+        using var coordinator = new MainFormAsyncLifecycleCoordinator();
+        var progressScope = new DisposableTracker();
+        var enabledStates = new List<bool>();
+        int resultCalls = 0;
+        int errorCalls = 0;
+
+        ArchiveSoakWorkflowOutcome outcome = await WorkspaceWorkflowCoordinator.RunArchiveSoakAsync(
+            coordinator,
+            selectPaths: () => ["/levels/dirA"],
+            setMenuEnabled: enabled => enabledStates.Add(enabled),
+            beginProgress: _ => progressScope,
+            runSoakAsync: (_, ct) =>
+            {
+                coordinator.CancelShutdown();
+                ct.ThrowIfCancellationRequested();
+                return Task.FromResult("unexpected");
+            },
+            onResults: _ => resultCalls++,
+            onError: _ => errorCalls++);
+
+        Assert.Equal(WorkspaceActionStatus.Canceled, outcome.GateStatus);
+        Assert.False(outcome.SoakCompleted);
+        Assert.True(outcome.WasCanceled);
+        Assert.Equal(0, resultCalls);
+        Assert.Equal(0, errorCalls);
+        Assert.Equal(1, progressScope.DisposeCount);
+        Assert.Equal([false, true], enabledStates);
+        Assert.False(coordinator.IsWorkspaceActionRunning);
+    }
+
+    [Fact]
+    public async Task ArchiveSoak_RunThrowsException_DisposesProgressReenablesMenuAndReportsError()
+    {
+        using var coordinator = new MainFormAsyncLifecycleCoordinator();
+        var progressScope = new DisposableTracker();
+        var enabledStates = new List<bool>();
+        int resultCalls = 0;
+        Exception reportedError = null;
+
+        ArchiveSoakWorkflowOutcome outcome = await WorkspaceWorkflowCoordinator.RunArchiveSoakAsync(
+            coordinator,
+            selectPaths: () => ["/levels/dirA"],
+            setMenuEnabled: enabled => enabledStates.Add(enabled),
+            beginProgress: _ => progressScope,
+            runSoakAsync: (_, _) => Task.FromException<string>(new InvalidOperationException("soak failure")),
+            onResults: _ => resultCalls++,
+            onError: ex => reportedError = ex);
+
+        Assert.Equal(WorkspaceActionStatus.Failed, outcome.GateStatus);
+        Assert.False(outcome.SoakCompleted);
+        Assert.False(outcome.WasCanceled);
+        Assert.Equal(0, resultCalls);
+        Assert.IsType<InvalidOperationException>(reportedError);
+        Assert.Equal(1, progressScope.DisposeCount);
+        Assert.Equal([false, true], enabledStates);
+        Assert.False(coordinator.IsWorkspaceActionRunning);
+    }
+
+    #endregion
 }
