@@ -21,11 +21,15 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
 {
     private static AssetWIRE CreateEmptyLegacyWire(uint assetId = 0x81000001u, string name = "LEGACY_WIRE")
     {
-        var ahdr = new Section_AHDR
+        var ahdr = new Section_AHDR(
+            name,
+            HipHopFile.AssetType.WireframeModel,
+            AHDRFlags.SOURCE_FILE,
+            new byte[20],
+            Game.BFBB,
+            HipHopFile.Platform.GameCube)
         {
-            assetID = assetId,
-            assetType = AssetType.WireframeModel,
-            ADBUG = new Section_ADBG(0, name, "", 0)
+            assetID = assetId
         };
         using var reader = new EndianBinaryReader(new byte[20], Endianness.Big);
         return new AssetWIRE(ahdr, reader);
@@ -153,7 +157,7 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
             WireframeObjCodec.ImportFromFile(legacyHost, tempPath);
             Assert.Equal(3, legacyWire.Points.Length);
             Assert.Equal(2, legacyWire.Lines.Length);
-            Assert.Equal(7f, legacyWire.Points[2].X);
+            Assert.Equal(7f, (float)legacyWire.Points[2].X);
             Assert.Equal((ushort)1, legacyWire.Lines[1].Vertex0);
             Assert.Equal((ushort)2, legacyWire.Lines[1].Vertex1);
 
@@ -322,7 +326,7 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         {
             TimedLinks =
             [
-                new IpLink(GameVersion.BFBB, LinkType.Timed)
+                new IpLink(GameVersion.BFBB)
                 {
                     Time = 1.25f,
                     EventSendID = (ushort)EventBFBB.Visible,
@@ -331,7 +335,7 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
             ],
             Links =
             [
-                new IpLink(GameVersion.BFBB, LinkType.Normal)
+                new IpLink(GameVersion.BFBB)
                 {
                     EventReceiveID = (ushort)EventBFBB.ScenePrepare,
                     EventSendID = (ushort)EventBFBB.Run,
