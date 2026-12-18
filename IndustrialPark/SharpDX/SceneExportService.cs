@@ -116,11 +116,12 @@ internal static class SceneExportService
         bool previousTreatStuffAsByteArray = ReadFileMethods.treatStuffAsByteArray;
         try
         {
-            var jsps = owner.GetRenderableJSPsSnapshot().ToList();
-            var adapters = owner.GetRenderAdaptersSnapshot().ToList();
+            var jspAdapters = owner.GetJspRenderAdaptersSnapshot();
+            var adapters = owner.GetRenderAdaptersSnapshot();
 
-            foreach (var v in jsps)
+            foreach (var jspAdapter in jspAdapters)
             {
+                var v = jspAdapter?.JspAsset;
                 if (v == null)
                     continue;
 
@@ -276,8 +277,11 @@ internal static class SceneExportService
 
     public static IEnumerable<AssetJSP> GetSelectedJSPs(AssetRenderer owner)
     {
-        foreach (var jsp in owner.GetRenderableJSPsSnapshot())
-            if (jsp.isSelected)
+        foreach (var jspAdapter in owner.GetJspRenderAdaptersSnapshot())
+        {
+            var jsp = jspAdapter?.JspAsset;
+            if (jsp != null && jsp.isSelected)
                 yield return jsp;
+        }
     }
 }

@@ -48,19 +48,13 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
     private readonly Dictionary<HostSubscriptionKey, Action> propertyUnsubscribers;
     private readonly Dictionary<HostSubscriptionKey, uint> activeSubscriptionAssetIds;
     private readonly Dictionary<uint, int> activeSubscriptionCountsByAssetId;
-    private readonly HashSet<IRenderableAsset> renderableAssets;
     private readonly LinkedList<AssetJSP> renderableJSPs;
     private readonly Dictionary<AssetJSP, LinkedListNode<AssetJSP>> renderableJspNodes;
     private volatile IAssetRenderAdapter[] renderAdaptersSnapshot;
     private volatile IAssetPickAdapter[] pickAdaptersSnapshot;
-    private volatile IRenderableAsset[] renderableAssetsSnapshot;
-    private volatile AssetJSP[] renderableJSPsSnapshot;
     private volatile JspRenderAdapter[] jspRenderAdaptersSnapshot;
-    private volatile bool renderAdaptersDirty;
-    private volatile bool pickAdaptersDirty;
-    private volatile bool renderableAssetsDirty;
-    private volatile bool renderableJSPsDirty;
-    private volatile bool jspRenderAdaptersDirty;
+    private volatile DerivedSnapshotCache<IAssetRenderAdapter, IRenderableAsset> renderableAssetsCache;
+    private volatile DerivedSnapshotCache<JspRenderAdapter, AssetJSP> renderableJspsCache;
     private int renderAdaptersVersion;
     private int modelAdaptersVersion;
     private int jspNodeInfosVersion;
@@ -134,14 +128,17 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
         propertyUnsubscribers = new Dictionary<HostSubscriptionKey, Action>();
         activeSubscriptionAssetIds = new Dictionary<HostSubscriptionKey, uint>();
         activeSubscriptionCountsByAssetId = new Dictionary<uint, int>();
-        renderableAssets = new HashSet<IRenderableAsset>();
         renderableJSPs = new LinkedList<AssetJSP>();
         renderableJspNodes = new Dictionary<AssetJSP, LinkedListNode<AssetJSP>>();
         renderAdaptersSnapshot = Array.Empty<IAssetRenderAdapter>();
         pickAdaptersSnapshot = Array.Empty<IAssetPickAdapter>();
-        renderableAssetsSnapshot = Array.Empty<IRenderableAsset>();
-        renderableJSPsSnapshot = Array.Empty<AssetJSP>();
         jspRenderAdaptersSnapshot = Array.Empty<JspRenderAdapter>();
+        renderableAssetsCache = new DerivedSnapshotCache<IAssetRenderAdapter, IRenderableAsset>(
+            renderAdaptersSnapshot,
+            Array.Empty<IRenderableAsset>());
+        renderableJspsCache = new DerivedSnapshotCache<JspRenderAdapter, AssetJSP>(
+            jspRenderAdaptersSnapshot,
+            Array.Empty<AssetJSP>());
         jspInfoNodeInfo = new ConcurrentDictionary<uint, xJSPNodeInfo[]>();
     }
 
@@ -166,7 +163,8 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             if (renderAdapters.TryGetValue(adapter.AssetID, out var existing) && !ReferenceEquals(existing, adapter))
                 replaced = existing;
             renderAdapters[adapter.AssetID] = adapter;
-            renderAdaptersDirty = true;
+            renderAdaptersSnapshot = null;
+            renderableAssetsCache = null;
             Interlocked.Increment(ref renderAdaptersVersion);
         }
 
@@ -175,21 +173,11 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             if (pickAdapter != null)
             {
                 pickAdapters[pickAdapter.AssetID] = pickAdapter;
-                pickAdaptersDirty = true;
+                pickAdaptersSnapshot = null;
             }
             else if (pickAdapters.Remove(adapter.AssetID))
             {
-                pickAdaptersDirty = true;
-            }
-        }
-
-        if (adapter.TargetAsset is IRenderableAsset legacyRenderable)
-        {
-            lock (renderableAssets)
-            {
-                renderableAssets.Remove(legacyRenderable);
-                renderableAssets.Add(legacyRenderable);
-                renderableAssetsDirty = true;
+                pickAdaptersSnapshot = null;
             }
         }
 
@@ -209,7 +197,8 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
         {
             if (renderAdapters.Remove(assetID, out removed))
             {
-                renderAdaptersDirty = true;
+                renderAdaptersSnapshot = null;
+                renderableAssetsCache = null;
                 Interlocked.Increment(ref renderAdaptersVersion);
             }
         }
@@ -217,16 +206,7 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
         lock (pickAdapters)
         {
             if (pickAdapters.Remove(assetID))
-                pickAdaptersDirty = true;
-        }
-
-        if (removed?.TargetAsset is IRenderableAsset legacyRenderable)
-        {
-            lock (renderableAssets)
-            {
-                if (renderableAssets.Remove(legacyRenderable))
-                    renderableAssetsDirty = true;
-            }
+                pickAdaptersSnapshot = null;
         }
 
         if (removed is ITrackedGpuResourceOwner removedTrackedOwner)
@@ -253,7 +233,8 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             {
                 renderAdapters.Remove(adapter.AssetID);
                 removed = current;
-                renderAdaptersDirty = true;
+                renderAdaptersSnapshot = null;
+                renderableAssetsCache = null;
                 Interlocked.Increment(ref renderAdaptersVersion);
             }
         }
@@ -264,16 +245,7 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
         lock (pickAdapters)
         {
             if (pickAdapters.Remove(adapter.AssetID))
-                pickAdaptersDirty = true;
-        }
-
-        if (removed.TargetAsset is IRenderableAsset legacyRenderable)
-        {
-            lock (renderableAssets)
-            {
-                if (renderableAssets.Remove(legacyRenderable))
-                    renderableAssetsDirty = true;
-            }
+                pickAdaptersSnapshot = null;
         }
 
         if (removed is ITrackedGpuResourceOwner removedTrackedOwner)
@@ -315,7 +287,10 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
         {
             created.TrackCurrentModelIfUnset(GpuResources);
             lock (renderableJSPs)
-                jspRenderAdaptersDirty = true;
+            {
+                jspRenderAdaptersSnapshot = null;
+                renderableJspsCache = null;
+            }
             Interlocked.Increment(ref renderAdaptersVersion);
             return created;
         }
@@ -458,7 +433,8 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             if (renderAdapters.TryGetValue(bridge.AssetID, out var existing) && !ReferenceEquals(existing, bridge))
                 replaced = existing;
             renderAdapters[bridge.AssetID] = bridge;
-            renderAdaptersDirty = true;
+            renderAdaptersSnapshot = null;
+            renderableAssetsCache = null;
             Interlocked.Increment(ref renderAdaptersVersion);
         }
 
@@ -467,19 +443,12 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             if (bridge.IsClickable)
             {
                 pickAdapters[bridge.AssetID] = bridge;
-                pickAdaptersDirty = true;
+                pickAdaptersSnapshot = null;
             }
             else if (pickAdapters.Remove(bridge.AssetID))
             {
-                pickAdaptersDirty = true;
+                pickAdaptersSnapshot = null;
             }
-        }
-
-        lock (renderableAssets)
-        {
-            renderableAssets.Remove(renderable);
-            renderableAssets.Add(renderable);
-            renderableAssetsDirty = true;
         }
 
         if (replaced is ITrackedGpuResourceOwner replacedTrackedOwner)
@@ -504,7 +473,8 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
         {
             if (renderAdapters.Remove(ra.assetID, out removed))
             {
-                renderAdaptersDirty = true;
+                renderAdaptersSnapshot = null;
+                renderableAssetsCache = null;
                 Interlocked.Increment(ref renderAdaptersVersion);
             }
         }
@@ -512,12 +482,8 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
         lock (pickAdapters)
         {
             if (pickAdapters.Remove(ra.assetID))
-                pickAdaptersDirty = true;
+                pickAdaptersSnapshot = null;
         }
-
-        lock (renderableAssets)
-            if (renderableAssets.Remove(ra))
-                renderableAssetsDirty = true;
 
         if (removed is ITrackedGpuResourceOwner removedTrackedOwner)
             removedTrackedOwner.ReleaseOwnedGpuResources();
@@ -555,8 +521,8 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             if (renderableJspNodes.TryGetValue(jsp, out LinkedListNode<AssetJSP> existingNode))
                 renderableJSPs.Remove(existingNode);
             renderableJspNodes[jsp] = renderableJSPs.AddFirst(jsp);
-            renderableJSPsDirty = true;
-            jspRenderAdaptersDirty = true;
+            jspRenderAdaptersSnapshot = null;
+            renderableJspsCache = null;
         }
 
         replaced?.ReleaseOwnedGpuResources();
@@ -579,12 +545,13 @@ public partial class AssetRenderer : IGpuResourceOwner, IModelAdapterLookup, IAs
             if (renderableJspNodes.Remove(jsp, out LinkedListNode<AssetJSP> existingNode))
             {
                 renderableJSPs.Remove(existingNode);
-                renderableJSPsDirty = true;
-                jspRenderAdaptersDirty = true;
+                jspRenderAdaptersSnapshot = null;
+                renderableJspsCache = null;
             }
             else if (removedJspAdapter != null)
             {
-                jspRenderAdaptersDirty = true;
+                jspRenderAdaptersSnapshot = null;
+                renderableJspsCache = null;
             }
         }
 
