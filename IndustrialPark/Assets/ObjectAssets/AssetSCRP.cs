@@ -1,4 +1,3 @@
-using HipHopFile;
 using System;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -27,7 +26,7 @@ namespace IndustrialPark.Assets
             ScriptStartTime = 1f;
         }
 
-        public AssetSCRP(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetSCRP(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             ScriptStartTime = reader.ReadSingle();
             int timedLinkCount = reader.ReadInt32();
@@ -43,7 +42,7 @@ namespace IndustrialPark.Assets
                 _timedLinks[i] = new Link(reader, (game >= GameVersion.ROTU) ? LinkType.TimedRotu : LinkType.Timed, game);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(ScriptStartTime);

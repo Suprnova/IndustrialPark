@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -25,7 +24,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public bool Global { get; set; }
 
-        public DynaGObjectBulletTime(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.BulletTime, reader)
+        public DynaGObjectBulletTime(AssetRecord record, EndianReader reader) : base(record, DynamicKind.BulletTime, reader)
         {
             Frequency = reader.ReadSingle();
             Fadeout = reader.ReadSingle();
@@ -34,7 +33,7 @@ namespace IndustrialPark.Assets
             Global = reader.ReadByteBool();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(Frequency);
             writer.Write(Fadeout);

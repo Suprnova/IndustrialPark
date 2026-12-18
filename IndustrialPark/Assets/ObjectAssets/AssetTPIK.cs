@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -40,7 +39,7 @@ namespace IndustrialPark.Assets
         public byte BInitialized { get; set; }
 
         public EntryTPIK() { }
-        public EntryTPIK(EndianBinaryReader reader)
+        public EntryTPIK(EndianReader reader)
         {
             PickupHash = reader.ReadUInt32();
             Model = reader.ReadUInt32();
@@ -61,7 +60,7 @@ namespace IndustrialPark.Assets
             BInitialized = reader.ReadByte();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(PickupHash);
             writer.Write(Model);
@@ -111,7 +110,7 @@ namespace IndustrialPark.Assets
             Entries = new EntryTPIK[0];
         }
 
-        public AssetTPIK(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetTPIK(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             Version = reader.ReadInt32();
             int count = reader.ReadInt32();
@@ -120,7 +119,7 @@ namespace IndustrialPark.Assets
                 _entries[i] = new EntryTPIK(reader);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Version);

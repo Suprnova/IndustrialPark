@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using SharpDX;
 
 namespace IndustrialPark.Assets;
@@ -9,6 +8,6 @@ public class DynaEnemyRATSSwarmOwl : DynaEnemyRATSSwarm
     protected override short constVersion => 1;
 
     public DynaEnemyRATSSwarmOwl(string assetName, Vector3 position) : base(assetName, DynamicKind.EnemyRATSSwarmOwl, position) { }
-    public DynaEnemyRATSSwarmOwl(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemyRATSSwarmOwl, reader) { }
+    public DynaEnemyRATSSwarmOwl(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EnemyRATSSwarmOwl, reader) { }
 
 }

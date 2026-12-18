@@ -102,7 +102,7 @@ public class PickingMathAndPruningTests
         {
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer) { }
+        protected override void SerializeDyna(EvilHop.Primitives.EndianWriter writer) { }
     }
 
     private static SharpRenderer CreateHeadlessSharpRenderer(float farPlane = 100f, bool isDrawingUI = false, AssetRenderer assets = null)

@@ -1,4 +1,3 @@
-using HipHopFile;
 using System;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -33,9 +32,9 @@ namespace IndustrialPark.Assets
         public ParticleCommand[] Commands { get; set; }
         [Category(categoryName)]
         public FlagBitmask ParFlags { get; set; } = IntFlagsDescriptor();
-        public AssetPARS(Section_AHDR AHDR, EndianBinaryReader reader) : this(AHDR, reader, null) { }
+        public AssetPARS(AssetRecord record, EndianReader reader) : this(record, reader, null) { }
 
-        public AssetPARS(Section_AHDR AHDR, EndianBinaryReader reader, GameVersion? gameOverride) : base(AHDR, reader)
+        public AssetPARS(AssetRecord record, EndianReader reader, GameVersion? gameOverride) : base(record, reader)
         {
             if (gameOverride.HasValue)
                 _game = gameOverride.Value;
@@ -102,7 +101,7 @@ namespace IndustrialPark.Assets
         }
 
         public override bool SkipBuildTesting => Commands.Any(i => i.NeedsFix == true);
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Type);

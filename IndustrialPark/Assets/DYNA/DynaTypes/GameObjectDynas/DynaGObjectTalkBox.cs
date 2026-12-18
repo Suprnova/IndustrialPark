@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -67,7 +66,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public DynaGObjectTalkBox(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.TalkBox, reader)
+        public DynaGObjectTalkBox(AssetRecord record, EndianReader reader) : base(record, DynamicKind.TalkBox, reader)
         {
             Dialog_TextBoxID = reader.ReadUInt32();
             Prompt_TextBoxID = reader.ReadUInt32();
@@ -94,7 +93,7 @@ namespace IndustrialPark.Assets
             PromptYesNoTextID = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(Dialog_TextBoxID);
             writer.Write(Prompt_TextBoxID);

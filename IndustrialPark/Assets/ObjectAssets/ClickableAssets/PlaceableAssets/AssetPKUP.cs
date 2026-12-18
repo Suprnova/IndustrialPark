@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System;
@@ -274,14 +273,14 @@ namespace IndustrialPark.Assets
             Shape = BitConverter.GetBytes(PickReferenceID)[3];
         }
 
-        public AssetPKUP(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetPKUP(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             PickReferenceID = reader.ReadUInt32();
             PickupFlags = (EPickupFlags)reader.ReadUInt16();
             PickupValue = reader.ReadInt16();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(PickReferenceID);

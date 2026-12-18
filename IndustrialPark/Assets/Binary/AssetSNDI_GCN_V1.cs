@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -33,13 +32,13 @@ namespace IndustrialPark.Assets
         {
         }
 
-        public EntrySoundInfo_GCN_V1(EndianBinaryReader reader)
+        public EntrySoundInfo_GCN_V1(EndianReader reader)
         {
             Read(reader);
             Sound = reader.ReadUInt32();
         }
 
-        private void Read(EndianBinaryReader reader)
+        private void Read(EndianReader reader)
         {
             num_samples = reader.ReadUInt32();
             num_adpcm_nibbles = reader.ReadUInt32();
@@ -64,7 +63,7 @@ namespace IndustrialPark.Assets
                 pad[i] = reader.ReadByte();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(SoundHeader);
             writer.Write(Sound);
@@ -74,7 +73,7 @@ namespace IndustrialPark.Assets
         {
             get
             {
-                using var writer = new EndianBinaryWriter(Endianness.Big);
+                using var writer = EndianIO.CreateWriter(Endianness.Big);
 
                 writer.Write(num_samples);
                 writer.Write(num_adpcm_nibbles);
@@ -97,7 +96,7 @@ namespace IndustrialPark.Assets
                     writer.Write(b);
                 return writer.ToArray();
             }
-            set => Read(new EndianBinaryReader(value, Endianness.Big));
+            set => Read(EndianIO.CreateReader(value, Endianness.Big));
         }
 
         public override string ToString()
@@ -126,7 +125,7 @@ namespace IndustrialPark.Assets
             Entries_Sound_CIN = new EntrySoundInfo_GCN_V1[0];
         }
 
-        public AssetSNDI_GCN_V1(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetSNDI_GCN_V1(AssetRecord record, EndianReader reader) : base(record)
         {
             int entriesSndAmount = reader.ReadInt32();
             reader.ReadInt32();
@@ -151,7 +150,7 @@ namespace IndustrialPark.Assets
                 Entries_Sound_CIN = new EntrySoundInfo_GCN_V1[0];
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Entries_SND.Length);
             writer.Write(0xCDCDCDCD);
@@ -181,7 +180,7 @@ namespace IndustrialPark.Assets
                 if (entries[i].Sound == assetID)
                     entries.Remove(entries[i--]);
 
-            entries.Add(new EntrySoundInfo_GCN_V1(new EndianBinaryReader(soundData, Endianness.Big)) { Sound = assetID });
+            entries.Add(new EntrySoundInfo_GCN_V1(EndianIO.CreateReader(soundData, Endianness.Big)) { Sound = assetID });
 
             finalData = soundData.Skip(0x60).ToArray();
 

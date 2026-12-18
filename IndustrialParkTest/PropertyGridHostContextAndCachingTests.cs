@@ -381,7 +381,7 @@ public sealed class PropertyGridHostContextAndCachingTests
         Assert.Null(typeof(ByteArrayEditor).GetField("Data", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static));
 
         byte[] initialBytes = [0x10, 0x20, 0x30, 0x40];
-        using var reader = new EndianBinaryReader(initialBytes, Endianness.Little);
+        using var reader = EndianIO.CreateReader(initialBytes, Endianness.Little);
         var cutsceneData = new CutsceneDataGeneric(reader, initialBytes.Length);
 
         // Reading ExportData and ImportData performs zero state mutation
@@ -461,7 +461,7 @@ public sealed class PropertyGridHostContextAndCachingTests
         AssetMetadataRegistration.EnsureRegistered();
 
         byte[] initialBytes = [0x10, 0x20, 0x30, 0x40];
-        using var reader = new EndianBinaryReader(initialBytes, Endianness.Little);
+        using var reader = EndianIO.CreateReader(initialBytes, Endianness.Little);
         var cutsceneData = new CutsceneDataGeneric(reader, initialBytes.Length);
         var wrapped = DynamicTypeDescriptor.Create(cutsceneData);
         PropertyDescriptorCollection props = TypeDescriptor.GetProperties(wrapped);

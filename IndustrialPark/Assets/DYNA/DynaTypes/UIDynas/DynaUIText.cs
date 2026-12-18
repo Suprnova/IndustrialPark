@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System.ComponentModel;
 
@@ -49,9 +48,9 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle shadowScaleY { get; set; }
 
-        public DynaUIText(Section_AHDR AHDR, EndianBinaryReader reader) : this(AHDR, DynamicKind.UIText, reader) { }
+        public DynaUIText(AssetRecord record, EndianReader reader) : this(record, DynamicKind.UIText, reader) { }
 
-        protected DynaUIText(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
+        protected DynaUIText(AssetRecord record, DynamicKind type, EndianReader reader) : base(record, type, reader)
         {
             Text = reader.ReadUInt32();
             font = reader.ReadByte();
@@ -73,7 +72,7 @@ namespace IndustrialPark.Assets
             shadowScaleY = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             SerializeDynaUI(writer);
             writer.Write(Text);

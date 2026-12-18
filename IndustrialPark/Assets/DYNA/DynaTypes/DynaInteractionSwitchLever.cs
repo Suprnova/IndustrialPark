@@ -1,4 +1,3 @@
-using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -47,8 +46,8 @@ public class DynaInteractionSwitchLever : RenderableRotatableDynaBase
     }
     private readonly byte[] onPadding;
 
-    public DynaInteractionSwitchLever(Section_AHDR AHDR, EndianBinaryReader reader)
-        : base(AHDR, DynamicKind.InteractionSwitchLever, reader)
+    public DynaInteractionSwitchLever(AssetRecord record, EndianReader reader)
+        : base(record, DynamicKind.InteractionSwitchLever, reader)
     {
         Trigger = reader.ReadUInt32();
         initiallyActive = reader.ReadByte();
@@ -69,7 +68,7 @@ public class DynaInteractionSwitchLever : RenderableRotatableDynaBase
         onPadding = reader.ReadBytes(3);
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         writer.Write(Trigger);
         writer.Write(initiallyActive);

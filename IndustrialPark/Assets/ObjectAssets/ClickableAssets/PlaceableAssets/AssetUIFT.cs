@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using SharpDX;
 using SharpDX.Direct3D11;
@@ -60,7 +59,7 @@ namespace IndustrialPark.Assets
             Char_Height = 24;
         }
 
-        public AssetUIFT(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetUIFT(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             reader.BaseStream.Position = game == GameVersion.BFBB ? 0x80 : 0x7C;
 
@@ -82,7 +81,7 @@ namespace IndustrialPark.Assets
                 MaxHeight = reader.ReadInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             SerializeUI(writer);
             writer.Write(UIFontFlags.FlagValueShort);

@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -22,7 +21,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public FlagBitmask GrappleFlags { get; set; } = IntFlagsDescriptor();
 
-        public DynaGObjectGrapple(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Grapple, reader)
+        public DynaGObjectGrapple(AssetRecord record, EndianReader reader) : base(record, DynamicKind.Grapple, reader)
         {
             Object = reader.ReadUInt32();
             OffsetX = reader.ReadSingle();
@@ -31,7 +30,7 @@ namespace IndustrialPark.Assets
             GrappleFlags.FlagValueInt = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
 
             writer.Write(Object);

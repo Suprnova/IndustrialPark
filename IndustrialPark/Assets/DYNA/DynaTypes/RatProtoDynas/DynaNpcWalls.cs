@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.ComponentModel;
 
@@ -16,13 +15,13 @@ public class DynaNpcWalls : AssetDYNA
     [Category(dynaCategoryName)]
     public FlagBitmask Flags { get; set; } = IntFlagsDescriptor();
 
-    public DynaNpcWalls(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemyNPCWalls, reader)
+    public DynaNpcWalls(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EnemyNPCWalls, reader)
     {
         npcWallsGroup = reader.ReadUInt32();
         Flags.FlagValueInt = reader.ReadUInt32();
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         writer.Write(npcWallsGroup);
         writer.Write(Flags.FlagValueInt);

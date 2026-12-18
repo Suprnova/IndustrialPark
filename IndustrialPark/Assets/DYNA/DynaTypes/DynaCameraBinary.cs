@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -31,7 +30,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle mFarWallScale { get; set; }
 
-        public DynaCameraBinary(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CameraBinaryPOI, reader)
+        public DynaCameraBinary(AssetRecord record, EndianReader reader) : base(record, DynamicKind.CameraBinaryPOI, reader)
         {
             mVersion = reader.ReadUInt16();
             mFlags.FlagValueShort = reader.ReadUInt16();
@@ -45,7 +44,7 @@ namespace IndustrialPark.Assets
             mFarWallScale = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(mVersion);
             writer.Write(mFlags.FlagValueShort);

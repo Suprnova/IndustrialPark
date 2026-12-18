@@ -37,7 +37,7 @@ public class SharpDxFixesTests
         public string fileNameWithoutExtension { get; }
         public Matrix TransformMatrix => Matrix.Identity;
 
-        public override void Serialize(EndianBinaryWriter writer) { }
+        public override void Serialize(EvilHop.Primitives.EndianWriter writer) { }
         public void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected) { }
         public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => null;
         public bool SpecialBlendMode(SharpRenderer renderer) => false;

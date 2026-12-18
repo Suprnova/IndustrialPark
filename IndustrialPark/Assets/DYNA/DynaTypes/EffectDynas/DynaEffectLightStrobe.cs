@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System.ComponentModel;
 
@@ -48,7 +47,7 @@ namespace IndustrialPark.Assets
         {
         }
 
-        public DynaEffectLightStrobe(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectLightEffectStrobe, reader)
+        public DynaEffectLightStrobe(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EffectLightEffectStrobe, reader)
         {
             RedMult = reader.ReadSingle();
             GreenMult = reader.ReadSingle();
@@ -62,7 +61,7 @@ namespace IndustrialPark.Assets
             RandomTimeMin = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(RedMult);
             writer.Write(GreenMult);

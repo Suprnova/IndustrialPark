@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -34,7 +33,7 @@ namespace IndustrialPark.Assets
             PartMod = 1f;
         }
 
-        public AssetGUST(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetGUST(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             GustFlags.FlagValueInt = reader.ReadUInt32();
             Volume = reader.ReadUInt32();
@@ -46,7 +45,7 @@ namespace IndustrialPark.Assets
             PartMod = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
 
             base.Serialize(writer);

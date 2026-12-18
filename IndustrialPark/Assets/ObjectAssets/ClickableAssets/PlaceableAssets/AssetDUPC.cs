@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System.ComponentModel;
@@ -49,7 +48,7 @@ namespace IndustrialPark.Assets
             NPC = new AssetVIL(assetName, position, AssetTemplate.NPC, 0);
         }
 
-        public AssetDUPC(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetDUPC(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             InitialSpawn = reader.ReadInt16();
             MaximumInGame = reader.ReadInt16();
@@ -67,7 +66,7 @@ namespace IndustrialPark.Assets
             NPC = new AssetVIL(reader, game);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
 

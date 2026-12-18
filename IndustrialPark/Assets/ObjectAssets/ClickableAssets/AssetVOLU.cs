@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System;
@@ -102,7 +101,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public AssetVOLU(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetVOLU(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             Flags.FlagValueInt = reader.ReadUInt32();
             if (game >= GameVersion.ROTU)
@@ -134,7 +133,7 @@ namespace IndustrialPark.Assets
             PivotZ = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Flags.FlagValueInt);

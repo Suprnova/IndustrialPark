@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -14,12 +13,12 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName), ValidReferenceRequired]
         public AssetID Spline { get; set; }
 
-        public DynaGObjectDashCameraSpline(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.DashCameraSpline, reader)
+        public DynaGObjectDashCameraSpline(AssetRecord record, EndianReader reader) : base(record, DynamicKind.DashCameraSpline, reader)
         {
             Spline = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(Spline);
         }

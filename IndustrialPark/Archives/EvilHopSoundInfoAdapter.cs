@@ -265,7 +265,8 @@ internal static class EvilHopSoundInfoAdapter
         var target = sound.assetType == AssetType.Sound ? soundInfo.Effects : soundInfo.Streams;
         RemoveHeadersById(target, sound.assetID);
 
-        var legacyEntry = new EntrySoundInfo_GCN_V1(new EndianBinaryReader(sound.Data, Endianness.Big))
+        using var reader = EndianIO.CreateReader(sound.Data, Endianness.Big);
+        var legacyEntry = new EntrySoundInfo_GCN_V1(reader)
         {
             Sound = sound.assetID
         };
@@ -434,7 +435,7 @@ internal static class EvilHopSoundInfoAdapter
         var target = sound.assetType == AssetType.Sound ? soundInfo.Effects : soundInfo.Streams;
         RemoveHeadersById(target, sound.assetID);
 
-        using var reader = new EndianBinaryReader(sound.Data, Endianness.Little);
+        using var reader = EndianIO.CreateReader(sound.Data, Endianness.Little);
         reader.BaseStream.Position = 0x10;
 
         int fmtLength = reader.ReadInt32();

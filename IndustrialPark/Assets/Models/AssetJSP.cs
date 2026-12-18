@@ -1,4 +1,3 @@
-using HipHopFile;
 using RenderWareFile;
 using SharpDX;
 using System.Collections.Generic;
@@ -9,7 +8,7 @@ public class AssetJSP : AssetRenderWareModel
 {
     public AssetJSP(string assetName, AssetType assetType, byte[] data) : base(assetName, assetType, data) { }
 
-    public AssetJSP(Section_AHDR AHDR) : base(AHDR) { }
+    public AssetJSP(AssetRecord record) : base(record) { }
 
     public static float? RaycastAtomics(
         Ray ray,

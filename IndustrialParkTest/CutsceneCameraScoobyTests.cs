@@ -114,10 +114,10 @@ public class CutsceneCameraScoobyTests
     {
         byte[] expected = CreateCameraTrackFixture();
 
-        using var reader = new EndianBinaryReader(expected, Endianness.Little);
+        using var reader = EndianIO.CreateReader(expected, Endianness.Little);
         var camera = new CutsceneDataCameraScooby(reader, expected.Length);
 
-        using var writer = new EndianBinaryWriter(Endianness.Little);
+        using var writer = EndianIO.CreateWriter(Endianness.Little);
         camera.Serialize(writer);
         byte[] actual = writer.ToArray();
 

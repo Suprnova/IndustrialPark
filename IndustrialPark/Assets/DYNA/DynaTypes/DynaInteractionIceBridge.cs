@@ -1,4 +1,3 @@
-using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets;
@@ -31,8 +30,8 @@ public class DynaInteractionIceBridge : AssetDYNA
     private readonly byte[] padding;
     private byte initiallyActive;
 
-    public DynaInteractionIceBridge(Section_AHDR AHDR, EndianBinaryReader reader)
-        : base(AHDR, DynamicKind.Unknown4, reader)
+    public DynaInteractionIceBridge(AssetRecord record, EndianReader reader)
+        : base(record, DynamicKind.Unknown4, reader)
     {
         Trigger = reader.ReadUInt32();
         initiallyActive = reader.ReadByte();
@@ -44,7 +43,7 @@ public class DynaInteractionIceBridge : AssetDYNA
         PathWidth = reader.ReadSingle();
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         writer.Write(Trigger);
         writer.Write(initiallyActive);

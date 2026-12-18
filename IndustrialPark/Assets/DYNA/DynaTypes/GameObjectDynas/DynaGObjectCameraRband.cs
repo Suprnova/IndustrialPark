@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -23,7 +22,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle Vertical_offset { get; set; }
 
-        public DynaGObjectCameraRband(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.RbandCameraAsset, reader)
+        public DynaGObjectCameraRband(AssetRecord record, EndianReader reader) : base(record, DynamicKind.RbandCameraAsset, reader)
         {
             Spring_len = reader.ReadSingle();
             Spring_const = reader.ReadSingle();
@@ -31,7 +30,7 @@ namespace IndustrialPark.Assets
             Vertical_offset = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(Spring_len);
             writer.Write(Spring_const);

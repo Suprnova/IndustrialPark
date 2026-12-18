@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -14,12 +13,12 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID SoundGroup { get; set; }
 
-        public DynaAudioConversation(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.AudioConversation, reader)
+        public DynaAudioConversation(AssetRecord record, EndianReader reader) : base(record, DynamicKind.AudioConversation, reader)
         {
             SoundGroup = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(SoundGroup);
         }

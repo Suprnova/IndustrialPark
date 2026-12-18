@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using SharpDX;
 using System.Collections.Generic;
@@ -29,7 +28,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle DamageRadius { get; set; }
 
-        public DynaEffectFlamethrower(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectFlamethrower, reader)
+        public DynaEffectFlamethrower(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EffectFlamethrower, reader)
         {
             _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
             _yaw = reader.ReadSingle();
@@ -47,7 +46,7 @@ namespace IndustrialPark.Assets
             DamageRadius = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(_position.X);
             writer.Write(_position.Y);

@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System.ComponentModel;
 
@@ -27,7 +26,7 @@ namespace IndustrialPark.Assets
             Color = new AssetColor();
         }
 
-        public LaserBeam_Beam(EndianBinaryReader reader)
+        public LaserBeam_Beam(EndianReader reader)
         {
             Texture = reader.ReadUInt32();
             Thickness = reader.ReadSingle();
@@ -40,7 +39,7 @@ namespace IndustrialPark.Assets
             Color = reader.ReadColor();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Texture);
             writer.Write(Thickness);
@@ -64,7 +63,7 @@ namespace IndustrialPark.Assets
         public AssetByte BlendMode { get; set; }
         public AssetByte Glow { get; set; }
 
-        public LaserBeam_Ribbon(EndianBinaryReader reader)
+        public LaserBeam_Ribbon(EndianReader reader)
         {
             Texture = reader.ReadUInt32();
             Lifetime = reader.ReadSingle();
@@ -75,7 +74,7 @@ namespace IndustrialPark.Assets
             Glow = reader.ReadByte();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Texture);
             writer.Write(Lifetime);
@@ -161,7 +160,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle ColorAnimFlickerParam { get => ColorAnimPulseFrequency; set => ColorAnimPulseFrequency = value; }
 
-        public DynaGObjectLaserBeam(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.LaserBeam, reader)
+        public DynaGObjectLaserBeam(AssetRecord record, EndianReader reader) : base(record, DynamicKind.LaserBeam, reader)
         {
             LaserBeamFlags.FlagValueInt = reader.ReadUInt32();
             Attach = reader.ReadUInt32();
@@ -202,7 +201,7 @@ namespace IndustrialPark.Assets
             ColorAnimPulseGlowMax = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(LaserBeamFlags.FlagValueInt);
             writer.Write(Attach);

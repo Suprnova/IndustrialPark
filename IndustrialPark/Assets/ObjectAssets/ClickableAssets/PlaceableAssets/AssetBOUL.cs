@@ -1,4 +1,3 @@
-using HipHopFile;
 using SharpDX;
 using System.ComponentModel;
 
@@ -68,7 +67,7 @@ namespace IndustrialPark.Assets
             ColorAlphaSpeed = 0;
         }
 
-        public AssetBOUL(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetBOUL(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             Gravity = reader.ReadSingle();
             Mass = reader.ReadSingle();
@@ -103,7 +102,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Gravity);

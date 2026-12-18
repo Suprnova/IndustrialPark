@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -22,14 +21,14 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID OutputID2 { get; set; }
 
-        public DynaAnalogDirection(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.AnalogDirection, reader)
+        public DynaAnalogDirection(AssetRecord record, EndianReader reader) : base(record, DynamicKind.AnalogDirection, reader)
         {
             Stick = reader.ReadUInt32();
             OutputID1 = reader.ReadUInt32();
             OutputID2 = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(Stick);
             writer.Write(OutputID1);

@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Models;
 using RenderWareFile;
@@ -22,7 +21,7 @@ namespace IndustrialPark.Assets
         {
         }
 
-        protected AssetRenderWareModel(Section_AHDR AHDR) : base(AHDR)
+        protected AssetRenderWareModel(AssetRecord record) : base(record)
         {
         }
 

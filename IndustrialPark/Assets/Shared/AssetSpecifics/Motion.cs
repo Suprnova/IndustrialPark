@@ -42,13 +42,13 @@ namespace IndustrialPark.Assets
             Type = type;
         }
 
-        public Motion(EndianBinaryReader reader, GameVersion game) : this(game, (MotionType)reader.ReadByte())
+        public Motion(EndianReader reader, GameVersion game) : this(game, (MotionType)reader.ReadByte())
         {
             UseBanking = reader.ReadByte() != 0;
             MotionFlags.FlagValueShort = reader.ReadUInt16();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write((byte)Type);
             writer.Write((byte)(UseBanking ? 1 : 0));
@@ -126,7 +126,7 @@ namespace IndustrialPark.Assets
 
         public Motion_ExtendRetract(GameVersion game) : base(game, MotionType.ExtendRetract) { }
 
-        public Motion_ExtendRetract(EndianBinaryReader reader, GameVersion game) : base(reader, game)
+        public Motion_ExtendRetract(EndianReader reader, GameVersion game) : base(reader, game)
         {
             RetractPositionX = reader.ReadSingle();
             RetractPositionY = reader.ReadSingle();
@@ -140,7 +140,7 @@ namespace IndustrialPark.Assets
             RetractWaitTime = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(RetractPositionX);
@@ -183,7 +183,7 @@ namespace IndustrialPark.Assets
         public AssetSingle Period { get; set; }
 
         public Motion_Orbit(GameVersion game) : base(game, MotionType.Orbit) { }
-        public Motion_Orbit(EndianBinaryReader reader, GameVersion game) : base(reader, game)
+        public Motion_Orbit(EndianReader reader, GameVersion game) : base(reader, game)
         {
             CenterX = reader.ReadSingle();
             CenterY = reader.ReadSingle();
@@ -193,7 +193,7 @@ namespace IndustrialPark.Assets
             Period = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(CenterX);
@@ -228,7 +228,7 @@ namespace IndustrialPark.Assets
             _game = game;
         }
 
-        public Motion_Spline(EndianBinaryReader reader, GameVersion game) : base(reader, game)
+        public Motion_Spline(EndianReader reader, GameVersion game) : base(reader, game)
         {
             _game = game;
 
@@ -240,7 +240,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(SplineID);
@@ -277,7 +277,7 @@ namespace IndustrialPark.Assets
             MovePoint = 0;
         }
 
-        public Motion_MovePoint(EndianBinaryReader reader, GameVersion game, Vector3 initialPosition) : base(reader, game)
+        public Motion_MovePoint(EndianReader reader, GameVersion game, Vector3 initialPosition) : base(reader, game)
         {
             this.initialPosition = initialPosition;
 
@@ -286,7 +286,7 @@ namespace IndustrialPark.Assets
             Speed = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(MovePointFlags.FlagValueInt);
@@ -368,7 +368,7 @@ namespace IndustrialPark.Assets
 
         public Motion_Mechanism(GameVersion game) : this(game, MotionType.Mechanism) { }
         public Motion_Mechanism(GameVersion game, MotionType motionType) : base(game, motionType) { }
-        public Motion_Mechanism(EndianBinaryReader reader, GameVersion game) : base(reader, game)
+        public Motion_Mechanism(EndianReader reader, GameVersion game) : base(reader, game)
         {
             MovementType = (EMovementType)reader.ReadByte();
             MovementLoopMode = (EMechanismFlags)reader.ReadByte();
@@ -398,7 +398,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write((byte)MovementType);
@@ -496,7 +496,7 @@ namespace IndustrialPark.Assets
         private AssetSingle Phase_Rad;
 
         public Motion_Pendulum(GameVersion game) : base(game, MotionType.Pendulum) { }
-        public Motion_Pendulum(EndianBinaryReader reader, GameVersion game) : base(reader, game)
+        public Motion_Pendulum(EndianReader reader, GameVersion game) : base(reader, game)
         {
             PendulumFlags = reader.ReadByte();
             Plane = reader.ReadByte();
@@ -508,7 +508,7 @@ namespace IndustrialPark.Assets
             Phase_Rad = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(PendulumFlags);

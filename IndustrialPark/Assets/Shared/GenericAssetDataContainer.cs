@@ -33,11 +33,11 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public abstract void Serialize(EndianBinaryWriter writer);
+        public abstract void Serialize(EndianWriter writer);
 
         public byte[] Serialize(Endianness endianness)
         {
-            using var writer = new EndianBinaryWriter(endianness);
+            using var writer = EndianIO.CreateWriter(endianness);
             Serialize(writer);
             return writer.ToArray();
         }

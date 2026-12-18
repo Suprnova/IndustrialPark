@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -25,7 +24,7 @@ namespace IndustrialPark.Assets
         public DynaGObjectCamTweak(string assetName, int version) : base(assetName, DynamicKind.CameraTweak, (short)version)
         {
         }
-        public DynaGObjectCamTweak(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.CameraTweak, reader)
+        public DynaGObjectCamTweak(AssetRecord record, EndianReader reader) : base(record, DynamicKind.CameraTweak, reader)
         {
             Priority = reader.ReadInt32();
             Time = reader.ReadSingle();
@@ -38,7 +37,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
 
             writer.Write(Priority);

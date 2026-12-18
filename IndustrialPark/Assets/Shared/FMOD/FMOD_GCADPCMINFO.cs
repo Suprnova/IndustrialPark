@@ -35,7 +35,7 @@ namespace IndustrialPark.Assets
             LoopYn2 = binaryReader.ReadInt16();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             for (int i = 0; i < 16; i++)
                 if (i < Coef.Length)

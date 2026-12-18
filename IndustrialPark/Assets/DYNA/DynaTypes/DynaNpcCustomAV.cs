@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -38,7 +37,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public bool RandomStartTime { get; set; }
 
-        public DynaNPCCustomAV(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.NPCNPCCustomAV, reader)
+        public DynaNPCCustomAV(AssetRecord record, EndianReader reader) : base(record, DynamicKind.NPCNPCCustomAV, reader)
         {
             AnimID = reader.ReadUInt32();
             AnimDelay = reader.ReadSingle();
@@ -54,7 +53,7 @@ namespace IndustrialPark.Assets
             RandomStartTime = reader.ReadByteBool();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(AnimID);
             writer.Write(AnimDelay);

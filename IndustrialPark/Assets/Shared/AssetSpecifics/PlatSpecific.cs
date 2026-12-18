@@ -10,7 +10,7 @@ namespace IndustrialPark.Assets
             _game = game;
         }
 
-        public override void Serialize(EndianBinaryWriter writer) { }
+        public override void Serialize(EndianWriter writer) { }
 
         public override string ToString()
         {
@@ -25,12 +25,12 @@ namespace IndustrialPark.Assets
         public AssetSingle Speed { get; set; }
 
         public PlatSpecific_ConveryorBelt(GameVersion game) : base(game) { }
-        public PlatSpecific_ConveryorBelt(EndianBinaryReader reader, GameVersion game) : this(game)
+        public PlatSpecific_ConveryorBelt(EndianReader reader, GameVersion game) : this(game)
         {
             Speed = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Speed);
         }
@@ -45,13 +45,13 @@ namespace IndustrialPark.Assets
         {
             BustModel = 0;
         }
-        public PlatSpecific_FallingPlatform(EndianBinaryReader reader, GameVersion game) : this(game)
+        public PlatSpecific_FallingPlatform(EndianReader reader, GameVersion game) : this(game)
         {
             Speed = reader.ReadSingle();
             BustModel = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Speed);
             writer.Write(BustModel);
@@ -66,7 +66,7 @@ namespace IndustrialPark.Assets
         public AssetSingle post_ret_delay { get; set; }
 
         public PlatSpecific_FR(GameVersion game) : base(game) { }
-        public PlatSpecific_FR(EndianBinaryReader reader, GameVersion game) : this(game)
+        public PlatSpecific_FR(EndianReader reader, GameVersion game) : this(game)
         {
             fspeed = reader.ReadSingle();
             rspeed = reader.ReadSingle();
@@ -74,7 +74,7 @@ namespace IndustrialPark.Assets
             post_ret_delay = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(fspeed);
             writer.Write(rspeed);
@@ -107,7 +107,7 @@ namespace IndustrialPark.Assets
                 BreakawayDelay = 0.4f;
         }
 
-        public PlatSpecific_BreakawayPlatform(EndianBinaryReader reader, GameVersion game) : this(game)
+        public PlatSpecific_BreakawayPlatform(EndianReader reader, GameVersion game) : this(game)
         {
             BreakawayDelay = reader.ReadSingle();
             if (game < GameVersion.Incredibles)
@@ -118,7 +118,7 @@ namespace IndustrialPark.Assets
                 UnknownFloat = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(BreakawayDelay);
             if (game < GameVersion.Incredibles)
@@ -163,7 +163,7 @@ namespace IndustrialPark.Assets
             Animation3 = 0;
         }
 
-        public PlatSpecific_Springboard(EndianBinaryReader reader, GameVersion game) : this(game)
+        public PlatSpecific_Springboard(EndianReader reader, GameVersion game) : this(game)
         {
             Height1 = reader.ReadSingle();
             Height2 = reader.ReadSingle();
@@ -180,7 +180,7 @@ namespace IndustrialPark.Assets
                 Settings.FlagValueInt = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Height1);
             writer.Write(Height2);
@@ -226,7 +226,7 @@ namespace IndustrialPark.Assets
         public AssetID UnknownRotuOnly { get; set; }
 
         public PlatSpecific_TeeterTotter(GameVersion game) : base(game) { }
-        public PlatSpecific_TeeterTotter(EndianBinaryReader reader, GameVersion game) : base(game)
+        public PlatSpecific_TeeterTotter(EndianReader reader, GameVersion game) : base(game)
         {
             InitialTilt_Rad = reader.ReadSingle();
             MaxTilt_Rad = reader.ReadSingle();
@@ -235,7 +235,7 @@ namespace IndustrialPark.Assets
                 UnknownRotuOnly = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(InitialTilt_Rad);
             writer.Write(MaxTilt_Rad);
@@ -270,7 +270,7 @@ namespace IndustrialPark.Assets
         public AssetSingle HubRadius { get; set; }
 
         public PlatSpecific_Paddle(GameVersion game) : base(game) { }
-        public PlatSpecific_Paddle(EndianBinaryReader reader, GameVersion game) : this(game)
+        public PlatSpecific_Paddle(EndianReader reader, GameVersion game) : this(game)
         {
             StartOrient = reader.ReadInt32();
             OrientCount = reader.ReadInt32();
@@ -288,7 +288,7 @@ namespace IndustrialPark.Assets
             HubRadius = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(StartOrient);
             writer.Write(OrientCount);

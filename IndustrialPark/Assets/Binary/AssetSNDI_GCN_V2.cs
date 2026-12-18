@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -29,7 +28,7 @@ namespace IndustrialPark.Assets
             Entries_Sound_CIN = new EntrySoundInfo_GCN_V1[0];
         }
 
-        public AssetSNDI_GCN_V2(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetSNDI_GCN_V2(AssetRecord record, EndianReader reader) : base(record)
         {
             reader.ReadUInt32();
             var totalSize = reader.ReadUInt32();
@@ -49,7 +48,7 @@ namespace IndustrialPark.Assets
 
             List<FSB3_File> entries = new List<FSB3_File>();
             for (int i = 0; i < offsets.Length; i++)
-                using (var fsbReader = new EndianBinaryReader(AHDR.data, Endianness.Little))
+                using (var fsbReader = EndianIO.CreateReader(record.Data, Endianness.Little))
                 {
                     fsbReader.BaseStream.Position = offsets[i];
                     var fsb3file = new FSB3_File(fsbReader);
@@ -105,7 +104,7 @@ namespace IndustrialPark.Assets
             return result;
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             var Entries = GetAllEntries();
 

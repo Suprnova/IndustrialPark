@@ -23,14 +23,14 @@ namespace IndustrialPark.Assets
         }
 
         public VolumeSpecific_Generic() { }
-        public VolumeSpecific_Generic(EndianBinaryReader reader)
+        public VolumeSpecific_Generic(EndianReader reader)
         {
             _position.X = reader.ReadSingle();
             _position.Y = reader.ReadSingle();
             _position.Z = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(CenterX);
             writer.Write(CenterY);
@@ -131,7 +131,7 @@ namespace IndustrialPark.Assets
         }
 
         public VolumeBox() { }
-        public VolumeBox(EndianBinaryReader reader) : base(reader)
+        public VolumeBox(EndianReader reader) : base(reader)
         {
             _maximum.X = reader.ReadSingle();
             _maximum.Y = reader.ReadSingle();
@@ -141,7 +141,7 @@ namespace IndustrialPark.Assets
             _minimum.Z = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(MaximumX);
@@ -230,12 +230,12 @@ namespace IndustrialPark.Assets
         }
 
         public VolumeSphere() { }
-        public VolumeSphere(EndianBinaryReader reader) : base(reader)
+        public VolumeSphere(EndianReader reader) : base(reader)
         {
             Radius = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Radius);
@@ -278,12 +278,12 @@ namespace IndustrialPark.Assets
         }
 
         public VolumeCylinder() { }
-        public VolumeCylinder(EndianBinaryReader reader) : base(reader)
+        public VolumeCylinder(EndianReader reader) : base(reader)
         {
             Height = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Height);

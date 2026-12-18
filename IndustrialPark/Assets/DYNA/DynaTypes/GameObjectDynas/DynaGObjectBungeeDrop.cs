@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -24,14 +23,14 @@ namespace IndustrialPark.Assets
             SetViewAngle = 1;
         }
 
-        public DynaGObjectBungeeDrop(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.BungeeDrop, reader)
+        public DynaGObjectBungeeDrop(AssetRecord record, EndianReader reader) : base(record, DynamicKind.BungeeDrop, reader)
         {
             Marker = reader.ReadUInt32();
             SetViewAngle = reader.ReadInt32();
             ViewAngle = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
 
             writer.Write(Marker);

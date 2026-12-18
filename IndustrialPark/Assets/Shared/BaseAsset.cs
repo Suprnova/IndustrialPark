@@ -1,5 +1,3 @@
-using HipHopFile;
-
 namespace IndustrialPark.Assets
 {
     public abstract class BaseAsset : Asset
@@ -96,9 +94,9 @@ namespace IndustrialPark.Assets
             _links = new Link[0];
         }
 
-        public BaseAsset(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public BaseAsset(AssetRecord record, EndianReader reader) : base(record)
         {
-            int len = AHDR.data.Length > 0 ? AHDR.data.Length : (int)reader.BaseStream.Length;
+            int len = record.Data.Length > 0 ? record.Data.Length : (int)reader.BaseStream.Length;
 
             var startPosition = reader.BaseStream.Position;
             reader.BaseStream.Position += 0x4;
@@ -118,7 +116,7 @@ namespace IndustrialPark.Assets
         }
 
         // meant for use with DUPC VIL only
-        protected BaseAsset(EndianBinaryReader reader, GameVersion game) : base()
+        protected BaseAsset(EndianReader reader, GameVersion game) : base()
         {
             _game = game;
             assetID = reader.ReadUInt32();
@@ -128,7 +126,7 @@ namespace IndustrialPark.Assets
             _links = new Link[0];
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(assetID);
             writer.Write((byte)BaseAssetType);
@@ -136,7 +134,7 @@ namespace IndustrialPark.Assets
             writer.Write(BaseFlags);
         }
 
-        protected void SerializeLinks(EndianBinaryWriter writer)
+        protected void SerializeLinks(EndianWriter writer)
         {
             foreach (var l in _links)
                 l.Serialize(LinkType.Normal, writer);

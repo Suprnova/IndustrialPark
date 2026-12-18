@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System;
@@ -165,7 +164,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public AssetVIL(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetVIL(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             NpcFlags.FlagValueInt = reader.ReadUInt32();
             NpcType = reader.ReadUInt32();
@@ -182,7 +181,7 @@ namespace IndustrialPark.Assets
         }
 
         // meant for use with DUPC VIL only
-        public AssetVIL(EndianBinaryReader reader, GameVersion game) : base(reader, game)
+        public AssetVIL(EndianReader reader, GameVersion game) : base(reader, game)
         {
             NpcFlags.FlagValueInt = reader.ReadUInt32();
             NpcType = reader.ReadUInt32();
@@ -194,7 +193,7 @@ namespace IndustrialPark.Assets
             NPCSettings = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(NpcFlags.FlagValueInt);

@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -19,7 +18,7 @@ namespace IndustrialPark.Assets
 
         public AssetANIM_KeyFrame() { }
 
-        public AssetANIM_KeyFrame(EndianBinaryReader reader)
+        public AssetANIM_KeyFrame(EndianReader reader)
         {
             TimeIndex = reader.ReadUInt16();
             RotationX = reader.ReadInt16();
@@ -31,7 +30,7 @@ namespace IndustrialPark.Assets
             PositionZ = reader.ReadInt16();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(TimeIndex);
             writer.Write(RotationX);
@@ -74,17 +73,17 @@ namespace IndustrialPark.Assets
             Offsets = new short[0][];
         }
 
-        public AssetANIM_V1(EndianBinaryReader reader) : base("", AssetType.Animation)
+        public AssetANIM_V1(EndianReader reader) : base("", AssetType.Animation)
         {
             ReadAnim(reader);
         }
 
-        public AssetANIM_V1(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetANIM_V1(AssetRecord record, EndianReader reader) : base(record)
         {
             ReadAnim(reader);
         }
 
-        public void ReadAnim(EndianBinaryReader reader)
+        public void ReadAnim(EndianReader reader)
         {
             reader.ReadUInt32();
             Flags.FlagValueInt = reader.ReadUInt32();
@@ -117,7 +116,7 @@ namespace IndustrialPark.Assets
         }
 
         public override bool HasReference(uint assetID) => false;
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.WriteMagic("SKB1");
             writer.Write(Flags.FlagValueInt);

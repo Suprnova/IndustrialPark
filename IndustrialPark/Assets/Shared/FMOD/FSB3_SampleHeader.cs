@@ -160,7 +160,7 @@ namespace IndustrialPark.Assets
             this.uSoundInfoIndex = uSoundInfoIndex;
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write((ushort)(0x50 + (GCADPCM is null ? 0 : NumChannels * 0x2E)));
             writer.WritePaddedString(SampleName, 30);
@@ -184,7 +184,7 @@ namespace IndustrialPark.Assets
 
         }
 
-        public void SerializeWavInfo(EndianBinaryWriter writer)
+        public void SerializeWavInfo(EndianWriter writer)
         {
             writer.Write(Sound);
             writer.Write(uFlags);

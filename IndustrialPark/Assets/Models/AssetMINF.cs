@@ -1,4 +1,3 @@
-using HipHopFile;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -36,7 +35,7 @@ public class MinfReference : GenericAssetDataContainer
         AtZ = 1f;
     }
 
-    public MinfReference(EndianBinaryReader reader)
+    public MinfReference(EndianReader reader)
     {
         Model = reader.ReadUInt32();
         Flags = reader.ReadUInt16();
@@ -56,7 +55,7 @@ public class MinfReference : GenericAssetDataContainer
         PosZ = reader.ReadSingle();
     }
 
-    public override void Serialize(EndianBinaryWriter writer)
+    public override void Serialize(EndianWriter writer)
     {
         writer.Write(Model);
         writer.Write(Flags);
@@ -100,7 +99,7 @@ public class MinfParam : GenericAssetDataContainer
         Value = "0.0";
     }
 
-    public MinfParam(EndianBinaryReader reader)
+    public MinfParam(EndianReader reader)
     {
         Type_Hex = reader.ReadUInt32();
         originalWordLength = reader.ReadByte();
@@ -114,7 +113,7 @@ public class MinfParam : GenericAssetDataContainer
         originalValue = Value;
     }
 
-    public override void Serialize(EndianBinaryWriter writer)
+    public override void Serialize(EndianWriter writer)
     {
         writer.Write(Type_Hex);
 
@@ -130,7 +129,7 @@ public class MinfParam : GenericAssetDataContainer
             pDataLen++;
 
         writer.Write((byte)(pDataLen / 4 - 1));
-        writer.Write(Value);
+        writer.WriteRawString(Value);
 
         do
             writer.Write((byte)0);
@@ -206,7 +205,7 @@ public class AssetMINF : Asset
         _parameters = new MinfParam[0];
     }
 
-    public AssetMINF(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+    public AssetMINF(AssetRecord record, EndianReader reader) : base(record)
     {
         reader.ReadInt32();
         int amountOfReferences = reader.ReadInt32();
@@ -222,14 +221,14 @@ public class AssetMINF : Asset
             References[i] = new MinfReference(reader);
 
         var mParams = new List<MinfParam>();
-        while (!reader.EndOfStream)
+        while (!reader.IsEndOfStream())
             mParams.Add(new MinfParam(reader));
         _parameters = mParams.ToArray();
 
         CalculateTransformation();
     }
 
-    public override void Serialize(EndianBinaryWriter writer)
+    public override void Serialize(EndianWriter writer)
     {
         writer.WriteMagic("MINF");
         writer.Write(References.Length);

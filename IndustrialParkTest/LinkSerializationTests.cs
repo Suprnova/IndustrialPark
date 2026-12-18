@@ -74,7 +74,7 @@ public class LinkSerializationTests
         };
 
         byte[] firstBytes;
-        using (var writer = new EndianBinaryWriter(endianness))
+        using (var writer = EndianIO.CreateWriter(endianness))
         {
             original.Serialize(linkType, writer);
             firstBytes = writer.ToArray();
@@ -83,7 +83,7 @@ public class LinkSerializationTests
         Assert.Equal(ExpectedByteLength(linkType), firstBytes.Length);
 
         Link parsed;
-        using (var reader = new EndianBinaryReader(firstBytes, endianness))
+        using (var reader = EndianIO.CreateReader(firstBytes, endianness))
         {
             parsed = new Link(reader, linkType, game);
             Assert.Equal(firstBytes.Length, reader.BaseStream.Position);
@@ -114,7 +114,7 @@ public class LinkSerializationTests
         }
 
         byte[] reserialized;
-        using (var writer = new EndianBinaryWriter(endianness))
+        using (var writer = EndianIO.CreateWriter(endianness))
         {
             parsed.Serialize(linkType, writer);
             reserialized = writer.ToArray();
@@ -147,14 +147,14 @@ public class LinkSerializationTests
         };
 
         byte[] littleBytes;
-        using (var lw = new EndianBinaryWriter(Endianness.Little))
+        using (var lw = EndianIO.CreateWriter(Endianness.Little))
         {
             link.Serialize(linkType, lw);
             littleBytes = lw.ToArray();
         }
 
         byte[] bigBytes;
-        using (var bw = new EndianBinaryWriter(Endianness.Big))
+        using (var bw = EndianIO.CreateWriter(Endianness.Big))
         {
             link.Serialize(linkType, bw);
             bigBytes = bw.ToArray();

@@ -1,5 +1,3 @@
-using HipHopFile;
-using IndustrialPark.Archives.Mappers;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -26,22 +24,20 @@ namespace IndustrialPark.Assets
         [Category(categoryName)]
         public HI_Tags_BEEF04 Section4 { get; set; }
 
-        public AssetJSP_INFO(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetJSP_INFO(AssetRecord record, EndianReader reader) : base(record)
         {
-            reader.endianness = Endianness.Little;
+            using var leReader = reader.WithEndianness(Endianness.Little);
             Section1 = new HI_Tags_BEEF01(reader, game);
 
             renderWareVersion = Section1.RenderWareVersion;
 
-            Section2 = new HI_Tags_BEEF02(reader, AHDR.Platform.Endianness());
+            Section2 = new HI_Tags_BEEF02(reader, record.Platform.Endianness());
 
-            reader.endianness = Endianness.Little;
-            if (!reader.EndOfStream && reader.PeekUInt32() == (int)RenderWareFile.Section.HI_TAGS_BEEF03)
+            if (!leReader.IsEndOfStream() && leReader.PeekUInt32() == (int)RenderWareFile.Section.HI_TAGS_BEEF03)
                 Section3 = new HI_Tags_BEEF03(reader);
 
-            reader.endianness = Endianness.Little;
-            if (!reader.EndOfStream && reader.PeekUInt32() == (int)RenderWareFile.Section.HI_TAGS_BEEF04)
-                Section4 = new HI_Tags_BEEF04(reader, AHDR.Platform.Endianness());
+            if (!leReader.IsEndOfStream() && leReader.PeekUInt32() == (int)RenderWareFile.Section.HI_TAGS_BEEF04)
+                Section4 = new HI_Tags_BEEF04(reader, record.Platform.Endianness());
         }
 
         public override Archives.AssetKind AssetKind => Archives.AssetKind.JspInfo;
@@ -96,7 +92,7 @@ namespace IndustrialPark.Assets
                 dt.RemoveProperty("Section4");
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             Section1.Serialize(writer);
             Section2.Serialize(writer);

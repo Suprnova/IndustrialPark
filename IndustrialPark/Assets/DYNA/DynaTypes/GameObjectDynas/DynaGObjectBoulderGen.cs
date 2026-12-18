@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -44,7 +43,7 @@ namespace IndustrialPark.Assets
         {
         }
 
-        public DynaGObjectBoulderGen(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.BoulderGenerator, reader)
+        public DynaGObjectBoulderGen(AssetRecord record, EndianReader reader) : base(record, DynamicKind.BoulderGenerator, reader)
         {
             Object = reader.ReadUInt32();
             OffsetX = reader.ReadSingle();
@@ -62,7 +61,7 @@ namespace IndustrialPark.Assets
             AngVel = reader.ReadSingle();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
 
             writer.Write(Object);

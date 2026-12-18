@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System.ComponentModel;
@@ -140,7 +139,7 @@ namespace IndustrialPark.Assets
             EnemyFlags.FlagValueByte = 8 | 4; 
         }
 
-        public DynaEnemyStandard(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemySBStandard, reader)
+        public DynaEnemyStandard(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EnemySBStandard, reader)
         {
             MovePoint = reader.ReadUInt32();
             MovePointGroup = reader.ReadUInt32();
@@ -151,7 +150,7 @@ namespace IndustrialPark.Assets
             Unknown68 = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             SerializeEntityDyna(writer);
             writer.Write(MovePoint);

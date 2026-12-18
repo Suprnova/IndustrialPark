@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -20,7 +19,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle ScaleZ { get; set; }
 
-        public DynaHud(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
+        public DynaHud(AssetRecord record, DynamicKind type, EndianReader reader) : base(record, type, reader)
         {
             PositionX = reader.ReadSingle();
             PositionY = reader.ReadSingle();
@@ -30,7 +29,7 @@ namespace IndustrialPark.Assets
             ScaleZ = reader.ReadSingle();
         }
 
-        protected void SerializeDynaHud(EndianBinaryWriter writer)
+        protected void SerializeDynaHud(EndianWriter writer)
         {
             writer.Write(PositionX);
             writer.Write(PositionY);

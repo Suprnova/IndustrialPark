@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -18,7 +17,7 @@ namespace IndustrialPark.Assets
             Time = 1;
         }
 
-        public AssetTIMR(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetTIMR(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             Time = reader.ReadSingle();
 
@@ -26,7 +25,7 @@ namespace IndustrialPark.Assets
                 RandomRange = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
 
             base.Serialize(writer);

@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System.ComponentModel;
 
@@ -98,7 +97,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetSingle ShadowOffsetY { get; set; }
 
-        public DynaGObjectTextBox(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.TextBox, reader)
+        public DynaGObjectTextBox(AssetRecord record, EndianReader reader) : base(record, DynamicKind.TextBox, reader)
         {
             DefaultTextID = reader.ReadUInt32();
             XPosition = reader.ReadSingle();
@@ -143,7 +142,7 @@ namespace IndustrialPark.Assets
                 ShadowColor = new AssetColor();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(DefaultTextID);
             writer.Write(XPosition);

@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -16,13 +15,13 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName), ValidReferenceRequired]
         public AssetID Group { get; set; }
 
-        public DynaJSPExtraData(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.JSPExtraData, reader)
+        public DynaJSPExtraData(AssetRecord record, EndianReader reader) : base(record, DynamicKind.JSPExtraData, reader)
         {
             JSPInfo = reader.ReadUInt32();
             Group = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
 
             writer.Write(JSPInfo);

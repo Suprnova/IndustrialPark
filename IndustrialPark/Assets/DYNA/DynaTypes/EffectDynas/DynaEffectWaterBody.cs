@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -23,7 +22,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID LightDir { get; set; }
 
-        public DynaEffectWaterBody(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectWaterBody, reader)
+        public DynaEffectWaterBody(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EffectWaterBody, reader)
         {
             WaterBodyFlags.FlagValueInt = reader.ReadUInt32();
             MotionType = reader.ReadUInt32();
@@ -33,7 +32,7 @@ namespace IndustrialPark.Assets
             LightDir = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
 
             writer.Write(WaterBodyFlags.FlagValueInt);

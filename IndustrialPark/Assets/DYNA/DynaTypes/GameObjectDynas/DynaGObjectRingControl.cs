@@ -1,4 +1,3 @@
-using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -72,7 +71,7 @@ namespace IndustrialPark.Assets
             Rings = new AssetID[0];
         }
 
-        public DynaGObjectRingControl(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.RingControl, reader)
+        public DynaGObjectRingControl(AssetRecord record, EndianReader reader) : base(record, DynamicKind.RingControl, reader)
         {
             PlayerType = (DynaRingControlPlayerType)reader.ReadInt32();
             RingModel = reader.ReadUInt32();
@@ -89,7 +88,7 @@ namespace IndustrialPark.Assets
                 Rings[i] = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
 
             writer.Write((int)PlayerType);

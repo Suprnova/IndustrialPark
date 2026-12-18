@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using Newtonsoft.Json;
@@ -178,7 +177,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public AssetTRIG(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetTRIG(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             _minimum = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
             _maximum = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
@@ -196,7 +195,7 @@ namespace IndustrialPark.Assets
             FixPosition();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(MinimumX);

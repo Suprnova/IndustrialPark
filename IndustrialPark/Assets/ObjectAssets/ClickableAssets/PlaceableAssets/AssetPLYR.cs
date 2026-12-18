@@ -1,4 +1,3 @@
-using HipHopFile;
 using SharpDX;
 using System.ComponentModel;
 
@@ -22,7 +21,7 @@ public class AssetPLYR : EntityAsset
             Model = 0x96E7F1D5;
     }
 
-    public AssetPLYR(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+    public AssetPLYR(AssetRecord record, EndianReader reader) : base(record, reader)
     {
         if (game != GameVersion.N100F)
         {
@@ -31,7 +30,7 @@ public class AssetPLYR : EntityAsset
         }
     }
 
-    public override void Serialize(EndianBinaryWriter writer)
+    public override void Serialize(EndianWriter writer)
     {
         base.Serialize(writer);
         SerializeLinks(writer);

@@ -1,4 +1,4 @@
-﻿using RenderWareFile;
+using RenderWareFile;
 using RenderWareFile.Sections;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -14,19 +14,21 @@ public class HI_Tags_BEEF03 : GenericAssetDataContainer
     [Editor(typeof(AssetPropertyCollectionEditor), typeof(UITypeEditor))]
     public Vertex3[] vertexList { get; set; }
 
-    public HI_Tags_BEEF03(EndianBinaryReader reader)
+    public HI_Tags_BEEF03(EndianReader reader)
     {
-        reader.endianness = Endianness.Little;
-        reader.ReadInt32();
-        reader.ReadInt32();
-        RenderWareVersion = reader.ReadInt32();
+        using (var leReader = reader.WithEndianness(Endianness.Little))
+        {
+            leReader.ReadInt32();
+            leReader.ReadInt32();
+            RenderWareVersion = leReader.ReadInt32();
+        }
 
-        reader.endianness = Endianness.Big;
+        using var beReader = reader.WithEndianness(Endianness.Big);
 
-        int vCount = reader.ReadInt32();
+        int vCount = beReader.ReadInt32();
         vertexList = new Vertex3[vCount];
         for (int i = 0; i < vCount; i++)
-            vertexList[i] = new Vertex3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+            vertexList[i] = new Vertex3(beReader.ReadSingle(), beReader.ReadSingle(), beReader.ReadSingle());
     }
 
     public HI_Tags_BEEF03(params Clump_0010[] clumps)
@@ -46,33 +48,32 @@ public class HI_Tags_BEEF03 : GenericAssetDataContainer
         vertexList = [];
     }
 
-    public override void Serialize(EndianBinaryWriter writer)
+    public override void Serialize(EndianWriter writer)
     {
         var fileStart = writer.BaseStream.Position;
-        var endian = writer.endianness;
         writer.Write(new byte[12]);
 
-        writer.endianness = Endianness.Big;
-
-        writer.Write(vertexList.Length);
-        foreach (Vertex3 v in vertexList)
+        using (var beWriter = writer.WithEndianness(Endianness.Big))
         {
-            writer.Write(v.X);
-            writer.Write(v.Y);
-            writer.Write(v.Z);
+            beWriter.Write(vertexList.Length);
+            foreach (Vertex3 v in vertexList)
+            {
+                beWriter.Write(v.X);
+                beWriter.Write(v.Y);
+                beWriter.Write(v.Z);
+            }
         }
-
-        writer.endianness = Endianness.Little;
 
         var fileEnd = writer.BaseStream.Position;
 
         writer.BaseStream.Position = fileStart;
-
-        writer.Write((int)Section.HI_TAGS_BEEF03);
-        writer.Write((uint)(fileEnd - fileStart - 0xC));
-        writer.Write(RenderWareVersion);
+        using (var leWriter = writer.WithEndianness(Endianness.Little))
+        {
+            leWriter.Write((int)Section.HI_TAGS_BEEF03);
+            leWriter.Write((uint)(fileEnd - fileStart - 0xC));
+            leWriter.Write(RenderWareVersion);
+        }
 
         writer.BaseStream.Position = fileEnd;
-        writer.endianness = endian;
     }
 }

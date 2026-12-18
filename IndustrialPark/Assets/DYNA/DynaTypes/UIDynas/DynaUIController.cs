@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 
 namespace IndustrialPark.Assets
 {
@@ -9,11 +8,11 @@ namespace IndustrialPark.Assets
 
         protected override short constVersion => 0;
 
-        public DynaUIController(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.UIController, reader)
+        public DynaUIController(AssetRecord record, EndianReader reader) : base(record, DynamicKind.UIController, reader)
         {
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             SerializeDynaUI(writer);
         }

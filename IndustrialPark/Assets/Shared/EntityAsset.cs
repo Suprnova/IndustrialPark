@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets.Colors;
@@ -155,7 +154,7 @@ namespace IndustrialPark.Assets
             ColorAlphaSpeed = 255f;
         }
 
-        public EntityAsset(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public EntityAsset(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             VisibilityFlags.FlagValueByte = reader.ReadByte();
             TypeFlag = reader.ReadByte();
@@ -176,7 +175,7 @@ namespace IndustrialPark.Assets
         }
 
         // meant for use with DUPC VIL only
-        protected EntityAsset(EndianBinaryReader reader, GameVersion game) : base(reader, game)
+        protected EntityAsset(EndianReader reader, GameVersion game) : base(reader, game)
         {
             VisibilityFlags.FlagValueByte = reader.ReadByte();
             TypeFlag = reader.ReadByte();
@@ -196,7 +195,7 @@ namespace IndustrialPark.Assets
             Animation = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(VisibilityFlags.FlagValueByte);

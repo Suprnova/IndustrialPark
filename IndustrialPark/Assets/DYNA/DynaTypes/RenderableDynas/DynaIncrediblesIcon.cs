@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -18,7 +17,7 @@ public class DynaIncrediblesIcon : RenderableRotatableDynaBase
     [Category(dynaCategoryName)]
     public FlagBitmask IconFlags { get; set; } = IntFlagsDescriptor();
 
-    public DynaIncrediblesIcon(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.IncrediblesIcon, reader)
+    public DynaIncrediblesIcon(AssetRecord record, EndianReader reader) : base(record, DynamicKind.IncrediblesIcon, reader)
     {
         _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
         _yaw = reader.ReadSingle();
@@ -28,7 +27,7 @@ public class DynaIncrediblesIcon : RenderableRotatableDynaBase
         IconFlags.FlagValueInt = reader.ReadUInt32();
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
 
         writer.Write(_position.X);

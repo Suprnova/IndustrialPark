@@ -1,4 +1,3 @@
-using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -35,7 +34,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public FlagBitmask LiftFlags { get; set; } = IntFlagsDescriptor();
 
-        public DynaInteractionLift(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.InteractionLift, reader)
+        public DynaInteractionLift(AssetRecord record, EndianReader reader) : base(record, DynamicKind.InteractionLift, reader)
         {
             ForwardScript = reader.ReadUInt32();
             BackwardScript = reader.ReadUInt32();
@@ -54,7 +53,7 @@ namespace IndustrialPark.Assets
                 LiftFlags.FlagValueInt = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
 
             writer.Write(ForwardScript);

@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 using System.Drawing.Design;
 
@@ -15,7 +14,7 @@ namespace IndustrialPark.Assets
 
         public ThrowableEntry() { }
 
-        public ThrowableEntry(EndianBinaryReader reader)
+        public ThrowableEntry(EndianReader reader)
         {
             Model = reader.ReadUInt32();
             Type = reader.ReadInt32();
@@ -24,7 +23,7 @@ namespace IndustrialPark.Assets
             DamageRadius = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Model);
             writer.Write(Type);
@@ -67,7 +66,7 @@ namespace IndustrialPark.Assets
             Entries = new ThrowableEntry[0];
         }
 
-        public AssetTRWT(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetTRWT(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             Version = reader.ReadInt32();
             var count = reader.ReadInt32();
@@ -76,7 +75,7 @@ namespace IndustrialPark.Assets
                 Entries[i] = new ThrowableEntry(reader);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(Version);

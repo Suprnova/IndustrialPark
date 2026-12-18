@@ -295,14 +295,14 @@ public class ArchiveFacadeTests : IDisposable
         // Even without ValidateMetadata, Archive.Open must reject unknown platform instead of silently defaulting
         Assert.Throws<InvalidDataException>(() => Archive.Open(path));
 
-        // Constructing an Asset from an AHDR with Game.Unknown must also throw instead of defaulting to BFBB
-        var unknownGameAhdr = new Section_AHDR(
+        // Constructing an Asset from an AssetRecord with null Game must also throw instead of defaulting to BFBB
+        var unknownGameRecord = new AssetRecord(
             "UNKNOWN_GAME",
-            HipHopFile.AssetType.Counter,
-            0,
+            new AssetKind(AssetType.Counter),
+            default,
             new byte[16],
-            HipHopFile.Game.Unknown,
-            HipHopFile.Platform.GameCube);
-        Assert.Throws<InvalidDataException>(() => new AssetGeneric(unknownGameAhdr));
+            game: null,
+            Platform.GameCube);
+        Assert.Throws<InvalidDataException>(() => new AssetGeneric(unknownGameRecord));
     }
 }

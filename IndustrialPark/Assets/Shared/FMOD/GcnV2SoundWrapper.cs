@@ -15,7 +15,7 @@ namespace IndustrialPark.Assets
 
         public GcnV2SoundWrapper(byte[] data, AssetType assetType)
         {
-            using (var reader = new EndianBinaryReader(data, Endianness.Little))
+            using (var reader = EndianIO.CreateReader(data, Endianness.Little))
             {
                 FSB3_File temp = new FSB3_File(reader);
                 Header = temp.Header;
@@ -28,7 +28,7 @@ namespace IndustrialPark.Assets
 
         public byte[] Serialize()
         {
-            using (var writer = new EndianBinaryWriter(Endianness.Little))
+            using (var writer = EndianIO.CreateWriter(Endianness.Little))
             {
                 ToFSB3().Serialize(writer);
                 return writer.ToArray();

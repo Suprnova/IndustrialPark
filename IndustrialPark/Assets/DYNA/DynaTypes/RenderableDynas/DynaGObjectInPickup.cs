@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System.Collections.Generic;
@@ -50,13 +49,13 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public DynaGObjectInPickup(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.INPickup, reader)
+        public DynaGObjectInPickup(AssetRecord record, EndianReader reader) : base(record, DynamicKind.INPickup, reader)
         {
             PickupHash = reader.ReadUInt32();
             _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(PickupHash);
             writer.Write(_position.X);

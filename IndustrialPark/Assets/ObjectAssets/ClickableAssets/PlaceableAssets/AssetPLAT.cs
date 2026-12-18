@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System.ComponentModel;
@@ -212,7 +211,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public AssetPLAT(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetPLAT(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             _platformType = (PlatType)reader.ReadByte();
 
@@ -245,7 +244,7 @@ namespace IndustrialPark.Assets
             };
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
 

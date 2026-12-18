@@ -1,4 +1,3 @@
-using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -7,7 +6,7 @@ namespace IndustrialPark.Assets
     {
         public AssetMODL(string assetName, byte[] data) : base(assetName, AssetType.Model, data) { }
 
-        public AssetMODL(Section_AHDR AHDR) : base(AHDR) { }
+        public AssetMODL(AssetRecord record) : base(record) { }
 
         [Browsable(false)]
         public string fileNameWithoutExtension => assetName.Replace(".dff", "");

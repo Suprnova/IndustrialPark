@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System.ComponentModel;
@@ -41,13 +40,13 @@ namespace IndustrialPark.Assets
             MovePoint = mvptAssetID;
         }
 
-        public DynaEnemyCritter(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemySBCritter, reader)
+        public DynaEnemyCritter(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EnemySBCritter, reader)
         {
             MovePoint = reader.ReadUInt32();
             Unknown54 = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             SerializeEntityDyna(writer);
             writer.Write(MovePoint);

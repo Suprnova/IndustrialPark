@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets;
@@ -35,7 +34,7 @@ public class DynaGObjectTrainCar : DynaEnemy
     [Category(dynaCategoryName)]
     public AssetByte NavMeshGroupIndex { get; set; }
 
-    public DynaGObjectTrainCar(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.TrainCar, reader)
+    public DynaGObjectTrainCar(AssetRecord record, EndianReader reader) : base(record, DynamicKind.TrainCar, reader)
     {
         ParentCar = reader.ReadUInt32();
         StartSpline = reader.ReadUInt32();
@@ -53,7 +52,7 @@ public class DynaGObjectTrainCar : DynaEnemy
         NavMeshGroupIndex = reader.ReadByte();
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         SerializeEntityDyna(writer);
         writer.Write(ParentCar);

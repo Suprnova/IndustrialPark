@@ -1,4 +1,3 @@
-using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -18,15 +17,15 @@ namespace IndustrialPark.Assets
             Animations = new AssetID[10];
         }
 
-        public AssetALST(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetALST(AssetRecord record, EndianReader reader) : base(record)
         {
             var assetIDs = new List<AssetID>();
-            while (!reader.EndOfStream)
+            while (!reader.IsEndOfStream())
                 assetIDs.Add(reader.ReadUInt32());
             Animations = assetIDs.ToArray();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             foreach (var i in Animations)
                 writer.Write(i);

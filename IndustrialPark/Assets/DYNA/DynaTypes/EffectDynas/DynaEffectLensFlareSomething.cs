@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -27,7 +26,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID Unknown1C { get; set; }
 
-        public DynaEffectLensFlareSource(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectLensFlareSource, reader)
+        public DynaEffectLensFlareSource(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EffectLensFlareSource, reader)
         {
             Unknown00 = reader.ReadUInt32();
             Unknown04 = reader.ReadUInt32();
@@ -39,7 +38,7 @@ namespace IndustrialPark.Assets
             Unknown1C = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(Unknown00);
             writer.Write(Unknown04);

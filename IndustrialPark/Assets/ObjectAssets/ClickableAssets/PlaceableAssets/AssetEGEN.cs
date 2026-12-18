@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using SharpDX;
 using System.ComponentModel;
 
@@ -28,7 +27,7 @@ namespace IndustrialPark.Assets
             OnAnimation = 0xCE7F8131;
         }
 
-        public AssetEGEN(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetEGEN(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             Src_dpos_X = reader.ReadSingle();
             Src_dpos_Y = reader.ReadSingle();
@@ -41,7 +40,7 @@ namespace IndustrialPark.Assets
             OnAnimation = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
 

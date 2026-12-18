@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -15,7 +14,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public uint InterestType { get; set; }
 
-        public DynaInterestPointer(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.InterestPointer, reader)
+        public DynaInterestPointer(AssetRecord record, EndianReader reader) : base(record, DynamicKind.InterestPointer, reader)
         {
             _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
             _yaw = reader.ReadSingle();
@@ -24,7 +23,7 @@ namespace IndustrialPark.Assets
             InterestType = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(_position.X);
             writer.Write(_position.Y);

@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using System.ComponentModel;
 
@@ -26,7 +25,7 @@ namespace IndustrialPark.Assets
             Version = (version == -1 && constVersion != -1) ? constVersion : version;
         }
 
-        public AssetDYNA(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetDYNA(AssetRecord record, DynamicKind type, EndianReader reader) : base(record, reader)
         {
             reader.BaseStream.Position += 4;
 
@@ -35,7 +34,7 @@ namespace IndustrialPark.Assets
             Handle = reader.ReadInt16();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write((uint)Type);
@@ -45,6 +44,6 @@ namespace IndustrialPark.Assets
             SerializeLinks(writer);
         }
 
-        protected abstract void SerializeDyna(EndianBinaryWriter writer);
+        protected abstract void SerializeDyna(EndianWriter writer);
     }
 }

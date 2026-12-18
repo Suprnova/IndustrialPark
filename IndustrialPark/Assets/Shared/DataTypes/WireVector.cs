@@ -24,14 +24,14 @@ namespace IndustrialPark.Assets
             this.Z = Z;
         }
 
-        public WireVector(EndianBinaryReader reader)
+        public WireVector(EndianReader reader)
         {
             X = reader.ReadSingle();
             Y = reader.ReadSingle();
             Z = reader.ReadSingle();
         }
 
-        public void Serialize(EndianBinaryWriter writer)
+        public void Serialize(EndianWriter writer)
         {
             writer.Write(X);
             writer.Write(Y);

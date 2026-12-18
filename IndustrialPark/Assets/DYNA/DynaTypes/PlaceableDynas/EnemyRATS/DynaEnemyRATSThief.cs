@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using SharpDX;
 using System.ComponentModel;
 
@@ -22,14 +21,14 @@ public class DynaEnemyRATSThief : DynaEnemyRATS
         FirstMovePoint = mvptAssetID;
     }
 
-    public DynaEnemyRATSThief(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemyRATSThief, reader)
+    public DynaEnemyRATSThief(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EnemyRATSThief, reader)
     {
         FirstMovePoint = reader.ReadUInt32();
         Attractor = reader.ReadUInt32();
         HideCirclesGroup = reader.ReadUInt32();
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         SerializeDynaEnemyRATS(writer);
         writer.Write(FirstMovePoint);

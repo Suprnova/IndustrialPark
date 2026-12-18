@@ -1,4 +1,3 @@
-using HipHopFile;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
@@ -62,7 +61,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID ExternalLoadID { get; set; }
 
-        public DynaLogicMission(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.LogicMission, reader)
+        public DynaLogicMission(AssetRecord record, EndianReader reader) : base(record, DynamicKind.LogicMission, reader)
         {
             RequiredMission = new AssetID[4];
             for (int i = 0; i < 4; i++)
@@ -77,7 +76,7 @@ namespace IndustrialPark.Assets
             ExternalLoadID = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             for (int i = 0; i < 4; i++)
                 writer.Write(RequiredMission[i]);

@@ -114,7 +114,7 @@ public sealed class AssetHostAndRendererUnificationTests
         public LegacyRenderableStub(string name) : base(name, AssetType.SimpleObject) { }
         public override bool HasReference(uint assetID) => false;
         public override void Verify(ref List<string> result) { }
-        public override void Serialize(EndianBinaryWriter writer) { }
+        public override void Serialize(EvilHop.Primitives.EndianWriter writer) { }
         public void CalculateTransformation(SharpRenderer renderer) { }
         public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
         public float GetDistanceFrom(Vector3 cameraPosition) => 0f;

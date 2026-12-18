@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using SharpDX;
 using System.Collections.Generic;
@@ -60,7 +59,7 @@ public class DynaEffectSmokeEmitter : RenderableRotatableDynaBase
     [Category(dynaCategoryName)]
     public AssetColor ColorDeath { get; set; }
 
-    public DynaEffectSmokeEmitter(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectSmokeEmitter, reader)
+    public DynaEffectSmokeEmitter(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EffectSmokeEmitter, reader)
     {
         SmokeEmitterFlags.FlagValueInt = reader.ReadUInt32();
         AttachTo = reader.ReadUInt32();
@@ -91,7 +90,7 @@ public class DynaEffectSmokeEmitter : RenderableRotatableDynaBase
         ColorDeath = reader.ReadColor();
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         writer.Write(SmokeEmitterFlags.FlagValueInt);
         writer.Write(AttachTo);

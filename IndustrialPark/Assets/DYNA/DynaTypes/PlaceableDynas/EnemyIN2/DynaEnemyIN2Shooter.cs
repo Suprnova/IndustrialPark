@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using SharpDX;
 using System.ComponentModel;
 
@@ -14,12 +13,12 @@ public class DynaEnemyIN2Shooter : DynaEnemyIN2
     public uint Unknown78 { get; set; }
 
     public DynaEnemyIN2Shooter(string assetName, Vector3 position) : base(assetName, DynamicKind.EnemyIN2Shooter, position) { }
-    public DynaEnemyIN2Shooter(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemyIN2Shooter, reader)
+    public DynaEnemyIN2Shooter(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EnemyIN2Shooter, reader)
     {
         Unknown78 = reader.ReadUInt32();
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         SerializeDynaEnemyIN2(writer);
         writer.Write(Unknown78);

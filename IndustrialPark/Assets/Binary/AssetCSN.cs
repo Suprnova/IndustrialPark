@@ -1,4 +1,3 @@
-using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -23,7 +22,7 @@ namespace IndustrialPark.Assets
 
     public class AssetCSN : Asset
     {
-        public AssetCSN(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetCSN(AssetRecord record, EndianReader reader) : base(record)
         {
             reader.ReadUInt32();
             embeddedAssetID = reader.ReadUInt32();
@@ -92,7 +91,7 @@ namespace IndustrialPark.Assets
 
         public override bool HasReference(uint assetID) => CutsceneData.Any(i => i.AssetID.Equals(assetID) && i.chunkSize == 0 && i.fileOffset == 0);
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(new byte[12 * 4]);
 
@@ -184,7 +183,7 @@ namespace IndustrialPark.Assets
             writer.Write((uint)writer.BaseStream.Length);
         }
 
-        protected void PadTo0800(EndianBinaryWriter writer)
+        protected void PadTo0800(EndianWriter writer)
         {
             while (writer.BaseStream.Position % 0x800 != 0)
                 writer.Write((byte)0);
@@ -253,7 +252,7 @@ namespace IndustrialPark.Assets
                     continue;
 
                 byte[] bytes;
-                using (var writer = new EndianBinaryWriter(endianness))
+                using (var writer = EndianIO.CreateWriter(endianness))
                 {
                     if (cd.Data is CutsceneDataAnimation anim)
                         anim.Animation.Serialize(writer);

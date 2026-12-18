@@ -174,7 +174,7 @@ public class AssetRendererAndTextureBatchTests
             assetID = id;
         }
 
-        public override void Serialize(EndianBinaryWriter writer) { }
+        public override void Serialize(EvilHop.Primitives.EndianWriter writer) { }
         public void CalculateTransformation(SharpRenderer renderer) { }
         public float GetDistanceFrom(Vector3 position) => 0f;
         public bool ShouldDraw(SharpRenderer renderer) => true;

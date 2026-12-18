@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.ComponentModel;
 
@@ -69,7 +68,7 @@ namespace IndustrialPark.Assets
             LoldHeight = 10f;
         }
 
-        public AssetENV(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetENV(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             BSP = reader.ReadUInt32();
             StartCamera = reader.ReadUInt32();
@@ -100,7 +99,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(BSP);

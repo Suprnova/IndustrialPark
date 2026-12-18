@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System.ComponentModel;
 
@@ -45,7 +44,7 @@ namespace IndustrialPark.Assets
             Flags.FlagValueInt = 1;
         }
 
-        public DynaEffectLightFlicker(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectLightEffectFlicker, reader)
+        public DynaEffectLightFlicker(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EffectLightEffectFlicker, reader)
         {
             RedMult = reader.ReadSingle();
             GreenMult = reader.ReadSingle();
@@ -57,7 +56,7 @@ namespace IndustrialPark.Assets
             Flags.FlagValueInt = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(RedMult);
             writer.Write(GreenMult);

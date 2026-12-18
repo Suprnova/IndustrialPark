@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Assets.Colors;
 using System;
 using System.Collections.Generic;
@@ -96,7 +95,7 @@ public class CreditsTextBox_Texture : GenericAssetDataContainer
         Color = new AssetColor();
     }
 
-    public CreditsTextBox_Texture(EndianBinaryReader reader)
+    public CreditsTextBox_Texture(EndianReader reader)
     {
         _00h = reader.ReadUInt32();
         Color = new AssetColor(reader.ReadUInt32());
@@ -108,7 +107,7 @@ public class CreditsTextBox_Texture : GenericAssetDataContainer
         _1Ch = reader.ReadUInt32();
     }
 
-    public override void Serialize(EndianBinaryWriter writer)
+    public override void Serialize(EndianWriter writer)
     {
         writer.Write(_00h);
         writer.Write((uint)Color);
@@ -154,7 +153,7 @@ public class CreditsPreset : GenericAssetDataContainer
         BackdropStyle_TextureBack = new CreditsTextBox_Texture();
     }
 
-    public CreditsPreset(EndianBinaryReader reader)
+    public CreditsPreset(EndianReader reader)
     {
         Num = reader.ReadInt16();
         PresetType = (PresetType)reader.ReadInt16();
@@ -165,7 +164,7 @@ public class CreditsPreset : GenericAssetDataContainer
         BackdropStyle_TextureBack = new CreditsTextBox_Texture(reader);
     }
 
-    public override void Serialize(EndianBinaryWriter writer)
+    public override void Serialize(EndianWriter writer)
     {
         writer.Write(Num);
         writer.Write((short)PresetType);
@@ -195,7 +194,7 @@ public class CreditsHunk : GenericAssetDataContainer
     {
         Text = "";
     }
-    public CreditsHunk(EndianBinaryReader reader)
+    public CreditsHunk(EndianReader reader)
     {
         reader.ReadInt32(); // size
         PresetIndex = reader.ReadInt32();
@@ -212,7 +211,7 @@ public class CreditsHunk : GenericAssetDataContainer
         }
     }
 
-    public override void Serialize(EndianBinaryWriter writer)
+    public override void Serialize(EndianWriter writer)
     {
         var startPos = writer.BaseStream.Position;
         writer.Write(0);
@@ -223,7 +222,7 @@ public class CreditsHunk : GenericAssetDataContainer
         {
             writer.Write((int)(writer.BaseStream.Position + 8)); // text offset
             writer.Write(0);
-            writer.Write(Text);
+            writer.WriteRawString(Text);
 
             do
                 writer.Write((byte)0);
@@ -285,7 +284,7 @@ public class CreditsEntry : GenericAssetDataContainer
         Titles = new CreditsHunk[0];
     }
 
-    public CreditsEntry(EndianBinaryReader reader)
+    public CreditsEntry(EndianReader reader)
     {
         var start = reader.BaseStream.Position;
         int size = reader.ReadInt32();
@@ -314,7 +313,7 @@ public class CreditsEntry : GenericAssetDataContainer
         Titles = titles.ToArray();
     }
 
-    public override void Serialize(EndianBinaryWriter writer)
+    public override void Serialize(EndianWriter writer)
     {
         var startPos = writer.BaseStream.Position;
         writer.Write(0); // size
@@ -369,7 +368,7 @@ public class AssetCRDT : Asset
         Sections = new CreditsEntry[0];
     }
 
-    public AssetCRDT(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+    public AssetCRDT(AssetRecord record, EndianReader reader) : base(record)
     {
         reader.ReadUInt32(); // beef
         Version = reader.ReadUInt32();
@@ -378,15 +377,15 @@ public class AssetCRDT : Asset
         TotalTime = reader.ReadSingle();
         int totalsize = reader.ReadInt32();
 
-        if (totalsize < 0x18 || totalsize > AHDR.data.Length)
+        if (totalsize < 0x18 || totalsize > record.Data.Length)
             throw new InvalidDataException("Invalid credits data size.");
 
-        byte[] data = (byte[])AHDR.data.Clone();
+        byte[] data = (byte[])record.Data.Clone();
         if ((State & 2) != 0)
             DecipherData(data, totalsize);
 
         var sections = new List<CreditsEntry>();
-        using var dataReader = new EndianBinaryReader(data, reader.endianness);
+        using var dataReader = EndianIO.CreateReader(data, reader.Endianness);
         dataReader.BaseStream.Position += 0x18;
         while (dataReader.BaseStream.Position < totalsize)
         {
@@ -428,9 +427,9 @@ public class AssetCRDT : Asset
         return data;
     }
 
-    public override void Serialize(EndianBinaryWriter writer)
+    public override void Serialize(EndianWriter writer)
     {
-        using var temp = new EndianBinaryWriter(writer.endianness);
+        using var temp = EndianIO.CreateWriter(writer.Endianness);
         var start = temp.BaseStream.Position;
         temp.Write(0xBEEEEEEF);
         temp.Write(Version);

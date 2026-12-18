@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -47,7 +46,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID FillOutputID { get; set; }
 
-        public DynaPourWidget(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.PourWidget, reader)
+        public DynaPourWidget(AssetRecord record, EndianReader reader) : base(record, DynamicKind.PourWidget, reader)
         {
             Volume = reader.ReadSingle();
             FillInputID = reader.ReadUInt32();
@@ -67,7 +66,7 @@ namespace IndustrialPark.Assets
             FillOutputID = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(Volume);
             writer.Write(FillInputID);

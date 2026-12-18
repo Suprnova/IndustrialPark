@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets.Colors;
 using SharpDX;
@@ -172,7 +171,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public AssetPARE(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetPARE(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             
             EmitterFlags.FlagValueByte = reader.ReadByte();
@@ -241,7 +240,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(EmitterFlags.FlagValueByte);

@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -47,7 +46,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public int MeterFillDirection { get; set; }
 
-        public DynaHudMeterUnit(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.HUDMeterUnit, reader)
+        public DynaHudMeterUnit(AssetRecord record, EndianReader reader) : base(record, DynamicKind.HUDMeterUnit, reader)
         {
             EmptyModel = reader.ReadUInt32();
             EmptyOffset_X = reader.ReadSingle();
@@ -69,7 +68,7 @@ namespace IndustrialPark.Assets
             MeterFillDirection = reader.ReadInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             SerializeDynaHudMeter(writer);
             writer.Write(EmptyModel);

@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System.ComponentModel;
@@ -125,7 +124,7 @@ namespace IndustrialPark.Assets
             }
         }
 
-        public AssetSIMP(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetSIMP(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             AnimSpeed = reader.ReadSingle();
             InitialAnimState = reader.ReadInt32();
@@ -133,7 +132,7 @@ namespace IndustrialPark.Assets
             SimpFlags.FlagValueByte = reader.ReadByte();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
 

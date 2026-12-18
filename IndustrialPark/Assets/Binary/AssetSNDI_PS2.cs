@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -35,12 +34,12 @@ namespace IndustrialPark.Assets
         public static int StructSize = 0x30;
 
         public EntrySoundInfo_PS2() { }
-        public EntrySoundInfo_PS2(EndianBinaryReader reader)
+        public EntrySoundInfo_PS2(EndianReader reader)
         {
             Read(reader);
         }
 
-        private void Read(EndianBinaryReader reader)
+        private void Read(EndianReader reader)
         {
             magic = reader.ReadBytes(4);
             Version = reader.ReadUInt32();
@@ -60,18 +59,18 @@ namespace IndustrialPark.Assets
 
         private void Read(byte[] data)
         {
-            using var reader = new EndianBinaryReader(data, Endianness.Little);
+            using var reader = EndianIO.CreateReader(data, Endianness.Little);
             Read(reader);
         }
 
         public byte[] Serialize()
         {
-            using var writer = new EndianBinaryWriter(Endianness.Little);
+            using var writer = EndianIO.CreateWriter(Endianness.Little);
             Serialize(writer);
             return writer.ToArray();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(magic);
             writer.Write(Version);
@@ -180,7 +179,7 @@ namespace IndustrialPark.Assets
             Entries_SNDS = new EntrySoundInfo_PS2[0];
         }
 
-        public AssetSNDI_PS2(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetSNDI_PS2(AssetRecord record, EndianReader reader) : base(record)
         {
             var maybeAssetId = reader.ReadUInt32();
             if (maybeAssetId == assetID)
@@ -205,7 +204,7 @@ namespace IndustrialPark.Assets
                 Entries_SNDS[i] = new EntrySoundInfo_PS2(reader);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             if (AssetVersion == EVersionIncrediblesROTUOthers.IncrediblesRotu)
                 writer.Write(assetID);

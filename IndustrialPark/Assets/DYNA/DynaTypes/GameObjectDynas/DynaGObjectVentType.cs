@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -23,7 +22,7 @@ namespace IndustrialPark.Assets
         [Category(dynaCategoryName)]
         public AssetID DamageSound { get; set; }
 
-        public DynaGObjectVentType(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.VentType, reader)
+        public DynaGObjectVentType(AssetRecord record, EndianReader reader) : base(record, DynamicKind.VentType, reader)
         {
             IdleEmitter = reader.ReadUInt32();
             IdleSound = reader.ReadUInt32();
@@ -33,7 +32,7 @@ namespace IndustrialPark.Assets
             DamageSound = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
 
             writer.Write(IdleEmitter);

@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -15,12 +14,12 @@ namespace IndustrialPark.Assets
             Data = data;
         }
 
-        public AssetWithData(Section_AHDR AHDR) : base(AHDR)
+        public AssetWithData(AssetRecord record) : base(record)
         {
-            Data = AHDR.data;
+            Data = record.Data;
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Data);
         }

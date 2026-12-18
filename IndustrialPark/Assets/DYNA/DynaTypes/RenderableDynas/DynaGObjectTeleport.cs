@@ -1,4 +1,3 @@
-using HipHopFile;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -37,7 +36,7 @@ namespace IndustrialPark.Assets
 
         public Func<uint, AssetMRKR> GetMRKR;
 
-        public DynaGObjectTeleport(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Teleport, reader)
+        public DynaGObjectTeleport(AssetRecord record, EndianReader reader) : base(record, DynamicKind.Teleport, reader)
         {
             Marker = reader.ReadUInt32();
             Opened = reader.ReadInt32Bool();
@@ -47,7 +46,7 @@ namespace IndustrialPark.Assets
             TargetTeleportBox = reader.ReadUInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(Marker);
             writer.Write(Opened ? 1 : 0);

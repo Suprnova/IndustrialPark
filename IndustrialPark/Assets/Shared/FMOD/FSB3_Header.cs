@@ -45,7 +45,7 @@ namespace IndustrialPark.Assets
             Mode.FlagValueInt = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write((byte)'F');
             writer.Write((byte)'S');

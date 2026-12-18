@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 using System.Drawing.Design;
 
@@ -20,7 +19,7 @@ namespace IndustrialPark.Assets
             _game = game;
         }
 
-        public EntryMAPR(EndianBinaryReader reader, GameVersion game) : this(game)
+        public EntryMAPR(EndianReader reader, GameVersion game) : this(game)
         {
             Surface = reader.ReadUInt32();
             MeshIndex = reader.ReadUInt32();
@@ -33,7 +32,7 @@ namespace IndustrialPark.Assets
             return $"[{HexUIntTypeConverter.StringFromAssetID(Surface)}] - {HexUIntTypeConverter.StringFromAssetID(MeshAsset)}";
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(Surface);
             writer.Write(MeshIndex);
@@ -60,7 +59,7 @@ namespace IndustrialPark.Assets
             Entries = new EntryMAPR[0];
         }
 
-        public AssetMAPR(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR)
+        public AssetMAPR(AssetRecord record, EndianReader reader) : base(record)
         {
             reader.ReadInt32();
             int maprCount = reader.ReadInt32();
@@ -70,7 +69,7 @@ namespace IndustrialPark.Assets
                 Entries[i] = new EntryMAPR(reader, game);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(assetID);
             writer.Write(Entries.Length);

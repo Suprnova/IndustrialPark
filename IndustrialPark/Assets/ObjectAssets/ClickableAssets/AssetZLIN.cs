@@ -1,4 +1,3 @@
-using HipHopFile;
 using IndustrialPark.ArchiveEditors;
 using Newtonsoft.Json;
 using SharpDX;
@@ -55,7 +54,7 @@ namespace IndustrialPark.Assets
             _position = position;
         }
 
-        public AssetZLIN(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetZLIN(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             DismountType = reader.ReadByte();
             reader.BaseStream.Position += 3;
@@ -67,7 +66,7 @@ namespace IndustrialPark.Assets
             ZipLineFlags.FlagValueInt = reader.ReadUInt32();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
 

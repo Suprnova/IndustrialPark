@@ -1,4 +1,3 @@
-using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -24,7 +23,7 @@ public class DynaEffectRumbleSphere : RenderableDynaBase
     [Category(dynaCategoryName)]
     public AssetByte OnlyOnFloor { get; set; }
 
-    public DynaEffectRumbleSphere(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EffectRumbleSphericalEmitter, reader)
+    public DynaEffectRumbleSphere(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EffectRumbleSphericalEmitter, reader)
     {
         Rumble = reader.ReadUInt32();
         Radius = reader.ReadSingle();
@@ -34,7 +33,7 @@ public class DynaEffectRumbleSphere : RenderableDynaBase
         OnlyOnFloor = reader.ReadByte();
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         writer.Write(Rumble);
         writer.Write(Radius);

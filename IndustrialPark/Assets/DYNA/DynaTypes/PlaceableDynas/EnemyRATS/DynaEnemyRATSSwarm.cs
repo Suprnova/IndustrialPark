@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using SharpDX;
 using System.ComponentModel;
 
@@ -34,7 +33,7 @@ public abstract class DynaEnemyRATSSwarm : DynaEnemyRATS
         OneShotSoundMaxTime = 1f;
     }
 
-    public DynaEnemyRATSSwarm(Section_AHDR AHDR, DynamicKind type, EndianBinaryReader reader) : base(AHDR, type, reader)
+    public DynaEnemyRATSSwarm(AssetRecord record, DynamicKind type, EndianReader reader) : base(record, type, reader)
     {
         MemberNumber = reader.ReadInt32();
         SpawnRadius = reader.ReadSingle();
@@ -47,7 +46,7 @@ public abstract class DynaEnemyRATSSwarm : DynaEnemyRATS
         OneShotSoundMaxTime = reader.ReadSingle();
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         SerializeDynaEnemyRATS(writer);
         writer.Write(MemberNumber);

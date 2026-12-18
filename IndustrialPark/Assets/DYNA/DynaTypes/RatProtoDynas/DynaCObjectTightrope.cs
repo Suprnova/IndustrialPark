@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
@@ -21,7 +20,7 @@ namespace IndustrialPark.Assets
         public FlagBitmask Flags { get; set; } = ByteFlagsDescriptor();
 
         public DynaCObjectTightrope(string assetName) : base(assetName, DynamicKind.ContextObjectTightrope) { }
-        public DynaCObjectTightrope(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.ContextObjectTightrope, reader)
+        public DynaCObjectTightrope(AssetRecord record, EndianReader reader) : base(record, DynamicKind.ContextObjectTightrope, reader)
         {
             CurveID = reader.ReadUInt32();
             ObjectID = reader.ReadUInt32();
@@ -29,7 +28,7 @@ namespace IndustrialPark.Assets
             Flags.FlagValueByte = reader.ReadByte();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             writer.Write(CurveID);
             writer.Write(ObjectID);

@@ -163,4 +163,7 @@ public static class HipHopFileEnumMapper
             customAssetTypeCode = customCode
         };
     }
+
+    public static HipHopFile.Section_AHDR BuildAHDR(this Assets.Asset asset, Platform platform) =>
+        AssetService.ToAHDR(AssetService.BuildAssetRecord(asset, platform));
 }

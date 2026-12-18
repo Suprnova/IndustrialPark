@@ -1,4 +1,3 @@
-﻿using HipHopFile;
 using IndustrialPark.Archives;
 using SharpDX;
 using System.ComponentModel;
@@ -62,7 +61,7 @@ namespace IndustrialPark.Assets
             SpawnGroup = groupAssetID;
         }
 
-        public DynaEnemyBucketOTron(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.EnemySBBucketOTron, reader)
+        public DynaEnemyBucketOTron(AssetRecord record, EndianReader reader) : base(record, DynamicKind.EnemySBBucketOTron, reader)
         {
             SpawnGroup = reader.ReadUInt32();
             SpawnMode = (enSpawnMode)reader.ReadInt32();
@@ -71,7 +70,7 @@ namespace IndustrialPark.Assets
             MaxSpawn = reader.ReadInt32();
         }
 
-        protected override void SerializeDyna(EndianBinaryWriter writer)
+        protected override void SerializeDyna(EndianWriter writer)
         {
             SerializeEntityDyna(writer);
             writer.Write(SpawnGroup);

@@ -1,4 +1,3 @@
-using HipHopFile;
 using System.ComponentModel;
 using System.Drawing.Design;
 
@@ -18,7 +17,7 @@ namespace IndustrialPark.Assets
         public AssetSingle mFarWallAdjust { get; set; }
 
         public CameraCurveBead() { }
-        public CameraCurveBead(EndianBinaryReader reader)
+        public CameraCurveBead(EndianReader reader)
         {
             mCurveU = reader.ReadSingle();
             mCurveU2 = reader.ReadSingle();
@@ -32,7 +31,7 @@ namespace IndustrialPark.Assets
             mFarWallAdjust = reader.ReadSingle();
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             writer.Write(mCurveU);
             writer.Write(mCurveU2);
@@ -75,7 +74,7 @@ namespace IndustrialPark.Assets
             CurveBeads = new CameraCurveBead[0];
         }
 
-        public AssetCCRV(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, reader)
+        public AssetCCRV(AssetRecord record, EndianReader reader) : base(record, reader)
         {
             mVersion = reader.ReadByte();
             reader.BaseStream.Position += 3;
@@ -92,7 +91,7 @@ namespace IndustrialPark.Assets
                 CurveBeads[i] = new CameraCurveBead(reader);
         }
 
-        public override void Serialize(EndianBinaryWriter writer)
+        public override void Serialize(EndianWriter writer)
         {
             base.Serialize(writer);
             writer.Write(mVersion);

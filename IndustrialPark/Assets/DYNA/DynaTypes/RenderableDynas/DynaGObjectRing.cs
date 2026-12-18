@@ -1,4 +1,3 @@
-using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -65,7 +64,7 @@ public class DynaGObjectRing : RenderableRotatableDynaBase
         RedTimer = -1f;
     }
 
-    public DynaGObjectRing(Section_AHDR AHDR, EndianBinaryReader reader) : base(AHDR, DynamicKind.Ring, reader)
+    public DynaGObjectRing(AssetRecord record, EndianReader reader) : base(record, DynamicKind.Ring, reader)
     {
         _position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
         _yaw = reader.ReadSingle();
@@ -84,7 +83,7 @@ public class DynaGObjectRing : RenderableRotatableDynaBase
         DriverPlatform = reader.ReadUInt32();
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         writer.Write(_position.X);
         writer.Write(_position.Y);

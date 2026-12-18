@@ -1,4 +1,3 @@
-using HipHopFile;
 using SharpDX;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -27,8 +26,8 @@ public class DynaGObjectFreezableObject : RenderableDynaBase
     [Category(dynaCategoryName)]
     public AssetSingle IceScaleMin { get; set; }
 
-    public DynaGObjectFreezableObject(Section_AHDR AHDR, EndianBinaryReader reader)
-        : base(AHDR, DynamicKind.FreezableObject, reader)
+    public DynaGObjectFreezableObject(AssetRecord record, EndianReader reader)
+        : base(record, DynamicKind.FreezableObject, reader)
     {
         PositionX = reader.ReadSingle();
         PositionY = reader.ReadSingle();
@@ -42,7 +41,7 @@ public class DynaGObjectFreezableObject : RenderableDynaBase
         IceScaleMin = reader.ReadSingle();
     }
 
-    protected override void SerializeDyna(EndianBinaryWriter writer)
+    protected override void SerializeDyna(EndianWriter writer)
     {
         writer.Write(PositionX);
         writer.Write(PositionY);
