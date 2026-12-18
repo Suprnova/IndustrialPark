@@ -10,7 +10,7 @@ namespace IndustrialPark.Archives;
 /// EvilHop-backed <see cref="AssetHost"/> instances in <see cref="AssetRepository"/>.
 ///
 /// Covers all parity-verified EvilHop <see cref="SupportState.Typed"/> asset types (82)
-/// and <see cref="DynamicKind"/> values (44). Types with known serialization limitations
+/// and <see cref="DynamicKind"/> values (51). Types with known serialization limitations
 /// (such as <see cref="AssetType.Cutscene"/>), non-Typed/raw-bytes asset types, and
 /// <see cref="AssetKind.IsJspInfo"/> remain hosted on transitional legacy
 /// <see cref="IndustrialPark.Assets.Asset"/> models.
@@ -174,7 +174,16 @@ public static class EvilHopStoragePolicy
         DynamicKind.EnemyRATSThief,
         DynamicKind.EnemyRATSWaiter,
         DynamicKind.EnemyNPCGate,
-        DynamicKind.EnemyNPCWalls
+        DynamicKind.EnemyNPCWalls,
+
+        // Wave 3c effect dynamics (7):
+        DynamicKind.EffectFlamethrower,
+        DynamicKind.EffectLight,
+        DynamicKind.EffectLightning,
+        DynamicKind.EffectParticleGenerator,
+        DynamicKind.EffectRumbleSphericalEmitter,
+        DynamicKind.EffectScreenWarp,
+        DynamicKind.EffectSmokeEmitter
     ];
 
     private static readonly HashSet<AssetType> optInPayloadAssetTypes =
@@ -335,6 +344,7 @@ public static class EvilHopStoragePolicy
         defaultAsset.Physical.Checksum = unchecked((uint)record.Checksum);
         defaultAsset.Physical.Alignment = record.Alignment;
         EvilHopSelfIdSync.Sync(defaultAsset, defaultAsset.Id, preserveExistingSpecialIds: false);
+        EvilHopEffectDynamicSync.SyncParticleGeneratorDiscriminators(defaultAsset);
 
         var profile = formatProfile != null && formatProfile.Game == game
             ? formatProfile with { Platform = platform }
@@ -523,6 +533,13 @@ public static class EvilHopStoragePolicy
         DynamicKind.EnemyRATSWaiter => new EnemyRATSWaiterDynamicAsset(),
         DynamicKind.EnemyNPCGate => new EnemyNPCGateDynamicAsset(),
         DynamicKind.EnemyNPCWalls => new EnemyNPCWallsDynamicAsset(),
+        DynamicKind.EffectFlamethrower => new EffectFlamethrowerDynamicAsset(),
+        DynamicKind.EffectLight => new EffectLightDynamicAsset(),
+        DynamicKind.EffectLightning => new EffectLightningDynamicAsset(),
+        DynamicKind.EffectParticleGenerator => new EffectParticleGeneratorDynamicAsset(),
+        DynamicKind.EffectRumbleSphericalEmitter => new EffectRumbleSphericalEmitterDynamicAsset(),
+        DynamicKind.EffectScreenWarp => new EffectScreenWarpDynamicAsset(),
+        DynamicKind.EffectSmokeEmitter => new EffectSmokeEmitterDynamicAsset(),
         _ => null
     };
 }

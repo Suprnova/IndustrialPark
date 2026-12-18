@@ -1,8 +1,10 @@
 using EvilHop.Assets;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using RenderWareFile;
 using SharpDX;
 using System;
+using System.Collections.Generic;
 
 namespace IndustrialPark;
 
@@ -818,5 +820,147 @@ public sealed class EvilHopInPickupDynaRenderAdapter : AssetRenderAdapterBase, I
         }
 
         return closestHit;
+    }
+}
+
+public sealed class EvilHopSphereDynaRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
+{
+    private readonly AssetHost host;
+    private readonly Func<Vector3> getPosition;
+    private readonly Func<float> getRadius;
+    private readonly bool useBoundingSphere;
+    private BoundingSphere boundingSphere;
+
+    public EvilHopSphereDynaRenderAdapter(
+        AssetHost host,
+        Func<Vector3> getPosition,
+        Func<float> getRadius,
+        bool useBoundingSphere = true)
+    {
+        this.host = host ?? throw new ArgumentNullException(nameof(host));
+        this.getPosition = getPosition ?? throw new ArgumentNullException(nameof(getPosition));
+        this.getRadius = getRadius ?? throw new ArgumentNullException(nameof(getRadius));
+        this.useBoundingSphere = useBoundingSphere;
+    }
+
+    public override uint AssetID => host.AssetID;
+    public override object TargetAsset => host;
+    public override bool IsSelected => host.IsSelected;
+    public override bool IsWidget => true;
+
+    public override void CalculateTransformation(SharpRenderer renderer)
+    {
+        Vector3 position = getPosition();
+        float radius = getRadius();
+        world = Matrix.Scaling(radius * 2f) * Matrix.Translation(position);
+        boundingSphere = new BoundingSphere(position, radius);
+        boundingBox = useBoundingSphere
+            ? BoundingBox.FromSphere(boundingSphere)
+            : RenderGeometryMath.CreateBoundingBox(renderer?.sphereVertices, world);
+    }
+
+    public override bool ShouldDraw(SharpRenderer renderer) =>
+        ShouldDrawWidget(
+            renderer,
+            host.IsSelected,
+            host.IsInvisible,
+            IsAssetHidden(renderer, host),
+            ref boundingBox);
+
+    public override void Draw(SharpRenderer renderer)
+    {
+        if (useBoundingSphere)
+            renderer.DrawSphere(boundingSphere, host.IsSelected, renderer.trigColor);
+        else
+            renderer.DrawSphere(world, host.IsSelected, renderer.trigColor);
+    }
+
+    public override bool SpecialBlendMode(SharpRenderer renderer) => true;
+
+    public override float GetDistanceFrom(Vector3 position) =>
+        Vector3.Distance(position, getPosition());
+
+    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
+    {
+        if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
+            return RenderGeometryMath.TriangleIntersection(
+                ray,
+                renderer?.sphereTriangles,
+                renderer?.sphereVertices,
+                world);
+        return null;
+    }
+}
+
+public sealed class EvilHopLightningDynaRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
+{
+    private static readonly List<Vector3> EmptyVertices = [];
+    private static readonly List<Triangle> EmptyTriangles = [];
+
+    private readonly AssetHost host;
+    private readonly EffectLightningDynamicAsset lightning;
+    private Matrix world2 = Matrix.Identity;
+
+    public EvilHopLightningDynaRenderAdapter(AssetHost host, EffectLightningDynamicAsset lightning)
+    {
+        this.host = host ?? throw new ArgumentNullException(nameof(host));
+        this.lightning = lightning ?? throw new ArgumentNullException(nameof(lightning));
+    }
+
+    public override uint AssetID => host.AssetID;
+    public override object TargetAsset => host;
+    public override bool IsSelected => host.IsSelected;
+
+    internal Matrix EndWorldMatrix => world2;
+
+    private List<Vector3> GetVertexSource(SharpRenderer renderer) =>
+        lightning.FollowStartId.Value == 0 ? renderer?.cubeVertices : EmptyVertices;
+
+    private List<Triangle> GetTriangleSource(SharpRenderer renderer) =>
+        lightning.FollowStartId.Value == 0 ? renderer?.cubeTriangles : EmptyTriangles;
+
+    public override void CalculateTransformation(SharpRenderer renderer)
+    {
+        var start = lightning.Physical.StartPosition;
+        var end = lightning.Physical.EndPosition;
+        world = Matrix.Translation(start.X, start.Y, start.Z);
+        world2 = Matrix.Translation(end.X, end.Y, end.Z);
+        boundingBox = RenderGeometryMath.CreateBoundingBox(GetVertexSource(renderer), world, 0.5f);
+    }
+
+    public override bool ShouldDraw(SharpRenderer renderer) =>
+        lightning.FollowStartId.Value == 0 &&
+        ShouldDrawWidget(
+            renderer,
+            host.IsSelected,
+            host.IsInvisible,
+            IsAssetHidden(renderer, host),
+            ref boundingBox);
+
+    public override void Draw(SharpRenderer renderer)
+    {
+        if (lightning.FollowStartId.Value == 0)
+            renderer.DrawCube(world, host.IsSelected);
+        if (host.IsSelected && lightning.FollowEndId.Value == 0)
+            renderer.DrawCube(world2, true);
+    }
+
+    public override bool SpecialBlendMode(SharpRenderer renderer) => true;
+
+    public override float GetDistanceFrom(Vector3 position)
+    {
+        var start = lightning.Physical.StartPosition;
+        return Vector3.Distance(position, new Vector3(start.X, start.Y, start.Z));
+    }
+
+    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
+    {
+        if (ShouldDraw(renderer) && ray.Intersects(ref boundingBox))
+            return RenderGeometryMath.TriangleIntersection(
+                ray,
+                GetTriangleSource(renderer),
+                GetVertexSource(renderer),
+                Matrix.Scaling(0.5f) * world);
+        return null;
     }
 }

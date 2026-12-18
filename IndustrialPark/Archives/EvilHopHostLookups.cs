@@ -232,6 +232,27 @@ public static class EvilHopHostLookups
                 case VentDynamicAsset vent:
                     position = vent.Physical.Location;
                     return true;
+                case EffectFlamethrowerDynamicAsset flamethrower:
+                    position = flamethrower.Physical.Position;
+                    return true;
+                case EffectLightDynamicAsset effectLight:
+                    position = effectLight.Physical.Center;
+                    return true;
+                case EffectLightningDynamicAsset lightning:
+                    position = lightning.Physical.StartPosition;
+                    return true;
+                case EffectParticleGeneratorDynamicAsset particleGenerator:
+                    position = particleGenerator.Physical.Location;
+                    return true;
+                case EffectRumbleSphericalEmitterDynamicAsset rumble:
+                    position = rumble.Physical.Position;
+                    return true;
+                case EffectScreenWarpDynamicAsset screenWarp:
+                    position = screenWarp.Physical.Position;
+                    return true;
+                case EffectSmokeEmitterDynamicAsset smokeEmitter:
+                    position = smokeEmitter.Physical.Location;
+                    return true;
                 default:
                     return false;
             }

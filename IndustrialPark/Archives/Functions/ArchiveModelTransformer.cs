@@ -33,7 +33,12 @@ public static class ArchiveModelTransformer
                 or CameraPresetDynamicAsset or ContextObjectSpringboardDynamicAsset
                 or FreezableObjectDynamicAsset or INPickupDynamicAsset
                 or InteractionSwitchLeverDynamicAsset or InterestPointerDynamicAsset
-                or VentDynamicAsset or LODTableAsset or FlyAsset)
+                or VentDynamicAsset
+                or EffectFlamethrowerDynamicAsset or EffectLightDynamicAsset
+                or EffectLightningDynamicAsset or EffectParticleGeneratorDynamicAsset
+                or EffectRumbleSphericalEmitterDynamicAsset or EffectScreenWarpDynamicAsset
+                or EffectSmokeEmitterDynamicAsset
+                or LODTableAsset or FlyAsset)
                 return true;
 
             if (archive.Game == GameVersion.BFBB && host.AssetType == AssetType.JSP && evil is PayloadAsset)
@@ -349,6 +354,48 @@ public static class ArchiveModelTransformer
         if (evil is VentDynamicAsset vent)
         {
             vent.Physical.Location *= numFactor;
+            return true;
+        }
+
+        if (evil is EffectFlamethrowerDynamicAsset flamethrower)
+        {
+            flamethrower.Physical.Position *= numFactor;
+            return true;
+        }
+
+        if (evil is EffectLightDynamicAsset effectLight)
+        {
+            effectLight.Physical.Center *= numFactor;
+            return true;
+        }
+
+        if (evil is EffectLightningDynamicAsset lightning)
+        {
+            lightning.Physical.StartPosition *= numFactor;
+            return true;
+        }
+
+        if (evil is EffectParticleGeneratorDynamicAsset particleGenerator)
+        {
+            particleGenerator.Physical.Location *= numFactor;
+            return true;
+        }
+
+        if (evil is EffectRumbleSphericalEmitterDynamicAsset rumble)
+        {
+            rumble.Physical.Position *= numFactor;
+            return true;
+        }
+
+        if (evil is EffectScreenWarpDynamicAsset screenWarp)
+        {
+            screenWarp.Physical.Position *= numFactor;
+            return true;
+        }
+
+        if (evil is EffectSmokeEmitterDynamicAsset smokeEmitter)
+        {
+            smokeEmitter.Physical.Location *= numFactor;
             return true;
         }
 

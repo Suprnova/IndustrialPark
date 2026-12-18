@@ -239,7 +239,7 @@ public sealed class EvilHopGameplayDynamicsTests
     [Fact]
     public void Policy_OptsInAllSevenGameplayDynamicKinds_AndCreatesTypedDefaults()
     {
-        Assert.Equal(44, EvilHopStoragePolicy.OptInDynamicKinds.Count);
+        Assert.Equal(51, EvilHopStoragePolicy.OptInDynamicKinds.Count);
 
         foreach (DynamicKind kind in GameplayDynamicKinds)
         {

@@ -88,6 +88,51 @@ public static class EvilHopAssetTransformAdapter
                 () => vent.Physical.Direction,
                 rot => vent.Physical.Direction = rot,
                 rotationInDegrees: false),
+            EffectFlamethrowerDynamicAsset flamethrower => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => flamethrower.Physical.Position,
+                pos => flamethrower.Physical.Position = pos,
+                () => flamethrower.Physical.Rotation,
+                rot => flamethrower.Physical.Rotation = rot,
+                rotationInDegrees: true),
+            EffectLightDynamicAsset effectLight => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => effectLight.Physical.Center,
+                pos => effectLight.Physical.Center = pos),
+            EffectLightningDynamicAsset lightning => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => lightning.Physical.StartPosition,
+                pos => lightning.Physical.StartPosition = pos),
+            EffectParticleGeneratorDynamicAsset particleGenerator => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => particleGenerator.Physical.Location,
+                pos => particleGenerator.Physical.Location = pos,
+                () => new System.Numerics.Vector3(
+                    particleGenerator.Physical.Yaw,
+                    particleGenerator.Physical.Pitch,
+                    particleGenerator.Physical.Roll),
+                rot =>
+                {
+                    particleGenerator.Physical.Yaw = rot.X;
+                    particleGenerator.Physical.Pitch = rot.Y;
+                    particleGenerator.Physical.Roll = rot.Z;
+                },
+                rotationInDegrees: false),
+            EffectRumbleSphericalEmitterDynamicAsset rumble => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => rumble.Physical.Position,
+                pos => rumble.Physical.Position = pos),
+            EffectScreenWarpDynamicAsset screenWarp => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => screenWarp.Physical.Position,
+                pos => screenWarp.Physical.Position = pos),
+            EffectSmokeEmitterDynamicAsset smokeEmitter => new EvilHopSpatialDynaTransformAdapter(
+                host,
+                () => smokeEmitter.Physical.Location,
+                pos => smokeEmitter.Physical.Location = pos,
+                () => smokeEmitter.Physical.Direction,
+                rot => smokeEmitter.Physical.Direction = rot,
+                rotationInDegrees: false),
             DashTrackAsset or
             GrassMeshAsset or
             NavigationMeshAsset => new EvilHopNonMovableTransformAdapter(host),

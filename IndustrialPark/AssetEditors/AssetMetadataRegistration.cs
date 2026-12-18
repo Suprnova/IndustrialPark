@@ -1,4 +1,5 @@
 using EvilHop.Primitives;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Assets.Colors;
 using System;
@@ -516,6 +517,64 @@ public static class AssetMetadataRegistration
         registry.RegisterProperty(typeof(EvilHop.Assets.InteractionSwitchLeverDynamicAsset), nameof(EvilHop.Assets.InteractionSwitchLeverDynamicAsset.Physical), dynamicPhysicalOverride);
         registry.RegisterProperty(typeof(EvilHop.Assets.InterestPointerDynamicAsset), nameof(EvilHop.Assets.InterestPointerDynamicAsset.Physical), dynamicPhysicalOverride);
         registry.RegisterProperty(typeof(EvilHop.Assets.VentDynamicAsset), nameof(EvilHop.Assets.VentDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectFlamethrowerDynamicAsset), nameof(EvilHop.Assets.EffectFlamethrowerDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectLightDynamicAsset), nameof(EvilHop.Assets.EffectLightDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectLightningDynamicAsset), nameof(EvilHop.Assets.EffectLightningDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset), nameof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectRumbleSphericalEmitterDynamicAsset), nameof(EvilHop.Assets.EffectRumbleSphericalEmitterDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectScreenWarpDynamicAsset), nameof(EvilHop.Assets.EffectScreenWarpDynamicAsset.Physical), dynamicPhysicalOverride);
+        registry.RegisterProperty(typeof(EvilHop.Assets.EffectSmokeEmitterDynamicAsset), nameof(EvilHop.Assets.EffectSmokeEmitterDynamicAsset.Physical), dynamicPhysicalOverride);
+
+        // Polymorphic subtype converters for EffectParticleGeneratorDynamicAsset with RefreshProperties.All
+        // and automatic Physical.*Type discriminator byte synchronization
+        static void SyncParticleGeneratorDiscriminators(object component, object _)
+        {
+            if (component is EvilAsset evilAsset)
+                EvilHopEffectDynamicSync.SyncParticleGeneratorDiscriminators(evilAsset);
+        }
+
+        var refreshAllAttributes = new Attribute[] { new RefreshPropertiesAttribute(RefreshProperties.All) };
+        registry.RegisterType(typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.AttachData), typeof(EvilHopParticleAttachDataConverter));
+        registry.RegisterType(typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.MotionData), typeof(EvilHopParticleMotionDataConverter));
+        registry.RegisterType(typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.VolumeData), typeof(EvilHopParticleVolumeDataConverter));
+        registry.RegisterType(typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.SystemSettings), typeof(EvilHopParticleSystemSettingsConverter));
+
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.Attach),
+            new PropertyMetadataOverride
+            {
+                TypeConverterType = typeof(EvilHopParticleAttachDataConverter),
+                AdditionalAttributes = refreshAllAttributes,
+                AfterSetValue = SyncParticleGeneratorDiscriminators
+            });
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.Motion),
+            new PropertyMetadataOverride
+            {
+                TypeConverterType = typeof(EvilHopParticleMotionDataConverter),
+                AdditionalAttributes = refreshAllAttributes,
+                AfterSetValue = SyncParticleGeneratorDiscriminators
+            });
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.Volume),
+            new PropertyMetadataOverride
+            {
+                TypeConverterType = typeof(EvilHopParticleVolumeDataConverter),
+                AdditionalAttributes = refreshAllAttributes,
+                AfterSetValue = SyncParticleGeneratorDiscriminators
+            });
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.Settings),
+            new PropertyMetadataOverride
+            {
+                TypeConverterType = typeof(EvilHopParticleSystemSettingsConverter),
+                AdditionalAttributes = refreshAllAttributes,
+                AfterSetValue = SyncParticleGeneratorDiscriminators
+            });
 
         // EvilHop custom CollectionEditor registrations for shrapnel, UI motion, particle commands, tables, and Wave 2 collections
         static PropertyMetadataOverride CreateCollectionOverride(string category, AssetPropertyCollectionOptionsAttribute options = null, string displayName = null) =>
@@ -751,6 +810,24 @@ public static class AssetMetadataRegistration
             nameof(EvilHop.Assets.Physical.ICutsceneHeader.AssetId),
             explicitPhysicalHidden);
 
+        // Polymorphic subtype discriminator bytes managed automatically by EvilHopEffectDynamicSync
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEffectParticleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEffectParticleGeneratorDynamicAsset.AttachType),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEffectParticleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEffectParticleGeneratorDynamicAsset.MotionType),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEffectParticleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEffectParticleGeneratorDynamicAsset.VolumeType),
+            explicitPhysicalHidden);
+        registry.RegisterProperty(
+            typeof(EvilHop.Assets.Physical.IEffectParticleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.Physical.IEffectParticleGeneratorDynamicAsset.SystemType),
+            explicitPhysicalHidden);
+
         // EvilHop Group and Wave 2 collections
         registry.RegisterProperty(
             typeof(EvilHop.Assets.GroupAsset),
@@ -983,6 +1060,18 @@ public static class AssetMetadataRegistration
         registry.RegisterPropertyReferenceRules(
             typeof(EvilHop.Assets.VentDynamicAsset),
             nameof(EvilHop.Assets.VentDynamicAsset.VentTypeId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset),
+            nameof(EvilHop.Assets.EffectParticleGeneratorDynamicAsset.TextureId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.EffectRumbleSphericalEmitterDynamicAsset),
+            nameof(EvilHop.Assets.EffectRumbleSphericalEmitterDynamicAsset.EffectId),
+            isValidReferenceRequired: true);
+        registry.RegisterPropertyReferenceRules(
+            typeof(EvilHop.Assets.EffectSmokeEmitterDynamicAsset),
+            nameof(EvilHop.Assets.EffectSmokeEmitterDynamicAsset.TextureId),
             isValidReferenceRequired: true);
 
         // IgnoreVerification rules
