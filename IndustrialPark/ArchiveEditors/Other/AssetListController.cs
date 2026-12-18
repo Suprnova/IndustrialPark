@@ -286,7 +286,15 @@ public sealed class AssetListController
         int selectedLayerIndex,
         Func<uint, int> getLayerFromAssetId)
     {
-        var removedSet = removedAssetIds?.ToHashSet() ?? [];
+        var removedSet = new HashSet<uint>();
+        if (removedAssetIds != null)
+        {
+            foreach (uint id in removedAssetIds)
+            {
+                if (currentlyListedIds == null || currentlyListedIds.Contains(id))
+                    removedSet.Add(id);
+            }
+        }
         var assetsToAdd = new List<Asset>();
 
         if (addedAssetIds != null && containsAsset != null && getAsset != null)
@@ -323,7 +331,15 @@ public sealed class AssetListController
         int selectedLayerIndex,
         Func<uint, int> getLayerFromAssetId)
     {
-        var removedSet = removedAssetIds?.ToHashSet() ?? [];
+        var removedSet = new HashSet<uint>();
+        if (removedAssetIds != null)
+        {
+            foreach (uint id in removedAssetIds)
+            {
+                if (currentlyListedIds == null || currentlyListedIds.Contains(id))
+                    removedSet.Add(id);
+            }
+        }
         var hostsToAdd = new List<AssetHost>();
 
         if (addedAssetIds != null && containsAsset != null && getHost != null)

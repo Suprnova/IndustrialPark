@@ -1,8 +1,11 @@
+using EvilHop.Assets;
 using IndustrialPark;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Gizmos;
 using SharpDX;
 using System;
+using System.Collections.Generic;
 using Xunit;
 
 namespace IndustrialParkTest;
@@ -140,5 +143,99 @@ public class GizmoTransformHelperTests
         batch.Clear();
         Assert.False(batch.HasPendingNames);
         Assert.Same(texA, batch.Resolve(texA));
+    }
+
+    [Fact]
+    public void CollectReferencedTransformHosts_BatchesEvilHopAndLegacyDependentsInSinglePass()
+    {
+        const uint movedAssetA = 0x51000001u;
+        const uint movedAssetB = 0x51000002u;
+        const uint movedMarkerA = 0x51000003u;
+        const uint unmovedMarker = 0x51000004u;
+
+        // EvilHop SoundFX attached to movedAssetA
+        var evilSfxAttached = new SoundFXAsset
+        {
+            Id = new AssetId(0x51000010u),
+            Name = "EVIL_SFX_ATTACHED",
+            Positional = true,
+            PlayFromEntity = true,
+            AttachId = new AssetId(movedAssetA),
+        };
+        var evilSfxAttachedHost = AssetHost.FromEvilHop(evilSfxAttached, GameVersion.BFBB, Platform.GameCube);
+
+        // EvilHop SoundFX with PlayFromEntity = false (must not match)
+        var evilSfxDetached = new SoundFXAsset
+        {
+            Id = new AssetId(0x51000011u),
+            Name = "EVIL_SFX_DETACHED",
+            Positional = true,
+            PlayFromEntity = false,
+            AttachId = new AssetId(movedAssetA),
+        };
+        var evilSfxDetachedHost = AssetHost.FromEvilHop(evilSfxDetached, GameVersion.BFBB, Platform.GameCube);
+
+        // EvilHop TeleportDynamicAsset referencing movedMarkerA
+        var evilTeleport = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
+            DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
+        evilTeleport.Id = new AssetId(0x51000012u);
+        evilTeleport.Name = "EVIL_TELEPORT_MATCH";
+        evilTeleport.MarkerId = new AssetId(movedMarkerA);
+        var evilTeleportHost = AssetHost.FromEvilHop(evilTeleport, GameVersion.BFBB, Platform.GameCube);
+
+        // EvilHop TeleportDynamicAsset referencing unmovedMarker (must not match)
+        var evilTeleportOther = (TeleportDynamicAsset)EvilHopCodecParityFixtures.CreateDynamicAsset(
+            DynamicKind.Teleport, GameVersion.BFBB, version: 2, Platform.GameCube);
+        evilTeleportOther.Id = new AssetId(0x51000013u);
+        evilTeleportOther.Name = "EVIL_TELEPORT_OTHER";
+        evilTeleportOther.MarkerId = new AssetId(unmovedMarker);
+        var evilTeleportOtherHost = AssetHost.FromEvilHop(evilTeleportOther, GameVersion.BFBB, Platform.GameCube);
+
+        // Legacy AssetSFX attached to movedAssetB
+        var legacySfxAttached = new AssetSFX("LEGACY_SFX_ATTACHED", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+        {
+            UseAttach = true,
+            Attach = movedAssetB,
+        };
+        var legacySfxAttachedHost = AssetHost.FromLegacy(legacySfxAttached, Platform.GameCube, 0);
+
+        // Legacy AssetSFX with UseAttach = false (must not match)
+        var legacySfxDetached = new AssetSFX("LEGACY_SFX_DETACHED", Vector3.Zero, GameVersion.BFBB, AssetTemplate.Null)
+        {
+            UseAttach = false,
+            Attach = movedAssetB,
+        };
+        var legacySfxDetachedHost = AssetHost.FromLegacy(legacySfxDetached, Platform.GameCube, 0);
+
+        // Legacy DynaGObjectTeleport referencing movedMarkerA
+        var legacyTeleport = new DynaGObjectTeleport("LEGACY_TELEPORT_MATCH", movedMarkerA);
+        var legacyTeleportHost = AssetHost.FromLegacy(legacyTeleport, Platform.GameCube, 0);
+
+        var allHosts = new[]
+        {
+            evilSfxAttachedHost,
+            evilSfxDetachedHost,
+            evilTeleportHost,
+            evilTeleportOtherHost,
+            legacySfxAttachedHost,
+            legacySfxDetachedHost,
+            legacyTeleportHost,
+        };
+
+        var dependents = new List<AssetHost>();
+        GizmoTransformMath.CollectReferencedTransformHosts(
+            allHosts,
+            new HashSet<uint> { movedAssetA, movedAssetB, movedMarkerA },
+            new HashSet<uint> { movedMarkerA },
+            dependents);
+
+        Assert.Equal(4, dependents.Count);
+        Assert.Contains(evilSfxAttachedHost, dependents);
+        Assert.Contains(evilTeleportHost, dependents);
+        Assert.Contains(legacySfxAttachedHost, dependents);
+        Assert.Contains(legacyTeleportHost, dependents);
+        Assert.DoesNotContain(evilSfxDetachedHost, dependents);
+        Assert.DoesNotContain(evilTeleportOtherHost, dependents);
+        Assert.DoesNotContain(legacySfxDetachedHost, dependents);
     }
 }

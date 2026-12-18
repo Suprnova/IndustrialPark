@@ -44,10 +44,17 @@ public partial class ArchiveEditor
 
         archive.Subscriber.SubscribeToHostAdded((host) =>
         {
-            NotifyArchiveStateChanged(ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus, host.AssetID, true, host.AssetName);
+            var refreshKind = ArchiveRefreshKind.AssetMutations | ArchiveRefreshKind.Autocomplete | ArchiveRefreshKind.Menus;
+            var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
+            if (adapter != null && adapter.IsPositionable)
+            {
+                refreshCoordinator.RecordTransformMutation(host.AssetID, adapter.IsMarker);
+                refreshKind |= ArchiveRefreshKind.ReferencedTransforms;
+            }
+
+            NotifyArchiveStateChanged(refreshKind, host.AssetID, true, host.AssetName);
             RunOnUiThreadIfNeeded(() => Program.EditorManager?.TryRebindAssetEditor(archive, host));
             historyManager.AddAsset(host);
-            RefreshReferencedTransformMatrices(host);
             TrackHostPropertySubscription(hostPropertySubscriptions, host, AssetPropertyChanged);
         });
 
@@ -102,10 +109,14 @@ public partial class ArchiveEditor
     {
         refreshCoordinator.RecordAssetMutation(assetID, added, assetName);
 
+        bool invalidateAssetReferences = refreshKind.HasFlag(ArchiveRefreshKind.AssetMutations)
+            || refreshKind.HasFlag(ArchiveRefreshKind.AssetReferences);
+        bool invalidateLinkAutocomplete = refreshKind != ArchiveRefreshKind.None
+            || refreshKind.HasFlag(ArchiveRefreshKind.LinkAutocomplete);
+        if (invalidateAssetReferences || invalidateLinkAutocomplete)
+            refreshCoordinator.RecordReferenceInvalidation(invalidateAssetReferences, invalidateLinkAutocomplete);
+
         ArchiveStateChanged?.Invoke(refreshKind);
-        LinkEditor.InvalidateAutocompleteCache();
-        if (refreshKind.HasFlag(ArchiveRefreshKind.AssetMutations))
-            Program.ArchiveManager.NotifyAssetReferencesChanged();
     }
 
     private void HandleArchiveStateChanged(ArchiveRefreshKind refreshKind)
@@ -121,18 +132,31 @@ public partial class ArchiveEditor
         refreshCoordinator.RequestRefresh(refreshKind);
     }
 
-    private void RefreshArchiveView(
-        ArchiveRefreshKind refreshKind,
-        IReadOnlyList<uint> addedAssetIDs,
-        IReadOnlyList<uint> removedAssetIDs,
-        IReadOnlyList<string> addedAutocompleteNames,
-        IReadOnlyList<string> removedAutocompleteNames)
+    private void RefreshArchiveView(ArchiveRefreshBatch batch)
     {
         if (archive == null || IsDisposed)
             return;
 
+        ArchiveRefreshKind refreshKind = batch.Kind;
+
+        if (batch.MovedAssetIDs.Count > 0)
+            RefreshReferencedTransformMatrices(batch.MovedAssetIDs, batch.MovedMarkerIDs);
+
+        bool notifiedAssetReferences = false;
+        if (batch.InvalidateAssetReferences)
+        {
+            Program.ArchiveManager?.NotifyAssetReferencesChanged();
+            notifiedAssetReferences = Program.ArchiveManager != null;
+        }
+
+        if (batch.InvalidateLinkAutocomplete
+            && (!notifiedAssetReferences || !LinkEditorAutocompleteCache.IsSubscribedTo(Program.ArchiveManager)))
+        {
+            LinkEditor.InvalidateAutocompleteCache();
+        }
+
         if (refreshKind.HasFlag(ArchiveRefreshKind.Autocomplete))
-            RefreshAutocompleteSource(addedAutocompleteNames, removedAutocompleteNames);
+            RefreshAutocompleteSource(batch.AddedAutocompleteNames, batch.RemovedAutocompleteNames);
 
         bool refreshSelection = refreshKind.HasFlag(ArchiveRefreshKind.LayerList)
             || refreshKind.HasFlag(ArchiveRefreshKind.AssetMutations)
@@ -169,7 +193,7 @@ public partial class ArchiveEditor
         if (!layoutChanged && refreshKind.HasFlag(ArchiveRefreshKind.LayerList))
             PopulateAssetListAndComboBox();
         else if (!layoutChanged && refreshKind.HasFlag(ArchiveRefreshKind.AssetMutations))
-            RefreshAssetMutations(addedAssetIDs, removedAssetIDs);
+            RefreshAssetMutations(batch.AddedAssetIDs, batch.RemovedAssetIDs);
 
         if (refreshSelection && !refreshCoordinator.ConsumeSkipNextSelectionRefresh())
             SetSelectedHosts(selectedHosts);

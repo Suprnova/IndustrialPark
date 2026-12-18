@@ -12,4 +12,7 @@ public enum ArchiveRefreshKind
     LayerMetadata = 8,
     Menus = 16,
     Autocomplete = 32,
+    ReferencedTransforms = 64,
+    AssetReferences = 128,
+    LinkAutocomplete = 256,
 }

@@ -136,6 +136,7 @@ public class UiBatchingOptimizationTests
                 {
                     archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "test", false, false, false),
                 };
+                _ = archiveEditor.Handle;
                 var asset = new AssetTRIG("trig_old_name", Vector3.Zero, AssetTemplate.Box_Trigger);
                 archiveEditor.archive.AddNewAsset(asset, archiveEditor.archive.AddLayer());
                 manager.ArchiveEditors.Add(archiveEditor);
@@ -146,6 +147,13 @@ public class UiBatchingOptimizationTests
 
                 asset.assetName = "trig_new_name";
                 archiveEditor.NotifyArchiveStateChanged(ArchiveRefreshKind.Menus);
+
+                // Invalidation is coalesced into the deferred RefreshArchiveView flush
+                var beforeFlush = LinkEditor.GetAutocompleteSources();
+                Assert.Same(beforeRename.Objects, beforeFlush.Objects);
+                Assert.Same(beforeRename.All, beforeFlush.All);
+
+                System.Windows.Forms.Application.DoEvents();
 
                 var afterRename = LinkEditor.GetAutocompleteSources();
                 Assert.NotSame(beforeRename.Objects, afterRename.Objects);
@@ -161,6 +169,38 @@ public class UiBatchingOptimizationTests
                 HexUIntTypeConverter.Legacy = previousLegacy;
             }
         });
+    }
+
+    [Fact]
+    public void LinkEditorAutocompleteCache_IsSubscribedTo_TracksActiveArchiveManager()
+    {
+        var previousManager = Program.ArchiveManager;
+        bool previousLegacy = HexUIntTypeConverter.Legacy;
+        try
+        {
+            LinkEditor.DetachAutocompleteCache();
+            HexUIntTypeConverter.Legacy = false;
+            var managerA = new ArchiveEditorManager();
+            var managerB = new ArchiveEditorManager();
+            Program.ArchiveManager = managerA;
+
+            Assert.False(LinkEditorAutocompleteCache.IsSubscribedTo(null));
+            Assert.False(LinkEditorAutocompleteCache.IsSubscribedTo(managerA));
+
+            _ = LinkEditor.GetAutocompleteSources();
+
+            Assert.True(LinkEditorAutocompleteCache.IsSubscribedTo(managerA));
+            Assert.False(LinkEditorAutocompleteCache.IsSubscribedTo(managerB));
+
+            LinkEditor.DetachAutocompleteCache();
+            Assert.False(LinkEditorAutocompleteCache.IsSubscribedTo(managerA));
+        }
+        finally
+        {
+            LinkEditor.DetachAutocompleteCache();
+            Program.ArchiveManager = previousManager;
+            HexUIntTypeConverter.Legacy = previousLegacy;
+        }
     }
 
     private static void RunOnSta(Action action)

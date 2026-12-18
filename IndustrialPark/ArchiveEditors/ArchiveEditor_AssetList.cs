@@ -1,5 +1,6 @@
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Forms;
@@ -127,8 +128,34 @@ public partial class ArchiveEditor
 
     public void ClearListItems(IEnumerable<uint> assetIDs)
     {
+        if (assetIDs == null)
+            return;
+
         var ids = assetIDs as HashSet<uint> ?? assetIDs.ToHashSet();
         if (ids.Count == 0)
+            return;
+
+        int presentCount = 0;
+        uint singlePresentId = 0;
+        ListViewItem singlePresentItem = null;
+        foreach (uint id in ids)
+        {
+            if (listViewItemsByAssetId.TryGetValue(id, out ListViewItem item))
+            {
+                presentCount++;
+                if (presentCount == 1)
+                {
+                    singlePresentId = id;
+                    singlePresentItem = item;
+                }
+                else
+                {
+                    break;
+                }
+            }
+        }
+
+        if (presentCount == 0)
             return;
 
         using (BeginUiMutation())
@@ -136,14 +163,27 @@ public partial class ArchiveEditor
             listViewAssets.BeginUpdate();
             try
             {
-                for (int i = listViewAssets.Items.Count - 1; i >= 0; i--)
+                if (presentCount == 1)
                 {
-                    uint id = (uint)listViewAssets.Items[i].Tag;
-                    if (ids.Contains(id))
+                    listViewAssets.Items.Remove(singlePresentItem);
+                    listViewItemsByAssetId.Remove(singlePresentId);
+                }
+                else
+                {
+                    var remaining = new List<ListViewItem>(Math.Max(0, listViewAssets.Items.Count - presentCount));
+                    for (int i = 0; i < listViewAssets.Items.Count; i++)
                     {
-                        listViewAssets.Items.RemoveAt(i);
-                        listViewItemsByAssetId.Remove(id);
+                        ListViewItem item = listViewAssets.Items[i];
+                        uint id = (uint)item.Tag;
+                        if (ids.Contains(id))
+                            listViewItemsByAssetId.Remove(id);
+                        else
+                            remaining.Add(item);
                     }
+
+                    listViewAssets.Items.Clear();
+                    if (remaining.Count > 0)
+                        listViewAssets.Items.AddRange(remaining.ToArray());
                 }
             }
             finally
@@ -244,14 +284,26 @@ public partial class ArchiveEditor
         }
     }
 
+    private sealed class ListedAssetIdSet(Dictionary<uint, ListViewItem> itemsByAssetId) : IReadOnlySet<uint>
+    {
+        public int Count => itemsByAssetId.Count;
+        public bool Contains(uint item) => itemsByAssetId.ContainsKey(item);
+        public IEnumerator<uint> GetEnumerator() => itemsByAssetId.Keys.GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+        public bool IsProperSubsetOf(IEnumerable<uint> other) => itemsByAssetId.Keys.ToHashSet().IsProperSubsetOf(other);
+        public bool IsProperSupersetOf(IEnumerable<uint> other) => itemsByAssetId.Keys.ToHashSet().IsProperSupersetOf(other);
+        public bool IsSubsetOf(IEnumerable<uint> other) => itemsByAssetId.Keys.ToHashSet().IsSubsetOf(other);
+        public bool IsSupersetOf(IEnumerable<uint> other) => itemsByAssetId.Keys.ToHashSet().IsSupersetOf(other);
+        public bool Overlaps(IEnumerable<uint> other) => other.Any(itemsByAssetId.ContainsKey);
+        public bool SetEquals(IEnumerable<uint> other) => itemsByAssetId.Keys.ToHashSet().SetEquals(other);
+    }
+
     private void RefreshAssetMutations(IEnumerable<uint> addedAssetIDs, IEnumerable<uint> removedAssetIDs)
     {
         if (RefreshAssetTypeComboBoxIfNeeded())
             return;
 
-        var currentlyListedIds = new HashSet<uint>(listViewAssets.Items.Count);
-        foreach (ListViewItem item in listViewAssets.Items)
-            currentlyListedIds.Add((uint)item.Tag);
+        var currentlyListedIds = new ListedAssetIdSet(listViewItemsByAssetId);
 
         AssetHostMutationDiff diff = AssetListController.ComputeHostMutationDiff(
             addedAssetIDs,
@@ -273,8 +325,11 @@ public partial class ArchiveEditor
             AddHostRows(diff.HostsToAdd, selectedIDs);
         }
 
-        toolStripStatusLabelSelectionCount.Text = ArchiveEditorMenuStateCoordinator.FormatSelectionCountLabel(listViewAssets.SelectedItems.Count, listViewAssets.Items.Count);
-        SetMenuItemsEnabled();
+        if (diff.RemovedIds.Count != 0 || diff.HostsToAdd.Count != 0)
+        {
+            toolStripStatusLabelSelectionCount.Text = ArchiveEditorMenuStateCoordinator.FormatSelectionCountLabel(listViewAssets.SelectedItems.Count, listViewAssets.Items.Count);
+            SetMenuItemsEnabled();
+        }
     }
 
     private bool IsAssetVisibleInCurrentList(AssetHost host) =>

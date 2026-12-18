@@ -4,18 +4,33 @@ using System.Linq;
 
 namespace IndustrialPark.ArchiveEditors;
 
+public sealed record ArchiveRefreshBatch(
+    ArchiveRefreshKind Kind,
+    IReadOnlyList<uint> AddedAssetIDs,
+    IReadOnlyList<uint> RemovedAssetIDs,
+    IReadOnlyList<string> AddedAutocompleteNames,
+    IReadOnlyList<string> RemovedAutocompleteNames,
+    IReadOnlySet<uint> MovedAssetIDs,
+    IReadOnlySet<uint> MovedMarkerIDs,
+    bool InvalidateAssetReferences,
+    bool InvalidateLinkAutocomplete);
+
 public sealed class ArchiveRefreshCoordinator
 {
     private readonly object stateLock = new();
     private readonly Action<Action> scheduleCallback;
     private readonly Func<bool> canSchedule;
-    private readonly Action<ArchiveRefreshKind, IReadOnlyList<uint>, IReadOnlyList<uint>, IReadOnlyList<string>, IReadOnlyList<string>> onFlush;
+    private readonly Action<ArchiveRefreshBatch> onFlush;
 
     private bool refreshPending;
     private ArchiveRefreshKind pendingRefresh;
     private readonly HashSet<uint> pendingAddedAssetIDs = [];
     private readonly HashSet<uint> pendingRemovedAssetIDs = [];
     private readonly Dictionary<string, int> pendingAutocompleteDeltas = new(StringComparer.Ordinal);
+    private readonly HashSet<uint> pendingMovedAssetIDs = [];
+    private readonly HashSet<uint> pendingMovedMarkerIDs = [];
+    private bool pendingInvalidateAssetReferences;
+    private bool pendingInvalidateLinkAutocomplete;
 
     public bool IsRefreshPending
     {
@@ -47,7 +62,7 @@ public sealed class ArchiveRefreshCoordinator
             canSchedule,
             onFlush == null
                 ? throw new ArgumentNullException(nameof(onFlush))
-                : (kind, addedIds, removedIds, _, _) => onFlush(kind, addedIds, removedIds))
+                : batch => onFlush(batch.Kind, batch.AddedAssetIDs, batch.RemovedAssetIDs))
     {
     }
 
@@ -55,6 +70,24 @@ public sealed class ArchiveRefreshCoordinator
         Action<Action> scheduleCallback,
         Func<bool> canSchedule,
         Action<ArchiveRefreshKind, IReadOnlyList<uint>, IReadOnlyList<uint>, IReadOnlyList<string>, IReadOnlyList<string>> onFlush)
+        : this(
+            scheduleCallback,
+            canSchedule,
+            onFlush == null
+                ? throw new ArgumentNullException(nameof(onFlush))
+                : batch => onFlush(
+                    batch.Kind,
+                    batch.AddedAssetIDs,
+                    batch.RemovedAssetIDs,
+                    batch.AddedAutocompleteNames,
+                    batch.RemovedAutocompleteNames))
+    {
+    }
+
+    public ArchiveRefreshCoordinator(
+        Action<Action> scheduleCallback,
+        Func<bool> canSchedule,
+        Action<ArchiveRefreshBatch> onFlush)
     {
         this.scheduleCallback = scheduleCallback ?? throw new ArgumentNullException(nameof(scheduleCallback));
         this.canSchedule = canSchedule ?? throw new ArgumentNullException(nameof(canSchedule));
@@ -76,6 +109,30 @@ public sealed class ArchiveRefreshCoordinator
 
         if (added.HasValue && !string.IsNullOrEmpty(assetName))
             RecordAutocompleteMutation(assetName, added.Value);
+    }
+
+    public void RecordTransformMutation(uint assetID, bool isMarker = false)
+    {
+        lock (stateLock)
+        {
+            pendingMovedAssetIDs.Add(assetID);
+            if (isMarker)
+                pendingMovedMarkerIDs.Add(assetID);
+        }
+    }
+
+    public void RecordReferenceInvalidation(bool invalidateAssetReferences = true, bool invalidateLinkAutocomplete = true)
+    {
+        if (!invalidateAssetReferences && !invalidateLinkAutocomplete)
+            return;
+
+        lock (stateLock)
+        {
+            if (invalidateAssetReferences)
+                pendingInvalidateAssetReferences = true;
+            if (invalidateLinkAutocomplete)
+                pendingInvalidateLinkAutocomplete = true;
+        }
     }
 
     public void RecordAutocompleteMutation(string assetName, bool added)
@@ -100,6 +157,10 @@ public sealed class ArchiveRefreshCoordinator
         lock (stateLock)
         {
             pendingRefresh |= refreshKind;
+            if (refreshKind.HasFlag(ArchiveRefreshKind.AssetReferences))
+                pendingInvalidateAssetReferences = true;
+            if (refreshKind.HasFlag(ArchiveRefreshKind.LinkAutocomplete))
+                pendingInvalidateLinkAutocomplete = true;
 
             if (refreshKind == ArchiveRefreshKind.None || refreshPending || !canSchedule())
                 return false;
@@ -123,6 +184,10 @@ public sealed class ArchiveRefreshCoordinator
             pendingAddedAssetIDs.Clear();
             pendingRemovedAssetIDs.Clear();
             pendingAutocompleteDeltas.Clear();
+            pendingMovedAssetIDs.Clear();
+            pendingMovedMarkerIDs.Clear();
+            pendingInvalidateAssetReferences = false;
+            pendingInvalidateLinkAutocomplete = false;
         }
 
         RequestedLayerIndex = null;
@@ -145,21 +210,17 @@ public sealed class ArchiveRefreshCoordinator
 
     private void FlushPending()
     {
-        ArchiveRefreshKind kind;
-        List<uint> addedAssetIDs;
-        List<uint> removedAssetIDs;
-        List<string> addedAutocompleteNames;
-        List<string> removedAutocompleteNames;
+        ArchiveRefreshBatch batch;
 
         lock (stateLock)
         {
             refreshPending = false;
-            kind = pendingRefresh;
-            addedAssetIDs = pendingAddedAssetIDs.ToList();
-            removedAssetIDs = pendingRemovedAssetIDs.ToList();
+            ArchiveRefreshKind kind = pendingRefresh;
+            List<uint> addedAssetIDs = pendingAddedAssetIDs.ToList();
+            List<uint> removedAssetIDs = pendingRemovedAssetIDs.ToList();
 
-            addedAutocompleteNames = [];
-            removedAutocompleteNames = [];
+            var addedAutocompleteNames = new List<string>();
+            var removedAutocompleteNames = new List<string>();
             foreach (var (name, delta) in pendingAutocompleteDeltas)
             {
                 if (delta > 0)
@@ -174,12 +235,32 @@ public sealed class ArchiveRefreshCoordinator
                 }
             }
 
+            var movedAssetIDs = new HashSet<uint>(pendingMovedAssetIDs);
+            var movedMarkerIDs = new HashSet<uint>(pendingMovedMarkerIDs);
+            bool invalidateAssetReferences = pendingInvalidateAssetReferences || kind.HasFlag(ArchiveRefreshKind.AssetReferences);
+            bool invalidateLinkAutocomplete = pendingInvalidateLinkAutocomplete || kind.HasFlag(ArchiveRefreshKind.LinkAutocomplete);
+
             pendingRefresh = ArchiveRefreshKind.None;
             pendingAddedAssetIDs.Clear();
             pendingRemovedAssetIDs.Clear();
             pendingAutocompleteDeltas.Clear();
+            pendingMovedAssetIDs.Clear();
+            pendingMovedMarkerIDs.Clear();
+            pendingInvalidateAssetReferences = false;
+            pendingInvalidateLinkAutocomplete = false;
+
+            batch = new ArchiveRefreshBatch(
+                kind,
+                addedAssetIDs,
+                removedAssetIDs,
+                addedAutocompleteNames,
+                removedAutocompleteNames,
+                movedAssetIDs,
+                movedMarkerIDs,
+                invalidateAssetReferences,
+                invalidateLinkAutocomplete);
         }
 
-        onFlush(kind, addedAssetIDs, removedAssetIDs, addedAutocompleteNames, removedAutocompleteNames);
+        onFlush(batch);
     }
 }
