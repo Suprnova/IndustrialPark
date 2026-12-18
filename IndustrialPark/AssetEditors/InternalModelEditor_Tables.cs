@@ -32,9 +32,15 @@ namespace IndustrialPark.ArchiveEditors
             ApplyPiptViewState(piptController.Select(GetAssetID(), index));
         }
 
+        private void RefreshPiptBox()
+        {
+            ApplyPiptViewState(piptController.Refresh(GetAssetID()));
+        }
+
         private void buttonCreatePipeInfo_Click(object sender, EventArgs e)
         {
             using (archiveEditor.BeginTransactionScope())
+            using (SuppressTableSync(AssetType.PipeInfoTable))
             {
                 ApplyPiptViewState(piptController.CreateEntry(GetAssetID(), asset.game));
             }
@@ -43,6 +49,7 @@ namespace IndustrialPark.ArchiveEditors
         private void buttonDeletePipeInfo_Click(object sender, EventArgs e)
         {
             using (archiveEditor.BeginTransactionScope())
+            using (SuppressTableSync(AssetType.PipeInfoTable))
             {
                 if (piptController.TryDeleteCurrent(GetAssetID(), out PiptEditorViewState state))
                     ApplyPiptViewState(state);
@@ -61,7 +68,10 @@ namespace IndustrialPark.ArchiveEditors
 
         private void propertyGridPipeInfo_PropertyValueChanged(object s, PropertyValueChangedEventArgs e)
         {
-            piptController.NotifyEntryModified(GetAssetID());
+            using (SuppressTableSync(AssetType.PipeInfoTable))
+            {
+                piptController.NotifyEntryModified(GetAssetID());
+            }
         }
 
         private void ApplyLodtViewState(SingleEntryTableViewState<EntryLODT> state)
@@ -79,6 +89,7 @@ namespace IndustrialPark.ArchiveEditors
         private void buttonCreateLevelOfDetail_Click(object sender, EventArgs e)
         {
             using (archiveEditor.BeginTransactionScope())
+            using (SuppressTableSync(AssetType.LODTable))
             {
                 ApplyLodtViewState(lodtController.ToggleCreateOrRemove(GetAssetID(), () =>
                 {
@@ -96,7 +107,10 @@ namespace IndustrialPark.ArchiveEditors
         {
             if (propertyGridLevelOfDetail.SelectedObject == null)
                 return;
-            lodtController.NotifyEntryModified();
+            using (SuppressTableSync(AssetType.LODTable))
+            {
+                lodtController.NotifyEntryModified();
+            }
         }
 
         private void ApplyCollViewState(SingleEntryTableViewState<EntryCOLL> state)
@@ -115,6 +129,7 @@ namespace IndustrialPark.ArchiveEditors
         private void buttonCreateCollision_Click(object sender, EventArgs e)
         {
             using (archiveEditor.BeginTransactionScope())
+            using (SuppressTableSync(AssetType.CollisionTable))
             {
                 ApplyCollViewState(collController.ToggleCreateOrRemove(GetAssetID(), () =>
                 {
@@ -132,7 +147,10 @@ namespace IndustrialPark.ArchiveEditors
         {
             if (propertyGridCollision.SelectedObject == null)
                 return;
-            collController.NotifyEntryModified();
+            using (SuppressTableSync(AssetType.CollisionTable))
+            {
+                collController.NotifyEntryModified();
+            }
         }
 
         private void ApplyShdwViewState(SingleEntryTableViewState<EntrySHDW> state)
@@ -150,6 +168,7 @@ namespace IndustrialPark.ArchiveEditors
         private void buttonCreateShadow_Click(object sender, EventArgs e)
         {
             using (archiveEditor.BeginTransactionScope())
+            using (SuppressTableSync(AssetType.SimpleShadowTable))
             {
                 ApplyShdwViewState(shdwController.ToggleCreateOrRemove(GetAssetID(), () =>
                 {
@@ -167,7 +186,10 @@ namespace IndustrialPark.ArchiveEditors
         {
             if (propertyGridShadow.SelectedObject == null)
                 return;
-            shdwController.NotifyEntryModified();
+            using (SuppressTableSync(AssetType.SimpleShadowTable))
+            {
+                shdwController.NotifyEntryModified();
+            }
         }
     }
 }

@@ -32,6 +32,7 @@ namespace IndustrialPark.ArchiveEditors
         private readonly SingleEntryTableController<EntryLODT> lodtController;
         private readonly ModelCollTableController collController;
         private readonly SingleEntryTableController<EntrySHDW> shdwController;
+        private readonly ModelTableSyncCoordinator tableSyncCoordinator;
         private bool atomicsEditorOpen;
         private bool modelImportInProgress;
 
@@ -57,6 +58,8 @@ namespace IndustrialPark.ArchiveEditors
                 SetupCollBox();
                 SetupShdwBox();
                 SetupCollButton();
+                if (archiveEditor?.archive != null)
+                    tableSyncCoordinator = Lifecycle.Track(new ModelTableSyncCoordinator(archiveEditor.archive, OnTrackedTableChanged));
                 if (AssetFactoryService.TemplateModelAssetID == GetAssetID())
                     checkBoxUseTemplates.Checked = true;
             }
@@ -96,11 +99,62 @@ namespace IndustrialPark.ArchiveEditors
                 if (!IsHandleCreated)
                     return;
 
+                if (asset.assetType == AssetType.Model)
+                    ReloadAllTableBoxes();
+
                 RefreshGridIfAlive(propertyGridCollision);
                 RefreshGridIfAlive(propertyGridPipeInfo);
                 RefreshGridIfAlive(propertyGridShadow);
                 RefreshGridIfAlive(propertyGridLevelOfDetail);
             });
+        }
+
+        private void OnTrackedTableChanged(AssetType tableType)
+        {
+            if (asset.assetType != AssetType.Model)
+                return;
+
+            MarshalToUiThread(() =>
+            {
+                if (Lifecycle.IsClosed || IsDisposed)
+                    return;
+
+                ReloadTableBox(tableType);
+            });
+        }
+
+        private IDisposable SuppressTableSync(AssetType tableType) =>
+            tableSyncCoordinator?.SuppressNotifications(tableType);
+
+        private void ReloadAllTableBoxes()
+        {
+            RefreshPiptBox();
+            SetupLodtBox();
+            SetupCollBox();
+            SetupShdwBox();
+        }
+
+        private void ReloadTableBox(AssetType tableType)
+        {
+            switch (tableType)
+            {
+                case AssetType.PipeInfoTable:
+                    RefreshPiptBox();
+                    RefreshGridIfAlive(propertyGridPipeInfo);
+                    break;
+                case AssetType.LODTable:
+                    SetupLodtBox();
+                    RefreshGridIfAlive(propertyGridLevelOfDetail);
+                    break;
+                case AssetType.CollisionTable:
+                    SetupCollBox();
+                    RefreshGridIfAlive(propertyGridCollision);
+                    break;
+                case AssetType.SimpleShadowTable:
+                    SetupShdwBox();
+                    RefreshGridIfAlive(propertyGridShadow);
+                    break;
+            }
         }
 
         private static void RefreshGridIfAlive(PropertyGrid grid)
@@ -127,7 +181,7 @@ namespace IndustrialPark.ArchiveEditors
             RefreshAtomicsBoxIfOpen();
             if (asset.assetType == AssetType.Model)
             {
-                SetupPiptBox(piptController.CurrentIndex);
+                RefreshPiptBox();
                 SetupLodtBox();
                 SetupCollBox();
                 SetupShdwBox();
@@ -437,14 +491,18 @@ namespace IndustrialPark.ArchiveEditors
                 string collName = asset.assetName + "_COLL";
                 var collModel = new AssetMODL(collName, collBytes);
 
-                CollImportUpdateResult collUpdate = collController.ApplyImportedCollisionModel(
-                    asset.assetID,
-                    collModel.assetID,
-                    previousCollId =>
-                    {
-                        if (ac.ContainsAsset(previousCollId))
-                            ac.RemoveAsset(previousCollId);
-                    });
+                CollImportUpdateResult collUpdate;
+                using (SuppressTableSync(AssetType.CollisionTable))
+                {
+                    collUpdate = collController.ApplyImportedCollisionModel(
+                        asset.assetID,
+                        collModel.assetID,
+                        previousCollId =>
+                        {
+                            if (ac.ContainsAsset(previousCollId))
+                                ac.RemoveAsset(previousCollId);
+                        });
+                }
 
                 ApplyCollViewState(collUpdate.ViewState);
                 if (!collUpdate.Updated)

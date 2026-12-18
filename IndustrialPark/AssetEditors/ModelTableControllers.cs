@@ -41,6 +41,18 @@ public sealed class ModelPiptTableController
         return BuildViewState(index);
     }
 
+    public PiptEditorViewState Refresh(uint modelAssetId)
+    {
+        RefreshEntries(modelAssetId);
+        if (entries.Count == 0)
+            return BuildViewState(-1);
+
+        int targetIndex = CurrentIndex < 0
+            ? 0
+            : Math.Min(CurrentIndex, entries.Count - 1);
+        return BuildViewState(targetIndex);
+    }
+
     public PiptEditorViewState CreateEntry(uint modelAssetId, GameVersion game)
     {
         int newIndex = entries.Count;
