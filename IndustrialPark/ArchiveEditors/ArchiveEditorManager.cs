@@ -30,7 +30,23 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
         }
     }
 
-    public ArchiveEditor GetTargetArchiveEditor() => ArchiveEditors.FirstOrDefault(ae => ae.Targeted);
+    public ArchiveEditor GetTargetArchiveEditor() =>
+        GetTargetArchiveEditor(ArchiveEditors, ae => ae.Targeted, ae => ae.archive != null);
+
+    internal static TEditor GetTargetArchiveEditor<TEditor>(
+        IEnumerable<TEditor> editors,
+        Func<TEditor, bool> isTargeted,
+        Func<TEditor, bool> hasArchive)
+        where TEditor : class
+    {
+        ArgumentNullException.ThrowIfNull(isTargeted);
+        ArgumentNullException.ThrowIfNull(hasArchive);
+
+        if (editors == null)
+            return null;
+
+        return editors.FirstOrDefault(ae => ae != null && isTargeted(ae) && hasArchive(ae));
+    }
 
     public void ShowArchiveEditor(ArchiveEditor ae, MainForm mainForm)
     {
@@ -360,7 +376,8 @@ public class ArchiveEditorManager : IAssetReferenceNotifier
     {
         bool unhid = false;
         foreach (var ae in ArchiveEditors)
-            unhid |= ae.UnhideAllAssets();
+            if (ae?.archive != null)
+                unhid |= ae.UnhideAllAssets();
         return unhid;
     }
 

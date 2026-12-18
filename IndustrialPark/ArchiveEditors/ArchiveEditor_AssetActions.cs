@@ -168,6 +168,9 @@ public partial class ArchiveEditor
 
     public void PasteAssets()
     {
+        if (archive == null)
+            return;
+
         PasteHostPreparationResult result = clipboardAndTemplateCoordinator.PreparePasteHosts(
             archive.AutoLayers,
             SelectedLayerIndex,
@@ -369,6 +372,9 @@ public partial class ArchiveEditor
 
     public List<AssetHost> PlaceTemplateHosts(AssetTemplate template, Vector3 position)
     {
+        if (archive == null)
+            return null;
+
         TemplateHostPlacementResult placement = clipboardAndTemplateCoordinator.PrepareTemplatePlacementHosts(
             template,
             position,

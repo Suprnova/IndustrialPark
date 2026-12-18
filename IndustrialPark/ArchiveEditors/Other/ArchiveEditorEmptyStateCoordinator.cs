@@ -30,6 +30,7 @@ internal sealed class ArchiveEditorEmptyStateResetContext
     public Action ClearSelection { get; init; }
     public Action ClearSearchState { get; init; }
     public Action<string> SetSelectionCountStatus { get; init; }
+    public Action ClearTargetFocus { get; init; }
     public Action DisableMenuItems { get; init; }
     public ArchiveEditorMetadataResetContext MetadataReset { get; init; }
 }
@@ -87,6 +88,7 @@ internal static class ArchiveEditorEmptyStateCoordinator
         else
             ClearControls();
 
+        context.ClearTargetFocus?.Invoke();
         context.DisableMenuItems?.Invoke();
 
         if (context.MetadataReset != null)

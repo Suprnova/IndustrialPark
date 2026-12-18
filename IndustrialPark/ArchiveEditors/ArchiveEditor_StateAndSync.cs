@@ -489,6 +489,7 @@ public partial class ArchiveEditor
             renameLayerToolStripMenuItem.Enabled = false;
             legacySaveToolStripMenuItem.Checked = false;
             autoLayersToolStripMenuItem.Checked = false;
+            checkBoxTemplateFocus.Checked = false;
         }
 
         importTexturesToolStripMenuItem.Enabled = state.CanImportAssetsToLayer;

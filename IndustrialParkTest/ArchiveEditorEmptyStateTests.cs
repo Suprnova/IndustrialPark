@@ -143,6 +143,11 @@ public class ArchiveEditorEmptyStateTests
                 selectionLabel = label;
                 events.Add("SetSelectionCountStatus");
             },
+            ClearTargetFocus = () =>
+            {
+                Assert.False(inUiMutation);
+                events.Add("ClearTargetFocus");
+            },
             DisableMenuItems = () =>
             {
                 Assert.False(inUiMutation);
@@ -196,6 +201,7 @@ public class ArchiveEditorEmptyStateTests
                 "ClearSearchState",
                 "SetSelectionCountStatus",
                 "EndUiMutation",
+                "ClearTargetFocus",
                 "DisableMenuItems",
                 "SetTitle",
                 "SetMainFormToolStripItemName",
@@ -228,6 +234,7 @@ public class ArchiveEditorEmptyStateTests
             ClearSelection = () => callbackCount++,
             ClearSearchState = () => callbackCount++,
             SetSelectionCountStatus = _ => callbackCount++,
+            ClearTargetFocus = () => callbackCount++,
             DisableMenuItems = () => callbackCount++,
             MetadataReset = new ArchiveEditorMetadataResetContext
             {

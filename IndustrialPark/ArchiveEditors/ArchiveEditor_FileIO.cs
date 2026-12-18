@@ -553,6 +553,7 @@ public partial class ArchiveEditor
             ClearSelection = () => selectionManager.UnselectAll(),
             ClearSearchState = () => ResetSearchFilterState(),
             SetSelectionCountStatus = label => toolStripStatusLabelSelectionCount.Text = label,
+            ClearTargetFocus = SetTargetedOff,
             DisableMenuItems = SetMenuItemsEnabled,
             MetadataReset = CreateMetadataResetContext()
         });
