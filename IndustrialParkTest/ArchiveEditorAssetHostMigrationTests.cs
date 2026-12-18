@@ -216,7 +216,7 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
         };
 
         // 1. FilterHosts by name
-        AssetHostSearchResult byName = AssetListController.FilterHosts(
+        AssetHostSearchResult byName = AssetHostSearchAndDiffHelper.FilterHosts(
             "ice_slide",
             allHosts,
             byId.ContainsKey,
@@ -226,7 +226,7 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
         Assert.Single(byName.Hosts, nativeHost);
 
         // 2. FilterHosts by type display name
-        AssetHostSearchResult byType = AssetListController.FilterHosts(
+        AssetHostSearchResult byType = AssetHostSearchAndDiffHelper.FilterHosts(
             "SlideProperty",
             allHosts,
             byId.ContainsKey,
@@ -235,7 +235,7 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
         Assert.Single(byType.Hosts, nativeHost);
 
         // 3. FilterHosts by hex ID without duplicates
-        AssetHostSearchResult byHex = AssetListController.FilterHosts(
+        AssetHostSearchResult byHex = AssetHostSearchAndDiffHelper.FilterHosts(
             $"0x{nativeHost.AssetID:X8}",
             allHosts,
             byId.ContainsKey,
@@ -246,12 +246,12 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
         Assert.Single(byHex.Hosts, nativeHost);
 
         // 4. IsAssetVisible for AssetHost
-        Assert.True(AssetListController.IsAssetVisible(nativeHost, AssetType.SlideProperty, autoLayers: false, selectedLayerIndex: 0, id => layers[id]));
-        Assert.False(AssetListController.IsAssetVisible(nativeHost, AssetType.SlideProperty, autoLayers: false, selectedLayerIndex: 1, id => layers[id]));
-        Assert.False(AssetListController.IsAssetVisible(nativeHost, AssetType.Trigger, autoLayers: true, selectedLayerIndex: -1, id => layers[id]));
+        Assert.True(AssetListSelectionAndFilterPlanner.IsAssetVisible(nativeHost, AssetType.SlideProperty, autoLayers: false, selectedLayerIndex: 0, id => layers[id]));
+        Assert.False(AssetListSelectionAndFilterPlanner.IsAssetVisible(nativeHost, AssetType.SlideProperty, autoLayers: false, selectedLayerIndex: 1, id => layers[id]));
+        Assert.False(AssetListSelectionAndFilterPlanner.IsAssetVisible(nativeHost, AssetType.Trigger, autoLayers: true, selectedLayerIndex: -1, id => layers[id]));
 
         // 5. ComputeHostMutationDiff returns visible added native host and removed IDs
-        AssetHostMutationDiff diff = AssetListController.ComputeHostMutationDiff(
+        AssetHostMutationDiff diff = AssetHostSearchAndDiffHelper.ComputeHostMutationDiff(
             addedAssetIds: [nativeHost.AssetID, nativeHost.AssetID, legacyHost.AssetID, 0xDEADBEEFu],
             removedAssetIds: [0x11111111u, 0x22222222u],
             currentlyListedIds: new HashSet<uint> { 0x11111111u },
@@ -265,7 +265,7 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
         Assert.Single(diff.HostsToAdd, nativeHost);
 
         // 6. ResolveHostSelectionTarget handles layer switch and type selection for native host
-        AssetSelectionTarget reload = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget reload = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [nativeHost],
             clearIfEmpty: true,
             dontChangeType: false,
@@ -466,7 +466,7 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
             Assert.Null(host.LegacyAsset);
 
             // Search by name, type, and hex ID returns the native host cleanly.
-            var searchResult = AssetListController.FilterHosts(
+            var searchResult = AssetHostSearchAndDiffHelper.FilterHosts(
                 host.AssetName,
                 archive.Hosts,
                 archive.ContainsAsset,

@@ -173,7 +173,7 @@ public partial class ArchiveEditor
 
         var hostList = hosts?.ToList() ?? [];
 
-        AssetSelectionTarget target = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget target = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             hostList,
             clearIfEmpty,
             dontChangeType,
@@ -233,7 +233,7 @@ public partial class ArchiveEditor
         for (int i = 0; i < hosts.Count; i++)
             wantedIds[i] = hosts[i].AssetID;
 
-        ListedSelectionPlan plan = AssetListController.PlanListedSelection(
+        ListedSelectionPlan plan = AssetListSelectionAndFilterPlanner.PlanListedSelection(
             wantedIds,
             listViewItemsByAssetId,
             static item => item.Index,

@@ -285,7 +285,7 @@ public partial class ArchiveEditor
         if (archive == null)
             return;
 
-        AssetHostSearchResult searchResult = AssetListController.FilterHosts(
+        AssetHostSearchResult searchResult = AssetHostSearchAndDiffHelper.FilterHosts(
             textBoxFindAsset.Text,
             archive.Hosts,
             archive.ContainsAsset,
@@ -346,7 +346,7 @@ public partial class ArchiveEditor
                 comboBoxAssetTypes.SelectedIndex = 0;
         }
 
-        if (AssetListController.MatchesListedAssetIds(searchResult.Hosts, listViewItemsByAssetId))
+        if (AssetListSelectionAndFilterPlanner.MatchesListedAssetIds(searchResult.Hosts, listViewItemsByAssetId))
         {
             curSelectedType = null;
             return;

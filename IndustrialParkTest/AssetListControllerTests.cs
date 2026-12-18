@@ -17,15 +17,21 @@ public class AssetListControllerTests
     private static AssetMRKR CreateMarker(string name) =>
         new(name, Vector3.Zero);
 
-    [Fact]
-    public void FilterAssets_MatchesByNameTypeAndHexIdWithoutDuplicates()
-    {
-        AssetTRIG trig = CreateTrigger("BOX_TRIGGER_01");
-        AssetMRKR mrkr = CreateMarker("SPAWN_MARKER");
-        var all = new Asset[] { trig, mrkr };
-        var byId = all.ToDictionary(a => (uint)a.assetID);
+    private static AssetHost CreateTriggerHost(string name) =>
+        AssetHost.FromLegacy(CreateTrigger(name), Platform.GameCube, 0);
 
-        AssetSearchResult empty = AssetListController.FilterAssets(
+    private static AssetHost CreateMarkerHost(string name) =>
+        AssetHost.FromLegacy(CreateMarker(name), Platform.GameCube, 0);
+
+    [Fact]
+    public void FilterHosts_MatchesByNameTypeAndHexIdWithoutDuplicates()
+    {
+        AssetHost trig = CreateTriggerHost("BOX_TRIGGER_01");
+        AssetHost mrkr = CreateMarkerHost("SPAWN_MARKER");
+        AssetHost[] all = [trig, mrkr];
+        var byId = all.ToDictionary(h => h.AssetID);
+
+        AssetHostSearchResult empty = AssetHostSearchAndDiffHelper.FilterHosts(
             string.Empty,
             all,
             byId.ContainsKey,
@@ -33,32 +39,32 @@ public class AssetListControllerTests
             t => t.ToString());
         Assert.True(empty.IsEmptyQuery);
         Assert.False(empty.HasInvalidAssetId);
-        Assert.Empty(empty.Assets);
+        Assert.Empty(empty.Hosts);
 
         // Name match (case-insensitive)
-        AssetSearchResult byName = AssetListController.FilterAssets(
+        AssetHostSearchResult byName = AssetHostSearchAndDiffHelper.FilterHosts(
             "spawn",
             all,
             byId.ContainsKey,
             id => byId[id],
             t => t.ToString());
         Assert.False(byName.IsEmptyQuery);
-        Assert.Single(byName.Assets);
-        Assert.Same(mrkr, byName.Assets[0]);
+        Assert.Single(byName.Hosts);
+        Assert.Same(mrkr, byName.Hosts[0]);
 
         // Asset type display name match
-        AssetSearchResult byType = AssetListController.FilterAssets(
+        AssetHostSearchResult byType = AssetHostSearchAndDiffHelper.FilterHosts(
             "Trigger",
             all,
             byId.ContainsKey,
             id => byId[id],
             t => t.ToString());
-        Assert.Single(byType.Assets);
-        Assert.Same(trig, byType.Assets[0]);
+        Assert.Single(byType.Hosts);
+        Assert.Same(trig, byType.Hosts[0]);
 
         // Hex ID match
-        string hexId = $"0x{mrkr.assetID:X8}";
-        AssetSearchResult byHex = AssetListController.FilterAssets(
+        string hexId = $"0x{mrkr.AssetID:X8}";
+        AssetHostSearchResult byHex = AssetHostSearchAndDiffHelper.FilterHosts(
             hexId,
             all,
             byId.ContainsKey,
@@ -66,12 +72,12 @@ public class AssetListControllerTests
             t => t.ToString(),
             s => Convert.ToUInt32(s, 16));
         Assert.False(byHex.HasInvalidAssetId);
-        Assert.Equal((uint)mrkr.assetID, byHex.ParsedAssetId);
-        Assert.Single(byHex.Assets);
-        Assert.Same(mrkr, byHex.Assets[0]);
+        Assert.Equal(mrkr.AssetID, byHex.ParsedAssetId);
+        Assert.Single(byHex.Hosts);
+        Assert.Same(mrkr, byHex.Hosts[0]);
 
         // Invalid hex ID sets HasInvalidAssetId while still returning name/type matches
-        AssetSearchResult invalidId = AssetListController.FilterAssets(
+        AssetHostSearchResult invalidId = AssetHostSearchAndDiffHelper.FilterHosts(
             "spawn",
             all,
             byId.ContainsKey,
@@ -79,8 +85,8 @@ public class AssetListControllerTests
             t => t.ToString(),
             _ => throw new FormatException("bad hex"));
         Assert.True(invalidId.HasInvalidAssetId);
-        Assert.Single(invalidId.Assets);
-        Assert.Same(mrkr, invalidId.Assets[0]);
+        Assert.Single(invalidId.Hosts);
+        Assert.Same(mrkr, invalidId.Hosts[0]);
     }
 
     [Fact]
@@ -91,13 +97,16 @@ public class AssetListControllerTests
         AssetSortState first = controller.ToggleSortColumn(0);
         Assert.Equal(0, first.Column);
         Assert.False(first.ReverseSorting);
-        Assert.Equal("Name ▲", AssetListController.FormatColumnHeader("Name", true, first.ReverseSorting));
+        Assert.Equal("Name ▲", AssetListSortHelper.FormatColumnHeader("Name", true, first.ReverseSorting));
 
         AssetSortState second = controller.ToggleSortColumn(0);
         Assert.Equal(0, second.Column);
         Assert.True(second.ReverseSorting);
-        Assert.Equal("Name ▼", AssetListController.FormatColumnHeader("Name ▲", true, second.ReverseSorting));
-        Assert.Equal("Name", AssetListController.FormatColumnHeader("Name ▼", false, second.ReverseSorting));
+        Assert.Equal("Name ▼", AssetListSortHelper.FormatColumnHeader("Name ▲", true, second.ReverseSorting));
+        Assert.Equal("Name", AssetListSortHelper.FormatColumnHeader("Name ▼", false, second.ReverseSorting));
+        Assert.Equal("Name", AssetListSortHelper.StripSortIndicator("Name ▲"));
+        Assert.Equal(string.Empty, AssetListSortHelper.TruncateInfo(null));
+        Assert.Equal(new string('a', 47) + "...", AssetListSortHelper.TruncateInfo(new string('a', 60)));
 
         AssetSortState third = controller.ToggleSortColumn(4);
         Assert.Equal(4, third.Column);
@@ -106,20 +115,20 @@ public class AssetListControllerTests
         // Column 0: name text
         var a = new AssetRowSortKey(0x20, "ALPHA");
         var b = new AssetRowSortKey(0x10, "BETA");
-        Assert.True(AssetListController.CompareRows(a, b, 0, reverseSorting: false) < 0);
-        Assert.True(AssetListController.CompareRows(a, b, 0, reverseSorting: true) > 0);
+        Assert.True(AssetListSortHelper.CompareRows(a, b, 0, reverseSorting: false) < 0);
+        Assert.True(AssetListSortHelper.CompareRows(a, b, 0, reverseSorting: true) > 0);
 
         // Column 1: numeric assetID
-        Assert.True(AssetListController.CompareRows(a, b, 1, reverseSorting: false) > 0);
-        Assert.True(AssetListController.CompareRows(a, b, 1, reverseSorting: true) < 0);
+        Assert.True(AssetListSortHelper.CompareRows(a, b, 1, reverseSorting: false) > 0);
+        Assert.True(AssetListSortHelper.CompareRows(a, b, 1, reverseSorting: true) < 0);
 
         // Column 4: links count ("-" sorts before "0" and "10")
         var noLinks = new AssetRowSortKey(1, "-");
         var zeroLinks = new AssetRowSortKey(2, "0");
         var tenLinks = new AssetRowSortKey(3, "10");
-        Assert.True(AssetListController.CompareRows(noLinks, zeroLinks, 4, reverseSorting: false) < 0);
-        Assert.True(AssetListController.CompareRows(zeroLinks, tenLinks, 4, reverseSorting: false) < 0);
-        Assert.True(AssetListController.CompareRows(zeroLinks, tenLinks, 4, reverseSorting: true) > 0);
+        Assert.True(AssetListSortHelper.CompareRows(noLinks, zeroLinks, 4, reverseSorting: false) < 0);
+        Assert.True(AssetListSortHelper.CompareRows(zeroLinks, tenLinks, 4, reverseSorting: false) < 0);
+        Assert.True(AssetListSortHelper.CompareRows(zeroLinks, tenLinks, 4, reverseSorting: true) > 0);
     }
 
     [Fact]
@@ -132,103 +141,87 @@ public class AssetListControllerTests
         };
 
         // Type filter mismatch -> hidden
-        Assert.False(AssetListController.IsAssetVisible(AssetType.Marker, 1u, AssetType.Trigger, autoLayers: true, selectedLayerIndex: -1, id => layerMap[id]));
+        Assert.False(AssetListSelectionAndFilterPlanner.IsAssetVisible(AssetType.Marker, 1u, AssetType.Trigger, autoLayers: true, selectedLayerIndex: -1, id => layerMap[id]));
 
         // AutoLayers ignores selectedLayerIndex
-        Assert.True(AssetListController.IsAssetVisible(AssetType.Trigger, 1u, AssetType.Trigger, autoLayers: true, selectedLayerIndex: -1, id => layerMap[id]));
+        Assert.True(AssetListSelectionAndFilterPlanner.IsAssetVisible(AssetType.Trigger, 1u, AssetType.Trigger, autoLayers: true, selectedLayerIndex: -1, id => layerMap[id]));
 
         // Manual layers with no layer selected -> hidden
-        Assert.False(AssetListController.IsAssetVisible(AssetType.Trigger, 1u, null, autoLayers: false, selectedLayerIndex: -1, id => layerMap[id]));
+        Assert.False(AssetListSelectionAndFilterPlanner.IsAssetVisible(AssetType.Trigger, 1u, null, autoLayers: false, selectedLayerIndex: -1, id => layerMap[id]));
 
         // Manual layers matching vs non-matching layer
-        Assert.True(AssetListController.IsAssetVisible(AssetType.Trigger, 1u, null, autoLayers: false, selectedLayerIndex: 0, id => layerMap[id]));
-        Assert.False(AssetListController.IsAssetVisible(AssetType.Trigger, 2u, null, autoLayers: false, selectedLayerIndex: 0, id => layerMap[id]));
+        Assert.True(AssetListSelectionAndFilterPlanner.IsAssetVisible(AssetType.Trigger, 1u, null, autoLayers: false, selectedLayerIndex: 0, id => layerMap[id]));
+        Assert.False(AssetListSelectionAndFilterPlanner.IsAssetVisible(AssetType.Trigger, 2u, null, autoLayers: false, selectedLayerIndex: 0, id => layerMap[id]));
+
+        // AssetHost overload handles null and delegates to kind/ID rules
+        AssetHost trigHost = CreateTriggerHost("VIS_TRIG");
+        Assert.False(AssetListSelectionAndFilterPlanner.IsAssetVisible((AssetHost)null, null, autoLayers: true, selectedLayerIndex: -1, _ => 0));
+        Assert.True(AssetListSelectionAndFilterPlanner.IsAssetVisible(trigHost, AssetType.Trigger, autoLayers: false, selectedLayerIndex: 0, _ => 0));
+        Assert.False(AssetListSelectionAndFilterPlanner.IsAssetVisible(trigHost, AssetType.Marker, autoLayers: true, selectedLayerIndex: -1, _ => 0));
     }
 
     [Fact]
-    public void ComputeMutationDiff_ReturnsRemovedAndVisibleNewAssetsOnly()
+    public void ComputeHostMutationDiff_ReturnsRemovedAndVisibleNewHostsOnly()
     {
-        AssetTRIG existingListed = CreateTrigger("EXISTING");
-        AssetTRIG newVisible = CreateTrigger("NEW_TRIG");
-        AssetMRKR wrongType = CreateMarker("NEW_MRKR");
-        AssetTRIG otherLayer = CreateTrigger("OTHER_LAYER_TRIG");
+        AssetHost existingListed = CreateTriggerHost("EXISTING");
+        AssetHost newVisible = CreateTriggerHost("NEW_TRIG");
+        AssetHost wrongType = CreateMarkerHost("NEW_MRKR");
+        AssetHost otherLayer = CreateTriggerHost("OTHER_LAYER_TRIG");
 
-        var byId = new Dictionary<uint, Asset>
+        var byId = new Dictionary<uint, AssetHost>
         {
-            [existingListed.assetID] = existingListed,
-            [newVisible.assetID] = newVisible,
-            [wrongType.assetID] = wrongType,
-            [otherLayer.assetID] = otherLayer,
+            [existingListed.AssetID] = existingListed,
+            [newVisible.AssetID] = newVisible,
+            [wrongType.AssetID] = wrongType,
+            [otherLayer.AssetID] = otherLayer,
         };
         var layers = new Dictionary<uint, int>
         {
-            [existingListed.assetID] = 0,
-            [newVisible.assetID] = 0,
-            [wrongType.assetID] = 0,
-            [otherLayer.assetID] = 1,
+            [existingListed.AssetID] = 0,
+            [newVisible.AssetID] = 0,
+            [wrongType.AssetID] = 0,
+            [otherLayer.AssetID] = 1,
         };
 
-        AssetMutationDiff diff = AssetListController.ComputeMutationDiff(
-            addedAssetIds: [existingListed.assetID, newVisible.assetID, newVisible.assetID, wrongType.assetID, otherLayer.assetID, 0xDEADBEEFu],
+        AssetHostMutationDiff diff = AssetHostSearchAndDiffHelper.ComputeHostMutationDiff(
+            addedAssetIds: [existingListed.AssetID, newVisible.AssetID, newVisible.AssetID, wrongType.AssetID, otherLayer.AssetID, 0xDEADBEEFu],
             removedAssetIds: [0x11111111u, 0x22222222u],
-            currentlyListedIds: new HashSet<uint> { existingListed.assetID, 0x11111111u },
+            currentlyListedIds: new HashSet<uint> { existingListed.AssetID, 0x11111111u },
             containsAsset: byId.ContainsKey,
-            getAsset: id => byId[id],
+            getHost: id => byId[id],
             selectedType: AssetType.Trigger,
             autoLayers: false,
             selectedLayerIndex: 0,
             getLayerFromAssetId: id => layers[id]);
 
         Assert.Equal([0x11111111u], diff.RemovedIds.OrderBy(x => x).ToArray());
-        Assert.Single(diff.AssetsToAdd);
-        Assert.Same(newVisible, diff.AssetsToAdd[0]);
+        Assert.Single(diff.HostsToAdd);
+        Assert.Same(newVisible, diff.HostsToAdd[0]);
     }
 
     [Fact]
-    public void ComputeMutationDiff_AndComputeHostMutationDiff_FilterRemovedIdsAgainstCurrentlyListedIds()
+    public void ComputeHostMutationDiff_FiltersRemovedIdsAgainstCurrentlyListedIds()
     {
-        AssetTRIG listedRemoved = CreateTrigger("LISTED_REMOVED");
-        AssetTRIG replacedListed = CreateTrigger("REPLACED_LISTED");
-        AssetTRIG alreadyRemoved = CreateTrigger("ALREADY_REMOVED");
+        AssetHost listedRemoved = CreateTriggerHost("LISTED_REMOVED");
+        AssetHost replacedListed = CreateTriggerHost("REPLACED_LISTED");
+        AssetHost alreadyRemoved = CreateTriggerHost("ALREADY_REMOVED");
 
-        var assetById = new Dictionary<uint, Asset>
-        {
-            [replacedListed.assetID] = replacedListed,
-        };
         var hostById = new Dictionary<uint, AssetHost>
         {
-            [replacedListed.assetID] = AssetHost.FromLegacy(replacedListed, Platform.GameCube, 0),
+            [replacedListed.AssetID] = replacedListed,
         };
         var layers = new Dictionary<uint, int>
         {
-            [listedRemoved.assetID] = 0,
-            [replacedListed.assetID] = 0,
-            [alreadyRemoved.assetID] = 0,
+            [listedRemoved.AssetID] = 0,
+            [replacedListed.AssetID] = 0,
+            [alreadyRemoved.AssetID] = 0,
         };
 
-        var currentlyListed = new HashSet<uint> { listedRemoved.assetID, replacedListed.assetID };
+        var currentlyListed = new HashSet<uint> { listedRemoved.AssetID, replacedListed.AssetID };
 
-        AssetMutationDiff legacyDiff = AssetListController.ComputeMutationDiff(
-            addedAssetIds: [replacedListed.assetID],
-            removedAssetIds: [listedRemoved.assetID, replacedListed.assetID, alreadyRemoved.assetID],
-            currentlyListedIds: currentlyListed,
-            containsAsset: assetById.ContainsKey,
-            getAsset: id => assetById[id],
-            selectedType: null,
-            autoLayers: true,
-            selectedLayerIndex: 0,
-            getLayerFromAssetId: id => layers[id]);
-
-        Assert.Equal(
-            new[] { (uint)listedRemoved.assetID, (uint)replacedListed.assetID }.OrderBy(x => x).ToArray(),
-            legacyDiff.RemovedIds.OrderBy(x => x).ToArray());
-        Assert.DoesNotContain((uint)alreadyRemoved.assetID, legacyDiff.RemovedIds);
-        Assert.Single(legacyDiff.AssetsToAdd);
-        Assert.Same(replacedListed, legacyDiff.AssetsToAdd[0]);
-
-        AssetHostMutationDiff hostDiff = AssetListController.ComputeHostMutationDiff(
-            addedAssetIds: [replacedListed.assetID],
-            removedAssetIds: [listedRemoved.assetID, replacedListed.assetID, alreadyRemoved.assetID],
+        AssetHostMutationDiff hostDiff = AssetHostSearchAndDiffHelper.ComputeHostMutationDiff(
+            addedAssetIds: [replacedListed.AssetID],
+            removedAssetIds: [listedRemoved.AssetID, replacedListed.AssetID, alreadyRemoved.AssetID],
             currentlyListedIds: currentlyListed,
             containsAsset: hostById.ContainsKey,
             getHost: id => hostById[id],
@@ -238,16 +231,16 @@ public class AssetListControllerTests
             getLayerFromAssetId: id => layers[id]);
 
         Assert.Equal(
-            new[] { (uint)listedRemoved.assetID, (uint)replacedListed.assetID }.OrderBy(x => x).ToArray(),
+            new[] { listedRemoved.AssetID, replacedListed.AssetID }.OrderBy(x => x).ToArray(),
             hostDiff.RemovedIds.OrderBy(x => x).ToArray());
-        Assert.DoesNotContain((uint)alreadyRemoved.assetID, hostDiff.RemovedIds);
+        Assert.DoesNotContain(alreadyRemoved.AssetID, hostDiff.RemovedIds);
         Assert.Single(hostDiff.HostsToAdd);
-        Assert.Same(hostById[replacedListed.assetID], hostDiff.HostsToAdd[0]);
+        Assert.Same(replacedListed, hostDiff.HostsToAdd[0]);
 
         // When all removed IDs are already absent from the list, RemovedIds is empty
-        AssetHostMutationDiff alreadyClearedDiff = AssetListController.ComputeHostMutationDiff(
+        AssetHostMutationDiff alreadyClearedDiff = AssetHostSearchAndDiffHelper.ComputeHostMutationDiff(
             addedAssetIds: [],
-            removedAssetIds: [alreadyRemoved.assetID],
+            removedAssetIds: [alreadyRemoved.AssetID],
             currentlyListedIds: new HashSet<uint>(),
             containsAsset: _ => false,
             getHost: _ => null,
@@ -259,22 +252,22 @@ public class AssetListControllerTests
     }
 
     [Fact]
-    public void ResolveSelectionTarget_AndPlanListedSelection_HandleLayerTypeAndMissingRows()
+    public void ResolveHostSelectionTarget_AndPlanListedSelection_HandleLayerTypeAndMissingRows()
     {
-        AssetTRIG trig = CreateTrigger("TRIG_A");
-        AssetMRKR mrkr = CreateMarker("MRKR_B");
-        var byId = new HashSet<uint> { trig.assetID, mrkr.assetID };
-        var layers = new Dictionary<uint, int> { [trig.assetID] = 2, [mrkr.assetID] = 2 };
+        AssetHost trig = CreateTriggerHost("TRIG_A");
+        AssetHost mrkr = CreateMarkerHost("MRKR_B");
+        var byId = new HashSet<uint> { trig.AssetID, mrkr.AssetID };
+        var layers = new Dictionary<uint, int> { [trig.AssetID] = 2, [mrkr.AssetID] = 2 };
 
         // Empty with clearIfEmpty -> ClearSelection
-        AssetSelectionTarget clear = AssetListController.ResolveSelectionTarget(
+        AssetSelectionTarget clear = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [], clearIfEmpty: true, dontChangeType: false, alwaysListAllAssets: false,
             currentSelectedType: null, autoLayers: false, currentLayerIndex: 0,
             byId.Contains, id => layers[id]);
         Assert.Equal(AssetSelectionAction.ClearSelection, clear.Action);
 
         // Same layer and same type -> SelectInCurrentList
-        AssetSelectionTarget inCurrent = AssetListController.ResolveSelectionTarget(
+        AssetSelectionTarget inCurrent = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [trig], clearIfEmpty: true, dontChangeType: false, alwaysListAllAssets: false,
             currentSelectedType: AssetType.Trigger, autoLayers: false, currentLayerIndex: 2,
             byId.Contains, id => layers[id]);
@@ -282,7 +275,7 @@ public class AssetListControllerTests
         Assert.False(inCurrent.LayerChanged);
 
         // Different layer -> ReloadList with LayerChanged
-        AssetSelectionTarget reload = AssetListController.ResolveSelectionTarget(
+        AssetSelectionTarget reload = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [trig], clearIfEmpty: true, dontChangeType: false, alwaysListAllAssets: false,
             currentSelectedType: null, autoLayers: false, currentLayerIndex: 0,
             byId.Contains, id => layers[id]);
@@ -291,19 +284,22 @@ public class AssetListControllerTests
         Assert.Equal(2, reload.TargetLayerIndex);
         Assert.Equal((AssetKind)AssetType.Trigger, reload.TargetType);
 
-        // PlanListedSelection adds missing asset IDs and computes final row indices
-        ListedSelectionPlan plan = AssetListController.PlanListedSelection(
-            wantedAssetIds: [trig.assetID, mrkr.assetID],
-            listedAssetIds: [trig.assetID],
+        // PlanListedSelection<TItem> adds missing asset IDs and computes final row indices
+        var listedRows = new Dictionary<uint, int> { [trig.AssetID] = 0 };
+        ListedSelectionPlan plan = AssetListSelectionAndFilterPlanner.PlanListedSelection(
+            wantedAssetIds: [trig.AssetID, mrkr.AssetID],
+            listedItemsByAssetId: listedRows,
+            getRowIndex: static index => index,
             addMissingAssets: true);
         Assert.True(plan.AllFound);
-        Assert.Equal([(uint)mrkr.assetID], plan.MissingAssetIds);
+        Assert.Equal([mrkr.AssetID], plan.MissingAssetIds);
         Assert.Equal([0, 1], plan.SelectedRowIndices);
 
         // Without addMissingAssets, missing row yields AllFound == false
-        ListedSelectionPlan incomplete = AssetListController.PlanListedSelection(
-            wantedAssetIds: [trig.assetID, mrkr.assetID],
-            listedAssetIds: [trig.assetID],
+        ListedSelectionPlan incomplete = AssetListSelectionAndFilterPlanner.PlanListedSelection(
+            wantedAssetIds: [trig.AssetID, mrkr.AssetID],
+            listedItemsByAssetId: listedRows,
+            getRowIndex: static index => index,
             addMissingAssets: false);
         Assert.False(incomplete.AllFound);
     }
@@ -316,7 +312,7 @@ public class AssetListControllerTests
         AssetKind timer = AssetType.Timer;
 
         // No type set change -> no dropdown rebuild or list rebuild
-        AssetTypeFilterRefreshResult unchanged = AssetListController.ResolveTypeFilterRefresh(
+        AssetTypeFilterRefreshResult unchanged = AssetListSelectionAndFilterPlanner.ResolveTypeFilterRefresh(
             currentSelectedType: trigger,
             expectedTypes: [trigger, marker],
             currentTypes: [marker, trigger]);
@@ -326,7 +322,7 @@ public class AssetListControllerTests
         Assert.False(unchanged.RequiresFullListRebuild);
 
         // Active filter is All (null) and types change -> stay on All without full list rebuild
-        AssetTypeFilterRefreshResult allPreserved = AssetListController.ResolveTypeFilterRefresh(
+        AssetTypeFilterRefreshResult allPreserved = AssetListSelectionAndFilterPlanner.ResolveTypeFilterRefresh(
             currentSelectedType: null,
             expectedTypes: [trigger, marker, timer],
             currentTypes: [trigger, marker]);
@@ -336,7 +332,7 @@ public class AssetListControllerTests
         Assert.False(allPreserved.RequiresFullListRebuild);
 
         // Active filter is specific type and remains present -> keep specific type without full list rebuild
-        AssetTypeFilterRefreshResult specificRetained = AssetListController.ResolveTypeFilterRefresh(
+        AssetTypeFilterRefreshResult specificRetained = AssetListSelectionAndFilterPlanner.ResolveTypeFilterRefresh(
             currentSelectedType: trigger,
             expectedTypes: [trigger, timer],
             currentTypes: [trigger, marker]);
@@ -346,7 +342,7 @@ public class AssetListControllerTests
         Assert.False(specificRetained.RequiresFullListRebuild);
 
         // Active filter is specific type and disappears -> fall back to All and trigger full list rebuild
-        AssetTypeFilterRefreshResult fallbackToAll = AssetListController.ResolveTypeFilterRefresh(
+        AssetTypeFilterRefreshResult fallbackToAll = AssetListSelectionAndFilterPlanner.ResolveTypeFilterRefresh(
             currentSelectedType: marker,
             expectedTypes: [trigger, timer],
             currentTypes: [trigger, marker]);
@@ -356,7 +352,7 @@ public class AssetListControllerTests
         Assert.True(fallbackToAll.RequiresFullListRebuild);
 
         // Active filter is specific type and layer becomes empty -> fall back to All and trigger full list rebuild
-        AssetTypeFilterRefreshResult emptyLayerFallback = AssetListController.ResolveTypeFilterRefresh(
+        AssetTypeFilterRefreshResult emptyLayerFallback = AssetListSelectionAndFilterPlanner.ResolveTypeFilterRefresh(
             currentSelectedType: trigger,
             expectedTypes: [],
             currentTypes: [trigger]);
@@ -367,7 +363,7 @@ public class AssetListControllerTests
     }
 
     [Fact]
-    public void PlanListedSelection_DictionaryOverloads_ResolveOnlyTargetIdsAndSortIndices()
+    public void PlanListedSelection_GenericDictionary_ResolvesOnlyTargetIdsAndSortsIndices()
     {
         var listedRows = new Dictionary<uint, (string Name, int RowIndex)>
         {
@@ -377,7 +373,7 @@ public class AssetListControllerTests
         };
 
         // Out-of-order and duplicate wanted IDs -> sorted unique row indices
-        ListedSelectionPlan found = AssetListController.PlanListedSelection(
+        ListedSelectionPlan found = AssetListSelectionAndFilterPlanner.PlanListedSelection(
             wantedAssetIds: [0x30u, 0x10u, 0x30u],
             listedItemsByAssetId: listedRows,
             getRowIndex: static item => item.RowIndex,
@@ -388,26 +384,29 @@ public class AssetListControllerTests
 
         // Missing IDs appended when addMissingAssets is true
         var indexMap = new Dictionary<uint, int> { [0x10u] = 0, [0x20u] = 1 };
-        ListedSelectionPlan withMissing = AssetListController.PlanListedSelection(
+        ListedSelectionPlan withMissing = AssetListSelectionAndFilterPlanner.PlanListedSelection(
             wantedAssetIds: [0x20u, 0x40u, 0x50u, 0x40u],
-            listedRowIndicesByAssetId: indexMap,
+            listedItemsByAssetId: indexMap,
+            getRowIndex: static index => index,
             addMissingAssets: true);
         Assert.True(withMissing.AllFound);
         Assert.Equal([0x40u, 0x50u], withMissing.MissingAssetIds);
         Assert.Equal([1, 2, 3], withMissing.SelectedRowIndices);
 
         // Missing IDs fail when addMissingAssets is false
-        ListedSelectionPlan incomplete = AssetListController.PlanListedSelection(
+        ListedSelectionPlan incomplete = AssetListSelectionAndFilterPlanner.PlanListedSelection(
             wantedAssetIds: [0x20u, 0x40u],
-            listedRowIndicesByAssetId: indexMap,
+            listedItemsByAssetId: indexMap,
+            getRowIndex: static index => index,
             addMissingAssets: false);
         Assert.False(incomplete.AllFound);
         Assert.Empty(incomplete.MissingAssetIds);
 
         // Empty wanted list yields AllFound == false
-        ListedSelectionPlan empty = AssetListController.PlanListedSelection(
+        ListedSelectionPlan empty = AssetListSelectionAndFilterPlanner.PlanListedSelection(
             wantedAssetIds: [],
-            listedRowIndicesByAssetId: indexMap,
+            listedItemsByAssetId: indexMap,
+            getRowIndex: static index => index,
             addMissingAssets: true);
         Assert.False(empty.AllFound);
         Assert.Empty(empty.SelectedRowIndices);
@@ -428,7 +427,7 @@ public class AssetListControllerTests
 
             // Under tr-TR, CurrentCultureIgnoreCase fails to match ASCII 'i' with ASCII 'I',
             // while OrdinalIgnoreCase matches reliably.
-            AssetHostSearchResult byLowerI = AssetListController.FilterHosts(
+            AssetHostSearchResult byLowerI = AssetHostSearchAndDiffHelper.FilterHosts(
                 "item_trigger",
                 all,
                 byId.ContainsKey,
@@ -437,7 +436,7 @@ public class AssetListControllerTests
             Assert.Single(byLowerI.Hosts);
             Assert.Same(triggerHost, byLowerI.Hosts[0]);
 
-            AssetHostSearchResult byTypeLowerI = AssetListController.FilterHosts(
+            AssetHostSearchResult byTypeLowerI = AssetHostSearchAndDiffHelper.FilterHosts(
                 "TRIGGER",
                 all,
                 byId.ContainsKey,
@@ -464,10 +463,10 @@ public class AssetListControllerTests
             [mrkr.AssetID] = 1,
         };
 
-        Assert.True(AssetListController.MatchesListedAssetIds([mrkr, trig], listed));
-        Assert.False(AssetListController.MatchesListedAssetIds([trig], listed));
-        Assert.False(AssetListController.MatchesListedAssetIds([trig, trig], listed));
-        Assert.True(AssetListController.MatchesListedAssetIds([], new Dictionary<uint, int>()));
+        Assert.True(AssetListSelectionAndFilterPlanner.MatchesListedAssetIds([mrkr, trig], listed));
+        Assert.False(AssetListSelectionAndFilterPlanner.MatchesListedAssetIds([trig], listed));
+        Assert.False(AssetListSelectionAndFilterPlanner.MatchesListedAssetIds([trig, trig], listed));
+        Assert.True(AssetListSelectionAndFilterPlanner.MatchesListedAssetIds([], new Dictionary<uint, int>()));
     }
 
     [Fact]
@@ -588,7 +587,7 @@ public class AssetListControllerTests
         var currentlyListed = new HashSet<uint> { listedMatch.AssetID, removedListed.AssetID };
 
         // Name search in AutoLayers mode: includes matching addition, blocks unrelated addition, removes listed deletion
-        AssetHostMutationDiff nameDiff = AssetListController.ComputeHostMutationDiff(
+        AssetHostMutationDiff nameDiff = AssetHostSearchAndDiffHelper.ComputeHostMutationDiff(
             addedAssetIds: [listedMatch.AssetID, addedNameMatch.AssetID, addedNonMatch.AssetID],
             removedAssetIds: [removedListed.AssetID, removedUnlisted.AssetID],
             currentlyListedIds: currentlyListed,
@@ -607,7 +606,7 @@ public class AssetListControllerTests
         Assert.Same(addedNameMatch, nameDiff.HostsToAdd[0]);
 
         // Type display name search matches Trigger host only
-        AssetHostMutationDiff typeDiff = AssetListController.ComputeHostMutationDiff(
+        AssetHostMutationDiff typeDiff = AssetHostSearchAndDiffHelper.ComputeHostMutationDiff(
             addedAssetIds: [addedNameMatch.AssetID, addedNonMatch.AssetID],
             removedAssetIds: [],
             currentlyListedIds: new HashSet<uint>(),
@@ -626,7 +625,7 @@ public class AssetListControllerTests
 
         // Hex asset ID search matches exact host by ID
         string hexId = $"0x{addedNonMatch.AssetID:X8}";
-        AssetHostMutationDiff idDiff = AssetListController.ComputeHostMutationDiff(
+        AssetHostMutationDiff idDiff = AssetHostSearchAndDiffHelper.ComputeHostMutationDiff(
             addedAssetIds: [addedNameMatch.AssetID, addedNonMatch.AssetID],
             removedAssetIds: [],
             currentlyListedIds: new HashSet<uint>(),
@@ -670,7 +669,7 @@ public class AssetListControllerTests
         var currentlyListed = new HashSet<uint> { removedListed.AssetID };
 
         // During manual-layer search, selectedLayerIndex is -1; matching additions on any layer must be included
-        AssetHostMutationDiff diff = AssetListController.ComputeHostMutationDiff(
+        AssetHostMutationDiff diff = AssetHostSearchAndDiffHelper.ComputeHostMutationDiff(
             addedAssetIds: [layer0Match.AssetID, layer2Match.AssetID, layer0NonMatch.AssetID],
             removedAssetIds: [removedListed.AssetID],
             currentlyListedIds: currentlyListed,
@@ -691,7 +690,7 @@ public class AssetListControllerTests
         Assert.DoesNotContain(layer0NonMatch, diff.HostsToAdd);
 
         // When search is inactive and selectedLayerIndex is -1, manual-layer mode hides all additions as before
-        AssetHostMutationDiff inactiveSearchDiff = AssetListController.ComputeHostMutationDiff(
+        AssetHostMutationDiff inactiveSearchDiff = AssetHostSearchAndDiffHelper.ComputeHostMutationDiff(
             addedAssetIds: [layer0Match.AssetID, layer2Match.AssetID],
             removedAssetIds: [],
             currentlyListedIds: new HashSet<uint>(),
@@ -725,7 +724,7 @@ public class AssetListControllerTests
         var listedSearchIds = new HashSet<uint> { trigLayer0.AssetID, mrkrLayer2.AssetID };
 
         // Manual-layer search (currentLayerIndex == -1): all requested hosts already listed -> SelectInCurrentList & preserve search
-        AssetSelectionTarget manualInList = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget manualInList = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [trigLayer0, mrkrLayer2],
             clearIfEmpty: true,
             dontChangeType: false,
@@ -743,7 +742,7 @@ public class AssetListControllerTests
         Assert.False(manualInList.LayerChanged);
 
         // Auto-layer search: listed host -> SelectInCurrentList & preserve search regardless of type/AlwaysListAllAssets
-        AssetSelectionTarget autoInList = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget autoInList = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [trigLayer0],
             clearIfEmpty: true,
             dontChangeType: false,
@@ -761,7 +760,7 @@ public class AssetListControllerTests
         Assert.False(autoInList.LayerChanged);
 
         // Manual-layer search: off-list host -> ReloadList, ExitSearch, LayerChanged to host's layer, TargetType set to host kind
-        AssetSelectionTarget manualOffList = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget manualOffList = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [offListTrigLayer1],
             clearIfEmpty: true,
             dontChangeType: false,
@@ -781,7 +780,7 @@ public class AssetListControllerTests
         Assert.Equal((AssetKind)AssetType.Trigger, manualOffList.TargetType);
 
         // Partial overlap (one listed, one off-list) -> ReloadList & ExitSearch, mixed types -> TargetType null
-        AssetSelectionTarget partialOffList = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget partialOffList = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [mrkrLayer2, offListTrigLayer1],
             clearIfEmpty: true,
             dontChangeType: false,
@@ -801,7 +800,7 @@ public class AssetListControllerTests
         Assert.Null(partialOffList.TargetType);
 
         // Auto-layer search with AlwaysListAllAssets: off-list host still forces ReloadList & ExitSearch (not SelectInCurrentList)
-        AssetSelectionTarget autoOffListAllAssets = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget autoOffListAllAssets = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [offListTrigLayer1],
             clearIfEmpty: true,
             dontChangeType: false,
@@ -821,7 +820,7 @@ public class AssetListControllerTests
         Assert.Null(autoOffListAllAssets.TargetType);
 
         // Auto-layer search with dontChangeType: off-list host forces ReloadList & ExitSearch while preserving currentSelectedType
-        AssetSelectionTarget autoOffListDontChangeType = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget autoOffListDontChangeType = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [offListTrigLayer1],
             clearIfEmpty: true,
             dontChangeType: true,
@@ -839,7 +838,7 @@ public class AssetListControllerTests
         Assert.Equal((AssetKind)AssetType.Marker, autoOffListDontChangeType.TargetType);
 
         // Empty selection during active search preserves search state
-        AssetSelectionTarget clearDuringSearch = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget clearDuringSearch = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [],
             clearIfEmpty: true,
             dontChangeType: false,
@@ -855,7 +854,7 @@ public class AssetListControllerTests
         Assert.True(clearDuringSearch.PreserveSearchState);
         Assert.False(clearDuringSearch.ExitSearch);
 
-        AssetSelectionTarget noOpDuringSearch = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget noOpDuringSearch = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [],
             clearIfEmpty: false,
             dontChangeType: false,
@@ -1008,7 +1007,7 @@ public class AssetListControllerTests
         }
 
         // Foreign host with clearIfEmpty: false returns NoOp and never calls getLayerFromAssetId.
-        AssetSelectionTarget foreignNoOp = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget foreignNoOp = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [foreignHost],
             clearIfEmpty: false,
             dontChangeType: false,
@@ -1029,7 +1028,7 @@ public class AssetListControllerTests
         Assert.Equal(0, getLayerCalls);
 
         // Foreign host with clearIfEmpty: true returns ClearSelection and never calls getLayerFromAssetId.
-        AssetSelectionTarget foreignClear = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget foreignClear = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [foreignHost],
             clearIfEmpty: true,
             dontChangeType: false,
@@ -1045,7 +1044,7 @@ public class AssetListControllerTests
         Assert.Equal(0, getLayerCalls);
 
         // Existing Func<uint, bool> overload delegates and also rejects foreign hosts when clearIfEmpty is false.
-        AssetSelectionTarget idOverloadForeignNoOp = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget idOverloadForeignNoOp = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [foreignHost],
             clearIfEmpty: false,
             dontChangeType: false,
@@ -1063,7 +1062,7 @@ public class AssetListControllerTests
         Assert.Equal(0, getLayerCalls);
 
         // Colliding AssetID host instance is rejected even when ID is currently listed during active search.
-        AssetSelectionTarget collidingNoOp = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget collidingNoOp = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [collidingForeignHost],
             clearIfEmpty: false,
             dontChangeType: false,
@@ -1080,7 +1079,7 @@ public class AssetListControllerTests
         Assert.False(collidingNoOp.ExitSearch);
         Assert.Equal(0, getLayerCalls);
 
-        AssetSelectionTarget collidingClear = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget collidingClear = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [collidingForeignHost],
             clearIfEmpty: true,
             dontChangeType: false,
@@ -1098,7 +1097,7 @@ public class AssetListControllerTests
         Assert.Equal(0, getLayerCalls);
 
         // Mixed local + foreign hosts are rejected even when clearIfEmpty is false.
-        AssetSelectionTarget mixedNoOp = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget mixedNoOp = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [localHost, collidingForeignHost],
             clearIfEmpty: false,
             dontChangeType: false,
@@ -1116,7 +1115,7 @@ public class AssetListControllerTests
         Assert.Equal(0, getLayerCalls);
 
         // Null entries are rejected cleanly with search-state preservation and without calling getLayerFromAssetId.
-        AssetSelectionTarget nullEntryNoOp = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget nullEntryNoOp = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [localHost, null],
             clearIfEmpty: false,
             dontChangeType: false,
@@ -1133,7 +1132,7 @@ public class AssetListControllerTests
         Assert.False(nullEntryNoOp.ExitSearch);
         Assert.Equal(0, getLayerCalls);
 
-        AssetSelectionTarget nullEntryClear = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget nullEntryClear = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [null],
             clearIfEmpty: true,
             dontChangeType: false,
@@ -1151,7 +1150,7 @@ public class AssetListControllerTests
         Assert.Equal(0, getLayerCalls);
 
         // Owned host listed during active search still selects in current list and preserves search state.
-        AssetSelectionTarget ownedListed = AssetListController.ResolveHostSelectionTarget(
+        AssetSelectionTarget ownedListed = AssetListSelectionAndFilterPlanner.ResolveHostSelectionTarget(
             [localHost],
             clearIfEmpty: false,
             dontChangeType: false,

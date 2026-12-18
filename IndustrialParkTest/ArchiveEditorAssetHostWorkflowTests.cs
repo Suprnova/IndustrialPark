@@ -232,7 +232,7 @@ public sealed class ArchiveEditorAssetHostWorkflowTests
         legacyCounter.SetGame(GameVersion.BFBB);
         var legacyHost = AssetHost.FromLegacy(legacyCounter, Platform.GameCube);
         var (legacyInfo, legacyLinks) = ArchiveEditor.FormatHostListInfo(legacyHost);
-        Assert.Equal(AssetListController.TruncateInfo(legacyCounter.AssetInfo), legacyInfo);
+        Assert.Equal(AssetListSortHelper.TruncateInfo(legacyCounter.AssetInfo), legacyInfo);
         Assert.Equal(legacyCounter.AssetInfoLinks, legacyLinks);
     }
 
