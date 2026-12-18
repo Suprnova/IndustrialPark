@@ -14,6 +14,9 @@ public partial class ArchiveEditor
 
     private void autoLayersToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (archive == null)
+            return;
+
         using (BeginTransactionScope())
         {
             archive.Transformer.SetAutoLayers(!autoLayersToolStripMenuItem.Checked);
@@ -26,7 +29,7 @@ public partial class ArchiveEditor
 
     private void BuildLayersClick(bool legacy)
     {
-        if (archive.AutoLayers)
+        if (archive == null || archive.AutoLayers)
             return;
 
         bool built;
@@ -45,7 +48,7 @@ public partial class ArchiveEditor
 
     private void renameLayerToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (SelectedLayerIndex == -1)
+        if (archive == null || SelectedLayerIndex == -1)
             return;
 
         var index = SelectedLayerIndex;
@@ -62,6 +65,9 @@ public partial class ArchiveEditor
 
     private void legacySaveToolStripMenuItem_Click(object sender, EventArgs e)
     {
+        if (archive == null)
+            return;
+
         bool isLegacy = ((ToolStripMenuItem)sender).Checked;
         archive.LegacySave = isLegacy;
 
@@ -77,7 +83,7 @@ public partial class ArchiveEditor
 
     private void comboBoxLayers_SelectedIndexChanged(object sender, EventArgs e)
     {
-        if (programIsChangingStuff || archive.AutoLayers)
+        if (programIsChangingStuff || archive == null || archive.AutoLayers)
             return;
 
         findAssetDebounceTimer.Stop();
@@ -116,7 +122,7 @@ public partial class ArchiveEditor
 
     private void comboBoxLayerTypes_SelectedIndexChanged(object sender, EventArgs e)
     {
-        if (programIsChangingStuff || SelectedLayerIndex == -1)
+        if (programIsChangingStuff || archive == null || SelectedLayerIndex == -1)
             return;
 
         using (BeginTransactionScope())
@@ -128,6 +134,9 @@ public partial class ArchiveEditor
 
     private void buttonAddLayer_Click(object sender, EventArgs e)
     {
+        if (archive == null)
+            return;
+
         try
         {
             int index;
@@ -146,7 +155,7 @@ public partial class ArchiveEditor
 
     private void buttonRemoveLayer_Click(object sender, EventArgs e)
     {
-        if (SelectedLayerIndex < 0 || SelectedLayerIndex >= archive.LayerCount)
+        if (archive == null || SelectedLayerIndex < 0 || SelectedLayerIndex >= archive.LayerCount)
             return;
 
         int cnt = archive.GetLayerAssetIDs(SelectedLayerIndex).Count();
@@ -178,6 +187,9 @@ public partial class ArchiveEditor
 
     private void buttonArrowUp_Click(object sender, EventArgs e)
     {
+        if (archive == null)
+            return;
+
         using (BeginTransactionScope())
         {
             var selected = SelectedLayerIndex;
@@ -188,6 +200,9 @@ public partial class ArchiveEditor
 
     private void buttonArrowDown_Click(object sender, EventArgs e)
     {
+        if (archive == null)
+            return;
+
         using (BeginTransactionScope())
         {
             var selected = SelectedLayerIndex;
@@ -198,7 +213,7 @@ public partial class ArchiveEditor
 
     private void comboBoxAssetTypes_SelectedIndexChanged(object sender, EventArgs e)
     {
-        if (!programIsChangingStuff && comboBoxAssetTypes.SelectedIndex != -1)
+        if (!programIsChangingStuff && archive != null && comboBoxAssetTypes.SelectedIndex != -1)
             PopulateAssetList(((AssetTypeContainer)comboBoxAssetTypes.SelectedItem).assetType);
     }
 
