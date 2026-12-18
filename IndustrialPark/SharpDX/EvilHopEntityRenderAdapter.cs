@@ -93,8 +93,12 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
     protected virtual void CreateBoundingBox(SharpRenderer renderer)
     {
         uint modelId = ResolveRenderModelId(renderer);
-        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, modelId, world);
-        localBoundingBox = EntityRenderAdapterHelpers.CreateEntityLocalBoundingBox(renderer, modelId);
+        EntityRenderAdapterHelpers.CreateEntityBoundingBoxes(
+            renderer,
+            modelId,
+            world,
+            out boundingBox,
+            out localBoundingBox);
     }
 
     protected BoundingBox GetPickingBoundingBox(in Matrix pickWorld)

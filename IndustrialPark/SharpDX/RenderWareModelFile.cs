@@ -18,12 +18,56 @@ public partial class RenderWareModelFile : IDisposable
 
     public List<SharpMesh> meshList;
     public List<AtomicBounds> atomicBounds;
+
+    private BoundingBox _cachedLocalBounds;
+    private bool _cachedHasGeometry;
+    private bool _localBoundsValid;
+    private int _cachedVertexCount;
+    private BoundingBox _atomicUnionBounds;
+    private bool _hasAtomicUnionBounds;
+    private int _atomicUnionVertexCount;
+    private bool _atomicUnionIncomplete;
+
+    internal int LocalBoundsComputeCount { get; private set; }
+
+    private void InvalidateLocalBoundsCache()
+    {
+        _cachedLocalBounds = default;
+        _cachedHasGeometry = false;
+        _localBoundsValid = false;
+        _cachedVertexCount = 0;
+        _atomicUnionBounds = default;
+        _hasAtomicUnionBounds = false;
+        _atomicUnionVertexCount = 0;
+        _atomicUnionIncomplete = false;
+    }
+
     internal void AddToMeshList(SharpMesh mesh, AtomicBounds bounds = default)
     {
         meshList.Add(mesh);
         atomicBounds.Add(bounds);
         if (mesh != null)
             meshRegistry?.Add(mesh);
+
+        if (bounds.HasGeometry)
+        {
+            if (_hasAtomicUnionBounds)
+            {
+                _atomicUnionBounds = BoundingBox.Merge(_atomicUnionBounds, bounds.BoundingBox);
+            }
+            else if (_localBoundsValid && _cachedVertexCount > 0)
+            {
+                _atomicUnionIncomplete = true;
+            }
+            else
+            {
+                _atomicUnionBounds = bounds.BoundingBox;
+                _hasAtomicUnionBounds = true;
+            }
+
+            _atomicUnionVertexCount = vertexListG?.Count ?? 0;
+            _localBoundsValid = false;
+        }
     }
 
     public static AtomicBounds ComputeAtomicBounds(
@@ -37,7 +81,39 @@ public partial class RenderWareModelFile : IDisposable
         return new AtomicBounds(box, triangleStart, triangleCount, hasGeometry);
     }
 
-    public BoundingBox ComputeBoundingBox() => BoundingBoxMath.ComputeBoundingBox(vertexListG);
+    public BoundingBox ComputeBoundingBox()
+    {
+        TryComputeBoundingBox(out BoundingBox box);
+        return box;
+    }
+
+    internal bool TryComputeBoundingBox(out BoundingBox localBox)
+    {
+        int currentVertexCount = vertexListG?.Count ?? 0;
+        if (_localBoundsValid && _cachedVertexCount == currentVertexCount)
+        {
+            localBox = _cachedLocalBounds;
+            return _cachedHasGeometry;
+        }
+
+        LocalBoundsComputeCount++;
+
+        if (_hasAtomicUnionBounds && !_atomicUnionIncomplete && _atomicUnionVertexCount == currentVertexCount)
+        {
+            _cachedLocalBounds = _atomicUnionBounds;
+            _cachedHasGeometry = true;
+        }
+        else
+        {
+            _cachedLocalBounds = BoundingBoxMath.ComputeBoundingBox(vertexListG, 0, currentVertexCount, out bool hasGeometry);
+            _cachedHasGeometry = hasGeometry;
+        }
+
+        _cachedVertexCount = currentVertexCount;
+        _localBoundsValid = true;
+        localBox = _cachedLocalBounds;
+        return _cachedHasGeometry;
+    }
 
     public uint vertexAmount;
     public uint triangleAmount;
@@ -149,7 +225,10 @@ public partial class RenderWareModelFile : IDisposable
     public void Dispose()
     {
         if (meshList == null)
+        {
+            InvalidateLocalBoundsCache();
             return;
+        }
 
         foreach (SharpMesh m in meshList)
         {
@@ -161,6 +240,7 @@ public partial class RenderWareModelFile : IDisposable
         }
         meshList.Clear();
         atomicBounds?.Clear();
+        InvalidateLocalBoundsCache();
     }
 
     public static Vector4 ApplyMaterialTint(Vector4 diffuseColor, Vector4 tintColor) =>

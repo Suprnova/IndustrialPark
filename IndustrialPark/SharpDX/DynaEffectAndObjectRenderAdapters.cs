@@ -83,8 +83,12 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
             MathUtil.DegreesToRadians(ring.Roll),
             new Vector3(ring.PositionX, ring.PositionY, ring.PositionZ));
 
-        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, ringModelAssetId, world);
-        localBoundingBox = EntityRenderAdapterHelpers.CreateEntityLocalBoundingBox(renderer, ringModelAssetId);
+        EntityRenderAdapterHelpers.CreateEntityBoundingBoxes(
+            renderer,
+            ringModelAssetId,
+            world,
+            out boundingBox,
+            out localBoundingBox);
         ResetMovementPreview();
     }
 
@@ -200,15 +204,14 @@ public sealed class DynaInPickupRenderAdapter : RenderableDynaRenderAdapter
         bool hasBounds = false;
         BoundingBox merged = new BoundingBox();
 
-        if (primaryModel?.vertexListG is { Count: > 0 } primaryVertices)
+        if (primaryModel != null && EntityRenderAdapterHelpers.TryTransformModelBoundingBox(primaryModel, in world, out BoundingBox primaryBox))
         {
-            merged = RenderGeometryMath.CreateBoundingBox(primaryVertices, world, 1f);
+            merged = primaryBox;
             hasBounds = true;
         }
 
-        if (pulseModel?.vertexListG is { Count: > 0 } pulseVertices)
+        if (pulseModel != null && EntityRenderAdapterHelpers.TryTransformModelBoundingBox(pulseModel, in world, out BoundingBox pulseBox))
         {
-            BoundingBox pulseBox = RenderGeometryMath.CreateBoundingBox(pulseVertices, world, 1f);
             merged = hasBounds ? BoundingBox.Merge(merged, pulseBox) : pulseBox;
         }
 
