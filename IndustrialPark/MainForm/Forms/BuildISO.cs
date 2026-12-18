@@ -1,3 +1,4 @@
+using IndustrialPark.Async;
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -8,7 +9,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using Ps2IsoTools.UDF;
 
 namespace IndustrialPark
 {
@@ -18,8 +18,9 @@ namespace IndustrialPark
         public static string[] recentGameDirPaths;
         private FileSystemWatcher fileSystemWatcher;
         private readonly System.Windows.Forms.Timer statusClearTimer;
-        private readonly System.Windows.Forms.Timer fsWatcherDebounceTimer;
-        private FileSystemRefreshKind pendingFsRefresh = FileSystemRefreshKind.None;
+        private readonly FileSystemEventDebouncer fsWatcherDebouncer;
+        private readonly FileExtensionIconCache extensionIconCache = new();
+        private readonly BuildIsoCoordinator buildCoordinator;
         private HashSet<string> lastCheckedNodes = new(StringComparer.OrdinalIgnoreCase);
         private Dictionary<string, long> cachedFileLengths = new(StringComparer.OrdinalIgnoreCase);
         private DirectoryInfo currentDirectory;
@@ -27,7 +28,7 @@ namespace IndustrialPark
         private int treeScanRequestVersion;
         private CancellationTokenSource sizeRefreshCts;
         private int sizeRefreshRequestVersion;
-        private bool isBuildingIso;
+        private bool closeAfterBuildCompletes;
 
         public BuildISO()
         {
@@ -41,16 +42,34 @@ namespace IndustrialPark
                     toolStripStatusLabel1.Text = "";
             };
 
-            fsWatcherDebounceTimer = new System.Windows.Forms.Timer(components) { Interval = 150 };
-            fsWatcherDebounceTimer.Tick += FsWatcherDebounceTimer_Tick;
+            fsWatcherDebouncer = new FileSystemEventDebouncer(
+                TimeSpan.FromMilliseconds(150),
+                OnFileSystemRefreshDebounced);
+
+            var progressCoordinator = new AsyncProgressCoordinator(
+                host: new WinFormsProgressHost(this, SetBuildControlsEnabled),
+                dialogFactory: new WinFormsProgressDialogFactory(this));
+            buildCoordinator = new BuildIsoCoordinator(progressCoordinator, ownsProgressCoordinator: true);
 
             pcsx2PathTextBox.Text = PCSX2Path;
             if (recentGameDirPaths != null)
                 gameDirBox.Items.AddRange(recentGameDirPaths);
         }
 
-        private string GetAbsoluteFilePathFromNode(TreeNode node) =>
-            BuildISOHelper.ResolveNodeAbsolutePath(currentDirectory?.FullName ?? gameDirBox.Text, node);
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (buildCoordinator.IsBuilding)
+            {
+                e.Cancel = true;
+                closeAfterBuildCompletes = true;
+                statusClearTimer.Stop();
+                toolStripStatusLabel1.Text = "Cancelling ISO build...";
+                buildCoordinator.RequestCancel();
+                return;
+            }
+
+            base.OnFormClosing(e);
+        }
 
         private void button1_Click(object sender, EventArgs e)
         {
@@ -78,8 +97,7 @@ namespace IndustrialPark
 
         private void DisposeFileSystemWatcher()
         {
-            pendingFsRefresh = FileSystemRefreshKind.None;
-            fsWatcherDebounceTimer?.Stop();
+            fsWatcherDebouncer?.CancelPending();
 
             if (fileSystemWatcher == null)
                 return;
@@ -118,6 +136,8 @@ namespace IndustrialPark
         {
             CancelAndDisposeCts(ref treeScanCts);
             CancelAndDisposeCts(ref sizeRefreshCts);
+            fsWatcherDebouncer?.Dispose();
+            buildCoordinator?.Dispose();
         }
 
         private static void CancelAndDisposeCts(ref CancellationTokenSource cts)
@@ -250,24 +270,12 @@ namespace IndustrialPark
                     Tag = file.RelativeKey,
                     Checked = lastCheckedNodes.Contains(file.RelativeKey) || lastCheckedNodes.Count == 0
                 };
-                if (!imageList1.Images.ContainsKey(file.Extension))
-                {
-                    try
-                    {
-                        using Icon icon = Icon.ExtractAssociatedIcon(file.FullPath);
-                        if (icon != null)
-                            imageList1.Images.Add(file.Extension, icon);
-                    }
-                    catch (IOException)
-                    {
-                    }
-                    catch (UnauthorizedAccessException)
-                    {
-                    }
-                    catch (ArgumentException)
-                    {
-                    }
-                }
+                extensionIconCache.TryEnsureIcon(
+                    file.Extension,
+                    file.FullPath,
+                    imageList1.Images.ContainsKey,
+                    Icon.ExtractAssociatedIcon,
+                    (ext, icon) => imageList1.Images.Add(ext, icon));
                 fileNode.ImageKey = file.Extension;
                 fileNode.SelectedImageKey = file.Extension;
                 directoryNode.Nodes.Add(fileNode);
@@ -277,11 +285,20 @@ namespace IndustrialPark
 
         private void treeView1_AfterCheck(object sender, TreeViewEventArgs e)
         {
-            if (e.Action == TreeViewAction.Unknown)
+            if (e.Action == TreeViewAction.Unknown || e.Node == null)
                 return;
 
-            CheckAllChildNodes(e.Node);
-            CheckAllParentNodes(e.Node);
+            treeView1.BeginUpdate();
+            try
+            {
+                CheckAllChildNodes(e.Node);
+                CheckAllParentNodes(e.Node);
+            }
+            finally
+            {
+                treeView1.EndUpdate();
+            }
+
             CalculateTotalISOSize();
         }
 
@@ -430,79 +447,83 @@ namespace IndustrialPark
 
         private async Task<bool> BuildPS2ISOAsync(string outputDir)
         {
-            if (isBuildingIso)
+            if (buildCoordinator.IsBuilding)
                 return false;
 
             string outputPath = outputDir;
-            string gameDir = gameDirBox.Text;
+            string rootDirectory = currentDirectory?.FullName ?? gameDirBox.Text;
 
-            if (string.IsNullOrEmpty(outputPath) || !Directory.Exists(Path.GetDirectoryName(outputPath)) || string.IsNullOrEmpty(gameDir) || !Directory.Exists(gameDir))
+            if (string.IsNullOrEmpty(outputPath) || !Directory.Exists(Path.GetDirectoryName(outputPath)) || string.IsNullOrEmpty(rootDirectory) || !Directory.Exists(rootDirectory))
             {
                 MessageBox.Show($"\"{label4.Text}\" and/or \"{label3.Text}\" not specified or not a valid directory path", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return false;
             }
 
-            var entries = new List<(string FullPath, string RelativePath)>();
-            foreach (TreeNode node in GetCheckedNodes(treeView1.Nodes))
-            {
-                if (node.Parent == null)
-                    continue;
+            BuildIsoRequest request = BuildIsoCoordinator.PrepareRequest(
+                rootDirectory,
+                outputPath,
+                GetCheckedNodes(treeView1.Nodes));
 
-                string fullpath = GetAbsoluteFilePathFromNode(node);
-                string relativePath = Path.GetRelativePath(gameDir, fullpath);
-                entries.Add((fullpath, relativePath));
-            }
-            string volumeIdentifier = new DirectoryInfo(gameDir).Name;
-
-            isBuildingIso = true;
             statusClearTimer.Stop();
-            SetBuildControlsEnabled(false);
             toolStripStatusLabel1.Text = "Build in progress...";
             statusStrip1.Update();
 
             try
             {
-                await Task.Run(() =>
-                {
-                    UdfBuilder builder = new UdfBuilder
+                BuildIsoResult result = await buildCoordinator.BuildAsync(
+                    request,
+                    onProgress: report =>
                     {
-                        VolumeIdentifier = volumeIdentifier
-                    };
-
-                    foreach (var (fullpath, relativePath) in entries)
-                    {
-                        FileAttributes attr = File.GetAttributes(fullpath);
-                        if ((attr & FileAttributes.Directory) != 0)
-                            builder.AddDirectory(relativePath);
-                        else
-                            builder.AddFile(relativePath, fullpath);
-                    }
-
-                    builder.Build(outputPath);
-                });
+                        if (!IsDisposed && !Disposing && !string.IsNullOrEmpty(report.Status))
+                            toolStripStatusLabel1.Text = report.Status;
+                    });
 
                 if (IsDisposed || Disposing)
                     return false;
 
-                toolStripStatusLabel1.Text = "ISO successfully built";
-                statusClearTimer.Stop();
-                statusClearTimer.Start();
-                return true;
-            }
-            catch (Exception e)
-            {
-                if (!IsDisposed && !Disposing)
+                switch (result.Outcome)
                 {
-                    toolStripStatusLabel1.Text = "ISO building failed!";
-                    MessageBox.Show(e.Message, "Exception", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    case BuildIsoOutcome.Succeeded:
+                        toolStripStatusLabel1.Text = "ISO successfully built";
+                        statusClearTimer.Stop();
+                        statusClearTimer.Start();
+                        return !closeAfterBuildCompletes;
+
+                    case BuildIsoOutcome.Canceled:
+                        toolStripStatusLabel1.Text = "ISO build cancelled";
+                        statusClearTimer.Stop();
+                        statusClearTimer.Start();
+                        return false;
+
+                    case BuildIsoOutcome.OutputPathInUse:
+                        toolStripStatusLabel1.Text = "ISO build already in progress for this output path";
+                        MessageBox.Show(
+                            "An ISO build is already in progress for the selected output path.",
+                            "Error",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Error);
+                        return false;
+
+                    case BuildIsoOutcome.Failed:
+                        toolStripStatusLabel1.Text = "ISO building failed!";
+                        MessageBox.Show(
+                            result.Error?.Message ?? "ISO building failed!",
+                            "Exception",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Error);
+                        return false;
+
+                    default:
+                        return false;
                 }
-                return false;
             }
             finally
             {
-                isBuildingIso = false;
-                if (!IsDisposed && !Disposing)
-                    SetBuildControlsEnabled(true);
+                if (closeAfterBuildCompletes && !IsDisposed && !Disposing)
+                {
+                    closeAfterBuildCompletes = false;
+                    Close();
+                }
             }
         }
 
@@ -537,19 +558,19 @@ namespace IndustrialPark
             if (IsDisposed || Disposing || kind == FileSystemRefreshKind.None)
                 return;
 
-            if (kind > pendingFsRefresh)
-                pendingFsRefresh = kind;
-
-            fsWatcherDebounceTimer.Stop();
-            fsWatcherDebounceTimer.Start();
+            fsWatcherDebouncer.Schedule(kind);
         }
 
-        private void FsWatcherDebounceTimer_Tick(object sender, EventArgs e)
+        private void OnFileSystemRefreshDebounced(FileSystemRefreshKind refreshKind)
         {
-            fsWatcherDebounceTimer.Stop();
-            FileSystemRefreshKind refreshKind = pendingFsRefresh;
-            pendingFsRefresh = FileSystemRefreshKind.None;
+            if (refreshKind == FileSystemRefreshKind.None)
+                return;
 
+            UiThreadMarshaler.PostDeferred(this, () => ApplyFileSystemRefresh(refreshKind));
+        }
+
+        private void ApplyFileSystemRefresh(FileSystemRefreshKind refreshKind)
+        {
             if (IsDisposed || Disposing || refreshKind == FileSystemRefreshKind.None)
                 return;
 
@@ -601,10 +622,28 @@ namespace IndustrialPark
             ScheduleFileSystemRefresh(FileSystemRefreshKind.FullRebuild);
         }
 
-        private void OnFileSystemError(object sender, ErrorEventArgs e)
+        internal void OnFileSystemError(object sender, ErrorEventArgs e)
         {
-            MessageBox.Show($"Failed to watch for filesystem changes ({e.GetException()})\n.FileSystemWatcher is now disabled", "FileSystemWatcher Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            fileSystemWatcher.EnableRaisingEvents = false;
+            if (IsDisposed || Disposing)
+                return;
+
+            FileSystemWatcher watcher = fileSystemWatcher;
+            if (watcher == null)
+                return;
+
+            try
+            {
+                watcher.EnableRaisingEvents = false;
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+
+            if (IsDisposed || Disposing)
+                return;
+
+            MessageBox.Show($"Failed to watch for filesystem changes ({e?.GetException()})\n.FileSystemWatcher is now disabled", "FileSystemWatcher Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
