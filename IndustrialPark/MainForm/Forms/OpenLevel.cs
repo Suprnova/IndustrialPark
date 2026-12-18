@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace IndustrialPark
@@ -57,50 +58,77 @@ namespace IndustrialPark
             foreach (var item in lvwLocalization.CheckedItems)
                 toOpen.Add((((ListViewItem)item).Text, "Localization file", false));
 
+            var mainForm = Program.MainForm;
+            if (mainForm == null || mainForm.IsDisposed || mainForm.Disposing)
+                return;
+
+            CancellationToken shutdownToken = mainForm.GetShutdownToken();
+            var renderer = Program.Renderer;
             bool importSuccessful = true;
-            var pauseScope = Program.Renderer.Assets.BeginPauseMatrixRecalculation();
+            var pauseScope = renderer != null && !renderer.IsDisposed
+                ? renderer.Assets.BeginPauseMatrixRecalculation()
+                : null;
             Enabled = false;
             try
             {
                 foreach (var entry in toOpen)
                 {
-                    if (IsDisposed)
+                    if (IsDisposed || Disposing || mainForm.IsDisposed || mainForm.Disposing || shutdownToken.IsCancellationRequested)
+                    {
+                        importSuccessful = false;
                         return;
+                    }
 
                     try
                     {
-                        await Program.MainForm.AddArchiveEditorAsync(entry.FilePath, recalculateMatrices: false);
+                        await mainForm.AddArchiveEditorAsync(entry.FilePath, recalculateMatrices: false, cancellationToken: shutdownToken);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        importSuccessful = false;
+                        return;
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        importSuccessful = false;
+                        return;
                     }
                     catch (Exception ex)
                     {
-                        MessageBox.Show($"{entry.Label} could not be opened: " + ex.Message, "Open failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
                         importSuccessful = false;
+                        if (!IsDisposed && !Disposing && !mainForm.IsDisposed && !mainForm.Disposing && !shutdownToken.IsCancellationRequested)
+                            MessageBox.Show($"{entry.Label} could not be opened: " + ex.Message, "Open failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     }
 
-                    if (entry.UpdateCloseAll)
+                    if (entry.UpdateCloseAll && !mainForm.IsDisposed && !mainForm.Disposing)
                     {
                         bool hasOpenArchives = Program.ArchiveManager?.ArchiveEditors.Count > 0;
-                        Program.MainForm.SetCloseAllArchivesEnabled(
+                        mainForm.SetCloseAllArchivesEnabled(
                             OpenLevelHelper.ComputeCloseAllArchivesEnabled(importSuccessful, hasOpenArchives));
                     }
                 }
 
-                if (toOpen.All(e => !e.UpdateCloseAll))
+                if (toOpen.All(e => !e.UpdateCloseAll) && !mainForm.IsDisposed && !mainForm.Disposing)
                 {
                     bool hasOpenArchives = Program.ArchiveManager?.ArchiveEditors.Count > 0;
-                    Program.MainForm.SetCloseAllArchivesEnabled(
+                    mainForm.SetCloseAllArchivesEnabled(
                         OpenLevelHelper.ComputeCloseAllArchivesEnabled(importSuccessful, hasOpenArchives));
                 }
             }
             finally
             {
-                pauseScope.Dispose();
-                Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
-                if (!IsDisposed)
+                pauseScope?.Dispose();
+                var currentMainForm = Program.MainForm;
+                var currentRenderer = Program.Renderer;
+                OpenLevelHelper.TryRecalculateMatricesAfterImport(
+                    mainFormIsNullOrDisposed: currentMainForm == null || currentMainForm.IsDisposed || currentMainForm.Disposing,
+                    rendererIsNullOrDisposed: currentRenderer == null || currentRenderer.IsDisposed,
+                    recalculateMatrices: () => currentRenderer.Assets.RecalculateAllMatrices(currentRenderer));
+                if (!IsDisposed && !Disposing)
                     Enabled = true;
             }
 
-            if (importSuccessful && !IsDisposed)
+            if (importSuccessful && !IsDisposed && !Disposing)
             {
                 Close();
             }

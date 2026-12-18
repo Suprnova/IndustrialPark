@@ -19,7 +19,10 @@ public partial class MainForm
 
     private async void saveAllOpenHIPsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        await SaveAllChangesAsync();
+        await lifecycleCoordinator.RunWorkspaceActionAsync(
+            async ct => await SaveAllChangesAsync(ct),
+            isUiDisposed: () => IsDisposed || Disposing,
+            onError: ex => MessageBox.Show($"Error saving archives: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     private async void launchGameToolStripMenuItem_Click(object sender, EventArgs e)
@@ -118,7 +121,7 @@ public partial class MainForm
                 SceneExportService.ExportScene(sceneSnapshot, outputFolder, format, textureExtension, progress, ct)),
             cancellable: true,
             initialProgress: OperationProgress.Indeterminate("Exporting scene..."),
-            cancellationToken: formClosingCts.Token);
+            cancellationToken: GetShutdownToken());
 
         if (!sceneOutcome.Executed || sceneOutcome.Canceled || IsDisposed)
             return;
@@ -147,7 +150,7 @@ public partial class MainForm
                 },
                 cancellable: true,
                 initialProgress: OperationProgress.Indeterminate("Exporting scene textures..."),
-                cancellationToken: formClosingCts.Token);
+                cancellationToken: GetShutdownToken());
 
             if (textureOutcome.Error != null && !IsDisposed)
                 MessageBox.Show($"Error exporting textures: {textureOutcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -170,7 +173,7 @@ public partial class MainForm
         isCheckingForUpdates = true;
         try
         {
-            await AutomaticUpdater.CheckForUpdatesNowAsync(this, formClosingCts.Token);
+            await AutomaticUpdater.CheckForUpdatesNowAsync(this, GetShutdownToken());
         }
         finally
         {
@@ -186,8 +189,8 @@ public partial class MainForm
         isCheckingForUpdates = true;
         try
         {
-            var result = await AutomaticUpdater.CheckForUpdatesOnEditorFilesAsync(true, formClosingCts.Token);
-            if (IsDisposed || Disposing || formClosingCts.IsCancellationRequested)
+            var result = await AutomaticUpdater.CheckForUpdatesOnEditorFilesAsync(true, GetShutdownToken());
+            if (IsDisposed || Disposing || IsShutdownRequested)
                 return;
 
             switch (result)
@@ -217,7 +220,7 @@ public partial class MainForm
             async (p, ct) => await SoundUtility_vgmstream.DownloadVgmstreamAsync(p, ct).ConfigureAwait(false),
             cancellable: true,
             initialProgress: OperationProgress.Indeterminate("Downloading vgmstream..."),
-            cancellationToken: formClosingCts.Token,
+            cancellationToken: GetShutdownToken(),
             onSuccess: () => MessageBox.Show("Downloaded vgmstream successfully.", "vgmstream", MessageBoxButtons.OK, MessageBoxIcon.Information),
             onError: ex => MessageBox.Show($"Failed to download vgmstream:\n{ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
@@ -337,15 +340,15 @@ public partial class MainForm
             }
         });
 
-        Func<GameVersion?> selectGame = () => UiThreadMarshaler.InvokeOrDefault(this, ChooseGame.GetGame, formClosingCts.Token);
-        Func<Platform?> selectPlatform = () => UiThreadMarshaler.InvokeOrDefault(this, ChoosePlatformDialog.GetPlatform, formClosingCts.Token);
+        Func<GameVersion?> selectGame = () => UiThreadMarshaler.InvokeOrDefault(this, ChooseGame.GetGame, GetShutdownToken());
+        Func<Platform?> selectPlatform = () => UiThreadMarshaler.InvokeOrDefault(this, ChoosePlatformDialog.GetPlatform, GetShutdownToken());
 
         try
         {
-            string result = await Task.Run(() => ArchiveSoak.Run(progress, selectedPaths, selectGame, selectPlatform, formClosingCts.Token));
+            string result = await Task.Run(() => ArchiveSoak.Run(progress, selectedPaths, selectGame, selectPlatform, GetShutdownToken()));
             if (!progressBar.IsDisposed)
                 progressBar.Close();
-            if (!IsDisposed && !Disposing && !formClosingCts.IsCancellationRequested)
+            if (!IsDisposed && !Disposing && !IsShutdownRequested)
             {
                 if (soakResultsBox != null && !soakResultsBox.IsDisposed)
                     soakResultsBox.Dispose();
@@ -435,10 +438,10 @@ public partial class MainForm
             // Save asynchronously before launching the game so all files are written first without blocking the UI
             foreach (var ae in ArchiveEditors.ToList())
             {
-                if (IsDisposed || Disposing || formClosingCts.IsCancellationRequested)
+                if (IsDisposed || Disposing || IsShutdownRequested)
                     return;
 
-                if (ae.UnsavedChanges && !await ae.SaveAsync(formClosingCts.Token))
+                if (ae.UnsavedChanges && !await ae.SaveAsync(GetShutdownToken()))
                 {
                     if (!IsDisposed && !Disposing)
                         MessageBox.Show($"{Path.GetFileName(ae.GetCurrentFilePath())} was not saved, so the game was not started.",

@@ -26,8 +26,7 @@ public partial class MainForm : Form, IViewportHost
     private readonly Func<IEnumerable<IArchiveSession>> archiveSessionsProvider;
     private readonly System.Windows.Forms.Timer statusBarTimer;
     private readonly System.Windows.Forms.Timer renderWakeupTimer;
-    private readonly CancellationTokenSource formClosingCts = new();
-    private bool formClosingCtsDisposed;
+    private readonly MainFormAsyncLifecycleCoordinator lifecycleCoordinator = new();
     private readonly ArchiveIoCoordinator ioCoordinator;
     private readonly SettingsAndProjectCoordinator settingsAndProjectCoordinator = new();
     private StatusBarSnapshot? lastStatusBarSnapshot;
@@ -162,6 +161,11 @@ public partial class MainForm : Form, IViewportHost
             _ = CheckForUpdatesOnStartupAsync();
     }
 
+    internal CancellationToken GetShutdownToken() =>
+        lifecycleCoordinator?.GetShutdownToken() ?? new CancellationToken(canceled: true);
+
+    private bool IsShutdownRequested => lifecycleCoordinator?.IsShutdownRequested ?? true;
+
     private async System.Threading.Tasks.Task CheckForUpdatesOnStartupAsync()
     {
         if (isCheckingForUpdates)
@@ -170,8 +174,8 @@ public partial class MainForm : Form, IViewportHost
         isCheckingForUpdates = true;
         try
         {
-            var status = await AutomaticUpdater.CheckForUpdatesAsync(true, formClosingCts.Token);
-            if (IsDisposed || Disposing || formClosingCts.IsCancellationRequested)
+            var status = await AutomaticUpdater.CheckForUpdatesAsync(true, GetShutdownToken());
+            if (IsDisposed || Disposing || IsShutdownRequested)
                 return;
 
             if (status == UpdateStatus.Downloaded)
@@ -185,31 +189,54 @@ public partial class MainForm : Form, IViewportHost
 
     private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
     {
-        if (UnsavedChanges())
-        {
-            DialogResult result = MessageBox.Show(
-                "You appear to have unsaved changes in one of your Archive Editors. Do you wish to save them before closing?",
-                "Warning",
-                MessageBoxButtons.YesNoCancel,
-                MessageBoxIcon.Warning);
+        CloseDecision decision = lifecycleCoordinator.EvaluateFormClosing(
+            isOsShutdown: e.CloseReason == CloseReason.WindowsShutDown,
+            hasUnsavedChanges: UnsavedChanges(),
+            promptUser: () =>
+            {
+                DialogResult result = MessageBox.Show(
+                    "You appear to have unsaved changes in one of your Archive Editors. Do you wish to save them before closing?",
+                    "Warning",
+                    MessageBoxButtons.YesNoCancel,
+                    MessageBoxIcon.Warning);
 
-            if (result == DialogResult.Yes && !SaveAllChanges())
-            {
-                e.Cancel = true;
-                return;
-            }
-            else if (result == DialogResult.Cancel)
-            {
-                e.Cancel = true;
-                return;
-            }
+                return result switch
+                {
+                    DialogResult.Yes => UnsavedChangesPromptChoice.SaveAndClose,
+                    DialogResult.No => UnsavedChangesPromptChoice.CloseWithoutSaving,
+                    _ => UnsavedChangesPromptChoice.CancelClose
+                };
+            });
+
+        if (decision == CloseDecision.CancelClose || decision == CloseDecision.CancelAndWaitForPendingSave)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        if (decision == CloseDecision.CancelAndRunDeferredSave)
+        {
+            e.Cancel = true;
+            _ = lifecycleCoordinator.CompleteDeferredCloseSaveAsync(
+                ct => SaveAllChangesAsync(ct),
+                invokeClose: () =>
+                {
+                    if (!IsDisposed && !Disposing)
+                        Close();
+                },
+                isUiDisposed: () => IsDisposed || Disposing,
+                onError: ex =>
+                {
+                    if (!IsDisposed && !Disposing)
+                        MessageBox.Show($"Failed to save changes before closing: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                });
+            return;
         }
 
         StopRenderer();
         ioCoordinator.Cancel();
         ioCoordinator.Dispose();
-        if (!formClosingCtsDisposed)
-            formClosingCts.Cancel();
+        lifecycleCoordinator.CancelShutdown();
         statusBarTimer?.Stop();
 
         TextureIOHelper.closeConverter();
@@ -285,11 +312,8 @@ public partial class MainForm : Form, IViewportHost
             markerConnector = null;
         }
 
-        if (formClosingCts != null && !formClosingCtsDisposed)
-        {
-            formClosingCtsDisposed = true;
-            formClosingCts.Dispose();
-        }
+        DiscordRPCController.CleanupResources();
+        lifecycleCoordinator?.Dispose();
     }
 
     private void OnUndoOrRedoAction(Undo.MultiAction _) => gizmoManager?.InvalidatePlacementCache();
@@ -302,40 +326,54 @@ public partial class MainForm : Form, IViewportHost
 
     private async void MainForm_DragDrop(object sender, DragEventArgs e)
     {
-        if (ioCoordinator.IsRunning)
-            return;
-
         string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
         if (files == null || files.Length == 0)
             return;
 
-        var pauseScope = Program.Renderer.Assets.BeginPauseMatrixRecalculation();
-        try
-        {
-            foreach (string file in files)
+        await lifecycleCoordinator.RunWorkspaceActionAsync(
+            async ct =>
             {
-                if (IsDisposed)
+                if (ioCoordinator.IsRunning)
                     return;
-#if !DEBUG
+
+                var pauseScope = Program.Renderer != null && !Program.Renderer.IsDisposed
+                    ? Program.Renderer.Assets.BeginPauseMatrixRecalculation()
+                    : null;
                 try
                 {
-#endif
-                await AddArchiveEditorAsync(file, recalculateMatrices: false, cancellationToken: formClosingCts.Token);
-#if !DEBUG
+                    foreach (string file in files)
+                    {
+                        if (IsDisposed || Disposing || ct.IsCancellationRequested)
+                            return;
+
+                        try
+                        {
+                            await AddArchiveEditorAsync(file, recalculateMatrices: false, cancellationToken: ct);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            return;
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            return;
+                        }
+                        catch (Exception ex)
+                        {
+                            if (!IsDisposed && !Disposing && !ct.IsCancellationRequested)
+                                MessageBox.Show("Error opening file: " + ex.Message);
+                        }
+                    }
                 }
-                catch (Exception ex)
+                finally
                 {
-                    MessageBox.Show("Error opening file: " + ex.Message);
+                    pauseScope?.Dispose();
+                    if (!IsDisposed && !Disposing && Program.Renderer != null && !Program.Renderer.IsDisposed)
+                        Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
                 }
-#endif
-            }
-        }
-        finally
-        {
-            pauseScope.Dispose();
-            if (!IsDisposed)
-                Program.Renderer.Assets.RecalculateAllMatrices(Program.Renderer);
-        }
+            },
+            isUiDisposed: () => IsDisposed || Disposing,
+            onError: ex => MessageBox.Show("Error opening file: " + ex.Message));
     }
 
     private void MainForm_Shown(object sender, EventArgs e)
@@ -367,84 +405,105 @@ public partial class MainForm : Form, IViewportHost
 
     private async void closeAllEditorsToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (UnsavedChanges())
-        {
-            DialogResult result = MessageBox.Show("You appear to have unsaved changes in one of your Archive Editors. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+        await lifecycleCoordinator.RunWorkspaceActionAsync(
+            async ct =>
+            {
+                if (UnsavedChanges())
+                {
+                    DialogResult result = MessageBox.Show("You appear to have unsaved changes in one of your Archive Editors. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
 
-            if (result == DialogResult.Yes && !await SaveAllChangesAsync())
-                return;
-            else if (result == DialogResult.Cancel)
-                return;
-        }
+                    if (result == DialogResult.Yes && !await SaveAllChangesAsync(ct))
+                        return;
+                    else if (result == DialogResult.Cancel)
+                        return;
+                }
 
-        if (IsDisposed)
-            return;
+                if (IsDisposed || Disposing || ct.IsCancellationRequested)
+                    return;
 
-        ArchiveEditor[] editorsToClose = ArchiveEditors.ToArray();
+                ArchiveEditor[] editorsToClose = ArchiveEditors.ToArray();
 
-        // close all editors
-        foreach (var editor in editorsToClose)
-        {
-            await editor.CloseArchiveEditorAsync();
-        }
+                // close all editors
+                foreach (var editor in editorsToClose)
+                {
+                    if (IsDisposed || Disposing || ct.IsCancellationRequested)
+                        return;
 
-        if (IsDisposed)
-            return;
+                    await editor.CloseArchiveEditorAsync(ct);
+                }
 
-        closeAllEditorsToolStripMenuItem.Enabled = false;
-        SetAllAssetTypesVisible();
+                if (IsDisposed || Disposing)
+                    return;
+
+                closeAllEditorsToolStripMenuItem.Enabled = false;
+                SetAllAssetTypesVisible();
+            },
+            isUiDisposed: () => IsDisposed || Disposing,
+            onError: ex => MessageBox.Show($"Error closing editors: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     private async void projectNewToolStripMenuItem1_Click(object sender, EventArgs e)
     {
-        if (UnsavedChanges())
-        {
-            DialogResult result = MessageBox.Show("You appear to have unsaved changes in one of your Archive Editors. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+        await lifecycleCoordinator.RunWorkspaceActionAsync(
+            async ct =>
+            {
+                if (UnsavedChanges())
+                {
+                    DialogResult result = MessageBox.Show("You appear to have unsaved changes in one of your Archive Editors. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
 
-            if (result == DialogResult.Yes && !await SaveAllChangesAsync())
-                return;
-            else if (result == DialogResult.Cancel)
-                return;
-        }
+                    if (result == DialogResult.Yes && !await SaveAllChangesAsync(ct))
+                        return;
+                    else if (result == DialogResult.Cancel)
+                        return;
+                }
 
-        if (IsDisposed)
-            return;
+                if (IsDisposed || Disposing || ct.IsCancellationRequested)
+                    return;
 
-        // updates presence so that it doesn't get stuck on the previously focused window name
-        DiscordRPCController.SetPresence(idling: true);
+                // updates presence so that it doesn't get stuck on the previously focused window name
+                DiscordRPCController.SetPresence(idling: true);
 
-        currentProjectPath = null;
-        await ApplyProjectAsync(new ProjectJson());
-        if (!IsDisposed)
-        {
-            SetProjectToolStripStatusLabel();
-            SetAllAssetTypesVisible();
-        }
+                currentProjectPath = null;
+                await ApplyProjectAsync(new ProjectJson());
+                if (!IsDisposed && !Disposing)
+                {
+                    SetProjectToolStripStatusLabel();
+                    SetAllAssetTypesVisible();
+                }
+            },
+            isUiDisposed: () => IsDisposed || Disposing,
+            onError: ex => MessageBox.Show($"Failed to create new project: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     private async void projectOpenToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (UnsavedChanges())
-        {
-            DialogResult result = MessageBox.Show("You appear to have unsaved changes in one of your Archive Editors. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+        await lifecycleCoordinator.RunWorkspaceActionAsync(
+            async ct =>
+            {
+                if (UnsavedChanges())
+                {
+                    DialogResult result = MessageBox.Show("You appear to have unsaved changes in one of your Archive Editors. Do you wish to save them before closing?", "Warning", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
 
-            if (result == DialogResult.Yes && !await SaveAllChangesAsync())
-                return;
-            else if (result == DialogResult.Cancel)
-                return;
-        }
+                    if (result == DialogResult.Yes && !await SaveAllChangesAsync(ct))
+                        return;
+                    else if (result == DialogResult.Cancel)
+                        return;
+                }
 
-        if (IsDisposed)
-            return;
+                if (IsDisposed || Disposing || ct.IsCancellationRequested)
+                    return;
 
-        // updates presence so that it doesn't get stuck on the previously focused window name
-        DiscordRPCController.SetPresence(idling: true);
+                // updates presence so that it doesn't get stuck on the previously focused window name
+                DiscordRPCController.SetPresence(idling: true);
 
-        using OpenFileDialog openFile = new OpenFileDialog()
-        { Filter = "JSON files|*.json" };
+                using OpenFileDialog openFile = new OpenFileDialog()
+                { Filter = "JSON files|*.json" };
 
-        if (openFile.ShowDialog(this) == DialogResult.OK)
-            await ApplyProjectAsync(openFile.FileName, projectShowEditorsWhenLoadingToolStripMenuItem.Checked);
+                if (openFile.ShowDialog(this) == DialogResult.OK && !IsDisposed && !Disposing && !ct.IsCancellationRequested)
+                    await ApplyProjectAsync(openFile.FileName, projectShowEditorsWhenLoadingToolStripMenuItem.Checked);
+            },
+            isUiDisposed: () => IsDisposed || Disposing,
+            onError: ex => MessageBox.Show($"Failed to open project: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
     }
 
     private void projectSaveToolStripMenuItem_Click(object sender, EventArgs e)

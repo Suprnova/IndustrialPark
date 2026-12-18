@@ -110,28 +110,24 @@ public partial class MainForm
             ToolStripMenuItem item = new ToolStripMenuItem(filepath);
             item.Click += async (s, e) =>
             {
-                recentArchivesToolStripMenuItem.DropDownItems.Remove(item);
-                if (File.Exists(filepath))
-                {
-                    recentArchivesToolStripMenuItem.DropDownItems.Add(item);
-                    try
+                await lifecycleCoordinator.RunWorkspaceActionAsync(
+                    async ct =>
                     {
-                        await AddArchiveEditorAsync(filepath);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                    }
-                    catch (Exception ex)
-                    {
-                        if (!IsDisposed && !Disposing)
-                            MessageBox.Show($"Unable to open archive \"{filepath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    }
-                }
-                else
-                {
-                    item.Dispose();
-                    MessageBox.Show("File does not exist", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
+                        recentArchivesToolStripMenuItem.DropDownItems.Remove(item);
+                        if (File.Exists(filepath))
+                        {
+                            recentArchivesToolStripMenuItem.DropDownItems.Add(item);
+                            await AddArchiveEditorAsync(filepath, cancellationToken: ct);
+                        }
+                        else
+                        {
+                            item.Dispose();
+                            if (!IsDisposed && !Disposing)
+                                MessageBox.Show("File does not exist", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        }
+                    },
+                    isUiDisposed: () => IsDisposed || Disposing,
+                    onError: ex => MessageBox.Show($"Unable to open archive \"{filepath}\": {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
             };
             recentArchivesToolStripMenuItem.DropDownItems.Add(item);
         }
@@ -187,22 +183,30 @@ public partial class MainForm
         return false;
     }
 
-    private bool SaveAllChanges()
+    private async Task<bool> SaveAllChangesAsync(CancellationToken? cancellationToken = null)
     {
-        foreach (var ae in ArchiveEditors)
-            if (ae.UnsavedChanges && !ae.Save())
-                return false;
-        return true;
-    }
-
-    private async Task<bool> SaveAllChangesAsync()
-    {
+        CancellationToken ct = cancellationToken ?? GetShutdownToken();
         foreach (var ae in ArchiveEditors.ToList())
         {
-            if (IsDisposed)
+            if (IsDisposed || Disposing || ct.IsCancellationRequested)
                 return false;
-            if (ae.UnsavedChanges && !await ae.SaveAsync(formClosingCts.Token))
-                return false;
+
+            if (ae.UnsavedChanges)
+            {
+                try
+                {
+                    if (!await ae.SaveAsync(ct))
+                        return false;
+                }
+                catch (OperationCanceledException)
+                {
+                    return false;
+                }
+                catch (ObjectDisposedException)
+                {
+                    return false;
+                }
+            }
         }
         return true;
     }

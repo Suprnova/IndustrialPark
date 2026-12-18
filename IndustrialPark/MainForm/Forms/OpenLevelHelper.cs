@@ -57,5 +57,20 @@ namespace IndustrialPark
 
         public static bool ComputeCloseAllArchivesEnabled(bool importSuccessful, bool hasOpenArchives) =>
             hasOpenArchives || importSuccessful;
+
+        public static bool ShouldRecalculateMatricesAfterImport(bool mainFormIsNullOrDisposed, bool rendererIsNullOrDisposed) =>
+            !mainFormIsNullOrDisposed && !rendererIsNullOrDisposed;
+
+        public static bool TryRecalculateMatricesAfterImport(
+            bool mainFormIsNullOrDisposed,
+            bool rendererIsNullOrDisposed,
+            Action recalculateMatrices)
+        {
+            if (!ShouldRecalculateMatricesAfterImport(mainFormIsNullOrDisposed, rendererIsNullOrDisposed))
+                return false;
+
+            recalculateMatrices?.Invoke();
+            return true;
+        }
     }
 }
