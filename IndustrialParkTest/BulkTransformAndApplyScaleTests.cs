@@ -12,6 +12,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
+using EvilAssetId = EvilHop.Common.AssetId;
+using EvilMovePointAsset = EvilHop.Assets.MovePointAsset;
+using EvilTriggerAsset = EvilHop.Assets.TriggerAsset;
+using NumVector3 = System.Numerics.Vector3;
 
 namespace IndustrialParkTest;
 
@@ -118,17 +122,17 @@ public class BulkTransformAndApplyScaleTests
         var archive = CreateHeadlessArchive();
         try
         {
-            var mvpt1 = new AssetMVPT("MVPT_1", new Vector3(1f, 2f, 3f), GameVersion.BFBB, AssetTemplate.MovePoint);
-            var mvpt2 = new AssetMVPT("MVPT_2", new Vector3(4f, 5f, 6f), GameVersion.BFBB, AssetTemplate.MovePoint);
-            var mvpt3 = new AssetMVPT("MVPT_3", new Vector3(-2f, 0f, 1f), GameVersion.BFBB, AssetTemplate.MovePoint);
-            var trig1 = new AssetTRIG("TRIG_1", new Vector3(10f, 20f, 30f), AssetTemplate.Box_Trigger);
-            var trig2 = new AssetTRIG("TRIG_2", new Vector3(5f, 5f, 5f), AssetTemplate.Box_Trigger);
+            var mvpt1 = new EvilMovePointAsset { Id = new EvilAssetId(0x61000001u), Name = "MVPT_1", Position = new NumVector3(1f, 2f, 3f) };
+            var mvpt2 = new EvilMovePointAsset { Id = new EvilAssetId(0x61000002u), Name = "MVPT_2", Position = new NumVector3(4f, 5f, 6f) };
+            var mvpt3 = new EvilMovePointAsset { Id = new EvilAssetId(0x61000003u), Name = "MVPT_3", Position = new NumVector3(-2f, 0f, 1f) };
+            var trig1 = new EvilTriggerAsset { Id = new EvilAssetId(0x61000004u), Name = "TRIG_1", Kind = EvilTriggerAsset.Shape.Box, Position = new NumVector3(10f, 20f, 30f) };
+            var trig2 = new EvilTriggerAsset { Id = new EvilAssetId(0x61000005u), Name = "TRIG_2", Kind = EvilTriggerAsset.Shape.Box, Position = new NumVector3(5f, 5f, 5f) };
 
-            archive.AddNewAsset(mvpt1, 0);
-            archive.AddNewAsset(mvpt2, 0);
-            archive.AddNewAsset(mvpt3, 0);
-            archive.AddNewAsset(trig1, 0);
-            archive.AddNewAsset(trig2, 0);
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(mvpt1, GameVersion.BFBB, Platform.GameCube), 0);
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(mvpt2, GameVersion.BFBB, Platform.GameCube), 0);
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(mvpt3, GameVersion.BFBB, Platform.GameCube), 0);
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(trig1, GameVersion.BFBB, Platform.GameCube), 0);
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(trig2, GameVersion.BFBB, Platform.GameCube), 0);
 
             var singleUseFilter = new SingleEnumerationAssetTypes([AssetType.MovePoint]);
 
@@ -142,23 +146,13 @@ public class BulkTransformAndApplyScaleTests
             Assert.Equal(3, mutated.Count);
             Assert.All(mutated, h => Assert.Equal(AssetType.MovePoint, h.AssetType));
 
-            Assert.Equal(2f, (float)mvpt1.PositionX);
-            Assert.Equal(6f, (float)mvpt1.PositionY);
-            Assert.Equal(12f, (float)mvpt1.PositionZ);
-
-            Assert.Equal(8f, (float)mvpt2.PositionX);
-            Assert.Equal(15f, (float)mvpt2.PositionY);
-            Assert.Equal(24f, (float)mvpt2.PositionZ);
-
-            Assert.Equal(-4f, (float)mvpt3.PositionX);
-            Assert.Equal(0f, (float)mvpt3.PositionY);
-            Assert.Equal(4f, (float)mvpt3.PositionZ);
+            Assert.Equal(new NumVector3(2f, 6f, 12f), mvpt1.Position);
+            Assert.Equal(new NumVector3(8f, 15f, 24f), mvpt2.Position);
+            Assert.Equal(new NumVector3(-4f, 0f, 4f), mvpt3.Position);
 
             // Non-matching triggers remain unchanged.
-            Assert.Equal(10f, (float)trig1.PositionX);
-            Assert.Equal(20f, (float)trig1.PositionY);
-            Assert.Equal(30f, (float)trig1.PositionZ);
-            Assert.Equal(5f, (float)trig2.PositionX);
+            Assert.Equal(new NumVector3(10f, 20f, 30f), trig1.Position);
+            Assert.Equal(new NumVector3(5f, 5f, 5f), trig2.Position);
         }
         finally
         {
@@ -172,8 +166,8 @@ public class BulkTransformAndApplyScaleTests
         var archive = CreateHeadlessArchive();
         try
         {
-            var mvpt = new AssetMVPT("MVPT_DEFAULT", new Vector3(2f, 4f, 6f), GameVersion.BFBB, AssetTemplate.MovePoint);
-            archive.AddNewAsset(mvpt, 0);
+            var mvpt = new EvilMovePointAsset { Id = new EvilAssetId(0x62000001u), Name = "MVPT_DEFAULT", Position = new NumVector3(2f, 4f, 6f) };
+            archive.AddNewAssetHost(AssetHost.FromEvilHop(mvpt, GameVersion.BFBB, Platform.GameCube), 0);
 
             // Unit scale (1, 1, 1) exits early without mutating or enumerating assetTypes.
             var unitFilter = new SingleEnumerationAssetTypes([AssetType.MovePoint]);
@@ -185,7 +179,7 @@ public class BulkTransformAndApplyScaleTests
 
             Assert.Empty(unitMutated);
             Assert.Equal(0, unitFilter.EnumerationCount);
-            Assert.Equal(2f, (float)mvpt.PositionX);
+            Assert.Equal(new NumVector3(2f, 4f, 6f), mvpt.Position);
 
             // Empty assetTypes filter returns empty without mutating.
             List<AssetHost> emptyMutated = ArchiveModelTransformer.ApplyScale(
@@ -195,7 +189,7 @@ public class BulkTransformAndApplyScaleTests
                 host: HeadlessArchiveHost.Instance);
 
             Assert.Empty(emptyMutated);
-            Assert.Equal(2f, (float)mvpt.PositionX);
+            Assert.Equal(new NumVector3(2f, 4f, 6f), mvpt.Position);
 
             // Null assetTypes scales all scalable hosts.
             List<AssetHost> allMutated = ArchiveModelTransformer.ApplyScale(
@@ -205,9 +199,7 @@ public class BulkTransformAndApplyScaleTests
                 host: HeadlessArchiveHost.Instance);
 
             Assert.Single(allMutated);
-            Assert.Equal(4f, (float)mvpt.PositionX);
-            Assert.Equal(8f, (float)mvpt.PositionY);
-            Assert.Equal(12f, (float)mvpt.PositionZ);
+            Assert.Equal(new NumVector3(4f, 8f, 12f), mvpt.Position);
         }
         finally
         {
@@ -639,6 +631,7 @@ public class BulkTransformAndApplyScaleTests
             {
                 archive = CreateHeadlessArchive(),
             };
+            _ = archiveEditor.Handle;
             try
             {
                 for (int i = 0; i < 5; i++)
