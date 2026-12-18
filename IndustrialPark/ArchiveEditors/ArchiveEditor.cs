@@ -34,7 +34,6 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
     private readonly IArchiveDisposalCoordinator disposalCoordinator = ArchiveDisposalCoordinator.Instance;
     private int filesizeUpdateGeneration = 0;
     private readonly Dictionary<uint, ListViewItem> listViewItemsByAssetId = new();
-    private bool isSearchFilterActive = false;
     private bool programIsChangingStuff = false;
     private UiMutationScope BeginUiMutation() => UiMutationScope.Enter(ref programIsChangingStuff);
     private bool isClosingEditor = false;

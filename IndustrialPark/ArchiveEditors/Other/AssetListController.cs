@@ -42,7 +42,16 @@ public sealed record AssetSelectionTarget(
     AssetSelectionAction Action,
     AssetKind? TargetType,
     int TargetLayerIndex,
-    bool LayerChanged);
+    bool LayerChanged,
+    bool PreserveSearchState = false,
+    bool ExitSearch = false);
+
+public sealed record AssetTypeSelectionPlan(
+    bool ExitSearch,
+    bool RestoreLayer,
+    int TargetLayerIndex,
+    bool RefreshAssetTypes,
+    AssetKind? TargetType);
 
 public sealed record ListedSelectionPlan(
     bool AllFound,
@@ -145,6 +154,62 @@ public sealed class AssetListController
         ActiveSearchQuery = string.Empty;
         IsSearchActive = false;
         PreSearchLayerIndex = -1;
+    }
+
+    public AssetTypeSelectionPlan ResolveTypeSelection(
+        AssetKind? selectedType,
+        bool autoLayers,
+        int currentLayerIndex,
+        int layerCount,
+        int firstActiveLayerIndex,
+        Func<int, IEnumerable<AssetKind>> getAssetTypesOnLayer = null)
+    {
+        if (!IsSearchActive)
+        {
+            return new AssetTypeSelectionPlan(
+                ExitSearch: false,
+                RestoreLayer: false,
+                TargetLayerIndex: currentLayerIndex,
+                RefreshAssetTypes: false,
+                TargetType: selectedType);
+        }
+
+        int restoredLayerIndex = ClearSearch(layerCount, firstActiveLayerIndex, autoLayers);
+
+        if (autoLayers)
+        {
+            return new AssetTypeSelectionPlan(
+                ExitSearch: true,
+                RestoreLayer: false,
+                TargetLayerIndex: -1,
+                RefreshAssetTypes: false,
+                TargetType: selectedType);
+        }
+
+        bool needsLayerRestore = currentLayerIndex == -1;
+        int targetLayerIndex = needsLayerRestore ? restoredLayerIndex : currentLayerIndex;
+        bool layerRestored = needsLayerRestore && targetLayerIndex >= 0;
+
+        AssetKind? resolvedType = selectedType;
+        if (needsLayerRestore)
+        {
+            if (targetLayerIndex < 0)
+            {
+                resolvedType = null;
+            }
+            else if (selectedType.HasValue && getAssetTypesOnLayer != null)
+            {
+                var layerTypes = getAssetTypesOnLayer(targetLayerIndex)?.ToHashSet() ?? [];
+                resolvedType = ResolveSelectedTypeAfterRefresh(selectedType, layerTypes);
+            }
+        }
+
+        return new AssetTypeSelectionPlan(
+            ExitSearch: true,
+            RestoreLayer: layerRestored,
+            TargetLayerIndex: targetLayerIndex,
+            RefreshAssetTypes: needsLayerRestore,
+            TargetType: resolvedType);
     }
 
     public static string StripSortIndicator(string columnHeader)
@@ -564,13 +629,18 @@ public sealed class AssetListController
         bool autoLayers,
         int currentLayerIndex,
         Func<uint, bool> containsAsset,
-        Func<uint, int> getLayerFromAssetId)
+        Func<uint, int> getLayerFromAssetId,
+        bool isSearchActive = false,
+        IReadOnlySet<uint> currentlyListedIds = null)
     {
         if (clearIfEmpty && (hosts == null || hosts.Count == 0 || (containsAsset != null && hosts.Any(h => !containsAsset(h.AssetID)))))
-            return new AssetSelectionTarget(AssetSelectionAction.ClearSelection, currentSelectedType, currentLayerIndex, LayerChanged: false);
+            return new AssetSelectionTarget(AssetSelectionAction.ClearSelection, currentSelectedType, currentLayerIndex, LayerChanged: false, PreserveSearchState: isSearchActive, ExitSearch: false);
 
         if (hosts == null || hosts.Count == 0)
-            return new AssetSelectionTarget(AssetSelectionAction.NoOp, currentSelectedType, currentLayerIndex, LayerChanged: false);
+            return new AssetSelectionTarget(AssetSelectionAction.NoOp, currentSelectedType, currentLayerIndex, LayerChanged: false, PreserveSearchState: isSearchActive, ExitSearch: false);
+
+        if (isSearchActive && currentlyListedIds != null && hosts.All(h => h != null && currentlyListedIds.Contains(h.AssetID)))
+            return new AssetSelectionTarget(AssetSelectionAction.SelectInCurrentList, currentSelectedType, currentLayerIndex, LayerChanged: false, PreserveSearchState: true, ExitSearch: false);
 
         AssetKind? assetType = null;
         AssetHost first = hosts[0];
@@ -582,6 +652,9 @@ public sealed class AssetListController
 
         int layerIndex = autoLayers ? -1 : getLayerFromAssetId(first.AssetID);
         bool layerChanged = !autoLayers && layerIndex != currentLayerIndex;
+
+        if (isSearchActive)
+            return new AssetSelectionTarget(AssetSelectionAction.ReloadList, assetType, layerIndex, LayerChanged: layerChanged, PreserveSearchState: false, ExitSearch: true);
 
         if (!layerChanged && currentSelectedType == assetType)
             return new AssetSelectionTarget(AssetSelectionAction.SelectInCurrentList, assetType, layerIndex, LayerChanged: false);

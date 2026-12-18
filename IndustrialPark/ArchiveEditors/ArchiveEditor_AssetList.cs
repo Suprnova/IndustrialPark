@@ -33,14 +33,7 @@ public partial class ArchiveEditor
     {
         curSelectedType = type;
         if (!preserveSearchState)
-        {
-            assetListController.SwitchLayerManually(SelectedLayerIndex);
-            isSearchFilterActive = false;
-        }
-        else
-        {
-            isSearchFilterActive = assetListController.IsSearchActive;
-        }
+            ResetSearchFilterState(SelectedLayerIndex);
         CancelPendingSelectionUpdate();
 
         bool prevChanging = programIsChangingStuff;
@@ -312,7 +305,7 @@ public partial class ArchiveEditor
     }
 
     private bool IsActiveSearchFilter() =>
-        assetListController.IsSearchActive && isSearchFilterActive;
+        assetListController.IsSearchActive;
 
     private void RefreshAssetMutations(IEnumerable<uint> addedAssetIDs, IEnumerable<uint> removedAssetIDs)
     {
