@@ -502,6 +502,295 @@ public class TextureEditorCoordinatorTests
                 cancellationToken: cts.Token));
     }
 
+    [Fact]
+    public void CanReusePreviewBitmapForExport_RequiresFreshMatchingIdleCache()
+    {
+        var tex = CreatePcRgbaTexture("cache_tex", 2, 2, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+        TexturePreviewQuickKey key = TextureEditorCoordinator.CapturePreviewQuickKey(tex);
+
+        // Fresh, idle cache hit.
+        Assert.True(TextureEditorCoordinator.CanReusePreviewBitmapForExport(
+            hasPreviewBitmap: true,
+            previewDirty: false,
+            isDecodeRunning: false,
+            lastDecodedQuickKey: key,
+            currentQuickKey: key));
+
+        // Metadata-only edit preserves quick key so cache remains reusable.
+        tex.textureNativeStruct.textureName = "renamed_cache_tex";
+        TexturePreviewQuickKey metadataOnlyKey = TextureEditorCoordinator.CapturePreviewQuickKey(tex);
+        Assert.True(TextureEditorCoordinator.CanReusePreviewBitmapForExport(
+            hasPreviewBitmap: true,
+            previewDirty: false,
+            isDecodeRunning: false,
+            lastDecodedQuickKey: key,
+            currentQuickKey: metadataOnlyKey));
+
+        // Missing cached bitmap.
+        Assert.False(TextureEditorCoordinator.CanReusePreviewBitmapForExport(
+            hasPreviewBitmap: false,
+            previewDirty: false,
+            isDecodeRunning: false,
+            lastDecodedQuickKey: key,
+            currentQuickKey: key));
+
+        // Dirty preview.
+        Assert.False(TextureEditorCoordinator.CanReusePreviewBitmapForExport(
+            hasPreviewBitmap: true,
+            previewDirty: true,
+            isDecodeRunning: false,
+            lastDecodedQuickKey: key,
+            currentQuickKey: key));
+
+        // Decode in flight.
+        Assert.False(TextureEditorCoordinator.CanReusePreviewBitmapForExport(
+            hasPreviewBitmap: true,
+            previewDirty: false,
+            isDecodeRunning: true,
+            lastDecodedQuickKey: key,
+            currentQuickKey: key));
+
+        // Missing previous key.
+        Assert.False(TextureEditorCoordinator.CanReusePreviewBitmapForExport(
+            hasPreviewBitmap: true,
+            previewDirty: false,
+            isDecodeRunning: false,
+            lastDecodedQuickKey: null,
+            currentQuickKey: key));
+
+        // Key mismatch after texture replacement or pixel/dimension change.
+        var replaced = CreatePcRgbaTexture("replaced_tex", 1, 1, [9, 8, 7, 6]);
+        TexturePreviewQuickKey replacedKey = TextureEditorCoordinator.CapturePreviewQuickKey(replaced);
+        Assert.False(TextureEditorCoordinator.CanReusePreviewBitmapForExport(
+            hasPreviewBitmap: true,
+            previewDirty: false,
+            isDecodeRunning: false,
+            lastDecodedQuickKey: key,
+            currentQuickKey: replacedKey));
+    }
+
+    [Fact]
+    public void CanStartPreviewDecode_And_ShouldApplyPreviewResult_EnforceLifecycleAndRequestVersion()
+    {
+        Assert.True(TextureEditorCoordinator.CanStartPreviewDecode(isClosed: false, isDisposed: false, disposing: false));
+        Assert.False(TextureEditorCoordinator.CanStartPreviewDecode(isClosed: true, isDisposed: false, disposing: false));
+        Assert.False(TextureEditorCoordinator.CanStartPreviewDecode(isClosed: false, isDisposed: true, disposing: false));
+        Assert.False(TextureEditorCoordinator.CanStartPreviewDecode(isClosed: false, isDisposed: false, disposing: true));
+
+        Assert.True(TextureEditorCoordinator.ShouldApplyPreviewResult(
+            isClosed: false,
+            isDisposed: false,
+            disposing: false,
+            requestVersion: 3,
+            currentRequestVersion: 3));
+        Assert.False(TextureEditorCoordinator.ShouldApplyPreviewResult(
+            isClosed: true,
+            isDisposed: false,
+            disposing: false,
+            requestVersion: 3,
+            currentRequestVersion: 3));
+        Assert.False(TextureEditorCoordinator.ShouldApplyPreviewResult(
+            isClosed: false,
+            isDisposed: true,
+            disposing: false,
+            requestVersion: 3,
+            currentRequestVersion: 3));
+        Assert.False(TextureEditorCoordinator.ShouldApplyPreviewResult(
+            isClosed: false,
+            isDisposed: false,
+            disposing: true,
+            requestVersion: 3,
+            currentRequestVersion: 3));
+        Assert.False(TextureEditorCoordinator.ShouldApplyPreviewResult(
+            isClosed: false,
+            isDisposed: false,
+            disposing: false,
+            requestVersion: 2,
+            currentRequestVersion: 3));
+    }
+
+    [Fact]
+    public async Task CaptureTextureNativeBytes_IsolatesBackgroundPreviewFromPostCaptureMutationAndHandlesNull()
+    {
+        Assert.Null(TextureEditorCoordinator.CaptureTextureNativeBytes(null));
+
+        byte[] originalPixels = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160];
+        var liveTexture = CreatePcRgbaTexture("live_bytes_tex", 2, 2, (byte[])originalPixels.Clone());
+        byte[] expectedFingerprint = TextureEditorCoordinator.ComputeTexturePixelFingerprint(liveTexture);
+
+        byte[] nativeBytes = TextureEditorCoordinator.CaptureTextureNativeBytes(liveTexture);
+        Assert.NotNull(nativeBytes);
+        Assert.NotEmpty(nativeBytes);
+
+        // Mutate live texture aggressively after UI-thread byte capture.
+        Array.Fill(liveTexture.textureNativeStruct.mipMaps[0].data, (byte)0xEE);
+        liveTexture.textureNativeStruct.textureName = "mutated_bytes_tex";
+        liveTexture.textureNativeStruct.width = 4;
+        liveTexture.textureNativeStruct.height = 4;
+
+        byte[] observedDecodedPixels = null;
+        string observedName = null;
+        TexturePreviewDecodeResult result = await TextureEditorCoordinator.EvaluateAndDecodePreviewAsync(
+            nativeBytes,
+            hasExistingBitmap: false,
+            previousFingerprint: null,
+            decodeAsync: (tex, _) =>
+            {
+                observedDecodedPixels = (byte[])tex.textureNativeStruct.mipMaps[0].data.Clone();
+                observedName = tex.textureNativeStruct.textureName;
+                return Task.FromResult<Bitmap>(null);
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(result.SkippedDecode);
+        Assert.Equal(expectedFingerprint, result.Fingerprint);
+        Assert.NotEqual(TextureEditorCoordinator.ComputeTexturePixelFingerprint(liveTexture), result.Fingerprint);
+        Assert.Equal(originalPixels, observedDecodedPixels);
+        Assert.Equal("live_bytes_tex", observedName);
+
+        // Fingerprint cache hit skips decoding.
+        int decodeCalls = 0;
+        TexturePreviewDecodeResult skipped = await TextureEditorCoordinator.EvaluateAndDecodePreviewAsync(
+            nativeBytes,
+            hasExistingBitmap: true,
+            previousFingerprint: expectedFingerprint,
+            decodeAsync: (_, _) =>
+            {
+                decodeCalls++;
+                return Task.FromResult<Bitmap>(null);
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(skipped.SkippedDecode);
+        Assert.Null(skipped.Bitmap);
+        Assert.Equal(0, decodeCalls);
+
+        // Null nativeSnapshotBytes passes null to decoder and computes deterministic null fingerprint.
+        TextureNative_0015 observedNullNative = liveTexture;
+        TexturePreviewDecodeResult nullResult = await TextureEditorCoordinator.EvaluateAndDecodePreviewAsync(
+            (byte[])null,
+            hasExistingBitmap: false,
+            previousFingerprint: null,
+            decodeAsync: (tex, _) =>
+            {
+                observedNullNative = tex;
+                return Task.FromResult<Bitmap>(null);
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(nullResult.SkippedDecode);
+        Assert.Null(observedNullNative);
+        Assert.Equal(TextureEditorCoordinator.ComputeTexturePixelFingerprint(null), nullResult.Fingerprint);
+    }
+
+    [Fact]
+    public async Task EvaluateAndDecodePreviewAsync_BytesOverload_ValidatesArgumentsAndHonorsCancellationBeforeParsing()
+    {
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            TextureEditorCoordinator.EvaluateAndDecodePreviewAsync(
+                nativeSnapshotBytes: [0x01, 0x02],
+                hasExistingBitmap: false,
+                previousFingerprint: null,
+                decodeAsync: null,
+                cancellationToken: TestContext.Current.CancellationToken));
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        int decodeCalls = 0;
+        // Invalid RenderWare bytes would throw if parsed; cancellation must short-circuit before parsing.
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            TextureEditorCoordinator.EvaluateAndDecodePreviewAsync(
+                nativeSnapshotBytes: [0xFF, 0xFF, 0xFF],
+                hasExistingBitmap: false,
+                previousFingerprint: null,
+                decodeAsync: (_, _) =>
+                {
+                    decodeCalls++;
+                    return Task.FromResult<Bitmap>(null);
+                },
+                cancellationToken: cts.Token));
+
+        Assert.Equal(0, decodeCalls);
+    }
+
+    [Fact]
+    public async Task RunTextureExportAsync_WithNativeSnapshotBytes_DecodesIsolatedBytesSavesAndDisposesBitmap()
+    {
+        string tempFile = Path.Combine(Path.GetTempPath(), "ip_tex_coord_bytes_" + Guid.NewGuid().ToString("N") + ".png");
+        byte[] originalPixels = [0x21, 0x43, 0x65, 0x87];
+        var liveTexture = CreatePcRgbaTexture("ondemand_bytes_ok", 1, 1, (byte[])originalPixels.Clone());
+        byte[] snapshotBytes = TextureEditorCoordinator.CaptureTextureNativeBytes(liveTexture);
+
+        // Mutate live texture after byte capture.
+        Array.Fill(liveTexture.textureNativeStruct.mipMaps[0].data, (byte)0x00);
+
+        Bitmap decodedBitmap = null;
+        byte[] observedPixels = null;
+        try
+        {
+            using var coordinator = new AsyncProgressCoordinator(new FakeProgressHost());
+            AsyncProgressResult<bool> result = await TextureEditorCoordinator.RunTextureExportAsync(
+                coordinator,
+                "ondemand_bytes_ok",
+                tempFile,
+                serializedPayload: null,
+                bitmapCopy: null,
+                imageFormat: ImageFormat.Png,
+                nativeSnapshotBytes: snapshotBytes,
+                decodeAsync: (tex, _) =>
+                {
+                    observedPixels = (byte[])tex.textureNativeStruct.mipMaps[0].data.Clone();
+                    decodedBitmap = new Bitmap(2, 2, PixelFormat.Format32bppArgb);
+                    return Task.FromResult(decodedBitmap);
+                },
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.True(result.Succeeded);
+            Assert.Equal(originalPixels, observedPixels);
+            Assert.True(File.Exists(tempFile));
+            Assert.NotNull(decodedBitmap);
+            Assert.Throws<ArgumentException>(() => _ = decodedBitmap.Width);
+        }
+        finally
+        {
+            if (File.Exists(tempFile))
+                File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public async Task RunTextureExportAsync_WithNativeSnapshotBytes_HonorsCancellationBeforeParsing()
+    {
+        string tempFile = Path.Combine(Path.GetTempPath(), "ip_tex_coord_bytes_cancel_" + Guid.NewGuid().ToString("N") + ".png");
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        int decodeCalls = 0;
+        Exception capturedError = null;
+        using var coordinator = new AsyncProgressCoordinator(new FakeProgressHost());
+        AsyncProgressResult<bool> result = await TextureEditorCoordinator.RunTextureExportAsync(
+            coordinator,
+            "ondemand_bytes_cancel",
+            tempFile,
+            serializedPayload: null,
+            bitmapCopy: null,
+            imageFormat: ImageFormat.Png,
+            nativeSnapshotBytes: [0xFF, 0xFF, 0xFF],
+            decodeAsync: (_, _) =>
+            {
+                decodeCalls++;
+                return Task.FromResult<Bitmap>(null);
+            },
+            onError: ex => capturedError = ex,
+            cancellationToken: cts.Token);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(0, decodeCalls);
+        Assert.Null(capturedError);
+        Assert.False(File.Exists(tempFile));
+    }
+
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
     {
         public void Report(T value) => handler(value);

@@ -104,12 +104,67 @@ namespace IndustrialPark.ArchiveEditors
             return !lastQuickKey.Value.Equals(currentQuickKey);
         }
 
-        public static TextureNative_0015 CaptureTextureNativeSnapshot(TextureNative_0015 native)
+        public static bool CanReusePreviewBitmapForExport(
+            bool hasPreviewBitmap,
+            bool previewDirty,
+            bool isDecodeRunning,
+            TexturePreviewQuickKey? lastDecodedQuickKey,
+            TexturePreviewQuickKey currentQuickKey)
+        {
+            if (!hasPreviewBitmap || previewDirty || isDecodeRunning || !lastDecodedQuickKey.HasValue)
+                return false;
+
+            return lastDecodedQuickKey.Value.Equals(currentQuickKey);
+        }
+
+        public static bool CanStartPreviewDecode(bool isClosed, bool isDisposed, bool disposing) =>
+            !isClosed && !isDisposed && !disposing;
+
+        public static bool ShouldApplyPreviewResult(
+            bool isClosed,
+            bool isDisposed,
+            bool disposing,
+            int requestVersion,
+            int currentRequestVersion) =>
+            !isClosed && !isDisposed && !disposing && requestVersion == currentRequestVersion;
+
+        public static byte[] CaptureTextureNativeBytes(TextureNative_0015 native)
         {
             if (native == null)
                 return null;
 
-            return new TextureNative_0015(native.GetBytes(native.renderWareVersion));
+            return native.GetBytes(native.renderWareVersion);
+        }
+
+        public static TextureNative_0015 CaptureTextureNativeSnapshot(TextureNative_0015 native)
+        {
+            byte[] nativeBytes = CaptureTextureNativeBytes(native);
+            if (nativeBytes == null)
+                return null;
+
+            return new TextureNative_0015(nativeBytes);
+        }
+
+        public static async Task<TexturePreviewDecodeResult> EvaluateAndDecodePreviewAsync(
+            byte[] nativeSnapshotBytes,
+            bool hasExistingBitmap,
+            byte[] previousFingerprint,
+            Func<TextureNative_0015, CancellationToken, Task<Bitmap>> decodeAsync,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(decodeAsync);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            TextureNative_0015 nativeSnapshot = nativeSnapshotBytes != null
+                ? new TextureNative_0015(nativeSnapshotBytes)
+                : null;
+
+            return await EvaluateAndDecodePreviewAsync(
+                nativeSnapshot,
+                hasExistingBitmap,
+                previousFingerprint,
+                decodeAsync,
+                cancellationToken).ConfigureAwait(false);
         }
 
         public static async Task<TexturePreviewDecodeResult> EvaluateAndDecodePreviewAsync(
@@ -255,7 +310,8 @@ namespace IndustrialPark.ArchiveEditors
             TextureNative_0015 nativeSnapshot = null,
             Func<TextureNative_0015, CancellationToken, Task<Bitmap>> decodeAsync = null,
             Action<Exception> onError = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            byte[] nativeSnapshotBytes = null)
         {
             ArgumentNullException.ThrowIfNull(coordinator);
 
@@ -281,11 +337,18 @@ namespace IndustrialPark.ArchiveEditors
                             return;
                         }
 
-                        if (nativeSnapshot == null)
+                        TextureNative_0015 resolvedSnapshot = nativeSnapshot;
+                        if (resolvedSnapshot == null && nativeSnapshotBytes != null)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            resolvedSnapshot = new TextureNative_0015(nativeSnapshotBytes);
+                        }
+
+                        if (resolvedSnapshot == null)
                             throw new InvalidDataException("Unable to export image: texture preview bitmap is not available.");
 
                         var decoder = decodeAsync ?? TextureConverter.GetTextureAsBitmapAsync;
-                        using Bitmap decodedBitmap = await decoder(nativeSnapshot, ct).ConfigureAwait(false);
+                        using Bitmap decodedBitmap = await decoder(resolvedSnapshot, ct).ConfigureAwait(false);
                         ct.ThrowIfCancellationRequested();
 
                         if (decodedBitmap == null)
