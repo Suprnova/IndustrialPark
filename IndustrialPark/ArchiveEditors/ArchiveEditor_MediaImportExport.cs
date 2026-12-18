@@ -15,30 +15,34 @@ public partial class ArchiveEditor
 {
     private async void importTexturesToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (asyncOperationHost.IsRunning || archive == null)
+        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
             return;
 
+        Archive targetArchive = archive;
         await asyncOperationHost.RunGuardedAsync(async () =>
         {
-            var (records, overwrite) = await ImportTextures.GetAssetsAsync(archive.Game, archive.Platform, this);
+            var (records, overwrite) = await ImportTextures.GetAssetsAsync(targetArchive.Game, targetArchive.Platform, this);
 
-            if (records != null && !IsDisposed && archive != null)
+            if (records != null && CanContinueAsyncOperation(targetArchive))
             {
                 var (hosts, layerIndex, newLayerCreated) = ArchiveEditorLayerAndImportHelper.ExecuteTextureImport(
-                    archive.AutoLayers,
+                    targetArchive.AutoLayers,
                     SelectedLayerIndex,
-                    archive.LayerCount,
-                    archive.GetLayerTypeGeneric,
-                    archive.CreateNewTextureLayer,
+                    targetArchive.LayerCount,
+                    targetArchive.GetLayerTypeGeneric,
+                    targetArchive.CreateNewTextureLayer,
                     BeginTransactionScope,
-                    targetLayerIndex => archive.ImportAssetHosts(records, targetLayerIndex, overwrite),
+                    targetLayerIndex => targetArchive.ImportAssetHosts(records, targetLayerIndex, overwrite),
                     PopulateLayerComboBox,
                     () => comboBoxLayers.Items.Count,
-                    targetLayerIndex => comboBoxLayers.Items[targetLayerIndex] = archive.LayerToString(targetLayerIndex));
+                    targetLayerIndex => comboBoxLayers.Items[targetLayerIndex] = targetArchive.LayerToString(targetLayerIndex));
 
-                if (!archive.AutoLayers &&
+                if (!CanContinueAsyncOperation(targetArchive))
+                    return;
+
+                if (!targetArchive.AutoLayers &&
                     ArchiveEditorLayerAndImportHelper.TryResolveSafeLayerSelectionIndex(
-                        archive.AutoLayers,
+                        targetArchive.AutoLayers,
                         layerIndex,
                         comboBoxLayers.Items.Count,
                         out int safeLayerIndex))
@@ -50,7 +54,7 @@ public partial class ArchiveEditor
                 OnEditorUpdate(EditorUpdateKind.WorkspaceUi);
                 SetSelectedHosts(hosts);
                 refreshCoordinator.SkipNextSelectionRefresh = hosts.Count != 0;
-                if (newLayerCreated)
+                if (newLayerCreated && CanContinueAsyncOperation(targetArchive))
                     MessageBox.Show("Since your previously selected layer was not a texture layer, a new texture layer was created for the imported textures.", "New Layer Created", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         });
@@ -233,22 +237,23 @@ public partial class ArchiveEditor
         if (ioCoordinator.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
             return;
 
+        Archive targetArchive = archive;
         using OpenFileDialog openTXD = new OpenFileDialog() { Filter = "TXD archives|*.txd" };
         if (openTXD.ShowDialog(this) != DialogResult.OK)
             return;
 
-        if (!CanContinueAsyncOperation(requireArchive: true))
+        if (!CanContinueAsyncOperation(targetArchive))
             return;
 
         string fileName = openTXD.FileName;
-        GameVersion game = archive.Game;
+        GameVersion game = targetArchive.Game;
         ArchiveIoOutcome<List<AssetRWTX>> outcome = await ioCoordinator.RunAsync(
             "Import TXD",
             (_, _) => Task.FromResult(TextureConverter.ImportTXD(fileName, game)),
             cancellable: false,
             initialProgress: OperationProgress.Indeterminate($"Importing {Path.GetFileName(fileName)}..."));
 
-        if (!outcome.Executed || outcome.Canceled || !CanContinueAsyncOperation())
+        if (!outcome.Executed || outcome.Canceled || !CanContinueAsyncOperation(targetArchive))
             return;
 
         if (outcome.Error != null)
@@ -257,7 +262,7 @@ public partial class ArchiveEditor
             return;
         }
 
-        if (!CanContinueAsyncOperation(requireArchive: true) || outcome.Result == null)
+        if (outcome.Result == null)
             return;
 
         try
@@ -265,24 +270,24 @@ public partial class ArchiveEditor
             List<AssetHost> hosts;
             using (BeginTransactionScope())
             {
-                hosts = archive.AddMultipleAssetHosts(
-                    outcome.Result.Select(asset => Archive.CreateAssetHostForStorage(asset, archive.Game, archive.Platform, archive.FormatProfile)),
+                hosts = targetArchive.AddMultipleAssetHosts(
+                    outcome.Result.Select(asset => Archive.CreateAssetHostForStorage(asset, targetArchive.Game, targetArchive.Platform, targetArchive.FormatProfile)),
                     SelectedLayerIndex,
                     true);
             }
 
-            if (hosts.Count > 0)
+            if (hosts.Count > 0 && CanContinueAsyncOperation(targetArchive))
             {
-                if (!archive.AutoLayers)
+                if (!targetArchive.AutoLayers)
                 {
-                    int targetLayerIndex = archive.GetLayerFromAssetID(hosts[0].AssetID);
+                    int targetLayerIndex = targetArchive.GetLayerFromAssetID(hosts[0].AssetID);
                     if (targetLayerIndex < 0)
                         targetLayerIndex = SelectedLayerIndex >= 0 ? SelectedLayerIndex : 0;
 
                     if (ArchiveEditorLayerAndImportHelper.TryResolveSafeLayerSelectionIndex(
-                        archive.AutoLayers,
+                        targetArchive.AutoLayers,
                         targetLayerIndex,
-                        archive.LayerCount,
+                        targetArchive.LayerCount,
                         out int safeLayerIndex))
                     {
                         refreshCoordinator.RequestedLayerIndex = safeLayerIndex;
@@ -295,7 +300,7 @@ public partial class ArchiveEditor
         }
         catch (Exception ex)
         {
-            if (CanContinueAsyncOperation())
+            if (CanContinueAsyncOperation(targetArchive))
                 MessageBox.Show($"Error importing TXD: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -335,6 +340,7 @@ public partial class ArchiveEditor
         if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
             return;
 
+        Archive targetArchive = archive;
         using OpenFileDialog openFile = new OpenFileDialog()
         {
             Filter = "Audio files|*",
@@ -344,18 +350,18 @@ public partial class ArchiveEditor
         if (openFile.ShowDialog(this) != DialogResult.OK)
             return;
 
-        if (!CanContinueAsyncOperation(requireArchive: true))
+        if (!CanContinueAsyncOperation(targetArchive))
             return;
 
-        if (!raw && !SoundService.ConfirmRequiredEncodeToolsOnUiThread(archive.Game, archive.Platform))
+        if (!raw && !SoundService.ConfirmRequiredEncodeToolsOnUiThread(targetArchive.Game, targetArchive.Platform))
             return;
 
-        if (!CanContinueAsyncOperation(requireArchive: true))
+        if (!CanContinueAsyncOperation(targetArchive))
             return;
 
         string[] fileNames = openFile.FileNames;
-        GameVersion game = archive.Game;
-        Platform platform = archive.Platform;
+        GameVersion game = targetArchive.Game;
+        Platform platform = targetArchive.Platform;
         bool overwrite = overwriteSoundsOnImportToolStripMenuItem.Checked;
 
         AsyncOperationOutcome<List<AssetSound>> outcome = await asyncOperationHost.RunWithProgressAsync(
@@ -364,7 +370,7 @@ public partial class ArchiveEditor
             cancellable: true,
             initialProgress: OperationProgress.Create(0, fileNames.Length, "Importing sounds..."));
 
-        if (!CanContinueAsyncOperation())
+        if (!CanContinueAsyncOperation(targetArchive))
             return;
 
         if (outcome.Error != null)
@@ -373,26 +379,26 @@ public partial class ArchiveEditor
             return;
         }
 
-        if (outcome.Succeeded && CanContinueAsyncOperation(requireArchive: true))
+        if (outcome.Succeeded && CanContinueAsyncOperation(targetArchive))
         {
             try
             {
                 List<AssetHost> hosts;
                 using (BeginTransactionScope())
                 {
-                    hosts = archive.ImportSoundHosts(outcome.Result, overwrite);
+                    hosts = targetArchive.ImportSoundHosts(outcome.Result, overwrite);
                 }
 
-                if (hosts.Count > 0 && CanContinueAsyncOperation(requireArchive: true))
+                if (hosts.Count > 0 && CanContinueAsyncOperation(targetArchive))
                 {
                     OnEditorUpdate(EditorUpdateKind.WorkspaceUi);
-                    if (!archive.AutoLayers)
+                    if (!targetArchive.AutoLayers)
                     {
-                        int sramLayerIndex = archive.GetOrCreateLayerOfType(LayerType.SRAM);
-                        if (comboBoxLayers.Items.Count != archive.LayerCount)
+                        int sramLayerIndex = targetArchive.GetOrCreateLayerOfType(LayerType.SRAM);
+                        if (comboBoxLayers.Items.Count != targetArchive.LayerCount)
                             PopulateLayerComboBox();
                         if (ArchiveEditorLayerAndImportHelper.TryResolveSafeLayerSelectionIndex(
-                            archive.AutoLayers,
+                            targetArchive.AutoLayers,
                             sramLayerIndex,
                             comboBoxLayers.Items.Count,
                             out int safeLayerIndex))
@@ -407,7 +413,7 @@ public partial class ArchiveEditor
             }
             catch (Exception ex)
             {
-                if (CanContinueAsyncOperation())
+                if (CanContinueAsyncOperation(targetArchive))
                     MessageBox.Show($"Error importing sounds: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }

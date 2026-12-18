@@ -156,9 +156,9 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
 
         InitializeComponent();
         teardownCoordinator = new ArchiveEditorTeardownCoordinator(
-            hasActiveOperation: () => operationRunner.HasActiveOperation,
+            hasActiveOperation: () => HasActiveAsyncOperation,
             cancelOperations: CancelAllAsyncOperations,
-            cancelAndDrainAsync: ct => operationRunner.CancelAndDrainAsync(ct),
+            cancelAndDrainAsync: CancelAndDrainAllAsyncOperationsAsync,
             disposeUiResources: DisposeEditorUiResources,
             disposeArchiveAndSubscriptions: DisposeArchiveAndResidualSubscriptions,
             disposeCoordinators: DisposeAsyncCoordinators);
@@ -170,7 +170,7 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
             },
             createProgressSession: (title, cancellable) => new WinFormsProgressSession(this, title, cancellable),
             sharedRunner: operationRunner,
-            isExternalBusy: () => teardownCoordinator.IsClosing);
+            isExternalBusy: () => teardownCoordinator.IsClosing || (asyncOperationHost?.HasActiveGuardedOperation ?? false));
         asyncOperationHost = new AsyncProgressOperationHost(
             setUiEnabled: enabled =>
             {
@@ -380,9 +380,19 @@ public partial class ArchiveEditor : OwnerFocusForm, IArchiveSession
         listViewAssets.Size = new Size(listViewAssets.Size.Width + delta, listViewAssets.Size.Height);
     }
 
+    private bool HasActiveAsyncOperation =>
+        operationRunner.HasActiveOperation || (asyncOperationHost?.HasActiveGuardedOperation ?? false);
+
+    private Task CancelAndDrainAllAsyncOperationsAsync(CancellationToken cancellationToken)
+    {
+        Task runnerDrain = operationRunner.CancelAndDrainAsync(cancellationToken);
+        Task hostDrain = asyncOperationHost?.CancelAndDrainAsync(cancellationToken) ?? Task.CompletedTask;
+        return Task.WhenAll(runnerDrain, hostDrain);
+    }
+
     public void CloseArchiveEditor()
     {
-        if (!operationRunner.HasActiveOperation)
+        if (!HasActiveAsyncOperation)
         {
             teardownCoordinator.CompleteCloseSynchronously(showProgressBar: true);
             FinalizeFormClose();
