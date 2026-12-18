@@ -78,6 +78,9 @@ public sealed class AsyncProgressCoordinator : IDisposable
         runner.Cancel();
     }
 
+    public Task CancelAndDrainAsync(CancellationToken cancellationToken = default) =>
+        runner.CancelAndDrainAsync(cancellationToken);
+
     public Task<AsyncProgressResult<bool>> RunAsync(
         string title,
         Func<IProgress<OperationProgress>, CancellationToken, Task> work,

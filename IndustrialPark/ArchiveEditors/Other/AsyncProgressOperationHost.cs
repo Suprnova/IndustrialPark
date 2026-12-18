@@ -68,6 +68,9 @@ public sealed class AsyncProgressOperationHost : IDisposable
         coordinator.Cancel();
     }
 
+    public Task CancelAndDrainAsync(CancellationToken cancellationToken = default) =>
+        coordinator.CancelAndDrainAsync(cancellationToken);
+
     public Task<AsyncOperationOutcome<bool>> RunGuardedAsync(Func<Task> work)
     {
         ArgumentNullException.ThrowIfNull(work);

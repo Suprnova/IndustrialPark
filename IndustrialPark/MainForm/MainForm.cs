@@ -385,8 +385,11 @@ public partial class MainForm : Form, IViewportHost
         // close all editors
         foreach (var editor in editorsToClose)
         {
-            editor.CloseArchiveEditor();
+            await editor.CloseArchiveEditorAsync();
         }
+
+        if (IsDisposed)
+            return;
 
         closeAllEditorsToolStripMenuItem.Enabled = false;
         SetAllAssetTypesVisible();

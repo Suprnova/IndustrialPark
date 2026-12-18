@@ -346,6 +346,63 @@ public partial class ArchiveEditor
         }
     }
 
+    internal sealed record RawAssetExportItem(string FileName, byte[] Data, string CaptureError = null);
+
+    internal static List<RawAssetExportItem> CaptureRawAssetExportSnapshot(
+        IEnumerable<AssetHost> hosts,
+        GameVersion game,
+        Platform platform)
+    {
+        var items = new List<RawAssetExportItem>();
+        foreach (var host in hosts)
+        {
+            string fileName = ArchiveEditorMenuStateCoordinator.ResolveRawAssetExportFileName(host.AssetName, host.AssetFileName);
+            try
+            {
+                byte[] raw = host.ToAssetRecord(game, platform).Data;
+                byte[] detached = raw != null ? (byte[])raw.Clone() : [];
+                items.Add(new RawAssetExportItem(fileName, detached));
+            }
+            catch (Exception ex)
+            {
+                items.Add(new RawAssetExportItem(fileName, null, $"Unable to export {fileName}: {ex.Message}"));
+            }
+        }
+        return items;
+    }
+
+    internal static List<string> ExportRawAssetSnapshot(
+        IReadOnlyList<RawAssetExportItem> exportItems,
+        string outputFolder,
+        IProgress<OperationProgress> progress = null,
+        System.Threading.CancellationToken cancellationToken = default)
+    {
+        var errors = new List<string>();
+        for (int i = 0; i < exportItems.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var item = exportItems[i];
+            progress?.Report(OperationProgress.Create(i, exportItems.Count, item.FileName));
+            if (item.CaptureError != null)
+            {
+                errors.Add(item.CaptureError);
+            }
+            else
+            {
+                try
+                {
+                    File.WriteAllBytes(Path.Combine(outputFolder, item.FileName), item.Data ?? []);
+                }
+                catch (Exception ex)
+                {
+                    errors.Add($"Unable to export {item.FileName}: {ex.Message}");
+                }
+            }
+            progress?.Report(OperationProgress.Create(i + 1, exportItems.Count, item.FileName));
+        }
+        return errors;
+    }
+
     private async void buttonExportRaw_Click(object sender, EventArgs e)
     {
         if (ioCoordinator.IsRunning || archive == null || listViewAssets.SelectedItems.Count == 0)
@@ -355,6 +412,7 @@ public partial class ArchiveEditor
         if (selected.Count == 0)
             return;
 
+        GameVersion game = archive.Game;
         Platform platform = archive.Platform;
         if (selected.Count == 1)
         {
@@ -368,13 +426,28 @@ public partial class ArchiveEditor
             if (saveFileDialog.ShowDialog(this) != DialogResult.OK)
                 return;
 
+            if (IsDisposed || archive == null)
+                return;
+
+            byte[] detachedData;
+            try
+            {
+                byte[] raw = host.ToAssetRecord(game, platform).Data;
+                detachedData = raw != null ? (byte[])raw.Clone() : [];
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed)
+                    MessageBox.Show("Unable to export asset raw data: " + ex.Message);
+                return;
+            }
+
             string targetFileName = saveFileDialog.FileName;
             ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
                 "Export Raw Asset",
                 (_, _) =>
                 {
-                    var data = host.ToAssetRecord(archive.Game, platform).Data;
-                    File.WriteAllBytes(targetFileName, data);
+                    File.WriteAllBytes(targetFileName, detachedData);
                     return Task.CompletedTask;
                 },
                 cancellable: false,
@@ -389,41 +462,22 @@ public partial class ArchiveEditor
             if (folderBrowserDialog.ShowDialog(this) != DialogResult.OK)
                 return;
 
-            string outputFolder = folderBrowserDialog.SelectedPath;
-            var exportItems = selected.Select(host => (
-                Host: host,
-                FileName: ArchiveEditorMenuStateCoordinator.ResolveRawAssetExportFileName(host.AssetName, host.AssetFileName))).ToList();
+            if (IsDisposed || archive == null)
+                return;
 
-            var errors = new List<string>();
-            ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
+            string outputFolder = folderBrowserDialog.SelectedPath;
+            List<RawAssetExportItem> exportItems = CaptureRawAssetExportSnapshot(selected, game, platform);
+
+            ArchiveIoOutcome<List<string>> outcome = await ioCoordinator.RunAsync(
                 "Export Raw Assets",
-                (progress, ct) =>
-                {
-                    for (int i = 0; i < exportItems.Count; i++)
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        var item = exportItems[i];
-                        progress.Report(OperationProgress.Create(i, exportItems.Count, item.FileName));
-                        try
-                        {
-                            var data = item.Host.ToAssetRecord(archive.Game, platform).Data;
-                            File.WriteAllBytes(Path.Combine(outputFolder, item.FileName), data);
-                        }
-                        catch (Exception ex)
-                        {
-                            errors.Add($"Unable to export {item.FileName}: {ex.Message}");
-                        }
-                        progress.Report(OperationProgress.Create(i + 1, exportItems.Count, item.FileName));
-                    }
-                    return Task.CompletedTask;
-                },
+                (progress, ct) => Task.FromResult(ExportRawAssetSnapshot(exportItems, outputFolder, progress, ct)),
                 cancellable: true,
                 initialProgress: OperationProgress.Create(0, exportItems.Count, "Exporting raw assets..."));
 
             if (outcome.Error != null && !IsDisposed)
                 MessageBox.Show("Unable to export asset raw data: " + outcome.Error.Message);
-            else if (errors.Count > 0 && !IsDisposed)
-                MessageBox.Show(string.Join("\n", errors), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            else if (outcome.Succeeded && outcome.Result is { Count: > 0 } && !IsDisposed)
+                MessageBox.Show(string.Join("\n", outcome.Result), "Export Warnings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 }

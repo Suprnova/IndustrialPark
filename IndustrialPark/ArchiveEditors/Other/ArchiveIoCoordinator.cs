@@ -36,6 +36,7 @@ public sealed class ArchiveIoCoordinator : IDisposable
     private readonly bool ownsRunner;
     private readonly Action<bool> setUiInteractive;
     private readonly Func<string, bool, IArchiveIoProgressSession> createProgressSession;
+    private readonly Func<bool> isExternalBusy;
 
     private int activeGate;
     private bool disposed;
@@ -45,7 +46,8 @@ public sealed class ArchiveIoCoordinator : IDisposable
         Func<string, bool, IArchiveIoProgressSession> createProgressSession = null,
         TimeSpan? progressThrottleInterval = null,
         Func<TimeSpan> clock = null,
-        AsyncOperationRunner sharedRunner = null)
+        AsyncOperationRunner sharedRunner = null,
+        Func<bool> isExternalBusy = null)
     {
         if (sharedRunner != null)
         {
@@ -60,14 +62,18 @@ public sealed class ArchiveIoCoordinator : IDisposable
 
         this.setUiInteractive = setUiInteractive;
         this.createProgressSession = createProgressSession;
+        this.isExternalBusy = isExternalBusy;
     }
 
-    public bool IsRunning => Volatile.Read(ref activeGate) != 0 || runner.IsRunning;
+    public bool IsRunning => Volatile.Read(ref activeGate) != 0 || runner.IsRunning || (isExternalBusy?.Invoke() ?? false);
 
     public void Cancel()
     {
         runner.Cancel();
     }
+
+    public Task CancelAndDrainAsync(CancellationToken cancellationToken = default) =>
+        runner.CancelAndDrainAsync(cancellationToken);
 
     public Task<ArchiveIoOutcome<bool>> RunAsync(
         string title,
@@ -100,7 +106,7 @@ public sealed class ArchiveIoCoordinator : IDisposable
         ArgumentNullException.ThrowIfNull(work);
         ObjectDisposedException.ThrowIf(disposed, this);
 
-        if (runner.IsRunning || Interlocked.CompareExchange(ref activeGate, 1, 0) != 0)
+        if (runner.IsRunning || (isExternalBusy?.Invoke() ?? false) || Interlocked.CompareExchange(ref activeGate, 1, 0) != 0)
             return new ArchiveIoOutcome<T>(Executed: false, Canceled: false, Result: default, Error: null);
 
         IArchiveIoProgressSession progressSession = null;
