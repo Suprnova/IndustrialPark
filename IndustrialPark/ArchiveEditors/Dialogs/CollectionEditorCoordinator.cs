@@ -7,6 +7,8 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace IndustrialPark.ArchiveEditors
 {
@@ -86,39 +88,76 @@ namespace IndustrialPark.ArchiveEditors
             ArgumentNullException.ThrowIfNull(allItems);
             ArgumentNullException.ThrowIfNull(visibleItems);
 
-            if (selectedVisibleIndices == null || visibleItems.Count == 0)
+            int visibleCount = visibleItems.Count;
+            if (selectedVisibleIndices == null || visibleCount == 0)
                 return new RemoveResult(false, -1);
 
-            var selectedSet = new SortedSet<int>();
-            foreach (int index in selectedVisibleIndices)
+            bool[] visibleRemoveMask = new bool[visibleCount];
+            int selectedCount = 0;
+            int firstSelected = int.MaxValue;
+
+            if (selectedVisibleIndices is IList<int> selectedList)
             {
-                if (index >= 0 && index < visibleItems.Count)
-                    selectedSet.Add(index);
+                for (int i = 0; i < selectedList.Count; i++)
+                {
+                    int index = selectedList[i];
+                    if ((uint)index < (uint)visibleCount && !visibleRemoveMask[index])
+                    {
+                        visibleRemoveMask[index] = true;
+                        selectedCount++;
+                        if (index < firstSelected)
+                            firstSelected = index;
+                    }
+                }
+            }
+            else
+            {
+                foreach (int index in selectedVisibleIndices)
+                {
+                    if ((uint)index < (uint)visibleCount && !visibleRemoveMask[index])
+                    {
+                        visibleRemoveMask[index] = true;
+                        selectedCount++;
+                        if (index < firstSelected)
+                            firstSelected = index;
+                    }
+                }
             }
 
-            if (selectedSet.Count == 0)
+            if (selectedCount == 0)
                 return new RemoveResult(false, -1);
 
-            var selected = new List<int>(selectedSet);
-            int firstSelected = selected[0];
-
-            int[] visibleToAll = MapVisibleToAllIndices(allItems, visibleItems);
-            var allIndicesToRemove = new SortedSet<int>();
-            for (int i = 0; i < selected.Count; i++)
+            if (ReferenceEquals(allItems, visibleItems))
             {
-                int allIndex = visibleToAll[selected[i]];
-                if (allIndex >= 0)
-                    allIndicesToRemove.Add(allIndex);
+                CompactListInPlace(visibleItems, visibleRemoveMask);
             }
-
-            for (int i = selected.Count - 1; i >= 0; i--)
-                visibleItems.RemoveAt(selected[i]);
-
-            if (!ReferenceEquals(allItems, visibleItems) && allIndicesToRemove.Count > 0)
+            else if (AreListsAligned(allItems, visibleItems))
             {
-                var sortedAllIndices = new List<int>(allIndicesToRemove);
-                for (int i = sortedAllIndices.Count - 1; i >= 0; i--)
-                    allItems.RemoveAt(sortedAllIndices[i]);
+                CompactListInPlace(visibleItems, visibleRemoveMask);
+                CompactListInPlace(allItems, visibleRemoveMask);
+            }
+            else
+            {
+                int[] visibleToAll = MapVisibleToAllIndices(allItems, visibleItems);
+                bool[] allRemoveMask = new bool[allItems.Count];
+                bool anyAllRemoved = false;
+
+                for (int i = 0; i < visibleCount; i++)
+                {
+                    if (visibleRemoveMask[i])
+                    {
+                        int allIndex = visibleToAll[i];
+                        if (allIndex >= 0)
+                        {
+                            allRemoveMask[allIndex] = true;
+                            anyAllRemoved = true;
+                        }
+                    }
+                }
+
+                CompactListInPlace(visibleItems, visibleRemoveMask);
+                if (anyAllRemoved)
+                    CompactListInPlace(allItems, allRemoveMask);
             }
 
             int newSelectedIndex = visibleItems.Count > 0
@@ -128,38 +167,116 @@ namespace IndustrialPark.ArchiveEditors
             return new RemoveResult(true, newSelectedIndex);
         }
 
-        private static int[] MapVisibleToAllIndices(IList<object> allItems, IList<object> visibleItems)
+        private static bool AreListsAligned(IList<object> allItems, IList<object> visibleItems)
         {
-            var indexMap = new Dictionary<object, Queue<int>>(allItems.Count, ReferenceEqualityComparer.Instance);
-            Queue<int> nullIndices = null;
-            for (int i = 0; i < allItems.Count; i++)
-            {
-                var item = allItems[i];
-                if (item == null)
-                {
-                    nullIndices ??= new Queue<int>();
-                    nullIndices.Enqueue(i);
-                    continue;
-                }
+            if (ReferenceEquals(allItems, visibleItems))
+                return true;
 
-                if (!indexMap.TryGetValue(item, out var queue))
-                {
-                    queue = new Queue<int>();
-                    indexMap[item] = queue;
-                }
-                queue.Enqueue(i);
+            int count = allItems.Count;
+            if (count != visibleItems.Count)
+                return false;
+
+            for (int i = 0; i < count; i++)
+            {
+                if (!ReferenceEquals(allItems[i], visibleItems[i]))
+                    return false;
             }
 
-            int[] visibleToAll = new int[visibleItems.Count];
-            for (int i = 0; i < visibleItems.Count; i++)
+            return true;
+        }
+
+        private static void CompactListInPlace(IList<object> list, bool[] removeMask)
+        {
+            int count = list.Count;
+            int writeIndex = 0;
+
+            for (int readIndex = 0; readIndex < count; readIndex++)
             {
-                var item = visibleItems[i];
+                if (!removeMask[readIndex])
+                {
+                    if (writeIndex != readIndex)
+                        list[writeIndex] = list[readIndex];
+                    writeIndex++;
+                }
+            }
+
+            int removedCount = count - writeIndex;
+            if (removedCount <= 0)
+                return;
+
+            if (list is List<object> concreteList)
+            {
+                concreteList.RemoveRange(writeIndex, removedCount);
+            }
+            else
+            {
+                for (int i = count - 1; i >= writeIndex; i--)
+                    list.RemoveAt(i);
+            }
+        }
+
+        private static int[] MapVisibleToAllIndices(IList<object> allItems, IList<object> visibleItems)
+        {
+            int allCount = allItems.Count;
+            int visibleCount = visibleItems.Count;
+            int[] visibleToAll = new int[visibleCount];
+            if (visibleCount == 0)
+                return visibleToAll;
+
+            if (allCount == 0)
+            {
+                Array.Fill(visibleToAll, -1);
+                return visibleToAll;
+            }
+
+            var headByItem = new Dictionary<object, int>(allCount, ReferenceEqualityComparer.Instance);
+            int[] nextIndex = new int[allCount];
+            int nullHead = -1;
+
+            for (int i = allCount - 1; i >= 0; i--)
+            {
+                object item = allItems[i];
                 if (item == null)
-                    visibleToAll[i] = nullIndices != null && nullIndices.Count > 0 ? nullIndices.Dequeue() : -1;
-                else if (indexMap.TryGetValue(item, out var queue) && queue.Count > 0)
-                    visibleToAll[i] = queue.Dequeue();
+                {
+                    nextIndex[i] = nullHead;
+                    nullHead = i;
+                }
                 else
-                    visibleToAll[i] = -1;
+                {
+                    ref int head = ref CollectionsMarshal.GetValueRefOrAddDefault(headByItem, item, out bool exists);
+                    nextIndex[i] = exists ? head : -1;
+                    head = i;
+                }
+            }
+
+            for (int i = 0; i < visibleCount; i++)
+            {
+                object item = visibleItems[i];
+                if (item == null)
+                {
+                    if (nullHead >= 0)
+                    {
+                        visibleToAll[i] = nullHead;
+                        nullHead = nextIndex[nullHead];
+                    }
+                    else
+                    {
+                        visibleToAll[i] = -1;
+                    }
+                }
+                else
+                {
+                    ref int head = ref CollectionsMarshal.GetValueRefOrNullRef(headByItem, item);
+                    if (!Unsafe.IsNullRef(ref head) && head >= 0)
+                    {
+                        visibleToAll[i] = head;
+                        head = nextIndex[head];
+                    }
+                    else
+                    {
+                        visibleToAll[i] = -1;
+                    }
+                }
             }
 
             return visibleToAll;
@@ -174,79 +291,146 @@ namespace IndustrialPark.ArchiveEditors
             ArgumentNullException.ThrowIfNull(allItems);
             ArgumentNullException.ThrowIfNull(visibleItems);
 
-            if (selectedVisibleIndices == null || visibleItems.Count == 0)
+            int visibleCount = visibleItems.Count;
+            if (selectedVisibleIndices == null || visibleCount == 0)
                 return new CollectionEditor.ReorderResult(false, []);
 
-            var selectedSet = new SortedSet<int>();
-            foreach (int index in selectedVisibleIndices)
+            bool[] selectedMask = new bool[visibleCount];
+            int selectedCount = 0;
+            int minSelected = int.MaxValue;
+            int maxSelected = -1;
+
+            if (selectedVisibleIndices is IList<int> selectedList)
             {
-                if (index >= 0 && index < visibleItems.Count)
-                    selectedSet.Add(index);
+                for (int i = 0; i < selectedList.Count; i++)
+                {
+                    int index = selectedList[i];
+                    if ((uint)index < (uint)visibleCount && !selectedMask[index])
+                    {
+                        selectedMask[index] = true;
+                        selectedCount++;
+                        if (index < minSelected)
+                            minSelected = index;
+                        if (index > maxSelected)
+                            maxSelected = index;
+                    }
+                }
+            }
+            else
+            {
+                foreach (int index in selectedVisibleIndices)
+                {
+                    if ((uint)index < (uint)visibleCount && !selectedMask[index])
+                    {
+                        selectedMask[index] = true;
+                        selectedCount++;
+                        if (index < minSelected)
+                            minSelected = index;
+                        if (index > maxSelected)
+                            maxSelected = index;
+                    }
+                }
             }
 
-            if (selectedSet.Count == 0)
+            if (selectedCount == 0)
                 return new CollectionEditor.ReorderResult(false, []);
 
-            var selected = new List<int>(selectedSet);
-            int[] visibleToAll = MapVisibleToAllIndices(allItems, visibleItems);
+            bool canMove = moveUp
+                ? maxSelected >= selectedCount
+                : minSelected < visibleCount - selectedCount;
+            if (!canMove)
+            {
+                int[] unchangedSelection = new int[selectedCount];
+                int start = moveUp ? 0 : visibleCount - selectedCount;
+                for (int i = 0; i < selectedCount; i++)
+                    unchangedSelection[i] = start + i;
+                return new CollectionEditor.ReorderResult(false, unchangedSelection);
+            }
 
-            bool changed = false;
-            var newSelected = new List<int>(selected.Count);
+            bool sameList = ReferenceEquals(allItems, visibleItems);
+            bool aligned = sameList || AreListsAligned(allItems, visibleItems);
+            int[] visibleToAll = aligned ? null : MapVisibleToAllIndices(allItems, visibleItems);
+
+            int[] newSelected = new int[selectedCount];
 
             if (moveUp)
             {
                 int minMovable = 0;
-                foreach (int i in selected)
+                int writePos = 0;
+                for (int i = minSelected; i <= maxSelected; i++)
                 {
+                    if (!selectedMask[i])
+                        continue;
+
                     if (i > minMovable)
                     {
                         int target = i - 1;
                         (visibleItems[target], visibleItems[i]) = (visibleItems[i], visibleItems[target]);
-                        int allTarget = visibleToAll[target];
-                        int allCurrent = visibleToAll[i];
-                        if (allTarget >= 0 && allCurrent >= 0)
-                            (allItems[allTarget], allItems[allCurrent]) = (allItems[allCurrent], allItems[allTarget]);
+                        if (!sameList)
+                        {
+                            if (aligned)
+                            {
+                                (allItems[target], allItems[i]) = (allItems[i], allItems[target]);
+                            }
+                            else
+                            {
+                                int allTarget = visibleToAll[target];
+                                int allCurrent = visibleToAll[i];
+                                if (allTarget >= 0 && allCurrent >= 0)
+                                    (allItems[allTarget], allItems[allCurrent]) = (allItems[allCurrent], allItems[allTarget]);
+                            }
+                        }
 
-                        newSelected.Add(target);
+                        newSelected[writePos++] = target;
                         minMovable = target + 1;
-                        changed = true;
                     }
                     else
                     {
-                        newSelected.Add(i);
+                        newSelected[writePos++] = i;
                         minMovable = i + 1;
                     }
                 }
             }
             else
             {
-                int maxMovable = visibleItems.Count - 1;
-                for (int s = selected.Count - 1; s >= 0; s--)
+                int maxMovable = visibleCount - 1;
+                int writePos = selectedCount;
+                for (int i = maxSelected; i >= minSelected; i--)
                 {
-                    int i = selected[s];
+                    if (!selectedMask[i])
+                        continue;
+
                     if (i < maxMovable)
                     {
                         int target = i + 1;
                         (visibleItems[target], visibleItems[i]) = (visibleItems[i], visibleItems[target]);
-                        int allTarget = visibleToAll[target];
-                        int allCurrent = visibleToAll[i];
-                        if (allTarget >= 0 && allCurrent >= 0)
-                            (allItems[allTarget], allItems[allCurrent]) = (allItems[allCurrent], allItems[allTarget]);
+                        if (!sameList)
+                        {
+                            if (aligned)
+                            {
+                                (allItems[target], allItems[i]) = (allItems[i], allItems[target]);
+                            }
+                            else
+                            {
+                                int allTarget = visibleToAll[target];
+                                int allCurrent = visibleToAll[i];
+                                if (allTarget >= 0 && allCurrent >= 0)
+                                    (allItems[allTarget], allItems[allCurrent]) = (allItems[allCurrent], allItems[allTarget]);
+                            }
+                        }
 
-                        newSelected.Add(target);
+                        newSelected[--writePos] = target;
                         maxMovable = target - 1;
-                        changed = true;
                     }
                     else
                     {
-                        newSelected.Add(i);
+                        newSelected[--writePos] = i;
                         maxMovable = i - 1;
                     }
                 }
-                newSelected.Reverse();
             }
 
-            return new CollectionEditor.ReorderResult(changed, newSelected);
+            return new CollectionEditor.ReorderResult(true, newSelected);
         }
 
         public static Func<object> CreateItemFactory(
