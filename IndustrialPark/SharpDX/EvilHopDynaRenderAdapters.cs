@@ -144,6 +144,7 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
     private readonly RingDynamicAsset ring;
     private readonly IArchiveContext archiveContext;
     private readonly DriverAttachmentTracker driverTracker;
+    private BoundingBox localBoundingBox;
 
     public EvilHopRingDynaRenderAdapter(AssetHost host, RingDynamicAsset ring, IArchiveContext archiveContext = null)
     {
@@ -185,6 +186,9 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
             renderer,
             ringModelAssetId,
             world);
+        localBoundingBox = EntityRenderAdapterHelpers.CreateEntityLocalBoundingBox(
+            renderer,
+            ringModelAssetId);
         ResetMovementPreview();
     }
 
@@ -194,7 +198,7 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
             host.IsSelected,
             host.IsInvisible,
             IsAssetHidden(renderer, host),
-            movementPreview: false,
+            EntityRenderAdapter.MovementPreview,
             ResolveRingModelAssetId(renderer),
             ref boundingBox);
 
@@ -250,14 +254,38 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
         return world;
     }
 
-    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
-        EntityRenderAdapterHelpers.RaycastModelOrCube(
+    private BoundingBox GetPickingBoundingBox(in Matrix pickWorld)
+    {
+        if (!EntityRenderAdapter.MovementPreview || !PickingMath.IsValidBoundingBox(in localBoundingBox))
+            return boundingBox;
+
+        return BoundingBoxMath.TransformBoundingBox(in localBoundingBox, in pickWorld);
+    }
+
+    public override BoundingBox GetPickingBoundingBox(SharpRenderer renderer)
+    {
+        if (!EntityRenderAdapter.MovementPreview || !PickingMath.IsValidBoundingBox(in localBoundingBox))
+            return boundingBox;
+
+        Matrix pickWorld = LocalWorld(renderer);
+        return BoundingBoxMath.TransformBoundingBox(in localBoundingBox, in pickWorld);
+    }
+
+    public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
+    {
+        if (!ShouldDraw(renderer))
+            return null;
+
+        Matrix pickWorld = EntityRenderAdapter.MovementPreview ? LocalWorld(renderer) : world;
+        BoundingBox pickBox = GetPickingBoundingBox(in pickWorld);
+        return EntityRenderAdapterHelpers.RaycastModelOrCube(
             renderer,
             ray,
             ResolveRingModelAssetId(renderer),
-            world,
-            ref boundingBox,
-            ShouldDraw(renderer));
+            pickWorld,
+            ref pickBox,
+            shouldDraw: true);
+    }
 
     public override bool TryGetExportableModel(AssetRenderer renderer, out uint modelAssetId, out string assetName, out Matrix exportWorld)
     {

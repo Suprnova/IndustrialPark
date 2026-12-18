@@ -67,7 +67,10 @@ public sealed class EvilHopUiEntityRenderAdapter : EvilHopEntityRenderAdapter, I
         if (IsModelUi)
             base.CreateBoundingBox(renderer);
         else
+        {
             boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, 0, world, renderer?.planeVertices, fallbackScale: 1f);
+            localBoundingBox = default;
+        }
     }
 
     public override void Draw(SharpRenderer renderer)

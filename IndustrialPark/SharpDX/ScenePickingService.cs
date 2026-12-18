@@ -27,7 +27,7 @@ internal static class ScenePickingService
         if (adapter.AssetID == assetIdSkip)
             return;
 
-        BoundingBox box = adapter.GetBoundingBox();
+        BoundingBox box = adapter.GetPickingBoundingBox(renderer);
         if (PickingMath.CanPruneBoundingBox(normalizedRay, in box, smallestDistance))
             return;
 
@@ -58,7 +58,7 @@ internal static class ScenePickingService
             if (selectionFilter.HasValue && selectionFilter.Value != pickAdapter.IsSelected)
                 continue;
 
-            BoundingBox box = pickAdapter.GetBoundingBox();
+            BoundingBox box = pickAdapter.GetPickingBoundingBox(renderer);
             if (PickingMath.CanPruneBoundingBox(normalizedRay, in box, smallestDistance))
                 continue;
 
@@ -88,7 +88,7 @@ internal static class ScenePickingService
             if (selectionFilter.HasValue && selectionFilter.Value != pickAdapter.IsSelected)
                 continue;
 
-            BoundingBox box = pickAdapter.GetBoundingBox();
+            BoundingBox box = pickAdapter.GetPickingBoundingBox(renderer);
             if (PickingMath.CanPruneBoundingBox(normalizedRay, in box, smallestDistance))
                 continue;
 
@@ -129,7 +129,7 @@ internal static class ScenePickingService
             if (selectionFilter.HasValue && selectionFilter.Value != pickAdapter.IsSelected)
                 continue;
 
-            BoundingBox box = pickAdapter.GetBoundingBox();
+            BoundingBox box = pickAdapter.GetPickingBoundingBox(renderer);
             if (PickingMath.CanPruneBoundingBox(normalizedRay, in box, smallestDistance))
                 continue;
 

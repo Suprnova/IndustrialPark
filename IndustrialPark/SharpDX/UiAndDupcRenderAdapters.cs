@@ -48,7 +48,10 @@ public sealed class UiEntityRenderAdapter : EntityRenderAdapter, IGpuResourceOwn
         if (IsModelUi)
             base.CreateBoundingBox(renderer);
         else
+        {
             boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, 0, world, renderer?.planeVertices, fallbackScale: 1f);
+            localBoundingBox = default;
+        }
     }
 
     public override void Draw(SharpRenderer renderer)
@@ -168,4 +171,5 @@ public sealed class DupcRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
     public override void ResetMovementPreview() => inner.ResetMovementPreview();
     public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => inner.GetIntersectionPosition(renderer, ray);
     public override BoundingBox GetBoundingBox() => inner.GetBoundingBox();
+    public override BoundingBox GetPickingBoundingBox(SharpRenderer renderer) => inner.GetPickingBoundingBox(renderer);
 }

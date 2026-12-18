@@ -149,10 +149,16 @@ public sealed class EvilHopPlayerEntityRenderAdapter : EvilHopEntityRenderAdapte
 
     protected override void CreateBoundingBox(SharpRenderer renderer)
     {
+        uint modelId = ResolveRenderModelId(renderer);
         boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(
             renderer,
-            ResolveRenderModelId(renderer),
+            modelId,
             world,
+            renderer?.pyramidVertices,
+            fallbackScale: 1f);
+        localBoundingBox = EntityRenderAdapterHelpers.CreateEntityLocalBoundingBox(
+            renderer,
+            modelId,
             renderer?.pyramidVertices,
             fallbackScale: 1f);
     }
@@ -169,15 +175,22 @@ public sealed class EvilHopPlayerEntityRenderAdapter : EvilHopEntityRenderAdapte
             ensureOpaqueAlpha: true);
     }
 
-    public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
-        EntityRenderAdapterHelpers.RaycastModelOrPyramid(
+    public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
+    {
+        if (!ShouldDraw(renderer))
+            return null;
+
+        Matrix pickWorld = EntityRenderAdapter.MovementPreview ? LocalWorld(renderer) : world;
+        BoundingBox pickBox = GetPickingBoundingBox(in pickWorld);
+        return EntityRenderAdapterHelpers.RaycastModelOrPyramid(
             renderer,
             ray,
             ResolveRenderModelId(renderer),
-            world,
-            ref boundingBox,
-            ShouldDraw(renderer),
+            pickWorld,
+            ref pickBox,
+            shouldDraw: true,
             fallbackScale: 1f);
+    }
 }
 
 public sealed class EvilHopBoulderEntityRenderAdapter : EvilHopEntityRenderAdapter

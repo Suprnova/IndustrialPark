@@ -324,4 +324,5 @@ public sealed class EvilHopDupcRenderAdapter : AssetRenderAdapterBase, IAssetPic
         inner.GetIntersectionPosition(renderer, ray);
 
     public override BoundingBox GetBoundingBox() => inner.GetBoundingBox();
+    public override BoundingBox GetPickingBoundingBox(SharpRenderer renderer) => inner.GetPickingBoundingBox(renderer);
 }
