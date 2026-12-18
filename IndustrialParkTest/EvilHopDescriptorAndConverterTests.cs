@@ -37,13 +37,15 @@ public sealed class EvilHopDescriptorAndConverterTests
         TypeConverter vec3 = TypeDescriptor.GetConverter(typeof(Vector3));
         TypeConverter vec4 = TypeDescriptor.GetConverter(typeof(Vector4));
         TypeConverter rgba = TypeDescriptor.GetConverter(typeof(Rgba));
+        TypeConverter rgb = TypeDescriptor.GetConverter(typeof(Rgb));
 
         Assert.IsType<Vector2TypeConverter>(vec2);
         Assert.IsType<Vector3TypeConverter>(vec3);
         Assert.IsType<Vector4TypeConverter>(vec4);
         Assert.IsType<EvilHopRgbaTypeConverter>(rgba);
+        Assert.IsType<EvilHopRgbTypeConverter>(rgb);
 
-        foreach (TypeConverter converter in new[] { vec2, vec3, vec4, rgba })
+        foreach (TypeConverter converter in new[] { vec2, vec3, vec4, rgba, rgb })
         {
             Assert.IsAssignableFrom<ExpandableObjectConverter>(converter);
             Assert.True(converter.CanConvertFrom(typeof(string)));
@@ -178,6 +180,110 @@ public sealed class EvilHopDescriptorAndConverterTests
     }
 
     [Fact]
+    public void EvilHopRgbTypeConverter_SupportsFloatAndHexStringsAndCreateInstanceWriteBack()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        var converter = Assert.IsType<EvilHopRgbTypeConverter>(TypeDescriptor.GetConverter(typeof(Rgb)));
+
+        // Lossless float string round-trip including HDR (> 1) and negative values
+        var hdrColor = new Rgb(1.5f, -0.25f, 0.75f);
+        string text = converter.ConvertToString(hdrColor);
+        Assert.Equal("1.5, -0.25, 0.75", text);
+        Assert.Equal(hdrColor, Assert.IsType<Rgb>(converter.ConvertFromString(text)));
+
+        // Hex RRGGBB parsing (bare, #, 0x)
+        var fromHex = Assert.IsType<Rgb>(converter.ConvertFromString("FF8040"));
+        Assert.Equal(1f, fromHex.R, 5);
+        Assert.Equal(0x80 / 255f, fromHex.G, 5);
+        Assert.Equal(0x40 / 255f, fromHex.B, 5);
+        Assert.Equal(fromHex, Assert.IsType<Rgb>(converter.ConvertFromString("#FF8040")));
+        Assert.Equal(fromHex, Assert.IsType<Rgb>(converter.ConvertFromString("0xFF8040")));
+
+        // Null and invalid handling (empty, malformed, 4-channel float, 8-digit hex, 2-channel float)
+        Assert.Equal(string.Empty, converter.ConvertTo(null, CultureInfo.InvariantCulture, null, typeof(string)));
+        Assert.Throws<FormatException>((Action)(() => converter.ConvertFromString("")));
+        Assert.Throws<FormatException>((Action)(() => converter.ConvertFromString("   ")));
+        Assert.Throws<FormatException>((Action)(() => converter.ConvertFromString("ZZZZZZ")));
+        Assert.Throws<FormatException>((Action)(() => converter.ConvertFromString("FF8040CC")));
+        Assert.Throws<FormatException>((Action)(() => converter.ConvertFromString("1, 2, 3, 4")));
+        Assert.Throws<FormatException>((Action)(() => converter.ConvertFromString("1, 2")));
+
+        // Sub-properties R, G, B ordering and CreateInstance write-back on PickupTypesAsset.Entry.ColorMultiplier
+        var entry = new PickupTypesAsset.Entry { ColorMultiplier = new Rgb(0.1f, 0.2f, 0.3f) };
+        object wrappedEntry = CollectionEditorCoordinator.WrapItemIfNeeded(entry, isGenericAssetData: false);
+        PropertyDescriptor colorProp = TypeDescriptor.GetProperties(wrappedEntry)[nameof(PickupTypesAsset.Entry.ColorMultiplier)];
+        Assert.NotNull(colorProp);
+        Assert.IsType<EvilHopRgbTypeConverter>(colorProp.Converter);
+        Assert.IsType<AssetColorEditor>(colorProp.GetEditor(typeof(UITypeEditor)));
+
+        PropertyDescriptorCollection channelProps = colorProp.Converter.GetProperties(null, entry.ColorMultiplier, [BrowsableAttribute.Yes]);
+        Assert.Equal(["R", "G", "B"], channelProps.Cast<PropertyDescriptor>().Select(p => p.Name).ToArray());
+
+        var values = new Hashtable();
+        foreach (PropertyDescriptor channel in channelProps)
+            values[channel.Name] = channel.GetValue(entry.ColorMultiplier);
+        values["G"] = 0.9f;
+
+        colorProp.SetValue(entry, colorProp.Converter.CreateInstance(null, values));
+        Assert.Equal(new Rgb(0.1f, 0.9f, 0.3f), entry.ColorMultiplier);
+    }
+
+    [Fact]
+    public void AssetColorEditor_HandlesRgb_ClampsSwatchesAndSupportsOkCancelFlows()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        object registeredEditor = TypeDescriptor.GetEditor(typeof(Rgb), typeof(UITypeEditor));
+        Assert.IsType<AssetColorEditor>(registeredEditor);
+
+        // Channel clamping for swatch painting and dialog initialization: negative -> 0, >1 -> 255, NaN -> 0, opaque alpha 255
+        Color clamped = AssetColorEditor.RgbToDrawingColor(new Rgb(-0.5f, 1.8f, float.NaN));
+        Assert.Equal(0, clamped.R);
+        Assert.Equal(255, clamped.G);
+        Assert.Equal(0, clamped.B);
+        Assert.Equal(255, clamped.A);
+
+        Assert.True(AssetColorEditor.TryResolveSwatchColor(new Rgb(1f, 0f, 0.5f), out Color rgbSwatch));
+        Assert.Equal(Color.FromArgb(255, 255, 0, 128), rgbSwatch);
+
+        // EditValue OK for Rgb updates RGB from dialog selection
+        Color? observedInitial = null;
+        var okEditor = new AssetColorEditor(initial =>
+        {
+            observedInitial = initial;
+            return (DialogResult.OK, Color.FromArgb(255, 0x33, 0x66, 0x99));
+        });
+
+        var existingRgb = new Rgb(1.5f, -0.25f, 0.5f);
+        object editedRgbObj = okEditor.EditValue(null, null, existingRgb);
+        var editedRgb = Assert.IsType<Rgb>(editedRgbObj);
+        Assert.Equal(Color.FromArgb(255, 255, 0, 128), observedInitial);
+        Assert.Equal(0x33 / 255f, editedRgb.R, 5);
+        Assert.Equal(0x66 / 255f, editedRgb.G, 5);
+        Assert.Equal(0x99 / 255f, editedRgb.B, 5);
+
+        // EditValue Cancel for Rgb preserves original value (including HDR/negative channels)
+        var cancelEditor = new AssetColorEditor(_ => (DialogResult.Cancel, Color.Black));
+        Assert.Equal(existingRgb, Assert.IsType<Rgb>(cancelEditor.EditValue(null, null, existingRgb)));
+
+        // Real GDI+ swatch rendering verification on Windows
+        if (OperatingSystem.IsWindows())
+        {
+            var defaultEditor = new AssetColorEditor();
+            using var bitmap = new Bitmap(16, 16);
+            using var graphics = Graphics.FromImage(bitmap);
+            var bounds = new Rectangle(0, 0, 16, 16);
+
+            defaultEditor.PaintValue(new PaintValueEventArgs(null, new Rgb(2.0f, 0.0f, -1.0f), graphics, bounds));
+            Color paintedRgb = bitmap.GetPixel(8, 8);
+            Assert.Equal(255, paintedRgb.R);
+            Assert.Equal(0, paintedRgb.G);
+            Assert.Equal(0, paintedRgb.B);
+        }
+    }
+
+    [Fact]
     public void AssetColorEditor_HandlesRgbaAndLegacyAssetColor_ClampsSwatchesAndPreservesAlpha()
     {
         AssetMetadataRegistration.EnsureRegistered();
@@ -280,10 +386,15 @@ public sealed class EvilHopDescriptorAndConverterTests
         object unchangedRgba = editor.EditValue(null, null, originalRgba);
         Assert.Equal(originalRgba, Assert.IsType<Rgba>(unchangedRgba));
 
+        var originalRgb = new Rgb(0.25f, 0.5f, 0.75f);
+        object unchangedRgb = editor.EditValue(null, null, originalRgb);
+        Assert.Equal(originalRgb, Assert.IsType<Rgb>(unchangedRgb));
+
         // Unexpected object returned for IWindowsFormsEditorService must not throw InvalidCastException
         var unexpectedProvider = new SingleServiceProvider(typeof(IWindowsFormsEditorService), new object());
         Assert.Equal(originalAssetColor, Assert.IsType<AssetColor>(editor.EditValue(null, unexpectedProvider, originalAssetColor)));
         Assert.Equal(originalRgba, Assert.IsType<Rgba>(editor.EditValue(null, unexpectedProvider, originalRgba)));
+        Assert.Equal(originalRgb, Assert.IsType<Rgb>(editor.EditValue(null, unexpectedProvider, originalRgb)));
 
         GC.KeepAlive(editor);
     }
@@ -306,6 +417,11 @@ public sealed class EvilHopDescriptorAndConverterTests
         Assert.Equal(0x22 / 255f, editedRgba.G, 5);
         Assert.Equal(0x33 / 255f, editedRgba.B, 5);
         Assert.Equal(0.4f, editedRgba.A);
+
+        var editedRgb = Assert.IsType<Rgb>(editor.EditValue(null, provider, new Rgb(0f, 0f, 0f)));
+        Assert.Equal(0x11 / 255f, editedRgb.R, 5);
+        Assert.Equal(0x22 / 255f, editedRgb.G, 5);
+        Assert.Equal(0x33 / 255f, editedRgb.B, 5);
 
         return new WeakReference(transientService);
     }
@@ -396,12 +512,13 @@ public sealed class EvilHopDescriptorAndConverterTests
         Assert.IsType<Vector3TypeConverter>(keyProps[nameof(FlyAsset.Key.At)].Converter);
         Assert.IsType<Vector2TypeConverter>(keyProps[nameof(FlyAsset.Key.Aperture)].Converter);
 
-        // PickupTypesAsset.Entry -> nested EvilHop.Primitives.Rgb struct expands with CreateInstance write-back
+        // PickupTypesAsset.Entry -> nested EvilHop.Primitives.Rgb struct uses EvilHopRgbTypeConverter + AssetColorEditor
         var pickupTypeEntry = new PickupTypesAsset.Entry { ColorMultiplier = new Rgb(0.1f, 0.2f, 0.3f) };
         object wrappedPickup = CollectionEditorCoordinator.WrapItemIfNeeded(pickupTypeEntry, isGenericAssetData: false);
         PropertyDescriptor rgbProp = TypeDescriptor.GetProperties(wrappedPickup)[nameof(PickupTypesAsset.Entry.ColorMultiplier)];
         Assert.NotNull(rgbProp);
-        Assert.IsType<EvilHopExpandableObjectConverter>(rgbProp.Converter);
+        Assert.IsType<EvilHopRgbTypeConverter>(rgbProp.Converter);
+        Assert.IsType<AssetColorEditor>(rgbProp.GetEditor(typeof(UITypeEditor)));
         var rgbContext = new SimpleContext(pickupTypeEntry, rgbProp);
         Assert.True(rgbProp.Converter.GetCreateInstanceSupported(rgbContext));
         object updatedRgb = rgbProp.Converter.CreateInstance(rgbContext, new Dictionary<string, object>
@@ -412,6 +529,23 @@ public sealed class EvilHopDescriptorAndConverterTests
         });
         rgbProp.SetValue(pickupTypeEntry, updatedRgb);
         Assert.Equal(new Rgb(0.4f, 0.5f, 0.6f), pickupTypeEntry.ColorMultiplier);
+
+        // UIMotionCommand.Color -> StartColor and EndColor use EvilHopRgbTypeConverter + AssetColorEditor
+        var uiMotionColor = new UIMotionCommand.Color
+        {
+            StartColor = new Rgb(0.2f, 0.4f, 0.6f),
+            EndColor = new Rgb(0.8f, 0.6f, 0.4f)
+        };
+        object wrappedUiMotionColor = CollectionEditorCoordinator.WrapItemIfNeeded(uiMotionColor, isGenericAssetData: false);
+        PropertyDescriptorCollection uiMotionColorProps = TypeDescriptor.GetProperties(wrappedUiMotionColor);
+        PropertyDescriptor startColorProp = uiMotionColorProps[nameof(UIMotionCommand.Color.StartColor)];
+        PropertyDescriptor endColorProp = uiMotionColorProps[nameof(UIMotionCommand.Color.EndColor)];
+        Assert.NotNull(startColorProp);
+        Assert.NotNull(endColorProp);
+        Assert.IsType<EvilHopRgbTypeConverter>(startColorProp.Converter);
+        Assert.IsType<AssetColorEditor>(startColorProp.GetEditor(typeof(UITypeEditor)));
+        Assert.IsType<EvilHopRgbTypeConverter>(endColorProp.Converter);
+        Assert.IsType<AssetColorEditor>(endColorProp.GetEditor(typeof(UITypeEditor)));
     }
 
     [Fact]
@@ -532,6 +666,11 @@ public sealed class EvilHopDescriptorAndConverterTests
                 Assert.IsType<EvilHopRgbaTypeConverter>(prop.Converter);
                 Assert.IsType<AssetColorEditor>(prop.GetEditor(typeof(UITypeEditor)));
                 rgbaPropsChecked++;
+            }
+            else if (pt == typeof(Rgb))
+            {
+                Assert.IsType<EvilHopRgbTypeConverter>(prop.Converter);
+                Assert.IsType<AssetColorEditor>(prop.GetEditor(typeof(UITypeEditor)));
             }
             else if (pt == typeof(AssetId))
             {

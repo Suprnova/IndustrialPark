@@ -171,6 +171,7 @@ public static class AssetMetadataRegistration
         RegisterProviderForType(typeof(Vector3));
         RegisterProviderForType(typeof(Vector4));
         RegisterProviderForType(typeof(Rgba));
+        RegisterProviderForType(typeof(Rgb));
         RegisterProviderForType(typeof(GenericAssetDataContainer));
         RegisterProviderForType(typeof(CutsceneDataData));
         RegisterProviderForType(typeof(EvilAsset));
@@ -252,6 +253,7 @@ public static class AssetMetadataRegistration
         registry.RegisterType(typeof(Vector3), typeof(Vector3TypeConverter));
         registry.RegisterType(typeof(Vector4), typeof(Vector4TypeConverter));
         registry.RegisterType(typeof(Rgba), typeof(EvilHopRgbaTypeConverter), typeof(AssetColorEditor), typeof(UITypeEditor));
+        registry.RegisterType(typeof(Rgb), typeof(EvilHopRgbTypeConverter), typeof(AssetColorEditor), typeof(UITypeEditor));
 
         // CutsceneDataData relocated ByteArrayEditor bindings
         registry.RegisterProperty(typeof(CutsceneDataData), nameof(CutsceneDataData.ExportData), new PropertyMetadataOverride
