@@ -1,8 +1,18 @@
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 
 namespace IndustrialPark.Assets;
+
+public enum LinkParameterKind
+{
+    Unknown,
+    Int,
+    Float,
+    AssetId,
+    Raw
+}
 
 [JsonObject]
 public class Link : GenericAssetDataContainer
@@ -21,6 +31,18 @@ public class Link : GenericAssetDataContainer
     public AssetID Parameter3 { get; set; }
     [IgnoreVerification]
     public AssetID Parameter4 { get; set; }
+    [Browsable(false)]
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public LinkParameterKind ParameterKind1 { get; set; }
+    [Browsable(false)]
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public LinkParameterKind ParameterKind2 { get; set; }
+    [Browsable(false)]
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public LinkParameterKind ParameterKind3 { get; set; }
+    [Browsable(false)]
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public LinkParameterKind ParameterKind4 { get; set; }
     [JsonIgnore]
     public float FloatParameter1
     {
@@ -116,6 +138,27 @@ public class Link : GenericAssetDataContainer
     }
 
     public Link Clone() => (Link)MemberwiseClone();
+
+    public LinkParameterKind GetParameterKind(int index) => index switch
+    {
+        0 => ParameterKind1,
+        1 => ParameterKind2,
+        2 => ParameterKind3,
+        3 => ParameterKind4,
+        _ => throw new ArgumentOutOfRangeException(nameof(index), index, "Parameter index must be between 0 and 3.")
+    };
+
+    public void SetParameterKind(int index, LinkParameterKind kind)
+    {
+        switch (index)
+        {
+            case 0: ParameterKind1 = kind; break;
+            case 1: ParameterKind2 = kind; break;
+            case 2: ParameterKind3 = kind; break;
+            case 3: ParameterKind4 = kind; break;
+            default: throw new ArgumentOutOfRangeException(nameof(index), index, "Parameter index must be between 0 and 3.");
+        }
+    }
 
     public Link(EndianBinaryReader reader, LinkType type, GameVersion game)
     {

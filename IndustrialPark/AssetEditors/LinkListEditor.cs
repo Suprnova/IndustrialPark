@@ -54,7 +54,7 @@ namespace IndustrialPark.Assets
                 if (newLinks == null)
                     return value;
 
-                List<EvilLink> converted = ToEvilHopLinks(newLinks, evilLinks, isBigEndian);
+                List<EvilLink> converted = ToEvilHopLinks(newLinks, isBigEndian);
                 if (evilLinks != null && !evilLinks.IsReadOnly)
                 {
                     evilLinks.Clear();
@@ -81,7 +81,7 @@ namespace IndustrialPark.Assets
                 if (newLinks == null)
                     return value;
 
-                List<ScriptAsset.ScriptEvent> converted = ToEvilHopScriptEvents(newLinks, scriptEvents, isBigEndian);
+                List<ScriptAsset.ScriptEvent> converted = ToEvilHopScriptEvents(newLinks, isBigEndian);
                 if (scriptEvents != null && !scriptEvents.IsReadOnly)
                 {
                     scriptEvents.Clear();
@@ -105,7 +105,7 @@ namespace IndustrialPark.Assets
                 if (newLinks == null)
                     return value;
 
-                List<ProgressScriptAsset.ProgressEvent> converted = ToEvilHopProgressEvents(newLinks, progressEvents, isBigEndian);
+                List<ProgressScriptAsset.ProgressEvent> converted = ToEvilHopProgressEvents(newLinks, isBigEndian);
                 if (progressEvents != null && !progressEvents.IsReadOnly)
                 {
                     progressEvents.Clear();
@@ -191,6 +191,10 @@ namespace IndustrialPark.Assets
                     link.Parameter2 = ParameterToUInt32(source.Params, 1, isBigEndian);
                     link.Parameter3 = ParameterToUInt32(source.Params, 2, isBigEndian);
                     link.Parameter4 = ParameterToUInt32(source.Params, 3, isBigEndian);
+                    link.ParameterKind1 = GetParameterKind(source.Params, 0);
+                    link.ParameterKind2 = GetParameterKind(source.Params, 1);
+                    link.ParameterKind3 = GetParameterKind(source.Params, 2);
+                    link.ParameterKind4 = GetParameterKind(source.Params, 3);
                     link.ArgumentAsset = source.ParamWidgetAssetId.Value;
                     link.SourceCheckAsset = source.CheckAssetId.Value;
                 }
@@ -200,7 +204,7 @@ namespace IndustrialPark.Assets
             return result;
         }
 
-        internal static List<EvilLink> ToEvilHopLinks(Link[] links, IList<EvilLink> originalLinks = null, bool isBigEndian = false)
+        internal static List<EvilLink> ToEvilHopLinks(Link[] links, bool isBigEndian = false)
         {
             var result = new List<EvilLink>(links?.Length ?? 0);
             if (links == null)
@@ -212,7 +216,6 @@ namespace IndustrialPark.Assets
                 if (source == null)
                     continue;
 
-                EvilLink template = originalLinks != null && i < originalLinks.Count ? originalLinks[i] : null;
                 var converted = new EvilLink
                 {
                     SourceEvent = unchecked((short)source.EventReceiveID),
@@ -221,10 +224,10 @@ namespace IndustrialPark.Assets
                     ParamWidgetAssetId = new AssetId((uint)source.ArgumentAsset),
                     CheckAssetId = new AssetId((uint)source.SourceCheckAsset),
                     Params = ImmutableArray.Create(
-                        UInt32ToParameter((uint)source.Parameter1, GetTemplateParam(template, 0), isBigEndian),
-                        UInt32ToParameter((uint)source.Parameter2, GetTemplateParam(template, 1), isBigEndian),
-                        UInt32ToParameter((uint)source.Parameter3, GetTemplateParam(template, 2), isBigEndian),
-                        UInt32ToParameter((uint)source.Parameter4, GetTemplateParam(template, 3), isBigEndian))
+                        UInt32ToParameter((uint)source.Parameter1, source.ParameterKind1, isBigEndian),
+                        UInt32ToParameter((uint)source.Parameter2, source.ParameterKind2, isBigEndian),
+                        UInt32ToParameter((uint)source.Parameter3, source.ParameterKind3, isBigEndian),
+                        UInt32ToParameter((uint)source.Parameter4, source.ParameterKind4, isBigEndian))
                 };
                 result.Add(converted);
             }
@@ -232,18 +235,19 @@ namespace IndustrialPark.Assets
             return result;
         }
 
-        private static Parameter GetTemplateParam(EvilLink template, int index)
-        {
-            if (template == null || template.Params.IsDefault || index >= template.Params.Length)
-                return null;
-            return template.Params[index];
-        }
-
-        private static Parameter GetTemplateParam(ImmutableArray<Parameter> parameters, int index)
+        private static LinkParameterKind GetParameterKind(ImmutableArray<Parameter> parameters, int index)
         {
             if (parameters.IsDefault || index < 0 || index >= parameters.Length)
-                return null;
-            return parameters[index];
+                return LinkParameterKind.Unknown;
+
+            return parameters[index] switch
+            {
+                FloatParameter => LinkParameterKind.Float,
+                IntParameter => LinkParameterKind.Int,
+                AssetIdParameter => LinkParameterKind.AssetId,
+                RawParameter => LinkParameterKind.Raw,
+                _ => LinkParameterKind.Unknown
+            };
         }
 
         internal static Link[] ToIndustrialParkScriptLinks(IList<ScriptAsset.ScriptEvent> scriptEvents, GameVersion game, LinkType linkType, bool isBigEndian = false)
@@ -265,6 +269,10 @@ namespace IndustrialPark.Assets
                     link.Parameter2 = ParameterToUInt32(source.Param, 1, isBigEndian);
                     link.Parameter3 = ParameterToUInt32(source.Param, 2, isBigEndian);
                     link.Parameter4 = ParameterToUInt32(source.Param, 3, isBigEndian);
+                    link.ParameterKind1 = GetParameterKind(source.Param, 0);
+                    link.ParameterKind2 = GetParameterKind(source.Param, 1);
+                    link.ParameterKind3 = GetParameterKind(source.Param, 2);
+                    link.ParameterKind4 = GetParameterKind(source.Param, 3);
                     link.ArgumentAsset = source.ParamWidgetId.Value;
                     link.Enabled = source.Enabled;
                 }
@@ -274,7 +282,7 @@ namespace IndustrialPark.Assets
             return result;
         }
 
-        internal static List<ScriptAsset.ScriptEvent> ToEvilHopScriptEvents(Link[] links, IList<ScriptAsset.ScriptEvent> originalEvents = null, bool isBigEndian = false)
+        internal static List<ScriptAsset.ScriptEvent> ToEvilHopScriptEvents(Link[] links, bool isBigEndian = false)
         {
             var result = new List<ScriptAsset.ScriptEvent>(links?.Length ?? 0);
             if (links == null)
@@ -286,18 +294,16 @@ namespace IndustrialPark.Assets
                 if (source == null)
                     continue;
 
-                ScriptAsset.ScriptEvent template = originalEvents != null && i < originalEvents.Count ? originalEvents[i] : null;
-                ImmutableArray<Parameter> templateParams = template?.Param ?? default;
                 result.Add(new ScriptAsset.ScriptEvent
                 {
                     Time = source.Time,
                     WidgetId = new AssetId((uint)source.TargetAsset),
                     ParamEvent = source.EventSendID,
                     Param = ImmutableArray.Create(
-                        UInt32ToParameter((uint)source.Parameter1, GetTemplateParam(templateParams, 0), isBigEndian),
-                        UInt32ToParameter((uint)source.Parameter2, GetTemplateParam(templateParams, 1), isBigEndian),
-                        UInt32ToParameter((uint)source.Parameter3, GetTemplateParam(templateParams, 2), isBigEndian),
-                        UInt32ToParameter((uint)source.Parameter4, GetTemplateParam(templateParams, 3), isBigEndian)),
+                        UInt32ToParameter((uint)source.Parameter1, source.ParameterKind1, isBigEndian),
+                        UInt32ToParameter((uint)source.Parameter2, source.ParameterKind2, isBigEndian),
+                        UInt32ToParameter((uint)source.Parameter3, source.ParameterKind3, isBigEndian),
+                        UInt32ToParameter((uint)source.Parameter4, source.ParameterKind4, isBigEndian)),
                     ParamWidgetId = new AssetId((uint)source.ArgumentAsset),
                     Enabled = source.Enabled
                 });
@@ -326,6 +332,10 @@ namespace IndustrialPark.Assets
                     link.Parameter2 = ParameterToUInt32(source.Param, 1, isBigEndian);
                     link.Parameter3 = ParameterToUInt32(source.Param, 2, isBigEndian);
                     link.Parameter4 = ParameterToUInt32(source.Param, 3, isBigEndian);
+                    link.ParameterKind1 = GetParameterKind(source.Param, 0);
+                    link.ParameterKind2 = GetParameterKind(source.Param, 1);
+                    link.ParameterKind3 = GetParameterKind(source.Param, 2);
+                    link.ParameterKind4 = GetParameterKind(source.Param, 3);
                     link.ArgumentAsset = source.ParamWidgetId.Value;
                 }
                 result[i] = link;
@@ -334,7 +344,7 @@ namespace IndustrialPark.Assets
             return result;
         }
 
-        internal static List<ProgressScriptAsset.ProgressEvent> ToEvilHopProgressEvents(Link[] links, IList<ProgressScriptAsset.ProgressEvent> originalEvents = null, bool isBigEndian = false)
+        internal static List<ProgressScriptAsset.ProgressEvent> ToEvilHopProgressEvents(Link[] links, bool isBigEndian = false)
         {
             var result = new List<ProgressScriptAsset.ProgressEvent>(links?.Length ?? 0);
             if (links == null)
@@ -346,8 +356,6 @@ namespace IndustrialPark.Assets
                 if (source == null)
                     continue;
 
-                ProgressScriptAsset.ProgressEvent template = originalEvents != null && i < originalEvents.Count ? originalEvents[i] : null;
-                ImmutableArray<Parameter> templateParams = template?.Param ?? default;
                 result.Add(new ProgressScriptAsset.ProgressEvent
                 {
                     Percent = source.Time,
@@ -355,10 +363,10 @@ namespace IndustrialPark.Assets
                     WidgetId = new AssetId((uint)source.TargetAsset),
                     ParamEvent = source.EventSendID,
                     Param = ImmutableArray.Create(
-                        UInt32ToParameter((uint)source.Parameter1, GetTemplateParam(templateParams, 0), isBigEndian),
-                        UInt32ToParameter((uint)source.Parameter2, GetTemplateParam(templateParams, 1), isBigEndian),
-                        UInt32ToParameter((uint)source.Parameter3, GetTemplateParam(templateParams, 2), isBigEndian),
-                        UInt32ToParameter((uint)source.Parameter4, GetTemplateParam(templateParams, 3), isBigEndian)),
+                        UInt32ToParameter((uint)source.Parameter1, source.ParameterKind1, isBigEndian),
+                        UInt32ToParameter((uint)source.Parameter2, source.ParameterKind2, isBigEndian),
+                        UInt32ToParameter((uint)source.Parameter3, source.ParameterKind3, isBigEndian),
+                        UInt32ToParameter((uint)source.Parameter4, source.ParameterKind4, isBigEndian)),
                     ParamWidgetId = new AssetId((uint)source.ArgumentAsset)
                 });
             }
@@ -384,23 +392,28 @@ namespace IndustrialPark.Assets
             };
         }
 
-        private static Parameter UInt32ToParameter(uint value, Parameter template, bool isBigEndian)
+        private static Parameter UInt32ToParameter(uint value, LinkParameterKind kind, bool isBigEndian)
         {
-            if (template is FloatParameter)
-                return new FloatParameter(BitConverter.UInt32BitsToSingle(value));
-            if (template is AssetIdParameter)
-                return new AssetIdParameter(new AssetId(value));
-            if (template is RawParameter)
+            switch (kind)
             {
-                byte[] bytes = new byte[4];
-                if (isBigEndian)
-                    BinaryPrimitives.WriteUInt32BigEndian(bytes, value);
-                else
-                    BinaryPrimitives.WriteUInt32LittleEndian(bytes, value);
-                return new RawParameter(bytes);
+                case LinkParameterKind.Float:
+                    return new FloatParameter(BitConverter.UInt32BitsToSingle(value));
+                case LinkParameterKind.AssetId:
+                    return new AssetIdParameter(new AssetId(value));
+                case LinkParameterKind.Raw:
+                {
+                    byte[] bytes = new byte[4];
+                    if (isBigEndian)
+                        BinaryPrimitives.WriteUInt32BigEndian(bytes, value);
+                    else
+                        BinaryPrimitives.WriteUInt32LittleEndian(bytes, value);
+                    return new RawParameter(bytes);
+                }
+                case LinkParameterKind.Int:
+                case LinkParameterKind.Unknown:
+                default:
+                    return new IntParameter(unchecked((int)value));
             }
-
-            return new IntParameter(unchecked((int)value));
         }
 
         internal static LinkEditContext ResolveLinkContext(ITypeDescriptorContext context, IServiceProvider provider)
