@@ -124,7 +124,6 @@ public class RenderAdapterGeometryBoundsTests
         public void SetDepthStateNone() => Events.Add(nameof(SetDepthStateNone));
         public void SetBlendStateAlphaBlend() => Events.Add(nameof(SetBlendStateAlphaBlend));
         public void UpdateAllStates() => Events.Add(nameof(UpdateAllStates));
-        public void InvalidatePipelineStateCache() => Events.Add(nameof(InvalidatePipelineStateCache));
         public void ClearOutlineShaderResource() => Events.Add(nameof(ClearOutlineShaderResource));
 
         public void DrawFullscreenOutline(int thickness)

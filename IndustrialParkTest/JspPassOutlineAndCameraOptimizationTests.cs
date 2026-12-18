@@ -62,7 +62,6 @@ public class JspPassOutlineAndCameraOptimizationTests
         public bool SelectionMaskMode { get; set; }
         public int SetSelectionMaskTargetCalls { get; private set; }
         public int SetDefaultTargetsCalls { get; private set; }
-        public int InvalidatePipelineStateCacheCalls { get; private set; }
         public int ClearOutlineShaderResourceCalls { get; private set; }
         public int DrawFullscreenOutlineCalls { get; private set; }
         public Action OnDrawFullscreenOutline { get; set; }
@@ -78,7 +77,6 @@ public class JspPassOutlineAndCameraOptimizationTests
         public void SetDepthStateNone() { }
         public void SetBlendStateAlphaBlend() { }
         public void UpdateAllStates() { }
-        public void InvalidatePipelineStateCache() => InvalidatePipelineStateCacheCalls++;
         public void ClearOutlineShaderResource() => ClearOutlineShaderResourceCalls++;
 
         public void DrawFullscreenOutline(int thickness)
@@ -403,7 +401,7 @@ public class JspPassOutlineAndCameraOptimizationTests
     }
 
     [Fact]
-    public void SelectionOutlinePass_NormalPath_RestoresDefaultTargetsOnceAndInvalidatesCacheOnce()
+    public void SelectionOutlinePass_NormalPath_RestoresDefaultTargetsOnceAndClearsOutlineShaderResource()
     {
         var pass = new SelectionOutlinePass { SelectionOutlineThickness = 3 };
         var backend = new RecordingOutlineBackend();
@@ -421,7 +419,6 @@ public class JspPassOutlineAndCameraOptimizationTests
         Assert.Equal(1, backend.SetSelectionMaskTargetCalls);
         Assert.Equal(1, backend.SetDefaultTargetsCalls);
         Assert.Equal(1, backend.DrawFullscreenOutlineCalls);
-        Assert.Equal(1, backend.InvalidatePipelineStateCacheCalls);
         Assert.Equal(1, backend.ClearOutlineShaderResourceCalls);
     }
 
@@ -440,7 +437,6 @@ public class JspPassOutlineAndCameraOptimizationTests
         Assert.Equal(1, backend.SetSelectionMaskTargetCalls);
         Assert.Equal(1, backend.SetDefaultTargetsCalls);
         Assert.Equal(0, backend.DrawFullscreenOutlineCalls);
-        Assert.Equal(1, backend.InvalidatePipelineStateCacheCalls);
         Assert.Equal(1, backend.ClearOutlineShaderResourceCalls);
     }
 
@@ -460,8 +456,117 @@ public class JspPassOutlineAndCameraOptimizationTests
         Assert.False(pass.IsDrawingSelectionMask);
         Assert.False(backend.SelectionMaskMode);
         Assert.Equal(1, backend.SetDefaultTargetsCalls);
-        Assert.Equal(1, backend.InvalidatePipelineStateCacheCalls);
         Assert.Equal(1, backend.ClearOutlineShaderResourceCalls);
+    }
+
+    [Fact]
+    public void SelectionOutlinePass_BindFullscreenOutlineState_RoutesThroughSharpDeviceCacheAndPreservesUnrelatedSlots()
+    {
+        var ctx = CreateTestDevice();
+        var device = ctx.Device;
+        var binder = ctx.Binder;
+
+        var initialLayout = CreateStub<InputLayout>();
+        var initialVs = CreateStub<VertexShader>();
+        var initialPs = CreateStub<PixelShader>();
+        var initialShader = CreateStubShader(device, initialLayout, initialVs, initialPs);
+        var initialVb = CreateStub<Buffer11>();
+        var initialIb = CreateStub<Buffer11>();
+        var initialVcb = CreateStub<Buffer11>();
+        var initialPcb = CreateStub<Buffer11>();
+        var initialSrv = CreateStub<ShaderResourceView>();
+        var wrapSettings = new SharpDevice.SamplerSettings(DxTextureAddressMode.Wrap, DxTextureAddressMode.Wrap);
+
+        // Seed cached pipeline state with prior draw bindings and unrelated slots.
+        device.ApplyShader(initialShader);
+        device.SetPrimitiveTopology(PrimitiveTopology.LineList);
+        device.SetVertexBuffer(initialVb, 32, 0);
+        device.SetIndexBuffer(initialIb, Format.R32_UInt, 0);
+        device.SetVertexShaderConstantBuffer(0, initialVcb);
+        device.SetPixelShaderConstantBuffer(0, initialPcb);
+        device.SetPixelShaderResource(0, initialSrv);
+        device.SetSamplerState(0, wrapSettings);
+
+        int samplerBindsBefore = binder.PixelSamplers.Count;
+        int vbBindsBefore = binder.VertexBuffers.Count;
+        int ibBindsBefore = binder.IndexBuffers.Count;
+        int vcbBindsBefore = binder.VertexConstantBuffers.Count;
+
+        // GS, DS, HS start known-null in PipelineStateCache.CreateInitial() so ApplyShader skipped them.
+        Assert.Empty(binder.GeometryShaders);
+        Assert.Empty(binder.DomainShaders);
+        Assert.Empty(binder.HullShaders);
+
+        var outlineVs = CreateStub<VertexShader>();
+        var outlinePs = CreateStub<PixelShader>();
+        var outlineCb = CreateStub<Buffer11>();
+        var maskSrv = CreateStub<ShaderResourceView>();
+
+        SelectionOutlinePass.BindFullscreenOutlineState(device, outlineVs, outlinePs, outlineCb, maskSrv);
+
+        // InputLayout, PrimitiveTopology, VS, PS, PS CB0, and PS SRV0 were bound through SharpDevice.
+        Assert.Equal(2, binder.InputLayouts.Count);
+        Assert.Null(binder.InputLayouts[^1]);
+        Assert.Equal(2, binder.PrimitiveTopologies.Count);
+        Assert.Equal(PrimitiveTopology.TriangleList, binder.PrimitiveTopologies[^1]);
+        Assert.Equal(2, binder.VertexShaders.Count);
+        Assert.Same(outlineVs, binder.VertexShaders[^1]);
+        Assert.Equal(2, binder.PixelShaders.Count);
+        Assert.Same(outlinePs, binder.PixelShaders[^1]);
+        Assert.Equal(2, binder.PixelConstantBuffers.Count);
+        Assert.Equal((0, outlineCb), binder.PixelConstantBuffers[^1]);
+        Assert.Equal(2, binder.PixelShaderResources.Count);
+        Assert.Equal((0, maskSrv), binder.PixelShaderResources[^1]);
+
+        // Known-null GS, DS, HS stages were skipped without redundant binds.
+        Assert.Empty(binder.GeometryShaders);
+        Assert.Empty(binder.DomainShaders);
+        Assert.Empty(binder.HullShaders);
+
+        // ClearOutlineShaderResource unbinds slot 0 SRV to null, and repeated calls are deduplicated.
+        SelectionOutlinePass.ClearOutlineShaderResource(device);
+        Assert.Equal(3, binder.PixelShaderResources.Count);
+        Assert.Equal((0, (ShaderResourceView)null), binder.PixelShaderResources[^1]);
+
+        SelectionOutlinePass.ClearOutlineShaderResource(device);
+        Assert.Equal(3, binder.PixelShaderResources.Count);
+
+        // Unrelated cached slots (samplers, vertex/index buffers, vertex constant buffers) remain cached.
+        device.SetSamplerState(0, wrapSettings);
+        device.SetVertexBuffer(initialVb, 32, 0);
+        device.SetIndexBuffer(initialIb, Format.R32_UInt, 0);
+        device.SetVertexShaderConstantBuffer(0, initialVcb);
+        Assert.Equal(samplerBindsBefore, binder.PixelSamplers.Count);
+        Assert.Equal(vbBindsBefore, binder.VertexBuffers.Count);
+        Assert.Equal(ibBindsBefore, binder.IndexBuffers.Count);
+        Assert.Equal(vcbBindsBefore, binder.VertexConstantBuffers.Count);
+
+        // When GS, DS, HS are non-null, BindFullscreenOutlineState routes all 3 null clears through SharpDevice.
+        var nonNullGs = CreateStub<GeometryShader>();
+        var nonNullDs = CreateStub<DomainShader>();
+        var nonNullHs = CreateStub<HullShader>();
+        device.SetGeometryShader(nonNullGs);
+        device.SetDomainShader(nonNullDs);
+        device.SetHullShader(nonNullHs);
+
+        SelectionOutlinePass.BindFullscreenOutlineState(device, outlineVs, outlinePs, outlineCb, maskSrv);
+
+        Assert.Equal(2, binder.GeometryShaders.Count);
+        Assert.Null(binder.GeometryShaders[^1]);
+        Assert.Equal(2, binder.DomainShaders.Count);
+        Assert.Null(binder.DomainShaders[^1]);
+        Assert.Equal(2, binder.HullShaders.Count);
+        Assert.Null(binder.HullShaders[^1]);
+
+        // Unchanged outline slots (InputLayout, Topology, VS, PS, PS CB0) were deduplicated on the second bind,
+        // while PS SRV0 transitioned from null back to maskSrv.
+        Assert.Equal(2, binder.InputLayouts.Count);
+        Assert.Equal(2, binder.PrimitiveTopologies.Count);
+        Assert.Equal(2, binder.VertexShaders.Count);
+        Assert.Equal(2, binder.PixelShaders.Count);
+        Assert.Equal(2, binder.PixelConstantBuffers.Count);
+        Assert.Equal(4, binder.PixelShaderResources.Count);
+        Assert.Equal((0, maskSrv), binder.PixelShaderResources[^1]);
     }
 
     [Fact]

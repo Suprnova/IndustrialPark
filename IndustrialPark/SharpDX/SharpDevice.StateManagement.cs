@@ -319,7 +319,7 @@ public partial class SharpDevice
             DeviceContext.PixelShader.SetSampler(slot, sampler);
     }
 
-    private void SetInputLayout(InputLayout layout)
+    internal void SetInputLayout(InputLayout layout)
     {
         if (!_stateCache.TrySetInputLayout(layout))
             return;
@@ -330,7 +330,7 @@ public partial class SharpDevice
             DeviceContext.InputAssembler.InputLayout = layout;
     }
 
-    private void SetVertexShader(VertexShader shader)
+    internal void SetVertexShader(VertexShader shader)
     {
         if (!_stateCache.TrySetVertexShader(shader))
             return;
@@ -341,7 +341,7 @@ public partial class SharpDevice
             DeviceContext.VertexShader.Set(shader);
     }
 
-    private void SetPixelShader(PixelShader shader)
+    internal void SetPixelShader(PixelShader shader)
     {
         if (!_stateCache.TrySetPixelShader(shader))
             return;
@@ -352,7 +352,7 @@ public partial class SharpDevice
             DeviceContext.PixelShader.Set(shader);
     }
 
-    private void SetGeometryShader(GeometryShader shader)
+    internal void SetGeometryShader(GeometryShader shader)
     {
         if (!_stateCache.TrySetGeometryShader(shader))
             return;
@@ -363,7 +363,7 @@ public partial class SharpDevice
             DeviceContext.GeometryShader.Set(shader);
     }
 
-    private void SetDomainShader(DomainShader shader)
+    internal void SetDomainShader(DomainShader shader)
     {
         if (!_stateCache.TrySetDomainShader(shader))
             return;
@@ -374,7 +374,7 @@ public partial class SharpDevice
             DeviceContext.DomainShader.Set(shader);
     }
 
-    private void SetHullShader(HullShader shader)
+    internal void SetHullShader(HullShader shader)
     {
         if (!_stateCache.TrySetHullShader(shader))
             return;

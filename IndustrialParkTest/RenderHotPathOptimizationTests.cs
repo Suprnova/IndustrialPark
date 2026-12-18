@@ -96,7 +96,6 @@ public class RenderHotPathOptimizationTests
         public void SetDepthStateNone() { }
         public void SetBlendStateAlphaBlend() { }
         public void UpdateAllStates() { }
-        public void InvalidatePipelineStateCache() { }
         public void ClearOutlineShaderResource() { }
 
         public void DrawFullscreenOutline(int thickness)
