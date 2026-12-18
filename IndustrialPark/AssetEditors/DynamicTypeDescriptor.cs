@@ -148,6 +148,8 @@ public class DynamicTypeDescriptor : ICustomTypeDescriptor, INotifyPropertyChang
             _existing = existing;
         }
 
+        internal PropertyDescriptor InnerProperty => _existing;
+
         public override AttributeCollection Attributes => _existing.Attributes;
 
         public override bool CanResetValue(object component) => _existing.CanResetValue(component);

@@ -566,8 +566,13 @@ public sealed class AssetTypeDescriptionProvider : TypeDescriptionProvider
         return new MetadataOverlayPropertyDescriptor(inner, propOverride, propTypeOverride, provider, targetType);
     }
 
-    internal static Type GetOverlayTargetType(PropertyDescriptor property) =>
-        property is MetadataOverlayPropertyDescriptor overlay ? overlay.TargetType : null;
+    internal static Type GetOverlayTargetType(PropertyDescriptor property)
+    {
+        while (property is DynamicTypeDescriptor.DynamicProperty dynamicProperty)
+            property = dynamicProperty.InnerProperty;
+
+        return property is MetadataOverlayPropertyDescriptor overlay ? overlay.TargetType : null;
+    }
 
     private sealed class MetadataOverlayPropertyDescriptor : PropertyDescriptor
     {
