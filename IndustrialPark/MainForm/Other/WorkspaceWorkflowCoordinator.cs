@@ -34,11 +34,58 @@ internal readonly record struct SceneExportWorkflowOutcome(
     bool TexturesExported);
 
 /// <summary>
-/// Headless workflow helpers that route Save &amp; Run, OpenLevel import,
-/// and Scene Export through <see cref="MainFormAsyncLifecycleCoordinator.RunWorkspaceActionAsync"/>.
+/// Headless workflow helpers that coordinate archive-editor open rollback and route
+/// Save &amp; Run, OpenLevel import, and Scene Export through
+/// <see cref="MainFormAsyncLifecycleCoordinator.RunWorkspaceActionAsync"/>.
 /// </summary>
 internal static class WorkspaceWorkflowCoordinator
 {
+    internal static async Task<TEditor> RunAddArchiveEditorAsync<TEditor>(
+        string filePath,
+        Func<TEditor> createEditor,
+        Action<TEditor> registerEditor,
+        Func<TEditor, string, CancellationToken, Task<bool>> openFileAsync,
+        Func<TEditor, Task> rollbackEditorAsync,
+        Action refreshAfterOpen = null,
+        Func<bool> isUiDisposed = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(createEditor);
+        ArgumentNullException.ThrowIfNull(registerEditor);
+        ArgumentNullException.ThrowIfNull(openFileAsync);
+        ArgumentNullException.ThrowIfNull(rollbackEditorAsync);
+
+        TEditor editor = createEditor();
+        registerEditor(editor);
+
+        if (!string.IsNullOrWhiteSpace(filePath))
+        {
+            bool opened;
+            try
+            {
+                opened = await openFileAsync(editor, filePath, cancellationToken);
+            }
+            catch
+            {
+                if (isUiDisposed?.Invoke() != true)
+                    await rollbackEditorAsync(editor);
+                throw;
+            }
+
+            if (!opened)
+            {
+                if (isUiDisposed?.Invoke() != true)
+                    await rollbackEditorAsync(editor);
+                return default;
+            }
+        }
+
+        if (isUiDisposed?.Invoke() != true)
+            refreshAfterOpen?.Invoke();
+
+        return editor;
+    }
+
     internal static Task<SaveAllAndRunOutcome> RunSaveAllAndLaunchAsync<TArchive>(
         MainFormAsyncLifecycleCoordinator lifecycleCoordinator,
         Func<IReadOnlyList<TArchive>> snapshotArchives,
@@ -143,7 +190,7 @@ internal static class WorkspaceWorkflowCoordinator
         MainFormAsyncLifecycleCoordinator lifecycleCoordinator,
         IReadOnlyList<OpenLevelImportEntry> entries,
         Func<IDisposable> beginPauseMatrixRecalculation,
-        Func<string, CancellationToken, Task> addArchiveEditorAsync,
+        Func<string, CancellationToken, Task<bool>> addArchiveEditorAsync,
         Action<bool> updateCloseAllState,
         Action recalculateMatricesAfterImport,
         Action<OpenLevelImportEntry, Exception> onEntryError = null,
@@ -172,7 +219,7 @@ internal static class WorkspaceWorkflowCoordinator
         Func<Func<CancellationToken, Task>, Action<Exception>, Task<WorkspaceActionStatus>> runWorkspaceActionAsync,
         IReadOnlyList<OpenLevelImportEntry> entries,
         Func<IDisposable> beginPauseMatrixRecalculation,
-        Func<string, CancellationToken, Task> addArchiveEditorAsync,
+        Func<string, CancellationToken, Task<bool>> addArchiveEditorAsync,
         Action<bool> updateCloseAllState,
         Action recalculateMatricesAfterImport,
         Action<OpenLevelImportEntry, Exception> onEntryError = null,
@@ -205,7 +252,9 @@ internal static class WorkspaceWorkflowCoordinator
 
                             try
                             {
-                                await addArchiveEditorAsync(entry.FilePath, ct);
+                                bool opened = await addArchiveEditorAsync(entry.FilePath, ct);
+                                if (!opened)
+                                    importSuccessful = false;
                             }
                             catch (OperationCanceledException)
                             {
