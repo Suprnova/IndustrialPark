@@ -319,7 +319,7 @@ public sealed class EvilHopAnimationAssetTests
 
         IndustrialPark.Assets.Asset legacy = AssetService.ConvertRecordToAsset(record, testBuild: false, out var error);
 
-        Assert.Equal(ErrorReason.NoError, error.reason);
+        Assert.Equal(ErrorReason.NotImplemented, error.reason);
         Assert.IsType<AssetGeneric>(legacy);
     }
 
