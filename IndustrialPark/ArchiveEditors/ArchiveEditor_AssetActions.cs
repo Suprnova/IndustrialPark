@@ -74,7 +74,7 @@ public partial class ArchiveEditor
 
         clipboardAndTemplateCoordinator.CopyAssetHostsToClipboard(
             selectionManager.SelectedHosts,
-            PressedKeys.Contains(Keys.ShiftKey),
+            ArchiveEditorShortcutRouter.ShouldCopyHeaders(Control.ModifierKeys),
             archive.Platform,
             archive.GetSoundData,
             WinFormsArchiveHost.Instance.Workspace);
