@@ -11,10 +11,13 @@ using EvilDashTrackAsset = EvilHop.Assets.DashTrackAsset;
 using EvilEntityAsset = EvilHop.Assets.EntityAsset;
 using EvilFogAsset = EvilHop.Assets.FogAsset;
 using EvilGrassMeshAsset = EvilHop.Assets.GrassMeshAsset;
+using EvilLightAsset = EvilHop.Assets.LightAsset;
 using EvilMovePointAsset = EvilHop.Assets.MovePointAsset;
 using EvilNavigationMeshAsset = EvilHop.Assets.NavigationMeshAsset;
 using EvilScriptAsset = EvilHop.Assets.ScriptAsset;
 using EvilSoundFXAsset = EvilHop.Assets.SoundFXAsset;
+using EvilTeleportDynamicAsset = EvilHop.Assets.TeleportDynamicAsset;
+using EvilTriggerAsset = EvilHop.Assets.TriggerAsset;
 using EvilVolumeAsset = EvilHop.Assets.VolumeAsset;
 using EvilWireframeAsset = EvilHop.Assets.WireframeAsset;
 using NumVector3 = System.Numerics.Vector3;
@@ -134,6 +137,33 @@ public static class AssetEditorActionCoordinator
         if (host.LegacyAsset is IAssetCopyPasteTransformation legacy)
             return legacy.GetTransformation();
 
+        if (host.EvilHopAsset is EvilTriggerAsset trig)
+        {
+            if (trig.Kind == EvilTriggerAsset.Shape.Box)
+            {
+                AssetServices.NotifyWarning("Cannot copy transformation for box triggers");
+                return null;
+            }
+
+            var trigTransformation = new AssetTransformation
+            {
+                _positionX = trig.TriggerPosition0.X,
+                _positionY = trig.TriggerPosition0.Y,
+                _positionZ = trig.TriggerPosition0.Z,
+                _scaleX = trig.TriggerPosition1.X,
+                _scaleY = trig.TriggerPosition1.X,
+                _scaleZ = trig.TriggerPosition1.X,
+                _scaleSingle = trig.TriggerPosition1.X,
+                _scaleSfxMin = trig.TriggerPosition1.X,
+                _scaleSfxMax = trig.TriggerPosition1.X,
+            };
+
+            if (trig.Kind == EvilTriggerAsset.Shape.Cylinder)
+                trigTransformation._scaleSfxMax = trig.TriggerPosition1.Y;
+
+            return trigTransformation;
+        }
+
         var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
         if (adapter == null)
             return null;
@@ -156,12 +186,22 @@ public static class AssetEditorActionCoordinator
 
         if (host.EvilHopAsset is EvilSoundFXAsset sfx)
         {
+            transformation._scaleSingle = sfx.InnerRadius;
             transformation._scaleSfxMin = sfx.InnerRadius;
             transformation._scaleSfxMax = sfx.OuterRadius;
         }
         else if (host.EvilHopAsset is EvilMovePointAsset mvpt)
         {
             transformation._scaleSingle = mvpt.ArenaRadius;
+        }
+        else if (host.EvilHopAsset is EvilLightAsset lite)
+        {
+            transformation._scaleX = lite.Radius;
+            transformation._scaleY = lite.Radius;
+            transformation._scaleZ = lite.Radius;
+            transformation._scaleSingle = lite.Radius;
+            transformation._scaleSfxMin = lite.Radius;
+            transformation._scaleSfxMax = lite.Radius;
         }
         else if (adapter.CanScale)
         {
@@ -183,6 +223,26 @@ public static class AssetEditorActionCoordinator
         {
             legacy.SetTransformation(transformation);
             ((Asset)legacy).InvokePropertyChanged(true);
+            return true;
+        }
+
+        if (host.EvilHopAsset is EvilTriggerAsset trig)
+        {
+            if (trig.Kind == EvilTriggerAsset.Shape.Box)
+            {
+                AssetServices.NotifyWarning("Cannot paste transformation for box triggers");
+                return false;
+            }
+
+            var trigPos = new NumVector3(transformation._positionX, transformation._positionY, transformation._positionZ);
+            trig.Position = trigPos;
+            trig.TriggerPosition0 = trigPos;
+            float maxY = trig.Kind == EvilTriggerAsset.Shape.Cylinder
+                ? transformation._scaleSfxMax
+                : trig.TriggerPosition1.Y;
+            trig.TriggerPosition1 = new NumVector3(transformation._scaleSingle, maxY, trig.TriggerPosition1.Z);
+
+            host.NotifyAssetChanged(true);
             return true;
         }
 
@@ -209,12 +269,22 @@ public static class AssetEditorActionCoordinator
         {
             mvpt.ArenaRadius = transformation._scaleSingle;
         }
+        else if (host.EvilHopAsset is EvilLightAsset lite)
+        {
+            lite.Radius = transformation._scaleSingle;
+        }
         else if (adapter.CanScale && host.AssetType != AssetType.Player && host.AssetType != AssetType.Pickup)
         {
             adapter.Scale = new Vector3(transformation._scaleX, transformation._scaleY, transformation._scaleZ);
         }
 
         host.NotifyAssetChanged(true);
+        if (host.IsEvilHopBacked &&
+            host.EvilHopAsset is EvilTeleportDynamicAsset teleport &&
+            EvilHopHostLookups.TryGetMarkerHost(host, teleport.MarkerId.Value, out AssetHost markerHost))
+        {
+            markerHost.NotifyAssetChanged(true);
+        }
         return true;
     }
 

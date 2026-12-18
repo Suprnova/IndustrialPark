@@ -162,6 +162,16 @@ public static class AssetTransformer
                 if (owner != null && beganTransaction.Add(owner))
                     undoHost.BeginTransaction(owner);
                 host.NotifyAssetChanged(false);
+
+                if (host.IsEvilHopBacked &&
+                    host.EvilHopAsset is EvilHop.Assets.TeleportDynamicAsset teleport &&
+                    EvilHopHostLookups.TryGetMarkerHost(host, teleport.MarkerId.Value, out AssetHost markerHost))
+                {
+                    var markerOwner = undoHost?.GetTransactionOwner(markerHost);
+                    if (markerOwner != null && beganTransaction.Add(markerOwner))
+                        undoHost.BeginTransaction(markerOwner);
+                    markerHost.NotifyAssetChanged(false);
+                }
             }
         }
         finally
