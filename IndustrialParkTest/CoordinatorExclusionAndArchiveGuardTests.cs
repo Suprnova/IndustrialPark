@@ -431,4 +431,358 @@ public class CoordinatorExclusionAndArchiveGuardTests
             archive.Dispose();
         }
     }
+
+    private static (
+        AsyncOperationRunner Runner,
+        ArchiveEditorTeardownCoordinator Teardown,
+        AsyncProgressOperationHost Host) CreateSingleHostCoordinators(
+        Action<bool> setHostUiEnabled = null,
+        Action disposeUiResources = null,
+        Action<bool> disposeArchive = null,
+        Action disposeCoordinators = null)
+    {
+        var runner = new AsyncOperationRunner();
+        ArchiveEditorTeardownCoordinator teardown = null;
+        AsyncProgressOperationHost host = null;
+
+        teardown = new ArchiveEditorTeardownCoordinator(
+            hasActiveOperation: () => runner.HasActiveOperation || (host?.HasActiveGuardedOperation ?? false),
+            cancelOperations: () =>
+            {
+                host?.Cancel();
+                runner.Cancel();
+            },
+            cancelAndDrainAsync: ct => Task.WhenAll(
+                runner.CancelAndDrainAsync(ct),
+                host?.CancelAndDrainAsync(ct) ?? Task.CompletedTask),
+            disposeUiResources: disposeUiResources,
+            disposeArchiveAndSubscriptions: disposeArchive,
+            disposeCoordinators: disposeCoordinators);
+
+        host = new AsyncProgressOperationHost(
+            setUiEnabled: setHostUiEnabled,
+            sharedRunner: runner,
+            isExternalBusy: () => teardown.IsClosing);
+
+        return (runner, teardown, host);
+    }
+
+    [Fact]
+    public async Task SingleHost_RunGuardedAndRunWithProgress_AreMutuallyExclusiveWithoutSpuriousUiToggles()
+    {
+        var uiTransitions = new List<bool>();
+        var (runner, _, host) = CreateSingleHostCoordinators(
+            setHostUiEnabled: enabled => uiTransitions.Add(enabled));
+
+        using (runner)
+        using (host)
+        {
+            // 1) Guarded operation blocks progress operation.
+            var guardedStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var guardedRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            Task<AsyncOperationOutcome<int>> guardedTask = host.RunGuardedAsync(async () =>
+            {
+                guardedStarted.TrySetResult();
+                await guardedRelease.Task;
+                return 7;
+            });
+
+            await guardedStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            Assert.True(host.HasActiveGuardedOperation);
+            Assert.True(host.IsRunning);
+
+            bool progressWorkCalled = false;
+            AsyncOperationOutcome<bool> blockedProgress = await host.RunWithProgressAsync(
+                "Blocked Save",
+                (_, _) =>
+                {
+                    progressWorkCalled = true;
+                    return Task.CompletedTask;
+                },
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.False(blockedProgress.Executed);
+            Assert.False(blockedProgress.Canceled);
+            Assert.Null(blockedProgress.Error);
+            Assert.False(progressWorkCalled);
+            Assert.Equal([false], uiTransitions);
+
+            guardedRelease.TrySetResult();
+            AsyncOperationOutcome<int> guardedOutcome = await guardedTask;
+            Assert.True(guardedOutcome.Succeeded);
+            Assert.Equal(7, guardedOutcome.Result);
+            Assert.Equal([false, true], uiTransitions);
+
+            // 2) Progress operation blocks guarded operation.
+            uiTransitions.Clear();
+            var progressStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var progressRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            Task<AsyncOperationOutcome<bool>> progressTask = host.RunWithProgressAsync(
+                "Active Export",
+                async (_, _) =>
+                {
+                    progressStarted.TrySetResult();
+                    await progressRelease.Task;
+                },
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            await progressStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            Assert.False(host.HasActiveGuardedOperation);
+            Assert.True(host.IsRunning);
+
+            bool guardedWorkCalled = false;
+            AsyncOperationOutcome<bool> blockedGuarded = await host.RunGuardedAsync(() =>
+            {
+                guardedWorkCalled = true;
+                return Task.CompletedTask;
+            });
+
+            Assert.False(blockedGuarded.Executed);
+            Assert.False(blockedGuarded.Canceled);
+            Assert.Null(blockedGuarded.Error);
+            Assert.False(guardedWorkCalled);
+            Assert.Equal([false], uiTransitions);
+
+            progressRelease.TrySetResult();
+            AsyncOperationOutcome<bool> progressOutcome = await progressTask;
+            Assert.True(progressOutcome.Succeeded);
+            Assert.Equal([false, true], uiTransitions);
+            Assert.False(host.IsRunning);
+        }
+    }
+
+    [Fact]
+    public async Task SingleHost_TeardownClosing_RejectsNewOperationsAndDrainsActiveProgressWork()
+    {
+        var events = new List<string>();
+        var uiTransitions = new List<bool>();
+        var (runner, teardown, host) = CreateSingleHostCoordinators(
+            setHostUiEnabled: enabled => uiTransitions.Add(enabled),
+            disposeUiResources: () => events.Add("dispose-ui"),
+            disposeArchive: _ => events.Add("dispose-archive"),
+            disposeCoordinators: () => events.Add("dispose-coordinators"));
+
+        using (runner)
+        using (host)
+        {
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var allowFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            Task<AsyncOperationOutcome<bool>> activeProgress = host.RunWithProgressAsync(
+                "Exporting Raw Sounds",
+                async (_, ct) =>
+                {
+                    started.TrySetResult();
+                    try
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(30), ct);
+                    }
+                    finally
+                    {
+                        await allowFinish.Task;
+                        events.Add("progress-finished");
+                    }
+                },
+                cancellable: true,
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+            Task closeTask = teardown.CloseAsync(showProgressBar: false, TestContext.Current.CancellationToken);
+            Assert.True(teardown.IsClosing);
+            Assert.True(host.IsRunning);
+            Assert.False(closeTask.IsCompleted);
+
+            AsyncOperationOutcome<bool> rejectedProgress = await host.RunWithProgressAsync(
+                "Rejected Save",
+                (_, _) => Task.CompletedTask,
+                cancellationToken: TestContext.Current.CancellationToken);
+            AsyncOperationOutcome<bool> rejectedGuarded = await host.RunGuardedAsync(() => Task.CompletedTask);
+
+            Assert.False(rejectedProgress.Executed);
+            Assert.False(rejectedGuarded.Executed);
+
+            allowFinish.TrySetResult();
+            await closeTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            AsyncOperationOutcome<bool> activeOutcome = await activeProgress;
+
+            Assert.True(activeOutcome.Canceled);
+            Assert.True(teardown.IsTeardownComplete);
+            Assert.Equal(["progress-finished", "dispose-ui", "dispose-archive", "dispose-coordinators"], events);
+
+            // After closing, new operations remain blocked without toggling UI state.
+            uiTransitions.Clear();
+            Assert.True(host.IsRunning);
+            Assert.False((await host.RunWithProgressAsync("Post-Close", (_, _) => Task.CompletedTask, cancellationToken: TestContext.Current.CancellationToken)).Executed);
+            Assert.False((await host.RunGuardedAsync(() => Task.CompletedTask)).Executed);
+            Assert.Empty(uiTransitions);
+        }
+    }
+
+    [Fact]
+    public void ArchiveEditorAsyncGuard_TryPromptWithArchiveGuard_EnforcesPreAndPostDialogInvariants()
+    {
+        var originalArchive = new object();
+        var replacementArchive = new object();
+        object currentArchive = originalArchive;
+        bool isBusy = false;
+        bool isDisposed = false;
+        bool isDisposing = false;
+        bool isClosing = false;
+        bool dialogCalled = false;
+
+        // Happy path: matching archive identity and live editor state.
+        Assert.True(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: archive =>
+            {
+                dialogCalled = true;
+                Assert.Same(originalArchive, archive);
+                return (true, "C:\\out\\export.txd");
+            },
+            out object capturedArchive,
+            out string selectedPath));
+        Assert.True(dialogCalled);
+        Assert.Same(originalArchive, capturedArchive);
+        Assert.Equal("C:\\out\\export.txd", selectedPath);
+
+        // Busy before dialog: skips dialog completely.
+        dialogCalled = false;
+        isBusy = true;
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: _ =>
+            {
+                dialogCalled = true;
+                return (true, "ignored");
+            },
+            out capturedArchive,
+            out selectedPath));
+        Assert.False(dialogCalled);
+        Assert.Null(capturedArchive);
+        Assert.Null(selectedPath);
+        isBusy = false;
+
+        // Pre-dialog null archive: skips dialog completely.
+        currentArchive = null;
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: _ =>
+            {
+                dialogCalled = true;
+                return (true, "ignored");
+            },
+            out _,
+            out _));
+        Assert.False(dialogCalled);
+        currentArchive = originalArchive;
+
+        // Dialog canceled by user: returns false.
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: _ => (false, (string)null),
+            out capturedArchive,
+            out selectedPath));
+        Assert.Null(capturedArchive);
+        Assert.Null(selectedPath);
+
+        // Archive replaced while modal dialog is open: rejected immediately after dialog returns.
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: _ =>
+            {
+                currentArchive = replacementArchive;
+                return (true, "C:\\out\\stale.txd");
+            },
+            out capturedArchive,
+            out selectedPath));
+        Assert.Null(capturedArchive);
+        Assert.Null(selectedPath);
+        currentArchive = originalArchive;
+
+        // Archive cleared to null while modal dialog is open: rejected.
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: _ =>
+            {
+                currentArchive = null;
+                return (true, "C:\\out\\null.txd");
+            },
+            out _,
+            out _));
+        currentArchive = originalArchive;
+
+        // Editor starts closing while modal dialog is open: rejected.
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: _ =>
+            {
+                isClosing = true;
+                return (true, "C:\\out\\closing.txd");
+            },
+            out _,
+            out _));
+        isClosing = false;
+
+        // Editor starts disposing while modal dialog is open: rejected.
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: _ =>
+            {
+                isDisposing = true;
+                return (true, "C:\\out\\disposing.txd");
+            },
+            out _,
+            out _));
+        isDisposing = false;
+
+        // Editor disposed while modal dialog is open: rejected.
+        Assert.False(ArchiveEditorAsyncGuard.TryPromptWithArchiveGuard(
+            isBusy: () => isBusy,
+            isDisposed: () => isDisposed,
+            isDisposing: () => isDisposing,
+            isClosing: () => isClosing,
+            getCurrentArchive: () => currentArchive,
+            showDialog: _ =>
+            {
+                isDisposed = true;
+                return (true, "C:\\out\\disposed.txd");
+            },
+            out _,
+            out _));
+    }
 }

@@ -323,4 +323,105 @@ public class AsyncProgressOperationHostTests
         Assert.Equal([false], enabledTransitions);
         Assert.False(host.IsRunning);
     }
+
+    [Fact]
+    public async Task RunGuardedAsync_AndRunWithProgressAsync_MutuallyExcludeEachOtherOnSingleHost()
+    {
+        var enabledTransitions = new List<bool>();
+        int progressBarCreations = 0;
+
+        using var host = new AsyncProgressOperationHost(
+            setUiEnabled: enabled => enabledTransitions.Add(enabled),
+            createProgressBar: (title, cancellable) =>
+            {
+                progressBarCreations++;
+                return new FakeProgressBar(title, cancellable);
+            });
+
+        // Guarded active -> progress rejected without creating progress bar or toggling UI.
+        var guardedStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var guardedRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<AsyncOperationOutcome<bool>> guardedTask = host.RunGuardedAsync(async () =>
+        {
+            guardedStarted.TrySetResult();
+            await guardedRelease.Task;
+        });
+
+        await guardedStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        AsyncOperationOutcome<bool> blockedProgress = await host.RunWithProgressAsync(
+            "Overlapping Progress",
+            (_, _) => Task.CompletedTask,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(blockedProgress.Executed);
+        Assert.Equal(0, progressBarCreations);
+        Assert.Equal([false], enabledTransitions);
+
+        guardedRelease.TrySetResult();
+        Assert.True((await guardedTask).Succeeded);
+        Assert.Equal([false, true], enabledTransitions);
+
+        // Progress active -> guarded rejected without toggling UI.
+        enabledTransitions.Clear();
+        var progressStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var progressRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<AsyncOperationOutcome<bool>> progressTask = host.RunWithProgressAsync(
+            "Active Progress",
+            async (_, _) =>
+            {
+                progressStarted.TrySetResult();
+                await progressRelease.Task;
+            },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        await progressStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        AsyncOperationOutcome<bool> blockedGuarded = await host.RunGuardedAsync(() => Task.CompletedTask);
+
+        Assert.False(blockedGuarded.Executed);
+        Assert.Equal(1, progressBarCreations);
+        Assert.Equal([false], enabledTransitions);
+
+        progressRelease.TrySetResult();
+        Assert.True((await progressTask).Succeeded);
+        Assert.Equal([false, true], enabledTransitions);
+    }
+
+    [Fact]
+    public async Task ExternalBusyPredicate_RejectsBothRunGuardedAndRunWithProgressWithoutSideEffects()
+    {
+        var enabledTransitions = new List<bool>();
+        int progressBarCreations = 0;
+        bool isClosing = true;
+
+        using var host = new AsyncProgressOperationHost(
+            setUiEnabled: enabled => enabledTransitions.Add(enabled),
+            createProgressBar: (title, cancellable) =>
+            {
+                progressBarCreations++;
+                return new FakeProgressBar(title, cancellable);
+            },
+            isExternalBusy: () => isClosing);
+
+        Assert.True(host.IsRunning);
+
+        AsyncOperationOutcome<bool> blockedGuarded = await host.RunGuardedAsync(() => Task.CompletedTask);
+        AsyncOperationOutcome<bool> blockedProgress = await host.RunWithProgressAsync(
+            "Blocked While Closing",
+            (_, _) => Task.CompletedTask,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(blockedGuarded.Executed);
+        Assert.False(blockedProgress.Executed);
+        Assert.Empty(enabledTransitions);
+        Assert.Equal(0, progressBarCreations);
+
+        isClosing = false;
+        Assert.False(host.IsRunning);
+        Assert.True((await host.RunWithProgressAsync(
+            "Allowed When Open",
+            (_, _) => Task.CompletedTask,
+            cancellationToken: TestContext.Current.CancellationToken)).Succeeded);
+        Assert.Equal(1, progressBarCreations);
+        Assert.Equal([false, true], enabledTransitions);
+    }
 }

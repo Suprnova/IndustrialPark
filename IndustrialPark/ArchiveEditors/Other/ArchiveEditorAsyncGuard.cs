@@ -23,6 +23,58 @@ internal static class ArchiveEditorAsyncGuard
         return !requireArchive || archive != null;
     }
 
+    internal static bool TryPromptWithArchiveGuard<TArchive, TResult>(
+        Func<bool> isBusy,
+        Func<bool> isDisposed,
+        Func<bool> isDisposing,
+        Func<bool> isClosing,
+        Func<TArchive> getCurrentArchive,
+        Func<TArchive, (bool Confirmed, TResult Value)> showDialog,
+        out TArchive targetArchive,
+        out TResult dialogResult)
+        where TArchive : class
+    {
+        targetArchive = null;
+        dialogResult = default;
+
+        if (isBusy?.Invoke() == true)
+            return false;
+
+        TArchive capturedArchive = getCurrentArchive != null ? getCurrentArchive() : null;
+        if (!CanContinue(
+                isDisposed?.Invoke() ?? false,
+                isDisposing?.Invoke() ?? false,
+                isClosing?.Invoke() ?? false,
+                requireArchive: true,
+                archive: capturedArchive))
+        {
+            return false;
+        }
+
+        if (showDialog == null)
+            return false;
+
+        var (confirmed, value) = showDialog(capturedArchive);
+        if (!confirmed)
+            return false;
+
+        TArchive currentArchive = getCurrentArchive != null ? getCurrentArchive() : null;
+        if (!CanContinue(
+                isDisposed?.Invoke() ?? false,
+                isDisposing?.Invoke() ?? false,
+                isClosing?.Invoke() ?? false,
+                requireArchive: true,
+                archive: currentArchive,
+                expectedArchive: capturedArchive))
+        {
+            return false;
+        }
+
+        targetArchive = capturedArchive;
+        dialogResult = value;
+        return true;
+    }
+
     internal static bool TryOpenFileWithShell(
         string filePath,
         out string errorMessage,

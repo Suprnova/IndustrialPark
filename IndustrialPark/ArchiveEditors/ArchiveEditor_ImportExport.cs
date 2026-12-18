@@ -133,30 +133,31 @@ public partial class ArchiveEditor
 
     private async void exportAssetsIniToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (ioCoordinator.IsRunning || archive == null)
+        if (!TryPromptWithArchiveGuard(
+                _ =>
+                {
+                    using var openFile = new FolderBrowserDialog();
+                    return openFile.ShowDialog(this) == DialogResult.OK
+                        ? (true, openFile.SelectedPath)
+                        : (false, (string)null);
+                },
+                out Archive targetArchive,
+                out string outputPath))
             return;
 
-        using var openFile = new FolderBrowserDialog();
-        if (openFile.ShowDialog(this) != DialogResult.OK)
-            return;
-
-        if (IsDisposed || archive == null)
-            return;
-
-        string outputPath = openFile.SelectedPath;
         ArchiveContainer containerSnapshot;
         try
         {
-            containerSnapshot = archive.CaptureIniExportSnapshot();
+            containerSnapshot = targetArchive.CaptureIniExportSnapshot();
         }
         catch (Exception ex)
         {
-            if (!IsDisposed)
+            if (CanContinueAsyncOperation(targetArchive))
                 MessageBox.Show($"Error exporting INI: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
 
-        ArchiveIoOutcome<bool> outcome = await ioCoordinator.RunAsync(
+        AsyncOperationOutcome<bool> outcome = await asyncOperationHost.RunWithProgressAsync(
             "Export Assets (INI)",
             (_, _) =>
             {
@@ -166,7 +167,10 @@ public partial class ArchiveEditor
             cancellable: false,
             initialProgress: OperationProgress.Indeterminate("Exporting assets to INI..."));
 
-        if (outcome.Error != null && !IsDisposed)
+        if (!CanContinueAsyncOperation(targetArchive))
+            return;
+
+        if (outcome.Error != null)
             MessageBox.Show($"Error exporting INI: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
@@ -351,9 +355,10 @@ public partial class ArchiveEditor
 
     private async void verifyArchiveToolStripMenuItem_Click(object sender, EventArgs e)
     {
-        if (asyncOperationHost.IsRunning || archive == null)
+        if (asyncOperationHost.IsRunning || !CanContinueAsyncOperation(requireArchive: true))
             return;
 
+        Archive targetArchive = archive;
         if (verifyResult != null)
             if (!verifyResult.IsDisposed)
                 verifyResult.Close();
@@ -361,11 +366,11 @@ public partial class ArchiveEditor
         ArchiveVerificationSnapshot verificationSnapshot;
         try
         {
-            verificationSnapshot = ArchiveTransformer.CaptureVerificationSnapshot(archive);
+            verificationSnapshot = ArchiveTransformer.CaptureVerificationSnapshot(targetArchive);
         }
         catch (Exception ex)
         {
-            if (!IsDisposed)
+            if (CanContinueAsyncOperation(targetArchive))
                 MessageBox.Show($"Error verifying archive: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
@@ -376,9 +381,12 @@ public partial class ArchiveEditor
             cancellable: true,
             initialProgress: OperationProgress.Indeterminate("Verifying archive..."));
 
-        if (outcome.Error != null && !IsDisposed)
+        if (!CanContinueAsyncOperation(targetArchive))
+            return;
+
+        if (outcome.Error != null)
             MessageBox.Show($"Error verifying archive: {outcome.Error.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        else if (outcome.Succeeded && !IsDisposed)
+        else if (outcome.Succeeded)
         {
             verifyResult = new ScrollableMessageBox("Verify results on " + Text, outcome.Result);
             verifyResult.Show(Program.MainForm);
