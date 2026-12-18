@@ -97,6 +97,77 @@ public sealed class AssetHost : INotifyPropertyChanged
     /// </summary>
     public bool IsTransitionalLegacyBacked => LegacyAsset != null;
 
+    /// <summary>
+    /// True when this host's transitional legacy asset is canonically backed by an EvilHop
+    /// <see cref="PayloadAsset"/> (such as <see cref="AssetWithData"/> or payload <see cref="AssetGeneric"/>).
+    /// </summary>
+    internal bool HasBackingPayloadAsset => LegacyAsset is IPayloadBackedAsset { BackingPayloadAsset: not null };
+
+    internal bool TryGetBackingEvilHopAsset(out EvilAsset asset)
+    {
+        if (IsEvilHopBacked && EvilHopAsset != null)
+        {
+            asset = EvilHopAsset;
+            return true;
+        }
+
+        if (LegacyAsset is IPayloadBackedAsset { BackingPayloadAsset: { } payload })
+        {
+            asset = payload;
+            return true;
+        }
+
+        asset = null;
+        return false;
+    }
+
+    public bool TryGetPayloadBytes(out byte[] data)
+    {
+        if (EvilHopAsset is PayloadAsset evilPayload)
+        {
+            data = evilPayload.GetPayloadBytes();
+            return true;
+        }
+
+        if (LegacyAsset is AssetWithData legacyWithData)
+        {
+            data = legacyWithData.Data;
+            return true;
+        }
+
+        if (LegacyAsset is AssetGeneric legacyGeneric)
+        {
+            data = legacyGeneric.Data;
+            return true;
+        }
+
+        data = null;
+        return false;
+    }
+
+    public bool TrySetPayloadBytes(byte[] data)
+    {
+        if (EvilHopAsset is PayloadAsset evilPayload)
+        {
+            evilPayload.SetPayloadBytes(data);
+            return true;
+        }
+
+        if (LegacyAsset is AssetWithData legacyWithData)
+        {
+            legacyWithData.Data = data;
+            return true;
+        }
+
+        if (LegacyAsset is AssetGeneric legacyGeneric)
+        {
+            legacyGeneric.Data = data;
+            return true;
+        }
+
+        return false;
+    }
+
     public AssetKind AssetKind { get; }
 
     public AssetType AssetType => AssetKind.AssetType;
@@ -629,6 +700,25 @@ public sealed class AssetHost : INotifyPropertyChanged
         if (LegacyAsset != null)
         {
             LegacyAsset.SetGame(game);
+            if (!includePayload)
+            {
+                return new AssetRecord
+                {
+                    AssetID = LegacyAsset.assetID,
+                    AssetKind = LegacyAsset.AssetKind,
+                    Flags = LegacyAsset.flags,
+                    AssetName = LegacyAsset.assetName,
+                    AssetFileName = LegacyAsset.assetFileName,
+                    Checksum = LegacyAsset.checksum,
+                    CustomAssetTypeCode = CustomAssetTypeCode ?? (AssetType.IsKnownAssetType() ? null : AssetType.GetCode()),
+                    Data = null,
+                    Game = game,
+                    Platform = platform,
+                    Alignment = Alignment,
+                    FileSize = 0
+                };
+            }
+
             return AssetService.BuildAssetRecord(LegacyAsset, platform) with
             {
                 Alignment = Alignment,

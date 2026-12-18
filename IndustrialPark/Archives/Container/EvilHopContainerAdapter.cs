@@ -954,11 +954,10 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                 bool hasHost = hostById != null && hostById.TryGetValue(assetId, out host);
 
                 if (hasHost &&
-                    host.IsEvilHopBacked &&
-                    host.EvilHopAsset != null &&
-                    usedEvilAssets.Add(host.EvilHopAsset))
+                    host.TryGetBackingEvilHopAsset(out var backingEvilAsset) &&
+                    usedEvilAssets.Add(backingEvilAsset))
                 {
-                    evilAsset = host.EvilHopAsset;
+                    evilAsset = backingEvilAsset;
                     uint originalChecksum = unchecked((uint)host.Checksum);
                     reusedHostAssets.Add((evilAsset, originalChecksum));
                     var hostAssetId = new AssetId(host.AssetID);
@@ -975,9 +974,8 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                 {
                     var record = assetDictionary[assetId];
                     byte[] payload = record.Data;
-                    if (payload == null && hasHost && host.IsEvilHopBacked && host.EvilHopAsset != null)
+                    if (payload == null && hasHost && host.TryGetBackingEvilHopAsset(out var backingAsset))
                     {
-                        var backingAsset = host.EvilHopAsset;
                         var prevId = backingAsset.Id;
                         var prevName = backingAsset.Name;
                         var prevFileName = backingAsset.FileName;

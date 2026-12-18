@@ -338,43 +338,11 @@ namespace IndustrialPark.Randomizer
             return committed.Count > 0;
         }
 
-        private bool TryGetPayloadData(AssetHost host, out byte[] data)
-        {
-            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilHop.Assets.PayloadAsset payload))
-            {
-                using var ms = new MemoryStream();
-                payload.SaveTo(ms);
-                data = ms.ToArray();
-                return true;
-            }
+        private bool TryGetPayloadData(AssetHost host, out byte[] data) =>
+            host.TryGetPayloadBytes(out data);
 
-            if (host.TryGetLegacyAsset(out AssetWithData legacyData))
-            {
-                data = legacyData.Data;
-                return true;
-            }
-
-            data = null;
-            return false;
-        }
-
-        private bool SetPayloadData(AssetHost host, byte[] data)
-        {
-            if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilHop.Assets.PayloadAsset payload))
-            {
-                using var ms = new MemoryStream(data, writable: false);
-                payload.LoadFrom(ms);
-                return true;
-            }
-
-            if (host.TryGetLegacyAsset(out AssetWithData legacyData))
-            {
-                legacyData.Data = data;
-                return true;
-            }
-
-            return false;
-        }
+        private bool SetPayloadData(AssetHost host, byte[] data) =>
+            host.TrySetPayloadBytes(data);
 
         internal AssetHost PlaceTemplateHost(AssetTemplate template, string assetName = null, Vector3 position = default)
         {

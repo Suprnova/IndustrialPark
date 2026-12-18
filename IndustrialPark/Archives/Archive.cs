@@ -751,7 +751,10 @@ public class Archive
                 }
 
                 if (!current.IsEvilHopBacked && current.LegacyAsset != null &&
-                    EvilHopStoragePolicy.IsOptInKind(current.AssetKind))
+                    (EvilHopStoragePolicy.IsOptInKind(current.AssetKind) ||
+                     (!current.AssetKind.IsDynamic && !current.AssetKind.IsJspInfo &&
+                      EvilHopStoragePolicy.IsOptInPayloadAssetType(current.AssetType) &&
+                      current.LegacyAsset.GetType() == typeof(AssetGeneric))))
                 {
                     var record = current.ToAssetRecord(Game, Platform);
                     if (EvilHopStoragePolicy.ShouldStoreAsEvilHop(record, Game, Platform, session.FormatProfile))
@@ -876,7 +879,12 @@ public class Archive
         ArgumentNullException.ThrowIfNull(legacyAsset);
 
         var resolvedProfile = ResolveFormatProfile(formatProfile, game, platform);
-        if (!EvilHopStoragePolicy.IsOptInKind(legacyAsset.AssetKind))
+        bool isOptInPayloadGeneric = !legacyAsset.AssetKind.IsDynamic &&
+            !legacyAsset.AssetKind.IsJspInfo &&
+            EvilHopStoragePolicy.IsOptInPayloadAssetType(legacyAsset.assetType) &&
+            legacyAsset.GetType() == typeof(AssetGeneric);
+
+        if (!EvilHopStoragePolicy.IsOptInKind(legacyAsset.AssetKind) && !isOptInPayloadGeneric)
             return AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment, resolvedProfile);
 
         legacyAsset.SetGame(game);
@@ -896,7 +904,12 @@ public class Archive
         ArgumentNullException.ThrowIfNull(legacyAsset);
 
         var resolvedProfile = ResolveFormatProfile(formatProfile, game, platform);
-        if (!EvilHopStoragePolicy.IsOptInKind(legacyAsset.AssetKind))
+        bool isOptInPayloadGeneric = !legacyAsset.AssetKind.IsDynamic &&
+            !legacyAsset.AssetKind.IsJspInfo &&
+            EvilHopStoragePolicy.IsOptInPayloadAssetType(legacyAsset.assetType) &&
+            legacyAsset.GetType() == typeof(AssetGeneric);
+
+        if (!EvilHopStoragePolicy.IsOptInKind(legacyAsset.AssetKind) && !isOptInPayloadGeneric)
             return AssetHost.FromLegacy(legacyAsset, platform, legacyAsset.alignment, resolvedProfile);
 
         legacyAsset.SetGame(game);

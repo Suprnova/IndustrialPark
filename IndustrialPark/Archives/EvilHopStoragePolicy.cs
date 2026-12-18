@@ -148,11 +148,20 @@ public static class EvilHopStoragePolicy
         DynamicKind.Teleport
     ];
 
+    private static readonly HashSet<AssetType> optInPayloadAssetTypes =
+    [
+        AssetType.BinkVideo
+    ];
+
     public static IReadOnlySet<AssetType> OptInAssetTypes => optInAssetTypes;
+
+    public static IReadOnlySet<AssetType> OptInPayloadAssetTypes => optInPayloadAssetTypes;
 
     public static IReadOnlySet<DynamicKind> OptInDynamicKinds => optInDynamicKinds;
 
     public static bool IsOptInAssetType(AssetType assetType) => optInAssetTypes.Contains(assetType);
+
+    public static bool IsOptInPayloadAssetType(AssetType assetType) => optInPayloadAssetTypes.Contains(assetType);
 
     public static bool IsOptInDynamicKind(DynamicKind dynamicKind) => optInDynamicKinds.Contains(dynamicKind);
 
@@ -181,7 +190,13 @@ public static class EvilHopStoragePolicy
 
     public static bool ShouldStoreAsEvilHop(AssetRecord record, GameVersion game, Platform platform, FormatProfile formatProfile)
     {
-        if (record == null || !IsOptInKind(record.AssetKind))
+        if (record == null)
+            return false;
+
+        if (!record.AssetKind.IsDynamic && !record.AssetKind.IsJspInfo && IsOptInPayloadAssetType(record.AssetType))
+            return AssetHost.GetEvilHopSupport(record, game, platform) == SupportState.Payload;
+
+        if (!IsOptInKind(record.AssetKind))
             return false;
 
         return AssetHost.GetEvilHopSupport(record, game, platform) == SupportState.Typed;

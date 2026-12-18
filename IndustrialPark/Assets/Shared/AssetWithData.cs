@@ -1,27 +1,38 @@
+using EvilHop.Assets;
 using System.ComponentModel;
 
 namespace IndustrialPark.Assets
 {
-    public class AssetWithData : Asset
+    public class AssetWithData : Asset, IPayloadBackedAsset
     {
-        [Browsable(false)]
-        public byte[] Data { get; set; }
+        private readonly EvilHopPayloadAsset payload;
 
-        public override string AssetInfo => Data.Length.ToString() + " B";
+        internal PayloadAsset Payload => payload;
+
+        PayloadAsset IPayloadBackedAsset.BackingPayloadAsset => payload;
+
+        [Browsable(false)]
+        public byte[] Data
+        {
+            get => payload.IsNull ? null : payload.GetBytes();
+            set => payload.SetBytes(value);
+        }
+
+        public override string AssetInfo => payload.ByteLength.ToString() + " B";
 
         public AssetWithData(string assetName, AssetType assetType, byte[] data) : base(assetName, assetType)
         {
-            Data = data;
+            payload = new EvilHopPayloadAsset(assetType, data);
         }
 
         public AssetWithData(AssetRecord record) : base(record)
         {
-            Data = record.Data;
+            payload = new EvilHopPayloadAsset(record.AssetType, record.Data);
         }
 
         public override void Serialize(EndianWriter writer)
         {
-            writer.Write(Data);
+            payload.SaveTo(writer.BaseStream);
         }
     }
 }

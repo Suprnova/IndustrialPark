@@ -105,6 +105,9 @@ public static class AssetHostDisplayMetadata
             TeleportDynamicAsset teleport => $"{formatId(teleport.MarkerId.Value)} {formatId(teleport.TargetId.Value)}",
             PointerDynamicAsset or RingDynamicAsset => string.Empty,
 
+            // PayloadAsset types:
+            PayloadAsset payload => FormatPayloadInfo(payload, host.Game, host.Platform),
+
             _ => string.Empty
         };
     }
@@ -203,6 +206,25 @@ public static class AssetHostDisplayMetadata
         Platform.GameCube => $"GameCube {game}, {sndi.Effects.Count + sndi.Streams.Count + sndi.Cutscenes.Count} entries",
         _ => $"{sndi.Effects.Count + sndi.Streams.Count + sndi.Cutscenes.Count + sndi.Sounds.Count} entries"
     };
+
+    private static string FormatPayloadInfo(PayloadAsset payload, GameVersion game, Platform platform)
+    {
+        int byteLength = payload.GetPayloadByteLength();
+        if (payload.Type is AssetType.Sound or AssetType.StreamingSound)
+        {
+            string fileType = platform switch
+            {
+                Platform.GameCube when game >= GameVersion.Incredibles => "GameCube FSB3 ",
+                Platform.GameCube => "GameCube DSP ",
+                Platform.Xbox => "Xbox WAV ",
+                Platform.PlayStation2 => "PS2 VAG ",
+                _ => "Unknown "
+            };
+            return $"{fileType} {byteLength} B";
+        }
+
+        return $"{byteLength} B";
+    }
 
     private static string FormatItems(int count, string name) =>
         count == 1 ? $"1 {name}" : $"{count} {name}s";
