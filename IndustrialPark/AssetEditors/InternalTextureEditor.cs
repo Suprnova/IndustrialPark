@@ -309,10 +309,12 @@ namespace IndustrialPark.ArchiveEditors
             if (a.ShowDialog(this) != DialogResult.OK)
                 return;
 
-            if (Lifecycle.IsClosed || IsDisposed)
+            if (Lifecycle.IsClosed || IsDisposed || archiveEditor?.archive == null)
                 return;
 
             string filePath = a.FileName;
+            long generation = AssetGeneration;
+            AssetHost expectedHost = assetHost;
             ITextureEditorAssetSource source = CreateAssetSource();
             var game = source.Game;
             var platform = source.Platform;
@@ -339,6 +341,9 @@ namespace IndustrialPark.ArchiveEditors
                 initialProgress: OperationProgress.Indeterminate($"Importing {Path.GetFileName(filePath)}..."),
                 onSuccess: data =>
                 {
+                    if (!IsAssetCurrent(generation, expectedHost))
+                        return;
+
                     if (data != null)
                     {
                         previewDirty = true;
@@ -346,7 +351,11 @@ namespace IndustrialPark.ArchiveEditors
                         asset.InvokePropertyChanged(true);
                     }
                 },
-                onError: ex => MessageBox.Show($"Unable to import texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                onError: ex =>
+                {
+                    if (IsAssetCurrent(generation, expectedHost))
+                        MessageBox.Show($"Unable to import texture: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                });
         }
 
         private void checkBoxTransFix_CheckedChanged(object sender, EventArgs e)

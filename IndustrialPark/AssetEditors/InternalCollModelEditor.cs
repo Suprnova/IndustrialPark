@@ -1,4 +1,5 @@
 using Assimp;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using IndustrialPark.Async;
 using IndustrialPark.Models;
@@ -94,6 +95,8 @@ namespace IndustrialPark.ArchiveEditors
 
             string fileName = openFile.FileName;
             RWVersion rwVersion = asset.RenderWareVersion;
+            long generation = AssetGeneration;
+            AssetHost expectedHost = assetHost;
 
             await progressCoordinator.RunAsync(
                 "Importing Collision Model",
@@ -102,11 +105,18 @@ namespace IndustrialPark.ArchiveEditors
                 initialProgress: OperationProgress.Indeterminate($"Converting {Path.GetFileName(fileName)}..."),
                 onSuccess: newData =>
                 {
+                    if (!IsAssetCurrent(generation, expectedHost))
+                        return;
+
                     asset.Data = newData;
                     UpdateStats();
                     asset.InvokePropertyChanged(true);
                 },
-                onError: ex => MessageBox.Show($"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                onError: ex =>
+                {
+                    if (IsAssetCurrent(generation, expectedHost))
+                        MessageBox.Show($"Unable to import collision model: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                });
         }
 
         private async void buildCollTreeButton_Click(object sender, EventArgs e)
@@ -118,6 +128,8 @@ namespace IndustrialPark.ArchiveEditors
             string assetName = asset.assetName;
             GameVersion game = asset.game;
             bool isNative = asset.IsNativeData;
+            long generation = AssetGeneration;
+            AssetHost expectedHost = assetHost;
 
             await progressCoordinator.RunAsync(
                 "Building Collision Tree",
@@ -126,14 +138,24 @@ namespace IndustrialPark.ArchiveEditors
                 initialProgress: OperationProgress.Indeterminate($"Building collision tree for {assetName}..."),
                 onSuccess: result =>
                 {
+                    if (!IsAssetCurrent(generation, expectedHost))
+                        return;
+
                     asset.Data = result.Data;
                     asset.InvokePropertyChanged(true);
                 },
-                onError: ex => MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation));
+                onError: ex =>
+                {
+                    if (IsAssetCurrent(generation, expectedHost))
+                        MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                });
         }
 
         private void removeCollTreeButton_Click(object sender, EventArgs e)
         {
+            if (Lifecycle.IsClosed || IsDisposed || progressCoordinator.IsRunning)
+                return;
+
             asset.RemoveCollisionTree();
             asset.InvokePropertyChanged(true);
         }

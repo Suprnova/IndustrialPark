@@ -85,6 +85,18 @@ public sealed class EditorLifecycleHelper : IDisposable
         confirmedCloseCallbacks.Add(callback);
     }
 
+    public void CancelActiveOperations()
+    {
+        if (IsClosed)
+            return;
+
+        foreach (var coordinator in coordinators)
+            coordinator.Cancel();
+
+        foreach (var runner in runners)
+            runner.Cancel();
+    }
+
     public bool CompleteClose(bool cancelled)
     {
         if (cancelled || IsClosed)
