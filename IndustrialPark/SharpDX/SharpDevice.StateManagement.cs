@@ -18,6 +18,7 @@ public partial class SharpDevice
     internal BlendState CurrentBlendState => _blendState;
     internal DepthStencilState CurrentDepthState => _depthState;
     internal RasterizerState CurrentRasterState => _rasterState;
+    internal FillMode CurrentFillMode => currentFillMode;
     internal int CachedBlendStateCount => _d3d11StateCache.CachedBlendStateCount;
 
     internal void RegisterCachedRasterState(CullMode cull, FillMode fill, bool graphicsMode, RasterizerState state) =>

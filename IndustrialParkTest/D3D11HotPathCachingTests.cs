@@ -430,9 +430,11 @@ public class D3D11HotPathCachingTests
         Assert.Same(harness.SolidRaster, harness.Binder.RasterizerStates[0]);
         Assert.Same(harness.WireframeRaster, harness.Binder.RasterizerStates[1]);
 
-        // Pass state and wireframe flag are cleanly reset after DrawWidgetAssets.
+        // Pass state, wireframe flag, fill mode, and depth state are cleanly reset after DrawWidgetAssets.
         Assert.False(renderer._widgetRenderer.IsWidgetPassActive);
         Assert.False(renderer._widgetRenderer.DrawingWidgetWireframe);
+        Assert.Equal(FillMode.Solid, harness.Device.CurrentFillMode);
+        Assert.Same(harness.DefaultDepth, harness.Device.CurrentDepthState);
     }
 
     [Fact]
@@ -462,6 +464,165 @@ public class D3D11HotPathCachingTests
         Assert.Equal(2, drawCount);
         Assert.Single(harness.Binder.RasterizerStates);
         Assert.Same(harness.WireframeRaster, harness.Binder.RasterizerStates[0]);
+        Assert.False(renderer._widgetRenderer.IsWidgetPassActive);
+        Assert.False(renderer._widgetRenderer.DrawingWidgetWireframe);
+        Assert.Equal(FillMode.Solid, harness.Device.CurrentFillMode);
+        Assert.Same(harness.DefaultDepth, harness.Device.CurrentDepthState);
+    }
+
+    [Fact]
+    public void DrawWidgetAssets_NonWireframe_RestoresDefaultFillModeAndDepthState()
+    {
+        var harness = CreateWidgetTestHarness();
+        using var renderer = harness.Renderer;
+        renderer.WireframeWidgets = false;
+
+        int drawCount = 0;
+        DepthStencilState depthDuringDraw = null;
+        var widgets = new List<SharpRenderer.TransparentAdapterEntry>
+        {
+            new(new TestWidgetAdapter(1, isSelected: true, r =>
+            {
+                r._widgetRenderer.PrepareWidgetDraw(r);
+                depthDuringDraw = r.device.CurrentDepthState;
+                drawCount++;
+            }), 10f),
+            new(new TestWidgetAdapter(2, isSelected: false, r =>
+            {
+                r._widgetRenderer.PrepareWidgetDraw(r);
+                drawCount++;
+            }), 5f),
+        };
+
+        renderer.DrawWidgetAssets(widgets);
+
+        Assert.Equal(2, drawCount);
+        Assert.Equal(0.3f, renderer.WidgetAlpha);
+        Assert.Same(harness.ReadOnlyDepth, depthDuringDraw);
+        Assert.Single(harness.Binder.RasterizerStates);
+        Assert.Same(harness.SolidRaster, harness.Binder.RasterizerStates[0]);
+        Assert.False(renderer._widgetRenderer.IsWidgetPassActive);
+        Assert.False(renderer._widgetRenderer.DrawingWidgetWireframe);
+        Assert.Equal(FillMode.Solid, harness.Device.CurrentFillMode);
+        Assert.Same(harness.DefaultDepth, harness.Device.CurrentDepthState);
+    }
+
+    [Fact]
+    public void DrawWidgetAssets_WhenDrawThrows_RestoresDefaultFillModeDepthStateAndWidgetPassFlags()
+    {
+        // Exception during selected solid pass (WireframeWidgets = true).
+        {
+            var harness = CreateWidgetTestHarness();
+            using var renderer = harness.Renderer;
+            renderer.WireframeWidgets = true;
+            harness.Device.SetNormalFillMode(FillMode.Wireframe);
+            harness.Device.SetFillModeDefault();
+
+            var widgets = new List<SharpRenderer.TransparentAdapterEntry>
+            {
+                new(new TestWidgetAdapter(1, isSelected: true, _ => throw new InvalidOperationException("selected pass boom")), 10f),
+            };
+
+            Assert.Throws<InvalidOperationException>(() => renderer.DrawWidgetAssets(widgets));
+            Assert.False(renderer._widgetRenderer.IsWidgetPassActive);
+            Assert.False(renderer._widgetRenderer.DrawingWidgetWireframe);
+            Assert.Equal(FillMode.Wireframe, harness.Device.CurrentFillMode);
+            Assert.Same(harness.DefaultDepth, harness.Device.CurrentDepthState);
+        }
+
+        // Exception during wireframe pass (WireframeWidgets = true).
+        {
+            var harness = CreateWidgetTestHarness();
+            using var renderer = harness.Renderer;
+            renderer.WireframeWidgets = true;
+
+            var widgets = new List<SharpRenderer.TransparentAdapterEntry>
+            {
+                new(new TestWidgetAdapter(1, isSelected: false, _ => throw new InvalidOperationException("wireframe pass boom")), 10f),
+            };
+
+            Assert.Throws<InvalidOperationException>(() => renderer.DrawWidgetAssets(widgets));
+            Assert.False(renderer._widgetRenderer.IsWidgetPassActive);
+            Assert.False(renderer._widgetRenderer.DrawingWidgetWireframe);
+            Assert.Equal(FillMode.Solid, harness.Device.CurrentFillMode);
+            Assert.Same(harness.DefaultDepth, harness.Device.CurrentDepthState);
+        }
+
+        // Exception during non-wireframe pass (WireframeWidgets = false).
+        {
+            var harness = CreateWidgetTestHarness();
+            using var renderer = harness.Renderer;
+            renderer.WireframeWidgets = false;
+
+            var widgets = new List<SharpRenderer.TransparentAdapterEntry>
+            {
+                new(new TestWidgetAdapter(1, isSelected: false, _ => throw new InvalidOperationException("non-wireframe pass boom")), 10f),
+            };
+
+            Assert.Throws<InvalidOperationException>(() => renderer.DrawWidgetAssets(widgets));
+            Assert.False(renderer._widgetRenderer.IsWidgetPassActive);
+            Assert.False(renderer._widgetRenderer.DrawingWidgetWireframe);
+            Assert.Equal(FillMode.Solid, harness.Device.CurrentFillMode);
+            Assert.Same(harness.DefaultDepth, harness.Device.CurrentDepthState);
+        }
+    }
+
+    [Fact]
+    public void DrawWidgetAssets_GlobalWireframeMode_RestoresWireframeFillModeAndDefaultDepthState()
+    {
+        var harness = CreateWidgetTestHarness();
+        using var renderer = harness.Renderer;
+        renderer.WireframeWidgets = true;
+        harness.Device.SetNormalFillMode(FillMode.Wireframe);
+        harness.Device.SetFillModeDefault();
+
+        var widgets = new List<SharpRenderer.TransparentAdapterEntry>
+        {
+            new(new TestWidgetAdapter(1, isSelected: true, r => r._widgetRenderer.PrepareWidgetDraw(r)), 10f),
+            new(new TestWidgetAdapter(2, isSelected: false, r => r._widgetRenderer.PrepareWidgetDraw(r)), 5f),
+        };
+
+        renderer.DrawWidgetAssets(widgets);
+
+        Assert.Equal(2, harness.Binder.RasterizerStates.Count);
+        Assert.Same(harness.SolidRaster, harness.Binder.RasterizerStates[0]);
+        Assert.Same(harness.WireframeRaster, harness.Binder.RasterizerStates[1]);
+        Assert.False(renderer._widgetRenderer.IsWidgetPassActive);
+        Assert.False(renderer._widgetRenderer.DrawingWidgetWireframe);
+        Assert.Equal(FillMode.Wireframe, harness.Device.CurrentFillMode);
+        Assert.Same(harness.DefaultDepth, harness.Device.CurrentDepthState);
+    }
+
+    [Fact]
+    public void PrepareUiFrameState_ResetsLeakedWireframeAndReadOnlyDepthToDefaultStates()
+    {
+        var harness = CreateWidgetTestHarness();
+        using var renderer = harness.Renderer;
+
+        harness.Device.SetBlendStateAlphaBlend();
+        var expectedAlphaBlend = harness.Device.CurrentBlendState;
+
+        // Simulate leaked wireframe fill mode, read-only depth state, and non-alpha blend state.
+        harness.Device.SetFillModeWireframe();
+        harness.Device.SetCullModeNone();
+        harness.Device.ApplyRasterState();
+        harness.Device.DisableDepthBufferWrite();
+        harness.Device.SetDefaultBlendState();
+        harness.Device.UpdateAllStates();
+
+        Assert.Equal(FillMode.Wireframe, harness.Device.CurrentFillMode);
+        Assert.Same(harness.WireframeRaster, harness.Device.CurrentRasterState);
+        Assert.Same(harness.ReadOnlyDepth, harness.Device.CurrentDepthState);
+
+        renderer.PrepareUiFrameState();
+
+        Assert.Equal(FillMode.Solid, harness.Device.CurrentFillMode);
+        Assert.Same(harness.SolidRaster, harness.Device.CurrentRasterState);
+        Assert.Same(harness.SolidRaster, harness.Binder.RasterizerStates[^1]);
+        Assert.Same(harness.DefaultDepth, harness.Device.CurrentDepthState);
+        Assert.Same(harness.DefaultDepth, harness.Binder.DepthStencilStates[^1]);
+        Assert.Same(expectedAlphaBlend, harness.Device.CurrentBlendState);
+        Assert.Same(expectedAlphaBlend, harness.Binder.BlendStates[^1]);
     }
 
     [Fact]

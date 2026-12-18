@@ -186,6 +186,7 @@ public partial class SharpRenderer
         {
             if (isDrawingUI)
             {
+                PrepareUiFrameState();
                 viewProjection = Matrix.OrthoOffCenterRH(0, 640, -480, 0, -Camera.FarPlane, Camera.FarPlane);
 
                 _uiAssets.Clear();
@@ -359,6 +360,16 @@ public partial class SharpRenderer
             device?.InvalidatePipelineStateCache();
     }
 
+    internal void PrepareUiFrameState()
+    {
+        device.SetFillModeDefault();
+        device.SetCullModeNone();
+        device.ApplyRasterState();
+        device.SetDefaultDepthState();
+        device.SetBlendStateAlphaBlend();
+        device.UpdateAllStates();
+    }
+
     internal void DrawWidgetAssets(List<TransparentAdapterEntry> widgetAssets)
     {
         if (widgetAssets == null || widgetAssets.Count == 0)
@@ -393,6 +404,8 @@ public partial class SharpRenderer
                 finally
                 {
                     _widgetRenderer.EndWidgetPass();
+                    device.SetFillModeDefault();
+                    device.SetDefaultDepthState();
                 }
             }
 
@@ -409,6 +422,8 @@ public partial class SharpRenderer
             {
                 _widgetRenderer.EndWidgetPass();
                 _widgetRenderer.DrawingWidgetWireframe = false;
+                device.SetFillModeDefault();
+                device.SetDefaultDepthState();
             }
         }
         else
@@ -423,6 +438,8 @@ public partial class SharpRenderer
             finally
             {
                 _widgetRenderer.EndWidgetPass();
+                device.SetFillModeDefault();
+                device.SetDefaultDepthState();
             }
         }
     }
