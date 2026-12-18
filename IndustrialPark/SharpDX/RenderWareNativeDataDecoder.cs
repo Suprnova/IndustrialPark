@@ -30,7 +30,17 @@ internal sealed class RenderWareNativeDataDecoder
             if (rw is BinMeshPLG_050E binmesh)
             {
                 if (binmesh.numMeshes == 0)
+                {
+                    var model = _builder.Model;
+                    RenderWareModelFile.AtomicBounds bounds = RenderWareModelFile.ComputeAtomicBounds(
+                        model.vertexListG,
+                        model.vertexListG.Count,
+                        0,
+                        model.triangleList.Count,
+                        0);
+                    model.AddToMeshList(null, bounds);
                     return;
+                }
             }
             if (rw is NativeDataPLG_0510 native)
             {
@@ -339,7 +349,8 @@ internal sealed class RenderWareNativeDataDecoder
                 model.vertexListG,
                 vertexStart + subsetStartIndex,
                 subsetVertexCount,
-                triangleIndexOffset);
+                triangleIndexOffset,
+                materialIndex: materialIndex);
 
             Material_0007 material = RenderWareTriangleHelpers.GetMaterialAt(materialStream, materialIndex, "GameCube native data");
             var (dualTexture, jspDualTexture) = RenderWareTriangleHelpers.GetDualTextureEffects(material);

@@ -402,4 +402,203 @@ public class RenderWareTriangleHelpersTests
             new RenderWareModelFile(null, [malformedWorld], meshRegistry: meshRegistry));
         Assert.Empty(meshRegistry);
     }
+
+    [Fact]
+    public void AddNativeData_EmptyBinMesh_PreservesNullSlotAndAtomicBoundsAlignment()
+    {
+        var material = new Material_0007(new MaterialStruct_0001(), null, new Extension_0003(Array.Empty<RWSection>()));
+        var materialList = (MaterialList_0008)RuntimeHelpers.GetUninitializedObject(typeof(MaterialList_0008));
+        materialList.materialList = [material];
+
+        var emptyBinMesh = new BinMeshPLG_050E
+        {
+            numMeshes = 0,
+            binMeshList = Array.Empty<BinMesh>()
+        };
+        var emptyGeoStruct = (GeometryStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(GeometryStruct_0001));
+        emptyGeoStruct.geometryFlags = GeometryFlags.rpGEOMETRYNATIVE;
+        var emptyGeometry = new Geometry_000F(materialList, emptyGeoStruct, new Extension_0003([emptyBinMesh]));
+
+        var nativeDataGc = new NativeDataGC
+        {
+            attr =
+            [
+                new VertexAttribute<Vertex3>(
+                    [new Vertex3(0f, 0f, 0f), new Vertex3(1f, 0f, 0f), new Vertex3(0f, 1f, 0f)],
+                    rwGCNVertexAttribute.rwGCNVA_POS)
+            ],
+            displayList =
+            [
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 0,
+                    strips =
+                    [
+                        new TriangleStrip
+                        {
+                            primitive = GXPrimitive.GX_TRIANGLESTRIP,
+                            numIndices = 3,
+                            indices = [[0], [1], [2]]
+                        }
+                    ]
+                }
+            ]
+        };
+        var nativeStruct = (NativeDataStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(NativeDataStruct_0001));
+        nativeStruct.nativeDataType = NativeDataType.GameCube;
+        nativeStruct.nativeData = nativeDataGc;
+        var nativePlg = (NativeDataPLG_0510)RuntimeHelpers.GetUninitializedObject(typeof(NativeDataPLG_0510));
+        nativePlg.nativeDataStruct = nativeStruct;
+        var nonEmptyBinMesh = new BinMeshPLG_050E
+        {
+            numMeshes = 1,
+            binMeshList = [new BinMesh { materialIndex = 0, indexCount = 3 }]
+        };
+        var nonEmptyGeoStruct = (GeometryStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(GeometryStruct_0001));
+        nonEmptyGeoStruct.geometryFlags = GeometryFlags.rpGEOMETRYNATIVE;
+        var nonEmptyGeometry = new Geometry_000F(materialList, nonEmptyGeoStruct, new Extension_0003([nonEmptyBinMesh, nativePlg]));
+
+        var trailingEmptyGeometry = new Geometry_000F(materialList, emptyGeoStruct, new Extension_0003([emptyBinMesh]));
+
+        var geometryList = (GeometryList_001A)RuntimeHelpers.GetUninitializedObject(typeof(GeometryList_001A));
+        geometryList.geometryList = [emptyGeometry, nonEmptyGeometry, trailingEmptyGeometry];
+
+        static Atomic_0014 CreateAtomic(int frameIndex, int geometryIndex)
+        {
+            var atomicStruct = (AtomicStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(AtomicStruct_0001));
+            atomicStruct.frameIndex = frameIndex;
+            atomicStruct.geometryIndex = geometryIndex;
+            var atomic = (Atomic_0014)RuntimeHelpers.GetUninitializedObject(typeof(Atomic_0014));
+            atomic.atomicStruct = atomicStruct;
+            return atomic;
+        }
+
+        var clump = new Clump_0010(
+            frameList: null,
+            geometryList: geometryList,
+            atomicList: [CreateAtomic(0, 0), CreateAtomic(0, 1), CreateAtomic(0, 2)],
+            clumpExtension: new Extension_0003(Array.Empty<RWSection>()));
+
+        using var model = new RenderWareModelFile(device: null, [clump]);
+
+        Assert.True(model.isNativeData);
+        Assert.Equal(3, model.meshList.Count);
+        Assert.Equal(3, model.atomicBounds.Count);
+
+        Assert.Null(model.meshList[0]);
+        Assert.False(model.atomicBounds[0].HasGeometry);
+        Assert.Equal(0, model.atomicBounds[0].TriangleStart);
+        Assert.Equal(0, model.atomicBounds[0].TriangleCount);
+
+        Assert.Null(model.meshList[1]);
+        Assert.True(model.atomicBounds[1].HasGeometry);
+        Assert.Equal(0, model.atomicBounds[1].TriangleStart);
+        Assert.Equal(1, model.atomicBounds[1].TriangleCount);
+
+        Assert.Null(model.meshList[2]);
+        Assert.False(model.atomicBounds[2].HasGeometry);
+        Assert.Equal(1, model.atomicBounds[2].TriangleStart);
+        Assert.Equal(0, model.atomicBounds[2].TriangleCount);
+
+        Assert.Equal(3, model.vertexListG.Count);
+        Assert.Single(model.triangleList);
+    }
+
+    [Fact]
+    public void AddGameCubeNativeData_MultipleMaterialIndices_PreservesPickingTriangleMaterialIndices()
+    {
+        var materials = new List<Material_0007>
+        {
+            new(new MaterialStruct_0001(), null, new Extension_0003(Array.Empty<RWSection>())),
+            new(new MaterialStruct_0001(), null, new Extension_0003(Array.Empty<RWSection>())),
+            new(new MaterialStruct_0001(), null, new Extension_0003(Array.Empty<RWSection>())),
+            new(new MaterialStruct_0001(), null, new Extension_0003(Array.Empty<RWSection>())),
+        };
+
+        var nativeDataGc = new NativeDataGC
+        {
+            attr =
+            [
+                new VertexAttribute<Vertex3>(
+                    [
+                        new Vertex3(0f, 0f, 0f),
+                        new Vertex3(1f, 0f, 0f),
+                        new Vertex3(0f, 1f, 0f),
+                        new Vertex3(1f, 1f, 0f),
+                        new Vertex3(2f, 0f, 0f),
+                        new Vertex3(2f, 1f, 0f),
+                        new Vertex3(3f, 0f, 0f),
+                    ],
+                    rwGCNVertexAttribute.rwGCNVA_POS)
+            ],
+            displayList =
+            [
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 2,
+                    strips =
+                    [
+                        new TriangleStrip
+                        {
+                            primitive = GXPrimitive.GX_TRIANGLESTRIP,
+                            numIndices = 3,
+                            indices = [[0], [1], [2]]
+                        }
+                    ]
+                },
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 0,
+                    strips =
+                    [
+                        new TriangleStrip
+                        {
+                            primitive = GXPrimitive.GX_TRIANGLESTRIP,
+                            numIndices = 4,
+                            indices = [[1], [2], [3], [4]]
+                        }
+                    ]
+                },
+                new TriangleDeclaration
+                {
+                    MaterialIndex = 3,
+                    strips =
+                    [
+                        new TriangleStrip
+                        {
+                            primitive = GXPrimitive.GX_TRIANGLESTRIP,
+                            numIndices = 3,
+                            indices = [[4], [5], [6]]
+                        }
+                    ]
+                }
+            ]
+        };
+
+        var geoStruct = (GeometryStruct_0001)RuntimeHelpers.GetUninitializedObject(typeof(GeometryStruct_0001));
+        geoStruct.geometryFlags = GeometryFlags.rpGEOMETRYNATIVE;
+        var materialList = (MaterialList_0008)RuntimeHelpers.GetUninitializedObject(typeof(MaterialList_0008));
+        materialList.materialList = materials.ToArray();
+        var geometry = new Geometry_000F(materialList, geoStruct, new Extension_0003(Array.Empty<RWSection>()));
+
+        using var model = new RenderWareModelFile(device: null, Array.Empty<RWSection>());
+        model.AddGameCubeNativeData(
+            device: null,
+            extension: geometry.geometryExtension,
+            MaterialStream: materials,
+            transformMatrix: Matrix.Identity,
+            n: nativeDataGc,
+            geo: geometry);
+
+        Assert.Single(model.meshList);
+        Assert.Single(model.atomicBounds);
+        Assert.True(model.atomicBounds[0].HasGeometry);
+        Assert.Equal(4, model.atomicBounds[0].TriangleCount);
+
+        Assert.Equal(4, model.triangleList.Count);
+        Assert.Equal(2, model.triangleList[0].MaterialIndex);
+        Assert.Equal(0, model.triangleList[1].MaterialIndex);
+        Assert.Equal(0, model.triangleList[2].MaterialIndex);
+        Assert.Equal(3, model.triangleList[3].MaterialIndex);
+    }
 }
