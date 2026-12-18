@@ -22,6 +22,7 @@ public sealed class PropertyMetadataOverride
     public Type EditorType { get; init; }
     public Type EditorBaseType { get; init; } = typeof(UITypeEditor);
     public Attribute[] AdditionalAttributes { get; init; }
+    public Action<object, object> AfterSetValue { get; init; }
 }
 
 public sealed class TypeMetadataOverride
@@ -287,7 +288,8 @@ public sealed class AssetMetadataRegistry
             EditorBaseType = incoming.EditorType != null
                 ? (incoming.EditorBaseType ?? typeof(UITypeEditor))
                 : (existing.EditorBaseType ?? typeof(UITypeEditor)),
-            AdditionalAttributes = mergedAdditionalAttributes
+            AdditionalAttributes = mergedAdditionalAttributes,
+            AfterSetValue = incoming.AfterSetValue ?? existing.AfterSetValue
         };
     }
 

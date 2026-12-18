@@ -118,6 +118,12 @@ public static class AssetHostDisplayMetadata
             EnemyNPCWallsDynamicAsset walls => formatId(walls.WallsGroupId.Value),
             EnemyIN2DynamicAsset or EnemyRATSDynamicAsset => string.Empty,
 
+            // Wave 3c effect DynamicKind types:
+            EffectParticleGeneratorDynamicAsset particleGenerator => formatId(particleGenerator.TextureId.Value),
+            EffectRumbleSphericalEmitterDynamicAsset rumble => formatId(rumble.EffectId.Value),
+            EffectSmokeEmitterDynamicAsset smokeEmitter => formatId(smokeEmitter.TextureId.Value),
+            EffectFlamethrowerDynamicAsset or EffectLightDynamicAsset or EffectLightningDynamicAsset or EffectScreenWarpDynamicAsset => string.Empty,
+
             // PayloadAsset types:
             PayloadAsset payload => FormatPayloadInfo(payload, host.Game, host.Platform),
 

@@ -986,6 +986,7 @@ public sealed class EvilHopContainerAdapter : IArchiveContainerAdapter
                     evilAsset.Physical.Checksum = originalChecksum;
                     evilAsset.Physical.Alignment = host.Alignment;
                     EvilHopSelfIdSync.Sync(evilAsset, hostAssetId, preserveExistingSpecialIds: true);
+                    EvilHopEffectDynamicSync.SyncParticleGeneratorDiscriminators(evilAsset);
                     evilAsset.Layer?.Remove(evilAsset);
                 }
                 else

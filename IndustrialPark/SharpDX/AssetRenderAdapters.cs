@@ -215,6 +215,43 @@ public sealed class DefaultAssetAdapterFactory : IAssetAdapterFactory
                 useEntityLod: true,
                 rotationInDegrees: false),
             INPickupDynamicAsset inPickup => new EvilHopInPickupDynaRenderAdapter(host, inPickup),
+            EffectLightDynamicAsset effectLight => new EvilHopSphereDynaRenderAdapter(
+                host,
+                () => new Vector3(effectLight.Physical.Center.X, effectLight.Physical.Center.Y, effectLight.Physical.Center.Z),
+                () => effectLight.Physical.Radius,
+                useBoundingSphere: false),
+            EffectScreenWarpDynamicAsset screenWarp => new EvilHopSphereDynaRenderAdapter(
+                host,
+                () => new Vector3(screenWarp.Physical.Position.X, screenWarp.Physical.Position.Y, screenWarp.Physical.Position.Z),
+                () => screenWarp.Physical.Radius,
+                useBoundingSphere: true),
+            EffectRumbleSphericalEmitterDynamicAsset rumble => new EvilHopSphereDynaRenderAdapter(
+                host,
+                () => new Vector3(rumble.Physical.Position.X, rumble.Physical.Position.Y, rumble.Physical.Position.Z),
+                () => rumble.Physical.Radius,
+                useBoundingSphere: true),
+            EffectLightningDynamicAsset lightning => new EvilHopLightningDynaRenderAdapter(host, lightning),
+            EffectFlamethrowerDynamicAsset flamethrower => new EvilHopPyramidDynaRenderAdapter(
+                host,
+                () => new Vector3(flamethrower.Physical.Position.X, flamethrower.Physical.Position.Y, flamethrower.Physical.Position.Z),
+                () => (flamethrower.Physical.Rotation.X, flamethrower.Physical.Rotation.Y, flamethrower.Physical.Rotation.Z),
+                widgetScale: 0.5f,
+                preRotation: Matrix.Identity,
+                rotationInDegrees: true),
+            EffectSmokeEmitterDynamicAsset smokeEmitter => new EvilHopPyramidDynaRenderAdapter(
+                host,
+                () => new Vector3(smokeEmitter.Physical.Location.X, smokeEmitter.Physical.Location.Y, smokeEmitter.Physical.Location.Z),
+                () => (smokeEmitter.Physical.Direction.X, smokeEmitter.Physical.Direction.Y, smokeEmitter.Physical.Direction.Z),
+                widgetScale: 0.5f,
+                preRotation: Matrix.Identity,
+                rotationInDegrees: false),
+            EffectParticleGeneratorDynamicAsset particleGenerator => new EvilHopPyramidDynaRenderAdapter(
+                host,
+                () => new Vector3(particleGenerator.Physical.Location.X, particleGenerator.Physical.Location.Y, particleGenerator.Physical.Location.Z),
+                () => (particleGenerator.Physical.Yaw, particleGenerator.Physical.Pitch, particleGenerator.Physical.Roll),
+                widgetScale: 1f,
+                preRotation: Matrix.RotationX(-MathUtil.PiOverTwo),
+                rotationInDegrees: false),
             _ => null
         };
     }
