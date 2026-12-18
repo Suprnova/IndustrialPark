@@ -445,7 +445,7 @@ public sealed class EvilHopGameplayDynamicsTests
     }
 
     [Fact]
-    public void InPickupRenderAdapter_EmptyModelsFallBackToPositionCube_AndPulseOnlyUsesPulseBounds()
+    public void InPickupRenderAdapter_EmptyResolvedModelsReturnDefaultBounds_AndPulseOnlyUsesPulseBounds()
     {
         const uint typeHash = 0xCAFEBABFu;
         const uint emptyPrimaryModelId = 0x88880011u;
@@ -482,7 +482,7 @@ public sealed class EvilHopGameplayDynamicsTests
         bool hadPrevious = AssetTPIK.tpikEntries.TryGetValue(typeHash, out var previousEntry);
         try
         {
-            // Non-null models with empty geometry fall back to a 0.5-scaled cube anchored at Position (not origin).
+            // Non-null models with empty geometry do not fall back to the 0.5-scaled cube (matching Draw and GetIntersectionPosition).
             AssetTPIK.tpikEntries[typeHash] = new EntryTPIK
             {
                 PickupHash = typeHash,
@@ -490,13 +490,8 @@ public sealed class EvilHopGameplayDynamicsTests
                 PulseModel = emptyPulseModelId
             };
             adapter.CalculateTransformation(renderer);
-            BoundingBox emptyFallbackBox = adapter.GetBoundingBox();
-            Assert.Equal(9.75f, emptyFallbackBox.Minimum.X, 4);
-            Assert.Equal(19.75f, emptyFallbackBox.Minimum.Y, 4);
-            Assert.Equal(29.75f, emptyFallbackBox.Minimum.Z, 4);
-            Assert.Equal(10.25f, emptyFallbackBox.Maximum.X, 4);
-            Assert.Equal(20.25f, emptyFallbackBox.Maximum.Y, 4);
-            Assert.Equal(30.25f, emptyFallbackBox.Maximum.Z, 4);
+            Assert.Equal(default(BoundingBox), adapter.GetBoundingBox());
+            Assert.Null(adapter.GetIntersectionPosition(renderer, new Ray(new Vector3(10f, 20f, 35f), new Vector3(0f, 0f, -1f))));
 
             // Null primary model paired with a valid pulse model uses the transformed pulse model bounds.
             AssetTPIK.tpikEntries[typeHash] = new EntryTPIK

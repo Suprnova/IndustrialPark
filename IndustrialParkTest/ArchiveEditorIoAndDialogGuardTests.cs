@@ -7,8 +7,10 @@ using Newtonsoft.Json;
 using SharpDX;
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -412,6 +414,146 @@ public class ArchiveEditorIoAndDialogGuardTests
         cts.Cancel();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loadTask);
+    }
+
+    #endregion
+
+    #region Dialog Disposed-CTS Import Guards & Vertex Color Preview
+
+    private sealed class TestableAssetHeader(IRawAssetFileLoader loader)
+        : AssetHeader(GameVersion.BFBB, Platform.GameCube, loader)
+    {
+        public void SimulateClose() => OnFormClosed(new FormClosedEventArgs(CloseReason.UserClosing));
+    }
+
+    private sealed class TestableAddMultipleAssets(IRawAssetFileLoader loader)
+        : AddMultipleAssets(GameVersion.BFBB, Platform.GameCube, loader)
+    {
+        public void SimulateClose() => OnFormClosed(new FormClosedEventArgs(CloseReason.UserClosing));
+    }
+
+    private static void RunOnSta(Action action)
+    {
+        ExceptionDispatchInfo captured = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                captured = ExceptionDispatchInfo.Capture(ex);
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        captured?.Throw();
+    }
+
+    [Fact]
+    public void RawDataImportGuards_BlockStartWhenLoadingDisposedOrCtsDisposed()
+    {
+        Assert.True(AssetHeader.CanStartRawDataImport(isLoading: false, isDisposed: false, disposing: false, loadCtsDisposed: false));
+        Assert.False(AssetHeader.CanStartRawDataImport(isLoading: true, isDisposed: false, disposing: false, loadCtsDisposed: false));
+        Assert.False(AssetHeader.CanStartRawDataImport(isLoading: false, isDisposed: true, disposing: false, loadCtsDisposed: false));
+        Assert.False(AssetHeader.CanStartRawDataImport(isLoading: false, isDisposed: false, disposing: true, loadCtsDisposed: false));
+        Assert.False(AssetHeader.CanStartRawDataImport(isLoading: false, isDisposed: false, disposing: false, loadCtsDisposed: true));
+
+        Assert.True(AddMultipleAssets.CanStartRawDataImport(isLoading: false, isDisposed: false, disposing: false, loadCtsDisposed: false));
+        Assert.False(AddMultipleAssets.CanStartRawDataImport(isLoading: true, isDisposed: false, disposing: false, loadCtsDisposed: false));
+        Assert.False(AddMultipleAssets.CanStartRawDataImport(isLoading: false, isDisposed: true, disposing: false, loadCtsDisposed: false));
+        Assert.False(AddMultipleAssets.CanStartRawDataImport(isLoading: false, isDisposed: false, disposing: true, loadCtsDisposed: false));
+        Assert.False(AddMultipleAssets.CanStartRawDataImport(isLoading: false, isDisposed: false, disposing: false, loadCtsDisposed: true));
+    }
+
+    [Fact]
+    public void RawDataImportGuards_AbortAfterAwaitWithoutThrowingOnDisposedCts()
+    {
+        var cts = new CancellationTokenSource();
+        CancellationToken token = cts.Token;
+
+        Assert.False(AssetHeader.ShouldAbortRawDataImport(isDisposed: false, disposing: false, loadCtsDisposed: false, token));
+        Assert.False(AddMultipleAssets.ShouldAbortRawDataImport(isDisposed: false, disposing: false, loadCtsDisposed: false, token));
+
+        cts.Cancel();
+        cts.Dispose();
+
+        Assert.True(AssetHeader.ShouldAbortRawDataImport(isDisposed: false, disposing: false, loadCtsDisposed: true, token));
+        Assert.True(AddMultipleAssets.ShouldAbortRawDataImport(isDisposed: false, disposing: false, loadCtsDisposed: true, token));
+
+        // Even with a non-canceled token, loadCtsDisposed alone must abort safely.
+        var uncancelledCts = new CancellationTokenSource();
+        CancellationToken uncancelledToken = uncancelledCts.Token;
+        uncancelledCts.Dispose();
+
+        Assert.True(AssetHeader.ShouldAbortRawDataImport(isDisposed: false, disposing: false, loadCtsDisposed: true, uncancelledToken));
+        Assert.True(AddMultipleAssets.ShouldAbortRawDataImport(isDisposed: false, disposing: false, loadCtsDisposed: true, uncancelledToken));
+    }
+
+    [Fact]
+    public void AssetHeader_ImportRawDataFileAsync_DoesNotThrowWhenClosedDuringOrBeforeLoad()
+    {
+        RunOnSta(() =>
+        {
+            TestableAssetHeader dialog = null;
+            int readCalls = 0;
+            var loader = new DelegateRawAssetFileLoader((_, _) =>
+            {
+                readCalls++;
+                dialog.SimulateClose();
+                return Task.FromResult<byte[]>([0x01, 0x02, 0x03]);
+            });
+
+            using (dialog = new TestableAssetHeader(loader))
+            {
+                // Closing during load disposes loadCts before post-await guard runs.
+                dialog.ImportRawDataFileAsync("C:\\raw\\asset.bin").GetAwaiter().GetResult();
+                Assert.Equal(1, readCalls);
+
+                // Subsequent import after loadCts disposal must exit at the entry guard.
+                dialog.ImportRawDataFileAsync("C:\\raw\\asset2.bin").GetAwaiter().GetResult();
+                Assert.Equal(1, readCalls);
+            }
+        });
+    }
+
+    [Fact]
+    public void AddMultipleAssets_ImportRawDataFilesAsync_DoesNotThrowWhenClosedDuringOrBeforeLoad()
+    {
+        RunOnSta(() =>
+        {
+            TestableAddMultipleAssets dialog = null;
+            int readCalls = 0;
+            var loader = new DelegateRawAssetFileLoader((_, _) =>
+            {
+                readCalls++;
+                dialog.SimulateClose();
+                return Task.FromResult<byte[]>([0x04, 0x05]);
+            });
+
+            using (dialog = new TestableAddMultipleAssets(loader))
+            {
+                // Closing during load disposes loadCts before post-await guard runs.
+                dialog.ImportRawDataFilesAsync(["C:\\raw\\asset1.bin"]).GetAwaiter().GetResult();
+                Assert.Equal(1, readCalls);
+
+                // Subsequent import after loadCts disposal must exit at the entry guard.
+                dialog.ImportRawDataFilesAsync(["C:\\raw\\asset2.bin"]).GetAwaiter().GetResult();
+                Assert.Equal(1, readCalls);
+            }
+        });
+    }
+
+    [Fact]
+    public void ApplyVertexColors_ComputePreviewColor_ScalesAndClampsIncludingExtremeDecimalBounds()
+    {
+        Assert.Equal(System.Drawing.Color.FromArgb(255, 0, 0, 0), ApplyVertexColors.ComputePreviewColor(0m, 0m, 0m));
+        Assert.Equal(System.Drawing.Color.FromArgb(255, 255, 255, 255), ApplyVertexColors.ComputePreviewColor(1m, 1m, 1m));
+        Assert.Equal(System.Drawing.Color.FromArgb(255, 127, 63, 191), ApplyVertexColors.ComputePreviewColor(0.5m, 0.25m, 0.75m));
+        Assert.Equal(System.Drawing.Color.FromArgb(255, 0, 255, 127), ApplyVertexColors.ComputePreviewColor(-1.5m, 2.5m, 0.5m));
+        Assert.Equal(System.Drawing.Color.FromArgb(255, 0, 255, 127), ApplyVertexColors.ComputePreviewColor(decimal.MinValue, decimal.MaxValue, 0.5m));
     }
 
     #endregion
