@@ -7,6 +7,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Drawing.Design;
 using System.Linq;
@@ -599,6 +600,447 @@ public sealed class EvilHopCollectionEditorSyncTests
 
         elementType = null;
         return false;
+    }
+
+    [Fact]
+    public void LinkListEditor_NullValues_FallbackToPropertyDescriptorTypeAndHandleCancelAndMissingDescriptor()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        var editor = new LinkListEditor();
+        var holderProps = TypeDescriptor.GetProperties(typeof(NullEditorTestHolder));
+
+        // 1. null Link[]
+        VerifyNullLinkEdit<IpLink[]>(
+            editor,
+            holderProps[nameof(NullEditorTestHolder.LegacyLinks)],
+            new NullEditorTestHolder(),
+            LinkType.Normal,
+            result =>
+            {
+                Assert.Single(result);
+                Assert.Equal(0x40000001u, (uint)result[0].TargetAsset);
+                Assert.Equal(LinkType.Normal, result[0].LinkType);
+            });
+
+        // 2. null List<EvilLink> (via PortalAsset.Links)
+        var portal = new PortalAsset { Id = new AssetId(0x10000010u) };
+        PropertyDescriptor portalLinksProp = TypeDescriptor.GetProperties(typeof(PortalAsset))[nameof(EvilBaseAsset.Links)];
+        Assert.NotNull(portalLinksProp);
+        VerifyNullLinkEdit<List<EvilLink>>(
+            editor,
+            portalLinksProp,
+            DynamicTypeDescriptor.Create(portal),
+            LinkType.Normal,
+            result =>
+            {
+                Assert.True(portalLinksProp.PropertyType.IsInstanceOfType(result));
+                Assert.Single(result);
+                Assert.Equal(new AssetId(0x40000001u), result[0].DestinationAssetId);
+            });
+
+        // 3. null EvilLink[]
+        VerifyNullLinkEdit<EvilLink[]>(
+            editor,
+            holderProps[nameof(NullEditorTestHolder.EvilLinkArray)],
+            new NullEditorTestHolder(),
+            LinkType.Normal,
+            result =>
+            {
+                Assert.Single(result);
+                Assert.Equal(new AssetId(0x40000001u), result[0].DestinationAssetId);
+            });
+
+        // 4. null List<ScriptAsset.ScriptEvent>
+        var script = new ScriptAsset { Id = new AssetId(0x10000011u) };
+        PropertyDescriptor scriptEventsProp = TypeDescriptor.GetProperties(typeof(ScriptAsset))[nameof(ScriptAsset.Events)];
+        Assert.NotNull(scriptEventsProp);
+        VerifyNullLinkEdit<List<ScriptAsset.ScriptEvent>>(
+            editor,
+            scriptEventsProp,
+            DynamicTypeDescriptor.Create(script),
+            LinkType.Timed,
+            result =>
+            {
+                Assert.True(scriptEventsProp.PropertyType.IsInstanceOfType(result));
+                Assert.Single(result);
+                Assert.Equal(new AssetId(0x40000001u), result[0].WidgetId);
+            });
+
+        // 5. null List<ProgressScriptAsset.ProgressEvent>
+        var progress = new ProgressScriptAsset { Id = new AssetId(0x10000012u) };
+        PropertyDescriptor progressEventsProp = TypeDescriptor.GetProperties(typeof(ProgressScriptAsset))[nameof(ProgressScriptAsset.Events)];
+        Assert.NotNull(progressEventsProp);
+        VerifyNullLinkEdit<List<ProgressScriptAsset.ProgressEvent>>(
+            editor,
+            progressEventsProp,
+            DynamicTypeDescriptor.Create(progress),
+            LinkType.Progress,
+            result =>
+            {
+                Assert.True(progressEventsProp.PropertyType.IsInstanceOfType(result));
+                Assert.Single(result);
+                Assert.Equal(new AssetId(0x40000001u), result[0].WidgetId);
+            });
+
+        // 6. Both value and PropertyDescriptor are null -> safe no-op without invoking editor or throwing
+        int calls = 0;
+        var notifier = new RecordingChangeNotifier();
+        var provider = new DictionaryServiceProvider()
+            .Register<ILinkEditorService>(new FakeLinkEditorService((_, _, _, _) => { calls++; return []; }))
+            .Register<IAssetPropertyChangeNotifier>(notifier);
+        Assert.Null(editor.EditValue(new SimpleContext(null, null), provider, null));
+        Assert.Equal(0, calls);
+        Assert.Equal(0, notifier.NotificationCount);
+    }
+
+    private static void VerifyNullLinkEdit<TExpected>(
+        LinkListEditor editor,
+        PropertyDescriptor prop,
+        object instance,
+        LinkType expectedLinkType,
+        Action<TExpected> assertResult)
+    {
+        Assert.NotNull(prop);
+        var context = new SimpleContext(instance, prop);
+        var notifier = new RecordingChangeNotifier();
+
+        // Cancel -> returns null without notifying
+        int cancelCalls = 0;
+        var cancelProvider = new DictionaryServiceProvider()
+            .Register<ILinkEditorService>(new FakeLinkEditorService((_, currentLinks, linkType, _) =>
+            {
+                cancelCalls++;
+                Assert.Empty(currentLinks);
+                Assert.Equal(expectedLinkType, linkType);
+                return null;
+            }))
+            .Register<ILinkContextProvider>(new StaticLinkContextProvider(new LinkEditContext(GameVersion.BFBB, expectedLinkType, 0x100u)))
+            .Register<IAssetPropertyChangeNotifier>(notifier);
+
+        Assert.Null(editor.EditValue(context, cancelProvider, null));
+        Assert.Equal(1, cancelCalls);
+        Assert.Equal(0, notifier.NotificationCount);
+
+        // Confirm -> receives empty Link[], returns expected type without NotifyInPlaceChange
+        int confirmCalls = 0;
+        var confirmProvider = new DictionaryServiceProvider()
+            .Register<ILinkEditorService>(new FakeLinkEditorService((game, currentLinks, linkType, _) =>
+            {
+                confirmCalls++;
+                Assert.Empty(currentLinks);
+                Assert.Equal(expectedLinkType, linkType);
+                return [new IpLink(game) { LinkType = linkType, TargetAsset = 0x40000001u }];
+            }))
+            .Register<ILinkContextProvider>(new StaticLinkContextProvider(new LinkEditContext(GameVersion.BFBB, expectedLinkType, 0x100u)))
+            .Register<IAssetPropertyChangeNotifier>(notifier);
+
+        object edited = editor.EditValue(context, confirmProvider, null);
+        Assert.Equal(1, confirmCalls);
+        Assert.Equal(0, notifier.NotificationCount);
+        var typed = Assert.IsType<TExpected>(edited);
+        assertResult(typed);
+    }
+
+    [Fact]
+    public void AssetPropertyCollectionEditor_NullAndReadOnlyValues_ResolveFromPropertyDescriptorAndReturnAssignableTypes()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        // TryResolveCollectionElementType fallback checks
+        Assert.True(AssetPropertyCollectionEditor.TryResolveCollectionElementType(null, typeof(ImmutableArray<AssetId>), out Type immElem));
+        Assert.Equal(typeof(AssetId), immElem);
+        Assert.True(AssetPropertyCollectionEditor.TryResolveCollectionElementType(null, typeof(List<int>), out Type listElem));
+        Assert.Equal(typeof(int), listElem);
+        Assert.True(AssetPropertyCollectionEditor.TryResolveCollectionElementType(null, typeof(int[]), out Type arrElem));
+        Assert.Equal(typeof(int), arrElem);
+        Assert.True(AssetPropertyCollectionEditor.TryResolveCollectionElementType(null, typeof(IList<string>), out Type ifaceElem));
+        Assert.Equal(typeof(string), ifaceElem);
+        Assert.True(AssetPropertyCollectionEditor.TryResolveCollectionElementType(null, typeof(IList), out Type nonGenericElem));
+        Assert.Equal(typeof(object), nonGenericElem);
+        Assert.False(AssetPropertyCollectionEditor.TryResolveCollectionElementType(null, null, out Type missingElem));
+        Assert.Null(missingElem);
+
+        var editor = new AssetPropertyCollectionEditor();
+        var holder = new NullEditorTestHolder();
+        var holderProps = TypeDescriptor.GetProperties(typeof(NullEditorTestHolder));
+
+        // 1. null ImmutableArray<AssetId>
+        {
+            PropertyDescriptor prop = holderProps[nameof(NullEditorTestHolder.AssetIds)];
+            var notifier = new RecordingChangeNotifier();
+            var context = new SimpleContext(holder, prop);
+
+            var cancelProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, items, _) =>
+                {
+                    Assert.Equal(typeof(AssetIdWrapper), elementType);
+                    Assert.Empty(items);
+                    return null;
+                }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+            Assert.Null(editor.EditValue(context, cancelProvider, null));
+            Assert.Equal(0, notifier.NotificationCount);
+
+            var confirmProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, items, _) =>
+                {
+                    Assert.Equal(typeof(AssetIdWrapper), elementType);
+                    Assert.Empty(items);
+                    return new[] { new AssetIdWrapper(0x12345678u) };
+                }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+            object edited = editor.EditValue(context, confirmProvider, null);
+            var updated = Assert.IsType<ImmutableArray<AssetId>>(edited);
+            Assert.Equal([new AssetId(0x12345678u)], updated.ToArray());
+            Assert.True(prop.PropertyType.IsInstanceOfType(edited));
+            Assert.Equal(0, notifier.NotificationCount);
+        }
+
+        // 2. null List<int>
+        {
+            PropertyDescriptor prop = holderProps[nameof(NullEditorTestHolder.IntList)];
+            var notifier = new RecordingChangeNotifier();
+            var context = new SimpleContext(holder, prop);
+
+            var confirmProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, items, _) =>
+                {
+                    Assert.Equal(typeof(PrimitiveValueWrapper<int>), elementType);
+                    Assert.Empty(items);
+                    return new[] { new PrimitiveValueWrapper<int>(7), new PrimitiveValueWrapper<int>(9) };
+                }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+            object edited = editor.EditValue(context, confirmProvider, null);
+            var updated = Assert.IsType<List<int>>(edited);
+            Assert.Equal([7, 9], updated);
+            Assert.True(prop.PropertyType.IsInstanceOfType(edited));
+            Assert.Equal(0, notifier.NotificationCount);
+        }
+
+        // 3. null int[]
+        {
+            PropertyDescriptor prop = holderProps[nameof(NullEditorTestHolder.IntArray)];
+            var notifier = new RecordingChangeNotifier();
+            var context = new SimpleContext(holder, prop);
+
+            var confirmProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, items, _) =>
+                {
+                    Assert.Equal(typeof(PrimitiveValueWrapper<int>), elementType);
+                    Assert.Empty(items);
+                    return new[] { new PrimitiveValueWrapper<int>(42) };
+                }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+            object edited = editor.EditValue(context, confirmProvider, null);
+            var updated = Assert.IsType<int[]>(edited);
+            Assert.Equal([42], updated);
+            Assert.True(prop.PropertyType.IsInstanceOfType(edited));
+            Assert.Equal(0, notifier.NotificationCount);
+        }
+
+        // 4. null concrete IList subclass with default constructor
+        {
+            PropertyDescriptor prop = holderProps[nameof(NullEditorTestHolder.CustomCollection)];
+            var notifier = new RecordingChangeNotifier();
+            var context = new SimpleContext(holder, prop);
+
+            var confirmProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, items, _) =>
+                {
+                    Assert.Equal(typeof(PrimitiveValueWrapper<int>), elementType);
+                    Assert.Empty(items);
+                    return new[] { new PrimitiveValueWrapper<int>(3), new PrimitiveValueWrapper<int>(4) };
+                }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+            object edited = editor.EditValue(context, confirmProvider, null);
+            var updated = Assert.IsType<CustomIntCollection>(edited);
+            Assert.Equal([3, 4], updated);
+            Assert.True(prop.PropertyType.IsInstanceOfType(edited));
+            Assert.Equal(0, notifier.NotificationCount);
+        }
+
+        // 5. Read-only IList<int> -> returns assignable List<int> without mutating original or firing in-place notifier
+        {
+            PropertyDescriptor prop = holderProps[nameof(NullEditorTestHolder.IntIList)];
+            IList<int> readOnlyOriginal = new ReadOnlyCollection<int>([1, 2]);
+            var notifier = new RecordingChangeNotifier();
+            var context = new SimpleContext(holder, prop);
+
+            var cancelProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, _, _, _) => null))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+            Assert.Same(readOnlyOriginal, editor.EditValue(context, cancelProvider, readOnlyOriginal));
+            Assert.Equal(0, notifier.NotificationCount);
+
+            var confirmProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, items, _) =>
+                {
+                    Assert.Equal(typeof(PrimitiveValueWrapper<int>), elementType);
+                    Assert.Equal(2, items.Length);
+                    return new[] { new PrimitiveValueWrapper<int>(10), new PrimitiveValueWrapper<int>(20), new PrimitiveValueWrapper<int>(30) };
+                }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+            object edited = editor.EditValue(context, confirmProvider, readOnlyOriginal);
+            var updated = Assert.IsType<List<int>>(edited);
+            Assert.Equal([10, 20, 30], updated);
+            Assert.True(prop.PropertyType.IsInstanceOfType(edited));
+            Assert.Equal([1, 2], readOnlyOriginal);
+            Assert.Equal(0, notifier.NotificationCount);
+        }
+
+        // 6. Both value and PropertyDescriptor are null -> safe no-op without throwing
+        {
+            int calls = 0;
+            var notifier = new RecordingChangeNotifier();
+            var provider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, _, _, _) => { calls++; return Array.Empty<object>(); }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+            Assert.Null(editor.EditValue(new SimpleContext(null, null), provider, null));
+            Assert.Equal(0, calls);
+            Assert.Equal(0, notifier.NotificationCount);
+        }
+    }
+
+    [Fact]
+    public void MultiSelectedObjectArrayContext_NullMergedValues_OpenEditorsPreserveCancelAndReturnAssignableTypes()
+    {
+        AssetMetadataRegistration.EnsureRegistered();
+
+        // 1. Multi-selected PortalAssets with null merged Links in LinkListEditor
+        {
+            var portal1 = new PortalAsset { Id = new AssetId(0x60000001u) };
+            var portal2 = new PortalAsset { Id = new AssetId(0x60000002u) };
+            object[] multiSelection = [DynamicTypeDescriptor.Create(portal1), DynamicTypeDescriptor.Create(portal2)];
+            PropertyDescriptor linksProp = TypeDescriptor.GetProperties(typeof(PortalAsset))[nameof(EvilBaseAsset.Links)];
+            Assert.NotNull(linksProp);
+
+            var context = new SimpleContext(multiSelection, linksProp);
+            var notifier = new RecordingChangeNotifier();
+            var editor = new LinkListEditor();
+
+            var cancelProvider = new DictionaryServiceProvider()
+                .Register<ILinkEditorService>(new FakeLinkEditorService((_, currentLinks, _, _) =>
+                {
+                    Assert.Empty(currentLinks);
+                    return null;
+                }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+            Assert.Null(editor.EditValue(context, cancelProvider, null));
+            Assert.Equal(0, notifier.NotificationCount);
+
+            var confirmProvider = new DictionaryServiceProvider()
+                .Register<ILinkEditorService>(new FakeLinkEditorService((game, currentLinks, linkType, ownerId) =>
+                {
+                    Assert.Empty(currentLinks);
+                    Assert.Equal(LinkType.Normal, linkType);
+                    Assert.Equal(portal1.Id.Value, ownerId);
+                    return [new IpLink(game) { LinkType = linkType, TargetAsset = 0x70000001u }];
+                }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+
+            object edited = editor.EditValue(context, confirmProvider, null);
+            var updated = Assert.IsType<List<EvilLink>>(edited);
+            Assert.True(linksProp.PropertyType.IsInstanceOfType(edited));
+            Assert.Single(updated);
+            Assert.Equal(new AssetId(0x70000001u), updated[0].DestinationAssetId);
+            Assert.Equal(0, notifier.NotificationCount);
+        }
+
+        // 2. Multi-selected LightKitAssets with null merged Lights (List<Light>) in AssetPropertyCollectionEditor
+        {
+            var kit1 = new LightKitAsset { Id = new AssetId(0x60000010u) };
+            var kit2 = new LightKitAsset { Id = new AssetId(0x60000011u) };
+            object[] multiSelection = [DynamicTypeDescriptor.Create(kit1), DynamicTypeDescriptor.Create(kit2)];
+            PropertyDescriptor lightsProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(kit1))[nameof(LightKitAsset.Lights)];
+            Assert.NotNull(lightsProp);
+
+            var context = new SimpleContext(multiSelection, lightsProp);
+            var notifier = new RecordingChangeNotifier();
+            var editor = new AssetPropertyCollectionEditor();
+
+            var cancelProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, items, _) =>
+                {
+                    Assert.Equal(typeof(LightKitAsset.Light), elementType);
+                    Assert.Empty(items);
+                    return null;
+                }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+            Assert.Null(editor.EditValue(context, cancelProvider, null));
+            Assert.Equal(0, notifier.NotificationCount);
+
+            var editedLight = new LightKitAsset.Light();
+            var confirmProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, items, _) =>
+                {
+                    Assert.Equal(typeof(LightKitAsset.Light), elementType);
+                    Assert.Empty(items);
+                    return new[] { editedLight };
+                }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+
+            object edited = editor.EditValue(context, confirmProvider, null);
+            var updated = Assert.IsType<List<LightKitAsset.Light>>(edited);
+            Assert.True(lightsProp.PropertyType.IsInstanceOfType(edited));
+            Assert.Single(updated);
+            Assert.Same(editedLight, updated[0]);
+            Assert.Equal(0, notifier.NotificationCount);
+        }
+
+        // 3. Multi-selected TaskBoxDynamicAssets with null merged Stages (ImmutableArray<AssetId>) in AssetPropertyCollectionEditor
+        {
+            var box1 = new TaskBoxDynamicAsset { Id = new AssetId(0x60000020u) };
+            var box2 = new TaskBoxDynamicAsset { Id = new AssetId(0x60000021u) };
+            object[] multiSelection = [DynamicTypeDescriptor.Create(box1), DynamicTypeDescriptor.Create(box2)];
+            PropertyDescriptor stagesProp = TypeDescriptor.GetProperties(DynamicTypeDescriptor.Create(box1))[nameof(TaskBoxDynamicAsset.Stages)];
+            Assert.NotNull(stagesProp);
+
+            var context = new SimpleContext(multiSelection, stagesProp);
+            var notifier = new RecordingChangeNotifier();
+            var editor = new AssetPropertyCollectionEditor();
+
+            var cancelProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, items, _) =>
+                {
+                    Assert.Equal(typeof(AssetIdWrapper), elementType);
+                    Assert.Empty(items);
+                    return null;
+                }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+            Assert.Null(editor.EditValue(context, cancelProvider, null));
+            Assert.Equal(0, notifier.NotificationCount);
+
+            var confirmProvider = new DictionaryServiceProvider()
+                .Register<ICollectionEditorService>(new FakeCollectionEditorService((_, elementType, items, _) =>
+                {
+                    Assert.Equal(typeof(AssetIdWrapper), elementType);
+                    Assert.Empty(items);
+                    return new[] { new AssetIdWrapper(0x88880001u), new AssetIdWrapper(0x88880002u) };
+                }))
+                .Register<IAssetPropertyChangeNotifier>(notifier);
+
+            object edited = editor.EditValue(context, confirmProvider, null);
+            var updated = Assert.IsType<ImmutableArray<AssetId>>(edited);
+            Assert.True(stagesProp.PropertyType.IsInstanceOfType(edited));
+            Assert.Equal([new AssetId(0x88880001u), new AssetId(0x88880002u)], updated.ToArray());
+            Assert.Equal(0, notifier.NotificationCount);
+        }
+    }
+
+    private sealed class CustomIntCollection : Collection<int>
+    {
+    }
+
+    private sealed class NullEditorTestHolder
+    {
+        public IpLink[] LegacyLinks { get; set; }
+        public EvilLink[] EvilLinkArray { get; set; }
+        public ImmutableArray<AssetId> AssetIds { get; set; }
+        public List<int> IntList { get; set; }
+        public int[] IntArray { get; set; }
+        public IList<int> IntIList { get; set; }
+        public CustomIntCollection CustomCollection { get; set; }
     }
 
     private sealed class NonEvilHopSample
