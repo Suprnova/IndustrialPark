@@ -204,6 +204,8 @@ public sealed class SceneStateService : IPickupTableLookup
 
     public void RemoveLightKit(uint assetId) => lightKits.RemoveLightKit(assetId);
 
+    public void SetEnvironmentLightKit(object source, uint lightKitAssetId) => lightKits.SetEnvironmentLightKit(source, lightKitAssetId);
+
     public void SetEnvironmentLightKit(object source, AssetLKIT lkit) => lightKits.SetEnvironmentLightKit(source, lkit);
 
     public void SetEnvironmentLightKit(object source, SceneLightKitState state) => lightKits.SetEnvironmentLightKit(source, state);

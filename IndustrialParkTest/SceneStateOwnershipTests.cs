@@ -615,6 +615,141 @@ public class SceneStateOwnershipTests
         Assert.Null(renderer.SceneState.ActiveLightKitState);
     }
 
+    [Fact]
+    public void LegacyEnvDescriptor_ResolvesLateLoadedAndCrossArchiveLightKit_AndRestoresOnReAdd()
+    {
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        Archive archiveEnv = CreateHeadlessArchive();
+        Archive archiveLkit = CreateHeadlessArchive();
+        renderer.RegisterSubscriptions(archiveEnv);
+        renderer.RegisterSubscriptions(archiveLkit);
+
+        var targetLkit = Uninitialized<AssetLKIT>(0x4201u, AssetType.LightKit);
+        var unrelatedLkit = Uninitialized<AssetLKIT>(0x4202u, AssetType.LightKit);
+        var env = new AssetENV("ENV_CROSS", "CAM_CROSS") { assetID = 0x4211u, Object_LightKit = targetLkit.assetID };
+        var envZero = new AssetENV("ENV_ZERO", "CAM_ZERO") { assetID = 0x4212u, Object_LightKit = 0 };
+
+        // Add ENV in archiveEnv before target LKIT exists in archiveLkit.
+        archiveEnv.AddNewAssetHost(AssetHost.FromLegacy(env, archiveEnv.Platform), 0);
+        Assert.Null(renderer.SceneState.SceneLightKit);
+        Assert.Null(renderer.SceneState.ActiveLightKitState);
+
+        // Adding an unrelated LKIT does not override the active ENV claim.
+        archiveLkit.AddNewAssetHost(AssetHost.FromLegacy(unrelatedLkit, archiveLkit.Platform), 0);
+        Assert.Null(renderer.SceneState.SceneLightKit);
+        Assert.Null(renderer.SceneState.ActiveLightKitState);
+
+        // Late-loading target LKIT in a separate archive activates ENV lighting automatically.
+        archiveLkit.AddNewAssetHost(AssetHost.FromLegacy(targetLkit, archiveLkit.Platform), 0);
+        Assert.Same(targetLkit, renderer.SceneState.SceneLightKit);
+        Assert.Equal(targetLkit.assetID, renderer.SceneState.ActiveLightKitState?.AssetID);
+
+        // Removing target LKIT clears active lighting while ENV remains registered.
+        archiveLkit.RemoveAsset(targetLkit.assetID);
+        Assert.Null(renderer.SceneState.SceneLightKit);
+        Assert.Null(renderer.SceneState.ActiveLightKitState);
+
+        // Re-adding target LKIT automatically restores ENV lighting.
+        archiveLkit.AddNewAssetHost(AssetHost.FromLegacy(targetLkit, archiveLkit.Platform), 0);
+        Assert.Same(targetLkit, renderer.SceneState.SceneLightKit);
+        Assert.Equal(targetLkit.assetID, renderer.SceneState.ActiveLightKitState?.AssetID);
+
+        // Object_LightKit == 0 suppresses lighting even when another LKIT loads afterward.
+        archiveEnv.AddNewAssetHost(AssetHost.FromLegacy(envZero, archiveEnv.Platform), 0);
+        Assert.Null(renderer.SceneState.SceneLightKit);
+        Assert.Null(renderer.SceneState.ActiveLightKitState);
+
+        var laterLkit = Uninitialized<AssetLKIT>(0x4203u, AssetType.LightKit);
+        archiveLkit.AddNewAssetHost(AssetHost.FromLegacy(laterLkit, archiveLkit.Platform), 0);
+        Assert.Null(renderer.SceneState.SceneLightKit);
+        Assert.Null(renderer.SceneState.ActiveLightKitState);
+
+        // Removing envZero restores env's target light kit.
+        archiveEnv.RemoveAsset(envZero.assetID);
+        Assert.Same(targetLkit, renderer.SceneState.SceneLightKit);
+    }
+
+    [Fact]
+    public void EvilHopEnvDescriptor_ResolvesCrossArchiveLateLoadedAndInPlaceEditedLightKit()
+    {
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        Archive archiveEnv = CreateHeadlessArchive();
+        Archive archiveLkit = CreateHeadlessArchive();
+        renderer.RegisterSubscriptions(archiveEnv);
+        renderer.RegisterSubscriptions(archiveLkit);
+
+        const uint targetLkitId = 0x4301u;
+        var targetLkit = new LightKitAsset { Id = new AssetId(targetLkitId), Name = "EH_TARGET_LKIT" };
+        targetLkit.Lights.Add(new LightKitAsset.Light
+        {
+            Type = LightKitAsset.Light.Shape.Directional,
+            Color = new Rgba(0.2f, 0.4f, 0.6f, 1f),
+            At = new System.Numerics.Vector3(3f, 4f, 0f)
+        });
+        var targetLkitHost = AssetHost.FromEvilHop(targetLkit, GameVersion.BFBB, Platform.GameCube);
+
+        var unrelatedLkit = new LightKitAsset { Id = new AssetId(0x4302u), Name = "EH_UNRELATED_LKIT" };
+        unrelatedLkit.Lights.Add(new LightKitAsset.Light
+        {
+            Type = LightKitAsset.Light.Shape.Ambient,
+            Color = new Rgba(0.9f, 0.1f, 0.1f, 1f)
+        });
+        var unrelatedLkitHost = AssetHost.FromEvilHop(unrelatedLkit, GameVersion.BFBB, Platform.GameCube);
+
+        var env = new EnvironmentAsset { Id = new AssetId(0x4311u), Name = "EH_ENV_CROSS", ObjectLightKitId = new AssetId(targetLkitId) };
+        var envHost = AssetHost.FromEvilHop(env, GameVersion.BFBB, Platform.GameCube);
+
+        // Register ENV in archiveEnv before target LKIT is added to archiveLkit.
+        archiveEnv.AddNewAssetHost(envHost, 0);
+        Assert.Null(renderer.SceneState.ActiveLightKitState);
+
+        // Adding unrelated LKIT in archiveLkit does not override ENV claim.
+        archiveLkit.AddNewAssetHost(unrelatedLkitHost, 0);
+        Assert.Null(renderer.SceneState.ActiveLightKitState);
+
+        // Late-loading target LKIT in archiveLkit resolves cross-archive ENV claim live.
+        archiveLkit.AddNewAssetHost(targetLkitHost, 0);
+        Assert.NotNull(renderer.SceneState.ActiveLightKitState);
+        Assert.Equal(targetLkitId, renderer.SceneState.ActiveLightKitState.AssetID);
+        Assert.Equal(0.2f, renderer.SceneState.ActiveLightKitState.Lights[0].ColorRed);
+        Assert.Equal(new Vector3(0.6f, 0.8f, 0f), renderer.SceneState.ActiveLightKitState.Lights[0].Direction);
+
+        // Editing target LKIT in place updates ActiveLightKitState immediately while keeping ENV precedence.
+        targetLkit.Lights[0].Color = new Rgba(0.75f, 0.5f, 0.25f, 1f);
+        targetLkit.Lights[0].At = new System.Numerics.Vector3(0f, 3f, 4f);
+        targetLkitHost.NotifyAssetChanged(hard: false);
+
+        Assert.NotNull(renderer.SceneState.ActiveLightKitState);
+        Assert.Equal(targetLkitId, renderer.SceneState.ActiveLightKitState.AssetID);
+        Assert.Equal(0.75f, renderer.SceneState.ActiveLightKitState.Lights[0].ColorRed);
+        Assert.Equal(new Vector3(0f, 0.6f, 0.8f), renderer.SceneState.ActiveLightKitState.Lights[0].Direction);
+
+        // Editing unrelated LKIT does not override active ENV claim.
+        unrelatedLkit.Lights[0].Color = new Rgba(1f, 1f, 0f, 1f);
+        unrelatedLkitHost.NotifyAssetChanged(hard: false);
+        Assert.Equal(targetLkitId, renderer.SceneState.ActiveLightKitState.AssetID);
+        Assert.Equal(0.75f, renderer.SceneState.ActiveLightKitState.Lights[0].ColorRed);
+
+        // Removing and re-adding target LKIT clears and restores ENV lighting automatically.
+        archiveLkit.RemoveAsset(targetLkitId);
+        Assert.Null(renderer.SceneState.ActiveLightKitState);
+
+        archiveLkit.AddNewAssetHost(targetLkitHost, 0);
+        Assert.NotNull(renderer.SceneState.ActiveLightKitState);
+        Assert.Equal(targetLkitId, renderer.SceneState.ActiveLightKitState.AssetID);
+        Assert.Equal(0.75f, renderer.SceneState.ActiveLightKitState.Lights[0].ColorRed);
+
+        // Setting ENV ObjectLightKitId to 0 suppresses lighting even when another LKIT is added.
+        env.ObjectLightKitId = new AssetId(0);
+        envHost.NotifyAssetChanged(hard: false);
+        Assert.Null(renderer.SceneState.ActiveLightKitState);
+
+        var laterLkit = new LightKitAsset { Id = new AssetId(0x4303u), Name = "EH_LATER_LKIT" };
+        var laterLkitHost = AssetHost.FromEvilHop(laterLkit, GameVersion.BFBB, Platform.GameCube);
+        archiveLkit.AddNewAssetHost(laterLkitHost, 0);
+        Assert.Null(renderer.SceneState.ActiveLightKitState);
+    }
+
     // -------------------------------------------------------------------------
     // 5. Duplicate AssetID lifecycle isolation across two archives (Legacy & EvilHop)
     // -------------------------------------------------------------------------
