@@ -53,6 +53,8 @@ public abstract class AssetRenderAdapterBase : IAssetRenderAdapter
 
     public virtual BoundingBox GetBoundingBox() => boundingBox;
 
+    public virtual BoundingBox GetPickingBoundingBox(SharpRenderer renderer) => GetBoundingBox();
+
     public static float ComputeBoundingBoxCameraDepth(in BoundingBox box, Vector3 cameraPosition, Vector3 cameraForward)
     {
         Vector3 center = (box.Minimum + box.Maximum) * 0.5f;

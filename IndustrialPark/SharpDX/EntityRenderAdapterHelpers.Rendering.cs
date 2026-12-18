@@ -45,6 +45,33 @@ public static partial class EntityRenderAdapterHelpers
             fallbackScale ?? 1f);
     }
 
+    public static BoundingBox CreateEntityLocalBoundingBox(
+        SharpRenderer renderer,
+        uint modelId,
+        List<Vector3> fallbackVertices = null,
+        float? fallbackScale = 0.5f)
+    {
+        var model = modelId != 0 ? renderer?.Assets?.GetModelFromRenderingDictionary(modelId) : null;
+        if (model != null)
+            return model.ComputeBoundingBox();
+
+        var vertices = fallbackVertices ?? renderer?.cubeVertices;
+        if (vertices == null || vertices.Count == 0)
+            return default;
+
+        BoundingBox localBox = BoundingBoxMath.ComputeBoundingBox(vertices, 0, vertices.Count, out bool hasGeometry);
+        if (!hasGeometry)
+            return default;
+
+        float scale = fallbackScale ?? 1f;
+        if (scale == 1f)
+            return localBox;
+
+        Vector3 min = localBox.Minimum * scale;
+        Vector3 max = localBox.Maximum * scale;
+        return new BoundingBox(Vector3.Min(min, max), Vector3.Max(min, max));
+    }
+
     public static Matrix ComputePickupLocalWorld(
         SharpRenderer renderer,
         uint modelId,

@@ -16,6 +16,7 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
 
     protected Vector3 uvTransSpeed;
     protected double localFrameCounter = -1;
+    protected BoundingBox localBoundingBox;
     private protected readonly DriverAttachmentTracker driverTracker;
     private uint cachedMovePointId;
     private bool cachedMvptInitialized;
@@ -91,7 +92,26 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
 
     protected virtual void CreateBoundingBox(SharpRenderer renderer)
     {
-        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, ResolveRenderModelId(renderer), world);
+        uint modelId = ResolveRenderModelId(renderer);
+        boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, modelId, world);
+        localBoundingBox = EntityRenderAdapterHelpers.CreateEntityLocalBoundingBox(renderer, modelId);
+    }
+
+    protected BoundingBox GetPickingBoundingBox(in Matrix pickWorld)
+    {
+        if (!EntityRenderAdapter.MovementPreview || !PickingMath.IsValidBoundingBox(in localBoundingBox))
+            return boundingBox;
+
+        return BoundingBoxMath.TransformBoundingBox(in localBoundingBox, in pickWorld);
+    }
+
+    public override BoundingBox GetPickingBoundingBox(SharpRenderer renderer)
+    {
+        if (!EntityRenderAdapter.MovementPreview || !PickingMath.IsValidBoundingBox(in localBoundingBox))
+            return boundingBox;
+
+        Matrix pickWorld = LocalWorld(renderer);
+        return BoundingBoxMath.TransformBoundingBox(in localBoundingBox, in pickWorld);
     }
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
@@ -141,14 +161,21 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
     public override bool SpecialBlendMode(SharpRenderer renderer) =>
         EntityRenderAdapterHelpers.HasSpecialBlendMode(renderer, ResolveModelAdapter(renderer, ResolveRenderModelId(renderer)));
 
-    public virtual float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
-        EntityRenderAdapterHelpers.RaycastModelOrCube(
+    public virtual float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
+    {
+        if (!ShouldDraw(renderer))
+            return null;
+
+        Matrix pickWorld = EntityRenderAdapter.MovementPreview ? LocalWorld(renderer) : world;
+        BoundingBox pickBox = GetPickingBoundingBox(in pickWorld);
+        return EntityRenderAdapterHelpers.RaycastModelOrCube(
             renderer,
             ray,
             ResolveRenderModelId(renderer),
-            world,
-            ref boundingBox,
-            ShouldDraw(renderer));
+            pickWorld,
+            ref pickBox,
+            shouldDraw: true);
+    }
 
     public override float GetDistanceFrom(Vector3 cameraPosition) =>
         BoundingBoxMath.DistanceToBoundingBoxOrOrigin(cameraPosition, in boundingBox, PositionVector);

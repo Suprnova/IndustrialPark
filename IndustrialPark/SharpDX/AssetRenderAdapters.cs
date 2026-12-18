@@ -46,6 +46,7 @@ public interface IAssetPickAdapter
 
     float? GetIntersectionPosition(SharpRenderer renderer, Ray ray);
     BoundingBox GetBoundingBox();
+    BoundingBox GetPickingBoundingBox(SharpRenderer renderer) => GetBoundingBox();
 }
 
 public interface IModelResourceAdapter

@@ -9,6 +9,7 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
 {
     private readonly DynaGObjectRing ring;
     private readonly DriverAttachmentTracker driverTracker;
+    private BoundingBox localBoundingBox;
 
     public DynaRingRenderAdapter(DynaGObjectRing ring, IArchiveContext archiveContext = null)
         : base(ring, archiveContext)
@@ -36,14 +37,38 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
 
     protected internal override List<Triangle> GetTriangleSource(SharpRenderer renderer) => renderer?.cubeTriangles;
 
-    public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) =>
-        EntityRenderAdapterHelpers.RaycastModelOrCube(
+    private BoundingBox GetPickingBoundingBox(in Matrix pickWorld)
+    {
+        if (!EntityRenderAdapter.MovementPreview || !PickingMath.IsValidBoundingBox(in localBoundingBox))
+            return boundingBox;
+
+        return BoundingBoxMath.TransformBoundingBox(in localBoundingBox, in pickWorld);
+    }
+
+    public override BoundingBox GetPickingBoundingBox(SharpRenderer renderer)
+    {
+        if (!EntityRenderAdapter.MovementPreview || !PickingMath.IsValidBoundingBox(in localBoundingBox))
+            return boundingBox;
+
+        Matrix pickWorld = LocalWorld(renderer);
+        return BoundingBoxMath.TransformBoundingBox(in localBoundingBox, in pickWorld);
+    }
+
+    public override float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
+    {
+        if (!ShouldDraw(renderer))
+            return null;
+
+        Matrix pickWorld = EntityRenderAdapter.MovementPreview ? LocalWorld(renderer) : world;
+        BoundingBox pickBox = GetPickingBoundingBox(in pickWorld);
+        return EntityRenderAdapterHelpers.RaycastModelOrCube(
             renderer,
             ray,
             ResolveRingModelAssetId(renderer),
-            world,
-            ref boundingBox,
-            ShouldDraw(renderer));
+            pickWorld,
+            ref pickBox,
+            shouldDraw: true);
+    }
 
     public override void CalculateTransformation(SharpRenderer renderer)
     {
@@ -58,6 +83,7 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
             new Vector3(ring.PositionX, ring.PositionY, ring.PositionZ));
 
         boundingBox = EntityRenderAdapterHelpers.CreateEntityBoundingBox(renderer, ringModelAssetId, world);
+        localBoundingBox = EntityRenderAdapterHelpers.CreateEntityLocalBoundingBox(renderer, ringModelAssetId);
         ResetMovementPreview();
     }
 
@@ -67,7 +93,7 @@ public sealed class DynaRingRenderAdapter : DynaRotatableCubeRenderAdapter
             ring.isSelected,
             ring.isInvisible,
             renderer?.Visibility?.IsHidden(ring.Type) ?? false,
-            movementPreview: false,
+            EntityRenderAdapter.MovementPreview,
             ResolveRingModelAssetId(renderer),
             ref boundingBox);
 

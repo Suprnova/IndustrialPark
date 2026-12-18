@@ -76,4 +76,27 @@ public static class BoundingBoxMath
 
     public static BoundingBox ComputeBoundingBox(IReadOnlyList<Vector3> vertices) =>
         ComputeBoundingBox(vertices, 0, vertices?.Count ?? 0, out _);
+
+    public static BoundingBox TransformBoundingBox(in BoundingBox localBox, in Matrix world)
+    {
+        if (!PickingMath.IsValidBoundingBox(in localBox))
+            return default;
+
+        Vector3 center = (localBox.Minimum + localBox.Maximum) * 0.5f;
+        Vector3 extents = (localBox.Maximum - localBox.Minimum) * 0.5f;
+
+        float cx = center.X * world.M11 + center.Y * world.M21 + center.Z * world.M31 + world.M41;
+        float cy = center.X * world.M12 + center.Y * world.M22 + center.Z * world.M32 + world.M42;
+        float cz = center.X * world.M13 + center.Y * world.M23 + center.Z * world.M33 + world.M43;
+
+        float ex = MathF.Abs(world.M11) * extents.X + MathF.Abs(world.M21) * extents.Y + MathF.Abs(world.M31) * extents.Z;
+        float ey = MathF.Abs(world.M12) * extents.X + MathF.Abs(world.M22) * extents.Y + MathF.Abs(world.M32) * extents.Z;
+        float ez = MathF.Abs(world.M13) * extents.X + MathF.Abs(world.M23) * extents.Y + MathF.Abs(world.M33) * extents.Z;
+
+        var result = new BoundingBox(
+            new Vector3(cx - ex, cy - ey, cz - ez),
+            new Vector3(cx + ex, cy + ey, cz + ez));
+
+        return PickingMath.IsValidBoundingBox(in result) ? result : default;
+    }
 }
