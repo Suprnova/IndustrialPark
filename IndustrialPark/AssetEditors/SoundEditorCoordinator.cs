@@ -23,6 +23,48 @@ namespace IndustrialPark.ArchiveEditors
 
     public static class SoundEditorCoordinator
     {
+        public static (GameVersion Game, Platform Platform) ResolveGameAndPlatform(Archive archive, AssetHost fallbackHost)
+        {
+            if (archive != null)
+                return (archive.Game, archive.Platform);
+
+            ArgumentNullException.ThrowIfNull(fallbackHost);
+            return (fallbackHost.Game, fallbackHost.Platform);
+        }
+
+        public static AssetHost TryGetSndiHost(Archive archive) =>
+            archive?.TableManager?.GetSNDIHost();
+
+        public static byte[] GetRequiredSoundData(Archive archive, uint assetId, byte[] assetData)
+        {
+            if (archive == null)
+                throw new InvalidOperationException("Archive is no longer available.");
+
+            return archive.GetSoundData(assetId, assetData);
+        }
+
+        public static bool TryApplySoundInfoEdit(Archive archive, AssetSound asset, object selectedObject)
+        {
+            if (archive == null || asset == null || selectedObject == null)
+                return false;
+
+            AssetHost sndiHost = TryGetSndiHost(archive);
+            if (sndiHost == null)
+                return false;
+
+            ApplySoundInfoEdit(sndiHost, asset, selectedObject);
+            return true;
+        }
+
+        public static bool TryApplyJawData(Archive archive, AssetSound asset, byte[] jawData)
+        {
+            if (archive?.TableManager is not TableAssetManager tableManager || asset == null || jawData == null)
+                return false;
+
+            ApplyJawData(tableManager, asset, jawData);
+            return true;
+        }
+
         public static SoundEditorCapabilities GetCapabilities(GameVersion game, Platform platform, AssetType assetType)
         {
             bool compressEnabled = platform == Platform.Xbox ||

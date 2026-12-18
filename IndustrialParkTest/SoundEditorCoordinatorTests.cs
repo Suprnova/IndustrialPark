@@ -280,4 +280,75 @@ public class SoundEditorCoordinatorTests
         Assert.False(failedResult.Succeeded);
         Assert.IsType<IOException>(capturedError);
     }
+
+    [Fact]
+    public void ResolveGameAndPlatform_UsesArchiveWhenPresent_AndFallsBackToAssetHostWhenNull()
+    {
+        var archive = new Archive(
+            Platform.Xbox,
+            GameVersion.Incredibles,
+            DateTime.UnixEpoch,
+            "SOUND_GUARD_TEST",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false,
+            host: HeadlessArchiveHost.Instance);
+
+        var sound = new IndustrialPark.Assets.AssetSound(
+            "fallback_sound",
+            AssetType.Sound,
+            GameVersion.BFBB,
+            Platform.PlayStation2,
+            [1, 2, 3, 4]);
+        AssetHost fallbackHost = AssetHost.FromLegacy(sound, Platform.PlayStation2);
+
+        Assert.Equal((GameVersion.Incredibles, Platform.Xbox), SoundEditorCoordinator.ResolveGameAndPlatform(archive, fallbackHost));
+        Assert.Equal((GameVersion.BFBB, Platform.PlayStation2), SoundEditorCoordinator.ResolveGameAndPlatform(null, fallbackHost));
+        Assert.Throws<ArgumentNullException>(() => SoundEditorCoordinator.ResolveGameAndPlatform(null, null));
+    }
+
+    [Fact]
+    public void NullArchiveGuards_SkipOrReportCleanlyWithoutNullReferenceException()
+    {
+        var sound = new IndustrialPark.Assets.AssetSound(
+            "detached_sound",
+            AssetType.Sound,
+            GameVersion.BFBB,
+            Platform.Xbox,
+            [1, 2, 3, 4]);
+
+        Assert.Null(SoundEditorCoordinator.TryGetSndiHost(null));
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            SoundEditorCoordinator.GetRequiredSoundData(null, sound.assetID, sound.Data));
+        Assert.Contains("Archive", ex.Message, StringComparison.OrdinalIgnoreCase);
+
+        bool snapshotOk = SoundEditorCoordinator.TrySnapshotRawSoundData(
+            () => SoundEditorCoordinator.GetRequiredSoundData(null, sound.assetID, sound.Data),
+            out byte[] snapshotBytes,
+            out Exception snapshotError);
+        Assert.False(snapshotOk);
+        Assert.Null(snapshotBytes);
+        Assert.IsType<InvalidOperationException>(snapshotError);
+
+        Assert.False(SoundEditorCoordinator.TryApplySoundInfoEdit(null, sound, new object()));
+        Assert.False(SoundEditorCoordinator.TryApplyJawData(null, sound, [0x10, 0x20]));
+
+        // With an archive present but no SNDI host, TryGetSndiHost returns null and TryApplySoundInfoEdit returns false.
+        var archive = new Archive(
+            Platform.Xbox,
+            GameVersion.BFBB,
+            DateTime.UnixEpoch,
+            "SOUND_GUARD_NO_SNDI",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false,
+            host: HeadlessArchiveHost.Instance);
+        archive.AddLayer(LayerType.Default);
+
+        Assert.Null(SoundEditorCoordinator.TryGetSndiHost(archive));
+        Assert.False(SoundEditorCoordinator.TryApplySoundInfoEdit(archive, sound, new object()));
+        Assert.False(SoundEditorCoordinator.TryApplyJawData(archive, sound, null));
+        Assert.True(SoundEditorCoordinator.TryApplyJawData(archive, sound, [0x01, 0x02, 0x03]));
+    }
 }
