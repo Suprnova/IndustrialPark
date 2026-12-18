@@ -1145,10 +1145,10 @@ namespace IndustrialPark.Randomizer
         }
 
         /// <summary>
-        /// Shuffles TSSM/Incredibles supply crate DYNA types. Uses EvilHop 0.8.0's typed
+        /// Shuffles TSSM/Incredibles supply crate DYNA types. Uses EvilHop 0.9.0's typed
         /// <see cref="EnemySBSupplyCrateDynamicAsset"/> on TSSM and falls back cleanly to the
         /// transitional legacy <see cref="DynaEnemySupplyCrate"/> via <see cref="AssetHost"/> on Incredibles
-        /// (where EvilHop 0.8.0 leaves Enemy:SB:SupplyCrate Untyped).
+        /// (where EvilHop 0.9.0 leaves Enemy:SB:SupplyCrate Untyped).
         /// </summary>
         private bool ShuffleBoxDynaTypes(List<EnemySupplyCrateType> chooseFrom, List<EnemySupplyCrateType> setTo)
         {
@@ -1202,10 +1202,10 @@ namespace IndustrialPark.Randomizer
         }
 
         /// <summary>
-        /// Shuffles TSSM/Incredibles standard enemy DYNA types. Uses EvilHop 0.8.0's typed
+        /// Shuffles TSSM/Incredibles standard enemy DYNA types. Uses EvilHop 0.9.0's typed
         /// <see cref="EnemySBStandardDynamicAsset"/> on TSSM and falls back cleanly to the
         /// transitional legacy <see cref="DynaEnemyStandard"/> via <see cref="AssetHost"/> on Incredibles
-        /// (where EvilHop 0.8.0 leaves Enemy:SB:Standard Untyped).
+        /// (where EvilHop 0.9.0 leaves Enemy:SB:Standard Untyped).
         /// </summary>
         private bool ShuffleEnemyDynaTypes(List<EnemyStandardType> chooseFrom, List<EnemyStandardType> setTo, bool veryRandom)
         {

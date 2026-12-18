@@ -301,7 +301,7 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
     [Fact]
     public void Wave1_UntypedFallbacks_IncrediblesEnemySB_N100FBoulder_TssmDestructible_Work()
     {
-        // 1. Incredibles Enemy:SB (Untyped in EvilHop 0.8.0)
+        // 1. Incredibles Enemy:SB (Untyped in EvilHop 0.9.0)
         var incPath = Path.Combine(tempRoot, "inc01.hip");
         var incEnemy = new DynaEnemyStandard("INC_ENEMY", AssetTemplate.Fogger_GoofyGoober, new SharpDX.Vector3(0f, 0f, 0f), 0u)
         {
@@ -321,7 +321,7 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
         var mutatedIncEnemy = incArchive.GetAsset<DynaEnemyStandard>(incEnemy.assetID);
         Assert.InRange((float)mutatedIncEnemy.ColorRed, 0.5f, 1.0f);
 
-        // 2. N100F Boulder (Untyped in EvilHop 0.8.0)
+        // 2. N100F Boulder (Untyped in EvilHop 0.9.0)
         var scoobyPath = Path.Combine(tempRoot, "b001.hip");
         var scoobyBoulder = new AssetBOUL("SCOOBY_BOUL", new SharpDX.Vector3(1f, 2f, 3f))
         {
@@ -341,7 +341,7 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
         Assert.True(scoobyArchive.Randomize(scaleSettings));
         Assert.Equal(2.5f, scoobyArchive.GetAsset<AssetBOUL>(scoobyBoulder.assetID).ScaleX, 3);
 
-        // 3. TSSM DestructibleObject (Untyped in EvilHop 0.8.0)
+        // 3. TSSM DestructibleObject (Untyped in EvilHop 0.9.0)
         var tssmPath = Path.Combine(tempRoot, "bb02.hip");
         var tssmDstr = new AssetDSTR("TSSM_DSTR", new SharpDX.Vector3(1f, 2f, 3f), AssetTemplate.Null)
         {

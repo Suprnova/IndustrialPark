@@ -5,7 +5,7 @@ using System.IO;
 namespace IndustrialPark.Assets;
 
 /// <summary>
-/// Concrete <see cref="PayloadAsset"/> implementation over EvilHop 0.8.0's public/protected API.
+/// Concrete <see cref="PayloadAsset"/> implementation over EvilHop 0.9.0's public/protected API.
 /// Stores canonical payload bytes in <see cref="PayloadAsset"/> via <see cref="PayloadAsset.LoadFrom(Stream)"/>
 /// while keeping a synchronized <see cref="byte"/> array view for allocation-free reads and
 /// reference-equality caches (such as <see cref="AssetRenderWareModel"/> atomic flags).
@@ -47,7 +47,7 @@ internal interface IPayloadBackedAsset
 
 /// <summary>
 /// Helpers for reading and mutating raw payload bytes on any EvilHop <see cref="PayloadAsset"/>
-/// using EvilHop 0.8.0's public <see cref="PayloadAsset.SaveTo(Stream)"/> and
+/// using EvilHop 0.9.0's public <see cref="PayloadAsset.SaveTo(Stream)"/> and
 /// <see cref="PayloadAsset.LoadFrom(Stream)"/> APIs.
 /// </summary>
 public static class PayloadAssetExtensions

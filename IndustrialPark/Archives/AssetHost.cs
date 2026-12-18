@@ -70,7 +70,7 @@ public sealed class AssetHost : INotifyPropertyChanged
     public EvilAsset EvilHopAsset { get; }
 
     /// <summary>
-    /// Transitional legacy IndustrialPark asset model used when EvilHop 0.8.0 leaves an asset
+    /// Transitional legacy IndustrialPark asset model used when EvilHop 0.9.0 leaves an asset
     /// <see cref="SupportState.Untyped"/>, partially modeled, or otherwise bridged via legacy codecs.
     /// </summary>
     public LegacyAssetModel LegacyAsset { get; }
@@ -494,7 +494,7 @@ public sealed class AssetHost : INotifyPropertyChanged
 
     /// <summary>
     /// Creates an <see cref="AssetHost"/> from a serialized <see cref="AssetRecord"/>.
-    /// When <paramref name="preferEvilHop"/> is true and EvilHop 0.8.0 declares non-<see cref="SupportState.Untyped"/>
+    /// When <paramref name="preferEvilHop"/> is true and EvilHop 0.9.0 declares non-<see cref="SupportState.Untyped"/>
     /// support for the asset type / dynamic kind, decodes via <see cref="AssetCodec.Read"/>; otherwise
     /// falls back cleanly to <paramref name="legacyFallback"/> when supplied.
     /// </summary>

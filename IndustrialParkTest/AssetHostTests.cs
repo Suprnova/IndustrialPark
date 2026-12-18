@@ -113,7 +113,7 @@ public sealed class AssetHostTests
         Assert.True(tssmHost.TryGetEvilHopAsset<EnemySBStandardDynamicAsset>(out var evilEnemy));
         Assert.Equal((uint)EnemyStandardType.fogger_gg_bind, evilEnemy.Physical.ModelId.Value);
 
-        // Mutate via EvilHop 0.8.0 typed model and verify round-trip.
+        // Mutate via EvilHop 0.9.0 typed model and verify round-trip.
         evilEnemy.Physical.ModelId = new AssetId((uint)EnemyStandardType.spinner_v1_bind);
         evilEnemy.Physical.EnemyFlags = 12;
         var savedTssmRecord = tssmHost.ToAssetRecord();
@@ -122,7 +122,7 @@ public sealed class AssetHostTests
         Assert.Equal((uint)EnemyStandardType.spinner_v1_bind, reloadedEnemy.Physical.ModelId.Value);
         Assert.Equal(12u, reloadedEnemy.Physical.EnemyFlags);
 
-        // On GameVersion.Incredibles, EvilHop 0.8.0 marks EnemySBStandard as Untyped:
+        // On GameVersion.Incredibles, EvilHop 0.9.0 marks EnemySBStandard as Untyped:
         // AssetHost must fall back cleanly to the transitional legacy model.
         var incrediblesRecord = tssmRecord with { Game = GameVersion.Incredibles };
         var incrediblesHost = AssetHost.FromRecord(

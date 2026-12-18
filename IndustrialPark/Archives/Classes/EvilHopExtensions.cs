@@ -10,13 +10,13 @@ namespace IndustrialPark;
 /// </summary>
 public static class EvilHopExtensions
 {
-    /// <summary>4-letter asset type code "TRCK" (not yet named in EvilHop 0.8.0).</summary>
+    /// <summary>4-letter asset type code "TRCK" (not yet named in EvilHop 0.9.0).</summary>
     public const AssetType AssetTypeTrack = (AssetType)0x5452434Bu;
 
-    /// <summary>4-letter asset type code "UIFN" (not yet named in EvilHop 0.8.0).</summary>
+    /// <summary>4-letter asset type code "UIFN" (not yet named in EvilHop 0.9.0).</summary>
     public const AssetType AssetTypeUIFN = (AssetType)0x5549464Eu;
 
-    // Three DYNA subtype hashes not yet named in EvilHop 0.8.0 (DynamicKind accepts any uint hash).
+    // Three DYNA subtype hashes not yet named in EvilHop 0.9.0 (DynamicKind accepts any uint hash).
     public const DynamicKind DynamicKindWaterHose = (DynamicKind)0x03E64AEBu;
     public const DynamicKind DynamicKindEnemySB = (DynamicKind)0x5B1CC119u;
     public const DynamicKind DynamicKindCameraTransitionPath = (DynamicKind)0xBBA5036Au;
