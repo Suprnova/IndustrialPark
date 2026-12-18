@@ -10,7 +10,7 @@ using Color = SharpDX.Color;
 
 namespace IndustrialPark;
 
-public sealed class JspRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, IGpuResourceOwner, ISetupableAdapter
+public sealed class JspRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, IGpuResourceOwner, ISetupableAdapter, ITrackedGpuResourceOwner
 {
     private readonly AssetJSP jsp;
     private GpuResourceRegistry gpuResources;
@@ -54,8 +54,7 @@ public sealed class JspRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
         catch
         {
             modelFile?.Dispose();
-            Volatile.Write(ref registeredModel, null);
-            renderer.GpuResources.ReleaseModel(jsp.assetID);
+            ReleaseOwnedGpuResources();
             throw;
         }
     }
@@ -66,6 +65,9 @@ public sealed class JspRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
         if (Volatile.Read(ref registeredModel) == null)
             Volatile.Write(ref registeredModel, gpuResources?.PeekModel(jsp.assetID));
     }
+
+    void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
+        TrackCurrentModelIfUnset(fallbackRegistry);
 
     internal void ReleaseOwnedGpuResources()
     {
@@ -191,10 +193,11 @@ public sealed class CamRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter
     }
 }
 
-public sealed class WireRenderAdapter : AssetRenderAdapterBase, IGpuResourceOwner, ISetupableAdapter
+public sealed class WireRenderAdapter : AssetRenderAdapterBase, IGpuResourceOwner, ISetupableAdapter, ITrackedGpuResourceOwner
 {
     private readonly AssetWIRE wire;
     private GpuResourceRegistry gpuResources;
+    private Buffer registeredBuffer;
 
     public WireRenderAdapter(AssetWIRE wire, GpuResourceRegistry gpuResources = null)
     {
@@ -221,15 +224,31 @@ public sealed class WireRenderAdapter : AssetRenderAdapterBase, IGpuResourceOwne
 
         if (lineList.Count == 0)
         {
-            renderer.GpuResources.ReleaseVertexBuffer(wire.assetID);
+            ReleaseGpuResources();
             return;
         }
 
         var buffer = Buffer.Create(renderer.device.Device, BindFlags.VertexBuffer, lineList.ToArray());
         renderer.GpuResources.SetVertexBuffer(wire.assetID, buffer, lineList.Count);
+        Volatile.Write(ref registeredBuffer, buffer);
     }
 
-    public void ReleaseGpuResources() => gpuResources?.ReleaseVertexBuffer(wire.assetID);
+    internal void TrackCurrentVertexBufferIfUnset(GpuResourceRegistry fallbackRegistry = null)
+    {
+        gpuResources ??= fallbackRegistry;
+        if (Volatile.Read(ref registeredBuffer) == null)
+            Volatile.Write(ref registeredBuffer, gpuResources?.PeekVertexBuffer(wire.assetID));
+    }
+
+    void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
+        TrackCurrentVertexBufferIfUnset(fallbackRegistry);
+
+    public void ReleaseGpuResources()
+    {
+        var ownedBuffer = Interlocked.Exchange(ref registeredBuffer, null);
+        if (ownedBuffer != null)
+            gpuResources?.ReleaseVertexBufferIfMatches(wire.assetID, ownedBuffer);
+    }
     public void RebuildGpuResources(SharpRenderer renderer) => Setup(renderer);
     public override void CalculateTransformation(SharpRenderer renderer) { }
     public override bool ShouldDraw(SharpRenderer renderer) => wire.isSelected;
@@ -247,10 +266,11 @@ public sealed class WireRenderAdapter : AssetRenderAdapterBase, IGpuResourceOwne
     public override float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => GetDistanceFrom(cameraPosition);
 }
 
-public sealed class SplnRenderAdapter : AssetRenderAdapterBase, IGpuResourceOwner, ISetupableAdapter
+public sealed class SplnRenderAdapter : AssetRenderAdapterBase, IGpuResourceOwner, ISetupableAdapter, ITrackedGpuResourceOwner
 {
     private readonly AssetSPLN spln;
     private GpuResourceRegistry gpuResources;
+    private Buffer registeredBuffer;
 
     public SplnRenderAdapter(AssetSPLN spln, GpuResourceRegistry gpuResources = null)
     {
@@ -271,7 +291,7 @@ public sealed class SplnRenderAdapter : AssetRenderAdapterBase, IGpuResourceOwne
         var points = spln.Points;
         if (points == null || points.Length == 0)
         {
-            renderer.GpuResources.ReleaseVertexBuffer(spln.assetID);
+            ReleaseGpuResources();
             return;
         }
 
@@ -281,9 +301,25 @@ public sealed class SplnRenderAdapter : AssetRenderAdapterBase, IGpuResourceOwne
 
         var buffer = Buffer.Create(renderer.device.Device, BindFlags.VertexBuffer, vertices);
         renderer.GpuResources.SetVertexBuffer(spln.assetID, buffer, points.Length);
+        Volatile.Write(ref registeredBuffer, buffer);
     }
 
-    public void ReleaseGpuResources() => gpuResources?.ReleaseVertexBuffer(spln.assetID);
+    internal void TrackCurrentVertexBufferIfUnset(GpuResourceRegistry fallbackRegistry = null)
+    {
+        gpuResources ??= fallbackRegistry;
+        if (Volatile.Read(ref registeredBuffer) == null)
+            Volatile.Write(ref registeredBuffer, gpuResources?.PeekVertexBuffer(spln.assetID));
+    }
+
+    void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
+        TrackCurrentVertexBufferIfUnset(fallbackRegistry);
+
+    public void ReleaseGpuResources()
+    {
+        var ownedBuffer = Interlocked.Exchange(ref registeredBuffer, null);
+        if (ownedBuffer != null)
+            gpuResources?.ReleaseVertexBufferIfMatches(spln.assetID, ownedBuffer);
+    }
 
     public void RebuildGpuResources(SharpRenderer renderer)
     {

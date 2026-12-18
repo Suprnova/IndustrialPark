@@ -81,7 +81,7 @@ public partial class AssetRenderer
             if (asset is AssetJSP jsp)
                 RemoveJsp(jsp);
             else if (renderAdapter != null)
-                RemoveRenderAdapter(renderAdapter.AssetID);
+                RemoveRenderAdapter(renderAdapter);
             if (modelAdapter != null)
                 RemoveModelAdapter(modelAdapter);
         }
@@ -107,7 +107,7 @@ public partial class AssetRenderer
             if (!host.IsEvilHopBacked && host.LegacyAsset is AssetJSP jsp)
                 RemoveJsp(jsp);
             else if (renderAdapter != null)
-                RemoveRenderAdapter(renderAdapter.AssetID);
+                RemoveRenderAdapter(renderAdapter);
             if (modelAdapter != null)
                 RemoveModelAdapter(modelAdapter);
         }
@@ -216,7 +216,7 @@ public partial class AssetRenderer
                 if (!host.IsEvilHopBacked && host.LegacyAsset is AssetJSP jsp)
                     RemoveJsp(jsp);
                 else
-                    RemoveRenderAdapter(host.AssetID);
+                    RemoveRenderAdapter(currentAdapter);
             }
 
             if (modelAdapters.TryGetValue(host.AssetID, out var modelAdapter) && IsAdapterOwnedByHost(modelAdapter.TargetAsset, host))

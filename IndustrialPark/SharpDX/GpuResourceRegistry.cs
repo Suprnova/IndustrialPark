@@ -8,6 +8,11 @@ using Buffer = SharpDX.Direct3D11.Buffer;
 
 namespace IndustrialPark;
 
+internal interface ITrackedGpuResourceOwner
+{
+    void TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry = null);
+}
+
 public sealed class GpuResourceRegistry : IDisposable
 {
     public const string CameraLineBufferKey = "CameraLine";
@@ -187,6 +192,9 @@ public sealed class GpuResourceRegistry : IDisposable
         return false;
     }
 
+    internal Buffer PeekVertexBuffer(uint assetId) =>
+        vertexBuffers.TryGetValue(assetId, out var entry) ? entry.Buffer : null;
+
     public void ReleaseVertexBuffer(uint assetId)
     {
         VertexBufferEntry removed = default;
@@ -195,6 +203,26 @@ public sealed class GpuResourceRegistry : IDisposable
             found = vertexBuffers.TryRemove(assetId, out removed);
         if (found)
             removed.Buffer?.Dispose();
+    }
+
+    public bool ReleaseVertexBufferIfMatches(uint assetId, Buffer expectedBuffer)
+    {
+        if (expectedBuffer == null)
+            return false;
+
+        VertexBufferEntry removed = default;
+        bool found = false;
+        lock (syncLock)
+        {
+            if (vertexBuffers.TryGetValue(assetId, out var current) && ReferenceEquals(current.Buffer, expectedBuffer))
+                found = vertexBuffers.TryRemove(assetId, out removed);
+        }
+
+        if (!found)
+            return false;
+
+        removed.Buffer?.Dispose();
+        return true;
     }
 
     public void SetMesh(uint assetId, SharpMesh mesh)
@@ -234,12 +262,34 @@ public sealed class GpuResourceRegistry : IDisposable
     public bool TryGetMesh(uint assetId, out SharpMesh mesh) =>
         meshes.TryGetValue(assetId, out mesh);
 
+    internal SharpMesh PeekMesh(uint assetId) =>
+        meshes.TryGetValue(assetId, out var mesh) ? mesh : null;
+
     public void ReleaseMesh(uint assetId)
     {
         SharpMesh removed = null;
         lock (syncLock)
             meshes.TryRemove(assetId, out removed);
         removed?.Dispose();
+    }
+
+    public bool ReleaseMeshIfMatches(uint assetId, SharpMesh expectedMesh)
+    {
+        if (expectedMesh == null)
+            return false;
+
+        SharpMesh removed = null;
+        lock (syncLock)
+        {
+            if (meshes.TryGetValue(assetId, out var current) && ReferenceEquals(current, expectedMesh))
+                meshes.TryRemove(assetId, out removed);
+        }
+
+        if (removed == null)
+            return false;
+
+        removed.Dispose();
+        return true;
     }
 
     public void SetResource(uint assetId, IDisposable resource)

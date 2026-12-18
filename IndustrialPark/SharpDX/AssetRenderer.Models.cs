@@ -66,6 +66,9 @@ public partial class AssetRenderer
         if (replacedAlias is IGpuResourceOwner replacedAliasGpuOwner)
             replacedAliasGpuOwner.ReleaseGpuResources();
 
+        if (modelAdapter is ITrackedGpuResourceOwner trackedGpuOwner)
+            trackedGpuOwner.TrackCurrentGpuResourceIfUnset(GpuResources);
+
         // Recalculate matrices of assets which use this model
         if (!PauseMatrixRecalculation)
             foreach (var user in findWhoTargets(modelAdapter.AssetID))
@@ -85,21 +88,33 @@ public partial class AssetRenderer
         if (modelAdapter == null)
             return;
 
-        bool removed = modelAdapters.TryRemove(modelAdapter.AssetID, out var removedPrimary);
-        IModelResourceAdapter removedAlias = null;
+        bool removedPrimary = modelAdapters.TryRemove(
+            new KeyValuePair<uint, IModelResourceAdapter>(modelAdapter.AssetID, modelAdapter));
+        bool removedAlias = false;
+        uint aliasId = 0;
         if (modelAdapter.FileNameWithoutExtension != null)
-            removed |= modelAdapters.TryRemove(new AssetID(modelAdapter.FileNameWithoutExtension), out removedAlias);
-        if (removed)
+        {
+            aliasId = new AssetID(modelAdapter.FileNameWithoutExtension);
+            if (aliasId != modelAdapter.AssetID)
+            {
+                removedAlias = modelAdapters.TryRemove(
+                    new KeyValuePair<uint, IModelResourceAdapter>(aliasId, modelAdapter));
+            }
+        }
+
+        if (removedPrimary || removedAlias)
             Interlocked.Increment(ref modelAdaptersVersion);
 
-        renderingDictionary.TryRemove(modelAdapter.AssetID, out _);
-        if (modelAdapter.FileNameWithoutExtension != null)
-            renderingDictionary.TryRemove(new AssetID(modelAdapter.FileNameWithoutExtension), out _);
+        if (modelAdapter.TargetAsset is IAssetWithModel withModel)
+        {
+            if (removedPrimary)
+                renderingDictionary.TryRemove(new KeyValuePair<uint, IAssetWithModel>(modelAdapter.AssetID, withModel));
+            if (removedAlias)
+                renderingDictionary.TryRemove(new KeyValuePair<uint, IAssetWithModel>(aliasId, withModel));
+        }
 
-        if (removedPrimary is IGpuResourceOwner removedPrimaryGpuOwner)
-            removedPrimaryGpuOwner.ReleaseGpuResources();
-        if (removedAlias is IGpuResourceOwner removedAliasGpuOwner && !ReferenceEquals(removedAlias, removedPrimary))
-            removedAliasGpuOwner.ReleaseGpuResources();
+        if ((removedPrimary || removedAlias) && modelAdapter is IGpuResourceOwner gpuOwner)
+            gpuOwner.ReleaseGpuResources();
     }
 
     public void AddToRenderingDictionary(object asset)
@@ -124,16 +139,32 @@ public partial class AssetRenderer
         if (withModel == null)
             return;
 
-        bool removed = modelAdapters.TryRemove(withModel.assetID, out var removedPrimary);
-        renderingDictionary.TryRemove(withModel.assetID, out _);
+        IModelResourceAdapter removedPrimary = null;
+        if (modelAdapters.TryGetValue(withModel.assetID, out var currentPrimary) &&
+            ReferenceEquals(currentPrimary.TargetAsset, withModel) &&
+            modelAdapters.TryRemove(new KeyValuePair<uint, IModelResourceAdapter>(withModel.assetID, currentPrimary)))
+        {
+            removedPrimary = currentPrimary;
+        }
+        renderingDictionary.TryRemove(new KeyValuePair<uint, IAssetWithModel>(withModel.assetID, withModel));
+
         IModelResourceAdapter removedAlias = null;
         if (withModel.fileNameWithoutExtension != null)
         {
-            var alias = new AssetID(withModel.fileNameWithoutExtension);
-            removed |= modelAdapters.TryRemove(alias, out removedAlias);
-            renderingDictionary.TryRemove(alias, out _);
+            uint alias = new AssetID(withModel.fileNameWithoutExtension);
+            if (alias != withModel.assetID)
+            {
+                if (modelAdapters.TryGetValue(alias, out var currentAlias) &&
+                    ReferenceEquals(currentAlias.TargetAsset, withModel) &&
+                    modelAdapters.TryRemove(new KeyValuePair<uint, IModelResourceAdapter>(alias, currentAlias)))
+                {
+                    removedAlias = currentAlias;
+                }
+                renderingDictionary.TryRemove(new KeyValuePair<uint, IAssetWithModel>(alias, withModel));
+            }
         }
-        if (removed)
+
+        if (removedPrimary != null || removedAlias != null)
             Interlocked.Increment(ref modelAdaptersVersion);
 
         if (removedPrimary is IGpuResourceOwner removedPrimaryGpuOwner)

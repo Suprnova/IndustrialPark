@@ -8,10 +8,11 @@ using Color = SharpDX.Color;
 
 namespace IndustrialPark;
 
-public sealed class NgmsRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, IGpuResourceOwner
+public sealed class NgmsRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, IGpuResourceOwner, ITrackedGpuResourceOwner
 {
     private readonly AssetNGMS ngms;
     private GpuResourceRegistry gpuResources;
+    private SharpMesh registeredMesh;
     private List<WireVector> vertices = new();
     private List<int> indices = new();
 
@@ -76,13 +77,20 @@ public sealed class NgmsRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
         MeshRenderAdapterHelpers.UploadOrReleaseTriangleListMesh(
             renderer,
             ref gpuResources,
+            ref registeredMesh,
             ngms.assetID,
             coloredVertices,
             indices,
             renderer?.whiteDefault);
     }
 
-    public void ReleaseGpuResources() => gpuResources?.ReleaseMesh(ngms.assetID);
+    internal void TrackCurrentMeshIfUnset(GpuResourceRegistry fallbackRegistry = null) =>
+        MeshRenderAdapterHelpers.TrackCurrentMeshIfUnset(ref gpuResources, ref registeredMesh, ngms.assetID, fallbackRegistry);
+
+    void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
+        TrackCurrentMeshIfUnset(fallbackRegistry);
+
+    public void ReleaseGpuResources() => MeshRenderAdapterHelpers.ReleaseOwnedMesh(gpuResources, ref registeredMesh, ngms.assetID);
     public void RebuildGpuResources(SharpRenderer renderer) => CalculateTransformation(renderer);
 
     public override bool ShouldDraw(SharpRenderer renderer)
@@ -132,10 +140,11 @@ public sealed class NgmsRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
     }
 }
 
-public sealed class GrsmRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, IGpuResourceOwner
+public sealed class GrsmRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, IGpuResourceOwner, ITrackedGpuResourceOwner
 {
     private readonly AssetGRSM grsm;
     private GpuResourceRegistry gpuResources;
+    private SharpMesh registeredMesh;
     private List<Vector3> vertices;
     private List<Triangle> triangles;
 
@@ -201,13 +210,20 @@ public sealed class GrsmRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
         MeshRenderAdapterHelpers.UploadOrReleaseTriangleListMesh(
             renderer,
             ref gpuResources,
+            ref registeredMesh,
             grsm.assetID,
             verticesCT,
             triangles,
             renderer?.whiteDefault);
     }
 
-    public void ReleaseGpuResources() => gpuResources?.ReleaseMesh(grsm.assetID);
+    internal void TrackCurrentMeshIfUnset(GpuResourceRegistry fallbackRegistry = null) =>
+        MeshRenderAdapterHelpers.TrackCurrentMeshIfUnset(ref gpuResources, ref registeredMesh, grsm.assetID, fallbackRegistry);
+
+    void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
+        TrackCurrentMeshIfUnset(fallbackRegistry);
+
+    public void ReleaseGpuResources() => MeshRenderAdapterHelpers.ReleaseOwnedMesh(gpuResources, ref registeredMesh, grsm.assetID);
     public void RebuildGpuResources(SharpRenderer renderer) => CalculateTransformation(renderer);
 
     public override bool ShouldDraw(SharpRenderer renderer) =>
@@ -236,10 +252,11 @@ public sealed class GrsmRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
     }
 }
 
-public sealed class DtrkRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, IGpuResourceOwner
+public sealed class DtrkRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapter, IGpuResourceOwner, ITrackedGpuResourceOwner
 {
     private readonly AssetDTRK dtrk;
     private GpuResourceRegistry gpuResources;
+    private SharpMesh registeredMesh;
     private List<Vector3> vertices;
     private List<Triangle> triangles;
 
@@ -313,13 +330,20 @@ public sealed class DtrkRenderAdapter : AssetRenderAdapterBase, IAssetPickAdapte
         MeshRenderAdapterHelpers.UploadOrReleaseTriangleListMesh(
             renderer,
             ref gpuResources,
+            ref registeredMesh,
             dtrk.assetID,
             verticesCT,
             triangles,
             renderer?.arrowDefault);
     }
 
-    public void ReleaseGpuResources() => gpuResources?.ReleaseMesh(dtrk.assetID);
+    internal void TrackCurrentMeshIfUnset(GpuResourceRegistry fallbackRegistry = null) =>
+        MeshRenderAdapterHelpers.TrackCurrentMeshIfUnset(ref gpuResources, ref registeredMesh, dtrk.assetID, fallbackRegistry);
+
+    void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
+        TrackCurrentMeshIfUnset(fallbackRegistry);
+
+    public void ReleaseGpuResources() => MeshRenderAdapterHelpers.ReleaseOwnedMesh(gpuResources, ref registeredMesh, dtrk.assetID);
     public void RebuildGpuResources(SharpRenderer renderer) => CalculateTransformation(renderer);
 
     public override bool ShouldDraw(SharpRenderer renderer) =>

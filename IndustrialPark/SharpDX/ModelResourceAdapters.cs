@@ -3,13 +3,15 @@ using RenderWareFile;
 using SharpDX;
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace IndustrialPark;
 
-public sealed class ModlModelResourceAdapter : IModelResourceAdapter, IGpuResourceOwner, ISetupableAdapter
+public sealed class ModlModelResourceAdapter : IModelResourceAdapter, IGpuResourceOwner, ISetupableAdapter, ITrackedGpuResourceOwner
 {
     private readonly AssetMODL modl;
     private GpuResourceRegistry gpuResources;
+    private RenderWareModelFile registeredModel;
     private Dictionary<uint, PipeInfo> pipeEntries;
     private bool specialBlendMode;
     private GpuResourceRegistry cachedModelRegistry;
@@ -49,13 +51,31 @@ public sealed class ModlModelResourceAdapter : IModelResourceAdapter, IGpuResour
             modl.SetNativeDataFlag(modelFile.isNativeData);
             modl.SetupAtomicFlagsForRender(sections, currentData, modelFile.meshList?.Count ?? 0);
             renderer.GpuResources.SetModel(modl.assetID, modelFile);
+            Volatile.Write(ref registeredModel, modelFile);
         }
         catch
         {
             modelFile?.Dispose();
-            renderer.GpuResources.ReleaseModel(modl.assetID);
+            ReleaseOwnedGpuResources();
             throw;
         }
+    }
+
+    internal void TrackCurrentModelIfUnset(GpuResourceRegistry fallbackRegistry = null)
+    {
+        gpuResources ??= fallbackRegistry;
+        if (Volatile.Read(ref registeredModel) == null)
+            Volatile.Write(ref registeredModel, gpuResources?.PeekModel(modl.assetID));
+    }
+
+    void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry) =>
+        TrackCurrentModelIfUnset(fallbackRegistry);
+
+    private void ReleaseOwnedGpuResources()
+    {
+        var ownedModel = Interlocked.Exchange(ref registeredModel, null);
+        if (ownedModel != null)
+            gpuResources?.ReleaseModelIfMatches(modl.assetID, ownedModel);
     }
 
     public void ReleaseGpuResources()
@@ -63,7 +83,7 @@ public sealed class ModlModelResourceAdapter : IModelResourceAdapter, IGpuResour
         cachedModel = null;
         cachedModelRegistry = null;
         cachedModelVersion = -1;
-        gpuResources?.ReleaseModel(modl.assetID);
+        ReleaseOwnedGpuResources();
     }
 
     public void RebuildGpuResources(SharpRenderer renderer)

@@ -10,8 +10,10 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using Xunit;
 using Asset = IndustrialPark.Assets.Asset;
+using Buffer = SharpDX.Direct3D11.Buffer;
 using EvilAsset = EvilHop.Assets.Asset;
 
 namespace IndustrialParkTest;
@@ -186,6 +188,17 @@ public sealed class RendererSubscriptionAndGpuSetupTests
         public void RebuildGpuResources(SharpRenderer renderer) => RebuildCalls++;
     }
 
+    private sealed class StubAssetWithModel(uint assetId, string fileNameWithoutExtension = null) : IAssetWithModel
+    {
+        public uint assetID { get; } = assetId;
+        public string fileNameWithoutExtension { get; } = fileNameWithoutExtension;
+        public Matrix TransformMatrix => Matrix.Identity;
+        public void Draw(SharpRenderer renderer, Matrix worldViewProjection, Vector4 color, Vector3 uvAnimOffset, bool isSelected) { }
+        public RenderWareModelFile GetRenderWareModelFile(AssetRenderer rendererA) => null;
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public void ApplyScale(Vector3 factor) { }
+    }
+
     private sealed class StubBinaryEvilAsset(AssetType type) : EvilAsset(type);
 
     private static T Uninitialized<T>(uint assetId, GameVersion game = GameVersion.BFBB, string assetName = null) where T : Asset
@@ -202,6 +215,67 @@ public sealed class RendererSubscriptionAndGpuSetupTests
         var repoField = typeof(Archive).GetField("assetRepository", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var repo = (AssetRepository)repoField.GetValue(archive)!;
         repo.ReplayExisting();
+    }
+
+    private static readonly FieldInfo SharpMeshVertexBufferField =
+        typeof(SharpMesh).GetField("VertexBuffer", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+    private sealed class TrackingFakeBuffer : Buffer
+    {
+        private int disposeCount;
+
+        public TrackingFakeBuffer(int id) : base(new IntPtr(id))
+        {
+            GC.SuppressFinalize(this);
+        }
+
+        public int DisposeCount => Volatile.Read(ref disposeCount);
+
+        protected override void Dispose(bool disposing)
+        {
+            Interlocked.Increment(ref disposeCount);
+            NativePointer = IntPtr.Zero;
+        }
+    }
+
+    private sealed class ThrowingSetupRenderContext(Func<Action<SharpRenderer>, bool> shouldThrow) : IRenderContext
+    {
+        public int SetupCalls { get; private set; }
+
+        public SharpDevice Device => null;
+        public ShaderResourceView WhiteDefault => null;
+        public ITextureProvider TextureProvider => null;
+        public AssetFOG Fog { get; set; }
+        public SharpMesh Cone => null;
+        public SharpMesh Pyramid => null;
+        public SharpMesh Torus => null;
+        public SharpMesh Cube => null;
+        public List<Vector3> ConeVertices => [];
+        public List<Triangle> ConeTriangles => [];
+        public List<Vector3> PyramidVertices => [];
+        public List<Triangle> PyramidTriangles => [];
+        public List<Vector3> TorusVertices => [];
+        public List<Triangle> TorusTriangles => [];
+        public List<Vector3> CubeVertices => [];
+        public List<Triangle> CubeTriangles => [];
+
+        public void SetupAsset(ISetupableAsset asset) { }
+        public void SetupAsset(Action<SharpRenderer> setupAction)
+        {
+            SetupCalls++;
+            if (shouldThrow(setupAction))
+                throw new InvalidOperationException("Simulated GPU setup failure");
+        }
+        public void CalculateTransformation(IRenderableAsset asset) { }
+        public void CalculateTransformation(IAssetRenderAdapter adapter) { }
+    }
+
+    private static (SharpMesh Mesh, TrackingFakeBuffer Buffer) CreateTrackedTestMesh(int id)
+    {
+        var mesh = (SharpMesh)RuntimeHelpers.GetUninitializedObject(typeof(SharpMesh));
+        var buffer = new TrackingFakeBuffer(id);
+        SharpMeshVertexBufferField.SetValue(mesh, buffer);
+        return (mesh, buffer);
     }
 
     private static RenderWareModelFile CreateUninitializedModelFile() =>
@@ -367,19 +441,26 @@ public sealed class RendererSubscriptionAndGpuSetupTests
         renderer.AddModelAdapter(modlAdapter1);
         Assert.Same(modelFile1, renderer.GpuResources.GetModel(modlId));
 
-        // Replacing with a different adapter releases the previous adapter's GPU resource.
+        // Production setup-before-register order: upload modelFile2 before registering modlAdapter2.
+        // Replacing modlAdapter1 must release only modlAdapter1's tracked model and preserve modelFile2.
         var host2 = AssetHost.FromLegacy(modl2, Platform.GameCube);
         var adapterFromHost = DefaultAssetAdapterFactory.Instance.CreateModelAdapter(host2, renderer);
         var modlAdapter2 = Assert.IsType<ModlModelResourceAdapter>(adapterFromHost);
 
-        renderer.AddModelAdapter(modlAdapter2);
-        Assert.Null(renderer.GpuResources.GetModel(modlId));
-
-        // Register a model under modlAdapter2 and verify RemoveModelAdapter releases it from GpuResourceRegistry.
         var modelFile2 = CreateUninitializedModelFile();
         renderer.GpuResources.SetModel(modlId, modelFile2);
         Assert.Same(modelFile2, renderer.GpuResources.GetModel(modlId));
 
+        renderer.AddModelAdapter(modlAdapter2);
+        Assert.Same(modelFile2, renderer.GpuResources.GetModel(modlId));
+
+        // Removing the stale superseded adapter must leave modlAdapter2 and modelFile2 intact.
+        renderer.RemoveModelAdapter(modlAdapter1);
+        Assert.True(renderer.TryGetModelAdapter(modlId, out var activeAfterStaleRemove));
+        Assert.Same(modlAdapter2, activeAfterStaleRemove);
+        Assert.Same(modelFile2, renderer.GpuResources.GetModel(modlId));
+
+        // Removing active modlAdapter2 must release modelFile2 from GpuResourceRegistry.
         renderer.RemoveModelAdapter(modlAdapter2);
         Assert.Null(renderer.GpuResources.GetModel(modlId));
         Assert.False(renderer.TryGetModelAdapter(modlId, out _));
@@ -776,5 +857,345 @@ public sealed class RendererSubscriptionAndGpuSetupTests
         Assert.False(renderer.TryGetRenderAdapter(assetId, out _));
         Assert.Empty(renderer.GetRenderableJSPsSnapshot());
         Assert.Same(unrelatedModel, renderer.GpuResources.GetModel(assetId));
+    }
+
+    [Fact]
+    public void GpuResourceRegistry_ReleaseVertexBufferIfMatches_OnlyDisposesMatchingInstance()
+    {
+        const uint assetId = 0xDD100001u;
+        using var registry = new GpuResourceRegistry();
+        var buffer1 = new TrackingFakeBuffer(101);
+        var buffer2 = new TrackingFakeBuffer(102);
+
+        registry.SetVertexBuffer(assetId, buffer1, 4);
+        Assert.Same(buffer1, registry.PeekVertexBuffer(assetId));
+
+        Assert.False(registry.ReleaseVertexBufferIfMatches(assetId, null));
+        Assert.False(registry.ReleaseVertexBufferIfMatches(assetId, buffer2));
+        Assert.Equal(0, buffer1.DisposeCount);
+        Assert.Equal(0, buffer2.DisposeCount);
+        Assert.True(registry.TryGetVertexBuffer(assetId, out var current, out int vertexCount));
+        Assert.Same(buffer1, current);
+        Assert.Equal(4, vertexCount);
+
+        Assert.True(registry.ReleaseVertexBufferIfMatches(assetId, buffer1));
+        Assert.Equal(1, buffer1.DisposeCount);
+        Assert.False(registry.TryGetVertexBuffer(assetId, out _, out _));
+
+        // Releasing again is a no-op.
+        Assert.False(registry.ReleaseVertexBufferIfMatches(assetId, buffer1));
+        Assert.Equal(1, buffer1.DisposeCount);
+    }
+
+    [Fact]
+    public void GpuResourceRegistry_ReleaseMeshIfMatches_OnlyDisposesMatchingInstance()
+    {
+        const uint assetId = 0xDD100002u;
+        using var registry = new GpuResourceRegistry();
+        var (mesh1, buf1) = CreateTrackedTestMesh(201);
+        var (mesh2, buf2) = CreateTrackedTestMesh(202);
+
+        registry.SetMesh(assetId, mesh1);
+        Assert.Same(mesh1, registry.PeekMesh(assetId));
+
+        Assert.False(registry.ReleaseMeshIfMatches(assetId, null));
+        Assert.False(registry.ReleaseMeshIfMatches(assetId, mesh2));
+        Assert.Equal(0, buf1.DisposeCount);
+        Assert.Equal(0, buf2.DisposeCount);
+        Assert.Same(mesh1, registry.GetMesh(assetId));
+
+        Assert.True(registry.ReleaseMeshIfMatches(assetId, mesh1));
+        Assert.Equal(1, buf1.DisposeCount);
+        Assert.Null(registry.GetMesh(assetId));
+
+        // Releasing again is a no-op.
+        Assert.False(registry.ReleaseMeshIfMatches(assetId, mesh1));
+        Assert.Equal(1, buf1.DisposeCount);
+    }
+
+    [Fact]
+    public void VertexBufferAdapters_SameIdReplacement_PreservesNewlyUploadedBufferAndReleasesOnRemoval()
+    {
+        const uint baseId = 0xDD200000u;
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+
+        static (IAssetRenderAdapter First, IAssetRenderAdapter Second)[] CreateAdapterPairs(AssetRenderer assetRenderer)
+        {
+            uint wireId = baseId + 1;
+            uint splnId = baseId + 2;
+            uint evilWireId = baseId + 3;
+            uint evilSplnId = baseId + 4;
+
+            var wire1 = Uninitialized<AssetWIRE>(wireId, GameVersion.BFBB, "wire_1");
+            var wire2 = Uninitialized<AssetWIRE>(wireId, GameVersion.BFBB, "wire_2");
+
+            var spln1 = Uninitialized<AssetSPLN>(splnId, GameVersion.BFBB, "spln_1");
+            var spln2 = Uninitialized<AssetSPLN>(splnId, GameVersion.BFBB, "spln_2");
+
+            var evilWireAsset1 = (WireframeAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.Wireframe, GameVersion.Incredibles, Platform.GameCube);
+            evilWireAsset1.Id = new AssetId(evilWireId);
+            var evilWireAsset2 = (WireframeAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.Wireframe, GameVersion.Incredibles, Platform.GameCube);
+            evilWireAsset2.Id = new AssetId(evilWireId);
+
+            var evilSplnAsset1 = (SplineAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.Spline, GameVersion.Incredibles, Platform.GameCube);
+            evilSplnAsset1.Id = new AssetId(evilSplnId);
+            var evilSplnAsset2 = (SplineAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.Spline, GameVersion.Incredibles, Platform.GameCube);
+            evilSplnAsset2.Id = new AssetId(evilSplnId);
+
+            return
+            [
+                (new WireRenderAdapter(wire1, assetRenderer.GpuResources), new WireRenderAdapter(wire2, assetRenderer.GpuResources)),
+                (new SplnRenderAdapter(spln1, assetRenderer.GpuResources), new SplnRenderAdapter(spln2, assetRenderer.GpuResources)),
+                (new EvilHopWireRenderAdapter(AssetHost.FromEvilHop(evilWireAsset1, GameVersion.Incredibles, Platform.GameCube), evilWireAsset1, assetRenderer.GpuResources),
+                 new EvilHopWireRenderAdapter(AssetHost.FromEvilHop(evilWireAsset2, GameVersion.Incredibles, Platform.GameCube), evilWireAsset2, assetRenderer.GpuResources)),
+                (new EvilHopSplnRenderAdapter(AssetHost.FromEvilHop(evilSplnAsset1, GameVersion.Incredibles, Platform.GameCube), evilSplnAsset1, assetRenderer.GpuResources),
+                 new EvilHopSplnRenderAdapter(AssetHost.FromEvilHop(evilSplnAsset2, GameVersion.Incredibles, Platform.GameCube), evilSplnAsset2, assetRenderer.GpuResources))
+            ];
+        }
+
+        int bufferSeed = 300;
+        foreach (var (adapter1, adapter2) in CreateAdapterPairs(renderer))
+        {
+            uint id = adapter1.AssetID;
+            var buf1 = new TrackingFakeBuffer(++bufferSeed);
+            var buf2 = new TrackingFakeBuffer(++bufferSeed);
+
+            renderer.GpuResources.SetVertexBuffer(id, buf1, 4);
+            renderer.AddRenderAdapter(adapter1);
+
+            // Production setup-before-register order: upload buf2 before adding adapter2.
+            renderer.GpuResources.SetVertexBuffer(id, buf2, 6);
+            Assert.Equal(1, buf1.DisposeCount);
+
+            renderer.AddRenderAdapter(adapter2);
+            Assert.Equal(0, buf2.DisposeCount);
+            Assert.True(renderer.GpuResources.TryGetVertexBuffer(id, out var stored, out int vertexCount));
+            Assert.Same(buf2, stored);
+            Assert.Equal(6, vertexCount);
+
+            // Removing stale adapter1 must leave adapter2 and buf2 intact.
+            renderer.RemoveRenderAdapter(adapter1);
+            Assert.True(renderer.TryGetRenderAdapter(id, out var active));
+            Assert.Same(adapter2, active);
+            Assert.Equal(0, buf2.DisposeCount);
+
+            // Removing active adapter2 releases buf2.
+            renderer.RemoveRenderAdapter(adapter2);
+            Assert.False(renderer.TryGetRenderAdapter(id, out _));
+            Assert.False(renderer.GpuResources.TryGetVertexBuffer(id, out _, out _));
+            Assert.Equal(1, buf2.DisposeCount);
+        }
+    }
+
+    [Fact]
+    public void MeshAdapters_SameIdReplacement_PreservesNewlyUploadedMeshAndReleasesOnRemoval()
+    {
+        const uint baseId = 0xDD300000u;
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+
+        static (IAssetRenderAdapter First, IAssetRenderAdapter Second)[] CreateAdapterPairs(AssetRenderer assetRenderer)
+        {
+            uint ngmsId = baseId + 1;
+            uint grsmId = baseId + 2;
+            uint dtrkId = baseId + 3;
+            uint evilNgmsId = baseId + 4;
+            uint evilGrsmId = baseId + 5;
+            uint evilDtrkId = baseId + 6;
+
+            var evilNgms1 = (NavigationMeshAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.NavigationMesh, GameVersion.Incredibles, Platform.GameCube);
+            evilNgms1.Id = new AssetId(evilNgmsId);
+            var evilNgms2 = (NavigationMeshAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.NavigationMesh, GameVersion.Incredibles, Platform.GameCube);
+            evilNgms2.Id = new AssetId(evilNgmsId);
+
+            var evilGrsm1 = (GrassMeshAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.GrassMesh, GameVersion.Incredibles, Platform.GameCube);
+            evilGrsm1.Id = new AssetId(evilGrsmId);
+            var evilGrsm2 = (GrassMeshAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.GrassMesh, GameVersion.Incredibles, Platform.GameCube);
+            evilGrsm2.Id = new AssetId(evilGrsmId);
+
+            var evilDtrk1 = (DashTrackAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.DashTrack, GameVersion.Incredibles, Platform.GameCube);
+            evilDtrk1.Id = new AssetId(evilDtrkId);
+            var evilDtrk2 = (DashTrackAsset)EvilHopCodecParityFixtures.CreateAsset(AssetType.DashTrack, GameVersion.Incredibles, Platform.GameCube);
+            evilDtrk2.Id = new AssetId(evilDtrkId);
+
+            return
+            [
+                (new NgmsRenderAdapter(Uninitialized<AssetNGMS>(ngmsId), assetRenderer.GpuResources),
+                 new NgmsRenderAdapter(Uninitialized<AssetNGMS>(ngmsId), assetRenderer.GpuResources)),
+                (new GrsmRenderAdapter(Uninitialized<AssetGRSM>(grsmId), assetRenderer.GpuResources),
+                 new GrsmRenderAdapter(Uninitialized<AssetGRSM>(grsmId), assetRenderer.GpuResources)),
+                (new DtrkRenderAdapter(Uninitialized<AssetDTRK>(dtrkId), assetRenderer.GpuResources),
+                 new DtrkRenderAdapter(Uninitialized<AssetDTRK>(dtrkId), assetRenderer.GpuResources)),
+                (new EvilHopNgmsRenderAdapter(AssetHost.FromEvilHop(evilNgms1, GameVersion.Incredibles, Platform.GameCube), evilNgms1, assetRenderer.GpuResources),
+                 new EvilHopNgmsRenderAdapter(AssetHost.FromEvilHop(evilNgms2, GameVersion.Incredibles, Platform.GameCube), evilNgms2, assetRenderer.GpuResources)),
+                (new EvilHopGrsmRenderAdapter(AssetHost.FromEvilHop(evilGrsm1, GameVersion.Incredibles, Platform.GameCube), evilGrsm1, assetRenderer.GpuResources),
+                 new EvilHopGrsmRenderAdapter(AssetHost.FromEvilHop(evilGrsm2, GameVersion.Incredibles, Platform.GameCube), evilGrsm2, assetRenderer.GpuResources)),
+                (new EvilHopDtrkRenderAdapter(AssetHost.FromEvilHop(evilDtrk1, GameVersion.Incredibles, Platform.GameCube), evilDtrk1, assetRenderer.GpuResources),
+                 new EvilHopDtrkRenderAdapter(AssetHost.FromEvilHop(evilDtrk2, GameVersion.Incredibles, Platform.GameCube), evilDtrk2, assetRenderer.GpuResources))
+            ];
+        }
+
+        int meshSeed = 400;
+        foreach (var (adapter1, adapter2) in CreateAdapterPairs(renderer))
+        {
+            uint id = adapter1.AssetID;
+            var (mesh1, buf1) = CreateTrackedTestMesh(++meshSeed);
+            var (mesh2, buf2) = CreateTrackedTestMesh(++meshSeed);
+
+            renderer.GpuResources.SetMesh(id, mesh1);
+            renderer.AddRenderAdapter(adapter1);
+
+            // Production order: CalculateTransformation uploads mesh2 before AddRenderAdapter releases adapter1.
+            renderer.GpuResources.SetMesh(id, mesh2);
+            Assert.Equal(1, buf1.DisposeCount);
+
+            renderer.AddRenderAdapter(adapter2);
+            Assert.Equal(0, buf2.DisposeCount);
+            Assert.Same(mesh2, renderer.GpuResources.GetMesh(id));
+
+            // Removing stale adapter1 must leave adapter2 and mesh2 intact.
+            renderer.RemoveRenderAdapter(adapter1);
+            Assert.True(renderer.TryGetRenderAdapter(id, out var active));
+            Assert.Same(adapter2, active);
+            Assert.Equal(0, buf2.DisposeCount);
+
+            // Removing active adapter2 releases mesh2.
+            renderer.RemoveRenderAdapter(adapter2);
+            Assert.False(renderer.TryGetRenderAdapter(id, out _));
+            Assert.Null(renderer.GpuResources.GetMesh(id));
+            Assert.Equal(1, buf2.DisposeCount);
+        }
+    }
+
+    [Fact]
+    public void RemoveModelAdapter_AndRemoveFromRenderingDictionary_PreserveActiveReplacementAndSharedAlias()
+    {
+        const uint sharedId = 0xDD400001u;
+        const string sharedAliasName = "shared_alias_mesh";
+        uint sharedAliasId = new AssetID(sharedAliasName);
+        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+
+        // 1. Same-ID replacement with alias: removing stale ModlModelResourceAdapter leaves active replacement intact.
+        var modl1 = Uninitialized<AssetMODL>(sharedId, GameVersion.Incredibles, $"{sharedAliasName}.dff");
+        var modl2 = Uninitialized<AssetMODL>(sharedId, GameVersion.Incredibles, $"{sharedAliasName}.dff");
+        var modlAdapter1 = new ModlModelResourceAdapter(modl1, renderer.GpuResources);
+        var modlAdapter2 = new ModlModelResourceAdapter(modl2, renderer.GpuResources);
+        var modelFile1 = CreateUninitializedModelFile();
+        var modelFile2 = CreateUninitializedModelFile();
+
+        renderer.GpuResources.SetModel(sharedId, modelFile1);
+        renderer.AddModelAdapter(modlAdapter1, registerNameAlias: true);
+
+        renderer.GpuResources.SetModel(sharedId, modelFile2);
+        renderer.AddModelAdapter(modlAdapter2, registerNameAlias: true);
+
+        int versionBefore = renderer.ModelAdaptersVersion;
+
+        renderer.RemoveModelAdapter(modlAdapter1);
+        Assert.Equal(versionBefore, renderer.ModelAdaptersVersion);
+        Assert.Same(modlAdapter2, renderer.GetModelAdapter(sharedId));
+        Assert.Same(modlAdapter2, renderer.GetModelAdapter(sharedAliasId));
+        Assert.Same(modelFile2, renderer.GpuResources.GetModel(sharedId));
+
+        // 2. IAssetWithModel direct rendering dictionary path: removing stale withModel leaves active replacement intact.
+        const uint directId = 0xDD400004u;
+        const string directAliasName = "direct_with_model_alias";
+        var withModel1 = new StubAssetWithModel(directId, directAliasName);
+        var withModel2 = new StubAssetWithModel(directId, directAliasName);
+
+        renderer.AddToRenderingDictionary(withModel1);
+        renderer.AddToRenderingDictionary(withModel2);
+
+        int versionBeforeDirect = renderer.ModelAdaptersVersion;
+        renderer.RemoveFromRenderingDictionary(withModel1);
+        Assert.Equal(versionBeforeDirect, renderer.ModelAdaptersVersion);
+        Assert.Same(withModel2, renderer.GetFromRenderingDictionary(directId));
+        Assert.True(renderer.TryGetModelAdapter(directId, out var activeDirectAdapter));
+        Assert.Same(withModel2, activeDirectAdapter.TargetAsset);
+
+        // Removing active withModel2 removes it cleanly.
+        renderer.RemoveFromRenderingDictionary(withModel2);
+        Assert.Null(renderer.GetFromRenderingDictionary(directId));
+        Assert.False(renderer.TryGetModelAdapter(directId, out _));
+
+        // 3. Distinct primary IDs sharing the same alias: removing older owner must not evict newer owner's alias.
+        const uint idA = 0xDD400002u;
+        const uint idB = 0xDD400003u;
+        const string crossAliasName = "cross_primary_alias";
+        uint crossAliasId = new AssetID(crossAliasName);
+
+        var ownerA = new TrackingGpuModelAdapter(idA, crossAliasName);
+        var ownerB = new TrackingGpuModelAdapter(idB, crossAliasName);
+
+        renderer.AddModelAdapter(ownerA, registerNameAlias: true);
+        renderer.AddModelAdapter(ownerB, registerNameAlias: true);
+        Assert.Same(ownerA, renderer.GetModelAdapter(idA));
+        Assert.Same(ownerB, renderer.GetModelAdapter(idB));
+        Assert.Same(ownerB, renderer.GetModelAdapter(crossAliasId));
+
+        renderer.RemoveModelAdapter(ownerA);
+        Assert.Null(renderer.GetModelAdapter(idA));
+        Assert.Same(ownerB, renderer.GetModelAdapter(idB));
+        Assert.Same(ownerB, renderer.GetModelAdapter(crossAliasId));
+        Assert.Equal(0, ownerB.ReleaseCalls);
+    }
+
+    [Fact]
+    public void FailedReplacementSetup_PreservesActiveRenderAndModelAdaptersAndGpuResources()
+    {
+        const uint wireId = 0xDD500001u;
+        const uint modlId = 0xDD500002u;
+
+        var wire1 = Uninitialized<AssetWIRE>(wireId, GameVersion.BFBB, "active_wire");
+        var wire2 = Uninitialized<AssetWIRE>(wireId, GameVersion.BFBB, "failing_wire");
+        var modl1 = Uninitialized<AssetMODL>(modlId, GameVersion.Incredibles, "active_modl.dff");
+        var modl2 = Uninitialized<AssetMODL>(modlId, GameVersion.Incredibles, "active_modl.dff");
+
+        bool failNextSetup = false;
+        var renderContext = new ThrowingSetupRenderContext(_ => failNextSetup);
+        var renderer = new AssetRenderer(renderContext, findWhoTargets: null)
+        {
+            PauseMatrixRecalculation = true
+        };
+        var archive1 = CreateHeadlessArchive(GameVersion.Incredibles);
+        var archive2 = CreateHeadlessArchive(GameVersion.Incredibles);
+        try
+        {
+            renderer.RegisterSubscriptions(archive1);
+            renderer.RegisterSubscriptions(archive2);
+
+            var activeBuffer = new TrackingFakeBuffer(501);
+            var activeModel = CreateUninitializedModelFile();
+
+            renderer.GpuResources.SetVertexBuffer(wireId, activeBuffer, 4);
+            archive1.AddNewAssetHost(AssetHost.FromLegacy(wire1, Platform.GameCube), 0);
+
+            renderer.GpuResources.SetModel(modlId, activeModel);
+            archive1.AddNewAssetHost(AssetHost.FromLegacy(modl1, Platform.GameCube), 0);
+
+            Assert.True(renderer.TryGetRenderAdapter(wireId, out var activeWireAdapter));
+            Assert.True(renderer.TryGetModelAdapter(modlId, out var activeModlAdapter));
+
+            // Simulate failing GPU setup when loading replacement hosts with the same AssetIDs.
+            failNextSetup = true;
+            archive2.AddNewAssetHost(AssetHost.FromLegacy(wire2, Platform.GameCube), 0);
+            archive2.AddNewAssetHost(AssetHost.FromLegacy(modl2, Platform.GameCube), 0);
+
+            // Active render adapter, model adapter, alias, and GPU resources must all remain intact.
+            Assert.True(renderer.TryGetRenderAdapter(wireId, out var remainingWireAdapter));
+            Assert.Same(activeWireAdapter, remainingWireAdapter);
+            Assert.True(renderer.GpuResources.TryGetVertexBuffer(wireId, out var remainingBuffer, out _));
+            Assert.Same(activeBuffer, remainingBuffer);
+            Assert.Equal(0, activeBuffer.DisposeCount);
+
+            Assert.True(renderer.TryGetModelAdapter(modlId, out var remainingModlAdapter));
+            Assert.Same(activeModlAdapter, remainingModlAdapter);
+            Assert.Same(activeModlAdapter, renderer.GetModelAdapter(new AssetID(modl1.fileNameWithoutExtension)));
+            Assert.Same(activeModel, renderer.GpuResources.GetModel(modlId));
+        }
+        finally
+        {
+            archive1.Dispose();
+            archive2.Dispose();
+        }
     }
 }
