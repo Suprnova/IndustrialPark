@@ -688,7 +688,7 @@ public class DeviceLossRecoveryTests
         Assert.False(result);
         Assert.Equal(2, textureOwner.ReleaseCount);
         Assert.Equal(1, textureOwner.RebuildCount);
-        Assert.Equal(1, assetOwner.ReleaseCount);
+        Assert.Equal(2, assetOwner.ReleaseCount);
         Assert.Equal(1, assetOwner.RebuildCount);
         Assert.Equal(1, extraOwner.ReleaseCount);
         Assert.Equal(0, extraOwner.RebuildCount);
@@ -711,7 +711,8 @@ public class DeviceLossRecoveryTests
                 "rebuild:widgetMeshes",
                 "rebuild:textures",
                 "rebuild:assets",
-                // Rollback: only completed stages/owners in reverse order
+                // Rollback: failing stage first, then completed stages/owners in reverse order
+                "release:assets",
                 "release:textures",
                 "release:widgetMeshes",
                 "release:shaders",
@@ -756,6 +757,7 @@ public class DeviceLossRecoveryTests
                 "recreate:device",
                 "rebuild:defaultTextures",
                 "rebuild:shaders",
+                "release:shaders",
                 "release:defaultTextures",
             ],
             log);
@@ -793,6 +795,7 @@ public class DeviceLossRecoveryTests
         int rollbackStart = log.IndexOf("rebuild:extra2") + 1;
         Assert.Equal(
             [
+                "release:extra2",
                 "release:extra1",
                 "release:assets",
                 "release:textures",
@@ -973,5 +976,345 @@ public class DeviceLossRecoveryTests
                 Assert.Equal(["depthTexture", "selectionMaskTexture", "selectionMaskView", "depthView", "backBufferView"], disposeLog);
                 break;
         }
+    }
+
+    private sealed class FakeRenderTargetView : RenderTargetView
+    {
+        public int DisposeCount { get; private set; }
+
+        public FakeRenderTargetView(int id) : base(new IntPtr(id))
+        {
+            GC.SuppressFinalize(this);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            DisposeCount++;
+            NativePointer = IntPtr.Zero;
+        }
+    }
+
+    private sealed class FakeDepthStencilView : DepthStencilView
+    {
+        public int DisposeCount { get; private set; }
+
+        public FakeDepthStencilView(int id) : base(new IntPtr(id))
+        {
+            GC.SuppressFinalize(this);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            DisposeCount++;
+            NativePointer = IntPtr.Zero;
+        }
+    }
+
+    private sealed class HeadlessResizeHost
+    {
+        public event EventHandler Resize;
+
+        public int ResizeSubscriberCount => Resize?.GetInvocationList().Length ?? 0;
+
+        public void Subscribe(EventHandler handler) => Resize += handler;
+
+        public void Unsubscribe(EventHandler handler) => Resize -= handler;
+
+        public void RaiseResize() => Resize?.Invoke(this, EventArgs.Empty);
+    }
+
+    private static SharpDevice CreateHeadlessSharpDevice(
+        HeadlessResizeHost resizeHost,
+        Action<SharpDevice> initializeDeviceResources = null) =>
+        new SharpDevice(
+            control: null,
+            debug: false,
+            initializeDeviceResources: initializeDeviceResources ?? (_ => { }),
+            subscribeResize: resizeHost.Subscribe,
+            unsubscribeResize: resizeHost.Unsubscribe);
+
+    private static int GetControlResizeSubscriberCount(System.Windows.Forms.Control control)
+    {
+        var eventKeyField = typeof(System.Windows.Forms.Control).GetField("s_resizeEvent", BindingFlags.Static | BindingFlags.NonPublic)
+            ?? typeof(System.Windows.Forms.Control).GetField("EventResize", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.NotNull(eventKeyField);
+        var eventsProperty = typeof(System.ComponentModel.Component).GetProperty("Events", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(eventsProperty);
+        var events = (System.ComponentModel.EventHandlerList)eventsProperty.GetValue(control)!;
+        var handler = events[eventKeyField.GetValue(null)!];
+        return handler == null ? 0 : handler.GetInvocationList().Length;
+    }
+
+    private sealed class RecordingTextureProviderOwner : ITextureProvider, IGpuResourceOwner
+    {
+        public int ReleaseCount { get; private set; }
+        public int RebuildCount { get; private set; }
+        public int DisposeTexturesCount { get; private set; }
+
+        public ShaderResourceView GetTextureFromDictionary(Material_0007 material) => null;
+        public ShaderResourceView GetTextureFromDictionary(string name) => null;
+        public ShaderResourceView GetTextureFromDictionary(uint assetID) => null;
+        public bool TryGetTexture(string name, out ShaderResourceView texture) { texture = null; return false; }
+        public bool TryGetTexture(uint assetID, out ShaderResourceView texture) { texture = null; return false; }
+        public bool IsSelected(string texture) => false;
+        public void DisposeTextures() => DisposeTexturesCount++;
+        public void ClearTextures() { }
+        public void ReleaseGpuResources() => ReleaseCount++;
+        public void RebuildGpuResources(SharpRenderer renderer) => RebuildCount++;
+    }
+
+    [Fact]
+    public void SharpDevice_ConstructorFailure_LeavesZeroResizeSubscribersAndReleasesPartialResources()
+    {
+        var resizeHost = new HeadlessResizeHost();
+        var partialBackBuffer = new FakeRenderTargetView(0x101);
+        var partialDepthView = new FakeDepthStencilView(0x102);
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            CreateHeadlessSharpDevice(resizeHost, device =>
+            {
+                device.SetTestRenderTargets(partialBackBuffer, partialDepthView);
+                throw new InvalidOperationException("simulated D3D11 init failure");
+            }));
+
+        Assert.Equal("simulated D3D11 init failure", ex.Message);
+        Assert.Equal(0, resizeHost.ResizeSubscriberCount);
+        Assert.Equal(1, partialBackBuffer.DisposeCount);
+        Assert.Equal(1, partialDepthView.DisposeCount);
+
+        // Raising Resize after failed construction must not invoke any leaked handler.
+        resizeHost.RaiseResize();
+
+        if (OperatingSystem.IsWindows())
+        {
+            using var control = new System.Windows.Forms.Control();
+            Assert.Throws<InvalidOperationException>(() =>
+                new SharpDevice(control, debug: false, _ => throw new InvalidOperationException("winforms init failure")));
+            Assert.Equal(0, GetControlResizeSubscriberCount(control));
+        }
+    }
+
+    [Fact]
+    public void SharpDevice_ConstructorSuccess_SubscribesResizeAndDisposeUnsubscribes()
+    {
+        var resizeHost = new HeadlessResizeHost();
+
+        using var device = CreateHeadlessSharpDevice(resizeHost);
+
+        Assert.Equal(1, resizeHost.ResizeSubscriberCount);
+        Assert.False(device.MustResize);
+
+        resizeHost.RaiseResize();
+        Assert.True(device.MustResize);
+
+        device.Dispose();
+        Assert.True(device.IsDisposed);
+        Assert.Equal(0, resizeHost.ResizeSubscriberCount);
+
+        if (OperatingSystem.IsWindows())
+        {
+            using var control = new System.Windows.Forms.Control();
+            using var winFormsDevice = new SharpDevice(control, debug: false, _ => { });
+            Assert.Equal(1, GetControlResizeSubscriberCount(control));
+            winFormsDevice.Dispose();
+            Assert.Equal(0, GetControlResizeSubscriberCount(control));
+        }
+    }
+
+    [Theory]
+    [InlineData("LoadModels")]
+    [InlineData("SetSharpShader")]
+    [InlineData("LoadTexture")]
+    public void SharpRenderer_InitializePostDeviceResources_DisposesRendererAndDeviceWhenSetupThrows(string failingStage)
+    {
+        var resizeHost = new HeadlessResizeHost();
+        var device = CreateHeadlessSharpDevice(resizeHost);
+        var textureOwner = new RecordingTextureProviderOwner();
+        var renderer = new SharpRenderer(assets: null, textureProvider: textureOwner);
+        renderer.device = device;
+        var partialWhite = new FakeShaderResourceView(0x201);
+        renderer.whiteDefault = partialWhite;
+        device.WhiteDefault = partialWhite;
+
+        Assert.Equal(1, resizeHost.ResizeSubscriberCount);
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            renderer.InitializePostDeviceResources(
+                clientSizeProvider: () => new System.Drawing.Size(800, 600),
+                loadModels: () =>
+                {
+                    if (failingStage == "LoadModels")
+                        throw new InvalidOperationException("LoadModels failed");
+                },
+                setSharpShader: () =>
+                {
+                    if (failingStage == "SetSharpShader")
+                        throw new InvalidOperationException("SetSharpShader failed");
+                },
+                loadTexture: () =>
+                {
+                    if (failingStage == "LoadTexture")
+                        throw new InvalidOperationException("LoadTexture failed");
+                }));
+
+        Assert.Equal($"{failingStage} failed", ex.Message);
+        Assert.True(renderer.IsDisposed);
+        Assert.True(device.IsDisposed);
+        Assert.Equal(0, resizeHost.ResizeSubscriberCount);
+        Assert.Equal(1, textureOwner.ReleaseCount);
+        Assert.Null(renderer.whiteDefault);
+        Assert.True(partialWhite.IsDisposed);
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(0, 600)]
+    [InlineData(800, 0)]
+    [InlineData(-10, 600)]
+    [InlineData(800, -5)]
+    public void SharpDevice_Resize_SetsMustResizeTrueWhenClientDimensionsAreNonPositive(int width, int height)
+    {
+        var resizeHost = new HeadlessResizeHost();
+        using var device = CreateHeadlessSharpDevice(resizeHost);
+        device.TestClientSizeProvider = () => new System.Drawing.Size(width, height);
+
+        Assert.False(device.MustResize);
+        Assert.False(device.HasValidRenderTargets);
+
+        DxgiDeviceLossKind result = device.Resize();
+
+        Assert.Equal(DxgiDeviceLossKind.None, result);
+        Assert.True(device.MustResize);
+        Assert.False(device.HasValidRenderTargets);
+    }
+
+    [Fact]
+    public void SharpDevice_HasValidRenderTargets_RequiresBothBackBufferAndZBufferViews()
+    {
+        var resizeHost = new HeadlessResizeHost();
+        using var device = CreateHeadlessSharpDevice(resizeHost);
+        var backBuffer = new FakeRenderTargetView(0x301);
+        var depthView = new FakeDepthStencilView(0x302);
+
+        Assert.False(device.HasValidRenderTargets);
+
+        device.SetTestRenderTargets(backBuffer, null);
+        Assert.False(device.HasValidRenderTargets);
+
+        device.SetTestRenderTargets(null, depthView);
+        Assert.False(device.HasValidRenderTargets);
+
+        device.SetTestRenderTargets(backBuffer, depthView);
+        Assert.True(device.HasValidRenderTargets);
+
+        device.ReleaseDeviceResources();
+        Assert.False(device.HasValidRenderTargets);
+    }
+
+    [Fact]
+    public void SharpRenderer_MainLoop_TriggersResizeWhenRenderTargetsInvalidAndSkipsClearIfStillInvalid()
+    {
+        var resizeHost = new HeadlessResizeHost();
+        using var device = CreateHeadlessSharpDevice(resizeHost);
+        int resizeCalls = 0;
+        int clearCalls = 0;
+
+        device.TestClientSizeProvider = () =>
+        {
+            resizeCalls++;
+            return new System.Drawing.Size(0, 0);
+        };
+        device.TestClearCallback = _ => clearCalls++;
+
+        using var renderer = new SharpRenderer();
+        renderer.device = device;
+
+        Assert.False(device.MustResize);
+        Assert.False(device.HasValidRenderTargets);
+
+        PresentOutcome outcome = renderer.MainLoop(new System.Drawing.Size(800, 600));
+
+        Assert.Equal(PresentOutcome.Presented, outcome);
+        Assert.Equal(1, resizeCalls);
+        Assert.True(device.MustResize);
+        Assert.False(device.HasValidRenderTargets);
+        Assert.Equal(0, clearCalls);
+    }
+
+    [Theory]
+    [InlineData(DxgiDeviceLossKind.DeviceReset, PresentOutcome.DeviceReset)]
+    [InlineData(DxgiDeviceLossKind.DeviceRemoved, PresentOutcome.DeviceRemoved)]
+    public void SharpRenderer_MainLoop_HandlesDeviceLossWhenResizeTriggeredByInvalidRenderTargets(
+        DxgiDeviceLossKind resizeLoss,
+        PresentOutcome expectedOutcome)
+    {
+        var resizeHost = new HeadlessResizeHost();
+        using var device = CreateHeadlessSharpDevice(resizeHost);
+        int resizeCalls = 0;
+        int clearCalls = 0;
+
+        device.TestResizeOverride = () =>
+        {
+            resizeCalls++;
+            return resizeLoss;
+        };
+        device.TestClearCallback = _ => clearCalls++;
+
+        using var renderer = new SharpRenderer();
+        renderer.device = device;
+
+        PresentOutcome outcome = renderer.MainLoop(new System.Drawing.Size(800, 600));
+
+        Assert.Equal(expectedOutcome, outcome);
+        Assert.Equal(1, resizeCalls);
+        Assert.Equal(0, clearCalls);
+        Assert.True(renderer.IsDeviceLost);
+        Assert.Equal(resizeLoss, renderer.DeviceLossReason);
+    }
+
+    [Fact]
+    public void DeviceRecoveryCoordinator_TryRecover_FirstRebuildStageFailureRollsBackItselfSafely()
+    {
+        var log = new List<string>();
+        bool throwOnReleaseDefaultTextures = false;
+
+        bool result = DeviceRecoveryCoordinator.TryRecover(
+            renderer: null,
+            releaseOwners: null,
+            releaseShaders: () => log.Add("release:shaders"),
+            releaseDefaultTextures: () =>
+            {
+                log.Add("release:defaultTextures");
+                if (throwOnReleaseDefaultTextures)
+                    throw new InvalidOperationException("release failure during rollback");
+            },
+            releaseWidgetMeshes: () => log.Add("release:widgetMeshes"),
+            releaseTrackedBuffers: null,
+            recreateDevice: () =>
+            {
+                log.Add("recreate:device");
+                throwOnReleaseDefaultTextures = true;
+            },
+            rebuildDefaultTextures: () =>
+            {
+                log.Add("rebuild:defaultTextures");
+                throw new InvalidOperationException("default texture creation failed");
+            },
+            rebuildShaders: () => log.Add("rebuild:shaders"),
+            rebuildWidgetMeshes: () => log.Add("rebuild:widgetMeshes"),
+            textureOwner: null,
+            assetOwner: null);
+
+        Assert.False(result);
+        Assert.Equal(
+            [
+                "release:shaders",
+                "release:defaultTextures",
+                "release:widgetMeshes",
+                "recreate:device",
+                "rebuild:defaultTextures",
+                "release:defaultTextures",
+            ],
+            log);
     }
 }

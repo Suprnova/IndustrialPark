@@ -148,14 +148,32 @@ public partial class SharpRenderer : IRenderContext, IDisposable
         }
 #endif
 
-        LoadModels();
+        InitializePostDeviceResources(() => control.ClientSize, LoadModels, SetSharpShader, LoadTexture);
+    }
 
-        sharpFPS = new SharpFPS();
-        Camera.AspectRatio = ComputeSafeAspectRatio(control.ClientSize.Width, control.ClientSize.Height);
-        Camera.Reset();
-        ResetColors();
-        SetSharpShader();
-        LoadTexture();
+    internal void InitializePostDeviceResources(
+        Func<System.Drawing.Size> clientSizeProvider,
+        Action loadModels,
+        Action setSharpShader,
+        Action loadTexture)
+    {
+        try
+        {
+            loadModels();
+
+            sharpFPS = new SharpFPS();
+            System.Drawing.Size clientSize = clientSizeProvider();
+            Camera.AspectRatio = ComputeSafeAspectRatio(clientSize.Width, clientSize.Height);
+            Camera.Reset();
+            ResetColors();
+            setSharpShader();
+            loadTexture();
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
     }
 
     public SharpShader basicShader { get => _shaderPipeline.BasicShader; set => _shaderPipeline.BasicShader = value; }
