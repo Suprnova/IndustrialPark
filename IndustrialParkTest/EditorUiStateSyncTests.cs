@@ -62,6 +62,8 @@ public class EditorUiStateSyncTests
             var visibleAsset = new AssetTRIG("trig_visible", new Vector3(1, 0, 0), AssetTemplate.Box_Trigger);
             loadedEditor.archive.AddNewAsset(hiddenAsset, layer);
             loadedEditor.archive.AddNewAsset(visibleAsset, layer);
+            var hiddenHost = loadedEditor.archive.GetHost(hiddenAsset.assetID);
+            var visibleHost = loadedEditor.archive.GetHost(visibleAsset.assetID);
 
             loadedEditor.PopulateLayerComboBox();
             loadedEditor.SelectedLayerIndex = layer;
@@ -72,14 +74,14 @@ public class EditorUiStateSyncTests
             Assert.All(listView.Items.Cast<ListViewItem>(), item => Assert.True(item.Checked));
 
             // Should skip emptyEditor (null archive) without throwing and hide matching assets on loadedEditor.
-            MainForm.ApplyProjectHiddenAssets([emptyEditor, loadedEditor], [(uint)hiddenAsset.assetID]);
+            MainForm.ApplyProjectHiddenAssets([emptyEditor, loadedEditor], [hiddenHost.AssetID]);
 
-            Assert.True(hiddenAsset.isInvisible);
-            Assert.False(visibleAsset.isInvisible);
+            Assert.True(hiddenHost.IsInvisible);
+            Assert.False(visibleHost.IsInvisible);
             Assert.False(GetProgramIsChangingStuff(loadedEditor));
 
-            var hiddenItem = listView.Items.Cast<ListViewItem>().Single(i => (uint)i.Tag == hiddenAsset.assetID);
-            var visibleItem = listView.Items.Cast<ListViewItem>().Single(i => (uint)i.Tag == visibleAsset.assetID);
+            var hiddenItem = listView.Items.Cast<ListViewItem>().Single(i => (uint)i.Tag == hiddenHost.AssetID);
+            var visibleItem = listView.Items.Cast<ListViewItem>().Single(i => (uint)i.Tag == visibleHost.AssetID);
             Assert.False(hiddenItem.Checked);
             Assert.True(visibleItem.Checked);
         });
