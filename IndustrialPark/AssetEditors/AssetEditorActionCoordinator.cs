@@ -1,0 +1,283 @@
+using IndustrialPark.Archives;
+using IndustrialPark.Assets;
+using IndustrialPark.Gizmos;
+using SharpDX;
+using System.Collections.Generic;
+using EvilAssetId = EvilHop.Common.AssetId;
+using EvilCameraAsset = EvilHop.Assets.CameraAsset;
+using EvilDashTrackAsset = EvilHop.Assets.DashTrackAsset;
+using EvilEntityAsset = EvilHop.Assets.EntityAsset;
+using EvilFogAsset = EvilHop.Assets.FogAsset;
+using EvilGrassMeshAsset = EvilHop.Assets.GrassMeshAsset;
+using EvilMovePointAsset = EvilHop.Assets.MovePointAsset;
+using EvilNavigationMeshAsset = EvilHop.Assets.NavigationMeshAsset;
+using EvilScriptAsset = EvilHop.Assets.ScriptAsset;
+using EvilSoundFXAsset = EvilHop.Assets.SoundFXAsset;
+using EvilVolumeAsset = EvilHop.Assets.VolumeAsset;
+using EvilWireframeAsset = EvilHop.Assets.WireframeAsset;
+using NumVector3 = System.Numerics.Vector3;
+
+namespace IndustrialPark.ArchiveEditors;
+
+public static class AssetEditorActionCoordinator
+{
+    public static bool CanSetupCam(AssetHost host) =>
+        host?.LegacyAsset is AssetCAM || host?.EvilHopAsset is EvilCameraAsset;
+
+    public static bool CanSetupAddSelected(AssetHost host) =>
+        EvilHopAddSelectedAdapter.CanSetupAddSelected(host);
+
+    public static bool CanSetupScrp(AssetHost host) =>
+        host?.LegacyAsset is AssetSCRP || host?.EvilHopAsset is EvilScriptAsset;
+
+    public static bool CanSetupWire(AssetHost host) =>
+        host?.LegacyAsset is AssetWIRE || host?.EvilHopAsset is EvilWireframeAsset;
+
+    public static bool CanSetupFog(AssetHost host) =>
+        host?.LegacyAsset is AssetFOG || host?.EvilHopAsset is EvilFogAsset;
+
+    public static bool CanSetupCopyPasteTransformation(AssetHost host)
+    {
+        if (host == null)
+            return false;
+
+        if (host.LegacyAsset != null)
+            return host.LegacyAsset is IAssetCopyPasteTransformation;
+
+        if (host.EvilHopAsset is EvilCameraAsset or EvilVolumeAsset or EvilDashTrackAsset or EvilGrassMeshAsset or EvilNavigationMeshAsset)
+            return false;
+
+        return DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host) != null;
+    }
+
+    public static bool CanSetupBakeScaleRot(AssetHost host)
+    {
+        if (host == null)
+            return false;
+
+        bool isEntity = host.LegacyAsset is EntityAsset || host.EvilHopAsset is EvilEntityAsset;
+        if (!isEntity)
+            return false;
+
+        return host.AssetType is not (
+            AssetType.Trigger or
+            AssetType.Pickup or
+            AssetType.Player or
+            AssetType.UI or
+            AssetType.UIFont);
+    }
+
+    public static bool ApplyCameraViewPosition(AssetHost host, Vector3 position)
+    {
+        if (host?.LegacyAsset is AssetCAM legacyCam)
+        {
+            legacyCam.SetPosition(position);
+            legacyCam.InvokePropertyChanged(true);
+            return true;
+        }
+
+        if (host?.EvilHopAsset is EvilCameraAsset evilCam)
+        {
+            evilCam.Position = new NumVector3(position.X, position.Y, position.Z);
+            host.NotifyAssetChanged(true);
+            return true;
+        }
+
+        return false;
+    }
+
+    public static bool ApplyCameraViewDirection(AssetHost host, Vector3 forward, Vector3 up, Vector3 right)
+    {
+        if (host?.LegacyAsset is AssetCAM legacyCam)
+        {
+            legacyCam.SetNormalizedForward(forward);
+            legacyCam.SetNormalizedUp(up);
+            legacyCam.SetNormalizedLeft(right);
+            legacyCam.InvokePropertyChanged(true);
+            return true;
+        }
+
+        if (host?.EvilHopAsset is EvilCameraAsset evilCam)
+        {
+            evilCam.Forward = new NumVector3(forward.X, forward.Y, forward.Z);
+            evilCam.Up = new NumVector3(up.X, up.Y, up.Z);
+            evilCam.Left = new NumVector3(-right.X, -right.Y, -right.Z);
+            host.NotifyAssetChanged(true);
+            return true;
+        }
+
+        return false;
+    }
+
+    public static string GetAddSelectedItemsText(AssetHost host) =>
+        EvilHopAddSelectedAdapter.GetItemsText(host);
+
+    public static List<uint> GetAddSelectedItems(AssetHost host) =>
+        EvilHopAddSelectedAdapter.GetItems(host);
+
+    public static bool AddSelectedItemsToHost(AssetHost host, IEnumerable<uint> selectedIds) =>
+        EvilHopAddSelectedAdapter.AddItems(host, selectedIds);
+
+    public static AssetTransformation GetHostTransformation(AssetHost host)
+    {
+        if (host == null)
+            return null;
+
+        if (host.LegacyAsset is IAssetCopyPasteTransformation legacy)
+            return legacy.GetTransformation();
+
+        var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
+        if (adapter == null)
+            return null;
+
+        var pos = adapter.Position;
+        var transformation = new AssetTransformation
+        {
+            _positionX = pos.X,
+            _positionY = pos.Y,
+            _positionZ = pos.Z,
+        };
+
+        if (adapter.CanRotate)
+        {
+            var eulerDeg = adapter.RotationEulerDegrees;
+            transformation._yaw = MathUtil.DegreesToRadians(eulerDeg.X);
+            transformation._pitch = MathUtil.DegreesToRadians(eulerDeg.Y);
+            transformation._roll = MathUtil.DegreesToRadians(eulerDeg.Z);
+        }
+
+        if (host.EvilHopAsset is EvilSoundFXAsset sfx)
+        {
+            transformation._scaleSfxMin = sfx.InnerRadius;
+            transformation._scaleSfxMax = sfx.OuterRadius;
+        }
+        else if (host.EvilHopAsset is EvilMovePointAsset mvpt)
+        {
+            transformation._scaleSingle = mvpt.ArenaRadius;
+        }
+        else if (adapter.CanScale)
+        {
+            var scale = adapter.Scale;
+            transformation._scaleX = scale.X;
+            transformation._scaleY = scale.Y;
+            transformation._scaleZ = scale.Z;
+        }
+
+        return transformation;
+    }
+
+    public static bool SetHostTransformation(AssetHost host, AssetTransformation transformation)
+    {
+        if (host == null || transformation == null)
+            return false;
+
+        if (host.LegacyAsset is IAssetCopyPasteTransformation legacy)
+        {
+            legacy.SetTransformation(transformation);
+            ((Asset)legacy).InvokePropertyChanged(true);
+            return true;
+        }
+
+        var adapter = DefaultAssetTransformAdapterFactory.Instance.CreateTransformAdapter(host);
+        if (adapter == null)
+            return false;
+
+        adapter.Position = new Vector3(transformation._positionX, transformation._positionY, transformation._positionZ);
+
+        if (adapter.CanRotate)
+        {
+            adapter.RotationEulerDegrees = new Vector3(
+                MathUtil.RadiansToDegrees(transformation._yaw),
+                MathUtil.RadiansToDegrees(transformation._pitch),
+                MathUtil.RadiansToDegrees(transformation._roll));
+        }
+
+        if (host.EvilHopAsset is EvilSoundFXAsset sfx)
+        {
+            sfx.InnerRadius = transformation._scaleSfxMin;
+            sfx.OuterRadius = transformation._scaleSfxMax;
+        }
+        else if (host.EvilHopAsset is EvilMovePointAsset mvpt)
+        {
+            mvpt.ArenaRadius = transformation._scaleSingle;
+        }
+        else if (adapter.CanScale && host.AssetType != AssetType.Player && host.AssetType != AssetType.Pickup)
+        {
+            adapter.Scale = new Vector3(transformation._scaleX, transformation._scaleY, transformation._scaleZ);
+        }
+
+        host.NotifyAssetChanged(true);
+        return true;
+    }
+
+    public static bool ApplyHostBakeRotation(AssetHost host, IArchiveHost archiveHost = null)
+    {
+        if (host?.LegacyAsset is EntityAsset legacyEntity)
+        {
+            legacyEntity.ApplyBakeRotation();
+            legacyEntity.InvokePropertyChanged(true);
+            return true;
+        }
+
+        if (host?.EvilHopAsset is EvilEntityAsset evilEntity)
+        {
+            uint currentModel = evilEntity.Physical.ModelId.Value;
+            uint newValue = ArchiveModelTransformer.ApplyBakeRotation(
+                currentModel,
+                evilEntity.Angle.X,
+                evilEntity.Angle.Y,
+                evilEntity.Angle.Z,
+                archiveHost);
+            if (newValue != currentModel)
+            {
+                evilEntity.Physical.ModelId = new EvilAssetId(newValue);
+                evilEntity.Angle = NumVector3.Zero;
+            }
+            host.NotifyAssetChanged(true);
+            return true;
+        }
+
+        return false;
+    }
+
+    public static bool ApplyHostBakeScale(AssetHost host, IArchiveHost archiveHost = null)
+    {
+        if (host?.LegacyAsset is EntityAsset legacyEntity)
+        {
+            legacyEntity.ApplyBakeScale();
+            legacyEntity.InvokePropertyChanged(true);
+            return true;
+        }
+
+        if (host?.EvilHopAsset is EvilEntityAsset evilEntity)
+        {
+            uint currentModel = evilEntity.Physical.ModelId.Value;
+            uint newValue = ArchiveModelTransformer.ApplyBakeScale(
+                host.AssetName,
+                currentModel,
+                new Vector3(evilEntity.Scale.X, evilEntity.Scale.Y, evilEntity.Scale.Z),
+                archiveHost);
+            if (newValue != currentModel)
+            {
+                evilEntity.Physical.ModelId = new EvilAssetId(newValue);
+                evilEntity.Scale = NumVector3.One;
+            }
+            host.NotifyAssetChanged(true);
+            return true;
+        }
+
+        return false;
+    }
+
+    public static bool TryCreateFogPreviewState(AssetHost host, out SceneFogState state)
+    {
+        if (host?.EvilHopAsset is EvilFogAsset evilFog)
+        {
+            state = EvilHopFogSceneDescriptor.CreateState(host.AssetID, evilFog);
+            return true;
+        }
+
+        state = default;
+        return false;
+    }
+}
