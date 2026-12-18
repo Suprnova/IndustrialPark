@@ -164,16 +164,16 @@ public partial class ArchiveEditor
             if (result == null || IsDisposed || archive == null)
                 return;
 
-            List<Asset> assets;
+            List<AssetHost> hosts;
             using (BeginTransactionScope())
             {
                 if (result.AssetType == AssetType.JSP)
                 {
                     if (archive.Game == GameVersion.BFBB)
                     {
-                        var assetsToRemove = archive.Assets
-                            .Where(a => a.assetType is AssetType.BSP or AssetType.JSP)
-                            .Select(a => a.assetID);
+                        var assetsToRemove = archive.Hosts
+                            .Where(h => h.AssetType is AssetType.BSP or AssetType.JSP)
+                            .Select(h => h.AssetID);
                         RemoveAssets(assetsToRemove);
                         if (!archive.AutoLayers)
                         {
@@ -181,7 +181,8 @@ public partial class ArchiveEditor
                             archive.RemoveLayerOfType(LayerType.JSPInfo);
                         }
                     }
-                    assets = archive.Transformer.CreateJSPInfoAndBSPLayers(result.AssetCollections, result.Overwrite, archive.ContainsAsset);
+                    var jspAssets = archive.Transformer.CreateJSPInfoAndBSPLayers(result.AssetCollections, result.Overwrite, archive.ContainsAsset);
+                    hosts = jspAssets.Select(a => archive.GetHost(a.assetID)).Where(h => h != null).ToList();
                 }
                 else
                 {
@@ -193,19 +194,19 @@ public partial class ArchiveEditor
                         layerIndex = archive.GetOrCreateLayerOfType(requiredType);
                     }
 
-                    assets = archive.ImportAssets([.. result.AssetCollections.SelectMany(list => list)], layerIndex, result.Overwrite);
+                    hosts = archive.ImportAssetHosts([.. result.AssetCollections.SelectMany(list => list)], layerIndex, result.Overwrite);
 
                     if (result.AssetType == AssetType.Model)
                     {
                         if (result.PiptVColors)
-                            archive.Transformer.MakePiptVcolors(assets);
+                            archive.Transformer.MakePiptVcolors(hosts.Where(h => h.LegacyAsset != null).Select(h => h.LegacyAsset).ToList());
                         if (result.GenerateSimps)
-                            assets.AddRange(archive.Transformer.MakeSimps(assets, result.VisibleSimps, result.SolidSimps, result.LedgeGrabSimps));
+                            hosts.AddRange(archive.Transformer.MakeSimpHosts(hosts, result.VisibleSimps, result.SolidSimps, result.LedgeGrabSimps));
                     }
                 }
             }
 
-            SetSelectedAssets(assets);
+            SetSelectedHosts(hosts);
             OnEditorUpdate();
         });
     }

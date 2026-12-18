@@ -1,3 +1,4 @@
+using IndustrialPark.Archives;
 using IndustrialPark.Archives.Container;
 using IndustrialPark.Assets;
 using IndustrialPark.Async;
@@ -35,14 +36,14 @@ internal static class ArchiveEditorLayerAndImportHelper
         return false;
     }
 
-    internal static (List<Asset> Assets, int LayerIndex, bool NewLayerCreated) ExecuteTextureImport(
+    internal static (List<AssetHost> Hosts, int LayerIndex, bool NewLayerCreated) ExecuteTextureImport(
         bool autoLayers,
         int selectedLayerIndex,
         int layerCount,
         Func<int, LayerType> getLayerType,
         Func<int> createNewTextureLayer,
         Func<IDisposable> beginTransactionScope,
-        Func<int, List<Asset>> importAssets,
+        Func<int, List<AssetHost>> importAssetHosts,
         Action populateLayerComboBox,
         Func<int> getComboBoxItemCount,
         Action<int> updateLayerLabel)
@@ -50,14 +51,14 @@ internal static class ArchiveEditorLayerAndImportHelper
         ArgumentNullException.ThrowIfNull(getLayerType);
         ArgumentNullException.ThrowIfNull(createNewTextureLayer);
         ArgumentNullException.ThrowIfNull(beginTransactionScope);
-        ArgumentNullException.ThrowIfNull(importAssets);
+        ArgumentNullException.ThrowIfNull(importAssetHosts);
         ArgumentNullException.ThrowIfNull(populateLayerComboBox);
         ArgumentNullException.ThrowIfNull(getComboBoxItemCount);
         ArgumentNullException.ThrowIfNull(updateLayerLabel);
 
         int layerIndex = selectedLayerIndex;
         bool newLayerCreated = false;
-        List<Asset> assets;
+        List<AssetHost> hosts;
 
         using (beginTransactionScope())
         {
@@ -71,7 +72,7 @@ internal static class ArchiveEditorLayerAndImportHelper
                 }
             }
 
-            assets = importAssets(layerIndex);
+            hosts = importAssetHosts(layerIndex);
         }
 
         if (!autoLayers)
@@ -83,7 +84,7 @@ internal static class ArchiveEditorLayerAndImportHelper
                 updateLayerLabel(layerIndex);
         }
 
-        return (assets, layerIndex, newLayerCreated);
+        return (hosts, layerIndex, newLayerCreated);
     }
 
     internal static ArchiveContainer LoadArchiveContainerForImport(

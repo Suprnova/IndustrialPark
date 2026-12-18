@@ -174,13 +174,13 @@ public class SceneStateOwnershipTests
             ]
         };
 
-        archiveA.AddNewAsset(piptA, 0);
+        archiveA.AddNewAssetHost(AssetHost.FromLegacy(piptA, archiveA.Platform), 0);
         Assert.NotNull(model1.ActivePipeline);
         Assert.Equal(BlendFactorType.SourceAlpha, Assert.Single(model1.ActivePipeline).SourceBlend);
         Assert.NotNull(model2.ActivePipeline);
         Assert.Equal(BlendFactorType.One, Assert.Single(model2.ActivePipeline).SourceBlend);
 
-        archiveB.AddNewAsset(piptB, 0);
+        archiveB.AddNewAssetHost(AssetHost.FromLegacy(piptB, archiveB.Platform), 0);
         Assert.Equal(BlendFactorType.DestinationColor, Assert.Single(model2.ActivePipeline).SourceBlend);
 
         // Edit piptA to remove model1 -> model1 must be reset, while model2 retains piptB's override.
@@ -282,8 +282,8 @@ public class SceneStateOwnershipTests
             new EntryPICK { PickupHash = onlyBHash, Model = 0xB002u },
         ];
 
-        archiveA.AddNewAsset(pickA, 0);
-        archiveB.AddNewAsset(pickB, 0);
+        archiveA.AddNewAssetHost(AssetHost.FromLegacy(pickA, archiveA.Platform), 0);
+        archiveB.AddNewAssetHost(AssetHost.FromLegacy(pickB, archiveB.Platform), 0);
 
         // Loading Archive B must NOT wipe Archive A's unique entries.
         Assert.True(renderer.SceneState.TryGetPickupModel(onlyAHash, out uint modelA));
@@ -416,8 +416,8 @@ public class SceneStateOwnershipTests
             ]
         };
 
-        archiveA.AddNewAsset(lodtA, 0);
-        archiveB.AddNewAsset(lodtB, 0);
+        archiveA.AddNewAssetHost(AssetHost.FromLegacy(lodtA, archiveA.Platform), 0);
+        archiveB.AddNewAssetHost(AssetHost.FromLegacy(lodtB, archiveB.Platform), 0);
 
         Assert.Equal(330f, renderer.SceneState.GetMaxDistance(sharedModel));
         Assert.Equal(220f, renderer.SceneState.GetMaxDistance(onlyAModel));
@@ -527,16 +527,16 @@ public class SceneStateOwnershipTests
         var envB = new AssetENV("ENV_B", "CAM_B") { assetID = 0x4012u, Object_LightKit = lkitB.assetID };
         var envNone = new AssetENV("ENV_NONE", "CAM_NONE") { assetID = 0x4013u, Object_LightKit = 0 };
 
-        archiveA.AddNewAsset(lkitA, 0);
-        archiveB.AddNewAsset(lkitB, 0);
-        archiveA.AddNewAsset(envA, 0);
+        archiveA.AddNewAssetHost(AssetHost.FromLegacy(lkitA, archiveA.Platform), 0);
+        archiveB.AddNewAssetHost(AssetHost.FromLegacy(lkitB, archiveB.Platform), 0);
+        archiveA.AddNewAssetHost(AssetHost.FromLegacy(envA, archiveA.Platform), 0);
         Assert.Same(lkitA, renderer.SceneState.SceneLightKit);
 
-        archiveB.AddNewAsset(envB, 0);
+        archiveB.AddNewAssetHost(AssetHost.FromLegacy(envB, archiveB.Platform), 0);
         Assert.Same(lkitB, renderer.SceneState.SceneLightKit);
 
         // An ENV with Object_LightKit = 0 clears active light kit while present, then restores envB on removal.
-        archiveB.AddNewAsset(envNone, 0);
+        archiveB.AddNewAssetHost(AssetHost.FromLegacy(envNone, archiveB.Platform), 0);
         Assert.Null(renderer.SceneState.SceneLightKit);
         Assert.Null(renderer.SceneState.ActiveLightKitState);
 
@@ -649,8 +649,8 @@ public class SceneStateOwnershipTests
 
         archiveA.AddNewAsset(camA, 0);
         archiveB.AddNewAsset(camB, 0);
-        archiveA.AddNewAsset(lodtA, 0);
-        archiveB.AddNewAsset(lodtB, 0);
+        archiveA.AddNewAssetHost(AssetHost.FromLegacy(lodtA, archiveA.Platform), 0);
+        archiveB.AddNewAssetHost(AssetHost.FromLegacy(lodtB, archiveB.Platform), 0);
 
         Assert.Equal(150f, renderer.SceneState.GetMaxDistance(modelA));
         Assert.Equal(250f, renderer.SceneState.GetMaxDistance(modelB));

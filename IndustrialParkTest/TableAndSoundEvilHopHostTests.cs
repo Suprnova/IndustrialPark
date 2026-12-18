@@ -204,7 +204,7 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         int layer = archive.AddLayer(LayerType.Default);
 
         var legacyPipt = new AssetPIPT("legacy_pipt");
-        archive.AddNewAsset(legacyPipt, layer);
+        archive.AddNewAssetHost(AssetHost.FromLegacy(legacyPipt, archive.Platform), layer);
 
         AssetHost host = archive.TableManager.GetPIPTHost(create: true);
         Assert.NotNull(host);
@@ -436,7 +436,7 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         int layer = archive.AddLayer(LayerType.Default);
 
         var legacyPipt = new AssetPIPT("legacy_pipt");
-        archive.AddNewAsset(legacyPipt, layer);
+        archive.AddNewAssetHost(AssetHost.FromLegacy(legacyPipt, archive.Platform), layer);
         AssetHost piptHost = archive.GetHost(legacyPipt.assetID);
 
         int notifications = 0;
@@ -474,10 +474,10 @@ public class TableAndSoundEvilHopHostTests : IDisposable
             var l = new AssetLODT("legacy_lodt"); l.SetGame(GameVersion.Incredibles);
             var c = new AssetCOLL("legacy_coll"); c.SetGame(GameVersion.Incredibles);
             var s = new AssetSHDW("legacy_shdw"); s.SetGame(GameVersion.Incredibles);
-            archive.AddNewAsset(p, layer);
-            archive.AddNewAsset(l, layer);
-            archive.AddNewAsset(c, layer);
-            archive.AddNewAsset(s, layer);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(p, archive.Platform), layer);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(l, archive.Platform), layer);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(c, archive.Platform), layer);
+            archive.AddNewAssetHost(AssetHost.FromLegacy(s, archive.Platform), layer);
         }
 
         // PIPT
@@ -549,7 +549,7 @@ public class TableAndSoundEvilHopHostTests : IDisposable
         {
             var s = new AssetSHDW("legacy_shdw");
             s.SetGame(GameVersion.BFBB);
-            shdwArchive.AddNewAsset(s, shdwLayer);
+            shdwArchive.AddNewAssetHost(AssetHost.FromLegacy(s, shdwArchive.Platform), shdwLayer);
         }
 
         var shdwAccess = new TableManagerShdwAccess(() => shdwArchive.TableManager);
