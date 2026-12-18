@@ -25,8 +25,11 @@ namespace IndustrialPark.Assets
             if (linkEditorService == null)
                 return value;
 
-            if (value is Link[] links)
+            Type propertyType = context?.PropertyDescriptor?.PropertyType;
+
+            if (value is Link[] || (value == null && propertyType == typeof(Link[])))
             {
+                Link[] links = value as Link[] ?? Array.Empty<Link>();
                 LinkEditContext editContext = ResolveLinkContext(context, provider);
                 var newLinks = linkEditorService.EditLinks(editContext.Game, links, editContext.LinkType, editContext.OwnerAssetID);
                 if (newLinks != null)
@@ -40,8 +43,9 @@ namespace IndustrialPark.Assets
                 return value;
             }
 
-            if (value is IList<EvilLink> evilLinks)
+            if (value is IList<EvilLink> || (value == null && propertyType != null && typeof(IList<EvilLink>).IsAssignableFrom(propertyType)))
             {
+                var evilLinks = value as IList<EvilLink>;
                 LinkEditContext editContext = ResolveLinkContext(context, provider);
                 bool isBigEndian = editContext.IsBigEndian;
                 Link[] legacyLinks = ToIndustrialParkLinks(evilLinks, editContext.Game, editContext.LinkType, isBigEndian);
@@ -51,7 +55,7 @@ namespace IndustrialPark.Assets
                     return value;
 
                 List<EvilLink> converted = ToEvilHopLinks(newLinks, evilLinks, isBigEndian);
-                if (!evilLinks.IsReadOnly)
+                if (evilLinks != null && !evilLinks.IsReadOnly)
                 {
                     evilLinks.Clear();
                     foreach (var convertedLink in converted)
@@ -60,14 +64,12 @@ namespace IndustrialPark.Assets
                     return evilLinks;
                 }
 
-                if (value is EvilLink[])
-                    return converted.ToArray();
-
-                return converted;
+                return ConvertToTargetCollection(converted, value, propertyType);
             }
 
-            if (value is IList<ScriptAsset.ScriptEvent> scriptEvents)
+            if (value is IList<ScriptAsset.ScriptEvent> || (value == null && propertyType != null && typeof(IList<ScriptAsset.ScriptEvent>).IsAssignableFrom(propertyType)))
             {
+                var scriptEvents = value as IList<ScriptAsset.ScriptEvent>;
                 LinkEditContext editContext = ResolveLinkContext(context, provider);
                 bool isBigEndian = editContext.IsBigEndian;
                 LinkType linkType = editContext.LinkType == LinkType.Normal
@@ -80,7 +82,7 @@ namespace IndustrialPark.Assets
                     return value;
 
                 List<ScriptAsset.ScriptEvent> converted = ToEvilHopScriptEvents(newLinks, scriptEvents, isBigEndian);
-                if (!scriptEvents.IsReadOnly)
+                if (scriptEvents != null && !scriptEvents.IsReadOnly)
                 {
                     scriptEvents.Clear();
                     foreach (var convertedEvent in converted)
@@ -89,14 +91,12 @@ namespace IndustrialPark.Assets
                     return scriptEvents;
                 }
 
-                if (value is ScriptAsset.ScriptEvent[])
-                    return converted.ToArray();
-
-                return converted;
+                return ConvertToTargetCollection(converted, value, propertyType);
             }
 
-            if (value is IList<ProgressScriptAsset.ProgressEvent> progressEvents)
+            if (value is IList<ProgressScriptAsset.ProgressEvent> || (value == null && propertyType != null && typeof(IList<ProgressScriptAsset.ProgressEvent>).IsAssignableFrom(propertyType)))
             {
+                var progressEvents = value as IList<ProgressScriptAsset.ProgressEvent>;
                 LinkEditContext editContext = ResolveLinkContext(context, provider);
                 bool isBigEndian = editContext.IsBigEndian;
                 Link[] legacyLinks = ToIndustrialParkProgressLinks(progressEvents, editContext.Game, isBigEndian);
@@ -106,7 +106,7 @@ namespace IndustrialPark.Assets
                     return value;
 
                 List<ProgressScriptAsset.ProgressEvent> converted = ToEvilHopProgressEvents(newLinks, progressEvents, isBigEndian);
-                if (!progressEvents.IsReadOnly)
+                if (progressEvents != null && !progressEvents.IsReadOnly)
                 {
                     progressEvents.Clear();
                     foreach (var convertedEvent in converted)
@@ -115,13 +115,32 @@ namespace IndustrialPark.Assets
                     return progressEvents;
                 }
 
-                if (value is ProgressScriptAsset.ProgressEvent[])
-                    return converted.ToArray();
-
-                return converted;
+                return ConvertToTargetCollection(converted, value, propertyType);
             }
 
             return value;
+        }
+
+        private static object ConvertToTargetCollection<T>(List<T> converted, object originalValue, Type propertyType)
+        {
+            if (originalValue is T[] || propertyType == typeof(T[]))
+                return converted.ToArray();
+
+            if (propertyType != null &&
+                !propertyType.IsInstanceOfType(converted) &&
+                !propertyType.IsAbstract &&
+                !propertyType.IsInterface &&
+                typeof(IList<T>).IsAssignableFrom(propertyType) &&
+                propertyType.GetConstructor(Type.EmptyTypes) != null &&
+                Activator.CreateInstance(propertyType) is IList<T> created &&
+                !created.IsReadOnly)
+            {
+                foreach (T item in converted)
+                    created.Add(item);
+                return created;
+            }
+
+            return converted;
         }
 
         private static void NotifyInPlaceChange(IServiceProvider provider)

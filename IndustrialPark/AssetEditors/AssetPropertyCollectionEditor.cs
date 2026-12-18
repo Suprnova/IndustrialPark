@@ -124,27 +124,17 @@ public class AssetPropertyCollectionEditor : UITypeEditor
         return false;
     }
 
-    internal static bool TryResolveCollectionElementType(object value, out Type elementType)
+    private static bool TryGetGenericListElementType(Type type, out Type elementType)
     {
-        if (value == null)
+        if (type != null)
         {
-            elementType = null;
-            return false;
-        }
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IList<>))
+            {
+                elementType = type.GetGenericArguments()[0];
+                return true;
+            }
 
-        Type valueType = value.GetType();
-        if (TryGetImmutableArrayElementType(valueType, out elementType))
-            return true;
-
-        if (value is Array array)
-        {
-            elementType = valueType.GetElementType();
-            return elementType != null;
-        }
-
-        if (value is IList)
-        {
-            foreach (Type iface in valueType.GetInterfaces())
+            foreach (Type iface in type.GetInterfaces())
             {
                 if (iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IList<>))
                 {
@@ -152,7 +142,38 @@ public class AssetPropertyCollectionEditor : UITypeEditor
                     return true;
                 }
             }
+        }
 
+        elementType = null;
+        return false;
+    }
+
+    internal static bool TryResolveCollectionElementType(object value, out Type elementType) =>
+        TryResolveCollectionElementType(value, null, out elementType);
+
+    internal static bool TryResolveCollectionElementType(object value, Type propertyType, out Type elementType)
+    {
+        Type targetType = value?.GetType() ?? propertyType;
+        if (targetType == null)
+        {
+            elementType = null;
+            return false;
+        }
+
+        if (TryGetImmutableArrayElementType(targetType, out elementType))
+            return true;
+
+        if (targetType.IsArray)
+        {
+            elementType = targetType.GetElementType();
+            return elementType != null;
+        }
+
+        if (TryGetGenericListElementType(targetType, out elementType))
+            return true;
+
+        if (typeof(IList).IsAssignableFrom(targetType))
+        {
             elementType = typeof(object);
             return true;
         }
@@ -192,6 +213,17 @@ public class AssetPropertyCollectionEditor : UITypeEditor
             Array copy = Array.CreateInstance(elementType, list.Count);
             for (int i = 0; i < list.Count; i++)
                 copy.SetValue(list[i], i);
+            return copy;
+        }
+
+        if (value is IEnumerable enumerable && value is not string)
+        {
+            var items = new ArrayList();
+            foreach (object item in enumerable)
+                items.Add(item);
+            Array copy = Array.CreateInstance(elementType, items.Count);
+            for (int i = 0; i < items.Count; i++)
+                copy.SetValue(items[i], i);
             return copy;
         }
 
@@ -288,7 +320,10 @@ public class AssetPropertyCollectionEditor : UITypeEditor
     internal static object ApplyEditedResult(Array result, Type originalElementType, object originalValue) =>
         ApplyEditedResult(result, originalElementType, originalValue, out _);
 
-    internal static object ApplyEditedResult(Array result, Type originalElementType, object originalValue, out bool mutatedInPlace)
+    internal static object ApplyEditedResult(Array result, Type originalElementType, object originalValue, out bool mutatedInPlace) =>
+        ApplyEditedResult(result, originalElementType, originalValue, null, out mutatedInPlace);
+
+    internal static object ApplyEditedResult(Array result, Type originalElementType, object originalValue, Type targetPropertyType, out bool mutatedInPlace)
     {
         if (result == null)
         {
@@ -324,7 +359,10 @@ public class AssetPropertyCollectionEditor : UITypeEditor
             unwrapped = unwrapDelegate(result);
         }
 
-        if (originalValue != null && TryGetImmutableArrayElementType(originalValue.GetType(), out Type immutableElementType))
+        Type effectiveTargetType = targetPropertyType ?? originalValue?.GetType();
+
+        if (TryGetImmutableArrayElementType(effectiveTargetType, out Type immutableElementType) ||
+            (originalValue != null && TryGetImmutableArrayElementType(originalValue.GetType(), out immutableElementType)))
         {
             var builder = ImmutableArrayBuilders.GetOrAdd(immutableElementType, static t =>
             {
@@ -337,12 +375,6 @@ public class AssetPropertyCollectionEditor : UITypeEditor
             return builder(unwrapped);
         }
 
-        if (originalValue is Array)
-        {
-            mutatedInPlace = false;
-            return unwrapped;
-        }
-
         if (originalValue is IList list && !list.IsReadOnly && !list.IsFixedSize)
         {
             list.Clear();
@@ -353,6 +385,56 @@ public class AssetPropertyCollectionEditor : UITypeEditor
         }
 
         mutatedInPlace = false;
+
+        if (effectiveTargetType != null)
+        {
+            if (effectiveTargetType.IsArray)
+            {
+                if (effectiveTargetType.IsInstanceOfType(unwrapped))
+                    return unwrapped;
+
+                Type arrayElementType = effectiveTargetType.GetElementType();
+                if (arrayElementType != null)
+                {
+                    Array typedCopy = Array.CreateInstance(arrayElementType, unwrapped.Length);
+                    for (int i = 0; i < unwrapped.Length; i++)
+                        typedCopy.SetValue(unwrapped.GetValue(i), i);
+                    return typedCopy;
+                }
+
+                return unwrapped;
+            }
+
+            if (!effectiveTargetType.IsAbstract &&
+                !effectiveTargetType.IsInterface &&
+                typeof(IList).IsAssignableFrom(effectiveTargetType) &&
+                effectiveTargetType.GetConstructor(Type.EmptyTypes) != null &&
+                Activator.CreateInstance(effectiveTargetType) is IList createdList &&
+                !createdList.IsReadOnly &&
+                !createdList.IsFixedSize)
+            {
+                foreach (object item in unwrapped)
+                    createdList.Add(item);
+                return createdList;
+            }
+
+            if (TryGetGenericListElementType(effectiveTargetType, out Type listElementType))
+            {
+                var createdGenericList = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(listElementType));
+                foreach (object item in unwrapped)
+                    createdGenericList.Add(item);
+                return createdGenericList;
+            }
+
+            if (effectiveTargetType == typeof(IList))
+            {
+                var createdObjectList = new List<object>(unwrapped.Length);
+                foreach (object item in unwrapped)
+                    createdObjectList.Add(item);
+                return createdObjectList;
+            }
+        }
+
         return unwrapped;
     }
 
@@ -376,7 +458,8 @@ public class AssetPropertyCollectionEditor : UITypeEditor
             return EditParticleSystemCommands(particlePhysical, context?.Instance, provider, options, value, openEditor);
         }
 
-        if (!TryResolveCollectionElementType(value, out Type originalElementType))
+        Type propertyType = context?.PropertyDescriptor?.PropertyType;
+        if (!TryResolveCollectionElementType(value, propertyType, out Type originalElementType))
             return value;
 
         GameVersion game = ResolveGameVersion(context?.Instance, provider);
@@ -385,7 +468,7 @@ public class AssetPropertyCollectionEditor : UITypeEditor
 
         Array result = openEditor(game, editableArray.GetType().GetElementType(), editableArray, options);
 
-        object applied = ApplyEditedResult(result, originalElementType, value, out bool mutatedInPlace);
+        object applied = ApplyEditedResult(result, originalElementType, value, propertyType, out bool mutatedInPlace);
         if (!TryValidateImmutableArrayCommit(context, options, value, applied, out string validationError))
         {
             if (editorService == null && !string.IsNullOrEmpty(validationError))
