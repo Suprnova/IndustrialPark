@@ -21,8 +21,61 @@ namespace IndustrialPark.ArchiveEditors
         string SizeText,
         TimeSpan? Duration);
 
+    public readonly record struct SoundEditorActionState(
+        bool PlayEnabled,
+        bool StopEnabled,
+        bool ImportSoundEnabled,
+        bool ImportRawEnabled,
+        bool ExportRawEnabled,
+        bool ExportEnabled,
+        bool GenerateJawDataEnabled,
+        bool ImportJawDataEnabled);
+
+    public readonly record struct SoundEditorImportLabelState(
+        string StatusText,
+        bool SoundLengthVisible,
+        bool SoundSizeVisible)
+    {
+        public static SoundEditorImportLabelState Idle => new(string.Empty, true, true);
+        public static SoundEditorImportLabelState InProgress => new("Import in progress...", false, false);
+    }
+
     public static class SoundEditorCoordinator
     {
+        public static SoundEditorActionState GetSoundActionState(bool actionsEnabled) =>
+            new(
+                PlayEnabled: actionsEnabled,
+                StopEnabled: true,
+                ImportSoundEnabled: actionsEnabled,
+                ImportRawEnabled: actionsEnabled,
+                ExportRawEnabled: actionsEnabled,
+                ExportEnabled: actionsEnabled,
+                GenerateJawDataEnabled: actionsEnabled,
+                ImportJawDataEnabled: actionsEnabled);
+
+        public static bool CanBeginSoundImport(bool isClosed, bool isDisposed, bool isOperationRunning) =>
+            !isClosed && !isDisposed && !isOperationRunning;
+
+        public static bool ShouldRestoreImportLabels(bool isClosed, bool isDisposed, bool executed, bool onFinallyInvoked) =>
+            !isClosed && !isDisposed && (!executed || !onFinallyInvoked);
+
+        public static SoundEditorImportLabelState ResolveImportLabelState(
+            SoundEditorImportLabelState currentState,
+            bool importCompleted,
+            bool executed,
+            bool isClosed = false,
+            bool isDisposed = false)
+        {
+            if (isClosed || isDisposed)
+                return currentState;
+
+            if (!importCompleted)
+                return SoundEditorImportLabelState.InProgress;
+
+            // Both completed and rejected/unavailable runs (executed == false) restore idle labels.
+            return SoundEditorImportLabelState.Idle;
+        }
+
         public static (GameVersion Game, Platform Platform) ResolveGameAndPlatform(Archive archive, AssetHost fallbackHost)
         {
             if (archive != null)

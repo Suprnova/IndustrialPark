@@ -378,14 +378,43 @@ namespace IndustrialPark.ArchiveEditors
                 ex => MessageBox.Show("Unable to play sound: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
+        private void SetSoundActionsEnabled(bool enabled)
+        {
+            if (Lifecycle.IsClosed || IsDisposed || Disposing)
+                return;
+
+            SoundEditorActionState state = SoundEditorCoordinator.GetSoundActionState(enabled);
+            buttonPlay.Enabled = state.PlayEnabled;
+            buttonStop.Enabled = state.StopEnabled;
+            buttonImportSound.Enabled = state.ImportSoundEnabled;
+            buttonImportRaw.Enabled = state.ImportRawEnabled;
+            buttonExportRaw.Enabled = state.ExportRawEnabled;
+            buttonExport.Enabled = state.ExportEnabled;
+            buttonGenerateJawData.Enabled = state.GenerateJawDataEnabled;
+            buttonImportJawData.Enabled = state.ImportJawDataEnabled;
+        }
+
+        private void ApplyImportLabelState(SoundEditorImportLabelState state)
+        {
+            if (Lifecycle.IsClosed || IsDisposed || Disposing)
+                return;
+
+            importSoundStatusLabel.Text = state.StatusText;
+            soundLengthLabel.Visible = state.SoundLengthVisible;
+            soundSizeLabel.Visible = state.SoundSizeVisible;
+        }
+
         internal async Task PlaySoundSnapshotAsync(
             Func<IProgress<OperationProgress>, CancellationToken, Task> playAsync,
             Action<Exception> onError)
         {
+            if (Lifecycle.IsClosed || IsDisposed || Disposing)
+                return;
+
             long capturedGeneration = AssetGeneration;
             AssetHost expectedHost = assetHost;
 
-            buttonPlay.Enabled = false;
+            SetSoundActionsEnabled(false);
             try
             {
                 await operationRunner.RunAsync(playAsync);
@@ -400,8 +429,7 @@ namespace IndustrialPark.ArchiveEditors
             }
             finally
             {
-                if (!Lifecycle.IsClosed && !IsDisposed && !Disposing)
-                    buttonPlay.Enabled = true;
+                SetSoundActionsEnabled(true);
             }
         }
 
@@ -451,55 +479,79 @@ namespace IndustrialPark.ArchiveEditors
                 ex => MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error));
         }
 
-        internal Task<AsyncProgressResult<byte[]>> RunImportSoundAsync(
+        internal async Task<AsyncProgressResult<byte[]>> RunImportSoundAsync(
             Archive importArchive,
             string displayName,
             Func<IProgress<OperationProgress>, CancellationToken, Task<byte[]>> encodeSoundAsync,
             Action<Exception> onError)
         {
-            importSoundStatusLabel.Text = "Import in progress...";
-            soundLengthLabel.Visible = false;
-            soundSizeLabel.Visible = false;
+            if (!SoundEditorCoordinator.CanBeginSoundImport(Lifecycle.IsClosed, IsDisposed || Disposing, progressCoordinator.IsRunning))
+                return new AsyncProgressResult<byte[]>(Executed: false, Canceled: false, Value: null, Error: null);
 
-            return RunAssetGuardedAsync(
-                progressCoordinator,
-                "Importing Sound",
-                encodeSoundAsync,
-                cancellable: true,
-                initialProgress: OperationProgress.Indeterminate($"Encoding {displayName}..."),
-                onProgress: report =>
-                {
-                    if (!string.IsNullOrEmpty(report.Status))
-                        importSoundStatusLabel.Text = report.Status;
-                },
-                onSuccess: data =>
-                {
-                    if (data == null || archiveEditor?.archive is not Archive currentArchive)
-                        return;
+            SoundEditorImportLabelState labelState = SoundEditorImportLabelState.InProgress;
+            ApplyImportLabelState(labelState);
 
-                    using (SuppressSoundTableSync())
-                    using (archiveEditor.BeginTransactionScope())
+            bool onFinallyInvoked = false;
+            AsyncProgressResult<byte[]> result = new(Executed: false, Canceled: false, Value: null, Error: null);
+            try
+            {
+                result = await RunAssetGuardedAsync(
+                    progressCoordinator,
+                    "Importing Sound",
+                    encodeSoundAsync,
+                    cancellable: true,
+                    initialProgress: OperationProgress.Indeterminate($"Encoding {displayName}..."),
+                    onProgress: report =>
                     {
-                        asset.Data = data;
-                        currentArchive.SoundManager.AddToSoundInfo(asset);
+                        if (!string.IsNullOrEmpty(report.Status))
+                            importSoundStatusLabel.Text = report.Status;
+                    },
+                    onSuccess: data =>
+                    {
+                        if (data == null || archiveEditor?.archive is not Archive currentArchive)
+                            return;
 
-                        asset.InvokePropertyChanged(false);
-                        SoundEditorCoordinator.TryGetSndiHost(currentArchive)?.NotifyAssetChanged(false);
-                    }
-                    SoundUtility_vgmstream.ClearSound();
-                },
-                onError: onError,
-                onFinally: () =>
+                        using (SuppressSoundTableSync())
+                        using (archiveEditor.BeginTransactionScope())
+                        {
+                            asset.Data = data;
+                            currentArchive.SoundManager.AddToSoundInfo(asset);
+
+                            asset.InvokePropertyChanged(false);
+                            SoundEditorCoordinator.TryGetSndiHost(currentArchive)?.NotifyAssetChanged(false);
+                        }
+                        SoundUtility_vgmstream.ClearSound();
+                    },
+                    onError: onError,
+                    onFinally: () =>
+                    {
+                        onFinallyInvoked = true;
+                        if (Lifecycle.IsClosed || IsDisposed || Disposing)
+                            return;
+
+                        RefreshPropertyGrid();
+                        ApplyImportLabelState(SoundEditorImportLabelState.Idle);
+                    },
+                    expectedArchive: importArchive);
+
+                return result;
+            }
+            finally
+            {
+                if (SoundEditorCoordinator.ShouldRestoreImportLabels(
+                        Lifecycle.IsClosed,
+                        IsDisposed || Disposing,
+                        result.Executed,
+                        onFinallyInvoked))
                 {
-                    if (Lifecycle.IsClosed || IsDisposed)
-                        return;
-
-                    RefreshPropertyGrid();
-                    importSoundStatusLabel.Text = "";
-                    soundLengthLabel.Visible = true;
-                    soundSizeLabel.Visible = true;
-                },
-                expectedArchive: importArchive);
+                    ApplyImportLabelState(SoundEditorCoordinator.ResolveImportLabelState(
+                        labelState,
+                        importCompleted: true,
+                        executed: result.Executed,
+                        isClosed: Lifecycle.IsClosed,
+                        isDisposed: IsDisposed || Disposing));
+                }
+            }
         }
 
         private void buttonStop_Click(object sender, EventArgs e)
