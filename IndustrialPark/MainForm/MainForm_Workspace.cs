@@ -33,6 +33,21 @@ public partial class MainForm
     public IDisposable BeginWorkspaceBatch(bool flushMatricesOnExit = true) =>
         GetWorkspaceBatchCoordinator().BeginBatch(flushMatricesOnExit);
 
+    private bool IsClosingOrSaving => lifecycleCoordinator?.IsClosingOrSaving ?? true;
+
+    internal Task<WorkspaceActionStatus> RunWorkspaceActionAsync(
+        Func<CancellationToken, Task> action,
+        Action<Exception> onError = null)
+    {
+        if (lifecycleCoordinator == null)
+            return Task.FromResult(WorkspaceActionStatus.RejectedShuttingDown);
+
+        return lifecycleCoordinator.RunWorkspaceActionAsync(
+            action,
+            isUiDisposed: () => IsDisposed || Disposing,
+            onError: onError);
+    }
+
     public ArchiveEditor AddArchiveEditor(bool show = true, bool recalculateMatrices = true)
     {
         var ae = new ArchiveEditor();

@@ -1,0 +1,338 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace IndustrialPark;
+
+internal readonly record struct StageLaunchTarget(
+    GameVersion Game,
+    Platform Platform,
+    string FilePath);
+
+internal readonly record struct SaveAllAndRunOutcome(
+    WorkspaceActionStatus GateStatus,
+    bool AllSavesSucceeded,
+    bool LaunchAttempted,
+    bool MissingStageTarget);
+
+internal readonly record struct OpenLevelImportEntry(
+    string FilePath,
+    string Label,
+    bool UpdateCloseAll);
+
+internal readonly record struct OpenLevelImportOutcome(
+    WorkspaceActionStatus GateStatus,
+    bool ImportSucceeded,
+    bool ShouldCloseDialog);
+
+internal readonly record struct SceneExportWorkflowOutcome(
+    WorkspaceActionStatus GateStatus,
+    bool SkippedBecauseIoRunning,
+    bool SceneExported,
+    bool TexturesExported);
+
+/// <summary>
+/// Headless workflow helpers that route Save &amp; Run, OpenLevel import,
+/// and Scene Export through <see cref="MainFormAsyncLifecycleCoordinator.RunWorkspaceActionAsync"/>.
+/// </summary>
+internal static class WorkspaceWorkflowCoordinator
+{
+    internal static Task<SaveAllAndRunOutcome> RunSaveAllAndLaunchAsync<TArchive>(
+        MainFormAsyncLifecycleCoordinator lifecycleCoordinator,
+        Func<IReadOnlyList<TArchive>> snapshotArchives,
+        Func<TArchive, bool> hasUnsavedChanges,
+        Func<TArchive, CancellationToken, Task<bool>> saveArchiveAsync,
+        Action<TArchive> onArchiveSaveFailed,
+        Func<StageLaunchTarget?> captureLaunchTarget,
+        Func<StageLaunchTarget, Task> launchGameAsync,
+        Action onNoStageFound = null,
+        Func<bool> isUiDisposed = null,
+        Action<Exception> onSaveError = null)
+    {
+        ArgumentNullException.ThrowIfNull(lifecycleCoordinator);
+
+        return RunSaveAllAndLaunchAsync(
+            runWorkspaceActionAsync: (action, onError) => lifecycleCoordinator.RunWorkspaceActionAsync(
+                action,
+                isUiDisposed: isUiDisposed,
+                onError: onError),
+            isClosingOrShuttingDown: () => lifecycleCoordinator.IsClosingOrSaving || lifecycleCoordinator.IsShutdownRequested,
+            snapshotArchives: snapshotArchives,
+            hasUnsavedChanges: hasUnsavedChanges,
+            saveArchiveAsync: saveArchiveAsync,
+            onArchiveSaveFailed: onArchiveSaveFailed,
+            captureLaunchTarget: captureLaunchTarget,
+            launchGameAsync: launchGameAsync,
+            onNoStageFound: onNoStageFound,
+            isUiDisposed: isUiDisposed,
+            onSaveError: onSaveError);
+    }
+
+    internal static async Task<SaveAllAndRunOutcome> RunSaveAllAndLaunchAsync<TArchive>(
+        Func<Func<CancellationToken, Task>, Action<Exception>, Task<WorkspaceActionStatus>> runWorkspaceActionAsync,
+        Func<bool> isClosingOrShuttingDown,
+        Func<IReadOnlyList<TArchive>> snapshotArchives,
+        Func<TArchive, bool> hasUnsavedChanges,
+        Func<TArchive, CancellationToken, Task<bool>> saveArchiveAsync,
+        Action<TArchive> onArchiveSaveFailed,
+        Func<StageLaunchTarget?> captureLaunchTarget,
+        Func<StageLaunchTarget, Task> launchGameAsync,
+        Action onNoStageFound = null,
+        Func<bool> isUiDisposed = null,
+        Action<Exception> onSaveError = null)
+    {
+        ArgumentNullException.ThrowIfNull(runWorkspaceActionAsync);
+        ArgumentNullException.ThrowIfNull(isClosingOrShuttingDown);
+        ArgumentNullException.ThrowIfNull(snapshotArchives);
+        ArgumentNullException.ThrowIfNull(hasUnsavedChanges);
+        ArgumentNullException.ThrowIfNull(saveArchiveAsync);
+        ArgumentNullException.ThrowIfNull(captureLaunchTarget);
+        ArgumentNullException.ThrowIfNull(launchGameAsync);
+
+        bool allSavesSucceeded = false;
+        StageLaunchTarget? launchTarget = null;
+
+        WorkspaceActionStatus gateStatus = await runWorkspaceActionAsync(
+            async ct =>
+            {
+                IReadOnlyList<TArchive> archives = snapshotArchives() ?? Array.Empty<TArchive>();
+                foreach (var archive in archives)
+                {
+                    if (isUiDisposed?.Invoke() == true || ct.IsCancellationRequested || isClosingOrShuttingDown())
+                        return;
+
+                    if (hasUnsavedChanges(archive))
+                    {
+                        bool saved = await saveArchiveAsync(archive, ct);
+                        if (!saved)
+                        {
+                            if (isUiDisposed?.Invoke() != true && !ct.IsCancellationRequested && !isClosingOrShuttingDown())
+                                onArchiveSaveFailed?.Invoke(archive);
+                            return;
+                        }
+                    }
+                }
+
+                if (isUiDisposed?.Invoke() == true || ct.IsCancellationRequested || isClosingOrShuttingDown())
+                    return;
+
+                launchTarget = captureLaunchTarget();
+                allSavesSucceeded = true;
+            },
+            onSaveError);
+
+        if (gateStatus != WorkspaceActionStatus.Completed || !allSavesSucceeded)
+            return new SaveAllAndRunOutcome(gateStatus, allSavesSucceeded, LaunchAttempted: false, MissingStageTarget: false);
+
+        if (isUiDisposed?.Invoke() == true || isClosingOrShuttingDown())
+            return new SaveAllAndRunOutcome(gateStatus, AllSavesSucceeded: true, LaunchAttempted: false, MissingStageTarget: false);
+
+        if (!launchTarget.HasValue)
+        {
+            onNoStageFound?.Invoke();
+            return new SaveAllAndRunOutcome(gateStatus, AllSavesSucceeded: true, LaunchAttempted: false, MissingStageTarget: true);
+        }
+
+        await launchGameAsync(launchTarget.Value);
+        return new SaveAllAndRunOutcome(gateStatus, AllSavesSucceeded: true, LaunchAttempted: true, MissingStageTarget: false);
+    }
+
+    internal static Task<OpenLevelImportOutcome> RunOpenLevelImportAsync(
+        MainFormAsyncLifecycleCoordinator lifecycleCoordinator,
+        IReadOnlyList<OpenLevelImportEntry> entries,
+        Func<IDisposable> beginPauseMatrixRecalculation,
+        Func<string, CancellationToken, Task> addArchiveEditorAsync,
+        Action<bool> updateCloseAllState,
+        Action recalculateMatricesAfterImport,
+        Action<OpenLevelImportEntry, Exception> onEntryError = null,
+        Action<bool> setDialogEnabled = null,
+        Func<bool> isDialogOrMainFormDisposed = null,
+        Func<bool> isMainFormDisposed = null)
+    {
+        ArgumentNullException.ThrowIfNull(lifecycleCoordinator);
+
+        return RunOpenLevelImportAsync(
+            runWorkspaceActionAsync: (action, onError) => lifecycleCoordinator.RunWorkspaceActionAsync(
+                action,
+                isUiDisposed: isMainFormDisposed ?? isDialogOrMainFormDisposed,
+                onError: onError),
+            entries: entries,
+            beginPauseMatrixRecalculation: beginPauseMatrixRecalculation,
+            addArchiveEditorAsync: addArchiveEditorAsync,
+            updateCloseAllState: updateCloseAllState,
+            recalculateMatricesAfterImport: recalculateMatricesAfterImport,
+            onEntryError: onEntryError,
+            setDialogEnabled: setDialogEnabled,
+            isDialogOrMainFormDisposed: isDialogOrMainFormDisposed);
+    }
+
+    internal static async Task<OpenLevelImportOutcome> RunOpenLevelImportAsync(
+        Func<Func<CancellationToken, Task>, Action<Exception>, Task<WorkspaceActionStatus>> runWorkspaceActionAsync,
+        IReadOnlyList<OpenLevelImportEntry> entries,
+        Func<IDisposable> beginPauseMatrixRecalculation,
+        Func<string, CancellationToken, Task> addArchiveEditorAsync,
+        Action<bool> updateCloseAllState,
+        Action recalculateMatricesAfterImport,
+        Action<OpenLevelImportEntry, Exception> onEntryError = null,
+        Action<bool> setDialogEnabled = null,
+        Func<bool> isDialogOrMainFormDisposed = null)
+    {
+        ArgumentNullException.ThrowIfNull(runWorkspaceActionAsync);
+        ArgumentNullException.ThrowIfNull(entries);
+        ArgumentNullException.ThrowIfNull(addArchiveEditorAsync);
+
+        bool importSuccessful = true;
+        setDialogEnabled?.Invoke(false);
+
+        WorkspaceActionStatus gateStatus;
+        try
+        {
+            gateStatus = await runWorkspaceActionAsync(
+                async ct =>
+                {
+                    IDisposable pauseScope = beginPauseMatrixRecalculation?.Invoke();
+                    try
+                    {
+                        foreach (var entry in entries)
+                        {
+                            if (isDialogOrMainFormDisposed?.Invoke() == true || ct.IsCancellationRequested)
+                            {
+                                importSuccessful = false;
+                                return;
+                            }
+
+                            try
+                            {
+                                await addArchiveEditorAsync(entry.FilePath, ct);
+                            }
+                            catch (OperationCanceledException)
+                            {
+                                importSuccessful = false;
+                                return;
+                            }
+                            catch (ObjectDisposedException)
+                            {
+                                importSuccessful = false;
+                                return;
+                            }
+                            catch (Exception ex)
+                            {
+                                importSuccessful = false;
+                                if (isDialogOrMainFormDisposed?.Invoke() != true && !ct.IsCancellationRequested)
+                                    onEntryError?.Invoke(entry, ex);
+                            }
+
+                            if (entry.UpdateCloseAll)
+                                updateCloseAllState?.Invoke(importSuccessful);
+                        }
+
+                        if (entries.All(e => !e.UpdateCloseAll))
+                            updateCloseAllState?.Invoke(importSuccessful);
+                    }
+                    finally
+                    {
+                        pauseScope?.Dispose();
+                        recalculateMatricesAfterImport?.Invoke();
+                    }
+                },
+                null);
+        }
+        finally
+        {
+            setDialogEnabled?.Invoke(true);
+        }
+
+        bool succeeded = gateStatus == WorkspaceActionStatus.Completed && importSuccessful;
+        return new OpenLevelImportOutcome(gateStatus, succeeded, ShouldCloseDialog: succeeded);
+    }
+
+    internal static Task<SceneExportWorkflowOutcome> RunSceneExportAsync(
+        MainFormAsyncLifecycleCoordinator lifecycleCoordinator,
+        Func<bool> isIoCoordinatorRunning,
+        Func<bool> selectFormatAndFolder,
+        Func<CancellationToken, Task<bool>> exportSceneAsync,
+        Func<bool> confirmExportTextures,
+        Func<CancellationToken, Task<bool>> exportTexturesAsync,
+        Func<bool> isUiDisposed = null,
+        Action<Exception> onError = null)
+    {
+        ArgumentNullException.ThrowIfNull(lifecycleCoordinator);
+
+        return RunSceneExportAsync(
+            runWorkspaceActionAsync: (action, err) => lifecycleCoordinator.RunWorkspaceActionAsync(
+                action,
+                isUiDisposed: isUiDisposed,
+                onError: err),
+            isIoCoordinatorRunning: isIoCoordinatorRunning,
+            selectFormatAndFolder: selectFormatAndFolder,
+            exportSceneAsync: exportSceneAsync,
+            confirmExportTextures: confirmExportTextures,
+            exportTexturesAsync: exportTexturesAsync,
+            isUiDisposed: isUiDisposed,
+            onError: onError);
+    }
+
+    internal static async Task<SceneExportWorkflowOutcome> RunSceneExportAsync(
+        Func<Func<CancellationToken, Task>, Action<Exception>, Task<WorkspaceActionStatus>> runWorkspaceActionAsync,
+        Func<bool> isIoCoordinatorRunning,
+        Func<bool> selectFormatAndFolder,
+        Func<CancellationToken, Task<bool>> exportSceneAsync,
+        Func<bool> confirmExportTextures,
+        Func<CancellationToken, Task<bool>> exportTexturesAsync,
+        Func<bool> isUiDisposed = null,
+        Action<Exception> onError = null)
+    {
+        ArgumentNullException.ThrowIfNull(runWorkspaceActionAsync);
+        ArgumentNullException.ThrowIfNull(isIoCoordinatorRunning);
+        ArgumentNullException.ThrowIfNull(selectFormatAndFolder);
+        ArgumentNullException.ThrowIfNull(exportSceneAsync);
+        ArgumentNullException.ThrowIfNull(confirmExportTextures);
+        ArgumentNullException.ThrowIfNull(exportTexturesAsync);
+
+        bool skippedBecauseIoRunning = false;
+        bool sceneExported = false;
+        bool texturesExported = false;
+
+        WorkspaceActionStatus gateStatus = await runWorkspaceActionAsync(
+            async ct =>
+            {
+                if (isIoCoordinatorRunning())
+                {
+                    skippedBecauseIoRunning = true;
+                    return;
+                }
+
+                if (isUiDisposed?.Invoke() == true || ct.IsCancellationRequested)
+                    return;
+
+                if (!selectFormatAndFolder())
+                    return;
+
+                if (isUiDisposed?.Invoke() == true || ct.IsCancellationRequested)
+                    return;
+
+                bool sceneSucceeded = await exportSceneAsync(ct);
+                if (!sceneSucceeded || isUiDisposed?.Invoke() == true || ct.IsCancellationRequested)
+                    return;
+
+                sceneExported = true;
+
+                if (confirmExportTextures())
+                {
+                    if (isUiDisposed?.Invoke() == true || ct.IsCancellationRequested)
+                        return;
+
+                    texturesExported = await exportTexturesAsync(ct);
+                }
+            },
+            onError);
+
+        return new SceneExportWorkflowOutcome(
+            gateStatus,
+            skippedBecauseIoRunning,
+            sceneExported,
+            texturesExported);
+    }
+}
